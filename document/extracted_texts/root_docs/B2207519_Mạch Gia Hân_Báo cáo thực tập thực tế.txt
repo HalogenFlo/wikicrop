@@ -1,0 +1,253 @@
+BỘ GIÁO DỤC VÀ ĐÀO TẠO
+ĐẠI HỌC CẦN THƠ
+TRƯỜNG CÔNG NGHỆ THÔNG TIN & TRUYỀN THÔNG
+BÁO CÁO THỰC TẬP THỰC TẾ
+NGÀNH KHOA HỌC MÁY TÍNH
+(CT516 – Nhóm 01)
+Đề tài
+XÂY DỰNG NỀN TẢNG BÁCH KHOA TRI THỨC MỞ 
+VỀ GIỐNG CÂY TRỒNG VÀ KỸ THUẬT CANH TÁC 
+PHÂN HỆ ĐỒ THỊ TRI THỨC
+Cần Thơ, 08/2026
+LỜI CẢM ƠN
+Em xin được bày tỏ lòng biết ơn sâu sắc nhất tới quý thầy cô – những người đã luôn tận tâm dìu dắt, truyền đạt cho em không chỉ những kiến thức chuyên môn quý giá mà còn là những bài học về kỹ năng sống, bản lĩnh nghề nghiệp và thái độ tích cực trước những thử thách của cuộc đời. Chính nhờ sự chỉ bảo tận tình, sự kiên nhẫn và tâm huyết của quý thầy cô mà em có được hành trang vững chắc, đủ tự tin bước vào con đường sự nghiệp.
+Bên cạnh đó, em cũng xin gửi lời cảm ơn chân thành đến Ban Giám đốc, các anh chị cán bộ hướng dẫn và toàn thể nhân viên Trung tâm Công nghệ Phần mềm Đại học Cần Thơ đã tin tưởng, tạo điều kiện và hỗ trợ em trong suốt thời gian thực tập. Đây thực sự là một trải nghiệm vô cùng quý báu, giúp em có cơ hội tiếp cận thực tiễn công việc, rèn luyện kỹ năng, mở rộng kiến thức và hình dung rõ hơn về môi trường làm việc chuyên nghiệp sau này.
+Tuy nhiên, với vốn kiến thức và kinh nghiệm thực tế còn hạn chế, em không tránh khỏi những thiếu sót trong quá trình thực tập. Em rất mong nhận được sự thông cảm từ Trung tâm và các anh chị đồng nghiệp. Đồng thời, em cũng rất mong tiếp tục nhận được những ý kiến đóng góp, chỉ bảo chân thành để có thể rút kinh nghiệm, hoàn thiện bản thân và trưởng thành hơn nữa.
+Một lần nữa, em xin kính gửi lời tri ân sâu sắc nhất tới quý thầy cô và Trung tâm vì sự tận tâm, hỗ trợ và những cơ hội quý báu đã dành cho em. Em xin hứa sẽ luôn cố gắng, nỗ lực không ngừng để xứng đáng với sự tin tưởng và kỳ vọng ấy.
+Em xin chân thành cảm ơn!
+PHIẾU ĐÁNH GIÁ BÁO CÁO KẾT QUẢ THỰC TẬP
+HỌC KỲ II – 2025-2026
+(Dùng cho giáo viên chấm báo cáo thực tập)
+NGÀNH KHOA HỌC MÁY TÍNH
+Họ và tên cán bộ chấm báo cáo: ThS. Phan Bích Chung
+Họ tên sinh viên thực tập: Mạch Gia Hân			Mã số SV: B2207519
+Lưu ý:
+Không dự họp để nghe phổ biến TTTT: trừ 1 điểm
+Không gởi phiếu giao việc về khoa đúng hạn:  trừ 1 điểm
+MỤC LỤC
+
+[Heading 1] DANH MỤC HÌNH ẢNH
+Hình 1. Minh họa đồ thị tri thức cây trồng trong WikiKGExtractor	6
+Hình 2. Tổng quan quy trình hoạt động của WikiKGExtractor	7
+Hình 3. Kết quả bảng so sánh các giống Lúa được tạo bởi API WikiLab	11
+
+[Heading 1] DANH MỤC BẢNG BIỂU
+Bảng 1. Mô tả các node trong đồ thị tri thức	6
+Bảng 2. Mô tả các quan hệ trong đồ thị tri thức	6
+
+[Heading 1] PHIẾU GIAO VIỆC CHO SINH VIÊN THỰC TẬP THỰC TẾ
+
+[Heading 1] Học kỳ III, năm học 2025-2026
+Họ và tên sinh viên: Mạch Gia Hân          MSSV: B2207519
+Cơ quan thực tập: Trung tâm Công nghệ Phần mềm Đại học Cần Thơ (CUSC)
+Họ và tên cán bộ hướng dẫn: Trương Xuân Việt, Lưu Tiến Đạo
+Thời gian thực tập: từ ngày 18/05/2026 đến 08/08/2026
+
+[Heading 1] NỘI DUNG THỰC TẬP
+
+[Heading 2] I. TÌM HIỂU VỀ TỔ CHỨC HÀNH CHÍNH, NHÂN SỰ CỦA CƠ QUAN
+
+[Heading 3] 1. Thông tin chung
+Trung tâm Công nghệ Phần mềm Trường Đại học Cần Thơ (CanTho University Software Center – CUSC) được thành lập vào tháng 03 năm 2001 theo Quyết định số 1574/QĐ-BGD&ĐT-TCCB của Bộ Giáo dục và Đào tạo. Là trung tâm phần mềm đầu tiên tại khu vực Đồng bằng sông Cửu Long, CUSC có nhiệm vụ đào tạo nguồn nhân lực công nghệ thông tin chất lượng cao, phát triển các giải pháp phần mềm và thúc đẩy ứng dụng công nghệ thông tin vào nhiều lĩnh vực của đời sống xã hội. 
+Các hoạt động của trung tâm được thực hiện theo các tiêu chuẩn quốc tế ISO 9001:2015 và ISO 27001:2022 nhằm đảm bảo chất lượng và an toàn thông tin.
+Tên tiếng Việt: Trung tâm Công nghệ phần mềm Đại học Cần Thơ.
+Tên tiếng Anh: CanTho University Software Center (CUSC).
+Địa chỉ: Số 01 Lý Tự Trọng, phường Ninh Kiều, thành phố Cần Thơ.
+
+[Heading 3] 2. Lĩnh vực hoạt động
+Trung tâm Công nghệ Phần mềm Đại học Cần Thơ (CUSC) hoạt động trong lĩnh vực đào tạo, nghiên cứu, phát triển phần mềm và cung cấp các giải pháp công nghệ thông tin. Với hơn 25 năm hoạt động, trung tâm không chỉ là đơn vị đào tạo nguồn nhân lực công nghệ thông tin chất lượng cao mà còn là đối tác triển khai nhiều dự án phần mềm và chuyển đổi số cho các cơ quan, doanh nghiệp và cơ sở giáo dục trong cả nước.
+Các lĩnh vực hoạt động chính của trung tâm bao gồm:
+Đào tạo nhân lực công nghệ thông tin: CUSC tổ chức các chương trình đào tạo chuyên sâu về lập trình, trí tuệ nhân tạo, khoa học dữ liệu, thiết kế đồ họa, an toàn thông tin và nhiều khóa học công nghệ khác. Bên cạnh các chương trình đào tạo chuẩn quốc tế như Aptech và Arena Multimedia, trung tâm còn triển khai các khóa đào tạo theo nhu cầu của doanh nghiệp và các chương trình bồi dưỡng kỹ năng công nghệ thông tin phục vụ chuyển đổi số.
+Sản xuất và gia công phần mềm: Trung tâm nghiên cứu, thiết kế và phát triển các hệ thống phần mềm theo yêu cầu của khách hàng trong nhiều lĩnh vực như giáo dục, y tế, chính phủ điện tử và quản trị doanh nghiệp. Ngoài ra, CUSC còn cung cấp dịch vụ gia công phần mềm, kiểm thử phần mềm, triển khai hệ thống, bảo trì và hỗ trợ kỹ thuật cho các đối tác trong và ngoài nước.
+Tư vấn các dự án công nghệ thông tin: CUSC cung cấp dịch vụ tư vấn xây dựng, triển khai và tích hợp các hệ thống công nghệ thông tin, hỗ trợ các tổ chức và doanh nghiệp trong quá trình chuyển đổi số. Trung tâm đã phát triển nhiều giải pháp như hệ thống quản trị đại học CUSC-UIIS, văn phòng điện tử (e-Office), hệ thống quản lý bệnh viện (CUSC-HIS), quản lý nhân sự (CUSC-HRM) cùng nhiều giải pháp phục vụ quản lý và điều hành trong các cơ quan, doanh nghiệp và cơ sở giáo dục.
+
+[Heading 3] 3. Cơ cấu hành chính
+Cơ cấu hành chính của Trung tâm Công nghệ Phần mềm ĐHCT (CUSC) được tổ chức theo mô hình quản lý tập trung, bao gồm Ban Giám đốc và các phòng, bộ phận chức năng phụ trách từng lĩnh vực chuyên môn như đào tạo, phát triển phần mềm, kinh doanh, tư vấn, tài chính – kế toán và hành chính. Mô hình này giúp các đơn vị phối hợp chặt chẽ trong công tác quản lý, triển khai dự án và tổ chức đào tạo, góp phần nâng cao hiệu quả hoạt động của trung tâm.
+
+[Heading 2] II. TÌM HIỂU VỀ CÁC HOẠT ĐỘNG CHUYÊN NGÀNH VÀ MÔI TRƯỜNG LÀM VIỆC CỦA CƠ QUAN
+
+[Heading 3] 1. Hoạt động chuyên ngành
+Là đơn vị trực thuộc Đại học Cần Thơ, CUSC triển khai nhiều hoạt động chuyên ngành trong lĩnh vực công nghệ thông tin, kết hợp giữa đào tạo, nghiên cứu và phát triển phần mềm. Trung tâm tham gia thiết kế, xây dựng và triển khai các hệ thống phần mềm phục vụ cơ quan nhà nước, doanh nghiệp, bệnh viện và các cơ sở giáo dục. Bên cạnh đó, CUSC còn cung cấp các dịch vụ gia công phần mềm, kiểm thử, bảo trì hệ thống và tư vấn triển khai các giải pháp chuyển đổi số phù hợp với nhu cầu của từng đơn vị.
+Trong lĩnh vực đào tạo, CUSC tổ chức các chương trình đào tạo dài hạn và ngắn hạn về công nghệ thông tin, đồng thời thường xuyên cập nhật các công nghệ mới như trí tuệ nhân tạo (AI), khoa học dữ liệu, điện toán đám mây và an toàn thông tin nhằm đáp ứng nhu cầu nguồn nhân lực trong thời kỳ chuyển đổi số.
+
+[Heading 3] 2. Môi trường làm việc
+Môi trường làm việc tại CUSC được xây dựng theo định hướng chuyên nghiệp, năng động và đề cao tinh thần học hỏi. Các cán bộ, nhân viên và sinh viên thực tập làm việc trong môi trường có quy trình rõ ràng, tuân thủ các tiêu chuẩn quản lý chất lượng ISO 9001:2015 và tiêu chuẩn quản lý an toàn thông tin ISO 27001:2022. Trong quá trình làm việc, các thành viên được khuyến khích trao đổi kiến thức, làm việc nhóm và chủ động nghiên cứu các công nghệ mới để nâng cao năng lực chuyên môn.
+Đối với sinh viên thực tập, CUSC tạo điều kiện tham gia trực tiếp vào các dự án thực tế dưới sự hướng dẫn của các kỹ sư và cán bộ chuyên môn. Điều này giúp sinh viên vận dụng kiến thức đã học vào thực tiễn, rèn luyện kỹ năng làm việc nhóm, kỹ năng giải quyết vấn đề và tác phong làm việc chuyên nghiệp, đồng thời tích lũy kinh nghiệm phục vụ cho công việc sau khi tốt nghiệp.
+
+[Heading 2] III. NỘI DUNG CÔNG VIỆC ĐƯỢC PHÂN CÔNG
+
+[Heading 3] 1. Các công việc được phân công
+Trong thời gian thực tập, em được phân công thực hiện đề tài “Xây dựng nền tảng Bách khoa tri thức mở về giống cây trồng và kỹ thuật canh tác – Phân hệ Đồ thị tri thức”. Nội dung công việc tập trung vào việc xây dựng, chuẩn hóa và tổ chức dữ liệu tri thức về cây trồng trên nền tảng WikiCrop, đồng thời nghiên cứu và phát triển các giải pháp khai thác dữ liệu dưới dạng Đồ thị tri thức (Knowledge Graph).
+Các công việc chính bao gồm:
+Nghiên cứu và xây dựng dữ liệu tri thức cây trồng: Tổng hợp, chuẩn hóa và xây dựng nội dung về các loài, giống cây trồng và kỹ thuật canh tác từ nguồn dữ liệu có sẵn; cập nhật thông tin liên quan đến các giống cây trồng tại khu vực Đồng bằng sông Cửu Long và đưa dữ liệu lên nền tảng WikiCrop.
+Tích hợp và đồng bộ dữ liệu cây trồng: Xử lý và kết nối dữ liệu giữa WikiCrop với các nguồn dữ liệu bên ngoài, thực hiện tích hợp thông tin các giống cây trồng từ hệ thống PlantDB vào WikiCrop nhằm bổ sung và đồng bộ nguồn dữ liệu.
+Nghiên cứu và xây dựng Đồ thị tri thức: Tìm hiểu phương pháp biểu diễn, liên kết và khai thác dữ liệu tri thức về cây trồng; nghiên cứu xây dựng Đồ thị tri thức (Knowledge Graph) và ứng dụng cơ sở dữ liệu đồ thị Neo4j để lưu trữ, quản lý và khai thác các mối quan hệ giữa các giống cây trồng.
+Phát triển các công cụ khai thác và minh họa dữ liệu: Xây dựng các module và API phục vụ việc kết nối, trích xuất, xử lý và chuyển đổi dữ liệu từ WikiCrop thành dữ liệu có cấu trúc; đồng thời phát triển chức năng tạo bảng so sánh và cập nhật kết quả trực tiếp lên WikiCrop.
+
+[Heading 3] 2. Các công việc đã hoàn thành
+Trong quá trình thực tập, em đã hoàn thành toàn bộ các công việc chính được giao. Các kết quả đạt được như sau:
+Tổng hợp và chuẩn hóa dữ liệu tri thức cây trồng: Em đã tổng hợp thông tin của 247 giống cây thuộc 50 loài khác nhau. Dữ liệu tập trung chủ yếu vào các giống cây trồng tại khu vực Đồng bằng sông Cửu Long, đồng thời bổ sung thông tin từ các vùng nông nghiệp trọng điểm khác như Đồng bằng sông Hồng và các tỉnh phía Bắc, Tây Nguyên và Đông Nam Bộ. Nội dung được rà soát và chuẩn hóa về tên loài, tên giống, đặc điểm và kỹ thuật canh tác trước khi cập nhật lên hệ thống.
+Xây dựng và cập nhật nội dung trên WikiCrop: Em đã tổ chức và cập nhật thông tin về các loài, giống cây trồng và kỹ thuật canh tác trên WikiCrop theo cấu trúc thống nhất. Việc chuẩn hóa và cập nhật nội dung góp phần xây dựng nguồn dữ liệu tri thức có cấu trúc, thuận tiện cho việc tra cứu, khai thác và tiếp tục phát triển các chức năng xử lý dữ liệu.
+Tích hợp thông tin từ hệ thống PlantDB: Em đã tổng hợp và xây dựng thông tin cho 22 giống đậu nành rau, sau đó thực hiện kết nối với hệ thống PlantDB để bổ sung và hiển thị một số thông tin, đặc điểm liên quan của từng giống trên WikiCrop. Việc kết nối giúp tận dụng dữ liệu từ PlantDB, đồng thời bổ sung thêm thông tin cho các giống đậu nành rau đã được xây dựng trên WikiCrop.
+Xây dựng module WikiKGExtractor: Em đã thiết kế và lập trình module WikiKGExtractor nhằm tự động đọc và xử lý nội dung trên WikiCrop, trích xuất các thực thể (entities) và mối quan hệ (relationships) từ dữ liệu văn bản. Dữ liệu sau khi xử lý được chuyển đổi thành cấu trúc Đồ thị tri thức (Knowledge Graph) và lưu trữ trên cơ sở dữ liệu đồ thị Neo4j, tạo cơ sở cho việc quản lý và khai thác các mối quan hệ giữa các thông tin về cây trồng.
+Xây dựng và thử nghiệm API WikiLab: Em đã xây dựng và chạy thử nghiệm API WikiLab, có khả năng kết nối trực tiếp với WikiCrop để lấy dữ liệu về các giống cây trồng, tự động xử lý và trích xuất các thuộc tính cần thiết, sau đó tạo bảng so sánh giữa các giống. Kết quả bảng so sánh được cập nhật ngược lên chính trang WikiCrop đã cung cấp dữ liệu, giúp tự động hóa quá trình tổng hợp và trình bày thông tin, đồng thời hỗ trợ người dùng thuận tiện hơn trong việc đối chiếu đặc điểm giữa các giống cây trồng.
+Các dữ liệu và module đã triển khai là cơ sở để tiếp tục mở rộng, hoàn thiện và khai thác hiệu quả Đồ thị tri thức cây trồng trên nền tảng WikiCrop.
+
+[Heading 3] 3. Hạn chế
+Các nhiệm vụ được giao trong thời gian thực tập đã được hoàn thành. Tuy nhiên, trong quá trình triển khai và vận hành thử nghiệm, vẫn còn một số hạn chế cần tiếp tục cải thiện:
+Một số thông tin về giống cây trồng chưa đầy đủ: Dữ liệu của một số giống vẫn còn thiếu ở một số nội dung do chưa tìm được tài liệu hoặc nguồn thông tin phù hợp để cập nhật, bổ sung. Việc này khiến thông tin trên WikiCrop chưa đồng đều giữa các giống, cần tiếp tục rà soát và bổ sung khi có thêm các tài liệu và nguồn dữ liệu đáng tin cậy.
+Đồ thị tri thức cần tiếp tục được tối ưu: Mặc dù module WikiKGExtractor đã xây dựng và lưu trữ thành công Đồ thị tri thức trên Neo4j, hệ thống vẫn cần được cải thiện thêm về mức độ đầy đủ của dữ liệu, chất lượng và độ chính xác của các mối quan hệ giữa các thực thể, hiệu năng truy vấn cũng như khả năng mở rộng khi quy mô dữ liệu ngày càng tăng.
+
+[Heading 2] IV. PHƯƠNG PHÁP THỰC HIỆN
+
+[Heading 3] 1. Quá trình thực tập
+Trong suốt kỳ thực tập tại Trung tâm Công nghệ Phần mềm Đại học Cần Thơ, em luôn làm việc với tinh thần chủ động, nghiêm túc và có kế hoạch rõ ràng. Dựa trên việc trao đổi kỹ với cán bộ hướng dẫn, em đã chia đề tài thành các giai đoạn cụ thể – bao gồm nghiên cứu nền tảng MediaWiki, chuẩn hóa dữ liệu WikiCrop, xây dựng extension và thử nghiệm đồ thị tri thức trên Neo4j. Cách tiếp cận và tổ chức khoa học này giúp em vận dụng hiệu quả kiến thức vào thực tiễn, dễ dàng tự đánh giá và đảm bảo tốt tiến độ chung của toàn bộ công việc.
+Trong quá trình làm việc, em áp dụng các phương pháp sau:
+Chủ động lắng nghe, tiếp thu ý kiến góp ý và kinh nghiệm từ cán bộ hướng dẫn, anh chị và đồng nghiệp; ghi nhận các điểm cần điều chỉnh sau mỗi lần trao đổi.
+Tuân thủ sự hướng dẫn, chỉ đạo và quy trình công việc của đơn vị; báo cáo tiến độ, kết quả thử nghiệm và các khó khăn phát sinh để nhận được hỗ trợ kịp thời.
+Lập kế hoạch theo tuần, sắp xếp công việc theo thứ tự ưu tiên và bám sát các mốc thời gian được giao, từ đó hạn chế việc chồng chéo giữa nghiên cứu, lập trình và kiểm thử.
+Vận dụng kiến thức về lập trình web, PHP, Python, cơ sở dữ liệu và đồ thị tri thức; đồng thời bổ sung kiến thức mới khi yêu cầu thực tế của đề tài vượt ngoài phạm vi đã học.
+Tìm kiếm, chọn lọc tài liệu kỹ thuật từ tài liệu MediaWiki, Neo4j, Python và các nguồn chuyên môn đáng tin cậy để làm rõ cách triển khai extension cũng như cách biểu diễn dữ liệu đồ thị.
+Tích cực trao đổi với các anh chị trong công ty để học hỏi kinh nghiệm phát triển phần mềm thực tế, rèn luyện kỹ năng giao tiếp, phối hợp và thích nghi với môi trường làm việc chuyên nghiệp.
+Giữ tinh thần tự giác, chủ động phân tích nguyên nhân khi gặp lỗi; thử nghiệm các phương án phù hợp trước khi xin ý kiến hướng dẫn đối với những vấn đề cần xác nhận.
+Nhờ cách làm việc trên, em không chỉ hoàn thành các nhiệm vụ được phân công mà còn cải thiện khả năng tổ chức công việc, tự học công nghệ và phối hợp trong một dự án có nhiều thành phần. Đây là những kinh nghiệm hữu ích cho quá trình học tập cũng như công việc sau khi tốt nghiệp.
+
+[Heading 3] 2. QUÁ TRÌNH XÂY DỰNG EXTENSION WIKIKGEXTRACTOR
+
+[Heading 4] 2.1. Khảo sát yêu cầu và xác định dữ liệu đầu vào
+WikiKGExtractor được xây dựng dưới dạng extension MediaWiki cho hệ thống WikiCrop, với mục tiêu chuyển nội dung bài viết về cây trồng thành dữ liệu có cấu trúc và đồ thị tri thức. Người dùng chỉ cần nhập tên một loài cây tại trang đặc biệt Special:WikiKGExtractor và chọn tạo Knowledge Graph; các bước thu thập, trích xuất, chuẩn hóa và xuất dữ liệu được thực hiện theo một luồng thống nhất.
+Trong giai đoạn khảo sát, em rà soát cấu trúc trang loài và các trang giống trên WikiCrop. Các trường thông tin được ưu tiên gồm tên loài, tên giống, thời gian sinh trưởng, chiều cao cây, năng suất, đặc tính, khả năng kháng hoặc nhiễm sâu bệnh và dữ liệu phân loại khoa học. Do bài viết wiki có mức độ đầy đủ khác nhau, hệ thống không suy diễn các giá trị không có căn cứ; thuộc tính còn thiếu được lưu là “Chưa rõ” để phản ánh đúng giới hạn của nguồn dữ liệu.
+
+[Heading 4] 2.2. Thiết kế lược đồ đồ thị tri thức
+Đồ thị tri thức được tổ chức xoay quanh ba nhóm thực thể chính là loài cây, giống cây và sâu bệnh. Crop là node cha, kết nối với các Variety của cùng loài; các Pest có thể liên kết với nhiều giống hoặc nhiều loài. Hình 1 minh họa cách các node và quan hệ được biểu diễn trong hệ thống.
+Hình 1. Minh họa đồ thị tri thức cây trồng trong WikiKGExtractor
+Ý nghĩa và các thuộc tính tiêu biểu của từng loại node được trình bày trong Bảng 1. Việc gom thông tin phân loại trên node Crop và thông tin so sánh trên node Variety giúp đồ thị dễ đọc, đồng thời vẫn đáp ứng các truy vấn về giống và sâu bệnh.
+Bảng 1. Mô tả các node trong đồ thị tri thức
+Các quan hệ chỉ mô tả những liên kết có ý nghĩa khai thác trực tiếp giữa loài, giống và sâu bệnh. Ngoài ra, thông tin nguồn gốc lai tạo còn được lưu trong thuộc tính crossbred_from của Variety, thay vì tạo thành các mối quan hệ (relationships) mới. Việc này giúp tinh gọn cấu trúc đồ thị, tối ưu hóa hiệu suất truy vấn, mà vẫn đảm bảo cung cấp đầy đủ thông tin để tra cứu nguồn gốc phả hệ của từng giống cây khi cần thiết.
+Bảng 2. Mô tả các quan hệ trong đồ thị tri thức
+Thiết kế trên cho phép người dùng tìm tất cả giống của một loài, lọc các giống kháng hoặc nhiễm một sâu bệnh cụ thể, cũng như xác định các loài có cùng vấn đề sâu bệnh. Khi thiếu dữ liệu nguồn, hệ thống giữ giá trị “Chưa rõ” thay vì tự suy diễn, bảo đảm kết quả có thể kiểm chứng.
+
+[Heading 4] 2.3. Thiết kế extension trên nền tảng MediaWiki
+Quy trình hoạt động của WikiKGExtractor được thiết kế theo các bước liên tiếp, bắt đầu từ thao tác nhập tên loài cây của người dùng và kết thúc ở việc cung cấp dữ liệu đồ thị để khai thác. Sơ đồ dưới đây chỉ thể hiện luồng tổng quan; cách thực hiện cụ thể của từng giai đoạn được trình bày ở các mục tiếp theo.
+Hình 2. Tổng quan quy trình hoạt động của WikiKGExtractor
+
+[Heading 4] 2.4. Thu thập, chuẩn hóa và xuất dữ liệu từ WikiCrop
+Khi nhận tên loài, extension sẽ tải trang loài trước, sau đó tìm các liên kết trang giống trong những mục có tiêu đề chứa “Danh sách” hoặc “Giống”. Extension chỉ đọc các namespace được cho phép, kiểm tra quyền truy cập và loại bỏ liên kết trùng hoặc trang không phù hợp. Giới hạn số trang nguồn cũng được đặt trong cấu hình để tránh một phiên xử lý quá lớn.
+Dữ liệu của từng trang được giữ cùng tiêu đề, URL, loại trang và nội dung đã chuẩn hóa. Tiếp theo, extension sẽ tạo một thư mục riêng cho mỗi phiên, trong đó raw_data.txt thuận tiện cho đối chiếu thủ công và raw_data.json là dữ liệu đầu vào có cấu trúc. Việc lưu lại dữ liệu trung gian cho phép chạy lại bước dựng đồ thị mà không cần thu thập lại toàn bộ nội dung từ wiki.
+
+[Heading 4] 2.5. Trích xuất thực thể và xây dựng đồ thị tri thức
+Worker kg_worker.py của extension sẽ đọc raw_data.json và chuyển dữ liệu sang các node, cạnh đã định nghĩa. Khi có GEMINI_API_KEY, worker gửi nội dung theo từng lô đến mô hình Gemini để nhận diện thông tin linh hoạt từ văn bản. Nếu không có khóa API hoặc mô hình bỏ sót một trang, hệ thống sử dụng bộ trích xuất theo luật dựa trên infobox và từ khóa sâu bệnh để vẫn bảo đảm có đồ thị cơ bản.
+Ở bước hoàn thiện, worker chuẩn hóa tên, loại bỏ node và quan hệ trùng, đồng thời xử lý mâu thuẫn khi cùng một cặp giống - sâu bệnh vừa được nhận diện là kháng vừa là nhiễm. Các thuộc tính bắt buộc của Crop và Variety được bổ sung “Chưa rõ” nếu dữ liệu nguồn không cung cấp. Từ các cạnh HAS_VARIETY và AFFECTED_BY, hệ thống cũng tính lại số giống và số sâu bệnh gắn với từng loài.
+
+[Heading 4] 2.6. Sinh tệp kết quả, hiển thị giao diện và tích hợp Neo4j
+Sau khi xử lý, extension tạo graph_data_raw.json, graph_nodes_edges.json, neo4j_import.cypher, mediawiki_bang_thuoc_tinh_cay_trong.txt và kg_summary.json. Các tệp này lần lượt phục vụ việc kiểm tra kết quả trích xuất, trực quan hóa node - edge, nạp Neo4j, cập nhật bảng so sánh giống trên wiki và theo dõi thống kê hoặc cảnh báo của phiên chạy.
+Hình 3 là giao diện kết quả hiển thị trạng thái hoàn tất, số trang giống đã xử lý, tổng số node và quan hệ, đồng thời phân loại theo từng nhãn node và kiểu quan hệ. Trong lần chạy minh họa với loài Lúa, hệ thống thu thập 84 trang giống, tạo 109 node và 263 quan hệ; kết quả cũng cho biết dữ liệu đã được ghi vào Neo4j (minh họa ở Hình 4).
+Hình 3. Giao diện thống kê kết quả sau khi WikiKGExtractor hoàn tất xử lý
+Dữ liệu có thể được ghi trực tiếp vào Neo4j khi cấu hình kết nối hợp lệ, hoặc người dùng có thể dùng tệp neo4j_import.cypher để nhập thủ công qua Neo4j Browser hoặc Neo4j Aura. Các câu lệnh Cypher sử dụng MERGE và ràng buộc định danh cho Crop, Variety và Pest, nhờ đó có thể chạy lại quá trình nhập mà hạn chế tạo bản ghi trùng.
+Hình 4. Đồ thị tri thức về loài Lúa được trực quan hóa trên Neo4j
+
+[Heading 4] 2.7. Kiểm thử và hoàn thiện
+Quá trình kiểm thử được thực hiện bằng cách chạy extension trên dữ liệu loài Lúa, kiểm tra số trang thu thập được, đối chiếu dữ liệu JSON và kiểm tra đồ thị sau khi nạp vào Neo4j. Các nội dung cần xác nhận gồm sự tồn tại của node Crop, tập hợp Variety, các sâu bệnh liên quan, quan hệ kháng hoặc nhiễm, cũng như tính nhất quán giữa số liệu thống kê trên giao diện và tệp kg_summary.json.
+Bên cạnh kiểm thử chức năng, em kiểm tra các tình huống thiếu Gemini API, thiếu thuộc tính trong trang wiki, lỗi kết nối Neo4j và thời gian xử lý kéo dài. Thiết kế có cơ chế dự phòng bằng luật, thông báo cảnh báo, giới hạn thời gian worker và tệp Cypher để nhập thủ công. Nhờ đó, extension vẫn có thể cung cấp dữ liệu hữu ích trong điều kiện hạ tầng hoặc nguồn dữ liệu chưa hoàn chỉnh.
+Thông qua quá trình thực hiện, em củng cố kiến thức về phát triển extension MediaWiki, phối hợp PHP với Python, tổ chức dữ liệu trung gian, thiết kế đồ thị tri thức và khai thác Neo4j. Kết quả là nền tảng để tiếp tục cải thiện chất lượng trích xuất, bổ sung dữ liệu và phát triển các chức năng tra cứu thông minh cho WikiCrop.
+
+[Heading 2] V. KẾT QUẢ ĐẠT ĐƯỢC
+
+[Heading 3] 1. Xây dựng nguồn dữ liệu tri thức
+Trong quá trình thực tập, em đã xây dựng và chuẩn hóa nguồn dữ liệu tri thức về cây trồng trên nền tảng WikiCrop. Tổng cộng có 247 giống cây thuộc 50 loài khác nhau được tổng hợp, trong đó tập trung chủ yếu vào các giống cây trồng tại khu vực Đồng bằng sông Cửu Long và bổ sung thêm dữ liệu từ một số vùng nông nghiệp khác. Các thông tin về tên loài, tên giống, đặc điểm, thời gian sinh trưởng, năng suất, khả năng kháng hoặc nhiễm sâu bệnh và các đặc tính liên quan được rà soát, chuẩn hóa trước khi cập nhật lên hệ thống.
+Việc tổ chức dữ liệu theo cấu trúc thống nhất giúp nguồn tri thức trên WikiCrop có tính hệ thống hơn, thuận tiện cho việc tra cứu, đối chiếu và tiếp tục xử lý bằng các công cụ tự động. Bên cạnh đó, em đã xây dựng thông tin cho 22 giống đậu nành rau và thực hiện kết nối với hệ thống PlantDB nhằm bổ sung một số thông tin, đặc điểm liên quan của các giống trên WikiCrop.
+
+[Heading 3] 2. Xây dựng extension và đồ thị tri thức
+Em đã thiết kế và phát triển WikiKGExtractor dưới dạng extension cho nền tảng MediaWiki, với mục tiêu tự động thu thập nội dung từ WikiCrop, chuẩn hóa dữ liệu, trích xuất các thực thể và mối quan hệ, sau đó chuyển đổi thành dữ liệu Đồ thị tri thức.
+Extension được xây dựng theo một quy trình gồm các bước: tiếp nhận tên loài cây, thu thập các trang giống liên quan, lưu trữ dữ liệu trung gian, trích xuất thực thể và quan hệ, chuẩn hóa dữ liệu, loại bỏ dữ liệu trùng lặp và sinh ra các tệp kết quả phục vụ cho việc kiểm tra, cập nhật WikiCrop và nạp dữ liệu vào Neo4j.
+Trong quá trình xử lý, hệ thống có khả năng kết hợp giữa phương pháp trích xuất bằng mô hình Gemini và phương pháp trích xuất dựa trên luật. Khi không có khóa API hoặc mô hình không nhận diện được đầy đủ thông tin, hệ thống có cơ chế dự phòng dựa trên infobox và từ khóa, đồng thời giữ giá trị “Chưa rõ” đối với các thuộc tính mà nguồn dữ liệu không cung cấp thay vì tự suy diễn.
+Hình 5. Kết quả thực thi extension WikiKGExtractor và đồ thị tri thức trên Neo4j
+(a) Giao diện extension WikiKGExtractor; (b) Kết quả đồ thị tri thức trên Neo4j
+
+[Heading 3] 3. Xây dựng API WikiLab và chức năng tạo bảng so sánh
+Bên cạnh extension WikiKGExtractor, em đã xây dựng và thử nghiệm API WikiLab nhằm kết nối trực tiếp với WikiCrop để lấy dữ liệu về các giống cây trồng. API có khả năng tự động xử lý dữ liệu, trích xuất các thuộc tính cần thiết và tạo bảng so sánh giữa các giống.
+Kết quả sau khi xử lý được cập nhật ngược lên chính trang WikiCrop đã cung cấp dữ liệu. Chức năng này góp phần tự động hóa quá trình tổng hợp và trình bày thông tin, giúp người dùng thuận tiện hơn trong việc đối chiếu đặc điểm giữa các giống cây trồng.
+
+[Heading 3] 4. Kiểm thử và hoàn thiện hệ thống
+Trong quá trình phát triển, em đã thực hiện kiểm thử extension trên dữ liệu loài Lúa, đối chiếu dữ liệu trung gian dạng JSON, kiểm tra các node, quan hệ và kết quả sau khi nạp vào Neo4j. Đồng thời, hệ thống cũng được kiểm tra trong các trường hợp thiếu Gemini API, thiếu thuộc tính trong trang WikiCrop, lỗi kết nối Neo4j và thời gian xử lý kéo dài.
+Thông qua quá trình kiểm thử, em đã bổ sung các cơ chế dự phòng, cảnh báo, giới hạn thời gian xử lý và phương án nhập dữ liệu thủ công bằng tệp Cypher. Những kết quả này giúp hệ thống có khả năng hoạt động ổn định hơn trong điều kiện nguồn dữ liệu và hạ tầng chưa hoàn toàn đồng nhất.
+Nhìn chung, các kết quả đạt được trong quá trình thực tập đã hình thành được một quy trình tương đối hoàn chỉnh từ thu thập và chuẩn hóa dữ liệu trên WikiCrop → trích xuất thực thể và quan hệ → xây dựng Đồ thị tri thức → lưu trữ và trực quan hóa trên Neo4j → khai thác dữ liệu thông qua API và bảng so sánh. Đây là cơ sở để tiếp tục mở rộng nguồn dữ liệu, cải thiện chất lượng trích xuất và phát triển các chức năng khai thác tri thức về giống cây trồng trong thời gian tiếp theo.
+
+[Heading 1] KẾT QUẢ ĐẬT ĐƯỢC QUA ĐỢT THỰC TẬP
+
+[Heading 3] 1. Những nội dung kiến thức lý thuyết được củng cố
+Qua đợt thực tập, em có cơ hội vận dụng và củng cố các kiến thức chuyên ngành đã được học về lập trình web, PHP, Python, cơ sở dữ liệu và xử lý dữ liệu. Đặc biệt, quá trình xây dựng WikiKGExtractor giúp em hiểu rõ hơn về Đồ thị tri thức (Knowledge Graph), cách xác định thực thể, thuộc tính và mối quan hệ giữa các thực thể.
+Bên cạnh đó, em được củng cố kiến thức về Neo4j và ngôn ngữ Cypher thông qua việc thiết kế node, relationship, nạp và kiểm tra dữ liệu trên hệ thống. Việc kết hợp Gemini với phương pháp trích xuất dựa trên luật cũng giúp em hiểu rõ hơn về việc ứng dụng AI trong xử lý và trích xuất thông tin từ dữ liệu văn bản, đồng thời nâng cao khả năng chuẩn hóa và xử lý dữ liệu thiếu.
+
+[Heading 3] 2. Những kỹ năng thực hành và kinh nghiệm thực tiễn đã tích lũy
+Trong quá trình thực tập, em đã rèn luyện các kỹ năng thu thập, phân tích, chuẩn hóa và xử lý dữ liệu, thực hành lập trình PHP và Python, phát triển extension MediaWiki, xây dựng API và quản lý dữ liệu trên Neo4j. Em cũng được thực hành kiểm thử, debug và xử lý các trường hợp phát sinh như dữ liệu thiếu, lỗi kết nối hoặc thiếu API.
+Bên cạnh kỹ năng chuyên môn, em tích lũy được kinh nghiệm lập kế hoạch, quản lý tiến độ, tìm kiếm tài liệu kỹ thuật và trao đổi với cán bộ hướng dẫn. Qua đó, em nâng cao khả năng tự học, giải quyết vấn đề và hình thành tác phong làm việc chủ động, cẩn thận và có trách nhiệm trong môi trường thực tế.
+
+[Heading 3] 3. Kết quả công việc đã đóng góp cho cơ quan nơi thực tập
+Trong thời gian thực tập, em đã tham gia tổng hợp và chuẩn hóa dữ liệu của 247 giống cây thuộc 50 loài, xây dựng thông tin cho 22 giống đậu nành rau và bổ sung dữ liệu trên WikiCrop. Đồng thời, em đã phát triển extension WikiKGExtractor để tự động thu thập, xử lý và chuyển đổi dữ liệu WikiCrop thành Đồ thị tri thức. Kết quả thử nghiệm với loài Lúa đạt 84 trang giống, 109 node và 263 quan hệ, sau đó được nạp và trực quan hóa trên Neo4j.
+Ngoài ra, em đã xây dựng và thử nghiệm API WikiLab, hỗ trợ lấy dữ liệu từ WikiCrop, tạo bảng so sánh giữa các giống và cập nhật kết quả trở lại hệ thống. Những kết quả này góp phần tự động hóa quá trình xử lý dữ liệu và tạo cơ sở cho việc tiếp tục phát triển các chức năng khai thác tri thức về giống cây trồng.
+
+--- TABLE 1 ---
+Giảng viên hướng dẫn: / ThS. Phan Bích Chung / Cán bộ hướng dẫn: / TS. Trương Xuân Việt / TS. Lưu Tiến Đạo | Sinh viên thực hiện: / Mạch Gia Hân / MSSV: B2207519 – Khóa: 48 / Tại: Trung tâm Công nghệ Phần mềm  / Đại học Cần Thơ (CUSC).
+
+--- TABLE 2 ---
+Cần Thơ, tháng 08 năm 2026 / Sinh viên thực hiện
+
+
+Mạch Gia Hân
+
+--- TABLE 3 ---
+Nội dung  đánh giá | Điểm  / tối đa | Điểm  / chấm
+I. Hình thức trình bày | 1.0 | 
+I.1 Đúng format của khoa (Trang bìa, trang lời cảm ơn, trang đánh giá thực tập của khoa, trang mục lục và các nội dung báo cáo). Sử dụng đúng mã và font tiếng Việt (Unicode Times New Roman, Size 13) | 0.5 | 
+I.2 Trình bày mạch lạc, súc tích, không có lỗi chính tả | 0.5 | 
+II.  Phiếu theo dõi | 6.0 | 
+II.1 Có lịch làm việc đầy đủ cho 8 tuần | 1.0 | 
+II.3 Hoàn thành tốt kế hoạch công tác ghi trong lịch làm việc.  / Cách tính điểm = (Điểm cộng của cán bộ hướng dẫn/100) x 5 | 5.0 | 
+III. Nội dung thực tập (quyển báo cáo) | 3.0 | 
+III.1 Có được sự hiểu biết tốt về cơ quan nơi thực tập | 0.5 | 
+III.2 Phương pháp thực hiện phù hợp với nội dung công việc được giao | 0.5 | 
+III.3 Kết quả củng cố lý thuyết | 0.5 | 
+III.4 Kết quả rèn luyện kỹ năng thực hành | 0.5 | 
+III.5 Kinh nghiệm thực tiễn thu nhận được | 0.5 | 
+III.6 Kết quả công việc có đóng góp cho cơ quan nơi thực tập | 0.5 | 
+TỔNG CỘNG | 10 | 
+Điểm trừ |  | 
+Điểm còn lại |  | 
+
+--- TABLE 4 ---
+Tuần | Nội dung công việc được giao / (phù hợp với đề cương) | Số buổi hoặc giờ  sinh viên làm việc tại cơ quan trong 1 tuần (phải >=6 buổi tương đương 24 giờ)
+1 / Từ 18/05 đến 23/05 | Làm quen với môi trường làm việc và nền tảng WikiCrop; tìm hiểu cấu trúc website, cách tổ chức bài viết và dữ liệu về các loài, giống cây trồng. / Khảo sát cấu trúc các trang loài, trang giống và các trường thông tin được sử dụng trên WikiCrop. | 10 buổi
+2 / Từ 25/05 đến 30/05 | - Tìm hiểu, tổng hợp và chuẩn hóa thông tin về các loài, giống cây trồng, tập trung vào khu vực Đồng bằng sông Cửu Long. / - Cập nhật và bổ sung dữ liệu lên WikiCrop; thống nhất tên gọi và các thông tin đặc điểm của từng loài, giống cây trồng. | 10 buổi
+3 / Từ 01/06 đến 06/06 | - Tìm hiểu phương pháp biểu diễn dữ liệu bằng Đồ thị tri thức (Knowledge Graph) và định hướng áp dụng cho dữ liệu cây trồng trên WikiCrop. / - Phân tích mối quan hệ giữa loài, giống và sâu bệnh; thiết kế thử lược đồ Knowledge Graph và xác định hướng xây dựng extension. | 10 buổi
+4 / Từ 08/06 đến 13/06 | - Phân tích yêu cầu và thiết kế kiến trúc extension WikiKGExtractor trên nền tảng MediaWiki. / - Xác định các thực thể, thuộc tính và mối quan hệ cần trích xuất từ nội dung WikiCrop, đồng thời xây dựng cấu trúc xử lý dữ liệu của extension. | 10 buổi
+5 / Từ 15/06 đến 20/06 | - Nghiên cứu phương thức kết nối và đồng bộ dữ liệu giữa PlantDB và WikiCrop. / - Tích hợp thông tin của 22 giống đậu nành rau từ PlantDB sang WikiCrop; kiểm tra, đối chiếu và chuẩn hóa dữ liệu sau khi tích hợp. | 10 buổi
+6 / Từ 22/06 đến 27/06 | - Khởi tạo và phát triển các thành phần chính của extension WikiKGExtractor. / - Xây dựng chức năng thu thập nội dung từ các trang loài và trang giống trên WikiCrop, tổ chức dữ liệu phục vụ quá trình trích xuất. | 10 buổi
+7 / Từ 29/06 đến 04/07 | - Phát triển chức năng phân tích và trích xuất thông tin từ dữ liệu WikiCrop. / - Chuẩn hóa dữ liệu và xác định các thực thể, thuộc tính, mối quan hệ giữa loài, giống cây trồng và sâu bệnh. | 10 buổi
+8 / Từ 06/07 đến 11/07 | - Hoàn thiện quy trình xử lý dữ liệu của WikiKGExtractor, từ thu thập, trích xuất đến chuẩn hóa dữ liệu. / - Chuyển đổi dữ liệu trích xuất sang cấu trúc phù hợp với Knowledge Graph và chuẩn bị dữ liệu phục vụ kiểm thử. | 10 buổi
+9 / Từ 13/07 đến 18/07 | - Kiểm thử extension WikiKGExtractor trên các bài viết về loài và giống cây trồng trên WikiCrop. / - Đối chiếu kết quả trích xuất, phát hiện và xử lý các trường hợp thiếu dữ liệu, sai định dạng hoặc không đồng nhất giữa các bài viết. | 10 buổi
+10 / Từ 20/07 đến 25/07 | - Xây dựng và thử nghiệm API WikiLab để kết nối và khai thác dữ liệu từ WikiCrop thông qua extension WikiKGExtractor. / - Xử lý dữ liệu trả về và xây dựng bảng so sánh thông tin giữa các giống cây trồng phục vụ minh họa kết quả trích xuất. | 10 buổi
+11 / Từ 27/07 đến 01/08 | - Tích hợp chức năng xây dựng Knowledge Graph vào quy trình xử lý của WikiKGExtractor. / - Nghiên cứu và thực hiện lưu trữ dữ liệu trên Neo4j, kiểm tra việc tạo các node và relationship từ dữ liệu được trích xuất từ WikiCrop. | 10 buổi
+12 / Từ 03/08 đến 08/08 | - Hoàn thiện extension WikiKGExtractor, kiểm thử toàn bộ quy trình trích xuất và xây dựng Knowledge Graph từ dữ liệu WikiCrop. / - Tổng hợp kết quả thực hiện, hoàn thiện tài liệu kỹ thuật, viết và hoàn chỉnh báo cáo thực tập. | 10 buổi
+
+--- TABLE 5 ---
+Xác nhận của cơ quan |  | Cần Thơ, ngày......tháng.......năm 2026
+Thủ trưởng | Sinh viên | Cán bộ hướng dẫn
+(Ký tên, đóng dấu) | (Ký tên và ghi họ tên) | (Ký tên và ghi họ tên)
+
+--- TABLE 6 ---
+Loại node | Ý nghĩa | Thuộc tính
+Crop | Đại diện cho một loài cây trồng; là node cha của các giống. | id, scientific_name, kingdom, family, genus, description, variety_count, pest_count
+Variety | Đại diện cho một giống cụ thể thuộc loài cây. | id, growth_duration, plant_height, yield_amount, characteristics, pest_resistance, crossbred_from, page_title
+Pest | Đại diện cho sâu bệnh được đề cập trong dữ liệu nguồn. | id và các thông tin mô tả được trích xuất khi có dữ liệu
+
+--- TABLE 7 ---
+Node nguồn | Quan hệ | Node đích | Ý nghĩa
+Crop | HAS_VARIETY | Variety | Xác định một giống thuộc loài cây nào.
+Variety | RESISTANT_TO | Pest | Cho biết giống có khả năng kháng sâu bệnh; có thể kèm thuộc tính level.
+Variety | SUSCEPTIBLE_TO | Pest | Cho biết giống có khả năng nhiễm hoặc mẫn cảm với sâu bệnh; có thể kèm level.
+Crop | AFFECTED_BY | Pest | Cho biết sâu bệnh có ảnh hưởng đến loài cây nói chung.
+
+--- TABLE 8 ---
+ | 
+(a) | (b)

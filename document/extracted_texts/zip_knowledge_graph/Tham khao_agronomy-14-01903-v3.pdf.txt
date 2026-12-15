@@ -1,0 +1,1443 @@
+=== PAGE 1 ===
+Citation: Lu, J.; Yang, W.; He, L.;
+Feng, Q.; Zhang, T.; Yang, S. A
+Method for Extracting Fine‑Grained
+Knowledge of the Wheat Production
+Chain. Agronomy 2024, 14, 1903.
+https://doi.org/10.3390/agronomy
+14091903
+Academic Editor: Paul Kwan
+Received: 6 July 2024
+Revised: 14 August 2024
+Accepted: 20 August 2024
+Published: 25 August 2024
+Copyright:
+© 2024 by the authors.
+Licensee MDPI, Basel, Switzerland.
+This article is an open access article
+distributed
+under
+the
+terms
+and
+conditions of the Creative Commons
+Attribution (CC BY) license (https://
+creativecommons.org/licenses/by/
+4.0/).
+agronomy
+Article
+A Method for Extracting Fine‑Grained Knowledge of the Wheat
+Production Chain
+Jing Lu 1, Wanxia Yang 1,*
+, Liang He 2,3,4
+, Quan Feng 1, Tingwei Zhang 5 and Seng Yang 1
+1
+Mechanical and Electrical Engineering College, Gansu Agricultural University, Lanzhou 730070, China;
+luj@st.gsau.edu.cn (J.L.); fquan@sina.com (Q.F.); yangsen@gsau.edu.cn (S.Y.)
+2
+Department of Electronic Engineering, Tsinghua University, Beijing 100084, China; heliang@tsinghua.edu.cn
+3
+Laboratory of Signal Detection and Processing, Xinjiang University, Urumqi 830017, China
+4
+China College of Computer Science and Technology, Xinjiang University, Urumqi 830017, China
+5
+Collage of Plant Protection, Gansu Agricultural University, Lanzhou 730070, China; zhangtw@gsau.edu.cn
+*
+Correspondence: yangwanxia@gsau.edu.cn
+Abstract: The knowledge within wheat production chain data has multiple levels and complex se‑
+mantic relationships, making it difficult to extract knowledge from them. Therefore, this paper pro‑
+poses a fine‑grained knowledge extraction method for the wheat production chain based on ontol‑
+ogy. For the first time, the conceptual layers of ploughing, planting, managing, and harvesting were
+defined around the main agricultural activities of the wheat production chain. Based on this, the en‑
+tities, relationships, and attributes in the conceptual layers were defined at a fine‑grained level, and
+a spatial–temporal association pattern layer with four conceptual layers, twenty‑eight entities, and
+forty‑two relationships was constructed. Then, based on the characteristics of the self‑constructed
+dataset, the Word2vec‑BiLSTM‑CRF model was designed for extracting the knowledge within it,
+i.e., the entity–relationship–attribute model and the Word2vec‑BiLSTM‑CRF model in this paper
+were compared with the four SOTA models. The results show that the accuracy and F1 value im‑
+proved by 8.44% and 8.89%, respectively, compared with the BiLSTM‑CRF model. Furthermore, the
+entities of the pest and disease dataset were divided into two different granularities for the com‑
+parison experiment; the results show that for entities with “disease names” and “pest names”, the
+recognition accuracy at the fine‑grained level is improved by 32.71% and 31.58%, respectively, com‑
+pared to the coarse‑grained level, and the recognition performance of various fine‑grained entities
+has been improved.
+Keywords: knowledge graph; ontology; fine grained; knowledge extraction
+1. Introduction
+In the era of agriculture informatization, agricultural knowledge has become a key el‑
+ement in modern agricultural science, precision operations, and production’s quantitative
+decision‑making. The information service of agriculture no longer remains at the level
+of data but is transformed into the demand for knowledge. Although the development
+of big data, the Internet of Things, and other technologies has provided new space for
+the transformation of agricultural information services, these source data are unprocessed
+data that cannot be used directly and effectively. The construction of a knowledge graph
+can extract knowledge from fragmented, uncorrelated, and heterogeneous data from mul‑
+tiple sources, organize knowledge in the form of the “entity–relation–entity” triplet, and
+make it explicit. Therefore, in the face of a large amount of agricultural data covering the
+wheat “ploughing”, “planting”, “managing”, and “harvesting” production chain—which
+involves multi‑dimensional information and knowledge such as climate, agronomy, and
+field management—using knowledge graph construction technology to deeply mine the
+valuable information hidden therein, extract the knowledge from it, form a semantic knowl‑
+edge base, and apply it in a timely manner to agricultural production is crucial. Moreover,
+Agronomy 2024, 14, 1903. https://doi.org/10.3390/agronomy14091903
+https://www.mdpi.com/journal/agronomy
+
+=== PAGE 2 ===
+Agronomy 2024, 14, 1903
+2 of 16
+there are few research results on the construction of knowledge graphs for the fine‑grained
+production chains of crops. Therefore, this paper proposes an ontology‑based agricultural
+knowledge graph construction method, which defines the wheat production chain ontol‑
+ogy system at a fine‑grained level—and constructs its schema layer on this basis—in order
+to effectively solve the difficult problem of knowledge extraction with many conceptual
+levels and complex relationships in the crop production chain.
+2. Related Research
+In recent years, knowledge graphs have been well‑used in various fields. For exam‑
+ple, the disease dictionary in the medical field [1], the military intelligence question and
+answer system [2], the financial knowledge graph [3], and so on. Similarly, the research
+on knowledge extraction and graph construction in the field of agriculture have also at‑
+tracted much attention and achieved certain results. For example, Chang et al. [4] con‑
+structed an agricultural ontology system based on the Chinese Agricultural Thesaurus [5]
+and further standardized the relationship between words [6–8]. Liu et al. [8] constructed
+and visualized a knowledge graph of cotton pests and diseases. Based on the constructed
+citrus fertilizer and water knowledge graph, information technology was used to realize
+citrus precise fertilization, drainage detection, and disease control [9]. As far as models
+for knowledge extraction are concerned, deep learning models based on neural networks
+have become mainstream, such as the BiLSTM‑CRF model, which became one of the first
+classical models for knowledge extraction and is widely used in various fields [10]. The
+subsequent models are mostly improved on this model, such as the introduction of pre‑
+trained models such as Word2vec and BERT [11–13], or the combination of the attention
+mechanism. Some research results show that the Word2vec‑BiLSTM‑CRF model is more
+suitable for small‑scale datasets than the BERT‑BiLSTM‑CRF model [14], which is the main
+reason why this model is chosen for knowledge extraction on self‑constructed datasets in
+this paper [15].
+Ontology‑based knowledge extraction and graph construction have achieved many
+results in the field of agriculture [16]. However, after analysis, it can be concluded that
+the granularity of ontology system definitions in existing results is relatively coarse and
+simple, which leads to the extracted knowledge not being comprehensive and detailed
+enough, and this is difficult to use in practical scenarios. For example, the authors of [17]
+simply defined the names of cotton pests and diseases and the areas where they occurred
+and did not elaborate on the properties of the pests themselves, making results difficult to
+implement. Although in [18], the authors classified the entity types of varieties in a more
+detailed way, some key factors were missing in the relationship definition, which caused
+the correlation to be missing and the knowledge chain to not be tight enough. Therefore,
+this paper proposes a fine‑grained knowledge extraction method for the wheat production
+chain and constructs a corresponding ontology system.
+The construction process of the fine‑grained wheat production chain knowledge graph
+in this paper is shown in Figure 1, which is mainly divided into two parts: the schema
+layer and the data layer. The schema layer is constructed using ontology theory, which
+mainly defines the conceptual framework of the wheat production chain and normatively
+expresses the knowledge relations and attributes in it. The second part is the data layer
+construction, which involves designing a model to extract triplet knowledge from various
+types of data to instantiate the data layer. Finally, triplet knowledge is imported into the
+Neo4j graph database for visualization. The main contributions of this paper’s work can
+be summarized in the following three points:
+
+=== PAGE 3 ===
+Agronomy 2024, 14, 1903
+3 of 16
+Concept of wheat 
+production chain
+Entity of wheat 
+production chain
+Wheat production 
+chain attributes
+conceptual 
+relationship
+Entity-
+Relationship
+attribute-of
+Model layer 
+of wheat 
+production 
+chain
+top-
+down
+Solid modeling
+Relationship Modeling
+Pattern Layer
+ construction
+structured data
+Semi-structured data
+unstructured data
+Wheat Production Chain 
+Information Annotation 
+Corpus
+Entity, Relationship, 
+and Attribute 
+Extraction
+Word2vec-BiLSTM-CRF
+Knowledge 
+fusion
+Knowledge 
+Storage
+bottom-
+up
+Data 
+Annotations
+Agricultural 
+professional 
+website
+Neo4j
+Visualization
+Data layer 
+construction
+BIO
+ 
+Figure 1. Flow of knowledge graph construction for fine‑grained wheat production chain. (Blue
+circles represent properties and orange circles represent entities).
+(1) For the first time, a fine‑grained ontology‑based wheat production chain schema
+layer was constructed, which provides a specialized and detailed delineation of the entity
+categories and relationships of the wheat production chain, culminating in a schema layer
+with four conceptual layers, twenty‑eight entities (with attributes), and forty‑two relation‑
+ships;
+(2) A corpus of wheat production chain data was constructed for the first time. Guided
+by the defined schema layer, wheat production chain data were acquired from agricultural
+websites and other sources, and after pre‑processing the acquired semi‑structured and un‑
+structured data, a corpus of wheat production chain data with 5356 samples was formed
+to provide a database for further knowledge extraction and graph construction;
+(3) A Word2vec‑BiLSTM‑CRF model was designed to extract entities and attributes
+from the constructed dataset, and experiments were designed to validate the effectiveness
+of the model on both public and self‑constructed datasets. Further, the design experiment
+focuses on verifying the accuracy of extracted knowledge at the fine‑grained ontology def‑
+inition, and in terms of “disease name” and “pest name”, compared with coarse‑grained,
+the accuracy at the fine‑grained level is improved by 32.71% and 31.58%, respectively.
+3. Construction of Production Chain Schema Layers
+First of all, referring to the “Chinese Agricultural Thesaurus” and the “Special Classifi‑
+cation for Agriculture” professional books, we obtained the authoritative agricultural ter‑
+minology. Based on the recommendations of agricultural experts, we divided the wheat
+production chain into four segments, namely, “ploughing”, “planting”, “managing” and
+“harvesting”, and finely defined the entities, relationships, and attributes in each segment.
+Then, the top‑down domain ontology knowledge representation method was used to con‑
+struct the production chain model layer, and the construction process is shown in Figure 2,
+with the main contents detailed as follows.
+
+=== PAGE 4 ===
+Agronomy 2024, 14, 1903
+4 of 16
+Determine the scope of the wheat 
+production chain ontology
+Agricultural terminology 
+based on specialized books
+Defining Farming and 
+Harvesting as the Core 
+Conceptual Layer
+Defining core entities
+Define core attributes
+Complete ontology layer 
+definition
+Ontology update and 
+assessment
+Correction Evolution
+Organize logical structure
+Understand agricultural 
+knowledge and classify 
+according to standards
+Data updates
+Land Preparation 
+Technology 
+Disease
+Insect Pest
+Harvesting Techniques
+weed
+Unit Weight
+Pathogenic Bacteria
+Precipitation
+Crude Starch
+Planting
+Assortment
+Sowing Technology 
+Quality
+Subject
+Another Name
+Grass Damage Name
+Figure 2. Flowchart of ontology construction.
+3.1. Production Chain Schema Layer Construction
+3.1.1. Entity and Attribute Definitions
+The definition of the wheat production chain entities in this paper is centered on the
+specific agricultural activities involved in the four links of the “ploughing”, “planting”,
+“managing”, and “harvesting” of wheat, which is fully compatible with the agricultural
+production practice. The division of entities in each link is specifically shown in Figure 3a;
+the screenshot of the protégé part is shown in Figure 3b. Due to the diversity of entities,
+relationships, and attributes in the field of agriculture, the entities in Figure 3a also re‑
+late to agricultural machinery, tools, and supplies. In order to distinguish entities at a
+fine‑grained level, their attributes are further subdivided into data attributes and object
+attributes [19]. For example, the “Agricultural Machinery” entity contains specific numer‑
+ical attributes such as a sowing row spacing of 10.21 cm and depth of 15 cm. The “Pests,
+Diseases, and Weeds” entity contains object attributes such as name, pathogen, alias, and
+harm. Because the production chain involves more entity attributes, this paper only selects
+the definition of pest and disease attributes as a sample, as shown in Table 1. As can be
+seen from Table 1, this paper defines the entities and attributes of the wheat production
+chain in detail, and its granularity reaches four layers.
+wheat
+Agricultural 
+Machinery
+Agricultural 
+Tools
+Region Type
+Climate
+Growth Cycle
+Fertilizer
+ploughing 
+planting
+managing
+harvesting
+Farmland
+Land Preparation
+Assortment
+Seed Selection
+Sowing
+Quality
+Irrigation
+Seedling 
+Management
+Disease
+Pest Infestation
+Grass Damage
+Pesticide
+Harvesting
+Storage
+Processed
+Selling
+Yield
+ 
+(a) 
+Figure 3. Cont.
+
+=== PAGE 5 ===
+Agronomy 2024, 14, 1903
+5 of 16
+ 
+(b) 
+Figure 3. (a) Classification of entity types in the wheat production chain. (b) Screenshot of protégé
+part. ((b) in Figure 3 is the ontology diagram example drawn by protege software version 5.5.0. The
+first layer is wheat, the second layer is wheat‑related entities, and the third layer is the attributes
+separated by one of the entities).
+Table 1. Definition of pest and disease attributes.
+Entity Category
+Attribute
+Attribute Value Instance
+<Entity, Attribute, Attribute Value> Example
+Wheat
+Diseases and
+Pests
+Disease Name
+Wheat Take‑all
+<Disease, disease name, Wheat take‑all>
+Pest Name
+Wheat Midge
+<Pest damage, pest name, Wheat midge>
+Alternative Name
+Wheat Rhizoid Blotch
+<Wheat take‑all, alternative name, Wheat rhizoid blotch>
+Harmful Parts
+Heart Lobe
+<Wheat take‑all, harmful parts, heart leaves>
+Symptoms
+Involution
+<Wheat take‑all, symptoms, involution>
+Parasitic Mode
+Host Rhizome
+<Wheat take‑all, parasitic mode, Host rhizome>
+Disease Conditions
+Loose Soil
+<Wheat take‑all, disease conditions, loose soil>
+Living Habits
+Alkaline‑loving Soil
+<Wheat midge, living habits, Alkaline‑loving soil>
+Distribution Area
+Sichuan
+<Wheat take‑all, distribution, Sichuan>
+Etiology
+Wheat Take‑all Pathogen
+<Wheat take‑all, etiology, Wheat take‑all pathogen>
+Subject
+Insects
+<Wheat take‑all, subject, the insect class>
+3.1.2. Entity and Relationship Definitions Results
+In order to better clarify the entities and their relationships in the wheat production
+chain, the relationships between entities are divided into intra‑layer and inter‑layer rela‑
+tionships in this paper, where intra‑layer has inheritance and instantiation relationships,
+inter‑layer has containment and concomitant relationships, and entities and attributes have
+association relationships. Some of the entities and relationships in this paper are defined
+as shown in Table 2. From Tables 1 and 2, it can be seen that although the entities and
+relationships of the wheat production chain are multi‑layered and complex, the defini‑
+tions of entities, relationships, and attributes using the method in this paper are clear and
+professional.
+A spatio‑temporally linked wheat production chain pattern layer was constructed,
+which contained four conceptual layers, twenty‑eight entities, and forty‑two relationships,
+which is shown in Figure 4. It can be seen that the schema layer covers the full range of
+elements involved in the agricultural activities of the wheat production chain.
+
+=== PAGE 6 ===
+Agronomy 2024, 14, 1903
+6 of 16
+Table 2. Entity and relationship category details.
+Entity Category
+Relationship Category
+Entity–Relationship Example
+Agricultural Machinery
+Application
+<Agricultural Machinery, application, land preparation technology>
+Fertilizer
+Commonly used
+<Crops, commonly used, fertilizers>
+Prevention and control
+<Fertilizer, prevention and control, diseases/pests>
+Farmland
+Planting
+<Crops, planting, farmland>
+Located in
+<Farmland, located in, region>
+Sowing Techniques
+Sowing
+<Sowing Technology, sowing, Crops>
+Variety
+Belong to
+<Quality, belong to, variety>
+Resistance
+<Variety, resistance, disease>
+Disease
+Harm
+<Diseases, harm, crops>
+Pest Infestation
+Harm
+<Pests, harm, crops>
+Agricultural Tools
+Application
+<Agricultural Tools, application, pesticides/fertilizers>
+Region
+Distribution
+<Region, distribution, Variety>
+Seedling Management
+Operation
+<Seedling Management, operation, crops>
+Climate
+Influence
+<Climate, influence, growth cycle>
+About
+<Climate, about, region type>
+Land 
+Preparation 
+Techniques
+Sowing 
+Technology
+Harvesting 
+Technology
+Agrochemical
+Farmland
+Assortment
+plant Diseases 
+and Insect 
+Pests
+Plant Disease
+Pest Infestation
+Grass 
+Damage
+Storage 
+Technology
+Irrigation 
+Technology
+Seed Selection 
+Technique
+ploughing
+planting
+management
+harvest
+Quality
+Wheat
+endanger
+harvest
+hoard
+ 
+applicable
+Fertilizer
+applicable
+sowing
+prevent and cure
+belong to
+Growth 
+Cycle
+Prevention and control period
+affect
+grow
+prevent and cure
+Agricultural 
+Tools
+applicable
+exist
+Yield
+nutrient composition
+top and bottom positions
+belong to
+susceptibility to
+Agricultural 
+Machinery
+applicable
+applicable
+applicable
+applicable
+Region 
+Type
+be located at
+distributions
+appropriate for
+capability to resist
+outputs
+Selection basis
+Climactic
+distributions
+prone to
+affect
+factor
+incite
+Climate 
+Type
+exist
+including
+desirable
+factor
+factor
+spraying
+Selection basis
+common
+factor
+Processed
+Selling
+applicable
+option
+Seedling 
+Management
+operation
+affect
+in relation to
+Cultivation points
+ 
+Figure 4. Wheat production chain pattern layer.
+4. Construction of the Data Layer
+DataSet Construction
+The data in this paper come from three main sources, firstly, encyclopedic websites
+such as Agricultural Encyclopedia and Wikipedia. Most of the data were obtained from
+the China Agricultural Information Network (CAIN) (http://www.agri.cn/, accessed on 15
+February 2023); the Seed Industry Business Network (SIBN) (https://www.chinaseed114
+.com, accessed on 15 February 2023); the China Crop Germplasm Information Network
+(CCPIN) (https://www.cgris.net/, accessed on 15 February 2023); China’s Agricultural Sci‑
+ence Data Center (CASDC) (http://region.agridata.cn/, accessed on 15 February 2023); and
+other professional and authoritative agricultural websites; these provide a wide range of
+data covering the production chain, such as wheat diseases and pests. In addition, data
+from specialized books such as “The Crop Disease and Pests in China” are also included.
+Most of the data obtained in the above three ways are mainly in unstructured and semi‑
+structured structures, and the data are pre‑processed by writing programs for cleaning,
+
+=== PAGE 7 ===
+Agronomy 2024, 14, 1903
+7 of 16
+noise reduction, and de‑redundancy, which lays the foundation for the next step of data
+annotation.
+Data annotation is one of the necessary steps before automatically extracting knowl‑
+edge using deep learning methods, which mainly defines different labels for the text‑based
+data and then adopts suitable annotation methods to annotate the entities; this provides
+data for the training of the model and helps the model to accurately recognize entities and
+relationships. Currently, there are three commonly used data annotation methods, BIO,
+BIOES, and BMES. By experimentally comparing the three methods on the same model,
+BIO is identified as a suitable annotation method for the dataset in this paper. Because
+the data volume of the wheat production chain is so large, in this paper, the pest and dis‑
+ease data were selected for the experiments of named entity recognition. The wheat pest
+and disease corpus used for the experiment after annotation and manual calibration has
+312 samples, 100,875 characters, 13 entity categories, and a total of 13,610 entities, as shown
+in Table 3.
+Table 3. Experimental dataset.
+Entity Type
+Number
+Entity Type
+Number
+Disease Names
+254
+Parasitic Mode
+246
+Pest Names
+247
+Disease Conditions
+662
+Prevention and Control Methods
+1337
+Living Habits
+246
+Etiology
+1786
+Distribution Area
+925
+Transmission Routes
+212
+Subject
+459
+Harmful Parts
+1479
+Alternative Name
+332
+Symptoms
+2016
+Total
+13,610
+5. Knowledge Extraction and Discussion
+Currently, knowledge extraction mainly consists of two segments named entity recog‑
+nition and relationship extraction. Due to the complex semantic relationships of agricul‑
+tural text‑based data, the neural network‑based deep learning model is constructed to rec‑
+ognize the entities in wheat pest and disease datasets and further extracts the relationships
+based on rules.
+5.1. Named Entity Recognition Model Construction
+In this paper, a deep learning model based on a pre‑trained language model
+(Word2Vec) combined with a bidirectional long short‑term memory model (BiLSTM) and
+a conditional random field (CRF) (shown in Figure 5) is constructed for the named entity
+recognition. In this model, Word2Vec is used to generate word vectors and is pre‑trained
+to better capture the semantic and syntactic relationships between words, which in turn
+increases the semantic understanding ability of the model. A bidirectional network of BiL‑
+STM layers in the time dimension comprehensively captures the contextual information of
+the input sequence. The CRF mainly annotates the sequence data to better differentiate the
+interdependencies between the labels and adopts the Viterbi algorithm for global optimiza‑
+tion of the whole sequence to obtain the optimal labeled sequence. For example, in the case
+of “Total Erosion Disease of Wheat, also known as Standing Blight”, if X = {x1,x2,……xn}
+denotes the text sequence of input CRF and Y = {y1,y2,……yn} denotes the corresponding
+output label sequence, then the score of the input sequence X on the corresponding pre‑
+dicted sequence Y is score (X, Y), which is calculated as the following (1):
+score(X, Y) = ∑
+n
+i=1 Ayi−1,yi + ∑
+n
+i=1 Pi,yi
+(1)
+where formula Pi,yi—the ith word is predicted to be the score of labels yi; Ayi−1,yi—label
+yi−1 transfers the fraction of label yi.
+
+=== PAGE 8 ===
+Agronomy 2024, 14, 1903
+8 of 16
+ 
+W(t-2)
+W(t-1)
+W(t+1)
+W(t+2)
+LSTM
+LSTM
+LSTM
+LSTM
+LSTM
+LSTM
+LST
+M
+LSTM
+CRF
+INPUT
+One-hot
+Word2vec
+BiLSTM
+CRF
+SUM
+HIDDEN
+W(t)（Take-all disease）
+OUTPUT
+W
+W’
+Wheat take all disease also known as stem blight
+ Wheat（）also known as Fusarium wilt disease
+小
+麦
+全
+蚀
+病
+又
+称
+立
+枯
+病
+……
+B-Dis
+……
+I-Dis
+……
+I-Dis
+……
+O
+……
+I-Alt
+……
+I-Dis
+……
+I-Dis
+……
+O
+……
+B-Alt
+……
+I-Alt
+Figure 5. Structure of Word2vec‑BiLSTM‑CRF model (Dis and Alt are abbreviations of the follow‑
+ing labels: Dis—disease name; Alt—alternative name. The definition of “小麦全蚀病又称立枯病” is
+“Wheat take‑all, also known as standing blight”).
+The conditional probability of the predicted labeling sequence Y is P (Y/X), calculated
+as in Equation (2):
+P(Y/X) =
+escore(X,Y)
+∑∼
+Y∈YX
+escore(X,
+∼
+Y)
+(2)
+where formula
+∼
+Y—real labeling sequences;
+YX—all possible labels;
+score(X, Y)—score for correct path prediction;
+score(X,
+∼
+Y)—score for a particular path among all paths.
+The highest scoring label sequence Y∗is used as the final labeling result of the model
+using Equation (3).
+Y∗= argmaxscore(X,
+∼
+Y)
+(3)
+5.2. Experiments and Analysis of Results
+In order to make the constructed model more suitable for the data characteristics of
+this paper and accurately recognize the entities defined in the schema layer, the effect of
+the annotation method on the model performance is firstly explored. Secondly, the main
+hyperparameters of the model are experimentally determined. On this basis, the perfor‑
+mance of different models on this experimental dataset is compared, and then, the optimal
+model that is more suitable for the data in this paper is identified. Finally, experiments are
+designed to verify the extent to which the construction of the fine‑grained ontology system
+in this paper improves the accuracy of entity recognition [20].
+The evaluation metrics of the model recognition effect are chosen as Precision (P),
+Recall (R), and the F1 value, which are commonly used in the entity recognition task, and
+the calculation of each metric is shown in (4), (5), and (6). In addition, since the division
+of the dataset has a certain impact on the performance of the entity recognition model,
+
+=== PAGE 9 ===
+Agronomy 2024, 14, 1903
+9 of 16
+this paper adopts cross‑validation to divide the experimental dataset into a training set,
+validation set, and test set with a ratio of 6:2:2.
+P = number of wheat diseases and pest entities correctly identified
+number of wheat diseases and pest entities identified
+× 100%
+(4)
+R = number of wheat diseases and pest entities correctly identified
+Total number of wheat diseases and pests entities
+× 100%
+(5)
+F1 = 2 × P × R
+P + R
+(6)
+5.2.1. Impact of Different Annotation Methods on Model Performance
+On the dataset constructed in this paper, experiments were conducted to compare
+the effects of three annotation methods, BIO, BIOES, and BMES, on the performance of
+the Word2vec‑BiLSTM‑CRF model for named entity recognition, and the results of the
+experiments are shown in Table 4. The specific meanings of the three annotation methods
+are as follows: B in the BIO and BIOES annotations stands for the beginning of an entity;
+I stand for the inside of an entity; O stands for characters other than entities; E in the
+BIOES annotation represents the end of the entity; and S denotes a single character as
+an entity. M in the BMES represents the interior of the entity, and the E represents the
+end of the entity. The specific labeling forms of the three labeling methods are shown in
+Figure 6. As can be seen from Table 4, compared with the other two annotation methods,
+the F1 value of the BIOES annotation method is slightly reduced, which means that BIOES
+cannot correctly deal with nested entities, leading to missing annotations; for the samples
+of entities with missing annotations, they will be processed as negative samples by the
+model, which ultimately leads to a higher number of negative samples and affects the
+recognition effect. The BMES annotation method is better than the other two methods
+in terms of both accuracy and the F1 value, but due to the large number of labels in this
+method, the labeling efficiency is low and not as simple as the BIO method. Therefore, in
+this paper, the BIO annotation method is used to annotate the wheat pest and disease data.
+小
+麦
+全
+蚀
+病
+又
+称
+立
+枯
+病
+，
+全
+蚀
+病
+菌
+土
+壤
+寄
+……
+B-Dis
+……
+I-Dis
+……
+I-Dis
+……
+O
+……
+I-Alt
+居
+菌
+，
+病
+叶
+矮
+……
+O
+小
+……
+I-Dis
+……
+I-Dis
+……
+O
+……
+B-Alt
+……
+I-Alt
+……
+O
+……
+B-Eti
+……
+I-Eti
+……
+I-Eti
+……
+I-Eti
+……
+I-Eti
+……
+I-Eti
+……
+I-Eti
+……
+I-Eti
+……
+I-Eti
+……
+O
+……
+O
+……
+B-Sym
+……
+I-Sym
+(Wheat take-all，alternative name，Wheat rhizoid blotch)
+(Wheat take-all，pathogens，Gaeumannomyces rolfsii soil parasites)
+(Wheat take-all，Symptoms，short and small)
+(a) 
+小
+麦
+全
+蚀
+病
+又
+称
+立
+枯
+病
+，
+全
+蚀
+病
+菌
+土
+壤
+寄
+……
+B-Dis
+……
+M-Dis
+……
+M-Dis
+……
+O
+……
+M-Alt
+居
+菌
+，
+病
+叶
+矮
+……
+O
+小
+……
+M-Dis
+……
+E-Dis
+……
+O
+……
+B-Alt
+……
+E-Alt
+……
+O
+……
+B-Eit
+……
+M-Eit
+……
+M-Eit
+……
+M-Eit
+……
+M-Eit
+……
+M-Eit
+……
+M-Eit
+……
+M-Eit
+……
+E-Eit
+……
+O
+……
+S-Har
+……
+B-Sym
+……
+I-Sym
+(Wheat take-all，alternative name，Wheat rhizoid blotch)
+(Wheat take-all，pathogens，Gaeumannomyces rolfsii soil parasites)
+(Wheat take-all，Symptoms，short and small)
+(b) 
+Figure 6. Cont.
+
+=== PAGE 10 ===
+Agronomy 2024, 14, 1903
+10 of 16
+小
+麦
+全
+蚀
+病
+又
+称
+立
+枯
+病
+，
+全
+蚀
+病
+菌
+土
+壤
+寄
+……
+B-Dis
+……
+I-Dis
+……
+I-Dis
+……
+O
+……
+I-Alt
+居
+菌
+，
+病
+叶
+矮
+……
+O
+小
+……
+I-Dis
+……
+E-Dis
+……
+O
+……
+B-Alt
+……
+E-Alt
+……
+O
+……
+B-Eti
+……
+I-Eti
+……
+I-Eti
+……
+I-Eti
+……
+I-Eti
+……
+I-Eti
+……
+I-Eti
+……
+I-Eti
+……
+E-Eti
+……
+O
+……
+S-Har
+……
+B-Sym
+……
+I-Sym
+(Wheat take-all，alternative name，Wheat rhizoid blotch)
+(Wheat take-all，pathogens，Gaeumannomyces rolfsii soil parasites)
+(Wheat take-all，Symptoms，short and small)
+(c) 
+Figure 6. Example of annotation, Dis, Alt, Eit, Har, and Sym are the abbreviations of the labels:
+(a) example of BIO annotation; (b) example of BMES annotation; (c) example of BIOES annotation.
+(Dis—disease name; Alt—alternative name; Eit—etiology; Har—harmful parts; Sym—symptoms.
+The definition of “小麦全蚀病又称立枯病，全蚀病菌土壤寄居菌，病叶矮小” is “Wheat take‑all, also
+known as standing blight, total erosion bacteria soil‑dwelling bacteria, disease leaves dwarf”).
+Table 4. Experimental results of the effect of different annotation methods on the recognition perfor‑
+mance of named entities of the same model.
+Annotation Method
+Precision
+Recall
+F1
+BIO
+0.7018
+0.7034
+0.7578
+BIOES
+0.6625
+0.7205
+0.7496
+BMES
+0.7359
+0.7214
+0.7691
+5.2.2. Model Main Hyperparameter Settings
+The parameters of batch_size and Epoch have a greater impact on the performance
+of the model. The batch_size value determines the direction of the model gradient de‑
+scent, which directly affects the degree of optimization and training speed of the model.
+Increasing the batch_size value within a reasonable range can improve the memory uti‑
+lization as well as the parallelization efficiency of large matrix multiplication, but when
+the training data are small, there may be a large fluctuation in the gradient value. The
+Epoch value affects the updating and optimization efficiency of the model. Therefore, this
+experiment selects different batch_size and Epochs for multiple rounds of experimental
+testing to determine their optimal values. That is to say, the Epoch is increased from 40 to
+60 to 100 sequentially, and the corresponding batch_size values are 6, 12, and 16, respec‑
+tively, to compare the performance of the Word2vec‑BiLSTM‑CRF model on this dataset;
+the results are shown in Table 5.
+Table 5. Effect of parameter values on model performance.
+Parameter
+Batch_Size = 6
+Batch_Size = 12
+Batch_Size = 16
+Epoch = 40
+0.6729
+0.6865
+0.7062
+Epoch = 60
+0.7416
+0.7432
+0.7356
+Epoch = 80
+0.7483
+0.7567
+0.7517
+Epoch = 100
+0.7401
+0.7305
+0.7213
+Epoch = 120
+0.7469
+0.7279
+0.7049
+Analysis of Table 5 shows that when Epoch is 80 and the batch_size value is 12, the
+model has the best effect on recognizing entities. At an Epoch value less than 40, the model
+under‑fits. At Epoch values greater than 100, the accuracy of the model decreases; if it
+continues to increase, the accuracy will continue to decrease. Therefore, the Epoch and
+batch_size values of the model are selected as 80 and 12, respectively, for the subsequent
+experiments.
+
+=== PAGE 11 ===
+Agronomy 2024, 14, 1903
+11 of 16
+5.2.3. Performance Comparison of Different Models
+To validate the effectiveness of the Word2vec‑BiLSTM‑CRF proposed in this paper
+for named entity recognition on the dataset in this paper, experimental comparisons were
+made between the proposed model, the BiLSTM‑CRF model, and the other models, respec‑
+tively. In this experiment, the hyperparameter Epoch value of each model is 80, and the
+batch_size value is 12. The experimental results are shown in Table 6, and the results are
+displayed using Figure 7 to better visualize the performance of each model on this data.
+Table 6. Results of performance evaluation of different models using datasets in this paper.
+Models
+Precision
+Recall
+F1
+BiLSTM‑CRF
+0.6853
+0.7258
+0.6678
+TENER
+0.7330
+0.7264
+0.7496
+Bert‑CRF
+0.6721
+0.6940
+0.6823
+Bert‑BiLSTM‑CRF
+0.6918
+0.7117
+0.6958
+Word2vec‑BiLSTM‑CRF
+0.7699
+0.7873
+0.7567
+ 
+Figure 7. Comparison of different model experiments.
+As can be seen from Table 6 and Figure 7, the precision, recall, and F1 value of the
+BiLSTM‑CRF model are significantly improved by adding Word2vec as well as the Bert to
+the BiLSTM‑CRF model. Comparing the Word2vec‑BiLSTM‑CRF model with the BiLSTM‑
+CRF model, the former improves the accuracy by 8.44%, the recall by 6.15%, and the F1
+value by 8.89%; comparing the Bert‑BiLSTM‑CRF model with the BiLSTM‑CRF model,
+the former improves the accuracy by 0.65% and the F1 value by 2.8%. The reason is that
+Word2vec word embedding solves the problem of sparse one‑hot coding vectors to a cer‑
+tain extent, which represent sentences as character‑level feature vectors while retaining
+contextual semantic information. For the Bert‑BiLSTM‑CRF model, the slightly inferior
+performance on this paper’s dataset is because the Bert model is more suitable for large‑
+scale sample sets.
+5.2.4. Comparison of Ontology Recognition Effect under Different Granularity
+To further validate this conclusion, this paper compares the performance of four mod‑
+els, such as Bert‑BiLSTM‑CRF, using the large‑scale public dataset CMeEE‑V2 (the dataset
+entities are divided into nine categories with a total of 5000 samples) in the medical domain,
+and the results are shown in Table 7. As can be seen from Table 7, the Bert‑BiLSTM‑CRF
+model significantly outperforms the other models on the large‑scale dataset. In compari‑
+son, Word2vec‑BiLSTM‑CRF does not improve significantly. In summary, the Word2vec‑
+BiLSTM‑CRF model is more suitable for the small sample dataset in this paper.
+
+=== PAGE 12 ===
+Agronomy 2024, 14, 1903
+12 of 16
+Table 7. Results of performance evaluation of different models using public datasets.
+Models
+Precision
+Recall
+F1
+BiLSTM‑CRF
+0.7857
+0.7273
+0.7059
+Bert‑BiLSTM‑CRF
+0.9514
+0.9638
+0.9575
+Bert‑CRF
+0.9162
+0.9441
+0.9351
+Word2vec‑BiLSTM‑CRF
+0.7932
+0.8053
+0.7819
+To verify the effect of different granularity of the ontology layer definition on the
+entity recognition performance of the model, this paper divides the entities of the pest
+and disease dataset into two kinds of coarse and fine granularity and adopts Word2vec‑
+BiLSTM‑CRF to conduct experimental comparisons, whose results are shown in Table 8
+(fine granularity) and Table 9 (coarse granularity); the corresponding visualization dia‑
+grams are shown in Figure 8a,b. As shown in Tables 8 and 9, the recognition accuracies of
+the “disease name” entity are 0.5532 and 0.8803 in coarse and fine granularity, respectively,
+while the recognition accuracies of the “pest name” entity are 0.5337 and 0.8495 in coarse
+and fine granularity, respectively, and the accuracy of the two is improved by 32.71% and
+31.58%, respectively. In addition, comparing Figure 8a,b, it can be seen that the recogni‑
+tion accuracies of each entity category at the fine‑grained ontology are higher than those
+at the coarse‑grained ontology. It is further illustrated that the fine‑grained definition of
+the ontology makes the model’s learning of knowledge more comprehensive and accurate,
+and greatly improves the accuracy and F1 value of the model’s recognition of entities.
+Table 8. Fine‑grained ontology naming recognition results.
+Entity Type
+Precision
+Recall
+F1
+Disease Name
+0.8935
+0.9066
+0.8803
+Pest Names
+0.8331
+0.8876
+0.8495
+Prevention and Control Methods
+0.6976
+0.7764
+0.7121
+Etiology
+0.8134
+0.8610
+0.8365
+Transmission Routes
+0.7815
+0.7542
+0.7352
+Harmful Parts
+0.6804
+0.7798
+0.7151
+Symptoms
+0.6347
+0.6420
+0.6509
+Parasitic Mode
+0.6941
+0.7101
+0.7220
+Incidence Conditions
+0.6720
+0.6270
+0.6183
+Living Habits
+0.6395
+0.6121
+0.6540
+Distribution Area
+0.8640
+0.8861
+0.8749
+Subject
+0.9066
+0.8927
+0.8996
+Alternative Name
+0.9250
+0.9673
+0.9457
+Table 9. Coarse‑grained ontology naming recognition results.
+Entity Type
+Precision
+Recall
+F1
+Disease Name
+0.5778
+0.5306
+0.5532
+Pest Names
+0.6442
+0.5517
+0.5337
+Prevention and Control Methods
+0.5844
+0.7036
+0.6767
+Etiology
+0.5190
+0.6935
+0.5968
+Harmful Parts
+0.5644
+0.6619
+0.6093
+Symptoms
+0.3895
+0.5234
+0.4467
+Distribution Area
+0.8333
+0.7812
+0.8065
+
+=== PAGE 13 ===
+Agronomy 2024, 14, 1903
+13 of 16
+ 
+(a) 
+(b) 
+Figure 8. Named entity recognition results: (a) fine‑grained ontology; (b) coarse‑grained ontology.
+In order to further verify the effectiveness of fine‑grained entity definitions for entity
+recognition, this paper conducts comparative tests between entities defined by coarse and
+fine grains (i.e., Tables 8 and 9) on several models, and the results are shown in Table 10.
+From Table 10, it can be seen that the recognition effect of fine‑grained entities is better
+than that of coarse‑grained under all four models, and it is quite significant. Among them,
+the F1 values of the BiLSTM‑CRF model are 0.2672 and 0.6678 for coarse and fine grains,
+respectively, and the difference between them is 0.4006, which is the most obvious com‑
+pared to the other three models, again indicating that the entity recognition effect under
+fine grains is better than that of coarse grains.
+Table 10. Entity recognition effect of different models under coarse and fine granularity.
+Models
+Fine‑Grained
+Coarse‑Grained
+Precision
+Recall
+F1
+Precision
+Recall
+F1
+Word2vec‑BiLSTM‑CRF
+0.7699
+0.7873
+0.7567
+0.5034
+0.5752
+0.5347
+BiLSTM‑CRF
+0.6853
+0.7258
+0.6678
+0.3005
+0.2446
+0.2672
+Bert‑CRF
+0.6721
+0.6940
+0.6823
+0.3621
+0.3385
+0.3499
+Bert‑BiLSTM‑CRF
+0.6918
+0.7117
+0.6958
+0.4103
+0.4193
+0.4147
+5.3. Knowledge Storage and Visualization
+In this paper, we use the Neo4j [21,22] graph database to store and visualize the ex‑
+tracted triplet knowledge [23]. Compared with other storage methods, this graph database
+is more intuitive and stable. That is to say, the triplet knowledge obtained in the experi‑
+ment is imported into the graph database through Py2neo, and the Cypher language is
+used to achieve the visual display of the graph; the partial results are shown in Figure 9.
+
+=== PAGE 14 ===
+Agronomy 2024, 14, 1903
+14 of 16
+ 
+Figure 9. Knowledge graph of parts of the wheat production chain. (The red circle represents the
+pest name in the production chain, the green circle represents the attribute value in the pest entity,
+the horizontal line represents the attribute, and the arrow indicates the direction).
+6. Conclusions
+To construct a knowledge graph base for the wheat production chain, this paper
+proposes a fine‑grained knowledge extraction method. Focusing on the ontology‑based
+schema layer construction method and the deep learning model‑based knowledge extrac‑
+tion method, its main work can be summarized as follows:
+(1) Based on the ontology concept, the wheat production chain is divided into four
+segments, namely ploughing, planting, managing, and harvesting, which are used as the
+conceptual layer to construct a spatio‑temporal ontology system of the wheat production
+chain. Based on this system, the entities, inter‑entity relationships, and corresponding at‑
+tributes [24] of each link are defined in detail, forming a fine‑grained wheat production
+chain ontology layer containing four concepts, twenty‑eight entities, and forty‑two rela‑
+tionships. This layer guides the construction of the data layer to realize the accurate and
+comprehensive extraction of knowledge. The construction of ontologies serves as the most
+fundamental aspect of knowledge mapping, and the knowledge base formed through on‑
+tology repositories not only has a strong hierarchical structure but also has a low level of
+redundancy to ensure that the mapping provides guidance;
+(2) The wheat production chain database was constructed. Various types of wheat
+production chain data were comprehensively collected through the Internet, and after pre‑
+processing the obtained data, annotation methods and tools suitable for the characteristics
+of this dataset were selected. Then, the data in the dataset were annotated based on the
+entities and relationships defined in the schema layer, forming a database with 5356 sam‑
+ples of a wheat production chain corpus (in this paper, only the pest and disease data were
+selected for the experiment);
+(3) A Word2vec‑BiLSTM‑CRF model was constructed for entity and relationship ex‑
+traction in the dataset of this paper. Firstly, the experiment compares the recognition per‑
+formance of this paper’s model with the other SOTA models on this paper’s dataset, and
+the results show that the recognition accuracy of this paper’s model is improved by 8.44%,
+the recall is improved by 6.15%, and the F1 value is improved by 8.89% compared with
+the BiLSTM‑CRF model. Further, the entities of the pest and disease dataset are divided
+into two granularities, coarse and fine, and Word2vec‑BiLSTM‑CRF is used to conduct
+
+=== PAGE 15 ===
+Agronomy 2024, 14, 1903
+15 of 16
+the experiments for comparison. The results show that for the entity “disease name”, the
+recognition accuracies at the coarse and fine granularity are 0.5532 and 0.8803, respectively;
+for the entity “pest name”, the recognition accuracies at the coarse and fine granularity are
+0.5337 and 0.8495, respectively; and the accuracies are improved by 32.71% and 31.58%,
+respectively. This indicates that the fine‑grained entity definition can enable the model to
+recognize entities better. In summary, the work in this paper provides a direction for fine‑
+grained knowledge extraction, and the constructed knowledge graph library of the wheat
+production chain provides knowledge support for agricultural knowledge services.
+The next step of the research will continue to expand the data sources and scale, such
+as adding image data, constructing a cross‑modal knowledge base, and providing more
+knowledge modes for the knowledge graph‑based query so that it can be adapted to a
+wider range of applications.
+Author Contributions: Conceptualization, J.L.; methodology, J.L. and W.Y.; software, J.L., L.H. and
+Q.F.; formal analysis, J.L., S.Y. and T.Z.; data curation, J.L. and S.Y.; writing—original draft prepara‑
+tion, J.L. and S.Y.; writing—review and editing, J.L. and S.Y. All authors have read and agreed to the
+published version of the manuscript.
+Funding: This research was funded by the National Key R&D Program of China (2022ZD0115801);
+Data Acquisition and Processing and Testing and Analyzing the Knowledge Graph of Smart Farm
+Brain (GSAU‑JSFW‑2023‑97).
+Data Availability Statement: Data are contained within the article.
+Conflicts of Interest: The authors declare no conflicts of interest.
+References
+1.
+Yang, Y.; Lu, Y.; Yan, W. A comprehensive review on knowledge graphs for complex diseases. Brief. Bioinform. 2023, 24, bbac543.
+[CrossRef] [PubMed]
+2.
+Meng, X.; Yang, C.; Jin, L.; Bi, J. Research on the Construction and Application of Knowledge Graph in Military Domain. IOP
+Conf. Ser. Mater. Sci. Eng. 2020, 806, 012053.
+3.
+Zhang, Z.; Ni, Z.; Liu, Z.; Xia, S. Research on dynamic relationship prediction method for financial knowledge graph. Data Anal.
+Knowl. Discov. 2023, 7, 39–50. [CrossRef]
+4.
+Chang, C. The AOS project of the Food and Agriculture Organization of the United Nations. J. Agric. Libr. Inf. 2003, 24, 14–15.
+5.
+Guo, S.; Wang, X.; Ma, Y. The performance evaluation of comprehensive agricultural information service platform based on
+ontology research. J. Hubei Agric. Sci. 2022, 21, 249–256.
+6.
+Qiao, B. Research on Knowledge Map Construction Technology Based on Agricultural Thesaurus; Hunan Agricultural University:
+Changsha, China, 2021.
+7.
+Chen, Z. Agricultural production optimization analysis based on cloud platform and multi‑source data. Use Maint. Agric. Mach.
+2024, 6, 130–132.
+8.
+Liu, G.; Yang, Q.; Liu, Q. Ontology Construction and Visualization Research on Agricultural Science Datasets—Taking the Field
+of “Cotton Disease Prevention and Control” as an Example. J. Intell. 2022, 41, 143–149.
+9.
+Wang, Y.; Wang, Y.; Yuan, Y.; Guo, Y.; Zhang, Z.; Deng, L.; Li, L. A Decision Support System for Citrus Fertilizer and Water
+Management Based on Semantic Ontology. J. Agric. Eng. 2014, 30, 9.
+10.
+Jiang, L.; Zhao, R.; Dong, C.; Chao, X.; Xie, N.; Fang, S. Construction and validation of a visual knowledge graph for aquatic
+diseases based on deep learning. J. Agric. Eng. 2023, 15, 259–267.
+11.
+Chen, Y.; Xian, J.; Kou, Y.; Guo, S.; Liu, X. Research on the Construction of Knowledge Graph for China’s Apple Industry. China
+Agric. Resour. Reg. 2017, 38, 40–45.
+12.
+Deng, Z. Research on Named Entity Recognition of Ornamental Plants Based on BiLSTM‑CRF Mode; Hunan Agricultural University:
+Changsha, China, 2021.
+13.
+Greff, K.; Srivastava, R.K.; Koutník, J. LSTM: A search space odyssey. IEEE Trans. Neural Netw. Learn. Syst. 2017, 28, 2222–2232.
+[CrossRef] [PubMed]
+14.
+Zhang, S.; Wang, Z.; Wang, Z. Prediction of wheat stripe rust by combining knowledge graph and bidirectional long and short‑
+term memory networks. Trans. Chin. Soc. Agric. Eng. 2020, 36, 172–178.
+15.
+Mikolov, T.; Chen, K.; Corrado, G. Efficient Estimation of Word Representations in Vector Space. arXiv 2013, arXiv:1301.3781.
+16.
+Xu, X.; Yue, J.; Zhao, J.; Wang, Y.; Ma, X.; Qian, X. Research on the Construction and Visualization of Wheat Variety Knowledge
+Graph. Comput. Syst. Appl. 2021, 30, 7.
+17.
+Rotmensch, M.; Halpern, Y.; Tlimat, A. Learning a Health Knowledge Graph from Electronic Medical Records. Sci. Rep. 2017,
+7, 5994. [CrossRef] [PubMed]
+
+=== PAGE 16 ===
+Agronomy 2024, 14, 1903
+16 of 16
+18.
+Chen, S.; Zhao, Y. The Technology of Military Knowledge Graph Construction Based on Multiple Open Data Sources. In Pro‑
+ceedings of the 2020 5th International Conference on Mechanical, Control and Computer Engineering (ICMCCE), Harbin, China,
+25–27 December 2020. [CrossRef]
+19.
+Li, G.; Zhang, P. A Web knowledge extraction model based on agricultural ontology. Jiangsu Agric. Sci. 2018, 46, 5.
+20.
+Mao, Q.; Li, X.; Peng, H.; Li, J.; He, D.; Guo, S.; He, M.; Wang, L. Event prediction based on evolutionary event ontology
+knowledge. Future Gener. Comput. Syst. 2020, 115, 76–89. [CrossRef]
+21.
+Wang, H.; Wang, X. Research on the construction of linguistic term knowledge map based on Neo4j. Chin. J. Sci. Technol. Terminol.
+2023, 25, 18–26.
+22.
+Li, J.; Hou, L. Reviews on Knowledge Graph Research. J. Shanxi Univ. Nat. Sci. Ed. 2017, 40, 454–459.
+23.
+Ma, F.; Li, X.; Huang, W. The bogie knowledge base based on knowledge atlas secondary building. J. Dalian Jiao Tong Univ. 2023,
+44, 79–85.
+24.
+Li, J. Knowledge Extraction and Graph Construction Technology Based on ontology Database. Sci. Technol. Innov. Appl. 2024,
+14, 37–40.
+Disclaimer/Publisher’s Note: The statements, opinions and data contained in all publications are solely those of the individual au‑
+thor(s) and contributor(s) and not of MDPI and/or the editor(s). MDPI and/or the editor(s) disclaim responsibility for any injury to
+people or property resulting from any ideas, methods, instructions or products referred to in the content.

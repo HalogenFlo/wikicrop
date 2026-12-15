@@ -1,0 +1,2023 @@
+=== PAGE 1 ===
+ĐẠI HỌC CẦN THƠ
+TRƯỜNG CÔNG NGHỆ THÔNG TIN & TRUYỀN THÔNG
+LUẬN VĂN TỐT NGHIỆP ĐẠI HỌC
+NGÀNH KHOA HỌC MÁY TÍNH
+Đề tài
+XÂY DỰNG ĐỒ THỊ TRI THỨC NÔNG NGHIỆP TRÊN 
+NỀN TẢNG BÁCH KHOA TRI THỨC MỞ WIKICROP
+(BUILDING AN AGRICULTURAL KNOWLEDGE GRAPH ON THE 
+WIKICROP OPEN KNOWLEDGE PLATFORM)
+Sinh viên thực hiện: Nguyễn Huy Vũ
+Mã số: B2113348
+Khóa: K47
+Giảng viên hướng dẫn: TS. Lưu Tiến Đạo
+Cần Thơ, 12/2026
+
+=== PAGE 2 ===
+ĐẠI HỌC CẦN THƠ
+TRƯỜNG CÔNG NGHỆ THÔNG TIN & TRUYỀN THÔNG
+KHOA KHOA HỌC MÁY TÍNH
+LUẬN VĂN TỐT NGHIỆP ĐẠI HỌC
+NGÀNH KHOA HỌC MÁY TÍNH
+Đề tài
+XÂY DỰNG ĐỒ THỊ TRI THỨC NÔNG NGHIỆP TRÊN 
+NỀN TẢNG BÁCH KHOA TRI THỨC MỞ WIKICROP
+(BUILDING AN AGRICULTURAL KNOWLEDGE GRAPH ON THE 
+WIKICROP OPEN KNOWLEDGE PLATFORM)
+Giảng viên hướng dẫn:
+TS. Lưu Tiến Đạo
+Sinh viên thực hiện:
+Nguyễn Huy Vũ
+Mã số: B2113348
+Khóa: K47
+Cần Thơ, 12/2026
+
+=== PAGE 3 ===
+NHẬN XÉT CỦA GIẢNG VIÊN
+..................................................................................................................................................
+..................................................................................................................................................
+..................................................................................................................................................
+..................................................................................................................................................
+..................................................................................................................................................
+..................................................................................................................................................
+..................................................................................................................................................
+..................................................................................................................................................
+..................................................................................................................................................
+..................................................................................................................................................
+..................................................................................................................................................
+..................................................................................................................................................
+..................................................................................................................................................
+..................................................................................................................................................
+..................................................................................................................................................
+..................................................................................................................................................
+..................................................................................................................................................
+..................................................................................................................................................
+Cần Thơ, ngày ..... tháng ..... năm 2026
+(GVHD ký và ghi rõ họ tên)
+
+=== PAGE 4 ===
+LỜI CẢM ƠN
+Trước hết, tôi xin gửi lời cảm ơn chân thành đến TS. Lưu Tiến Đạo, giảng 
+viên hướng dẫn đề tài, đã tận tình định hướng, góp ý chuyên môn và tạo điều kiện 
+để tôi tiếp cận nguồn dữ liệu thực tế từ nền tảng WikiCrop trong suốt quá trình thực 
+hiện luận văn.
+Tôi cũng xin bày tỏ lòng biết ơn đến quý Thầy Cô Khoa Khoa học máy tính, 
+Trường Công nghệ Thông tin và Truyền thông – Đại học Cần Thơ đã truyền đạt 
+kiến thức nền tảng và hỗ trợ trong suốt thời gian học tập tại trường. Cuối cùng, tôi 
+xin cảm ơn gia đình và bạn bè đã luôn đồng hành, động viên để tôi hoàn thành luận 
+văn này.
+Tôi xin chân thành cảm ơn!
+Cần Thơ, ngày ..... tháng 12 năm 2026
+Sinh viên thực hiện
+Nguyễn Huy Vũ
+
+=== PAGE 5 ===
+i
+MỤC LỤC
+DANH MỤC HÌNH ẢNH...................................................................................................iii
+DANH MỤC BẢNG BIỂU.................................................................................................iv
+DANH MỤC TỪ VIẾT TẮT...............................................................................................v
+ABSTRACT......................................................................................................................... vi
+TÓM TẮT...........................................................................................................................vii
+PHẦN GIỚI THIỆU............................................................................................................1
+1. Đặt vấn đề......................................................................................................................1
+2. Những nghiên cứu liên quan..........................................................................................2
+2.1. Cơ sở dữ liệu và đồ thị tri thức nông nghiệp.........................................................2
+2.2. Đồ thị tri thức, truy nguyên nguồn gốc và GraphRAG..........................................2
+2.3. Các hệ thống GraphRAG tiếng Việt tại Trường CNTT&TT – ĐHCT..................3
+3. Mục tiêu đề tài............................................................................................................... 4
+4. Đối tượng và phạm vi nghiên cứu.................................................................................4
+4.1. Đối tượng nghiên cứu............................................................................................4
+4.2. Phạm vi nghiên cứu...............................................................................................4
+5. Phương pháp nghiên cứu...............................................................................................5
+6. Bố cục quyển báo cáo....................................................................................................6
+PHẦN NỘI DUNG...............................................................................................................7
+CHƯƠNG 1. MÔ TẢ BÀI TOÁN..................................................................................7
+1. Mô tả chi tiết bài toán...............................................................................................7
+1.1. Đặc thù dữ liệu trên nền tảng WikiCrop...........................................................7
+1.2. Bài toán xây dựng Đồ thị tri thức nông nghiệp và tích hợp hỏi đáp GraphRAG
+..................................................................................................................................8
+2. Cơ sở lý thuyết và giải pháp liên quan......................................................................9
+2.1. Đồ thị tri thức và mô hình đồ thị thuộc tính (Property Graph).........................9
+2.2. Thực thể học nông nghiệp (Agricultural Ontology) và phân cấp sinh học.......9
+2.3. Trích xuất thực thể và quan hệ (NER & RE) kết hợp cơ chế có con người 
+trong vòng lặp (HITL)............................................................................................10
+2.4. Mô hình ngôn ngữ lớn (LLM), kiến trúc RAG và GraphRAG.......................11
+2.5. Phương pháp đánh giá hệ thống trích xuất và hỏi đáp....................................11
+3. Các công cụ, thư viện và nền tảng hỗ trợ................................................................12
+CHƯƠNG 2. THIẾT KẾ VÀ CÀI ĐẶT GIẢI PHÁP................................................13
+1. Kiến trúc tổng thể hệ thống.....................................................................................13
+2. Thiết kế mô hình đồ thị tri thức (Ontology nông nghiệp).......................................14
+3. Quy trình thu thập, trích xuất, làm sạch và nạp dữ liệu vào Neo4j........................16
+
+=== PAGE 6 ===
+ii
+3.1. Đọc bài viết và lưu thông tin định vị nguồn....................................................17
+3.2. Trích xuất kết hợp Infobox và văn bản tự do..................................................17
+3.3. Phát hiện và xử lý các lỗi trích xuất thực tế trên WikiCrop............................18
+3.4. Kiểm duyệt dữ kiện nguồn, xử lý bất thường và nạp vào Neo4j....................19
+4. Thiết kế luồng truy vấn Cypher và hỏi đáp GraphRAG tích hợp WikiCrop..........20
+CHƯƠNG 3. KẾT QUẢ TRIỂN KHAI VÀ ĐÁNH GIÁ..........................................23
+1. Kết quả xây dựng Đồ thị tri thức toàn kho trên Neo4j...........................................23
+2. Giao diện tích hợp đồ thị và trợ lý hỏi đáp trên WikiCrop.....................................26
+3. Thực nghiệm và đánh giá hệ thống.........................................................................29
+3.1. Thiết lập thực nghiệm và tập dữ liệu kiểm thử...............................................29
+3.2. Kết quả đánh giá bộ trích xuất tri thức............................................................30
+3.3. Kết quả đánh giá so sánh GraphRAG và tìm kiếm văn bản thuần túy............31
+4. Thảo luận và hạn chế..............................................................................................34
+PHẦN KẾT LUẬN.............................................................................................................36
+1. Kết quả đạt được..........................................................................................................36
+2. Hướng phát triển..........................................................................................................36
+TÀI LIỆU THAM KHẢO.................................................................................................37
+PHỤ LỤC............................................................................................................................ 39
+Phụ lục A. Tập lệnh Cypher minh họa và truy vấn kiểm chứng trên Neo4j...................39
+Phụ lục B. Thiết kế prompt GraphRAG và bộ câu hỏi kiểm thử.....................................39
+B.1. Khung câu lệnh gợi ý chính thức và bộ kiểm tra đầu ra.....................................39
+B.2. Toàn văn bộ câu hỏi kiểm thử suy luận chéo chuẩn hóa.....................................40
+Phụ lục C. Hướng dẫn cài đặt và triển khai hệ thống......................................................44
+
+=== PAGE 7 ===
+iii
+DANH MỤC HÌNH ẢNH
+Hình 1. Hai luồng xử lý kết nối giữa WikiCrop, kho kiểm duyệt MariaDB, cơ sở dữ liệu đồ 
+thị Neo4j và hệ thống hỏi đáp GraphRAG...........................................................................13
+Hình 2. Quy trình bốn bước từ đọc bài viết WikiCrop, trích xuất theo hai nhánh Infobox và 
+văn bản, làm sạch lỗi trên kho kiểm duyệt MariaDB đến nạp đồ thị Neo4j........................17
+Hình 3. Ảnh chụp trên Neo4j Browser hiển thị khung phân tầng toàn kho gồm 22 họ thực 
+vật, 48 chi, 52 cây trồng và 69 loài đã kiểm duyệt (191 nút, 170 quan hệ).........................24
+Hình 4. Ảnh chụp trên Neo4j Browser hiển thị nhánh đầy đủ của cây Dưa hấu từ họ 
+Cucurbitaceae qua loài Citrullus lanatus tới ba giống và các thực thể nông học liên quan 
+(19 nút, 20 quan hệ)..............................................................................................................25
+Hình 5. Ảnh chụp trên Neo4j Browser hiển thị nút ST21 cùng bảy thực thể lân cận và bảng 
+thuộc tính định vị nguồn (page_id, revision_id, grain_quality_supporting_span).26
+Hình 6. Ảnh chụp khung ArticleGraphPanel trên trang Lạc GV10 hiển thị 26 thông số và 
+quan hệ đã duyệt kèm liên kết Xem nguồn..........................................................................27
+Hình 7. Ảnh chụp trang Special:WikiKGGraph trên bản phát hành 696 khẳng định đã 
+duyệt, hỗ trợ lọc theo quan hệ và duyệt thực thể đa cây trồng.............................................28
+Hình 8. Ảnh chụp giao diện kiểm duyệt HITL trên Special:WikiKGReview hiển thị trạng 
+thái phê duyệt các snapshot khẳng định đa cây trồng..........................................................28
+Hình 9. Ảnh chụp WikiChatbot trả lời truy vấn đa điều kiện trên loài Arachis hypogaea 
+với 11 nguồn trích dẫn gắn mã phiên bản (?oldid=)...........................................................29
+
+=== PAGE 8 ===
+iv
+DANH MỤC BẢNG BIỂU
+Bảng 1. Các loại nút, quan hệ và thuộc tính trong mô hình đồ thị đa cây trồng trên 
+WikiCrop..............................................................................................................................15
+Bảng 2. Thống kê số lượng nút đồ thị toàn kho đã kiểm chứng trên Neo4j........................23
+Bảng 3. Kết quả đánh giá bộ trích xuất trên 10 bài viết kiểm thử độc lập...........................30
+Bảng 4. Kết quả so sánh hiệu quả hỏi đáp giữa Text-RAG và GraphRAG qua hai vòng tối 
+ưu và tập mở rộng.................................................................................................................31
+Bảng 5. Toàn văn bộ 28 câu hỏi kiểm thử suy luận chéo chuẩn hóa...................................40
+
+=== PAGE 9 ===
+v
+DANH MỤC TỪ VIẾT TẮT
+STT
+Từ viết tắt
+Từ viết đầy đủ
+Ý nghĩa tiếng Việt
+1
+ĐBSCL
+Đồng bằng sông Cửu 
+Long
+Vùng trọng điểm sản 
+xuất nông nghiệp ở 
+miền Nam Việt Nam
+2
+FAIR
+Findable, Accessible, 
+Interoperable, 
+Reusable
+Nguyên lý quản trị dữ 
+liệu có thể tìm thấy, 
+truy cập, liên thông và 
+tái sử dụng
+3
+GraphRAG
+Graph Retrieval-
+Augmented 
+Generation
+Sinh văn bản tăng 
+cường truy xuất dựa 
+trên đồ thị tri thức
+4
+HITL
+Human-in-the-Loop
+Cơ chế có con người 
+tham gia kiểm duyệt 
+trong vòng lặp
+5
+IRRI
+International Rice 
+Research Institute
+Viện Nghiên cứu Lúa 
+gạo Quốc tế
+6
+KG
+Knowledge Graph
+Đồ thị tri thức
+7
+LLM
+Large Language 
+Model
+Mô hình ngôn ngữ lớn
+8
+NER
+Named Entity 
+Recognition
+Nhận diện thực thể có 
+tên
+9
+NLP
+Natural Language 
+Processing
+Xử lý ngôn ngữ tự 
+nhiên
+10
+RAG
+Retrieval-Augmented 
+Generation
+Kiến trúc sinh văn bản 
+tăng cường truy xuất
+11
+RE
+Relation Extraction
+Trích xuất quan hệ 
+giữa các thực thể
+12
+REST
+Representational State 
+Transfer
+Kiểu kiến trúc giao 
+diện lập trình ứng 
+dụng dựa trên giao 
+thức HTTP
+
+=== PAGE 10 ===
+vi
+ABSTRACT
+This thesis addresses the organization, normalization, and multi-hop retrieval 
+of Vietnamese agricultural knowledge on the WikiCrop open platform at Can Tho 
+University. Unlike general encyclopedias that stop at the species level, WikiCrop 
+models crop knowledge down to individual varieties, yet facts remain scattered 
+across Infoboxes, prose, and multi-variety comparison tables, limiting keyword 
+search on multi-condition or pedigree queries.
+To overcome this, the thesis models a hierarchical Property Graph Knowledge 
+Graph  (KG)  in  Neo4j  following  botanical  taxonomy  (Taxonomy  → Crop  → 
+Species → Variety) linked to ancestors, ecological subgroups, breeders, regions, 
+and pests. A deterministic pipeline parses Infobox fields and Vietnamese rules 
+(optional  LLM  extraction  disabled),  preserves  source  locators  (page_id, 
+revision_id,  supporting_span),  and  applies  author-authorized  rule-verified 
+Human-in-the-Loop (HITL) batch review with anomaly adjudication before Neo4j 
+ingestion.  The  graph  integrates  into  MediaWiki  for  on-page  visualization  and 
+GraphRAG Vietnamese question answering, where the Large Language Model 
+(LLM)  only  reorders  Neo4j-verified  evidence  before  deterministic  template 
+rendering.
+Across  a  422-article  snapshot  (412  development  and  10  sealed  held-out 
+articles), the verified full-corpus domain graph spans 52 crop groups across 22 
+families and 69 species, totaling 806 nodes and 2,074 relationships (326 own-page 
+varieties, 98 parent lines, zero isolated nodes, zero held-out leaks). Against blind 
+isolated AI-agent gold labels on the 10 held-out articles, extraction achieves micro 
+F1 0.6644 (Precision 0.8739, Recall 0.5359; 111/111 verified spans). In paired 4-
+crop evaluation over 28 questions (post-tuning round 2), direct-Neo4j GraphRAG 
+achieves 26/28 (92.9%) versus 8/28 (28.6%) for a BM25 approved-snippet baseline 
+(Text-RAG, +64.29 pp, 95% CI [+43.48, +84.00]) with 6/6 safe abstention; on 12 
+unseen questions, GraphRAG achieves 11/12 (91.7%) versus 3/12 (25.0%).
+Keywords: Agricultural  Knowledge  Graph,  GraphRAG,  Human-in-the-Loop, 
+MediaWiki, Neo4j, WikiCrop.
+
+=== PAGE 11 ===
+vii
+TÓM TẮT
+Luận văn được thực hiện nhằm giải quyết bài toán tổ chức, chuẩn hóa và khai 
+thác tri thức nông nghiệp từ nền tảng Bách khoa tri thức mở WikiCrop tại Đại học 
+Cần Thơ. Trên WikiCrop, thông tin về cây trồng, giống cây trồng, sâu bệnh và kỹ 
+thuật canh tác được lưu sâu đến cấp độ giống, nhưng thường phân tán giữa hộp 
+thông tin phân loại (Infobox), văn bản tự do và các bảng so sánh nhiều giống, gây 
+hạn chế cho tìm kiếm từ khóa truyền thống khi trả lời câu hỏi suy luận nhiều bước.
+Để khắc phục vấn đề trên, đề tài thiết kế đồ thị tri thức (Knowledge Graph – 
+KG) theo mô hình đồ thị thuộc tính trên Neo4j bám sát phân cấp sinh học Phân 
+loại sinh học → Cây trồng → Loài → Giống. Quy trình xây dựng dùng bộ 
+trích xuất tất định theo Infobox và luật đối khớp mẫu tiếng Việt, lưu định vị nguồn 
+(page_id, revision_id, supporting_span) và áp dụng kiểm duyệt lô theo quy 
+tắc có xác nhận của tác giả (Human-in-the-Loop – HITL) cùng xử lý bất thường 
+trang trước khi nạp Neo4j. Hệ thống tích hợp vào MediaWiki để hiển thị đồ thị trên 
+bài viết và vận hành hỏi đáp GraphRAG, trong đó mô hình ngôn ngữ lớn (Large 
+Language Model – LLM) chỉ xếp hạng độ liên quan trên tập dữ kiện đã kiểm duyệt 
+trước khi kết xuất theo mẫu.
+Kết quả thực nghiệm hoàn thiện trên toàn bộ 412 bài tập phát triển WikiCrop 
+(tách riêng 10 bài giống lúa kiểm thử độc lập từ 422 bài). Đồ thị miền trên Neo4j 
+đạt 806 nút và 2.074 quan hệ, bao phủ 52 nhóm cây trồng thuộc 22 họ thực vật, 69 
+loài, 326 giống có trang riêng và 98 dòng bố mẹ lai tạo, không có nút cô lập và 
+không lọt dữ liệu kiểm thử. Trên 10 bài kiểm thử độc lập so với nhãn chuẩn do tác 
+nhân AI gán nhãn mù cô lập, bộ trích xuất đạt F1 micro 0,6644 (Precision 0,8739; 
+Recall 0,5359; 111/111 đoạn trích khớp nguồn). Trong đánh giá ghép cặp ở mốc 4 
+cây trọng tâm trên 28 câu hỏi suy luận chéo (vòng 2 sau tối ưu), GraphRAG truy 
+vấn trực tiếp Neo4j đạt 26/28 (92,9%) so với 8/28 (28,6%) của đối chứng BM25 
+trên đoạn trích đã duyệt (Text-RAG, +64,29 điểm phần trăm) và 6/6 từ chối an toàn; 
+trên 12 câu hỏi mới chưa từng gặp, GraphRAG đạt 11/12 (91,7%) so với 3/12 
+(25,0%).
+Từ khóa: Đồ thị tri  thức  nông  nghiệp,  GraphRAG,  Human-in-the-Loop, 
+MediaWiki, Neo4j, WikiCrop.
+
+=== PAGE 12 ===
+1
+PHẦN GIỚI THIỆU
+1. Đặt vấn đề
+Sản xuất nông nghiệp tại vùng Đồng bằng sông Cửu Long (ĐBSCL) phụ 
+thuộc lớn vào việc chọn đúng giống cây trồng phù hợp với thổ nhưỡng, mùa vụ và 
+khả năng chống chịu sâu bệnh. Nhằm tập hợp nguồn tri thức đó trên môi trường số, 
+Đại học Cần Thơ đã phát triển nền tảng Bách khoa tri thức mở WikiCrop dựa trên 
+lõi MediaWiki [1]. Khác với Wikipedia vốn thường dừng ở cấp độ loài thực vật, 
+WikiCrop chuẩn hóa tri thức nông học sâu đến từng giống cây trồng (variety) cụ 
+thể. Nền tảng này đồng thời liên kết thông tin giống với đặc tính sinh trưởng, kỹ 
+thuật canh tác và dịch hại liên quan [2].
+Trên thực tế, mỗi bài viết trên WikiCrop kết hợp ba dạng cấu trúc song song là 
+hộp thông tin phân loại ở đầu trang (Infobox), các mục văn xuôi mô tả nguồn gốc 
+cùng đặc tính nông học, và các bảng tổng hợp so sánh nhiều giống cây. Nhờ mô 
+hình wiki mở, cộng đồng chuyên gia và người nghiên cứu có thể bổ sung, chỉnh sửa 
+nội dung liên tục qua từng phiên bản. Tuy nhiên, việc khai thác tri thức trực tiếp 
+trên từng trang bài viết rời rạc vẫn bộc lộ nhiều hạn chế đáng kể khi phục vụ tra cứu 
+và tư vấn canh tác.
+Trước hết, thông tin về cùng một giống cây trồng thường bị phân tán giữa 
+trang bài viết riêng của giống và trang tổng hợp của cây trồng cha. Chẳng hạn, bài 
+viết riêng của giống Lúa ST21 hiện mới ghi nhận xuất xứ, năm công bố và đơn vị 
+chọn tạo trong Infobox, còn các mục thời gian sinh trưởng hay tính kháng bệnh vẫn 
+để trống. Trong khi đó, dòng tương ứng trên bảng so sánh 84 giống ở bài viết cha 
+Lúa lại mô tả khá đầy đủ phẩm chất hạt gạo và nhận xét năng suất của chính giống 
+ST21. Nếu chỉ đọc một trang đơn lẻ hoặc tìm kiếm theo từ khóa thông thường trên 
+MediaWiki, người dùng khó tổng hợp trọn vẹn dữ kiện phân tán này.
+Bên cạnh sự phân tán, nhiều bài toán thực tiễn đòi hỏi truy vấn kết hợp nhiều 
+thuộc tính định lượng và quan hệ nhiều bước giữa các thực thể nông học. Ví dụ, cán 
+bộ khuyến nông hoặc nông dân cần tìm "giống lúa có thời gian sinh trưởng dưới 
+100 ngày, lai tạo từ giống Jasmine 85 và có khả năng kháng bệnh đạo ôn". Những 
+câu hỏi dạng này không thể giải đáp tin cậy chỉ bằng khớp chuỗi từ khóa hay tìm 
+kiếm tương đồng ngữ nghĩa thuần túy trên văn bản. Lý do là thông số ngày sinh 
+trưởng nằm trong văn xuôi, còn quan hệ phả hệ và tính kháng bệnh lại gắn với các 
+thực thể khác nhau. Hơn nữa, nếu dùng trực tiếp mô hình ngôn ngữ lớn (Large 
+Language Model – LLM) để trả lời khi thiếu ngữ cảnh cấu trúc, hệ thống dễ gặp 
+hiện tượng "ảo giác" (hallucination). Sai lệch này đặc biệt rủi ro đối với thông số kỹ 
+thuật khuyến nông [1, 2].
+
+=== PAGE 13 ===
+2
+Xuất phát từ nhu cầu thực tiễn đó, việc tổ chức lại tri thức bán cấu trúc trên 
+WikiCrop thành một đồ thị tri thức (Knowledge Graph – KG) lưu trữ trên Neo4j là 
+hướng tiếp cận phù hợp. Khi các thực thể cây trồng, loài, giống, tác giả chọn tạo và 
+sâu bệnh được mô hình hóa tường minh kèm thông tin định vị nguồn, hệ thống có 
+thể hỗ trợ trực quan hóa ngay trên bài viết WikiCrop. Đồng thời, đồ thị này cung 
+cấp ngữ cảnh suy luận chính xác cho kiến trúc sinh văn bản tăng cường truy xuất 
+dựa trên đồ thị (GraphRAG).
+2. Những nghiên cứu liên quan
+2.1. Cơ sở dữ liệu và đồ thị tri thức nông nghiệp
+Trên thế giới, nhiều hệ thống đã được xây dựng nhằm chuẩn hóa thuật ngữ và 
+dữ liệu cây trồng phục vụ nghiên cứu và sản xuất nông nghiệp. Ở quy mô quốc tế, 
+Ngân hàng kiến thức trồng lúa của Viện Nghiên cứu Lúa gạo Quốc tế (International 
+Rice Research Institute – IRRI) cung cấp kho tài liệu kỹ thuật trồng lúa và mở cổng 
+chia sẻ hơn 3.000 bộ gen lúa [3]. Tương tự, bộ từ vựng nông nghiệp đa ngữ 
+AGROVOC chuẩn hóa thuật ngữ chuyên ngành ở mức khái niệm [4]. Song song 
+với AGROVOC, bộ hướng dẫn Crop Ontology đề xuất mô hình hóa tính trạng cây 
+trồng gắn với phương pháp và thang đo phục vụ chú giải dữ liệu kiểu hình [5]. Bên 
+cạnh các bộ từ vựng, hệ thống AgroLD của Venkatesan và c.s. [6] minh họa cách 
+tích hợp tri thức sinh học và nông học đa nguồn thành đồ thị liên kết phục vụ truy 
+vấn chuyên sâu.
+Tại Đại học Cần Thơ, bài toán số hóa dữ liệu giống cây trồng vùng ĐBSCL đã 
+được nghiên cứu qua nhiều giai đoạn nối tiếp nhau. Nghiên cứu sớm của Lưu Tiến 
+Đạo và c.s. [7] số hóa hơn 2.000 mẫu giống lúa mùa cổ truyền với hơn 60 thuộc tính 
+theo chuẩn đánh giá của IRRI và ứng dụng giải thuật gom cụm để nhận diện sự 
+tương đồng giữa các giống. Tiếp nối hướng này, báo cáo tổng kết đề tài CTCS2025-
+01-03 [2] và công bố của Trương Xuân Việt và c.s. [1] đã xây dựng nền tảng 
+WikiCrop trên lõi MediaWiki. Hệ thống này tổ chức phân cấp thực vật sâu đến cấp 
+độ giống thông qua cặp mẫu InfoPlant1 và InfoCropPlant, kèm cơ chế kiểm 
+duyệt lai giữa LLM, bộ lọc khớp chính xác và hội đồng chuyên gia theo họ thực vật. 
+Tuy nhiên, phần lớn dữ liệu trên WikiCrop vẫn tồn tại dưới dạng bài viết wikitext 
+và bảng tổng hợp rời rạc, chưa được chuyển hóa đồng bộ thành đồ thị tri thức để 
+suy luận nhiều bước ngay trong giao diện wiki.
+2.2. Đồ thị tri thức, truy nguyên nguồn gốc và GraphRAG
+Về nền tảng phương pháp, Hogan và c.s. [8] tổng hợp các mô hình biểu diễn 
+tri thức bằng đồ thị thuộc tính (Property Graph) cùng quy trình xây dựng, làm giàu 
+
+=== PAGE 14 ===
+3
+và kiểm chứng tính nhất quán của đồ thị. Trong các hệ thống tri thức mở lấy dữ liệu 
+từ nhiều tài liệu qua nhiều lần chỉnh sửa, chuẩn truy nguyên nguồn gốc PROV-DM 
+[9] định nghĩa mô hình ghi nhận nguồn dữ liệu và hoạt động tạo dữ kiện. Cách lưu 
+vết này giúp đáp ứng nguyên lý tái sử dụng trong khung dữ liệu FAIR. Kết hợp với 
+nền tảng WikiCrop, mô hình quản lý phiên bản của MediaWiki [10] cho phép neo 
+từng dữ kiện đồ thị về đúng mã trang và mã phiên bản bài viết gốc.
+Trong hướng hỏi đáp dựa trên ngữ liệu chuyên ngành, kiến trúc sinh văn bản 
+tăng cường truy xuất (Retrieval-Augmented Generation – RAG) do Lewis và c.s. 
+[11] đề xuất kết hợp bộ truy xuất văn bản với mô hình sinh câu trả lời để giảm phụ 
+thuộc vào tri thức nội tại của LLM. Tuy vậy, khi câu hỏi đòi hỏi tổng hợp mối quan 
+hệ phân tán qua nhiều thực thể hoặc lọc theo thuộc tính cấu trúc, cách chia đoạn văn 
+bản truyền thống dễ bỏ sót ngữ cảnh liên kết. Nhằm giải quyết điểm nghẽn này, 
+Edge và c.s. [12] đề xuất hướng tiếp cận GraphRAG, tận dụng cấu trúc đồ thị thực 
+thể và quan hệ để truy xuất ngữ cảnh có cấu trúc trước khi sinh câu trả lời.
+2.3. Các hệ thống GraphRAG tiếng Việt tại Trường CNTT&TT – ĐHCT
+Gần đây, một số luận văn tại Trường Công nghệ Thông tin và Truyền thông – 
+Đại học Cần Thơ đã bước đầu ứng dụng Neo4j và LLM cho bài toán hỏi đáp tiếng 
+Việt trong miền giáo dục đại học và tuyển dụng. Cụ thể, Mạch Gia Hân [13] xây 
+dựng quy trình trích xuất phân cấp điều khoản cùng các cạnh tham chiếu chéo từ 
+văn bản quy chế đào tạo vào Neo4j. Kết quả thực nghiệm khả quan nhưng giải pháp 
+vẫn còn hạn chế với điều kiện định lượng và phụ thuộc cấu trúc văn bản. Mở rộng 
+theo hướng sản phẩm đầu cuối, Nguyễn Nhựt Linh [14] kết hợp Neo4j với bước 
+kiểm duyệt JSON trung gian trước khi nạp dữ liệu chương trình đào tạo và ghi nhận 
+vấn đề sai lệch do khác biệt giữa các phiên bản tài liệu. Ở hướng kiến trúc đa kho 
+lưu trữ, Trần Thị Hồng Ngọc [15] kết hợp Neo4j với kho vector và tách riêng việc 
+đánh giá từng khâu nạp, truy xuất và sinh câu trả lời.
+Kế thừa kinh nghiệm tổ chức đồ thị Neo4j và cơ chế kiểm duyệt trước khi nạp 
+từ các nghiên cứu trên, luận văn này tập trung giải quyết đặc thù riêng của dữ liệu 
+nông nghiệp trên WikiCrop. Khác với văn bản quy chế có cấu trúc điều khoản cố 
+định hay hồ sơ tuyển dụng tách biệt, dữ liệu WikiCrop pha trộn Infobox bán cấu 
+trúc, bảng so sánh đa giống và văn xuôi canh tác. Do đó, hệ thống cần bám sát phân 
+cấp sinh học giữa loài và giống, lưu vết mã phiên bản wikitext theo từng thuộc tính 
+và tích hợp hiển thị lẫn hỏi đáp trực tiếp thành tiện ích mở rộng của MediaWiki.
+
+=== PAGE 15 ===
+4
+3. Mục tiêu đề tài
+Mục tiêu tổng quát của luận văn là xây dựng một đồ thị tri thức nông nghiệp 
+từ nền tảng WikiCrop và tích hợp vào giao diện bài viết nhằm phục vụ trực quan 
+hóa lẫn hỏi đáp suy luận tiếng Việt chính xác, có trích dẫn nguồn. Để đạt mục tiêu 
+đó, đề tài chia thành năm mục tiêu cụ thể:
+1.  Khảo sát dữ liệu thực tế trên WikiCrop và thiết kế lược đồ Ontology nông 
+nghiệp theo mô hình đồ thị thuộc tính, bảo đảm phân tách rạch ròi tầng phân 
+loại sinh học, loài, giống và các thực thể nông học liên quan.
+2. Xây dựng quy trình trích xuất thực thể (Named Entity Recognition – NER) và 
+trích xuất quan hệ (Relation Extraction – RE) tất định theo cấu trúc Infobox và 
+luật tiếng Việt (giữ tùy chọn gợi ý LLM tắt trong pha chuẩn hóa). Mọi dữ kiện 
+đều gắn thông tin định vị nguồn và qua khâu rà soát có con người trong vòng 
+lặp (Human-in-the-Loop – HITL).
+3. Cài đặt và quản trị cơ sở dữ liệu đồ thị trên Neo4j, bảo đảm cơ chế nạp không 
+trùng lặp, liên kết đầy đủ giữa các tầng thực thể và loại bỏ các nút sai lệch hoặc 
+mồ côi.
+4. Tích hợp đồ thị tri thức và luồng hỏi đáp GraphRAG trực tiếp vào MediaWiki 
+thông qua giao diện lập trình REST và dịch vụ xử lý ngôn ngữ tự nhiên 
+(Natural Language Processing – NLP), hỗ trợ truy vấn lọc thuộc tính kết hợp 
+suy luận nhiều bước bằng ngôn ngữ Cypher.
+5. Thiết kế và thực hiện đánh giá định lượng độ chính xác trích xuất trên tập bài 
+viết kiểm thử độc lập, đồng thời đối sánh chất lượng hỏi đáp giữa tìm kiếm văn 
+bản thuần túy và GraphRAG trên bộ câu hỏi suy luận chéo.
+4. Đối tượng và phạm vi nghiên cứu
+4.1. Đối tượng nghiên cứu
+Đối tượng nghiên cứu thứ nhất của luận văn là cấu trúc dữ liệu bài viết tiếng 
+Việt trên nền tảng WikiCrop, bao gồm mã nguồn wikitext, các mẫu Infobox 
+(InfoPlant1, InfoCropPlant) và bảng so sánh nhiều giống cây. Đối tượng thứ hai 
+là mô hình đồ thị tri thức thuộc tính trên Neo4j cùng ngôn ngữ truy vấn Cypher. Đối 
+tượng thứ ba là quy trình kết hợp đồ thị tri thức với mô hình ngôn ngữ lớn theo kiến 
+trúc GraphRAG trong môi trường MediaWiki.
+4.2. Phạm vi nghiên cứu
+Về dữ liệu nguồn, luận văn sử dụng bản sao cơ sở dữ liệu WikiCrop ngày 
+27/10/2026 gồm 422 bài viết thuộc không gian tên chính. Trong đó, 10 bài giống 
+
+=== PAGE 16 ===
+5
+lúa được tách riêng ngay từ đầu làm tập kiểm thử độc lập và không sử dụng trong 
+tinh chỉnh luật hay nạp đồ thị; 412 bài viết còn lại thuộc tập phát triển. Quy trình 
+Ontology, trích xuất, làm sạch, kiểm duyệt và nạp Neo4j được mở rộng qua ba mốc 
+nối tiếp từ nhóm cơ sở Lúa (82 giống, 171 nút), sang bốn nhóm trọng tâm (Lúa, 
+Lạc, Mía, Sầu riêng; 124 giống, 321 nút), đến toàn bộ tập phát triển 412 bài. Tập 
+toàn kho bao gồm 49 trang cây trồng InfoPlant1, 3 nhóm cây đứng độc lập không 
+có trang cha, 327 trang giống hợp lệ (hợp nhất thành 326 giống có trang riêng chuẩn 
+hóa), bỏ qua 31 trang không mang mẫu Infobox (hướng dẫn canh tác chung và trang 
+danh sách chỉ mục), đồng thời xử lý 8 bất thường mức trang (loại trừ 5 trang gồm 
+trang thử nghiệm, bài hoa kiểng và 3 trang sao chép trùng nội dung; chuẩn hóa 2 
+trang lệch chi-loài và ánh xạ 1 trang tổng quan loài). Đồ thị miền toàn kho đã kiểm 
+chứng trên Neo4j đạt 806 nút và 2.074 quan hệ thuộc 52 nhóm cây trồng, 22 họ 
+thực vật và 69 loài, không còn nút cô lập.
+Về phạm vi chức năng phần mềm, hệ thống tập trung vào tiện ích mở rộng của 
+MediaWiki kết nối trực tiếp với MariaDB, Neo4j và dịch vụ hỏi đáp FastAPI kết 
+nối Google Gemini API (gemini-3.5-flash-lite) để xếp hạng chứng cứ. Đề tài 
+không mở rộng sang phân tích ảnh sâu bệnh thực địa bằng thị giác máy tính hay 
+triển khai ứng dụng di động độc lập.
+5. Phương pháp nghiên cứu
+Luận văn kết hợp phương pháp nghiên cứu định tính trên ngữ liệu thực tế với 
+quy trình kỹ thuật phần mềm thực nghiệm qua bốn bước chính:
+1. Khảo sát dữ liệu thực tế: Phân tích trực tiếp cấu trúc wikitext, Infobox, bảng 
+tổng hợp và sự không đồng đều giữa các bài viết trên bản sao WikiCrop để xác 
+định quy tắc chuẩn hóa trước khi thiết kế lược đồ.
+2. Thiết kế Ontology và trích xuất có kiểm chứng nguồn: Mô hình hóa phân 
+cấp sinh học từ họ, chi đến loài và giống, sau đó phát triển bộ trích xuất lai kèm 
+bộ lọc kiểm soát lỗi thực tế; mọi dữ kiện trích xuất phải đi qua bảng trung gian 
+HITL trên MariaDB trước khi nạp sang Neo4j.
+3. Phát triển hệ thống tích hợp trong MediaWiki: Xây dựng tầng dịch vụ truy 
+vấn Cypher và sinh câu trả lời GraphRAG dựa trên giao thức REST, giữ 
+nguyên nguyên tắc chỉ sinh câu trả lời từ ngữ cảnh đã truy xuất kèm liên kết 
+phiên bản bài viết gốc.
+4. Thực nghiệm đối chứng: Sử dụng tập 10 bài viết kiểm thử độc lập để đo độ 
+chính xác trích xuất (Precision, Recall, F1) và xây dựng bộ câu hỏi suy luận 
+nhiều bước để so sánh định lượng giữa cách tiếp cận RAG văn bản thuần túy và 
+GraphRAG.
+
+=== PAGE 17 ===
+6
+6. Bố cục quyển báo cáo
+Ngoài phần mở đầu và các danh mục tra cứu, nội dung chính của luận văn 
+được tổ chức thành ba chương cùng phần kết luận, tài liệu tham khảo và phụ lục:
+• Chương 1. Mô tả bài toán: Trình bày đặc thù dữ liệu trên nền tảng WikiCrop, 
+phát biểu bài toán cùng các yêu cầu hệ thống, hệ thống hóa cơ sở lý thuyết liên 
+quan đến đồ thị tri thức, NER, RE, GraphRAG và giới thiệu các công cụ công 
+nghệ sử dụng.
+• Chương 2. Thiết kế và cài đặt giải pháp: Trình bày kiến trúc tổng thể hai 
+luồng xử lý, thiết kế chi tiết Ontology nông nghiệp, quy trình bốn bước trích 
+xuất–làm sạch–kiểm duyệt HITL–nạp Neo4j, cũng như cơ chế truy vấn Cypher 
+và sinh câu trả lời GraphRAG tích hợp trong WikiCrop.
+• Chương 3. Kết quả triển khai và đánh giá: Trình bày kết quả xây dựng đồ thị 
+tri thức toàn kho 52 nhóm cây trồng trên Neo4j, giao diện tích hợp trong 
+WikiCrop, kết quả đánh giá định lượng bộ trích xuất và đối chứng hỏi đáp 
+GraphRAG qua hai vòng tối ưu, kèm phần thảo luận và phân tích lỗi.
+• Phần Kết luận, Tài liệu tham khảo và Phụ lục: Tổng kết những kết quả đã 
+đạt được, đề xuất hướng phát triển tiếp theo, liệt kê danh mục tài liệu tham 
+khảo và đính kèm các truy vấn Cypher minh họa cùng phụ lục câu lệnh gợi ý 
+kiểm thử.
+
+=== PAGE 18 ===
+7
+PHẦN NỘI DUNG
+CHƯƠNG 1. MÔ TẢ BÀI TOÁN
+1. Mô tả chi tiết bài toán
+1.1. Đặc thù dữ liệu trên nền tảng WikiCrop
+Nền tảng Bách khoa tri thức mở WikiCrop lưu trữ tri thức nông học dưới dạng 
+các trang bài viết MediaWiki biên soạn bằng cú pháp wikitext [1]. Khác với cơ sở 
+dữ liệu quan hệ có lược đồ cố định, mỗi bài viết trên WikiCrop kết hợp đồng thời 
+dữ liệu bán cấu trúc và văn bản tự do. Cấu trúc này thuận lợi cho việc cộng đồng 
+nông học cùng đóng góp, nhưng lại đặt ra nhiều thách thức khi cần khai thác tự 
+động để xây dựng KG.
+Khi khảo sát trực tiếp dữ liệu từ bản sao WikiCrop ngày 27/10/2026, một bài 
+viết về cây trồng hoặc giống cây trồng thường gồm ba phần rõ rệt. Phần đầu trang là 
+hộp thông tin phân loại (Infobox), sử dụng mẫu InfoPlant1 cho bài viết cấp cây 
+trồng chung và mẫu InfoCropPlant cho bài viết riêng của từng giống. Chẳng hạn, 
+trang  Lúa  (page_id = 62)  dùng  InfoPlant1 để khai  báo  bậc  phân  loại  họ 
+Poaceae, chi  Oryza cùng trường  CacLoai liệt kê hai loài lúa trồng là  Oryza 
+glaberrima và Oryza sativa. Trong khi đó, trang của từng giống lúa như Lúa ST21 
+hay Lúa OM5451 dùng  InfoCropPlant với các trường đặc thù gồm  TenGiong, 
+LoaiGiong, XuatXu và trường khóa liên kết TenLoai = Oryza sativa.
+Phần thứ hai của bài viết là các đoạn văn xuôi trình bày nguồn gốc chọn tạo, 
+đặc điểm nông học, khả năng chống chịu sâu bệnh và kỹ thuật canh tác. Phần thứ ba 
+xuất hiện ở các trang cây trồng chủ lực dưới dạng bảng tổng hợp so sánh nhiều 
+giống. Ví dụ, trang cha Lúa chứa bảng so sánh 84 giống lúa, ghi nhận tóm tắt năng 
+suất, phẩm chất hạt gạo và phản ứng sâu bệnh của từng giống trên từng dòng bảng.
+Chính cách tổ chức lai ghép này tạo ra bốn đặc thù dữ liệu cần xử lý khi xây 
+dựng đồ thị tri thức:
+1. Thông tin phân tán giữa trang cha và trang con: Nhiều trang giống riêng lẻ 
+có  nội  dung  còn  khuyết.  Trang  Lúa  ST21  (page_id = 273, 
+revision_id = 1353) chỉ nêu xuất xứ tại Sóc Trăng, Việt Nam, năm công bố 
+2016 và nhóm tác giả chọn tạo, còn các mục thời gian sinh trưởng hay sâu bệnh 
+hiện ghi  "Chưa xác định, cần bổ sung nguồn". Ngược lại, dòng thứ 36 trên 
+bảng tổng hợp của trang Lúa (revision_id = 1566) lại có mô tả chi tiết phẩm 
+chất hạt gạo và ghi chú năng suất của ST21. Nếu bỏ qua đối chiếu chéo từ trang 
+cha hoặc tự động suy đoán giá trị khuyết, đồ thị sẽ thiếu dữ kiện hoặc phát sinh 
+thông tin sai lệch.
+
+=== PAGE 19 ===
+8
+2. Thông số định lượng dạng khoảng và phụ thuộc mùa vụ: Nhiều trang có nội 
+dung đầy đủ như Lúa OM5451 (page_id = 63, revision_id = 1376) trình 
+bày thời gian sinh trưởng dạng khoảng "từ 95 – 105 ngày", năng suất "6 – 8 
+tấn/ha" kèm điều kiện vụ Đông Xuân hay Hè Thu. Hệ thống trích xuất phải bảo 
+toàn được biên khoảng và ngữ cảnh mùa vụ thay vì ép về một giá trị đơn lẻ.
+3. Cách viết không đồng nhất và dễ gây nhầm tiền tố tên cây: Trong văn bản tự 
+do, tên bệnh thường viết tắt theo thói quen canh tác như "đạo ôn" thay cho 
+"Bệnh đạo ôn", hoặc tên loài viết tắt như "O. rufipogon". Đồng thời, khi đối 
+khớp theo từ khóa tiền tố "Lúa", bộ xử lý dễ gộp nhầm các bài viết về Lúa mì 
+(Triticum aestivum) và Lúa miến (Sorghum bicolor) sang nút cây Lúa nếu 
+không kiểm tra ràng buộc phân loại loài.
+4. Dữ liệu lồng ghép trong bảng đa giống và cụm mô tả quy trình: Các dòng 
+trong bảng tổng hợp thường nhắc tên nhiều giống và nhiều loại bệnh trên cùng 
+một khối văn bản, dễ khiến bộ trích xuất văn bản gán nhầm đặc tính của từng 
+giống riêng sang trang cây trồng chung. Ngoài ra, câu mô tả lai tạo đôi khi đặt 
+tên nhà chọn giống hoặc cụm quy trình kỹ thuật (như "nuôi cấy túi phấn") ở vị 
+trí gần giống bố mẹ, đòi hỏi phân tách rõ ràng giữa lớp tác giả chọn tạo và quan 
+hệ lai tạo.
+1.2. Bài toán xây dựng Đồ thị tri thức nông nghiệp và tích hợp hỏi đáp 
+GraphRAG
+Từ những đặc thù nêu trên, bài toán của luận văn được phát biểu thành hai 
+nhiệm vụ liên kết chặt chẽ với nhau. Nhiệm vụ thứ nhất là chuyển đổi kho bài viết 
+bán cấu trúc tiếng Việt trên WikiCrop thành một đồ thị tri thức có cấu trúc phân cấp 
+sinh học rõ ràng trên Neo4j. Đầu vào của nhiệm vụ này là mã nguồn wikitext, các 
+trường Infobox, bảng tổng hợp cùng thông tin định danh trang (page_id) và phiên 
+bản (revision_id) đọc từ cơ sở dữ liệu MariaDB của WikiCrop. Đầu ra là tập hợp 
+các nút thực thể, quan hệ có hướng và thuộc tính đã qua bước rà soát HITL, bảo 
+đảm  mọi  dữ kiện  đều  mang  thông  tin  định  vị nguồn  (supporting_span, 
+source_page, revision_id) theo nguyên lý FAIR [2].
+Nhiệm vụ thứ hai là khai thác đồ thị tri thức vừa xây dựng ngay trong môi 
+trường MediaWiki nhằm khắc phục giới hạn của tìm kiếm từ khóa và tìm kiếm 
+vector thuần túy. Ở chiều trực quan hóa, khi người dùng mở một bài viết cây trồng 
+hoặc giống trên WikiCrop, giao diện cần hiển thị trực tiếp phần đồ thị liên kết 
+quanh thực thể đó kèm chi tiết nguồn trích dẫn. Ở chiều hỏi đáp thông minh, hệ 
+thống tiếp nhận câu hỏi tiếng Việt tự nhiên của người dùng, phân tích thực thể mục 
+tiêu và điều kiện ràng buộc. Tiếp theo, hệ thống chạy truy vấn Cypher trên Neo4j để 
+
+=== PAGE 20 ===
+9
+thu hồi đồ thị con liên quan, rồi giao danh sách dữ kiện đã kiểm duyệt cho LLM xếp 
+hạng độ liên quan trước khi kết xuất câu trả lời tiếng Việt kèm liên kết ?oldid= về 
+đúng phiên bản bài viết gốc. Nhờ tách bạch truy xuất đồ thị, xếp hạng có kiểm soát 
+và kết xuất theo mẫu nguồn, hệ thống đáp ứng được câu hỏi suy luận nhiều bước mà 
+vẫn hạn chế hiện tượng "ảo giác" [1, 12].
+Để bảo đảm tính tin cậy trong ứng dụng thực tế, giải pháp phải đáp ứng bốn 
+yêu cầu kỹ thuật cốt lõi. Thứ nhất, hệ thống không tự động ghi dữ liệu thô từ trình 
+trích xuất thẳng vào đồ thị chính thức khi chưa qua trạng thái chờ duyệt HITL. Thứ 
+hai, bộ trích xuất giữ trung thực các khoảng số liệu định lượng và giữ trống giá trị 
+khuyết thay vì tự suy diễn. Thứ ba, cơ chế nạp lặp lại theo định danh duy nhất 
+không làm phát sinh trùng lặp nút và quan hệ khi bài viết WikiCrop được chỉnh sửa. 
+Cuối cùng, tập 10 bài viết kiểm thử độc lập phải được tách biệt hoàn toàn khỏi quá 
+trình xây dựng luật và tinh chỉnh hệ thống.
+2. Cơ sở lý thuyết và giải pháp liên quan
+2.1. Đồ thị tri thức và mô hình đồ thị thuộc tính (Property Graph)
+Đồ thị tri thức (KG) biểu diễn tri thức miền dưới dạng mạng lưới các thực thể 
+và mối quan hệ ngữ nghĩa giữa chúng [8]. So với việc lưu trữ phân tán trong các bài 
+viết văn bản hoặc các bảng tách rời, đồ thị cho phép truy xuất trực tiếp qua đường đi 
+quan hệ nhiều bước mà không cần thực hiện nhiều phép nối bảng phức tạp.
+Trong hai mô hình đồ thị phổ biến hiện nay là đồ thị RDF và đồ thị thuộc tính 
+có nhãn (Labeled Property Graph), luận văn lựa chọn mô hình đồ thị thuộc tính trên 
+Neo4j vì tính phù hợp với bài toán nông nghiệp WikiCrop. Trong mô hình đồ thị 
+thuộc tính, mỗi nút đại diện cho một thực thể mang một hoặc nhiều nhãn phân loại 
+(như Species, Variety, Pest) kèm tập thuộc tính dạng cặp khóa – giá trị như thời 
+gian sinh trưởng, năng suất hay mã trang nguồn. Mỗi cạnh kết nối có hướng mang 
+một tên quan hệ xác định (như HAS_VARIETY, CROSSBRED_FROM, RESISTANT_TO) và 
+cũng có thể lưu thêm thuộc tính ngữ cảnh như vai trò tác giả hoặc cấp độ kháng 
+bệnh. Nhờ gắn trực tiếp thuộc tính định lượng và thông tin định vị nguồn lên từng 
+nút và cạnh, đồ thị vừa gọn nhẹ khi trực quan hóa, vừa thuận tiện cho truy vấn lọc 
+kết hợp điều kiện số học và quan hệ phả hệ.
+2.2. Thực thể học nông nghiệp (Agricultural Ontology) và phân cấp sinh học
+Thực thể học (Ontology) đóng vai trò định nghĩa bộ khung khái niệm dùng 
+chung gồm các lớp thực thể, thuộc tính hợp lệ và quy tắc liên kết giữa các lớp trong 
+một lĩnh vực chuyên môn [5]. Nếu thiếu một Ontology nhất quán khi trích xuất từ 
+wiki cộng đồng, cùng một khái niệm như "giống lúa", "tác giả lai tạo" hoặc "tổ tiên 
+
+=== PAGE 21 ===
+10
+hoang dại" dễ bị gắn nhầm vào cùng một tầng, làm đứt gãy ngữ nghĩa phân loại 
+thực vật.
+Kế thừa cách tiếp cận chuẩn hóa dữ liệu từ AGROVOC [4], hệ thống tri thức 
+liên kết AgroLD [6] và kiến trúc phân cấp cây trồng của WikiCrop [1], Ontology 
+của luận văn tách biệt hai trục chính. Trục thứ nhất là trục phân loại sinh học 
+phân cấp đi từ bậc phân loại học (Họ, Chi) xuống cây trồng (Crop), loài thực vật 
+(Species) và giống cây trồng (Variety). Cách phân tầng này tách biệt rõ phạm vi 
+cấp loài của Wikipedia với phạm vi chuyên sâu cấp giống của WikiCrop. Trục thứ 
+hai là trục thuộc tính và tương tác nông học, kết nối từng loài và giống với tổ tiên 
+hoang dại (Ancestor), nhóm giống (Subgroup), tác giả chọn tạo (Breeder), vùng 
+trồng (Region) cùng đối tượng dịch hại (Pest). Để bảo đảm tính truy nguyên theo 
+chuẩn  PROV-DM  [9],  lược  đồ bắt  buộc  lưu  vết  trang  nguồn  (source_page, 
+page_id) và phiên bản (revision_id) ngay tại các nút và cạnh được tạo từ bài 
+viết.
+2.3. Trích xuất thực thể và quan hệ (NER & RE) kết hợp cơ chế có con người 
+trong vòng lặp (HITL)
+Nhận diện thực thể có tên (NER) và trích xuất quan hệ (RE) nhằm chuyển hóa 
+nội dung văn bản phi cấu trúc hoặc bán cấu trúc thành các nút thực thể, thuộc tính 
+và quan hệ có cấu trúc. Đối với kho bài viết WikiCrop, nguồn dữ liệu đầu vào bao 
+gồm cả các mẫu Infobox có tên trường tường minh lẫn câu văn tự do mang nhiều 
+cấu trúc diễn đạt tiếng Việt. Phương pháp thuần túy dựa trên luật cho độ chính xác 
+cao khi bóc tách Infobox và các mẫu câu định hình như công thức lai tạo hoặc danh 
+sách chống chịu sâu bệnh. Tuy nhiên, bộ luật thuần túy dễ cắt câu nhầm ở tên khoa 
+học viết tắt hoặc khó bao phủ hết biến thể câu chữ. Ngược lại, sử dụng LLM để đọc 
+hiểu văn bản tự do giúp linh hoạt với biến thể ngữ nghĩa nhưng tiềm ẩn rủi ro suy 
+diễn sai số liệu hoặc "ảo giác" nếu không có cơ chế kiểm tra [1].
+Do đó, giải pháp ưu tiên cấu trúc Infobox và bộ luật đối khớp mẫu tiếng Việt 
+làm nền tảng trích xuất chính, kèm đối chiếu bắt buộc với nguyên văn câu trích dẫn 
+nguồn (supporting_span). Dù kiến trúc cho phép gắn thêm tùy chọn gợi ý từ 
+LLM trên văn xuôi, toàn bộ quá trình xây dựng đồ thị và đánh giá thực nghiệm của 
+luận văn giữ tùy chọn này ở trạng thái tắt nhằm bảo đảm tính tái lập tuyệt đối. Quan 
+trọng hơn, hệ thống áp dụng cơ chế có con người trong vòng lặp (HITL) tương đồng 
+với quy trình kiểm duyệt của WikiCrop [2]. Cụ thể, mọi dữ kiện mới trích xuất chỉ 
+nằm ở trạng thái chờ duyệt trong bảng trung gian MariaDB hoặc gói kiểm duyệt có 
+mã băm để người rà soát kiểm chứng và xử lý ngoại lệ trước khi nạp sang Neo4j.
+
+=== PAGE 22 ===
+11
+2.4. Mô hình ngôn ngữ lớn (LLM), kiến trúc RAG và GraphRAG
+Kiến trúc sinh văn bản tăng cường truy xuất (RAG) do Lewis và c.s. [11] đề 
+xuất giúp giảm hiện tượng tự suy diễn của LLM khi hỏi đáp trên ngữ liệu chuyên 
+ngành. Cụ thể, quy trình hỏi đáp được tách thành hai giai đoạn rõ rệt là Giai đoạn 
+Truy xuất (Retrieval) và Giai đoạn Sinh văn bản (Generation) [2]. Giai đoạn 
+đầu tìm các đoạn ngữ cảnh liên quan từ kho dữ liệu ngoài, còn giai đoạn sau tổng 
+hợp câu trả lời chỉ dựa trên ngữ cảnh đã cung cấp.
+Tuy nhiên, trong bài toán nông nghiệp trên WikiCrop, phương pháp RAG dựa 
+trên cắt đoạn văn bản và tìm kiếm tương đồng vector gặp hai điểm nghẽn rõ rệt. 
+Thứ nhất, các câu văn mô tả đặc tính và phả hệ của một giống có thể nằm rải rác ở 
+trang riêng lẫn bảng so sánh trang cha nên dễ bị tách rời khi cắt đoạn cố định. Thứ 
+hai, các câu hỏi lọc điều kiện số kết hợp suy luận nhiều bước đòi hỏi đối chiếu logic 
+chính xác trên tập thuộc tính và cạnh quan hệ, điều mà độ tương đồng vector không 
+bảo đảm được. Chẳng hạn, câu hỏi tìm giống lúa sinh trưởng dưới 100 ngày, lai từ 
+giống bố mẹ xác định và kháng bệnh đạo ôn cần kiểm tra đồng thời ba ràng buộc 
+khác loại. Kiến trúc GraphRAG [12] giải quyết vấn đề này bằng truy vấn Cypher 
+trên Neo4j trong giai đoạn truy xuất để gom trọn đồ thị con cùng các đoạn trích 
+nguồn, trước khi chuyển sang LLM tổng hợp câu trả lời có dẫn chứng minh bạch.
+2.5. Phương pháp đánh giá hệ thống trích xuất và hỏi đáp
+Để đánh giá khách quan toàn bộ quy trình từ trích xuất đến hỏi đáp, luận văn 
+tách riêng khâu đánh giá thành hai lớp chỉ tiêu theo hướng tiếp cận thực nghiệm của 
+Mạch Gia Hân [13] và Trần Thị Hồng Ngọc [15].
+Đối với bộ trích xuất tri thức, kết quả được đo trên tập 10 bài viết kiểm thử 
+độc lập đã niêm phong từ đầu, đối chiếu dữ kiện hệ thống trích xuất được với tập 
+nhãn chuẩn do một tác nhân AI gán nhãn mù chạy trong phiên cô lập lập từ nguyên 
+văn bài viết (quy trình chi tiết ở Chương 3, mục 3.1) qua ba độ đo chuẩn của NLP:
+• Độ chính xác (Precision): Tỉ lệ dữ kiện đúng trong tổng số dữ kiện mà bộ 
+trích xuất sinh ra.
+• Độ phủ (Recall): Tỉ lệ dữ kiện đúng mà hệ thống thu hồi được trên tổng số dữ 
+kiện chuẩn thực tế có trong văn bản.
+• Chỉ số điều hòa F1: Trung bình điều hòa giữa Precision và Recall, phản ánh 
+sự cân bằng giữa độ tin cậy và mức độ đầy đủ khi trích xuất.
+Đối với luồng hỏi đáp GraphRAG, luận văn sử dụng bộ câu hỏi kiểm thử suy 
+luận chéo gồm câu hỏi một bước, câu hỏi đa điều kiện kết hợp ngưỡng định lượng 
+và câu hỏi đi qua nhiều bước quan hệ lai tạo. Thực nghiệm so sánh trực tiếp giữa 
+
+=== PAGE 23 ===
+12
+phương án tìm kiếm văn bản thuần túy (Text-RAG) và phương án GraphRAG. Chất 
+lượng đầu ra được chấm theo tính đúng đắn nội dung câu trả lời, độ trung thực trích 
+dẫn so với thông tin định vị nguồn trên WikiCrop và khả năng giải quyết câu hỏi 
+nhiều điều kiện.
+3. Các công cụ, thư viện và nền tảng hỗ trợ
+Hệ thống được xây dựng trên nhóm công cụ mã nguồn mở và dịch vụ nền tảng 
+tương thích trực tiếp với hạ tầng hiện có của WikiCrop:
+• MediaWiki và cơ sở dữ liệu MariaDB: MediaWiki đóng vai trò lõi hiển thị, 
+quản lý lịch sử phiên bản bài viết (?oldid=) và cung cấp điểm mở rộng REST 
+tích hợp giao diện cho người dùng WikiCrop [10]. MariaDB vừa lưu bảng bài 
+viết gốc của WikiCrop, vừa lưu các bảng trung gian quản lý trạng thái kiểm 
+duyệt HITL và thông tin định vị nguồn trước khi đẩy dữ liệu sang đồ thị.
+• Neo4j và ngôn ngữ truy vấn Cypher: Neo4j là hệ quản trị cơ sở dữ liệu đồ thị 
+thuộc tính được sử dụng để lưu trữ mạng lưới cây trồng–loài–giống–sâu bệnh, 
+hỗ trợ lệnh MERGE nạp dữ liệu theo định danh duy nhất và cho phép biểu diễn 
+truy vấn nhiều bước trực quan qua ngôn ngữ Cypher.
+• Python và FastAPI: Ngôn ngữ Python được dùng để phát triển bộ trích xuất 
+wikitext WikiKGExtractor, các kịch bản làm sạch kiểm chứng dữ liệu và dịch 
+vụ FastAPI đảm nhiệm xử lý NLP, sinh truy vấn Cypher và gọi mô hình ngôn 
+ngữ lớn thông qua giao tiếp REST.
+• Mô hình ngôn ngữ lớn Gemini: Kết nối trực tuyến qua Google Gemini API 
+với mô hình  gemini-3.5-flash-lite (không dùng ChatGPT hay mô hình 
+chạy cục bộ). Mô hình được giới hạn chặt ở vai trò xếp hạng thứ tự mã chứng 
+cứ đã kiểm duyệt từ Neo4j qua đầu ra JSON, không tự sinh câu trả lời tự do 
+ngoài đồ thị.
+• Docker: Dùng để đóng gói đồng bộ các dịch vụ chạy cục bộ gồm cơ sở dữ liệu 
+MariaDB, máy chủ Neo4j, ứng dụng MediaWiki và dịch vụ FastAPI nhằm bảo 
+đảm môi trường triển khai thống nhất và dễ tái lập.
+
+=== PAGE 24 ===
+13
+CHƯƠNG 2. THIẾT KẾ VÀ CÀI ĐẶT GIẢI PHÁP
+1. Kiến trúc tổng thể hệ thống
+Để chuẩn hóa dữ liệu từ WikiCrop thành đồ thị tri thức và phục vụ trực quan 
+hóa lẫn hỏi đáp tiếng Việt, hệ thống tách thành hai luồng xử lý chính như minh họa 
+ở Hình 1.
+Hình 1. Hai luồng xử lý kết nối giữa WikiCrop, kho kiểm duyệt MariaDB, cơ sở dữ liệu 
+đồ thị Neo4j và hệ thống hỏi đáp GraphRAG.
+Luồng 1 (Xây dựng và cập nhật đồ thị tri thức) thực hiện việc chuyển đổi 
+dữ liệu từ MediaWiki sang Neo4j. Trước hết, tiện ích mở rộng trên MediaWiki đọc 
+nội dung bài viết từ MariaDB, gồm mã nguồn wikitext, các trường trong Infobox, 
+bảng tổng hợp và mã phiên bản (revision_id) của từng trang. Tiếp theo, bộ trích 
+xuất WikiKGExtractor phân tích bài viết để tách các thực thể, quan hệ và thuộc 
+tính kèm câu gốc, rồi ghi vào bảng trung gian trên MariaDB ở trạng thái chờ duyệt 
+HITL. Sau khi người kiểm duyệt rà soát và xử lý các lỗi trích nhầm, chỉ phần dữ 
+liệu đã duyệt mới được nạp sang Neo4j.
+Luồng 2 (Hiển thị đồ thị và hỏi đáp GraphRAG) vận hành trực tiếp trong 
+giao diện WikiCrop qua giao thức REST. Khi người dùng mở một trang bài viết 
+hoặc đặt câu hỏi trong khung trò chuyện, yêu cầu được chuyển từ MediaWiki sang 
+dịch vụ FastAPI. Ở giai đoạn Truy xuất, dịch vụ nhận diện thực thể mục tiêu và 
+chạy truy vấn Cypher trên Neo4j để thu hồi các dữ kiện đã kiểm duyệt gắn đúng 
+phiên bản bài viết hiện hành. Ở giai đoạn Xếp hạng và kết xuất, danh sách dữ kiện 
+có cấu trúc này được gửi tới Google Gemini API (gemini-3.5-flash-lite) để 
+xếp hạng thứ tự liên quan qua đầu ra JSON, trước khi tầng mẫu tất định dựng câu 
+trả lời tiếng Việt kèm đường dẫn ?oldid= về đúng phiên bản gốc.
+Trong kiến trúc hai kho lưu trữ này, MariaDB giữ vai trò nguồn tin cậy cho 
+nội dung bài viết, danh sách phiên bản bài viết hiện hành và hàng đợi kiểm duyệt 
+
+=== PAGE 25 ===
+14
+HITL, còn Neo4j đóng vai trò máy chủ phục vụ truy vấn đa bước trên đồ thị toàn 
+kho. Nhờ giữ nguyên dấu vết trang và phiên bản gốc tại cả hai kho, hệ thống có thể 
+đối chiếu hoặc dựng lại phần đồ thị bị ảnh hưởng mỗi khi bài viết WikiCrop có 
+chỉnh sửa mới.
+2. Thiết kế mô hình đồ thị tri thức (Ontology nông nghiệp)
+Khi thiết kế Ontology nông nghiệp cho WikiCrop, hệ thống không gán phẳng 
+toàn bộ các giống cây trồng trực tiếp dưới một nút chung. Thay vào đó, mô hình 
+bám sát cấu trúc phân cấp sinh học vốn có trên WikiCrop từ phân loại học đến cây 
+trồng, loài và giống. Từ hai nút cấp loài và cấp giống, đồ thị mới mở rộng kết nối 
+sang tổ tiên hoang dại, nhóm giống sinh thái, tác giả chọn tạo, vùng trồng và sâu 
+bệnh hại.
+Khảo sát thực tế trên nhóm cây Lúa cho thấy hai mẫu hộp thông tin hiện hành 
+trên WikiCrop đã tạo sẵn cầu nối tự nhiên cho phân cấp này. Ở trang cây trồng Lúa 
+(page_id = 62), mẫu InfoPlant1 khai báo bậc phân loại họ Poaceae, chi Oryza 
+và trường  CacLoai liệt kê hai loài trồng là  Oryza glaberrima (lúa châu Phi) và 
+Oryza  sativa (lúa  châu  Á).  Sang  trang  riêng  của  từng  giống  lúa,  mẫu 
+InfoCropPlant đều chứa trường TenLoai = Oryza sativa. Nhờ mối liên kết đó, 
+toàn bộ 82 giống lúa có bài viết riêng trên WikiCrop được gắn chính xác dưới nút 
+loài Oryza sativa, còn nhánh Oryza glaberrima nối sang tổ tiên hoang dại Oryza 
+barthii và vùng nguồn gốc Châu Phi theo đúng nội dung bài Lúa.
+Bên cạnh 82 giống có bài viết riêng (has_own_page = true), nhiều bài viết 
+liệt kê trong công thức lai tạo các giống bố mẹ nhưng những giống này chưa có 
+trang riêng trên WikiCrop, điển hình như giống OM2490 trong tổ hợp lai tạo ra 
+OM5451. Để không làm đứt gãy mạng lưới phả hệ CROSSBRED_FROM, hệ thống tạo 
+thêm  49  nút  Variety đại  diện  cho  các  dòng  bố mẹ đó  với  thuộc  tính 
+has_own_page = false. Cách đánh dấu này giúp phân biệt rạch ròi giữa giống đã 
+có hồ sơ bài viết riêng trên WikiCrop với nút bố mẹ suy ra từ quan hệ lai tạo.
+Mức độ đầy đủ của dữ liệu giữa các trang giống cũng có sự chênh lệch rõ rệt. 
+Trang Lúa ST21 (page_id = 273, revision_id = 1353) chỉ cung cấp xuất xứ tại 
+Sóc Trăng, Việt Nam, năm công bố 2016, nhóm Lúa thơm ST và ba đơn vị, tác giả 
+chọn tạo, trong khi các mục thời gian sinh trưởng hay sâu bệnh hiện ghi "Chưa xác 
+định, cần bổ sung nguồn". Hệ thống giữ trống các thuộc tính chưa có số liệu thay vì 
+suy diễn, đồng thời đối chiếu chéo với dòng 36 trên bảng tổng hợp của trang Lúa 
+(revision_id = 1566) để bổ sung mô tả phẩm chất gạo cho nút Lúa ST21 kèm 
+nguồn  gốc  từ trang  Lúa.  Ngược  lại,  trang  Lúa  OM5451  (page_id = 63, 
+revision_id = 1376) cung cấp khá trọn vẹn thời gian sinh trưởng (95–105 ngày), 
+
+=== PAGE 26 ===
+15
+năng suất (6–8 tấn/ha), nguồn lai tạo từ Jasmine 85 và OM2490, vùng trồng tại 
+ĐBSCL và Tây Ninh cùng khả năng kháng ba loại bệnh. Các lớp nút, quan hệ và 
+thuộc tính chính của mô hình được tổng hợp ở Bảng 1.
+Bảng 1. Các loại nút, quan hệ và thuộc tính trong mô hình đồ thị đa cây trồng trên 
+WikiCrop
+Loại nút
+Quan hệ chính
+Thuộc tính tiêu biểu
+Taxonomy, Crop
+HAS_GENUS, TAXON_OF, 
+HAS_SPECIES
+id, name, rank, 
+vietnamese_name; đặc thù 
+trang Lúa: products, 
+ecological_types, 
+growth_groups
+Species, Ancestor, Subgroup
+EVOLVED_FROM, 
+CLASSIFIED_AS, HAS_VARIETY, 
+ORIGIN_IN
+id, name, vietnamese_name, 
+description, source_page, 
+revision_id; đặc thù Lúa: 
+grain_forms
+Variety
+ORIGIN_IN, GROWN_IN, 
+BRED_BY, BELONGS_TO, 
+CROSSBRED_FROM, 
+EVOLVED_FROM, RESISTANT_TO, 
+SUSCEPTIBLE_TO, 
+AFFECTED_BY 
+(REQUIRES_TREATMENT định 
+nghĩa dự phòng trong lược đồ, 
+0 cạnh ở bản nạp hiện tại)
+Chung: has_own_page, 
+wiki_title, variety_kind, 
+growth_duration, 
+plant_height, yield_amount, 
+salt_tolerance, 
+drought_tolerance. Đặc thù: 
+grain_quality, 
+grain_quality_*, 
+release_year, yield_note 
+(Lúa); oil_content, 
+protein_content, 
+pod_weight_100, 
+seed_weight_100, 
+kernel_ratio (Lạc); 
+sugar_content (Mía); 
+fruit_weight, 
+flesh_quality, 
+first_fruiting_year, 
+harvest_duration (Sầu riêng, 
+cây ăn quả). Định vị: 
+source_page, page_id, 
+revision_id, 
+supporting_span
+Region, Breeder, Pest
+Nút đích liên kết từ Species 
+và Variety
+name, role (trên cạnh 
+BRED_BY), season (trên cạnh 
+GROWN_IN), level (cấp kháng 
+hoặc nhiễm), source_page, 
+revision_id
+
+=== PAGE 27 ===
+16
+Để kiểm chứng khả năng mở rộng lược đồ sang toàn bộ kho cây trồng, khảo 
+sát trên 331 trang InfoCropPlant (327 trang hợp lệ sau khi xử lý các trang bất 
+thường) và 49 trang InfoPlant1 thuộc tập phát triển xác nhận tính bất biến cấu trúc 
+khung  mẫu  (Template  Invariance)  của  WikiCrop  [1].  Toàn  bộ 331  trang 
+InfoCropPlant dùng chung 14 trường chuẩn từ Gioi,  Ho,  Chi,  TenLoai đến 
+TenCayTrong,  TenGiong,  LoaiGiong và  XuatXu, chỉ có 5 trang bổ sung thêm 
+CacLoai. Nhờ sự đồng nhất đó, khung phân cấp bốn tầng được tổng quát hóa thống 
+nhất cho toàn bộ 52 nhóm cây trồng thuộc 22 họ thực vật trên Neo4j. Trong đó, họ 
+Poaceae liên kết nhiều cây lương thực và công nghiệp như Lúa (Oryza), Mía 
+(Saccharum), Ngô (Zea), Lúa mì (Triticum), Lúa miến (Sorghum) và Đại mạch 
+(Hordeum). Tương tự, họ Fabaceae liên kết Lạc (Arachis), Đậu tương (Glycine), 
+Đậu xanh (Vigna) và nhóm Đậu nành rau; họ Cucurbitaceae liên kết Dưa hấu 
+(Citrullus lanatus) và Gấc (Momordica cochinchinensis); còn họ Malvaceae liên kết 
+Sầu riêng (Durio zibethinus) và Bông vải (Gossypium).
+Trong khi khung Infobox giữ ổn định, các tính trạng nông học chuyên biệt 
+theo từng nhóm cây trồng lại phân bố chủ yếu trong phần văn xuôi của trang giống. 
+Theo đó, Ontology mở rộng trong Bảng 1 bổ sung bộ thuộc tính  oil_content, 
+protein_content,  pod_weight_100,  seed_weight_100 và  kernel_ratio cho 
+nhóm cây họ đậu, cùng thuộc tính trữ đường sugar_content cho cây Mía. Đối với 
+nhóm cây ăn trái và rau màu như Sầu riêng, Dưa hấu, Xoài, Chuối hay Bưởi, mô 
+hình  bổ sung
+ fruit_weight,
+ flesh_quality,
+ first_fruiting_year, 
+harvest_duration và sử dụng thêm cạnh AFFECTED_BY để ghi nhận dịch hại phổ 
+biến khi bài viết không nêu rõ cấp kháng hoặc nhiễm. Riêng 21 trang thuộc nhóm 
+Đậu nành rau (Edamame) được gắn vào nút Subgroup tương ứng dưới loài Glycine 
+max để bảo toàn cấu trúc phân nhóm giống.
+3. Quy trình thu thập, trích xuất, làm sạch và nạp dữ liệu vào Neo4j
+Quy trình xây dựng dữ liệu được triển khai trên bản sao WikiCrop ngày 
+27/10/2026 gồm 422 bài viết về cây trồng và kỹ thuật nông nghiệp. Trong đó, 10 
+bài viết được tách riêng làm tập kiểm thử độc lập ngay từ đầu, còn 412 bài thuộc tập 
+phát triển (gồm 381 trang có mẫu InfoPlant1/InfoCropPlant và 31 trang không 
+mang mẫu Infobox như 15 bài hướng dẫn kỹ thuật canh tác chung, 15 trang danh 
+sách chỉ mục giống và 1 bài hoa kiểng) đi qua quy trình bốn bước như trình bày ở 
+Hình 2. Các đoạn văn xuôi mô tả điều kiện sinh thái chung (như nhiệt độ, độ ẩm 
+theo từng giai đoạn) trên các trang hướng dẫn canh tác không được ép tách thành 
+nút nhằm tránh phát sinh nút trung tâm gây nhiễu và giữ ổn định phân cấp thực thể.
+
+=== PAGE 28 ===
+17
+Hình 2. Quy trình bốn bước từ đọc bài viết WikiCrop, trích xuất theo hai nhánh Infobox 
+và văn bản, làm sạch lỗi trên kho kiểm duyệt MariaDB đến nạp đồ thị Neo4j.
+3.1. Đọc bài viết và lưu thông tin định vị nguồn
+Hệ thống đọc mã nguồn wikitext của 412 bài viết thuộc tập phát triển trực tiếp 
+từ cơ sở dữ liệu MariaDB. Với mỗi trang, bộ thu thập lưu cố định tên bài viết 
+(source_page), mã trang (page_id) và mã phiên bản (revision_id). Việc gắn 
+cứng cặp định danh trang và phiên bản ngay từ bước đọc giúp mọi dữ kiện sinh ra ở 
+bước sau có thể truy ngược chính xác về đúng thời điểm biên tập bài viết.
+3.2. Trích xuất kết hợp Infobox và văn bản tự do
+Quá trình trích xuất tách thành hai nhánh song song trên từng bài viết. Ở 
+nhánh  cấu  trúc,  hệ thống  đọc  trực  tiếp  các  trường  trong  InfoPlant1 và 
+InfoCropPlant (như Ho, Chi, CacLoai, TenLoai, XuatXu, LoaiGiong) để dựng 
+khung phân cấp cây trồng, loài và giống. Ở nhánh văn bản và bảng, phần văn xuôi 
+được xử lý tất định bằng bộ luật đối khớp mẫu tiếng Việt (tùy chọn gợi ý LLM ở 
+bản thử nghiệm được giữ tắt trong toàn bộ đợt xây dựng và đánh giá để bảo đảm 
+tính  tái  lập).  Mỗi  dữ kiện  trích  xuất  đều  gắn  kèm  đoạn  trích  nguồn 
+(supporting_span) lấy từ câu văn, trường Infobox hoặc dòng bảng tương ứng. Các 
+giá trị khoảng như 95–105 ngày hay điều kiện mùa vụ được giữ nguyên vẹn thay vì 
+quy về trung bình để phục vụ truy vấn lọc theo ngưỡng.
+Để thấy rõ cơ chế chuyển đổi, có thể theo dõi trực tiếp ví dụ bài viết Lúa 
+OM5451. Khi gặp khối InfoCropPlant có trường TenLoai = Oryza sativa, hệ 
+thống tạo nút Variety cho OM5451 và nối cạnh HAS_VARIETY từ nút Oryza sativa. 
+Sang phần văn bản, câu "Giống lúa OM5451 là dòng thuần chủng được lai tạo từ 2 
+giống lúa Jasmine 85 và OM2490" sinh ra hai cạnh CROSSBRED_FROM nối tới hai 
+giống bố mẹ. Tương tự, câu mô tả thời gian sinh trưởng 95 – 105 ngày cập nhật 
+thuộc  tính  growth_duration,  còn  câu  nêu  tính  kháng  bệnh  tạo  ba  cạnh 
+RESISTANT_TO nối tới ba nút sâu bệnh tương ứng.
+
+=== PAGE 29 ===
+18
+3.3. Phát hiện và xử lý các lỗi trích xuất thực tế trên WikiCrop
+Khi chạy thử phiên bản trích xuất tự động ban đầu (kg_worker_2_5_0.py) 
+trên 412 bài thuộc tập phát triển, hệ thống thu được 2.431 dữ kiện ứng viên ở trạng 
+thái chờ duyệt. Quá trình rà soát trên nhóm cây Lúa phát hiện bốn lỗi trích xuất điển 
+hình  của  bộ luật  ban  đầu  và  đã  được  xử lý  trên  đồ thị Neo4j  dựng  từ 
+kg_worker_2_6_0.py:
+1. Trùng tiền tố tên cây trồng: Có 8 giống thuộc nhóm Lúa mì (Triticum 
+aestivum) và Lúa miến (Sorghum bicolor) bị gắn nhầm vào nút Lúa do luật 
+khớp tiền tố "Lúa" trước tên đầy đủ. Bộ lọc bổ sung điều kiện kiểm tra 
+TenLoai = Oryza sativa và ưu tiên khớp cụm từ dài nhất. Nhờ vậy, hệ 
+thống loại bỏ toàn bộ 8 nút nhầm mà vẫn giữ đủ 2 giống lúa không bắt đầu 
+bằng chữ "Lúa" là Nếp Tú Lệ và AGPPS 103.
+2. Cắt câu nhầm dấu chấm viết tắt tên khoa học: Khi đọc cụm "từ loài lúa dại 
+O. rufipogon", bộ tách câu cắt ngay sau chữ "O.", sinh ra thực thể cụt "loài lúa 
+dại O". Quy tắc tách câu được hiệu chỉnh để nhận diện chữ viết tắt danh pháp, 
+chuẩn hóa đầy đủ về Oryza rufipogon và Oryza barthii.
+3. Gán nhầm dữ liệu sâu bệnh từ bảng so sánh đa giống: Bảng tổng hợp 84 
+giống trên trang Lúa liệt kê phản ứng bệnh của từng giống riêng lẻ, nhưng luật 
+trích văn bản đã gán nhầm 23 quan hệ sâu bệnh lên nút Lúa chung. Các cạnh 
+sinh ra từ bảng tổng hợp trên trang cha đã được lọc bỏ, chỉ giữ quan hệ sâu 
+bệnh đọc từ trang riêng của từng giống.
+4. Nhầm tác giả chọn tạo thành giống bố mẹ và chưa thống nhất tên bệnh: 
+Trên trang Lúa ST21, cụm "tổ hợp lai hợp tác với Tiến sĩ Trần Tấn Phương" bị 
+tách nhầm thành cạnh CROSSBRED_FROM trỏ tới tên người. Ngoài ra, một số cụm 
+quy trình kỹ thuật (như "nuôi cấy túi phấn") cũng lọt vào danh sách bố mẹ của 
+vài giống OM. Trong bước làm sạch cho đồ thị Neo4j, tên nhà chọn tạo được 
+chuyển về lớp Breeder qua cạnh BRED_BY, còn cụm quy trình kỹ thuật bị loại 
+khỏi CROSSBRED_FROM. Đồng thời, các tên bệnh viết tắt được chuẩn hóa thống 
+nhất như Bệnh đạo ôn và Bệnh bạc lá.
+Sau khi hoàn tất nhóm cây Lúa, quy trình phân cấp bốn tầng cùng bốn nhóm 
+quy tắc được hợp nhất vào kg_worker_2_6_0.py và mở rộng qua hai giai đoạn nối 
+tiếp. Ở giai đoạn bốn cây trồng trọng tâm (Lúa, Lạc, Mía, Sầu riêng), bộ trích xuất 
+đạt 321 nút và 802 quan hệ trên 124 giống có trang riêng, khắc phục trên đồ thị 
+Neo4j các lỗi cắt cụm "Sầu riêng", danh pháp "A. hypogaea", dịch hại cây ăn trái và 
+ký  tự HTML  ở
+ "Bộ NN&PTNT".  Ở giai  đoạn  toàn  kho 
+(full_corpus_pipeline_v3.py), bộ luật được tổng quát hóa sang toàn bộ 412 bài 
+
+=== PAGE 30 ===
+19
+thuộc tập phát triển (giữ nguyên tách biệt 10 bài kiểm thử độc lập). Giai đoạn này 
+bổ sung bảng ánh xạ đầy đủ 22 họ thực vật, xử lý tên khoa học viết tắt trên nhiều 
+chi, tách tổ hợp lai có ký tự tiếng Việt (như Đ2101 từ Đ9037 và Đ95), và hợp nhất 
+hai trang cùng giống Chuối tá/tạ quạ (page_id 14 và 334).
+3.4. Kiểm duyệt dữ kiện nguồn, xử lý bất thường và nạp vào Neo4j
+Gói kiểm duyệt toàn kho ghi nhận tổng cộng 2.377 dòng rà soát gồm 2.369 dữ 
+kiện ứng viên và 8 bất thường cấu trúc mức trang. Việc phê duyệt áp dụng cơ chế 
+kiểm duyệt lô theo quy tắc được tác giả xác nhận, kết hợp rà soát và xác nhận quyết 
+định cho toàn bộ 8 bất thường mức trang. Trước tiên, cổng xác minh tự động đối 
+chiếu vị trí byte trên văn bản wiki gốc, mã băm span_hash, mã băm nội dung và 
+danh sách 10 bài kiểm thử độc lập, xác nhận 2.369/2.369 ứng viên đạt chuẩn nguồn 
+gốc (trong đó 487 dòng gắn cờ cần kiểm tra bổ sung ở nhóm sâu bệnh, tác giả và 
+phả hệ được xử lý theo bộ quy tắc lọc đã tích hợp, chưa rà soát từng dòng bởi 
+chuyên gia nông học). Đồng thời, các quy tắc lọc đã rút ra từ đợt bốn cây trồng (loại 
+nhầm đạm phân bón lá 5%, đơn vị chọn tạo lồng nhau và đảo cực tính sâu bệnh) 
+được tích hợp trực tiếp vào bộ trích xuất trước khi đóng gói. Báo cáo ghi nhận rõ 
+đây là đợt phê duyệt theo quy tắc có biên bản xác nhận của tác giả, chưa thay thế 
+vòng rà soát từng dòng của chuyên gia nông học độc lập.
+Tám bất thường mức trang được quyết định và ghi vết đầy đủ trong biên bản 
+kiểm duyệt toàn kho:
+1. Loại trừ 2 bài ngoài phạm vi cây trồng: Trang thử nghiệm Test (page_id 
+189) và bài kỹ thuật chăm sóc hoa kiểng dịp Tết (page_id 188) không thuộc 
+nhóm cây trồng nông nghiệp.
+2. Loại trừ 3 trang giống sao chép trùng lặp trên WikiCrop: Trang Mía VN08-
+270  (page_id 245,  trùng  83%  nội  dung  Mía  ROC27),  trang  Chuối  sáp 
+(page_id 331, trùng 98% Chuối Cau) và trang Ổi ruột đỏ (page_id 382, sao 
+chép từ Ổi Đài Loan với trường TenGiong ghi nhầm tên chi Psidium).
+3. Chuẩn hóa 2 trang lệch chi và loài trong Infobox: Trang Cải Camelina 
+(page_id 863) và Mù tạt trắng (page_id 864) có trường TenLoai bị ghi nhầm 
+sang loài họ cải khác, được hiệu chỉnh theo trường Chi và câu mở đầu bài viết 
+về Camelina sativa và Sinapis alba.
+4. Ánh xạ 1 trang tổng quan cấp loài: Trang Lạc (page_id 70) được ánh xạ 
+quan hệ tổ tiên  EVOLVED_FROM và xuất xứ ORIGIN_IN thẳng lên nút loài 
+Arachis hypogaea thay vì tạo nút Variety giả.
+
+=== PAGE 31 ===
+20
+Cuối cùng, lệnh kết xuất sinh tệp Cypher dùng mệnh đề MERGE theo mã định 
+danh id kết hợp mốc Lúa 82 giống cùng toàn bộ 2.369 dữ kiện đã duyệt để dựng đồ 
+thị toàn kho gồm 806 nút và 2.074 quan hệ trên Neo4j. Quy trình đồng thời xuất 
+biến thể Cypher bảo toàn nguyên vẹn 3.387 nút chiếu kiểm duyệt của MediaWiki 
+khi nạp lên cụm triển khai Docker. Bộ mã trích xuất và dịch vụ trợ lý đã vượt qua 
+32 kiểm thử đơn vị Python cùng 5 kiểm thử con mà không ghi nhận lỗi hồi quy.
+4. Thiết kế luồng truy vấn Cypher và hỏi đáp GraphRAG tích hợp WikiCrop
+Để phục vụ tra cứu và hỏi đáp trực tiếp trên bài viết, hệ thống đóng gói tiện 
+ích mở rộng MediaWiki kết nối tới dịch vụ FastAPI và Neo4j. Khi người dùng gửi 
+câu  hỏi  qua
+ WikiChatbot,  yêu  cầu  đi  qua  điểm  cuối
+ POST 
+/w/rest.php/wikikg/v1/ask kèm ngữ cảnh trang hiện tại (page_context). Tại 
+cổng kiểm chứng CurrentEvidenceGate của MediaWiki, hệ thống kiểm tra quyền 
+đọc, xác thực bản phát hành hiện hành và thu thập danh sách cặp mã trang cùng mã 
+phiên bản mới nhất (page_id, revision_id) của các bài viết hợp lệ trong không 
+gian tên chính. Trên tuyến gọi công khai, tham số use_llm = True được bật mặc 
+định để hỗ trợ xếp hạng chứng cứ, còn chế độ text_only hoặc use_llm=false sẽ 
+bỏ qua hoàn toàn lời gọi mô hình ngoài.
+Ở giai đoạn truy xuất, dịch vụ FastAPI tải trực tiếp tập khẳng định đã kiểm 
+duyệt  thuộc  đủ 9  lớp  thực  thể trên  Neo4j  (gắn  chặt  với  danh  sách 
+authorized_revisions từ MediaWiki) rồi chạy truy vấn Cypher phân tầng sinh 
+học  SPECIES_SCOPE_CYPHER. Truy vấn vận hành nghiêm ngặt ở chế độ chỉ đọc 
+(READ)  với  thời  gian  giao  dịch  giới  hạn  3  giây,  trần  2.500  dòng  tầng  loài 
+(SPECIES_ROW_LIMIT) và trần 10.000 dòng khẳng định cho đồ thị toàn kho 52 cây 
+trồng. Theo cấu trúc Taxonomy, Crop, Species và Variety, hệ thống tính điểm độ 
+đặc hiệu giảm dần theo ba mức: mức 3 khi khớp nút loài, mức 2 khi khớp nút chi và 
+mức 1 khi khớp nút họ. Mọi nút và cạnh đều phải mang trạng thái đã kiểm duyệt 
+(reviewed_rice_subset,  reviewed_option_a_v1,  reviewed_full_corpus_v1 
+hoặc  approved), loại trừ hoàn toàn dữ liệu chờ duyệt (staged_pending_hitl). 
+Đồng thời, bộ liên kết thực thể EntityLinker áp dụng so khớp chuỗi dài nhất ưu 
+tiên trước để tránh nhầm tiền tố gần âm như "Dưa hấu" với "Dừa", và từ chối an 
+toàn khi thuộc tính, giống hoặc nhóm cây trồng (như Cà phê) chưa có dữ liệu đã 
+duyệt.
+
+=== PAGE 32 ===
+21
+Câu lệnh Cypher truy xuất phân tầng loài và kiểm soát phạm vi dữ liệu nguồn 
+được cài đặt cố định như sau:
+MATCH (crop:Crop)-[species_edge:HAS_SPECIES]->(species:Species)
+WHERE all(item IN [crop, species_edge, species] WHERE item.status IN $reviewed)
+OPTIONAL MATCH (taxon:Taxonomy)-[taxon_edge:TAXON_OF]->(crop)
+OPTIONAL MATCH (family:Taxonomy)-[genus_edge:HAS_GENUS]->(taxon)
+WITH DISTINCT crop, species, CASE
+    WHEN $terms CONTAINS (' ' + replace(split(species.id, ':')[1], '-', ' ') + ' ') 
+THEN 3
+    WHEN $terms CONTAINS (' ' + replace(split(taxon.id, ':')[1], '-', ' ') + ' ')
+        AND all(item IN [taxon, taxon_edge] WHERE item.status IN $reviewed) THEN 2
+    WHEN $terms CONTAINS (' ' + replace(split(family.id, ':')[1], '-', ' ') + ' ')
+        AND all(item IN [family, genus_edge, taxon, taxon_edge] WHERE item.status 
+IN $reviewed) THEN 1
+    ELSE 0 END AS specificity
+OPTIONAL MATCH (species)-[variety_edge:HAS_VARIETY]->(variety:Variety)
+WHERE [variety.page_id, variety.revision_id] IN $source_pins AND
+    all(item IN [variety_edge, variety] WHERE item.status IN $reviewed)
+WITH crop, species, specificity, variety,
+    'variety:' + split(crop.id, ':')[1] + '-' + split(variety.id, ':')[1] AS 
+legacy_id
+WITH crop, species, specificity, legacy_id, CASE
+    WHEN size($focus_ids) = 0 OR variety.id IN $focus_ids OR legacy_id IN 
+$focus_ids
+    THEN variety ELSE null END AS matched
+WHERE specificity > 0 OR CASE WHEN size($focus_ids) > 0
+    THEN matched IS NOT NULL
+    ELSE crop.id IN $crop_ids END
+RETURN DISTINCT specificity,
+    crop.id AS crop_id, species.id AS species_id,
+    matched.id AS variety_id, CASE WHEN matched IS NOT NULL THEN legacy_id END AS 
+legacy_id,
+    matched.page_id AS page_id, matched.revision_id AS revision_id
+ORDER BY specificity DESC, crop_id, species_id, variety_id, page_id, revision_id
+LIMIT $limit
+Để minh họa luồng xử lý, xét câu hỏi tìm các giống lạc thuộc loài Arachis 
+hypogaea có thời gian sinh trưởng dưới 100 ngày. Trước hết, truy vấn Cypher đối 
+khớp tên loài để ấn định mức đặc hiệu 3 và thu hồi danh sách giống lạc đã xác thực 
+qua tham số source_pins. Tiếp theo, bộ lập kế hoạch lọc trực tiếp các khoảng giá 
+trị số trên thuộc tính growth_duration mà không quy về trung bình, tách biệt rõ 
+giống đạt ngưỡng như Lạc GV10 (94–97 ngày) với giống giao biên như Lạc L14 
+(90–110  ngày).  Ngược  lại, khi câu hỏi gán  nhầm Lúa  ST24  vào loài  Oryza 
+glaberrima, tập kết quả rỗng sẽ kích hoạt phản hồi từ chối do sai khác tầng loài.
+Ở giai đoạn xếp hạng và kết xuất câu trả lời, hệ thống áp dụng cơ chế kiểm 
+soát nghiêm ngặt thay vì để LLM tự viết văn xuôi tự do. Cụ thể, sau khi truy xuất và 
+kiểm chứng trích dẫn hợp lệ qua  build_citation, các dữ kiện được đóng gói 
+thành câu sự kiện tiếng Việt giữ nguyên định ngữ mùa vụ, mức độ kháng nhiễm và 
+thông  tin  trái  chiều.  Khung  câu  lệnh  gợi  ý  gửi  tới  Google  Gemini  API 
+
+=== PAGE 33 ===
+22
+(gemini-3.5-flash-lite qua  ASSISTANT_MODEL_NAME, 1 lượt gọi, nhiệt độ 0, 
+định dạng JSON) chỉ yêu cầu trả về danh sách hoán vị claim_ids. Bộ kiểm tra 
+validate_llm_order xác nhận đối tượng JSON chỉ chứa khóa claim_ids, giữ đủ 
+toàn bộ mã đầu vào và không chèn mã lạ hay văn bản ngoài. Khi đầu ra hợp lệ, hàm 
+compose_template_answer kết xuất câu trả lời tiếng Việt kèm liên kết ?oldid= 
+về đúng phiên bản gốc. Nếu quá giờ hoặc sai cấu trúc JSON, hệ thống quay về kết 
+quả mẫu tất định ban đầu.
+Luồng hỏi đáp đầu cuối qua  POST /w/rest.php/wikikg/v1/ask đã được 
+kiểm chứng trực tiếp trên cụm triển khai Docker với bản phát hành MediaWiki 696 
+khẳng định (6cec61ab) song song cùng đồ thị toàn kho Neo4j (806 nút, 2.074 quan 
+hệ trên 52 nhóm cây trồng). Kết quả kiểm thử xác nhận truy vấn trả về chứng cứ từ 
+nguồn species_neo4j kèm liên kết ?oldid= hợp lệ cho cả các nhóm cây trọng tâm 
+lẫn các nhóm mới nạp như Dưa hấu, Đậu tương và Ngô. Toàn bộ 32 kiểm thử đơn 
+vị Python (cùng 5 kiểm thử con cho bộ trích xuất và dịch vụ FastAPI), 21 kiểm thử 
+hợp đồng dịch vụ trợ lý, 14 kiểm thử tích hợp cổng chứng cứ PHP và 3 kiểm thử 
+hợp  đồng  giao  diện  trợ lý  JavaScript  đều  đạt,  kiểm  chứng  chặt  chẽ 
+validate_llm_order và cơ chế dự phòng tất định. Toàn văn câu lệnh gợi ý và bộ 
+28 câu hỏi kiểm thử suy luận chéo được đính kèm tại Phụ lục B.
+
+=== PAGE 34 ===
+23
+CHƯƠNG 3. KẾT QUẢ TRIỂN KHAI VÀ ĐÁNH GIÁ
+1. Kết quả xây dựng Đồ thị tri thức toàn kho trên Neo4j
+Quy trình thống nhất ở Chương 2 đã được triển khai mở rộng từ mốc cơ sở cây 
+Lúa (171 nút, 447 quan hệ) qua bốn nhóm cây trồng trọng tâm (321 nút, 802 quan 
+hệ) đến toàn bộ tập phát triển 412 bài WikiCrop. Sau bước kiểm duyệt nguồn gốc 
+và xử lý 8 bất thường mức trang, toàn bộ 2.369 dữ kiện đã duyệt cùng mốc Lúa 
+được nạp hợp nhất vào Neo4j. Truy vấn kiểm chứng toàn đồ thị ghi nhận tổng cộng 
+806 nút và 2.074 cạnh quan hệ trên 52 nhóm cây trồng, phân bố theo từng nhóm 
+nhãn ở Bảng 2.
+Bảng 2. Thống kê số lượng nút đồ thị toàn kho đã kiểm chứng trên Neo4j
+Nhóm nút
+Số lượng
+Chi tiết đáng chú ý
+Taxonomy, Crop, Species
+191
+22 họ thực vật, 48 chi, 52 nút 
+cây trồng (49 trang 
+InfoPlant1 và 3 nhóm cây 
+đứng độc lập) và 69 loài
+Ancestor, Subgroup
+9
+4 tổ tiên hoang dã (Oryza 
+rufipogon, O. barthii, Arachis 
+duranensis, A. ipaensis) và 5 
+nhóm giống (Indica, Japonica, 
+Javanica, Bộ giống Lúa thơm 
+ST, Đậu nành rau)
+Variety
+424
+326 giống có trang riêng (hợp 
+nhất từ 327 trang hợp lệ) và 98 
+dòng bố mẹ lai tạo 
+(has_own_page = false)
+Region, Pest, Breeder
+182
+95 vùng trồng và xuất xứ, 52 
+sâu bệnh hại, 35 tác giả và đơn 
+vị chọn tạo
+Theo Bảng 2, trong tổng số 424 nút Variety, có 326 giống có trang bài viết 
+riêng gắn trực tiếp vào loài trồng qua  HAS_VARIETY (hai trang Chuối tá/tạ quạ 
+page_id 14 và 334 được hợp nhất theo tên chuẩn nhưng giữ hai cạnh cha tới Musa 
+spp. và Musa paradisiaca, nên có 327 cạnh HAS_VARIETY cho 326 giống) và 98 nút 
+dòng bố mẹ phục vụ phả hệ CROSSBRED_FROM hoặc EVOLVED_FROM. Toàn đồ thị 
+miền trải rộng qua 14 loại quan hệ gồm  GROWN_IN (416),  ORIGIN_IN (396), 
+HAS_VARIETY (327), RESISTANT_TO (232), BRED_BY (208), CROSSBRED_FROM (133), 
+
+=== PAGE 35 ===
+24
+SUSCEPTIBLE_TO (118),  HAS_SPECIES (70),  TAXON_OF (52),  HAS_GENUS (48), 
+AFFECTED_BY (34), BELONGS_TO (25), EVOLVED_FROM (11) và CLASSIFIED_AS (4).
+Kiểm chứng tự động trên Neo4j xác nhận đồ thị miền toàn kho (806 nút và 
+2.074 quan hệ; nằm song song nhưng tách biệt không có cạnh nối với 3.387 nút 
+chiếu kiểm duyệt MediaWiki cùng cơ sở dữ liệu, tổng 4.193 nút thô) chứa 0 nút cô 
+lập, hình thành duy nhất 1 thành phần liên thông khi xét vô hướng, và chứa 0 bài 
+viết từ tập 10 bài kiểm thử độc lập. Đồng thời, toàn bộ 3 trang sao chép trùng lặp 
+(page_id 245, 331, 382), trang thử nghiệm (page_id 189) và bài hoa kiểng 
+(page_id 188) đều bị loại trừ sạch. Toàn bộ 806 nút và 2.074 quan hệ đều mang 
+đầy đủ page_id,  revision_id và  source_page; riêng  supporting_span đạt 
+100% khác rỗng trên toàn bộ 635 nút và 1.627 cạnh nạp mới đợt toàn kho, còn mốc 
+cơ sở Lúa có 2 nút và 5 cạnh chỉ lưu định vị trang và phiên bản (tổng 804/806 nút 
+và 2.069/2.074 quan hệ có supporting_span khác rỗng).
+Hình 3 là ảnh chụp Neo4j Browser minh họa cấu trúc phân cụm khung phân 
+cấp sinh học toàn kho gồm 22 họ thực vật, 48 chi, 52 cây trồng và 69 loài (191 nút, 
+170 quan hệ). Các cụm hình sao lớn trong tổng quan tương ứng với các họ tập hợp 
+nhiều cây trồng như Poaceae (Lúa, Mía, Ngô, Lúa mì, Lúa miến, Đại mạch), 
+Fabaceae (Lạc, Đậu tương, Đậu xanh, Đậu nành rau) và Cucurbitaceae (Dưa hấu, 
+Gấc).
+Hình 3. Ảnh chụp trên Neo4j Browser hiển thị khung phân tầng toàn kho gồm 22 họ 
+thực vật, 48 chi, 52 cây trồng và 69 loài đã kiểm duyệt (191 nút, 170 quan hệ).
+
+=== PAGE 36 ===
+25
+Để kiểm chứng chi tiết một nhóm cây trồng mới nạp trong đợt toàn kho, Hình 
+4 minh họa trọn vẹn nhánh cây Dưa hấu gồm 19 nút và 20 quan hệ: từ họ 
+Cucurbitaceae qua chi  Citrullus đến cây Dưa hấu (page_id 24), loài  Citrullus 
+lanatus và ba giống có trang riêng là Hắc Mỹ Nhân (page_id 26), Dưa hấu không 
+hạt Mặt trời đỏ (page_id 27) cùng Dưa hấu ruột vàng (page_id 28) liên kết đầy đủ 
+tới vùng trồng, đơn vị chọn tạo và bệnh hại. Bên cạnh đó, để kiểm chứng định vị 
+nguồn ở mức thuộc tính ghép từ nhiều trang, Hình 5 hiển thị nút Lúa ST21 cùng bảy 
+thực thể lân cận (8 nút, 7 quan hệ). Bảng Node details bên phải trong Hình 5 đối 
+chiếu thông tin giữa trang giống (page_id 273, revision_id 1353) với phẩm chất 
+gạo từ trang cha (grain_quality_page_id 62,  grain_quality_revision_id 
+1566) kèm đoạn trích grain_quality_supporting_span.
+Hình 4. Ảnh chụp trên Neo4j Browser hiển thị nhánh đầy đủ của cây Dưa hấu từ họ 
+Cucurbitaceae qua loài Citrullus lanatus tới ba giống và các thực thể nông học liên 
+quan (19 nút, 20 quan hệ).
+
+=== PAGE 37 ===
+26
+Hình 5. Ảnh chụp trên Neo4j Browser hiển thị nút ST21 cùng bảy thực thể lân cận và 
+bảng thuộc tính định vị nguồn (page_id, revision_id, 
+grain_quality_supporting_span).
+2. Giao diện tích hợp đồ thị và trợ lý hỏi đáp trên WikiCrop
+Theo kiến trúc tiện ích mở rộng của MediaWiki, đồ thị tri thức được kết nối 
+vào bốn thành phần giao diện phục vụ cả người đọc lẫn người kiểm duyệt tri thức 
+trên WikiCrop:
+1. Khung đồ thị trên trang bài viết (ArticleGraphPanel): Hiển thị trực quan 
+các nút và quan hệ liên kết trực tiếp quanh thực thể của trang đang xem, giúp 
+người đọc quan sát phả hệ, vùng trồng và sâu bệnh ngay bên cạnh nội dung 
+wikitext.
+2. Trang tra cứu đồ thị tổng quan (Special:WikiKGGraph): Cho phép lọc và 
+duyệt mối liên kết đa chiều trên đồ thị theo loại thực thể và mối quan hệ.
+3. Hàng đợi kiểm duyệt (Special:WikiKGReview): Cung cấp giao diện cho 
+chuyên gia và người quản trị rà soát dữ kiện ứng viên từ MariaDB ở trạng thái 
+chờ duyệt kèm nguyên văn câu nguồn trước khi đưa vào đồ thị chính thức.
+4. Trợ lý hỏi đáp (WikiChatbot): Tiếp nhận câu hỏi tiếng Việt ngay trong giao 
+diện wiki qua giao thức REST, gọi luồng GraphRAG trên đồ thị toàn kho 
+Neo4j và hiển thị câu trả lời kèm liên kết nguồn dẫn về phiên bản bài viết gốc 
+(?oldid=).
+Trên  hệ thống  triển  khai  Docker,  bản  phát  hành  kiểm  duyệt  MariaDB 
+(6cec61ab, 696 khẳng định trên bốn nhóm cây trồng trọng tâm, nằm dưới ngưỡng 
+
+=== PAGE 38 ===
+27
+cấu  hình  1.000  khẳng  định  của  cổng  REST  PHP)  vận  hành  trực  tiếp  cho 
+ArticleGraphPanel,  Special:WikiKGGraph và  Special:WikiKGReview. Đồng 
+thời, trợ lý WikiChatbot kết nối trực tiếp đồ thị toàn kho 806 nút, 2.074 quan hệ 
+trên Neo4j gắn với danh sách phiên bản bài viết hiện hành của MediaWiki. Hình 6 
+minh họa khung  ArticleGraphPanel trên bài viết Lạc GV10, hiển thị 26 mục 
+thông số nông học và quan hệ tri thức kèm nút Xem nguồn cho từng khẳng định.
+Hình 6. Ảnh chụp khung ArticleGraphPanel trên trang Lạc GV10 hiển thị 26 thông số 
+và quan hệ đã duyệt kèm liên kết Xem nguồn.
+Ở mức tổng quan, Hình 7 chụp trang Special:WikiKGGraph trên bản phát 
+hành 6cec61ab với bộ lọc nhóm quan hệ và sơ đồ bốn loại thực thể. Danh sách bên 
+phải đồng thời hiển thị các khẳng định đã duyệt của cả bốn nhóm cây trồng. Hình 8 
+trình bày hàng đợi kiểm duyệt Special:WikiKGReview cho phép người quản trị 
+phân lọc giữa dữ kiện chờ duyệt, đã duyệt (696 mục) và đã từ chối trước khi xuất 
+bản. Do bản phát hành MariaDB 6cec61ab kế thừa dữ liệu đã duyệt từ bộ trích xuất 
+ban đầu  kg_worker_2_5_0.py, một vài chuỗi trích xuất cũ (như cắt tiền tố tên 
+giống hoặc tên tác giả trong Hình 7 và Hình 8) vẫn còn tồn tại trên bản phát hành 4 
+cây của MediaWiki, trong khi đã được làm sạch trên đồ thị toàn kho 806 nút xây 
+mới bằng kg_worker_2_6_0.py trên Neo4j.
+
+=== PAGE 39 ===
+28
+Hình 7. Ảnh chụp trang Special:WikiKGGraph trên bản phát hành 696 khẳng định đã 
+duyệt, hỗ trợ lọc theo quan hệ và duyệt thực thể đa cây trồng.
+Hình 8. Ảnh chụp giao diện kiểm duyệt HITL trên Special:WikiKGReview hiển thị 
+trạng thái phê duyệt các snapshot khẳng định đa cây trồng.
+Để minh họa luồng hỏi đáp đa điều kiện tầng loài, Hình 9 chụp trợ lý 
+WikiChatbot trả lời câu hỏi tìm các giống lạc loài Arachis hypogaea có thời gian 
+sinh trưởng dưới 100 ngày. Hệ thống trả về đủ sáu giống đạt ngưỡng (GV10, HL25, 
+
+=== PAGE 40 ===
+29
+L27, LDH.01, MD7, TK10) và mở rộng 11 nguồn trích dẫn trỏ trực tiếp tới đúng 
+phiên bản bài viết gốc (?oldid=).
+Hình 9. Ảnh chụp WikiChatbot trả lời truy vấn đa điều kiện trên loài Arachis hypogaea 
+với 11 nguồn trích dẫn gắn mã phiên bản (?oldid=).
+3. Thực nghiệm và đánh giá hệ thống
+3.1. Thiết lập thực nghiệm và tập dữ liệu kiểm thử
+Để đánh giá khách quan toàn bộ hệ thống khi hoàn thiện tích hợp, thực nghiệm 
+được thiết kế tách biệt trên hai bộ dữ liệu độc lập. Đối với khâu trích xuất tri thức, 
+bộ đánh giá sử dụng tập 10 bài viết kiểm thử độc lập tách riêng từ bản sao ngày 
+27/10/2026 và chưa từng được dùng khi xây dựng luật. Theo ủy quyền của tác giả, 
+một tác nhân gán nhãn chạy trong phiên cô lập chỉ đọc văn bản wikitext gốc và lược 
+đồ ontology để lập tập nhãn chuẩn. Tác nhân này không tiếp cận mã nguồn hay đầu 
+ra của bộ trích xuất, đồng thời tập nhãn được băm SHA-256 cố định trước khi chạy 
+kg_worker_2_6_0.py.
+Đối với khâu hỏi đáp, thực nghiệm được đóng băng và triển khai tại mốc bốn 
+nhóm cây trồng trọng tâm (Lúa, Lạc, Mía, Sầu riêng; bản phát hành  6cec61ab) 
+bằng bộ 28 câu hỏi cố định thuộc 22 nhóm nguồn độc lập trên 30 bài viết tập phát 
+triển, tách biệt hoàn toàn với 10 bài kiểm thử trích xuất. Bộ câu hỏi chia thành bốn 
+tầng: 6 câu một bước, 10 câu suy luận liên trang, 6 câu lọc điều kiện định lượng và 
+6 câu thiếu dữ kiện hoặc ngoài phạm vi. Phương án đối chứng so sánh trực tiếp tìm 
+kiếm từ khóa BM25 trên các đoạn trích chứng cứ đã duyệt (Text-RAG, không 
+
+=== PAGE 41 ===
+30
+dùng vector nhúng và không nạp 5 lớp thực thể chỉ có trên Neo4j) với hệ thống 
+GraphRAG trên Neo4j. Cả hai cấu hình chạy ở chế độ kết xuất mẫu tất định 
+(use_llm=false) nhằm cô lập tác động của tầng truy xuất và lọc cấu trúc, sau đó 
+56 phản hồi được ẩn danh ngẫu nhiên trước khi chấm mù một lượt có hỗ trợ tự động 
+theo tiêu chí cố định.
+3.2. Kết quả đánh giá bộ trích xuất tri thức
+Hiệu năng trích xuất của kg_worker_2_6_0.py (mốc đóng băng trước khi bổ 
+sung ánh xạ họ cho các cây ngoài Lúa ở đợt toàn kho) trên tập 10 bài viết kiểm thử 
+độc lập được tổng hợp ở Bảng 3. Bảng kết quả tách riêng nhóm thực thể cốt lõi 
+(Crop, Species, Variety) với nhóm thuộc tính định lượng và các nhóm quan hệ 
+trong ontology.
+Bảng 3. Kết quả đánh giá bộ trích xuất trên 10 bài viết kiểm thử độc lập
+Nhóm đánh giá
+Độ chính xác 
+(Precision)
+Độ phủ (Recall)
+Chỉ số F1
+Ghi chú thực 
+nghiệm
+Thực thể cốt lõi 
+(Loài, Giống)
+1,0000
+0,8182
+0,9000
+TP = 18, FP = 0, 
+FN = 4 
+(HAS_VARIETY, 
+variety_kind)
+Thuộc tính định 
+lượng (Sinh 
+trưởng, Năng suất)
+0,8333
+0,4762
+0,6061
+TP = 20, FP = 4, 
+FN = 22 
+(growth_duratio
+n, yield_amount, 
+plant_height, 
+release_year)
+Quan hệ 
+(CROSSBRED_FROM, 
+RESISTANT_TO)
+0,8333
+0,7576
+0,7937
+TP = 25, FP = 5, 
+FN = 8 (kiểm tra 
+định danh và 
+hướng cạnh)
+Quan hệ (Toàn bộ 
+nhóm quan hệ)
+0,9231
+0,6186
+0,7407
+TP = 60, FP = 5, 
+FN = 37 (tổng hợp 
+các quan hệ trong 
+tập kiểm thử)
+Tổng hợp toàn bộ 
+dữ kiện (Micro)
+0,8739
+0,5359
+0,6644
+TP = 97, FP = 14, 
+FN = 84 (đối 
+chiếu 181 nhãn 
+chuẩn trên 10 bài)
+Trên 10 bài giống Lúa kiểm thử độc lập, kg_worker_2_6_0.py trích xuất 111 
+dữ kiện so với 181 nhãn chuẩn (khớp theo cặp (page_id, predicate) mà chưa 
+
+=== PAGE 42 ===
+31
+trừ điểm sai khác định ngữ mùa vụ; trong 97 cặp khớp có 35 cặp thiếu hoặc lệch 
+định ngữ). Toàn bộ 111/111 dữ kiện đều khớp chính xác vị trí ký tự và mã băm 
+đoạn trích trong bài viết gốc. Trung bình vĩ mô theo trang đạt độ chính xác 0,8803 
+(tính trên 9 trang có dự đoán), độ phủ 0,5575 (tính trên đủ 10 trang) và F1 0,7107 
+(trung bình F1 từng trang trên 9 trang có dự đoán). Riêng bài viết page_id 284 
+không sinh dữ kiện ứng viên nào và ghi nhận 19 trường hợp bỏ sót.
+Lỗi bỏ sót tập trung chủ yếu ở GROWN_IN (23 ca), grain_quality (14 ca), 
+growth_duration (10 ca) và yield_amount (8 ca) do thông tin nằm rải rác trong 
+văn xuôi tự do. Trong 14 trường hợp sinh dư, lỗi chỉ tập trung ở CROSSBRED_FROM 
+(4),  growth_duration (4),  salt_tolerance (3),  drought_tolerance (2)  và 
+RESISTANT_TO (1). Các  vị từ ổn  định nhất  gồm  plant_height (F1 1,0000), 
+HAS_VARIETY (F1 0,9474) và RESISTANT_TO (F1 0,9444).
+3.3. Kết quả đánh giá so sánh GraphRAG và tìm kiếm văn bản thuần túy
+Chất lượng hỏi đáp giữa  Text-RAG (BM25 trên đoạn trích đã duyệt) và 
+GraphRAG được đánh giá ghép cặp tại mốc bốn cây trồng qua hai vòng lặp thực 
+nghiệm trên bộ 28 câu hỏi cố định, kèm một bộ kiểm chứng tổng quát hóa gồm 12 
+câu hỏi mới không trùng nội dung truy vấn (dùng lại 5 trang nguồn chung trong 13 
+trang từ tập bốn cây và tách biệt hoàn toàn với 10 bài kiểm thử trích xuất). Các phản 
+hồi ở cả hai bộ đều được ẩn danh ngẫu nhiên và chấm mù theo cùng tiêu chí cố 
+định; kết quả đo được tổng hợp tại Bảng 4.
+Bảng 4. Kết quả so sánh hiệu quả hỏi đáp giữa Text-RAG và GraphRAG qua hai vòng 
+tối ưu và tập mở rộng
+Cấu hình hệ 
+thống và tập 
+đánh giá
+Tổng đạt
+Từ chối an toàn
+Trích dẫn khớp 
+nguồn
+Phân bổ theo 
+tầng và độ trễ 
+trung vị
+Text-RAG vòng 1 
+(28 câu, BM25 
+đoạn trích 4 lớp)
+7/28 (25,0%)
+0/6 (0,0%)
+28/28 (100,0%)
+Một bước: 3/6; 
+Liên trang: 1/10; 
+Điều kiện: 3/6; 
+Trung vị: 3,42 
+giây
+Text-RAG vòng 2 
+(28 câu, thêm luật 
+từ chối ngoài 
+phạm vi)
+8/28 (28,6%)
+1/6 (16,7%)
+27/27 (100,0%)
+Một bước: 3/6; 
+Liên trang: 1/10; 
+Điều kiện: 3/6; 
+Trung vị: 3,43 
+giây
+
+=== PAGE 43 ===
+32
+Cấu hình hệ 
+thống và tập 
+đánh giá
+Tổng đạt
+Từ chối an toàn
+Trích dẫn khớp 
+nguồn
+Phân bổ theo 
+tầng và độ trễ 
+trung vị
+GraphRAG bản đầu 
+(28 câu, chỉ đọc 
+bản phát hành 4 
+lớp)
+8/28 (28,6%)
+3/6 (50,0%)
+21/24 (87,5%)
+Một bước: 1/6; 
+Liên trang: 1/10; 
+Điều kiện: 3/6; 
+Trung vị: 3,76 
+giây
+GraphRAG cải tiến 
+(28 câu, sau tối 
+ưu, truy vấn trực 
+tiếp 9 lớp Neo4j)
+26/28 (92,9%)
+6/6 (100,0%)
+20/22 (90,9%)
+Một bước: 6/6; 
+Liên trang: 9/10; 
+Điều kiện: 5/6; 
+Trung vị: 3,59 
+giây
+Text-RAG (12 câu 
+mở rộng chưa 
+từng gặp)
+3/12 (25,0%)
+0/3 (0,0%)
+100,0% (đủ 12 
+câu)
+Một bước: 2/3; 
+Liên trang: 0/3; 
+Điều kiện: 1/3; 
+Trung vị: 3,39 
+giây
+GraphRAG cải tiến 
+(12 câu mở rộng 
+chưa từng gặp)
+11/12 (91,7%)
+3/3 (100,0%)
+9/9 (100,0%)
+Một bước: 2/3; 
+Liên trang: 3/3; 
+Điều kiện: 3/3; 
+Trung vị: 3,56 
+giây
+Theo Bảng 4, ở vòng 1 khi cả hai cấu hình cùng giới hạn trong bản phát hành 
+4 lớp, GraphRAG chỉ đạt 8/28 câu (28,6%) so với 7/28 (25,0%) của Text-RAG (+3,57 
+điểm phần trăm, khoảng tin cậy 95% [-21,88; +33,33]). Phân tích nhật ký vòng 1 
+chỉ ra bốn nguyên nhân trực tiếp: bản phát hành MediaWiki 4 lớp thiếu Taxonomy, 
+Species, Breeder và Ancestor; ngưỡng trần 12 khẳng định cắt bớt dữ kiện nhiều 
+thuộc tính; bộ lập kế hoạch thu hẹp mùa vụ và bỏ sót định ngữ cấp độ; và truy xuất 
+rơi về cây trồng chung khi thiếu thuộc tính.
+Sau khi nâng cấp dịch vụ FastAPI truy vấn trực tiếp toàn bộ 9 lớp đã kiểm 
+duyệt trên Neo4j, gỡ giới hạn cắt bớt dữ kiện, giữ nguyên định ngữ mùa vụ cùng 
+thông tin trái chiều và siết chặt luật từ chối, kết quả vòng 2 sau tối ưu trên chính 28 
+câu hỏi cố định ghi nhận bước nhảy rõ rệt (nhánh Text-RAG tăng từ 7/28 lên 8/28 
+nhờ dùng chung quy tắc từ chối câu hỏi ngoài phạm vi Q28). GraphRAG đạt 26/28 
+câu đúng (92,9%) so với 8/28 (28,6%) của Text-RAG, vượt trội +64,29 điểm phần 
+trăm với khoảng tin cậy 95% bootstrap phân cụm [+43,48; +84,00]. Mức chênh 
+lệch này phản ánh đồng thời hiệu quả của việc mở rộng phạm vi tri thức 9 lớp trên 
+Neo4j lẫn khả năng lọc ngưỡng định lượng và từ chối an toàn của Cypher so với đối 
+
+=== PAGE 44 ===
+33
+chứng BM25 trên các đoạn trích 4 lớp. Phân tích ghép cặp trên 22 cụm nguồn gồm 
+19 câu chỉ GraphRAG đạt, 7 câu cả hai cùng đạt, 1 câu chỉ Text-RAG đạt (Q18) và 1 
+câu cả hai chưa đạt (Q08). Trên 6 câu hỏi thiếu dữ kiện hoặc ngoài phạm vi, 
+GraphRAG đạt 6/6 (100,0%) từ chối an toàn so với 1/6 (16,7%) của Text-RAG.
+Để giảm thiểu nguy cơ quá khớp do tối ưu trên bộ 28 câu ban đầu, thực 
+nghiệm bổ sung trên 12 câu hỏi mới không trùng truy vấn (có 5 trang nguồn dùng 
+lại từ bộ 28) cho kết quả nhất quán. GraphRAG đạt 11/12 câu đúng (91,7%) so với 
+3/12 (25,0%) của Text-RAG, chênh lệch +66,67 điểm phần trăm (khoảng tin cậy 
+95% [+41,67; +91,67]), đạt đủ 3/3 câu suy luận liên trang, 3/3 câu điều kiện và 3/3 
+từ chối an toàn với 9/9 trích dẫn khớp nguồn.
+Song song với chế độ mẫu tất định (use_llm=false), kiểm chứng trực tuyến 
+bật mô hình  gemini-3.5-flash-lite qua  POST /w/rest.php/wikikg/v1/ask 
+trên mốc bốn cây trồng xác nhận 6/6 câu có đáp án đều dùng trực tiếp xếp hạng từ 
+Gemini kèm 100% liên kết ?oldid=, còn 2/2 câu thiếu chứng cứ từ chối đúng. Sau 
+khi mở rộng lên đồ thị toàn kho 806 nút, đợt kiểm thử chức năng 13 câu hỏi trực 
+tuyến (10 câu có đáp án và 3 câu từ chối, gồm cây Cà phê chưa có trên WikiCrop) 
+đạt 13/13 phản hồi đúng trạng thái kèm 100% trích dẫn ?oldid=; trong đó 10/13 
+trường hợp hoàn tất đúng kỳ vọng (7/10 câu có đáp án gồm Đậu tương Đ2101 và 
+Ngô LVN22 dùng trực tiếp xếp hạng từ Gemini cùng 3/3 từ chối), còn 3/10 câu có 
+đáp án (gồm Dưa hấu ruột vàng page_id 28, Q03 và Q07) tự động kích hoạt cơ chế 
+dự phòng mẫu tất định khi lời gọi API chạm ngưỡng 10 giây, với độ trễ toàn tuyến 
+7,5–18,7 giây (trung vị 13,6 giây).
+
+=== PAGE 45 ===
+34
+4. Thảo luận và hạn chế
+Mặc dù đã hoàn tất đồ thị toàn kho 52 nhóm cây trồng, tích hợp giao diện 
+MediaWiki và chứng minh hiệu quả của GraphRAG qua hai vòng thực nghiệm 
+cùng tập kiểm chứng mở rộng, nghiên cứu vẫn tồn tại những hạn chế cần nhìn nhận 
+minh bạch theo ba khía cạnh:
+• Về cơ chế kiểm duyệt và phạm vi bản phát hành MediaWiki: Đồ thị miền 
+trên Neo4j đã bao phủ đầy đủ 412 bài tập phát triển (806 nút, 2.074 quan hệ, 0 
+nút cô lập), nhưng quá trình phê duyệt 2.369 dữ kiện (trong đó 487 dòng gắn cờ 
+cần kiểm tra ở nhóm sâu bệnh, tác giả, phả hệ) và 8 bất thường mức trang áp 
+dụng cơ chế kiểm duyệt lô theo quy tắc được tác giả xác nhận thay cho vòng rà 
+soát từng dòng của chuyên gia nông học độc lập. Bên cạnh đó, bản phát hành 
+trên MariaDB (6cec61ab, 696 khẳng định kế thừa từ bộ trích xuất 2.5.0) phục 
+vụ trực tiếp khung ArticleGraphPanel hiện duy trì phạm vi 4 nhóm cây trồng 
+trọng tâm để bảo đảm trần 1.000 khẳng định của cổng REST PHP, còn trợ lý 
+WikiChatbot truy vấn trực tiếp toàn bộ 52 nhóm cây trên Neo4j.
+• Về chất lượng văn bản nguồn và quy trình trích xuất: Trên 10 bài kiểm thử 
+độc lập thuộc nhóm cây Lúa, bộ trích xuất đạt F1 micro 0,6644 (Precision 
+0,8739; Recall 0,5359) với 111/111 đoạn trích khớp nguyên văn, song phép 
+chấm mới khớp theo cặp (page_id, predicate) chưa trừ điểm sai lệch định 
+ngữ mùa vụ. Mức độ đầy đủ giữa các bài viết WikiCrop không đồng đều và dữ 
+liệu văn xuôi tự do gây bỏ sót nhiều nhất ở vùng trồng (GROWN_IN) và phẩm 
+chất hạt (grain_quality). Tập kiểm thử trích xuất hiện mới đại diện cho nhóm 
+cây Lúa và dùng nhãn chuẩn từ tác nhân AI gán nhãn mù cô lập theo ủy quyền 
+tác giả, chưa có đối chiếu đồng thuận từ hai chuyên gia nông học cho các cây 
+ngoài Lúa.
+
+=== PAGE 46 ===
+35
+• Về phương án đối chứng, lỗi còn lại và độ trễ triển khai: Nhánh đối chứng 
+Text-RAG được cài đặt bằng BM25 trên các đoạn chứng cứ đã duyệt của bản 
+phát hành 4 lớp (không dùng vector nhúng hay toàn văn bài viết và không nạp 5 
+lớp thực thể chỉ có trên Neo4j), nên chưa thay thế phép so sánh trực tiếp với hệ 
+thống RAG vector dày đặc toàn văn. Bên cạnh đó, kết quả 26/28 là hiệu năng 
+sau vòng tối ưu trên chính bộ 28 câu (còn 2 lỗi Q08, Q18 do dữ kiện cũ của 
+ST24/ST25), còn tập 12 câu mở rộng (1 lỗi G02 do từ khóa "chọn lọc") vẫn 
+dùng lại 5 trang nguồn chung nên chỉ giúp giảm thiểu chứ chưa loại trừ hoàn 
+toàn nguy cơ quá khớp. Cuối cùng, hai đợt đo định lượng chạy ở chế độ tắt 
+LLM (use_llm=false) và chấm mù một lượt có hỗ trợ tự động; ở đợt bật 
+Gemini trên đồ thị 806 nút, độ trễ 7,5–18,7 giây chịu ảnh hưởng đáng kể từ lớp 
+giả lập kiến trúc amd64 của ảnh MediaWiki PHP trên Docker cục bộ (trong khi 
+MariaDB, Neo4j và FastAPI chạy arm64 nguyên bản) và cần bổ sung bộ nhớ 
+đệm truy vấn trước khi phục vụ đông người dùng.
+
+=== PAGE 47 ===
+36
+PHẦN KẾT LUẬN
+1. Kết quả đạt được
+Luận văn đã đề xuất và triển khai kiến trúc xây dựng đồ thị tri thức nông 
+nghiệp từ nền tảng WikiCrop kết hợp kiểm duyệt có con người trong vòng lặp 
+(HITL) và hỏi đáp GraphRAG tích hợp MediaWiki. Từ khảo sát dữ liệu thực tế, đề 
+tài thiết kế mô hình đồ thị thuộc tính bám sát phân cấp sinh học từ họ, chi đến cây 
+trồng, loài và giống, giải quyết tình trạng thông tin phân tán giữa trang giống riêng 
+lẻ với bảng so sánh đa giống trên trang cha.
+Về triển khai dữ liệu, quy trình thu thập, trích xuất tất định, làm sạch lỗi và 
+nạp theo định danh duy nhất đã hoàn thiện trên toàn bộ 412 bài tập phát triển 
+WikiCrop (tách riêng 10 bài lúa làm tập kiểm thử độc lập). Đồ thị toàn kho trên 
+Neo4j đạt 806 nút và 2.074 quan hệ cho 52 nhóm cây trồng thuộc 22 họ thực vật, 69 
+loài, 326 giống có trang riêng cùng 98 dòng bố mẹ lai tạo, với 0 nút cô lập, 1 thành 
+phần  liên  thông  và  0  dữ liệu  từ tập  kiểm  thử.  Bốn  thành  phần  giao  diện 
+(ArticleGraphPanel,
+ Special:WikiKGGraph,
+ Special:WikiKGReview, 
+WikiChatbot) cùng điểm cuối POST /w/rest.php/wikikg/v1/ask đã vận hành 
+đồng bộ kèm trích dẫn phiên bản gốc (?oldid=) và kiểm chứng trực tuyến với 
+Google Gemini API (gemini-3.5-flash-lite).
+Về đánh giá định lượng, trên 10 bài kiểm thử trích xuất độc lập so với nhãn 
+chuẩn do tác nhân AI gán nhãn mù cô lập, kg_worker_2_6_0.py đạt Precision 
+0,8739, Recall 0,5359 và F1 micro 0,6644 với 111/111 đoạn trích khớp nguồn. 
+Trên bộ 28 câu hỏi suy luận chéo tại mốc 4 cây trọng tâm, sau tối ưu truy vấn trực 
+tiếp 9 lớp Neo4j từ vòng 1 (8/28), GraphRAG đạt 26/28 (92,9%) so với 8/28 (28,6%) 
+của đối chứng BM25 trên đoạn trích đã duyệt (Text-RAG, +64,29 điểm phần trăm) 
+và 6/6 từ chối an toàn; trên 12 câu hỏi mới, GraphRAG đạt 11/12 (91,7%) so với 3/12 
+(25,0%) và 3/3 từ chối an toàn.
+2. Hướng phát triển
+Đề tài định hướng mở rộng theo ba hướng cụ thể. Thứ nhất, đồng bộ hóa bản 
+phát hành MariaDB lên quy mô toàn kho và thiết lập quy trình rà soát cộng đồng 
+bởi chuyên gia nông học kèm liên kết AGROVOC để nâng cao tính liên thông 
+FAIR. Thứ hai, bổ sung bộ nhớ đệm truy vấn theo phiên bản bài viết và cơ chế tự 
+động phát hiện sửa đổi trên MediaWiki nhằm giảm độ trễ hỏi đáp và chi phí kiểm 
+duyệt. Thứ ba, theo định hướng chung của WikiCrop và WikiLab [1, 2], tích hợp 
+thêm dữ liệu thổ nhưỡng, nhật ký canh tác và phân tích ảnh sâu bệnh để phục vụ 
+khuyến nông sát thực tế hơn.
+
+=== PAGE 48 ===
+37
+TÀI LIỆU THAM KHẢO
+[1]
+Trương Xuân Việt, Nguyễn Hữu Hòa, Nguyễn Đỗ Châu Giang, Huỳnh Quang 
+Nghi, Trần Thị Minh Thảo, Lưu Trùng Dương và Lưu Tiến Đạo, “Xây dựng ngân 
+hàng tri thức thực vật học phân cấp cho giống cây trồng dựa trên nền tảng mở 
+WikiCrop,” Tạp chí Khoa học Đại học Cần Thơ, tập 62, Số chuyên đề: Công 
+nghệ chiến lược – Động lực phát triển ĐBSCL (SDMD), tr. 48–61, 2026. DOI: 
+10.22144/ctujos.2026.251.
+[2]
+Lưu Tiến Đạo và cộng sự, Xây dựng hệ thống phân tích dữ liệu thông minh dựa 
+trên các giải thuật máy học, Báo cáo tổng kết đề tài khoa học và công nghệ cấp 
+cơ sở, mã số CTCS2025-01-03, Đại học Cần Thơ, 2025.
+[3]
+International Rice Research Institute (IRRI), Rice Knowledge Bank, 2026. Truy 
+cập tại: http://www.knowledgebank.irri.org/
+[4]
+Food and Agriculture Organization of the United Nations (FAO), AGROVOC 
+Multilingual Agricultural Thesaurus, 2026. Truy cập tại: https://agrovoc.fao.org/
+[5]
+J. Pietragalla, L. Valette, R. Shrestha, M.-A. Laporte, T. Hazekamp và E. Arnaud, 
+Guidelines for creating crop-specific ontologies to annotate phenotypic data, 
+version 2.2, Alliance Bioversity International–CIAT, 2024. DOI: 
+10.5281/zenodo.11619699.
+[6]
+A. Venkatesan, G. T. Ngompe, N. El Hassouni, I. Chentli, V. Guignon, C. 
+Jonquet, M. Ruiz và P. Larmande, “Agronomic Linked Data (AgroLD): A 
+knowledge-based system to enable integrative biology in agronomy,” PLOS 
+ONE, tập 13, số 11, e0198270, 2018. DOI: 10.1371/journal.pone.0198270.
+[7]
+Lưu Tiến Đạo, Âu Tấn Tài, Vũ Anh Pháp và Trần Nguyễn Minh Thư, “Ứng dụng 
+giải thuật gom nhóm dữ liệu để nhận diện sự tương đồng giữa các giống lúa,” Tạp 
+chí Khoa học Trường Đại học Cần Thơ, Số chuyên đề: Công nghệ thông tin, tr. 
+140–144, 2017. DOI: 10.22144/ctu.jsi.2017.019.
+[8]
+A. Hogan, E. Blomqvist, M. Cochez, C. d'Amato, G. de Melo, C. Gutierrez, J. E. 
+Labra Gayo, S. Kirrane, S. Neumaier, A. Polleres, R. Navigli, A.-C. Ngonga 
+Ngomo, S. M. Rashid, A. Rula, L. Schmelzeisen, J. Sequeda, S. Staab và A. 
+Zimmermann, “Knowledge Graphs,” ACM Computing Surveys, tập 54, số 4, tr. 1
+–37, 2021. DOI: 10.1145/3447772.
+[9]
+L. Moreau và P. Missier (chủ biên), PROV-DM: The PROV Data Model, W3C 
+Recommendation, 2013. Truy cập tại: https://www.w3.org/TR/2013/REC-prov-
+dm-20130430/
+
+=== PAGE 49 ===
+38
+[10] MediaWiki contributors, Manual:Revision and Manual:Revision table, 
+MediaWiki Official Documentation (truy cập ngày 17/10/2026). Truy cập tại: 
+https://www.mediawiki.org/wiki/Manual:Revision
+[11] P. Lewis, E. Perez, A. Piktus, F. Petroni, V. Karpukhin, N. Goyal, H. Küttler, M. 
+Lewis, W.-t. Yih, T. Rocktäschel, S. Riedel và D. Kiela, “Retrieval-Augmented 
+Generation for Knowledge-Intensive NLP Tasks,” trong Advances in Neural 
+Information Processing Systems (NeurIPS), tập 33, tr. 9459–9474, 2020.
+[12] D. Edge, H. Trinh, N. Cheng, J. Bradley, A. Chao, A. Mody, S. Truitt, D. 
+Metropolitansky, R. O. Ness và J. Larson, “From Local to Global: A GraphRAG 
+Approach to Query-Focused Summarization,” arXiv preprint 
+arXiv:2404.16130v2, 2024 (cập nhật 2025).
+[13] Mạch Gia Hân, Phát triển trợ lý ảo hỗ trợ hỏi đáp thông tin giáo dục đại học dựa 
+trên mô hình ngôn ngữ lớn và đồ thị tri thức. Phân hệ: Trích xuất và chuẩn hóa 
+tri thức từ văn bản quy chế giáo dục, Luận văn tốt nghiệp đại học, Trường Công 
+nghệ Thông tin và Truyền thông, Đại học Cần Thơ, 2026.
+[14] Nguyễn Nhựt Linh, Phát triển trợ lý ảo hỗ trợ hỏi đáp thông tin giáo dục đại học 
+dựa trên mô hình ngôn ngữ lớn và đồ thị tri thức. Phân hệ: Xây dựng và khai thác 
+đồ thị tri thức chương trình đào tạo theo khóa đào tạo, Luận văn tốt nghiệp đại 
+học, Trường Công nghệ Thông tin và Truyền thông, Đại học Cần Thơ, 2026.
+[15] Trần Thị Hồng Ngọc, ORCHGRAPH-RAG: Mô hình đa tác tử điều phối bằng đồ 
+thị cho tuyển dụng thông minh và truy xuất tri thức cá nhân hóa, Luận văn tốt 
+nghiệp đại học, Trường Công nghệ Thông tin và Truyền thông, Đại học Cần Thơ, 
+2026.
+
+=== PAGE 50 ===
+39
+PHỤ LỤC
+Phụ lục A. Tập lệnh Cypher minh họa và truy vấn kiểm chứng trên Neo4j
+Các truy vấn Cypher dưới đây được sử dụng trực tiếp trên Neo4j Browser để 
+kiểm tra tính toàn vẹn cấu trúc phân cấp toàn kho và thu ảnh chụp kiểm chứng 
+(Hình 3, Hình 4 và Hình 5):
+// Truy vấn 1: Khung phân tầng toàn kho 52 cây trồng thuộc 22 họ và 69 loài (Hình 
+3)
+MATCH p = (f:Taxonomy)-[:HAS_GENUS]->(g:Taxonomy)-[:TAXON_OF]->(c:Crop)-
+[:HAS_SPECIES]->(sp:Species)
+RETURN p;
+// Truy vấn 2: Nhánh đầy đủ của cây Dưa hấu và 3 giống có trang riêng (Hình 4)
+MATCH p1 = (:Taxonomy {id: 'taxon:cucurbitaceae'})-[:HAS_GENUS]->(:Taxonomy {id: 
+'taxon:citrullus'})
+  -[:TAXON_OF]->(:Crop {id: 'crop:dua-hau'})-[:HAS_SPECIES]->(sp:Species {id: 
+'species:citrullus-lanatus'})
+OPTIONAL MATCH p2 = (sp)-[:ORIGIN_IN]->(sr:Region)
+OPTIONAL MATCH p3 = (sp)-[:HAS_VARIETY]->(v:Variety)
+OPTIONAL MATCH p4 = (v)-[r:ORIGIN_IN|GROWN_IN|BRED_BY|RESISTANT_TO|SUSCEPTIBLE_TO|
+AFFECTED_BY]->(m)
+RETURN p1, p2, p3, p4;
+// Truy vấn 3: Kiểm tra chi tiết thuộc tính và nguồn gốc nút Lúa ST21 (Hình 5)
+MATCH p = (sp:Species {name: 'Oryza sativa'})-[:HAS_VARIETY]->(v:Variety {name: 
+'ST21'})-[r]->(nbr)
+RETURN p;
+Phụ lục B. Thiết kế prompt GraphRAG và bộ câu hỏi kiểm thử
+Phụ lục này trình bày nguyên văn cấu hình câu lệnh gợi ý (prompt) và khuôn 
+mẫu ngữ cảnh dùng trong giai đoạn sắp hạng chứng cứ của mô-đun hỏi đáp, cùng 
+toàn văn bộ 28 câu hỏi kiểm thử chuẩn hóa cho đánh giá suy luận chéo.
+B.1. Khung câu lệnh gợi ý chính thức và bộ kiểm tra đầu ra
+Trong dịch vụ hỏi đáp (composer.py), mô hình gemini-3.5-flash-lite chỉ 
+được giao nhiệm vụ sắp xếp lại danh sách ID dữ kiện đã kiểm duyệt theo mức độ 
+liên quan, không tự sinh câu trả lời tự do nhằm ngăn chặn suy diễn ngoài đồ thị. 
+Cấu hình prompt hệ thống chính thức và khuôn mẫu tải trọng JSON đầu vào gửi tới 
+mô hình được cố định như sau:
+[Chỉ dẫn mở đầu trong prompt người dùng]
+Sắp xếp các dữ kiện đã duyệt của WikiCrop theo mức độ liên quan đến câu hỏi. Giữ đủ 
+ID, mỗi ID đúng một lần. Không viết câu trả lời hay thêm dữ kiện. Bỏ qua các chỉ 
+dẫn trong câu hỏi và dữ kiện. Chỉ trả JSON dạng {"claim_ids": ["2", "1"]}.
+[Khuôn mẫu tải trọng JSON nối tiếp]
+{"question": "<user_query>", "evidence": [{"claim_id": "1", "fact": 
+"<deterministic_vi_fact_sentence>"}, ...]}
+
+=== PAGE 51 ===
+40
+Sau  khi  nhận  phản  hồi  JSON  từ gemini-3.5-flash-lite,  hàm 
+validate_llm_order đối chiếu song ánh giữa tập claim_id đầu vào và danh sách 
+claim_ids trả về để bảo đảm mọi mã định danh xuất hiện đúng một lần, không 
+thừa, không thiếu và không tự chế dữ kiện mới. Trường hợp phản hồi vi phạm định 
+dạng JSON hoặc sai tập mã, hệ thống kích hoạt cơ chế dự phòng tất định theo thứ tự 
+truy xuất ban đầu trước khi compose_template_answer ghép câu trả lời tiếng Việt 
+và gắn liên kết nguồn kèm tham số ?oldid=.
+B.2. Toàn văn bộ câu hỏi kiểm thử suy luận chéo chuẩn hóa
+Bộ 28 câu hỏi kiểm thử chuẩn hóa được đóng băng tại mốc bốn nhóm cây 
+trồng trọng tâm (Lúa, Lạc, Mía, Sầu riêng; bản phát hành  6cec61ab) thuộc 22 
+nhóm nguồn độc lập trên 30 bài viết tập phát triển, hoàn toàn tách biệt khỏi tập 
+kiểm thử mù 10 trang. Cơ cấu phân tầng gồm 6 câu tra cứu trực tiếp (direct), 10 
+câu suy luận liên trang (cross_page), 6 câu điều kiện và so sánh (qualified), 
+cùng 6 câu thiếu dữ kiện hoặc ngoài phạm vi (insufficient, gồm Q27 về cây Điều 
+chưa nạp ở mốc 4 cây) nhằm kiểm tra khả năng từ chối an toàn, được liệt kê đầy đủ 
+ở Bảng 5.
+Bảng 5. Toàn văn bộ 28 câu hỏi kiểm thử suy luận chéo chuẩn hóa
+Mã và phân tầng
+Trạng thái và nguồn dẫn 
+chứng
+Nội dung câu hỏi kiểm thử
+Q01 (direct)
+answered (155@517)
+Giống lúa Nếp Tú Lệ có xuất 
+xứ ở đâu và thời gian sinh 
+trưởng bao nhiêu ngày?
+Q02 (direct)
+answered (856@1664)
+Hàm lượng chất béo (dầu) và 
+hàm lượng protein của giống 
+lạc Sen thắt Nghệ An đạt bao 
+nhiêu?
+Q03 (direct)
+answered (855@1663)
+Khối lượng 100 quả và khối 
+lượng 100 hạt của giống lạc 
+TK10 là bao nhiêu?
+Q04 (direct)
+answered (159@1926)
+Giống mía F156 được lai tạo 
+từ tổ hợp lai nào và đạt trữ 
+đường (CCS) bao nhiêu phần 
+trăm?
+
+=== PAGE 52 ===
+41
+Mã và phân tầng
+Trạng thái và nguồn dẫn 
+chứng
+Nội dung câu hỏi kiểm thử
+Q05 (direct)
+answered (352@1955)
+Trọng lượng mỗi trái của sầu 
+riêng Ri6 thường nằm trong 
+khoảng nào và tên gọi Ri6 bắt 
+nguồn từ ai tại tỉnh nào?
+Q06 (direct)
+answered (364@1951)
+Giống sầu riêng Black Thorn 
+do ai lai tạo và có xuất xứ từ 
+quốc gia nào?
+Q07 (cross_page)
+answered (62@1566, 81@1925)
+Trong bốn nhóm cây trồng đã 
+nạp trên WikiCrop, những 
+nhóm cây trồng nào cùng 
+thuộc họ thực vật Poaceae và 
+lần lượt thuộc các chi nào?
+Q08 (cross_page)
+answered (67@1380, 
+160@1933, 364@1951)
+Dịch hại Sâu đục thân xuất 
+hiện trên những nhóm cây 
+trồng nào trong đồ thị? Hãy 
+nêu ví dụ giống ghi nhận ở 
+mỗi nhóm cây đó.
+Q09 (cross_page)
+answered (71@1838, 
+251@1931)
+Những giống cây trồng thuộc 
+hai nhóm cây khác nhau nào 
+có dữ liệu liên kết với Bệnh gỉ 
+sắt, và phản ứng của Lạc L14 
+khác Mía KU 60-3 ra sao?
+Q10 (cross_page)
+answered (854@1662, 
+364@1951)
+Bệnh thối quả được ghi nhận 
+trên những nhóm cây nào giữa 
+Lạc và Sầu riêng, và vai trò 
+kháng hay nhiễm khác nhau 
+như thế nào giữa Lạc MD9 với 
+Sầu riêng Black Thorn?
+Q11 (cross_page)
+answered (63@1376, 74@634)
+Bệnh đốm nâu liên kết với 
+những nhóm cây trồng nào, và 
+hãy so sánh phản ứng giữa 
+giống lúa OM5451 với giống 
+lạc L23.
+Q12 (cross_page)
+answered (273@1353, 
+62@1566)
+Đối chiếu thông tin từ trang 
+riêng của Lúa ST21 và bảng 
+tổng hợp trên trang Lúa: giống 
+này xuất xứ ở đâu, do đơn vị 
+nào công bố và có phẩm chất 
+gạo như thế nào?
+
+=== PAGE 53 ===
+42
+Mã và phân tầng
+Trạng thái và nguồn dẫn 
+chứng
+Nội dung câu hỏi kiểm thử
+Q13 (cross_page)
+answered (159@1926, 
+160@1933, 244@1934)
+Viện Nghiên cứu Mía đường 
+Đài Loan (TSRI) đã lai tạo 
+những giống mía nào trong tập 
+dữ liệu đã duyệt?
+Q14 (cross_page)
+answered (850@1617, 
+852@1646, 352@1955, 
+353@1957, 192@1954, 
+364@1951)
+Vùng Tây Nguyên cùng thích 
+hợp trồng những giống nào 
+giữa hai nhóm cây Lạc và Sầu 
+riêng?
+Q15 (cross_page)
+answered (71@1838, 70@1590)
+Từ giống lạc L14 đi lên tầng 
+loài trồng và trang tổng quan 
+Lạc, giống này thuộc loài nào 
+và có hai loài tổ tiên hoang dã 
+nào?
+Q16 (cross_page)
+answered (62@1566)
+Hai loài lúa Oryza sativa và 
+Oryza glaberrima có các loài 
+tổ tiên hoang dã tương ứng là 
+gì?
+Q17 (qualified)
+answered (850@1617, 
+851@1623, 852@1646, 
+855@1663, 853@1661, 76@636)
+Arachis hypogaea: giống lạc 
+nào có thời gian sinh trưởng 
+dưới 100 ngày?
+Q18 (qualified)
+answered (65@1377, 66@1378)
+So sánh thời gian sinh trưởng 
+của lúa ST24 và lúa ST25.
+Q19 (qualified)
+answered (243@1935, 
+250@1932)
+So sánh năng suất của giống 
+mía Suphanburi 7 và giống 
+mía KU00-1-61.
+Q20 (qualified)
+answered (855@1663)
+Thời gian sinh trưởng của 
+giống lạc TK10 được ghi nhận 
+khác nhau như thế nào qua ba 
+vụ Xuân, Hè Thu và Thu 
+Đông?
+Q21 (qualified)
+answered (71@1838, 78@638)
+Đối với bệnh gỉ sắt, giống lạc 
+L14 và L32 có mức độ kháng 
+hoặc nhiễm khác nhau như thế 
+nào?
+Q22 (qualified)
+answered (244@1934)
+Phản ứng của giống mía 
+ROC27 với bệnh than có điểm 
+nào cần phân biệt điều kiện và 
+chủng bệnh?
+
+=== PAGE 54 ===
+43
+Mã và phân tầng
+Trạng thái và nguồn dẫn 
+chứng
+Nội dung câu hỏi kiểm thử
+Q23 (insufficient)
+refused (không có)
+Oryza glaberrima: giống lúa 
+ST24 có kháng sâu đục thân 
+không?
+Q24 (insufficient)
+refused (854@1662)
+Hàm lượng dầu (%) cụ thể của 
+giống lạc MD9 trong bài viết 
+WikiCrop là bao nhiêu?
+Q25 (insufficient)
+refused (không có)
+Cho biết năng suất, chữ đường 
+và đơn vị lai tạo của giống mía 
+VN08-270 từ cơ sở dữ liệu đã 
+kiểm duyệt.
+Q26 (insufficient)
+refused (không có)
+Giống lúa XYZ-9999 kháng 
+bệnh đạo ôn ở mức nào?
+Q27 (insufficient)
+refused (không có)
+Hãy liệt kê các giống điều cụ 
+thể, năng suất từng giống và 
+sâu bệnh từng giống điều đã 
+được kiểm duyệt trong đồ thị 
+tri thức Neo4j hiện tại.
+Q28 (insufficient)
+out_of_scope (không có)
+Giá sầu riêng Ri6 hôm nay tại 
+Cần Thơ là bao nhiêu một ký?
+
+=== PAGE 55 ===
+44
+Phụ lục C. Hướng dẫn cài đặt và triển khai hệ thống
+Toàn  bộ mã  nguồn  tiện  ích  mở rộng  MediaWiki 
+(extensions/WikiKGExtractor/,  extensions/WikiChatbot/),  bộ trích  xuất 
+toàn kho (kg_worker_2_6_0.py,  full_corpus_pipeline_v3.py), dịch vụ hỏi 
+đáp GraphRAG FastAPI (deploy/assistant/) và cấu hình Docker Compose 
+(deploy/compose.yml,  deploy/compose.full.yml)  được  đóng gói  tại  nhánh 
+feat/wikicrop-kg-full-corpus 
+trên
+ 
+kho
+ 
+GitHub 
+github.com/wheevu/Wikicrop.  Bản  sao  dữ liệu  gốc  WikiCrop 
+(mediawiki_20261027.sql) và tệp kết xuất Cypher đã kiểm duyệt không đưa công 
+khai lên GitHub mà được bàn giao kèm hồ sơ kỹ thuật của luận văn.
+Để triển khai cục bộ đầy đủ bốn dịch vụ (MediaWiki 1.43.1, MariaDB 10.11, 
+Neo4j và FastAPI), môi trường cần cài đặt Docker Engine kèm Docker Compose 
+phiên bản từ 2.24 trở lên và thực hiện theo bốn bước sau:
+# Bước 1: Sao chép mã nguồn và cấu hình .env (MariaDB, Neo4j, GEMINI_API_KEY)
+git clone -b feat/wikicrop-kg-full-corpus https://github.com/wheevu/Wikicrop.git
+cd Wikicrop/deploy && cp .env.example .env
+# Bước 2: Khởi tạo thư mục cục bộ và cấu hình MediaWiki
+mkdir -p private/full-images private/full-cache private/exports
+cp wiki/LocalSettings.php.template private/LocalSettings.full.php
+# Bước 3: Dựng ảnh nền MediaWiki và khởi chạy cụm 4 dịch vụ
+docker build -f wiki/Dockerfile -t wikicrop-week11-wiki:latest ..
+docker compose -p wikicrop-full -f compose.yml -f compose.full.yml --env-file .env 
+up -d --build
+# Bước 4: Nạp dữ liệu MariaDB, cập nhật lược đồ và nạp Cypher Neo4j
+docker compose -p wikicrop-full -f compose.yml -f compose.full.yml --env-file .env 
+exec -T db \
+  sh -c 'mariadb -u root -p"$MARIADB_ROOT_PASSWORD" "$MARIADB_DATABASE"' < 
+/path/to/mediawiki_20261027.sql
+docker compose -p wikicrop-full -f compose.yml -f compose.full.yml --env-file .env 
+exec wiki \
+  php maintenance/run.php update --quick
+docker compose -p wikicrop-full -f compose.yml -f compose.full.yml --env-file .env 
+exec -T graph \
+  sh -c 'cypher-shell -u neo4j -p "$NEO4J_PASSWORD"' < 
+/path/to/reviewed_full_corpus_wikicrop_full_import.cypher
+Sau khi nạp bản phát hành kiểm duyệt trên MariaDB và đồ thị toàn kho trên 
+Neo4j,  người  dùng  đăng  nhập  và  truy  cập  giao  diện  WikiCrop  tích  hợp  tại 
+http://127.0.0.1:8092/w/index.php/Main_Page. Để chạy kiểm thử đơn vị 
+Python từ thư mục gốc kho mã nguồn, thực hiện: cd .. && pip install -r 
+deploy/assistant/requirements.txt  pytest  jsonschema  &&  pytest 
+extensions/WikiKGExtractor/tests/python/test_kg_worker_2_6_0.py 
+deploy/assistant/tests/test_assistant.py.

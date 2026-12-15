@@ -1,0 +1,3933 @@
+=== PAGE 1 ===
+ 
+ 
+ 
+ 
+ 
+ĐẠI HỌC CẦN THƠ 
+TRƯỜNG CÔNG NGHỆ THÔNG TIN & TRUYỀN THÔNG 
+ 
+ 
+ 
+ 
+ 
+LUẬN VĂN TỐT NGHIỆP ĐẠI HỌC 
+NGÀNH KHOA HỌC MÁY TÍNH 
+ 
+ 
+Đề tài 
+PHÁT TRIỂN TRỢ LÝ ẢO HỖ TRỢ HỎI ĐÁP  
+THÔNG TIN GIÁO DỤC ĐẠI HỌC DỰA TRÊN  
+MÔ HÌNH NGÔN NGỮ LỚN VÀ ĐỒ THỊ TRI THỨC  
+PHÂN HỆ: TRÍCH XUẤT VÀ CHUẨN HÓA TRI THỨC  
+TỪ VĂN BẢN QUY CHẾ GIÁO DỤC 
+ 
+(DEVELOPMENT OF A VIRTUAL ASSISTANT FOR  
+QUESTION ANSWERING IN HIGHER EDUCATION BASED ON  
+LARGE LANGUAGE MODELS AND KNOWLEDGE GRAPHS 
+MODULE: EXTRACTION AND NORMALIZATION  
+OF KNOWLEDGE  
+FROM EDUCATIONAL REGULATORY DOCUMENTS) 
+ 
+Sinh viên thực hiện: Mạch Gia Hân 
+Mã số: B2207519 
+Khóa: K48 
+Giảng viên hướng dẫn: TS. Trần Nguyễn Minh Thư 
+ 
+ 
+ 
+ 
+Cần Thơ, 04/2026
+
+=== PAGE 2 ===
+ 
+ 
+ 
+ 
+ 
+ ĐẠI HỌC CẦN THƠ 
+TRƯỜNG CÔNG NGHỆ THÔNG TIN & TRUYỀN THÔNG 
+ 
+ 
+ 
+ 
+ 
+LUẬN VĂN TỐT NGHIỆP ĐẠI HỌC 
+NGÀNH KHOA HỌC MÁY TÍNH 
+ 
+ 
+Đề tài 
+PHÁT TRIỂN TRỢ LÝ ẢO HỖ TRỢ HỎI ĐÁP  
+THÔNG TIN GIÁO DỤC ĐẠI HỌC DỰA TRÊN  
+MÔ HÌNH NGÔN NGỮ LỚN VÀ ĐỒ THỊ TRI THỨC  
+PHÂN HỆ: TRÍCH XUẤT VÀ CHUẨN HÓA TRI THỨC  
+TỪ VĂN BẢN QUY CHẾ GIÁO DỤC 
+ 
+(DEVELOPMENT OF A VIRTUAL ASSISTANT FOR  
+QUESTION ANSWERING IN HIGHER EDUCATION BASED ON  
+LARGE LANGUAGE MODELS AND KNOWLEDGE GRAPHS 
+MODULE: EXTRACTION AND NORMALIZATION  
+OF KNOWLEDGE  
+FROM EDUCATIONAL REGULATORY DOCUMENTS) 
+ 
+Giảng viên hướng dẫn:  
+Sinh viên thực hiện:  
+TS. Trần Nguyễn Minh Thư 
+Mạch Gia Hân 
+ 
+Mã số: B2207519 
+ 
+Khóa: K48 
+ 
+ 
+ 
+ 
+Cần Thơ, 04/2026
+
+=== PAGE 3 ===
+ 
+i 
+ 
+ĐẠI HỌC CẦN THƠ 
+TRƯỜNG CÔNG NGHỆ THÔNG TIN 
+VÀ TRUYỀN THÔNG 
+CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM 
+Độc lập – Tự do – Hạnh phúc 
+ 
+XÁC NHẬN CHỈNH SỬA LUẬN VĂN 
+THEO YÊU CẦU CỦA HỘI ĐỒNG 
+ 
+Tên luận văn (tiếng Việt và tiếng Anh): Phát triển trợ lý ảo hỗ trợ hỏi đáp thông tin giáo 
+dục đại học dựa trên mô hình ngôn ngữ lớn và đồ thị tri thức. Phân hệ trích xuất và chuẩn 
+hóa tri thức từ văn bản quy chế giáo dục (Development of a virtual assistant for question 
+answering in higher education based on large language models and knowledge graphs. 
+Module extraction and normalization of knowledge  from educational regulatory 
+documents) 
+Họ tên sinh viên:  Mạch Gia Hân   
+ 
+ 
+Mã SV: B2207519 
+Mã lớp: DI22Z6A1 
+Đã báo cáo tại hội đồng ngành: Khoa học máy tính 
+Ngày báo cáo: 23/04/2026 
+Hội đồng báo cáo gồm:  
+1. TS. Trần Việt Châu  
+ 
+ 
+ 
+Chủ tịch hội đồng 
+2. ThS. Huỳnh Gia Khương  
+ 
+ 
+Ủy viên 
+3. TS. Trần Nguyễn Minh Thư  
+ 
+ 
+Thư ký 
+Luận văn đã được chỉnh sửa theo góp ý của Hội đồng. 
+ 
+Cần Thơ, ngày ….. tháng ….. năm 2026 
+Giảng viên hướng dẫn 
+ 
+ 
+ 
+ 
+Trần Nguyễn Minh Thư 
+
+=== PAGE 4 ===
+ 
+i 
+ 
+NHẬN XÉT CỦA GIẢNG VIÊN 
+ 
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
+ 
+ 
+Cần Thơ, ngày ….. tháng ….. năm 2026 
+(GVHD ký và ghi rõ họ tên) 
+ 
+ 
+ 
+ 
+
+=== PAGE 5 ===
+ 
+ 
+LỜI CẢM ƠN 
+Để hoàn thành luận văn này, em xin bày tỏ lòng biết ơn sâu sắc và chân thành đến 
+Cô Trần Nguyễn Minh Thư – người đã trực tiếp hướng dẫn, tận tình chỉ bảo và đồng hành 
+cùng em trong suốt quá trình nghiên cứu và thực hiện đề tài. Với sự hướng dẫn khoa học, 
+những góp ý chuyên môn quý báu cùng sự quan tâm, hỗ trợ tận tâm của Cô, em đã có điều 
+kiện tiếp cận nhiều kiến thức và phương pháp nghiên cứu quan trọng, từ đó từng bước hoàn 
+thiện luận văn một cách hệ thống và hiệu quả. Sự nghiêm túc, nhiệt huyết và tinh thần trách 
+nhiệm của Cô chính là nguồn động lực to lớn giúp em vượt qua những khó khăn, thử thách 
+trong suốt quá trình thực hiện luận văn. 
+Em xin chân thành cảm ơn Quý Thầy, Cô giảng viên Trường Đại học Cần Thơ, đặc 
+biệt là Quý Thầy, Cô thuộc Khoa Khoa học Máy tính – Trường Công nghệ Thông tin & 
+Truyền thông, đã truyền đạt những kiến thức nền tảng vững chắc, trang bị phương pháp 
+nghiên cứu khoa học và tạo điều kiện thuận lợi cho em trong suốt quá trình học tập và 
+nghiên cứu tại trường. Những kiến thức và kinh nghiệm quý báu từ Quý Thầy, Cô là hành 
+trang quan trọng giúp em vận dụng, phân tích và triển khai đề tài luận văn một cách khoa 
+học và hợp lý. 
+Em cũng xin gửi lời cảm ơn chân thành đến bạn bè, các anh chị và gia đình, những 
+người luôn quan tâm, động viên, khích lệ và tạo điều kiện thuận lợi để em có thể yên tâm 
+học tập, nghiên cứu và hoàn thành luận văn. Sự ủng hộ về tinh thần cũng như sự chia sẻ 
+trong suốt quá trình thực hiện đề tài đã góp phần giúp em vượt qua những áp lực và khó 
+khăn. 
+Mặc dù đã nỗ lực hết khả năng, song do thời gian và kinh nghiệm nghiên cứu còn 
+hạn chế, luận văn không tránh khỏi những thiếu sót nhất định. Em rất mong nhận được 
+những ý kiến đóng góp quý báu từ Cô Trần Nguyễn Minh Thư, Quý Thầy, Cô và các bạn 
+để luận văn được hoàn thiện hơn, đồng thời nâng cao giá trị khoa học và tính thực tiễn của 
+đề tài. 
+Em xin chân thành cảm ơn! 
+ 
+Cần Thơ, tháng 04 năm 2026 
+Người viết 
+ 
+ 
+ 
+Mạch Gia Hân 
+ 
+ 
+
+=== PAGE 6 ===
+ 
+i 
+ 
+MỤC LỤC 
+ 
+DANH MỤC HÌNH ẢNH .................................................................................................. ii 
+DANH MỤC BẢNG BIỂU ................................................................................................ ii 
+DANH MỤC TỪ VIẾT TẮT ............................................................................................ iii 
+ABSTRACT ........................................................................................................................iv 
+TÓM TẮT ............................................................................................................................ v 
+PHẦN GIỚI THIỆU ............................................................................................................ 1 
+1. Đặt vấn đề..................................................................................................................... 1 
+2. Những nghiên cứu liên quan ........................................................................................ 1 
+3. Mục tiêu đề tài .............................................................................................................. 3 
+4. Đối tượng và phạm vi nghiên cứu ................................................................................ 3 
+5. Phương pháp nghiên cứu .............................................................................................. 3 
+6. Bố cục quyển báo cáo .................................................................................................. 4 
+PHẦN NỘI DUNG .............................................................................................................. 5 
+CHƯƠNG 1. MÔ TẢ BÀI TOÁN ................................................................................... 5 
+1. Mô tả chi tiết bài toán ............................................................................................... 5 
+2. Vấn đề giải pháp liên quan đến bài toán .................................................................. 6 
+3. Các thư viện và công cụ hỗ trợ ............................................................................... 14 
+CHƯƠNG 2. THIẾT KẾ VÀ CÀI ĐẶT GIẢI PHÁP ................................................... 16 
+1. Thiết kế hệ thống .................................................................................................... 16 
+2. Thu thập và Xử lý dữ liệu ....................................................................................... 17 
+CHƯƠNG 3. CICTBOT: TRỢ LÝ ẢO TRÍCH XUẤT VÀ TRẢ LỜI THÔNG TIN 
+VĂN BẢN CHO VĂN PHÒNG TRƯỜNG CNTT-TT ................................................ 28 
+1. Giao diện và chức năng chính của hệ thống ........................................................... 28 
+2. Kết quả thực nghiệm .............................................................................................. 30 
+3. Thảo luận về kết quả đạt được ................................................................................ 32 
+PHẦN KẾT LUẬN ............................................................................................................ 33 
+1. Kết quả đạt được ........................................................................................................ 33 
+2. Hướng phát triển ........................................................................................................ 33 
+TÀI LIỆU THAM KHẢO ................................................................................................. 35 
+PHỤ LỤC ........................................................................................................................... 37 
+A. Pipeline xử lý truy vấn phân hệ quy chế học vụ ....................................................... 37 
+B. Thiết kế prompt trong bước sinh câu trả lời của hệ thống ........................................ 38 
+C. Kết quả đánh giá chi tiết bằng LLM-as-a-Judge ....................................................... 39 
+D. Kết quả đánh giá chi tiết bởichuyên gia .................................................................... 50 
+
+=== PAGE 7 ===
+ 
+ii 
+ 
+DANH MỤC HÌNH ẢNH 
+Hình 1. Trợ lý thông minh REBot (CTU) ...................................................................... 2 
+Hình 2. Trợ lý ảo hỗ trợ giảng dạy (HCMUT) ............................................................... 3 
+Hình 3. Minh họa một phần nội dung Điều 9 trong Quy chế học vụ ............................. 5 
+Hình 4. Mô hình ngôn ngữ lớn (LLMs) dựa trên kiến trúc Transformer [3] ................. 7 
+Hình 5. Biểu diễn các thực thể và quan hệ trong đồ thị tri thức..................................... 8 
+Hình 6. Minh họa kiến trúc RAG [17] ......................................................................... 10 
+Hình 7. Minh họa kiến trúc GraphRAG [17] ............................................................... 11 
+Hình 8. Minh họa kỹ thuật nhúng vector (Vector embedding) .................................... 12 
+Hình 9. Mô tả tổng quan thiết kế hệ thống ................................................................... 16 
+Hình 10. Minh họa loại văn bản phù hợp với hệ thống ................................................ 17 
+Hình 11. Minh họa quy trình nạp dữ liệu vào hệ thống ............................................... 18 
+Hình 12. Minh họa cấu trúc phần Quyết định ban hành sau khi xử lý ......................... 20 
+Hình 13. Minh họa cấu trúc bộ dữ liệu phân tầng dưới dạng JSON ............................ 20 
+Hình 14. Mô tả quy trình xây dựng đồ thị tri thức ....................................................... 21 
+Hình 15. Minh họa nội dung Điều 9, Khoản 1, Điểm a ............................................... 21 
+Hình 16. Minh họa cấu trúc đồ thị tri thức ................................................................... 22 
+Hình 17. Prompt xử lý và chuẩn hóa câu hỏi đầu vào ................................................. 24 
+Hình 18. Các từ khóa đã được thiết kế sẵn ................................................................... 24 
+Hình 19. Prompt phân loại văn bản quy chế ................................................................ 24 
+Hình 20. Minh họa truy vấn Cypher trong Graph Search ............................................ 25 
+Hình 21. Minh họa truy vấn vector trong Vector Search ............................................. 26 
+Hình 22. Giao diện khung hội thoại ............................................................................. 28 
+Hình 23. Giao diện đăng nhập Admin .......................................................................... 29 
+Hình 24. Giao diện quản lý dữ liệu Admin .................................................................. 29 
+Hình 25. Pipeline xử lý truy vấn phân hệ quy chế học vụ ........................................... 37 
+Hình 26. Prompt sinh câu trả lời cho hệ thống ............................................................. 38 
+ 
+DANH MỤC BẢNG BIỂU 
+Bảng 1. Mô tả các nút trong đồ thị tri thức .................................................................. 22 
+Bảng 2. Mô tả các tham chiếu trong đồ thị tri thức ...................................................... 23 
+Bảng 3. Bảng kết quả đánh giá tổng quan hệ thống bằng LLM-as-a-Judge ................ 30 
+Bảng 4. Bảng kết quả đánh giá tổng quan hệ thống bởi chuyên gia ............................ 31 
+Bảng 5. Bảng kết quả đánh giá chi tiết hệ thống bằng LLM-as-a-Judge ..................... 39 
+Bảng 6. Bảng kết quả đánh giá chi tiết hệ thống bởi chuyên gia ................................. 50 
+ 
+ 
+
+=== PAGE 8 ===
+ 
+iii 
+DANH MỤC TỪ VIẾT TẮT 
+ 
+STT 
+Từ viết tắt 
+(Abbreviation) 
+Từ viết đầy đủ  
+(Origin word) 
+1 
+AI 
+Artificial Intelligence 
+2 
+BERT 
+Bidirectional Encoder Representations from 
+Transformers 
+3 
+BLEU 
+Bilingual Evaluation Understudy 
+4 
+CNN 
+Convolutional Neural Network 
+5 
+GPT 
+Generative Pre–Trained Transformer 
+6 
+GraphRAG 
+Graph-based Retrieval-Augmented Generation 
+7 
+KG 
+Knowledge Graph 
+8 
+LLMs 
+Large Language Models 
+9 
+NLP 
+Natural Language Processing 
+10 
+NER 
+Named Entity Recognition 
+11 
+PDF 
+Portable Document Format 
+12 
+RAG 
+Retrieval–Augmented Generation 
+13 
+RAGAS 
+Retrieval-Augmented Generation  
+Assessment Scores 
+ 
+ 
+
+=== PAGE 9 ===
+ 
+iv 
+ABSTRACT 
+ 
+In the context where information aggregation and retrieval for management and 
+user support remain challenging, particularly for higher education regulatory 
+documents, the development of an intelligent question-answering virtual assistant is 
+essential. Based on this motivation, the thesis titled “Development of a virtual assistant 
+for question answering in higher education based on large language models and 
+knowledge graphs. Module extraction and normalization of knowledge from 
+educational regulatory documents” aims to build a system capable of understanding 
+context, extracting, and providing accurate information from administrative documents 
+in higher education environments. 
+The system is implemented as a web-based platform that supports both data 
+management and user interaction, allowing administrators to upload and manage PDF 
+documents while enabling users to perform real-time question answering. Technically, 
+the system integrates large language models (LLMs) with a knowledge graph stored in 
+Neo4j, and employs a hybrid retrieval mechanism combining graph search and vector 
+search based on embeddings (BAAI/bge-m3). The processing pipeline includes query 
+preprocessing, classification, data retrieval, and answer generation following the 
+Retrieval-Augmented Generation (RAG) paradigm. 
+Experimental results on the academic regulations subsystem show that the system 
+achieves good performance in information retrieval and question-answering tasks. 
+Specifically, in the LLM-as-a-Judge evaluation, the system achieved scores of 4.38/5 
+for Correctness, 4.38/5 for Relevance, and 4.34/5 for Helpfulness. Meanwhile, the 
+expert evaluation results demonstrated even higher performance, with scores of 4.69/5, 
+4.76/5, and 4.79/5, respectively. These results indicate the system’s capability to 
+provide relatively accurate responses, closely follow user queries, and deliver practical 
+support for academic regulation information retrieval. However, the system still has 
+some limitations when handling complex or quantitative questions, particularly those 
+involving exceptional cases, detailed regulations, and the information selection 
+mechanism from the knowledge graph. 
+Keywords: Knowledge Graph, Large Language Model, Neo4j, Question Answering 
+System, Retrieval-Augmented Generation. 
+ 
+ 
+
+=== PAGE 10 ===
+ 
+v 
+TÓM TẮT 
+Trong bối cảnh việc tổng hợp và khai thác thông tin phục vụ công tác quản lý và 
+hỗ trợ người dùng vẫn còn gặp nhiều khó khăn, đặc biệt đối với các văn bản quy chế 
+giáo dục đại học, việc xây dựng một hệ thống trợ lý ảo hỗ trợ hỏi đáp thông minh là hết 
+sức cần thiết. Trên cơ sở đó, đề tài “Phát triển trợ lý ảo hỗ trợ hỏi đáp thông tin giáo 
+dục đại học dựa trên mô hình ngôn ngữ lớn và đồ thị tri thức – Phân hệ: trích xuất và 
+chuẩn hóa tri thức từ văn bản quy chế giáo dục” được thực hiện nhằm xây dựng một hệ 
+thống có khả năng hiểu ngữ cảnh, trích xuất và cung cấp thông tin chính xác từ các văn 
+bản hành chính trong môi trường giáo dục đại học. 
+Hệ thống được triển khai dưới dạng website hỗ trợ quản lý và tra cứu thông tin, 
+cho phép cán bộ quản trị cập nhật dữ liệu từ các văn bản PDF và người dùng thực hiện 
+hỏi đáp trực tuyến. Về mặt kỹ thuật, hệ thống kết hợp mô hình ngôn ngữ lớn (LLM) 
+với đồ thị tri thức lưu trữ trên Neo4j, đồng thời tích hợp cơ chế truy xuất lai (hybrid 
+retrieval) gồm graph search và vector search dựa trên embedding (BAAI/bge-m3). Quy 
+trình xử lý bao gồm các bước tiền xử lý, phân loại truy vấn, truy xuất dữ liệu và sinh 
+câu trả lời theo cơ chế Retrieval-Augmented Generation (RAG). 
+Kết quả thực nghiệm trên phân hệ quy chế học vụ cho thấy hệ thống đạt hiệu suất 
+tốt trong việc truy xuất và trả lời câu hỏi. Cụ thể, trong đánh giá bằng phương pháp 
+LLM-as-a-Judge, hệ thống đạt các chỉ số Correctness (4.38/5), Relevance (4.38/5) và 
+Helpfulness (4.34/5). Đồng thời, kết quả đánh giá bởi chuyên gia cũng cho thấy hiệu 
+suất cao hơn với các chỉ số lần lượt đạt 4.69/5, 4.76/5 và 4.79/5. Các kết quả này phản 
+ánh khả năng của hệ thống trong việc trả lời tương đối chính xác, bám sát nội dung truy 
+vấn và mang lại giá trị hỗ trợ thực tế cho người dùng trong quá trình tra cứu quy chế 
+học vụ. Tuy nhiên, hệ thống vẫn còn tồn tại một số hạn chế ở các câu hỏi phức tạp hoặc 
+mang tính định lượng, đặc biệt liên quan đến các trường hợp ngoại lệ, quy định chi tiết 
+và cơ chế chọn lọc thông tin từ đồ thị tri thức. 
+Từ khóa: Đồ thị tri thức, Hệ thống hỏi đáp, Mô hình ngôn ngữ lớn, Neo4j, Retrieval-
+Augmented Generation. 
+ 
+
+=== PAGE 11 ===
+ 
+1 
+PHẦN GIỚI THIỆU 
+1. Đặt vấn đề 
+Trong bối cảnh chuyển đổi số đang được triển khai mạnh mẽ trong hệ thống giáo 
+dục đại học, các cơ sở giáo dục phải quản lý và khai thác một khối lượng lớn văn bản 
+hành chính như quy chế học vụ, quy chế đào tạo, chương trình đào tạo,... Mặc dù các 
+văn bản này đã được số hóa và lưu trữ trên các cổng thông tin điện tử, việc tổng hợp và 
+khai thác thông tin phục vụ công tác quản lý và hỗ trợ người dùng vẫn còn gặp nhiều 
+khó khăn. Thực tế cho thấy, các hệ thống hiện nay còn hạn chế trong việc hỗ trợ giải 
+đáp thông tin một cách linh hoạt và theo ngữ cảnh, đặc biệt đối với các câu hỏi đòi hỏi 
+phải liên kết, đối chiếu và tổng hợp nội dung từ nhiều văn bản khác nhau. 
+Trong những năm gần đây, các mô hình ngôn ngữ lớn (Large Language Models 
+– LLMs) cùng với kiến trúc Retrieval-Augmented Generation (RAG) đã được nghiên 
+cứu và ứng dụng nhằm hỗ trợ trích xuất và trả lời thông tin từ tập văn bản quy mô lớn. 
+Tuy nhiên, RAG truyền thống chủ yếu dựa trên việc truy xuất các đoạn văn bản rời rạc, 
+chưa khai thác đầy đủ các mối quan hệ ngữ nghĩa giữa các quy định, điều khoản và văn 
+bản liên quan. Do đó, đối với các truy vấn yêu cầu suy luận, đối chiếu hoặc tổng hợp 
+thông tin từ nhiều văn bản hành chính khác nhau, hiệu quả và độ chính xác của hệ thống 
+vẫn còn hạn chế. 
+Để khắc phục những hạn chế trên, hướng tiếp cận kết hợp đồ thị tri thức với kiến 
+trúc RAG, được gọi là Graph-based Retrieval-Augmented Generation (GraphRAG), 
+cùng với các mô hình ngôn ngữ lớn LLMs được xem là một giải pháp tiềm năng. Trong 
+GraphRAG, tri thức từ văn bản hành chính được trích xuất và tổ chức dưới dạng các 
+thực thể và mối quan hệ trong đồ thị, qua đó biểu diễn rõ ràng cấu trúc nội dung và các 
+liên kết ngữ nghĩa giữa các quy định. Việc tích hợp đồ thị tri thức với LLMs không chỉ 
+nâng cao khả năng hiểu và suy luận theo ngữ cảnh mà còn góp phần nâng cao chất 
+lượng và độ tin cậy của việc giải đáp thông tin cho các cơ sở giáo dục đại học. 
+2. Những nghiên cứu liên quan 
+Việc ứng dụng đồ thị tri thức kết hợp với các mô hình ngôn ngữ lớn trong kiến 
+trúc GraphRAG đang thu hút sự quan tâm và từng bước được triển khai trong lĩnh vực 
+giáo dục đại học. Cách tiếp cận này tập trung vào việc tổ chức tri thức dưới dạng biểu 
+diễn có cấu trúc, tích hợp các khái niệm, mối quan hệ và thuộc tính trong một lĩnh vực. 
+Thực tế triển khai tại một số trường đại học cho thấy nhiều hệ thống đã được xây dựng 
+dựa trên kiến trúc này, góp phần nâng cao khả năng truy xuất, tổng hợp và suy luận 
+thông tin, đặc biệt đối với các truy vấn yêu cầu liên kết và đối chiếu nội dung từ nhiều 
+văn bản khác nhau. 
+Tại Đại học Cần Thơ (CTU), nhóm nghiên cứu đã đề xuất REBot [1] – một trợ lý 
+thông minh hỗ trợ giải đáp dựa trên mô hình CatRAG (Category-guided GraphRAG), 
+nhằm khắc phục các hạn chế của kiến trúc RAG truyền thống trong xử lý các truy vấn 
+học vụ phức tạp. Mô hình CatRAG thống nhất giữa truy xuất ngữ nghĩa dựa trên biểu 
+diễn dense và suy luận dựa trên đồ thị, được hỗ trợ bởi một đồ thị tri thức phân cấp có 
+gán nhãn theo từng miền học vụ và được tăng cường các đặc trưng ngữ nghĩa nhằm 
+đảm bảo sự phù hợp giữa tri thức miền và truy vấn người dùng. Trong hệ thống, các 
+văn bản quy chế được trích xuất từ tệp PDF, phân đoạn, gán nhãn theo lĩnh vực và liên 
+
+=== PAGE 12 ===
+ 
+2 
+kết với các thực thể, quan hệ thông qua kỹ thuật nhận dạng thực thể có tên (Named 
+Entity Recognition – NER) và trích xuất quan hệ (Relation Extraction – RE); đồng thời 
+một mô hình phân loại ý định được sử dụng để định tuyến truy vấn vào miền tri thức 
+phù hợp, giúp thu hẹp không gian truy xuất và nâng cao độ chính xác của ngữ cảnh đầu 
+vào cho mô hình sinh. Về dữ liệu, nghiên cứu xây dựng 3.252 câu hỏi phục vụ huấn 
+luyện mô hình phân loại và 1.313 cặp câu hỏi–trả lời dùng để đánh giá hệ thống, được 
+thu thập từ các văn bản quy chế chính thức của Đại học Cần Thơ và được kiểm chứng 
+thủ công. Kết quả thực nghiệm cho thấy CatRAG đạt F1-score 98,89%, vượt trội so với 
+RAG thuần túy, đồng thời cải thiện đáng kể khả năng suy luận và chất lượng giải thích 
+trong các bài toán chatbot hỗ trợ tra cứu và tư vấn thông tin trong môi trường cơ sở giáo 
+dục đại học. 
+Trong nghiên cứu “Phát triển trợ lý ảo thông minh bằng mô hình ngôn ngữ lớn hỗ 
+trợ giảng dạy” [2] tại Trường Đại học Bách Khoa – Đại học Quốc gia TP. Hồ Chí Minh 
+(HCMUT), nhóm tác giả đã áp dụng Graph RAG dựa trên kiến trúc E‑OED để xây 
+dựng hệ thống trợ lý ảo trả lời câu hỏi trong lĩnh vực giáo dục đại học bằng tiếng Việt. 
+Hệ thống sử dụng nguồn dữ liệu đa dạng, bao gồm FAQ, hệ thống HelpDesk, thông tin 
+học vụ, tài liệu học tập và chương trình đào tạo, và tổ chức tri thức dưới dạng đồ thị thể 
+hiện các thực thể và mối quan hệ học vụ. Phương pháp bao gồm việc phân cụm ngữ 
+nghĩa và gán nhãn tự động cho các cụm ý định, giúp khám phá các ý định truy vấn mở, 
+xử lý các thực thể chồng chéo và kết hợp dữ liệu từ nhiều nguồn, đồng thời giải quyết 
+các thách thức đặc trưng của tiếng Việt và tính linh hoạt của các truy vấn trong môi 
+trường giáo dục. Nghiên cứu được đánh giá trên các bộ dữ liệu tiếng Việt và quốc tế, 
+bao gồm Banking77 và FAQ_HCMUT_vni với hơn 200.000 câu hỏi, cho thấy khả năng 
+khai thác, truy xuất và suy luận thông tin hiệu quả, đồng thời hỗ trợ cung cấp phản hồi 
+chính xác trong môi trường giáo dục đại học. Phương pháp này cho phép khám phá các 
+mối quan hệ giữa các loại thực thể khác nhau và xây dựng một đồ thị tri thức phản ánh 
+cấu trúc và quan hệ trong lĩnh vực giáo dục. 
+Hình 1. Trợ lý thông minh REBot (CTU) 
+
+=== PAGE 13 ===
+ 
+3 
+3. Mục tiêu đề tài 
+Mục tiêu của đề tài là nghiên cứu và phát triển một trợ lý ảo thông minh dựa trên 
+mô hình ngôn ngữ lớn (Large Language Models – LLMs) kết hợp với đồ thị tri thức 
+(Knowledge Graph – KG) trong kiến trúc GraphRAG, nhằm hỗ trợ giải đáp, tổng hợp 
+và suy luận thông tin cho các cơ sở giáo dục đại học. Thông qua việc tổ chức nguồn tri 
+thức dưới dạng có cấu trúc trong đồ thị tri thức, kết hợp với cơ chế truy xuất trong kiến 
+trúc RAG và khả năng sinh ngôn ngữ của các mô hình ngôn ngữ lớn LLMs, hệ thống 
+hướng đến việc nâng cao chất lượng và độ tin cậy của câu trả lời đối với các truy vấn 
+mang tính ngữ cảnh, liên kết và đối chiếu nội dung từ nhiều văn bản khác nhau. 
+4. Đối tượng và phạm vi nghiên cứu 
+Đối tượng nghiên cứu: Nguồn tri thức cho hệ thống, được tập hợp và xây dựng 
+từ các văn bản số hóa trong cơ sở giáo dục đại học, bao gồm các văn bản dạng PDF 
+như quy chế học vụ, quy chế đào tạo và các tài liệu liên quan. Trên cơ sở đó, đề tài tập 
+trung nghiên cứu cách trích xuất, tổ chức và biểu diễn tri thức từ các văn bản này dưới 
+dạng đồ thị tri thức (Knowledge Graph) đồng thời kết hợp với các mô hình ngôn ngữ 
+lớn LLMs và kiến trúc RAG nhằm xây dựng trợ lý ảo hỗ trợ giải đáp thông tin cho cơ 
+sở giáo dục đại học. 
+Phạm vi nghiên cứu: Đề tài tập trung vào việc thu thập và xây dựng nguồn tri 
+thức từ các văn bản số hóa trong cơ sở giáo dục đại học, trích xuất các thực thể và mối 
+quan hệ liên quan để biểu diễn tri thức dưới dạng đồ thị tri thức. Trên cơ sở đó, đồ thị 
+tri thức được tích hợp với kiến trúc RAG và các mô hình ngôn ngữ lớn LLMs nhằm hỗ 
+trợ truy xuất, suy luận và trả lời các câu hỏi theo ngữ cảnh. 
+5. Phương pháp nghiên cứu 
+Phương pháp nghiên cứu của đề tài tập trung vào việc thu thập, xử lý và tổ chức 
+tri thức từ các văn bản hành chính số hóa trong môi trường giáo dục đại học, bao gồm 
+các quy chế, quy định và các văn bản liên quan. Tri thức từ các văn bản này được trích 
+xuất và biểu diễn dưới dạng đồ thị tri thức (Knowledge Graph), trong đó các Chương, 
+Điều, Khoản, Điểm và mối quan hệ giữa chúng được tổ chức thành các nút (node) và 
+Hình 2. Trợ lý ảo hỗ trợ giảng dạy (HCMUT) 
+
+=== PAGE 14 ===
+ 
+4 
+cạnh (edge) có cấu trúc. Đồ thị tri thức này sau đó được tích hợp với kiến trúc Graph 
+RAG kết hợp các mô hình ngôn ngữ lớn LLMs, nhằm xây dựng một trợ lý ảo thông 
+minh có khả năng truy xuất, tổng hợp và suy luận thông tin một cách linh hoạt, chính 
+xác và có dẫn chứng, đặc biệt khi các truy vấn yêu cầu liên kết, đối chiếu hoặc tổng hợp 
+nội dung từ nhiều điều khoản và văn bản khác nhau. Cuối cùng, hệ thống được đánh 
+giá bằng hai phương pháp: LLM-as-a-Judge và Human-as-a-Judge (chuyên gia). Việc 
+đánh giá nhằm đo lường khả năng truy xuất, tổng hợp và suy luận thông tin của hệ 
+thống, từ đó kiểm chứng độ chính xác, khả năng suy luận (reasoning) và chất lượng câu 
+trả lời của trợ lý ảo. 
+6. Bố cục quyển báo cáo 
+Quyển báo cáo gồm 3 phần chính: Phần giới thiệu, Phần nội dung và Phần kết 
+luận, cuối quyển báo cáo là các Tài liệu tham khảo của các nghiên cứu được trích dẫn 
+trong báo cáo, cùng với phần Phụ lục. Cụ thể bố cục quyển báo cáo được chia như sau: 
+Phần giới thiệu:  
+Giới thiệu tổng quan vấn đề đặt ra, các nghiên cứu liên quan, mục tiêu của đề tài, 
+đối tượng và phạm vi nghiên cứu, và đưa ra hướng nghiên cứu cho bài toán. 
+Phần nội dung: 
+Chương 1. Mô tả bài toán: Mô tả chi tiết bài toán, vấn đề và các giải pháp liên 
+quan đến bài toán. 
+Chương 2. Thiết kế và cài đặt giải pháp: Mô tả chi tiết về thiết kế hệ thống, 
+phương pháp thu thập dữ liệu, tiền xử lý dữ liệu và phương pháp đánh giá hệ thống. 
+Chương 3. Kiểm thử, đánh giá và thảo luận kết quả đạt được: Trình bày các 
+phương pháp kiểm thử, đánh giá và thảo luận về hiệu suất của hệ thống. 
+Phần kết luận: 
+Đưa ra kết luận, đánh giá kết quả và hướng phát triển cho hệ thống. 
+Tài liệu tham khảo: 
+Liệt kê các nguồn tài liệu, bài báo khoa học và nghiên cứu đã được sử dụng trong 
+quá trình thực hiện đề tài. 
+Phụ lục: 
+Bao gồm các tài liệu bổ trợ, hình ảnh minh họa, bảng biểu và mã nguồn liên quan 
+đến đề tài. 
+ 
+ 
+ 
+
+=== PAGE 15 ===
+ 
+5 
+PHẦN NỘI DUNG 
+CHƯƠNG 1. MÔ TẢ BÀI TOÁN 
+1. Mô tả chi tiết bài toán  
+Trong các cơ sở giáo dục đại học, các văn bản quy chế học vụ và quy định đào 
+tạo thường được xây dựng theo cấu trúc phân cấp Chương – Điều – Khoản – Điểm. 
+Đây là cách tổ chức nội dung phổ biến nhằm đảm bảo tính chặt chẽ và logic trong quản 
+lý đào tạo. Tuy nhiên, mặc dù các văn bản này thường được số hóa hoặc trình bày dưới 
+dạng sổ tay sinh viên, việc tra cứu thông tin vẫn còn gặp nhiều khó khăn do sự phân tán 
+nội dung và các mối liên hệ tham chiếu chéo giữa các điều khoản. 
+Tại Hình 3 bên dưới minh họa một phần nội dung của Điều 9 trong Quy chế học 
+vụ về học bổng và trợ cấp xã hội, Khoản 1 Điểm a của Điều này quy định học bổng 
+khuyến khích học tập được xét dựa trên điểm trung bình chung học kỳ (ĐTBCHK) và 
+điểm rèn luyện (ĐRL). Tuy nhiên, để hiểu đầy đủ quy định này, cần phải tra cứu thêm 
+Điều2 5 và Điều 24 liên quan đến tiêu chí đánh giá, đồng thời tại Điểm d của cùng 
+Khoản 1 Điều 9 này cũng quy định bổ sung về mức học bổng áp dụng cho sinh viên. 
+Điều này dẫn đến việc người học cũng như cán bộ quản lý phải thực hiện nhiều bước 
+tra cứu rời rạc, gây mất thời gian và dễ bỏ sót thông tin quan trọng. 
+Xuất phát từ những hạn chế đó, đề tài hướng đến việc xây dựng một hệ thống trợ 
+lý ảo (chatbot) hỗ trợ hỏi đáp thông minh dựa trên kiến trúc GraphRAG, nhằm biểu 
+diễn tri thức từ các văn bản quy chế dưới dạng đồ thị tri thức kết hợp với mô hình ngôn 
+ngữ lớn (LLMs). Hệ thống cho phép tự động trích xuất nội dung từ các văn bản hành 
+chính, tổ chức thành đồ thị gồm các nút biểu diễn các thực thể như Chương, Điều, 
+Khoản, Điểm và các cạnh thể hiện mối quan hệ, bao gồm cả các liên kết tham chiếu 
+chéo giữa các nội dung. 
+Từ đó, hệ thống có thể khai thác đồng thời cả cấu trúc và ngữ nghĩa thông qua 
+việc kết hợp truy xuất trên đồ thị và mô hình ngôn ngữ lớn để suy luận, tổng hợp và tạo 
+ra câu trả lời chính xác theo ngữ cảnh. Ngoài ra, hệ thống còn được triển khai dưới dạng 
+giao diện website thân thiện với người dùng, hỗ trợ cả sinh viên trong việc tra cứu thông 
+tin và cán bộ quản lý trong việc khai thác, cập nhật và kiểm soát nội dung từ hệ thống 
+tri thức. 
+ 
+Hình 3. Minh họa một phần nội dung Điều 9 trong Quy chế học vụ 
+
+=== PAGE 16 ===
+ 
+6 
+Như vậy, bài toán đặt ra là xây dựng một hệ thống có khả năng tự động trích xuất, 
+biểu diễn và tổ chức tri thức từ các văn bản quy chế giáo dục thành đồ thị tri thức, đồng 
+thời tích hợp mô hình ngôn ngữ lớn để hỗ trợ suy luận và trả lời câu hỏi theo ngữ cảnh, 
+nhằm nâng cao hiệu quả tra cứu thông tin trong môi trường giáo dục đại học. 
+1.1. Xây dựng và khai thác tri thức dựa trên GraphRAG 
+Dữ liệu đầu vào của hệ thống là các tài liệu liên quan đến quy chế và quy định 
+đào tạo, tồn tại dưới dạng văn bản có cấu trúc phân cấp gồm Chương – Điều – Khoản 
+– Điểm. Tuy nhiên, để khai thác hiệu quả nguồn dữ liệu này, cần thực hiện bước chuyển 
+đổi từ văn bản thô sang dạng dữ liệu có cấu trúc, phản ánh rõ các thực thể và mối quan 
+hệ giữa các Điều, Khoản và Điểm. 
+Cụ thể, hệ thống tiến hành xử lý và trích xuất thông tin từ văn bản để xây dựng đồ 
+thị tri thức trên nền tảng Neo4j. Trong đó, các nội dung liên quan đến quy chế và quy 
+định đào tạo được biểu diễn dưới dạng các nút (nodes), còn các mối quan hệ giữa chúng 
+được biểu diễn dưới dạng các cạnh (edges). Quá trình này giúp chuyển đổi dữ liệu từ 
+dạng rời rạc sang cấu trúc liên kết có tổ chức, tạo nền tảng cho việc truy xuất và suy 
+luận thông tin. 
+Trên cơ sở đồ thị tri thức đã xây dựng, hệ thống thực hiện truy xuất thông tin bằng 
+cách kết hợp giữa tìm kiếm ngữ nghĩa (vector search) dựa trên embedding và truy vấn 
+đồ thị (graph search), nhằm khai thác đồng thời cả nội dung và cấu trúc dữ liệu. Các 
+thông tin truy xuất được sau đó được tổng hợp và đưa vào mô hình ngôn ngữ lớn để 
+sinh ra câu trả lời tự nhiên, phù hợp với ngữ cảnh truy vấn của người dùng. 
+1.2. Giao diện hệ thống và triển khai ứng dụng 
+Nhằm tạo môi trường tương tác thuận tiện cho người dùng, hệ thống được triển 
+khai dưới dạng ứng dụng website, cho phép người dùng đặt câu hỏi trực tiếp. Hệ thống 
+có khả năng xử lý và truy xuất thông tin từ các tài liệu quy chế, sau đó tổng hợp và sinh 
+câu trả lời phù hợp với ngữ cảnh truy vấn, đảm bảo tính chính xác và rõ ràng. 
+Bên cạnh chức năng tra cứu, hệ thống còn cung cấp chức năng quản trị dữ liệu, 
+hỗ trợ cán bộ quản lý trong việc bổ sung, cập nhật và kiểm soát nguồn tri thức của hệ 
+thống. Các tài liệu mới có thể được tải lên, xử lý và xác thực trước khi tích hợp vào cơ 
+sở tri thức, qua đó đảm bảo tính nhất quán và độ tin cậy của dữ liệu. 
+Việc triển khai trợ lý ảo dưới dạng ứng dụng website giúp nâng cao tính linh hoạt 
+và khả năng tiếp cận của hệ thống, đồng thời tạo điều kiện thuận lợi để đánh giá hiệu 
+quả ứng dụng trong thực tế, góp phần hỗ trợ công tác tư vấn và tra cứu thông tin trong 
+môi trường giáo dục đại học. 
+2. Vấn đề giải pháp liên quan đến bài toán 
+2.1. Mô hình ngôn ngữ lớn (Large Language Models – LLMs) 
+Mô hình ngôn ngữ lớn (Large Language Models – LLMs) là một nhóm mô hình 
+trí tuệ nhân tạo (AI) được xây dựng dựa trên kiến trúc Transformer, cho phép xử lý và 
+tạo sinh ngôn ngữ tự nhiên với độ chính xác và tính mạch lạc rất cao. Transformer được 
+giới thiệu lần đầu bởi Vaswani et al. trong nghiên cứu “Attention Is All You Need” [3], 
+
+=== PAGE 17 ===
+ 
+7 
+đặt nền móng cho hầu hết các LLMs hiện đại nhờ cơ chế self-attention, giúp mô hình 
+học được các quan hệ phụ thuộc xa và cấu trúc ngữ nghĩa phức tạp trong văn bản. 
+LLMs được huấn luyện trên các tập dữ liệu văn bản quy mô rất lớn, qua đó học 
+được các mẫu ngôn ngữ (patterns), quy luật cú pháp và mối liên hệ ngữ nghĩa giữa các 
+từ, cụm từ và câu. Nhờ cơ chế tự hồi quy hoặc sequence-to-sequence, các mô hình này 
+có thể dự đoán từ tiếp theo hoặc sinh ra toàn bộ đoạn văn bản với tính logic, tự nhiên 
+và nhất quán. Cách thức hoạt động này cho phép LLMs hiểu ngữ cảnh sâu, diễn giải 
+câu hỏi và tạo ra nội dung phản hồi mang tính ngữ nghĩa cao. 
+ 
+Hình 4. Mô hình ngôn ngữ lớn (LLMs) dựa trên kiến trúc Transformer [3] 
+Dựa trên việc sử dụng các thành phần của kiến trúc Transformer, LLMs thường 
+được chia thành ba loại chính: 
+• Mô hình Encoder-only: Các mô hình như BERT [4] chỉ sử dụng khối mã hóa 
+của Transformer. Chúng học biểu diễn ngữ nghĩa hai chiều (bidirectional) của 
+câu, rất phù hợp cho phân loại văn bản, phân tích cảm xúc hoặc nhận dạng thực 
+thể. 
+• Mô hình Decoder-only: Đại diện tiêu biểu là GPT [5], sử dụng cơ chế tự hồi 
+quy để dự đoán từ tiếp theo trong chuỗi. Nhờ đó, mô hình có khả năng tạo sinh 
+văn bản mạch lạc, phù hợp cho hội thoại, trả lời câu hỏi hoặc viết mô tả. 
+• Mô hình Encoder-Decoder: Các mô hình như T5 [6] kết hợp cả mã hóa 
+(encode) và giải mã (decode), thích hợp cho các bài toán chuyển đổi chuỗi, bao 
+gồm dịch máy, tóm tắt văn bản hoặc trả lời câu hỏi dựa trên tài liệu. 
+
+=== PAGE 18 ===
+ 
+8 
+Trong đề tài này, mô hình Qwen [7] được sử dụng làm mô hình ngôn ngữ chính 
+cho hệ thống. Tương tự các mô hình như GPT, Qwen thuộc nhóm mô hình Transformer 
+dạng decoder-only, được tối ưu cho các tác vụ sinh văn bản mạch lạc, lập luận đa bước 
+và tổng hợp thông tin từ nhiều nguồn khác nhau. Nhờ khả năng xử lý ngữ cảnh tốt và 
+hỗ trợ đa ngôn ngữ, mô hình có thể đọc hiểu nội dung trong các văn bản quy chế học 
+vụ, liên kết các quy định liên quan và tạo ra câu trả lời phù hợp với ngữ cảnh. 
+Một điểm quan trọng của hệ thống là Qwen không được sử dụng độc lập mà được 
+kết hợp với cơ chế Graph-based Retrieval-Augmented Generation (GraphRAG). Thay 
+vì dựa hoàn toàn vào tri thức đã được huấn luyện sẵn trong mô hình, hệ thống thực hiện 
+truy xuất thông tin từ đồ thị tri thức được xây dựng từ văn bản Quy chế học vụ. Các 
+thông tin liên quan được lấy thông qua truy vấn trên đồ thị (ví dụ: các điều, khoản, điểm 
+và mối quan hệ giữa chúng), sau đó được cung cấp làm ngữ cảnh đầu vào cho mô hình 
+Qwen. 
+2.2. Suy luận dựa trên đồ thị tri thức (Knowledge Graph Reasoning– KGR) 
+Suy luận trên đồ thị tri thức (Knowledge Graph Reasoning – KGR) là một hướng 
+nghiên cứu quan trọng trong lĩnh vực trí tuệ nhân tạo (AI), nhằm khai thác các mối quan 
+hệ đã biết trong đồ thị để suy ra tri thức mới hoặc hoàn thiện các thông tin còn thiếu. 
+Khác với việc chỉ lưu trữ dữ liệu truyền thống, KGR giúp nâng cao khả năng hiểu và 
+phân tích của hệ thống thông qua việc khai thác các mối quan hệ giữa các thực thể. 
+Trong đồ thị tri thức, tri thức được biểu diễn dưới dạng các bộ ba (triple), còn gọi 
+là RDF triple (Resource Description Framework triple), bao gồm ba thành phần: thực 
+thể đầu (head entity), quan hệ (relation) và thực thể cuối (tail entity). Dựa trên cấu trúc 
+này, các phương pháp suy luận có thể khai thác các đường đi (paths) hoặc các mối quan 
+hệ để suy ra những liên kết mới. Nhờ đó, hệ thống có thể trả lời các câu hỏi phức tạp 
+yêu cầu nhiều bước suy luận thay vì chỉ dựa vào thông tin trực tiếp. 
+ 
+ 
+Chương I 
+Chương III 
+Điều 9 
+Khoản 1 
+Điểm a 
+Quy chế 
+học vụ 
+Điểm d 
+Điều 22 
+Điều 24 
+Hình 5. Biểu diễn các thực thể và quan hệ trong đồ thị tri thức 
+
+=== PAGE 19 ===
+ 
+9 
+Dựa trên các kỹ thuật được sử dụng, các phương pháp suy luận trên đồ thị tri thức 
+thường phân thành bốn nhóm chính [8]: 
+• Phương pháp dựa trên biểu diễn nhúng (embedding-based reasoning): 
+Thực hiện bằng cách ánh xạ (mapping) các thực thể (entities) và quan hệ 
+(relations) từ dạng ký hiệu sang không gian vector liên tục. Nhờ đó, việc suy 
+luận có thể thực hiện thông qua các phép toán trên vector, giúp phát hiện các 
+mối quan hệ tiềm ẩn và đánh giá độ hợp lý của các bộ ba (triples) một cách 
+hiệu quả. 
+• Phương pháp dựa trên ký hiệu (symbolic-based reasoning): Phương pháp 
+này sử dụng các quy tắc logic (logical rules) để suy diễn (inference) tri thức 
+mới từ dữ liệu đã có trong đồ thị. Việc suy luận dựa trên cấu trúc và các đường 
+đi giữa các thực thể, nên có tính giải thích cao và dễ hiểu. 
+• Phương pháp dựa trên mạng nơ-ron (neural network-based reasoning): 
+Cách tiếp cận này sử dụng các mô hình học sâu (deep learning), đặc biệt là 
+mạng nơ-ron đồ thị (Graph Neural Networks – GNN), để học cách biểu diễn 
+và suy luận từ dữ liệu. Thông tin được lan truyền (message passing) qua các 
+nút trong đồ thị để khai thác các đặc trưng phức tạp. 
+• Phương pháp suy luận kết hợp (mixed reasoning): Đây là hướng kết hợp 
+nhiều phương pháp khác nhau, như symbolic, embedding và neural, nhằm tận 
+dụng ưu điểm của từng cách tiếp cận. Nhờ đó, hệ thống có thể vừa suy luận 
+theo logic, vừa khai thác dữ liệu hiệu quả và linh hoạt hơn. 
+Nhờ các kỹ thuật trên, suy luận trên đồ thị tri thức đã được ứng dụng rộng rãi 
+trong nhiều lĩnh vực như hệ thống hỏi đáp, hệ gợi ý và tìm kiếm thông minh. Đặc biệt, 
+trong các hệ thống kết hợp với mô hình ngôn ngữ lớn LLMs, KGR đóng vai trò cung 
+cấp tri thức có cấu trúc và hỗ trợ suy luận đa bước, từ đó cải thiện độ chính xác và tính 
+nhất quán của câu trả lời. 
+Trong đề tài này, phương pháp suy luận kết hợp (mixed reasoning) được sử dụng 
+nhằm tận dụng ưu điểm của nhiều hướng tiếp cận khác nhau. Cụ thể, hệ thống xây dựng 
+đồ thị tri thức dựa trên cấu trúc Chương, Điều, Khoản, Điểm của các văn bản quy chế 
+học vụ, từ đó thực hiện truy vấn và khai thác các mối quan hệ giữa các thành phần theo 
+hướng symbolic-based reasoning hay còn được gọi là graph search, giúp đảm bảo tính 
+rõ ràng và khả năng giải thích. Đồng thời, biểu diễn nhúng (embedding) được áp dụng 
+để chuyển đổi dữ liệu sang không gian vector, hỗ trợ tìm kiếm ngữ nghĩa (vector search) 
+nhanh và hiệu quả. 
+Sau khi truy xuất các thông tin liên quan từ đồ thị, dữ liệu được đưa vào mô hình 
+ngôn ngữ lớn Qwen để thực hiện suy luận và sinh câu trả lời. Nhờ khả năng hiểu ngữ 
+cảnh và tổng hợp thông tin, mô hình giúp diễn đạt lại kết quả một cách tự nhiên và 
+mạch lạc. Sự kết hợp giữa truy vấn đồ thị, embedding và mô hình ngôn ngữ lớn giúp 
+hệ thống xử lý hiệu quả các câu hỏi phức tạp, đồng thời nâng cao độ chính xác và tính 
+nhất quán của câu trả lời. 
+ 
+
+=== PAGE 20 ===
+ 
+10 
+2.3. Graph-based Retrieval-augmented Generation (GraphRAG) 
+Retrieval-Augmented Generation (RAG) là một kỹ thuật học máy tiên tiến được 
+giới thiệu trong nghiên cứu“Retrieval-Augmented Generation for Knowledge-Intensive 
+NLP Tasks” [9] nhằm khắc phục hạn chế về hiện tượng "ảo giác" (hallucination) của 
+các mô hình ngôn ngữ lớn (LLMs) vốn chỉ dựa trên tri thức huấn luyện tĩnh. RAG giải 
+quyết vấn đề này bằng cách bổ sung một cơ chế truy xuất tri thức động từ các nguồn 
+dữ liệu bên ngoài, cho phép mô hình tạo sinh câu trả lời được “neo” vào nội dung thật, 
+chính xác và cập nhật. Kiến trúc RAG bao gồm hai thành phần chính:  
+• Retrieval (Truy xuất thông tin): Câu hỏi truy vấn được chuyển đổi thành 
+vector nhúng để tìm kiếm các đoạn văn bản liên quan trong cơ sở dữ liệu, đảm 
+bảo thông tin thu thập được phù hợp và chính xác. 
+• Generator (Tạo sinh): Các đoạn văn bản truy xuất được kết hợp với câu hỏi 
+thành một augmented prompt, từ đó mô hình ngôn ngữ lớn LLMs được sử dụng 
+để tổng hợp và sinh ra câu trả lời tự nhiên, nhất quán và sát với nội dung gốc. 
+Mặc dù RAG mang lại hiệu quả cao trong việc truy xuất thông tin, nhưng đối với 
+các dữ liệu có tính phân cấp và liên kết chặt chẽ như các văn bản quy chế, phương pháp 
+này dễ làm mất đi tính hệ thống giữa các quy định.  
+Để khắc phục hạn chế này, phương pháp Graph-based Retrieval-Augmented 
+Generation (GraphRAG) được đề xuất trong nghiên cứu “From Local to Global: A 
+GraphRAG Approach to Query-Focused Summarization” [10]. Cách tiếp cận này thực 
+hiện trích xuất các thực thể (entities) và quan hệ (relations) từ tài liệu, từ đó xây dựng 
+đồ thị tri thức (knowledge graph). Quy trình xử lý của GraphRAG bao gồm các bước 
+chính như sau: 
+• Trích xuất thông tin (Information Extraction): Các thực thể (entities) và 
+quan hệ (relations) được trích xuất trực tiếp từ tập tài liệu, chuyển đổi dữ liệu 
+phi cấu trúc thành dạng có cấu trúc để phục vụ xây dựng đồ thị tri thức. 
+Hình 6. Minh họa kiến trúc RAG [17] 
+
+=== PAGE 21 ===
+ 
+11 
+• Xây dựng đồ thị (Graph Construction): Các thực thể và quan hệ được tổ 
+chức thành các bộ ba (triples) để hình thành đồ thị tri thức, thể hiện rõ các liên 
+kết giữa các thành phần thông tin. 
+• Truy xuất kết hợp (Hybrid Retrieval): Khi có câu hỏi truy vấn, hệ thống kết 
+hợp tìm kiếm ngữ nghĩa (semantic search dựa trên embedding) với khai thác 
+cấu trúc đồ thị (graph traversal) để mở rộng ngữ cảnh và thu thập thông tin liên 
+quan. 
+• Sinh câu trả lời (Answer Generation): Các thông tin truy xuất được cung cấp 
+cho mô hình ngôn ngữ lớn để thực hiện suy luận và sinh câu trả lời tự nhiên, 
+đảm bảo tính đầy đủ và nhất quán. 
+Trong đề tài này, GraphRAG được áp dụng bằng cách xây dựng đồ thị tri thức 
+theo cấu trúc Chương – Điều – Khoản – Điểm của các văn bản quy chế, kết hợp tìm 
+kiếm ngữ nghĩa và truy vấn đồ thị để thu thập ngữ cảnh, sau đó dùng mô hình Qwen để 
+tổng hợp và sinh câu trả lời. Cách tiếp cận này giúp hệ thống nhận diện và khai thác 
+mối quan hệ chặt chẽ giữa các Chương, Điều, Khoản, Điểm trong văn bản quy chế, từ 
+đó nâng cao độ chính xác, tính nhất quán và khả năng giải thích của các câu trả lời so 
+với RAG truyền thống. 
+2.4. Nhúng vector (Vector embedding) 
+Vector embedding là một kỹ thuật nền tảng trong Xử lý ngôn ngữ tự nhiên 
+(Natural Language Processing – NLP), với mục tiêu chuyển đổi các đơn vị văn bản như 
+từ, câu hoặc đoạn văn thành các biểu diễn số dưới dạng vector trong không gian nhiều 
+chiều. Kỹ thuật này cho phép mã hóa ngữ nghĩa của văn bản thành dạng mà máy tính 
+có thể xử lý thông qua các phép toán đại số. Trong không gian vector, những đơn vị 
+văn bản có ý nghĩa tương tự sẽ được biểu diễn bằng các vector gần nhau. Chẳng hạn, 
+vector của cụm từ “điều kiện dự thi” sẽ gần với vector của “điều kiện xét tốt nghiệp” 
+hơn so với “kỷ luật sinh viên”, do đều liên quan đến các điều kiện tiên quyết trong quá 
+trình học tập.  
+Hình 7. Minh họa kiến trúc GraphRAG [17] 
+
+=== PAGE 22 ===
+ 
+12 
+Không chỉ thể hiện sự tương đồng, vector embedding còn có khả năng phản ánh 
+các mối quan hệ phức tạp khác như quan hệ nhân quả, đối lập hoặc logic giữa các khái 
+niệm. Quá trình tạo vector thường dựa trên các mô hình ngôn ngữ đã được huấn luyện 
+trước (pretrained), nhờ đó có thể học được các sắc thái tinh tế trong ngôn ngữ, bao gồm 
+bối cảnh, ý nghĩa tiềm ẩn và mối liên hệ ngữ nghĩa giữa các đơn vị văn bản. 
+Trong kiến trúc GraphRAG của hệ thống trợ lý ảo giải đáp quy chế học vụ, vector 
+embedding đóng vai trò quan trọng trong quá trình truy xuất thông tin. Cụ thể, nội dung 
+của các nút trong đồ thị tri thức (bao gồm Chương, Điều, Khoản, Điểm) được chuyển 
+đổi thành vector và lưu trữ phục vụ cho việc tìm kiếm theo ngữ nghĩa. Khi người dùng 
+đặt câu hỏi, truy vấn này cũng được chuyển đổi thành vector bằng cùng một mô hình 
+embedding. Vector truy vấn sau đó được so sánh với các vector đã lưu để xác định các 
+nội dung có mức độ tương đồng cao nhất, từ đó hỗ trợ truy xuất các nút liên quan trong 
+đồ thị và cung cấp ngữ cảnh phù hợp cho bước sinh câu trả lời. 
+Hệ thống sử dụng mô hình BAAI/bge-m3, một mô hình embedding đa ngôn ngữ 
+mạnh mẽ, được thiết kế để hỗ trợ hiệu quả các tác vụ tìm kiếm và truy xuất thông tin. 
+Mô hình này có khả năng biểu diễn văn bản với chất lượng cao trên nhiều ngôn ngữ 
+khác nhau. Nhờ đó, hệ thống có thể tận dụng linh hoạt các phương pháp tìm kiếm để 
+nâng cao độ chính xác và khả năng bao phủ ngữ nghĩa. Kết quả là mỗi câu trả lời không 
+chỉ chính xác về mặt nội dung mà còn phù hợp với ngữ cảnh của truy vấn, phản ánh 
+đúng các mối liên hệ và cấu trúc thông tin trong đồ thị tri thức. 
+2.5. Phương pháp đánh giá 
+2.5.1. Độ tương đồng Cosin (Cosine Similarity) 
+Để đánh giá mức độ gần nhau về ngữ nghĩa giữa truy vấn của người dùng và các 
+câu hỏi đã lưu, hệ thống sử dụng cosine similarity. Cosine similarity đo góc giữa hai 
+vector trong không gian nhiều chiều, cho biết mức độ tương đồng hướng của chúng, 
+bất kể độ lớn (magnitude) của vector. 
+ 
+ 
+ 
+Hình 8. Minh họa kỹ thuật nhúng vector (Vector embedding) 
+
+=== PAGE 23 ===
+ 
+13 
+Công thức để tính độ tương đồng giữa hai vector A và B như sau: 
+Cosine( 𝐴, 𝐵 ) = 𝐴⋅𝐵
+|𝐴||𝐵| =
+∑
+𝐴𝑖× 𝐵𝑖
+𝑁
+𝑖=1
+√∑
+𝐴𝑖
+2
+𝑁
+𝑖=1
+ √∑
+𝐵𝑖
+2
+𝑁
+𝑖=1
+ 
+ 
+Trong đó: 
+• 𝐴⋅𝐵 là tích vô hướng của 2 vector. 
+• |𝐴| và |𝐵| là độ dài của các vector. 
+• Giá trị Cosine similarity nằm trong khoảng [-1,1], khi giá trị gần 1 nghĩa là 
+hai vector gần nhau, tức là hai vector có độ tương đồng về ngữ nghĩa. 
+Với mỗi câu hỏi truy vấn của người dùng sẽ được chuyển đổi thành vector và so 
+sánh với các vector biểu diễn nội dung của các nút trong đồ thị tri thức. Dựa trên giá trị 
+cosine similarity, hệ thống xác định các nút có mức độ tương đồng cao nhất để phục vụ 
+cho quá trình truy xuất thông tin. Các ngưỡng lựa chọn và số lượng kết quả được tinh 
+chỉnh trong quá trình thực nghiệm nhằm đảm bảo hiệu quả và độ chính xác của hệ 
+thống. 
+2.5.2. Phương pháp đánh giá hệ thống – LLM-as-a-Judge 
+Việc đánh giá các hệ thống hỏi–đáp dựa trên mô hình ngôn ngữ lớn (LLMs) là 
+một thách thức do khả năng đa dạng và khó đo lường bằng các bộ benchmark truyền 
+thống, đặc biệt khi cần phản ánh đúng sở thích của người dùng. Để giải quyết vấn đề 
+này, phương pháp sử dụng mô hình ngôn ngữ LLM làm “giám khảo” (LLM-as-a-Judge) 
+được đề xuất nhằm đánh giá các câu trả lời trong các tình huống mở, nơi các tiêu chí 
+khó được xác định bằng các quy tắc cố định. 
+Các nghiên cứu cho thấy các mô hình mạnh như GPT-4 có thể đạt mức độ đồng 
+thuận với đánh giá của con người trên 80%, tương đương với mức độ đồng thuận giữa 
+các chuyên gia với nhau [11]. Do đó, LLM-as-a-Judge được xem là một phương pháp 
+đánh giá có khả năng mở rộng, chi phí thấp và tiệm cận với đánh giá của con người 
+trong các bài toán hỏi–đáp. 
+Trong nghiên cứu này, LLM làm giám khảo với prompt được thiết kế nghiêm 
+ngặt. Mỗi câu trả lời được chấm theo thang điểm từ 1 đến 5 trên ba tiêu chí: 
+• Correctness (Độ đúng): đánh giá mức độ chính xác của câu trả lời hệ thống 
+so với đáp án (5: hoàn toàn đúng → 1: sai hoặc không trả lời). Nếu câu trả lời 
+không chứa thông tin cốt lõi tương đương với đáp án thì điểm ≤ 2.  
+• Relevance (Độ liên quan): đánh giá mức độ trả lời đúng trọng tâm câu hỏi (5: 
+trả lời trực tiếp → 1: không liên quan). Nếu câu trả lời chỉ mang tính chung 
+chung hoặc không trả lời trực tiếp câu hỏi thì điểm ≤ 2–3. 
+• Helpfulness (Tính hữu ích): đánh giá độ rõ ràng và khả năng sử dụng của câu 
+trả lời (5: rõ ràng, dễ hiểu → 1: không hữu ích). Nếu câu trả lời thiếu thông tin 
+quan trọng hoặc chứa thông tin sai thì điểm ≤ 2–3. 
+
+=== PAGE 24 ===
+ 
+14 
+Quá trình chấm điểm được thực hiện theo các nguyên tắc nghiêm ngặt nhằm hạn 
+chế sai lệch, bao gồm: không chấm theo cảm tính; không cộng điểm cho các câu trả lời 
+chỉ “có liên quan” nhưng không đúng trọng tâm; các trường hợp thiếu ý chính, trả lời 
+lan man hoặc không trả lời trực tiếp câu hỏi đều bị trừ điểm mạnh. Đặc biệt, nếu ngữ 
+cảnh truy xuất có thể trả lời câu hỏi nhưng câu trả lời không khai thác đúng thông tin 
+thì điểm Correctness sẽ bị giảm đáng kể. 
+Phương pháp LLM-as-a-Judge cho thấy hiệu quả trong việc đánh giá chất lượng 
+câu trả lời theo hướng tiệm cận với đánh giá của con người. So với các phương pháp 
+truyền thống như BLEU [12], ROUGE [13], BERTScore [14] hay các metric trong 
+RAGAS [15], cách tiếp cận này linh hoạt hơn trong việc xử lý các câu trả lời đa dạng 
+về cách diễn đạt và yêu cầu suy luận. Do đó, LLM-as-a-Judge là một lựa chọn phù hợp 
+và đáng tin cậy để đánh giá hệ thống hỏi–đáp trong thực tế. 
+2.5.3. Phương pháp đánh giá hệ thống – Human-as-a-Judge 
+Bên cạnh phương pháp LLM-as-a-Judge, nghiên cứu cũng sử dụng đánh giá thủ 
+công bởi con người (Human-as-a-Judge) nhằm kiểm chứng và đối chiếu kết quả. Cụ 
+thể, các câu hỏi và câu trả lời được đánh giá bởi Cán bộ phụ trách công tác đào tạo, sinh 
+viên và đảm bảo chất lượng – Văn phòng Trường CNTT-TT, dựa trên cùng bộ tiêu chí 
+và thang điểm từ 1 đến 5. 
+Việc chấm điểm được thực hiện theo ba tiêu chí: Correctness (độ đúng), 
+Relevance (độ liên quan) và Helpfulness (tính hữu ích), với cách hiểu tương tự như 
+trong phương pháp LLM-as-a-Judge. Điều này giúp đảm bảo tính nhất quán trong quá 
+trình so sánh giữa đánh giá của mô hình và con người. 
+Kết quả đánh giá từ chuyên gia được sử dụng làm cơ sở tham chiếu để kiểm tra 
+mức độ phù hợp và độ tin cậy của phương pháp LLM-as-a-Judge. 
+3. Các thư viện và công cụ hỗ trợ 
+3.1. PyMuPDF 
+PyMuPDF1 là một thư viện Python hiệu suất cao, được sử dụng để truy cập và xử 
+lý các tài liệu PDF. Thư viện này đóng vai trò quan trọng trong giai đoạn tiền xử lý dữ 
+liệu, cho phép trích xuất nội dung văn bản từ các tệp quy chế học vụ một cách chính 
+xác và đầy đủ. Nhờ tốc độ xử lý nhanh và độ tin cậy cao, PyMuPDF đảm bảo dữ liệu 
+đầu vào luôn toàn vẹn và nhất quán, tạo nền tảng vững chắc cho các bước xử lý tiếp 
+theo như phân tích cấu trúc, xây dựng đồ thị tri thức và phục vụ cho quá trình truy xuất, 
+sinh câu trả lời trong kiến trúc GraphRAG. 
+3.2. Neo4j 
+Neo4j2 là một hệ quản trị cơ sở dữ liệu đồ thị (graph database) được thiết kế để 
+lưu trữ và xử lý dữ liệu dưới dạng các nút (node) và mối quan hệ (relationship). Hệ 
+thống sử dụng Neo4j để tổ chức nội dung văn bản quy chế học vụ thành đồ thị tri thức, 
+trong đó các thành phần như Chương, Điều, Khoản, Điểm được biểu diễn dưới dạng 
+ 
+1 PyMuPDF · PyPI 
+2 Neo4j documentation - Neo4j Documentation 
+
+=== PAGE 25 ===
+ 
+15 
+các nút (node), còn các quan hệ phân cấp và tham chiếu chéo được biểu diễn dưới dạng 
+các cạnh (edge). Ngoài ra, nội dung văn bản tương ứng cũng được lưu trữ trực tiếp 
+trong các nút, giúp duy trì đầy đủ ngữ nghĩa và cấu trúc của tài liệu. Cách biểu diễn này 
+hỗ trợ hiệu quả cho việc truy vấn, liên kết thông tin và mở rộng ngữ cảnh, từ đó nâng 
+cao chất lượng truy xuất và sinh câu trả lời trong hệ thống. 
+3.4. FastAPI 
+FastAPI3 là một framework phát triển API hiện đại dành cho Python, nổi bật với 
+hiệu năng cao và khả năng xây dựng các dịch vụ web một cách nhanh chóng. Trong hệ 
+thống, FastAPI được sử dụng để xây dựng các API trung gian, cho phép kết nối giữa 
+giao diện website và các thành phần xử lý phía backend. Thông qua các endpoint, hệ 
+thống có thể tiếp nhận truy vấn từ người dùng, thực hiện các bước xử lý như truy xuất 
+dữ liệu, khai thác đồ thị tri thức và gọi mô hình ngôn ngữ, sau đó trả về kết quả dưới 
+dạng phản hồi hoàn chỉnh. Nhờ khả năng hỗ trợ bất đồng bộ (asynchronous) và tích 
+hợp dễ dàng, FastAPI góp phần đảm bảo hệ thống hoạt động ổn định, linh hoạt và có 
+khả năng mở rộng. 
+3.5. Next.js 
+Next.js4 là một framework phát triển web dựa trên React, được sử dụng trong đề 
+tài này để xây dựng giao diện người dùng cho hệ thống hỏi đáp quy chế học vụ. Giao 
+diện Next.js đóng vai trò là nơi tiếp nhận câu hỏi từ người dùng và hiển thị kết quả trả 
+về một cách trực quan. Hệ thống frontend này được kết nối trực tiếp với backend thông 
+qua các API xây dựng bằng FastAPI, giúp xử lý toàn bộ luồng truy vấn từ phía người 
+dùng. Cụ thể, khi người dùng nhập câu hỏi, Next.js gửi request đến FastAPI để thực 
+hiện các bước xử lý như truy xuất dữ liệu từ Neo4j và kết hợp với mô hình ngôn ngữ 
+để sinh câu trả lời. Nhờ đó, Next.js không chỉ đảm nhiệm vai trò hiển thị mà còn góp 
+phần hoàn thiện kiến trúc tổng thể của hệ thống GraphRAG theo hướng tách biệt rõ 
+ràng giữa giao diện, xử lý logic và lưu trữ tri thức. 
+ 
+ 
+ 
+ 
+ 
+ 
+3 FastAPI 
+4 Next.js by Vercel - The React Framework 
+
+=== PAGE 26 ===
+ 
+16 
+CHƯƠNG 2. THIẾT KẾ VÀ CÀI ĐẶT GIẢI PHÁP 
+1. Thiết kế hệ thống 
+Hệ thống được thiết kế nhằm hỗ trợ truy xuất và tổng hợp thông tin từ các văn bản 
+quy chế hành chính giáo dục. Việc khai thác đặc điểm cấu trúc này cho phép hệ thống 
+tổ chức và truy vấn thông tin một cách chính xác, đồng thời tạo nền tảng cho việc xây 
+dựng mô hình đồ thị tri thức phục vụ quá trình suy luận. 
+Tổng quan thiết kế của hệ thống được minh họa tại Hình 9. Pipeline được thiết kế 
+theo hướng tích hợp, trong đó mô hình ngôn ngữ lớn (LLM) đóng vai trò trung tâm 
+trong toàn bộ quá trình, từ phân loại, xử lý truy vấn cho đến sinh câu trả lời cuối cùng. 
+Hệ thống được tích hợp hai phân hệ chính gồm quy chế học (QCHV) và chương tình 
+đào tạo (CTĐT); tuy nhiên, trong phạm vi đề tài này, nội dung được tập trung vào phân 
+hệ quy chế học vụ. 
+Khi người dùng đặt câu hỏi, hệ thống thực hiện phân loại truy vấn để xác định câu 
+hỏi thuộc một trong ba nhóm: quy chế, chương trình đào tạo (CTĐT) hoặc giao tiếp xã 
+giao. Đối với các câu hỏi xã giao, hệ thống phản hồi trực tiếp thông qua mô hình ngôn 
+ngữ LLM. Đối với các câu hỏi thuộc phân hệ văn bản quy chế, hệ thống tiến hành chuẩn 
+hóa chính tả và định dạng câu hỏi (ví dụ: chuẩn hóa cách viết Chương, Điều) trước khi 
+chuyển sang giai đoạn truy xuất thông tin. Trong khi đó, các câu hỏi liên quan đến phân 
+Hình 9. Mô tả tổng quan thiết kế hệ thống 
+
+=== PAGE 27 ===
+ 
+17 
+hệ CTĐT sẽ được điều hướng sang pipeline xử lý tương ứng để khai thác và truy xuất 
+dữ liệu theo cấu trúc chương trình đào tạo. 
+Ở giai đoạn truy xuất, hệ thống kết hợp hai cơ chế xử lý: graph search và vector 
+search. Với các truy vấn có tham chiếu rõ ràng đến Chương, Điều, Khoản hoặc Điểm, 
+hệ thống sử dụng graph search để xác định chính xác các nút tương ứng trong đồ thị tri 
+thức và trích xuất nội dung liên quan cùng các tham chiếu của chhúng. Ngược lại, đối 
+với các truy vấn không chứa thông tin tham chiếu cụ thể, hệ thống áp dụng vector search 
+bằng cách chuyển câu hỏi thành embedding và tính toán mức độ tương đồng cosine 
+similarity với các nút trong đồ thị, từ đó lựa chọn top-k kết quả phù hợp nhằm đảm bảo 
+chất lượng ngữ cảnh và giảm nhiễu thông tin đầu vào. 
+Các đoạn nội dung đã truy xuất sau đó được tổng hợp và ghép lại thành ngữ cảnh 
+đầu vào cho mô hình ngôn ngữ. Trong chế độ truy xuất theo cấu trúc, hệ thống không 
+chỉ khai thác các quan hệ phân cấp (từ Điều xuống Khoản, Điểm) mà còn tận dụng các 
+quan hệ tham chiếu giữa các thành phần trong văn bản để mở rộng và làm giàu ngữ 
+cảnh. Nhờ đó, thông tin được thu thập không chỉ chính xác theo vị trí cấu trúc mà còn 
+đảm bảo tính liên kết giữa các nội dung liên quan. Trong khi đó, ở chế độ truy xuất theo 
+vector, các nút được sử dụng độc lập dựa trên mức độ tương đồng ngữ nghĩa, không 
+khai thác trực tiếp các quan hệ trong đồ thị. 
+Cuối cùng, hệ thống tiến hành tinh lọc và tổng hợp thông tin. Mô hình ngôn ngữ 
+Qwen3.5-9B được sử dụng để hỗ trợ các tác vụ như xử lý đầu vào, tạo truy vấn và lọc 
+ngữ cảnh. Sau đó, thông tin đã được chọn lọc sẽ được đưa vào mô hình để sinh câu trả 
+lời hoàn chỉnh, đảm bảo tính chính xác, mạch lạc và có khả năng tổng hợp từ nhiều 
+nguồn dữ liệu khác nhau. 
+2. Thu thập và Xử lý dữ liệu 
+2.1. Thu thập dữ liệu 
+ 
+Hình 10. Minh họa loại văn bản phù hợp với hệ thống 
+
+=== PAGE 28 ===
+ 
+18 
+Nguồn tri thức cung cấp cho hệ thống ở phân hệ quy chế học vụ được thu thập từ 
+các quy chế, quy định và văn bản chính thức của Trường Đại học Cần Thơ5, bao gồm 
+“Quy chế học vụ”, “Quy định đào tạo” và các tài liệu liên quan khác ở định dạng PDF. 
+Các văn bản này thường được ban hành theo một cấu trúc thống nhất, phổ biến trong 
+hệ thống văn bản hành chính giáo dục, gồm các cấp như Chương, Điều, Khoản, Điểm 
+(như Hình 10). Nhờ cấu trúc phân cấp này, nội dung được tổ chức rõ ràng và đảm bảo 
+tính toàn vẹn của thông tin ở từng mức chi tiết. 
+Trên cơ sở đó, nội dung văn bản được xử lý và xây dựng thành đồ thị tri thức, 
+trong đó các thành phần như Chương, Điều, Khoản, Điểm được biểu diễn dưới dạng 
+các nút, còn mối quan hệ giữa các Điều, Khoản sẽ được biểu diễn dưới dạng các cạnh 
+tham chiếu. 
+2.2. Nạp dữ liệu vào hệ thống 
+Quá trình thêm dữ liệu vào hệ thống được thực hiện bởi các cán bộ quản lý thông 
+qua quyền quản trị viên (admin), nhằm đảm bảo dữ liệu đưa vào hệ thống được kiểm 
+soát chặt chẽ và có độ tin cậy cao. Quy trình thêm dữ liệu vào hệ thống được minh họa 
+như Hình 11 bên dưới. 
+Đầu tiên, quản trị viên (admin) thực hiện thêm các file văn bản liên quan đến quy 
+chế học vụ, quy định đào tạo,… dưới dạng tệp PDF vào hệ thống. Các văn bản này cần 
+đảm bảo được xây dựng theo một cấu trúc chuẩn, bao gồm các thành phần như Chương, 
+Điều, Khoản, Điểm, nhằm tạo điều kiện thuận lợi cho quá trình phân tích và xử lý tự 
+động (cấu trúc này đã được trình bày chi tiết trong Phần 2.1). 
+Sau khi tiếp nhận dữ liệu đầu vào, hệ thống sẽ tiến hành xử lý văn bản nhằm trích 
+xuất các thành phần cấu trúc nêu trên. Quá trình này bao gồm các bước như tiền xử lý, 
+chuẩn hóa nội dung và xác định mối quan hệ giữa các thành phần trong văn bản. Dựa 
+trên kết quả trích xuất, hệ thống xây dựng biểu diễn dưới dạng đồ thị tri thức, trong đó 
+các thành phần như Chương, Điều, Khoản, Điểm được biểu diễn dưới dạng các nút, và 
+các mối liên kết giữa chúng được biểu diễn dưới dạng các cạnh. Chi tiết về quy trình 
+xử lý và trích xuất sẽ được trình bày cụ thể tại Phần 2.3 và 2.4. 
+ 
+5 Đại học Cần Thơ - Quy chế học vụ 
+Hình 11. Minh họa quy trình nạp dữ liệu vào hệ thống 
+
+=== PAGE 29 ===
+ 
+19 
+Sau khi hoàn tất quá trình trích xuất và xây dựng đồ thị tri thức, hệ thống sẽ hiển 
+thị kết quả cho quản trị viên. Ở bước này, quản trị viên có vai trò kiểm tra, đối chiếu lại 
+nội dung đã được trích xuất với văn bản gốc nhằm phát hiện và điều chỉnh các sai sót 
+(nếu có). Việc kiểm tra này giúp đảm bảo tính chính xác, nhất quán và phù hợp của dữ 
+liệu trước khi được chính thức đưa vào hệ thống. 
+Cuối cùng, sau khi hoàn tất bước kiểm tra, quản trị viên xác nhận việc nạp dữ liệu. 
+Khi đó, hệ thống sẽ thực hiện cập nhật đồ thị tri thức bằng cách thêm các nút tương ứng 
+với Chương, Điều, Khoản, Điểm, đồng thời thiết lập các mối quan hệ liên kết và tham 
+chiếu giữa chúng. Quá trình này giúp hoàn thiện cơ sở tri thức của hệ thống, phục vụ 
+cho các bước truy vấn và suy luận sau này. Chi tiết về cách tổ chức và lưu trữ dữ liệu 
+trong đồ thị sẽ được trình bày tại Phần 2.5. 
+2.3. Tiền xử lý dữ liệu và chuẩn hóa văn bản 
+Sau khi thu thập, các tài liệu PDF liên quan đến quy chế và quy định đào tạo được 
+đưa vào bước tiền xử lý nhằm chuyển đổi từ dữ liệu phi cấu trúc sang dạng có cấu trúc 
+phục vụ cho các bước khai thác tiếp theo. Ở giai đoạn này, hệ thống sử dụng thư viện 
+PyMuPDF (fitz) để trích xuất toàn bộ nội dung văn bản từ từng trang PDF thông qua 
+hàm get_text(), sau đó hợp nhất lại thành một chuỗi văn bản hoàn chỉnh. 
+Tiếp theo, văn bản được tách theo dòng và tiến hành làm sạch dữ liệu. Cụ thể, hệ 
+thống loại bỏ các dòng không mang thông tin nội dung như số trang (các dòng chỉ chứa 
+số), khoảng trắng dư thừa, cũng như các dòng trống liên tiếp. Đồng thời, áp dụng hàm 
+chuẩn hóa ký tự normalize_text() để xử lý các lỗi mã hóa thường gặp khi quét các tài 
+liệu văn bản dạng PDF, ví dụ như chuyển các ký tự đặc biệt hoặc sai encoding về dạng 
+chuẩn (như "IШ" → "III", "Ⅴ" → "V", "Х" → "X"). Kết quả của bước này là một tập 
+văn bản đã được làm sạch, giảm nhiễu và đảm bảo tính nhất quán. 
+2.4. Phân tích và trích xuất cấu trúc văn bản 
+Để bảo toàn ngữ cảnh và bố cục của văn bản gốc, hệ thống tiến hành phân tích và 
+trích xuất nội dung theo mô hình phân cấp  Chương → Điều → Khoản → Điểm. Việc 
+nhận diện cấu trúc được thực hiện thông qua các biểu thức chính quy (regex) nhằm xác 
+định chính xác từng thành phần trong văn bản (Chương, Điều, Khoản, Điểm). Trong 
+quá trình xử lý, hệ thống đồng thời áp dụng cơ chế lọc nhiễu nhằm loại bỏ các trường 
+hợp tham chiếu hoặc trích dẫn như “Xem Điều …”,  “Xem Khoản”, … giúp hạn chế 
+nhầm lẫn giữa nội dung định nghĩa và nội dung tham chiếu.  
+Sau khi trích xuất, dữ liệu được cấu trúc hóa theo dạng phân cấp và lưu trữ dưới 
+định dạng JSON nhằm đảm bảo tính toàn vẹn ngữ cảnh và thuận tiện cho các bước xử 
+lý tiếp theo. Trong đó, mỗi Chương được biểu diễn bằng các thuộc tính nhận diện như 
+tên chương (chuong) và tiêu đề tóm tắt nội dung (ten), đồng thời chứa danh sách các 
+điều liên quan. Mỗi Điều bao gồm mã định danh (id), tiêu đề ngắn gọn (tieu_de), vị trí 
+của điều trong văn bản (full_path), nội dung chi tiết (noi_dung) và danh sách các khoản 
+(cac_khoan). Mỗi Khoản được đánh số thứ tự (so) và lưu trữ nội dung tương ứng 
+(noi_dung); trong trường hợp nội dung Điều tiếp tục được chia nhỏ thành các Điểm, 
+các điểm này sẽ được biểu diễn bằng ký hiệu (ky_hieu), vị trí của điểm tương ứng 
+(full_path) và nội dung chi tiết (noi_dung). Cấu trúc này được minh họa như Hình 12. 
+
+=== PAGE 30 ===
+ 
+20 
+Bên cạnh nội dung chính của văn bản, hệ thống còn xử lý phần “Quyết định ban 
+hành” để xác định tên chính thức của văn bản, trong đó tên này được sử dụng làm tên 
+của nút Văn bản (VanBan) trong đồ thị tri thức. Đồng thời, hệ thống tự động sinh 
+metadata từ tên file đã upload và chuẩn hóa để tạo một định danh duy nhất, và metadata 
+này được sử dụng làm id cho nút Văn bản, giúp đảm bảo khả năng định danh, truy vết 
+nguồn dữ liệu và liên kết nhất quán trong toàn bộ đồ thị tri thức. 
+2.5. Xây dựng đồ thị tri thức 
+Hệ thống được thiết kế nhằm chuyển đổi dữ liệu văn bản quy chế từ định dạng 
+JSON đã qua tiền xử lý thành một đồ thị tri thức có cấu trúc trên Neo4j. Quy trình xây 
+dựng được thực hiện theo ba giai đoạn chính gồm: khởi tạo dữ liệu đầu vào, xây dựng 
+cấu trúc phân cấp và thiết lập các quan hệ tham chiếu giữa các thực thể. 
+Hình 13. Minh họa cấu trúc bộ dữ liệu phân tầng dưới dạng JSON 
+Hình 12. Minh họa cấu trúc phần Quyết định ban hành sau khi xử lý 
+
+=== PAGE 31 ===
+ 
+21 
+Trước hết, hệ thống đọc dữ liệu JSON đã được chuẩn hóa từ bước tiền xử lý, đồng 
+thời tạo nút gốc đại diện cho văn bản quy chế (node VanBan). Node này lưu trữ các 
+thông tin định danh như mã văn bản (id), tên văn bản (ten) và nguồn dữ liệu (nguon), 
+làm cơ sở liên kết cho toàn bộ cấu trúc phía dưới. 
+Tiếp theo, hệ thống tiến hành xây dựng đồ thị theo cấu trúc phân cấp Chương → 
+Điều → Khoản → Điểm. Ở mỗi mức, các thực thể tương ứng được khởi tạo thành node 
+và được gắn các thuộc tính mô tả như nội dung, tiêu đề và vector embedding nhằm phục 
+vụ cho truy xuất ngữ nghĩa. Đồng thời, các quan hệ phân cấp (co_chuong, co_dieu, 
+co_khoan, co_diem) được thiết lập để đảm bảo tính tổ chức logic của văn bản. Quy 
+trình tổng quát được mô tả như Hình 14 bên dưới: 
+Ở giai đoạn cuối, hệ thống thực hiện xử lý các quan hệ tham chiếu chéo xuất hiện 
+trong văn bản, chẳng hạn các cụm như “Xem Điều…”, “Khoản…”, hoặc “Điểm…” 
+(như minh họa ở Hình 15). Các tham chiếu này được phát hiện và ánh xạ thông qua hệ 
+thống chỉ mục (index) đã được xây dựng trong quá trình tạo node, từ đó thiết lập các 
+cạnh THAM_CHIEU giữa các node liên quan trong đồ thị. 
+Hình 14. Mô tả quy trình xây dựng đồ thị tri thức 
+Hình 15. Minh họa nội dung Điều 9, Khoản 1, Điểm a 
+
+=== PAGE 32 ===
+ 
+22 
+Nhờ cơ chế này, đồ thị tri thức không chỉ phản ánh cấu trúc phân cấp của văn bản 
+mà còn mô hình hóa được các liên kết chéo phức tạp giữa các điều khoản, qua đó nâng 
+cao khả năng truy xuất và suy luận trong hệ thống hỏi đáp. Hình 16 bên dưới minh họa 
+tổng quan cấu trúc đồ thị tri thức sau khi được xây dựng trong hệ thống, bao gồm các 
+loại nút và các quan hệ chính giữa các thực thể. 
+Để mô tả chi tiết hơn về cách tổ chức dữ liệu trong đồ thị, Bảng 1 và Bảng 2  bên 
+dưới lần lượt mô tả cụ thể các loại nút cùng các thuộc tính tương ứng, cũng như các 
+loại quan hệ được thiết lập giữa các nút, từ đó làm rõ cơ chế liên kết và tổ chức thông 
+tin trong toàn bộ hệ thống tri thức. 
+Bảng 1. Mô tả các nút trong đồ thị tri thức 
+STT 
+Loại 
+node 
+Thuộc tính chính 
+Ý nghĩa 
+Ví dụ id 
+1 
+VanBan 
+id, ten, nguon 
+Nút gốc đại 
+diện văn 
+bản 
+quychehocvu 
+2 
+Chuong 
+id, ten, 
+text_embed 
+Chương 
+trong văn 
+bản 
+quychehocvu_ChuongI 
+3 
+Dieu 
+id, so, tieu_de, 
+noi_dung, 
+embedding 
+Điều trong 
+chương 
+quychehocvu_Dieu9 
+4 
+Khoan 
+id, so, noi_dung, 
+embedding 
+Khoản 
+thuộc Điều 
+quychehocvu_Dieu9_Khoan1 
+5 
+Diem 
+id, ky_hieu, 
+noi_dung, 
+embedding 
+Điểm thuộc 
+Khoản 
+quychehocvu_Dieu9_Khoan1_Diema 
+Hình 16. Minh họa cấu trúc đồ thị tri thức 
+
+=== PAGE 33 ===
+ 
+23 
+Bảng 2. Mô tả các tham chiếu trong đồ thị tri thức 
+STT 
+Nút nguồn 
+Quan hệ 
+Nút đích 
+Ý nghĩa 
+1 
+VanBan 
+co_chuong 
+Chuong 
+Liên kết văn bản với các 
+chương trong quy chế 
+2 
+Chuong 
+co_dieu 
+Dieu 
+Thể hiện quan hệ phân cấp 
+từ chương đến điều 
+3 
+Dieu 
+co_khoan 
+Khoan 
+Biểu diễn cấu trúc chi tiết 
+của mỗi điều 
+4 
+Khoan 
+co_diem 
+Diem 
+Liên kết mức chi tiết nhỏ 
+nhất trong văn bản 
+5 
+Dieu/Khoan/Diem tham_chieu Dieu/Khoan/Diem 
+Biểu diễn các liên kết tham 
+chiếu chéo giữa các quy 
+định trong văn bản 
+Tổng thể, cơ sở dữ liệu Neo4j hiện tại bao gồm 902 nút (node), được xây dựng từ 
+bốn loại văn bản chính gồm: quy chế học vụ, quy định đào tạo trực tuyến, quy chế đào 
+tạo từ xa và quy chế đào tạo vừa làm vừa học. Trong đó, hệ thống bao gồm 21 chương, 
+133 điều, 461 khoản và 283 điểm, cùng với 913 mối quan hệ tham chiếu giữa các thực 
+thể, phản ánh đầy đủ và có hệ thống nội dung của các văn bản quy định đào tạo. 
+Bên cạnh đó, dữ liệu liên quan đến phân hệ chương trình đào tạo cũng được tích 
+hợp vào hệ thống với quy trình tương tự. Cụ thể, hệ thống bao gồm 1.601 nút được xây 
+dựng từ các khung chương trình đào tạo Khóa 50 và 51, bao gồm các thông tin về học 
+phần, khối kiến thức, ngành đào tạo, khoa quản lý,… Đồng thời, 4.927 mối quan hệ 
+(cạnh) đã được thiết lập nhằm biểu diễn các liên kết giữa các nút trong chương trình 
+đào tạo. 
+Tổng thể, hệ thống đã xây dựng được 2.503 nút (node) và 5.840 mối quan hệ 
+(cạnh) từ hai nguồn dữ liệu chính là các văn bản quy chế học vụ và chương trình đào 
+tạo. Cấu trúc dữ liệu được tổ chức chặt chẽ dưới dạng đồ thị, đảm bảo khả năng liên kết 
+và khai thác thông tin hiệu quả. 
+3. Xử lý truy vấn và sinh câu trả lời 
+Khi nhận được câu hỏi từ người dùng, hệ thống trước hết thực hiện bước đánh giá 
+sơ bộ nhằm xác định loại truy vấn. Đối với các câu hỏi mang tính hội thoại thông 
+thường, truy vấn sẽ được đưa trực tiếp vào mô hình ngôn ngữ lớn (LLM) để sinh câu 
+trả lời mà không cần thực hiện truy xuất dữ liệu. 
+Ngược lại, đối với các truy vấn có yêu cầu tra cứu, hệ thống tiến hành phân loại 
+để xác định truy vấn thuộc lĩnh vực nào. Nếu truy vấn thuộc phân hệ chương trình đào 
+tạo (CTĐT), hệ thống sẽ chuyển sang pipeline xử lý tương ứng của phân hệ này. Trong 
+trường hợp còn lại, truy vấn sẽ được chuyển sang pipeline xử lý của phân hệ quy chế 
+học vụ (QCHV). 
+Đối với phân hệ quy chế học vụ, hệ thống áp dụng một pipeline xử lý nhiều bước, 
+bao gồm tiền xử lý, phân loại, truy xuất dữ liệu và sinh câu trả lời. Tổng thể quy trình 
+này được minh họa trong Hình 25 ở phần Phụ lục A, trong đó thể hiện hai hướng truy 
+xuất chính là truy xuất theo cấu trúc (graph search) và truy xuất ngữ nghĩa (vector 
+search). 
+
+=== PAGE 34 ===
+ 
+24 
+3.1. Tiền xử lý và phân loại truy vấn 
+Khi nhận được câu hỏi từ người dùng, hệ thống trước hết thực hiện bước tiền xử 
+lý nhằm chuẩn hóa truy vấn. Cụ thể, một mô hình ngôn ngữ lớn (LLM) được sử dụng 
+với prompt chuyên biệt để sửa lỗi chính tả (minh họa ở Hình 17 bên dưới), bổ sung dấu 
+tiếng Việt và chuẩn hóa định dạng các thành phần cấu trúc như Chương, Điều, Khoản, 
+Điểm. Trong đó, hệ thống chỉ chuyển đổi số của Chương sang số La Mã, đồng thời giữ 
+nguyên định dạng của Điều, Khoản và ký hiệu của Điểm nhằm đảm bảo tính nhất quán 
+với dữ liệu trong đồ thị tri thức. Ví dụ, truy vấn “chuong 1 dieu 9 khoan 1” sẽ được 
+chuẩn hóa thành “Chương I Điều 9 Khoản 1”. 
+Đối với các câu hỏi mang tính nghiệp vụ, hệ thống tiếp tục xác định văn bản quy 
+chế tương ứng. Quá trình này trước hết được thực hiện thông qua việc dò các từ khóa 
+đặc trưng như “trực tuyến”, “vừa học vừa làm”, “từ xa”,… đã được thiết kế sẵn trong 
+hệ thống và được minh họa như Hình 18 bên dưới: 
+Trong trường hợp không thể xác định rõ ràng chỉ dựa trên từ khóa, hệ thống sẽ sử 
+dụng mô hình ngôn ngữ lớn để thực hiện phân loại truy vấn vào một trong các nhóm 
+Hình 17. Prompt xử lý và chuẩn hóa câu hỏi đầu vào 
+Hình 19. Prompt phân loại văn bản quy chế 
+Hình 18. Các từ khóa đã được thiết kế sẵn 
+
+=== PAGE 35 ===
+ 
+25 
+văn bản đã được định nghĩa trước. Cụ thể, một prompt chuyên biệt được thiết kế nhằm 
+hướng dẫn mô hình xác định loại văn bản mà câu hỏi đang đề cập tới, đảm bảo kết quả 
+phân loại chính xác và nhất quán với cấu trúc dữ liệu của hệ thống. Nội dung prompt 
+được thiết kế như Hình 19 bên dưới: 
+Dựa trên kết quả trích xuất, hệ thống lựa chọn một trong hai phương pháp truy 
+xuất chính là truy xuất theo cấu trúc (graph search) hoặc truy xuất ngữ nghĩa (vector 
+search), như được mô tả trong Thuật toán ở Hình 20 bên dưới: 
+3.2. Truy xuất dữ liệu (Graph search và Vector search) 
+Sau bước phân loại và chuẩn hóa truy vấn, hệ thống tiến hành trích xuất các tham 
+chiếu cấu trúc trong câu hỏi và lựa chọn phương pháp truy xuất phù hợp, như được mô 
+tả ở Hình 25 ở phần Phụ lục A. 
+Trong trường hợp câu hỏi có chứa các tham chiếu rõ ràng như Điều, Khoản hoặc 
+Điểm, hệ thống sẽ thực hiện truy xuất theo cấu trúc (graph search). Cụ thể, các tham 
+chiếu này được ánh xạ thành các nút tương ứng trong cơ sở dữ liệu đồ thị Neo4j. Sau 
+đó, hệ thống sử dụng các truy vấn Cypher để truy xuất nội dung của các nút liên quan, 
+đồng thời có thể mở rộng xuống các thành phần con (ví dụ từ Điều xuống Khoản và 
+Điểm). Phương pháp này đảm bảo độ chính xác cao do truy xuất trực tiếp dựa trên cấu 
+trúc phân cấp của văn bản. Ví dụ, để truy xuất nội dung của một Điều cùng các Khoản 
+và Điểm liên quan, hệ thống sử dụng truy vấn Cypher như sau: 
+Ngược lại, trong trường hợp câu hỏi không chứa tham chiếu cấu trúc rõ ràng, hệ 
+thống sử dụng truy xuất ngữ nghĩa (vector search). Khi đó, câu hỏi được chuyển thành 
+vector embedding thông qua mô hình BAAI/bge-m3. Vector này được sử dụng để truy 
+vấn các chỉ mục vector trong Neo4j dựa trên độ tương đồng cosine. Hệ thống sẽ lấy ra 
+một số lượng kết quả có độ tương đồng cao nhất (top-k). Ví dụ, với câu hỏi “điểm trung 
+bình bao nhiêu thì bị cảnh báo học vụ”, hệ thống vẫn có thể truy xuất được các nội dung 
+liên quan dù không có tham chiếu cụ thể đến Điều hay Khoản. 
+Hình 20. Minh họa truy vấn Cypher trong Graph Search 
+
+=== PAGE 36 ===
+ 
+26 
+Cụ thể, truy vấn vector search được thực hiện như sau: 
+Trong đó: 
+• $query_vector: vector embedding của câu hỏi. 
+• $top_k: số lượng kết quả trả về (thường chọn k = 6). 
+• score: độ tương đồng cosine giữa câu hỏi và nội dung. 
+Hệ thống có thể thực hiện truy vấn trên nhiều chỉ mục (Điều, Khoản, Điểm), sau 
+đó hợp nhất và sắp xếp lại để lấy ra các kết quả có độ liên quan cao nhất. 
+3.3 Sinh câu trả lời bằng LLM 
+Các kết quả thu được từ hai phương pháp truy xuất sẽ được tổng hợp, loại bỏ trùng 
+lặp và sắp xếp lại để tạo thành tập ngữ cảnh (context). Tập ngữ cảnh này sau đó được 
+sử dụng làm đầu vào cho mô hình ngôn ngữ lớn trong bước sinh câu trả lời trong 
+GraphRAG. 
+Hệ thống sử dụng mô hình ngôn ngữ lớn (LLM), cụ thể là Qwen3.5-9B, để thực 
+hiện suy luận và tạo phản hồi dựa trên tập ngữ cảnh đã truy xuất. Để đảm bảo chất 
+lượng và tính nhất quán của câu trả lời, một prompt hệ thống được thiết kế với các quy 
+tắc rõ ràng nhằm ràng buộc hành vi của mô hình trong quá trình sinh nội dung. 
+Cụ thể, mô hình được hướng dẫn tuân thủ các nguyên tắc sau: 
+1. Vai trò trợ lý học vụ: Mô hình LLM được yêu cầu đóng vai trò là trợ lý tư vấn 
+học vụ, hỗ trợ giải đáp các vấn đề liên quan đến quy chế đào tạo của sinh viên. 
+2. Giới hạn thông tin: Chỉ sử dụng thông tin từ ngữ cảnh được cung cấp, không 
+suy diễn hoặc bổ sung kiến thức bên ngoài để trả lời. 
+3. Phân tích và trả lời: Thực hiện phân tích nội dung một cách cẩn thận, đảm 
+bảo câu trả lời đúng và đầy đủ ý chính. 
+4. Định hướng trả lời: Trả lời rõ ràng, đúng trọng tâm, không bịa đặt thông tin. 
+5. Xử lý thiếu thông tin: Nếu không đủ dữ liệu, cần nêu rõ và hướng dẫn người 
+dùng liên hệ đơn vị phụ trách (Phòng đào tạo, Phòng công tác sinh viên,…). 
+Hình 21. Minh họa truy vấn vector trong Vector Search 
+
+=== PAGE 37 ===
+ 
+27 
+6. Trích dẫn nguồn: Ưu tiên nêu rõ văn bản/quy chế và các Điều, Khoản được 
+sử dụng làm căn cứ trong câu trả lời. 
+7. Trình bày: Câu trả lời cần mạch lạc, dễ hiểu, đặc biệt với các câu hỏi có nhiều 
+ý hoặc liên quan đến quy đổi điểm số. 
+Việc thiết kế prompt theo các nguyên tắc trên giúp mô hình duy trì tính chính xác, 
+hạn chế hiện tượng sinh nội dung sai lệch (hallucination) và đảm bảo câu trả lời phù 
+hợp với ngữ cảnh truy xuất. Chi tiết thiết kế prompt được trình bày trong Hình 26 tại 
+Phụ lục B. 
+
+=== PAGE 38 ===
+ 
+28 
+CHƯƠNG 3. CICTBOT: TRỢ LÝ ẢO TRÍCH XUẤT VÀ TRẢ LỜI 
+THÔNG TIN VĂN BẢN CHO VĂN PHÒNG TRƯỜNG CNTT-TT 
+1. Giao diện và chức năng chính của hệ thống 
+Hệ thống được xây dựng dưới dạng website thân thiện với người dùng, mang tên 
+CICTBot: Trợ lý ảo trích xuất và trả lời thông tin văn bản cho Văn phòng Trường 
+CNTT-TT. Website cho phép người dùng dễ dàng đặt câu hỏi và nhận câu trả lời liên 
+quan đến các quy định, quy chế học vụ và chương trình đào tạo. Đồng thời, hệ thống 
+cũng cung cấp giao diện quản trị (Admin) nhằm hỗ trợ quản lý và trích xuất các văn 
+bản liên quan, phục vụ cho quá trình cập nhật và vận hành hệ thống. 
+1.1. Khung hội thoại 
+Khung hội thoại được thiết kế trực quan, cho phép người dùng dễ dàng nhập câu 
+hỏi và nhận phản hồi từ hệ thống theo dạng hội thoại. Đồng thời, hệ thống hỗ trợ quản 
+lý phiên trò chuyện (chat session) nhằm lưu trữ ngữ cảnh hội thoại trong suốt quá trình 
+tương tác, qua đó đảm bảo tính liên tục và nhất quán của các câu trả lời. Giao diện triển 
+khai của hệ thống được minh họa như Hình 22 bên dưới: 
+1.2. Giao diện quản trị (Admin) 
+Giao diện quản trị (Admin) được xây dựng nhằm hỗ trợ quản lý và vận hành hệ 
+thống một cách hiệu quả. Thông qua giao diện này, người quản trị có thể thực hiện các 
+chức năng như quản lý nguồn dữ liệu văn bản, cập nhật hoặc bổ sung các quy chế, 
+chương trình đào tạo, đồng thời theo dõi và kiểm soát quá trình truy xuất thông tin của 
+hệ thống. 
+Hình 22. Giao diện khung hội thoại 
+
+=== PAGE 39 ===
+ 
+29 
+ Hình 23 bên dưới minh họa giao diện đăng nhập của hệ thống, được sử dụng bởi 
+các cán bộ phụ trách công tác đào tạo, công tác sinh viên và đảm bảo chất lượng thuộc 
+Văn phòng Trường Công nghệ Thông tin và Truyền thông. Thông qua giao diện này, 
+người dùng có thể truy cập vào hệ thống với quyền quản trị viên để thực hiện các chức 
+năng cập nhật và quản lý dữ liệu. 
+Hình 24 bên dưới trình bày giao diện quản trị dữ liệu sau khi đăng nhập thành 
+công. Giao diện này hỗ trợ cán bộ thực hiện các thao tác cập nhật, quản lý và nạp dữ 
+liệu vào hệ thống, phù hợp với quy trình xử lý và xây dựng cơ sở dữ liệu đã được mô 
+tả ở Chương 2, Mục 2.2.  
+Hình 23. Giao diện đăng nhập Admin 
+Hình 24. Giao diện quản lý dữ liệu Admin 
+
+=== PAGE 40 ===
+ 
+30 
+2. Kết quả thực nghiệm 
+Hệ thống được tiến hành đánh giá trên bộ gồm 29 câu hỏi về quy chế học vụ và 
+11 câu hỏi về chương trình đào tạo, được xây dựng bởi Cán bộ phụ trách công tác đào 
+tạo, sinh viên và đảm bảo chất lượng – Văn phòng Trường CNTT-TT. Với mỗi câu hỏi, 
+hệ thống sinh ra câu trả lời tương ứng và được so sánh với đáp án chuẩn (ground truth) 
+đã được xác định trước. 
+Quá trình đánh giá được thực hiện bằng phương pháp LLM-as-a-Judge. Sử dụng 
+một bộ tiêu chí đánh giá, bao gồm: Correctness (độ đúng), Relevance (độ liên quan) và 
+Helpfulness (tính hữu ích). Mỗi tiêu chí được chấm theo thang điểm từ 1 đến 5, trong 
+đó điểm số càng cao thể hiện chất lượng câu trả lời càng tốt. 
+2.1. Đánh giá hệ thống  
+2.1.1. Kết quả đánh giá tổng quan hệ thống bằng LLM-as-a-Judge 
+Bảng 3. Bảng kết quả đánh giá tổng quan hệ thống bằng LLM-as-a-Judge 
+Chỉ số 
+Giá trị 
+Đánh giá 
+Correctness 
+4.38/5 
+Nhìn chung, hệ thống trả lời khá chính xác so với ground truth. 
+Phần lớn câu trả lời nắm đúng bản chất quy định và thông tin cốt 
+lõi. Tuy nhiên, vẫn tồn tại một số trường hợp sai lệch hoặc thiếu 
+chi tiết quan trọng (đặc biệt ở các câu liên quan đến quy định cụ 
+thể như thời gian học tối đa, xử lý học phí hoặc quy trình học vụ). 
+Những lỗi này chủ yếu là do thiếu thông tin định lượng hoặc diễn 
+giải chưa đầy đủ so với văn bản gốc. 
+Relevance 
+4.38/5 
+Mức độ bám sát câu hỏi tốt. Hệ thống hầu như luôn trả lời đúng 
+trọng tâm, ít khi lan man hoặc đưa thông tin không liên quan. Một 
+số trường hợp có bổ sung giải thích thêm nhưng vẫn nằm trong 
+phạm vi nội dung câu hỏi, không gây nhiễu đáng kể. 
+Helpfulness 
+4.34/5 
+Câu trả lời được trình bày rõ ràng, có cấu trúc (gạch đầu dòng, phân 
+ý), giúp người đọc dễ theo dõi. Nhìn chung hữu ích cho mục đích 
+tra cứu quy chế học vụ. Tuy nhiên, một số câu có thể cải thiện thêm 
+bằng cách đưa đủ các trường hợp ngoại lệ hoặc số liệu cụ thể để 
+tăng độ chính xác khi sử dụng thực tế. 
+Kết quả từ Bảng 3 cho thấy hệ thống đạt hiệu suất khá tốt và ổn định trên cả ba 
+tiêu chí đánh giá, với các chỉ số Correctness (4.38/5), Relevance (4.38/5) và Helpfulness 
+(4.34/5) đều ở mức cao, phản ánh khả năng trả lời tương đối chính xác, bám sát nội 
+dung câu hỏi và mang lại giá trị sử dụng thực tế cho người dùng. 
+Chi tiết các câu trả lời và phần đánh giá tương ứng của từng truy vấn được trình 
+bày đầy đủ trong Bảng 5 Phụ lục C, nhằm cung cấp thông tin minh chứng cụ thể cho 
+các chỉ số đã nêu ở trên và hỗ trợ việc đối chiếu, kiểm tra khi cần thiết. Trong đó, có 
+thể quan sát một số trường hợp tiêu biểu như câu 1, 2 và 9 cho thấy kết quả trả lời khá 
+đầy đủ, bám sát nội dung quy định, trong khi câu 3 và câu 10 thể hiện mức độ sai lệch 
+rõ rệt so với ground truth, đặc biệt ở các thông tin mang tính định lượng hoặc quy định 
+cụ thể. 
+ 
+
+=== PAGE 41 ===
+ 
+31 
+2.1.2. Kết quả đánh giá tổng quan hệ thống bởi chuyên gia 
+Bảng 4. Bảng kết quả đánh giá tổng quan hệ thống bởi chuyên gia 
+Chỉ số 
+Giá trị 
+Đánh giá 
+Correctness 
+4.69/5 
+Hệ thống đạt độ chính xác cao, phần lớn câu trả lời đúng với nội 
+dung quy chế, cho thấy hiệu quả của mô hình GraphRAG trong 
+truy xuất và tổng hợp thông tin. Tuy nhiên, vẫn tồn tại sai lệch cục 
+bộ ở các câu phức tạp (câu 1, 3, 10), cho thấy việc kiểm soát ngữ 
+cảnh và liên kết giữa các nút tri thức chưa hoàn toàn tối ưu. Ngoài 
+ra, hiện tượng bổ sung thông tin ngoài đáp án chuẩn cũng ảnh 
+hưởng nhẹ đến độ chính xác. 
+Relevance 
+4.76/5 
+Hệ thống hiểu đúng ý định người dùng và cung cấp thông tin có độ 
+liên quan cao. Tuy nhiên, ở một số câu dạng liệt kê (câu 2, 9), mô 
+hình còn mở rộng nội dung không cần thiết, cho thấy cơ chế chọn 
+lọc thông tin từ đồ thị chưa thực sự tối ưu và cần tập trung hơn vào 
+các nội dung cốt lõi. 
+Helpfulness 
+4.79/5 
+Hệ thống thể hiện tính hữu ích cao nhờ câu trả lời rõ ràng, có cấu 
+trúc và dễ hiểu. Tuy nhiên, việc khai thác nhiều thông tin từ đồ thị 
+ở một số câu (câu 1, 3, 6) khiến câu trả lời còn dài, giảm tính súc 
+tích. Cần cân bằng tốt hơn giữa độ đầy đủ và ngắn gọn để nâng cao 
+hiệu quả tổng thể. 
+ 
+Kết quả từ Bảng 4 cho thấy hệ thống đạt hiệu suất rất cao khi được đánh giá bởi 
+chuyên gia, với các chỉ số Correctness (4.69/5), Relevance (4.76/5) và Helpfulness 
+(4.79/5) đều ở mức gần tuyệt đối. Điều này phản ánh khả năng của hệ thống trong việc 
+truy xuất, tổng hợp và trình bày thông tin học vụ tương đối chính xác, phù hợp với ngữ 
+cảnh truy vấn và mang lại giá trị hỗ trợ thực tế cho người dùng. Cụ thể, chỉ số 
+Correctness cho thấy phần lớn câu trả lời bám sát nội dung quy chế và phản ánh đúng 
+thông tin trong tài liệu gốc, khẳng định hiệu quả của mô hình GraphRAG trong việc 
+khai thác và liên kết tri thức. Trong khi đó, chỉ số Relevance thể hiện khả năng hiểu 
+đúng ý định người dùng và cung cấp nội dung có mức độ liên quan cao, với hầu hết câu 
+trả lời tập trung đúng trọng tâm và ít lan man. Đồng thời, chỉ số Helpfulness cũng cho 
+thấy hệ thống có tính hữu ích cao nhờ cách trình bày rõ ràng, có cấu trúc và dễ theo dõi, 
+hỗ trợ tốt cho nhu cầu tra cứu thông tin học vụ. 
+Tuy nhiên, kết quả đánh giá cũng cho thấy hệ thống vẫn còn một số hạn chế cần 
+cải thiện. Ở các câu hỏi phức tạp như câu 1, 3 và 10, vẫn xuất hiện sai lệch cục bộ liên 
+quan đến việc kiểm soát ngữ cảnh hoặc liên kết giữa các nút tri thức, đồng thời có hiện 
+tượng bổ sung thêm thông tin ngoài đáp án chuẩn làm ảnh hưởng nhẹ đến độ chính xác 
+tổng thể. Bên cạnh đó, ở một số câu dạng liệt kê như câu 2 và câu 9, hệ thống còn mở 
+rộng nội dung chưa thực sự cần thiết, cho thấy cơ chế chọn lọc thông tin từ đồ thị tri 
+thức vẫn chưa tối ưu hoàn toàn. Ngoài ra, việc khai thác quá nhiều thông tin ở một số 
+trường hợp như câu 1, 3 và 6 khiến câu trả lời còn dài, làm giảm tính súc tích. Chi tiết 
+các câu trả lời cùng phần đánh giá tương ứng của chuyên gia được trình bày trong Bảng 
+6 Phụ lục D nhằm cung cấp cơ sở minh chứng cụ thể cho các chỉ số đã nêu ở trên. 
+ 
+
+=== PAGE 42 ===
+ 
+32 
+3. Thảo luận về kết quả đạt được 
+Xét theo kết quả đánh giá tổng quan từ cả phương pháp LLM-as-a-Judge và đánh 
+giá bởi chuyên gia, có thể thấy hệ thống đạt hiệu suất tốt và tương đối ổn định trên cả 
+ba tiêu chí Correctness, Relevance và Helpfulness. Các chỉ số đều đạt mức cao, cho 
+thấy hệ thống có khả năng truy xuất và tổng hợp thông tin học vụ tương đối chính xác, 
+bám sát nội dung truy vấn và hỗ trợ hiệu quả cho nhu cầu tra cứu của người dùng. Đặc 
+biệt, các câu hỏi liên quan đến học phần tiên quyết và song hành (Câu 7), quy trình 
+đăng ký học phần cho sinh viên năm nhất (Câu 13), cũng như điều kiện xét tốt nghiệp 
+(Câu 25) đều cho kết quả trả lời đầy đủ, đúng trọng tâm và có độ tương đồng tốt với 
+ground truth. Ngoài ra, hệ thống cũng thể hiện khả năng trình bày thông tin rõ ràng, có 
+cấu trúc và dễ theo dõi, nhất là ở các câu hỏi mang tính quy trình như Câu 1 và Câu 6, 
+khi nội dung được phân tách thành các ý nhỏ giúp người đọc dễ nắm bắt thông tin. 
+Về tính chính xác (Correctness), hệ thống còn tồn tại một số hạn chế trong việc 
+xử lý các nội dung mang tính định lượng hoặc yêu cầu phân hóa theo từng nhóm đối 
+tượng. Cụ thể, ở Câu 3, hệ thống chưa nêu đầy đủ thông tin về thời gian học tối đa đối 
+với một số nhóm ngành như Máy tính và Công nghệ thông tin là 9 năm theo quy định 
+chi tiết, mà chỉ trình bày theo hướng tổng quát. Tương tự, ở Câu 10, hệ thống cho rằng 
+quy chế không đề cập cách tính học phí, trong khi thực tế có sự phân hóa rõ ràng theo 
+từng khóa học như K51 tính theo tín chỉ và K52 tính theo khóa học. Điều này cho thấy 
+khả năng truy xuất các thông tin chi tiết và ngoại lệ của hệ thống vẫn chưa hoàn toàn 
+tối ưu. 
+Về tính liên quan (Relevance), hệ thống nhìn chung duy trì khả năng bám sát câu 
+hỏi khá tốt và hầu như không xuất hiện hiện tượng trả lời sai trọng tâm. Phần lớn các 
+câu trả lời đều tập trung trực tiếp vào nội dung được hỏi và trong nhiều trường hợp còn 
+trích dẫn các điều khoản cụ thể trong quy chế đào tạo, góp phần tăng độ tin cậy cho kết 
+quả. Tuy nhiên, ở một số câu dạng liệt kê như Câu 2 và Câu 9, hệ thống vẫn có xu 
+hướng mở rộng thêm nội dung chưa thực sự cần thiết, cho thấy cơ chế chọn lọc thông 
+tin từ đồ thị tri thức vẫn cần được cải thiện để tập trung hơn vào các nội dung cốt lõi. 
+Về tính hữu dụng (Helpfulness), các câu trả lời được trình bày tương đối rõ ràng, 
+có cấu trúc hợp lý và phù hợp với mục đích tra cứu thông tin của sinh viên. Những câu 
+hỏi mang tính quy trình thường được hệ thống phân tách thành các ý nhỏ như định 
+nghĩa, điều kiện và các bước thực hiện, giúp người đọc dễ dàng theo dõi và nắm bắt 
+thông tin. Tuy nhiên, một số trường hợp vẫn chưa bao quát đầy đủ toàn bộ nội dung so 
+với ground truth. Chẳng hạn, ở Câu 15, hệ thống chưa đề cập đến trường hợp học phần 
+tự chọn có thể học lại hoặc thay thế mà chỉ tập trung vào học phần bắt buộc. Tương tự, 
+ở Câu 9, phần phân loại các mức học bổng như Xuất sắc, Giỏi và Khá chưa được trình 
+bày đầy đủ, khiến nội dung trả lời mới dừng lại ở điều kiện xét thay vì phản ánh toàn 
+bộ cơ chế phân loại. Ngoài ra, việc khai thác quá nhiều thông tin từ đồ thị tri thức ở một 
+số trường hợp như Câu 1, 3 và 6 cũng khiến câu trả lời còn dài và giảm tính súc tích. 
+Nhìn chung, hệ thống đã cho thấy tiềm năng ứng dụng tốt trong hỗ trợ tra cứu học vụ, 
+tuy nhiên cần tiếp tục tối ưu khả năng truy xuất thông tin chi tiết, xử lý ngoại lệ và cân 
+bằng giữa độ đầy đủ với tính ngắn gọn để nâng cao hiệu quả sử dụng thực tế. 
+ 
+ 
+
+=== PAGE 43 ===
+ 
+33 
+PHẦN KẾT LUẬN 
+1. Kết quả đạt được 
+Nghiên cứu đã xây dựng thành công hệ thống trợ lý ảo CICTBot hỗ trợ hỏi đáp 
+thông tin quy chế và quy định đào tạo tại cơ sở giáo dục đại học. Hệ thống được phát 
+triển dựa trên sự kết hợp giữa mô hình ngôn ngữ lớn (LLMs) và đồ thị tri thức 
+(Knowledge Graph), trong đó kiến trúc GraphRAG đóng vai trò cốt lõi trong việc nâng 
+cao khả năng truy xuất và suy luận thông tin. Đối với phân hệ quy chế học vụ, hệ thống 
+có thể truy xuất chính xác nội dung các Chương, Điều, Khoản, Điểm cũng như khai 
+thác các mối quan hệ tham chiếu, góp phần cải thiện độ chính xác, tính liên quan và 
+tính đầy đủ của câu trả lời. Kết quả đánh giá từ cả phương pháp LLM-as-a-Judge và 
+chuyên gia cho thấy hệ thống có khả năng trả lời tương đối chính xác, bám sát nội dung 
+truy vấn và hỗ trợ hiệu quả cho nhu cầu tra cứu học vụ của người dùng. 
+Bên cạnh đó, hệ thống website được triển khai với giao diện thân thiện, hỗ trợ tra 
+cứu thông tin thông qua cơ chế hội thoại trực quan. Phân hệ quản trị viên (admin) cũng 
+được xây dựng nhằm hỗ trợ trích xuất, xử lý và chuẩn hóa dữ liệu từ các văn bản quy 
+chế đào tạo, đồng thời tự động nạp dữ liệu vào cơ sở dữ liệu đồ thị Neo4j. Việc tổ chức 
+dữ liệu dưới dạng đồ thị giúp hệ thống khai thác hiệu quả các mối quan hệ giữa các 
+điều khoản trong quy chế, từ đó cải thiện khả năng truy xuất và tổng hợp thông tin. 
+Kết quả thực nghiệm cho thấy hệ thống đạt hiệu suất tốt và ổn định. Cụ thể, trong 
+đánh giá bằng phương pháp LLM-as-a-Judge, hệ thống đạt các chỉ số Correctness 
+(4.38/5), Relevance (4.38/5) và Helpfulness (4.34/5). Trong khi đó, kết quả đánh giá 
+bởi chuyên gia cho thấy hiệu suất cao hơn với các chỉ số lần lượt là 4.69/5, 4.76/5 và 
+4.79/5. Các kết quả này phản ánh khả năng của hệ thống trong việc trả lời đúng trọng 
+tâm, trình bày rõ ràng và mang lại giá trị hỗ trợ thực tế cho người dùng trong quá trình 
+tra cứu quy chế học vụ. Tuy nhiên, hệ thống vẫn còn tồn tại một số hạn chế ở các câu 
+hỏi phức tạp hoặc mang tính định lượng, đặc biệt liên quan đến các trường hợp ngoại 
+lệ và quy định chi tiết. 
+Nhìn chung, hệ thống cho thấy tính khả thi và hiệu quả trong việc hỗ trợ tra cứu 
+thông tin trong môi trường giáo dục đại học. Tuy nhiên, do pipeline xử lý gồm nhiều 
+bước như truy xuất dữ liệu từ đồ thị tri thức, tìm kiếm ngữ cảnh và sinh phản hồi bằng 
+mô hình ngôn ngữ lớn, thời gian phản hồi của hệ thống vẫn còn tương đối chậm và cần 
+được tiếp tục tối ưu trong tương lai. Đồng thời, hệ thống cũng cần cải thiện khả năng 
+xử lý các thông tin mang tính định lượng, tối ưu cơ chế chọn lọc nội dung và cân bằng 
+tốt hơn giữa độ đầy đủ với tính ngắn gọn nhằm nâng cao hiệu quả sử dụng thực tế. 
+2. Hướng phát triển 
+Mặc dù đạt được những kết quả khả quan, hệ thống vẫn còn một số hạn chế cần 
+được cải thiện trong tương lai. Trước hết, thời gian phản hồi của hệ thống vẫn còn tương 
+đối chậm do pipeline xử lý gồm nhiều bước như chuẩn hóa truy vấn, phân loại câu hỏi, 
+truy xuất dữ liệu từ đồ thị tri thức và sinh phản hồi bằng mô hình ngôn ngữ lớn. Do đó, 
+cần tiếp tục tối ưu toàn bộ pipeline, bao gồm giảm số lần gọi mô hình, tối ưu cơ chế 
+truy vấn trên Neo4j, cải thiện chiến lược truy xuất ngữ cảnh và áp dụng cơ chế caching 
+phù hợp nhằm nâng cao hiệu năng tổng thể của hệ thống. 
+ 
+
+=== PAGE 44 ===
+ 
+34 
+Bên cạnh đó, kết quả đánh giá cho thấy trong một số trường hợp câu trả lời vẫn 
+còn lan man hoặc mở rộng thêm nội dung chưa thực sự cần thiết, đặc biệt ở các câu 
+dạng liệt kê hoặc yêu cầu thông tin ngắn gọn. Nguyên nhân chủ yếu đến từ việc thiết 
+kế prompt và cơ chế kiểm soát đầu ra chưa đủ chặt chẽ. Vì vậy, cần tiếp tục cải tiến 
+chiến lược prompt engineering, tối ưu cơ chế chọn lọc thông tin từ đồ thị tri thức và 
+kiểm soát cấu trúc phản hồi nhằm đảm bảo câu trả lời ngắn gọn, rõ ràng và bám sát 
+trọng tâm câu hỏi hơn. 
+Ngoài ra, hệ thống hiện vẫn còn hạn chế trong việc xử lý các thông tin mang tính 
+định lượng, các trường hợp ngoại lệ hoặc các quy định phân hóa theo từng nhóm đối 
+tượng. Một số câu hỏi liên quan đến thời gian học tối đa, cách tính học phí hoặc phân 
+loại học bổng vẫn chưa được trả lời đầy đủ so với ground truth. Đồng thời, kho tri thức 
+hiện tại chủ yếu phù hợp với các văn bản có cấu trúc Chương – Điều – Khoản – Điểm 
+nên còn hạn chế khi mở rộng sang các dạng tài liệu khác. Đặc biệt, khả năng xử lý dữ 
+liệu bảng trong PDF vẫn chưa thực sự hiệu quả, nhất là đối với các bảng biểu chứa dữ 
+liệu phức tạp hoặc thông tin định lượng. Do đó, cần tiếp tục nâng cao các phương pháp 
+trích xuất và xử lý dữ liệu bảng nhằm cải thiện độ chính xác và tính đầy đủ của hệ thống 
+trong các tình huống thực tế. 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+
+=== PAGE 45 ===
+ 
+35 
+TÀI LIỆU THAM KHẢO 
+ 
+[1]  T. Ma, T. T. La, L. T. Le Huu, M. N. Nguyen và K. V. Pham Luu, “REBot: 
+From RAG to CatRAG with Semantic Enrichment and Graph Routing,” trong 
+International Conference on Multi-disciplinary Trends in Artificial Intelligence, 
+Singapore, 2025.  
+[2]  Q. T. Thơ, N. S. T. Long, T. N. Oanh, B. C. Tuấn, N. V. Phương, H. N. N. Bảo 
+và B. H. Thắng, “PHÁT TRIỂN TRỢ LÝ ẢO THÔNG MINH BẰNG MÔ 
+HÌNH NGÔN NGỮ LỚN HỖ TRỢ GIẢNG DẠY,” Tạp Chí Khoa học Trường 
+Đại học Quốc tế Hồng Bàng, pp. 6-16, 2024.  
+[3]  V. Ashish, S. Noam, P. Niki, U. Jakob, J. Llion, N. G. Aidan và K. Łukasz, 
+“Attention Is All You Need,” 2017. 
+[4]  J. Devlin, M. Chang, K. Lee và K. Toutanova, “BERT: Pre-training of Deep 
+Bidirectional Transformers for Language Understanding,” 2019. 
+[5]  A. Radford, K. Narasimhan, T. Salimans và I. Sutskever., “Improving Language 
+Understanding by Generative Pre-Training,” 2018. 
+[6]  C. Raffel, N. Shazeer, A. Roberts, K. Lee, S. Narang, M. Matena, Y. Zhou, W. 
+Li và P. Liu., “Exploring the limits of transfer learning with a unified text-to-text 
+transformer,” 2020. 
+[7]  J. Bai, S. Bai, Y. Chu, Z. Cui, K. Dang, X. Deng và T. Zhu, “Qwen technical 
+report,” arXiv preprint arXiv:2309.16609, 2023.  
+[8]  Y. Chen, H. Li, H. Li, W. Liu, Y. Wu, Q. Huang và S. Wan, “An overview of 
+knowledge graph reasoning: key technologies and applications,” Journal of 
+Sensor and Actuator Networks, tập 11, số 4, p. 78, 2022.  
+[9]  P. Lewis, E. Perez, A. Gordić, A. Johnson, S. Kelleher, S. Bach, M. Zhao, T. 
+Holtzman, H. Stuhlmüller, K. P. Lee và A. Conneau., “Retrieval-Augmented 
+Generation for Knowledge-Intensive NLP Tasks,” 2020. 
+[10] D. Edge, H. Trinh, N. Cheng, J. Bradley, A. Chao, A. Mody và J. Larson, “From 
+local to global: A graph rag approach to query-focused summarization,” arXiv 
+preprint arXiv:2404.16130, 2024.  
+[11] L. Zheng, W.-L. Chiang, Y. Sheng, Z. Zhuang, Z. Wu, Y. Zhuang, Z. Lin, Z. Li, 
+D. Li, E. Liao, E. P. Xing, H. Zhang, I. Stoica và L. Chen, “Judging LLM-as-a-
+Judge with MT-Bench and Chatbot Arena. Advances in Neural Information 
+Processing Systems,” Advances in Neural Information Processing Systems, tập 
+36, p. 46595–46623, 2023.  
+[12] K. Papineni, S. Roukos, T. Ward và W. & Zhu, “Bleu: a Method for Automatic 
+Evaluation of Machine Translation. Annual Meeting of the Association for 
+Computational Linguistics,” 2002. 
+[13] C. Lin, “ROUGE: A Package for Automatic Evaluation of Summaries. Annual 
+Meeting of the Association for Computational Linguistics,” 2004. 
+[14] T. Zhang, V. Kishore, F. Wu, K. Weinberger và Y. Artzi, “BERTScore: 
+Evaluating Text Generation with BERT. ArXiv, abs/1904.09675,” 2019. 
+[15] S. Es., J. James., L. Espinosa-Anke. và S. Schockaert., “Ragas: Automated 
+evaluation of retrieval augmented generation. arXiv preprint arXiv:2309.15217,” 
+2023. 
+
+=== PAGE 46 ===
+ 
+36 
+[16] Gemini Team, “The Gemini Models. Google DeepMind. arXiv preprint 
+arXiv:2312.11805,” 2023. 
+[17] J. Kim và M. Min, “From RAG to QA-RAG: Integrating Generative AI for 
+Pharmaceutical Regulatory Compliance Process. arXiv. 
+https://doi.org/10.48550/arxiv.2402.01717,” 2024. 
+[18] W. Zheng, M. Yang, Y. Ren, H. Wang, C. Zeng và Y. Zhang, “CARAG: 
+Context-Aware Retrieval-Augmented Generation for Railway Operation and 
+Maintenance Question Answering over Spatial Knowledge Graph,” ISPRS 
+International Journal of Geo-Information, tập 15, số 2, p. 78, 2026.  
+ 
+ 
+ 
+ 
+
+=== PAGE 47 ===
+ 
+37 
+ 
+PHỤ LỤC 
+A. Pipeline xử lý truy vấn phân hệ quy chế học vụ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+Hình 25. Pipeline xử lý truy vấn phân hệ quy chế học vụ 
+
+=== PAGE 48 ===
+ 
+38 
+B. Thiết kế prompt trong bước sinh câu trả lời của hệ thống  
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+Hình 26. Prompt sinh câu trả lời cho hệ thống 
+
+=== PAGE 49 ===
+ 
+39 
+C. Kết quả đánh giá chi tiết bằng LLM-as-a-Judge 
+Bảng 5. Bảng kết quả đánh giá chi tiết hệ thống bằng LLM-as-a-Judge 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+1 
+Kế hoạch học 
+tập chuẩn toàn 
+khóa là gì? 
+Kế hoạch học tập 
+chuẩn toàn khóa được 
+hiểu như sau: 
+1. Định nghĩa: Là 
+chương trình đào tạo 
+với các học phần được 
+bố trí theo học kỳ trong 
+thời gian thiết kế của 
+chương trình đào tạo 
+(theo Điều 3). 
+2. Thời gian: Có thời 
+gian thiết kế cho một 
+chương trình đào tạo 
+tùy theo ngành học 
+(theo Điều 5). 
+3. Chức năng: Là cơ sở 
+để sinh viên đăng ký 
+học phần trong mỗi 
+học kỳ. 
+4. Quy trình: Sinh viên 
+xây dựng kế hoạch học 
+tập toàn khóa 
+(KHHTTK) dựa trên 
+kế hoạch này và hướng 
+dẫn của cố vấn học tập 
+(CVHT), sau đó phải 
+được CVHT phê duyệt 
+(theo Điều 4). 
+Là khung CTĐT với các 
+học phần được bố trí theo 
+từng học kỳ trong thời 
+gian thiết kế của CTĐT. 
+4 
+4 
+4 
+2 
+Sinh viên cần 
+làm gì để xây 
+dựng kế hoạch 
+học tập cá nhân 
+(KHHTTK)? 
+Để xây dựng Kế hoạch 
+học tập toàn khóa 
+(KHHTTK) theo quy 
+định tại Chương I - 
+Điều 4, sinh viên cần 
+thực hiện các bước 
+sau: 
+1. Căn cứ vào: Kế 
+hoạch học tập chuẩn 
+toàn khóa và hướng 
+dẫn của cố vấn học tập 
+(CVHT). 
+2. Nội dung: Liệt kê 
+các học phần phải học 
+cho từng học kỳ của 
+khóa học. 
+3. Quy trình phê duyệt: 
+KHHTTK phải được 
+CVHT phê duyệt. 
+Dựa trên kế hoạch học tập 
+chuẩn và hướng dẫn của 
+Cố vấn học tập (CVHT), 
+SV phải liệt kê các học 
+phần dự định học cho 
+từng học kỳ và phải được 
+CVHT phê duyệt. 
+5 
+5 
+5 
+
+=== PAGE 50 ===
+ 
+40 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+Lưu ý: Sinh viên có thể 
+thay đổi KHHTTK 
+trong quá trình học 
+nhưng phải có ý kiến 
+của CVHT. KHHTTK 
+là cơ sở để sinh viên 
+đăng ký học phần 
+trong mỗi học kỳ. 
+3 
+Thời gian học 
+tập tối đa của 
+sinh viên được 
+quy định như thế 
+nào? 
+1. Quy định chung về 
+thời gian học tập tối đa 
+Theo Chương I - Điều 
+5 của Quy chế Học vụ, 
+thời gian học tập tối đa 
+để sinh viên hoàn 
+thành Chương trình 
+đào tạo (CTĐT) được 
+xác định dựa trên thời 
+gian thiết kế của 
+CTĐT đó. 
+2. Đối với sinh viên từ 
+Khóa 47 trở về sau 
+Đối với sinh viên tuyển 
+sinh từ năm học 2021 - 
+2022 (Khóa 47) trở về 
+sau, thời gian học tập 
+tối đa có thể được 
+giảm tương ứng khi có 
+khối lượng học tập 
+được công nhận và 
+chuyển đổi. Khối 
+lượng tín chỉ (TC) tối 
+đa được công nhận, 
+chuyển đổi không vượt 
+quá 50% khối lượng 
+học tập tối thiểu của 
+CTĐT. Mỗi 9 TC (đối 
+với Khóa 49 trở về 
+trước) hoặc 6 TC (đối 
+với Khóa 50 trở về 
+sau) được công nhận 
+và chuyển đổi thì thời 
+gian học tập tối đa 
+giảm tương ứng là 1 
+học kỳ. 
+3. Đối với sinh viên 
+học cùng lúc hai 
+chương trình 
+Theo Chương II - Điều 
+20 - Khoản 5, thời gian 
+học tập tối đa được 
+Đối với sinh viên nhóm 
+ngành máy tính và công 
+nghệ thông tin có thời 
+gian tối đa để SV hoàn 
+thành CTĐT là 9 năm 
+2 
+2 
+2 
+
+=== PAGE 51 ===
+ 
+41 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+phép học đối với sinh 
+viên học cùng lúc hai 
+chương trình là thời 
+gian học tập tối đa quy 
+định cho chương trình 
+thứ nhất theo Điều 5. 
+4. Xử lý sinh viên hết 
+thời gian học tập tối đa 
+Theo Chương IV - 
+Điều 33 - Khoản 2, 
+sinh viên đã hết thời 
+gian học tập tối đa 
+nhưng chưa đủ điều 
+kiện tốt nghiệp được 
+phép trở về Trường để 
+hoàn thiện trong thời 
+hạn 5 năm tính từ khi 
+thôi học. Đối với sinh 
+viên từ Khóa 47 trở về 
+sau, thời hạn được 
+phép trở về hoàn thiện 
+là 3 năm tính từ khi 
+thôi học. 
+4 
+Trường hợp sinh 
+viên liên thông 
+hoặc đã có bằng 
+đại học khác thì 
+thời gian tối đa 
+tính thế nào? 
+Thời gian tối đa để 
+sinh viên hoàn thành 
+chương trình đào tạo 
+được xác định trên cơ 
+sở thời gian theo kế 
+hoạch học tập chuẩn 
+toàn khóa giảm tương 
+ứng với khối lượng tín 
+chỉ (TC) được miễn 
+trừ. Đối với sinh viên 
+tuyển sinh từ Khóa 47 
+trở về sau: 
+- Khối lượng TC tối đa 
+được công nhận không 
+quá 50% khối lượng 
+học tập tối thiểu. 
+- Thời gian học tập tối 
+đa giảm tương ứng 
+theo số TC được miễn: 
+mỗi 9 TC (Khóa 49 trở 
+về trước) hoặc 6 TC 
+(Khóa 50 trở về sau) 
+thì giảm 1 HK. 
+Các trường hợp khác 
+sẽ được xem xét theo 
+Quy định xét miễn và 
+công nhận điểm học 
+Thời gian tối đa được xác 
+định trên cơ sở thời gian 
+theo kế hoạch học tập 
+chuẩn toàn khóa giảm 
+tương ứng với khối lượng 
+TC được miễn trừ. 
+4 
+4 
+3 
+
+=== PAGE 52 ===
+ 
+42 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+phần của Trường 
+ĐHCT 
+5 
+Một năm học có 
+bao nhiêu học kỳ 
+chính thức? 
+Mỗi năm học được tổ 
+chức thành 03 HK gọi 
+là Học kỳ 1, Học kỳ 2 
+và Học kỳ 3 (theo 
+Chương I - Điều 6 - 
+Khoản 1). 
+Mỗi năm học được tổ 
+chức thành 03 học kỳ 
+chính gồm Học kỳ 1, Học 
+kỳ 2 và Học kỳ 3, mỗi học 
+kỳ có 11 tuần học, 1 tuần 
+dự trữ, 1 tuần thi riêng, 1 
+tuần thi chung và 1 tuần 
+dành cho Bảo vệ LVTN. 
+4 
+4 
+4 
+6 
+Thời gian của 
+mỗi học kỳ 
+chính và lịch 
+nghỉ giữa kỳ 
+được quy định ra 
+sao? 
+Dựa trên Quy chế Học 
+vụ (Chương I - Điều 
+6), thời gian được quy 
+định như sau: 
+1. Số lượng học kỳ: 
+Mỗi năm học được tổ 
+chức thành 03 học kỳ. 
+2. Thời gian từng học 
+kỳ: Học kỳ 1 từ tuần 
+thứ 37 đến tuần thứ 51; 
+Học kỳ 2 từ tuần thứ 
+01 đến tuần thứ 17 
+(bao gồm 2 tuần nghỉ 
+Tết); Học kỳ 3 từ tuần 
+thứ 20 đến tuần thứ 34. 
+3. Lịch nghỉ giữa kỳ: 
+Tuần thứ 18, 19, 35, 
+36, 52 và 53 (nếu có). 
+4. Cấu trúc thời gian: 
+Mỗi học kỳ kéo dài 15 
+tuần. 
+Mỗi HK chính kéo dài 15 
+tuần; thời gian nghỉ giữa 
+các học kỳ là các tuần thứ 
+18, 19, 35, 36, 52 và 53 
+(nếu có) của năm. 
+4 
+4 
+4 
+7 
+Học phần tiên 
+quyết và học 
+phần song hành 
+khác nhau thế 
+nào? 
+- Học phần tiên quyết: 
+Là học phần mà sinh 
+viên phải tích lũy 
+(hoàn thành) trước thì 
+mới được đăng ký học 
+học phần tiếp theo. 
+- Học phần song hành: 
+Là học phần mà sinh 
+viên phải học trước 
+hoặc học cùng lúc với 
+học phần chính. 
+Học phần tiên quyết là 
+học phần SV phải tích lũy 
+mới được đăng ký học 
+phần tiếp theo; học phần 
+song hành là học phần SV 
+phải học trước hoặc học 
+cùng lúc với học phần 
+tương ứng. 
+4 
+4 
+4 
+8 
+Học phần điều 
+kiện bao gồm 
+những gì? 
+Học phần điều kiện 
+bao gồm: 
+1. Giáo dục Quốc 
+phòng và An ninh 
+(GDQP&AN) 
+2. Giáo dục thể chất 
+(GDTC) 
+3. Ngoại ngữ căn bản 
+Bao gồm Giáo dục Quốc 
+phòng và An ninh 
+(GDQP&AN), Giáo dục 
+thể chất (GDTC), Ngoại 
+ngữ căn bản và Tin học 
+căn bản. 
+5 
+5 
+5 
+
+=== PAGE 53 ===
+ 
+43 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+4. Tin học căn bản 
+Đây là các học phần 
+bắt buộc phải hoàn 
+thành nhưng kết quả 
+không dùng để tính 
+điểm trung bình tích 
+lũy (theo Chương I - 
+Điều 7 - Khoản 6). 
+9 
+Điều kiện để 
+sinh viên được 
+xét học bổng 
+khuyến khích 
+học tập 
+(HBKKHT) là 
+gì? Các mức học 
+bổng khuyến 
+khích học tập 
+được phân loại 
+như thế nào? 
+Điều kiện xét học bổng 
+khuyến khích học tập 
+(Điều 9) bao gồm: 
+- Đăng ký tối thiểu 12 
+tín chỉ trong học kỳ 
+trước đó. 
+- Kết quả học tập và 
+rèn luyện đạt loại Khá 
+trở lên. 
+- Không có học phần 
+nào bị điểm dưới D. 
+- Không bị kỷ luật từ 
+mức khiển trách cấp 
+Trường trở lên. 
+- Học bổng được xét 
+cấp từ cao xuống thấp 
+theo ĐTBCHK và 
+điểm rèn luyện. 
+SV phải đăng ký tối thiểu 
+12 TC trong HK (trừ 
+trường hợp do Trường bố 
+trí); kết quả học tập và rèn 
+luyện từ loại khá trở lên; 
+không bị kỷ luật từ mức 
+khiển trách trở lên trong 
+HK xét. 
+Học bổng loại Xuất sắc: 
+ĐTBCHK và ĐRL đạt 
+loại xuất sắc; loại Giỏi: 
+ĐTBCHK đạt loại giỏi trở 
+lên và ĐRL đạt loại tốt trở 
+lên; loại Khá: ĐTBCHK 
+và ĐRL đạt loại khá trở 
+lên. 
+4 
+4 
+4 
+10 
+Học phí được 
+tính dựa trên cơ 
+sở nào? 
+- Quy chế Học vụ của 
+Trường Đại học Cần 
+Thơ hiện hành không 
+đề cập cụ thể về cách 
+tính học phí mà tập 
+trung vào các quy định 
+về học tập, học bổng 
+và tiêu chí đánh giá kết 
+quả. 
+Từ K51 trở về trước học 
+phí đóng theo HK và tính 
+theo tổng số TC mà SV đã 
+đăng ký học ở HK đó. Từ 
+K52 trở đi dự kiến học phí 
+sẽ thu theo khóa học 
+2 
+2 
+2 
+11 
+Sinh viên có thể 
+vay vốn tín dụng 
+học tập ở đâu? 
+Sinh viên có thể đề 
+nghị vay vốn tín dụng 
+học tập tại các Ngân 
+hàng Chính sách xã hội 
+ở địa phương nơi gia 
+đình sinh viên cư trú. 
+Nhà trường sẽ cấp giấy 
+xác nhận để sinh viên 
+bổ sung vào hồ sơ vay 
+vốn (theo Chương I - 
+Điều 11 - Khoản 3). 
+SV có thể đề nghị vay tín 
+dụng từ các Ngân hàng 
+Chính sách xã hội tại địa 
+phương nơi SV cư trú; 
+Trường sẽ cấp giấy xác 
+nhận để SV bổ sung hồ sơ 
+vay vốn. 
+5 
+5 
+5 
+12 
+Số tín chỉ tối đa 
+sinh viên được 
+đăng ký trong 
+Sinh viên được đăng 
+ký học tối đa 20 tín chỉ 
+mỗi học kỳ (theo 
+Chương II - Điều 14 - 
+SV được đăng ký học tối 
+đa 20 TC/HK. 
+5 
+5 
+5 
+
+=== PAGE 54 ===
+ 
+44 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+một học kỳ là 
+bao nhiêu? 
+Khoản 1). Quy định 
+này cũng được áp dụng 
+đối với tổng số tín chỉ 
+khi sinh viên học cùng 
+lúc hai chương trình. 
+13 
+Sinh viên năm 
+thứ nhất đăng ký 
+học phần như thế 
+nào? 
+Đối với học kỳ đầu 
+tiên của khóa học, sinh 
+viên mới trúng tuyển 
+không phải đăng ký 
+học phần; các học phần 
+này sẽ do Trường 
+ĐHCT tự bố trí. Từ các 
+học kỳ sau, sinh viên 
+sẽ tự đăng ký dựa trên 
+kế hoạch học tập cá 
+nhân. 
+Đối với HK đầu tiên, SV 
+không phải đăng ký học 
+phần; các học phần này sẽ 
+do Trường bố trí. 
+5 
+5 
+5 
+14 
+Điều kiện để 
+Trường mở thêm 
+lớp học phần 
+theo đề nghị của 
+sinh viên? 
+Để nhà trường mở 
+thêm lớp học phần theo 
+đề nghị của sinh viên, 
+cần đáp ứng các điều 
+kiện sau (Chương II - 
+Điều 16 - Khoản 2): 
+1. Trong thời gian quy 
+định đăng ký học phần 
+của học kỳ. 
+2. Có từ 20 sinh viên 
+trở lên có nguyện vọng 
+học. 
+3. Được trưởng đơn vị 
+quản lý chuyên môn 
+chấp thuận. 
+có từ 20 SV trở lên có 
+nguyện vọng học và được 
+đơn vị quản lý chuyên 
+môn chấp thuận, Trường 
+sẽ mở thêm lớp. 
+4 
+4 
+4 
+15 
+Điểm F của học 
+phần bắt buộc xử 
+lý như thế nào? 
+Theo Chương II - Điều 
+17 - Khoản 1, các học 
+phần có điểm F sẽ 
+không được tích lũy. 
+Nếu là học phần bắt 
+buộc, sinh viên phải 
+đăng ký học lại các học 
+phần này. 
+SV phải đăng ký học lại 
+các học phần này; nếu là 
+học phần tự chọn, SV có 
+thể học lại hoặc chọn học 
+phần khác thay thế. 
+2 
+2 
+2 
+16 
+Sinh viên được 
+phép xin nghỉ 
+học tạm thời 
+trong những 
+trường hợp nào? 
+Sinh viên có thể làm 
+đơn xin nghỉ học tạm 
+thời trong các trường 
+hợp sau (Chương II - 
+Điều 18 - Khoản 1): 
+1. Được điều động vào 
+lực lượng vũ trang. 
+2. Được cơ quan có 
+thẩm quyền điều động 
+tham gia các đội tuyển 
+quốc gia. 
+Được điều động vào lực 
+lượng vũ trang; tham gia 
+thi đấu quốc tế; bị ốm, 
+thai sản, tai nạn có xác 
+nhận y tế; hoặc vì lý do cá 
+nhân (nếu đã học 1 HK và 
+không thuộc diện buộc 
+thôi học/kỷ luật). 
+5 
+5 
+5 
+
+=== PAGE 55 ===
+ 
+45 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+3. Bị ốm, thai sản hoặc 
+tai nạn có xác nhận của 
+cơ sở y tế có thẩm 
+quyền. 
+4. Vì lý do cá nhân 
+(nếu đã học ít nhất 1 
+HK và không thuộc 
+diện bị buộc thôi học 
+hoặc kỷ luật). 
+17 
+Các trường hợp 
+nào sinh viên bị 
+cảnh báo học 
+tập? 
+Sinh viên sẽ bị cảnh 
+báo học tập trong các 
+trường hợp sau 
+(Chương II - Điều 18 - 
+Khoản 2): 
+1. Có ĐTBCHK đạt 
+dưới 0.80 đối với học 
+kỳ đầu của khóa học, 
+dưới 1.00 đối với các 
+học kỳ tiếp theo. 
+2. Không đăng ký học 
+trong học kỳ mà không 
+có sự cho phép. 
+3. Tổng số tín chỉ 
+không đạt trong học kỳ 
+vượt quá 50% khối 
+lượng đăng ký, hoặc 
+nợ quá 24 tín chỉ. 
+4. Điểm trung bình tích 
+lũy thấp hơn mức quy 
+định tương ứng với 
+năm đào tạo. 
+ĐTBCHK dưới 0,8 (HK 
+đầu) hoặc dưới 1,0 (HK 
+tiếp theo); không đăng ký 
+học mà không xin phép; 
+tổng số TC không đạt 
+vượt quá 50% khối lượng 
+đăng ký hoặc vượt quá 24 
+TC nợ tích lũy; ĐBT tích 
+lũy dưới mức quy định 
+theo năm đào tạo. 
+5 
+5 
+5 
+18 
+Mức ĐTB tích 
+lũy (ĐTBTL) tối 
+thiểu để tránh 
+cảnh báo học tập 
+là bao nhiêu? 
+Để tránh bị cảnh báo 
+học tập, sinh viên cần 
+đạt điểm trung bình 
+tích lũy tối thiểu như 
+sau: 
+- Trình độ năm thứ 
+nhất: dưới 1.2. 
+- Trình độ năm thứ hai: 
+dưới 1.4. 
+- Trình độ năm thứ ba: 
+dưới 1.6. 
+- Các năm tiếp theo: 
+dưới 1.8. 
+Đạt dưới 1,2 đối với SV 
+năm thứ nhất; dưới 1,4 
+đối với năm thứ hai; dưới 
+1,6 đối với năm thứ ba và 
+dưới 1,8 đối với các năm 
+tiếp theo. 
+5 
+5 
+5 
+19 
+Khi nào sinh 
+viên bị đình chỉ 
+học tập 1 học 
+kỳ? 
+Sinh viên sẽ bị đình chỉ 
+học tập 01 học kỳ nếu 
+rơi vào một trong các 
+trường hợp sau (theo 
+Chương II - Điều 18 - 
+Khoản 3): 
+Khi bị kỷ luật ở mức đình 
+chỉ học tập 1 HK hoặc có 
+ĐRL yếu, kém trong 2 
+HK liên tiếp. 
+5 
+5 
+5 
+
+=== PAGE 56 ===
+ 
+46 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+1. Bị nhà trường xử lý 
+kỷ luật ở mức đình chỉ 
+học tập 01 học kỳ. 
+2. Có điểm rèn luyện 
+(ĐRL) xếp loại yếu 
+hoặc kém trong 02 học 
+kỳ liên tiếp. 
+20 
+Điều kiện để học 
+cùng lúc chương 
+trình thứ hai 
+(song bằng) là 
+gì? 
+Điều kiện để học cùng 
+lúc hai chương trình 
+(Chương II - Điều 20 - 
+Khoản 1) bao gồm: 
+ 
+1. Ngành đào tạo thứ 
+hai phải khác ngành 
+đào tạo ở chương trình 
+thứ nhất. 
+ 
+2. Đã hoàn thành học 
+kỳ đầu tiên của chương 
+trình thứ nhất. 
+ 
+3. Đạt điểm trung bình 
+tích lũy từ 2.0 trở lên. 
+Đối với sinh viên từ 
+Khóa 47 trở về sau, 
+phải được xếp trình độ 
+năm thứ hai và đáp 
+ứng ngưỡng đảm bảo 
+chất lượng theo quy 
+định. 
+Ngành thứ hai phải khác 
+ngành thứ nhất; SV phải 
+hoàn thành HK đầu tiên 
+và đạt ĐTBTL từ 2,0 trở 
+lên (đối với Khóa 47 trở 
+về sau phải được xếp trình 
+độ năm thứ hai). 
+5 
+5 
+5 
+21 
+Điểm M (miễn 
+học) được áp 
+dụng trong 
+trường hợp nào? 
+Điểm M được dùng để 
+xác nhận học phần sinh 
+viên được miễn học do 
+đã tích lũy được bằng 
+các hình thức khác. 
+Điểm M không được 
+tính vào ĐTBCHK và 
+ĐTBCTL, nhưng số tín 
+chỉ của học phần đó 
+được tính vào tổng số 
+tín chỉ tích lũy (theo 
+Chương III - Điều 22 - 
+Khoản 5). 
+Dùng để xác nhận học 
+phần SV được miễn học 
+do đã tích lũy từ các hình 
+thức khác; điểm M không 
+tính vào ĐTBCHK và 
+ĐTBTL. 
+5 
+5 
+5 
+22 
+Điểm I (điểm 
+chưa hoàn 
+thành) có thời 
+hạn bổ sung là 
+bao lâu? 
+Thời hạn bổ sung điểm 
+cho học phần nhận 
+điểm I do giảng viên 
+quy định nhưng không 
+quá 01 năm kể từ ngày 
+thi lần trước. Nếu quá 
+thời hạn trên mà sinh 
+Thời hạn bổ sung điểm do 
+giảng viên quy định 
+nhưng không quá 1 năm 
+kể từ ngày thi lần trước; 
+quá hạn sẽ nhận điểm F. 
+5 
+5 
+5 
+
+=== PAGE 57 ===
+ 
+47 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+viên không hoàn thành 
+thi học phần thì sẽ 
+nhận điểm F (theo 
+Chương III - Điều 22 - 
+Khoản 5 - Điểm b). 
+23 
+Hội đồng chấm 
+Luận văn tốt 
+nghiệp gồm bao 
+nhiêu thành 
+viên? 
+Hội đồng bảo vệ luận 
+văn tốt nghiệp (LVTN) 
+gồm 3 thành viên, 
+trong đó có cán bộ 
+hướng dẫn sinh viên 
+đó. Điểm LVTN là 
+trung bình cộng điểm 
+chấm của 3 thành viên 
+hội đồng (theo Chương 
+IV - Điều 31 - Khoản 
+1). 
+Hội đồng gồm 3 thành 
+viên, trong đó có cán bộ 
+hướng dẫn; điểm LVTN 
+là trung bình cộng của 3 
+thành viên. 
+5 
+5 
+5 
+24 
+Tiểu luận tốt 
+nghiệp (TLTN) 
+được chấm như 
+thế nào? 
+Tiểu luận tốt nghiệp 
+(TLTN) do cán bộ 
+hướng dẫn và 01 cán 
+bộ khác chấm; sinh 
+viên không phải bảo vệ 
+trước hội đồng. Cán bộ 
+chấm TLTN do trưởng 
+đơn vị đào tạo quyết 
+định (theo Chương IV 
+- Điều 31 - Khoản 2). 
+TLTN do cán bộ hướng 
+dẫn và 1 cán bộ khác 
+chấm, không phải bảo vệ 
+trước hội đồng. 
+5 
+5 
+5 
+25 
+Điều kiện chung 
+để được xét công 
+nhận tốt nghiệp 
+là gì? 
+Để được xét công nhận 
+tốt nghiệp, sinh viên 
+cần đáp ứng các điều 
+kiện sau (theo Chương 
+IV - Điều 32): 
+1. Tích lũy đủ các học 
+phần và số tín chỉ quy 
+định trong chương 
+trình đào tạo. 
+ 
+2. Điểm trung bình tích 
+lũy đạt từ 2.00 trở lên 
+(thang điểm 4). 
+3. Đạt chuẩn đầu ra về 
+ngoại ngữ và công 
+nghệ thông tin. 
+4. Hoàn thành các học 
+phần điều kiện và có 
+ĐTB các học phần 
+GDQP&AN từ 5.0 trở 
+lên (thang điểm 10). 
+5. Không bị truy cứu 
+trách nhiệm hình sự 
+Tích lũy đủ TC theo 
+CTĐT; ĐTBTL đạt từ 2,0 
+trở lên; đạt chuẩn đầu ra 
+ngoại ngữ, CNTT; hoàn 
+thành các học phần điều 
+kiện và không bị kỷ luật 
+đình chỉ học tập. 
+4 
+4 
+4 
+
+=== PAGE 58 ===
+ 
+48 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+hoặc đang bị kỷ luật 
+đình chỉ học tập. 
+26 
+Yêu cầu về điểm 
+đối với các học 
+phần 
+GDQP&AN, 
+GDTC để tốt 
+nghiệp? 
+Sinh viên phải hoàn 
+thành các học phần 
+điều kiện 
+(GDQP&AN, GDTC, 
+Ngoại ngữ căn bản, 
+Tin học căn bản). 
+Riêng điểm trung bình 
+chung các học phần 
+Giáo dục Quốc phòng 
+và An ninh 
+(GDQP&AN) phải đạt 
+từ 5.0 trở lên theo 
+thang điểm 10 (theo 
+Chương IV - Điều 32 - 
+Khoản 1 - Điểm b). 
+SV phải đạt điểm trung 
+bình chung các học phần 
+này từ 5,0 trở lên (theo 
+thang điểm 10). 
+5 
+5 
+5 
+27 
+Trường hợp nào 
+sinh viên bị giảm 
+một mức hạng 
+tốt nghiệp? 
+Hạng tốt nghiệp loại 
+xuất sắc và giỏi sẽ bị 
+giảm xuống một mức 
+nếu thuộc một trong 
+các trường hợp (theo 
+Chương IV - Điều 34 - 
+Khoản 2): 
+1. Có khối lượng các 
+học phần bị điểm F 
+vượt quá 5% tổng số 
+tín chỉ của chương 
+trình đào tạo. 
+2. Đã bị kỷ luật từ mức 
+cảnh cáo cấp Trường 
+trở lên trong thời gian 
+học. 
+Có khối lượng học phần 
+bị điểm F vượt quá 5% 
+tổng số TC của CTĐT; 
+hoặc đã bị kỷ luật từ mức 
+cảnh cáo trở lên. 
+5 
+5 
+5 
+28 
+Sinh viên quá 
+thời hạn học tập 
+tối đa mà chưa 
+tốt nghiệp sẽ bị 
+xử lý gì? 
+Khi hết thời gian học 
+tập tối đa theo quy 
+định mà sinh viên 
+không đủ điều kiện tốt 
+nghiệp sẽ bị xóa tên 
+khỏi danh sách (theo 
+Chương IV - Điều 33 - 
+Khoản 1). Trường hợp 
+chưa hoàn thành 
+GDQP&AN, GDTC 
+hoặc chuẩn đầu ra, sinh 
+viên có thời hạn từ 3 
+đến 5 năm để hoàn 
+thiện. 
+SV sẽ bị xóa tên khỏi 
+danh sách; nếu chưa hoàn 
+thành GDQP&AN/GDTC 
+hoặc ngoại ngữ/tin học, 
+SV có thêm tối đa 3-5 
+năm (tùy khóa) để hoàn 
+thiện. 
+4 
+4 
+4 
+29 
+Nếu bị mất hoặc 
+hỏng bằng tốt 
+nghiệp, sinh viên 
+Bằng tốt nghiệp chỉ 
+cấp một lần. Trường 
+hợp bị mất hoặc hỏng, 
+Bằng tốt nghiệp chỉ cấp 
+một lần; trường hợp 
+mất/hỏng, SV nộp đơn để 
+5 
+5 
+5 
+
+=== PAGE 59 ===
+ 
+49 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+có được cấp lại 
+không? 
+sinh viên có thể nộp 
+đơn thông qua Phòng 
+Đào tạo để đề nghị cấp 
+bản sao bằng tốt 
+nghiệp từ sổ gốc theo 
+quy định (theo Chương 
+IV - Điều 36). 
+được cấp bản sao từ sổ 
+gốc. 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+
+=== PAGE 60 ===
+ 
+50 
+D. Kết quả đánh giá chi tiết bởichuyên gia 
+Bảng 6. Bảng kết quả đánh giá chi tiết hệ thống bởi chuyên gia 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+1 
+Kế hoạch học 
+tập chuẩn toàn 
+khóa là gì? 
+Kế hoạch học tập 
+chuẩn toàn khóa được 
+hiểu như sau: 
+1. Định nghĩa: Là 
+chương trình đào tạo 
+với các học phần được 
+bố trí theo học kỳ trong 
+thời gian thiết kế của 
+chương trình đào tạo 
+(theo Điều 3). 
+2. Thời gian: Có thời 
+gian thiết kế cho một 
+chương trình đào tạo 
+tùy theo ngành học 
+(theo Điều 5). 
+3. Chức năng: Là cơ sở 
+để sinh viên đăng ký 
+học phần trong mỗi 
+học kỳ. 
+4. Quy trình: Sinh viên 
+xây dựng kế hoạch học 
+tập toàn khóa 
+(KHHTTK) dựa trên 
+kế hoạch này và hướng 
+dẫn của cố vấn học tập 
+(CVHT), sau đó phải 
+được CVHT phê duyệt 
+(theo Điều 4). 
+Là khung CTĐT với các 
+học phần được bố trí theo 
+từng học kỳ trong thời 
+gian thiết kế của CTĐT. 
+4 
+5 
+5 
+2 
+Sinh viên cần 
+làm gì để xây 
+dựng kế hoạch 
+học tập cá nhân 
+(KHHTTK)? 
+Để xây dựng Kế hoạch 
+học tập toàn khóa 
+(KHHTTK) theo quy 
+định tại Chương I - 
+Điều 4, sinh viên cần 
+thực hiện các bước 
+sau: 
+1. Căn cứ vào: Kế 
+hoạch học tập chuẩn 
+toàn khóa và hướng 
+dẫn của cố vấn học tập 
+(CVHT). 
+2. Nội dung: Liệt kê 
+các học phần phải học 
+cho từng học kỳ của 
+khóa học. 
+3. Quy trình phê duyệt: 
+KHHTTK phải được 
+CVHT phê duyệt. 
+Dựa trên kế hoạch học tập 
+chuẩn và hướng dẫn của 
+Cố vấn học tập (CVHT), 
+SV phải liệt kê các học 
+phần dự định học cho 
+từng học kỳ và phải được 
+CVHT phê duyệt. 
+5 
+4 
+4 
+
+=== PAGE 61 ===
+ 
+51 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+Lưu ý: Sinh viên có thể 
+thay đổi KHHTTK 
+trong quá trình học 
+nhưng phải có ý kiến 
+của CVHT. KHHTTK 
+là cơ sở để sinh viên 
+đăng ký học phần 
+trong mỗi học kỳ. 
+3 
+Thời gian học 
+tập tối đa của 
+sinh viên được 
+quy định như thế 
+nào? 
+1. Quy định chung về 
+thời gian học tập tối đa 
+Theo Chương I - Điều 
+5 của Quy chế Học vụ, 
+thời gian học tập tối đa 
+để sinh viên hoàn 
+thành Chương trình 
+đào tạo (CTĐT) được 
+xác định dựa trên thời 
+gian thiết kế của 
+CTĐT đó. 
+2. Đối với sinh viên từ 
+Khóa 47 trở về sau 
+Đối với sinh viên tuyển 
+sinh từ năm học 2021 - 
+2022 (Khóa 47) trở về 
+sau, thời gian học tập 
+tối đa có thể được 
+giảm tương ứng khi có 
+khối lượng học tập 
+được công nhận và 
+chuyển đổi. Khối 
+lượng tín chỉ (TC) tối 
+đa được công nhận, 
+chuyển đổi không vượt 
+quá 50% khối lượng 
+học tập tối thiểu của 
+CTĐT. Mỗi 9 TC (đối 
+với Khóa 49 trở về 
+trước) hoặc 6 TC (đối 
+với Khóa 50 trở về 
+sau) được công nhận 
+và chuyển đổi thì thời 
+gian học tập tối đa 
+giảm tương ứng là 1 
+học kỳ. 
+3. Đối với sinh viên 
+học cùng lúc hai 
+chương trình 
+Theo Chương II - Điều 
+20 - Khoản 5, thời gian 
+học tập tối đa được 
+Đối với sinh viên nhóm 
+ngành máy tính và công 
+nghệ thông tin có thời 
+gian tối đa để SV hoàn 
+thành CTĐT là 9 năm 
+4 
+5 
+5 
+
+=== PAGE 62 ===
+ 
+52 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+phép học đối với sinh 
+viên học cùng lúc hai 
+chương trình là thời 
+gian học tập tối đa quy 
+định cho chương trình 
+thứ nhất theo Điều 5. 
+4. Xử lý sinh viên hết 
+thời gian học tập tối đa 
+Theo Chương IV - 
+Điều 33 - Khoản 2, 
+sinh viên đã hết thời 
+gian học tập tối đa 
+nhưng chưa đủ điều 
+kiện tốt nghiệp được 
+phép trở về Trường để 
+hoàn thiện trong thời 
+hạn 5 năm tính từ khi 
+thôi học. Đối với sinh 
+viên từ Khóa 47 trở về 
+sau, thời hạn được 
+phép trở về hoàn thiện 
+là 3 năm tính từ khi 
+thôi học. 
+4 
+Trường hợp sinh 
+viên liên thông 
+hoặc đã có bằng 
+đại học khác thì 
+thời gian tối đa 
+tính thế nào? 
+Thời gian tối đa để 
+sinh viên hoàn thành 
+chương trình đào tạo 
+được xác định trên cơ 
+sở thời gian theo kế 
+hoạch học tập chuẩn 
+toàn khóa giảm tương 
+ứng với khối lượng tín 
+chỉ (TC) được miễn 
+trừ. Đối với sinh viên 
+tuyển sinh từ Khóa 47 
+trở về sau: 
+- Khối lượng TC tối đa 
+được công nhận không 
+quá 50% khối lượng 
+học tập tối thiểu. 
+- Thời gian học tập tối 
+đa giảm tương ứng 
+theo số TC được miễn: 
+mỗi 9 TC (Khóa 49 trở 
+về trước) hoặc 6 TC 
+(Khóa 50 trở về sau) 
+thì giảm 1 HK. 
+Các trường hợp khác 
+sẽ được xem xét theo 
+Quy định xét miễn và 
+công nhận điểm học 
+Thời gian tối đa được xác 
+định trên cơ sở thời gian 
+theo kế hoạch học tập 
+chuẩn toàn khóa giảm 
+tương ứng với khối lượng 
+TC được miễn trừ. 
+4 
+4 
+4 
+
+=== PAGE 63 ===
+ 
+53 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+phần của Trường 
+ĐHCT 
+5 
+Một năm học có 
+bao nhiêu học kỳ 
+chính thức? 
+Mỗi năm học được tổ 
+chức thành 03 HK gọi 
+là Học kỳ 1, Học kỳ 2 
+và Học kỳ 3 (theo 
+Chương I - Điều 6 - 
+Khoản 1). 
+Mỗi năm học được tổ 
+chức thành 03 học kỳ 
+chính gồm Học kỳ 1, Học 
+kỳ 2 và Học kỳ 3, mỗi học 
+kỳ có 11 tuần học, 1 tuần 
+dự trữ, 1 tuần thi riêng, 1 
+tuần thi chung và 1 tuần 
+dành cho Bảo vệ LVTN. 
+5 
+5 
+5 
+6 
+Thời gian của 
+mỗi học kỳ 
+chính và lịch 
+nghỉ giữa kỳ 
+được quy định ra 
+sao? 
+Dựa trên Quy chế Học 
+vụ (Chương I - Điều 
+6), thời gian được quy 
+định như sau: 
+1. Số lượng học kỳ: 
+Mỗi năm học được tổ 
+chức thành 03 học kỳ. 
+2. Thời gian từng học 
+kỳ: Học kỳ 1 từ tuần 
+thứ 37 đến tuần thứ 51; 
+Học kỳ 2 từ tuần thứ 
+01 đến tuần thứ 17 
+(bao gồm 2 tuần nghỉ 
+Tết); Học kỳ 3 từ tuần 
+thứ 20 đến tuần thứ 34. 
+3. Lịch nghỉ giữa kỳ: 
+Tuần thứ 18, 19, 35, 
+36, 52 và 53 (nếu có). 
+4. Cấu trúc thời gian: 
+Mỗi học kỳ kéo dài 15 
+tuần. 
+Mỗi HK chính kéo dài 15 
+tuần; thời gian nghỉ giữa 
+các học kỳ là các tuần thứ 
+18, 19, 35, 36, 52 và 53 
+(nếu có) của năm. 
+ 
+ 
+ 
+ 
+ 
+ 
+5 
+ 
+ 
+ 
+ 
+ 
+ 
+5  
+ 
+ 
+ 
+ 
+ 
+ 
+5 
+7 
+Học phần tiên 
+quyết và học 
+phần song hành 
+khác nhau thế 
+nào? 
+- Học phần tiên quyết: 
+Là học phần mà sinh 
+viên phải tích lũy 
+(hoàn thành) trước thì 
+mới được đăng ký học 
+học phần tiếp theo. 
+- Học phần song hành: 
+Là học phần mà sinh 
+viên phải học trước 
+hoặc học cùng lúc với 
+học phần chính. 
+Học phần tiên quyết là 
+học phần SV phải tích lũy 
+mới được đăng ký học 
+phần tiếp theo; học phần 
+song hành là học phần SV 
+phải học trước hoặc học 
+cùng lúc với học phần 
+tương ứng. 
+5 
+4 
+5 
+8 
+Học phần điều 
+kiện bao gồm 
+những gì? 
+Học phần điều kiện 
+bao gồm: 
+1. Giáo dục Quốc 
+phòng và An ninh 
+(GDQP&AN) 
+2. Giáo dục thể chất 
+(GDTC) 
+3. Ngoại ngữ căn bản 
+Bao gồm Giáo dục Quốc 
+phòng và An ninh 
+(GDQP&AN), Giáo dục 
+thể chất (GDTC), Ngoại 
+ngữ căn bản và Tin học 
+căn bản. 
+5 
+5 
+5 
+
+=== PAGE 64 ===
+ 
+54 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+4. Tin học căn bản 
+Đây là các học phần 
+bắt buộc phải hoàn 
+thành nhưng kết quả 
+không dùng để tính 
+điểm trung bình tích 
+lũy (theo Chương I - 
+Điều 7 - Khoản 6). 
+9 
+Điều kiện để 
+sinh viên được 
+xét học bổng 
+khuyến khích 
+học tập 
+(HBKKHT) là 
+gì? Các mức học 
+bổng khuyến 
+khích học tập 
+được phân loại 
+như thế nào? 
+Điều kiện xét học bổng 
+khuyến khích học tập 
+(Điều 9) bao gồm: 
+- Đăng ký tối thiểu 12 
+tín chỉ trong học kỳ 
+trước đó. 
+- Kết quả học tập và 
+rèn luyện đạt loại Khá 
+trở lên. 
+- Không có học phần 
+nào bị điểm dưới D. 
+- Không bị kỷ luật từ 
+mức khiển trách cấp 
+Trường trở lên. 
+- Học bổng được xét 
+cấp từ cao xuống thấp 
+theo ĐTBCHK và 
+điểm rèn luyện. 
+SV phải đăng ký tối thiểu 
+12 TC trong HK (trừ 
+trường hợp do Trường bố 
+trí); kết quả học tập và rèn 
+luyện từ loại khá trở lên; 
+không bị kỷ luật từ mức 
+khiển trách trở lên trong 
+HK xét. 
+Học bổng loại Xuất sắc: 
+ĐTBCHK và ĐRL đạt 
+loại xuất sắc; loại Giỏi: 
+ĐTBCHK đạt loại giỏi trở 
+lên và ĐRL đạt loại tốt trở 
+lên; loại Khá: ĐTBCHK 
+và ĐRL đạt loại khá trở 
+lên. 
+5 
+4 
+4 
+10 
+Học phí được 
+tính dựa trên cơ 
+sở nào? 
+- Quy chế Học vụ của 
+Trường Đại học Cần 
+Thơ hiện hành không 
+đề cập cụ thể về cách 
+tính học phí mà tập 
+trung vào các quy định 
+về học tập, học bổng 
+và tiêu chí đánh giá kết 
+quả. 
+Từ K51 trở về trước học 
+phí đóng theo HK và tính 
+theo tổng số TC mà SV đã 
+đăng ký học ở HK đó. Từ 
+K52 trở đi dự kiến học phí 
+sẽ thu theo khóa học 
+2 
+3 
+2 
+11 
+Sinh viên có thể 
+vay vốn tín dụng 
+học tập ở đâu? 
+Sinh viên có thể đề 
+nghị vay vốn tín dụng 
+học tập tại các Ngân 
+hàng Chính sách xã hội 
+ở địa phương nơi gia 
+đình sinh viên cư trú. 
+Nhà trường sẽ cấp giấy 
+xác nhận để sinh viên 
+bổ sung vào hồ sơ vay 
+vốn (theo Chương I - 
+Điều 11 - Khoản 3). 
+SV có thể đề nghị vay tín 
+dụng từ các Ngân hàng 
+Chính sách xã hội tại địa 
+phương nơi SV cư trú; 
+Trường sẽ cấp giấy xác 
+nhận để SV bổ sung hồ sơ 
+vay vốn. 
+5 
+5 
+5 
+12 
+Số tín chỉ tối đa 
+sinh viên được 
+đăng ký trong 
+Sinh viên được đăng 
+ký học tối đa 20 tín chỉ 
+mỗi học kỳ (theo 
+Chương II - Điều 14 - 
+SV được đăng ký học tối 
+đa 20 TC/HK. 
+5 
+5 
+5 
+
+=== PAGE 65 ===
+ 
+55 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+một học kỳ là 
+bao nhiêu? 
+Khoản 1). Quy định 
+này cũng được áp dụng 
+đối với tổng số tín chỉ 
+khi sinh viên học cùng 
+lúc hai chương trình. 
+13 
+Sinh viên năm 
+thứ nhất đăng ký 
+học phần như thế 
+nào? 
+Đối với học kỳ đầu 
+tiên của khóa học, sinh 
+viên mới trúng tuyển 
+không phải đăng ký 
+học phần; các học phần 
+này sẽ do Trường 
+ĐHCT tự bố trí. Từ các 
+học kỳ sau, sinh viên 
+sẽ tự đăng ký dựa trên 
+kế hoạch học tập cá 
+nhân. 
+Đối với HK đầu tiên, SV 
+không phải đăng ký học 
+phần; các học phần này sẽ 
+do Trường bố trí. 
+5 
+5 
+5 
+14 
+Điều kiện để 
+Trường mở thêm 
+lớp học phần 
+theo đề nghị của 
+sinh viên? 
+Để nhà trường mở 
+thêm lớp học phần theo 
+đề nghị của sinh viên, 
+cần đáp ứng các điều 
+kiện sau (Chương II - 
+Điều 16 - Khoản 2): 
+1. Trong thời gian quy 
+định đăng ký học phần 
+của học kỳ. 
+2. Có từ 20 sinh viên 
+trở lên có nguyện vọng 
+học. 
+3. Được trưởng đơn vị 
+quản lý chuyên môn 
+chấp thuận. 
+có từ 20 SV trở lên có 
+nguyện vọng học và được 
+đơn vị quản lý chuyên 
+môn chấp thuận, Trường 
+sẽ mở thêm lớp. 
+5 
+5 
+5 
+15 
+Điểm F của học 
+phần bắt buộc xử 
+lý như thế nào? 
+Theo Chương II - Điều 
+17 - Khoản 1, các học 
+phần có điểm F sẽ 
+không được tích lũy. 
+Nếu là học phần bắt 
+buộc, sinh viên phải 
+đăng ký học lại các học 
+phần này. 
+SV phải đăng ký học lại 
+các học phần này; nếu là 
+học phần tự chọn, SV có 
+thể học lại hoặc chọn học 
+phần khác thay thế. 
+4 
+5 
+5 
+16 
+Sinh viên được 
+phép xin nghỉ 
+học tạm thời 
+trong những 
+trường hợp nào? 
+Sinh viên có thể làm 
+đơn xin nghỉ học tạm 
+thời trong các trường 
+hợp sau (Chương II - 
+Điều 18 - Khoản 1): 
+1. Được điều động vào 
+lực lượng vũ trang. 
+2. Được cơ quan có 
+thẩm quyền điều động 
+tham gia các đội tuyển 
+quốc gia. 
+Được điều động vào lực 
+lượng vũ trang; tham gia 
+thi đấu quốc tế; bị ốm, 
+thai sản, tai nạn có xác 
+nhận y tế; hoặc vì lý do cá 
+nhân (nếu đã học 1 HK và 
+không thuộc diện buộc 
+thôi học/kỷ luật). 
+5 
+5 
+5 
+
+=== PAGE 66 ===
+ 
+56 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+3. Bị ốm, thai sản hoặc 
+tai nạn có xác nhận của 
+cơ sở y tế có thẩm 
+quyền. 
+4. Vì lý do cá nhân 
+(nếu đã học ít nhất 1 
+HK và không thuộc 
+diện bị buộc thôi học 
+hoặc kỷ luật). 
+17 
+Các trường hợp 
+nào sinh viên bị 
+cảnh báo học 
+tập? 
+Sinh viên sẽ bị cảnh 
+báo học tập trong các 
+trường hợp sau 
+(Chương II - Điều 18 - 
+Khoản 2): 
+1. Có ĐTBCHK đạt 
+dưới 0.80 đối với học 
+kỳ đầu của khóa học, 
+dưới 1.00 đối với các 
+học kỳ tiếp theo. 
+2. Không đăng ký học 
+trong học kỳ mà không 
+có sự cho phép. 
+3. Tổng số tín chỉ 
+không đạt trong học kỳ 
+vượt quá 50% khối 
+lượng đăng ký, hoặc 
+nợ quá 24 tín chỉ. 
+4. Điểm trung bình tích 
+lũy thấp hơn mức quy 
+định tương ứng với 
+năm đào tạo. 
+ĐTBCHK dưới 0,8 (HK 
+đầu) hoặc dưới 1,0 (HK 
+tiếp theo); không đăng ký 
+học mà không xin phép; 
+tổng số TC không đạt 
+vượt quá 50% khối lượng 
+đăng ký hoặc vượt quá 24 
+TC nợ tích lũy; ĐBT tích 
+lũy dưới mức quy định 
+theo năm đào tạo. 
+5 
+5 
+5 
+18 
+Mức ĐTB tích 
+lũy (ĐTBTL) tối 
+thiểu để tránh 
+cảnh báo học tập 
+là bao nhiêu? 
+Để tránh bị cảnh báo 
+học tập, sinh viên cần 
+đạt điểm trung bình 
+tích lũy tối thiểu như 
+sau: 
+- Trình độ năm thứ 
+nhất: dưới 1.2. 
+- Trình độ năm thứ hai: 
+dưới 1.4. 
+- Trình độ năm thứ ba: 
+dưới 1.6. 
+- Các năm tiếp theo: 
+dưới 1.8. 
+Đạt dưới 1,2 đối với SV 
+năm thứ nhất; dưới 1,4 
+đối với năm thứ hai; dưới 
+1,6 đối với năm thứ ba và 
+dưới 1,8 đối với các năm 
+tiếp theo. 
+5 
+5 
+5 
+19 
+Khi nào sinh 
+viên bị đình chỉ 
+học tập 1 học 
+kỳ? 
+Sinh viên sẽ bị đình chỉ 
+học tập 01 học kỳ nếu 
+rơi vào một trong các 
+trường hợp sau (theo 
+Chương II - Điều 18 - 
+Khoản 3): 
+Khi bị kỷ luật ở mức đình 
+chỉ học tập 1 HK hoặc có 
+ĐRL yếu, kém trong 2 
+HK liên tiếp. 
+5 
+5 
+5 
+
+=== PAGE 67 ===
+ 
+57 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+1. Bị nhà trường xử lý 
+kỷ luật ở mức đình chỉ 
+học tập 01 học kỳ. 
+2. Có điểm rèn luyện 
+(ĐRL) xếp loại yếu 
+hoặc kém trong 02 học 
+kỳ liên tiếp. 
+20 
+Điều kiện để học 
+cùng lúc chương 
+trình thứ hai 
+(song bằng) là 
+gì? 
+Điều kiện để học cùng 
+lúc hai chương trình 
+(Chương II - Điều 20 - 
+Khoản 1) bao gồm: 
+ 
+1. Ngành đào tạo thứ 
+hai phải khác ngành 
+đào tạo ở chương trình 
+thứ nhất. 
+ 
+2. Đã hoàn thành học 
+kỳ đầu tiên của chương 
+trình thứ nhất. 
+ 
+3. Đạt điểm trung bình 
+tích lũy từ 2.0 trở lên. 
+Đối với sinh viên từ 
+Khóa 47 trở về sau, 
+phải được xếp trình độ 
+năm thứ hai và đáp 
+ứng ngưỡng đảm bảo 
+chất lượng theo quy 
+định. 
+Ngành thứ hai phải khác 
+ngành thứ nhất; SV phải 
+hoàn thành HK đầu tiên 
+và đạt ĐTBTL từ 2,0 trở 
+lên (đối với Khóa 47 trở 
+về sau phải được xếp trình 
+độ năm thứ hai). 
+4 
+4 
+5 
+21 
+Điểm M (miễn 
+học) được áp 
+dụng trong 
+trường hợp nào? 
+Điểm M được dùng để 
+xác nhận học phần sinh 
+viên được miễn học do 
+đã tích lũy được bằng 
+các hình thức khác. 
+Điểm M không được 
+tính vào ĐTBCHK và 
+ĐTBCTL, nhưng số tín 
+chỉ của học phần đó 
+được tính vào tổng số 
+tín chỉ tích lũy (theo 
+Chương III - Điều 22 - 
+Khoản 5). 
+Dùng để xác nhận học 
+phần SV được miễn học 
+do đã tích lũy từ các hình 
+thức khác; điểm M không 
+tính vào ĐTBCHK và 
+ĐTBTL. 
+5 
+5 
+5 
+22 
+Điểm I (điểm 
+chưa hoàn 
+thành) có thời 
+hạn bổ sung là 
+bao lâu? 
+Thời hạn bổ sung điểm 
+cho học phần nhận 
+điểm I do giảng viên 
+quy định nhưng không 
+quá 01 năm kể từ ngày 
+thi lần trước. Nếu quá 
+thời hạn trên mà sinh 
+Thời hạn bổ sung điểm do 
+giảng viên quy định 
+nhưng không quá 1 năm 
+kể từ ngày thi lần trước; 
+quá hạn sẽ nhận điểm F. 
+5 
+5 
+5 
+
+=== PAGE 68 ===
+ 
+58 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+viên không hoàn thành 
+thi học phần thì sẽ 
+nhận điểm F (theo 
+Chương III - Điều 22 - 
+Khoản 5 - Điểm b). 
+23 
+Hội đồng chấm 
+Luận văn tốt 
+nghiệp gồm bao 
+nhiêu thành 
+viên? 
+Hội đồng bảo vệ luận 
+văn tốt nghiệp (LVTN) 
+gồm 3 thành viên, 
+trong đó có cán bộ 
+hướng dẫn sinh viên 
+đó. Điểm LVTN là 
+trung bình cộng điểm 
+chấm của 3 thành viên 
+hội đồng (theo Chương 
+IV - Điều 31 - Khoản 
+1). 
+Hội đồng gồm 3 thành 
+viên, trong đó có cán bộ 
+hướng dẫn; điểm LVTN 
+là trung bình cộng của 3 
+thành viên. 
+5 
+5 
+5 
+24 
+Tiểu luận tốt 
+nghiệp (TLTN) 
+được chấm như 
+thế nào? 
+Tiểu luận tốt nghiệp 
+(TLTN) do cán bộ 
+hướng dẫn và 01 cán 
+bộ khác chấm; sinh 
+viên không phải bảo vệ 
+trước hội đồng. Cán bộ 
+chấm TLTN do trưởng 
+đơn vị đào tạo quyết 
+định (theo Chương IV 
+- Điều 31 - Khoản 2). 
+TLTN do cán bộ hướng 
+dẫn và 1 cán bộ khác 
+chấm, không phải bảo vệ 
+trước hội đồng. 
+5 
+5 
+5 
+25 
+Điều kiện chung 
+để được xét công 
+nhận tốt nghiệp 
+là gì? 
+Để được xét công nhận 
+tốt nghiệp, sinh viên 
+cần đáp ứng các điều 
+kiện sau (theo Chương 
+IV - Điều 32): 
+1. Tích lũy đủ các học 
+phần và số tín chỉ quy 
+định trong chương 
+trình đào tạo. 
+ 
+2. Điểm trung bình tích 
+lũy đạt từ 2.00 trở lên 
+(thang điểm 4). 
+3. Đạt chuẩn đầu ra về 
+ngoại ngữ và công 
+nghệ thông tin. 
+4. Hoàn thành các học 
+phần điều kiện và có 
+ĐTB các học phần 
+GDQP&AN từ 5.0 trở 
+lên (thang điểm 10). 
+5. Không bị truy cứu 
+trách nhiệm hình sự 
+Tích lũy đủ TC theo 
+CTĐT; ĐTBTL đạt từ 2,0 
+trở lên; đạt chuẩn đầu ra 
+ngoại ngữ, CNTT; hoàn 
+thành các học phần điều 
+kiện và không bị kỷ luật 
+đình chỉ học tập. 
+5 
+5 
+5 
+
+=== PAGE 69 ===
+ 
+59 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+hoặc đang bị kỷ luật 
+đình chỉ học tập. 
+26 
+Yêu cầu về điểm 
+đối với các học 
+phần 
+GDQP&AN, 
+GDTC để tốt 
+nghiệp? 
+Sinh viên phải hoàn 
+thành các học phần 
+điều kiện 
+(GDQP&AN, GDTC, 
+Ngoại ngữ căn bản, 
+Tin học căn bản). 
+Riêng điểm trung bình 
+chung các học phần 
+Giáo dục Quốc phòng 
+và An ninh 
+(GDQP&AN) phải đạt 
+từ 5.0 trở lên theo 
+thang điểm 10 (theo 
+Chương IV - Điều 32 - 
+Khoản 1 - Điểm b). 
+SV phải đạt điểm trung 
+bình chung các học phần 
+này từ 5,0 trở lên (theo 
+thang điểm 10). 
+5 
+5 
+5 
+27 
+Trường hợp nào 
+sinh viên bị giảm 
+một mức hạng 
+tốt nghiệp? 
+Hạng tốt nghiệp loại 
+xuất sắc và giỏi sẽ bị 
+giảm xuống một mức 
+nếu thuộc một trong 
+các trường hợp (theo 
+Chương IV - Điều 34 - 
+Khoản 2): 
+1. Có khối lượng các 
+học phần bị điểm F 
+vượt quá 5% tổng số 
+tín chỉ của chương 
+trình đào tạo. 
+2. Đã bị kỷ luật từ mức 
+cảnh cáo cấp Trường 
+trở lên trong thời gian 
+học. 
+Có khối lượng học phần 
+bị điểm F vượt quá 5% 
+tổng số TC của CTĐT; 
+hoặc đã bị kỷ luật từ mức 
+cảnh cáo trở lên. 
+5 
+5 
+5 
+28 
+Sinh viên quá 
+thời hạn học tập 
+tối đa mà chưa 
+tốt nghiệp sẽ bị 
+xử lý gì? 
+Khi hết thời gian học 
+tập tối đa theo quy 
+định mà sinh viên 
+không đủ điều kiện tốt 
+nghiệp sẽ bị xóa tên 
+khỏi danh sách (theo 
+Chương IV - Điều 33 - 
+Khoản 1). Trường hợp 
+chưa hoàn thành 
+GDQP&AN, GDTC 
+hoặc chuẩn đầu ra, sinh 
+viên có thời hạn từ 3 
+đến 5 năm để hoàn 
+thiện. 
+SV sẽ bị xóa tên khỏi 
+danh sách; nếu chưa hoàn 
+thành GDQP&AN/GDTC 
+hoặc ngoại ngữ/tin học, 
+SV có thêm tối đa 3-5 
+năm (tùy khóa) để hoàn 
+thiện. 
+ 
+4 
+ 
+5 
+ 
+5 
+29 
+Nếu bị mất hoặc 
+hỏng bằng tốt 
+nghiệp, sinh viên 
+Bằng tốt nghiệp chỉ 
+cấp một lần. Trường 
+hợp bị mất hoặc hỏng, 
+Bằng tốt nghiệp chỉ cấp 
+một lần; trường hợp 
+mất/hỏng, SV nộp đơn để 
+5 
+5 
+5 
+
+=== PAGE 70 ===
+ 
+60 
+STT 
+Câu hỏi 
+Câu trả lời 
+Đáp án chuẩn  
+(Ground Truth) 
+C R H 
+có được cấp lại 
+không? 
+sinh viên có thể nộp 
+đơn thông qua Phòng 
+Đào tạo để đề nghị cấp 
+bản sao bằng tốt 
+nghiệp từ sổ gốc theo 
+quy định (theo Chương 
+IV - Điều 36). 
+được cấp bản sao từ sổ 
+gốc. 
+ 
+ 

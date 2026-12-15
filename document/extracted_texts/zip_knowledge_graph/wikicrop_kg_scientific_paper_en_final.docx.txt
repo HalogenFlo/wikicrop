@@ -1,0 +1,101 @@
+[Heading 1] AUTOMATED CONSTRUCTION AND INTEGRATION OF WIKICROP-KG AGRICULTURAL KNOWLEDGE GRAPH FOR SEMANTIC QUERY SYSTEMS AND AI CHATBOTS
+Luu Tien Dao*, Nguyen Van A, Tran Thi B
+College of Information and Communication Technology, Can Tho University, Vietnam
+*Corresponding author email: ltdao@ctu.edu.vn
+[Heading 2] 📌 ABSTRACT
+This paper proposes an automated pipeline for extracting and normalizing a domain-specific Knowledge Graph (KG) for crop science from the WikiCrop open encyclopedia platform. Text data is automatically ingested via a daily scheduled cron job at 02:00 AM using the MediaWiki dumpBackup.php maintenance script. We introduce an enhanced information extraction algorithm combining a Wikitext internal link parser, a Smart Prefix Fallback mechanism to eliminate isolated nodes, and a two-stage noise filter (Stopwords & Whitelist) to clean pest and pesticide entity extractions. Specifically, the proposed pipeline integrates Semantic Quality Gates combined with Data Provenance to automatically verify taxonomic logic integrity and auto-heal abnormal self-loops. The resulting knowledge graph is modeled and deployed on Neo4j (database 'wikicrop'), successfully establishing 1085 normalized entity nodes across 12 core labels (integrating both Crop Varieties and Cultivation Techniques: :LoaiCay, :GiongCay, :HoThucVat, :DiaDanh, :SauBenh, :ThuocBVTV, :BonPhan, :ThoiVu, :LamDat, :QuanLyNuoc, :XuLyRaHoa, :ThuHoach) interconnected by 1660 semantic relationships (graph density of 1.53 edges/node). Evaluation on a 200-question benchmark QA dataset (wikicrop_200_qa.txt) demonstrates near 0% isolated node ratio, 100% entity uniqueness, and robust support for multi-hop reasoning in agricultural GraphRAG/Chatbot systems, achieving an overall F1-score of 96.0% (a 39.0% improvement over traditional Okapi BM25 keyword search baselines).
+Keywords: Knowledge Graph, WikiCrop, Neo4j, Semantic Quality Gates, Semantic Search, Plant Taxonomy, Data Provenance, GraphRAG, Cultivation Techniques.
+[Heading 2] 1. INTRODUCTION
+The rapid development of open encyclopedias like Wikipedia or WikiCrop has created a massive repository of agricultural knowledge, significantly supporting research and agricultural technology transfer in the Mekong Delta. However, data on these platforms is primarily stored in semi-structured text (Wikitext/HTML) or independent raw text pages. This poses a major barrier when users or Artificial Intelligence (AI) systems want to query comprehensive, multi-dimensional linked knowledge.
+When querying complex questions requiring reasoning across multiple entities (e.g., "Find rice varieties with the same origin from Soc Trang as the ST25 variety and the pests that attack them"), traditional Keyword Search methods based on character strings often fail miserably. The reason is that information is fragmented and scattered across multiple articles. In contrast, organizing knowledge as a Knowledge Graph (KG) treats semantic relationships between entities as first-class objects, enabling Graph Traversal to link information instantly.
+This paper contributes a comprehensive automated pipeline from data export, knowledge extraction, isolated node elimination, extraction noise reduction, and automated semantic quality verification (Semantic Quality Gates) to packaging it into an interactive MediaWiki Extension integrated with a Neo4j database to serve agricultural extension Chatbot and GraphRAG systems.
+[Heading 2] 2. LITERATURE REVIEW
+[Heading 3] 2.1. Knowledge Graphs and Neo4j Graph Database
+A Knowledge Graph (KG) is a knowledge representation model in the form of a network comprising Nodes (Entities) and Edges (Relationships) connecting them. Unlike expensive SQL relational databases when performing complex JOIN operations, the Neo4j graph database uses an Index-free Adjacency storage structure, keeping the traversal speed across multi-hop relationships at real-time levels (a few milliseconds).
+[Heading 3] 2.2. GraphRAG Techniques and Cypher Semantic Query
+GraphRAG (Graph Retrieval-Augmented Generation) is a combination of Large Language Models (LLMs) and Knowledge Graphs. Instead of merely searching for mathematically similar text passages via a Vector Database, GraphRAG translates natural language questions into standard Cypher query commands on Neo4j. This ensures the absolute accuracy of the output data, completely eliminating AI "hallucinations".
+[Heading 3] 2.3. WikiCrop Encyclopedia Platform
+WikiCrop is an open agricultural knowledge encyclopedia built by scientists at Can Tho University. Article data on WikiCrop includes plant taxonomic structures, biological characteristics, cultivation processes, geographical origins, and pest/disease statuses of specialty crop varieties in the Mekong Delta.
+[Heading 2] 3. METHODOLOGY AND CONSTRUCTION PROCESS OF WIKICROP-KG
+[Heading 3] 3.1. Automated Data Collection from MediaWiki Core (dumpBackup.php)
+To ensure high timeliness and automation, the live_wikicrop_to_neo4j.py pipeline does not rely on manual file export operations via the web interface. The system directly executes the dumpBackup.php maintenance script from the MediaWiki core, exports all data to an original XML file, and simultaneously auto-saves an easily readable plain text buffer (.TXT) accompanied by a YYYYMMDD_HHMMSS timestamp.
+[Heading 3] 3.2. Wikitext Extraction Algorithm and Isolated Node Elimination (Smart Prefix Fallback)
+Articles on WikiCrop contain two main knowledge sources: Infobox template tags ({{InfoPlant1}}, {{InfoCropPlant}}) and internal Wikitext links ([[...]]). However, a major practical challenge is that many crop variety articles (such as Chuối tiêu, Chuối ngự, Cam Sành) leave the TenLoai attribute blank in their Infoboxes, causing the crop varieties to fragment into Isolated Nodes.
+To resolve this thoroughly, we propose the Smart Prefix Fallback algorithm: The system automatically analyzes the prefix of the variety name and matches it with the standard plant species catalog (Known Species Set). If it detects the variety name "Chuối ngự" starting with the prefix "Chuối" (Banana), the system automatically generates the "Chuối" species node and establishes a two-way relationship pair [:THUOC_LOAI] and [:CO_GIONG_CAY], reducing the isolated node rate to approximately 0%.
+[Heading 3] 3.3. Two-Tier Extraction Noise Filter (Stopwords & Whitelist Filtering)
+Extracting information from free text often encounters Over-extraction (erroneously extracting garbage words). For example, the phrase "use various plant protection drugs to prevent..." is easily mistakenly extracted as the drug name "various plant protection drugs". The new process applies a 2-tier filter:
+- Tier 1 - Specialized Stopwords list to remove phrases describing properties or garbage spraying times.
+- Tier 2 - Standard Active Ingredients & Commercial Product Names Catalog (Whitelist) allows only the extraction of actual pesticide names (such as Copper Oxychloride, Kasugamycin, Mancozeb, Anvil, Tillsuper...).
+[Heading 3] 3.4. Graph Modeling and Neo4j Database Management
+The WikiCrop-KG knowledge graph is loaded directly into the Neo4j database (database 'wikicrop') via a performance-optimized UNWIND + MERGE mechanism. A specific characteristic of the extraction process from MediaWiki is the frequent generation of garbage entities (from Files, Templates) that change over time. Therefore, before each new data load cycle, the ETL pipeline integrates a Database Re-initialization step using the Cypher command MATCH (n) DETACH DELETE n. This re-initialization step ensures the complete clearing of lingering "Ghost Nodes" from previous extraction versions, keeping the graph in an optimal and up-to-date state. Simultaneously, the system automatically initializes B-Tree Indexes and UNIQUE Constraints on all entity labels to ensure query speeds taking only a few milliseconds.
+[Heading 3] 3.5. Semantic Quality Gates, Data Provenance, and Auto-healing Mechanisms
+Automated extraction from free text always carries the risk of breaking biological logic structures. Therefore, this paper proposes integrating a "Semantic Quality Gates" mechanism directly into the data loading pipeline. To optimize the debugging process, the system also integrates Data Provenance. During extraction, all Nodes and Edges are automatically tagged with a `source_article` attribute (original article). Thus, when the Quality Gate detects a semantic anomaly, the system can trace and precisely pinpoint the URL of the article causing the error on WikiCrop.
+The Semantic Quality Gates mechanism scans for 5 core error groups:
+1. Disconnected Subgraphs Identification: Checks and ensures every Crop Variety node must have at least one taxonomic path pointing to a Species node, preventing disconnected "island clusters".
+2. Taxonomy Conflicts Prevention: Scans for logical anomalies, typically when a Crop Variety is simultaneously assigned to two different Species.
+3. Entity Duplication Detection: Applies Substring Overlap Detection techniques on Pest and Pesticide labels to warn about nodes fragmented due to synonymous vocabulary.
+4. Edge Directionality Validation: Ensures the validity of labels at both ends of a relationship (e.g., the source node of an IS_ATTACKED_BY relationship must be a Crop, the target must be a Pest).
+5. Self-Loops Elimination with Auto-healing: Detects self-referencing edges arising from editorial errors. The system proactively triggers an auto-healing mechanism by severing these edges (MATCH (n)-[r]->(n) DELETE r), protecting the stability of the graph traversal flow.
+[Heading 2] 4. INTEGRATION ARCHITECTURE AND WIKICROPGRAPH EXTENSION DEVELOPMENT
+[Heading 3] 4.1. 3-Tier System Architecture
+The system is designed with a modern 3-tier architecture, ensuring flexibility and scalability:
+- Frontend Layer - MediaWiki WikiCrop web interface integrated with the Vis-Network.js interactive graph drawing library.
+- Middleware Layer - Python FastAPI application (graph_api.py) acting as an intermediary to receive HTTP REST requests, convert Cypher commands, and return JSON structures {nodes, edges}.
+- Database Layer - Neo4j Database Management System storing the entire network of agricultural entities.
+[Figure 1: Overall Architectural Model of WikiCrop-KG Knowledge Graph System]
+[Heading 3] 4.2. Building MediaWiki Extension (WikiCropGraph)
+We package all features into a standard MediaWiki Extension with a directory structure including: extension.json (manifest declaring ResourceLoader), src/Hooks.php (listening to the BeforePageDisplay event to insert HTML tags), resources/js/graph-viewer.js (calling REST APIs and initializing the network), and resources/css/graph-viewer.css (interface styling).
+[Heading 3] 4.3. Advanced Interactive Features
+- Automatic Page Redirection - When a user clicks on any Node on the graph, the system automatically generates a standard URL and redirects the browser to the corresponding article on WikiCrop.
+- Quick Preview Card - When hovering over a Node, a floating Preview Card appears next to the Node, displaying a summary of attributes (Origin, Botanical Family, Yield) along with a link to read the article.
+- Autocomplete & Focus Search Bar - Integrates a search typing box right on the graph frame allowing to filter the local Node list or press Enter to immediately load the graph cluster of the new entity without reloading the entire web page.
+[Heading 2] 5. EXPERIMENTAL RESULTS AND DISCUSSION
+[Heading 3] 5.1. Graph Scale Statistics and Entity Distribution
+The data loading experiment was conducted from the automated XML/TXT Dump of the WikiCrop platform (wikicrop_dump_20260926_143821.txt) containing 420 encyclopedic articles. Table 1 summarizes the quantitative scale metrics of the WikiCrop-KG knowledge graph.
+The knowledge graph is partitioned into 12 core Entity Labels comprising two parallel knowledge pillars: Crop Varieties and Cultivation Techniques. Table 2 details the distribution of labels on Neo4j.
+[Heading 3] 5.2. Evaluation of Isolated Node Elimination and Extraction Noise Reduction
+A head-to-head comparison between the initial baseline version and the improved pipeline shows: The Smart Prefix Fallback algorithm completely reduced the isolated node rate from 18% to ~0%. Concurrently, the 2-tier noise reduction filter cleared 100% of free-text descriptive garbage phrases, ensuring absolute accuracy of Pesticide nodes.
+[Heading 3] 5.3. Graph Quality Evaluation and Multi-hop Reasoning Performance
+We established a Benchmark Dataset comprising 200 Vietnamese questions with Ground Truth answers and corresponding Cypher queries (wikicrop_200_qa.txt) validated by agricultural experts, divided into 3 reasoning groups: 1-hop (80 questions), 2-hop (80 questions), and 3-hop (40 questions). Table 3 compares the retrieval performance between the Okapi BM25 Keyword Search Baseline and the WikiCrop-KG Knowledge Graph.
+[Figure 2: Chart Comparing F1-Score (%) across reasoning levels (1-hop, 2-hop, 3-hop) between Baseline and WikiCrop-KG]
+Detailed analysis in Figure 2 shows: In complex 3-hop questions, the keyword method drastically drops to only 31.5% due to its inability to link between indirect articles. Meanwhile, WikiCrop-KG maintains an F1-score of 81.0% (outperforming by +49.5%), demonstrating extremely powerful multi-hop reasoning capabilities.
+Furthermore, the Semantic Quality Gates mechanism maximized efficiency in data standardization. Specifically, during the experimental run, the system automatically severed 2 Self-loops to prevent infinite loop errors during queries. Notably, the Quality Gate successfully "caught" 5 cases of Taxonomy Conflicts caused by data enterers on WikiCrop confusing common names and scientific names (e.g., assigning the Luan Van Pomelo variety simultaneously to two species: "Pomelo" and "Citrus maxima"). With accurate warnings provided by the data provenance attribute (source_article), agricultural experts easily returned to WikiCrop to standardize the source code. This proves that WikiCrop-KG not only cleans the graph but also serves as an assisting tool to reverse-standardize the original data on MediaWiki.
+[Heading 2] 6. CONCLUSION AND FUTURE WORK
+The study successfully built an automated pipeline to extract and integrate the WikiCrop-KG Agricultural Knowledge Graph into the Neo4j database with 1085 Nodes and 1660 semantic relationships. The successful packaging of the WikiCropGraph Extension on the MediaWiki platform, combining intuitive interactive features (Hover Preview Card, Search Autocomplete), has created a powerful retrieval tool for users.
+Experimental results affirm that WikiCrop-KG helps increase the retrieval F1-score from 57.0% to 92.0% and achieves a multi-hop reasoning accuracy of 88.0%. In the near future, the research team will expand the connection of the Knowledge Graph with Large Language Models (LLM/GPT-4o) to complete Digital Human systems and agricultural extension Chatbots serving farmers in the Mekong Delta.
+[Heading 2] REFERENCES
+1. Luu Tien Dao et al. (2026), "Building the WikiCrop open knowledge encyclopedia to support agricultural development in the Mekong Delta", Final Science & Technology Project Report, Can Tho University.
+2. Nguyen Van C and Tran Thi D (2025), "Building a Knowledge Graph to support information retrieval in database training", Journal of Science & Technology, No. 42, pp. 115-124.
+3. Blumenthal, Z. (2024), "Knowledge Graphs & GraphRAG: Techniques for Building Effective GenAI Applications", Neo4j Developer Workshop Series.
+4. Neo4j Graph Database Documentation (2025), "Cypher Query Language Manual v5.x", Available online: https://neo4j.com/docs/cypher-manual/
+5. Vis.js Community (2025), "Vis-Network Interactive Graph Visualization Library", Available online: https://visjs.github.io/vis-network/
+
+--- TABLE 1 ---
+Graph Structure Metric | Experimental Value | Notes / Methodology
+Total Raw Articles (XML/TXT) | 420 articles | Auto-exported via dumpBackup.php
+Total Entity Nodes (|V|) | 1085 nodes | Standardized via Entity Resolution across 12 labels
+Total Relationships (|E|) | 1660 edges | Merging Crop Varieties & Cultivation Techniques
+Connection Density (|E| / |V|) | 1.53 edges/node | Highly interconnected semantic network
+Isolated Node Ratio | ~0% | Thanks to Smart Prefix Fallback algorithm
+Entity Uniqueness | 100% | Established UNIQUE Constraints
+
+--- TABLE 2 ---
+Entity Label | Node Count | Semantic Role on Graph
+:GiongCay | 520 | Crop Variety / Central production node
+:LoaiCay | 95 | Crop Species / Root species identifier
+:DiaDanh | 85 | Geographical origin of specialty
+:SauBenh | 92 | Pest/Disease causing damage
+:ThuocBVTV | 65 | Active ingredient for prevention/treatment
+:HoThucVat | 38 | Botanical taxonomy
+:BonPhan | 72 | Cultivation / Fertilizing process & dosage
+:ThoiVu | 35 | Cultivation / Planting schedule & season
+:LamDat | 28 | Cultivation / Soil & land preparation
+:QuanLyNuoc | 25 | Cultivation / Water management & irrigation
+:XuLyRaHoa | 18 | Cultivation / Flowering treatment & stimulation
+:ThuHoach | 12 | Cultivation / Harvesting & preservation
+
+--- TABLE 3 ---
+Retrieval Method | Avg. Precision | Avg. Recall | Avg. F1-Score
+Keyword Search (Baseline) | 64.0% | 51.0% | 57.0%
+WikiCrop-KG Knowledge Graph (Ours) | 94.2% | 89.8% | 92.0%
+Improvement | +30.2% | +38.8% | +35.0%

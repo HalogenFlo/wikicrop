@@ -1,0 +1,222 @@
+"""Sinh vector nhúng cục bộ cho :DoanVanBan (hỗ trợ model ngữ nghĩa tiếng Việt via transformers và hashing fallback)."""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import re
+import sys
+import unicodedata
+from collections.abc import Callable
+from typing import Any
+
+
+def deterministic_local_embedding(text: str, dim: int = 384, *, nonzero_fallback: bool = False) -> list[float]:
+    """Tạo vector nhúng hashing n-gram chuẩn L2 (nhanh, offline, dùng cho test & fallback)."""
+    vec = [0.0] * dim
+    raw_txt = (text or "").strip()
+    norm_txt = re.sub(r"[^\w\s]", " ", (text or "").lower(), flags=re.UNICODE)
+    norm_txt = re.sub(r"\s+", " ", norm_txt).strip()
+    if not norm_txt and not nonzero_fallback:
+        return vec
+    fallback_tokens = [t for t in norm_txt.split(" ") if t] if norm_txt else ([ch for ch in raw_txt if not ch.isspace()] or ["__empty__"])
+    stopwords = {"la", "gi", "cua", "va", "cac", "nhung", "co", "duoc", "khong", "cho", "voi", "tren", "tai", "khi", "de", "ve", "nhu", "the", "nao", "bao", "nhieu", "cay", "can", "nen", "hay", "hoac", "bang", "tu", "den", "mot", "duoi", "sau", "truoc"}
+    accented_stopwords = {
+        "\u006c\u00e0", "\u0067\u00ec", "\u0063\u1ee7\u0061", "\u0076\u00e0", "\u0063\u00e1\u0063", "\u006e\u0068\u1eef\u006e\u0067", "\u0063\u00f3", "\u0111\u01b0\u1ee3\u0063", "\u006b\u0068\u00f4\u006e\u0067", "\u0074\u0072\u006f\u006e\u0067",
+        "\u0063\u0068\u006f", "\u0076\u1edb\u0069", "\u0074\u0072\u00ea\u006e", "\u0074\u1ea1\u0069", "\u006b\u0068\u0069", "\u0111\u1ec3", "\u0076\u1ec1", "\u006e\u0068\u01b0", "\u0074\u0068\u1ebf", "\u006e\u00e0\u006f",
+        "\u0062\u0061\u006f", "\u006e\u0068\u0069\u00ea\u0075", "\u0063\u1ea7\u006e", "\u006e\u00ea\u006e", "\u0068\u0061\u0079", "\u0068\u006f\u1eb7\u0063", "\u0062\u1eb1\u006e\u0067", "\u0074\u1eeb", "\u0111\u1ebf\u006e",
+        "\u006d\u1ed9\u0074", "\u0064\u01b0\u1edb\u0069", "\u0073\u0061\u0075", "\u0074\u0072\u01b0\u1edb\u0063",
+    }
+
+    def unaccent(token: str) -> str:
+        normalized = "".join(char for char in unicodedata.normalize("NFD", token) if not unicodedata.combining(char))
+        return normalized.replace("\u0111", "d").replace("\u0110", "d")
+
+    tokens = [
+        token
+        for token in norm_txt.split(" ")
+        if token not in accented_stopwords and (token != "\u0074\u0072\u1ed3\u006e\u0067" and unaccent(token) not in stopwords)
+    ]
+    if not tokens:
+        if not nonzero_fallback:
+            return vec
+        tokens = fallback_tokens
+    for i, tok in enumerate(tokens):
+        h1 = int.from_bytes(hashlib.blake2b(tok.encode("utf-8"), digest_size=8).digest(), "big")
+        vec[h1 % dim] += 1.0
+        if i + 1 < len(tokens):
+            bg = f"{tok} {tokens[i + 1]}"
+            h2 = int.from_bytes(hashlib.blake2b(bg.encode("utf-8"), digest_size=8).digest(), "big")
+            vec[h2 % dim] += 0.7
+    norm = math.sqrt(sum(v * v for v in vec))
+    if norm <= 0.0:
+        if nonzero_fallback and dim > 0:
+            vec[0] = 1.0
+        norm = 1.0
+    return [round(v / norm, 6) for v in vec]
+
+
+class LocalTransformersEmbedder:
+    """Bộ nhúng ngữ nghĩa chạy 100% cục bộ bằng PyTorch + HuggingFace Transformers (0 API key)."""
+
+    def __init__(
+        self,
+        model_name: str = "intfloat/multilingual-e5-small",
+        *,
+        local_files_only: bool = False,
+        device: str | None = None,
+        tokenizer: Any = None,
+        model: Any = None,
+    ) -> None:
+        self.model_name = model_name
+        self.is_e5 = "e5" in model_name.lower()
+
+        import torch
+
+        self._torch = torch
+        if device is None:
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.device = device
+
+        if tokenizer is not None and model is not None:
+            self.tokenizer = tokenizer
+            self.model = model
+        else:
+            from transformers import AutoModel, AutoTokenizer
+
+            self.tokenizer = AutoTokenizer.from_pretrained(model_name, local_files_only=local_files_only)
+            self.model = AutoModel.from_pretrained(model_name, local_files_only=local_files_only)
+
+        if hasattr(self.model, "to"):
+            self.model.to(self.device)
+        if hasattr(self.model, "eval"):
+            self.model.eval()
+        self.dim = int(getattr(getattr(self.model, "config", None), "hidden_size", 384))
+
+    def _encode(self, texts: list[str], *, batch_size: int = 64) -> list[list[float]]:
+        if not texts:
+            return []
+        torch = self._torch
+        out_vecs: list[list[float]] = []
+        for i in range(0, len(texts), batch_size):
+            batch = texts[i : i + batch_size]
+            encoded = self.tokenizer(
+                batch,
+                padding=True,
+                truncation=True,
+                max_length=512,
+                return_tensors="pt",
+            )
+            encoded_dev = {k: v.to(self.device) for k, v in encoded.items()}
+            with torch.no_grad():
+                outputs = self.model(**encoded_dev)
+                token_emb = outputs.last_hidden_state
+                mask = encoded_dev["attention_mask"].unsqueeze(-1).expand(token_emb.size()).float()
+                summed = torch.sum(token_emb * mask, dim=1)
+                counts = torch.clamp(mask.sum(dim=1), min=1e-9)
+                pooled = summed / counts
+                normalized = torch.nn.functional.normalize(pooled, p=2, dim=1)
+            for row in normalized.cpu().tolist():
+                out_vecs.append([round(float(x), 6) for x in row])
+        return out_vecs
+
+    def embed_passages(self, texts: list[str], *, batch_size: int = 64) -> list[list[float]]:
+        """Nhúng các đoạn :DoanVanBan (tự thêm tiền tố 'passage: ' cho họ E5)."""
+        prepped = [f"passage: {t}" if self.is_e5 else t for t in texts]
+        return self._encode(prepped, batch_size=batch_size)
+
+    def embed_query(self, query: str) -> list[float]:
+        """Nhúng câu truy vấn tìm kiếm vector Neo4j (tự thêm tiền tố 'query: ' cho họ E5)."""
+        text = f"query: {query}" if self.is_e5 else query
+        vecs = self._encode([text], batch_size=1)
+        return vecs[0] if vecs else [0.0] * self.dim
+
+
+def build_passage_embedder(
+    backend: str = "auto",
+    model_name: str | None = None,
+    dim: int | None = None,
+) -> tuple[Callable[[list[str]], list[list[float]]], str, int]:
+    """
+    Khởi tạo bộ nhúng hàng loạt cho :DoanVanBan.
+    Trả về (embed_batch_fn, backend_used, actual_dim).
+    """
+    target_dim = int(dim or 384)
+    mdl = model_name or "intfloat/multilingual-e5-small"
+    mode = (backend or "auto").strip().lower()
+
+    if mode == "hash":
+        return (lambda texts: [deterministic_local_embedding(t, target_dim, nonzero_fallback=True) for t in texts]), "hash", target_dim
+
+    if mode == "transformers":
+        last_exc: Exception | None = None
+        embedder = None
+        for local_only in (True, False):
+            try:
+                embedder = LocalTransformersEmbedder(mdl, local_files_only=local_only)
+                break
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                last_exc = exc
+        if embedder is None:
+            raise RuntimeError(
+                f"Không thể tải model embedding '{mdl}' qua transformers ({last_exc}). "
+                "Hãy kiểm tra kết nối mạng/cache HuggingFace hoặc dùng `--embed-backend hash`."
+            ) from last_exc
+        return embedder.embed_passages, f"transformers:{mdl}", embedder.dim
+
+    if mode == "auto":
+        for local_only in (True, False):
+            try:
+                embedder = LocalTransformersEmbedder(mdl, local_files_only=local_only)
+                return embedder.embed_passages, f"transformers:{mdl}", embedder.dim
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                last_exc = exc
+        print(
+            f"[CẢNH BÁO] Không tải được model ngữ nghĩa '{mdl}' ({last_exc}); "
+            "đang lùi về vector hashing cục bộ (n-gram).",
+            file=sys.stderr,
+        )
+        return (lambda texts: [deterministic_local_embedding(t, target_dim, nonzero_fallback=True) for t in texts]), "hash_fallback", target_dim
+
+    raise ValueError(f"Unsupported embedding backend: {backend}")
+
+
+def build_query_embedder(
+    backend: str = "hash",
+    model_name: str | None = None,
+    dim: int | None = None,
+) -> tuple[Callable[[str], list[float]], str]:
+    """Khởi tạo hàm nhúng câu hỏi khớp với không gian vector của index đã lưu."""
+    target_dim = int(dim or 384)
+    mdl = model_name or "intfloat/multilingual-e5-small"
+    raw_backend = (backend or "hash").strip()
+    if raw_backend.lower().startswith("transformers:"):
+        mdl = raw_backend.split(":", 1)[1].strip() or mdl
+        mode = "transformers"
+    else:
+        mode = raw_backend.lower()
+
+    if mode in {"hash", "hash_fallback"}:
+        return (lambda q: deterministic_local_embedding(q, target_dim)), mode
+
+    if mode == "transformers":
+        last_exc_q: Exception | None = None
+        for local_only in (True, False):
+            try:
+                embedder = LocalTransformersEmbedder(mdl, local_files_only=local_only)
+                return embedder.embed_query, f"transformers:{mdl}"
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                last_exc_q = exc
+        assert last_exc_q is not None
+        raise last_exc_q
+
+    if mode == "auto":
+        for local_only in (True, False):
+            try:
+                embedder = LocalTransformersEmbedder(mdl, local_files_only=local_only)
+                return embedder.embed_query, f"transformers:{mdl}"
+            except (ImportError, OSError, RuntimeError, ValueError):
+                pass
+        return (lambda q: deterministic_local_embedding(q, target_dim)), "hash_fallback"
+
+    raise ValueError(f"Unsupported query embedding backend: {backend}")

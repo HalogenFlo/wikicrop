@@ -1,0 +1,927 @@
+BỘ GIÁO DỤC VÀ ĐÀO TẠO
+ĐẠI HỌC CẦN THƠ
+BÁO CÁO TỔNG KẾT
+ĐỀ TÀI KHOA HỌC VÀ CÔNG NGHỆ CẤP CƠ SỞ
+XÂY DỰNG NỀN TẢNG BÁCH KHOA 
+TRI THỨC MỞ VỀ GIỐNG CÂY TRỒNG
+Mã số đề tài: CTCS2025-01-01
+Chủ nhiệm đề tài: TS. Trương Xuân Việt
+BỘ GIÁO DỤC VÀ ĐÀO TẠO
+ĐẠI HỌC CẦN THƠ
+BÁO CÁO TỔNG KẾT
+ĐỀ TÀI KHOA HỌC VÀ CÔNG NGHỆ CẤP CƠ SỞ
+XÂY DỰNG NỀN TẢNG BÁCH KHOA 
+TRI THỨC MỞ VỀ GIỐNG CÂY TRỒNG
+Mã số đề tài: CTCS2025-01-01
+LỜI CẢM ƠN
+Trong quá trình nghiên cứu đề tài “Xây dựng nền tảng Bách khoa tri thức mở về giống cây trồng” (là đề tài con của Chương trình nghiên cứu “Xây dựng Hệ tri thức và Tư vấn cộng đồng về giống cây trồng và canh tác phục vụ phát triển bền vững Đồng bằng sông Cửu Long”), nhóm nghiên cứu đã nhận được nhiều sự giúp đỡ, hỗ trợ nhiệt tình của các đồng nghiệp và các em sinh viên Đại học Cần Thơ để hoàn thành nghiên cứu này. 
+Với tình cảm chân thành, chúng tôi bày tỏ lòng biết ơn đối với Ban Giám đốc Đại học Cần Thơ, Lãnh đạo và đồng nghiệp đến từ Phòng Khoa học Công nghệ và Đổi mới sáng tạo, Trường Công nghệ Thông tin và Truyền thông, Trung tâm Công nghệ Phần mềm, Trường Nông nghiệp, Trung tâm Chuyển đổi số và Truyền thông đã hỗ trợ về chuyên môn và cung cấp các nguồn dữ liệu, chia sẻ các nối kết dịch vụ đến các hệ thống thông tin đang vận hành, cung cấp cơ sở hạ tầng mạng và năng lực bảo mật hệ thống.
+Bên cạnh đó, chúng tôi bày tỏ lòng biết ơn đối với các em sinh viên thực hiện luận văn, thực tập thực tế ở các chuyên ngành khác nhau đã đồng hành cùng nhóm thực hiện đề tài trong phần lớn các khâu từ thu thập và chuẩn hóa dữ liệu, phát triển các tính năng phần mềm. 
+Mặc dù đã có nhiều cố gắng trong suốt quá trình thực hiện đề tài, song có thể còn có những mặt hạn chế, thiếu sót. Chúng tôi rất mong nhận được ý kiến đóng góp và chia sẻ thêm trong tương lai từ các bạn đồng nghiệp.
+DANH SÁCH THÀNH VIÊN THAM GIA NGHIÊN CỨU ĐỀ TÀI
+MỤC LỤC
+DANH MỤC BẢNG
+Bảng 1. Một số nguồn dữ liệu mở liên quan đến nông nghiệp và cây trồng	9
+Bảng 2. Danh mục nhóm loài cây trồng trên hệ thống WikiCrop (Trang chính WikiCrop).	25
+DANH MỤC HÌNH ẢNH
+Hình 1. Kiến trúc xử lý và kết xuất nội dung trên MediaWiki.	18
+Hình 2. Kiến trúc tổng thể của bách khoa cây trồng mở WikiCrop.	19
+Hình 3. Giao diện chính của Nền tảng bách khoa tri thức mở về giống cây trồng Wikicrop.	22
+Hình 4. Bảng thông tin phân loại học về loài Lúa (Species).	26
+Hình 5. Thông tin phân loại học về giống lúa ST25 (Crop variety), thuộc loài Lúa (Species).	27
+Hình 6. Quy trình phê duyệt 2 cấp độ.	31
+Hình 7. Kết xuất kết quả tổng hợp so sánh các thuộc tính các giống lúa 
+bằng giải thuật GenAI.	35
+DANH MỤC TỪ VIẾT TẮT
+
+[Heading 1] THÔNG TIN KẾT QUẢ NGHIÊN CỨU
+1. Thông tin chung:
+- Tên đề tài: Xây dựng nền tảng Bách khoa tri thức mở về giống cây trồng.
+- Mã số: CTCS2025-01-01
+- Chủ nhiệm: TS. Trương Xuân Việt
+- Đơn vị: Trung tâm Công nghệ Phần mềm Đại học Cần Thơ, Giảng viên Trường Công nghệ Thông tin và Truyền thông - Đại học Cần Thơ.
+- Thời gian thực hiện: Tháng 08/2025 đến tháng 10/2026 (Có gia hạn).
+2. Mục tiêu đề tài:
+Tương ứng với một phần của Mục tiêu (1) trong chương trình nghiên cứu, cụ thể cung cấp một nền tảng Bách khoa tri thức mở về giống cây trồng và kỹ thuật canh tác với các tiêu chí: 
+Cung cấp thông tin đầy đủ, khoa học về giống cây trồng cho nhóm cây trồng được canh tác phổ biến tại ĐBSCL; 
+Cho phép người dùng cập nhật/chia sẻ nội dung về giống cây trồng theo cách thức tương tự Bách khoa toàn thư Wikipedia và công cụ tự động cho phép tìm kiếm và cập nhật dữ liệu từ các nguồn dữ liệu khác nhau (có kiếm chứng);
+Đề tài chịu trách nhiệm xây dựng nền tảng phần mềm, sau đó các nội dung và chức năng mở rộng trong các đề tài tiếp theo.
+3. Tính mới và sáng tạo:
+- Đóng góp phương pháp hiệu quả trong việc cung cấp hệ tri thức cây trồng và kỹ thuật canh tác chuẩn mực, góp phần chuẩn hóa thông tin trên diện rộng, phục vụ trực tiếp hoạt động sản xuất nông nghiệp trong khu vực Đồng bằng sông Cửu Long.
+- Nền tảng cũng là diễn đàn thảo luận mở, cho phép cộng đồng nghiên cứu tham gia thảo luận, chuẩn hóa các tri thức về cây trồng và kỹ thuật canh tác, thông qua đó góp phần nâng cao chất lượng nghiên cứu.
+- Đã cập nhật được 326 giống cây trồng làm tiền đề cho việc mở rộng và làm giàu thông tin trong giai đoạn tiếp theo, đặc biệt cho việc bổ sung “kỹ thuật canh tác” trong Đề tài 2.
+4. Kết quả nghiên cứu:
+Đề tài đã xây dựng nền tảng tri thức mở WikiCrop dựa trên lõi MediaWiki, giúp cấu trúc hóa dữ liệu phân cấp theo hệ thống phân loại thực vật học. Nhờ tích hợp cổng trí tuệ nhân tạo tại biên hỗ trợ LLM, nền tảng WikiLab, phân hệ phân tích dữ liệu thông minh và cơ chế kiểm duyệt đồng thuận từ Hội đồng chuyên gia, hệ thống tự động hóa nhập liệu, hỗ trợ khai phá quy luật sinh học và bảo đảm độ tin cậy thông tin. Kết quả vận hành thực tế trên 300 giống cây trồng bước đầu cho thấy tính khả thi và sự ổn định, bất biến cấu trúc, đóng góp hạ tầng số thiết thực cho nông nghiệp Đồng bằng sông Cửu Long. Ngoài ra, ứng dụng di động WikiCrop đã được phát hành, cung cấp công cụ tra cứu trực tiếp và thuận tiện cho cộng đồng ngay tại thực địa.
+5. Sản phẩm:
+- 01 Bài báo đăng trên Tạp chí Khoa học Đại học Cần Thơ.
+- 01 Nền tảng phần mềm nền web.
+- 01 Bản tin;
+- 01 Báo cáo tóm tắt;
+- 01 Video clips.
+Công bố khoa học từ kết quả nghiên cứu của đề tài, hoặc nhận xét, đánh giá của cơ sở đã áp dụng các kết quả nghiên cứu:
+6. Đóng góp về mặt kinh tế – xã hội, giáo dục và đào tạo, an ninh, quốc phòng và khả năng áp dụng của đề tài:
+6.1. Đối với phát triển kinh tế - xã hội
+Kết quả của đề tài có thể được triển khai trực tuyến như một nền tảng phục vụ cộng đồng, góp phần gia tăng sự đóng góp tri thức cho cộng động nông nghiệp cây trồng của Đại học Cần Thơ, thúc đẩy trực tiếp cho sự phát triển kinh tế nông nghiệp cho khu vực ĐBSCL.
+6.2 Đối với lĩnh vực giáo dục và đào tạo
+- Các kết quả nghiên cứu của đề tài có thể được sử dụng trong công tác giảng dạy cho sinh viên các ngành Khoa học máy tính, Hệ thống thông tin, Công nghệ phần mềm.
+- Đóng góp phương pháp hiệu quả trong việc cung cấp hệ tri thức cây trồng và kỹ thuật canh tác chuẩn mực, góp phần chuẩn hóa thông tin trên diện rộng, phục vụ trực tiếp hoạt động sản xuất nông nghiệp trong khu vực ĐBSCL.
+- Nền tảng cũng là diễn đàn thảo luận mở, cho phép cộng đồng nghiên cứu tham gia thảo luận, chuẩn hóa các tri thức về cây trồng và kỹ thuật canh tác, thông qua đó góp phần nâng cao chất lượng nghiên cứu.
+- Hệ tri thức có thể trở thành học liệu có chất lượng cho sinh viên ngành nông nghiệp cây trồng.
+6.3. Đối với lĩnh vực khoa học và công nghệ có liên quan
+Các kết quả nghiên cứu không chỉ góp phần nâng cao năng lực chuyên môn của đội ngũ cán bộ thực hiện đề tài về phân loại học, thực thể học, phân tích dữ liệu và trí tuệ nhân tạo, mà quan trọng hơn, còn đóng góp một hạ tầng tri thức mở chuẩn hóa cho toàn hệ sinh thái nông nghiệp. Nền tảng cung cấp công cụ tra cứu, chia sẻ dữ liệu thực vật học tin cậy cho cộng đồng nghiên cứu, cán bộ khuyến nông, doanh nghiệp giống cây trồng và người nông dân tại thực địa; từ đó thúc đẩy quá trình chuyển đổi số, hỗ trợ ra quyết định thông minh và nâng cao hiệu quả sản xuất nông nghiệp bền vững.
+6.4. Đối với tổ chức chủ trì và các cơ sở ứng dụng kết quả nghiên cứu
+- Các tri thức đúc kết từ nghiên cứu cũng có thể xem như là nguồn tri thức mở có uy tín, đóng góp cho cộng đồng sản xuất nông nghiệp và học thuật, không chỉ ở khu vực ĐBSCL mà còn ở phạm vi rộng lớn hơn.
+- Nền tảng được phát triển theo hướng có thể cập nhật mở rộng sang các nhóm tri thức khác, chẳng hạn vật nuôi, thủy sản,… do vậy có thể trở thành cơ sở dữ liệu nền cho nhiều hệ tri thức khác nhau trong tương lai.
+Hiệu quả, phương thức chuyển giao kết quả nghiên cứu và khả năng áp dụng:
+Kết quả của đề tài có thể được triển khai trực tuyến như một nền tảng bách khoa mở phục vụ cộng đồng, cung cấp hệ tri thức chuẩn mực về cây trồng và hỗ trợ đắc lực cho các quyết định sản xuất nông nghiệp tại ĐBSCL. Bên cạnh đó, kiến trúc của hệ thống được thiết kế với độ linh hoạt cao, cho phép dễ dàng mở rộng ứng dụng sang các lĩnh vực khác như chăn nuôi hay thủy sản, từ đó tạo cơ sở dữ liệu nền tảng cho nhiều hệ sinh thái tri thức đa ngành trong tương lai.
+Hệ thống đã được cài đặt trên máy chủ tại Trung tâm Chuyển đổi số và Truyền thông - Đại học Cần Thơ tại địa chỉ http://wikicrop.ctu.edu.vn:8080/. Hệ thống thử nghiệm chạy tại trang https://wikicrop.lab.io.vn/.
+INFORMATION ON RESEARCH RESULTS
+General information:
+- Project title: Development of an Open Knowledge Encyclopedia Platform for Crop Varieties
+- Code number: CTCS2025-01-01
+- Coordinator: Dr. Truong Xuan Viet
+- Implementing institution: Cantho University Software Center - Can Tho University
+- Duration: August 2025 to October 2026 (Extended)
+2. Objective(s):
+Corresponding to a portion of Objective (1) in the research program—specifically, providing an Open Knowledge Encyclopedia platform on crop varieties and cultivation techniques—the following criteria are established:
+Comprehensive and Scientific Information: Deliver complete, scientifically backed details on crop varieties widely cultivated in the Mekong Delta (ĐBSCL).
+Crowdsourced & Automated Data Updating: Allow users to update and share crop variety content in a manner similar to Wikipedia, supported by automated tools to search for and retrieve verified data from diverse sources.
+This project is responsible for building the core software platform, after which content and extended features will be expanded in subsequent projects.
+3. Research results:
+WikiCrop (wikicrop.ctu.edu.vn) is a pioneering open knowledge encyclopedia platform dedicated to standardizing and structuring the agro-biological knowledge system in Vietnam.
+Breakthrough Solution: Establishes an internationally standardized crop database that thoroughly resolves the fragmented and unstructured nature of traditional agricultural data.
+04 Technological Pillars: MediaWiki management platform, automated knowledge extraction (Edge GenAI & MCP), experimental testing environment (Wiki Lab), and a rigorous two-tier verification mechanism.
+Value & Scope: Successfully tested on 326 crop varieties, supporting ecological and climate-resilient agriculture in the Mekong Delta, with full capability for nationwide scaling.
+4. Products:
+- 01 journal article published in the Can Tho University Journal of Science (in Vietnamese).
+- 01 integrated software tool;
+- 01 newsletter;
+- 01 executive summary report;
+- 01 video clip.
+5. Effects, technology transfer means and applicability:
+The system is deployed on a server hosted at the Center for Digital Transformation and Communications, Can Tho University, and is accessible at WikiCrop Platform.
+
+[Heading 1] PHẦN I. MỞ ĐẦU
+
+[Heading 2] TỔNG QUAN TÌNH HÌNH NGHIÊN CỨU TRONG VÀ NGOÀI NƯỚC
+
+[Heading 3] Ngoài nước
+Trong thực tế, nhiều quốc gia đã áp dụng công nghệ thông tin vào quản lý nông nghiệp nói chung và quản lý quản lý nguồn gen cây trồng và vật nuôi nói riêng. Viện Nghiên cứu lúa gạo quốc tế (International Rice Research Institute - IRRI) đã xây dựng trang thông tin điện tử với tên gọi “Ngân hàng kiến thức trồng lúa” (với các phân hệ chính như sản xuất lúa gạo, sinh học cây lúa, kỹ thuật trồng lúa, quản lý dinh dưỡng, quản lý dịch hại, thu hoạch - bảo quản, kỹ thuật sản xuất hạt giống, các bài học từ xa về lúa, bác sĩ lúa và các sản phẩm từ lúa gạo. Viện Nghiên cứu lúa gạo quốc tế đã công bố cơ sở dữ liệu truy cập mở GigaDB chứa 3.000 bộ gen của các giống lúa đến từ 89 quốc gia. Do đó việc xây dựng ngân hàng thông tin giống lúa vùng ĐBSCL là vô cùng cấp bách, góp phần giúp việc ứng dụng công nghệ thông tin vào sản xuất nông nghiệp của Việt Nam tiếp cận tiến bộ khoa học kỹ thuật của thế giới. Một số nguồn dữ liệu mở liên quan đến nông nghiệp và cây trồng được hệ thống và liệt kê trong Bảng 1.
+Bảng 1. Một số nguồn dữ liệu mở liên quan đến nông nghiệp và cây trồng.
+Trong những năm gần đây, việc số hóa tri thức nông nghiệp và quản trị dữ liệu giống cây trồng đã thu hút sự quan tâm lớn của cả cộng đồng công nghệ thông tin lẫn khoa học nông nghiệp. Các hướng tiếp cận hiện tại có thể chia thành ba nhóm chính:
+Hệ thống cơ sở dữ liệu nông học truyền thống và Đồ thị tri thức (Knowledge Graphs): 
+Các cơ sở dữ liệu lớn trên thế giới như AGROVOC của Tổ chức Lương thực và Nông nghiệp Liên Hợp Quốc (FAO) hay DBpedia đã xây dựng các bộ từ vựng kiểm soát và thực thể học (ontology) để chuẩn hóa thuật ngữ nông nghiệp. Tại Việt Nam, các nghiên cứu của các viện, trường thường sử dụng cơ sở dữ liệu quan hệ (RDBMS) để lưu trữ thông tin giống.  Các hệ thống này thường mang tính một chiều, khép kín, khó đóng góp cộng đồng và thiếu tính tương tác thời gian thực. Việc truy vấn ngữ nghĩa sâu đòi hỏi tài nguyên tính toán lớn và cấu trúc dữ liệu rất phức tạp, khó tiếp cận đối với người dùng phổ thông hoặc cán bộ khuyến nông tại địa phương.  
+Các nền tảng bách khoa toàn thư mở dựa trên wiki:
+Các dự án thuộc hệ sinh thái Wikimedia (như Wikipedia hay Wikidata) là những minh chứng thành công nhất về việc xây dựng ngân hàng tri thức mở từ sự đồng thuận của cộng đồng. Bằng cách sử dụng lõi MediaWiki, hệ thống cho phép liên kết dữ liệu đa chiều.  Như đã phân tích, Wikipedia chỉ dừng lại ở việc định danh và phân loại sinh học đến cấp độ Loài (Species). Trong sản xuất nông nghiệp thực tế, các thuộc tính thương mại, kỹ thuật canh tác đặc thù và các đặc tính nông học (như tính kháng mặn, kháng sâu bệnh) chỉ xuất hiện rõ ràng ở cấp độ Giống (Crop Varieties/Cultivars). Do đó, các nền tảng wiki phổ thông chưa thể đáp ứng được nhu cầu chuyên sâu của chuỗi cung ứng nông nghiệp.  
+
+[Heading 3] Trong nước
+Tại Việt Nam, nhiều nghiên cứu chuyên sâu về giống lúa cũng được công bố, chẳng hạn nghiên cứu về các giống lúa Việt Nam của Bùi Huy Đáp (1980) [2], các nghiên cứu của Viện lúa Đồng bằng Sông Cửu Long (đặc biệt là các giống lúa lai) thường được công bố tại Tạp chí Omonrice của Viện lúa Đồng bằng Sông Cửu Long [7]. Các nghiên cứu chuyên sâu về chọn lọc giống cây trồng chống chịu mặn hoặc kháng rầy có thể tìm thấy nhiều trong các nghiên cứu đăng tải tại Tạp chí Đại học Cần Thơ [8]. Riêng Bộ Nông nghiệp và Phát triển Nông thôn cũng chủ trì xuất bản nhiều sách về giống cây trồng, tiêu biểu của sách “575 Giống cây trồng nông nghiệp mới” [9]. Riêng Viện Cây ăn quả Miền Nam thì lựa chọn cách thường xuyên công bố các bản tin, thông tin các giống cây ăn quả và các ấn phẩm chuyên môn về  kỹ thuật nông nghiệp trên trang chủ của Viện.  Có thể nói, nhu cầu về thông tin giống cây trồng và kỹ thuật canh tác liên quan là rất lớn, nhận được mối quan tâm của các cơ quan chức năng và các tổ chức chuyên môn khác nhau, tuy nhiên việc hệ thống hóa giống cây theo phân loại chuẩn mực hoặc vẫn còn thiếu hụt hoặc chưa có tính mở. Đây chính là động lực lớn của nhóm tác giả trong việc xây dựng nền tảng tri thức mở WikiCrop  dựa trên lõi MediaWiki, giúp cấu trúc hóa dữ liệu phân cấp theo hệ thống phân loại thực vật học.    
+Giống cây trồng là một yếu tố then chốt, quyết định năng suất, chất lượng và hiệu quả kinh tế của sản xuất nông nghiệp, đồng thời đóng vai trò quan trọng trong việc đảm bảo an ninh lương thực và phát triển nông nghiệp bền vững. Việc cung cấp thông tin đúng đắn về các giống cây trồng, đặc biệt là các giống mới, có năng suất cao, chất lượng tốt và khả năng chống chịu cao là một nhiệm vụ quan trọng của ngành nông nghiệp. Theo thông tin từ Bộ Nông nghiệp & Phát triển Nông thôn, trong giai đoạn 2004-2020, nông nghiệp ĐBSCL đóng góp trung bình 33,54% GDP nông nghiệp cả nước và 30% GDP chung của vùng. Mặc dù vậy thông tin về các giống cây trồng được công nhận, lưu hành, đặc tính sinh học, kỹ thuật canh tác,... thường nằm rải rác ở nhiều nguồn khác nhau như các viện nghiên cứu, trung tâm giống, sở nông nghiệp địa phương, các công ty giống cây trồng,... gây khó khăn cho người dân và nhà quản lý trong việc tìm kiếm và tổng hợp. Đây là một hạn chế cố hữu mà nền nông nghiệp ĐBSCL cần nhanh chóng khắc phục. 
+Bên cạnh đó, ảnh hưởng của biến đổi khí hậu dẫn đến các nhu cầu sâu hơn về giống cây, chẳng hạn thông tin về các giống cây trồng chịu mặn, chịu hạn, chịu ngập úng ngày càng trở nên cấp thiết do tác động nghiêm trọng của biến đổi khí hậu tại vùng. Tuy nhiên, thông tin chi tiết và dễ tiếp cận về các giống này có thể chưa đáp ứng đủ nhu cầu. Một đặc điểm quan trọng khác là tính đa dạng sinh thái và hệ thống canh tác tại ĐBSCL. ĐBSCL có nhiều tiểu vùng sinh thái khác nhau với các hệ thống canh tác đa dạng (lúa, tôm, cá, cây ăn trái,...). Thông tin về các giống cây trồng phù hợp cho từng hệ thống và điều kiện cụ thể cũng chưa được hệ thống hóa và phổ biến đầy đủ. Các nguy cơ về việc mai một các giống quý do thiếu thông tin cũng rất hiện hữu, dẫn đến việc thiếu các chương trình bảo tồn, phát triển các giống cây trồng đặc sản, bản địa có giá trị kinh tế và văn hóa của vùng.
+Lấy ví dụ về cây lúa. Đồng Bằng Sông Cửu Long (ĐBSCL) luôn được xem là vựa lúa trọng điểm của cả nước. Chỉ hơn hai thập niên gần đây, sản lượng lúa của vùng này đã được tăng gần gấp ba, từ hơn 9 triệu tấn (năm 1990) lên gần 25 triệu tấn (năm 2013), kim ngạch xuất khẩu gạo luôn chiếm khoảng 90% cả nước (Tổng cục thống kê). Tuy nhiên, “vựa lúa” này đang đứng trước nhiều khó khăn, thách thức lớn về khả năng phát triển bền vững. Trong đó, diện tích đất nông nghiệp đang dần dần bị thu hẹp do tình trạng công nghiệp hóa và đô thị hóa, cũng như các thách thức liên quan đến biến đổi khí hậu, hiệu quả kinh tế thấp, khó kiểm soát quá trình chuyển đổi cây trồng, vv … Trường Đại học Cần Thơ từ năm 1976 đến nay đã sưu tập và lưu giữ hầu hết các giống lúa mùa cổ truyền của vùng ĐBSCL. Số lượng cụ thể là hơn 1.900 mẫu. Tuy cơ sở dữ liệu về những giống lúa này đã được số hóa trên phần mềm Excel và/hoặc lưu trữ “giấy hoá” nên chưa khai thác, truy xuất các dữ liệu nhanh chóng, chính xác cũng như nhiều người tiếp cận được cơ sở dữ liệu này qua hệ thống Internet đã phổ biến hiện nay. Trước đây, đề tài nghiên cứu cơ sở “Xây dựng ngân hàng thông tin giống lúa vùng Đồng Bằng Sông Cửu Long” (Chủ nhiệm: TS. Lưu Tiến Đạo) hướng đến mục đích số hóa cơ sở dữ liệu hoàn chỉnh về tất cả các giống lúa của ĐBSCL hiện đang được bảo quản tại Viện Nghiên cứu và Phát triển ĐBSCL thuộc Trường Đại học Cần Thơ [1], tuy nhiên nghiên cứu này cũng vướng phải ba hạn chế: (1) Dữ liệu mang tính khép kín trong các giống lúa của ngân hàng, thiếu các giống lúa được ưa chuộng trên thị trường, (2) Nghiên cứu chỉ tập trung duy nhất vào cây lúa, thiếu các loại cây trồng khác, và (3) Hệ thống cũng chỉ mang tính cung cấp thông tin một chiều và hiện tại cũng dừng ở mức nghiên cứu, chưa đưa vào ứng dụng thực tiễn.
+Vấn đề đặt ra cấp bách là cần có một nền tảng thông tin tin cậy về cây trồng, kỹ thuật canh tác và các hỗ trợ tư vấn thông minh, nhằm đem lại độ tin cậy, tính định hướng và khả năng kết nối các bên liên quan. Đề tài này hướng đến xây dựng nền tảng cho phép quản lý CSDL về giống cây trồng, được tổ chức theo các hệ thống và phân loại học quốc tế và quốc gia. Trên thực tế, hệ thống Wikipedia [4] thường chỉ quan tâm đến cấp loài (species) nhưng không cung cấp thông tin về giống (varieties), trong khi đây mới chính là thông tin quan trọng nhất mà nhà sản xuất và tiêu thụ nông sản quan tâm. Lấy ví dụ trường hợp cây Ngô (Maize), thông tin tìm được trên Wikipedia được tìm thấy tại https://en.wikipedia.org/wiki/Maize, cũng chỉ dừng lại thông tin chi tiết đến mức loài. Có thể nói, ngay cả khi nguồn thông tin Internet cực kỳ phong phú, việc tìm kiếm thông tin về giống lúa thông qua các công cụ tìm kiếm (hoặc GenAI) cũng không đáng tin cậy, phần nhiều trong số đó là thông tin mang tính chất quảng bá, rất ít giá trị khoa học. Đây rõ ràng là khiếm khuyết lớn đối với nền kinh tế nông nghiệp không chỉ ở Khu vực ĐBSCL mà của cả nền nông nghiệp Việt Nam. Tuy nhiên, nghiên cứu không hướng tới việc xây dựng CSDL cho tất cả các giống cây trồng của ngành nông nghiệp (vì nội dung này quá rộng lớn) mà chỉ tập trung vào các nội dung: (1) Các giống cây trồng đang phục vụ thiết thực cho nền kinh tế nông nghiệp trong giai đoạn hiện tại, và (2) Các nhóm cây trồng quý hiếm cần bảo tồn (Chẳng hạn Danh mục nguồn gen cây trồng quý hiếm cần bảo tồn được ban hành theo Quyết định ngày 80/2005/QĐ-BNN của ngày 05  tháng 12  năm 2005 của Bộ Nông nghiệp và Phát triển Nông thôn [5]).
+
+[Heading 2] TÍNH CẤP THIẾT CỦA ĐỀ TÀI
+Nông nghiệp là một ngành sản xuất lớn, bao gồm nhiều chuyên ngành: trồng trọt, chăn nuôi, sơ chế nông sản; theo nghĩa rộng, còn bao gồm cả lâm nghiệp, thủy sản. Quy hoạch vùng đồng bằng sông Cửu Long thời kỳ 2021 - 2030, tầm nhìn đến năm 2050 [6] (Theo Quyết định số 287/QĐ-TTg của Thủ tướng Chính phủ) định ra định hướng “Đẩy mạnh nghiên cứu ứng dụng khoa học công nghệ trong các lĩnh vực: giống, thức ăn và chế biến; tăng cường canh tác bền vững bảo vệ môi trường, đảm bảo an toàn thực phẩm” (Mục III.1.g). Theo đó, Kế hoạch thực hiện Quy hoạch vùng đồng bằng sông Cửu Long thời kỳ 2021 - 2030, tầm nhìn đến năm 2050 [7] (Thực hiện theo Quyết định số 816/QĐ-TTg của Thủ tướng Chính phủ) đề xuất một trong những nội dung trong tâm đầu tiên là “Phát triển kinh tế nông nghiệp giá trị cao, hiệu quả cao”, cụ thể là chuyển đổi sản xuất, đặc biệt là hỗ trợ người dân trồng lúa 3 vụ chuyển đổi sang các loại cây trồng có giá trị và hiệu quả kinh tế cao khác. Việc xây dựng các kho tri thức mở về giống cây trồng có giám sát, kiểm chứng về nội dung đóng vai trò rất quan trọng trong việc phát triển kinh tế - xã hội của đất nước. Tùy thuộc mục tiêu chuyên ngành và cách thức thu thập dữ liệu, nhiều hệ thống CSDL chuyên ngành được xây dựng và đóng góp thiết thực vào sự phát triển chung của cộng đồng.  
+Tóm lại, vấn đề bài toán về thiếu hụt dữ liệu ngành nông nghiệp tại Đồng bằng Sông Cửu Long đã trở nên cấp thiết, đã đến lúc phải có cách tiếp cận khoa học và hệ thống về vấn đề dữ liệu nông nghiệp, trước mắt là dữ liệu về giống cây trồng (Được quan tâm trong Đề tài 1) và các kỹ thuật canh tác liên quan (Được quan tâm trong Đề tài 2). Đề tài 1 tập trung vào việc xây dựng nền tảng Bách khoa tri thức mở về giống cây trồng (tiếp cận Wiki), thông qua đó làm cơ sở bổ sung các nguồn dữ liệu khác, cũng như cung cấp thêm các cơ chế phân tích dữ liệu thông minh và nối kết cộng đồng trong các đề tài còn lại của chương trình.
+
+[Heading 2] THÔNG TIN CHUNG VỀ ĐỀ TÀI NGHIÊN CỨU
+
+[Heading 3] Mục tiêu nghiên cứu
+
+[Heading 4] Mục tiêu chương trình
+Chương trình nghiên cứu "Xây dựng Hệ tri thức và Tư vấn cộng đồng về giống cây trồng và canh tác phục vụ phát triển bền vững Đồng bằng sông Cửu Long" có các mục tiêu sau:
+(1) Cung cấp một nền tảng Bách khoa tri thức mở về giống cây trồng và kỹ thuật canh tác với các tiêu chí: Cung cấp thông tin đầy đủ, khoa học về giống cây trồng và kỹ thuật canh tác cho nhóm cây trồng được canh tác phổ biến tại ĐBSCL; Cho phép người dùng cập nhật/chia sẻ nội dung về giống cây trồng, kỹ thuật canh tác theo cách thức tương tự Bách khoa toàn thư Wikipedia; Có cơ chế tìm kiếm và cập nhật dữ liệu tự động từ các nguồn dữ liệu khác nhau trên Internet nhằm không ngừng nâng cao quy mô và nguồn tri thức cho hệ thống; Có cơ chế kiểm duyệt tự động và thủ công (Dựa trên nhóm các nhà khoa học có uy tín) và tìm kiếm dữ liệu (tìm kiếm ngữ nghĩa).
+(2) Hỗ trợ phân tích dữ liệu thông minh dựa trên các giải thuật máy học (Sử dụng nền tảng JupyterLab), với các tiêu chí: Cho phép phân tích nguồn dữ liệu có trên nền tảng Bách khoa tri thức mở, sau đó hình thành tri thức mới; Có cơ chế cập nhật tri thức mới được sinh ra trở lại Bách khoa tri thức mở, trở thành nguồn dữ liệu đặc thù riêng có của hệ thống; Có công cụ hỗ trợ các nhà khoa học phát triển engine mới cho hệ thống.
+(3) Hỗ trợ hệ thống khuyến nông ảo (Tư vấn ảo), có khả năng trả lời tự động các câu hỏi về giống cây trồng và kỹ thuật canh tác.
+(4) Hỗ trợ quản trị người dùng (cá nhân, doanh nghiệp, tổ chức) với các chức năng: Đăng ký thành viên; Phân quyền tương tác; Đóng góp tri thức; Tài trợ (Donate); Thảo luận trên diễn đàn; Tư vấn trực tuyến.
+
+[Heading 4] Mục tiêu đề tài
+Mục tiêu đề tài “Xây dựng hệ thống phân tích dữ liệu thông minh dựa trên các giải thuật máy học” tương ứng với một phần của Mục tiêu (2) trong chương trình nghiên cứu, cụ thể là hỗ trợ phân tích dữ liệu thông minh dựa trên các giải thuật máy học (sử dụng nền tảng JupyterLab), với các tiêu chí: 
+(i) Cho phép phân tích nguồn dữ liệu có trên nền tảng Bách khoa tri thức mở, sau đó hình thành tri thức mới; 
+(ii) Có cơ chế cập nhật tri thức mới được sinh ra trở lại Bách khoa tri thức mở, trở thành nguồn dữ liệu đặc thù riêng có của hệ thống; 
+(iii) Có công cụ hỗ trợ các nhà khoa học phát triển engine mới cho hệ thống.
+
+[Heading 2] ĐỐI TƯỢNG VÀ PHẠM VI NGHIÊN CỨU
+Nghiên cứu tập trung vào đối tượng chính là mô hình kiến trúc Bách khoa tri thức mở và cơ sở dữ liệu phân loại học (Taxonomy) về giống cây trồng, cùng các phương pháp tự động hóa trích xuất tri thức từ dữ liệu phi cấu trúc thông qua tác tử trí tuệ nhân tạo (GenAI/LLM), giao thức MCP, hệ thống kiểm duyệt hai cấp độ và các giải thuật máy học. Về phạm vi nghiên cứu, đề tài tập trung vào tập dữ liệu thực nghiệm bao gồm 326 giống cây trồng được gieo trồng phổ biến hoặc thuộc danh mục nguồn gen bảo tồn tại khu vực Đồng bằng sông Cửu Long (ĐBSCL) và Việt Nam, được chuẩn hóa và phân loại theo 13 nhóm giống cây trồng theo các cơ sở phân loại học quốc tế. Không gian thuộc tính nghiên cứu được giới hạn trong các nhóm thông tin phân loại học, đặc tính sinh trưởng, hình thái, năng suất - chất lượng nông sản và khả năng chống chịu sinh thái/dịch bệnh, phục vụ xây dựng hạ tầng số tại địa chỉ hệ thống https://wikicrop.ctu.edu.vn (thử nghiệm tại https://wikicrop.lab.io.vn).
+
+[Heading 2] CÁCH TIẾP CẬN VÀ PHƯƠNG PHÁP NGHIÊN CỨU
+
+[Heading 3] Cách tiếp cận
+Đề tài sử dụng cách tiếp cận nghiên cứu lý thuyết các vấn đề có liên quan, tiến hành thử nghiệm kiểm chứng trong các điều kiện xác định và triển khai ứng dụng thực tiễn.
+
+[Heading 3] Phương pháp nghiên cứu
+Các phương pháp sau đây được sử dụng trong quá trình nghiên cứu: khảo sát, phân tích, thiết kế, xây dựng kiến trúc, thử nghiệm.
+
+[Heading 2] Nội dung nghiên cứu
+Nội dung 1: Xây dựng CSDL phân loại học (Taxonomy) về giống cây trồng cho nhóm cây trồng được canh tác phổ biến tại ĐBSCL.
+Nội dung 2:  Xây dựng nền tảng cập nhật/chia sẻ nội dung về giống cây trồng theo cách thức tương tự Bách khoa toàn thư Wikipedia. Dữ liệu đòi hỏi phải đảm bào tính chuyên môn sâu, có kiểm định và hữu ích cho ngành nông nghiệp trồng trọt.
+Nội dung 3:  Xây dựng công cụ thu thập dữ liệu (web crawling) và cập nhật tự động (có kiểm duyệt) từ các nguồn dữ liệu khác nhau trên Internet nhằm không ngừng nâng cao quy mô và nguồn tri thức cho hệ thống.
+
+[Heading 2] PHẠM VI ÁP DỤNG
+Kết quả và các sản phẩm công nghệ của đề tài được thiết kế theo kiến trúc phân lớp, có tính ứng dụng linh hoạt nhằm phục vụ đa dạng các nhu cầu từ nghiên cứu chuyên sâu đến tra cứu thực tiễn. Cụ thể, hệ thống hướng tới hai nhóm đối tượng sử dụng chính:
+i) Nhóm chuyên gia (Các nhà nghiên cứu, nhà khoa học dữ liệu nông nghiệp): Phạm vi ứng dụng tập trung vào không gian môi trường điện toán đám mây và các công cụ khai phá dữ liệu trực quan (không cần viết mã). Nhóm đối tượng này được cung cấp hạ tầng kỹ thuật chuyên sâu để có thể truy xuất, thao tác trực tiếp trên các tập dữ liệu gốc, phát triển và huấn luyện các mô hình học máy, từ đó chủ động phát hiện các quy luật mới và đóng góp ngược tri thức vào hệ thống.
+ii) Nhóm đại chúng (Người nông dân, cán bộ khuyến nông, sinh viên và những người quan tâm đến nông nghiệp): Phạm vi ứng dụng tập trung vào không gian bách khoa toàn thư mở. Thông qua các công nghệ tổng hợp và sinh văn bản (như kiến trúc RAG), nhóm người dùng phổ thông có thể dễ dàng tra cứu, đọc hiểu và tiếp cận các kiến thức, kỹ thuật canh tác đã được hệ thống chuẩn hóa, trích dẫn rõ ràng và kiểm chứng khoa học.
+
+[Heading 2] BỐ CỤC CỦA BÁO CÁO
+Báo cáo được bố cục thành ba phần lớn như sau:
+Phần I: Mở đầu.
+Phần này trình bày tổng quan tình hình nghiên cứu trong và ngoài nước về các hệ thống phân tích dữ liệu và nền tảng tri thức nông nghiệp, từ đó làm nổi bật tính cấp thiết của việc thực hiện đề tài. Tiếp theo, phần mở đầu xác định rõ các thông tin chung bao gồm mục tiêu (mục tiêu chương trình và mục tiêu đề tài), đối tượng và phạm vi nghiên cứu. Cuối cùng, phần này trình bày cách tiếp cận, các phương pháp nghiên cứu được sử dụng và liệt kê các nội dung nghiên cứu cốt lõi.
+Phần II: Kết quả nghiên cứu và thảo luận.
+Cơ sở lý thuyết: Cung cấp các nền tảng lý thuyết quan trọng như đặc trưng của nguồn dữ liệu nông nghiệp và các cấp độ phân tích dữ liệu. Chương này cũng làm rõ cơ sở của các thuật toán máy học, mô hình Con người trong vòng lặp (Human-in-the-Loop), xử lý ngôn ngữ tự nhiên (NLP), kiến trúc RAG và vòng đời quản lý mô hình (MLOps).
+Phương pháp đề xuất: Trình bày kiến trúc tổng thể của hệ thống WikiCrop cùng cơ chế quản lý CSDL bán cấu trúc theo các biểu mẫu (Template) trên nền tảng MediaWiki. Đặc biệt, nhóm nghiên cứu đã tìm hiểu cơ chế phân loại giống cây trồng một cách khoa học, bổ sung biểu mẫu quản trị dữ liệu cho Giống cây, thay vì chỉ dừng lại ở cấp Loài như Wikipedia. Cơ chế cập nhật dữ liệu bán tự động dựa trên AI Agent cũng được đưa vào hệ thống nhằm gia tăng tốc độ cập nhật dữ liệu cũng như duy trì cơ chế kiểm duyệt 2 cấp độ.
+Kết quả và thảo luận: Nhóm đã hoàn thiện nền tảng WikiCrop, tích hợp môi trường WikiLab (JupyterLab) để hỗ trợ phân tích dữ liệu thông minh và Keycloak để quản trị người dùng. Bên cạnh đó, chúng tôi cũng đã đưa ra các tiêu chuẩn viết bài trên WikiCrop (Phụ lục IV) làm cơ sở để: (1) Hỗ trợ cộng đồng thực hiện việc cập nhật dữ liệu mới; và (2) Hỗ trợ Ban Thẩm định trong việc thực hiện cơ chế kiểm duyệt thông tin.
+Phần III: Kết luận và kiến nghị.
+Tóm tắt các kết quả đạt được của đề tài, khẳng định giá trị thực tiễn của nền tảng và đề xuất các hướng phát triển, mở rộng hệ thống trong tương lai.
+
+[Heading 1] PHẦN II. KẾT QUẢ NGHIÊN CỨU
+II.1. HỆ TRI THỨC BÁN CẤU TRÚC DỮ LIỆU GIỐNG CÂY TRỒNG
+Nông nghiệp là lĩnh vực có đặc thù dữ liệu phức tạp, kết hợp giữa các thông số định lượng (thời gian sinh trưởng, năng suất, ngưỡng chịu mặn) và các mô tả ngữ cảnh định tính phong phú (đặc điểm hình thái, đặc tính cơm/thịt quả, phản ứng sinh thái). Các cơ sở dữ liệu quan hệ (RDBMS) truyền thống gặp nhiều rào cản khi biểu diễn chuỗi văn bản ngữ nghĩa dài, trong khi các dạng lưu trữ phi cấu trúc lại gây khó khăn cho việc truy vấn tự động.
+Để giải quyết bài toán này, nghiên cứu áp dụng mô hình Hệ tri thức Bán cấu trúc (Semi-structured Knowledge Base) dựa trên nền tảng MediaWiki về dữ liệu giống cây trồng (phân loại kết hợp dựa trên đặc tính sinh học và mục đích nông nghiệp). Mô hình này sở hữu các ưu thế lý thuyết vượt trội:
+1. Bảo toàn ngữ cảnh ngữ nghĩa: Cho phép lưu trữ tự nhiên các mô tả văn bản nông học chuyên sâu mà không làm đứt gãy ngữ cảnh.
+2. Tính tiến hóa và tích lũy tri thức: Cơ chế quản lý phiên bản (Revision History) hỗ trợ bổ sung, mở rộng các thuộc tính mới của giống cây trồng theo thời gian mà không ảnh hưởng đến cấu trúc dữ liệu hiện hữu.
+3. Mạng lưới liên kết ngữ nghĩa đa chiều: Sử dụng cơ chế siêu liên kết (Hyperlink) và hệ thống Thể loại (Category) để biểu diễn các mối quan hệ phân loại học (Họ - Chi - Loài - Giống) và quan hệ sinh thái vùng miền.
+II.2. KIẾN TRÚC PHÂN LỚP: DỮ LIỆU – MẪU TRÌNH BÀY (DECOUPLED DATA-TEMPLATE ARCHITECTURE)
+Nhằm đảm bảo tính chuẩn hóa dữ liệu nhưng vẫn duy trì sự linh hoạt trong hiển thị, hệ thống triển khai Kiến trúc phân lớp Dữ liệu – Mẫu trình bày (Decoupled Data-Template Architecture). Kiến trúc này chia tách hệ thống tri thức thành hai tầng độc lập:
+Tầng Dữ liệu (Data Layer): Dữ liệu thuộc tính của từng giống cây trồng được đóng gói trực tiếp thành các cặp Thực thể – Thuộc tính (Key-Value) nằm bên trong khối thẻ Wikitext chuẩn hóa (chẳng hạn khung {{Infobox_Crop}}). Dữ liệu này tồn tại dưới dạng bán cấu trúc thuần túy trong cơ sở dữ liệu.
+Tầng Mẫu trình bày (Template Layer): Giao diện và quy cách hiển thị bài viết được định nghĩa riêng biệt tại trang Bản mẫu gốc (Template:Infobox_Crop).
+Khi có yêu cầu truy vấn, bộ biên dịch (MediaWiki Parser) sẽ tự động trích xuất các giá trị từ Tầng Dữ liệu để điền vào Tầng Mẫu trình bày. Lợi ích cốt lõi của kiến trúc này là cho phép nâng cấp, tái cấu trúc giao diện hiển thị cho toàn bộ hàng ngàn bài viết về giống cây trồng trên hệ thống chỉ bằng việc chỉnh sửa duy nhất một trang Template gốc, đồng thời tạo điều kiện thuận lợi cho các thuật toán AI trích xuất chỉ mục ngữ nghĩa (Semantic Indexing).
+Hình 1. Kiến trúc xử lý và kết xuất nội dung trên MediaWiki.
+II.3. Trích xuất Tri thức bằng Tác tử AI và Giao thức Context Protocol (MCP)
+Việc thu thập tri thức nông nghiệp từ các nguồn tài liệu phi cấu trúc trên Internet đòi hỏi năng lực xử lý ngôn ngữ tự nhiên (NLP) tiên tiến. Nghiên cứu tích hợp Tác tử Trí tuệ Nhân tạo Tạo sinh tại biên (Local Edge GenAI Agent) vận hành mô hình ngôn ngữ lớn (LLM Qwen2.5) thông qua Giao thức Kết nối Ngữ cảnh Mô hình (Model Context Protocol - MCP).
+Vai trò của MCP: Giao thức MCP đóng vai trò là lớp giao tiếp chuẩn hóa, cho phép Tác tử AI kết nối linh hoạt giữa công cụ trích xuất dữ liệu thô (Web Crawler, chẳng hạn sử dụng thư viện BeautifulSoup) và giao diện lập trình ứng dụng (API) của nền tảng MediaWiki.
+Quy trình trích xuất ngữ nghĩa: Mô hình LLM tiếp nhận văn bản nông nghiệp phi cấu trúc, tự động nhận diện các thực thể nông học (Agronomic Entities) và ánh xạ chúng vào các trường thuộc tính tương ứng của khung dữ liệu cây trồng.
+II.4. KIẾN TRÚC TỔNG THỂ HỆ THỐNG WIKICROP
+Hình 2 là kiến trúc tổng thể của hệ thống WikiCrop, được phân chia thành 04 thành phần chính:
+Hình 2. Kiến trúc tổng thể của bách khoa cây trồng mở WikiCrop. 
+Hình 2 là kiến trúc tổng thể của hệ thống WikiCrop, được phân chia thành 04 thành phần chính:
+Thành phần Giao diện người dùng (User Interface): Trang chính thành phần này đóng vai trò là cổng điều phối chức năng, thiết lập cấu trúc cho toàn bộ kho dữ liệu thực vật học mở. Bốn thành phần chính yếu của thành phần này là: Web Portal, Semantic Search (Tìm kiếm ngữ nghĩa), Content Editing (Biên soạn nội dung).
+Thành phần Lõi MediaWiki [11]: MediaWiki Core cũng là nền tảng xây dựng nên Wikipedia, một hệ sinh thái tri thức mở toàn cầu vận hành dựa trên sự kết hợp giữa khoa học dữ liệu và công nghệ cộng tác phân tán. Các thành phần chính của hệ thống bao gồm: Page Rendering (Kết xuất trang theo ngôn ngữ Media Text), Authentication (Xác thực người dùng với KeyCloak), Edit History (Lịch sử phiên bản), Standard Search (Tìm kiếm mặc định).
+Thành phần Wiki Lab (Tác vụ/AI Phân tích): 
+Thành phần này là một hệ thống xử lý dữ liệu tự động, được phát triển trên môi trường Jupyter Lab và vận hành bởi các mô hình máy học khác nhau, trong đó có các mô hình ngôn ngữ lớn (LLM), trong đó Ollama (xử lý chạy cục bộ) và các nền tảng bên ngoài như Gemini hay ChatGPT (xử lý trên đám mây).
+Phân hệ này được đưa vào vận hành nhằm giải quyết triệt để hai mục tiêu chiến lược trong chu trình quản trị tri thức:
+Thứ nhất, Khai thác và chuẩn hóa tri thức ngoại biên (External Knowledge Ingestion): Wiki Lab cung cấp các công cụ và thư viện chuyên dụng giúp thu thập, phân tích và xử lý các nguồn thông tin thô, phi cấu trúc về cây trồng từ các cơ sở dữ liệu hoặc tài liệu bên ngoài. Dữ liệu sau khi được bóc tách và gò ép thành cấu trúc Botany chuẩn hóa sẽ được chuẩn bị sẵn sàng để tích hợp vào lõi WikiCrop thông qua một cơ chế kiểm duyệt nghiêm ngặt và thực hiện quy trình trích dẫn nguồn gốc tài liệu (Provenance Tracking) một cách minh bạch, học thuật.
+Thứ hai, Phân tích nội bộ và cơ chế tự học tiến hóa (Internal Analysis & Self-Learning Loop): Phân hệ cho phép thực hiện các truy vấn ngữ nghĩa sâu trực tiếp vào cơ sở dữ liệu hiện hành của WikiCrop. Bằng cách phân tích mối liên hệ giữa các thuộc tính, phát hiện các điểm đứt gãy thông tin sinh học hoặc xu hướng nông học tiềm ẩn, Wiki Lab rút trích ra các tri thức hữu ích mới. Những tri thức nâng cao này sau đó được tái cập nhật trở lại hệ thống lõi theo mô hình vòng lặp phản hồi (Feedback Loop), tạo nên một cơ chế tự học và tự tiến hóa liên tục cho ngân hàng dữ liệu WikiCrop mà không làm xáo trộn môi trường công cộng.
+Như đã đề cập về chức năng tự động hóa nhập liệu với các mô hình LLM, Wiki Lab cũng chính là thành phần hỗ trợ trực tiếp cho WikiCrop. 
+Thành phần PlantDB (Cơ sở dữ liệu Cây trồng): Thành phần này chính là mục tiêu của nghiên cứu, và đóng vai trò trái tim của toàn hệ thống. Dữ liệu cây trồng được lưu trữ chuyên sâu đến cấp độ Giống cây (sâu hơn một mức độ của Wikipedia, chỉ dừng ở mức độ Loài). Hơn nữa, dữ liệu liên quan đến kỹ thuật canh tác, các loài sâu bệnh gây hại cũng được thu thập và chia sẻ cho cộng đồng.
+II.5. KẾT QUẢ CÁC NỘI DUNG NGHIÊN CỨU CHÍNH CỦA ĐỀ TÀI
+
+[Heading 3] II.5.1. KẾT QUẢ NỘI DUNG 1: Xây dựng CSDL phân loại học (Taxonomy) về giống cây trồng và quản lý như một hệ tri thức.
+1) Phương pháp tiếp cận CSDL Phân loại học Bán cấu trúc trên nền tảng MediaWiki dựa trên đặc thù dữ liệu Nông nghiệp
+Đề tài lựa chọn xây dựng CSDL Phân loại học (Taxonomy) về giống cây trồng dưới dạng Hệ tri thức Bán cấu trúc (Semi-structured Knowledge Base) dựa trên nền tảng Bách khoa mở MediaWiki. Cách tiếp cận này áp dụng kiến trúc tách biệt Dữ liệu – Mẫu trình bày (Decoupled Data-Template Architecture), trong đó dữ liệu tri thức được đóng gói trực tiếp thành các cặp Thực thể - Thuộc tính nằm trong các khối thẻ Wikitext chuẩn hóa. Lựa chọn công nghệ này xuất phát từ việc phân tích sâu sắc các đặc thù mang tính bản chất của dữ liệu nông sinh học cây trồng:
+Sự chiếm ưu thế của dữ liệu văn bản phi cấu trúc và định tính: Khái niệm giống cây trồng (Variety/Cultivar) chứa hàm lượng rất lớn các mô tả định tính về hình thái (dạng bông, góc lá cờ, màu sắc bẹ lá), chất lượng cảm quan (độ dẻo, mùi thơm cơm, độ xốp thịt quả) và phản ứng sinh thái (khả năng chịu mặn, chịu phèn, kháng sâu bệnh hại). Nền tảng MediaWiki giúp lưu trữ và biểu diễn nguyên vẹn ngữ cảnh tri thức văn bản phong phú này mà không bị xé lẻ hay biến dạng ngữ nghĩa.
+Tính tiến hóa và tích lũy liên tục của tri thức nông nghiệp: Nông nghiệp là lĩnh vực sinh động, tri thức về giống cây trồng liên tục phát triển và bổ sung theo thời gian (xuất hiện tính kháng sâu bệnh mới, kinh nghiệm canh tác mới từ thực địa, phản ứng với biến đổi khí hậu). Nền tảng MediaWiki cung cấp cơ chế lưu trữ lịch sử phiên bản (Revision History) và cho phép mở rộng, bổ sung thuộc tính một cách tự nhiên mà không làm đứt gãy cấu trúc dữ liệu hiện hữu.
+Mạng lưới liên kết ngữ nghĩa đa chiều: Dữ liệu giống cây trồng tồn tại trong một mạng lưới liên kết phức tạp bao gồm quan hệ phả hệ (dòng lai bố mẹ), quan hệ phân loại sinh học (Họ - Chi - Loài - Giống) và quan hệ sinh thái vùng miền (thích nghi vùng ven biển, đất mặn, mô hình lúa-tôm). Nền tảng MediaWiki cung cấp cơ chế liên kết siêu văn bản (Hyperlink) và hệ thống Thể loại (Category) đa chiều, cho phép biểu diễn hoàn hảo mạng lưới tri thức này.
+Như vậy, việc ứng dụng nền tảng Bách khoa mở MediaWiki kết hợp với Infobox Template đóng vai trò là cầu nối quan trọng giúp “cấu trúc hóa” các văn bản phi cấu trúc chuyên ngành thành hệ tri thức bán cấu trúc. Giải pháp này đảm bảo tính thân thiện, dễ tra cứu đối với con người (chuyên gia, cán bộ khuyến nông, người dân), đồng thời tạo điều kiện thuận lợi cho các mô hình Trí tuệ Nhân tạo (GenAI Agent) truy vấn và trích xuất tri thức chính xác.
+Hình 3. Giao diện chính của Nền tảng bách khoa tri thức mở về giống cây trồng Wikicrop.
+Hình 3 là giao diện chính của Nền tảng bách khoa tri thức mở về giống cây trồng Wikicrop, hiện tại đã được công bố trực tuyến trên địa chỉ (địa chỉ chính thức: https://wikicrop.ctu.edu.vn:8080; địa chỉ thử nghiệm: https://wikicrop.lab.io.vn). Phần mở rộng WikiLab (dựa trên dịch vụ JupyterLab) cũng được tích hợp và sẵn sàng vận hành trên hệ thống, phục vụ cho Nội dung 3 của đề tài và các chức năng máy học được đề cấp trong Đề tài 3 của Chương trình nghiên cứu.
+2) Mô hình Kiến trúc CSDL tri thức bán cấu trúc (Semi-structured Knowledge Base Architecture)
+Hệ tri thức Taxonomy giống cây trồng trong đề tài được thiết kế dựa trên sự kết hợp giữa cấu trúc định dạng chuẩn hóa và tính mở của công nghệ Wiki. Mô hình bao gồm 3 trụ cột kiến trúc cốt lõi:
+a) Phân tầng ngữ nghĩa qua hệ thống Phân loại học thực vật kết hợp với nhu cầu ứng dụng (Category/Taxonomy)
+Hệ thống quản lý mối quan hệ phân loại học thông qua cơ chế Category/Taxonomy tự nhiên của MediaWiki. Mỗi cấp độ trong cây phân loại sinh học được đại diện bởi một thể loại tương ứng, thiết lập quan hệ phân cấp:
+Cấp Họ (Family): Ví dụ: Category:Poaceae (Họ Hòa thảo), Category:Rutaceae (Họ Cam chanh).
+Cấp Chi (Genus): Ví dụ: Category:Oryza (Chi Lúa), Category:Citrus (Chi Cam chanh).
+Cấp Loài (Species): Ví dụ: Category:Oryza sativa (Loài Lúa trồng), Category:Citrus grandis (Loài Bưởi).
+Cấp Giống/Biến thể (Variety/Cultivar): 
+Đây là đề xuất bổ sung của nhóm nghiên cứu, khi so sánh với hệ thống Wikipedia, và là điểm khác biệt quan trọng nhất của đề tài. Nguyên nhân chính là giống là trung tâm của nền kinh tế nông nghiệp, không chỉ dừng lại ở mức loài.
+b) Chuẩn hóa khung thuộc tính bằng MediaWiki (Infobox Templates và Pydantic Schema)
+Để đảm bảo tính nhất quán dữ liệu giữa các bài viết về giống cây trồng, nhóm nghiên cứu đã xây dựng bộ khuôn mẫu trình bày chuẩn Infobox_Crop. Mọi thuộc tính phân loại học, sinh học và nông học được định nghĩa nghiêm ngặt thông qua một Pydantic Schema trong mã nguồn hệ thống. Cấu trúc Schema bao gồm 5 nhóm thuộc tính cốt lõi:
+1. Thông tin phân loại học: Tên giống, tên khoa học, tên thương mại, mã số công nhận giống, nguồn gốc lai tạo, tác giả/cơ sở chọn tạo.
+2. Đặc tính sinh trưởng & nông học: Thời gian sinh trưởng (ngày), chiều cao cây (cm), góc lá cờ, độ cứng cây, khả năng đẻ nhánh, vụ mùa thích hợp.
+3. Năng suất & Chất lượng thương phẩm: Năng suất trung bình (tấn/ha), tiềm năng năng suất tối đa, chiều dài hạt gạo, tỷ lệ gạo lết, hàm lượng amylose (%), độ mềm cơm, mùi thơm.
+4. Đặc điểm hình thái: Dạng bông lúa, dạng gân lá, màu sắc bẹ lá, màu sắc hạt, độ rụng hạt.
+5. Khả năng Chống chịu Biological & Abiotic (resilience): Ngưỡng chịu mặn (‰), khả năng chịu phèn, chịu ngập, chống chịu rầy nâu, bệnh đạo ôn, bệnh bạc lá, kháng ngã đổ.
+c) Cơ chế truy vấn ngữ nghĩa Semantic Query
+Dữ liệu đóng gói trong thẻ Infobox không chỉ phục vụ hiển thị cho người dùng cuối mà còn được hệ thống trích xuất tự động thành các chỉ mục ngữ nghĩa (Semantic Indexing). Điều này cho phép thực hiện các truy vấn phức tạp như: “Tìm tất cả các giống lúa có thời gian sinh trưởng dưới 100 ngày, năng suất > 7 tấn/ha và có khả năng chịu mặn trên 4‰”.
+3) Nguồn dữ liệu giống cây trồng sau chuẩn hóa:
+Đề tài đã hoàn thành số hóa, chuẩn hóa và đóng gói thành công 326 giống cây trồng (tính đến ngày 24/10/2026). Nguồn dữ liệu đã được tích hợp vào hệ thống CSDL trên nền WikiCrop (địa chỉ chính thức: https://wikicrop.ctu.edu.vn:8080; địa chỉ thử nghiệm: https://wikicrop.lab.io.vn). Bộ dữ liệu được phân loại nghiêm ngặt theo 13 nhóm Mã Taxonomy (BT01 – BT13) chuẩn quốc tế và phù hợp với thực tiễn sản xuất nông nghiệp tại Việt Nam.
+Để đảm bảo tính hệ thống và chặt chẽ trong quản trị dữ liệu giống cây trọng, điều quan trọng và mang tính cốt lõi nhất là căn cứ khoa học của phân loại. Trên thực tế, phân loại học chưa bao giờ là một vấn đề đơn giản, và phân loại giống cây trồng cũng không phải ngoại lệ. Chẳng hạn, EOS (Earth Observation System) đề xuất giải pháp phân loại thành 06 nhóm: Thực phẩm (Food), Thức ăn gia súc (Forage), Chất xơ (Fiber), Dầu (Oil), Cây cảnh (Ornamental,) và Công nghiệp (Industrial). Tổ chức lương thực thế giới (FAO) lại đề xuất một danh mục giống cây trồng quốc tế ICC (Indicative Crop Classification phiên bản 1.0) được phân loại thành 09 nhóm:  Ngũ cốc (Cereals), Rau và dưa (Vegetables and melons), Trái cây và các loại hạt (Fruit and nuts), Cây lấy dầu (Oilseed crops), Cây củ/rễ có hàm lượng tinh bột hoặc inulin cao (Root/tuber crops with high starch or inulin content), Cây dùng làm đồ uống và gia vị (Beverage and spice crops), Cây họ đậu (Leguminous crops), Cây lấy đường (Sugar crops), Các loại cây trồng khác (Other crops). Theo Craig C. Sheaffer và Kristine M. Moncada [13], khái niệm Giống cây nông nghiệp (Agronomic crops) cũng được chia theo mục đích sử dụng thành 13 nhóm: Cây ngũ cốc  (Cereal Crops), Cây lấy hạt  (Grain Crops), Cây họ đậu  (Pulses), Cây thức ăn gia súc  (Forages), Cây lấy sợi  (Fiber Crops), Cây lấy củ và rễ  (Root and Tuber Crops), Cây che phủ đất  (Cover Crops), Cây trồng xen canh  (Companion Crops), Cây cỏ phục vụ giải trí  (Recreational Turf Crops), Cây mía đường  (Sugar Crops), Cây lấy dầu  (Oil Crops), Cây lấy hạt giàu tinh bột  (Starchy Seed Crops), Cây lấy củ và rễ giàu tinh bột  (Starchy Root and Tuber Crops). Đây là phân loại chi tiết dựa trên cả đặc tính thực vật học (Botanical) lẫn mục đích sử dụng (Use/Agronomic).
+Trong Bảng 2, chúng tôi đề xuất bám theo hệ thống Phân loại nông học dựa trên quan hệ họ hàng thực vật để sử dụng cho WikiCrop, thực chất là sự kết hợp giữa hai nhóm phân loại cơ sở: (1) Phân loại học thực vật (Botanical Classification [12]) và (2) Công năng kinh tế và Mục đích sử dụng (Agronomic / Economic Classification). Trong đó, nhóm Cây ăn quả nhiệt đới được đưa vào một phần dựa trên phân loại của ICC và vị trí địa lý vùng nhiệt đới của Việt Nam.
+Bảng 2. Danh mục nhóm loài cây trồng trên hệ thống WikiCrop (Trang chính WikiCrop).
+Cấp độ Loài (Species) – Đơn vị phân loại cơ bản của tự nhiên:
+Trong phân loại học sinh học, Loài (Species) là bậc phân loại cơ bản và là một đơn vị tự nhiên tiến hóa. Một loài tập hợp các cá thể có các đặc điểm hình thái, giải phẫu và sinh lý tương đồng, có khả năng giao phối với nhau trong tự nhiên để sinh ra thế hệ sau có khả năng sinh sản, và bị cô lập sinh sản với các nhóm sinh vật khác.
+Về tính chất, Loài mang tính ổn định tự nhiên và đại diện cho một nhánh trên cây tiến hóa sinh học. Tên loài được định danh theo danh pháp kép quốc tế (chẳng hạn, loài lúa là Oryza sativa, loài ngô là Zea mays).
+Tuy nhiên, nếu chỉ quan tâm đến cấp độ Loài, sẽ dẫn đến những hạn chế cố hữu trong nông nghiệp. Trong một loài cây có thể tồn tại hàng nghìn biến thể khác nhau với các đặc tính nông học hoàn toàn trái ngược (chẳng hạn, cùng một loài lúa nhưng có giống chịu mặn, có giống lại hoàn toàn không chịu mặn). Do đó, dừng lại ở cấp độ Loài chỉ mới giải quyết được bài toán định danh sinh học vĩ mô, chưa đáp ứng được nhu cầu thực tế của sản xuất.
+Hình 4. Bảng thông tin phân loại học về loài Lúa (Species).
+Hình 3 biết Loài Lúa (Species) chia thành hai nhánh riêng biệt Oryza glaberrima và Oryza sativa. Thông tin ở cấp độ Loài cũng được Wikipedia quản lý, và cũng được xem là cấp độ cuối cùng trong nhiều hệ thông phân loại sinh học. Tuy nhiên, như đã phân tích, thông tin này chưa đủ để phục vụ hoạt động kinh tế nông nghiệp, khi mà đơn vị quan tâm của họ là các giống cây trồng.
+Cấp độ Giống cây trồng (Crop Varieties / Cultivars) – Đơn vị cốt lõi của sản xuất và thương mại:
+Giống cây trồng (Variety/Cultivar) là một cấp phân loại dưới loài, là sản phẩm của quá trình chọn lọc tự nhiên lâu đời hoặc do con người chủ động chọn tạo, lai tạo và áp dụng công nghệ sinh học. Theo Luật Trồng trọt Việt Nam 2018 (Luật số 31/2018/QH14) [14] và tiêu chuẩn quốc tế UPOV [15], một quần thể cây trồng chỉ được công nhận là một “Giống” khi đạt được 3 tiêu chí bắt buộc (DUS) (tại Việt Nam được quy định tại Nghị định số 79/2023/NĐ-CP [16]):
+Tính khác biệt (Distinctness): Có ít nhất một đặc điểm hình thái hoặc nông học biểu hiện rõ ràng và khác biệt với các giống khác đã được biết đến.
+Tính đồng nhất (Uniformity): Các cá thể trong giống phải có sự đồng đều về các đặc tính cốt lõi, trừ những biến dị cho phép trong quá trình nhân giống.
+Tính ổn định (Stability): Các đặc tính cốt lõi đó phải giữ nguyên vẹn, không bị thay đổi sau các chu kỳ nhân giống tiếp theo.
+Về tính chất, Giống là đơn vị mang giá trị kinh tế trực tiếp. Tên giống thường là tên thương mại hoặc mã số do cơ quan chọn tạo đặt (chẳng hạn, Lúa ST25, Lúa OM18, Xoài cát Hòa Lộc).
+Hình 4 chỉ ra Giống ST25 là một biến thể của Loài (Species) Oryza sativa – một trong hai loài của cây Lúa. Đây cũng là giống lai tạo và có xuất xứ từ Sóc Trăng, Việt Nam.
+Hình 5. Thông tin phân loại học về giống lúa ST25 (Crop variety), thuộc loài Lúa (Species).
+Dựa trên các cơ sở khoa học nêu trên, các giống cây đã được cập nhật vào hệ thống theo đúng phân loại và tiêu chuẩn dữ liệu (nhưng chưa đảm bảo mọi trường dữ liệu của mọi giống đều được cập nhật đầy đủ và cần tiếp tục cập nhật liên tục theo cơ chế mở có kiểm soát). Sau đây là thống kê hiện trạng dữ liệu đã được cập nhật vào CSDL của hệ thống thử nghiệm:  
+BT01 - Nhóm Cây ngũ cốc (Cereal Crops) - 100 giống: Lúa (Oryza sativa L.) với 85 giống (ST24, ST25, OM5451, OM18, Đài Thơm 8, OM6976, OM4900, RVT, ST20, OM7347, IR50404, Nàng Thơm Chợ Đào, Huyết Rồng, Japonica DS1, Nếp CK92, Nếp Phú Tân, OMCS2000, HATRI 200, MTL250, MTL392,...); Ngô / Bắp (Zea mays L.) với 15 giống (Pacific 848, DK-888, DK9955S, HQ2000, NK7328, CP888, HN88, LVN22, Bắp tím, Bắp Nữ Hoàng Đỏ, Ngô ngọt, Ngô nếp,...).
+BT02 - Các loại kê (Millet Crops) - 0 giống: Danh mục khung cấu trúc chờ mở rộng.
+BT03 - Nhóm Cây họ đậu (Pulse Crops) - 35 giống: Đậu xanh (Vigna radiata) 17 giống (ĐX14, ĐX21, ĐX044, ĐXBĐ.08, V94-208, HL89-E3, VC 6397, VN6, NTB02,...); Đậu đen (Vigna mungo) 1 giống; Đậu tương / Đậu nành (Glycine max) 13 giống (ĐTDH.02, ĐT26, ĐT12, ĐT51, DT84, DT2001, DT2008, HL203, OMĐN 29,...); Đậu Hà Lan (Pisum sativum) 1 giống; Đậu cô ve (Phaseolus vulgaris) 3 giống.
+BT04 - Nhóm Cây dầu ăn (Edible Oilseed Crops) - 22 giống: Đậu phộng / Lạc (Arachis hypogaea) 12 giống (L14, L32, L26, L27, L18, MD7, MD9, TK10, SEN THẮT NGHỆ AN, GV10, HL25, LDH.01); Hướng dương (Helianthus annuus) 2 giống; Cải dầu / Mù tạt (Brassica spp.) 6 giống; Mè / Vừng (Sesamum indicum) 2 giống (Mè đen, Mè trắng).
+BT05 - Nhóm Cây dầu không ăn được (Non-edible Oilseed Crops) - 1 giống: Thầu dầu (Ricinus communis) 1 giống.
+BT06 - Cây lấy sợi (Fiber Crops) - 0 giống: Danh mục khung cấu trúc chờ mở rộng.
+BT07 - Nhóm Cây thức ăn chăn nuôi (Forage Crops) - 4 giống: Cỏ voi (Pennisetum purpureum) 4 giống (Cỏ Voi VA06, Cỏ Voi Xanh Thái Lan, Cỏ Voi Tím, Cỏ Voi Lùn).
+BT08 - Nhóm Cây lấy đường (Sugar Crops) - 17 giống: Mía (Saccharum officinarum) 17 giống (Mía Comus, F154, F156, ROC10, K84-200, Suphanburi 7, ROC16, ROC27, KU00-1-61, KU 60-3, VN08-270, K95-156, K93-236, K88-200, KK2, KK3, VN84-4137).
+BT09 - Nhóm Cây củ (Tuber Crops) - 31 giống: Khoai tây (Solanum tuberosum) 19 giống (Jelly, KT1, KT4, KT5, KT6, KT7, KT10, Diamant, Solara, Aladin, Eben, Marabel, Atlantic,...); Sắn / Khoai mì (Manihot esculenta) 3 giống (KM94, KM140, KM98-5); Khoai lang (Ipomoea batatas) 9 giống (Hoàng Long, KB1, KL03, KL5, KLC3, KLC15, VC6, VC7, VĐ1).
+ BT10 - Cây kích thích (Stimulate Crops) - 0 giống: Danh mục khung cấu trúc chờ mở rộng.
+ BT11 - Nhóm Cây dược liệu (Medicinal Crops) - 5 giống: Sả (Cymbopogon spp.) 5 giống (Sả chanh, Sả dịu, Sả hoa hồng, Sả Java, Sả bẹ).
+ BT12 - Nhóm Cây hương liệu (Aromatic Crops) - 13 giống: Bạc hà (Mentha arvensis) 3 giống; Hương nhu / Húng quế (Ocimum spp.) 5 giống; Cỏ hương bài (Vetiveria zizanioides) 1 giống; Quế Thanh (Cinnamomum loureiroi) 3 giống; Hồi (Illicium verum) 1 giống.
+13) BT13 - Nhóm Cây ăn quả nhiệt đới (Tropical fruit crops) - 104 giống: Chuối (7 giống), Bưởi (5 giống), Cam (3 giống), Xoài (10 giống), Mít (6 giống), Ổi (5 giống), Dừa (13 giống), Khóm/Dứa (6 giống), Chôm chôm (6 giống), Mận (9 giống), Sầu riêng (13 giống: Ri6, Monthong/Dona, Musang King, Chuồng Bò, Cái Mơn, Khổ Qua Xanh, Chín Hóa, Ruột Đỏ, 6 Hữu, Black Thorn, Chanee, Kanyao, Sầu riêng không gai), Măng cụt (3 giống), Thanh long (3 giống), Vú sữa (4 giống), Dâu da (3 giống), Gấc (1 giống), Điều (4 giống), Dưa hấu (3 giống).
+
+[Heading 3] II.6.2 KẾT QUẢ NỘI DUNG 2: Xây dựng hệ tri thức mở trên nền tảng MediaWiki với cơ chế kiểm duyệt hai cấp độ
+II.6.2.1. Triển khai Nền tảng Bách khoa Tri thức mở WikiCrop
+Nhóm nghiên cứu đã triển khai thành công hệ thống phần mềm Bách khoa tri thức mở về giống cây trồng với tên gọi WikiCrop, vận hành trực tuyến tại địa chỉ: https://wikicrop.lab.io.vn/. Hệ thống được phát triển dựa trên lõi mã nguồn mở MediaWiki, được tùy biến sâu về mặt kiến trúc và cấu trúc dữ liệu để tối ưu riêng cho lĩnh vực Nông nghiệp.
+Điểm cốt lõi trong thiết kế hệ thống WikiCrop là việc áp dụng Kiến trúc Tách biệt Dữ liệu - Mẫu trình bày (Decoupled Data-Template Architecture):
+• Tầng Dữ liệu (Data Layer): Toàn bộ tri thức về một giống cây trồng được lưu trữ dưới dạng văn bản bán cấu trúc (Wikitext) trong CSDL. Dữ liệu được cô đọng thành các cặp thuộc tính-giá trị nằm trong khối lệnh Template.
+• Tầng Mẫu trình bày (Template Layer): Giao diện hiển thị bài viết được quyết định bởi trang Template (`Template:Infobox_Crop`). Khi người dùng truy cập một trang giống cây trồng, MediaWiki Parser sẽ tự động biên dịch dữ liệu từ Data Layer và điền vào khung giao diện hiển thị của Template Layer.
+Cách thiết kế tách biệt này mang lại lợi thế vượt trội: Khi quản trị viên muốn cải tiến giao diện hiển thị, hệ thống chỉ cần chỉnh sửa duy nhất 1 trang Template gốc. Tất cả 326 trang giống cây trồng trên hệ thống sẽ tự động cập nhật giao diện mới ngay lập tức mà không cần chạm vào dữ liệu thô bên trong.
+Dưới đây là đoạn mã Wikitext chuẩn được áp dụng thống nhất trên nền tảng WikiCrop cho bài viết giống lúa ST24:
+II.6.2.2. Xây dựng Quy trình kiểm duyệt hai cấp độ (Two-tier Moderation Mechanism)
+Một trong những thách thức lớn nhất của các nền tảng Bách khoa mở (như Wikipedia) là nguy cơ rác dữ liệu, thông tin sai lệch từ người dùng công cộng. Đối với tri thức nông nghiệp - nơi thông tin sai lệch về giống hay kỹ thuật canh tác có thể gây thiệt hại kinh tế nghiêm trọng cho người nông dân - tính chính xác và tin cậy phải được đặt lên hàng đầu.
+Để đảm bảo giá trị khoa học và độ tin cậy tuyệt đối của tri thức nông nghiệp, hệ thống tích hợp mô hình Con người trong vòng lặp (Human-in-the-Loop - HITL) thông qua quy trình kiểm duyệt hai cấp độ:
+Hình 6. Quy trình kiểm duyệt 2 cấp độ.
+Cấp độ 1 - Tạo lập & Lưu vết (Pending Revision): Toàn bộ dữ liệu do cộng đồng đóng góp hoặc do AI Agent tự động trích xuất sẽ được đúc thành bài viết Wikitext và đẩy vào Hàng đợi kiểm duyệt (Staging Queue). Dữ liệu ở cấp độ này được lưu vết lịch sử nhưng chưa xuất bản ra công chúng.
+Ở cấp độ này, hệ thống mở rộng quyền đóng góp nội dung cho các đối tượng người dùng đã xác thực danh tính, bao gồm: nhà khoa học, cán bộ kỹ thuật khuyến nông, giảng viên, sinh viên ngành Nông nghiệp và Công nghệ thông tin. Khi người dùng đóng góp hoặc chỉnh sửa nội dung bài viết về một giống cây trồng, phiên bản sửa đổi này sẽ lập tức được lưu vào lịch sử hệ thống dưới dạng 'Phiên bản chờ duyệt' (Pending Revision). Phiên bản này chưa được hiển thị rộng rãi cho công chúng mà chỉ visible đối với nhóm người dùng có quyền đóng góp để cùng thảo luận, phản biện và gắn cờ (flag) đánh giá.
+Đối với cấp độ 1, chúng tôi cũng bổ sung cơ chế bán tự động với sự hỗ trợ của các công cụ AI (sẽ được trình bài chi tiết trong Phần 3.3).
+Cấp độ 2 - Thẩm định & Phê duyệt (Approved Revision): Các chuyên gia thuộc Ban Thẩm định (gồm các nhà khoa học Nông nghiệp và Quản trị tri thức) sử dụng giao diện so sánh đối chiếu (Side-by-side Diff Viewer) để kiểm tra tính chính xác của dữ liệu so với nguồn trích dẫn. Chỉ khi chuyên gia xác nhận phê duyệt, bài viết mới chính thức được chuyển sang trạng thái Approved Revision và hiển thị công khai trên hệ thống.
+Ban Thẩm định bao gồm các nhà khoa học/chuyên gia có uy tín cao về Nông nghiệp (như các giáo sư, tiến sĩ, nghiên cứu viên chuyên ngành Trồng trọt, Bảo vệ thực vật) và các Chuyên gia Quản trị tri thức CNTT. Chỉ duy nhất các thành viên Ban Chuyên môn mới sở hữu thẩm quyền phê duyệt cuối cùng (Approval/Publish). Khi Ban Chuyên môn kiểm tra, đối chiếu thông tin và nhấn nút Phê duyệt, phiên bản chỉnh sửa mới chính thức được gắn nhãn ‘Approved Revision’ và công bố công khai ra trang chủ cho toàn thể cộng đồng truy cập. Cơ chế kiểm duyệt này được học hỏi từ các quản trị Wikipedia.
+Quy trình kiểm duyệt hai cấp độ này đảm bảo cân bằng hoàn hảo giữa tính ‘Mở’ (kích thích cộng đồng đóng góp tri thức) và tính ‘Chính xác/Chuẩn mực’ (đảm bảo độ tin cậy tuyệt đối của dữ liệu khoa học).
+
+[Heading 3] II.6.3. KẾT QUẢ NỘI DUNG 3: Phát triển công cụ Web Crawling tích hợp với một GenAI Agent (chẳng hạn, Ollama) thông qua giao thức MCP
+II.6.3.1. Tính cần thiết của giải pháp thu thập tự động thay thế nhập liệu thủ công
+Trong quá trình xây dựng và phát triển kho tri thức nông nghiệp, việc phụ thuộc vào phương thức nhập liệu thủ công từ người dùng hay chuyên gia gặp phải nhiều hạn chế nghiêm trọng:
+Tốn kém thời gian và nguồn nhân lực: Tri thức về giống cây trồng, kỹ thuật canh tác và đặc tính sinh học vốn tồn tại phân tán trên hàng ngàn cổng thông tin chính thống (Bộ NN&PTNT, Viện Lúa ĐBSCL, báo chí chuyên ngành...). Việc con người tự đọc, tổng hợp và nhập liệu thủ công từng bài viết đòi hỏi nguồn nhân lực rất lớn với chi phí vận hành cao.
+Nguy cơ sai sót dữ liệu: Thao tác nhập liệu thủ công dễ phát sinh sai sót ngẫu nhiên khi nhập các số liệu kỹ thuật quan trọng (như ngưỡng chịu mặn, hàm lượng phân bón, thời gian sinh trưởng, năng suất...).
+Tốc độ cập nhật chậm: Phương pháp thủ công không thể đáp ứng kịp thời nhu cầu mở rộng quy mô dữ liệu hàng ngàn giống cây trồng cũng như cập nhật diễn biến thực tiễn từ sản xuất.
+Do đó, việc phát triển công cụ tự động thu thập (Web Crawling) và trích xuất tri thức là yêu cầu mang tính tất yếu nhằm mở rộng nhanh chóng quy mô kho tri thức, nâng cao độ chính xác và giảm thiểu tối đa chi phí vận hành hệ thống.
+Tuy vậy, đề tài hướng đến đề xuất một hướng tiếp cận trong quản trị tri thức nông nghiệp số bằng cách tích hợp mô hình ngôn ngữ lớn hoạt động tại biên với kiến trúc tách biệt giữa dữ liệu và mẫu trình bày. Thay vì phụ thuộc vào các công cụ thu thập dữ liệu web truyền thống vốn dễ phát sinh lỗi khi cấu trúc trang nguồn thay đổi (hoặc dữ liệu nguồn đa dạng, rời rạc), hệ thống khai thác khả năng hiểu ngôn ngữ tự nhiên để trích xuất thông tin ngữ nghĩa từ các nguồn tài liệu phi cấu trúc. Việc áp dụng cơ chế giải mã ràng buộc dựa trên bộ khung dữ liệu định sẵn giúp giảm thiểu hiện tượng sinh thông tin sai lệch thường gặp ở các mô hình trí tuệ nhân tạo tạo sinh. Kết quả đánh giá thực nghiệm cho thấy phương pháp này mang lại độ chính xác cao đối với các dữ liệu định lượng, đồng thời duy trì độ tương đồng ngữ cảnh tốt trong xử lý dữ liệu định tính. Giải pháp đảm bảo tính toàn vẹn cú pháp khi đồng bộ lên nền tảng bách khoa tri thức mở mà không đòi hỏi hạ tầng điện toán tốn kém, đóng góp một giải pháp khả thi cho quá trình số hóa và quản trị dữ liệu chuyên ngành.
+II.6.3.2. Vai trò của các công cụ trích xuất dữ liệu (Web Crawling) truyền thống và sự kết hợp với GenAI Agent qua MCP
+Các công cụ trích xuất dữ liệu (Web Scraping/Parsing) truyền thống như BeautifulSoup, Selenium hay Scrapy vận hành dựa trên việc phân tích cấu trúc mã HTML tĩnh (DOM structure, XPath, CSS Selectors) của trang web nguồn. Mặc dù thực hiện tốt nhiệm vụ làm sạch mã HTML thô và trích xuất phần văn bản nội dung, phương pháp này gặp hạn chế lớn do phụ thuộc chặt chẽ vào giao diện của trang web. Khi trang web nguồn thay đổi cấu trúc thẻ hay class CSS, các kịch bản trích xuất dữ liệu dễ phát sinh lỗi và ngưng hoạt động. Ngoài ra, công cụ truyền thống chỉ trích xuất dữ liệu dựa trên vị trí định sẵn mà không có khả năng đọc hiểu tự nhiên, khiến việc bóc tách các thuộc tính ngữ nghĩa nằm rải rác trong các đoạn văn xuôi dài gặp nhiều khó khăn.
+Trong quy trình thu thập dữ liệu tự động, các thư viện parsing như BeautifulSoup đóng vai trò quan trọng ở khâu tiền xử lý, giúp bóc tách mã HTML thô, loại bỏ các thẻ rác và trích xuất phần văn bản nội dung từ các trang web nguồn. Tuy nhiên, nếu chỉ sử dụng BeautifulSoup kết hợp với các kịch bản bóc tách tĩnh (CSS Selector, XPath) truyền thống, hệ thống sẽ gặp khó khăn khi giao diện trang web nguồn thay đổi, đồng thời không thể tự động đọc hiểu hay trích xuất các thuộc tính sinh học nằm rải rác trong các đoạn văn xuôi dài.
+Để giải quyết vấn đề này, đề tài triển khai mô hình kết hợp linh hoạt: BeautifulSoup làm nhiệm vụ thu bóc và làm sạch văn bản thô ban đầu, sau đó chuyển giao dữ liệu cho Tác tử Trí tuệ Nhân tạo Tạo sinh chạy tại chỗ (Local Edge GenAI Agent - mô hình Qwen2.5-7B-Instruct vận hành qua engine Ollama) thông qua giao thức kết nối chuẩn hóa MCP (Model Context Protocol). Nền tảng GenAI Agent thực hiện khả năng đọc hiểu ngôn ngữ tự nhiên, trích xuất chính xác các thực thể agronomic và tự động khớp nối vào bộ khuôn mẫu Infobox Template của WikiCrop.
+Một số ứng dụng hỗ trợ kết xuất dữ liệu tự động:
+Tổng hợp thông tin: Dữ liệu giống cây trồng xuất hiện trên WikiCrop thường là dữ liệu cơ sở, mang ý nghĩa cung cấp thông tinh cụ thể. Tuy nhiên, người dùng có thể có những nhu cẫu cao hơn, chẳng hạn so sánh các thuộc tính cụ thể của các giống trong cùng một loài. Hình 7 là một ví dụ tổng hợp các thuộc tính của 84 giống trong cũng loài Lúa bằng cách trích xuất và phân tích dữ liệu tự động từ các trang thông tin trên WikiCrop, sau đó kết xuất WikiText để cập nhật ngược vào trang thông tin loài Lúa.
+Hình 7. Kết xuất kết quả tổng hợp so sánh các thuộc tính các giống lúa 
+bằng giải thuật GenAI.
+Trích xuất dữ liệu giống cây trồng từ nguồn dữ liệu bên ngoài (Web crawling):
+Ví dụ sau đây trình bày quy trình đọc dữ liệu từ nguồn bên ngoài để làm giàu dữ liệu của Wikicrop. Trong ví dụ, chúng tôi giả định là thông tin về giống lúa ST25 đã chuẩn mực về cấu trúc thông tin (Như quy định trong Phụ lục V), nên sử dụng khung cấu trúc này làm chuẩn mực để cập nhật thông tin cho giống lúa ST24. Nguồn dữ liệu được xác định là trang https://agridrone.vn/giong-lua-st24/ và được thực hiện trích lọc để kết xuất WikiText cho giống lúa ST24 trên Wikicrop. Các cơ chế kiểm duyệt thông tin và tránh ảo giác về dữ liệu cũng được quan tâm thông qua cơ chế kiểm duyệt tự động. Sau đây là một ví dụ mã giả về quy trình trích xuất dữ liệu cây giống bên ngoài để xây dựng trang Wikicrop mới theo tiêu chuẩn quy định (ví dụ về mã lệnh thật Python có thể tham khảo trong Phụ lục IV):
+II.6.3.3 Kiến trúc hệ thống Microservices 3 lớp
+Công cụ thu thập và xử lý dữ liệu tự động được nhóm nghiên cứu thiết kế theo kiến trúc vi dịch vụ (microservices) gồm 3 lớp xử lý tuần tự:
+1. Lớp Thu thập & Tải Template (Data Fetching & Template Layer): Khi nhận được đường dẫn URL hoặc văn bản báo cáo nông nghiệp thô từ Internet, công cụ thu thập sẽ tải toàn bộ nội dung text về hệ thống. Đồng thời, công cụ thực hiện một HTTP Request tới MediaWiki API (endpoint `?action=edit`) của trang WikiCrop target để lấy về cấu trúc Wikitext Template tĩnh hiện tại (đóng vai trò là khung chứa dữ liệu).
+2. Lớp Trích xuất Ngữ nghĩa Edge AI (Semantic Edge Extraction Layer): Văn bản nông nghiệp thô được chuyển vào ngữ cảnh xử lý của mô hình ngôn ngữ lớn Qwen2.5-7B-Instruct (chạy cục bộ trên hạ tầng server edge via Ollama). Nhờ năng lực hiểu ngôn ngữ tự nhiên zero-shot vượt trội, Qwen2.5 thực hiện đọc hiểu toàn bộ bài viết, tự động nhận diện và trích xuất các thực thể agronomic (tên giống, thời gian sinh trưởng, năng suất, đặc tính hình thái, khả năng kháng sâu bệnh).
+3. Lớp Khớp nối & Đóng gói Động (Dynamic Mapping & Assembly Layer): Đây là điểm cốt lõi của Kiến trúc Tách biệt. Hệ thống khởi chạy một Chuỗi nhắc (Prompt Chain) thứ hai. Lớp này nhận 2 đầu vào: (1) Khung Template Wikitext tĩnh lấy từ Bước 1, và (2) Dữ liệu JSON chứa các thuộc tính đã trích xuất từ Bước 2. Tác tử AI thực hiện nhiệm vụ duy nhất: Ghép nối và điền đúng các giá trị vào đúng vị trí tham số trong Template Wikitext mà tuyệt đối không làm đứt gãy hay biến dạng bất kỳ cú pháp Wiki nào (như các dấu ngoặc nhọn {{ }}, dấu gạch đứng | hay các thẻ căn chỉnh).
+5) Cơ chế giải mã ràng buộc (Constrained Decoding via Pydantic Schema)
+Một thách thức kinh điển khi sử dụng các mô hình ngôn ngữ lớn (LLM) để sinh mã nguồn hoặc dữ liệu cấu trúc là hiện tượng “Ảo giác” (Hallucination) - mô hình tự bịa ra các thông tin không có thật, hoặc sinh sai cú pháp định dạng (ví dụ: thiếu dấu ngoặc nhọn, nhầm lẫn dấu ngoặc vuông), khiến trang MediaWiki bị hỏng giao diện hoàn toàn khi lưu bài.
+Để triệt tiêu các rủi ro này, nhóm nghiên cứu đã cài đặt phần mở rộng WikiLab dựa trên nền tảng JupyterLab. Nền tảng này cho phép cài đặt và vận hành gần như tất các các thư viện máy học trên ngôn ngữ R và Python phục vụ phân tích dữ liệu. Đề tài 3 về “Xây dựng hệ thống phân tích dữ liệu thông minh dựa trên các giải thuật máy học” của Chương trình nghiên cứu tập trung xây dựng hệ thống WikiLab này. Trong phạm vi Đề tài 1, chúng tôi chủ yếu xây dựng một số mô hình LLM (có thể chạy trên các nền tảng cục bộ như Ollama hoặc các dịch vụ bên ngoài như Gemini, ChatGPT) phục vụ các chức năng trích xuất dữ liệu (Web Crawling) phục vụ làm giàu CSDL giống cây trồng (kèm cơ chế phê duyệt thủ công của chuyên gia), hoặc thực hiện các tổng hợp dữ liệu phục vụ tăng chiều sâu thông tin.
+6) Cơ chế phê duyệt chuyên gia (Human-in-the-Loop)
+Mặc dù Tác tử AI Agent có khả năng trích xuất và đóng gói Wikitext với độ chính xác và tính toàn vẹn cú pháp cao, đề tài vẫn tuân thủ nghiêm ngặt nguyên tắc an toàn dữ liệu khoa học. Hệ thống không cho phép AI tự động ghi đè thẳng dữ liệu thu thập từ Internet vào CSDL chính thức của WikiCrop.
+Thay vào đó, nhóm nghiên cứu đã xây dựng Cơ chế Phê duyệt Chuyên gia (Human-in-the-Loop - HITL):
+1. Hàng đợi Chờ duyệt (Staging Queue): Toàn bộ các bài viết do GenAI Agent tự động tạo ra sẽ được đẩy vào một khu vực lưu trữ tạm thời gọi là 'Hàng đợi kiểm duyệt' (Staging Queue).
+2. Giao diện So sánh Đối chiếu (Diff Viewer): Giao diện quản trị cung cấp công cụ so sánh trực quan màn hình kép (Side-by-side Diff Viewer): Một bên là văn bản báo cáo gốc thu thập từ Internet, một bên là bài viết Wikitext do AI đã trích xuất và đóng gói.
+3. Thao tác Phê duyệt Một chạm: Chuyên gia thuộc Ban Chuyên môn chỉ cần mất từ 30 giây đến 1 phút để đọc lướt, kiểm tra độ chính xác nội dung. Nếu dữ liệu đạt chuẩn, chuyên gia nhấn nút 'Phê duyệt & Đồng bộ' (Approve & Sync). Bài viết sẽ lập tức được đẩy chính thức lên hệ thống `https://wikicrop.lab.io.vn/`.
+Cơ chế Human-in-the-Loop này giúp tăng tốc độ mở rộng kho tri thức của hệ thống lên gấp 15 đến 20 lần so với phương pháp soạn thảo thủ công truyền thống, đồng thời đảm bảo tính chính xác và tin cậy cao cho kho tri thức Bách khoa nông nghiệp.
+TÓM TẮT
+Tóm lại, sau 12 tháng triển khai nghiên cứu nghiêm túc và bài bản, nhóm nghiên cứu đề tài CTCS2025-01-01 đã hoàn thành tất cả các mục tiêu và nội dung nghiên cứu đã đăng ký trong Thuyết minh đề tài:
+1. Về Nội dung 1: Đã xây dựng thành công CSDL Phân loại học bán cấu trúc cho 326 giống cây trồng thuộc 13 nhóm Taxonomy chính (BT01 – BT13), bao gồm đầy đủ các nhóm cây ngũ cốc, cây ăn quả nhiệt đới, cây lấy đường, cây củ, cây họ đậu, cây dầu và cây dược liệu/hương liệu. Dữ liệu được số hóa toàn bộ và lưu trữ ổn định trên hệ thống.
+2. Về Nội dung 2: Đã vận hành thành công nền tảng Bách khoa tri thức mở WikiCrop. Triển khai thành công Kiến trúc Tách biệt Dữ liệu - Mẫu trình bày (Decoupled Data-Template Architecture) và Quy trình kiểm duyệt thông tin 2 cấp độ nghiêm ngặt.
+3. Về Nội dung 3: Đã phát triển hoàn chỉnh công cụ thu thập dữ liệu tự động tích hợp Tác tử AI Agent chạy tại chỗ (trên Ollama) giao tiếp qua giao thức MCP, kỹ thuật Constrained Decoding chống ảo giác và cơ chế phê duyệt Human-in-the-Loop đảm bảo an toàn dữ liệu.
+Các kết quả đạt được không chỉ đáp ứng đầy đủ các chỉ tiêu sản phẩm cam kết mà còn tạo tiền đề vững chắc cho việc mở rộng, ứng dụng hệ thống Bách khoa tri thức phục vụ cộng đồng nông nghiệp trong giai đoạn tiếp theo.
+
+[Heading 1] PHẦN III: KẾT LUẬN VÀ KIẾN NGHỊ
+
+[Heading 2] III.1. KẾT LUẬN
+Nền tảng Bách khoa tri thức mở WikiCrop (http://wikicrop.ctu.edu.vn:8080) đã góp phần lần đầu tiên chuẩn hóa và cấu trúc hóa hệ tri thức nông sinh học tại Việt Nam đến cấp độ giống. Bằng việc xây dựng thành công ngân hàng dữ liệu cây trồng phân cấp đa chiều, tiệm cận các chuẩn mực phân loại học (Taxonomy) quốc tế, nghiên cứu đã giải quyết triệt để bài toán “manh mún và phi cấu trúc” vốn là điểm nghẽn cố hữu của dữ liệu nông nghiệp truyền thống.
+Sức mạnh nội tại và tính kháng nhiễu vượt trội của hệ thống đến từ sự hợp nhất kiến trúc đầy sáng tạo giữa bốn trụ cột công nghệ:
+Một là, nền tảng quản trị tri thức mở MediaWiki: Đảm bảo tính tiến hóa, khả năng lưu trữ lịch sử ngữ nghĩa và mạng lưới liên kết thông tin đa chiều. 
+Hai là, tác tử Edge GenAI & Giao thức MCP: Tối ưu hóa năng lực tự động hóa trích xuất tri thức từ nguồn dữ liệu thô, nâng cao hiệu suất vận hành mà vẫn bảo toàn tính toàn vẹn cú pháp.
+Ba là, môi trường thực nghiệm Wiki Lab: Cung cấp hạ tầng kiểm thử linh hoạt, cô lập rủi ro và tối ưu hóa các kịch bản tương tác dữ liệu.
+Bốn là, cơ chế kiểm chứng hai cấp độ từ Ban Thẩm định: Thiết lập màng lọc tri thức nghiêm ngặt, đảm bảo tính chuẩn xác, tin cậy và giá trị khoa học tuyệt đối cho dữ liệu công bố. Đề tài cũng đã đề xuất xây dựng được Tiêu chuẩn viết bài trên Wikicrop nhằm làm cơ sở nền tảng cho các chuyên gia và đóng góp viên thực hiện các giải pháp kiểm soát dữ liệu nạp lên hệ thống.
+Thử nghiệm thành công trên tập dữ liệu thực chứng 326 giống cây trồng đa loài đã khẳng định giá trị thực tiễn vững chắc của sản phẩm: không dừng lại ở một công cụ tra cứu bách khoa đơn thuần, WikiCrop có thể được xem như một hạ tầng tri thức số (Digital Knowledge Infrastructure) cốt lõi. Hệ thống được kỳ vọng sẽ đóng góp cho các mô hình nông nghiệp sinh thái, thích ứng với biến đổi khí hậu tại vùng Đồng bằng sông Cửu Long, đồng thời sở hữu khả năng đóng gói, nhân rộng linh hoạt để sẵn sàng mở rộng giống cây trồng cho toàn bộ hệ thực vật Việt Nam.
+
+[Heading 2] III.2. HƯỚNG PHÁP TRIỂN
+Từ những kết quả đạt được cùng định hướng phát triển bền vững cho nền tảng Bách khoa tri thức mở WikiCrop, nhóm nghiên cứu trân trọng đề xuất các giải pháp và kiến nghị sau:
+Xây dựng cơ chế tài chính bền vững duy trì hoạt động của Ban Thẩm định:
+Để đảm bảo tính chính xác, tin cậy và chuẩn mực khoa học của kho tri thức nông nghiệp về lâu dài, việc thẩm định thông tin cần được duy trì thường xuyên và liên tục. Do đó, cần cơ chế chính sách và nguồn kinh phí vận hành ổn định (từ các nguồn kinh phí sự nghiệp khoa học – công nghệ, quỹ phát triển hạ tầng số nông nghiệp hoặc mô hình hợp tác công – tư) để duy trì hoạt động kiểm duyệt, phản biện của Hội đồng chuyên gia và Ban Thẩm định nội dung.
+Ban hành chính sách và cơ chế thu hút sự tham gia đóng góp của cộng đồng:
+Sức mạnh của mô hình Bách khoa tri thức mở phụ thuộc lớn vào sự chủ động đóng góp từ xã hội. Cần triển khai các giải pháp khuyến khích, ghi nhận và tôn vinh (như cơ chế cấp chứng nhận đóng góp tri thức, hệ thống điểm thưởng/huy hiệu uy tín, hoặc liên kết cộng điểm học thuật cho sinh viên/nghiên cứu sinh) nhằm thu hút đông đảo cán bộ khuyến nông, nhà khoa học trẻ, doanh nghiệp giống cây trồng và người sản xuất trực tiếp tham gia chia sẻ kinh nghiệm thực địa, dữ liệu thực nghiệm và cập nhật diễn biến sản xuất.
+Gia tăng chiều sâu ngữ nghĩa và tính ứng dụng của tri thức nông nghiệp:
+Bên cạnh việc mở rộng quy mô về số lượng giống cây trồng, hệ thống cần tiếp tục nâng cao chiều sâu tri thức chuyên ngành, đặc biệt là dữ liệu về kỹ thuật canh tác và các tác nhân gây ảnh hưởng trực tiếp đến quá trình canh tác như các loài sâu bệnh. Hơn nữa, tập trung hoàn thiện và chi tiết hóa các bộ thuộc tính nông sinh học chuyên sâu như: dữ liệu chuỗi gen/dấu bản đồ gen, quy trình kỹ thuật canh tác thích ứng với biến đổi khí hậu (chịu mặn, hạn, ngập lụt), bản đồ phân vùng sinh thái thổ nhưỡng chi tiết và chuỗi giá trị thương mại nông sản. Việc gia tăng chiều sâu thông tin sẽ giúp WikiCrop trở thành công cụ tra cứu đắc lực, phục vụ trực tiếp cho công tác nghiên cứu khoa học, chuyển giao công nghệ và hỗ trợ ra quyết định trong sản xuất nông nghiệp sinh thái.
+Đề tài 2 có chủ đề “Xây dựng nền tảng Bách khoa tri thức mở về kỹ thuật canh tác ngành trồng trọt” có một mục tiêu hoàn thiện dữ liệu về kỹ thuật canh tác cho từng giống cây trồng. Đây cũng là đề tài tập trung vào làm giàu nguồn dữ liệu giống cây trồng, bên cạnh dữ liệu giống trong Đề tài 1. 
+
+[Heading 1] TÀI LIỆU THAM KHẢO
+PHỤ LỤC I – DANH MỤC GIỐNG CÂY TRỒNG WIKICROP
+(Theo số liệu cập nhật đến ngày 24/10/2026)
+PHỤ LỤC II. KẾT XUẤT WIKITEXT GIỐNG LÚA ST24 DỰA TRÊN KHUÔN MẪU DỮ LIỆU ST25 (NGÔN NGỮ WIKITEXT)
+PHỤ LỤC III. BẢNG THỐNG KÊ THUỘC TÍNH CÁC GIỐNG THUỘC LOÀI LÚA DỰA TRÊN ÁP DỤNG GIẢI THUẬT MÁY HỌC 
+(NGÔN NGỮ WIKITEXT)
+PHỤ LỤC IV.  MÃ NGUỒN TỰ ĐỘNG HÓA XÂY DỰNG TRANG WIKICROP (NGÔN NGỮ PYTHON)
+PHỤ LỤC V. TIÊU CHUẨN VIẾT BÀI WIKICROP
+I. Các nguyên tắc chính
+Cho người nông dân và thị trường: Kỹ thuật canh tác và thương mại được đặt lên trước với độ chi tiết cao. Thông tin khoa học thường chỉ cấp thông tin hoặc làm bối cảnh.
+Cho Việt Nam bây giờ: Tập trung vào những gì người trồng và người mua trong nước đang gặp trong thời điểm hiện tại (Mục 1A).
+Số liệu minh bạch: Tất cả số liệu áp dụng được trong thực tế đều phải có nguồn rõ ràng, bao gồm năng suất, lượng phân bón, lượng hạt giống, thời gian sinh trưởng và giá cả thị trường (Mục 3.1).
+Kiểm tra nội dung câu chữ: Cần liên tục đánh giá nội dung câu chữ xem có giúp cho người trồng lựa chọn, lên kế hoạch hay bán được sản phẩm hay không. Nếu không, thông tin đó sẽ ít được ưu tiên hoặc lược bỏ.
+Mã nguồn bài dễ đọc: Các tham số của hộp thông tin nên viết từng hàng (Mục 6.6). Không để lại ghi chú nháp hoặc các phần thừa sinh ra từ chuyển hóa định dạng (Mục 9).
+II. Các tiêu chuẩn cụ thể:
+1. Loại trang
+Có 4 loại trang chính trên hệ thống, tránh gộp nhiều loại vào cùng một trang bài viết.
+Bài về loài cây (<Loài> - Lúa): Mô tả chung về cây, mỗi loài 1 bài.
+Bài về giống của loài (<Loài><Giống> - Lúa ST25): Mô tả về giống cây và điểm khác biệt của nó.
+Bài kỹ thuật canh tác (Kỹ thuật trồng và chăm sóc <loài>): Chi tiết kỹ thuật chuyên sâu về cách trồng.
+Danh sách giống (Danh sách giống <loài>): Bảng tuyển chọn cho các giống được đề xuất.
+a) Phạm vi giới hạn viết bài cho Việt Nam
+Phải áp dụng quy tắc kiểm tra này trước khi bắt đầu viết bài.
+Câu hỏi cần đặt ra
+Người dân có trồng được cây này, hay người mua có tìm mua được trong 1 hay 2 mùa vụ tiếp theo hay không? Nếu câu trả lời là Không, hệ thống sẽ không tạo trang riêng cho giống đó.
+Phân hạng cho giống cây trồng
+Hạng 1: Đủ điều kiện khi công nhận lưu hành (Bộ NN&PTNT), hoặc vùng trồng quy mô lớn, hoặc đang được mua bán rộng rãi trong nước hoặc xuất khẩu. Xử lý: Tạo trang riêng (Mục 5).
+Hạng 2: Mới được công nhận và đang khảo nghiệm tại Việt Nam; hoặc đặc sản địa phương/giống có chỉ dẫn địa lý (Nàng Thơm Chợ Đào, Nếp Tú Lệ, Bưởi Năm Roi); hoặc các giống nhập đang được đưa vào canh tác. Xử lý: Có trang riêng nếu đủ thông tin để viết, không thì sẽ được nhắc đến trong trang loài.
+Hạng 3: Giống quan trọng ở nước ngoài, không được trồng hay mua bán trong nước. Xử lý: Cùng lắm đề cập một dòng trong trang loài.
+Không xếp hạng: Không có mặt hay triển vọng tại Việt Nam. Xử lý: Bỏ qua.
+Kiểm tra từng giống cụ thể, không phải toàn bộ loài cây. Ví dụ như Lúa thuộc phạm vi viết bài, nhưng không phải giống lúa Nhật nào cũng đưa vào.
+Các loài cây cấm trồng trong nước (như Thuốc phiện) chỉ nên viết bài ngắn gọn mang tính học thuật về loài theo Mục 4.3, nhóm 10.
+Danh sách và bảng
+Trang Danh sách giống (Mục 7.5): Chứa toàn bộ giống hạng 1 và các giống nổi bật hạng 2.
+Bảng so sánh (Mục 4.5): Chỉ chứa giống hạng 1 và 2, không chèn để lấp chỗ trống.
+Thể loại cây trồng (Mục 7): Chứa toàn bộ các giống có trang riêng.
+Vùng miền và đơn vị
+Mỗi trang giống cây cần phải ghi Vùng trồng phù hợp, sử dụng các tên chuẩn sau: ĐBSCL, ĐB sông Hồng, Duyên hải miền Trung, Tây Nguyên, Đông Nam Bộ, Trung du & miền núi phía Bắc.
+Các ngày trong mùa, lịch và lượng bón phải phù hợp với vùng miền đó. Một giống thuộc ĐBSCL thì dùng lịch của vùng đó (Đông Xuân, Hè Thu, Thu Đông), tránh dùng lịch theo đồng bằng sông Hồng.
+Về đơn vị đo lường: Ưu tiên dùng kg/ha hay tấn/ha. Các loại sào thì cần phải nêu kích thước cụ thể: Bắc Bộ 360 m², Trung Bộ 500 m², Nam Bộ 1.000 m².
+Cập nhật thông tin thực tiễn và sản xuất
+Các số liệu kinh tế - kỹ thuật (giá nông sản, diện tích, năng suất) phải gắn liền với thời điểm ghi nhận thực tế (Mục 3.2).
+Cuối trang Danh sách giống cần phải ghi rõ ngày cập nhật dữ liệu (Mục 7.5).
+Đối với giống cây không còn được canh tác phổ biến, trang thông tin vẫn được lưu trữ nhưng phải bổ sung ghi chú rõ ràng: Ít được trồng từ khoảng 20xx.
+Giữ nội dung học thuật ngắn gọn
+Lịch sử phân loại, thông tin tiến hóa và di truyền học chỉ trình bày gọn trong một đoạn, không nên chia làm nhiều phần lấn chiếm thông tin giống và thực tiễn sản xuất tại Việt Nam.
+2. Nguồn thông tin
+2.1 Phần học thuật lấy từ Wikipedia
+Lấy từ vi.wikipedia.org (hoặc en.wikipedia.org nếu bài Tiếng Việt còn sơ sài), tóm gọn lại và trích dẫn trong phần Tham khảo đối với các mục: Phân loại, Nguồn gốc / Lịch sử, Đặc điểm (hình thái thực vật), Dữ liệu Gen, và khối phân loại trong hộp thông tin (infobox).
+Viết phần Đặc điểm thủ công. Không dùng bản mẫu {{#morphology:}}, vì hiện tại bản mẫu này không hiển thị thông tin.
+2.2 Các phần khác (Nguồn ngoài, luôn trích dẫn)
+Trích dẫn nguồn ngoài cho: Yêu cầu sinh thái, Thời vụ, Kỹ thuật canh tác, Nhân giống, Giá trị kinh tế, Giá trị dinh dưỡng, Các đặc tính của giống cây, Danh sách giống và Bảng so sánh.
+Ưu tiên 1: Tổ chức chính thống như Viện Lúa ĐBSCL, VAAS, các viện chuyên môn, Bộ NN&PTNT quyết định công nhận giống, Trung tâm Khuyến nông các tỉnh thành.
+Ưu tiên 2: Bảng hướng dẫn kỹ thuật của Nhà lai tạo hoặc công ty cấp giống uy tín.
+Ưu tiên 3: Báo chí thương mại và các phương tiện truyền thông về nông nghiệp có uy tín cao.
+Ưu tiên 4: Các blog thương mại và người bán hạt giống là lựa chọn cuối cùng, tuyệt đối không bao giờ là nguồn duy nhất cho một số liệu.
+3. Trích dẫn nguồn
+Danh sách nguồn được đánh số dưới mục == Tham khảo ==. Không dùng thẻ <ref>. Nguồn trích dẫn từ trang web dùng bản mẫu {{ChuthichWeb}}. Nguồn không ở trên mạng phải viết thủ công.
+3.1 Ghi nguồn trong câu
+Danh sách trích dẫn không thể gắn trực tiếp nguồn vào từng câu, vì thế phải ghi rõ tên nguồn trong câu đối với các thông tin: năng suất, thời gian sinh trưởng, mật độ gieo, lượng phân bón, giá bán, và diện tích.
+Đúng:  Theo Viện Lúa ĐBSCL, thời gian sinh trưởng của giống đạt 95-105 ngày.
+Đúng:  Quyết định công nhận giống của Bộ NN&PTNT (2019) ghi nhận năng suất 6,5-7,0 tấn/ha.
+Sai:  Năng suất đạt 6,5-7,0 tấn/ha. (Thiếu tên nguồn trích dẫn).
+3.2 Giá và thông tin thị trường
+Cần phải ghi rõ thời điểm mà các con số chỉ tới, không chỉ dừng lại ở ngày truy cập thông tin.
+Ví dụ: Giá lúa ST25 tại Sóc Trăng vụ Đông Xuân 2024-2025 dao động 9.500-10.500 đồng/kg (Sở NN&PTNT Sóc Trăng).
+4. Bài viết về loài cây
+4.1 Khung bài - có thể sao chép
+4.2 Tên đề mục các phần
+Sử dụng tên đề mục chính xác theo khung mẫu trên, không dùng từ đồng nghĩa hay thêm tên cây vào đề mục.
+4.3 Các Phần theo nhóm cây trồng
+Tìm nhóm của loại cây (theo 13 nhóm trên Trang Chính) và bổ sung các đề mục đặc thù phù hợp như: Các giai đoạn sinh trưởng, Thời vụ, Nhân giống, Thu hoạch và bảo quản, Chu kỳ lưu gốc, Năng suất sinh khối, Hàm lượng tinh dầu,...
+4.4 Giá trị kinh tế (Phải có)
+Nội dung bắt buộc gồm: Diện tích trồng cả nước và vùng trồng chính, Sản lượng hằng năm, Giá bán tại vườn/ruộng (kèm mùa vụ và năm), Thị trường nội địa vs xuất khẩu, và Nguồn cung giống.
+4.5 Bảng So sánh thuộc tính các giống
+Yêu cầu áp dụng khi loài cây có trên 5 trang giống. Bảng chỉ áp dụng cho các giống thuộc Hạng 1 và Hạng 2.
+5. Bài viết về giống cây
+5.1 Khung bài (Có thể sao chép)
+5.2 Nguồn gốc (Phải có)
+Cần ghi rõ: Đơn vị/tác giả chọn tạo; Năm công nhận giống và số quyết định của Bộ NN&PTNT (nếu có); Nguồn gốc lai tạo (giống bố mẹ) hoặc giống địa phương chọn lọc; Xuất xứ địa lý.
+5.3 Đặc điểm (Thông tin cho quyết định trồng trọt)
+Trình bày mỗi đặc điểm trong một đoạn văn hoặc một hàng (kèm trích dẫn nguồn), theo thứ tự: Vùng trồng phù hợp, Thời gian sinh trưởng, Năng suất, Kháng sâu bệnh, Chống chịu điều kiện bất lợi, và Nhược điểm của giống.
+6. Hộp thông tin (Infobox)
+Vị trí đặt Infobox luôn nằm ở đầu bài viết, trước đề mục đầu tiên. Không để Infobox bên trong mục == Giới thiệu ==.
+Mỗi tham số trong Infobox cần được viết trên một dòng riêng biệt để dễ quản lý và chỉnh sửa mã nguồn.
+7. Thể loại
+Gắn đúng các thể loại tương ứng cho từng loại trang bài viết: Thể loại loài cây, Thể loại giống cây, Thể loại kỹ thuật canh tác, và Thể loại danh sách giống.
+8. Đặt tên
+Các trang giống cây đặt theo cấu trúc: <Tên cây><Tên giống> (ví dụ: Lúa ST25, Xoài cát Hòa Lộc, Bưởi Năm Roi). Không để tên giống đứng một mình và không thêm chữ 'Giống' ở đầu.
+9. Định dạng
+Không để lại ghi chú nháp trong bài phát hành. Định dạng số theo chuẩn Việt Nam: dùng dấu phẩy cho số thập phân (6,5 tấn/ha) và dấu chấm cho hàng nghìn (1.000 hạt). Luôn ghi kèm đơn vị đo lường.
+10. Danh sách kiểm tra trước khi đăng bài
+Giới hạn: Đã xác định tính liên quan và ghi rõ vùng trồng phù hợp (Mục I.1.1, Mục I.1.4).
+Cấu trúc: Bám sát khung bài chuẩn, Infobox đặt đúng vị trí, phân loại học sao chép chính xác từ trang loài (Mục 4.1, Mục 5.1, Mục 6.1).
+Nguồn: Trích dẫn nguồn đầy đủ cho các số liệu thực tiễn, thông tin giá cả đi kèm thời điểm cụ thể (Mục 2, Mục 3.1, Mục 3.2).
+Liên kết & Thể loại: Kiểm tra liên kết ‘Xem thêm’ và các thẻ thể loại hoạt động chính xác (Mục 5.4, Mục 7.1).
+Sàng lọc: Dọn sạch các thẻ HTML thừa, không còn chú thích nháp, đã xem trước bài viết trước khi xuất bản (Mục 9).
+
+--- TABLE 1 ---
+Xác nhận của Đại học Cần Thơ / TL. GIÁM ĐỐC / TRƯỞNG PHÒNG KHOA HỌC, CÔNG NGHỆ VÀ ĐỔI MỚI SÁNG TẠO | Chủ nhiệm đề tài /  /  /  /  /  /  /  /    Trương Xuân Việt
+
+--- TABLE 2 ---
+TT | Họ và tên, MSCB (chức danh) | Đơn vị công tác và / lĩnh vực chuyên môn
+1 | TS. Trương Xuân Việt /  / MSVC: 002815 | Trung tâm Công nghệ Phần mềm Đại học Cần Thơ, Giảng viên  CNTT
+2 | TS. Nguyễn Hữu Hòa / MSVC: 001048 | Trường Công nghệ Thông tin và Truyền thông, Giảng viên  CNTT
+3 | TS. Lưu Tiến Đạo /  / MSVC: 002805 | Trường Công nghệ Thông tin và Truyền thông, Giảng viên  CNTT
+4 | PGS.TS. Huỳnh Kỳ  / MSVC: 002344 | Trường Nông nghiệp, Giảng viên  Nông nghiệp
+5 | ThS. Trần Thị Minh Thảo / MSVC: 002542 | Trường Công nghệ Thông tin và Truyền thông, Chuyên viên
+
+--- TABLE 3 ---
+Từ viết tắt | Thuật ngữ tiếng Anh | Nghĩa tiếng Việt
+API | Application Programming Interface | Giao diện lập trình ứng dụng
+CSDL | - | Cơ sở dữ liệu
+ĐBSCL | - | Đồng bằng sông Cửu Long
+FAIR | Findable - Accessible - Interoperable - Reusable | Tìm thấy được – Truy cập được - Tương tác được - Tái sử dụng được
+FAO | Food and Agriculture Organization | Tổ chức Lương thực và Nông nghiệp (Liên hiệp quốc)
+HITL | Human-in-the-Loop | Mô hình Con người trong vòng lặp
+IRRI | International Rice Research Institute | Viện Nghiên cứu Lúa Quốc tế
+JSON | JavaScript Object Notation | Định dạng Dữ liệu Đối tượng JavaScript
+LLM | Large Language Model | Mô hình ngôn ngữ lớn
+MCP | Model Context Protocol | Giao thức Kết nối Ngữ cảnh cho Mô hình AI
+RDBMS | Relational Database Management System | Hệ quản trị cơ sở dữ liệu quan hệ
+URL | Uniform Resource Locator | Hệ thống định vị tài nguyên thống nhất
+
+--- TABLE 4 ---
+BỘ GIÁO DỤC VÀ ĐÀO TẠO / ĐẠI HỌC CẦN THƠ | 
+
+--- TABLE 5 ---
+STT | Tên bài báo | Tác giả/ nhóm tác giả | Tên tạp chí | Số tạp chí | Năm xuất bản
+1. | Xây dựng ngân hàng tri thức thực vật học phân cấp cho giống cây trồng dựa trên nền tảng mở WikiCrop | Trương Xuân Việt, Nguyễn Hữu Hòa, Nguyễn Đỗ Châu Giang, Huỳnh Quang Nghi, Trần Thị Minh Thảo, Lưu Trùng Dương và Lưu Tiến Đạo | Tạp chí Khoa học Đại học Cần Thơ | Đã được chấp nhận xuất bản | 2026
+
+--- TABLE 6 ---
+Xác nhận của Đại học Cần Thơ / TL. GIÁM ĐỐC / TRƯỞNG PHÒNG KHOA HỌC, CÔNG NGHỆ VÀ ĐỔI MỚI SÁNG TẠO | Ngày 31 tháng 10 năm 2026 / Chủ nhiệm đề tài /  /  /  /  /  /  /  / Trương Xuân Việt
+
+--- TABLE 7 ---
+STT | Tên nguồn | Mô tả dữ liệu | Địa chỉ URL
+1 | Genesys | Chứa thông tin về ngân hàng gen thế giới của PGRFA (Plant Genetic Resources for Food and Agriculture) | https://www.genesys-pgr.org/
+2 | VEST: GODAN ACTION | Dữ liệu mở toàn cầu về nông nghiệp và dinh dưỡng | https://vest.agrisemantics.org/
+3 | AgroPortal | Thực thể học về nông nghiệp thực phẩm | http://agroportal.lirmm.fr/ontologies/AFEO
+4 | DBpedia ontology | Thực thể học đa ngành | https://www.dbpedia.org/resources/ontology/
+5 | Ffish Asia | Dự án ghi lại sự đa dạng sinh học cá nước ngọt của Đông Nam Á và Đông Á (Hợp tác giữa Campuchia, Trung Quốc, Lào, Ma-lay-sia, My-an-ma, Đài Loan, Thái Lan, Việt Nam và Nhật Bản). | https://ffish.asia
+
+--- TABLE 8 ---
+STT | Nhóm loài cây trồng | Tên tiếng Anh | 
+1 | Ngũ cốc | Cereal Crops | 
+2 | Các loại kê | Millet Crops | 
+3 | Cây họ đậu | Pulse Crops | 
+4 | Cây dầu ăn | Edible Oilseed Crops | 
+5 | Cây dầu không ăn được | Non-edible Oilseed Crops | 
+6 | Cây lấy sợi | Fiber Crops | 
+7 | Cây thức ăn chăn nuôi | Forage Crops | 
+8 | Cây lấy đường | Sugar Crops | 
+9 | Cây củ | Tuber Crops | 
+10 | Cây kích thích | Stimulate Crops | 
+11 | Cây dược liệu | Medicinal Crops | 
+12 | Cây hương liệu | Aromatic Crops | 
+13 | Cây ăn quả nhiệt đới | Tropical fruit crops | 
+
+--- TABLE 9 ---
+{{Infobox_Crop / | ten_giong = ST24 / | ten_khoa_hoc = Oryza sativa L. / | tac_gia_chon_tao = Hồ Quang Cua, Tiến sĩ Nguyễn Thị Thu Cúc, Kỹ sư Nguyễn Thị Hiên / | co_quan_chon_tao = Doanh nghiệp tư nhân Hồ Quang Trí (Sóc Trăng) / | thoi_gian_sinh_truong = 100 - 105 ngày (vụ Đông Xuân), 105 - 110 ngày (vụ Hè Thu) / | chieu_cao_cay = 105 - 115 cm / | nang_suat = 6.5 - 8.0 tấn/ha (tiềm năng đạt 8.5 tấn/ha trong điều kiện thâm canh) / | dac_diem_hinh_thai = Dáng cây đứng, cứng cây, lá xanh đứng, bông lúa dài, hạt thon dài, màu vàng sáng / | pham_chat_hat = Hạt gạo thon dài, màu trắng trong, không bạc bụng, cơm dẻo, thơm hương lá dứa tự nhiên / | chong_chiu = Chịu mặn tốt (ngưỡng 4-5‰), chịu phèn khá, kháng bệnh đạo ôn nhẹ, chống đổ ngã tốt / | pham_vi_thich_nghi = Phù hợp canh tác vùng ven biển ĐBSCL, đặc biệt mô hình Lúa - Tôm / | ky_thuat_canh_tac = Sạ hàng hoặc cấy, lượng giống 80-100 kg/ha, bón phân cân đối N-P-K / }}
+
+--- TABLE 10 ---
+THUẬT TOÁN: TỰ ĐỘNG HÓA XÂY DỰNG TRANG WIKICROP / INPUT: /     SOURCE_1: Trang MediaWiki mẫu ST25 /         - Mã nguồn Wikitext gốc. /         - Cấu trúc Infobox và các trường dữ liệu. /         - Các tiêu đề, phân mục và định dạng nội dung. /     SOURCE_2: Trang thông tin giống lúa ST24 (Ví dụ: Nguồn AgriDrone) /         - Đặc điểm hình thái và sinh trưởng. /         - Năng suất và khả năng chống chịu. /         - Kỹ thuật canh tác. /     SCHEMA: Lược đồ dữ liệu giống cây trồng (Pydantic). /     MODEL: Mô hình ngôn ngữ lớn Qwen2.5 (Ollama). / OUTPUT: /     OUTPUT_1: Dữ liệu giống lúa ST24 có cấu trúc JSON. /     OUTPUT_2: Mã nguồn Wikitext hoàn chỉnh cho trang ST24. /     OUTPUT_3: Tệp văn bản TXT chứa mã nguồn Wikitext. / BEGIN /     // PHASE 1: THU THẬP CẤU TRÚC MẪU MEDIAWIKI /     1. Khởi tạo các thư viện HTTP, HTML Parser, Pydantic và Ollama. /     2. Thiết lập cấu hình kết nối HTTP, thời gian chờ và SSL. /     3. Chuyển SOURCE_1 sang chế độ chỉnh sửa (action=edit). /     4. Gửi yêu cầu HTTP GET và phân tích nội dung HTML. /     5. Trích xuất mã nguồn Wikitext từ phần tử textarea (wpTextbox1). /     6. IF không tìm thấy mã nguồn THEN /            Truy xuất mã nguồn dự phòng bằng action=raw. /        END IF /     7. IF TEMPLATE_ST25 rỗng hoặc không tồn tại THEN /           Thông báo không thể truy xuất mã nguồn Wikitext mẫu. /            TERMINATE thuật toán. /        ELSE /            Lưu cấu trúc Wikitext của ST25. /        END IF /     // PHASE 2: THU THẬP VÀ TIỀN XỬ LÝ DỮ LIỆU ST24 /     8. Gửi yêu cầu HTTP GET đến SOURCE_2. /     9. Phân tích HTML và loại bỏ các thành phần không cần thiết: /        Script, Style, Header, Footer, Navigation và Aside. /    10. Trích xuất văn bản thuần túy và giới hạn tối đa 4.000 ký tự. /    11. Lưu nội dung thu được vào RAW_DATA_ST24. /     // PHASE 3: TRÍCH XUẤT VÀ CHUẨN HÓA DỮ LIỆU BẰNG AI /    12. Khởi tạo SCHEMA gồm tên giống, đặc điểm hình thái, /        thời gian sinh trưởng, năng suất, chống chịu và kỹ thuật canh tác. /    13. Khởi tạo mô hình Qwen2.5 và Pydantic Output Parser. /    14. Xây dựng Prompt yêu cầu AI trích xuất dữ liệu theo SCHEMA, không tự ý bổ sung thông tin ngoài văn bản nguồn. /    15. Kết hợp Prompt, LLM và Output Parser thành EXTRACTION_CHAIN. /    16. Gửi RAW_DATA_ST24 vào EXTRACTION_CHAIN để xử lý. /    17. Kiểm tra cấu trúc và kiểu dữ liệu theo SCHEMA. /    18. Chuyển kết quả hợp lệ thành DATA_ST24_JSON. /     // PHASE 4: ÁNH XẠ DỮ LIỆU VÀ TẠO WIKITEXT /    19. Xây dựng Prompt ánh xạ từ TEMPLATE_ST25 và DATA_ST24_JSON. /    20. Thiết lập các ràng buộc: /        - Bảo toàn cấu trúc Infobox và tên trường dữ liệu. /        - Giữ nguyên tiêu đề, phân mục và định dạng Wikitext. /        - Thay thế nội dung ST25 bằng dữ liệu ST24 tương ứng. /        - Không tự ý bổ sung thông tin ngoài dữ liệu đầu vào. /        - Chỉ xuất mã nguồn Wikitext hoàn chỉnh. /    21. Khởi tạo mô hình Qwen2.5 cho tác vụ ánh xạ. /    22. Gửi TEMPLATE_ST25 và DATA_ST24_JSON vào mô hình AI. /    23. Nhận kết quả, trích xuất và lưu vào FINAL_WIKITEXT. /     // PHASE 5: XUẤT KẾT QUẢ /    24. Hiển thị mã nguồn Wikitext hoàn chỉnh của trang ST24. /    25. Lưu FINAL_WIKITEXT vào tệp "Ma_MediaWiki_ST24.txt" /        với mã hóa UTF-8. /    26. Thông báo hoàn thành quá trình tạo dữ liệu và mã nguồn Wiki. / END
+
+--- TABLE 11 ---
+No | Taxonomy ID | Taxonomy name | Species Name | No of varieties/crops | Varieties
+I | BT01 | Ngũ cốc (Cereal Crops) | - | 100 | -
+I.1 |  |  | Lúa (Oryza sativa L.) | 85 | -
+1 |  |  |  |  | OM5451
+2 |  |  |  |  | OM18
+3 |  |  |  |  | ST24
+4 |  |  |  |  | ST25
+5 |  |  |  |  | OM4218
+6 |  |  |  |  | Jasmine 85
+7 |  |  |  |  | OM5472
+8 |  |  |  |  | Đài Thơm 8
+9 |  |  |  |  | OM6976
+10 |  |  |  |  | OM4900
+11 |  |  |  |  | OM2517
+12 |  |  |  |  | RVT
+13 |  |  |  |  | OM6677
+14 |  |  |  |  | ST20
+15 |  |  |  |  | OM7347
+16 |  |  |  |  | OM5629
+17 |  |  |  |  | OM3673
+18 |  |  |  |  | Siêu Hầm Trâu (SHT)
+19 |  |  |  |  | Một Bụi Đỏ
+20 |  |  |  |  | Nàng Thơm Chợ Đào
+21 |  |  |  |  | OM8232
+22 |  |  |  |  | IR50404
+23 |  |  |  |  | OM35
+24 |  |  |  |  | OMCS2000
+25 |  |  |  |  | Huyết Rồng
+26 |  |  |  |  | HATRI 200
+27 |  |  |  |  | MTL250
+28 |  |  |  |  | MTL392
+29 |  |  |  |  | MTL449
+30 |  |  |  |  | Nàng Hương
+31 |  |  |  |  | Tài Nguyên
+32 |  |  |  |  | OM6600
+33 |  |  |  |  | OM29
+34 |  |  |  |  | OM19
+35 |  |  |  |  | OM34
+36 |  |  |  |  | ST21
+37 |  |  |  |  | VND95-20
+38 |  |  |  |  | Nếp CK92
+39 |  |  |  |  | OM10252
+40 |  |  |  |  | OM9582
+41 |  |  |  |  | OM468
+42 |  |  |  |  | OM380
+43 |  |  |  |  | OM9921
+44 |  |  |  |  | OM9577
+45 |  |  |  |  | VNR-20
+46 |  |  |  |  | Nàng Hoa 9
+47 |  |  |  |  | AGPPS 103 (LT103)
+48 |  |  |  |  | Nếp IR4625
+49 |  |  |  |  | TBR225
+50 |  |  |  |  | BL9
+51 |  |  |  |  | Japonica DS1
+52 |  |  |  |  | OM4488
+53 |  |  |  |  | OM6377
+54 |  |  |  |  | OM6162
+55 |  |  |  |  | OM6161
+56 |  |  |  |  | OM8
+57 |  |  |  |  | OM48
+58 |  |  |  |  | OM11
+59 |  |  |  |  | OM442
+60 |  |  |  |  | OM9579
+61 |  |  |  |  | OM7364
+62 |  |  |  |  | OM8928
+63 |  |  |  |  | OM10041
+64 |  |  |  |  | OM3995
+65 |  |  |  |  | OMCS21
+66 |  |  |  |  | OM46
+67 |  |  |  |  | OM3
+68 |  |  |  |  | OM16
+69 |  |  |  |  | OM63
+70 |  |  |  |  | HP1
+71 |  |  |  |  | VT404
+72 |  |  |  |  | OM375
+73 |  |  |  |  | OM344
+74 |  |  |  |  | OM406
+75 |  |  |  |  | OM461
+76 |  |  |  |  | OM22
+77 |  |  |  |  | OM20
+78 |  |  |  |  | OM345
+79 |  |  |  |  | SR114
+80 |  |  |  |  | OM429
+81 |  |  |  |  | OM402
+82 |  |  |  |  | OM368
+83 |  |  |  |  | OM341
+84 |  |  |  |  | Nếp Phú Tân
+I.2 |  |  | Ngô / Bắp (Zea mays L.) | 15 | -
+85 |  |  |  |  | Pacific 848 (P848)
+86 |  |  |  |  | DK-888
+87 |  |  |  |  | DK9955S
+88 |  |  |  |  | HQ2000
+89 |  |  |  |  | NK7328 BT/GT
+90 |  |  |  |  | NK67 BT/GT
+91 |  |  |  |  | NK7328
+92 |  |  |  |  | CP888
+93 |  |  |  |  | HN88
+94 |  |  |  |  | LVN22
+95 |  |  |  |  | P60
+96 |  |  |  |  | Bắp tím
+97 |  |  |  |  | Bắp Nữ Hoàng Đỏ
+98 |  |  |  |  | Ngô ngọt (bắp mỹ)
+99 |  |  |  |  | Ngô nếp (bắp nếp)
+II | BT02 | Các loại kê (Millet Crops) | - | 0 | -
+III | BT03 | Cây họ đậu (Pulse Crops) | - | 35 | -
+III.1 |  |  | Đậu xanh (Vigna radiata) | 17 | -
+100 |  |  |  |  | ĐX14
+101 |  |  |  |  | ĐX21
+102 |  |  |  |  | ĐX044
+103 |  |  |  |  | ĐXBĐ.08
+104 |  |  |  |  | V94-208
+105 |  |  |  |  | HL89-E3
+106 |  |  |  |  | ĐXBĐ.07
+107 |  |  |  |  | ĐX208
+108 |  |  |  |  | V91-15
+109 |  |  |  |  | VC 6397
+110 |  |  |  |  | V 87-13 ( Tới đây)
+111 |  |  |  |  | V123
+112 |  |  |  |  | T135
+113 |  |  |  |  | ĐX11
+114 |  |  |  |  | VN6
+115 |  |  |  |  | NTB02
+116 |  |  |  |  | ĐX12
+III.2 |  |  | Đậu đen (Vigna mungo) | 1 | -
+117 |  |  |  |  | Đậu đen xanh lòng
+III.3 |  |  | Đậu tương (Glycine max) | 13 | -
+118 |  |  |  |  | ĐTDH.02
+119 |  |  |  |  | ĐT26
+120 |  |  |  |  | ĐT12
+121 |  |  |  |  | ĐT51
+122 |  |  |  |  | Đ2101
+123 |  |  |  |  | Đ8
+124 |  |  |  |  | DT84
+125 |  |  |  |  | DT2001
+126 |  |  |  |  | DT2008
+127 |  |  |  |  | HL203
+128 |  |  |  |  | HL07-15 (tới đây)
+129 |  |  |  |  | OMĐN 29
+130 |  |  |  |  | OMĐN 25-20
+III.4 |  |  | Đậu hà lan (Pisum sativum) | 1 | -
+131 |  |  |  |  | ĐHL Tím
+III.5 |  |  | Đậu đỏ / Đậu răng ngựa (Cajanus cajan) | 0 | -
+III.6 |  |  | Đậu lăng (Lens culinaris) | 0 | -
+III.7 |  |  | Đậu cô ve (Phaseolus vulgaris) | 3 | -
+132 |  |  |  |  | VC5
+133 |  |  |  |  | Tứ quý số 8
+134 |  |  |  |  | Đậu cô ve Nhật
+IV | BT04 | Cây dầu ăn (Edible Oilseed Crops) | - | 22 | -
+IV.1 |  |  | Đậu phộng (Arachis hypogaea) | 12 | -
+135 |  |  |  |  | Giống lạc L14
+136 |  |  |  |  | Giống lạc L32
+137 |  |  |  |  | Giống lạc L26
+138 |  |  |  |  | Giống lạc L27
+139 |  |  |  |  | Giống lạc L18
+140 |  |  |  |  | Giống lạc MD7
+141 |  |  |  |  | Giống lạc MD9
+142 |  |  |  |  | Giống lạc TK10
+143 |  |  |  |  | Giống lạc SEN THẮT NGHỆ AN
+144 |  |  |  |  | Giống lạc GV10
+145 |  |  |  |  | Giống lạc HL25
+146 |  |  |  |  | Giống lạc LDH.01
+IV.2 |  |  | Hướng dương (Helianthus annuus) | 2 | -
+147 |  |  |  |  | Hoa hướng dương khổng lồ
+148 |  |  |  |  | Hoa hướng dương voi ma mút Nga
+IV.3 |  |  | Cải dầu / Mù tạt (Brassica spp.) | 6 | -
+149 |  |  |  |  | Cải Mù tạt
+150 |  |  |  |  | Cải dầu Hè
+151 |  |  |  |  | Cải Camelina
+152 |  |  |  |  | Mù tạt trắng
+153 |  |  |  |  | Mù tạt đen
+154 |  |  |  |  | Mù tạt nâu
+IV.4 |  |  | Mè / Vừng (Sesamum indicum) | 2 | -
+150 |  |  |  |  | Mè đen
+151 |  |  |  |  | Mè trắng
+V | BT05 | Cây dầu không ăn được (Non-edible Oilseed Crops) | - | 1 | -
+V.1 |  |  | Thầu dầu (Ricinus communis) | 1 | -
+152 |  |  |  |  | Ricinus communis
+VI | BT06 | Cây lấy sợi (Fiber Crops) | - |  | -
+VI.1 |  |  | Bông vải (Gossypium spp.) | 0 | -
+VI.2 |  |  | Đay (Corchorus capsularis) | 0 | -
+VI.3 |  |  | Lưu bố mạch / Sunhemp (Crotalaria juncea) | 0 | -
+VII | BT07 | Cây thức ăn chăn nuôi (Forage Crops) |  |  | 
+VII.1 |  |  | Cỏ voi (Pennisetum purpureum) | 4 | -
+153 |  |  |  |  | Cỏ Voi VA06
+154 |  |  |  |  | Cỏ Voi Xanh Thái Lan
+155 |  |  |  |  | Cỏ Voi Tím
+156 |  |  |  |  | Cỏ Voi Lùn
+VIII | BT08 | Cây lấy đường (Sugar Crops) | - | 79 | -
+VIII.1 |  |  | Mía (Saccharum officinarum) | 17 | -
+157 |  |  |  |  | Mía Comus
+158 |  |  |  |  | Mía F154
+159 |  |  |  |  | Mía F156 (F141 x CP34-79)
+160 |  |  |  |  | Mía ROC10 (ROC5 x F152)
+161 |  |  |  |  | Mía K84-200
+162 |  |  |  |  | Mía Suphanburi 7
+163 |  |  |  |  | Mía ROC16
+164 |  |  |  |  | Mía ROC27
+165 |  |  |  |  | Mía KU00-1-61
+166 |  |  |  |  | Mía KU 60-3
+167 |  |  |  |  | Mía VN08-270
+168 |  |  |  |  | Mía K95-156
+169 |  |  |  |  | Mía K93-236
+170 |  |  |  |  | Mía K88-200
+171 |  |  |  |  | Mía KK2
+172 |  |  |  |  | Mía KK3
+173 |  |  |  |  | Mía VN84-4137
+IX | BT09 | Cây củ (Tuber Crops) | - | 31 | -
+IX.1 |  |  | Khoai tây (Solanum tuberosum) | 19 | -
+174 |  |  |  |  | Khoai tây Jelly
+175 |  |  |  |  | Khoai tây KT1
+176 |  |  |  |  | Khoai tây KT4
+177 |  |  |  |  | Khoai tây KT5
+178 |  |  |  |  | Khoai tây KT6
+179 |  |  |  |  | Khoai tây KT7
+180 |  |  |  |  | Khoai tây KT10
+181 |  |  |  |  | Khoai tây Diamant (Hà Lan)
+182 |  |  |  |  | Khoai tây KT2
+183 |  |  |  |  | Khoai tây KT3 (Việt Nam - CIP)
+184 |  |  |  |  | Khoai tây Solara (Đức)
+185 |  |  |  |  | Khoai tây VT2 (Trung Quốc)
+186 |  |  |  |  | Khoai tây VC 38.6
+187 |  |  |  |  | Khoai tây P3 (CIP)
+188 |  |  |  |  | Khoai tây Sinora
+189 |  |  |  |  | Khoai tây Aladin
+190 |  |  |  |  | Khoai tây Eben
+191 |  |  |  |  | Khoai tây Marabel
+192 |  |  |  |  | Khoai tây Atlantic
+IX.2 |  |  | Sắn / Mì (Manihot esculenta) | 3 | -
+193 |  |  |  |  | Khoai mì KM94
+194 |  |  |  |  | Khoai mì KM140
+195 |  |  |  |  | Khoai mì KM98-5
+IX.3 |  |  | Khoai lang (Ipomoea batatas) | 9 | -
+196 |  |  |  |  | Khoai lang Hoàng Long
+197 |  |  |  |  | Khoai lang KB1
+198 |  |  |  |  | Khoai lang KL03
+199 |  |  |  |  | Khoai lang KL5
+200 |  |  |  |  | Khoai lang KLC3
+201 |  |  |  |  | Khoai lang KLC15
+202 |  |  |  |  | Khoai lang VC6
+203 |  |  |  |  | Khoai lang VC7
+204 |  |  |  |  | Khoai lang VĐ1
+X | BT10 | Cây kích thích (Stimulate Crops) | - | 0 | -
+X.1 |  |  | Thuốc lá (Nicotiana spp.) | 0 | -
+X.2 |  |  | Thuốc phiện (Papaver somniferum) | 0 | -
+XI | BT11 | Cây dược liệu (Medicinal Crops) | - | 5 | -
+XI.1 |  |  | Sâm Ấn Độ (Withania somnifera) | 0 | -
+XI.2 |  |  | Rau đắng biển (Bacopa monnieri) | 0 | -
+XI.3 |  |  | Sả (Cymbopogon spp.) | 5 | -
+205 |  |  |  |  | Sả chanh
+206 |  |  |  |  | Sả dịu
+207 |  |  |  |  | Sả hoa hồng (Sả hồng / Palmarosa)
+208 |  |  |  |  | Sả Java
+209 |  |  |  |  | Sả bẹ
+XII | BT12 | Cây hương liệu (Aromatic Crops) | - | 13 | -
+XII.1 |  |  | Bạc hà (Mentha arvensis) | 3 | -
+210 |  |  |  |  | Bạc hà Á
+211 |  |  |  |  | Bạc hà Âu
+212 |  |  |  |  | Húng lủi
+XII.2 |  |  | Hương nhu / Húng quế (Ocimum spp.) | 5 | -
+213 |  |  |  |  | Hương nhu tía (Hương nhu đen)
+214 |  |  |  |  | Hương nhu trắng (Hương nhu xanh)
+215 |  |  |  |  | Húng quế (Húng quế Việt Nam)
+216 |  |  |  |  | Húng quế tía / đỏ
+217 |  |  |  |  | Húng quế chanh (É chanh)
+XII.3 |  |  | Vetiver / Cỏ hương bài (Vetiveria zizanioides) | 1 | -
+218 |  |  |  |  | Dòng Nam Ấn vô sinh (Sterile Southern Indian Type)
+XII.4 |  |  | Quế Thanh (Cinnamomum loureiroi) | 3 | -
+219 |  |  |  |  | Quế Trà My
+220 |  |  |  |  | Quế Trà Bồng
+221 |  |  |  |  | Quế Quỳ (bảo tồn, nhân giống)
+XII.5 |  |  | Hồi (Illicium verum) | 1 | 
+222 |  |  |  |  | Hồi
+XIII | BT13 | Cây ăn quả nhiệt đới (Tropical fruit crops) | - | 104 | -
+XIII.1 |  |  | Chuối (Musa spp.) | 7 | -
+223 |  |  |  |  | Chuối Sứ
+224 |  |  |  |  | Chuối Cau
+225 |  |  |  |  | Chuối Sáp
+226 |  |  |  |  | Chuối Già (Chuối tiêu)
+227 |  |  |  |  | Chuối Bom
+228 |  |  |  |  | Chuối Tá Quạ
+229 |  |  |  |  | Chuối ngự
+XIII.2 |  |  | Bưởi (Citrus maxima) | 5 | -
+230 |  |  |  |  | Bưởi Da Xanh
+231 |  |  |  |  | Bưởi Năm Roi
+232 |  |  |  |  | Bưởi Lông Cổ Cò
+233 |  |  |  |  | Bưởi Ruby
+234 |  |  |  |  | Bưởi Luận Văn
+XIII.3 |  |  | Cam (Citrus spp.) | 3 | -
+235 |  |  |  |  | Cam Sành
+236 |  |  |  |  | Cam Xoàn
+237 |  |  |  |  | Cam Mật
+XIII.4 |  |  | Xoài (Mangifera indica) | 10 | -
+238 |  |  |  |  | Xoài Cát Hòa Lộc
+239 |  |  |  |  | Xoài Cát Chu
+240 |  |  |  |  | Xoài Đài Loan
+241 |  |  |  |  | Xoài Tứ Quý
+242 |  |  |  |  | Xoài keo
+243 |  |  |  |  | Xoài Úc
+244 |  |  |  |  | Xoài tím Thái Lan
+245 |  |  |  |  | Xoài bưởi
+246 |  |  |  |  | Xoài Thanh Ca
+247 |  |  |  |  | Xoài tượng
+XIII.5 |  |  | Mít (Artocarpus heterophyllus) | 6 | -
+248 |  |  |  |  | Mít Thái siêu sớm (Changai)
+249 |  |  |  |  | Mít ruột đỏ (Mít lá bàng)
+250 |  |  |  |  | Mít nghệ (Mít ta cải tiến)
+251 |  |  |  |  | Mít Tố Nữ (Artocarpus integer)
+252 |  |  |  |  | Mít không hạt (Mít Ba Láng)
+253 |  |  |  |  | Mít Viên Linh
+XIII.6 |  |  | Ổi (Psidium guajava) | 5 | -
+254 |  |  |  |  | Ổi Đài Loan (Ổi lê)
+255 |  |  |  |  | Ổi nữ hoàng
+256 |  |  |  |  | Ổi ruột đỏ Ruby
+257 |  |  |  |  | Ổi sẻ
+258 |  |  |  |  | Ổi mỡ
+XIII.7 |  |  | Dừa (Cocos nucifera) | 13 | -
+259 |  |  |  |  | Dừa xiêm đỏ
+260 |  |  |  |  | Dừa xiêm xanh
+261 |  |  |  |  | Dừa xiêm lục
+262 |  |  |  |  | Dừa dứa
+263 |  |  |  |  | Dừa Tam Quang
+264 |  |  |  |  | Dừa ẻo đỏ
+265 |  |  |  |  | Dừa ẻo xanh
+266 |  |  |  |  | Dừa xiêm Mã Lai
+267 |  |  |  |  | Dừa dâu
+268 |  |  |  |  | Dừa ta
+269 |  |  |  |  | Dừa JVA 1
+270 |  |  |  |  | Dừa JVA 2
+271 |  |  |  |  | Dừa sáp
+XIII.8 |  |  | Khóm / Dứa (Ananas comosus) | 6 | -
+272 |  |  |  |  | Khóm Cầu Đúc
+273 |  |  |  |  | Dứa Queen địa phương
+274 |  |  |  |  | Dứa Victoria
+275 |  |  |  |  | Dứa Cayenne địa phương
+276 |  |  |  |  | Dứa Đồng Giao
+277 |  |  |  |  | Dứa MD2
+XIII.9 |  |  | Chôm chôm (Nephelium lappaceum) | 6 | -
+278 |  |  |  |  | Chôm chôm Thái (Rông Riêng / Dona)
+279 |  |  |  |  | Chôm chôm Nhãn (Chôm chôm Đường)
+280 |  |  |  |  | Chôm chôm Java
+281 |  |  |  |  | Chôm chôm Tiến Cường
+282 |  |  |  |  | Chôm chôm dính (Chôm chôm thường)
+283 |  |  |  |  | Chôm chôm Cái Mơn (Chôm chôm Cái Mơn Ra Ca)
+XIII.10 |  |  | Mận (Syzygium samarangense) | 9 | -
+284 |  |  |  |  | Mận An Phước
+285 |  |  |  |  | Mận Hồng Đào
+286 |  |  |  |  | Mận Trắng Sữa (Mận Trắng)
+287 |  |  |  |  | Mận Xanh Đường
+288 |  |  |  |  | Mận Hồng Sóc Trăng (Mận Hồng ST)
+289 |  |  |  |  | Mận Hoàng Yến
+290 |  |  |  |  | Mận Điều Đỏ (miền Tây)
+291 |  |  |  |  | Mận Lý
+292 |  |  |  |  | Mận Tam Hoa
+XIII.11 |  |  | Sầu riêng (Durio zibethinus) | 13 | -
+293 |  |  |  |  | Sầu riêng Ri6
+294 |  |  |  |  | Sầu riêng Thái (Monthong / Dona)
+295 |  |  |  |  | Sầu riêng Musang King
+296 |  |  |  |  | Sầu riêng chuồng bò
+297 |  |  |  |  | Sầu riêng Cái Mơn
+298 |  |  |  |  | Sầu riêng khổ qua (khổ qua xanh)
+299 |  |  |  |  | Sầu riêng Chín Hóa
+300 |  |  |  |  | Sầu riêng ruột đỏ
+301 |  |  |  |  | Sầu riêng 6 Hữu (Sầu riêng Sáu Hữu)
+302 |  |  |  |  | Sầu riêng Black Thorn
+303 |  |  |  |  | Sầu riêng Chanee
+304 |  |  |  |  | Sầu riêng Kanyao
+305 |  |  |  |  | Sầu riêng không gai
+XIII.12 |  |  | Măng cụt (Garcinia mangostana) | 3 | -
+306 |  |  |  |  | Măng cụt Thái Lan (Măng cụt Thái)
+307 |  |  |  |  | Măng cụt Lái Thiêu
+308 |  |  |  |  | Măng cụt ta (Măng cụt Cái Mơn)
+XIII.13 |  |  | Thanh long (Hylocereus undatus) | 3 | 
+309 |  |  |  |  | Thanh long ruột trắng
+310 |  |  |  |  | Thanh long ruột đỏ
+311 |  |  |  |  | Thanh long ruột tím hồng
+XIII.14 |  |  | Vú sữa (Chrysophyllum cainito) | 4 | -
+312 |  |  |  |  | Vú sữa Lò Rèn
+313 |  |  |  |  | Vú sữa tím
+314 |  |  |  |  | Vú sữa Hoàng Kim
+315 |  |  |  |  | Vú sữa Bơ Hồng
+XIII.15 |  |  | Dâu da (Baccaurea spp.) | 3 | -
+316 |  |  |  |  | Dâu Hạ Châu
+317 |  |  |  |  | Dâu da xoan (Allospondias lakonensis)
+318 |  |  |  |  | Dâu bòn bon (Lansium domesticum)
+XIII.16 |  |  | Gấc (Momordica cochinchinensis) | 1 | -
+319 |  |  |  |  | Gấc
+XIII.17 |  |  | Điều (Anacardium occidentale) | 4 | -
+320 |  |  |  |  | Điều Ab05-08
+321 |  |  |  |  | Điều Ab29
+322 |  |  |  |  | Điều PN1
+323 |  |  |  |  | Điều ĐDH102-293
+XIII.18 |  |  | Dưa hấu (Citrullus lanatus) | 3 | -
+324 |  |  |  |  | Dưa hấu Hắc Mỹ Nhân
+325 |  |  |  |  | Dưa hấu không hạt Mặt trời đỏ
+326 |  |  |  |  | Dưa hấu ruột vàng
+
+--- TABLE 12 ---
+[*] Bước 1: Đang đọc khung mã lệnh từ trang sửa: https://wikicrop.lab.io.vn/wikicrop/index.php/L%C3%BAa_ST25?action=edit / [+] Đã lấy thành công khung mã lệnh đặc trưng của ST25! / [*] Bước 2: Đang trích xuất dữ liệu thô từ trang tin tức: https://agridrone.vn/giong-lua-st24/ / [*] Đang khởi động mô hình Ollama (qwen2.5) để bóc tách dữ liệu JSON... / [*] Bước 3: Đang dùng AI ánh xạ dữ liệu ST24 vào khung lệnh MediaWiki của ST25... /  / ============================================================ / MÃ LỆNH MEDIAWIKI HOÀN CHỈNH CHO TRANG LÚA ST24 / ============================================================ / {{InfoCropPlant|TenCayTrong=Giống lúa ST24|Hinh=Lúa.png|MoTaHinh=Cánh đồng lúa ST24|Gioi=Plantae|KhongPhanLoai1=Monocots|KhongPhanLoai2=Poales|KhongPhanLoai3=Commelinids|Bo=Poaceae|Ho=Poaceae|TenGiong=ST24|Chi=Oryza|TenLoai=Oryza sativa|LoaiGiong=Lai tạo|XuatXu=Sóc Trăng, Việt Nam}} /  / == Giới thiệu == /  / Giống lúa ST24 là một trong những giống lúa cho hiệu quả thu hoạch cao nhất hiện nay. Với khả năng chống chịu tốt và sinh trưởng dễ dàng trong điều kiện biến đổi khí hậu khắc nghiệt nên lúa ST24 được nhiều bà con lựa chọn để trồng trọt. /  / ST24 hay còn được gọi là Trà thơm Sóc Trăng, là kết quả nghiên cứu suốt 20 năm của kỹ sư Hồ Quang Cua. Giống ST24 là thế hệ mới nhất của dòng lúa thơm lừng danh với nhiều sản phẩm được xếp vào hàng “thượng hạng”. /  / Chất lượng của Bình ST24 đã được công nhận trên trường quốc tế khi xuất sắc đạt danh hiệu &quot;Gạo ngon nhất thế giới&quot; tại Hội nghị Thương mại trà thế giới lần thứ 11 tại Manila (Philippines) và giành giải nhì tại cuộc thi &quot;Gạo ngon nhất thế giới 2020&quot; được tổ chức tại Mỹ, điều này đã khẳng định sản phẩm cấp hạng của hạt cân Việt Nam. /  / <span id="nguồn-gốc"></span> / == Nguồn gốc == /  / Gạo ST24 được đặt tên dựa theo nơi nó được nghiên cứu và sản xuất. ST24 chính là Sóc Trăng 24. Đây là loại gạo thơm Sóc Trăng, được nghiên cứu suốt 20 năm bởi kỹ sư Hồ Quang Cua cùng tiến sĩ Trần Tấn Phương, Thạc sĩ Nguyễn Thị Thu Hương. /  / <span id="đặc-điểmđặc-tính"></span> / == Đặc điểm/đặc tính == /  / Lúa ST24 là giống lúa đặc sản của tỉnh Sóc Trăng, thuộc loại lúa cảm ôn và có khả năng chống chịu phèn, mặn tốt nên bà con có thể trồng ở đất đồng hoặc luân canh lúa – tôm. Giống lúa ST24 cho gạo dài, mặt gạo trăng, đẹp, cơm thơm, mềm, ngon; thích ứng tốt với điều kiện thời tiết biến đổi, năng suất ổn định. /  / Thời gian sinh trưởng của giống lúa này là khoảng 103 – 105 ngày và năng suất đạt từ 8 - 11 tấn/ha. Giống lúa ST24 có khả năng chống chịu với rầy nâu mạnh hơn nhờ mạ cứng, ống rạ to, rất ít nhiễm đốm vằn. /  / <span id="ky_thuat_canh_tac"></span> / == Kỹ thuật canh tác == /  / - Ngâm ủ hạt giống từ 36 – 48 tiếng (tương đương 2 ngày 2 đêm) do vỏ trấu của lúa ST24 rất dày. Nếu ngâm trong thời gian ngắn hơn thì khả năng tỉ lệ nảy mầm sẽ không đạt. / - Khi ngâm ủ bà con nên ngâm ủ hạt giống bằng nước ấm, kết hợp xử lý hạt giống và bón lót trước khi gieo sạ để tạo điều kiện cho cây lúa giai đoạn đầu rễ khỏe, mầm khỏe, phát triển tốt, hạn chế nấm bệnh và bọ trĩ trong 20 ngày đầu. / - Lưu ý về mật độ gieo sạ: Khi gieo sạ giống lúa ST24 bà con không nên gieo sạ quá dày, chỉ nên sạ với mật độ vừa phải khoảng 13 – 15kg/công hoặc ít hơn (dưới 10kg/công). Gieo sạ thưa sẽ giúp cho cây lúa đẻ nhánh tốt, hấp thu ánh sáng đầy đủ, phát triển tốt, hạn chế sâu bệnh và cho năng suất cao. / - Về bón phân: bà con cần chú ý bón lót phân hữu cơ, sạ thưa để cây phát triển và đẻ nhánh tốt. Trong quá trình phát triển của lúa, bà con có thể dùng phân bón chuyên dụng cho lúa để đảm bảo tỉ lệ cân đối NPK và trung vi lượng. / - Giai đoạn trước khi gieo sạ: bà con bón lót bằng phân Đầu Trâu TEA1, lượng bón 75-90kg/ha. Giai đoạn 10-12 ngày sau sạ: bà con bón phân Đầu Trâu TEA1, lượng bón 80-100kg/ha. Đến giai đoạn lúa đẻ nhánh, bà con sử dụng phân Đầu Trâu TEA1, lượng bón 80-100kg/ha. Giai đoạn đón đòng bà con bón phân Đầu Trâu TEA2, lượng bón 150-175kg/ha. /  / <span id="xem_thêm"></span> / == Xem thêm == /  / * [[Lúa]] / * [[Kỹ thuật trồng và chăm sóc lúa]] /  / <span id="tham_khảo"></span> / == Tham khảo == /  / # [https://halan.net/ky-thuat-canh-tac-giong-lua-st24/ <u>Halan. Kỹ thuật canh tác giống lúa ST24. Truy cập ngày 3 tháng 11 năm 2025.] / # [https://airnano.vn/giong-lua-st24/ <u>AIR Nano. Giống lúa ST24. Truy cập ngày 3 tháng 11 năm 2025.] / # [https://trungtamdvnn.longan.gov.vn/Default.aspx?tabid=184&ChiTiet=True&CmsId=3831 <u>Trung tâm Dịch vụ Nông nghiệp tỉnh Long An. Hướng dẫn kỹ thuật trồng và chăm sóc giống lúa ST24. Truy cập ngày 3 tháng 11 năm 2025.] / # [https://gaophuongnam.vn/gao-st24-la-gi-xuat-xu-tu-dau-ai-da-nghien-cuu-lai-tao-ra-lua-st24 <u>Gạo Phương Nam. Gạo ST24 là gì? Xuất xứ từ đâu? Ai đã nghiên cứu ra lúa ST24? Truy cập ngày 3 tháng 11 năm 2025.>
+
+--- TABLE 13 ---
+{| class="wikitable sortable" style="text-align: left;" / ! STT !! Tên giống lúa !! Thời gian sinh trưởng !! Chiều cao cây !! Năng suất !! Kháng sâu bệnh !! Đặc tính gạo/Cơm / |- / | 1 / | [[Lúa OM5451]] / | 90-105 ngày / | 90-95 cm / | 6-8 tấn/ha / | Kháng mạnh mẽ bệnh bạc lá, đạo ôn và đốm nâu; khả năng chịu mặn kém / | Hạt thon dài, trắng bóng; cơm thơm dịu, dẻo vừa phải / |- / | 2 / | [[Lúa OM18]] / | 95-100 ngày (sạ), 100-105 ngày (cấy) / | 100-110 cm / | 7-8 tấn/ha (Đông Xuân), 5-6 tấn/ha (Hè Thu) / | Kháng đạo ôn cấp 2, hơi nhiễm rầy nâu cấp 5 / | Hạt dài 7-7,1 mm, gạo trong, ít bạc bụng; cơm mềm, ngọt / |- / | 3 / | [[Lúa ST24]] / | 95-105 ngày / | 100-110 cm / | 6,5-7,5 tấn/ha / | Kháng khá tốt rầy nâu, đạo ôn, bạc lá / | Hạt thon dài, trắng trong, không bạc bụng; cơm dẻo, ráo, thơm mùi lá dứa / |- / | 4 / | [[Lúa ST25]] / | 95-115 ngày tùy vụ / | 105-110 cm / | 6,5-7,0 tấn/ha / | Kháng sâu bệnh cao, kháng đạo ôn cấp 2, gần như không bị bạc lá; chịu mặn, chịu phèn rất tốt / | Hương thơm lá dứa tự nhiên; cơm dẻo, mềm, vị ngọt đậm, giữ dẻo và thơm khi nguội / |- / | 5 / | [[Lúa OM4218]] / | 90-95 ngày / | 90-95 cm / | 6-8 tấn/ha/vụ / | Kháng trung bình rầy nâu, hơi kháng đạo ôn / | Cơm dẻo và ngon / |- / | 6 / | [[Lúa Jasmine 85]] / | 93-100 ngày / | 80-100 cm / | 7-9 tấn/ha / | Chịu phèn mặn nhẹ; nhiễm nhẹ khô vằn, nhiễm bệnh lúa xoắn lá, không kháng rầy nâu / | Hạt thon dài, to (6,8mm), trắng trong, không bạc bụng; cơm dẻo, ngọt, kết dính, mùi thơm dừa, giữ mềm khi nguội / |- / | 7 / | [[Lúa OM5472]] / | Chưa rõ / | Chưa rõ / | 7-8 tấn/ha / | Kháng tốt bệnh đạo ôn và rầy nâu; có khả năng chịu mặn và chịu hạn / | Hạt dài, trắng, độ dẻo vừa phải, giữ tơi xốp khi nấu / |- / | 8 / | [[Lúa Đài Thơm 8]] / | Chưa rõ / | 95-100 cm / | 7-9 tấn/ha / | Chống chịu tốt rầy nâu và đạo ôn; chống chịu trung bình/tương đối sâu cuốn lá, sâu đục thân, lùn sọc đen / | Hạt dài (6,7mm), thon dài, trắng trong, không bạc bụng; cơm mềm, dẻo, thơm nhẹ mùi đặc trưng, vị đậm / |- / | 9 / | [[Lúa OM6976]] / | 95-130 ngày tùy vùng và vụ / | 95-100 cm / | 7-10 tấn/ha tùy vụ / | Chống chịu tốt rầy nâu và đạo ôn; khá với vàng lá – lùn xoắn lá; thích nghi được từ đất phù sa ngọt đến đất phèn nặng / | Hạt trong, ít bạc bụng; cơm mềm khi nguội / |- / | 10 / | [[Lúa OM4900]] / | 95-100 ngày / | 114 cm / | 7-8 tấn/ha/vụ / | Kháng khá rầy nâu, đạo ôn, vàng lùn và lùn xoắn lá; thích nghi tốt trên đất mặn / | Hạt thon dài (7-7,3 mm), không bạc bụng; cơm dẻo, thơm ngon / |- / | 11 / | [[Lúa OM2517]] / | 90-95 ngày (vụ Đông Xuân) / | 90-100 cm / | 4,5-8 tấn/ha / | Chống đổ khá; kháng vừa đạo ôn, kháng rầy nâu, nhiễm nhẹ khô vằn / | Hạt thon dài (7,3mm), vàng sáng, ít bạc bụng, hạt dài / |- / | 12 / | [[Lúa RVT]] / | 95-105 ngày tùy vùng và vụ / | 100-110 cm / | 5,5-7 tấn/ha / | Chống đổ tốt; chịu trung bình đạo ôn, khô vằn, bạc lá; thích ứng rộng / | Hạt thon dài, vàng sáng; cơm trắng, mềm, thơm nhẹ / |- / | 13 / | [[Lúa OM6677]] / | 95-100 ngày / | Chưa rõ / | 5-8 tấn/ha / | Chịu phèn, mặn; kháng rầy nâu tốt / | Hạt dài; cơm mềm / |- / | 14 / | [[Lúa ST20]] / | Chưa rõ / | Chưa rõ / | Chưa rõ / | Kháng bệnh tốt / | Hạt thon dài; cơm mềm dẻo, hương thơm đặc trưng của dứa và cốm / |- / | 15 / | [[Lúa OM7347]] / | 95-100 ngày / | 100-105 cm / | 6-8.5 tấn/ha / | Chống chịu vàng, lùn xoắn lá, bạc lá; kháng trung bình đạo ôn (cấp 5), kháng rầy nâu (cấp 3), kháng bạc lá (cấp 3); chống chịu khô hạn khá tốt / | Hạt thon dài (6,92mm), mặt gạo đẹp, ít bạc bụng (2,6%); cơm dẻo, thơm (cấp 1), ngon / |- / | 16 / | [[OM5629]] / | 95 đến 100 ngày / | 100 đến 105 cm / | trung bình từ 6 đến 8 tấn/ha/vụ / | kháng được các loại bệnh như rầy nâu, cháy lá và vàng lùn / | Hạt lúa có hình dạng thon dài, trọng lượng 1.000 hạt nặng khoảng 27,3 g, tỷ lệ gạo nguyên đạt 52–53% / |- / | 17 / | [[OM3673]] / | ngắn / | Chưa rõ / | Chưa rõ / | có khả năng kháng bệnh tốt, khả năng chống chịu với các điều kiện bất lợi như hạn hán, úng ngập và mặn / | hạt dài và có chất lượng thơm, gạo thơm, dẻo / |- / | 18 / | [[Siêu Hầm Trâu]] / | 90 đến 95 ngày / | Chưa rõ / | Chưa rõ / | có khả năng kháng sâu bệnh tốt, kháng rầy nâu và đạo ôn / | Chưa rõ / |- / | 19 / | [[Một Bụi Đỏ]] / | khoảng 120 ngày / | Cây thấp / | Chưa rõ / | sức đề kháng tốt với sâu bệnh, kháng đạo ôn khá cao / | hạt gạo thon dài, trong và ít bạc bụng / |- / | 20 / | [[Nàng Thơm Chợ Đào]] / | từ 5 đến 6 tháng / | khoảng 1,8 m / | trung bình đạt từ 3,5 đến 4,5 tấn/ha / | ít sâu bệnh, có khả năng kháng bệnh tốt / | hương thơm đặc trưng và chất lượng gạo dẻo, hạt lúa thon dài, lớp cám mỏng và thơm, màu hồng ở giữa hạt, gạo có hương vị đặc biệt và giữ hương lâu / |- / | 21 / | [[OM8232]] / | 100 đến 110 ngày / | 100 đến 110 cm / | Chưa rõ / | khả năng chống chịu trung bình đối với rầy nâu và bệnh đạo ôn (cấp 3–4) / | gạo tốt, có mùi thơm nhẹ. Hạt gạo có hình dạng thon dài (7,10–7,15 mm), trong và không bạc bụng; khối lượng 1.000 hạt dao động từ 25 đến 26 g. Hàm lượng amylose của gạo đạt từ 18 đến 19%. / |- / | 22 / | [[IR50404]] / | 95 đến 100 ngày / | 85 đến 90 cm / | trung bình dao động từ 5 đến 5,5 tấn/ha, trong điều kiện tốt có thể đạt tới 6,5 tấn/ha / | kháng vừa rầy nâu và đạo ôn / | Hạt lúa có trọng lượng 1.000 hạt khoảng 22 đến 23 g và hàm lượng amylose đạt 26% / |- / | 23 / | [[OM35]] / | 125 đến 130 ngày / | 120 đến 150 cm / | đạt từ 7,5 đến 8,0 tấn/ha / | sức chống chịu sâu bệnh cao / | Chưa rõ / |- / | 24 / | [[OMCS2000]] / | 90 đến 95 ngày / | 95 đến 110 cm / | đạt từ 6 đến 8 tấn/ha trong vụ Đông Xuân và từ 4 đến 5,5 tấn/ha trong vụ Hè Thu / | mức độ nhiễm đạo ôn là cấp 7, rầy nâu là cấp 5 / | hạt gạo dài 7,3 mm với tỉ lệ dài/rộng là 3,3. Ít bạc bụng, có hàm lượng amylose là 25,6%, cho cơm mềm và đậm. / |- / | 25 / | [[Huyết Rồng]] / | dài / | thân cây cao, cứng cáp / | đạt khoảng 2 tấn/ha / | khả năng chống chịu sâu bệnh tốt, ít cần thuốc bảo vệ thực vật / | gạo màu đỏ, giàu dinh dưỡng, có giá trị bồi bổ sức khỏe và chống ung thư, chất lượng gạo cao với cơm thơm ngậy / |- / | 26 / | [[HATRI 200]] / | 95 đến 100 ngày / | Chưa rõ / | ổn định từ 6,5 đến 7 tấn/ha / | Chưa rõ / | Hạt gạo có hình dạng tròn, dài khoảng 6,2 mm. / |- / | 27 / | [[MTL250]] / | 95 đến 105 ngày / | 95 đến 100 cm / | trung bình đạt từ 5 đến 6 tấn/ha, có thể cao tới 6.5–7 tấn/ha / | nhiễm vừa Đạo ôn, Bạc lá, Đen lép hạt và nhẹ Khô vằn, rầy nâu / | Hạt lúa thon dài, kích thước 7,07 mm, tỷ lệ dài/rộng đạt 3,48, trọng lượng 1.000 hạt từ 24 đến 26 g. Gạo có màu trắng, ít bạc bụng, cơm dẻo và thơm, với hàm lượng amylose là 25,8%. / |- / | 28 / | [[MTL392]] / | từ 90 đến 95 ngày khi sạ thẳng và khoảng 100 ngày khi cấy / | 95 đến 100 cm / | đạt từ 6,5 đến 7,5 tấn/ha trong điều kiện đất tốt và từ 5 đến 5,5 tấn/ha trong điều kiện khó khăn / | kháng rầy nâu (1,7-3,7), chống chịu tốt với rầy nâu và bệnh vàng lùn-lùn xoắn lá, hơi nhiễm đạo ôn (cấp 5-6) / | Gạo có màu trắng trong, mùi thơm nhẹ, chiều dài hạt khoảng 7,0 mm, với chỉ số amylose từ 21 đến 22% và protein 11%. Tỷ lệ gạo trắng đạt 70,2%, gạo nguyên thu hồi từ 58 đến 60%, tỷ lệ bạc bụng thấp từ 14 đến 15%, và bạc bụng cấp 9 rất thấp chỉ 10%. / |- / | 29 / | [[MTL449]] / | 90 đến 95 ngày / | khoảng 92 cm / | đạt từ 6,5 đến 7,5 tấn/ha ở đồng ruộng, và từ 4,5 đến 5,5 tấn/ha ở vùng đất khó khăn / | khả năng chống chịu tốt với rầy nâu (cấp 5–2) và đạo ôn (cấp 4–5) / | Gạo từ giống lúa MTL449 đạt tiêu chuẩn xuất khẩu / |- / | 30 / | [[Nàng Hương]] / | dài từ 155 đến 165 ngày và có tính cảm quang / | dao động từ 130 đến 135 cm, với một số quần thể có thể cao tới 160–180 cm / | đạt khoảng 3–3,2 tấn/ha / | Chưa rõ / | Bông lúa dài khoảng 24,3 cm, mỗi bông có khoảng 200 hạt chắc. Trọng lượng của 1.000 hạt là 22 g, chiều dài hạt đạt 6,21 mm với tỷ lệ dài/rộng là 3,10. Mùi thơm có thể từ nhẹ (cấp 5) đến khá nặng tùy thuộc vào vùng trồng. Cơm có độ mềm, dẻo, với hàm lượng amylose dưới 20% khi mới gặt, tăng lên 20–23% khi bảo quản. Độ bền gel dao động từ 68 đến 80 mm. / |- / | 31 / | [[Lúa Tài Nguyên]] / | Chưa rõ / | Trung bình thấp (Bụi Lùn) / | Chưa rõ / | Chưa rõ / | Hạt dài thon, cơm mềm xốp, hàm lượng amylose trung bình, tỉ lệ bạc bụng cao, cơm nấu chín mềm xốp và giữ độ mềm khi để nguội, cơm căng, bóng, hạt cơm tương đối nguyên vẹn. / |- / | 32 / | [[Lúa OM6600]] / | 95 đến 100 ngày / | Chưa rõ / | 6 đến 7 tấn/ha / | Kháng trung bình đối với rầy nâu và đạo ôn (cấp 3 đến 5) / | Cơm dẻo, thơm, hình dạng bông chùm / |- / | 33 / | [[Lúa OM29]] / | Chưa rõ / | Chưa rõ / | 6,5 đến 9 tấn/ha / | Kháng tốt với đạo ôn, rầy nâu và bạc lá / | Gạo đạt 96%, cơm mềm và ngon, phù hợp làm nguyên liệu cho chế biến bột và bánh. / |- / | 34 / | [[Lúa OM19]] / | 95 đến 100 ngày / | 105 đến 115 cm / | 6 đến 8 tấn/ha / | Có một số hạn chế (đang nghiên cứu) / | Tỷ lệ gạo nguyên 52,4%, chiều dài hạt 7,88 mm / |- / | 35 / | [[Lúa OM34]] / | 90 đến 95 ngày / | 90 đến 100 cm / | 6 đến 9 tấn/ha / | Kháng rầy nâu (cấp 3), đạo ôn (cấp 7), bạc lá (cấp 3). Dễ bị lép trong vụ hè thu, nguy cơ cháy lá trong điều kiện khô nóng. / | Cơm trắng, mềm vừa và ít bạc bụng, khối lượng 1.000 hạt khoảng 28 đến 29 g. / |- / | 36 / | [[Lúa ST21]] / | Chưa rõ / | Chưa rõ / | Tốt, phù hợp cho việc phát triển sản xuất hàng hóa / | Chưa rõ / | Hạt nhỏ, thanh mảnh, trắng trong, nhẹ và đẹp. Hương thơm đặc trưng, hạt nở dài khi nấu, cơm dẻo dai, vị ngọt đậm và vẫn giữ độ dẻo ngon khi để nguội. / |- / | 37 / | [[Lúa VND95-20]] / | 95 ngày (Đông Xuân) và 95–102 ngày (Hè Thu) / | 90–95 cm / | Chưa rõ / | Chịu phèn, chịu mặn, chịu ngập khá tốt và kháng rầy nâu, đạo ôn, bệnh vàng lá và đốm / | Hạt gạo thon dài, ít bạc bụng, chất lượng đạt tiêu chuẩn xuất khẩu. / |- / | 38 / | [[Lúa nếp Phú Tân]] / | Ngắn / | Chưa rõ / | Trên 7 tấn/ha / | Chưa rõ / | Chất lượng hạt dẻo và thơm đặc trưng, độ thuần đạt 98–99% / |- / | 39 / | [[Lúa OM10252]] / | 90 đến 95 ngày / | Chưa rõ / | 7 đến 9 tấn/ha / | Kháng rầy nâu cấp 4-5, đạo ôn cấp 5-7 và bạc lá cấp 5. Chịu mặn từ 4 đến 6‰, chịu phèn khá, mang gene ngập và mặn. / | Hạt thon dài, kích thước lớn hơn 7 mm, 1.000 hạt nặng 25 đến 26 g, tỷ lệ bạc bụng thấp. Chất lượng gạo đạt tiêu chuẩn xuất khẩu với hàm lượng amylose từ 20 đến 21%. / |- / | 40 / | [[Lúa OM9582]] / | Chưa rõ / | 100–110 cm / | 7–9 tấn/ha (vụ đông xuân) và 5–7 tấn/ha (vụ hè thu) / | Chưa rõ / | Bông dài và nhiều gié, hạt thon dài, 1.000 hạt khoảng 25–26 g, không bị lem lép và có chất lượng gạo khá. / |- / | 41 / | [[Lúa OM468]] / | 100–105 ngày (cấy) và 96–101 ngày (sạ) / | 95–110 cm / | 6–8,5 tấn/ha (có thể lên đến 9 tấn/ha nếu thâm canh tốt) / | Kháng đạo ôn cấp 1–3, bạc lá 5–9, và rầy nâu 5–7 / | 1.000 hạt từ 22–24 g, chiều dài hạt gạo từ 6,31–6,76 mm, tỷ lệ gạo xát đạt 65,4–70,4%. Hàm lượng amylose 12,27–17,7%. Cơm mềm, dẻo và vị đậm. / |- / | 42 / | [[Lúa OM380]] / | 93 đến 98 ngày / | 80 đến 90 cm / | 6,5 đến 8,5 tấn/ha (Đông Xuân) và 4 đến 6 tấn/ha (Hè Thu) / | Kháng đạo ôn cấp 7 và rầy nâu cấp 6 / | 1.000 hạt nặng 25 đến 26 g, hạt gạo thon dài với chiều dài 6,8 mm. Tỷ lệ bạc bụng 3 đến 4%, cơm có độ mềm cao. / |- / | 43 / | [[Lúa OM9921]] / | 105 đến 110 ngày (cấy) và 100 đến 105 ngày (sạ) / | 95 đến 105 cm / | 6 đến 8 tấn/ha / | Chưa rõ / | 1.000 hạt khoảng 25–26 g. Gạo trắng 67 đến 68%, nguyên 45 đến 50%, chiều dài hạt 7,0 đến 7,1 mm, tỷ lệ D/R là 2,9, độ bền gel 85 đến 90 mm, hàm lượng amylose 17 đến 18%. / |- / | 44 / | [[Lúa OM9577]] / | 100 đến 107 ngày / | Chưa rõ / | 7 đến 9 tấn/ha (đồng ruộng) và 5 đến 7 tấn/ha (hộ gia đình) / | Chịu đựng tốt rầy nâu, đạo ôn, vàng lùn và mặn (khoảng 4‰). / | Chưa rõ / |- / | 45 / | [[Lúa VNR-20]] / | 95 đến 130 ngày (tùy vùng) / | 95 đến 100 cm / | 7 đến 7,5 tấn/ha (trung bình), 8 đến 8,5 tấn/ha (thâm canh) / | Khả năng nhiễm nhẹ một số sâu bệnh / | Hạt thon dài, gạo trắng trong, cơm mềm và vị đậm. / |- / | 46 / | [[Nàng Hoa 9]] / | 105 đến 120 ngày / | Chưa rõ / | 4,48 tấn/ha trong vụ Hè–Thu và 6,07 tấn/ha trong vụ Đông–Xuân / | kháng đạo ôn và phèn tốt, chịu hạn khá / | mùi thơm nhẹ giống như lá dứa, mềm, dẻo và thơm nhẹ / |- / | 47 / | [[AGPPS 103 (LT103)]] / | tương đối ngắn / | Chưa rõ / | 6,95 tấn/ha trong vụ ĐX 2010–2011; 5,13 tấn/ha trong vụ HT 2011; 5,86 tấn/ha trong vụ ĐX 2011–2012; lên tới 9 tấn/ha ở Cờ Đỏ (Cần Thơ); 6,27 tấn/ha ở Bình Thuận / | kháng bệnh ở mức trung bình–khá với rầy nâu (cấp 3,6–5,6); phản ứng từ trung bình đến nặng với bệnh đạo ôn (cấp 4–8 tùy vùng); hơi mẫn cảm với bệnh đạo ôn / | hạt gạo đẹp, cơm dẻo, thơm nhẹ; chất lượng xuất khẩu tốt, thuộc nhóm gạo thơm cao cấp / |- / | 48 / | [[Nếp IR4625]] / | 100 đến 105 ngày / | 100 đến 110 cm / | 5 đến 7 tấn/ha trong vụ Hè Thu và 6 đến 8 tấn/ha trong vụ Đông Xuân / | kháng đạo ôn ở mức trung bình, hơi nhiễm rầy nâu và cháy bìa lá / | ngon, dẻo và dính / |- / | 49 / | [[TBR225]] / | 95 đến 125 ngày tùy theo vùng trồng / | 110 đến 115 cm / | trung bình đạt từ 70 đến 75 tạ/ha (7-7.5 tấn/ha), trong điều kiện thâm canh tốt có thể đạt từ 85 đến 90 tạ/ha (8.5-9 tấn/ha) / | kháng bệnh đạo ôn và bạc lá ở mức nhẹ / | Gạo có màu trắng, cơm mềm, vị đậm và có mùi thơm đặc trưng. Tỷ lệ xay xát cao đạt từ 72 đến 74%, hàm lượng amylose là 13,7% / |- / | 50 / | [[BL9]] / | Chưa rõ / | cứng cây / | 6 đến 7,5 tấn/ha thực tế / | ít sâu bệnh, chịu mặn tốt / | hạt đẹp, thơm, phẩm cấp cao / |- / | 51 / | [[Japonica DS1]] / | 140–155 ngày cho vụ Xuân và 110–115 ngày cho vụ Mùa / | 100 đến 105 cm / | trung bình đạt từ 60 đến 75 tạ/ha (6-7.5 tấn/ha), trong điều kiện thâm canh tốt có thể đạt 80–85 tạ/ha (8-8.5 tấn/ha) / | kháng bệnh khá với bạc lá điểm 3, nhiễm nhẹ đạo ôn và khô vằn, chưa ghi nhận nhiễm rầy ngoài đồng, dễ bị lướt mạ / | hạt tròn, trong; cơm dẻo và ngon, đạt tiêu chuẩn xuất khẩu. Tỷ lệ gạo xát từ 73 đến 75% / |- / | 52 / | [[OM4488]] / | 85 đến 95 ngày / | Chưa rõ / | 5 đến 7 tấn/ha / | chịu hạn 30 ngày và chịu mặn với độ dẫn điện khoảng 6 dS/m; kháng rầy nâu và đạo ôn ở mức khá, chống cháy bìa lá tốt / | gạo thơm, dẻo và đẹp; hình dạng thon dài (7–7,32 mm), không bạc bụng, hàm lượng amylose thấp (17,5–18%). Cơm sau khi nấu có mùi thơm và độ dẻo cao / |- / | 53 / | [[OM6377]] / | ngắn / | Chưa rõ / | ổn định / | kháng bệnh tốt; thích nghi rộng, bao gồm cả những vùng đất phèn / | chất lượng cao, cơm thơm dẻo; chất lượng gạo đạt tiêu chuẩn cao, được thị trường ưa chuộng / |- / | 54 / | [[OM6162]] / | ngắn / | Chưa rõ / | cao và khả năng chịu hạn tốt; năng suất ổn định / | chịu hạn tốt / | chất lượng gạo dẻo, thơm nhẹ / |- / | 55 / | [[OM48]] / | 97 đến 102 ngày / | 100 đến 110 cm / | tiềm năng đạt từ 5,0 đến 8,0 tấn/ha / | kháng bệnh đạo ôn ở cấp 1 đến 3 và rầy nâu ở cấp 3 đến 5 trong điều kiện thanh lọc nhân tạo / | Tỷ lệ gạo nguyên đạt 55 đến 60%, tỷ lệ bạc bụng từ 1 đến 3%. Chiều dài hạt khoảng 7,8 đến 7,9 mm, tỷ lệ D/R là 3,7 đến 3,8. Độ trở hồ cấp 6, độ bền gel từ 75 đến 80 mm, hàm lượng amylose từ 16 đến 18%. Gạo OM48 có màu trắng trong, hạt thon dài, ít bạc bụng, cơm dẻo thơm / |- / | 56 / | [[OM11]] / | 88 đến 93 ngày / | 95 đến 105 cm / | tiềm năng đạt từ 5,0 đến 8,0 tấn/ha / | phản ứng kháng đạo ôn cấp 3 và rầy nâu cấp 3 trong điều kiện thanh lọc nhân tạo / | Tỷ lệ gạo nguyên đạt từ 50 đến 60%, tỷ lệ bạc bụng từ 3 đến 5%. Hạt gạo có chiều dài từ 7,1 đến 7,3 mm, tỷ lệ D/R là 3,4. Độ trở hồ cấp 3, độ bền gel từ 56 đến 62 mm và hàm lượng amylose từ 21 đến 23%. Hạt gạo đẹp và thon dài / |- / | 57 / | [[OM442]] / | 85 đến 90 ngày / | 90 đến 100 cm / | tiềm năng đạt từ 5,0 đến 8,0 tấn/ha / | phản ứng với đạo ôn cấp 6 và rầy nâu cấp 3–7, chịu mặn từ 2 đến 4‰ ngoài đồng / | Tỷ lệ gạo nguyên từ 45 đến 50%, tỷ lệ bạc bụng từ 4 đến 7%. Hạt gạo có chiều dài từ 7,7 đến 7,8 mm, tỷ lệ D/R là 4,1, độ trở hồ cấp 7 và độ bền gel từ 40 đến 50 mm. Hàm lượng amylose trong hạt gạo đạt từ 23 đến 24%. Hạt gạo đẹp, thon dài, cơm trắng và xốp / |- / | 58 / | [[OM9579]] / | Chưa rõ / | Chưa rõ / | Chưa rõ / | khả năng chống chịu mặn cao, thích nghi tốt với các vùng đất nhiễm mặn / | Chưa rõ / |- / | 59 / | [[OM43]] / | 92 đến 97 ngày / | 95 đến 105 cm / | tiềm năng của giống này nằm trong khoảng từ 5,0 đến 8,0 tấn/ha / | phản ứng với đạo ôn ở cấp độ 3 đến 5 và rầy nâu ở cấp độ 5 đến 7 trong điều kiện thanh lọc nhân tạo / | Tỷ lệ gạo nguyên đạt từ 56 đến 61%, tỷ lệ bạc bụng chỉ từ 1 đến 2%. Hạt có chiều dài từ 7,0 đến 7,2 mm, tỷ lệ D/R từ 3,2 đến 3,4. Độ trở hồ đạt cấp 3 đến 5, độ bền gel từ 89 đến 94 mm, hàm lượng amylose từ 15 đến 18%. Gạo OM43 có màu trắng trong, ít bạc bụng, cơm dẻo và thơm nhẹ / |- / | 60 / | [[OM7364]] / | hợp lý / | Chưa rõ / | thường cao hơn so với các phương pháp gieo sạ truyền thống / | chịu mặn tốt và thích ứng với các điều kiện khí hậu khắc nghiệt; giúp né tránh sâu rầy và ốc bươu vàng / | Chưa rõ / |- / | 61 / | [[OM8928]] / | 90-95 ngày / | 95-100 cm / | 6-8 tấn/ha / | Kháng đạo ôn cấp 3-5, kháng rầy nâu cấp 3-5 / | Gạo chất lượng cao, hạt dài 6.89mm, bạc bụng thấp (12.1%), amylose 22.8%, cơm ngon / |- / | 62 / | [[OM10041]] / | 85-95 ngày (tùy phương thức gieo trồng) / | Chưa rõ / | 6-8 tấn/ha / | Chống chịu vàng lùn và lùn xoắn lá, kháng rầy nâu cấp 2-6, kháng đạo ôn cấp 2-5 / | Gạo độ dẻo cao, amylose 20-21%, protein 8.5% / |- / | 63 / | [[OM3995]] / | 93-98 ngày (tùy vụ) / | 95-100 cm / | 5-8 tấn/ha / | Chống chịu tốt rầy nâu, đạo ôn, vàng lùn và lùn xoắn lá / | Hạt gạo dài, ít bạc bụng, cơm hơi khô khi nguội / |- / | 64 / | [[OMCS21]] / | 78-85 ngày / | Chưa rõ / | 8-9 tấn/ha / | Kháng rầy nâu và đạo ôn, kháng phèn và kháng mặn / | Hạt gạo có hương thơm nhẹ, đạt tiêu chuẩn xuất khẩu / |- / | 65 / | [[OM46]] / | 102-107 ngày / | 100-110 cm / | 5.0-8.0 tấn/ha / | Kháng đạo ôn cấp 1-3, kháng rầy nâu cấp 5 / | Gạo chất lượng tốt, hạt dài 4.7-5.1mm, bạc bụng 2-3%, amylose 15-19% / |- / | 66 / | [[OM3]] / | 98-105 ngày / | 90-110 cm / | 6.0-8.0 tấn/ha / | Kháng đạo ôn cấp 3-5, kháng rầy nâu cấp 3-7, chống chịu mặn rất tốt / | Gạo chất lượng tốt, cơm mềm dẻo, thơm nhẹ, hạt dài 6.8-6.9mm, bạc bụng 1-2%, amylose 16-19% / |- / | 67 / | [[OM16]] / | 95-100 ngày / | 100-110 cm / | 5.0-8.0 tấn/ha / | Kháng đạo ôn cấp 3-5, kháng rầy nâu cấp 3 / | Gạo phẩm chất tốt, hạt dài 6.9-7.1mm, bạc bụng 3-7%, amylose 16-19% / |- / | 68 / | [[OM63]] / | Chưa rõ / | Chưa rõ / | Chưa rõ / | Chưa rõ / | Giống lúa thơm, hạt dài, mùi thơm rất đậm, cơm ngon / |- / | 69 / | [[HP1]] / | 98-103 ngày / | Chưa rõ / | 6.5-8 tấn/ha / | Kháng bệnh khá tốt, kháng đạo ôn cấp 3-5 / | Hạt dài, trắng trong, ít bạc bụng, cơm dẻo thơm nhẹ, amylose dưới 20% / |- / | 70 / | [[VT404]] / | Phía Bắc: Xuân 125-130 ngày, Mùa 110-115 ngày; Phía Nam: Đông Xuân 110-115 ngày, Hè Thu 100-105 ngày / | 110-115 cm / | 8.5-11 tấn/ha/vụ / | Chống chịu rét, kháng đạo ôn, khô vằn và bạc lá / | Hạt dài, cơm mềm, dẻo, thơm nhẹ, vị đậm đà / |- / | 71 / | [[OM 6161]] / | 95-100 ngày / | 110-112 cm / | 5-7 tấn/ha (tùy vụ) / | Kháng đạo ôn và rầy nâu cấp 3 / | Gạo chất lượng ổn định, hạt dài 7.0mm, amylose 19-20%, mùi thơm nhẹ / |- / | 72 / | [[OM375]] / | 90-95 ngày / | 100-110 cm / | 5.0-8.0 tấn/ha / | Phản ứng đạo ôn cấp 5, rầy nâu cấp 3 / | Hạt thon dài, cơm trắng, dẻo, thơm, bạc bụng 1-5%, hạt dài 6.9-7.0mm, amylose 15-17% / |- / | 73 / | [[OM341]] / | 93-98 ngày / | 100-110 cm / | 5.0-9.0 tấn/ha / | Hơi kháng rầy nâu cấp 3, hơi nhiễm đạo ôn cấp 4-5 / | Hạt trắng trong, thon dài, cơm mềm ngon, bạc bụng 5-10%, hạt dài 6.8-6.9mm, amylose 22-24% / |- / | 74 / | [[OM344]] / | 95-100 ngày / | 100-110 cm / | 6.0-8.0 tấn/ha / | Phản ứng đạo ôn cấp 5, rầy nâu cấp 5 / | Hạt trắng, cơm mềm, ngọt, ngon, bạc bụng dưới 1%, hạt dài 6.6-7.0mm, amylose 15-16% / |- / | 75 / | [[OM406]] / | 92-97 ngày / | 95-105 cm / | 5.0-7.0 tấn/ha / | Kháng đạo ôn cấp 1, nhiễm rầy nâu cấp 5 / | Giống nếp, hạt thon dài, độ đục 100%, cơm dẻo, thơm nhẹ, amylose 3-4% / |- / | 76 / | [[OM368]] / | 90-95 ngày / | 100-110 cm / | 6,0-8,0 tấn/ha / | Kháng bệnh đạo ôn cấp 1-5 và rầy nâu cấp 5. / | Hạt gạo đục, cơm rất dẻo, ngon và thơm. Hàm lượng amylose 1-3%. / |- / | 77 / | [[OM461]] / | 105-110 ngày / | 115-125 cm / | 5,0-8,0 tấn/ha / | Chịu mặn từ 3-4 phần nghìn, chịu phèn mặn rất tốt. / | Hạt gạo hình thon dài, hơi khô và có mùi thơm nhẹ. Hàm lượng amylose 25-30%. / |- / | 78 / | [[OM20]] / | 100-110 ngày (lúa cấy), 95-105 ngày (lúa sạ) / | 100-110 cm / | 6,0-8,0 tấn/ha / | Chống đỗ ngã tốt. Thích hợp vùng đất phù sa ngọt hoặc hơi nhiễm mặn (2 phần nghìn). / | Hạt gạo trong thon dài, ít bạc bụng, cơm mềm. Hàm lượng amylose 22-23%. / |- / | 79 / | [[SR114]] / | 105-110 ngày / | Chưa rõ / | 7-8 tấn/ha / | Chịu mặn từ 2-5 phần nghìn. Ít bị sâu bệnh tấn công. / | Chất lượng sản phẩm tốt. / |- / | 80 / | [[OM402]] / | 93-98 ngày / | 100-110 cm / | 6-8 tấn/ha / | Kháng đạo ôn cấp 5 và rầy nâu cấp 3. Thích hợp vùng phèn. / | Hạt gạo màu trong đẹp, cơm trắng mềm. Hàm lượng amylose 16-17%. / |- / | 81 / | [[OM429]] / | Chưa rõ / | Chưa rõ / | 5-6 tấn/ha (vụ Hè Thu), 6-8 tấn/ha (vụ Đông Xuân) / | Chống chịu mặn 2-4 phần nghìn. Kháng rầy nâu và bệnh đạo ôn cấp 1-3. / | Hạt gạo hình thon dài, cơm trắng mềm, đạt tiêu chuẩn xuất khẩu. Hàm lượng amylose 18%. / |- / | 82 / | [[OM345]] / | 95-100 ngày / | 100-110 cm / | 6,0-8,0 tấn/ha / | Phản ứng đạo ôn cấp 2-3 và rầy nâu cấp 4-5. / | Hạt gạo hình thon dài, ít bạc bụng, cơm mềm. Hàm lượng amylose 19-20%. / |- / | 83 / | [[OM22]] / | 95-102 ngày / | 100-110 cm / | 6,0-8,0 tấn/ha / | Phản ứng đạo ôn cấp 5 và rầy nâu cấp 4-5. / | Hạt gạo hình dáng thon dài, đẹp, đạt tiêu chuẩn xuất khẩu. Hàm lượng amylose 24-25%. / |- / | 84 / | [[OM8]] / | 95-100 ngày / | 93-97 cm / | 6-8 tấn/ha / | Chống chịu tốt đạo ôn (cấp 7), rầy nâu. Chịu mặn từ 2-3‰. / | Hạt gạo màu trong, đẹp, cơm trắng và thơm đậm. / |}
+
+--- TABLE 14 ---
+import json / import requests / import urllib3 / from bs4 import BeautifulSoup / from typing import List, Optional / from pydantic import BaseModel, Field / from langchain_core.prompts import PromptTemplate / from langchain_core.output_parsers import PydanticOutputParser / from langchain_ollama import ChatOllama /  / # Tắt các cảnh báo bảo mật khi bỏ qua xác thực SSL (dành cho link nội bộ phòng lab) / urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning) / ======================================================== / # CẤU HÌNH LƯỢC ĐỒ DỮ LIỆU (SCHEMA) / # ======================================================== / class CropWikiSchema(BaseModel): /     ten_giong: str = Field(description="Tên của giống lúa (ví dụ: Lúa ST24)") /     dac_diem_hinh_thai: str = Field(description="Mô tả chiều cao, đặc điểm thân, lá...") /     thoi_gian_sinh_truong: str = Field(description="Thời gian sinh trưởng (số ngày)") /     nang_suat: str = Field(description="Năng suất thu hoạch (tấn/ha)") /     chong_chiu: str = Field(description="Khả năng chịu mặn, phèn, sâu bệnh...") /     ky_thuat_canh_tac: List[str] = Field(description="Các lưu ý canh tác: ngâm ủ, sạ, bón phân...") / ======================================================== / # BƯỚC 1: ĐỌC CHÍNH XÁC MÃ LỆNH WIKITEXT TỪ TRANG SỬA SOURCE CỦA ST25 / ======================================================== / def get_exact_st25_template(wiki_url): /     # Chuyển đổi link thành link trang sửa mã nguồn (action=edit) /     edit_url = wiki_url + "?action=edit" if "?" not in wiki_url else wiki_url + "&action=edit" /     print(f"[*] Bước 1: Đang đọc khung mã lệnh từ trang sửa: {edit_url}") /      try: /         # verify=False giúp vượt qua lỗi chứng chỉ SSL nội bộ /         response = requests.get(edit_url, verify=False, timeout=15) /         response.encoding = 'utf-8' /         soup = BeautifulSoup(response.text, 'html.parser') /         # MediaWiki luôn lưu toàn bộ mã nguồn thô trong thẻ textarea có id='wpTextbox1' /         textarea = soup.find('textarea', id='wpTextbox1') /         if textarea: /             print("[+] Đã lấy thành công khung mã lệnh đặc trưng của ST25!") /             return textarea.text /         else: /             # Phương án dự phòng: thử đọc qua action=raw /             raw_url = wiki_url + "?action=raw" if "?" not in wiki_url else wiki_url + "&action=raw" /             print("[!] Không tìm thấy textarea, thử phương án dự phòng (action=raw)...") /             response_raw = requests.get(raw_url, verify=False, timeout=15) /             return response_raw.text /              /     except Exception as e: /         print(f"[-] Lỗi nghiêm trọng khi đọc nguồn Wiki: {e}") /         return None / ======================================================== / # BƯỚC 2: ĐỌC DỮ LIỆU TỪ TRANG ST24 VÀ SỬ DỤNG AI ĐỂ TRÍCH XUẤT / ======================================================== / def scrape_st24_news(url): /     print(f"[*] Bước 2: Đang trích xuất dữ liệu thô từ trang tin tức: {url}") /     response = requests.get(url, timeout=15) /     response.encoding = 'utf-8' /     soup = BeautifulSoup(response.text, 'html.parser') /     # Loại bỏ các thành phần rác của trang web tin tức /     for element in soup(["script", "style", "header", "footer", "nav", "aside"]): /         element.extract() /     return soup.get_text(separator=' ', strip=True)[:4000] / ======================================================== / # TIẾN TRÌNH XỬ LÝ CHÍNH / ======================================================== / # 1. Thực hiện Yêu cầu (1): Đọc chính xác khung chuẩn từ trang ST25 cung cấp / st25_source_url = "https://wikicrop.lab.io.vn/wikicrop/index.php/L%C3%BAa_ST25" / st25_template = get_exact_st25_template(st25_source_url) / if not st25_template: /     print("[-] Không thể đọc được mã nguồn ST25. Vui lòng kiểm tra lại kết nối mạng mạng nội bộ/VPN phòng lab.") /     exit() / # 2. Thực hiện Yêu cầu (2): Trích xuất dữ liệu ST24 và nạp vào mô hình AI xử lý / st24_news_url = "https://agridrone.vn/giong-lua-st24/" / st24_raw_content = scrape_st24_news(st24_news_url) / print("[*] Đang khởi động mô hình Ollama (qwen2.5) để bóc tách dữ liệu JSON...") / parser = PydanticOutputParser(pydantic_object=CropWikiSchema) / prompt_extract = PromptTemplate( /     template="""Bạn là chuyên gia phân loại thực vật. Hãy đọc văn bản sau và trích xuất dữ liệu vào cấu trúc JSON yêu cầu. / Không tự ý bịa đặt thông tin nằm ngoài văn bản. / VĂN BẢN ĐẦU VÀO: / {context} / {format_instructions}""", /     input_variables=["context"], /     partial_variables={"format_instructions": parser.get_format_instructions()} / ) / # Kết nối với Ollama đang chạy trên máy (đảm bảo ứng dụng Ollama đang mở) / llm_extractor = ChatOllama(model="qwen2.5", temperature=0) / chain_extract = prompt_extract | llm_extractor | parser / # Chuyển dữ liệu ST24 thành cục dữ liệu cấu trúc JSON sạch / extracted_st24_data = chain_extract.invoke({"context": st24_raw_content}) / st24_json_string = json.dumps(extracted_st24_data.model_dump(), ensure_ascii=False, indent=2) / # 3. Thực hiện Yêu cầu (3): Trộn dữ liệu mới của ST24 vào khung MediaWiki vừa trích xuất từ ST25 / print("[*] Bước 3: Đang dùng AI ánh xạ dữ liệu ST24 vào khung lệnh MediaWiki của ST25...") / prompt_map = PromptTemplate( /     template="""Bạn là công cụ tự động hóa MediaWiki.  / Nhiệm vụ của bạn là đúc ra mã nguồn Wikitext mới cho trang "Lúa ST24". / Tôi cung cấp cho bạn 2 tài nguyên: / 1. MÃ LỆNH KHUNG CHUẨN CỦA ST25 (Đọc từ hệ thống): Hãy giữ nguyên hoàn toàn các thẻ cấu trúc như {{Infobox Giống cây trồng}}, các tên trường dữ liệu và các tiêu đề Heading == == của khung này. / {st25_wiki_frame} / 2. DỮ LIỆU CỦA GIỐNG LÚA MỚI ST24 (Dạng JSON): / {st24_data_json} / Yêu cầu nghiêm ngặt: / - Thay thế toàn bộ các thông tin nội dung của ST25 cũ bằng dữ liệu mới của ST24 tương ứng. / - Chỉ in ra DUY NHẤT mã nguồn Wikitext sạch. Không giải thích, không thêm ký tự markdown rác như ```wiki ở đầu hoặc cuối. / """, /     input_variables=["st25_wiki_frame", "st24_data_json"] / ) / llm_mapper = ChatOllama(model="qwen2.5", temperature=0.1) / chain_map = prompt_map | llm_mapper /  / # Xuất ra kết quả Wikitext cuối cùng / final_st24_wikitext = chain_map.invoke({ /     "st25_wiki_frame": st25_template, /     "st24_data_json": st24_json_string / }) / # KẾT QUẢ ĐẦU RA CHUẨN ĐỂ ĐĂNG LÊN WIKICROP / print("\n" + "="*60) / print("MÃ LỆNH MEDIAWIKI HOÀN CHỈNH CHO TRANG LÚA ST24") / print("="*60) / print(final_st24_wikitext.content) / # Tự động lưu ra file để bạn dễ dàng mở ra lấy / with open("Mã_MediaWiki_ST24.txt", "w", encoding="utf-8") as f: /     f.write(final_st24_wikitext.content) / print("\n[+] Đã xuất kết quả ra file 'Mã_MediaWiki_ST24.txt' thành công!")
+
+--- TABLE 15 ---
+== Tham khảo == / # {{ChuthichWeb| url = https://vaas.vn/kienthuc/Caylua/| NhaXuatBan = Viện Khoa học Nông nghiệp Việt Nam| TieuDe = Cây lúa - kiến thức cơ bản| NgayTruyCap = 3 tháng 11 năm 2025.}} / # Nguyễn Ngọc Đệ, Giáo trình cây lúa, Đại học Cần Thơ, 2000.
+
+--- TABLE 16 ---
+{{InfoPlant1 / | TenCayTrong = <Tên cây trồng> / | Hinh = <Tên tệp hình>.jpg / | MoTaHinh = <Mô tả thực tế cho hình> / | Gioi = Plantae / | KhongPhanLoai1 = <v.d. Angiospermae> / | KhongPhanLoai2 = <v.d. Monocots> / | KhongPhanLoai3 = <v.d. Commelinids> / | Bo = <Bộ, v.d. Poales> / | Ho = <Họ, v.d. Poaceae> / | Chi = <Chi, v.d. Oryza> / | CacLoai = {{DanhsachLoai|<loài>|<loài>}} / }} / == Giới thiệu == <!-- bắt buộc --> / == Nguồn gốc == <!-- bắt buộc · Wikipedia --> / == Phân loại == <!-- nếu phân loài hoặc nhóm quan trọng · Wikipedia --> / == Đặc điểm == <!-- bắt buộc · Wikipedia --> / === Rễ === / === Thân === / === Lá === / === Hoa === / === Quả / Hạt === / == Yêu cầu sinh thái == <!-- bắt buộc · trích dẫn --> / === Nhiệt độ === / === Ánh sáng === / === Nước === / === Đất trồng === / == Công dụng == <!-- bắt buộc · trích dẫn --> / == Giá trị dinh dưỡng == <!-- nếu liên quan · trích dẫn --> / == Giá trị kinh tế == <!-- bắt buộc · trích dẫn --> / == Danh sách giống == <!-- nếu có giống --> / == So sánh thuộc tính các giống == <!-- nếu có trên 5 trang giống --> / == Dữ liệu Gen == <!-- bắt buộc --> / == Tham khảo == <!-- bắt buộc --> / #[[Thể loại:<Crop>| ]] / [[Thể loại:<Crop group>]] / [[Thể loại:Bài loài cây trồng]]
+
+--- TABLE 17 ---
+{{InfoCropPlant / | TenCayTrong = <Tên cây trồng><Tên giống> / | Hinh = <Tên tệp hình>.jpg / | MoTaHinh = <Mô tả thực tế cho hình> / | Gioi = Plantae / | KhongPhanLoai1 = / | KhongPhanLoai2 = / | KhongPhanLoai3 = / | Bo = / | Ho = / | Chi = / | TenGiong = <Tên giống> / | TenLoai = <Danh pháp hai phần> / | LoaiGiong = <v.d. Lai tạo> / | XuatXu = <Địa phương, Quốc gia> / | NamCongNhan = / | DonViChonTao = / | ThoiGianSinhTruong = / | NangSuat = / | ChieuCaoCay = / }} / == Giới thiệu == <!-- bắt buộc --> / == Nguồn gốc == <!-- bắt buộc · trích dẫn --> / == Đặc điểm == <!-- bắt buộc · trích dẫn --> / == Kỹ thuật canh tác == <!-- bắt buộc · trích dẫn --> / === Thời vụ === / === Đất trồng === / === Mật độ === / === Bón phân === / === Phòng trừ sâu bệnh === / === Thu hoạch === / == Xem thêm == <!-- bắt buộc --> / * [[<Tên cây trồng>]] / * [[Kỹ thuật trồng và chăm sóc <tên cây trồng>]] / == Tham khảo == <!-- bắt buộc --> / #[[Thể loại:<Tên cây trồng>|<Tên giống>]] / [[Thể loại:Bài giống cây trồng]]

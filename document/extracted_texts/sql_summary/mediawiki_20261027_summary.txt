@@ -1,0 +1,559 @@
+# TỔNG HỢP CƠ SỞ DỮ LIỆU mediawiki_20261027.sql (AN TOÀN - KHÔNG CHỨA THÔNG TIN NHẠY CẢM)
+Dung lượng: 76,907,451 bytes | Số dòng: 145,214 | Số bảng: 105
+
+## 1. Thống kê site_stats:
+INSERT INTO `site_stats` (`ss_row_id`, `ss_total_edits`, `ss_good_articles`, `ss_total_pages`, `ss_users`, `ss_active_users`, `ss_images`) VALUES
+
+(1, 1995, 402, 864, 21, 3, 390);
+
+## 2. Số dòng dữ liệu theo từng bảng (56 bảng có dữ liệu):
+- l10n_cache: 110,115
+- watchlist: 2,600
+- slots: 1,984
+- content: 1,973
+- text: 1,973
+- revision: 1,971
+- source_chunks: 1,604
+- objectcache: 1,363
+- logging: 1,306
+- pagelinks: 1,277
+- log_search: 1,273
+- echo_event: 1,262
+- echo_target_page: 1,218
+- externallinks: 1,184
+- approve_queue: 1,172
+- change_tag: 1,099
+- recentchanges: 1,013
+- searchindex: 876
+- page: 865
+- comment: 831
+- templatelinks: 710
+- linktarget: 596
+- categorylinks: 463
+- imagelinks: 410
+- image: 390
+- page_props: 390
+- echo_notification: 238
+- updatelog: 96
+- user_properties: 79
+- uploadstash: 72
+- loginnotify_seen_net: 56
+- interwiki: 50
+- category: 41
+- actor: 25
+- plantdb_map: 24
+- openid_connect: 16
+- user: 16
+- archive: 13
+- citations: 13
+- user_groups: 9
+- change_tag_def: 8
+- nongnghiep40_resources: 8
+- redirect: 5
+- sources: 5
+- bot_passwords: 4
+- notebooks: 3
+- articles: 2
+- filearchive: 2
+- ip_changes: 2
+- oldimage: 2
+- querycachetwo: 2
+- templates: 2
+- content_models: 1
+- querycache_info: 1
+- site_stats: 1
+- slot_roles: 1
+
+## 3. Thể loại (Categories - 41 mục):
+- Cây_trồng (pages=17, subcats=17)
+- Bảo_trì (pages=3, subcats=3)
+- Ngũ_cốc (pages=0, subcats=0)
+- Các_loại_kê (pages=0, subcats=0)
+- Cây_họ_đậu (pages=0, subcats=0)
+- Cây_dầu_ăn (pages=0, subcats=0)
+- Cây_dầu_không_ăn_được (pages=0, subcats=0)
+- Cây_lấy_sợi (pages=0, subcats=0)
+- Cây_thức_ăn_chăn_nuôi (pages=2, subcats=1)
+- Cây_lấy_đường (pages=2, subcats=1)
+- Cây_củ (pages=4, subcats=2)
+- Cây_kích_thích (pages=0, subcats=0)
+- Cây_dược_liệu (pages=0, subcats=0)
+- Cây_hương_liệu (pages=2, subcats=1)
+- Cây_ăn_quả_nhiệt_đới (pages=28, subcats=14)
+- Bài_loài_cây_trồng (pages=19, subcats=0)
+- Bài_giống_cây_trồng (pages=117, subcats=0)
+- Kỹ_thuật_canh_tác (pages=11, subcats=0)
+- Danh_sách_giống (pages=11, subcats=0)
+- Bài_sơ_khai (pages=0, subcats=0)
+- Bài_thiếu_nguồn (pages=89, subcats=0)
+- Bài_cần_hình_ảnh (pages=0, subcats=0)
+- Cỏ_voi (pages=5, subcats=0)
+- Mía (pages=17, subcats=0)
+- Khoai_tây (pages=12, subcats=0)
+- Khoai_lang (pages=12, subcats=0)
+- Bạc_hà (pages=4, subcats=0)
+- Chuối (pages=10, subcats=0)
+- Bưởi (pages=8, subcats=0)
+- Cam (pages=4, subcats=0)
+- Dưa_hấu (pages=6, subcats=0)
+- Xoài (pages=13, subcats=0)
+- Mít (pages=8, subcats=0)
+- Ổi (pages=5, subcats=0)
+- Dừa (pages=9, subcats=0)
+- Chôm_chôm (pages=7, subcats=0)
+- Mận (pages=9, subcats=0)
+- Điều (pages=7, subcats=0)
+- Sầu_riêng (pages=14, subcats=0)
+- Măng_cụt (pages=1, subcats=0)
+- Khóm (pages=7, subcats=0)
+
+## 4. Tài nguyên Nông nghiệp 4.0 (nongnghiep40_resources):
+- #1: Livestream Đất khỏe - Cây trồng khỏe: QUẢN LÝ PH ĐẤT CANH TÁC | https://www.youtube.com/watch?v=bKBtzNVNa3I
+- #3: 🔴 Livestream Đất khỏe - Cây trồng khỏe: QUẢN LÝ PH ĐẤT CANH TÁC | https://www.youtube.com/watch?v=bKBtzNVNa3I
+- #4: 🔴 Livestream Đất khỏe - cây trồng khỏe: ĐẤT KHỎE - CÂY LÚA KHỎE | https://www.youtube.com/watch?v=f00cJuahzjI
+- #5: 🔴THTT ĐỐI THOẠI - ĐẤT KHỎE CÂY TRỒNG KHỎE: YÊN TÂM VUI TẾT | https://www.youtube.com/watch?v=w0gFL-s3oEI
+- #6: Tổng hợp kỹ thuật bón phân cây ăn trái từ trồng đến thu hoạch | Xác định thời điểm cây cần phân bón | https://www.youtube.com/watch?v=4MRXoTbZqjQ&t=8s
+- #7: NÔNG DÂN CẦN BIẾT - PHÂN BÓN NPK VÀ HƯỚNG DẪN LỰA CHỌN CÔNG THỨC PHÂN PHÙ HỢP CHO CÂY | https://www.youtube.com/watch?v=cK5jBog5G98
+- #8: Chăm sóc cây từ khi trồng đến 3 tháng tuổi | Kỹ thuật trồng cây | #1 Kích rễ tạo cơi 1 (Cành cấp 1) | https://www.youtube.com/watch?v=oHUc436Brz4&list=PL5DL-JzfWccEggbQ7-Ng1CvywZiy54jpt
+- #9: Kỹ thuật cắt cành tạo tán cho cây từ 3 tháng đến 1 năm tuổi | Kỹ thuật trồng cây | #2 | https://www.youtube.com/watch?v=IG941E2NUp8&list=PL5DL-JzfWccEggbQ7-Ng1CvywZiy54jpt&index=2
+
+## 5. Phân hệ Notebook/Sources/Templates tích hợp:
+INSERT INTO `notebooks` (`id`, `user_id`, `name`, `created_at`, `updated_at`) VALUES
+
+(1, 0, 'st25', '2026-05-04 14:24:51', NULL),
+(3, 15, 'Các giống lúa tại Việt Nam', '2026-07-29 09:47:10', NULL),
+(4, 15, 'Đất khỏe và Cây trồng khỏe', '2026-07-29 10:11:13', NULL);
+INSERT INTO `sources` (`id`, `notebook_id`, `title`, `type`, `url_or_path`, `status`) VALUES
+
+(1, 3, 'GiaoTrinhCayLua_NguyenNgocDe.pdf', 'pdf', 'GiaoTrinhCayLua_NguyenNgocDe.pdf', 'completed'),
+(2, 3, 'https://www.youtube.com/watch?v=-n2saPZVnCk', 'youtube', 'https://www.youtube.com/watch?v=-n2saPZVnCk', 'completed'),
+(3, 3, 'https://vnexpress.net/ly-do-st25-lan-thu-3-thang-giai-gao-ngon-nhat-the-gioi-4988452.html', 'url', 'https://vnexpress.net/ly-do-st25-lan-thu-3-thang-giai-gao-ngon-nhat-the-gioi-4988452.html', 'completed'),
+(4, 4, 'https://nhandan.vn/dat-khoe-hom-nay-mua-vang-ngay-mai-post972674.html', 'url', 'https://nhandan.vn/dat-khoe-hom-nay-mua-vang-ngay-mai-post972674.html', 'completed'),
+(7, 4, 'https://www.youtube.com/watch?v=KvlZh5x4RJg', 'youtube', 'https://www.youtube.com/watch?v=KvlZh5x4RJg', 'completed');
+
+## 6. Toàn bộ 425 tiêu đề trang nội dung chính (namespace 0):
+1. Main_Page
+2. Bưởi
+3. Danh_sách_giống_bưởi
+4. Kỹ_thuật_trồng_và_chăm_sóc_bưởi
+5. Bưởi_da_xanh
+6. Bưởi_Luận_Văn
+7. Bưởi_Lông_Cổ_cò
+8. Bưởi_Năm_Roi
+9. Chuối
+10. Danh_sách_giống_chuối
+11. Kỹ_thuật_trồng_và_chăm_sóc_chuối
+12. Chuối_ngự
+13. Chuối_tiêu
+14. Chuối_tá_quạ
+15. Chuối_xiêm
+16. Chôm_chôm
+17. Danh_sách_giống_chôm_chôm
+18. Kỹ_thuật_trồng_và_chăm_sóc_chôm_chôm
+19. Chôm_chôm_Dona
+20. Chôm_chôm_Java
+21. Chôm_chôm_nhãn
+22. Chôm_chôm_đường
+23. Danh_sách_giống_dưa_hấu
+24. Dưa_hấu
+25. Kỹ_thuật_trồng_và_chăm_sóc_dưa_hấu
+26. Dưa_hấu_Hắc_Mỹ_Nhân
+27. Dưa_hấu_không_hạt_Mặt_trời_đỏ
+28. Dưa_hấu_ruột_vàng
+29. Danh_sách_giống_dừa
+30. Dừa
+31. Kỹ_thuật_trồng_và_chăm_sóc_dừa
+32. Dừa_dứa
+33. Dừa_sáp
+34. Dừa_ta
+35. Dừa_xiêm_lùn
+36. Danh_sách_giống_khoai_lang
+37. Khoai_lang
+38. Kỹ_thuật_trồng_và_chăm_sóc_khoai_lang
+39. Khoai_lang_Hoàng_Long
+40. Khoai_lang_KB1
+41. Khoai_lang_KL03
+42. Khoai_lang_KL5
+43. Khoai_lang_KLC15
+44. Khoai_lang_KLC3
+45. Khoai_lang_VC6
+46. Khoai_lang_VC7
+47. Khoai_lang_VĐ1
+48. Danh_sách_giống_khoai_tây
+49. Khoai_tây
+50. Kỹ_thuật_trồng_và_chăm_sóc_khoai_tây
+51. Khoai_tây_Jelly
+52. Khoai_tây_KT1
+53. Khoai_tây_KT10
+54. Khoai_tây_KT4
+55. Khoai_tây_KT5
+56. Khoai_tây_KT6
+57. Khoai_tây_KT7
+58. Khoai_tây_Marabel
+59. Khoai_tây_Sinora
+60. Danh_sách_giống_lúa
+61. Kỹ_thuật_trồng_và_chăm_sóc_lúa
+62. Lúa
+63. Lúa_OM5451
+64. Lúa_OM7347
+65. Lúa_ST24
+66. Lúa_ST25
+67. Lúa_Đài_Thơm_8
+68. Danh_sách_giống_lạc
+69. Kỹ_thuật_trồng_và_chăm_sóc_lạc
+70. Lạc
+71. Lạc_L14
+72. Lạc_L17
+73. Lạc_L18
+74. Lạc_L23
+75. Lạc_L26
+76. Lạc_L27
+77. Lạc_L29
+78. Lạc_L32
+79. Lạc_L33
+80. Kỹ_thuật_trồng_và_chăm_sóc_mía
+81. Mía
+82. Danh_sách_giống_mít
+83. Kỹ_thuật_trồng_và_chăm_sóc_mít
+84. Mít
+85. Mít_không_hạt
+86. Mít_ruột_đỏ
+87. Mít_Viên_Linh
+88. Danh_sách_giống_ngô_bắp
+89. Kỹ_thuật_trồng_và_chăm_sóc_ngô_bắp
+90. Ngô_Bắp
+91. Ngô_lai_đơn_F1_biến_đổi_gen_NK66_Bt_GT
+92. Ngô_nếp_lai_F1_HN68
+93. Ngô_nếp_VN2
+94. Danh_sách_giống_xoài
+95. Kỹ_thuật_trồng_và_chăm_sóc_xoài
+96. Xoài
+97. Xoài_cát_Hòa_Lộc
+98. Xoài_keo
+99. Xoài_tượng
+100. Danh_sách_giống_điều
+101. Kỹ_thuật_trồng_và_chăm_sóc_điều
+102. Điều
+103. Điều_Ab05-08
+104. Điều_Ab29
+105. Điều_PN1
+106. Điều_ĐDH102-293
+107. Danh_sách_giống_đậu_tương
+108. Kỹ_thuật_trồng_và_chăm_sóc_đậu_tương
+109. Đậu_tương
+110. Đậu_tương_Đ11
+111. Đậu_tương_Đ2101
+112. Đậu_tương_Đ8
+113. Đậu_tương_Đ9
+114. Đậu_tương_Đ9804
+115. Đậu_tương_ĐT12
+116. Đậu_tương_ĐT22
+117. Đậu_tương_ĐT26
+118. Đậu_tương_ĐT32
+119. Đậu_tương_ĐT33
+120. Đậu_tương_ĐT34
+121. Đậu_tương_ĐT35
+122. Đậu_tương_ĐT51
+123. Dừa_xiêm_đỏ
+124. Lúa_Gia_Lộc_516
+125. Lúa_nếp_N202
+126. Nếp_Tú_Lệ
+127. Lúa_GL25_(TĐ25)
+128. Lúa_HD16
+129. Lúa_HDR7
+130. Mía_F156_(F141_x_CP34-79)
+131. Mía_ROC10_(ROC5_X_F152)
+132. Danh_sách_giống_mía
+133. Trang_Chính
+134. Cây_măng_cụt
+135. MỘT_SỐ_BIỆN_PHÁP_GIÚP_NGĂN_CHẶN_SỰ_NỞ_HOA_SỚM_CỦA_HOA_KIỂNG_TRỒNG_DỊP_TẾT
+136. Test
+137. Sầu_riêng_Musang_King
+138. Sầu_Riêng
+139. Lúa_OM18
+140. Lúa_Jasmine_85
+141. Lúa_OM6976
+142. Cỏ_voi
+143. Bạc_hà
+144. Lúa_OM5472
+145. Lúa_OM4900
+146. Lúa_OM2517
+147. Lúa_OM4218
+148. Lúa_RVT
+149. Lúa_OM6677
+150. Lúa_ST20
+151. Lúa_OM5629
+152. Lúa_OM3673
+153. Lúa_Siêu_Hầm_Trâu
+154. Lúa_Một_Bụi_Đỏ
+155. Lúa_Nàng_Thơm_Chợ_Đào
+156. Lúa_OM8232
+157. Bắp_tím
+158. Giống_ngô_LVN10
+159. Giống_ngô_Pacific_848
+160. Giống_ngô_DK-888
+161. Ngô_ngọt
+162. Ngô_nếp
+163. Giống_ngô_DK9955S
+164. Giống_ngô_HQ2000
+165. Giống_ngô_NK7328_BT_GT
+166. Giống_ngô_NK67_BT_GT
+167. Giống_ngô_HN88
+168. Giống_ngô_CP888
+169. Giống_ngô_LVN22
+170. Giống_ngô_P60
+171. Mía_Comus
+172. Mía_K84-200
+173. Mía_Suphanburi_7
+174. Mía_ROC27
+175. Mía_VN08-270
+176. Mía_K95-156
+177. Mía_K93-236
+178. Mía_KK2
+179. Mía_K88-200
+180. Mía_KU00-1-61
+181. Mía_KU_60-3
+182. Mía_F154
+183. Cỏ_Voi_Lùn
+184. Cỏ_Voi_VA06
+185. Cỏ_Voi_Tím
+186. Cỏ_Voi_Xanh_Thái_Lan
+187. Lúa_IR50404
+188. Lúa_OM35
+189. Lúa_OMCS2000
+190. Lúa_Huyết_Rồng
+191. Lúa_HATRI_200
+192. Lúa_MTL250
+193. Lúa_MTL392
+194. Lúa_Nàng_Hương
+195. Lúa_MTL449
+196. Lúa_Tài_Nguyên
+197. Lúa_OM6600
+198. Lúa_OM29
+199. Lúa_OM19
+200. Lúa_OM34
+201. Lúa_ST21
+202. Lúa_VND95-20
+203. Lúa_nếp_Phú_Tân
+204. Lúa_OM10252
+205. Lúa_OM9582
+206. Lúa_OM468
+207. Lúa_OM380
+208. Lúa_OM9921
+209. Lúa_OM9577
+210. Lúa_VNR-20
+211. Lúa_Nàng_Hoa_9
+212. Lúa_AGPPS103
+213. Lúa_nếp_IR4625
+214. Lúa_TBR225
+215. Lúa_BL9
+216. Lúa_Japonica_DS1
+217. Lúa_OM4488
+218. Lúa_OM6377
+219. Lúa_OM6162
+220. Lúa_OM48
+221. Lúa_OM11
+222. Lúa_OM442
+223. Lúa_OM9579
+224. Lúa_OM43
+225. Lúa_OM7364
+226. Lúa_OM8928
+227. Lúa_OM10041
+228. Lúa_OM3995
+229. Lúa_OMCS21
+230. Lúa_OM46
+231. Lúa_OM3
+232. Lúa_OM16
+233. Lúa_OM63
+234. Lúa_HP1
+235. Lúa_VT404
+236. Lúa_OM_6161
+237. Lúa_OM375
+238. Lúa_OM341
+239. Lúa_OM344
+240. Lúa_OM406
+241. Lúa_OM368
+242. Lúa_OM461
+243. Lúa_OM20
+244. Lúa_SR114
+245. Lúa_OM402
+246. Lúa_OM429
+247. Lúa_OM345
+248. Lúa_OM22
+249. Lúa_OM8
+250. Bạc_hà_Á
+251. Bạc_hà_Âu
+252. Húng_lũi
+253. Đậu_đen
+254. Bưởi_Ruby
+255. Chuối_Sứ
+256. Chuối_Cau
+257. Chuối_sáp
+258. Chuối_già
+259. Chuối_bom
+260. Chuối_tạ_quạ
+261. Chuối_cơm
+262. Cam
+263. Cam_Sành
+264. Cam_Xoàn
+265. Cam_Mật
+266. Mận
+267. Mận_An_Phước
+268. Mận_Hồng_Đào
+269. Mận_Trắng_Sữa
+270. Mận_Xanh_Đường
+271. Mận_Hồng_ST
+272. Mận_Hoàng_Yến
+273. Mận_Điều_Đỏ
+274. Mận_Lý
+275. Mận_Tam_Hoa
+276. Sầu_riêng_Ri6
+277. Sầu_riêng_Thái
+278. Sầu_riêng_chuồng_bò
+279. Sầu_riêng_Cái_Mơn
+280. Sầu_riêng_khổ_qua_xanh
+281. Sầu_riêng_sữa_hạt_lép_Chín_Hóa
+282. Sầu_riêng_ruột_đỏ
+283. Sầu_riêng_Sáu_Hữu
+284. Sầu_riêng_không_gai
+285. Sầu_riêng_chanee
+286. Sầu_riêng_Kanyao
+287. Sầu_riêng_Black_thorn
+288. Xoài_Cát_Chu
+289. Xoài_Đài_Loan
+290. Xoài_Úc
+291. Xoài_tím_Thái_Lan
+292. Xoài_bưởi
+293. Xoài_Thanh_Ca
+294. Xoài_Tứ_Quý
+295. Mít_Nghệ
+296. Mít_Tố_Nữ
+297. Dừa_Tam_Quang
+298. Ổi
+299. Ổi_nữ_hoàng
+300. Ổi_sẻ
+301. Ổi_Đài_Loan
+302. Ổi_ruột_đỏ
+303. Khóm_/_Dứa
+304. Dứa_Cayenne_địa_phương
+305. Dứa_MD2
+306. Dứa_Queen_địa_phương
+307. Dứa_Victoria
+308. Dứa_Đồng_Giao
+309. Khóm_Cầu_Đúc
+310. Đậu_đen_xanh_lòng
+311. Đậu_nành_rau
+312. Tanbaguro_ootsubudaizu
+313. Iwahime
+314. Yoshihime
+315. Takihime
+316. Wase_edamame
+317. Kurobeei
+318. Fusanari_chamame
+319. Chuse_edamame
+320. Yuusuzumi
+321. Fuuki
+322. Fukunari
+323. Nouhime
+324. Fukura
+325. Yuagari_musume
+326. Natsunoyosooi
+327. Okuharawase
+328. Mikawashima
+329. Natsunokoe
+330. Otsunahime
+331. Natsunoshirabe
+332. Shironomai
+333. Đậu_xanh
+334. Đậu_xanh_ĐX208
+335. Lúa_mì
+336. Lúa_miến
+337. Đại_mạch
+338. Tiểu_mạch_lai
+339. Kiều_mạch
+340. Kê_Ý
+341. Ý_dĩ
+342. Kê_ngón
+343. Kê_nhỏ
+344. Barnyard_millet
+345. Đậu_hà_lan
+346. Đậu_triều
+347. Đậu_lăng
+348. Đậu_cô_ve
+349. Đậu_matki_/_Mothbean
+350. Lạc/Đậu_phộng
+351. Hướng_dương
+352. Mè_/_Vừng
+353. Gấc
+354. Thầu_dầu
+355. Bông_vải
+356. Đay
+357. Lục_lạc_sợi_/_Sunhemp
+358. Lưu_bố_mạch_/_Sunhemp
+359. Cải_dầu_/_Mù_tạt
+360. Lúa_mì_Norin_10
+361. Lúa_mì_Marquis
+362. Lúa_mì_Red_Fife
+363. Lúa_CK92
+364. AGPPS_103_(LT103)
+365. Lúa_miến_ICSV_574
+366. Lúa_miến_NTJ_2
+367. Lúa_miến_ICSB_38
+368. Lúa_miến_PVK_801
+369. Lúa_miến_ICSR_93034
+370. Đại_mạch_Golden_Promise
+371. Đại_mạch_Maris_Otter
+372. Đại_mạch_Bere
+373. Tiểu_mạch_lai_Coorong
+374. Tiểu_mạch_lai_Pollmer-2
+375. Đậu_xanh_ĐX14
+376. Đậu_xanh_ĐX21
+377. Đậu_xanh_ĐX044
+378. Đậu_xanh_ĐXBĐ.08
+379. Đậu_xanh_HL89-E3
+380. Đậu_xanh_ĐXBĐ.07
+381. Đậu_xanh_V91-15
+382. Đậu_xanh_VC_6397
+383. Đậu_xanh_V94-208
+384. Đậu_xanh_V_87-13
+385. Đậu_xanh_V123
+386. Đậu_xanh_T135
+387. Đậu_xanh_ĐX11
+388. Đậu_xanh_HLĐX6
+389. Đậu_xanh_NTB02
+390. Đậu_xanh_12ĐX02
+391. Đậu_tương_ĐTDH.02
+392. Đậu_tương_DT84
+393. Đậu_tương_DT2001
+394. Đậu_tương_DT2008
+395. Đậu_tương_HL203
+396. Đậu_tương_DT2008ĐB
+397. Đậu_tương_HL07-15
+398. Đậu_tương_OMĐN_29
+399. Đậu_tương_OMĐN_25-20
+400. Đậu_Hà_Lan_tím
+401. VC5
+402. Tứ_quý_số_8
+403. Đậu_cô_ve_Nhật
+404. Lạc_GV10
+405. Lạc_HL25
+406. Lạc_LDH.01
+407. Lạc_MD7
+408. Lạc_MD9
+409. Lạc_TK10
+410. Lạc_Sen_thắt_Nghệ_An
+411. Hoa_hướng_dương_khổng_lồ
+412. Hoa_hướng_dương_voi_ma_mút_Nga
+413. Cải_dầu_Hè
+414. Cải_Mù_tạt
+415. Cải_Camelina
+416. Mù_tạt_trắng
+417. Mè_đen
+418. Mè_trắng
+419. Mè_V6
+420. Mè_V36
+421. Mè_V10
+422. Mè_VDM34
+423. Mè_VDM3
+424. Đay_Quả_Dài
+425. Đay_Quả_Tròn

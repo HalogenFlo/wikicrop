@@ -1,0 +1,2013 @@
+=== PAGE 1 ===
+From Field Data to Global Food Systems Intelligence: A Semantic Graph Framework for
+Sustainable Wheat Production
+Nirmal Gelala, Aastha Gautamb, Soheil Abadifarda, Nico Giordanod, Moumita Sen Sarmaa, Sanaz Saki Norouzia, Claudio Dias da
+Silva Jrb, Jean Ribert Francoisb, Kathleen M. Jagodnika, Katherine Nelsonc, Terry Griffinb, Xiaomao Linb, Stacy Hutchinsonb,
+Stephen M. Welchb, Kelsey Andersen Onofreb, Romulo Lollatob, Pascal Hitzlera, Hande Küçük McGintya,∗
+aDepartment of Computer Science, Kansas State University, , Manhattan, 66506, Kansas, USA
+bDepartment of Agronomy, Kansas State University, , Manhattan, 66506, Kansas, USA
+cSchool of Natural Resources, University of Missouri, , Columbia 65211, Missouri, USA
+dDepartment of Agronomy & Horticulture, University of Nebraska-Lincoln, , Lincoln, 68583, Nebraska, USA
+Abstract
+In response to the growing need for structured, interoperable agricultural data, this paper presents the Sustainable Wheat Production
+Datahub, a modular, graph-based framework that brings diverse wheat production datasets together into a single, queryable store.
+Using the Knowledge Acquisition and Representation Methodology (KNARM), with domain experts in the loop, we developed
+ontologies for nutrient management and disease management, two of the areas that most affect wheat yield and its sustainability,
+covering practices such as nitrogen fertilization and fungicide-based disease control. The two ontologies are federated, meaning
+they are maintained as separate but connected modules, joined by a bridging layer of cross-domain links, and together they form the
+schema of a knowledge graph (KG). We construct this KG by populating the ontologies with data from diverse sources, including
+field trials, expert knowledge, and environmental descriptors. We validate the ontologies, showing the KG accurately answers
+practical agronomic questions expressed in SPARQL. We demonstrate that the KG derives facts entailed by the ontologies beyond
+those explicitly stored, and that a single query can draw across independently sourced datasets. The framework also has practical
+implications for wheat research and extension programs, since it makes data from different sources easier to find, combine, and
+reuse. Designed to expand toward the full wheat lifecycle, from farm to table, this work establishes the foundation for a scalable,
+semantically rich global food systems datahub.
+Keywords: Semantic Web, Ontology, Knowledge Graph, Wheat Ontology, Federated Ontologies, KNARM
+1. Introduction
+The growing need for structured, machine-readable repre-
+sentations of domain knowledge has become increasingly im-
+portant. Ontologies, a formal and hierarchical data representa-
+tion technique that defines the relationships between concepts
+within a specific domain, have become a functional tool in cap-
+turing the complexities inherent in data. They enable seman-
+tic understanding, interoperability, and automated reasoning
+across various fields. Similar to ontologies, Knowledge graphs
+∗Corresponding author, hande@ksu.edu
+(KGs) use ontological principles to store multi-relational data
+as a graph structure comprising Resource Description Frame-
+work (RDF) triples. KGs and ontologies, widely utilized in
+fields such as bioinformatics and healthcare Ashburner et al.
+(2000); Haendel et al. (2008); Köhler et al. (2021); Lin et al.
+(2017), are gaining popularity in agriculture to express complex
+domain knowledge and manage extensive domain vocabularies
+Roussey et al. (2010); Malik et al. (2015).
+Wheat accounts for 20% of calories and 11% of protein in
+the human diet Shewry (2007); Shewry and Hey (2015), and
+consumption is expected to increase in the near future Eren-
+arXiv:2502.19507v2  [cs.AI]  14 Aug 2026
+
+=== PAGE 2 ===
+stein et al. (2022). The US Great Plains, the focus of this study,
+produce approximately 6% of global production, and 11% of
+global traded wheat U.S. Department of Agriculture, Economic
+Research Service (2026).
+Moreover, the region has an un-
+tapped potential that ranges from 36% to 58% given biophysi-
+cal conditions, which is largely attributed to nitrogen Jaenisch
+et al. (2021); Giordano et al. (2024) and disease management
+Jaenisch et al. (2019, 2021); Cruppe et al. (2021); Giordano
+et al. (2025). Improving wheat productivity relies on integrating
+and enhancing access to data generated in agronomic research
+programs.
+Data from agronomic field experiments are abundant, with
+limited integration with data from other sources.
+This sug-
+gests an enormous gap for enhancing interoperability between
+datasets from varying sources. Here, ontologies can play a sig-
+nificant role in bridging the semantic gap, enabling interoper-
+ability between various datasets and platforms, and allowing
+for scalable, Artificial Intelligence (AI)-driven applications, as
+seen in other areas of agricultural research Alharbi et al. (2024);
+Fahad et al. (2021); Lacasta et al. (2021). While ontologies and
+KGs have been used to describe crop traits and phenotypes for
+wheat breeding Nédellec et al. (2020); Zhao et al. (2024), data
+from agronomic research trials, and environmental descriptors
+(soils, weather) remain fragmented.
+Farm management practices, along with key environmental
+conditions like rainfall, temperature, and soil water holding ca-
+pacity, are the major factors that can alter the yield in wheat pro-
+duction, thereby either increasing or decreasing the yield gap
+(YG), which is the difference between the actual crop yield (Ya)
+and the potential yield that could be achieved under optimal
+conditions. This metric highlights the potential for increasing
+crop productivity and the importance of management in achiev-
+ing this potential. Adopting advanced agronomic practices has
+shown promise in narrowing the yield gap. Specifically, ni-
+trogen (N) management and foliar fungicide applications have
+demonstrated significant potential in this regard Jaenisch et al.
+(2022). Furthermore, a combination of agronomic strategies,
+including adjustments to sowing date, planting density, and fer-
+tilization regimes, has proven effective in reducing the yield
+disparity Yao et al. (2021). Fertilization strongly impacts the
+wheat yield, although the effect depends heavily on these same
+environmental factors Bryan et al. (2014).
+In light of these
+considerations, we identified nutrient management and disease
+management as two critical modules to be represented in our
+proposed datahub. Omitting them would overlook two of the
+most yield-determinant domains within the wheat production
+ecosystem. While our KG will ultimately support a wide range
+of agricultural applications, the integration of data it achieves
+is especially crucial for building a robust framework that ad-
+dresses one of the most important challenges in modern agri-
+culture, namely closing the yield gap.
+Here, we present the Sustainable Wheat Production Datahub,
+a modular KG framework for wheat production that models nu-
+trient and disease management as federated ontologies joined
+by a bridging layer. The bridging layer is the small set of shared
+elements that allows the two domains to work together while
+each remains separate. It consists of the cross-domain relation-
+ships that link a concept in one domain to a concept in the other.
+The Datahub was built following three objectives:
+1. Design a federated ontology architecture with two inde-
+pendent modules (one for nitrogen and one for disease
+management), that interact by sharing concepts and agro-
+nomically meaningful interactions (e.g., how disease man-
+agement is affected by nitrogen nutrition).
+2. Assemble a populated KG that brings data from field tri-
+als, expert knowledge, and regional climate and drought
+records into a single, semantically consistent repository.
+3. Showcase the KG application to answer agronomically rel-
+evant questions pertained to nitrogen and disease manage-
+ment.
+Together, these contributions support downstream AI appli-
+cations in agriculture and provide a reusable foundation for a
+broader, semantically rich global food systems datahub.
+2
+
+=== PAGE 3 ===
+2. Related Work
+In recent years, KGs have gained popularity due to their nu-
+merous benefits, including scalability and organizing heteroge-
+neous data into a single structure, making it easier to adapt in
+diverse domains Hitzler (2021); Hogan et al. (2021). It has
+emerged as a powerful paradigm for integrating and manag-
+ing diverse data sources at scale. It is particularly relevant for
+agricultural data integration, where diverse datasets—ranging
+from soil health and climate conditions to genetic information
+and wheat market trends—need to be combined into a uni-
+fied framework. In agriculture, several efforts have been made
+to generate a vocabulary that defines standard terms and rela-
+tionships in the agricultural domain. Agroportal Jonquet et al.
+(2018), for example, serves as a hub that contains a number
+of vocabularies and ontologies related to agriculture. Table 1
+contrasts these systems, together with Sustainable Wheat Pro-
+duction Datahub, including a set of architectural dimensions.
+Similarly, AgroLD Larmande et al. (2025) integrates plant
+science data from many sources into a single KG of more than
+1 billion RDF triples, and Planteome Cooper et al. (2024) pro-
+vides a set of reference and crop-specific ontologies together
+with a knowledgebase of annotated plant data.
+There also exist other KG-centric efforts that are relevant to
+the goal of creating a global food systems datahub McGinty
+et al. (2024). Brewster et al. (2024) propose a data-sharing
+architecture, the Ploutos, that is based on three principles: a)
+reuse of existing semantic standards; b) integration with legacy
+systems; and c) a distributed architecture where stakeholders
+control access to their own data. The Ploutos semantic model is
+built on an integration of existing ontologies, which use graph
+query patterns to traverse the network and collect the requisite
+data to be shared. Their data-sharing approach is highly exten-
+sible, with considerable potential for capturing sustainability-
+related data, related to global food systems, which includes
+food, environment, transportation, sensor related data.
+More recent efforts extend this perspective toward interop-
+erable and reusable agricultural data.
+Top et al. (2022) ex-
+amine the operationalization of the Findable, Accessible, In-
+teroperable, Reusable (FAIR) principles for agri-food data;
+Pakrashi et al. (2023) unify heterogeneous farm data through
+an ontology-based data mesh; and Bergier et al. (2026) combine
+an ontology with a federated governance model for trusted data
+exchange. In the wheat domain, the Wheat Information System
+Sen et al. (2020) offers a single portal for discovering genomic
+and phenotypic datasets distributed across international nodes,
+functioning as a federated data-discovery service rather than a
+single ontology-driven KG.
+Recently, significant efforts have been directed toward the
+development of domain-specific vocabularies, which are de-
+signed to address questions within a particular domain by en-
+compassing only the relevant concepts and relationships. For
+instance, the Crop Disease Ontology Kaushik and Chatterjee
+(2020) provides a hierarchical framework for describing crop
+health, pathogens, and their impacts on agricultural productiv-
+ity. Similarly, the Environment Ontology (ENVO) Buttigieg
+et al. (2016) defines environmental entities, systems, and pro-
+cesses across diverse domains, supporting applications in ecol-
+ogy, climate studies, and environmental sciences.
+Domain-specific ontologies have also been developed for in-
+dividual crops and for the two areas this work addresses. For
+crop production, C3PO Darnala et al. (2023) organizes a crop
+planning and production ontology into modules that back an in-
+tegrating KG, while ICASA White et al. (2013) standardizes the
+description of field experiments and production data. For nu-
+trient management, MaCOnto Aminu et al. (2022) models the
+soils, fertilizers, and irrigation of the maize crop, and Kessler
+et al. (2021) present an ontology-based decision support sys-
+tem for the nitrogen fertilization of winter wheat. For disease
+management, CropDP-KG Yan et al. (2025) builds a KG of crop
+diseases and pests, and the EPPO ontology Ayllón-Benitez et al.
+(2023) represents plant and pest codes for phytosanitary use.
+Likewise, BIMERR Weather Ontology González-Gerpe et al.
+(2021), and Ontology for Meteorological Sensors (Lefort,
+2011) define weather-related concepts, observations, and mea-
+surements captured by meteorological sensors. These ontolo-
+gies enable the integration of weather information into intel-
+3
+
+=== PAGE 4 ===
+Table 1: Comparison of Sustainable Wheat Production Datahub with representative agricultural (OAK, C3PO, AgroLD, CropDP-KG, MaCOnto), geospatial
+(KnowWhereGraph), and climate (LinkClimate) knowledge graph (KG) systems along architectural dimensions. Entries reflect what each system reports; “–”
+denotes a capability not reported.
+System
+Domain focus
+Representation
+Modular/federated
+Multi-domain
+Reasoning
+Empirical population
+OAK Ngo et al. (2020)
+Digital agriculture (broad)
+RDF/OWL
+Yes
+Yes
+–
+No (schema)
+KnowWhereGraph Shimizu et al. (2025)
+Geospatial/environmental
+RDF/OWL, GeoSPARQL
+Yes
+Yes
+GeoSPARQL
+Yes (30 layers)
+LinkClimate Wu et al. (2022)
+Climate (+geo, web)
+RDF
+No
+Yes
+–
+Yes (NOAA/OSM/Wikidata)
+C3PO Darnala et al. (2023)
+Crop (vegetable) production
+RDF/OWL
+Yes
+Yes
+DL consistency
+Yes (∼8.4M triples)
+AgroLD Larmande et al. (2025)
+Plant science (omics/traits)
+RDF
+Yes
+Yes
+–
+Yes (∼1.08B triples)
+CropDP-KG Yan et al. (2025)
+Crop disease & pest
+Neo4j (prop. graph)
+No
+No
+–
+Yes (∼13.8k entities)
+MaCOnto Aminu et al. (2022)
+Maize nutrient/soil
+OWL + SWRL
+No
+No
+SWRL rules
+Not stated
+Sustainable Wheat Production (this work)
+Wheat nutrient + disease
+RDF/OWL
+Yes
+Yes
+OWL 2 RL (materialized)
+Yes (trials/weather/drought)
+ligent systems, supporting applications in weather prediction,
+environmental monitoring, and climate research.
+Broader KGs integrate data across several themes at once.
+OAK Ngo et al. (2020) builds an ontology-based knowledge
+map for digital agriculture that links soil, weather, crop, and dis-
+ease information; KnowWhereGraph Shimizu et al. (2025) pro-
+vides a geospatial KG spanning natural hazards, climate vari-
+ables, soil, and land cover; and LinkClimate Wu et al. (2022)
+harmonizes climate observations with geographic and encyclo-
+pedic data through a climate ontology. Each of these systems
+remains organized around its own thematic scope, whether agri-
+cultural, geospatial, or climatic.
+The ontologies mentioned above, along with many other
+existing ontologies, face limitations in their integration with
+knowledge from other domains, as they are primarily de-
+signed to address specific problems within well-defined domain
+boundaries. Recent surveys of agricultural KGs likewise point
+to cross-domain knowledge fusion and federated platforms as
+open challenges Yang et al. (2025). Our objective is to address
+this limitation by developing an integrated framework that de-
+scribes a wheat production value chain. This proposed datahub
+will aim to incorporate knowledge spanning the entire lifecycle
+of wheat, from farm to table.
+3. Methodology
+This section describes the methodology used to construct the
+Sustainable Wheat Production Datahub. The work follows the
+Knowledge Acquisition and Representation Methodology (KN-
+ARM) McGinty (2018), an ontology engineering approach that
+addresses the knowledge acquisition bottleneck by keeping do-
+main experts in the loop throughout development and by ori-
+enting the design toward the intended end applications and the
+available datasets. Within this methodology, we model the two
+domains that most strongly govern the wheat yield gap, namely
+nutrient management and disease management. The remainder
+of the section opens with an overview of the overall architecture
+(Section 3.1) and then proceeds through the phases of KNARM.
+3.1. Architecture Overview
+We organize the two domains as a federation of ontologies
+rather than a single monolithic KG. Each domain is maintained
+as a distinct ontology, with its own modules and validation cy-
+cle. This federated design was adopted for three reasons. First,
+modularity constrains each domain to a scope that can be in-
+dependently developed, audited, and reasoned over, which was
+essential given that the two domains were constructed and re-
+fined on separate timelines. Second, a federation permits each
+module to be reused in isolation, allowing, for example, a study
+concerned solely with nitrogen dynamics to import the relevant
+nutrient modules without incorporating the disease schema.
+Third, separating the domains avoids the maintenance burden
+of a single large graph in which unrelated concepts become en-
+tangled. Rather than fusing the ontologies, the relationships
+and the observation construct that connect the two domains are
+placed in a dedicated bridging tier, described next.
+4
+
+=== PAGE 5 ===
+The architecture is organized into three tiers, illustrated in
+Figure 2. Tier 1 comprises the two domain ontologies, the nutri-
+ent management and disease management modules, which cap-
+ture the domain-specific knowledge of each area. Tier 2 is a
+bridging layer that connects the two domains. It comprises two
+kinds of elements: cross-domain relationships that link a con-
+cept in one domain to a concept in the other, e.g., the influence
+of nitrogen rate on disease susceptibility; and a unified plot ob-
+servation that binds measurements from both domains to a sin-
+gle field plot. Concepts common to both domains, such as Cul-
+tivar, Environment, and Crop Growth Stage, are not collected
+into a separate layer but are reused directly across modules, de-
+fined once and referenced wherever they are needed rather than
+duplicated. This reuse combines manual modeling with auto-
+mated assembly: the knowledge engineer decides which mod-
+ule owns each concept and references it elsewhere by its identi-
+fier rather than redefining it, and a script then merges the mod-
+ules into one schema graph, removing the redundant references
+so that each concept keeps a single definition (Section 3.3). Tier
+3 is the data layer, which holds the populated instances, in-
+cluding field trials, climate records, and drought observations.
+A concept-level view of this integration is shown in Figure 1,
+which illustrates how the modules connect and where domains
+meet at shared concepts.
+The schema and the data are maintained separately. Each on-
+tology’s classes and properties are maintained under a schema
+namespace, while the instances that populate them are main-
+tained under a parallel data namespace, distinguished by a -
+data suffix. This is the standard TBox and ABox separation,
+and it permits the schema to remain stable while the data grow,
+allows the two to be versioned independently, and allows a sin-
+gle schema to serve several datasets. The deployment of these
+namespaces as named graphs, together with the full naming
+convention, is described in Section 3.3.
+Having described the architecture, we now describe how
+each ontology was built.
+The construction followed the
+nine steps of the Knowledge Acquisition and Representation
+Methodology (KNARM) McGinty (2018), which we group into
+three phases. The first phase, ontology modeling, comprises
+the first six steps: Sub-Language Analysis, Unstructured Inter-
+views, and Sub-Language Recycling, which acquire and reuse
+existing knowledge; Metadata Creation and Knowledge Model-
+ing, which formalizes the schema; and Structured Interview and
+Knowledge Acquisition Validation, which refine it with domain
+experts. The second phase, data population and KG building,
+comprises the seventh and eighth steps, Database Formation
+and Semi-Automated Ontology Building, which store the data
+separately from the schema and populate the graph. The third
+phase, validation and evaluation, is the ninth and final step, On-
+tology Validation and Evaluation, which assesses the graph for
+logical soundness and functional adequacy. The remainder of
+this section presents these three phases.
+3.2. Ontology Modeling
+In ontology modeling, the schema of each domain is de-
+signed: the classes, properties, restrictions, and hierarchy that
+define what the data can express. This phase begins by under-
+standing and reusing existing knowledge (Section 3.2.1) and by
+fixing the conventions that govern how every module is mod-
+eled (Section 3.2.2). On that basis, the two domain ontolo-
+gies, nutrient management and disease management, are built
+(Sections 3.2.3 and 3.2.4), and the resulting schema is refined
+through structured review with domain experts before data pop-
+ulation (Section 3.2.5).
+3.2.1. Knowledge Acquisition and Reuse
+The first three steps of KNARM, namely Sub-Language
+Analysis, Unstructured Interviews, and Sub-Language Recy-
+cling, share a single aim: to understand and reuse the knowl-
+edge that already exists in the domain rather than to model it
+from scratch. Reuse reduces redundancy and improves inter-
+operability, since terms drawn from established sources carry
+meanings that other systems already recognize. The outcome
+of these steps is a grounded understanding of the semantic ele-
+ments and relationships present in the wheat production data
+ecosystem, together with a set of vocabularies on which the
+schema can be built.
+5
+
+=== PAGE 6 ===
+Figure 1: High-level concept map of the Sustainable Wheat Production Datahub.
+The figure presents only a small portion of the complete graph, illustrating the interconnections among the modules and the concepts they share, rather than the
+complete content of any single module.
+Sub-Language
+Analysis
+examines
+the
+available
+data
+sources, identifies the patterns within them, and character-
+izes the relationships among them. We reviewed the kinds of
+data relevant to wheat production, spanning soil characteristics,
+weather, and regional measures, and from these, we identified
+the recurring entities, attributes, and relationships that the ontol-
+ogy would need to represent. The analysis surfaced dependency
+chains that later shaped the schema, e.g., how fertilization acts
+through the environment and soil characteristics to affect the
+crop.
+Unstructured Interviews complement the data analysis with
+expert knowledge. A group of domain experts1 with knowledge
+of wheat production was interviewed informally and iteratively
+1The term Domain Experts, used throughout this manuscript, refers to re-
+searchers and wheat extension specialists in the Department of Agronomy,
+Kansas State University.
+throughout the process. These conversations surfaced knowl-
+edge that the data alone did not capture, such as the practical
+reasoning behind management decisions, and the resulting in-
+sights shaped early schema assumptions that were then revised
+until they expressed the intended meaning.
+Sub-Language Recycling reuses terms and vocabularies
+from existing ontologies and resources. We referenced several
+established ontologies: the KnowWhereGraph Shimizu et al.
+(2025), the Environment Ontology (ENVO) Buttigieg et al.
+(2016), the Phenotype and Trait Ontology (PATO) Gkoutos
+et al. (2018), the Unit Ontology (UO) Gkoutos et al. (2012),
+and the Crop Disease Ontology (CD) Kaushik and Chatter-
+jee (2020).
+The KnowWhereGraph, to our knowledge the
+largest public geo-knowledge graph, covers a substantial body
+of agriculture-relevant data, including soil health, land use, and
+land cover, and serves as our infrastructure for location-based
+6
+
+=== PAGE 7 ===
+Figure 2: Three-tier architecture of the Sustainable Wheat Production datahub, separating schema (TBox) from data (ABox).
+Three-tier architecture of Sustainable Wheat Production Datahub, which separates the ontology schema (TBox) from the populated data (ABox). Tier 1 holds the
+two domain ontologies, nutrient management and disease management, with the external dataset ontologies for drought and weather. Tier 2 is a bridging layer that
+joins two domains, along with a Unified Plot Observation that ties measurements from both domains to a single field plot. Tier 3 holds the data, drawn from Kansas
+State University (KSU) wheat field trials, disease trials, United States (US) Drought Monitor observations, and High Plains Regional Climate Center (HPRCC)
+weather observations.
+information. ENVO provides a computer-readable represen-
+tation of environmental entities and processes, ranging from
+whole ecosystems to their constituent parts. PATO offers a stan-
+dardized vocabulary for phenotypic qualities such as properties
+and attributes, used alongside other ontologies to describe phe-
+notypes. UO supplies units of measurement, several of which
+we reused directly for our measurement entities. CD provides
+crop, disease, and pesticide concepts, drawn largely from agri-
+culture in India. These ontologies served as references that in-
+formed our modeling decisions and vocabulary choices rather
+than as components imported directly into the schema. Build-
+ing on this grounding, we developed a schema tailored to the
+wheat production setting and to the structure of the available
+data.
+3.2.2. Modeling Conventions and Quality Criteria
+Before modeling either domain, we fixed a small set of con-
+ventions that every module was required to follow, so that the
+modules would be consistent with one another, readable to both
+people and tools, and amenable to automated checking. Every
+class and property carries a human-readable label and a natural-
+language comment stating its intended meaning, which keeps
+the schema self-describing, allows documentation to be gener-
+ated directly from it, and reduces the risk that a term is reused
+with an unintended meaning. Naming follows a single conven-
+tion throughout: local identifiers use Title_Case with under-
+scores between words (for example, Soil_Component), while
+the corresponding rdfs:label gives the same term in readable
+form without underscores (Soil Component), so that the two
+stay predictably aligned, with rare exceptions retained only for
+established domain notation such as soil pH.
+Beyond documentation and naming, further conventions
+structure the schema for reasoning and modularity. Every prop-
+erty declares an explicit domain and range, which fixes the en-
+tities it may connect, permits a reasoner to flag assertions that
+violate that structure, and supplies the information needed to
+7
+
+=== PAGE 8 ===
+support inference rather than mere storage. We also distinguish
+classes from individuals consistently: open-ended categories
+are modeled as classes, whereas fixed, enumerable value sets,
+such as a defined rating scale or a known list of categories, are
+modeled as named individuals, keeping the hierarchy focused
+on genuine types. Finally, each module declares only the terms
+it owns and refers to sibling terms through lightweight stubs
+rather than redefining them, so it can be opened, audited, and
+reasoned over on its own, while a single master module imports
+all of a domain’s modules to assemble the full ontology when
+needed. Together, these conventions address pitfalls common
+in ontologies, such as missing annotations, untyped properties,
+and tangled module dependencies, and set the quality baseline
+for the two domain ontologies described next.
+3.2.3. Nutrient Management Ontology
+The Nutrient Management ontology is organized into six
+modules, unified by a master module that imports them to form
+the complete domain ontology. The Nutrient module defines
+the plant nutrients and the crop responses used to evaluate their
+management; the Environment module describes the soil and
+weather context in which nutrients act; the Fertilization module
+represents fertilizer products and the practices through which
+nutrients are applied; the Nitrogen and Soil Available Nitrogen
+modules elaborate the nitrogen cycle and the plant-available
+pool it feeds; and the Observation module binds field measure-
+ments to the plots on which they were recorded. An umbrella
+concept, Nutrient Management, sits in the parent namespace
+and connects these modules, since every nutrient management
+program targets at least one nutrient and is evaluated through at
+least one crop response.
+At the core of the domain is the nutrient hierarchy, shown
+in Figure 3. A root Nutrient class is divided into primary min-
+erals, secondary minerals, and micronutrients, while the struc-
+tural elements obtained from air and water (carbon, hydrogen,
+and oxygen) are deliberately excluded, since the ontology is fo-
+cused on management through soil and fertilizer inputs. The
+individual elements, such as nitrogen, phosphorus, and potas-
+sium, are modeled as named individuals of these classes rather
+than as subclasses, in keeping with the class and individual dis-
+tinction described in Section 3.2.2: the categories of the nutri-
+ent are open types, whereas the elements form a fixed, enumer-
+able set. This keeps the nutrient hierarchy compact, defining
+16 classes and 59 individuals, and a parallel crop response hi-
+erarchy captures the variables measured to evaluate treatments,
+grouped into yield, growth, and quality responses, the last in-
+cluding wheat-specific milling and baking measures.
+Nitrogen receives the most detailed treatment, reflecting its
+central influence on wheat yield. Beyond its place as an indi-
+vidual in the nutrient hierarchy, it is elaborated in a dedicated
+module built around a Nitrogen Balance concept that serves as a
+central accounting framework linking nitrogen supply, demand,
+transformations, and losses, while a separate Soil Available Ni-
+trogen module models the plant-available pool that this balance
+feeds. Together, these modules represent both the field-level
+nitrogen cycle and the plant-internal dynamics that determine
+how absorbed nitrogen is partitioned, giving the ontology the
+depth needed to reason about nitrogen management rather than
+merely record it. The Observation module then ties this schema
+to field data: a Plot Observation represents a single plot in a
+single trial and binds together the treatments applied to it, the
+cultivar grown, the site and year, and the measured responses
+such as yield and grain protein, and it is the same construct
+that the bridging tier designates as the unified plot observation,
+where nutrient and disease measurements meet on a common
+plot.
+3.2.4. Disease Management Ontology
+The Disease Management ontology is organized into three
+modules, unified by a master module that imports them and
+defines the root concept Disease Management. The Pathogen
+module describes the biological agents that cause disease, clas-
+sified as fungal, bacterial, or viral, together with the reservoirs
+in which they persist between seasons, whether in soil, crop
+residue, seed, a living host, or an insect vector, and the mech-
+anisms by which they spread. The Disease module defines the
+8
+
+=== PAGE 9 ===
+Figure 3: Excerpt of Nutrient Management Ontology
+Excerpt from the Nutrient Management ontology, showing selected concepts rather than the full module. The root Nutrient class divides into primary mineral,
+secondary mineral, and micronutrient categories through rdfs:subClassOf, while the individual elements, such as nitrogen, phosphorus, and potassium, are
+modeled as instances via rdf:type rather than as subclasses. A few surrounding concepts, including crop response, soil layer, and nitrogen balance, indicate how
+a nutrient links to the wider module.
+diseases themselves and the conditions under which they de-
+velop. The Management module represents the strategies used
+to control them. The root Disease Management concept con-
+nects the three modules, integrating knowledge of the pathogen,
+the disease, and the available control strategies within the con-
+straints of the environment and the host.
+A central modeling decision separates a disease from the
+pathogen that causes it, shown in Figure 4. Leaf rust is a dis-
+ease, whereas Puccinia triticina is the pathogen responsible
+for it, and keeping the two distinct allows the same pathogen
+to be associated with different diseases under different condi-
+tions while keeping pathogen biology and disease symptoms
+in their proper places. Each disease is modeled through the
+disease triangle, the standard plant pathology model in which
+disease arises from the interaction of a susceptible host, a vir-
+ulent pathogen, and a favorable environment Francl (2001);
+Scholthof (2007); Leveau (2024).
+The Disease class, there-
+fore, carries restrictions stating that a disease is caused by a
+pathogen, affects a host cultivar, is conditioned by an environ-
+ment, and is evaluated through a disease assessment. The Host
+and Environment vertices reuse the Cultivar and Environment
+concepts from the Nutrient Management ontology, so the dis-
+ease triangle is one of the points at which the two domains al-
+ready meet. Diseases divide into fungal, bacterial, and viral
+categories, and the ten major fungal diseases of wheat, such as
+leaf rust, stem rust, and stripe rust, are modeled as named in-
+dividuals linked to their causal organisms, with bacterial and
+viral diseases represented in the same way, again following the
+class and individual distinction of Section 3.2.2. Disease as-
+sessment captures incidence, the proportion of plants or plots
+that are infected, and severity, the extent to which each infected
+plant is affected, and disease-specific resistance ratings record
+how a given cultivar responds to a given disease.
+The Management module models integrated disease manage-
+ment as a set of strategies, each disrupting one or more vertices
+of the disease triangle. Three pillars are represented: chemical
+9
+
+=== PAGE 10 ===
+Figure 4: Excerpt of Disease Management Ontology
+Excerpt from the disease management ontology, showing selected concepts rather than the full module. A Disease is kept distinct from the Pathogen that causes
+it, illustrated by the instance Leaf Rust, typed as a Wheat Fungal Disease, and its causal agent Puccinia triticina , an instance of Pathogen. The Disease
+class carries the relationships of the disease triangle, being caused by a pathogen, affecting a host cultivar, and conditioned by an environment, and is further linked
+to a disease assessment and a resistance rating, while a disease management strategy targets it. The host and environment concepts are reused from the Nutrient
+Management ontology, shown by the nut: and env: prefixes. Yellow markers denote classes and blue markers denote instances, as given in the legend.
+control, which applies fungicides classified by their mode-of-
+action group (FRAC)2, active ingredient, and application tim-
+ing; cultural control, the agronomic practices that reduce dis-
+ease pressure; and host resistance, the genetic control achieved
+through cultivar selection, distinguishing vertical from horizon-
+tal resistance.
+Framing each strategy as the disruption of a
+disease triangle vertex makes the rationale for a control mea-
+sure explicit and supports reasoning about which combination
+of measures suits a given situation. The cultural practices reuse
+the management practice concept from the Nutrient Manage-
+ment ontology for the specific operations that serve both do-
+mains, such as managing crop residue through tillage, which af-
+fects the soil nitrogen supply while also reducing the inoculum
+that survives between seasons. This reuse applies only where a
+practice genuinely serves both purposes. With both domain on-
+tologies modeled, the final modeling steps refine and validate
+the schema before any data are populated.
+2https://www.frac.info/
+3.2.5. Schema Refinement and Expert Validation
+The modeling described in the preceding subsections con-
+stitutes the fourth step of KNARM, Metadata Creation and
+Knowledge Modeling, in which the concepts, their attributes,
+and the relationships among them are formalized into the mod-
+ule schemas.
+Two further steps then refine and check that
+schema before any data are populated. The fifth step, Struc-
+tured Interview, complements the earlier unstructured inter-
+views with close-ended questions posed to the same domain
+experts, used to confirm specific modeling choices and to re-
+solve points left open during the informal discussions. At this
+stage, we also formulated a set of competency questions, the
+concrete information needs that the ontology is expected to
+answer. These questions serve as a completeness benchmark,
+since a schema that can answer them is judged to cover the in-
+tended scope. The competency questions, their translation into
+SPARQL, and the results of executing them against the popu-
+lated graph are presented in Section 4.
+10
+
+=== PAGE 11 ===
+The sixth step, Knowledge Acquisition Validation, is the
+first feedback loop in the process. The knowledge engineer
+presents the outputs of the earlier steps, including the reused
+vocabularies, the metadata, and the assembled schema, back to
+the domain experts, whose review identifies concepts that were
+missed, misinterpreted, or modeled at the wrong level of de-
+tail. The schema is revised in response, and the cycle repeats
+until the experts agree that it represents the domain faithfully.
+Through this iterative refinement, the schema reaches a stable
+form configured to support data population, which is the subject
+of the next section.
+3.3. Data Population/KG Building
+With a validated schema in place, the second phase of KN-
+ARM populates it with data. This phase covers two steps: cre-
+ating a database that holds the data separately from the schema,
+and building the populated KG in a semi-automated manner.
+The seventh step, Database Formation, establishes a storage
+structure for the data that is kept distinct from the schema. The
+database may be relational, graph-based, or document-oriented.
+We use GraphDB 10.8.23, a graph-native triple store, for its
+structural compatibility with an RDF schema, its scalability to
+large graphs, and its native support for SPARQL. The repos-
+itory is configured with an OWL 2 RL rule set, so that facts
+entailed by the schema are computed and stored at the time of
+data loading, and are then available to queries directly, without
+running a separate reasoning step at query time.
+The data are deployed in the store as a set of named graphs
+that keep each dataset’s schema apart from its instances. A fully
+populated dataset occupies three graphs. The schema graph
+holds the TBox, namely the classes, properties, restrictions, and
+comments, and for a domain ontology, this single graph gath-
+ers the terms of all that domain’s modules. The reference graph
+holds the stable anchor individuals to which observations point,
+such as locations, trials, cultivars, states, and weather stations,
+which change only when new entities are introduced. The ob-
+servations graph holds the bulk assertional data, with one in-
+3https://graphdb.ontotext.com/
+dividual per source record, and is the part that grows and is re-
+freshed as new source data are published. Each schema graph is
+named for the source or model it formalizes, while the two data
+graphs share a domain-data prefix, so that the role of any graph
+is readable from its name. Table 2 lists the resulting conven-
+tion. The deployed datahub currently comprises twelve named
+graphs, three each for the Nutrient Management ontology, the
+Disease Management ontology, the drought dataset, and the
+weather dataset. Holding schema, reference individuals, and
+bulk observations in separate graphs allows the observations to
+be refreshed without disturbing the validated schema, permits
+the schema and each dataset be versioned independently, and
+facilitates each layer be queried on its own.
+Several datasets were curated, cleaned, and ingested follow-
+ing this convention. The primary source is the set of wheat
+crop performance field trials4 conducted at Kansas State Uni-
+versity, which records, for each plot, the cultivar grown, the
+management treatments applied, and the measured responses
+such as yield, grain protein, and test weight. Drought severity
+data from the U.S. Drought Monitor5 provides weekly observa-
+tions of drought area, categorized from D0 (abnormally dry) to
+D4 (exceptional drought), across the central Great Plains states.
+Daily climate data from the High Plains Regional Climate Cen-
+ter (HPRCC)6 supplies station-level temperature, precipitation,
+and snow measurements over a multi-decade period.
+These
+quantitative sources are complemented by qualitative expert in-
+sights, including those gathered at a stakeholder sustainability
+workshop, which inform the representation of sustainable prac-
+tices in the graph Giordano et al. (2026).
+The bulk of the population work converts the tabular field-
+trial data into RDF instances typed against the schema. Each
+row of the trial spreadsheet becomes a Plot Observation in-
+dividual in the observations graph, linked to the cultivar, the
+treatments, site, and year that describe it, and carrying its mea-
+sured values as datatype properties. These instance files con-
+4K-State Wheat Crop Performance Tests
+5https://droughtmonitor.unl.edu/
+6https://hprcc.unl.edu/
+11
+
+=== PAGE 12 ===
+Table 2: Named-graph convention for the Sustainable Wheat Production Datahub, a modular, ontology-driven knowledge graph. Each dataset separates its schema
+(TBox) from a reference graph of stable anchor individuals and an observation graph of bulk per-record individuals. All paths share the base https://gwsp.cs.
+ksu.edu/.
+Dataset
+Schema (TBox)
+Reference (Stable ABox)
+Observations (Bulk ABox)
+Nutrient management
+nutrient-management/schema
+nutrient-data/reference
+nutrient-data/observations
+Disease management
+disease-management/schema
+disease-data/reference
+disease-data/observations
+Drought
+drought-monitor/schema
+drought-data/reference
+drought-data/observations
+Weather
+weather-station/schema
+weather-data/reference
+weather-data/observations
+tain no schema definitions; they reference the schema classes
+and properties solely by their identifiers, which is the TBox
+and ABox separation realized in practice. Several modeling
+choices from the observation module are applied during this
+conversion. The three treatment slots recorded in the data are
+each represented through the same Treatment Factor pattern,
+so that fertility, variety, and timing treatments are handled uni-
+formly. The most recent previous crop is stored as the actual
+crop grown, such as soybean or canola, and linked to a broad
+crop category, so that both the specific crop and its agronomic
+class can be queried. Missing measurements, which are com-
+mon in field data, are handled by omitting the corresponding
+triple rather than inserting a null, so that the graph asserts only
+what was actually observed. The stable entities that many ob-
+servations share, namely locations, years, trials, cultivars, and
+site-year environments, are created once in the reference graph
+and referred to by the observations, which avoids duplication
+and ensures that anchors remain consistent.
+The eighth step, Semi-Automated Ontology Building, as-
+sembles and populates the graph using established tooling. We
+use the RDFLib7 library in Python to construct the schema
+modules and to generate the instance data programmatically.
+The approach is semi-automated because the construction is
+scripted while domain experts remain engaged throughout to
+confirm that the result is accurate and relevant. The per-module
+schema files are merged into a single consolidated graph, with
+a deduplication pass that removes redundant declarations intro-
+duced by cross-module references, and this consolidated graph
+7https://github.com/RDFLib/rdflib
+is loaded as the schema graph.
+Files are loaded in formats
+matched to their size, with the compact Turtle serialization used
+for the small schema and reference graphs, and a streaming-
+friendly serialization used for the large observation graphs.
+3.4. Validation and Evaluation
+Once a stable version of the ontology is produced, it is
+validated along two complementary lines: logical soundness,
+which assesses whether the ontology is internally consistent and
+classifies as intended, and functional adequacy, which evaluates
+whether the ontology can answer the questions it was built to
+answer. Knowledge engineers and domain experts carry out
+these checks together, the former responsible for the formal
+properties of the schema and the latter for the faithfulness of
+its content. Ontology Validation and Evaluation, the final step
+of KNARM, brings together the logical and functional checks
+described above.
+Logical soundness is assessed with an OWL 2 reasoners. We
+use two fully conformant OWL 2 DL reasoners, HermiT and
+Pellet (Glimm et al., 2014; Sirin et al., 2007), to confirm that
+the schema is consistent, that no class is unsatisfiable, and that
+the inferred class hierarchy matches the intended one, which
+surfaces any unintended subsumptions introduced during mod-
+eling. This check is distinct from the rule-based materialization
+applied in the triple store, which computes query-time entail-
+ments under the OWL 2 RL profile. The schema is intentionally
+restricted to an ontology fragment that supports efficient reuse
+by downstream AI applications. By limiting constructs such as
+disjointness and negation, the design reduces the likelihood of
+logical inconsistencies by construction. Reasoner-based valida-
+12
+
+=== PAGE 13 ===
+tion, therefore, primarily verifies correct classification, detects
+modeling errors as the schema evolves, and is repeated when-
+ever new axioms are introduced.
+Functional adequacy is assessed through competency ques-
+tions based on concrete information needs formulated with do-
+main experts. Each question is translated into a SPARQL query
+and run against the populated graph, and a schema that returns
+correct and complete answers is judged to cover its intended
+scope. Validation is iterative rather than a single terminal step,
+since expert feedback and new data may introduce further ax-
+ioms that require re-checking. The competency questions (CQ)
+and their results are presented in Section 4.
+4. Results and Evaluation
+4.1. Overview
+This section evaluates the Sustainable Wheat Production
+datahub along the two dimensions introduced in Section 3.4:
+logical soundness, namely whether the ontology is internally
+consistent and classifies as intended, and functional adequacy,
+namely whether it satisfies the information needs for which it
+was designed. In addition, we demonstrate that the KG supports
+inference beyond retrieval, one of the capabilities that distin-
+guishes a graph-based representation from simpler data struc-
+tures.
+The evaluation comprises four parts. First, we establish log-
+ical soundness and report the structural statistics of the con-
+structed KGs (Section 4.2). Second, we assess functional ad-
+equacy for the Nutrient Management domain through com-
+petency questions, formulated in plain language, translated
+into SPARQL, and executed against the populated graph (Sec-
+tion 4.3). Third, we assess functional adequacy for the Disease
+Management domain in the same manner (Section 4.4). Fourth,
+we demonstrate reasoning through queries whose answers de-
+rive from inferred rather than asserted facts (Section 4.6). Both
+domains are fully modeled, logically validated, and populated
+with field-trial data. The Nutrient Management domain is ex-
+ercised over the crop performance trials, and the Disease Man-
+agement domain over the disease trials, which record fungicide
+Table 3: Composition of the two domain ontologies of Sustainable Wheat Pro-
+duction Datahub, nutrient management and disease management, counted from
+the merged schema of each domain.
+Nutrient Management
+Disease Management
+Classes
+149
+45
+Object properties
+66
+28
+Datatype properties
+35
+10
+Named individuals
+197
+58
+Logical axioms
+708
+189
+applications and disease assessments, so both domains are eval-
+uated over their populated data as well as their modeled con-
+cepts.
+4.2. Logical Validation and Knowledge Graph Statistics
+Logical validation was performed with fully conformant
+OWL 2 DL reasoners. Each domain ontology was loaded with
+all of its modules and classified. Both the Nutrient Manage-
+ment and the Disease Management ontologies were found to be
+logically consistent, and no class was determined to be unsatis-
+fiable. This check is repeated whenever new axioms are intro-
+duced, so that consistency is preserved as the schema evolves.
+The composition of the two ontologies is summarized in Ta-
+ble 3, which reports, for each domain, the number of classes,
+object properties, datatype properties, and named individuals
+after the modules are merged.
+The counts reflect the class
+and individual discipline described in Section 3.2.2: elements
+and enumerable value sets are represented as named individu-
+als rather than as classes, which keeps the class counts compact
+relative to the number of named entities the ontology defines.
+The scale of the populated graphs is reported in Table 4,
+which provides the number of RDF triples in each named graph
+of the deployment described in Section 3.3. The schema graphs
+are small and human-authored; the nutrient field-trial obser-
+vations graph holds the per-plot data generated from the trial
+records; and the external climate and drought KGs account for
+the large majority of the triples in the datahub.
+13
+
+=== PAGE 14 ===
+Table 4: RDF triple counts for each named graph in the deployment of Sustain-
+able Wheat Production Datahub
+Named graph
+# Triples
+nutrient-management/schema
+3,042
+nutrient-data/reference
+458
+nutrient-data/observations
+53,950
+disease-management/schema
+643
+disease-data/reference
+44
+disease-data/observations
+12,663
+drought-monitor/schema
+2,227
+drought-data/reference
+3,768
+drought-data/observations
+10,731,500
+weather-station/schema
+71
+weather-data/reference
+858
+weather-data/observations
+6,355,300
+4.3. Competency Questions: Nutrient Management
+We formulated 20 competency questions for the nutrient
+management domain.
+They span two levels: schema-level
+questions that interrogate the modeled concepts, such as the
+classification of nutrients and the structure of the nitrogen bal-
+ance, and data-level questions that draw on the populated field-
+trial data, such as yield and grain protein.
+Each was trans-
+lated into a SPARQL query and executed against the populated
+graph, and the schema returned an answer to every question.
+The complete set, with each query and its result, is provided
+in the project repository8. Here we present two worked exam-
+ples that illustrate the range of queries the ontology supports: a
+semantic aggregation that follows the crop-category links, and
+a multi-attribute join across treatment, environment, and mea-
+surement.
+The first example asks for the average yield of the following
+wheat crop for each previous crop category. The query joins
+each plot observation to the crop grown in the preceding sea-
+son and to that crop’s agronomic category, then averages the
+recorded yield within each category (Listing 1, Table 5). Be-
+cause previous crops are stored as the actual crop and linked to
+8https://github.com/koncordantlab/
+Sustainable-Wheat-Production-Datahub/blob/main/
+competency-questions/COMPETENCY_QUESTIONS.md
+a broad category such as legumes or cereals (Section 3.3), the
+question is answered at the category level even though the data
+record only the specific crop. This traversal, from an observa-
+tion to a crop to its category, is the kind of semantic link the
+graph resolves directly.
+1
+PREFIX
+rdfs: <http :// www.w3.org /2000/01/ rdf -
+,→schema#>
+2
+PREFIX
+obs:
+<https :// gwsp.cs.ksu.edu/nutrient -
+,→management / observation />
+3
+PREFIX
+fert: <https :// gwsp.cs.ksu.edu/nutrient -
+,→management / fertilization />
+4
+SELECT ?cat (SAMPLE (? catLabel) AS ?category)
+5
+(AVG (?y) AS ?avgYield) (COUNT (?o) AS ?n)
+6
+WHERE {
+7
+?o a obs: Plot_Observation ;
+8
+obs: observed_previous_crop ?pc ;
+9
+obs: has_yield_lbs_per_acre_13pct ?y .
+10
+?pc fert: has_crop_category ?cat .
+11
+OPTIONAL { ?cat
+rdfs:label ?catLabel }
+12
+}
+13
+GROUP BY ?cat
+14
+ORDER BY DESC (? avgYield)
+Listing 1: SPARQL query for average wheat yield by previous-crop category
+(CQ N16).
+Table 5: Average wheat yield by previous-crop category, obtained by running
+the SPARQL query for Competency Question N16 against the populated nu-
+trient management data in Sustainable Wheat Production Datahub. Yields are
+reported in pounds per acre (lbs/acre), the unit recorded in the source field-trial
+data; for reference, 1,000 lbs/acre is approximately 1.12 t/ha. Obs. (n) is the
+number of observations averaged in each category.
+Category
+Avg. Yield (lbs/acre)
+Obs. (n)
+Fallow
+6014
+64
+Oilseeds
+5655
+287
+Cereals
+4042
+377
+Legumes
+3887
+1647
+The second example asks, for each variety and location, the
+maximum observed grain protein and test weight, ranked by
+protein. The query links each observation to its cultivar and,
+through the site-year environment, to its location, then takes the
+maximum of each measurement within every variety-location
+14
+
+=== PAGE 15 ===
+pair and ranks the pairs by protein (Listing 2). The highest-
+ranked combinations are shown in Table 6. A single query thus
+combines a treatment factor, an environmental context, and two
+grain-quality measurements, joined through the plot observa-
+tion that binds them.
+1
+PREFIX
+rdfs: <http :// www.w3.org /2000/01/ rdf -
+,→schema#>
+2
+PREFIX
+obs:
+<https :// gwsp.cs.ksu.edu/nutrient -
+,→management / observation/>
+3
+SELECT ?variety ?location
+4
+(MAX (? protein) AS ?maxProtein) (MAX(?tw)
+,→AS ? maxTestWeight )
+5
+WHERE {
+6
+?o a obs: Plot_Observation ;
+7
+obs: observed_cultivar
+?cv ;
+8
+obs: observed_at_site_year ?sye ;
+9
+obs: has_protein_pct_dry_basis
+?protein ;
+10
+obs: has_test_weight_lbs_per_bu ?tw .
+11
+?cv
+rdfs:label ?variety .
+12
+?sye obs: has_location ?loc .
+13
+?loc
+rdfs:label ?location .
+14
+}
+15
+GROUP BY ?variety ?location
+16
+ORDER BY DESC (? maxProtein)
+17
+LIMIT 50
+Listing 2: SPARQL query for top variety-location combinations by grain
+protein (CQ N11).
+Together, these two examples show the ontology answering
+questions that range from a semantic aggregation over thou-
+sands of plot records to a multi-hop join that unites treatment,
+environment, and measurement. The same pattern extends to
+the remaining questions, which are documented in full in the
+project repository.
+4.4. Competency Questions: Disease Management
+We formulated 20 competency questions for the disease man-
+agement domain. They span two levels: schema-level questions
+that interrogate the modeled concepts, such as the classification
+of pathogens and the structure of the disease triangle, and data-
+level questions that draw on the populated disease trial data,
+such as fungicide applications and recorded disease severity.
+Each was translated into a SPARQL query and executed against
+the populated graph, and the graph provided an answer to every
+question. The complete set, with each query and its result, is
+provided in the project repository. Here we present two worked
+examples: a schema-level query that exercises the separation of
+a disease from its causal pathogen, and a data-level query that
+joins fungicide applications to disease assessments across the
+trial plots.
+The first example asks, for each wheat disease, which
+pathogen causes it. The query follows the caused_by relation
+from every disease to its causal organism (Listing 3, Table 7).
+Because diseases and pathogens are modeled as distinct enti-
+ties (Section 3.2.4), the mapping is explicit and queryable, and
+a single pathogen genus can appear for more than one disease,
+as with the two Fusarium diseases caused by different Fusarium
+species. This is the type of distinction that a model conflating
+disease and pathogen could not express.
+1
+PREFIX
+rdfs: <http :// www.w3.org /2000/01/ rdf -
+,→schema#>
+2
+PREFIX
+dis:
+<https :// gwsp.cs.ksu.edu/disease -
+,→management /disease/>
+3
+SELECT ?disease ? diseaseLabel ?pathogen ?
+,→pathogenLabel
+WHERE {
+4
+?disease
+dis:caused_by ?pathogen .
+5
+OPTIONAL { ?disease
+rdfs:label ? diseaseLabel }
+6
+OPTIONAL { ?pathogen
+rdfs:label ? pathogenLabel
+,→}
+7
+}
+8
+ORDER BY ? diseaseLabel
+Listing 3: SPARQL query for the causal pathogen of each wheat disease (CQ
+D3).
+The second example draws on the populated disease trial
+data. It compares treated and untreated plots on disease pres-
+sure, mycotoxin, and yield, where a plot counts as treated if it
+received at least one fungicide application, and peak severity
+is the maximum severity recorded across a plot’s assessments.
+Only Fusarium Head Blight produces deoxynivalenol, so for
+the other diseases this comparison rests on severity alone; we
+keep the mycotoxin column here for the sake of the example.
+The query joins each plot to its fungicide applications and to
+its disease assessments at once (Listing 4, Table 8), a join that
+15
+
+=== PAGE 16 ===
+Table 6: Top variety–location combinations by grain protein, obtained by running the SPARQL query for Competency Question N11 against the populated nutrient
+management data in Sustainable Wheat Production Datahub.
+Variety
+Location
+Protein (% dry basis)
+Test Weight (lbs/bu)
+GreenHammer
+Great Bend
+18.5
+57.45
+WB4458
+Ashland Bottoms
+17.8
+59.90
+WB4303
+Ashland Bottoms
+17.6
+58.21
+WB Grainfield
+Ashland Bottoms
+17.5
+60.10
+WB4515
+Ashland Bottoms
+17.4
+57.70
+...
+...
+...
+...
+Table 7: Causal pathogen of each wheat disease, obtained by running the
+SPARQL query for Competency Question D3 against the disease management
+ontology in Sustainable Wheat Production Datahub.
+Disease
+Causal Pathogen
+Bacterial Leaf Streak
+Xanthomonas translucens
+Barley Yellow Dwarf
+Barley Yellow Dwarf Virus
+Common Bunt
+Tilletia spp.
+Fusarium Foot Rot
+Fusarium spp.
+Fusarium Head Blight
+Fusarium graminearum
+...
+...
+a flat trial table cannot express. This is a direct demonstration
+of the value of the populated graph: the treatment status, the
+disease outcome, and the yield are held on separate records and
+brought together only through the plot that binds them.
+1
+PREFIX
+obs: <https :// gwsp.cs.ksu.edu/nutrient -
+,→management / observation/>
+2
+PREFIX
+dis: <https :// gwsp.cs.ksu.edu/disease -
+,→management /disease/>
+3
+PREFIX
+mgt: <https :// gwsp.cs.ksu.edu/disease -
+,→management / management/>
+4
+SELECT ?treatment (COUNT (? plot) AS ?plots)
+5
+(AVG (? peakSeverity ) AS ? meanPeakSeverity )
+6
+(AVG (? don)
+AS ?meanDON)
+7
+(AVG (? yield) AS ?meanYield)
+8
+(AVG (?tw)
+AS ? meanTestWeight )
+9
+WHERE {
+10
+{
+11
+SELECT ?plot (MAX (? sev) AS ? peakSeverity )
+,→WHERE {
+12
+?a dis: assessed_plot ?plot ;
+13
+dis: has_severity_percent ?sev .
+14
+}
+15
+GROUP BY ?plot
+16
+}
+17
+OPTIONAL { ?plot
+dis: has_DON_ppm ?don }
+18
+OPTIONAL { ?plot
+obs: has_yield_bu_per_acre ?
+,→yield }
+19
+OPTIONAL { ?plot
+obs: has_test_weight_lbs_per_bu
+,→
+?tw }
+20
+BIND( IF( EXISTS { ?app mgt: applied_to_plot ?
+,→plot }, "treated", "untreated" )
+21
+AS ?treatment )
+22
+}
+23
+GROUP BY ?treatment
+Listing 4: SPARQL query comparing treated and untreated plots on disease,
+mycotoxin, and yield (CQ D13).
+Together, these two examples show the graph answering
+questions of two kinds: a schema-level mapping that traverses
+the disease-to-pathogen relation, and a data-level join over the
+trial records that brings treatment, disease outcome, and yield
+onto a common plot. The same pattern extends to the remaining
+questions, which are documented in full in the project reposi-
+tory.
+4.5. Cross-Source Querying
+Wheat yield is shaped not only by management but by the
+environmental conditions of each season, so a datahub built to
+study the yield gap must be able to relate management out-
+16
+
+=== PAGE 17 ===
+Table 8: Treated versus untreated plots on peak disease severity, deoxynivalenol (DON), yield, and test weight, obtained by running the SPARQL query for
+Competency Question D13 against the populated disease trial data in Sustainable Wheat Production Datahub.
+Treatment
+Plots
+Mean peak sev. (%)
+Mean DON (ppm)
+Mean yield (bu/ac)
+Mean test wt. (lbs/bu)
+Treated
+204
+30.38
+15.64
+74.74
+46.13
+Untreated
+20
+53.04
+27.09
+56.24
+38.45
+comes to the conditions under which they occurred. Because
+every dataset is expressed against the shared schema and held
+in the same store, a single query can draw on more than one
+of them at once. We illustrate this by relating the field-trial
+yields to the weather records: the query computes the mean
+wheat yield for each harvest season from the nutrient observa-
+tions, and the mean growing-season precipitation across Kansas
+weather stations for the same season, returning them together
+(Listing 5, Table 9). The two datasets share no field identifier,
+yet they are joined through the crop season and restricted to
+Kansas using the same state entity that the weather stations, the
+drought records, and the nutrient environment module all refer
+to. This is the operational payoff of the federated design: in-
+dependently sourced datasets remain jointly queryable through
+the shared schema.
+1
+PREFIX
+rdfs: <http :// www.w3.org /2000/01/ rdf -
+,→schema#>
+2
+PREFIX
+xsd:
+<http :// www.w3.org /2001/ XMLSchema#>
+3
+PREFIX
+obs:
+<https :// gwsp.cs.ksu.edu/nutrient -
+,→management / observation/>
+4
+PREFIX
+env:
+<https :// gwsp.cs.ksu.edu/nutrient -
+,→management / environment/>
+5
+PREFIX
+wx:
+<https :// gwsp.cs.ksu.edu/weather -
+,→station/>
+6
+7
+SELECT ? harvestYear
+8
+(AVG (? yield) AS ?avgYield)
+9
+(AVG (? seasonPrecip ) AS ?
+,→avgKansasSeasonPrecip )
+10
+WHERE {
+11
+{
+12
+SELECT ? harvestYear (AVG(?y) AS ?yield)
+13
+WHERE {
+14
+?o a obs: Plot_Observation ;
+15
+obs: observed_at_site_year ?sye ;
+16
+obs: has_yield_lbs_per_acre_13pct ?y .
+17
+?sye obs:has_year ?yr .
+18
+?yr
+rdfs:label ?yrLabel .
+19
+BIND( xsd:integer( SUBSTR( REPLACE(STR (?
+,→yrLabel), "[^0 -9]", ""), 1, 4 ) ) + 1
+20
+AS ? harvestYear )
+21
+}
+22
+GROUP BY ? harvestYear
+23
+}
+24
+25
+{
+26
+SELECT ? harvestYear ?station (SUM (? precip) AS
+,→
+? seasonPrecip )
+27
+WHERE {
+28
+?w a wx: Weather_Observation ;
+29
+wx:at_station ?station ;
+30
+wx: has_observation_date ?date ;
+31
+wx: has_precipitation_in ?precip .
+32
+?station
+env: is_in_state
+env:Kansas .
+33
+BIND( YEAR (? date) AS ?dy )
+34
+BIND( MONTH (? date) AS ?dm )
+35
+BIND( IF(?dm
+>= 10, ?dy + 1, ?dy) AS ?
+,→harvestYear )
+36
+FILTER( ?dm
+>= 10 || ?dm
+<= 6 )
+37
+}
+38
+GROUP BY ? harvestYear ?station
+39
+}
+40
+}
+41
+GROUP BY ? harvestYear
+42
+ORDER BY ? harvestYear
+Listing 5: SPARQL query for the mean wheat yield and Kansas growing-season
+precipitation by harvest year.
+4.6. Reasoning over the Knowledge Graph
+Beyond retrieving asserted facts, the datahub answers queries
+whose results are entailed by the schema rather than stored ex-
+plicitly. Inference is materialized in the triple store under the
+17
+
+=== PAGE 18 ===
+Table 9: Mean wheat yield and Kansas growing-season precipitation by harvest
+year, retrieved from Sustainable Wheat Production Datahub in a single cross-
+source query. The yield and precipitation figures come from two independently
+sourced datasets, the nutrient management field trials and the weather station
+observations.
+Harvest year Mean yield (lbs/acre) KS. season precip. (in)
+2017
+4513.5
+24.1
+2018
+4108.9
+14.8
+2019
+4221.4
+30.6
+2020
+4129.2
+22.0
+OWL 2 RL profile (Section 3.3), so that derived statements are
+available to queries alongside asserted ones. The clearest case
+follows from the modeling decision in Section 3.2.3, in which
+each element is represented as an individual of a leaf class such
+as Primary Mineral Nutrient, and never directly as a Nutrient.
+The membership of an element in the broad Nutrient class is
+therefore never asserted; it is derived from the subclass hierar-
+chy. A query posed at the level of Nutrient consequently returns
+every element, even though no element is stated to be a Nutri-
+ent, because the reasoner classifies each one through its leaf
+class. The same mechanism applies across the schema, allow-
+ing questions to be asked at a general level and answered from
+specific assertions.
+This inference is also traceable, which matters for deci-
+sion support. Each derived fact is produced by a specific rule
+from specific asserted statements, and GraphDB can report that
+derivation on request through its proof plugin (Ontotext, 2024).
+A system built on the graph can therefore return an answer and
+also justify it, rather than presenting an opaque result. Present-
+ing such derivations to end users within a decision-support in-
+terface is left to the future work discussed in Section 5, where
+the explicit path from premises to conclusion serves as the foun-
+dation for prescriptive and explainable applications.
+5. Discussion, Future Work, and Conclusion
+We have presented Sustainable Wheat Production Datahub,
+a modular KG framework for wheat production that inte-
+grates heterogeneous agricultural data within a single ontology-
+driven structure. Following the KNARM methodologyMcGinty
+(2018) and working with domain experts, we represented the
+two domains that most strongly govern the wheat yield gap, nu-
+trient management and disease management, as federated on-
+tologies joined by a bridging layer, and populated the graph
+from empirical field trials together with regional climate and
+drought records. We validated the ontologies for logical con-
+sistency and showed, through competency questions translated
+into SPARQL, that the graph answers practical agronomic ques-
+tions across both domains.
+Representing these data as a KG, rather than as isolated
+tables, makes the relationships among concepts explicit and
+machine-readable. A query can therefore traverse links that a
+flat dataset cannot follow without manual joins, such as relat-
+ing a plot to the agronomic category of its previous crop, or a
+disease to its causal pathogen and to the host and environment
+that condition it. The formalized schema further supports in-
+ference: facts entailed by the class hierarchy are derived rather
+than stored, so a query can return results that were never explic-
+itly asserted, and each derived fact can be traced to the asser-
+tions that justify it (Section 4.6). This combination of explicit
+relationships, derivation, and traceability is what separates the
+datahub from simpler structures whose use is limited to retrieval
+and correlation.
+The present work has limitations that define its scope. The in-
+tegrated data are regional, drawn from the central Great Plains;
+the external ontologies we reused supplied vocabulary, not data.
+The populated graph therefore reflects the production systems
+and growing conditions of that area rather than wheat produc-
+tion more broadly.
+Expanding the geographic coverage and
+incorporating a wider range of data sources would strengthen
+the empirical foundation and allow the framework to support
+analyses beyond those that the current data permit. Our eval-
+uation establishes logical soundness and functional adequacy
+18
+
+=== PAGE 19 ===
+through competency questions; a study of the framework within
+a downstream decision-support application, and a formal as-
+sessment with end users, are left to future work. We regard
+these as boundaries of the current deployment rather than of the
+approach, which is designed to extend along each of them as
+further data and domains are incorporated.
+Future work will focus first on broadening the data upon
+which the KG draws. In the near term, this entails full inges-
+tion of publicly available datasets from software like Decision
+Support System for Agrotechnology Transfer (DSSAT9), and
+Agriculture Model Intercomparison and Improvement Project
+(AgMIP) Rosenzweig et al. (2013), and over the longer term,
+it opens the possibility of incorporating non-public data as
+well, such as records contributed by individual farms, which
+would support the graph capture production practices that pub-
+lic datasets do not reach. Furthermore, to preserve the con-
+sistency among terms in agriculture, we have envisioned in-
+corporating standard terms from ICASA Data Dictionary10 and
+others into the KG, beyond the currently implemented datahub.
+All of these external datasets will act as a module that helps
+us to preserve the context and scale up the system. Another
+promising direction is the automated construction and enrich-
+ment of KGs using large language models (LLMs), which can
+extract and structure knowledge from unstructured agronomic
+texts such as extension manuals, scientific literature, and field
+reports Zhang et al. (2024); Shimizu and Hitzler (2025).
+To the best of our knowledge, the Sustainable Wheat Pro-
+duction Datahub framework presented here is the first unified
+wheat-focused agricultural datahub that semantically integrates
+heterogeneous datasets within a single ontology-driven frame-
+work. Furthermore, the system adheres to FAIR principles, en-
+suring that its data are Findable, Accessible, Interoperable, and
+Reusable, thereby maximizing its research and practical utility.
+Ultimately, we envision this work as a step toward building a
+global food systems datahub that not only captures the com-
+plexity of agricultural systems but also promotes sustainability,
+9https://dssat.net/
+10https://github.com/DSSAT/ICASA-Dictionary
+equity, and resilience across the food value chain.
+Declaration on Generative AI
+During the preparation of this work, the authors used Claude
+(Anthropic) in order to assist with: Grammar and spelling
+check, and improve writing style. After using this tool/service,
+the authors reviewed and edited the content, and they take full
+responsibility for the publication’s content.
+Supplemental Material
+The
+GitHub
+repository,
+available
+at
+https://github.com/koncordantlab/
+Sustainable-Wheat-Production-Datahub,
+contains
+the complete schema for both domain ontologies and for
+the drought and weather dataset ontologies, the full pop-
+ulated data for each of the four datasets listed in Table 2,
+and the 40 competency questions with their SPARQL
+queries.
+Browsable documentation for every ontology,
+generated with WIDOCO (Garijo, 2017), is published at
+https://gwsp.cs.ksu.edu/ontology/.
+Acknowledgement
+This work was funded by Kansas State University under the
+Game-changing Research Initiative Program (GRIP). We also
+thank Ontotext for providing GraphDB free of charge for this
+project.
+References
+Alharbi, A.F., Aslam, M.A., Asiry, K.A., Aljohani, N.R., Glik-
+man, Y., 2024.
+An ontology-based agriculture decision-
+support system with an evidence-based explanation model.
+Smart Agricultural Technology 9, 100659. doi:10.1016/j.
+atech.2024.100659.
+Aminu, E.F., Oyefolahan, I.O., Abdullahi, M.B., Salaudeen,
+M.T., 2022. MaCOnto: A robust maize crop ontology based
+19
+
+=== PAGE 20 ===
+on soils, fertilizers and irrigation knowledge. Intelligent Sys-
+tems with Applications 16, 200125. doi:10.1016/j.iswa.
+2022.200125.
+Ashburner, M., Ball, C.A., Blake, J.A., Botstein, D., Butler, H.,
+Cherry, J.M., Davis, A.P., Dolinski, K., Dwight, S.S., Eppig,
+J.T., et al., 2000. Gene ontology: tool for the unification of
+biology. Nature genetics 25, 25–29.
+Ayllón-Benitez, A., Bernabé-Diaz, J.A., Espinoza-Arias, P.,
+Esnaola-Gonzalez, I., Beeckman, D.S.A., McCaig, B., Han-
+zlik, K., Cools, T., Castro Iragorri, C., Palacios, N., 2023.
+EPPO ontology: A semantic-driven approach for plant and
+pest codes representation. Frontiers in Artificial Intelligence
+6, 1131667. doi:10.3389/frai.2023.1131667.
+Bergier, I., Barbedo, J.G.A., Bolfe, É.L., Drucker, D., Soares,
+F.M., 2026.
+The AgriTrust framework:
+Federated se-
+mantic governance for trusted and interoperable agricul-
+tural data sharing.
+Automation 7, 57.
+doi:10.3390/
+automation7020057.
+Brewster, C., Kalatzis, N., Nouwt, B., Kruiger, H., Verhoosel,
+J., 2024. Data sharing in agricultural supply chains: Using
+semantics to enable sustainable food systems. Semantic Web
+15, 1207–1237.
+Bryan, B., King, D., Zhao, G., 2014. Influence of manage-
+ment and environment on australian wheat: information for
+sustainable intensification and closing yield gaps. Environ-
+mental Research Letters 9, 044005.
+Buttigieg, P.L., Pafilis, E., Lewis, S.E., Schildhauer, M.P.,
+Walls, R.L., Mungall, C.J., 2016. The environment ontology
+in 2016: bridging domains with increased scope, semantic
+density, and interoperation. Journal of biomedical semantics
+7, 1–12.
+Cooper, L., Elser, J., Laporte, M.A., Arnaud, E., Jaiswal, P.,
+2024.
+Planteome 2024 update: Reference ontologies and
+knowledgebase for plant biology. Nucleic Acids Research
+52, D1548–D1555. doi:10.1093/nar/gkad1028.
+Cruppe, G., DeWolf, E., Jaenisch, B.R., Andersen Onofre, K.,
+Valent, B., Fritz, A.K., Lollato, R.P., 2021. Experimental and
+producer-reported data quantify the value of foliar fungicide
+to winter wheat and its dependency on genotype and environ-
+ment in the u.s. central great plains. Field Crops Research
+273, 108300. doi:10.1016/j.fcr.2021.108300.
+Darnala, B., Amardeilh, F., Roussey, C., Todorov, K., Jonquet,
+C., 2023. C3PO: A crop planning and production process
+ontology and knowledge graph. Frontiers in Artificial Intel-
+ligence 6, 1187090. doi:10.3389/frai.2023.1187090.
+Erenstein, O., Jaleta, M., Mottaleb, K.A., Sonder, K., Donovan,
+J., Braun, H.J., 2022. Global trends in wheat production, con-
+sumption and trade. doi:10.1007/978-3-030-90673-3_
+4.
+Fahad, M., Javid, T., Beenish, H., Siddiqui, A.A., Ahmed, G.,
+2021. Extending ontagri with service-oriented architecture
+towards precision farming application.
+Sustainability 13,
+9801. doi:10.3390/su13179801.
+Francl,
+L.J.,
+2001.
+The
+disease
+triangle:
+A
+plant
+pathological
+paradigm
+revisited.
+The
+Plant
+Health
+Instructor
+doi:10.1094/PHI-T-2001-0517-01.
+https://www.apsnet.org/edcenter/learningPP/
+Pages/DiseaseTriangle.aspx.
+Garijo, D., 2017. WIDOCO: A wizard for documenting on-
+tologies, in: The Semantic Web – ISWC 2017, Springer. pp.
+94–102. doi:10.1007/978-3-319-68204-4_9.
+Giordano, N., Nelson, K.S., Sadras, V.O., Griffin, T., Onofre,
+K.A., Welch, S., Gautam, A., Guttieri, M.J., Gelal, N., Dalal,
+A.S., et al., 2026.
+Fragmented consensus: industry chal-
+lenges in defining sustainable wheat .
+Giordano, N., Sadras, V.O., Correndo, A.A., Lollato, R.P.,
+2024.
+Cultivar-specific phenotypic plasticity of yield and
+grain protein concentration in response to nitrogen in winter
+wheat. Field Crops Research 306, 109202. doi:10.1016/j.
+fcr.2023.109202.
+20
+
+=== PAGE 21 ===
+Giordano,
+N.,
+Sadras,
+V.O.,
+Guttieri,
+M.J.,
+Hefley,
+T.J.,
+Romero Soler,
+J.A.,
+Neely,
+C.,
+Edwards,
+J.T.,
+de Oliveira Silva, A., Fritz, A.K., Lollato, R.P., 2025. High
+yield stability and susceptibility to stripe rust associate with
+large yield gaps in rainfed winter wheat. Field Crops Re-
+search 333, 110118. doi:10.1016/j.fcr.2025.110118.
+Gkoutos, G.V., Schofield, P.N., Hoehndorf, R., 2012. The units
+ontology: a tool for integrating units of measurement in sci-
+ence. Database 2012, bas033.
+Gkoutos, G.V., Schofield, P.N., Hoehndorf, R., 2018.
+The
+anatomy of phenotype ontologies: principles, properties and
+applications. Briefings in Bioinformatics 19, 1008–1021.
+Glimm, B., Horrocks, I., Motik, B., Stoilos, G., Wang, Z., 2014.
+Hermit: an owl 2 reasoner. Journal of automated reasoning
+53, 245–269.
+González-Gerpe,
+S.,
+Chavez-Feria,
+S.,
+Poveda-Villalón,
+M., 2021.
+BIMERR weather ontology.
+Ontology En-
+gineering
+Group,
+Universidad
+Politécnica
+de
+Madrid.
+https://bimerr.iot.linkeddata.es/def/weather/
+index-en.html. Accessed: 2026-07-13.
+Haendel, M.A., Neuhaus, F., Osumi-Sutherland, D., Mabee,
+P.M., Mejino Jr, J.L., Mungall, C.J., Smith, B., 2008. Caro–
+the common anatomy reference ontology, in: Anatomy on-
+tologies for bioinformatics: principles and practice. Springer,
+pp. 327–349.
+Hitzler, P., 2021. A review of the semantic web field. Com-
+mun. ACM 64, 76–83. URL: https://doi.org/10.1145/
+3397512.
+Hogan, A., Blomqvist, E., Cochez, M., d’Amato, C., Melo,
+G.D., Gutierrez, C., Kirrane, S., Gayo, J.E.L., Navigli, R.,
+Neumaier, S., et al., 2021. Knowledge graphs. ACM Com-
+puting Surveys (Csur) 54, 1–37.
+Jaenisch, B.R., Munaro, L.B., Bastos, L.M., Moraes, M., Lin,
+X., Lollato, R.P., 2021. On-farm data-rich analysis explains
+yield and quantifies yield gaps of winter wheat in the u.s.
+central great plains.
+Field Crops Research 272, 108287.
+doi:10.1016/j.fcr.2021.108287.
+Jaenisch, B.R., Munaro, L.B., Jagadish, S.K., Lollato, R.P.,
+2022. Modulation of wheat yield components in response to
+management intensification to reduce yield gaps. Frontiers
+in plant science 13, 772232.
+Jaenisch, B.R., de Oliveira Silva, A., DeWolf, E., Ruiz-
+Diaz, D.A., Lollato, R.P., 2019.
+Plant population and
+fungicide economically reduced winter wheat yield gap in
+kansas. Agronomy Journal 111, 650–665. doi:10.2134/
+agronj2018.03.0223.
+Jonquet, C., Toulet, A., Arnaud, E., Aubin, S., Dzalé
+Yeumo, E., Emonet, V., Graybeal, J., Laporte, M.A.,
+Musen, M.A., Pesce, V., Larmande, P., 2018.
+Agropor-
+tal: A vocabulary and ontology repository for agronomy.
+Computers and Electronics in Agriculture 144, 126–143.
+URL:
+https://www.sciencedirect.com/science/
+article/pii/S0168169916309541,
+doi:https:
+//doi.org/10.1016/j.compag.2017.10.012.
+Kaushik, N., Chatterjee, N., 2020.
+Crop disease (cd) ontol-
+ogy. AgroPortal. https://agroportal.eu/ontologies/
+CD. Version submission 1, released 27 May 2020. Accessed:
+2026-07-13.
+Kessler, I., Perzylo, A., Rickert, M., 2021.
+Ontology-
+based decision support system for the nitrogen fertiliza-
+tion of winter wheat, in:
+Metadata and Semantic Re-
+search (MTSR 2020), Springer. pp. 245–256. doi:10.1007/
+978-3-030-71903-6_24.
+Köhler, S., Gargano, M., Matentzoglu, N., Carmody, L.C.,
+Lewis-Smith, D., Vasilevsky, N.A., Danis, D., Balagura, G.,
+Baynam, G., Brower, A.M., et al., 2021. The human pheno-
+type ontology in 2021. Nucleic acids research 49, D1207–
+D1217.
+Lacasta, J., et al., 2021. A framework for evaluating agricul-
+tural ontologies.
+Sustainability 13, 6387.
+doi:10.3390/
+su13116387.
+21
+
+=== PAGE 22 ===
+Larmande, P., Pittolat, B., Tando, N., Pomie, Y., Happi Happi,
+B.G., Guignon, V., Ruiz, M., 2025. AgroLD: A knowledge
+graph for the plant sciences. BMC Genomic Data 26, 73.
+doi:10.1186/s12863-025-01359-6.
+Lefort, L., 2011.
+Ontology for meteorological sensors (au-
+tomatic weather station qualities).
+W3C Semantic Sen-
+sor Network Incubator Group (SSN-XG). https://www.
+w3.org/2005/Incubator/ssn/ssnx/meteo/aws.
+Per-
+sistent identifier:
+http://purl.oclc.org/NET/ssnx/
+meteo/aws. Accessed: 2026-07-13.
+Leveau, J.H.J., 2024. Re-envisioning the plant disease triangle:
+Full integration of the host microbiota and a focal pivot to
+health outcomes. Annual Review of Phytopathology 62, 31–
+47. doi:10.1146/annurev-phyto-121423-042021.
+Lin, Y., Mehta, S., Küçük-McGinty, H., Turner, J.P., Vidovic,
+D., Forlin, M., Koleti, A., Nguyen, D.T., Jensen, L.J., Guha,
+R., et al., 2017. Drug target ontology to classify and integrate
+drug discovery data. Journal of biomedical semantics 8, 1–
+16.
+Malik, N., Sharan, A., Hijam, D., 2015. Ontology develop-
+ment for agriculture domain, in: 2015 2nd International Con-
+ference on Computing for Sustainable Global Development
+(INDIACom), IEEE. pp. 738–742.
+McGinty, H.K., 2018. KNowledge Acquisition and Represen-
+tation Methodology (KNARM) and its applications. Ph.D.
+thesis. University of Miami.
+McGinty, H.K., Shimizu, C., Hitzler, P., Sharda, A., 2024.
+Towards a global food systems datahub: Editorial.
+Se-
+mantic Web 15,
+1129–1132.
+URL: https://doi.
+org/10.3233/SW-243688,
+doi:10.3233/SW-243688,
+arXiv:https://doi.org/10.3233/SW-243688.
+Nédellec, C., Ibanescu, L., Bossy, R., Sourdille, P., 2020. Wto,
+an ontology for wheat traits and phenotypes in scientific pub-
+lications. Genomics & Informatics 18.
+Ngo, Q.H., Kechadi, T., Le-Khac, N.A., 2020. OAK: Ontology-
+based knowledge map model for digital agriculture, in: Fu-
+ture Data and Security Engineering (FDSE 2020). Springer.
+volume 12466 of Lecture Notes in Computer Science, pp.
+245–259. doi:10.1007/978-3-030-63924-2_14.
+Ontotext, 2024. Inference: The proof plugin. GraphDB 10.5
+Documentation.
+https://graphdb.ontotext.com/
+documentation/10.5/inference.html.
+Accessed:
+2026-07-02.
+Pakrashi, A., Wallace, D., Mac Namee, B., Greene, D., Guéret,
+C., 2023. CowMesh: A data-mesh architecture to unify dairy
+industry data for prediction and monitoring. Frontiers in Ar-
+tificial Intelligence 6, 1209507. doi:10.3389/frai.2023.
+1209507.
+Rosenzweig, C., Jones, J., Hatfield, J., Ruane, A., Boote, K.,
+Thorburn, P., Antle, J., Nelson, G., Porter, C., Janssen, S.,
+Asseng, S., Basso, B., Ewert, F., Wallach, D., Baigorria, G.,
+Winter, J., 2013.
+The agricultural model intercomparison
+and improvement project (agmip):
+Protocols and pilot
+studies. Agricultural and Forest Meteorology 170, 166–182.
+URL:
+https://www.sciencedirect.com/science/
+article/pii/S0168192312002857,
+doi:https:
+//doi.org/10.1016/j.agrformet.2012.09.011.
+agricultural prediction using climate model ensembles.
+Roussey, C., Soulignac, V., Champomier, J.C., Abt, V., Chanet,
+J.P., 2010. Ontologies in agriculture, in: AgEng 2010, Inter-
+national Conference on Agricultural Engineering, Cemagref.
+pp. p–p.
+Scholthof, K.B.G., 2007. The disease triangle: pathogens, the
+environment and society. Nature Reviews Microbiology 5,
+152–156. doi:10.1038/nrmicro1596.
+Sen, T.Z., Caccamo, M., Edwards, D., Quesneville, H.,
+2020. Building a successful international research commu-
+nity through data sharing: The case of the wheat information
+system (WheatIS). F1000Research 9, 536. doi:10.12688/
+f1000research.23525.1.
+22
+
+=== PAGE 23 ===
+Shewry, P.R., 2007. Improving the protein content and compo-
+sition of cereal grain. Journal of Cereal Science 46, 239–250.
+doi:10.1016/j.jcs.2007.06.006.
+Shewry, P.R., Hey, S.J., 2015.
+The contribution of wheat
+to human diet and health.
+Food and Energy Security 4,
+178–202. URL: http://dx.doi.org/10.1002/fes3.64,
+doi:10.1002/fes3.64.
+Shimizu, C., Hitzler, P., 2025.
+Accelerating knowledge
+graph
+and
+ontology
+engineering
+with
+large
+language
+models.
+Journal
+of
+Web
+Semantics
+85,
+100862.
+URL:
+https://www.sciencedirect.com/science/
+article/pii/S1570826825000022,
+doi:https:
+//doi.org/10.1016/j.websem.2025.100862.
+Shimizu, C., Stephen, S., Barua, A., Cai, L., Christou,
+A., Currier, K., Dalal, A., Fisher, C.K., Hitzler, P.,
+Janowicz,
+K.,
+Li,
+W.,
+Liu,
+Z.,
+Mahdavinejad,
+M.S.,
+Mai,
+G.,
+Rehberger,
+D.,
+Schildhauer,
+M.,
+Shi,
+M.,
+Norouzi, S.S., Tian, Y., Wang, S., Wang, Z., Zalewski,
+J., Zhou, L., Zhu, R., 2025.
+The knowwheregraph
+ontology.
+Journal
+of
+Web Semantics
+84,
+100842.
+URL:
+https://www.sciencedirect.com/science/
+article/pii/S1570826824000283,
+doi:https:
+//doi.org/10.1016/j.websem.2024.100842.
+Sirin, E., Parsia, B., Grau, B.C., Kalyanpur, A., Katz, Y., 2007.
+Pellet: A practical owl-dl reasoner. Journal of Web Seman-
+tics 5, 51–53.
+Top, J., Janssen, S., Boogaard, H., Knapen, R., ¸Sim¸sek-
+¸Senel, G., 2022. Cultivating FAIR principles for agri-food
+data. Computers and Electronics in Agriculture 196, 106909.
+doi:10.1016/j.compag.2022.106909.
+U.S.
+Department
+of
+Agriculture,
+Economic
+Re-
+search
+Service,
+2026.
+Wheat
+sector
+at
+a
+glance.
+https://www.ers.usda.gov/topics/crops/wheat/
+wheat-sector-at-a-glance. Accessed: 2026-07-02.
+White, J.W., Hunt, L.A., Boote, K.J., Jones, J.W., Koo, J.,
+Kim, S., Porter, C.H., Wilkens, P.W., Hoogenboom, G.,
+2013.
+Integrated description of agricultural field experi-
+ments and production: The ICASA version 2.0 data stan-
+dards. Computers and Electronics in Agriculture 96, 1–12.
+doi:10.1016/j.compag.2013.04.003.
+Wu, J., Orlandi, F., O’Sullivan, D., Dev, S., 2022. LinkClimate:
+An interoperable knowledge graph platform for climate data.
+Computers & Geosciences 169, 105215. doi:10.1016/j.
+cageo.2022.105215.
+Yan, R., An, P., Meng, X., Li, Y., Li, D., Xu, F., Dang, D., 2025.
+A knowledge graph for crop diseases and pests in china. Sci-
+entific Data 12, 222. doi:10.1038/s41597-025-04492-0.
+Yang, C., Li, X., Zhou, Q., 2025.
+Knowledge graph driven
+grain big data applications:
+Overview and perspective.
+Smart Agriculture 7, 26–40.
+doi:10.12133/j.smartag.
+SA202501004.
+Yao, F.m., Li, Q.y., Zeng, R.y., Shi, S.q., 2021. Effects of differ-
+ent agricultural treatments on narrowing winter wheat yield
+gap and nitrogen use efficiency in china. Journal of Integra-
+tive Agriculture 20, 383–394.
+Zhang, Y., Dalal, A.S., Martin, C., Gadusu, S.R., McGinty,
+H.K., 2024. Olive: Ontology learning with integrated vec-
+tor embeddings. Applied Ontology , 15705838251329268.
+Zhao, et al., 2024. A method for extracting fine-grained knowl-
+edge of the wheat production chain. Agronomy 14, 1903.
+doi:10.3390/agronomy14091903.
+23

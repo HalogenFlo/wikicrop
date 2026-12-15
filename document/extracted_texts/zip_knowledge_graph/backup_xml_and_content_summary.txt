@@ -1,0 +1,57 @@
+# THỐNG KÊ backup_current.xml & wikicrop_content_20260926.txt
+backup_current.xml: 2030966 ký tự, 456 trang (<title>)
+wikicrop_content_20260926.txt: 1662466 ký tự, 27690 dòng, 420 bài ('--- Tên bài: ---')
+
+## Danh sách 50 tiêu đề đầu tiên trong backup_current.xml:
+- Main Page
+- Bưởi
+- Danh sách giống bưởi
+- Kỹ thuật trồng và chăm sóc bưởi
+- Bưởi da xanh
+- Bưởi Luận Văn
+- Bưởi Lông Cổ cò
+- Bưởi Năm Roi
+- Chuối
+- Danh sách giống chuối
+- Kỹ thuật trồng và chăm sóc chuối
+- Chuối ngự
+- Chuối tiêu
+- Chuối tá quạ
+- Chuối xiêm
+- Chôm chôm
+- Danh sách giống chôm chôm
+- Kỹ thuật trồng và chăm sóc chôm chôm
+- Chôm chôm Dona
+- Chôm chôm Java
+- Chôm chôm nhãn
+- Chôm chôm đường
+- Danh sách giống dưa hấu
+- Dưa hấu
+- Kỹ thuật trồng và chăm sóc dưa hấu
+- Dưa hấu Hắc Mỹ Nhân
+- Dưa hấu không hạt Mặt trời đỏ
+- Dưa hấu ruột vàng
+- Danh sách giống dừa
+- Dừa
+- Kỹ thuật trồng và chăm sóc dừa
+- Dừa dứa
+- Dừa sáp
+- Dừa ta
+- Dừa xiêm lùn
+- Danh sách giống khoai lang
+- Khoai lang
+- Kỹ thuật trồng và chăm sóc khoai lang
+- Khoai lang Hoàng Long
+- Khoai lang KB1
+- Khoai lang KL03
+- Khoai lang KL5
+- Khoai lang KLC15
+- Khoai lang KLC3
+- Khoai lang VC6
+- Khoai lang VC7
+- Khoai lang VĐ1
+- Danh sách giống khoai tây
+- Khoai tây
+- Kỹ thuật trồng và chăm sóc khoai tây
+
+... (tổng 456 tiêu đề)

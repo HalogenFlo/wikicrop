@@ -1,0 +1,655 @@
+"""Giao diện dòng lệnh chính cho pipeline WikiCrop-KG v5.1."""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import inspect
+import json
+import re
+import sys
+import threading
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import networkx as nx
+
+from wikicrop_kg.config import settings
+from wikicrop_kg.extract.agy_transport import AgyError, AgyTransport
+from wikicrop_kg.extract.checkpoint_store import CheckpointStore
+from wikicrop_kg.extract.extractor import BlockExtractor, compute_block_input_hash
+from wikicrop_kg.graph.community_builder import build_and_attach_communities
+from wikicrop_kg.graph.embeddings import build_passage_embedder
+from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, export_graphrag_index
+from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+from wikicrop_kg.graph.neo4j_loader import (
+    Neo4jV51Loader,
+    assemble_graph_bundle,
+    run_ai_canonicalization_pass,
+)
+from wikicrop_kg.graph.quality_gates import run_cypher_quality_gates
+from wikicrop_kg.ingest.block_builder import build_stage1_artifacts
+from wikicrop_kg.ingest.sql_mcr_reader import read_sql_mcr_corpus
+
+
+def _cmd_stage1(_args: argparse.Namespace) -> int:
+    corpus = read_sql_mcr_corpus(settings.sql_path)
+    out = build_stage1_artifacts(corpus, output_dir=settings.data_dir / "stage1")
+    print(json.dumps(out.stats, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_extract(args: argparse.Namespace) -> int:
+    blocks_path = settings.data_dir / "stage1" / "extraction_blocks.jsonl"
+    if not blocks_path.exists():
+        print("Chưa có data/stage1/extraction_blocks.jsonl. Hãy chạy `wikicrop-kg stage1` trước.", file=sys.stderr)
+        return 1
+
+    blocks = [json.loads(ln) for ln in blocks_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    if args.limit and args.limit > 0:
+        blocks = blocks[: args.limit]
+
+    workers = max(1, int(args.workers or getattr(settings, "agy_max_concurrency", 1)))
+    store = CheckpointStore(settings.data_dir / "checkpoints.sqlite")
+    transport = AgyTransport(max_concurrency=workers) if workers > 1 else AgyTransport()
+    extractor = BlockExtractor(
+        transport=transport,
+        checkpoint_store=store,
+        run_id=args.run_id,
+        max_critique_rounds=args.critique_rounds,
+        glean_all_blocks=args.glean_all,
+    )
+    try:
+        ok, cache_hits, fail = 0, 0, 0
+        stopped_reason: str | None = None
+        stop_event = threading.Event()
+
+        def _classify_stop(msg: str) -> str | None:
+            if "AGY_AUTH_REQUIRED" in msg:
+                return "AGY_AUTH_REQUIRED"
+            if "AGY_QUOTA_EXCEEDED" in msg:
+                return "AGY_QUOTA_EXCEEDED"
+            return None
+
+        try:
+            if workers <= 1:
+                for idx, blk in enumerate(blocks, 1):
+                    try:
+                        _res, trace = extractor.extract_block(blk, force=not args.resume)
+                        ok += 1
+                        is_hit = bool(trace.get("cache_hit"))
+                        if is_hit:
+                            cache_hits += 1
+                        mode = "CACHE" if is_hit else "OK"
+                        print(f"[{idx}/{len(blocks)}] {blk['block_id']} ({blk['page_title']}) -> {mode}", flush=True)
+                    except AgyError as exc:
+                        fail += 1
+                        msg = str(exc)
+                        print(f"[{idx}/{len(blocks)}] {blk['block_id']} ERROR: {msg}", file=sys.stderr, flush=True)
+                        reason = _classify_stop(msg)
+                        if reason is not None:
+                            stopped_reason = reason
+                            print(
+                                "Đã dừng sớm để bảo toàn tiến độ. Toàn bộ block đã hoàn tất đã được lưu trong "
+                                "data/checkpoints.sqlite. Hãy đổi tài khoản (`agy logout` rồi `agy login`) hoặc "
+                                "đợi hồi quota rồi chạy lại `wikicrop-kg extract --resume`.",
+                                file=sys.stderr,
+                            )
+                            break
+            else:
+                print_lock = threading.Lock()
+                total_blks = len(blocks)
+
+                def _worker(idx_blk: tuple[int, dict[str, Any]]) -> tuple[int, dict[str, Any], dict[str, Any] | None, str | None]:
+                    idx, blk = idx_blk
+                    if stop_event.is_set():
+                        return idx, blk, None, "STOPPED"
+                    try:
+                        extract_method = extractor.extract_block
+                        if "cancel_event" in inspect.signature(extract_method).parameters:
+                            _res, trace = extract_method(blk, force=not args.resume, cancel_event=stop_event)
+                        else:
+                            _res, trace = extract_method(blk, force=not args.resume)
+                        return idx, blk, trace, None
+                    except AgyError as exc:
+                        msg = str(exc)
+                        if ("AGY_CANCELLED" in msg or "AGY_COOLDOWN" in msg) and stop_event.is_set():
+                            return idx, blk, None, "STOPPED"
+                        if _classify_stop(msg) is not None:
+                            stop_event.set()
+                        return idx, blk, None, msg
+
+                pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+                futures: list[concurrent.futures.Future[tuple[int, dict[str, Any], dict[str, Any] | None, str | None]]] = []
+                try:
+                    futures = [pool.submit(_worker, item) for item in enumerate(blocks, 1)]
+                    for fut in concurrent.futures.as_completed(futures):
+                        idx, blk, trace, err_msg = fut.result()
+                        if err_msg == "STOPPED":
+                            continue
+                        if err_msg is not None:
+                            fail += 1
+                            with print_lock:
+                                print(f"[{idx}/{total_blks}] {blk['block_id']} ERROR: {err_msg}", file=sys.stderr, flush=True)
+                            reason = _classify_stop(err_msg)
+                            if reason is not None and stopped_reason is None:
+                                stopped_reason = reason
+                            if stop_event.is_set():
+                                for pending in futures:
+                                    pending.cancel()
+                        else:
+                            assert trace is not None
+                            ok += 1
+                            is_hit = bool(trace.get("cache_hit"))
+                            if is_hit:
+                                cache_hits += 1
+                            mode = "CACHE" if is_hit else "OK"
+                            with print_lock:
+                                print(f"[{idx}/{total_blks}] {blk['block_id']} ({blk['page_title']}) -> {mode}", flush=True)
+                except KeyboardInterrupt:
+                    stop_event.set()
+                    for pending in futures:
+                        pending.cancel()
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise
+                else:
+                    pool.shutdown(wait=True, cancel_futures=False)
+                if stopped_reason is not None:
+                    print(
+                        "Đã dừng sớm để bảo toàn tiến độ. Toàn bộ block đã hoàn tất đã được lưu trong "
+                        "data/checkpoints.sqlite. Hãy đổi tài khoản (`agy logout` rồi `agy login`) hoặc "
+                        "đợi hồi quota rồi chạy lại `wikicrop-kg extract --resume`.",
+                        file=sys.stderr,
+                    )
+        except KeyboardInterrupt:
+            stop_event.set()
+            stopped_reason = stopped_reason or "INTERRUPTED"
+            print(
+                "\nĐã nhận tín hiệu dừng Ctrl+C; các block đã xong đã được lưu an toàn trong data/checkpoints.sqlite. "
+                "Chạy lại `wikicrop-kg extract --resume` để tiếp tục.",
+                file=sys.stderr,
+            )
+
+    finally:
+        store.close()
+    remaining = len(blocks) - ok
+    print(
+        json.dumps(
+            {
+                "total": len(blocks),
+                "ok": ok,
+                "cache_hits": cache_hits,
+                "fail": fail,
+                "remaining": remaining,
+                "stopped_reason": stopped_reason,
+            },
+            ensure_ascii=False,
+        )
+    )
+    return 0 if fail == 0 else 2
+
+
+def _current_schema_and_prompt_hashes() -> tuple[str | None, str | None]:
+    """Lấy schema_hash 64 ký tự chuẩn khớp 100% với BlockExtractor.schema_hash (không khóa cứng prompt_hash của extract flags)."""
+    from wikicrop_kg.core.json_utils import content_hash
+    from wikicrop_kg.extract.schemas import BlockExtractionResult
+
+    return content_hash(BlockExtractionResult.model_json_schema()), None
+
+
+def _build_indexed_bundle(
+    args: argparse.Namespace,
+    *,
+    export_index: bool,
+) -> tuple[Any, list[dict[str, Any]], set[int] | None, dict[str, Any]]:
+    """Tải dữ liệu Stage 1 + checkpoint, chạy Stage 3/6 và xuất GraphRAG Index cục bộ nếu bật."""
+    stage1_dir = settings.data_dir / "stage1"
+    pages_meta = [
+        json.loads(ln)
+        for ln in (stage1_dir / "pages.jsonl").read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+    text_units = [
+        json.loads(ln)
+        for ln in (stage1_dir / "text_units.jsonl").read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+
+    blocks_path = stage1_dir / "extraction_blocks.jsonl"
+    valid_input_hashes: dict[str, str] | None = None
+    if blocks_path.exists():
+        valid_input_hashes = {
+            b["block_id"]: compute_block_input_hash(b)
+            for b in (json.loads(ln) for ln in blocks_path.read_text(encoding="utf-8").splitlines() if ln.strip())
+        }
+
+    schema_hash, prompt_hash = _current_schema_and_prompt_hashes()
+    ckpt_path = settings.data_dir / "checkpoints.sqlite"
+    if ckpt_path.exists():
+        store = CheckpointStore(ckpt_path)
+        try:
+            total_ok_in_db = store.count_ok_records()
+            sig_params = inspect.signature(store.load_all_succeeded).parameters
+            count_params = inspect.signature(store.count_ok_records).parameters
+            load_kwargs: dict[str, Any] = {"valid_input_hashes": valid_input_hashes}
+            count_kwargs: dict[str, Any] = {}
+            if "valid_input_hashes" in count_params:
+                count_kwargs["valid_input_hashes"] = valid_input_hashes
+            if "schema_hash" in sig_params and schema_hash:
+                load_kwargs["schema_hash"] = schema_hash
+                if "schema_hash" in count_params:
+                    count_kwargs["schema_hash"] = schema_hash
+            if "prompt_hash" in sig_params and prompt_hash:
+                load_kwargs["prompt_hash"] = prompt_hash
+                if "prompt_hash" in count_params:
+                    count_kwargs["prompt_hash"] = prompt_hash
+            valid_ok_in_db = store.count_ok_records(**count_kwargs) if count_kwargs else total_ok_in_db
+            extracted = store.load_all_succeeded(**load_kwargs)
+        finally:
+            store.close()
+        stale_skipped = total_ok_in_db - len(extracted)
+        if stale_skipped > 0:
+            print(
+                f"[CẢNH BÁO] Hợp lệ hiện hành: {valid_ok_in_db}; đã bỏ qua {stale_skipped}/{total_ok_in_db} bản ghi cũ trong checkpoints.sqlite "
+                "do lệch input_hash/schema_hash với cấu hình hiện hành (cần chạy `wikicrop-kg extract --resume` để cập nhật).",
+                file=sys.stderr,
+            )
+        from wikicrop_kg.extract.prompts import KNOWLEDGE_PROMPT_VERSION
+
+        old_prompt_ver = sum(
+            1
+            for rec in extracted
+            if (rec.get("trace") or {}).get("prompt_version")
+            and (rec.get("trace") or {}).get("prompt_version") != KNOWLEDGE_PROMPT_VERSION
+        )
+        if old_prompt_ver > 0:
+            print(
+                f"[CẢNH BÁO] Có {old_prompt_ver}/{len(extracted)} bản ghi dùng prompt_version cũ "
+                f"(khác '{KNOWLEDGE_PROMPT_VERSION}').",
+                file=sys.stderr,
+            )
+    else:
+        extracted = []
+
+    if args.extracted_pages_only and valid_input_hashes is not None:
+        expected_by_page: dict[int, int] = {}
+        for line in blocks_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                block = json.loads(line)
+                pid = int(block["page_id"])
+                expected_by_page[pid] = expected_by_page.get(pid, 0) + 1
+        ok_by_page: dict[int, int] = {}
+        for record in extracted:
+            pid = int(record["page_id"])
+            ok_by_page[pid] = ok_by_page.get(pid, 0) + 1
+        for pid in sorted(ok_by_page):
+            expected = expected_by_page.get(pid, 0)
+            if ok_by_page[pid] < expected:
+                print(
+                    f"[WARNING] Extracted page {pid} has {ok_by_page[pid]}/{expected} OK blocks from Stage 1.",
+                    file=sys.stderr,
+                )
+
+    filter_pids = {int(r["page_id"]) for r in extracted} if args.extracted_pages_only else None
+    ai_clusters = None
+    ai_concepts = None
+    ai_findings = None
+    if args.use_ai_canonicalize:
+        ai_clusters, ai_concepts, ai_findings = run_ai_canonicalization_pass(
+            pages_meta,
+            text_units,
+            extracted,
+            filter_page_ids=filter_pids,
+            max_critique_rounds=args.critique_rounds,
+        )
+
+    embed_backend = args.embed_backend or getattr(settings, "embedding_backend", "auto")
+    embed_model = args.embed_model or getattr(settings, "embedding_model", "intfloat/multilingual-e5-small")
+    embed_dim = getattr(settings, "embedding_dim", 384)
+    embed_batch_fn, embed_backend_used, embed_dim_used = build_passage_embedder(
+        embed_backend,
+        embed_model,
+        embed_dim,
+    )
+    eff_embed_model = embed_model if embed_backend_used.startswith("transformers") else embed_backend_used
+
+    bundle = assemble_graph_bundle(
+        pages_meta,
+        text_units,
+        extracted,
+        run_id=args.run_id,
+        embed_batch_fn=embed_batch_fn,
+        embedding_dim=embed_dim_used,
+        embedding_backend=embed_backend_used,
+        embedding_model=eff_embed_model,
+        filter_page_ids=filter_pids,
+        ai_crop_clusters=ai_clusters,
+        ai_concept_map=ai_concepts,
+        extra_triage_findings=ai_findings,
+    )
+    if args.build_communities:
+        build_and_attach_communities(
+            bundle,
+            embed_batch_fn=embed_batch_fn,
+            embedding_dim=embed_dim_used,
+            use_ai_summary=bool(getattr(args, "ai_communities", False)),
+            max_critique_rounds=args.critique_rounds,
+        )
+
+    runs_dir = settings.data_dir / "runs"
+    triage_path = bundle.triage_queue.export(runs_dir)
+    index_manifest: dict[str, Any] | None = None
+    if export_index:
+        index_dir = Path(args.index_dir) if getattr(args, "index_dir", None) else (settings.data_dir / "graphrag_index")
+        index_manifest = export_graphrag_index(
+            bundle,
+            index_dir,
+            embedding_backend=embed_backend_used,
+            embedding_model=eff_embed_model,
+            embedding_dim=embed_dim_used,
+        )
+
+    metrics = _compute_bundle_metrics(
+        bundle,
+        run_id=args.run_id,
+        embed_backend_used=embed_backend_used,
+        embed_model_used=eff_embed_model,
+        embed_dim_used=embed_dim_used,
+        triage_path=triage_path,
+    )
+    safe_run = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(args.run_id or "run"))
+    metrics_path = runs_dir / f"{safe_run}_metrics.json"
+    metrics_path.parent.mkdir(parents=True, exist_ok=True)
+    metrics_text = json.dumps(metrics, ensure_ascii=False, indent=2)
+    metrics_path.write_text(metrics_text, encoding="utf-8")
+    (runs_dir / "latest_metrics.json").write_text(metrics_text, encoding="utf-8")
+
+    meta_out: dict[str, Any] = {
+        "embedding": {"backend": embed_backend_used, "model": eff_embed_model, "dim": embed_dim_used},
+        "triage_report": str(triage_path),
+        "metrics_report": str(metrics_path),
+    }
+    if index_manifest is not None:
+        meta_out["graphrag_index"] = index_manifest
+    return bundle, pages_meta, filter_pids, meta_out
+
+
+def _compute_bundle_metrics(
+    bundle: Any,
+    *,
+    run_id: str,
+    embed_backend_used: str,
+    embed_model_used: str,
+    embed_dim_used: int,
+    triage_path: Path,
+) -> dict[str, Any]:
+    """Tính đầy đủ các chỉ số đồ thị & chất lượng để đối chiếu luận văn."""
+    label_counts: dict[str, int] = {
+        "CayTrong": len(bundle.crops),
+        "GiongCay": len(bundle.varieties),
+        "NhomCay": len(bundle.crop_groups),
+        "PhanNhomGiong": len(bundle.variety_subgroups),
+        "PhanLoaiSinhHoc": len(bundle.taxa),
+        "QuanSatTinhTrang": len(bundle.observations),
+        "HuongDanDacTri": len(bundle.pesticide_guidances),
+        "BuocCanhTac": len(bundle.cultivation_steps),
+    }
+    for c in bundle.concepts:
+        sl = str(c.get("sub_label") or "KhaiNiemMien")
+        label_counts[sl] = label_counts.get(sl, 0) + 1
+
+    rel_counts = dict(Counter(e["rel_type"] for e in bundle.edges))
+    evidenced_fids = {
+        e["src_key"]
+        for e in bundle.edges
+        if e["rel_type"] == "CHUNG_MINH_BOI" and e["src_label"] in {"QuanSatTinhTrang", "HuongDanDacTri", "BuocCanhTac"}
+    }
+    total_facts = len(bundle.observations) + len(bundle.pesticide_guidances) + len(bundle.cultivation_steps)
+
+    # Domain LCC (excluding meta nodes & Plantae super-hub)
+    dom_nodes: set[tuple[str, str]] = (
+        {("CayTrong", c["crop_key"]) for c in bundle.crops}
+        | {("GiongCay", v["variety_key"]) for v in bundle.varieties}
+        | {("NhomCay", g["key"]) for g in bundle.crop_groups}
+        | {("PhanNhomGiong", s["key"]) for s in bundle.variety_subgroups}
+        | {("PhanLoaiSinhHoc", t["taxon_key"]) for t in bundle.taxa if t["taxon_key"] != "taxon:plantae"}
+        | {(c["sub_label"], c["concept_key"]) for c in bundle.concepts}
+    )
+    fact_keys = {o["fact_id"] for o in bundle.observations} | {p["fact_id"] for p in bundle.pesticide_guidances} | {s["fact_id"] for s in bundle.cultivation_steps}
+    g = nx.Graph()
+    for nk in dom_nodes:
+        g.add_node(nk)
+    fact_members: dict[str, list[tuple[str, str]]] = {}
+    for e in bundle.edges:
+        u = (e["src_label"], e["src_key"])
+        v = (e["dst_label"], e["dst_key"])
+        if "taxon:plantae" in {u[1], v[1]}:
+            continue
+        if u in dom_nodes and v in dom_nodes:
+            g.add_edge(u, v)
+        elif u in dom_nodes and v[1] in fact_keys:
+            fact_members.setdefault(v[1], []).append(u)
+        elif v in dom_nodes and u[1] in fact_keys:
+            fact_members.setdefault(u[1], []).append(v)
+    for linked in fact_members.values():
+        for i in range(1, len(linked)):
+            g.add_edge(linked[0], linked[i])
+    lcc_nodes = len(max(nx.connected_components(g), key=len)) if g.number_of_nodes() else 0
+    isolated_dom = sum(1 for _, deg in g.degree() if deg == 0)
+
+    unit_status = dict(Counter(o.get("unit_conversion_status", "unknown") for o in bundle.observations))
+    triage_summary = json.loads(triage_path.read_text(encoding="utf-8")).get("summary", {}) if triage_path.exists() else {}
+
+    return {
+        "run_id": run_id,
+        "schema_version": "wikicrop-v5.2-graphrag",
+        "embedding": {"backend": embed_backend_used, "model": embed_model_used, "dim": embed_dim_used},
+        "counts": {
+            "pages": len(bundle.pages),
+            "text_units": len(bundle.text_units),
+            "entities_domain": len(dom_nodes) + sum(1 for t in bundle.taxa if t["taxon_key"] == "taxon:plantae"),
+            "facts_total": total_facts,
+            "communities": len(bundle.communities),
+            "edges": len(bundle.edges),
+        },
+        "labels": label_counts,
+        "relationships_by_type": rel_counts,
+        "domain_lcc": {
+            "domain_nodes_excl_plantae": g.number_of_nodes(),
+            "lcc_nodes": lcc_nodes,
+            "lcc_pct": round(100.0 * lcc_nodes / max(1, g.number_of_nodes()), 2),
+            "isolated_domain_nodes": isolated_dom,
+        },
+        "domain_lcc_excl_plantae": {
+            "domain_nodes_excl_plantae": g.number_of_nodes(),
+            "lcc_nodes": lcc_nodes,
+            "lcc_pct": round(100.0 * lcc_nodes / max(1, g.number_of_nodes()), 2),
+            "isolated_domain_nodes": isolated_dom,
+        },
+        "gate1_citation_coverage": {
+            "facts_with_evidence": len(evidenced_fids),
+            "facts_total": total_facts,
+            "coverage_pct": round(100.0 * len(evidenced_fids) / max(1, total_facts), 2),
+        },
+        "unit_conversion_breakdown": unit_status,
+        "quality_signals": {
+            "conflict_flag_count": sum(1 for o in bundle.observations if o.get("conflict_flag")),
+            "non_numeric_conflict_count": sum(1 for o in bundle.observations if o.get("unit_conversion_status") == "non_numeric" and o.get("conflict_flag")),
+            "ocr_temp_suspect_count": sum(1 for o in bundle.observations if o.get("ocr_temp_suspect")),
+            "generic_untargeted_count": sum(1 for p in bundle.pesticide_guidances if p.get("generic_untargeted")),
+        },
+        "triage_summary": triage_summary,
+    }
+
+
+def _cmd_index(args: argparse.Namespace) -> int:
+    try:
+        _bundle, _pages, _fpids, meta_out = _build_indexed_bundle(args, export_index=True)
+    except (AgyError, RuntimeError) as exc:
+        print(
+            f"Lệnh `wikicrop-kg index` tạm dừng do lỗi ({exc}). "
+            "Các bước đã hoàn tất trước đó vẫn được lưu an toàn trong data/checkpoints.sqlite.",
+            file=sys.stderr,
+        )
+        return 2
+    print(json.dumps(meta_out, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_load_neo4j(args: argparse.Namespace) -> int:
+    try:
+        bundle, pages_meta, filter_pids, meta_out = _build_indexed_bundle(
+            args,
+            export_index=not args.no_export_index,
+        )
+    except (AgyError, RuntimeError) as exc:
+        print(
+            f"Stage 3/6 hoặc Embedding tạm dừng do lỗi ({exc}). "
+            "Các lô đã xử lý xong đã được lưu trong data/checkpoints.sqlite; "
+            "hãy kiểm tra lại hoặc chạy lại `wikicrop-kg load-neo4j`.",
+            file=sys.stderr,
+        )
+        return 2
+
+    loader = Neo4jV51Loader()
+    try:
+        if args.reset:
+            loader.clear_database()
+        load_stats = loader.load_bundle(bundle)
+
+        expected_pages = [
+            p
+            for p in pages_meta
+            if p.get("page_type") not in {"redirect", "junk"}
+            and (filter_pids is None or p["page_id"] in filter_pids)
+        ]
+        expected_pids = [p["page_id"] for p in expected_pages]
+        expected_pmids = [p["plantdb_id"] for p in expected_pages if p.get("plantdb_id")]
+        gates = run_cypher_quality_gates(
+            loader.driver,
+            loader.database,
+            expected_page_ids=expected_pids,
+            expected_plantdb_ids=expected_pmids or None,
+        )
+    finally:
+        loader.close()
+    metrics_path_str = meta_out.get("metrics_report")
+    if metrics_path_str and Path(metrics_path_str).exists():
+        m_obj = json.loads(Path(metrics_path_str).read_text(encoding="utf-8"))
+        m_obj["loaded"] = load_stats
+        m_obj["quality_gates"] = gates
+        m_txt = json.dumps(m_obj, ensure_ascii=False, indent=2)
+        Path(metrics_path_str).write_text(m_txt, encoding="utf-8")
+        (settings.data_dir / "runs" / "latest_metrics.json").write_text(m_txt, encoding="utf-8")
+    print(
+        json.dumps(
+            {
+                "loaded": load_stats,
+                **meta_out,
+                "quality_gates": gates,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0 if gates["all_passed"] else 3
+
+
+def _cmd_ask(args: argparse.Namespace) -> int:
+    if args.source == "local-index":
+        index_dir = Path(args.index_dir) if args.index_dir else (settings.data_dir / "graphrag_index")
+        try:
+            idx = LocalGraphRAGIndex(index_dir)
+        except FileNotFoundError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        engine = WikiCropGraphRAG(local_index=idx)
+        res = engine.answer(
+            args.query,
+            mode=args.mode,
+            top_k=args.top_k,
+            retrieval_only=args.retrieval_only,
+        )
+    else:
+        loader = Neo4jV51Loader()
+        try:
+            engine = WikiCropGraphRAG(neo4j_driver=loader.driver, neo4j_database=loader.database)
+            res = engine.answer(
+                args.query,
+                mode=args.mode,
+                top_k=args.top_k,
+                retrieval_only=args.retrieval_only,
+            )
+        finally:
+            loader.close()
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _add_bundle_flags(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--extracted-pages-only", action="store_true")
+    p.add_argument("--use-ai-canonicalize", action="store_true", help="Dùng AiCanonicalizer (agy.exe) hợp nhất tên gọi & kiểm toán phân loại")
+    p.add_argument(
+        "--embed-backend",
+        choices=["auto", "transformers", "hash"],
+        default=None,
+        help="Backend tạo vector ngữ nghĩa cho :DoanVanBan & :CongDong (mặc định: auto ưu tiên transformers local)",
+    )
+    p.add_argument("--embed-model", default=None, help="Tên/đường dẫn model embedding HuggingFace local")
+    p.add_argument("--critique-rounds", type=int, default=3, help="Số vòng phản biện Resolver <-> Auditor & Community Grounding Critic")
+    p.add_argument("--build-communities", action="store_true", default=True, help="Phân cụm cộng đồng Louvain Tầng 6 (:CongDong) cho Global GraphRAG")
+    p.add_argument("--no-communities", dest="build_communities", action="store_false", help="Bỏ qua bước sinh cộng đồng Tầng 6 (:CongDong)")
+    p.add_argument("--ai-communities", action="store_true", default=False, help="Dùng LLM + Grounding Critic để tóm tắt các :CongDong (mặc định dùng tóm tắt tất định 0 tốn quota)")
+    p.add_argument("--index-dir", default=None, help="Thư mục lưu GraphRAG Index cục bộ (mặc định: data/graphrag_index)")
+    p.add_argument("--run-id", default="wikicrop-run-v5.1")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="wikicrop-kg")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("stage1", help="Đọc SQL MCR và sinh DoanVanBan + ExtractionBlock")
+
+    p_ext = sub.add_parser("extract", help="Chạy trích xuất Open-Tail qua headless AGY")
+    p_ext.add_argument("--limit", type=int, default=0)
+    p_ext.add_argument("--resume", action="store_true", default=True)
+    p_ext.add_argument("--no-resume", dest="resume", action="store_false")
+    p_ext.add_argument("--critique-rounds", type=int, default=3, help="Số vòng phản biện & Gleaning (Extractor <-> Auditor)")
+    p_ext.add_argument("--glean-all", dest="glean_all", action="store_true", default=True, help="Chạy vòng phản biện cho mọi block (mặc định bật)")
+    p_ext.add_argument("--selective-glean", dest="glean_all", action="store_false", help="Chỉ chạy phản biện chọn lọc ở block bảng/PARTIAL/dài")
+    p_ext.add_argument("--workers", type=int, default=None, help="Số luồng agy.exe chạy song song (mặc định theo WIKICROP_AGY_CONCURRENCY)")
+    p_ext.add_argument("--run-id", default="wikicrop-run-v5.1")
+
+    p_idx = sub.add_parser("index", help="Lắp ráp KG + Cộng đồng + Xuất GraphRAG Index cục bộ (không cần Neo4j)")
+    _add_bundle_flags(p_idx)
+
+    p_load = sub.add_parser("load-neo4j", help="Nạp đồ thị v5.1 vào wikicrop-neo4j và chạy 5 Cổng Cypher")
+    p_load.add_argument("--reset", action="store_true")
+    p_load.add_argument("--no-export-index", action="store_true", help="Không tự xuất GraphRAG Index cục bộ")
+    _add_bundle_flags(p_load)
+
+    p_ask = sub.add_parser("ask", help="Truy vấn GraphRAG (Local / Global Map-Reduce / Hybrid)")
+    p_ask.add_argument("query", help="Câu hỏi tiếng Việt cần truy xuất/tổng hợp")
+    p_ask.add_argument("--mode", choices=["auto", "local", "global", "hybrid"], default="auto")
+    p_ask.add_argument("--source", choices=["local-index", "neo4j"], default="local-index")
+    p_ask.add_argument("--top-k", type=int, default=6)
+    p_ask.add_argument("--retrieval-only", action="store_true", help="Chỉ trả kết quả truy xuất ngữ cảnh + trích dẫn, không gọi LLM tổng hợp")
+    p_ask.add_argument("--index-dir", default=None)
+
+    args = parser.parse_args(argv)
+    if args.cmd == "stage1":
+        return _cmd_stage1(args)
+    if args.cmd == "extract":
+        return _cmd_extract(args)
+    if args.cmd == "index":
+        return _cmd_index(args)
+    if args.cmd == "load-neo4j":
+        return _cmd_load_neo4j(args)
+    if args.cmd == "ask":
+        return _cmd_ask(args)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

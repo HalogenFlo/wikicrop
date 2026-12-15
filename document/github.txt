@@ -1,0 +1,3 @@
+https://github.com/wheevu/Wikicrop/tree/feat/wikicrop-kg-full-corpus
+https://github.com/mekonglab-vn/WikiCrop-KG
+https://github.com/nphphat/Wikicrop

@@ -1,0 +1,152 @@
+=== CELL 1 (code) ===
+#1. Kịch bản Python Bóc tách Tri thức (extract_wikicrop_kg.py)
+import re
+import json
+
+=== CELL 2 (code) ===
+def extract_wikicrop_kg(text: str) -> dict:
+    """
+    Bóc tách dữ liệu Wikitext từ wikicrop_content.txt sang mảng JSON Nút/Cạnh chuẩn hóa.
+    """
+    nodes_dict = {}  # Lưu trữ các Nút trùng lặp bằng Key (id, label)
+    relationships = []
+
+    # Tách từng bài viết trong file theo cấu trúc '--- Tên bài: ... ---'
+    articles = re.split(r'---\s*Tên bài:\s*(.*?)\s*---', text)
+
+    for i in range(1, len(articles), 2):
+        article_title = articles[i].strip()
+        article_body = articles[i+1]
+
+        # ----------------------------------------------------------------------
+        # 1. Trích xuất Bài Loài cây trồng (Bản mẫu {{InfoPlant1}})
+        # ----------------------------------------------------------------------
+        infoplant = re.search(r'\{\{InfoPlant1\s*(.*?)\}\}', article_body, re.DOTALL)
+        if infoplant:
+            params = dict(re.findall(r'\|\s*(\w+)\s*=\s*([^|\}\n]+)', infoplant.group(1)))
+            species_name = params.get('TenCayTrong', article_title).strip()
+
+            # Khởi tạo Nút Loài cây (:LoaiCay)
+            nodes_dict[(species_name, 'LoaiCay')] = {
+                "id": species_name,
+                "label": "LoaiCay",
+                "properties": {
+                    "name": species_name,
+                    "gioi": params.get('Gioi', '').strip(),
+                    "bo": params.get('Bo', '').strip(),
+                    "ho": params.get('Ho', '').strip(),
+                    "chi": params.get('Chi', '').strip(),
+                    "ten_khoa_hoc": params.get('CacLoai', '').strip()
+                }
+            }
+
+            # Khởi tạo Nút Họ thực vật & Mối quan hệ
+            ho = params.get('Ho', '').strip()
+            if ho:
+                nodes_dict[(ho, 'HoThucVat')] = {"id": ho, "label": "HoThucVat", "properties": {"name": ho}}
+                relationships.append({"source": species_name, "relationship": "THUOC_HO", "target": ho})
+
+        # ----------------------------------------------------------------------
+        # 2. Trích xuất Bài Giống cây trồng (Bản mẫu {{InfoCropPlant}})
+        # ----------------------------------------------------------------------
+        infocrop = re.search(r'\{\{InfoCropPlant\s*(.*?)\}\}', article_body, re.DOTALL)
+        if infocrop:
+            params = dict(re.findall(r'\|\s*(\w+)\s*=\s*([^|\}\n]+)', infocrop.group(1)))
+            variety_name = params.get('TenGiong', params.get('TenCayTrong', article_title)).strip()
+            species_ref = params.get('TenLoai', '').strip()
+            origin = params.get('XuatXu', '').strip()
+            breeder = params.get('DonViChonTao', '').strip()
+
+            # Khởi tạo Nút Giống cây (:GiongCay)
+            nodes_dict[(variety_name, 'GiongCay')] = {
+                "id": variety_name,
+                "label": "GiongCay",
+                "properties": {
+                    "name": variety_name,
+                    "loai_giong": params.get('LoaiGiong', '').strip(),
+                    "xuat_xu": origin,
+                    "don_vi_chon_tao": breeder,
+                    "nam_cong_nhan": params.get('NamCongNhan', '').strip(),
+                    "thoi_gian_sinh_truong": params.get('ThoiGianSinhTruong', '').strip(),
+                    "nang_suat": params.get('NangSuat', '').strip()
+                }
+            }
+
+            # Quan hệ THUOC_LOAI
+            if species_ref:
+                nodes_dict[(species_ref, 'LoaiCay')] = {"id": species_ref, "label": "LoaiCay", "properties": {"name": species_ref}}
+                relationships.append({"source": variety_name, "relationship": "THUOC_LOAI", "target": species_ref})
+
+            # Nút Địa danh & Quan hệ CO_XUAT_XU_TU
+            if origin:
+                nodes_dict[(origin, 'DiaDanh')] = {"id": origin, "label": "DiaDanh", "properties": {"name": origin}}
+                relationships.append({"source": variety_name, "relationship": "CO_XUAT_XU_TU", "target": origin})
+
+            # Nút Tác giả / Đơn vị & Quan hệ DUOC_CHON_TAO_BOI
+            if breeder:
+                nodes_dict[(breeder, 'TacGiaDonVi')] = {"id": breeder, "label": "TacGiaDonVi", "properties": {"name": breeder}}
+                relationships.append({"source": variety_name, "relationship": "DUOC_CHON_TAO_BOI", "target": breeder})
+
+        # ----------------------------------------------------------------------
+        # 3. Trích xuất Sâu bệnh & Thuốc BVTV từ nội dung văn bản
+        # ----------------------------------------------------------------------
+        # Pattern 1: Nhận diện Sâu bệnh hại
+        pest_matches = re.findall(r'(rầy nâu|nhện đỏ|sâu cuốn lá|sâu đục thân|bệnh đạo ôn|bệnh thối rễ|bệnh bạc lá|bọ hà)', article_body, re.IGNORECASE)
+        for pest in set(pest_matches):
+            pest_title = pest.capitalize()
+            nodes_dict[(pest_title, 'SauBenh')] = {"id": pest_title, "label": "SauBenh", "properties": {"name": pest_title}}
+            relationships.append({"source": article_title, "relationship": "BI_TAN_CONG_BOI", "target": pest_title})
+
+        # Pattern 2: Nhận diện Khả năng kháng bệnh
+        resistance_matches = re.findall(r'kháng\s+(bệnh\s+[\w\s]+|rầy\s+[\w\s]+)', article_body, re.IGNORECASE)
+        for res_pest in set(resistance_matches):
+            res_pest_clean = res_pest.strip().capitalize()
+            nodes_dict[(res_pest_clean, 'SauBenh')] = {"id": res_pest_clean, "label": "SauBenh", "properties": {"name": res_pest_clean}}
+            relationships.append({"source": article_title, "relationship": "KHANG_TOT_VOI", "target": res_pest_clean})
+
+        # Pattern 3: Nhận diện Thuốc đặc trị BVTV
+        medicine_matches = re.findall(r'thuốc\s+([\w\d\s]+?)\s+(?:để|phòng|đặc trị|điều trị)', article_body, re.IGNORECASE)
+        for med in set(medicine_matches):
+            med_clean = med.strip()
+            if len(med_clean) < 30:
+                nodes_dict[(med_clean, 'ThuocBVTV')] = {"id": med_clean, "label": "ThuocBVTV", "properties": {"name": med_clean}}
+                relationships.append({"source": article_title, "relationship": "DIEU_TRI_BANG", "target": med_clean})
+
+    # Chuyển đổi sang mảng JSON chuẩn
+    nodes = list(nodes_dict.values())
+
+    # Khử trùng lặp mối quan hệ
+    unique_rels = []
+    seen_rels = set()
+    for rel in relationships:
+        key = (rel["source"], rel["relationship"], rel["target"])
+        if key not in seen_rels:
+            seen_rels.add(key)
+            unique_rels.append(rel)
+
+    return {
+        "metadata": {
+            "total_nodes": len(nodes),
+            "total_relationships": len(unique_rels)
+        },
+        "nodes": nodes,
+        "relationships": unique_rels
+    }
+
+
+file_path = "wikicrop_content_20260926.txt"
+try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            wikitext_content = f.read()
+
+        kg_json = extract_wikicrop_kg(wikitext_content)
+
+        # Lưu kết quả ra file JSON
+        output_file = "wikicrop_extracted_kg.json"
+        with open(output_file, "w", encoding="utf-8") as out:
+            json.dump(kg_json, out, ensure_ascii=False, indent=2)
+
+        print(f"✅ Đã trích xuất thành công: {kg_json['metadata']['total_nodes']} Nút và {kg_json['metadata']['total_relationships']} Mối quan hệ!")
+        print(f"📦 Kết quả được lưu tại: {output_file}")
+except FileNotFoundError:
+        print(f"⚠️ Không tìm thấy tệp {file_path}. Vui lòng đặt script cùng thư mục với tệp wikicrop_content.txt.")

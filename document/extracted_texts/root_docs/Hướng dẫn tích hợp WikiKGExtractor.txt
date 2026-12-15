@@ -1,0 +1,130 @@
+=== PAGE 1 ===
+HƯỚNG DẪN TÍCH HỢP WikiKGExtractor 
+1. Cài đặt extension 
+Giải nén và thêm thư mục “WikiKGExtractor” vào thư mục “extensions” của Wikicrop: 
+C:\xampp\htdocs\Wikicrop\extensions\WikiKGExtractor\ 
+Mở file LocalSettings.php ở thư mục gốc Wikicrop và thêm dòng sau: 
+wfLoadExtension( 'WikiKGExtractor' ); 
+2. Bật chức năng Knowledge Graph (tùy chọn) 
+(Bỏ qua phần này nếu chỉ cần thu thập dữ liệu thô) 
+Để tạo KG, mở PowerShell và cài các thư viện Python cần thiết: 
+cd C:\xampp\htdocs\Wikicrop\extensions\WikiKGExtractor 
+python -m pip install -r bin\requirements.txt 
+Sau đó thêm cấu hình sau vào LocalSettings.php: 
+$wgWikiKGExtractorEnableKG = true; 
+$wgWikiKGExtractorPythonCommand = 'python'; 
+$wgWikiKGExtractorGeminiApiKey = getenv( 'GEMINI_API_KEY' ); 
+$wgWikiKGExtractorGeminiModel = 'gemini-2.5-flash'; 
+$wgWikiKGExtractorKgTimeout = 300; 
+4. Cấu hình Gemini API key (tùy chọn) 
+Không ghi API key trực tiếp vào LocalSettings.php. Thay vào đó, đặt biến môi trường 
+trong PowerShell chạy với quyền Administrator: 
+setx GEMINI_API_KEY "api-key-cua-ban" /M 
+Mở một cửa sổ PowerShell mới để kiểm tra: 
+echo $env:GEMINI_API_KEY 
+5. Kết nối Neo4j (tùy chọn) 
+(Nếu không kết nối Neo4j, extension vẫn tạo file neo4j_import.cypher để nhập thủ công) 
+
+=== PAGE 2 ===
+Neo4j Desktop (chạy trên máy) 
+$wgWikiKGExtractorPushToNeo4j = true; 
+$wgWikiKGExtractorNeo4jUri = 'bolt://localhost:7687'; 
+$wgWikiKGExtractorNeo4jUser = 'neo4j'; 
+$wgWikiKGExtractorNeo4jPassword = getenv( 'NEO4J_PASSWORD' ); 
+$wgWikiKGExtractorNeo4jDatabase = 'neo4j'; 
+Neo4j Aura 
+$wgWikiKGExtractorPushToNeo4j = true; 
+$wgWikiKGExtractorNeo4jUri = 'neo4j+s://your-instance.databases.neo4j.io'; 
+$wgWikiKGExtractorNeo4jUser = 'neo4j'; 
+$wgWikiKGExtractorNeo4jPassword = getenv( 'NEO4J_PASSWORD' ); 
+$wgWikiKGExtractorNeo4jDatabase = 'neo4j'; 
+Lưu ý: chỉ chọn 1 trong 2 cách cài đặt Neo4j trên 
+Đặt mật khẩu Neo4j bằng biến môi trường, rồi khởi động lại Apache: 
+setx NEO4J_PASSWORD "mat-khau-neo4j" /M 
+6. Cách sử dụng 
+Đăng nhập Wikicrop (cần cài đặt và bật Keycloak), sau đó truy cập trang Trích xuất Wiki 
+trên thanh sidebar hoặc truy cập trực tiếp: 
+http://localhost/Wikicrop/index.php/Special:WikiKGExtractor 
+1. Nhập loài cây: Ví dụ: Lúa. 
+2. Chọn tạo KG: Chỉ chọn khi muốn xây dựng Knowledge Graph. 
+3. Thực hiện: Nhấn nút chạy và chờ phiên xử lý hoàn thành. 
+
+=== PAGE 3 ===
+Hệ thống sẽ lần lượt tìm trang loài, thu thập nội dung và các trang giống trong mục Danh 
+sách/Giống, xuất dữ liệu và thực hiện trích xuất thực thể, quan hệ để xây dựng đồ thị tri 
+thức cho Neo4j. Nếu quá trình thực hiện thành công, giao diện sẽ hiển thị kết quả như 
+hình bên dưới, đồng thời cung cấp các file dữ liệu cần thiết. 
+Bảng mô tả thông tin các file 
+File 
+Nội dung 
+raw_data.txt 
+Văn bản thu thập từ các trang wiki. 
+raw_data.json 
+Dữ liệu thu thập ở dạng JSON. 
+graph_data_raw.json 
+Các thực thể và quan hệ vừa trích xuất. 
+graph_nodes_edges.json 
+Danh sách node và edge của Knowledge 
+Graph. 
+neo4j_import.cypher 
+Script Cypher để nhập graph vào Neo4j. 
+
+=== PAGE 4 ===
+File 
+Nội dung 
+mediawiki_bang_thuoc_tinh_cay_trong.txt Bảng thông tin giống ở dạng wikitext. 
+kg_summary.json 
+Thống kê kết quả và cảnh báo trong quá 
+trình xử lý. 
+8. Kiểm tra nhanh trên Neo4j 
+Sau khi nạp dữ liệu, ví dụ kiểm tra các giống của Lúa: 
+MATCH (c:Crop {id: "Lúa"})-[:HAS_VARIETY]->(v:Variety) 
+RETURN c, v; 
+Đồ thị sử dụng các node Crop (loài cây), Variety (giống), Pest (sâu bệnh) cùng các quan 
+hệ HAS_VARIETY, RESISTANT_TO, SUSCEPTIBLE_TO và AFFECTED_BY. 
+9. Xử lý lỗi thường gặp 
+Lỗi 
+Cách kiểm tra 
+Không thấy trang 
+Trích xuất Wiki 
+Xác nhận wfLoadExtension( 'WikiKGExtractor' ); đã được thêm 
+và Apache đã khởi động lại. 
+Không tạo được KG 
+Chạy python --version; cài lại requirements; kiểm tra 
+$wgWikiKGExtractorPythonCommand. 
+Gemini không hoạt 
+động 
+Kiểm tra GEMINI_API_KEY trong một PowerShell mới, sau 
+đó khởi động lại Apache. 
+Không nạp được Neo4j Kiểm tra URI, user, NEO4J_PASSWORD, database và trạng 
+thái Neo4j. 
+Dữ liệu KG ít 
+Bổ sung nội dung ở trang loài/trang giống; có thể cấu hình 
+Gemini để trích xuất chi tiết hơn. 
+ 
+ 
+ 
+
+=== PAGE 5 ===
+10. Một số câu lệnh để kiểm tra đồ thị 
+Sau khi dữ liệu được nạp vào Neo4j, có thể kiểm tra nhanh bằng các truy vấn sau. 
+• Toàn bộ giống của một loài 
+MATCH (c:Crop {id: "Lúa"})-[:HAS_VARIETY]->(v:Variety) 
+RETURN c, v; 
+• Một vài giống 
+MATCH p = (:Crop {id: "Lúa"})-[:HAS_VARIETY]->(v:Variety) 
+WITH p, v LIMIT 3 
+MATCH p2 = (v)-[:RESISTANT_TO|SUSCEPTIBLE_TO]->(:Pest) 
+RETURN p, p2; 
+• Bảng thuộc tính các giống 
+MATCH (:Crop {id: "Lúa"})-[:HAS_VARIETY]->(v:Variety) 
+RETURN v.id, v.crossbred_from, v.growth_duration, v.plant_height, 
+       v.yield_amount, v.pest_resistance 
+• Thông tin loài và phân loại khoa học 
+MATCH (c:Crop {id: "Lúa"}) 
+RETURN c.scientific_name, c.family, c.genus, c.variety_count, c.pest_count; 
+• Quan hệ sâu bệnh của vài giống 
+MATCH (:Crop {id: "Lúa"})-[:HAS_VARIETY]->(v:Variety) 
+WITH v LIMIT 3 
+MATCH path = (v)-[:RESISTANT_TO|SUSCEPTIBLE_TO]->(:Pest) 
+RETURN path; 

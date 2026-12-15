@@ -1,0 +1,40 @@
+=== CELL 1 (code) ===
+import xml.etree.ElementTree as ET
+import re
+
+
+=== CELL 2 (code) ===
+
+# Khai báo file đầu vào và đầu ra
+xml_file = 'backup_current.xml'
+output_file = 'mediawiki_content_for_notebook.txt'
+
+# Namespace mặc định của MediaWiki XML (thường có dạng này, bạn có thể kiểm tra thẻ <mediawiki> ở đầu file XML)
+ns = {'mw': 'http://www.mediawiki.org/xml/export-0.11/'}
+
+def clean_wikitext(text):
+    # Loại bỏ một số cú pháp wikitext cơ bản nếu cần (hoặc bạn có thể giữ nguyên vì NotebookLM xử lý ngữ cảnh khá tốt)
+    text = re.sub(r'\[\[(?:[^|\]]*\|)?([^\]]+)\]\]', r'\1', text) # Loại bỏ link wiki
+    text = re.sub(r'<ref[^>]*>.*?</ref>', '', text, flags=re.DOTALL) # Loại bỏ tag ref
+    return text
+
+with open(output_file, 'w', encoding='utf-8') as f:
+    tree = ET.parse(xml_file)
+    root = tree.getroot()
+
+    # Tìm tất cả các thẻ <page>
+    for page in root.findall('mw:page', ns):
+        title = page.find('mw:title', ns).text
+
+        # Phiên bản text nằm trong <revision> -> <text>
+        revision = page.find('mw:revision', ns)
+        if revision is not None:
+            text_node = revision.find('mw:text', ns)
+            if text_node is not None and text_node.text is not None:
+                content = clean_wikitext(text_node.text)
+
+                # Ghi ra file
+                f.write(f"--- Tên bài: {title} ---\n")
+                f.write(f"{content}\n\n")
+
+print(f"Đã trích xuất xong nội dung ra file: {output_file}")

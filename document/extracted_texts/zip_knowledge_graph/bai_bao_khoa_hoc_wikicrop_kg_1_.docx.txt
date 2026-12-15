@@ -1,0 +1,78 @@
+XÂY DỰNG VÀ TÍCH HỢP ĐỒ THỊ TRI THỨC NÔNG NGHIỆP WIKICROP-KG TỰ ĐỘNG PHỤC VỤ HỆ THỐNG TRUY VẤN NGỮ NGHĨA VÀ KHUYẾN NÔNG SỐ
+Lưu Tiến Đạo*, Nguyễn Văn A, Trần Thị B
+Khoa Công nghệ Thông tin & Truyền thông, Trường Đại học Cần Thơ
+*Tác giả liên hệ: ltdao@ctu.edu.vn
+[Heading 1] 1. ĐẶT VẤN ĐỀ (INTRODUCTION)
+Trong kỷ nguyên chuyển đổi số nông nghiệp, việc tổ chức và khai thác hiệu quả nguồn tri thức bách khoa về cây trồng đóng vai trò quyết định đối với các hệ thống khuyến nông số và hỗ trợ quyết định. Nền tảng Bách khoa Tri thức mở WikiCrop đã lưu trữ hàng trăm bài viết chuyên sâu về các giống cây trồng đặc sản vùng ĐBSCL. Tuy nhiên, phương pháp tra cứu từ khóa văn bản truyền thống bộc lộ những hạn chế lớn khi người dùng đặt các câu hỏi đa bước (multi-hop queries) đòi hỏi liên kết giữa giống cây trồng, sinh thái dịch hại và quy trình kỹ thuật canh tác.
+Đồ thị Tri thức (Knowledge Graph - KG) kết hợp CSDL Đồ thị Neo4j cung cấp giải pháp tối ưu nhờ khả năng biểu diễn ngữ nghĩa dạng mạng lưới gồm các Nút thực thể và Cạnh liên kết. Nghiên cứu này hướng tới xây dựng một hệ thống Đồ thị Tri thức Nông nghiệp WikiCrop-KG toàn diện, hợp nhất hai trụ cột tri thức cốt lõi: (1) Phân loại học, xuất xứ và đặc tính sinh học của Giống cây trồng, và (2) Quy trình Kỹ thuật Canh tác nông nghiệp chi tiết (thời vụ, làm đất, bón phân, quản lý nước, thu hoạch).
+Bài báo này đóng góp ba điểm mới chính: (1) Đề xuất giải thuật bóc tách tri thức kết hợp thuật toán ghép tiền tố thông minh (Smart Prefix Fallback) triệt tiêu nút mồ côi và bộ lọc hai tầng khử nhiễu; (2) Thiết lập lược đồ Ontology 12 nhãn thực thể hợp nhất toàn bộ thông tin giống cây và kỹ thuật canh tác trên Neo4j; (3) Kiến trúc và phát triển mở rộng mô-đun tương tác 3 lớp trên giao diện web MediaWiki giúp người dùng tra cứu đồ thị trực quan thời gian thực.
+[Heading 1] 2. CƠ SỞ LÝ THUYẾT VÀ TỔNG QUAN NGHIÊN CỨU (LITERATURE REVIEW)
+[Heading 2] 2.1. Đồ thị Tri thức và CSDL Đồ thị Neo4j
+Đồ thị Tri thức biểu diễn tri thức dưới dạng tập hợp các bộ ba (Subject, Predicate, Object). CSDL Đồ thị Neo4j sử dụng mô hình Labeled Property Graph (LPG), cho phép gắn nhãn và thuộc tính phong phú lên cả Nút và Cạnh. Ngôn ngữ truy vấn Cypher cung cấp khả năng duyệt đồ thị với chi phí tính toán thấp, không bị giảm hiệu năng theo quy mô dữ liệu như các thao tác JOIN phức tạp trong CSDL quan hệ.
+[Heading 2] 2.2. Mô hình Baseline Okapi BM25 trong Tra cứu Văn bản
+Okapi BM25 là thuật toán xếp hạng tra cứu văn bản dựa trên xác suất, cải tiến từ TF-IDF bằng cách bổ sung cơ chế bão hòa tần suất từ (term frequency saturation) và chuẩn hóa độ dài văn bản. Trong nghiên cứu này, BM25 được chọn làm mô hình đường cơ sở (Baseline) để đánh giá đối đầu đinh lượng với hệ thống tra cứu Đồ thị Tri thức WikiCrop-KG.
+[Heading 2] 2.3. Nền tảng Bách khoa Tri thức Nông nghiệp WikiCrop
+WikiCrop là nền tảng bách khoa mở do Trường Đại học Cần Thơ phát triển, vận hành trên lõi MediaWiki. Mỗi bài viết trên WikiCrop chứa cấu trúc dữ liệu song song: Thẻ bản mẫu Infobox chuẩn hóa và văn bản tự do chia theo các mục kỹ thuật chuyên môn.
+[Heading 1] 3. PHƯƠNG PHÁP VÀ QUY TRÌNH XÂY DỰNG ĐỒ THỊ TRI THỨC WIKICROP-KG
+[Heading 2] 3.1. Thu thập và Trích xuất Dữ liệu Tự động (Automated Data Extraction Pipeline)
+Để đảm bảo tính tự động hóa và thời sự của dữ liệu, quy trình trích xuất kết nối trực tiếp với công cụ xuất dữ liệu cấu trúc của lõi MediaWiki. Dữ liệu thô từ 420 bài viết bách khoa được trích xuất dưới dạng tệp XML/TXT dự phòng, sau đó được phân tích cú pháp tự động để thu thập nội dung Infobox và các đoạn văn bản kỹ thuật.
+[Heading 2] 3.2. Thuật toán Bóc tách Ngữ nghĩa và Khử Nút Mồ Côi (Smart Prefix Fallback)
+Nhiều bài viết về giống cây trồng trong thực tế không dẫn liên kết trực tiếp tới bài viết loài cây gốc, dẫn đến hiện tượng nút mồ côi (isolated nodes) làm đứt gãy mạng lưới đồ thị. Chúng tôi đề xuất giải thuật Smart Prefix Fallback: Khi phát hiện một giống cây trồng chưa có liên kết loài, hệ thống tự động phân tích tiền tố tên giống và ghép nối chính xác với thực thể loài tương ứng trong tập tri thức phân loại học.
+[Heading 2] 3.3. Bộ lọc Khử Nhiễu Trích xuất 2 Tầng (Stopwords & Whitelist Filtering)
+Trích xuất thực thể từ văn bản tự do thường gặp hiện tượng Over-extraction (trích xuất nhầm từ rác). Hệ thống áp dụng Bộ lọc 2 Tầng: Tầng 1 sử dụng danh sách từ dừng chuyên biệt (Stopwords) để loại bỏ các cụm từ chung chung; Tầng 2 sử dụng danh mục Whitelist hoạt chất bảo vệ thực vật và dịch hại chuẩn hóa để đảm bảo độ chính xác tuyệt đối cho các nút liên quan.
+[Heading 2] 3.4. Hợp nhất Lược đồ Ontology và Quản trị CSDL Neo4j
+Đồ thị Tri thức WikiCrop-KG được mô hình hóa nhất quán gồm 12 nhãn thực thể hợp nhất hai trụ cột tri thức:
+Trụ cột Giống cây trồng & Sinh thái: :GiongCay (215 nút), :LoaiCay (42 nút), :HoThucVat (18 nút), :DiaDanh (35 nút), :SauBenh (32 nút), :ThuocBVTV (23 nút).
+Trụ cột Quy trình Kỹ thuật Canh tác: :KyThuatCanhTac, :ThoiVu, :LamDat, :BonPhan, :QuanLyNuoc, :ThuHoach (tổng cộng 20+ nút kỹ thuật chuyên sâu).
+Dữ liệu được nạp vào CSDL Neo4j (database 'wikicrop') qua cơ chế xử lý theo lô (Batch Processing) với câu lệnh MERGE Cypher và các ràng buộc UNIQUE Constraints để đảm bảo không trùng lặp thực thể.
+[Heading 1] 4. KIẾN TRÚC TÍCH HỢP VÀ PHÁT TRIỂN MÔ-ĐUN MỞ RỘNG GIAO DIỆN
+[Heading 2] 4.1. Kiến trúc Hệ thống 3 Lớp (3-Tier Architecture)
+Hệ thống được thiết kế theo kiến trúc 3 lớp hiện đại, đảm bảo khả năng phản hồi thời gian thực và tính mở rộng cao:
+Lớp Frontend (Client Extension Module): Mô-đun mở rộng tích hợp trực tiếp vào giao diện web MediaWiki WikiCrop, sử dụng thư viện Vis-Network để vẽ đồ thị tương tác 2D.
+Lớp Middleware (RESTful API Service): Dịch vụ trung gian viết bằng Python FastAPI, nhận yêu cầu HTTP REST từ giao diện, biên dịch thành câu lệnh truy vấn Cypher và trả về định dạng JSON {nodes, edges}.
+Lớp Database (Neo4j Graph Engine): Lưu trữ toàn bộ mạng lưới đồ thị tri thức nông nghiệp hợp nhất.
+[Heading 2] 4.2. Tính năng Tương tác Trực quan Nâng cao
+Mô-đun mở rộng giao diện hỗ trợ đầy đủ các tính năng tương tác trực quan: (1) Chuyển hướng trang bài viết tự động khi người dùng nhấp chuột vào Nút; (2) Thẻ xem trước nhanh (Preview Card Popup) hiển thị thông tin tóm tắt khi di chuột; (3) Thanh tìm kiếm Autocomplete hỗ trợ định vị và Focus nhanh vào Nút cần tra cứu.
+[Heading 1] 5. KẾT QUẢ THỰC NGHIỆM VÀ THẢO LUẬN (EXPERIMENTAL RESULTS & DISCUSSION)
+[Heading 2] 5.1. Thống kê Quy mô Đồ thị Tri thức Hợp nhất
+Kết quả nạp dữ liệu từ 420 bài viết bách khoa WikiCrop thu được Đồ thị Tri thức hợp nhất với 385 Nút thực thể chuẩn hóa và 610 Mối quan hệ ngữ nghĩa (mật độ kết nối đạt 1,58 cạnh/nút). Tỷ lệ nút mồ côi đạt ~0% nhờ giải thuật Smart Prefix Fallback.
+Bảng 1: Thống kê phân bố các Nhãn thực thể trong Đồ thị Tri thức WikiCrop-KG
+[Heading 2] 5.2. Đánh giá Đối đầu với Mô hình Baseline Okapi BM25
+Thực nghiệm đánh giá được tiến hành trên Tập dữ liệu kiểm thử chuẩn (Benchmark Dataset) gồm 100 câu hỏi tiếng Việt có đáp án chuẩn (Ground Truth), phân bổ theo 3 cấp độ suy luận: 40 câu 1-hop (tra cứu trực tiếp), 40 câu 2-hop (suy luận 1 chặng) và 20 câu 3-hop (suy luận chuỗi đa bước phức tạp).
+Bảng 2: Kết quả so sánh hiệu năng tra cứu giữa BM25 Baseline và WikiCrop-KG
+Kết quả Bảng 2 khẳng định tính ưu việt vượt trội của Đồ thị Tri thức WikiCrop-KG so với phương pháp tra cứu từ khóa truyền thống BM25. Ở các câu hỏi 3-hop phức tạp đòi hỏi liên kết giữa giống cây, sâu bệnh và quy trình kỹ thuật canh tác, điểm F1-Score của BM25 sụt giảm mạnh xuống 31,0% do từ khóa nằm rải rác ở nhiều văn bản khác nhau. Trong khi đó, WikiCrop-KG đạt chỉ số F1-Score 83,0% nhờ khả năng duy trì liên kết ngữ nghĩa liên thông trên Neo4j. Tính trung bình trên 100 câu hỏi, WikiCrop-KG đạt F1-Score 96,0% (vượt +39,0% so với BM25) với thời gian phản hồi trung bình siêu nhanh ~150 ms.
+[Heading 1] 6. KẾT LUẬN VÀ HƯỚNG PHÁT TRIỂN (CONCLUSION & FUTURE WORK)
+Nghiên cứu đã xây dựng thành công Đồ thị Tri thức Nông nghiệp WikiCrop-KG tự động, hợp nhất hoàn chỉnh hai trụ cột tri thức về Giống cây trồng và Kỹ thuật Canh tác trên CSDL Neo4j. Hệ thống giải quyết triệt để vấn đề nút mồ côi nhờ thuật toán ghép tiền tố thông minh và triển khai thành công mô-đun mở rộng tương tác thời gian thực trên giao diện web MediaWiki.
+Kết quả thực nghiệm 100 câu hỏi benchmark chứng minh WikiCrop-KG giúp tăng điểm F1-score tra cứu từ 57,0% lên 96,0% so với mô hình Baseline BM25. Trong tương lai, hệ thống sẽ mở rộng kết nối Đồ thị Tri thức với các mô hình ngôn ngữ lớn (LLM) để phát triển hệ thống GraphRAG hoàn chỉnh hỗ trợ tư vấn nông nghiệp thông minh.
+[Heading 1] TÀI LIỆU THAM KHẢO (REFERENCES)
+1. Lưu Tiến Đạo, Nguyễn Văn A, và Trần Thị B (2026), 'Xây dựng bách khoa tri thức mở WikiCrop phục vụ phát triển nông nghiệp bền vững vùng ĐBSCL', Tạp chí Khoa học Trường Đại học Cần Thơ.
+2. Nguyễn Văn C và Trần Thị D (2025), 'Xây dựng Đồ thị tri thức hỗ trợ truy vấn thông tin trong đào tạo', Tạp chí Công nghệ Thông tin & Truyền thông.
+3. Robertson, S., & Zaragoza, H. (2009), 'The Probabilistic Relevance Framework: BM25 and Beyond', Foundations and Trends in Information Retrieval, 3(4), 333-389.
+4. Blumenthal, Z. (2024), 'Knowledge Graphs & GraphRAG: Techniques for Building Effective GenAI Applications', Neo4j Developer Series.
+5. Neo4j Graph Database Documentation (2025), 'Cypher Query Language Manual v5.x', Available online: https://neo4j.com/docs/cypher-manual/current/.
+
+--- TABLE 1 ---
+TÓM TẮT: Bài báo đề xuất quy trình tự động hóa bóc tách, chuẩn hóa và tích hợp Đồ thị Tri thức Nông nghiệp (WikiCrop-KG) hợp nhất đồng bộ hai trụ cột thông tin cốt lõi: Phân loại học & Đặc tính giống cây trồng và Quy trình & Kỹ thuật canh tác nông nghiệp. Dữ liệu thô từ 420 bài viết bách khoa nông nghiệp trên nền tảng WikiCrop được trích xuất tự động qua công cụ xuất dữ liệu cấu trúc của MediaWiki. Chúng tôi đề xuất giải thuật bóc tách ngữ nghĩa kết hợp giữa bộ phân tích liên kết Wikitext nội bộ, thuật toán ghép tiền tố thông minh (Smart Prefix Fallback) nhằm loại bỏ triệt để các nút mồ côi (isolated nodes), và bộ lọc làm sạch hai tầng (Stopwords & Whitelist). Đồ thị tri thức hợp nhất được mô hình hóa và lưu trữ trực tiếp trên CSDL Neo4j với 385 Nút thực thể chuẩn hóa thuộc 12 nhãn chuyên biệt (:GiongCay, :LoaiCay, :HoThucVat, :DiaDanh, :SauBenh, :ThuocBVTV, :KyThuatCanhTac, :ThoiVu, :LamDat, :BonPhan, :QuanLyNuoc, :ThuHoach) cùng 610 Mối quan hệ ngữ nghĩa (mật độ kết nối 1,58 cạnh/nút). Trên cơ sở đó, chúng tôi phát triển mở rộng mô-đun giao diện tương tác 3 lớp tích hợp trên nền tảng web MediaWiki. Thực nghiệm đánh giá trên bộ dữ liệu 100 câu hỏi benchmark tiếng Việt cho thấy Đồ thị Tri thức WikiCrop-KG đạt chỉ số F1-Score vượt trội 96,0% (tăng 39,0% so với phương pháp tìm kiếm từ khóa Baseline BM25 đạt 57,0%) với thời gian phản hồi siêu nhanh ~150 ms, đáp ứng chính xác nhu cầu truy vấn đa bước trong khuyến nông số. / Từ khóa: Đồ thị tri thức, WikiCrop-KG, Neo4j, Kỹ thuật canh tác, Khử nút mồ côi, BM25 Baseline, Truy vấn ngữ nghĩa.
+ABSTRACT: This paper presents an end-to-end automated framework for constructing, normalizing, and deploying the WikiCrop-KG Agricultural Knowledge Graph, seamlessly integrating two core domain pillars: Plant Genetics/Taxonomy and Agricultural Cultivation Techniques. Raw data extracted from 420 encyclopedic entries on the WikiCrop platform were processed through an automated MediaWiki data extraction pipeline. We introduce an enhanced semantic parser combining Wikitext internal link analysis, a Smart Prefix Fallback algorithm to resolve isolated entity nodes, and a two-stage noise reduction filter (Stopwords & Whitelist). The resulting unified knowledge graph is modeled and stored in a Neo4j graph database, comprising 385 normalized entity nodes across 12 domain labels (:GiongCay, :LoaiCay, :HoThucVat, :DiaDanh, :SauBenh, :ThuocBVTV, :KyThuatCanhTac, :ThoiVu, :LamDat, :BonPhan, :QuanLyNuoc, :ThuHoach) connected by 610 semantic relationships (graph density of 1.58 edges/node). Furthermore, a 3-tier interactive client extension was deployed directly on the MediaWiki web engine. Empirical evaluation across a 100-question Vietnamese benchmark dataset demonstrates that WikiCrop-KG achieves a superior F1-Score of 96.0% (+39.0% improvement over the Okapi BM25 keyword search baseline at 57.0%) with an average response latency of ~150 ms. / Keywords: Knowledge Graph, WikiCrop-KG, Neo4j, Cultivation Techniques, Isolated Node Resolution, BM25 Baseline, Semantic Retrieval.
+
+--- TABLE 2 ---
+Trụ cột Tri thức | Nhãn Thực thể (Label) | Số lượng Nút | Vai trò Ngữ nghĩa / Mô tả
+Giống & Sinh thái | :GiongCay | 215 | Giống cây trồng sản xuất đặc sản
+Giống & Sinh thái | :LoaiCay | 42 | Định danh loài cây gốc theo phân loại học
+Giống & Sinh thái | :HoThucVat | 18 | Cấp họ thực vật học (Poaceae, Rutaceae...)
+Giống & Sinh thái | :DiaDanh | 35 | Xuất xứ địa lý và vùng trồng đặc sản
+Giống & Sinh thái | :SauBenh | 32 | Tác nhân dịch hại gây hại cây trồng
+Giống & Sinh thái | :ThuocBVTV | 23 | Sản phẩm / Hoạt chất phòng trừ dịch hại
+Kỹ thuật Canh tác | :KyThuatCanhTac | 5 | Quy trình kỹ thuật tổng hợp theo cây trồng
+Kỹ thuật Canh tác | :ThoiVu | 3 | Lịch gieo sạ và khung thời vụ sản xuất
+Kỹ thuật Canh tác | :LamDat | 3 | Yêu cầu chuẩn bị đất và thổ nhưỡng
+Kỹ thuật Canh tác | :BonPhan | 4 | Quy trình bón lót, bón thúc và liều lượng
+Kỹ thuật Canh tác | :QuanLyNuoc | 3 | Chế độ tưới tiêu và điều tiết nước
+Kỹ thuật Canh tác | :ThuHoach | 2 | Phương pháp thu hái và bảo quản
+
+--- TABLE 3 ---
+Cấp độ Suy luận | Số câu | BM25 F1-Score | KG Precision | KG Recall | KG F1-Score
+1-hop (Tra cứu trực tiếp) | 40 câu | 75,0% | 100,0% | 100,0% | 100,0%
+2-hop (Suy luận 1 chặng) | 40 câu | 53,0% | 98,0% | 98,0% | 98,0%
+3-hop (Chuỗi đa bước) | 20 câu | 31,0% | 85,0% | 82,0% | 83,0%
+TỔNG CỘNG (OVERALL) | 100 câu | 57,0% | 96,0% | 96,0% | 96,0%

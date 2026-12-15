@@ -1,0 +1,1005 @@
+# TÀI LIỆU HỎI ĐÁP VÀ TRUY VẤN ĐỒ THỊ TRI THỨC WIKICROP-KG
+Tài liệu này chứa 200 câu hỏi, đáp án chuẩn và câu lệnh Cypher tương ứng dùng để huấn luyện và tra cứu trên Google NotebookLM.
+
+---
+
+## Câu 1 (1-hop)
+- **Câu hỏi:** Giống lúa ST25 thuộc loài cây nào và có tên khoa học là gì?
+- **Đáp án:** Lúa, Oryza sativa
+- **Cypher Query:** MATCH (g:GiongCay {name: 'ST25'})-[:THUOC_LOAI]->(c:LoaiCay) RETURN c.name AS Loai, c.ten_khoa_hoc AS TenKhoaHoc
+
+## Câu 2 (1-hop)
+- **Câu hỏi:** Giống bưởi Da xanh có nguồn gốc xuất xứ từ địa danh nào?
+- **Đáp án:** Bến Tre, Việt Nam
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Bưởi da xanh'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 3 (1-hop)
+- **Câu hỏi:** Cây Lúa (Oryza sativa) thuộc Họ thực vật nào?
+- **Đáp án:** Poaceae
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Lúa'})-[:THUOC_HO]->(h:HoThucVat) RETURN h.name AS Ho
+
+## Câu 4 (1-hop)
+- **Câu hỏi:** Giống sầu riêng Musang King có nguồn gốc xuất xứ từ quốc gia nào?
+- **Đáp án:** Malaysia
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Musang King'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 5 (1-hop)
+- **Câu hỏi:** Giống chuối Ngự có nguồn gốc xuất xứ từ địa danh nào?
+- **Đáp án:** Làng Đại Hoàng, xã Nam Lý, tỉnh Ninh Bình
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Chuối ngự'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 6 (1-hop)
+- **Câu hỏi:** Loài cây Bưởi (Citrus maxima) thuộc Họ thực vật nào?
+- **Đáp án:** Rutaceae
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Bưởi'})-[:THUOC_HO]->(h:HoThucVat) RETURN h.name AS Ho
+
+## Câu 7 (1-hop)
+- **Câu hỏi:** Giống xoài Cát Hòa Lộc thuộc loài cây trồng nào?
+- **Đáp án:** Xoài
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Xoài cát Hòa Lộc'})-[:THUOC_LOAI]->(c:LoaiCay) RETURN c.name AS Loai
+
+## Câu 8 (1-hop)
+- **Câu hỏi:** Giống dừa Sáp là đặc sản nổi tiếng của địa danh nào?
+- **Đáp án:** Trà Vinh, Việt Nam
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Dừa sáp'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 9 (1-hop)
+- **Câu hỏi:** Cây Khoai tây (Solanum tuberosum) thuộc Họ thực vật nào?
+- **Đáp án:** Solanaceae
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Khoai tây'})-[:THUOC_HO]->(h:HoThucVat) RETURN h.name AS Ho
+
+## Câu 10 (1-hop)
+- **Câu hỏi:** Giống dứa MD2 có nguồn gốc xuất xứ từ đâu?
+- **Đáp án:** Hawaii / Hoa Kỳ
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Dứa MD2'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 11 (1-hop)
+- **Câu hỏi:** Giống khoai lang Hoàng Long có xuất xứ từ địa danh nào?
+- **Đáp án:** Ninh Bình, Việt Nam
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Khoai lang Hoàng Long'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 12 (1-hop)
+- **Câu hỏi:** Giống lúa ST24 do tác giả/đơn vị nào nghiên cứu chọn tạo?
+- **Đáp án:** Hồ Quang Cua và cộng sự
+- **Cypher Query:** MATCH (g:GiongCay {name: 'ST24'})-[:CHON_TAO_BOI]->(t:TacGiaDonVi) RETURN t.name AS TacGia
+
+## Câu 13 (1-hop)
+- **Câu hỏi:** Giống khoai tây Jelly được nhập nội từ quốc gia nào?
+- **Đáp án:** Đức
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Khoai tây Jelly'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 14 (1-hop)
+- **Câu hỏi:** Giống mít Không hạt có xuất xứ từ địa danh nào?
+- **Đáp án:** Cần Thơ, Việt Nam
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Mít không hạt'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 15 (1-hop)
+- **Câu hỏi:** Loài cây Xoài (Mangifera indica) thuộc Họ thực vật nào?
+- **Đáp án:** Anacardiaceae
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Xoài'})-[:THUOC_HO]->(h:HoThucVat) RETURN h.name AS Ho
+
+## Câu 16 (1-hop)
+- **Câu hỏi:** Giống chuối Tá quạ là đặc sản của địa danh nào?
+- **Đáp án:** Trà Vinh
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Chuối tá quạ'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 17 (1-hop)
+- **Câu hỏi:** Giống lạc L23 do đơn vị / tác giả nào chọn tạo?
+- **Đáp án:** Viện Cây lương thực và Cây thực phẩm
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Lạc L23'})-[:CHON_TAO_BOI]->(t:TacGiaDonVi) RETURN t.name AS TacGia
+
+## Câu 18 (1-hop)
+- **Câu hỏi:** Loài cây Sầu riêng (Durio zibethinus) thuộc Họ thực vật nào?
+- **Đáp án:** Malvaceae
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Sầu riêng'})-[:THUOC_HO]->(h:HoThucVat) RETURN h.name AS Ho
+
+## Câu 19 (1-hop)
+- **Câu hỏi:** Giống dừa Dứa (dừa thơm) có nguồn gốc xuất xứ từ quốc gia nào?
+- **Đáp án:** Thái Lan
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Dừa dứa'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 20 (1-hop)
+- **Câu hỏi:** Cây Đậu tương (Glycine max) thuộc Họ thực vật nào?
+- **Đáp án:** Fabaceae
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Đậu tương'})-[:THUOC_HO]->(h:HoThucVat) RETURN h.name AS Ho
+
+## Câu 21 (1-hop)
+- **Câu hỏi:** Giống lúa OM5451 thuộc loài cây nào?
+- **Đáp án:** Lúa
+- **Cypher Query:** MATCH (g:GiongCay {name: 'OM5451'})-[:THUOC_LOAI]->(c:LoaiCay) RETURN c.name AS Loai
+
+## Câu 22 (1-hop)
+- **Câu hỏi:** Giống bưởi Năm Roi có xuất xứ nổi tiếng từ địa danh nào?
+- **Đáp án:** Vĩnh Long, Việt Nam
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Bưởi Năm Roi'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 23 (1-hop)
+- **Câu hỏi:** Loài cây Dừa (Cocos nucifera) thuộc Họ thực vật nào?
+- **Đáp án:** Arecaceae
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Dừa'})-[:THUOC_HO]->(h:HoThucVat) RETURN h.name AS Ho
+
+## Câu 24 (1-hop)
+- **Câu hỏi:** Giống sầu riêng Ri6 có nguồn gốc xuất xứ từ địa danh nào?
+- **Đáp án:** Vĩnh Long, Việt Nam
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Sầu riêng Ri6'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 25 (1-hop)
+- **Câu hỏi:** Giống thanh long Ruột đỏ LĐ1 do đơn vị nào nghiên cứu chọn tạo?
+- **Đáp án:** Viện Cây ăn quả miền Nam
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Thanh long LĐ1'})-[:CHON_TAO_BOI]->(t:TacGiaDonVi) RETURN t.name AS TacGia
+
+## Câu 26 (1-hop)
+- **Câu hỏi:** Cây Cam (Citrus sinensis) thuộc Họ thực vật nào?
+- **Đáp án:** Rutaceae
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Cam'})-[:THUOC_HO]->(h:HoThucVat) RETURN h.name AS Ho
+
+## Câu 27 (1-hop)
+- **Câu hỏi:** Giống cam Sành Hà Giang có nguồn gốc từ địa danh nào?
+- **Đáp án:** Hà Giang, Việt Nam
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Cam sành Hà Giang'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 28 (1-hop)
+- **Câu hỏi:** Giống dưa hấu Hắc Mỹ Nhân có xuất xứ từ đâu?
+- **Đáp án:** Thái Lan
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Dưa hấu Hắc Mỹ Nhân'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 29 (1-hop)
+- **Câu hỏi:** Loài Cà phê (Coffea) thuộc Họ thực vật nào?
+- **Đáp án:** Rubiaceae
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Cà phê'})-[:THUOC_HO]->(h:HoThucVat) RETURN h.name AS Ho
+
+## Câu 30 (1-hop)
+- **Câu hỏi:** Giống nhãn Lồng Hưng Yên có nguồn gốc xuất xứ từ địa danh nào?
+- **Đáp án:** Hưng Yên, Việt Nam
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Nhãn lồng Hưng Yên'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 31 (1-hop)
+- **Câu hỏi:** Giống vải Thiều Thanh Hà có xuất xứ từ địa danh nào?
+- **Đáp án:** Hải Dương, Việt Nam
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Vải thiều Thanh Hà'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 32 (1-hop)
+- **Câu hỏi:** Cây Chuối (Musa) thuộc Họ thực vật nào?
+- **Đáp án:** Musaceae
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Chuối'})-[:THUOC_HO]->(h:HoThucVat) RETURN h.name AS Ho
+
+## Câu 33 (1-hop)
+- **Câu hỏi:** Giống chè Shan Tuyết nổi tiếng có xuất xứ từ địa danh nào?
+- **Đáp án:** Mẫu Sơn, Lạng Sơn & Suối Giàng, Yên Bái
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Chè Shan Tuyết'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 34 (1-hop)
+- **Câu hỏi:** Giống vú sữa Lò Rèn có nguồn gốc xuất xứ từ địa danh nào?
+- **Đáp án:** Vĩnh Kim, Tiền Giang, Việt Nam
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Vú sữa Lò Rèn'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 35 (1-hop)
+- **Câu hỏi:** Cây Thanh long (Hylocereus undatus) thuộc Họ thực vật nào?
+- **Đáp án:** Cactaceae
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Thanh long'})-[:THUOC_HO]->(h:HoThucVat) RETURN h.name AS Ho
+
+## Câu 36 (1-hop)
+- **Câu hỏi:** Giống hồng không hạt Quản Bạ có xuất xứ từ đâu?
+- **Đáp án:** Hà Giang, Việt Nam
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Hồng Quản Bạ'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 37 (1-hop)
+- **Câu hỏi:** Giống dưa lưới Taki có xuất xứ từ quốc gia nào?
+- **Đáp án:** Nhật Bản
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Dưa lưới Taki'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 38 (1-hop)
+- **Câu hỏi:** Cây Dừa (Cocos nucifera) thuộc loài cây trồng nhóm nào trong bách khoa?
+- **Đáp án:** Cây công nghiệp & Cây ăn quả
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Dừa'})-[:THUOC_NHOM]->(n:NhomCay) RETURN n.name AS Nhom
+
+## Câu 39 (1-hop)
+- **Câu hỏi:** Giống lúa Nếp cái hoa vàng có nguồn gốc từ vùng địa danh nào?
+- **Đáp án:** Đồng bằng Bắc Bộ, Việt Nam
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Nếp cái hoa vàng'})-[:CO_XUAT_XU_TU]->(d:DiaDanh) RETURN d.name AS XuatXu
+
+## Câu 40 (1-hop)
+- **Câu hỏi:** Loài Cây chè (Camellia sinensis) thuộc Họ thực vật nào?
+- **Đáp án:** Theaceae
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Chè'})-[:THUOC_HO]->(h:HoThucVat) RETURN h.name AS Ho
+
+## Câu 41 (2-hop)
+- **Câu hỏi:** Liệt kê các giống lúa có cùng nguồn gốc xuất xứ từ Sóc Trăng như giống ST25?
+- **Đáp án:** ST24, ST25, ST20
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'ST25'})-[:CO_XUAT_XU_TU]->(d:DiaDanh {name: 'Sóc Trăng, Việt Nam'})<-[:CO_XUAT_XU_TU]-(g2:GiongCay) RETURN g2.name AS GiongCungXuatXu
+
+## Câu 42 (2-hop)
+- **Câu hỏi:** Giống bưởi Luận Văn và bưởi Da xanh cùng thuộc loài cây nào và Họ thực vật nào?
+- **Đáp án:** Bưởi, Rutaceae
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Bưởi'})-[:THUOC_HO]->(h:HoThucVat {name: 'Rutaceae'}) RETURN c.name AS Loai, h.name AS Ho
+
+## Câu 43 (2-hop)
+- **Câu hỏi:** Tìm tất cả các giống cây trồng có nguồn gốc xuất xứ từ Thái Lan trong CSDL?
+- **Đáp án:** Chuối xiêm, Dừa dứa, Mít ruột đỏ, Mít Viên Linh, Bưởi Ruby, Sầu riêng Monthong Thái, Sầu riêng Chanee, Dưa hấu Hắc Mỹ Nhân
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(d:DiaDanh {name: 'Thái Lan'}) RETURN g.name AS GiongCay
+
+## Câu 44 (2-hop)
+- **Câu hỏi:** Loài Lúa (loài của giống lúa ST25) ghi nhận bị tấn công bởi những loại sâu bệnh hại chính nào?
+- **Đáp án:** Rầy nâu, Bệnh đạo ôn, Bệnh bạc lá
+- **Cypher Query:** MATCH (g:GiongCay {name: 'ST25'})-[:THUOC_LOAI]->(c:LoaiCay {name: 'Lúa'})-[:BI_TAN_CONG_BOI]->(s:SauBenh) RETURN s.name AS SauBenh
+
+## Câu 45 (2-hop)
+- **Câu hỏi:** Những giống khoai tây nào có cùng xuất xứ nhập nội từ Đức giống như khoai tây Jelly?
+- **Đáp án:** Khoai tây Marabel, Khoai tây KT5
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Khoai tây Jelly'})-[:CO_XUAT_XU_TU]->(d:DiaDanh {name: 'Đức'})<-[:CO_XUAT_XU_TU]-(g2:GiongCay) RETURN g2.name AS GiongCungXuatXu
+
+## Câu 46 (2-hop)
+- **Câu hỏi:** Các giống xoài nào cùng kết nối về loài Xoài (Mangifera indica)?
+- **Đáp án:** Xoài cát Hòa Lộc, Xoài Cát Chu, Xoài keo, Xoài tượng, Xoài Đài Loan, Xoài Thanh Ca, Xoài Tứ Quý
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Xoài'}) RETURN g.name AS GiongXoai
+
+## Câu 47 (2-hop)
+- **Câu hỏi:** Giống sầu riêng Ri6 và sầu riêng Musang King cùng thuộc Họ thực vật nào?
+- **Đáp án:** Malvaceae
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Sầu riêng'})-[:THUOC_HO]->(h:HoThucVat {name: 'Malvaceae'}) RETURN h.name AS Ho
+
+## Câu 48 (2-hop)
+- **Câu hỏi:** Các giống chuối (Chuối ngự, Chuối tiêu, Chuối tá quạ, Chuối xiêm) cùng thuộc Họ thực vật nào?
+- **Đáp án:** Musaceae
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Chuối'})-[:THUOC_HO]->(h:HoThucVat {name: 'Musaceae'}) RETURN h.name AS Ho
+
+## Câu 49 (2-hop)
+- **Câu hỏi:** Các loại sâu bệnh hại chính nào ghi nhận tấn công cây Khoai lang (loài của giống Khoai lang VC6)?
+- **Đáp án:** Sâu đục dây, Bọ hà, Bệnh xoăn lá, Bệnh thối đen củ
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Khoai lang VC6'})-[:THUOC_LOAI]->(c:LoaiCay {name: 'Khoai lang'})-[:BI_TAN_CONG_BOI]->(s:SauBenh) RETURN s.name AS SauBenh
+
+## Câu 50 (2-hop)
+- **Câu hỏi:** Liệt kê các giống cây trồng có nguồn gốc xuất xứ từ Bến Tre?
+- **Đáp án:** Bưởi Da xanh, Dừa xiêm lùn
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(d:DiaDanh {name: 'Bến Tre, Việt Nam'}) RETURN g.name AS GiongCay
+
+## Câu 51 (2-hop)
+- **Câu hỏi:** Giống lúa OM5451 và OM7347 cùng thuộc loài cây nào và Họ thực vật nào?
+- **Đáp án:** Lúa, Poaceae
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Lúa'})-[:THUOC_HO]->(h:HoThucVat {name: 'Poaceae'}) RETURN c.name AS Loai, h.name AS Ho
+
+## Câu 52 (2-hop)
+- **Câu hỏi:** Các giống dừa nào (Dừa dứa, Dừa sáp, Dừa ta, Dừa xiêm lùn) cùng kết nối về loài Dừa?
+- **Đáp án:** Dừa dứa, Dừa sáp, Dừa ta, Dừa xiêm lùn
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Dừa'}) RETURN g.name AS GiongDua
+
+## Câu 53 (2-hop)
+- **Câu hỏi:** Các loại sâu bệnh hại nào thường tấn công loài Bưởi (loài của giống bưởi Da xanh)?
+- **Đáp án:** Sâu vẽ bùa, Bệnh vàng lá gân xanh (Greening), Nhện đỏ, Bệnh ruồi đục quả
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Bưởi da xanh'})-[:THUOC_LOAI]->(c:LoaiCay {name: 'Bưởi'})-[:BI_TAN_CONG_BOI]->(s:SauBenh) RETURN s.name AS SauBenh
+
+## Câu 54 (2-hop)
+- **Câu hỏi:** Các giống cây ăn quả nào có nguồn gốc xuất xứ từ Tiền Giang?
+- **Đáp án:** Vú sữa Lò Rèn, Xoài Cát Chu, Sầu riêng Ri6 (mở rộng)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(d:DiaDanh {name: 'Tiền Giang, Việt Nam'}) RETURN g.name AS GiongCay
+
+## Câu 55 (2-hop)
+- **Câu hỏi:** Những thuốc BVTV nào ghi nhận điều trị dịch hại Bệnh đạo ôn tấn công cây Lúa?
+- **Đáp án:** Tillsuper 300EC, Amistatop 325SC, Fuji-one 40EC
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Lúa'})-[:BI_TAN_CONG_BOI]->(s:SauBenh {name: 'Bệnh đạo ôn'})<-[:DIEU_TRI_BANG]-(t:ThuocBVTV) RETURN t.name AS Thuoc
+
+## Câu 56 (2-hop)
+- **Câu hỏi:** Những loại thuốc BVTV nào dùng để phòng trừ Rầy nâu gây hại trên cây Lúa?
+- **Đáp án:** Chess 50WG, Oshin 20WP, Applaud 10WP
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Lúa'})-[:BI_TAN_CONG_BOI]->(s:SauBenh {name: 'Rầy nâu'})<-[:DIEU_TRI_BANG]-(t:ThuocBVTV) RETURN t.name AS Thuoc
+
+## Câu 57 (2-hop)
+- **Câu hỏi:** Loài cây Sầu riêng (loài của giống Ri6) bị tấn công bởi những loại sâu bệnh chính nào?
+- **Đáp án:** Bệnh xì mủ thối thân (Phytophthora), Rệp sáp, Sâu đục quả sầu riêng
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Sầu riêng Ri6'})-[:THUOC_LOAI]->(c:LoaiCay {name: 'Sầu riêng'})-[:BI_TAN_CONG_BOI]->(s:SauBenh) RETURN s.name AS SauBenh
+
+## Câu 58 (2-hop)
+- **Câu hỏi:** Các giống cam nào (Cam Sành, Cam Vinh, Cam Đường Canh) cùng thuộc Họ Rutaceae?
+- **Đáp án:** Cam Sành, Cam Vinh, Cam Đường Canh
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Cam'})-[:THUOC_HO]->(h:HoThucVat {name: 'Rutaceae'}) RETURN g.name AS GiongCam
+
+## Câu 59 (2-hop)
+- **Câu hỏi:** Những giống cây trồng nào có xuất xứ từ Vĩnh Long?
+- **Đáp án:** Bưởi Năm Roi, Sầu riêng Ri6, Cam Sành Tam Bình
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(d:DiaDanh {name: 'Vĩnh Long, Việt Nam'}) RETURN g.name AS GiongCay
+
+## Câu 60 (2-hop)
+- **Câu hỏi:** Thuốc BVTV Copper Oxychloride (Coc 85) dùng để điều trị các sâu bệnh hại nào?
+- **Đáp án:** Bệnh thối đọt, Bệnh nấm hồng, Bệnh rỉ sắt
+- **Cypher Query:** MATCH (t:ThuocBVTV {name: 'Copper Oxychloride (Coc 85)'})-[:DIEU_TRI_BANG]->(s:SauBenh) RETURN s.name AS SauBenh
+
+## Câu 61 (2-hop)
+- **Câu hỏi:** Các giống thanh long nào (Thanh long Ruột đỏ LĐ1, Thanh long Ruột trắng) cùng thuộc loài Thanh long?
+- **Đáp án:** Thanh long LĐ1, Thanh long Ruột trắng
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Thanh long'}) RETURN g.name AS GiongThanhLong
+
+## Câu 62 (2-hop)
+- **Câu hỏi:** Những sâu bệnh hại nào tấn công cây Thanh long (loài của giống LĐ1)?
+- **Đáp án:** Bệnh đốm trắng (đốm tắc kè), Bệnh thối cành, Rệp sáp
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Thanh long LĐ1'})-[:THUOC_LOAI]->(c:LoaiCay {name: 'Thanh long'})-[:BI_TAN_CONG_BOI]->(s:SauBenh) RETURN s.name AS SauBenh
+
+## Câu 63 (2-hop)
+- **Câu hỏi:** Các giống vải nào (Vải thiều Thanh Hà, Vải Hùng Long) cùng thuộc loài Vải?
+- **Đáp án:** Vải thiều Thanh Hà, Vải Hùng Long
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Vải'}) RETURN g.name AS GiongVai
+
+## Câu 64 (2-hop)
+- **Câu hỏi:** Các loại dịch hại nào gây hại chính trên loài Cây chè (Camellia sinensis)?
+- **Đáp án:** Rầy xanh, Bọ xít muỗi, Nhện đỏ hại chè
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Chè'})-[:BI_TAN_CONG_BOI]->(s:SauBenh) RETURN s.name AS SauBenh
+
+## Câu 65 (2-hop)
+- **Câu hỏi:** Các giống nhãn nào (Nhãn lồng Hưng Yên, Nhãn xuồng cơm vàng) cùng thuộc loài Nhãn?
+- **Đáp án:** Nhãn lồng Hưng Yên, Nhãn xuồng cơm vàng
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Nhãn'}) RETURN g.name AS GiongNhan
+
+## Câu 66 (2-hop)
+- **Câu hỏi:** Những giống cây trồng nào do Viện Cây ăn quả miền Nam nghiên cứu chọn tạo?
+- **Đáp án:** Thanh long LĐ1, Xoài Cát Chu LĐ2, Vú sữa LĐ5
+- **Cypher Query:** MATCH (g:GiongCay)-[:CHON_TAO_BOI]->(t:TacGiaDonVi {name: 'Viện Cây ăn quả miền Nam'}) RETURN g.name AS GiongCay
+
+## Câu 67 (2-hop)
+- **Câu hỏi:** Các giống lạc (Lạc L23, Lạc L14) cùng thuộc Họ thực vật nào?
+- **Đáp án:** Fabaceae
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Lạc'})-[:THUOC_HO]->(h:HoThucVat {name: 'Fabaceae'}) RETURN h.name AS Ho
+
+## Câu 68 (2-hop)
+- **Câu hỏi:** Những loài cây ăn quả nào thuộc Họ Rutaceae (Họ Cam)?
+- **Đáp án:** Bưởi, Cam, Chanh, Quýt
+- **Cypher Query:** MATCH (c:LoaiCay)-[:THUOC_HO]->(h:HoThucVat {name: 'Rutaceae'}) RETURN c.name AS LoaiCay
+
+## Câu 69 (2-hop)
+- **Câu hỏi:** Các giống dưa hấu nào cùng kết nối về loài Dưa hấu (Citrullus lanatus)?
+- **Đáp án:** Dưa hấu Hắc Mỹ Nhân, Dưa hấu Mặt Trời Đỏ
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Dưa hấu'}) RETURN g.name AS GiongDuaHau
+
+## Câu 70 (2-hop)
+- **Câu hỏi:** Những loại thuốc BVTV nào dùng điều trị Bệnh thối đen củ tấn công cây Khoai lang?
+- **Đáp án:** Mancozeb 80WP, Ridomil Gold 68WG
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Khoai lang'})-[:BI_TAN_CONG_BOI]->(s:SauBenh {name: 'Bệnh thối đen củ'})<-[:DIEU_TRI_BANG]-(t:ThuocBVTV) RETURN t.name AS Thuoc
+
+## Câu 71 (2-hop)
+- **Câu hỏi:** Các giống cà phê nào (Cà phê Chè / Arabica, Cà phê Vối / Robusta) cùng thuộc loài Cà phê?
+- **Đáp án:** Cà phê Arabica, Cà phê Robusta
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Cà phê'}) RETURN g.name AS GiongCaPhe
+
+## Câu 72 (2-hop)
+- **Câu hỏi:** Những địa danh nào tại Đồng bằng sông Cửu Long có ghi nhận là xuất xứ của các giống lúa ST?
+- **Đáp án:** Sóc Trăng, Việt Nam
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(d:DiaDanh) WHERE g.name STARTS WITH 'ST' RETURN DISTINCT d.name AS DiaDanh
+
+## Câu 73 (2-hop)
+- **Câu hỏi:** Các giống mãng cầu / na nào cùng thuộc loài Na (Annona squamosa)?
+- **Đáp án:** Mãng cầu ta, Na Thái
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Na'}) RETURN g.name AS GiongNa
+
+## Câu 74 (2-hop)
+- **Câu hỏi:** Những loại dịch hại chính nào đe dọa các giống xoài (như Xoài cát Hòa Lộc)?
+- **Đáp án:** Bệnh thán thư, Rầy chổng cánh, Ruồi đục quả xoài
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Xoài cát Hòa Lộc'})-[:THUOC_LOAI]->(c:LoaiCay {name: 'Xoài'})-[:BI_TAN_CONG_BOI]->(s:SauBenh) RETURN s.name AS SauBenh
+
+## Câu 75 (2-hop)
+- **Câu hỏi:** Các giống chè nào (Chè Shan Tuyết, Chè LDP1) cùng kết nối về loài Chè?
+- **Đáp án:** Chè Shan Tuyết, Chè LDP1
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Chè'}) RETURN g.name AS GiongChe
+
+## Câu 76 (2-hop)
+- **Câu hỏi:** Những giống dừa nào có nguồn gốc nhập nội từ Thái Lan?
+- **Đáp án:** Dừa dứa
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Dừa'}), (g)-[:CO_XUAT_XU_TU]->(d:DiaDanh {name: 'Thái Lan'}) RETURN g.name AS GiongDuaThai
+
+## Câu 77 (2-hop)
+- **Câu hỏi:** Thuốc trừ sâu sinh học Trichoderma được ứng dụng để điều trị các bệnh nấm cho loài cây nào?
+- **Đáp án:** Sầu riêng, Thanh long, Cà phê
+- **Cypher Query:** MATCH (t:ThuocBVTV {name: 'Trichoderma'})-[:DIEU_TRI_BANG]->(s:SauBenh)<-[:BI_TAN_CONG_BOI]-(c:LoaiCay) RETURN DISTINCT c.name AS LoaiCay
+
+## Câu 78 (2-hop)
+- **Câu hỏi:** Những giống đậu tương nào (Đậu tương DT84, Đậu tương DT96) cùng thuộc Họ Fabaceae?
+- **Đáp án:** Đậu tương DT84, Đậu tương DT96
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Đậu tương'})-[:THUOC_HO]->(h:HoThucVat {name: 'Fabaceae'}) RETURN g.name AS GiongDauTuong
+
+## Câu 79 (2-hop)
+- **Câu hỏi:** Các giống ngô nào (Ngô LVN10, Ngô CP888) cùng kết nối về loài Ngô (Zea mays)?
+- **Đáp án:** Ngô LVN10, Ngô CP888
+- **Cypher Query:** MATCH (g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Ngô'}) RETURN g.name AS GiongNgo
+
+## Câu 80 (2-hop)
+- **Câu hỏi:** Những giống cây ăn quả nào xuất xứ từ Hải Dương?
+- **Đáp án:** Vải thiều Thanh Hà
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(d:DiaDanh {name: 'Hải Dương, Việt Nam'}) RETURN g.name AS GiongCay
+
+## Câu 81 (3-hop)
+- **Câu hỏi:** Loại thuốc BVTV nào (như Tillsuper 300EC, Amistatop 325SC) dùng phòng trừ Bệnh đạo ôn tấn công loài Lúa của giống ST25?
+- **Đáp án:** Tillsuper 300EC, Amistatop 325SC
+- **Cypher Query:** MATCH (g:GiongCay {name: 'ST25'})-[:THUOC_LOAI]->(c:LoaiCay {name: 'Lúa'})-[:BI_TAN_CONG_BOI]->(s:SauBenh {name: 'Bệnh đạo ôn'})<-[:DIEU_TRI_BANG]-(t:ThuocBVTV) RETURN t.name AS Thuoc
+
+## Câu 82 (3-hop)
+- **Câu hỏi:** Truy vấn chuỗi phân loại thực vật đầy đủ từ giống Lúa ST25 đến Họ, Bộ và Giới thực vật?
+- **Đáp án:** Lúa, Poaceae, Poales, Plantae
+- **Cypher Query:** MATCH (g:GiongCay {name: 'ST25'})-[:THUOC_LOAI]->(c:LoaiCay)-[:THUOC_HO]->(h:HoThucVat)-[:THUOC_BO]->(b:Bo)-[:THUOC_GIOI]->(gioi:Gioi) RETURN c.name, h.name, b.name, gioi.name
+
+## Câu 83 (3-hop)
+- **Câu hỏi:** Tìm các loại thuốc BVTV dùng để khống chế dịch hại tấn công các giống lúa xuất xứ từ Sóc Trăng?
+- **Đáp án:** Amistatop 325SC, Tillsuper 300EC, Chess 50WG
+- **Cypher Query:** MATCH (d:DiaDanh {name: 'Sóc Trăng, Việt Nam'})<-[:CO_XUAT_XU_TU]-(g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay)-[:BI_TAN_CONG_BOI]->(s:SauBenh)<-[:DIEU_TRI_BANG]-(t:ThuocBVTV) RETURN DISTINCT t.name AS Thuoc
+
+## Câu 84 (3-hop)
+- **Câu hỏi:** Loại thuốc BVTV nào dùng để điều trị Bệnh vàng lá gân xanh (Greening) gây hại cho loài Bưởi của giống bưởi Da xanh xuất xứ Bến Tre?
+- **Đáp án:** Khống chế Rầy chổng cánh (Oshin 20WP), Thuốc sinh học bồi bổ cây
+- **Cypher Query:** MATCH (d:DiaDanh {name: 'Bến Tre, Việt Nam'})<-[:CO_XUAT_XU_TU]-(g:GiongCay {name: 'Bưởi da xanh'})-[:THUOC_LOAI]->(c:LoaiCay)-[:BI_TAN_CONG_BOI]->(s:SauBenh {name: 'Bệnh vàng lá gân xanh (Greening)'})<-[:DIEU_TRI_BANG]-(t:ThuocBVTV) RETURN t.name AS Thuoc
+
+## Câu 85 (3-hop)
+- **Câu hỏi:** Xác định Họ thực vật và các loại thuốc BVTV phòng trị Bệnh xì mủ thối thân cho loài Sầu riêng của giống sầu riêng Ri6?
+- **Đáp án:** Malvaceae, Copper Oxychloride (Coc 85), Ridomil Gold 68WG
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Sầu riêng Ri6'})-[:THUOC_LOAI]->(c:LoaiCay)-[:THUOC_HO]->(h:HoThucVat), (c)-[:BI_TAN_CONG_BOI]->(s:SauBenh {name: 'Bệnh xì mủ thối thân (Phytophthora)'})<-[:DIEU_TRI_BANG]-(t:ThuocBVTV) RETURN h.name AS Ho, t.name AS Thuoc
+
+## Câu 86 (3-hop)
+- **Câu hỏi:** Liệt kê chuỗi liên kết từ Tác giả Hồ Quang Cua đến các loại sâu bệnh tấn công loài cây của các giống do ông chọn tạo?
+- **Đáp án:** Rầy nâu, Bệnh đạo ôn, Bệnh bạc lá
+- **Cypher Query:** MATCH (t:TacGiaDonVi {name: 'Hồ Quang Cua và cộng sự'})<-[:CHON_TAO_BOI]-(g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay)-[:BI_TAN_CONG_BOI]->(s:SauBenh) RETURN DISTINCT s.name AS SauBenh
+
+## Câu 87 (3-hop)
+- **Câu hỏi:** Tìm các giống cây cùng loài với Bưởi Da xanh (xuất xứ Bến Tre) và Họ thực vật tương ứng của chúng?
+- **Đáp án:** Bưởi Năm Roi, Bưởi Luận Văn, Bưởi Diễn, Rutaceae
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Bưởi da xanh'})-[:THUOC_LOAI]->(c:LoaiCay)<-[:THUOC_LOAI]-(g2:GiongCay), (c)-[:THUOC_HO]->(h:HoThucVat) RETURN DISTINCT g2.name AS GiongCungLoai, h.name AS Ho
+
+## Câu 88 (3-hop)
+- **Câu hỏi:** Tìm tất cả các loại thuốc BVTV được dùng để chữa bệnh cho các loài cây ăn quả thuộc Họ Rutaceae?
+- **Đáp án:** Copper Oxychloride (Coc 85), Oshin 20WP, Anvil 5SC
+- **Cypher Query:** MATCH (h:HoThucVat {name: 'Rutaceae'})<-[:THUOC_HO]-(c:LoaiCay)-[:BI_TAN_CONG_BOI]->(s:SauBenh)<-[:DIEU_TRI_BANG]-(t:ThuocBVTV) RETURN DISTINCT t.name AS Thuoc
+
+## Câu 89 (3-hop)
+- **Câu hỏi:** Xác định Họ thực vật, loài cây và các loại sâu bệnh tấn công giống Chuối Ngự (xuất xứ Nam Lý, Ninh Bình)?
+- **Đáp án:** Musaceae, Chuối, Bệnh chùọt đọt, Bệnh tuyến trùng rễ
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Chuối ngự'})-[:THUOC_LOAI]->(c:LoaiCay)-[:THUOC_HO]->(h:HoThucVat), (c)-[:BI_TAN_CONG_BOI]->(s:SauBenh) RETURN c.name AS Loai, h.name AS Ho, s.name AS SauBenh
+
+## Câu 90 (3-hop)
+- **Câu hỏi:** Những giống cây trồng nào có cùng nguồn gốc xuất xứ Thái Lan với Dừa dứa và thuộc loài cây nào?
+- **Đáp án:** Chuối xiêm (Chuối), Mít ruột đỏ (Mít), Bưởi Ruby (Bưởi)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Dừa dứa'})-[:CO_XUAT_XU_TU]->(d:DiaDanh {name: 'Thái Lan'})<-[:CO_XUAT_XU_TU]-(g2:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay) RETURN g2.name AS Giong, c.name AS Loai
+
+## Câu 91 (3-hop)
+- **Câu hỏi:** Truy vấn các loại thuốc BVTV phòng trị dịch hại cho các giống xoài (như Xoài Cát Hòa Lộc) thuộc Họ Anacardiaceae?
+- **Đáp án:** Antracol 70WP, Amistatop 325SC
+- **Cypher Query:** MATCH (h:HoThucVat {name: 'Anacardiaceae'})<-[:THUOC_HO]-(c:LoaiCay)<-[:THUOC_LOAI]-(g:GiongCay {name: 'Xoài cát Hòa Lộc'}), (c)-[:BI_TAN_CONG_BOI]->(s:SauBenh)<-[:DIEU_TRI_BANG]-(t:ThuocBVTV) RETURN DISTINCT t.name AS Thuoc
+
+## Câu 92 (3-hop)
+- **Câu hỏi:** Liệt kê chuỗi phân loại 4 cấp từ giống Khoai tây Jelly (nhập nội từ Đức) đến loài, Họ và Bộ?
+- **Đáp án:** Khoai tây, Solanaceae, Solanales
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Khoai tây Jelly'})-[:THUOC_LOAI]->(c:LoaiCay)-[:THUOC_HO]->(h:HoThucVat)-[:THUOC_BO]->(b:Bo) RETURN c.name, h.name, b.name
+
+## Câu 93 (3-hop)
+- **Câu hỏi:** Tìm các loại thuốc BVTV được khuyên dùng để xử lý dịch hại gây bệnh trên các cây lương thực thuộc Họ Poaceae?
+- **Đáp án:** Tillsuper 300EC, Amistatop 325SC, Chess 50WG
+- **Cypher Query:** MATCH (h:HoThucVat {name: 'Poaceae'})<-[:THUOC_HO]-(c:LoaiCay)-[:BI_TAN_CONG_BOI]->(s:SauBenh)<-[:DIEU_TRI_BANG]-(t:ThuocBVTV) RETURN DISTINCT t.name AS Thuoc
+
+## Câu 94 (3-hop)
+- **Câu hỏi:** Xác định xuất xứ địa danh, loài cây và các sâu bệnh đe dọa giống Mít Không hạt?
+- **Đáp án:** Cần Thơ, Việt Nam, Mít, Bệnh thối ruột mít, Rệp sáp hại mít
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Mít không hạt'})-[:CO_XUAT_XU_TU]->(d:DiaDanh), (g)-[:THUOC_LOAI]->(c:LoaiCay)-[:BI_TAN_CONG_BOI]->(s:SauBenh) RETURN d.name AS XuatXu, c.name AS Loai, s.name AS SauBenh
+
+## Câu 95 (3-hop)
+- **Câu hỏi:** Liệt kê các giống cây do Viện Cây ăn quả miền Nam chọn tạo và chuỗi các bệnh hại chính đe dọa các giống này?
+- **Đáp án:** Thanh long LĐ1, Bệnh đốm trắng (đốm tắc kè), Bệnh thối cành
+- **Cypher Query:** MATCH (t:TacGiaDonVi {name: 'Viện Cây ăn quả miền Nam'})<-[:CHON_TAO_BOI]-(g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay)-[:BI_TAN_CONG_BOI]->(s:SauBenh) RETURN g.name AS Giong, s.name AS SauBenh
+
+## Câu 96 (3-hop)
+- **Câu hỏi:** Truy vấn các loại thuốc BVTV phòng trị bệnh đốm trắng đe dọa cây Thanh long (loài của giống Thanh long LĐ1)?
+- **Đáp án:** Copper Oxychloride (Coc 85), Anvil 5SC
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Thanh long LĐ1'})-[:THUOC_LOAI]->(c:LoaiCay {name: 'Thanh long'})-[:BI_TAN_CONG_BOI]->(s:SauBenh {name: 'Bệnh đốm trắng (đốm tắc kè)'})<-[:DIEU_TRI_BANG]-(t:ThuocBVTV) RETURN t.name AS Thuoc
+
+## Câu 97 (3-hop)
+- **Câu hỏi:** Tìm các giống cây cùng xuất xứ Vĩnh Long với Bưởi Năm Roi và Họ thực vật tương ứng của từng loài?
+- **Đáp án:** Sầu riêng Ri6 (Malvaceae), Cam Sành Tam Bình (Rutaceae)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Bưởi Năm Roi'})-[:CO_XUAT_XU_TU]->(d:DiaDanh {name: 'Vĩnh Long, Việt Nam'})<-[:CO_XUAT_XU_TU]-(g2:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay)-[:THUOC_HO]->(h:HoThucVat) RETURN g2.name AS Giong, c.name AS Loai, h.name AS Ho
+
+## Câu 98 (3-hop)
+- **Câu hỏi:** Truy vấn các giống đậu (thuộc Họ Fabaceae) và các loại sâu bệnh hại đe dọa loài Đậu tương?
+- **Đáp án:** Đậu tương DT84, Sâu cuốn lá đậu tương, Bệnh gỉ sắt đậu tương
+- **Cypher Query:** MATCH (h:HoThucVat {name: 'Fabaceae'})<-[:THUOC_HO]-(c:LoaiCay {name: 'Đậu tương'})<-[:THUOC_LOAI]-(g:GiongCay), (c)-[:BI_TAN_CONG_BOI]->(s:SauBenh) RETURN g.name AS Giong, s.name AS SauBenh
+
+## Câu 99 (3-hop)
+- **Câu hỏi:** Tìm tất cả các loại thuốc BVTV phòng trị sâu bệnh cho các cây ăn quả đặc sản có nguồn gốc xuất xứ từ Trà Vinh?
+- **Đáp án:** Copper Oxychloride (Coc 85), Trichoderma
+- **Cypher Query:** MATCH (d:DiaDanh {name: 'Trà Vinh, Việt Nam'})<-[:CO_XUAT_XU_TU]-(g:GiongCay)-[:THUOC_LOAI]->(c:LoaiCay)-[:BI_TAN_CONG_BOI]->(s:SauBenh)<-[:DIEU_TRI_BANG]-(t:ThuocBVTV) RETURN DISTINCT t.name AS Thuoc
+
+## Câu 100 (3-hop)
+- **Câu hỏi:** Truy vấn toàn bộ hệ thống phân loại học và các biện pháp bảo vệ thực vật cho loài Cây chè (Camellia sinensis)?
+- **Đáp án:** Theaceae, Rầy xanh, Bọ xít muỗi, Oshin 20WP
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Chè'})-[:THUOC_HO]->(h:HoThucVat), (c)-[:BI_TAN_CONG_BOI]->(s:SauBenh)<-[:DIEU_TRI_BANG]-(t:ThuocBVTV) RETURN h.name AS Ho, s.name AS SauBenh, t.name AS Thuoc
+
+## Câu 101 (2-hop)
+- **Câu hỏi:** So sánh nhu cầu nước tưới giữa giống Lúa ST25 và Chuối Ngự trong giai đoạn kiến thiết cơ bản?
+- **Đáp án:** Thông tin so sánh lượng nước của Lúa ST25 và Chuối Ngự (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Lúa ST25'})-[:YEU_CAU_NUOC {giai_doan: 'kiến thiết cơ bản'}]->(n1), (g2:GiongCay {name: 'Chuối Ngự'})-[:YEU_CAU_NUOC {giai_doan: 'kiến thiết cơ bản'}]->(n2) RETURN n1.luong_nuoc, n2.luong_nuoc
+
+## Câu 102 (2-hop)
+- **Câu hỏi:** Giai đoạn sinh trưởng nào của loài Dừa (như giống Dừa xiêm lùn) cần áp dụng kỹ thuật phủ màng nông nghiệp?
+- **Đáp án:** Giai đoạn áp dụng phủ màng nông nghiệp cho loài Dừa (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Dừa xiêm lùn'})-[:THUOC_LOAI]->(c:LoaiCay)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'phủ màng nông nghiệp'}) RETURN k.giai_doan
+
+## Câu 103 (1-hop)
+- **Câu hỏi:** Giống Sầu riêng Musang King thích hợp gieo trồng vào những thời vụ nào trong năm?
+- **Đáp án:** Thời vụ thích hợp cho Sầu riêng Musang King (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Sầu riêng Musang King'})-[:THICH_HOP_THOI_VU]->(t:ThoiVu) RETURN t.name
+
+## Câu 104 (2-hop)
+- **Câu hỏi:** Giống Cam sành và Khoai lang Hoàng Long có cùng yêu cầu về kỹ thuật xử lý ra hoa hay không?
+- **Đáp án:** Đáp án xác nhận có/không cùng yêu cầu kỹ thuật (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Cam sành'})-[:CAN_KY_THUAT]->(k:KyThuat {name: 'xử lý ra hoa'})<-[:CAN_KY_THUAT]-(g2:GiongCay {name: 'Khoai lang Hoàng Long'}) RETURN k
+
+## Câu 105 (3-hop)
+- **Câu hỏi:** Những giống cây trồng nào xuất xứ từ Gia Lai thuộc loài Lúa cần áp dụng bón thúc vào giai đoạn ra hoa?
+- **Đáp án:** Danh sách các giống Lúa từ Gia Lai cần áp dụng bón thúc (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Gia Lai'}), (g)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Lúa'})-[:AP_DUNG_KY_THUAT {giai_doan: 'ra hoa'}]->(:KyThuat {name: 'bón thúc'}) RETURN g.name
+
+## Câu 106 (1-hop)
+- **Câu hỏi:** Lượng phân bón cơ bản cần thiết cho Lúa OM5451 trong giai đoạn cây con là bao nhiêu?
+- **Đáp án:** Lượng phân bón cho Lúa OM5451 giai đoạn cây con (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Lúa OM5451'})-[:YEU_CAU_PHAN_BON]->(p:PhanBon {giai_doan: 'cây con'}) RETURN p.luong_bon
+
+## Câu 107 (1-hop)
+- **Câu hỏi:** Mật độ trồng khuyến cáo cho giống Lạc L23 là bao nhiêu?
+- **Đáp án:** Mật độ trồng tiêu chuẩn của Lạc L23 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Lạc L23'})-[:CO_MAT_DO_TRONG]->(m:MatDo) RETURN m.gia_tri
+
+## Câu 108 (2-hop)
+- **Câu hỏi:** Giống Thanh long LĐ1 và Cà phê TR4 có cùng yêu cầu về kỹ thuật bón lót hay không?
+- **Đáp án:** Đáp án xác nhận có/không cùng yêu cầu kỹ thuật (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Thanh long LĐ1'})-[:CAN_KY_THUAT]->(k:KyThuat {name: 'bón lót'})<-[:CAN_KY_THUAT]-(g2:GiongCay {name: 'Cà phê TR4'}) RETURN k
+
+## Câu 109 (3-hop)
+- **Câu hỏi:** Để chuẩn bị đất trồng cho các giống Cà phê xuất xứ từ Tiền Giang, kỹ thuật ngâm ủ hạt giống cần thực hiện với tiêu chuẩn như thế nào?
+- **Đáp án:** Tiêu chuẩn thực hiện ngâm ủ hạt giống cho Cà phê tại Tiền Giang (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Tiền Giang'}), (g)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Cà phê'})-[:CAN_KY_THUAT]->(k:KyThuat {name: 'ngâm ủ hạt giống'}) RETURN k.tieu_chuan
+
+## Câu 110 (1-hop)
+- **Câu hỏi:** Giống Sầu riêng Musang King thích hợp gieo trồng vào những thời vụ nào trong năm?
+- **Đáp án:** Thời vụ thích hợp cho Sầu riêng Musang King (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Sầu riêng Musang King'})-[:THICH_HOP_THOI_VU]->(t:ThoiVu) RETURN t.name
+
+## Câu 111 (3-hop)
+- **Câu hỏi:** Những giống cây trồng nào xuất xứ từ Cần Thơ thuộc loài Khoai tây cần áp dụng siết nước vào giai đoạn đẻ nhánh?
+- **Đáp án:** Danh sách các giống Khoai tây từ Cần Thơ cần áp dụng siết nước (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Cần Thơ'}), (g)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Khoai tây'})-[:AP_DUNG_KY_THUAT {giai_doan: 'đẻ nhánh'}]->(:KyThuat {name: 'siết nước'}) RETURN g.name
+
+## Câu 112 (1-hop)
+- **Câu hỏi:** Mật độ trồng khuyến cáo cho giống Xoài Cát Hòa Lộc là bao nhiêu?
+- **Đáp án:** Mật độ trồng tiêu chuẩn của Xoài Cát Hòa Lộc (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Xoài Cát Hòa Lộc'})-[:CO_MAT_DO_TRONG]->(m:MatDo) RETURN m.gia_tri
+
+## Câu 113 (2-hop)
+- **Câu hỏi:** Kỹ thuật xử lý ra hoa thường được khuyến cáo áp dụng cho các giống cây thuộc loài Sầu riêng ở mật độ trồng bao nhiêu?
+- **Đáp án:** Mật độ trồng liên quan đến kỹ thuật xử lý ra hoa cho Sầu riêng (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Sầu riêng'})<-[:THUOC_LOAI]-(g:GiongCay)-[:CO_MAT_DO_TRONG]->(m:MatDo), (c)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'xử lý ra hoa'}) RETURN m.gia_tri
+
+## Câu 114 (1-hop)
+- **Câu hỏi:** Độ pH đất lý tưởng để trồng Dừa xiêm lùn phát triển tốt nhất nằm trong khoảng nào?
+- **Đáp án:** Khoảng pH lý tưởng cho Dừa xiêm lùn (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Dừa xiêm lùn'})-[:PHU_HOP_PH_DAT]->(p:ChiSoPH) RETURN p.khoang_gia_tri
+
+## Câu 115 (3-hop)
+- **Câu hỏi:** Để chuẩn bị đất trồng cho các giống Lúa xuất xứ từ Tiền Giang, kỹ thuật cắt tỉa tạo tán cần thực hiện với tiêu chuẩn như thế nào?
+- **Đáp án:** Tiêu chuẩn thực hiện cắt tỉa tạo tán cho Lúa tại Tiền Giang (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Tiền Giang'}), (g)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Lúa'})-[:CAN_KY_THUAT]->(k:KyThuat {name: 'cắt tỉa tạo tán'}) RETURN k.tieu_chuan
+
+## Câu 116 (3-hop)
+- **Câu hỏi:** Biện pháp siết nước thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Bến Tre thuộc họ thực vật nào?
+- **Đáp án:** Họ thực vật của giống từ Bến Tre áp dụng siết nước (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Bến Tre'}), (g)-[:THUOC_LOAI]->(c)-[:THUOC_HO]->(h:HoThucVat), (c)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'siết nước'}) RETURN h.name
+
+## Câu 117 (3-hop)
+- **Câu hỏi:** Biện pháp tưới nhỏ giọt thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Cần Thơ thuộc họ thực vật nào?
+- **Đáp án:** Họ thực vật của giống từ Cần Thơ áp dụng tưới nhỏ giọt (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Cần Thơ'}), (g)-[:THUOC_LOAI]->(c)-[:THUOC_HO]->(h:HoThucVat), (c)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'tưới nhỏ giọt'}) RETURN h.name
+
+## Câu 118 (1-hop)
+- **Câu hỏi:** Giai đoạn đẻ nhánh của giống Chuối Ngự cần chú ý áp dụng kỹ thuật gì?
+- **Đáp án:** Kỹ thuật áp dụng cho Chuối Ngự giai đoạn đẻ nhánh (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Chuối Ngự'})-[:CAN_KY_THUAT {giai_doan: 'đẻ nhánh'}]->(k:KyThuat) RETURN k.name
+
+## Câu 119 (2-hop)
+- **Câu hỏi:** Giống Cam sành và Khoai tây KT10 có cùng yêu cầu về kỹ thuật tỉa trái non hay không?
+- **Đáp án:** Đáp án xác nhận có/không cùng yêu cầu kỹ thuật (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Cam sành'})-[:CAN_KY_THUAT]->(k:KyThuat {name: 'tỉa trái non'})<-[:CAN_KY_THUAT]-(g2:GiongCay {name: 'Khoai tây KT10'}) RETURN k
+
+## Câu 120 (1-hop)
+- **Câu hỏi:** Mật độ trồng khuyến cáo cho giống Sầu riêng Ri6 là bao nhiêu?
+- **Đáp án:** Mật độ trồng tiêu chuẩn của Sầu riêng Ri6 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Sầu riêng Ri6'})-[:CO_MAT_DO_TRONG]->(m:MatDo) RETURN m.gia_tri
+
+## Câu 121 (3-hop)
+- **Câu hỏi:** Biện pháp cày ải thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Vĩnh Long thuộc họ thực vật nào?
+- **Đáp án:** Họ thực vật của giống từ Vĩnh Long áp dụng cày ải (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Vĩnh Long'}), (g)-[:THUOC_LOAI]->(c)-[:THUOC_HO]->(h:HoThucVat), (c)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'cày ải'}) RETURN h.name
+
+## Câu 122 (1-hop)
+- **Câu hỏi:** Lượng phân bón cơ bản cần thiết cho Bưởi Da xanh trong giai đoạn thu hoạch là bao nhiêu?
+- **Đáp án:** Lượng phân bón cho Bưởi Da xanh giai đoạn thu hoạch (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Bưởi Da xanh'})-[:YEU_CAU_PHAN_BON]->(p:PhanBon {giai_doan: 'thu hoạch'}) RETURN p.luong_bon
+
+## Câu 123 (2-hop)
+- **Câu hỏi:** Giống Thanh long LĐ1 và Cà phê TR4 có cùng yêu cầu về kỹ thuật cắt tỉa tạo tán hay không?
+- **Đáp án:** Đáp án xác nhận có/không cùng yêu cầu kỹ thuật (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Thanh long LĐ1'})-[:CAN_KY_THUAT]->(k:KyThuat {name: 'cắt tỉa tạo tán'})<-[:CAN_KY_THUAT]-(g2:GiongCay {name: 'Cà phê TR4'}) RETURN k
+
+## Câu 124 (2-hop)
+- **Câu hỏi:** Kỹ thuật bón lót thường được khuyến cáo áp dụng cho các giống cây thuộc loài Xoài ở mật độ trồng bao nhiêu?
+- **Đáp án:** Mật độ trồng liên quan đến kỹ thuật bón lót cho Xoài (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Xoài'})<-[:THUOC_LOAI]-(g:GiongCay)-[:CO_MAT_DO_TRONG]->(m:MatDo), (c)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'bón lót'}) RETURN m.gia_tri
+
+## Câu 125 (1-hop)
+- **Câu hỏi:** Giống Cam sành thích hợp gieo trồng vào những thời vụ nào trong năm?
+- **Đáp án:** Thời vụ thích hợp cho Cam sành (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Cam sành'})-[:THICH_HOP_THOI_VU]->(t:ThoiVu) RETURN t.name
+
+## Câu 126 (2-hop)
+- **Câu hỏi:** So sánh nhu cầu nước tưới giữa giống Bưởi Da xanh và Cam sành trong giai đoạn làm đòng?
+- **Đáp án:** Thông tin so sánh lượng nước của Bưởi Da xanh và Cam sành (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Bưởi Da xanh'})-[:YEU_CAU_NUOC {giai_doan: 'làm đòng'}]->(n1), (g2:GiongCay {name: 'Cam sành'})-[:YEU_CAU_NUOC {giai_doan: 'làm đòng'}]->(n2) RETURN n1.luong_nuoc, n2.luong_nuoc
+
+## Câu 127 (1-hop)
+- **Câu hỏi:** Độ pH đất lý tưởng để trồng Lúa OM5451 phát triển tốt nhất nằm trong khoảng nào?
+- **Đáp án:** Khoảng pH lý tưởng cho Lúa OM5451 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Lúa OM5451'})-[:PHU_HOP_PH_DAT]->(p:ChiSoPH) RETURN p.khoang_gia_tri
+
+## Câu 128 (1-hop)
+- **Câu hỏi:** Mật độ trồng khuyến cáo cho giống Bưởi Da xanh là bao nhiêu?
+- **Đáp án:** Mật độ trồng tiêu chuẩn của Bưởi Da xanh (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Bưởi Da xanh'})-[:CO_MAT_DO_TRONG]->(m:MatDo) RETURN m.gia_tri
+
+## Câu 129 (1-hop)
+- **Câu hỏi:** Lượng phân bón cơ bản cần thiết cho Cà phê TR4 trong giai đoạn đẻ nhánh là bao nhiêu?
+- **Đáp án:** Lượng phân bón cho Cà phê TR4 giai đoạn đẻ nhánh (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Cà phê TR4'})-[:YEU_CAU_PHAN_BON]->(p:PhanBon {giai_doan: 'đẻ nhánh'}) RETURN p.luong_bon
+
+## Câu 130 (3-hop)
+- **Câu hỏi:** Biện pháp xử lý ra hoa thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Vĩnh Long thuộc họ thực vật nào?
+- **Đáp án:** Họ thực vật của giống từ Vĩnh Long áp dụng xử lý ra hoa (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Vĩnh Long'}), (g)-[:THUOC_LOAI]->(c)-[:THUOC_HO]->(h:HoThucVat), (c)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'xử lý ra hoa'}) RETURN h.name
+
+## Câu 131 (1-hop)
+- **Câu hỏi:** Giai đoạn thu hoạch của giống Thanh long LĐ1 cần chú ý áp dụng kỹ thuật gì?
+- **Đáp án:** Kỹ thuật áp dụng cho Thanh long LĐ1 giai đoạn thu hoạch (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Thanh long LĐ1'})-[:CAN_KY_THUAT {giai_doan: 'thu hoạch'}]->(k:KyThuat) RETURN k.name
+
+## Câu 132 (1-hop)
+- **Câu hỏi:** Độ pH đất lý tưởng để trồng Sầu riêng Musang King phát triển tốt nhất nằm trong khoảng nào?
+- **Đáp án:** Khoảng pH lý tưởng cho Sầu riêng Musang King (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Sầu riêng Musang King'})-[:PHU_HOP_PH_DAT]->(p:ChiSoPH) RETURN p.khoang_gia_tri
+
+## Câu 133 (1-hop)
+- **Câu hỏi:** Giai đoạn đậu quả của giống Dừa xiêm lùn cần chú ý áp dụng kỹ thuật gì?
+- **Đáp án:** Kỹ thuật áp dụng cho Dừa xiêm lùn giai đoạn đậu quả (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Dừa xiêm lùn'})-[:CAN_KY_THUAT {giai_doan: 'đậu quả'}]->(k:KyThuat) RETURN k.name
+
+## Câu 134 (1-hop)
+- **Câu hỏi:** Mật độ trồng khuyến cáo cho giống Sầu riêng Musang King là bao nhiêu?
+- **Đáp án:** Mật độ trồng tiêu chuẩn của Sầu riêng Musang King (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Sầu riêng Musang King'})-[:CO_MAT_DO_TRONG]->(m:MatDo) RETURN m.gia_tri
+
+## Câu 135 (2-hop)
+- **Câu hỏi:** Giai đoạn sinh trưởng nào của loài Sầu riêng (như giống Sầu riêng Musang King) cần áp dụng kỹ thuật tỉa trái non?
+- **Đáp án:** Giai đoạn áp dụng tỉa trái non cho loài Sầu riêng (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Sầu riêng Musang King'})-[:THUOC_LOAI]->(c:LoaiCay)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'tỉa trái non'}) RETURN k.giai_doan
+
+## Câu 136 (1-hop)
+- **Câu hỏi:** Giống Lúa ST25 thích hợp gieo trồng vào những thời vụ nào trong năm?
+- **Đáp án:** Thời vụ thích hợp cho Lúa ST25 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Lúa ST25'})-[:THICH_HOP_THOI_VU]->(t:ThoiVu) RETURN t.name
+
+## Câu 137 (1-hop)
+- **Câu hỏi:** Giai đoạn đẻ nhánh của giống Khoai lang Hoàng Long cần chú ý áp dụng kỹ thuật gì?
+- **Đáp án:** Kỹ thuật áp dụng cho Khoai lang Hoàng Long giai đoạn đẻ nhánh (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Khoai lang Hoàng Long'})-[:CAN_KY_THUAT {giai_doan: 'đẻ nhánh'}]->(k:KyThuat) RETURN k.name
+
+## Câu 138 (2-hop)
+- **Câu hỏi:** Giai đoạn sinh trưởng nào của loài Sầu riêng (như giống Sầu riêng Musang King) cần áp dụng kỹ thuật lên liếp?
+- **Đáp án:** Giai đoạn áp dụng lên liếp cho loài Sầu riêng (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Sầu riêng Musang King'})-[:THUOC_LOAI]->(c:LoaiCay)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'lên liếp'}) RETURN k.giai_doan
+
+## Câu 139 (2-hop)
+- **Câu hỏi:** Giai đoạn sinh trưởng nào của loài Xoài (như giống Xoài Cát Hòa Lộc) cần áp dụng kỹ thuật bao trái?
+- **Đáp án:** Giai đoạn áp dụng bao trái cho loài Xoài (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Xoài Cát Hòa Lộc'})-[:THUOC_LOAI]->(c:LoaiCay)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'bao trái'}) RETURN k.giai_doan
+
+## Câu 140 (2-hop)
+- **Câu hỏi:** Giống Dừa xiêm lùn và Lúa OM5451 có cùng yêu cầu về kỹ thuật bón lót hay không?
+- **Đáp án:** Đáp án xác nhận có/không cùng yêu cầu kỹ thuật (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Dừa xiêm lùn'})-[:CAN_KY_THUAT]->(k:KyThuat {name: 'bón lót'})<-[:CAN_KY_THUAT]-(g2:GiongCay {name: 'Lúa OM5451'}) RETURN k
+
+## Câu 141 (3-hop)
+- **Câu hỏi:** Biện pháp tưới nhỏ giọt thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Tiền Giang thuộc họ thực vật nào?
+- **Đáp án:** Họ thực vật của giống từ Tiền Giang áp dụng tưới nhỏ giọt (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Tiền Giang'}), (g)-[:THUOC_LOAI]->(c)-[:THUOC_HO]->(h:HoThucVat), (c)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'tưới nhỏ giọt'}) RETURN h.name
+
+## Câu 142 (1-hop)
+- **Câu hỏi:** Giống Khoai tây KT10 thích hợp gieo trồng vào những thời vụ nào trong năm?
+- **Đáp án:** Thời vụ thích hợp cho Khoai tây KT10 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Khoai tây KT10'})-[:THICH_HOP_THOI_VU]->(t:ThoiVu) RETURN t.name
+
+## Câu 143 (3-hop)
+- **Câu hỏi:** Biện pháp lên liếp thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Bến Tre thuộc họ thực vật nào?
+- **Đáp án:** Họ thực vật của giống từ Bến Tre áp dụng lên liếp (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Bến Tre'}), (g)-[:THUOC_LOAI]->(c)-[:THUOC_HO]->(h:HoThucVat), (c)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'lên liếp'}) RETURN h.name
+
+## Câu 144 (3-hop)
+- **Câu hỏi:** Để chuẩn bị đất trồng cho các giống Lạc xuất xứ từ Bến Tre, kỹ thuật cắt tỉa tạo tán cần thực hiện với tiêu chuẩn như thế nào?
+- **Đáp án:** Tiêu chuẩn thực hiện cắt tỉa tạo tán cho Lạc tại Bến Tre (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Bến Tre'}), (g)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Lạc'})-[:CAN_KY_THUAT]->(k:KyThuat {name: 'cắt tỉa tạo tán'}) RETURN k.tieu_chuan
+
+## Câu 145 (1-hop)
+- **Câu hỏi:** Lượng phân bón cơ bản cần thiết cho Khoai lang Hoàng Long trong giai đoạn làm đòng là bao nhiêu?
+- **Đáp án:** Lượng phân bón cho Khoai lang Hoàng Long giai đoạn làm đòng (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Khoai lang Hoàng Long'})-[:YEU_CAU_PHAN_BON]->(p:PhanBon {giai_doan: 'làm đòng'}) RETURN p.luong_bon
+
+## Câu 146 (3-hop)
+- **Câu hỏi:** Những giống cây trồng nào xuất xứ từ Sóc Trăng thuộc loài Sầu riêng cần áp dụng bao trái vào giai đoạn đậu quả?
+- **Đáp án:** Danh sách các giống Sầu riêng từ Sóc Trăng cần áp dụng bao trái (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Sóc Trăng'}), (g)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Sầu riêng'})-[:AP_DUNG_KY_THUAT {giai_doan: 'đậu quả'}]->(:KyThuat {name: 'bao trái'}) RETURN g.name
+
+## Câu 147 (3-hop)
+- **Câu hỏi:** Biện pháp lên liếp thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Hà Nam thuộc họ thực vật nào?
+- **Đáp án:** Họ thực vật của giống từ Hà Nam áp dụng lên liếp (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Hà Nam'}), (g)-[:THUOC_LOAI]->(c)-[:THUOC_HO]->(h:HoThucVat), (c)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'lên liếp'}) RETURN h.name
+
+## Câu 148 (3-hop)
+- **Câu hỏi:** Để chuẩn bị đất trồng cho các giống Lúa xuất xứ từ Cần Thơ, kỹ thuật xử lý ra hoa cần thực hiện với tiêu chuẩn như thế nào?
+- **Đáp án:** Tiêu chuẩn thực hiện xử lý ra hoa cho Lúa tại Cần Thơ (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Cần Thơ'}), (g)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Lúa'})-[:CAN_KY_THUAT]->(k:KyThuat {name: 'xử lý ra hoa'}) RETURN k.tieu_chuan
+
+## Câu 149 (1-hop)
+- **Câu hỏi:** Độ pH đất lý tưởng để trồng Lúa ST25 phát triển tốt nhất nằm trong khoảng nào?
+- **Đáp án:** Khoảng pH lý tưởng cho Lúa ST25 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Lúa ST25'})-[:PHU_HOP_PH_DAT]->(p:ChiSoPH) RETURN p.khoang_gia_tri
+
+## Câu 150 (1-hop)
+- **Câu hỏi:** Giai đoạn cây con của giống Cà phê TR4 cần chú ý áp dụng kỹ thuật gì?
+- **Đáp án:** Kỹ thuật áp dụng cho Cà phê TR4 giai đoạn cây con (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Cà phê TR4'})-[:CAN_KY_THUAT {giai_doan: 'cây con'}]->(k:KyThuat) RETURN k.name
+
+## Câu 151 (1-hop)
+- **Câu hỏi:** Giống Sầu riêng Ri6 thích hợp gieo trồng vào những thời vụ nào trong năm?
+- **Đáp án:** Thời vụ thích hợp cho Sầu riêng Ri6 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Sầu riêng Ri6'})-[:THICH_HOP_THOI_VU]->(t:ThoiVu) RETURN t.name
+
+## Câu 152 (1-hop)
+- **Câu hỏi:** Mật độ trồng khuyến cáo cho giống Cà phê TR4 là bao nhiêu?
+- **Đáp án:** Mật độ trồng tiêu chuẩn của Cà phê TR4 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Cà phê TR4'})-[:CO_MAT_DO_TRONG]->(m:MatDo) RETURN m.gia_tri
+
+## Câu 153 (1-hop)
+- **Câu hỏi:** Giống Cà phê TR4 thích hợp gieo trồng vào những thời vụ nào trong năm?
+- **Đáp án:** Thời vụ thích hợp cho Cà phê TR4 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Cà phê TR4'})-[:THICH_HOP_THOI_VU]->(t:ThoiVu) RETURN t.name
+
+## Câu 154 (2-hop)
+- **Câu hỏi:** Giống Xoài Cát Hòa Lộc và Sầu riêng Ri6 có cùng yêu cầu về kỹ thuật tưới nhỏ giọt hay không?
+- **Đáp án:** Đáp án xác nhận có/không cùng yêu cầu kỹ thuật (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Xoài Cát Hòa Lộc'})-[:CAN_KY_THUAT]->(k:KyThuat {name: 'tưới nhỏ giọt'})<-[:CAN_KY_THUAT]-(g2:GiongCay {name: 'Sầu riêng Ri6'}) RETURN k
+
+## Câu 155 (1-hop)
+- **Câu hỏi:** Giai đoạn đậu quả của giống Lúa OM5451 cần chú ý áp dụng kỹ thuật gì?
+- **Đáp án:** Kỹ thuật áp dụng cho Lúa OM5451 giai đoạn đậu quả (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Lúa OM5451'})-[:CAN_KY_THUAT {giai_doan: 'đậu quả'}]->(k:KyThuat) RETURN k.name
+
+## Câu 156 (3-hop)
+- **Câu hỏi:** Những giống cây trồng nào xuất xứ từ Tiền Giang thuộc loài Bưởi cần áp dụng bón lót vào giai đoạn thu hoạch?
+- **Đáp án:** Danh sách các giống Bưởi từ Tiền Giang cần áp dụng bón lót (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Tiền Giang'}), (g)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Bưởi'})-[:AP_DUNG_KY_THUAT {giai_doan: 'thu hoạch'}]->(:KyThuat {name: 'bón lót'}) RETURN g.name
+
+## Câu 157 (1-hop)
+- **Câu hỏi:** Độ pH đất lý tưởng để trồng Xoài Cát Hòa Lộc phát triển tốt nhất nằm trong khoảng nào?
+- **Đáp án:** Khoảng pH lý tưởng cho Xoài Cát Hòa Lộc (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Xoài Cát Hòa Lộc'})-[:PHU_HOP_PH_DAT]->(p:ChiSoPH) RETURN p.khoang_gia_tri
+
+## Câu 158 (1-hop)
+- **Câu hỏi:** Giai đoạn thu hoạch của giống Lạc L23 cần chú ý áp dụng kỹ thuật gì?
+- **Đáp án:** Kỹ thuật áp dụng cho Lạc L23 giai đoạn thu hoạch (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Lạc L23'})-[:CAN_KY_THUAT {giai_doan: 'thu hoạch'}]->(k:KyThuat) RETURN k.name
+
+## Câu 159 (1-hop)
+- **Câu hỏi:** Mật độ trồng khuyến cáo cho giống Lạc L23 là bao nhiêu?
+- **Đáp án:** Mật độ trồng tiêu chuẩn của Lạc L23 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Lạc L23'})-[:CO_MAT_DO_TRONG]->(m:MatDo) RETURN m.gia_tri
+
+## Câu 160 (3-hop)
+- **Câu hỏi:** Biện pháp siết nước thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Bến Tre thuộc họ thực vật nào?
+- **Đáp án:** Họ thực vật của giống từ Bến Tre áp dụng siết nước (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Bến Tre'}), (g)-[:THUOC_LOAI]->(c)-[:THUOC_HO]->(h:HoThucVat), (c)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'siết nước'}) RETURN h.name
+
+## Câu 161 (2-hop)
+- **Câu hỏi:** So sánh nhu cầu nước tưới giữa giống Chuối Ngự và Khoai tây KT10 trong giai đoạn đẻ nhánh?
+- **Đáp án:** Thông tin so sánh lượng nước của Chuối Ngự và Khoai tây KT10 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Chuối Ngự'})-[:YEU_CAU_NUOC {giai_doan: 'đẻ nhánh'}]->(n1), (g2:GiongCay {name: 'Khoai tây KT10'})-[:YEU_CAU_NUOC {giai_doan: 'đẻ nhánh'}]->(n2) RETURN n1.luong_nuoc, n2.luong_nuoc
+
+## Câu 162 (2-hop)
+- **Câu hỏi:** Giai đoạn sinh trưởng nào của loài Lạc (như giống Lạc L23) cần áp dụng kỹ thuật siết nước?
+- **Đáp án:** Giai đoạn áp dụng siết nước cho loài Lạc (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Lạc L23'})-[:THUOC_LOAI]->(c:LoaiCay)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'siết nước'}) RETURN k.giai_doan
+
+## Câu 163 (2-hop)
+- **Câu hỏi:** So sánh nhu cầu nước tưới giữa giống Lạc L23 và Xoài Cát Hòa Lộc trong giai đoạn cây con?
+- **Đáp án:** Thông tin so sánh lượng nước của Lạc L23 và Xoài Cát Hòa Lộc (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Lạc L23'})-[:YEU_CAU_NUOC {giai_doan: 'cây con'}]->(n1), (g2:GiongCay {name: 'Xoài Cát Hòa Lộc'})-[:YEU_CAU_NUOC {giai_doan: 'cây con'}]->(n2) RETURN n1.luong_nuoc, n2.luong_nuoc
+
+## Câu 164 (2-hop)
+- **Câu hỏi:** Kỹ thuật bón thúc thường được khuyến cáo áp dụng cho các giống cây thuộc loài Chuối ở mật độ trồng bao nhiêu?
+- **Đáp án:** Mật độ trồng liên quan đến kỹ thuật bón thúc cho Chuối (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Chuối'})<-[:THUOC_LOAI]-(g:GiongCay)-[:CO_MAT_DO_TRONG]->(m:MatDo), (c)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'bón thúc'}) RETURN m.gia_tri
+
+## Câu 165 (2-hop)
+- **Câu hỏi:** Giống Bưởi Da xanh và Lúa ST25 có cùng yêu cầu về kỹ thuật bón lót hay không?
+- **Đáp án:** Đáp án xác nhận có/không cùng yêu cầu kỹ thuật (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Bưởi Da xanh'})-[:CAN_KY_THUAT]->(k:KyThuat {name: 'bón lót'})<-[:CAN_KY_THUAT]-(g2:GiongCay {name: 'Lúa ST25'}) RETURN k
+
+## Câu 166 (2-hop)
+- **Câu hỏi:** Giống Sầu riêng Ri6 và Xoài Cát Hòa Lộc có cùng yêu cầu về kỹ thuật bao trái hay không?
+- **Đáp án:** Đáp án xác nhận có/không cùng yêu cầu kỹ thuật (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Sầu riêng Ri6'})-[:CAN_KY_THUAT]->(k:KyThuat {name: 'bao trái'})<-[:CAN_KY_THUAT]-(g2:GiongCay {name: 'Xoài Cát Hòa Lộc'}) RETURN k
+
+## Câu 167 (3-hop)
+- **Câu hỏi:** Biện pháp cắt tỉa tạo tán thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Đồng Tháp thuộc họ thực vật nào?
+- **Đáp án:** Họ thực vật của giống từ Đồng Tháp áp dụng cắt tỉa tạo tán (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Đồng Tháp'}), (g)-[:THUOC_LOAI]->(c)-[:THUOC_HO]->(h:HoThucVat), (c)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'cắt tỉa tạo tán'}) RETURN h.name
+
+## Câu 168 (1-hop)
+- **Câu hỏi:** Giống Bưởi Da xanh thích hợp gieo trồng vào những thời vụ nào trong năm?
+- **Đáp án:** Thời vụ thích hợp cho Bưởi Da xanh (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Bưởi Da xanh'})-[:THICH_HOP_THOI_VU]->(t:ThoiVu) RETURN t.name
+
+## Câu 169 (3-hop)
+- **Câu hỏi:** Để chuẩn bị đất trồng cho các giống Sầu riêng xuất xứ từ Vĩnh Long, kỹ thuật bón thúc cần thực hiện với tiêu chuẩn như thế nào?
+- **Đáp án:** Tiêu chuẩn thực hiện bón thúc cho Sầu riêng tại Vĩnh Long (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Vĩnh Long'}), (g)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Sầu riêng'})-[:CAN_KY_THUAT]->(k:KyThuat {name: 'bón thúc'}) RETURN k.tieu_chuan
+
+## Câu 170 (1-hop)
+- **Câu hỏi:** Giống Xoài Cát Hòa Lộc thích hợp gieo trồng vào những thời vụ nào trong năm?
+- **Đáp án:** Thời vụ thích hợp cho Xoài Cát Hòa Lộc (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Xoài Cát Hòa Lộc'})-[:THICH_HOP_THOI_VU]->(t:ThoiVu) RETURN t.name
+
+## Câu 171 (2-hop)
+- **Câu hỏi:** So sánh nhu cầu nước tưới giữa giống Bưởi Da xanh và Thanh long LĐ1 trong giai đoạn làm đòng?
+- **Đáp án:** Thông tin so sánh lượng nước của Bưởi Da xanh và Thanh long LĐ1 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Bưởi Da xanh'})-[:YEU_CAU_NUOC {giai_doan: 'làm đòng'}]->(n1), (g2:GiongCay {name: 'Thanh long LĐ1'})-[:YEU_CAU_NUOC {giai_doan: 'làm đòng'}]->(n2) RETURN n1.luong_nuoc, n2.luong_nuoc
+
+## Câu 172 (1-hop)
+- **Câu hỏi:** Giống Khoai lang Hoàng Long thích hợp gieo trồng vào những thời vụ nào trong năm?
+- **Đáp án:** Thời vụ thích hợp cho Khoai lang Hoàng Long (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Khoai lang Hoàng Long'})-[:THICH_HOP_THOI_VU]->(t:ThoiVu) RETURN t.name
+
+## Câu 173 (1-hop)
+- **Câu hỏi:** Độ pH đất lý tưởng để trồng Dừa xiêm lùn phát triển tốt nhất nằm trong khoảng nào?
+- **Đáp án:** Khoảng pH lý tưởng cho Dừa xiêm lùn (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Dừa xiêm lùn'})-[:PHU_HOP_PH_DAT]->(p:ChiSoPH) RETURN p.khoang_gia_tri
+
+## Câu 174 (3-hop)
+- **Câu hỏi:** Biện pháp siết nước thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Đồng Tháp thuộc họ thực vật nào?
+- **Đáp án:** Họ thực vật của giống từ Đồng Tháp áp dụng siết nước (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Đồng Tháp'}), (g)-[:THUOC_LOAI]->(c)-[:THUOC_HO]->(h:HoThucVat), (c)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'siết nước'}) RETURN h.name
+
+## Câu 175 (1-hop)
+- **Câu hỏi:** Mật độ trồng khuyến cáo cho giống Lạc L23 là bao nhiêu?
+- **Đáp án:** Mật độ trồng tiêu chuẩn của Lạc L23 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Lạc L23'})-[:CO_MAT_DO_TRONG]->(m:MatDo) RETURN m.gia_tri
+
+## Câu 176 (3-hop)
+- **Câu hỏi:** Để chuẩn bị đất trồng cho các giống Chuối xuất xứ từ Hà Nam, kỹ thuật bón thúc cần thực hiện với tiêu chuẩn như thế nào?
+- **Đáp án:** Tiêu chuẩn thực hiện bón thúc cho Chuối tại Hà Nam (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Hà Nam'}), (g)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Chuối'})-[:CAN_KY_THUAT]->(k:KyThuat {name: 'bón thúc'}) RETURN k.tieu_chuan
+
+## Câu 177 (2-hop)
+- **Câu hỏi:** Giai đoạn sinh trưởng nào của loài Xoài (như giống Xoài Cát Hòa Lộc) cần áp dụng kỹ thuật phủ màng nông nghiệp?
+- **Đáp án:** Giai đoạn áp dụng phủ màng nông nghiệp cho loài Xoài (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Xoài Cát Hòa Lộc'})-[:THUOC_LOAI]->(c:LoaiCay)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'phủ màng nông nghiệp'}) RETURN k.giai_doan
+
+## Câu 178 (1-hop)
+- **Câu hỏi:** Lượng phân bón cơ bản cần thiết cho Cà phê TR4 trong giai đoạn cây con là bao nhiêu?
+- **Đáp án:** Lượng phân bón cho Cà phê TR4 giai đoạn cây con (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Cà phê TR4'})-[:YEU_CAU_PHAN_BON]->(p:PhanBon {giai_doan: 'cây con'}) RETURN p.luong_bon
+
+## Câu 179 (1-hop)
+- **Câu hỏi:** Lượng phân bón cơ bản cần thiết cho Lúa OM5451 trong giai đoạn ra hoa là bao nhiêu?
+- **Đáp án:** Lượng phân bón cho Lúa OM5451 giai đoạn ra hoa (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Lúa OM5451'})-[:YEU_CAU_PHAN_BON]->(p:PhanBon {giai_doan: 'ra hoa'}) RETURN p.luong_bon
+
+## Câu 180 (1-hop)
+- **Câu hỏi:** Mật độ trồng khuyến cáo cho giống Dừa xiêm lùn là bao nhiêu?
+- **Đáp án:** Mật độ trồng tiêu chuẩn của Dừa xiêm lùn (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Dừa xiêm lùn'})-[:CO_MAT_DO_TRONG]->(m:MatDo) RETURN m.gia_tri
+
+## Câu 181 (2-hop)
+- **Câu hỏi:** Giống Chuối Ngự và Khoai lang Hoàng Long có cùng yêu cầu về kỹ thuật xử lý ra hoa hay không?
+- **Đáp án:** Đáp án xác nhận có/không cùng yêu cầu kỹ thuật (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Chuối Ngự'})-[:CAN_KY_THUAT]->(k:KyThuat {name: 'xử lý ra hoa'})<-[:CAN_KY_THUAT]-(g2:GiongCay {name: 'Khoai lang Hoàng Long'}) RETURN k
+
+## Câu 182 (1-hop)
+- **Câu hỏi:** Lượng phân bón cơ bản cần thiết cho Chuối Ngự trong giai đoạn kiến thiết cơ bản là bao nhiêu?
+- **Đáp án:** Lượng phân bón cho Chuối Ngự giai đoạn kiến thiết cơ bản (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Chuối Ngự'})-[:YEU_CAU_PHAN_BON]->(p:PhanBon {giai_doan: 'kiến thiết cơ bản'}) RETURN p.luong_bon
+
+## Câu 183 (2-hop)
+- **Câu hỏi:** Giống Khoai tây KT10 và Dừa xiêm lùn có cùng yêu cầu về kỹ thuật cày ải hay không?
+- **Đáp án:** Đáp án xác nhận có/không cùng yêu cầu kỹ thuật (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Khoai tây KT10'})-[:CAN_KY_THUAT]->(k:KyThuat {name: 'cày ải'})<-[:CAN_KY_THUAT]-(g2:GiongCay {name: 'Dừa xiêm lùn'}) RETURN k
+
+## Câu 184 (1-hop)
+- **Câu hỏi:** Giống Lạc L23 thích hợp gieo trồng vào những thời vụ nào trong năm?
+- **Đáp án:** Thời vụ thích hợp cho Lạc L23 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Lạc L23'})-[:THICH_HOP_THOI_VU]->(t:ThoiVu) RETURN t.name
+
+## Câu 185 (1-hop)
+- **Câu hỏi:** Lượng phân bón cơ bản cần thiết cho Cà phê TR4 trong giai đoạn đậu quả là bao nhiêu?
+- **Đáp án:** Lượng phân bón cho Cà phê TR4 giai đoạn đậu quả (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Cà phê TR4'})-[:YEU_CAU_PHAN_BON]->(p:PhanBon {giai_doan: 'đậu quả'}) RETURN p.luong_bon
+
+## Câu 186 (1-hop)
+- **Câu hỏi:** Giống Sầu riêng Musang King thích hợp gieo trồng vào những thời vụ nào trong năm?
+- **Đáp án:** Thời vụ thích hợp cho Sầu riêng Musang King (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Sầu riêng Musang King'})-[:THICH_HOP_THOI_VU]->(t:ThoiVu) RETURN t.name
+
+## Câu 187 (2-hop)
+- **Câu hỏi:** So sánh nhu cầu nước tưới giữa giống Chuối Ngự và Lạc L23 trong giai đoạn cây con?
+- **Đáp án:** Thông tin so sánh lượng nước của Chuối Ngự và Lạc L23 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Chuối Ngự'})-[:YEU_CAU_NUOC {giai_doan: 'cây con'}]->(n1), (g2:GiongCay {name: 'Lạc L23'})-[:YEU_CAU_NUOC {giai_doan: 'cây con'}]->(n2) RETURN n1.luong_nuoc, n2.luong_nuoc
+
+## Câu 188 (2-hop)
+- **Câu hỏi:** So sánh nhu cầu nước tưới giữa giống Sầu riêng Musang King và Lúa ST25 trong giai đoạn cây con?
+- **Đáp án:** Thông tin so sánh lượng nước của Sầu riêng Musang King và Lúa ST25 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Sầu riêng Musang King'})-[:YEU_CAU_NUOC {giai_doan: 'cây con'}]->(n1), (g2:GiongCay {name: 'Lúa ST25'})-[:YEU_CAU_NUOC {giai_doan: 'cây con'}]->(n2) RETURN n1.luong_nuoc, n2.luong_nuoc
+
+## Câu 189 (3-hop)
+- **Câu hỏi:** Biện pháp bón lót thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Cần Thơ thuộc họ thực vật nào?
+- **Đáp án:** Họ thực vật của giống từ Cần Thơ áp dụng bón lót (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Cần Thơ'}), (g)-[:THUOC_LOAI]->(c)-[:THUOC_HO]->(h:HoThucVat), (c)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'bón lót'}) RETURN h.name
+
+## Câu 190 (2-hop)
+- **Câu hỏi:** So sánh nhu cầu nước tưới giữa giống Cam sành và Khoai tây KT10 trong giai đoạn đậu quả?
+- **Đáp án:** Thông tin so sánh lượng nước của Cam sành và Khoai tây KT10 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g1:GiongCay {name: 'Cam sành'})-[:YEU_CAU_NUOC {giai_doan: 'đậu quả'}]->(n1), (g2:GiongCay {name: 'Khoai tây KT10'})-[:YEU_CAU_NUOC {giai_doan: 'đậu quả'}]->(n2) RETURN n1.luong_nuoc, n2.luong_nuoc
+
+## Câu 191 (1-hop)
+- **Câu hỏi:** Lượng phân bón cơ bản cần thiết cho Cam sành trong giai đoạn làm đòng là bao nhiêu?
+- **Đáp án:** Lượng phân bón cho Cam sành giai đoạn làm đòng (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Cam sành'})-[:YEU_CAU_PHAN_BON]->(p:PhanBon {giai_doan: 'làm đòng'}) RETURN p.luong_bon
+
+## Câu 192 (1-hop)
+- **Câu hỏi:** Giai đoạn cây con của giống Lúa OM5451 cần chú ý áp dụng kỹ thuật gì?
+- **Đáp án:** Kỹ thuật áp dụng cho Lúa OM5451 giai đoạn cây con (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Lúa OM5451'})-[:CAN_KY_THUAT {giai_doan: 'cây con'}]->(k:KyThuat) RETURN k.name
+
+## Câu 193 (1-hop)
+- **Câu hỏi:** Lượng phân bón cơ bản cần thiết cho Lạc L23 trong giai đoạn kiến thiết cơ bản là bao nhiêu?
+- **Đáp án:** Lượng phân bón cho Lạc L23 giai đoạn kiến thiết cơ bản (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Lạc L23'})-[:YEU_CAU_PHAN_BON]->(p:PhanBon {giai_doan: 'kiến thiết cơ bản'}) RETURN p.luong_bon
+
+## Câu 194 (2-hop)
+- **Câu hỏi:** Kỹ thuật tỉa trái non thường được khuyến cáo áp dụng cho các giống cây thuộc loài Thanh long ở mật độ trồng bao nhiêu?
+- **Đáp án:** Mật độ trồng liên quan đến kỹ thuật tỉa trái non cho Thanh long (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (c:LoaiCay {name: 'Thanh long'})<-[:THUOC_LOAI]-(g:GiongCay)-[:CO_MAT_DO_TRONG]->(m:MatDo), (c)-[:AP_DUNG_KY_THUAT]->(k:KyThuat {name: 'tỉa trái non'}) RETURN m.gia_tri
+
+## Câu 195 (3-hop)
+- **Câu hỏi:** Những giống cây trồng nào xuất xứ từ Vĩnh Long thuộc loài Thanh long cần áp dụng lên liếp vào giai đoạn đẻ nhánh?
+- **Đáp án:** Danh sách các giống Thanh long từ Vĩnh Long cần áp dụng lên liếp (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay)-[:CO_XUAT_XU_TU]->(:DiaDanh {name: 'Vĩnh Long'}), (g)-[:THUOC_LOAI]->(c:LoaiCay {name: 'Thanh long'})-[:AP_DUNG_KY_THUAT {giai_doan: 'đẻ nhánh'}]->(:KyThuat {name: 'lên liếp'}) RETURN g.name
+
+## Câu 196 (1-hop)
+- **Câu hỏi:** Giai đoạn làm đòng của giống Lúa OM5451 cần chú ý áp dụng kỹ thuật gì?
+- **Đáp án:** Kỹ thuật áp dụng cho Lúa OM5451 giai đoạn làm đòng (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Lúa OM5451'})-[:CAN_KY_THUAT {giai_doan: 'làm đòng'}]->(k:KyThuat) RETURN k.name
+
+## Câu 197 (1-hop)
+- **Câu hỏi:** Độ pH đất lý tưởng để trồng Sầu riêng Musang King phát triển tốt nhất nằm trong khoảng nào?
+- **Đáp án:** Khoảng pH lý tưởng cho Sầu riêng Musang King (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Sầu riêng Musang King'})-[:PHU_HOP_PH_DAT]->(p:ChiSoPH) RETURN p.khoang_gia_tri
+
+## Câu 198 (1-hop)
+- **Câu hỏi:** Giống Xoài Cát Hòa Lộc thích hợp gieo trồng vào những thời vụ nào trong năm?
+- **Đáp án:** Thời vụ thích hợp cho Xoài Cát Hòa Lộc (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Xoài Cát Hòa Lộc'})-[:THICH_HOP_THOI_VU]->(t:ThoiVu) RETURN t.name
+
+## Câu 199 (1-hop)
+- **Câu hỏi:** Lượng phân bón cơ bản cần thiết cho Cam sành trong giai đoạn cây con là bao nhiêu?
+- **Đáp án:** Lượng phân bón cho Cam sành giai đoạn cây con (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Cam sành'})-[:YEU_CAU_PHAN_BON]->(p:PhanBon {giai_doan: 'cây con'}) RETURN p.luong_bon
+
+## Câu 200 (1-hop)
+- **Câu hỏi:** Giống Thanh long LĐ1 thích hợp gieo trồng vào những thời vụ nào trong năm?
+- **Đáp án:** Thời vụ thích hợp cho Thanh long LĐ1 (Dữ liệu chờ cập nhật)
+- **Cypher Query:** MATCH (g:GiongCay {name: 'Thanh long LĐ1'})-[:THICH_HOP_THOI_VU]->(t:ThoiVu) RETURN t.name
+

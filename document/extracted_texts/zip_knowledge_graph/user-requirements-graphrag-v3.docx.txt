@@ -1,0 +1,87 @@
+DỰ ÁN XÂY DỰNG ĐỒ THỊ TRI THỨC VÀ CHATBOT KHUYẾN NÔNG
+TÀI LIỆU YÊU CẦU NGƯỜI DÙNG & ĐẶC TẢ HỆ THỐNG HOÀN CHỈNH
+(USER REQUIREMENTS DOCUMENT - URD v3.0)
+Hệ thống Tra cứu Tri thức Nông nghiệp Thông minh & Dẫn chứng Mốc thời gian Video YouTube
+(Bản Hợp nhất: Bối cảnh Bài toán + PhoBERT-NER + Graph Database + Template Cypher / GraphRAG)
+[Heading 1] 1. THÔNG TIN DỰ ÁN VÀ BỐI CẢNH BÀI TOÁN
+1.1. Bối cảnh bài toán và Thách thức thực tiễn:
+Hiện nay, các chương trình khuyến nông, tài liệu kỹ thuật canh tác và tư vấn của chuyên gia được chia sẻ rất phong phú trên nền tảng YouTube dưới dạng các video bài giảng và clip hướng dẫn trực quan. Tuy nhiên, nguồn tri thức quý giá này đang tồn tại dưới dạng dữ liệu phi cấu trúc (âm thanh/lời thoại kịch bản), gây ra các rào cản lớn trong việc tra cứu:
+
+• Khó tìm kiếm chính xác: Bà con nông dân hoặc cán bộ khuyến nông phải xem toàn bộ video dài hàng chục phút để tìm một ý nhỏ về liều lượng thuốc hoặc kỹ thuật trị bệnh.
+• Hạn chế của Vector RAG truyền thống: Các hệ thống tra cứu văn bản thông thường (Vector Search) chỉ tìm theo độ tương đồng từ khóa, dễ gặp hiện tượng 'ảo giác' (hallucination), không xử lý được các truy vấn suy luận đa bước (multi-hop) và đặc biệt KHÔNG chỉ ra được chính xác mốc thời gian chuyên gia phát biểu trong video.
+• Chi phí vận hành cao khi phụ thuộc LLM: Việc dùng các mô hình ngôn ngữ lớn (LLM API) để bóc tách thực thể hàng loạt tốn kém nhiều chi phí token và tốc độ phản hồi chậm.
+1.2. Mục tiêu hệ thống:
+Dự án được triển khai nhằm xây dựng một Hệ thống Tra cứu Tri thức Nông nghiệp Thông minh, tự động chuyển đổi toàn bộ playlist video YouTube khuyến nông thành một Đồ thị Tri thức (Knowledge Graph) tập trung trên CSDL Neo4j. Hệ thống cho phép người dùng đặt câu hỏi bằng tiếng Việt tự nhiên, nhận về câu trả lời chính xác, minh bạch kèm trình phát video YouTube nhảy trực tiếp đến đúng giây (timestamp) chứa bằng chứng tư vấn. Hệ thống tối ưu hóa chi phí và tốc độ bằng việc tích hợp mô hình PhoBERT-NER chuyên biệt cho tiếng Việt.
+1.3. Phạm vi triển khai (Scope of Work):
+
+• Cào tự động kịch bản phụ đề toàn bộ Playlist YouTube khuyến nông và chia nhỏ thành các đoạn văn bản 45 giây gắn mốc thời gian timestamp_url.
+• Trích xuất thực thể nông nghiệp tiếng Việt (Cây trồng, Sâu bệnh, Thuốc BVTV/Phân bón, Triệu chứng, Kỹ thuật) bằng mô hình PhoBERT-NER nội bộ (Local/Offline).
+• Chuẩn hóa và gộp nốt đồng nghĩa 2 tầng bằng thuật toán APOC và Từ điển nông nghiệp tùy chỉnh (kết hợp thuộc tính properties: 'combine' để bảo toàn danh sách mốc thời gian).
+• Tra cứu tri thức siêu tốc (< 0.5s) bằng Template Cypher cố định không tốn phí API, đồng thời hỗ trợ chế độ GraphRAG linh hoạt khi cần.
+• Giao diện Chatbot Streamlit tích hợp Trình phát Video YouTube tự động tua đúng mốc giây tư vấn.
+• Bảng điều khiển Đánh giá Benchmark (Dashboard) đo lường chất lượng hệ thống bằng bộ chỉ số Ragas (Faithfulness, Answer Relevance, Context Precision, Context Recall).
+1.4. Bảng Tổng quan Thông tin Quản lý Dự án:
+[Heading 1] 2. TỔNG QUAN KIẾN TRÚC VÀ ƯU ĐIỂM ĐỘT PHÁ (PhoBERT-NER HYBRID)
+2.1. Kiến trúc Nối tiếp 3 Tầng (3-Tier Hybrid Pipeline):
+Hệ thống vận hành theo mô hình 3 tầng khép kín, tối ưu hóa giữa mô hình xử lý ngôn ngữ tự nhiên tiếng Việt nội bộ (PhoBERT) và cơ sở dữ liệu đồ thị Neo4j:
+1. Tầng 1 (Data Ingestion & Time Chunking): Cào phụ đề video YouTube, chia đoạn văn bản 45 giây và gán nhãn thuộc tính metadata timestamp_url.
+2. Tầng 2 (PhoBERT-NER & APOC Graph Building): Sử dụng mô hình PhoBERT-NER đã fine-tune để nhận diện các thực thể nông nghiệp. Áp dụng quy tắc nối quan hệ và thuật toán apoc.refactor.mergeNodes để gộp nốt đồng nghĩa, bảo toàn 100% danh sách mốc thời gian.
+3. Tầng 3 (Template Cypher Search & Streamlit UI): Tiếp nhận câu hỏi người dùng, nhận diện ý định/thực thể bằng PhoBERT, ghép vào Mẫu Cypher (Template) để truy vấn CSDL Neo4j và hiển thị kết quả kèm Video Player ngay trong khung chat.
+[Heading 2] 2.2. Ưu điểm Đột phá khi Tích hợp PhoBERT-NER & Template Cypher
+So với phương pháp GraphRAG phụ thuộc hoàn toàn vào LLM thương mại, kiến trúc v3.0 mang lại 3 lợi ích cốt lõi:
+
+• Tiết kiệm 100% Chi phí API Token: Việc trích xuất thực thể hàng loạt từ hàng nghìn video được thực hiện hoàn toàn bởi PhoBERT chạy trên phần cứng nội bộ, không tốn chi phí gọi API bên thứ ba.
+• Tốc độ Phản hồi Siêu tốc (< 0.5s): Khớp mẫu câu lệnh Cypher cố định giúp bỏ qua thời gian chờ sinh văn bản của LLM, trả về kết quả bảng dữ liệu và video gần như tức thì.
+• Hiệu quả Cao với Tiếng Việt: PhoBERT được huấn luyện chuyên biệt cho ngữ pháp tiếng Việt, phân tách từ ghép chuẩn xác (ví dụ: 'Bưởi da xanh', 'Vàng lá thối rễ') và gán nhãn BIO ổn định.
+[Heading 2] 2.3. Quy hoạch Ontology Nông nghiệp Chuẩn hóa
+Hệ thống áp dụng Ontology chặt chẽ nhằm đảm bảo tính toàn vẹn dữ liệu đồ thị:
+
+• Nhãn Nút (Node Labels): Crop (Cây trồng), Pest_Disease (Sâu bệnh hại), Pesticide_Fertilizer (Thuốc BVTV & Phân bón), Symptom (Triệu chứng), Technique (Kỹ thuật canh tác).
+• Loại Mối quan hệ (Relationships): HAS_SYMPTOM (Có triệu chứng), AFFECTED_BY (Bị gây hại bởi), TREATED_BY (Được điều trị bằng), RECOMMENDED_IN (Được khuyến nghị trong).
+[Heading 1] 3. ĐẶC TẢ YÊU CẦU CHỨC NĂNG (FUNCTIONAL REQUIREMENTS - FR)
+[Heading 1] 4. ĐẶC TẢ YÊU CẦU PHI CHỨC NĂNG (NON-FUNCTIONAL REQUIREMENTS - NFR)
+[Heading 1] 5. DANH MỤC CÔNG NGHỆ, HẠ TẦNG VÀ SẢN PHẨM BÀN GIAO
+5.1. Danh mục Công nghệ & Thư viện Triển khai:
+
+• Mô hình Xử lý Ngôn ngữ Tiếng Việt: PhoBERT-NER (vinai/phobert-base-v2), PyTorch, HuggingFace Transformers, Underthesea/PyVi.
+• Cơ sở dữ liệu Đồ thị: Neo4j Graph Database (Phiên bản 5.x) kèm Plugin APOC (NEO4J_PLUGINS=["apoc"]).
+• Framework Giao diện & Trực quan hóa: Streamlit, Plotly Express (Radar/Bar Chart).
+• Thư viện Đánh giá Benchmark: Ragas Framework, Datasets, Pandas.
+• Thu thập Dữ liệu YouTube: youtube-transcript-api, scrapetube.
+5.2. Danh mục Sản phẩm Bàn giao Dự án (Deliverables):
+
+1. Giao diện Chatbot Streamlit: File app.py (Giao diện tra cứu & Nhúng Trình phát Video YouTube).
+2. Bảng điều khiển Đánh giá Benchmark: File dashboard.py (Trực quan hóa chỉ số Ragas).
+3. Cấu hình Môi trường & Thư viện: File requirements.txt và env.example.
+4. Tài liệu Kỹ thuật Vận hành: File README.md (Hướng dẫn cài đặt & vận hành chi tiết).
+5. Phác thảo Báo cáo Khoa học: File paper-outline.md (Phác thảo bài báo Q2 bằng tiếng Anh).
+6. Tài liệu Đặc tả Yêu cầu Người dùng (URD): File Word user-requirements-graphrag-v3.docx (Bản hợp nhất chính thức).
+[Heading 1] 6. KẾ HOẠCH BÀN GIAO VÀ XÁC NHẬN YÊU CẦU
+Tài liệu này đóng vai trò là căn cứ kỹ thuật chính thức để hai bên tiến hành triển khai, kiểm thử nghiệm thu và bàn giao sản phẩm. Mọi thay đổi về yêu cầu chức năng sau khi ký duyệt sẽ được quản lý theo quy trình Điều chỉnh Yêu cầu Dự án (Change Request).
+
+--- TABLE 1 ---
+Tên Hệ thống | Hệ thống Tra cứu Tri thức Khuyến nông & Dẫn chứng Video YouTube
+Phiên bản Tài liệu | URD Version 3.0 (Bản Hợp nhất Hoàn chỉnh: Bối cảnh + PhoBERT-NER + Graph DB)
+Đơn vị Yêu cầu (Khách hàng) | Ban Quản lý Chương trình Khuyến nông / Doanh nghiệp Nông nghiệp
+Đơn vị Triển khai | Đội ngũ Phát triển Giải pháp AI & Đồ thị Tri thức
+Môi trường Vận hành | Hỗ trợ 100% On-Premise / Local Server (0 đồng phí API Token trích xuất)
+
+--- TABLE 2 ---
+Mã FR | Tên Chức năng | Mô tả Chi tiết Nghiệp vụ & Kỹ thuật | Mức ưu tiên
+FR-01 | Cào & Chia đoạn Video YouTube | Tự động lấy phụ đề playlist YouTube, cắt thành chunks 45 giây và gắn thuộc tính metadata timestamp_url cho từng đoạn. | Bắt buộc (High)
+FR-02 | Trích xuất Thực thể bằng PhoBERT-NER | Sử dụng mô hình PhoBERT-NER chạy local để bóc tách từ khóa (Crop, Pest_Disease, Pesticide_Fertilizer...) theo gán nhãn BIO. | Bắt buộc (High)
+FR-03 | Khử trùng & Gộp nốt APOC 2 Tầng | Gộp các nốt đồng nghĩa bằng apoc.refactor.mergeNodes kết hợp properties: 'combine' để bảo toàn toàn bộ mảng link mốc thời gian. | Bắt buộc (High)
+FR-04 | Tra cứu Siêu tốc qua Template Cypher | Nhận diện ý định câu hỏi bằng PhoBERT và truy vấn Neo4j bằng Template Cypher cố định (< 0.5s), hỗ trợ chế độ GraphRAG linh hoạt. | Bắt buộc (High)
+FR-05 | Giao diện Chatbot & Embedded Player | Giao diện Streamlit hiển thị câu trả lời và tự động quét regex đường link YouTube để nhúng trình phát video st.video() nhảy đúng giây. | Bắt buộc (High)
+FR-06 | Dashboard Đánh giá Benchmark Ragas | Bảng điều khiển trực quan hóa 4 chỉ số Ragas (Faithfulness, Answer Relevance, Context Precision, Recall) dạng Biểu đồ Radar & Bar Chart. | Mở rộng (Medium)
+
+--- TABLE 3 ---
+Mã NFR | Tiêu chí | Chỉ số Cam kết & Mục tiêu Hệ thống | Phương pháp Kiểm thử
+NFR-01 | Tốc độ Phản hồi (Latency) | Thời gian trả về kết quả tra cứu và video < 0.5 giây đối với luồng Template Cypher; < 3 giây đối với luồng GraphRAG. | Đo thời gian thực thi (Latency Test)
+NFR-02 | Chi phí & Độc lập Hạ tầng | 0 đồng chi phí API Token cho khâu trích xuất thực thể. Vận hành 100% On-Premise/Local Server. | Đánh giá chi phí vận hành (Cost Audit)
+NFR-03 | Tính Chính xác & Minh bạch | 100% câu trả lời có dẫn chứng mốc thời gian YouTube video thực tế. Tỷ lệ ảo giác (Hallucination) = 0%. | Đánh giá bằng chỉ số Ragas Faithfulness
+NFR-04 | Khả năng Mở rộng (Scalability) | Hệ thống hỗ trợ nạp hàng trăm video/playlist; sẵn sàng đóng gói Docker Container triển khai đám mây. | Kiểm thử tải CSDL Neo4j
+
+--- TABLE 4 ---
+ĐẠI DIỆN KHÁCH HÀNG XÁC NHẬN / (Ký, đóng dấu và ghi rõ họ tên) | ĐẠI DIỆN ĐƠN VỊ TRIỂN KHAI / (Ký, đóng dấu và ghi rõ họ tên)
+Ngày ..... tháng ..... năm 2026 | Ngày ..... tháng ..... năm 2026

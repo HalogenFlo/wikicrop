@@ -1,0 +1,3005 @@
+=== PAGE 1 ===
+ĐẠI HỌC CẦN THƠ
+TRƯỜNG CÔNG NGHỆTHÔNG TIN & TRUYỀN THÔNG
+LUẬN VĂN TỐT NGHIỆP ĐẠI HỌC
+NGÀNH KHOA HỌC MÁY TÍNH
+Đềtài
+PHÁT TRIỂN TRỢLÝ ẢO HỖTRỢHỎI ĐÁP
+THÔNG TIN GIÁO DỤC ĐẠI HỌC DỰA TRÊN
+MÔ HÌNH NGÔN NGỮLỚN VÀ ĐỒTHỊTRI THỨC
+PHÂN HỆ: XÂY DỰNG VÀ KHAI THÁC ĐỒTHỊTRI THỨC
+CHƯƠNG TRÌNH ĐÀO TẠO THEO KHÓA ĐÀO TẠO
+(DEVELOPMENT OF A VIRTUAL ASSISTANT FOR
+QUESTION ANSWERING IN HIGHER EDUCATION BASED ON
+LARGE LANGUAGE MODELS AND KNOWLEDGE GRAPHS
+MODULE: EXTRACTION AND NORMALIZATION OF KNOWLEDGE
+FROM EDUCATIONAL REGULATORY DOCUMENTS)
+Sinh viên: Nguyễn Nhựt Linh
+Mã số: B2207538
+Khóa: 48
+Giảng viên hướng dẫn: TS. Trần Nguyễn Minh Thư
+Cần Thơ, 04/2026
+
+=== PAGE 2 ===
+ĐẠI HỌC CẦN THƠ
+TRƯỜNG CÔNG NGHỆTHÔNG TIN & TRUYỀN THÔNG
+LUẬN VĂN TỐT NGHIỆP ĐẠI HỌC
+NGÀNH KHOA HỌC MÁY TÍNH
+Đềtài
+PHÁT TRIỂN TRỢLÝ ẢO HỖTRỢHỎI ĐÁP
+THÔNG TIN GIÁO DỤC ĐẠI HỌC DỰA TRÊN
+MÔ HÌNH NGÔN NGỮLỚN VÀ ĐỒTHỊTRI THỨC
+PHÂN HỆ: XÂY DỰNG VÀ KHAI THÁC ĐỒTHỊTRI THỨC
+CHƯƠNG TRÌNH ĐÀO TẠO THEO KHÓA ĐÀO TẠO
+(DEVELOPMENT OF A VIRTUAL ASSISTANT FOR
+QUESTION ANSWERING IN HIGHER EDUCATION BASED ON
+LARGE LANGUAGE MODELS AND KNOWLEDGE GRAPHS
+MODULE: EXTRACTION AND NORMALIZATION OF KNOWLEDGE
+FROM EDUCATIONAL REGULATORY DOCUMENTS)
+Giảng viên hướng dẫn
+Sinh viên thực hiện
+TS. Trần Nguyễn Minh Thư
+Nguyễn Nhựt Linh
+Mã số: B2207538
+Khóa: 48
+Cần Thơ, 04/2026
+
+=== PAGE 3 ===
+ĐẠI HỌC CẦN THƠ
+TRƯỜNG CÔNG NGHỆTHÔNG TIN
+VÀ TRUYỀN THÔNG
+CỘNG HÒA XÃ HỘI CHỦNGHĨA VIỆT NAM
+Độc lập – Tựdo – Hạnh phúc
+XÁC NHẬN CHỈNH SỬA LUẬN VĂN
+THEO YÊU CẦU CỦA HỘI ĐỒNG
+Tên luận văn (tiếng Việt và tiếng Anh): Phát triển trợlý ảo hỗtrợhỏi đáp thông tin
+giáo dục đại học dựa trên mô hình ngôn ngữlớn và đồthịtri thức. Phân hệxây dựng
+và khai thác đồthịtri thức chương trình đào tạo theo khóa đào tạo (Development
+of a virtual assistant for question answering in higher education based on large
+language models and knowledge graphs. Module extraction and normalization of
+knowledge from educational regulatory documents.).
+Họtên sinh viên: Nguyễn Nhựt Linh
+Mã SV: B2207538
+Mã lớp: DI22Z6A1
+Đã báo cáo tại hội đồng ngành: Khoa học máy tính
+Ngày báo cáo: 23/04/2026
+Hội đồng báo cáo gồm:
+1. TS. Trần Việt Châu
+Chủtịch hội đồng
+2. ThS. Huỳnh Gia Khương
+Uỷviên
+3. TS. Trần Nguyễn Minh Thư
+Thư ký
+Luận văn đã được chỉnh sửa theo góp ý của Hội đồng.
+Cần Thơ, ngày ..... tháng ..... năm 2026
+Giảng viên hướng dẫn
+(Ký và ghi rõ họtên)
+Trần Nguyễn Minh Thư
+
+=== PAGE 4 ===
+LỜI CẢM ƠN
+Trước hết, tôi xin bày tỏlòng biết ơn sâu sắc đến Trường Công nghệthông tin và
+Truyền thông, Đại học Cần Thơ, nơi đã tạo điều kiện thuận lợi và môi trường học
+tập năng động đểtôi được tiếp cận, nghiên cứu và phát triển kiến thức trong lĩnh
+vực công nghệthông tin. Các học phần đại cương, cơ sởngành và chuyên ngành
+bổích đã giúp tôi tích lũy đượcnền tảng kiến thức vững chắc, cũng như rèn luyện
+được khảnăng tư duy logic, sáng tạo và kỹnăng làm việc chuyên nghiệp.
+Đặc biệt, tôi xin gửi lời cảm ơn chân thành và sâu sắc nhất đến TS. Trần Nguyễn
+Minh Thư, người đã luôn tận tình hướng dẫn, đồng hành và định hướng cho tôi
+trong suốt quá trình thực hiện đềtài. Thầy không chỉgiúp tôi củng cốkiến thức
+chuyên môn mà còn truyền cho tôi tinh thần nghiên cứu nghiêm túc, kiên nhẫn và
+cầu tiến trong học thuật. Những góp ý quý báu cùng sựchỉbảo tận tâm của thầy là
+nguồn động lực to lớn giúp tôi vượt qua những khó khăn đểhoàn thiện đềtài luận
+văn tốt nghiệp một cách tốt nhất.
+Tôi cũng xin gửi lời tri ân đến toàn thểquý thầy cô trong Trường Công nghệThông
+tin và Truyền thông, những người đã tận tâm giảng dạy, truyền đạt kiến thức quý
+báu cho tôi trong suốt những năm học vừa qua. Sựcống hiến, tâm huyết và tinh
+thần trách nhiệm của quý thầy cô đã giúp tôi không ngừng trưởng thành trong cả
+kiến thức chuyên môn lẫn tư duy nghiên cứu.
+Cuối cùng, tôi xin gửi lời cảm ơn sâu sắc đến gia đình và bạn bè, những người
+luôn ởbên cạnh, chia sẻ, động viên và khích lệtinh thần trong suốt quá trình
+học tập và hoàn thiện luận văn. Sựyêu thương và ủng hộcủa mọi người là điểm
+tựa vững chắc giúp tôi có thêm nghịlực đểhoàn thành tốt chặng đường học tập này.
+Tôi xin chân thành cảm ơn!
+Cần Thơ, ngày 15 tháng 04 năm 2026
+Người viết
+Nguyễn Nhựt Linh
+
+=== PAGE 5 ===
+MỤC LỤC
+DANH MỤC HÌNH ẢNH
+iii
+DANH MỤC BẢNG BIỂU
+iv
+DANH MỤC TỪVIẾT TẮT
+v
+ABSTRACT
+vi
+TÓM TẮT
+vii
+I. PHẦN GIỚI THIỆU
+1
+1. Đặt vấn đề. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+1
+2. Những nghiên cứu liên quan . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+1
+3. Mục tiêu đềtài . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+3
+4. Đối tượng và phạm vi nghiên cứu . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+3
+4.1. Đối tượng nghiên cứu . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+3
+4.2. Phạm vi nghiên cứu . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+4
+5. Phương pháp nghiên cứu . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+4
+6. Bốcục quyển báo cáo. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+4
+II. PHẦN NỘI DUNG
+6
+CHƯƠNG 1. MÔ TẢBÀI TOÁN . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+6
+1. Mô tảchi tiết bài toán. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+6
+1.1. Bài toán xây dựng và khai thác tri thức dựa trên GraphRAG. . . . . . .
+8
+1.2. Website chatbot tư vấn . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+8
+2. Vấn đềgiải pháp liên quan đến bài toán . . . . . . . . . . . . . . . . . . . . . . . . . . .
+8
+2.1. Tổng quan vềmô hình ngôn ngữlớn (LLM) . . . . . . . . . . . . . . . . . . . .
+8
+2.2. Mô hình embedding . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+9
+2.3. Kỹthuật RAG (Retrieval-Augmented Generation) . . . . . . . . . . . . . . . 10
+2.4. Đồthịtri thức (Knowledge Graph - KG) . . . . . . . . . . . . . . . . . . . . . . . 11
+2.5. Kiến trúc GraphRAG . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 12
+2.6. Phương pháp đánh giá hệthống . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 12
+2.7. Cơ sởdữliệu đồthịneo4j . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 14
+2.8. Framework web . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 15
+i
+
+=== PAGE 6 ===
+2.9. Thông tư quy định vềchuẩn chương trình đào tạo đại học các trình
+độcủa giáo dục đại học . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 16
+CHƯƠNG 2. THIẾT KẾVÀ CÀI ĐẶT GIẢI PHÁP . . . . . . . . . . . . . . . . . 17
+1. Thiết kếhệthống . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 17
+1.1. Quy trình xửlý của hệthống khi nhận câu hỏi từngười dùng . . . . . . 17
+1.2. Quy trình nạp dữliệu vào hệthống bởi quản trịviên . . . . . . . . . . . . . 20
+2. Cài đặt giải pháp . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 20
+2.1. Thu thập dữliệu . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 20
+2.2. Thiết kếlược đồdữliệu cho Chương trình đào tạo . . . . . . . . . . . . . . . 23
+2.3. Xửlý và mô hình hóa dữliệu Chương trình đào tạo . . . . . . . . . . . . . . 27
+CHƯƠNG 3. CICTBOT: TRỢLÝ ẢO TRÍCH XUẤT VÀ TRẢLỜI
+THÔNG TIN VĂN BẢN CHO VĂN PHÒNG TRƯỜNG CNTT-TT . . . . 32
+1. Giao diện và chức năng chính của hệthống . . . . . . . . . . . . . . . . . . . . . . . . 32
+1.1. Giao diện người dùng . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 32
+1.2. Giao diện quản trị. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 32
+2. Kết quảthực nghiệm . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 34
+2.1. Thiết lập thực nghiệm . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 34
+2.2. Tiêu chí đánh giá . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 35
+2.3. Kết quảvà đánh giá . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 35
+III. PHẦN KẾT LUẬN
+38
+1. Kết quảđạt được . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 38
+2. Hướng phát triển . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 39
+TÀI LIỆU THAM KHẢO
+40
+PHỤLỤC
+42
+A. Prompt phân tích truy vấn. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 42
+B. Prompt đánh giá với LLM-as-a-Judge . . . . . . . . . . . . . . . . . . . . . . . . . . . . 43
+C. Kết quảđánh giá chi tiết LLM-as-a-Judge . . . . . . . . . . . . . . . . . . . . . . . . 44
+D. Kết quảđánh giá chi tiết Human-as-a-Judge. . . . . . . . . . . . . . . . . . . . . . . 49
+ii
+
+=== PAGE 7 ===
+DANH MỤC HÌNH ẢNH
+Hình 1.
+Trích đoạn nội dung chương trình đào tạo trong tệp PDF . . . . . . . . .
+6
+Hình 2.
+Minh họa quan hệtiên quyết trong tài liệu vềchương trình đào tạo.
+7
+Hình 3.
+Kiến trúc của Qwen3.5 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+9
+Hình 4.
+Minh họa quá trình ánh xạdữliệu đa phương thức vào không gian
+vector thông qua mô hình embedding . . . . . . . . . . . . . . . . . . . . . . . . . 10
+Hình 5.
+Minh họa kiến trúc RAG . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 11
+Hình 6.
+Minh họa đồthịtri thức . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 11
+Hình 7.
+Minh hoạluồng xửlý của GraphRAG. . . . . . . . . . . . . . . . . . . . . . . . . 12
+Hình 8.
+Minh hoạbiểu diễn các nút và quan hệtrong cơ sởdữliệu đồthị
+Neo4j . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 14
+Hình 9.
+Minh họa quy trình xửlý của hệthống . . . . . . . . . . . . . . . . . . . . . . . . 17
+Hình 10. Prompt đánh giá ngữcảnh . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 18
+Hình 11. Prompt sinh câu trảlời . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 19
+Hình 12. Minh họa quy trình nạp dữliệu vào hệthống . . . . . . . . . . . . . . . . . . . 20
+Hình 13. Trích đoạn nội dung chương trình đào tạo trong tệp PDF . . . . . . . . . 21
+Hình 14. Bảng mô tảkhung chương trình đào tạo trong tệp PDF . . . . . . . . . . 22
+Hình 15. Ví dụminh họa một node trong cơ sởdữliệu đồthị. . . . . . . . . . . . . 25
+Hình 16. Minh họa cấu trúc dữliệu JSON sau khi trích xuất . . . . . . . . . . . . . . 30
+Hình 17. Giao diện chatbot dành cho người dùng . . . . . . . . . . . . . . . . . . . . . . . 32
+Hình 18. Giao diện đăng nhập cho quản trịviên . . . . . . . . . . . . . . . . . . . . . . . . 33
+Hình 19. Giao diện tải lên tài liệu cho quản trịviên . . . . . . . . . . . . . . . . . . . . . 33
+Hình 20. Giao diện quản trịvới chức năng kiểm tra dữliệu trước khi nạp
+vào hệthống . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 34
+Hình 21. Prompt sửdụng cho bước phân tích truy vấn . . . . . . . . . . . . . . . . . . . 42
+Hình 22. Prompt đánh giá với LLM-as-a-Judge . . . . . . . . . . . . . . . . . . . . . . . . . 43
+iii
+
+=== PAGE 8 ===
+DANH MỤC BẢNG BIỂU
+Bảng 1.
+Quy định thang điểm đánh giá hệthống . . . . . . . . . . . . . . . . . . . . . . . 13
+Bảng 2.
+Danh sách chương trình đào tạo sửdụng trong hệthống. . . . . . . . . . 21
+Bảng 3.
+Danh sách các thực thểvà thuộc tính . . . . . . . . . . . . . . . . . . . . . . . . . 24
+Bảng 4.
+Danh sách các mối quan hệtrong đồthị. . . . . . . . . . . . . . . . . . . . . . . 26
+Bảng 5.
+Cấu hình hệthống thực nghiệm . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 35
+Bảng 6.
+Kết quảđánh giá tổng quan hệthống (LLM-as-a-Judge) . . . . . . . . . 36
+Bảng 7.
+Kết quảđánh giá tổng quan hệthống (Human Evaluation). . . . . . . . 36
+Bảng 8.
+Chi tiết kết quảđánh giá hệthống bằng LLM-as-a-Judge . . . . . . . . . 44
+Bảng 9.
+Chi tiết kết quảđánh giá hệthống bằng Human-as-a-Judge . . . . . . . 49
+iv
+
+=== PAGE 9 ===
+DANH MỤC TỪVIẾT TẮT
+STT
+Từviết tắt
+(Abbreviation)
+Từviết đầy đủ
+(Origin word)
+1
+LLMs
+Large Language Models
+(Mô hình ngôn ngữlớn)
+2
+RAG
+Retrieval-Augmented Generation
+3
+GraphRAG
+Graph Retrieval-Augmented Generation
+4
+KG
+Knowledge Graph
+(Đồthịtri thức)
+5
+QCHV
+Quy chếhọc vụ
+6
+CTĐT
+Chương trình đào tạo
+7
+C
+Correctness
+8
+R
+Relevance
+9
+H
+Helpfulness
+10
+OCR
+Optical Character Recognition
+v
+
+=== PAGE 10 ===
+ABSTRACT
+At the College of Information and Communication Technology, Can Tho Uni-
+versity, the aggregation and exploitation of information to support management and
+student services still face many challenges. This is due to the complexity of cur-
+riculum and academic regulation data, which involves numerous courses and pre-
+requisite constraints, is stored in separate files for each program and cohort, and is
+frequently updated over time. Therefore, the thesis entitled “Development of a Vir-
+tual Assistant for Question Answering in Higher Education Based on Large Lan-
+guage Models and Knowledge Graphs – Subsystem: Construction and Exploitation
+of Curriculum Knowledge Graphs by Cohort” is conducted to develop a system
+capable of understanding context, extracting, and providing accurate information
+from higher education documents. Specifically, the study develops a virtual assis-
+tant website, CICTBot, which supports users in automatically answering questions
+related to curricula and academic regulations using natural language, while also
+allowing administrators to upload and verify curriculum data from PDF files be-
+fore integrating them into the system. The proposed solution is implemented based
+on the Qwen3.5-9B large language model combined with a knowledge graph using
+Neo4j to enhance contextual understanding and answer accuracy. The constructed
+graph database consists of 1,753 nodes and 5,084 relationships, extracted from 22
+PDF files (10 programs from cohort 50 and 12 programs from cohort 51). Eval-
+uation results on a dataset of 22 curriculum-related questions, using both LLM-
+as-a-Judge and Human-as-a-Judge methods, show that the system achieves average
+scores of 4.02/5 and 4.42/5, respectively, across three criteria: Correctness, Rele-
+vance, and Helpfulness. These results demonstrate the effectiveness and practical
+applicability of the system in supporting curriculum information retrieval.
+Keywords: Virtual assistant, Knowledge graph, Large language model (LLM),
+Curriculum, Academic regulations.
+vi
+
+=== PAGE 11 ===
+TÓM TẮT
+Tại Trường Công nghệThông tin và Truyền thông - Đại học Cần Thơ, việc tổng
+hợp và khai thác thông tin phục vụcông tác quản lý và hỗtrợngười học còn gặp
+nhiều khó khăn, do dữliệu chương trình đào tạo và quy chếhọc vụcó cấu trúc
+phức tạp, liên quan đến nhiều học phần và ràng buộc, được lưu trữdưới dạng các
+tệp riêng biệt cho từng chương trình, từng khóa đào tạo, đồng thời thường xuyên
+thay đổi. Từđó, đềtài “Phát triển trợlý ảo hỗtrợhỏi đáp thông tin giáo dục đại
+học dựa trên mô hình ngôn ngữlớn và đồthịtri thức - phân hệ: xây dựng và khai
+thác đồthịtri thức chương trình đào tạo theo khóa đào tạo” được thực hiện nhằm
+xây dựng một hệthống có khảnăng hiểu ngữcảnh, trích xuất và cung cấp thông tin
+chính xác từcác văn bản giáo dục đại học. Cụthể, đềtài phát triển website trợlý
+ảo CICTBot hỗtrợngười dùng hỏi đáp tựđộng các câu hỏi vềchương trình đào tạo
+và quy chếhọc vụbằng ngôn ngữtựnhiên, đồng thời cho phép quản trịviên nạp
+dữliệu từcác tệp PDF vềchương trình đào tạo có kiểm duyệt trước khi đưa vào hệ
+thống. Giải pháp được triển khai dựa trên mô hình ngôn ngữlớn Qwen3.5-9B kết
+hợp với đồthịtri thức thông qua Neo4j nhằm nâng cao khảnăng hiểu ngữcảnh và
+độchính xác của câu trảlời. Cơ sởdữliệu đồthịđược xây dựng gồm 1.753 nút
+(nodes) và 5.084 quan hệ(relationships), trích xuất từ22 tệp PDF (10 chương trình
+khóa 50 và 12 chương trình khóa 51). Kết quảđánh giá trên tập gồm 22 câu hỏi về
+chương trình đào tạo, sửdụng hai phương pháp LLM-as-a-Judge và Human-as-a-
+Judge, cho thấy hệthống đạt điểm trung bình lần lượt là 4.02/5 và 4,42/5 trên ba
+chỉsốCorrectness, Relevance và Helpfulness, qua đó khẳng định tính hiệu quảvà
+tiềm năng ứng dụng thực tếtrong hỗtrợtra cứu thông tin đào tạo.
+Từkhóa: Trợlý ảo, đồthịtri thức, mô hình ngôn ngữlớn, chương trình đào tạo,
+quy chếhọc vụ.
+vii
+
+=== PAGE 12 ===
+I. PHẦN GIỚI THIỆU
+1. Đặt vấn đề
+Trong những năm gần đây, quá trình chuyển đổi sốtrong giáo dục đại học tại
+Việt Nam diễn ra ngày càng rõ nét, kéo theo nhu cầu nâng cao hiệu quảtrong việc
+khai thác và sửdụng các nguồn dữliệu văn bản. Thay vì chỉdừng lại ởviệc số
+hóa và lưu trữ, các hệthống hiện nay cần hướng đến khảnăng cung cấp thông tin
+nhanh chóng và chính xác từcác tài liệu như chương trình đào tạo, quy chếhọc vụ
+và các văn bản hành chính thường xuyên được cập nhật. Tuy nhiên, khối lượng dữ
+liệu ngày càng lớn, trong khi phần lớn vẫn tồn tại dưới dạng văn bản tĩnh, đã gây ra
+nhiều khó khăn trong quá trình tra cứu. Việc tìm kiếm và tổng hợp thông tin theo
+cách thủcông không chỉtốn thời gian mà còn dễdẫn đến thiếu sót hoặc hiểu chưa
+đầy đủnội dung.
+Mặc dù các tài liệu đã được công bốrộng rãi dưới dạng số, sinh viên vẫn gặp
+không ít trởngại trong việc tiếp cận và áp dụng các quy định liên quan. Việc đọc
+và hiểu các văn bản hành chính đòi hỏi thời gian cũng như khảnăng tổng hợp
+thông tin, trong khi nhu cầu của người học thường mang tính cụthể, gắn với từng
+tình huống và cần được giải đáp kịp thời. Bên cạnh đó, các thắc mắc vềchương
+trình đào tạo và quy chếhọc vụthường mang tính cá nhân hóa, phụthuộc vào từng
+trường hợp cụthểcủa sinh viên, khiến việc tra cứu thông tin đơn thuần chưa thể
+đáp ứng đầy đủ.
+Từthực tếtrên, có thểthấy nhu cầu vềmột công cụhỗtrợcó khảnăng tương tác
+linh hoạt và cung cấp thông tin phù hợp với từng ngữcảnh cụthểcủa người dùng
+là rất cần thiết. Một hệthống có thểđóng vai trò như một trợlý tư vấn, giúp giải
+đáp các câu hỏi liên quan đến học vụvà chương trình đào tạo một cách rõ ràng và
+kịp thời, sẽgóp phần nâng cao trải nghiệm học tập của sinh viên, đồng thời giảm
+tải cho các bộphận tư vấn và quản lý đào tạo trong nhà trường.
+Xuất phát từnhững yêu cầu đó, việc nghiên cứu và xây dựng một hệthống
+chatbot tư vấn thông tin học vụvà chương trình đào tạo là cần thiết. Hệthống
+hướng đến mục tiêu hỗtrợngười học tiếp cận thông tin một cách thuận tiện, chính
+xác và phù hợp với nhu cầu thực tế, qua đó góp phần nâng cao hiệu quảkhai thác
+và sửdụng các nguồn tài liệu trong môi trường giáo dục đại học.
+2. Những nghiên cứu liên quan
+Retrieval-Augmented Generation (RAG) là một trong những hướng tiếp cận nền
+tảng cho các hệthống hỏi đáp dựa trên tài liệu. Lewis và cộng sự[1] đã đềxuất mô
+hình RAG bằng cách kết hợp mô hình sinh ngôn ngữvới bộnhớphi tham sốlà chỉ
+mục vector của Wikipedia. Kết quảthực nghiệm cho thấy RAG đạt kết quảcao trên
+nhiều bộdữliệu hỏi đáp. Cụthể, mô hình RAG đạt điểm Exact Match ấn tượng
+trên các tập dữliệu với 44.5 (phiên bản RAG-Sequence) trên Natural Questions,
+68.0 trên TriviaQA-Wiki, 45.2 trên WebQuestions và 52.2 trên CuratedTrec (đều
+thuộc phiên bản RAG-Token), cao hơn các mô hình truy xuất - trích xuất như DPR
+trên hầu hết các tập dữliệu. Ngoài ra, trên tác vụMS-MARCO, RAG-Sequence cải
+1
+
+=== PAGE 13 ===
+thiện 2.6 điểm BLEU-1 và 2.6 điểm ROUGE-L so với BART. Trong đánh giá thủ
+công trên 452 cặp câu trảlời của tác vụJeopardy Question Generation, RAG-Token
+được đánh giá có tính đúng đắn cao hơn BART trong 42.7% trường hợp, trong khi
+BART chỉtốt hơn ở7.1% trường hợp. Những kết quảnày cho thấy việc bổsung cơ
+chếtruy xuất tri thức giúp mô hình sinh câu trảlời chính xác và có căn cứhơn so
+với mô hình chỉdựa vào tham sốđã huấn luyện.
+Tuy nhiên, RAG truyền thống thường dựa trên truy xuất các đoạn văn bản rời
+rạc, nên có thểgặp hạn chếvới các câu hỏi yêu cầu tổng hợp thông tin trên toàn bộ
+tập tài liệu. Đểgiải quyết vấn đềnày, Edge và cộng sự[2] đã đềxuất GraphRAG,
+một phương pháp xây dựng chỉmục văn bản dựa trên đồthịthực thểvà tóm tắt
+cộng đồng. Nghiên cứu được đánh giá trên hai tập dữliệu văn bản lớn gồm Podcast
+transcripts và News articles. Quá trình lập chỉmục tạo ra đồthịgồm 8,564 nút và
+20,691 cạnh đối với tập Podcast, và 15,754 nút cùng 19,520 cạnh đối với tập News.
+Kết quảcho thấy các phương pháp truy xuất toàn cục dựa trên GraphRAG vượt trội
+hơn vector RAG truyền thống vềđộbao quát và độđa dạng của câu trảlời. Cụthể,
+trên tập Podcast, GraphRAG đạt tỷlệthắng từ72% đến 83% vềđộbao quát và từ
+75% đến 82% vềđộđa dạng; trên tập News, tỷlệthắng đạt từ72% đến 80% vềđộ
+bao quát và từ62% đến 71% vềđộđa dạng. Ngoài ra, khi sửdụng tóm tắt cộng
+đồng cấp gốc, GraphRAG giảm hơn 97% sốtoken ngữcảnh so với phương pháp
+tóm tắt toàn bộvăn bản nguồn, nhưng vẫn giữlợi thế72% vềđộbao quát và 62%
+vềđộđa dạng so với vector RAG. Điều này cho thấy GraphRAG phù hợp với các
+bài toán hỏi đáp cần tổng hợp thông tin từnhiều thực thểvà nhiều quan hệ.
+Ởmức tổng quan kỹthuật, Zhang và cộng sự[3] thực hiện một khảo sát hệ
+thống vềGraph Retrieval-Augmented Generation cho các mô hình ngôn ngữlớn
+tùy chỉnh. Khác với các nghiên cứu thực nghiệm đơn lẻ, công trình này không
+tập trung vào một bộdữliệu cụthểmà tổng hợp và phân loại các hướng tiếp cận
+GraphRAG hiện có. Nghiên cứu chỉra ba hạn chếchính của RAG truyền thống,
+gồm: khó hiểu các truy vấn phức tạp trong miền chuyên ngành, khó tích hợp tri
+thức từnhiều nguồn phân tán và gặp nút thắt hiệu năng khi mởrộng hệthống. Từ
+đó, nhóm tác giảhệthống hóa GraphRAG theo ba đổi mới chính: biểu diễn tri thức
+bằng cấu trúc đồthị, truy xuất dựa trên quan hệcó khảnăng suy luận đa bước, và
+tích hợp tri thức có xét đến cấu trúc. Mặc dù không cung cấp sốliệu thực nghiệm
+trực tiếp, nghiên cứu này có giá trịtrong việc định hướng thiết kếhệthống, đặc
+biệt đối với các miền dữliệu có nhiều quan hệnhư chương trình đào tạo, học phần
+tiên quyết, học phần tương đương và quy chếhọc vụ.
+Gần với bài toán tư vấn thông tin trong môi trường đại học, Wojtasik và cộng
+sự[4] đã phát triển PoliChat, một chatbot dựa trên RAG nhằm hỗtrợtruy xuất các
+văn bản và quy định đại học tại Wrocław University of Science and Technology.
+Nghiên cứu đánh giá hệthống ởcảhai giai đoạn: truy xuất thông tin và sinh câu trả
+lời. Ởgiai đoạn truy xuất với các đoạn 512 token, mô hình multilingual-e5-large kết
+hợp với bge-reranker đạt MRR@10 là 88.32, NDCG@10 là 82.03, Recall@100 là
+94.82 và Acc@5 là 95.00. Với các đoạn dài 4K token, BM25 kết hợp bge-reranker
+đạt kết quảtốt nhất với NDCG@10 là 76.39 và Acc@5 là 91.00, cho thấy truy
+2
+
+=== PAGE 14 ===
+xuất từvăn bản dài vẫn là một thách thức đáng kể. Ởgiai đoạn sinh câu trảlời,
+Command-R-Plus kết hợp chiến lược Analyze & Answer đạt tổng điểm 87.32 trên
+các đoạn 512 token và 84.34 trên các đoạn 4K token. Kết quảnày cho thấy RAG
+có tiềm năng ứng dụng thực tếtrong hệthống hỏi đáp quy định đại học, đồng thời
+nhấn mạnh vai trò của chất lượng truy xuất, độdài tài liệu và chiến lược prompting
+đối với độchính xác của câu trảlời.
+Tóm lại, các nghiên cứu trên cho thấy RAG là nền tảng hiệu quảcho các hệ
+thống hỏi đáp dựa trên tài liệu, trong khi GraphRAG mởrộng RAG bằng cách khai
+thác cấu trúc quan hệgiữa các thực thể. Các kết quảthực nghiệm của Lewis và
+cộng sựchứng minh RAG cải thiện hiệu quảhỏi đáp và sinh câu trảlời so với mô
+hình không truy xuất; Edge và cộng sựcho thấy GraphRAG vượt trội hơn vector
+RAG trong các truy vấn tổng hợp toàn cục; còn Wojtasik và cộng sựchứng minh
+khảnăng triển khai RAG trong môi trường đại học với các chỉsốtruy xuất và sinh
+câu trảlời cụthể. Từđó, có thểthấy hướng tiếp cận kết hợp truy xuất văn bản với
+biểu diễn tri thức dạng đồthịlà phù hợp cho bài toán xây dựng trợlý ảo hỗtrợtra
+cứu chương trình đào tạo và quy chếhọc vụ, nơi dữliệu không chỉgồm các đoạn
+văn bản độc lập mà còn chứa nhiều quan hệnhư học phần tiên quyết, học phần
+tương đương, điều kiện đăng ký và quy định đào tạo.
+3. Mục tiêu đềtài
+Mục tiêu của đềtài là xây dựng một hệthống chatbot tư vấn hỗtrợgiải đáp các
+câu hỏi liên quan đến quy chếhọc vụvà chương trình đào tạo tại Trường Công
+nghệThông tin và Truyền thông – Đại học Cần Thơ. Hệthống được phát triển theo
+hướng Graph Retrieval-Augmented Generation (GraphRAG), nhằm nâng cao khả
+năng cung cấp thông tin chính xác, phù hợp với ngữcảnh và giảm thiểu sai lệch
+trong quá trình phản hồi.
+Đểđạt được mục tiêu này, đềtài trước hết xây dựng cơ sởtri thức từcác văn
+bản hành chính dưới dạng đồthịtrên nền tảng Neo4j, qua đó biểu diễn các thực thể
+và mối quan hệdữliệu một cách có cấu trúc. Trên nền tảng dữliệu này, hệthống
+được thiết kếvới cơ chếtruy xuất kết hợp giữa tìm kiếm ngữnghĩa dựa trên vector
+embedding và truy vấn đồthịnhằm khai thác đồng thời nội dung và cấu trúc thông
+tin. Bên cạnh đó, các kỹthuật xửlý truy vấn cùng cơ chếkiểm soát kết quảđược
+tích hợp nhằm nâng cao chất lượng phản hồi và hạn chếhiện tượng ảo giác. Cuối
+cùng, hệthống được đánh giá thông qua các kịch bản thực tếtrong tư vấn học vụ
+đểxác định mức độhiệu quảvà khảnăng đáp ứng nhu cầu người dùng.
+4. Đối tượng và phạm vi nghiên cứu
+4.1. Đối tượng nghiên cứu
+Đối tượng nghiên cứu của đềtài là các văn bản vềchương trình đào tạo và quy
+chếhọc vụ, đóng vai trò nguồn dữliệu chính, chứa nhiều thực thểvà mối quan
+hệnhư học phần, điều kiện tiên quyết và các quy định học tập. Bên cạnh đó, đề
+tài nghiên cứu các phương pháp xây dựng chatbot theo hướng GraphRAG, bao
+gồm việc biểu diễn tri thức dưới dạng đồthịtrên Neo4j, kết hợp với các kỹthuật
+embedding cho tìm kiếm ngữnghĩa và cơ chếtruy xuất kết hợp giữa dữliệu có cấu
+3
+
+=== PAGE 15 ===
+trúc trong đồthịvà nội dung văn bản, đồng thời xem xét các kỹthuật xửlý truy
+vấn và cơ chếkiểm soát kết quảnhằm nâng cao chất lượng phản hồi và độtin cậy
+của hệthống.
+4.2. Phạm vi nghiên cứu
+Vềmặt nội dung và dữliệu, phạm vi nghiên cứu của đềtài được giới hạn trong
+các tài liệu liên quan đến chương trình đào tạo và quy chếhọc vụtại Trường Công
+nghệThông tin và Truyền thông – Đại học Cần Thơ. Cụthể, dữliệu đầu vào bao
+gồm các tài liệu chương trình đào tạo của hai khóa K50 và K51, cùng với các văn
+bản quy chếhọc vụdo nhà trường ban hành. Đây là các tài liệu có nội dung tương
+đối phức tạp, chứa nhiều quy định và mối liên hệgiữa các thông tin, phù hợp để
+xây dựng và khai thác dưới dạng đồthịtri thức.
+Vềmặt kỹthuật, đềtài tập trung triển khai hệthống theo hướng GraphRAG kết
+hợp với các mô hình ngôn ngữlớn hiện có, không đi sâu vào việc huấn luyện lại
+mô hình mà tập trung vào việc tổchức dữliệu, truy xuất thông tin và xửlý ngữ
+cảnh. Việc đánh giá hệthống được thực hiện thông qua tập câu hỏi thu thập từsinh
+viên, nhằm phản ánh các nhu cầu thực tếtrong quá trình học tập và đảm bảo tính
+ứng dụng của hệthống trong môi trường giáo dục.
+5. Phương pháp nghiên cứu
+Quá trình thực hiện đềtài bắt đầu từviệc khảo sát và phân tích các tài liệu, công
+trình liên quan đến hệthống hỏi đáp tựđộng và cách tiếp cận GraphRAG, nhằm
+xác định hướng triển khai phù hợp cho bài toán tư vấn học vụ. Trên cơ sởđó, đềtài
+lựa chọn phương pháp kết hợp giữa biểu diễn tri thức bằng đồthịvà tìm kiếm ngữ
+nghĩa đểnâng cao khảnăng xửlý các câu hỏi mang tính ngữcảnh.
+Tiếp theo, đềtài tiến hành xây dựng cơ sởtri thức từcác tài liệu chương trình
+đào tạo và quy chếhọc vụtrên nền tảng Neo4j, trong đó các thông tin được tổchức
+dưới dạng thực thểvà mối quan hệ. Đồng thời, hệthống được phát triển với cơ chế
+truy xuất kết hợp giữa tìm kiếm vector và truy vấn đồthịnhằm khai thác hiệu quả
+cảnội dung và cấu trúc dữliệu. Một sốkỹthuật xửlý truy vấn và kiểm soát kết quả
+cũng được tích hợp đểcải thiện chất lượng phản hồi và hạn chếhiện tượng ảo giác.
+Cuối cùng, hệthống được triển khai dưới dạng một ứng dụng web giúp người
+dùng tương tác và đặt câu hỏi vềhọc vụmột cách thuận tiện. Đểđảm bảo tính khách
+quan, hệthống được đánh giá song song qua hai phương pháp: LLM-as-a-Judge và
+Human-as-a-Judge (chuyên gia). Quá trình này không chỉđo lường khảnăng truy
+xuất và tổng hợp thông tin mà còn kiểm chứng tư duy suy luận (reasoning) cùng
+độchính xác của câu trảlời. Thông qua việc đối chiếu giữa mô hình ngôn ngữlớn
+và chuyên môn con người, hệthống có thểtối ưu hóa khảnăng giảm thiểu sai lệch
+thông tin, từđó thểhiện được hiệu quảvà giá trịthực tiễn.
+6. Bốcục quyển báo cáo
+Quyển báo cáo gồm có 3 phần chính là: Phần giới thiệu, Phần nội dung và Phần
+kết luận, cuối quyển báo cáo là phần Tài liệu tham khảo chứa những bài báo được
+trích dẫn trong báo cáo. Cụthểphần bốcục được chia như sau:
+4
+
+=== PAGE 16 ===
+– Phần giới thiệu: Trình bày các vấn đềhiện tại, các nghiên cứu liên quan, mục
+tiêu của đềtài, đối tượng và phạm vi nghiên cứu, cùng với phương pháp nghiên
+cứu được áp dụng.
+– Phần nội dung:
++ Chương 1 – Mô tảbài toán: Giới thiệu chi tiết vềbài toán, bao gồm các
+kiến thức và framework cụđược sửdụng trong quá trình nghiên cứu đề
+tài.
++ Chương 2 – Thiết kếvà cài đặt giải pháp: Mô tảsơ lược vềpipeline của
+hệthống, phương pháp thu thập và tiền xửlý dữliệu.
++ Chương 3 – Kiểm thửvà đánh giá: Trình bày giao diện sản phẩm và
+thực hiện đánh giá kết quảthực nghiệm của mô hình đềra.
+– Phần kết luận: Tóm tắt kết quảđạt được, nêu lên những hạn chếcủa đềtài và
+đềxuất hướng phát triển trong tương lai.
+– Tài liệu tham khảo: Liệt kê các nguồn tài liệu được sửdụng trong quá trình
+nghiên cứu và thực hiện đềtài.
+5
+
+=== PAGE 17 ===
+II. PHẦN NỘI DUNG
+CHƯƠNG 1. MÔ TẢBÀI TOÁN
+1. Mô tảchi tiết bài toán
+Với sựphát triển nhanh chóng của công nghệthông tin cùng xu hướng tựđộng
+hóa và tối ưu hóa trải nghiệm người dùng, nhu cầu tiếp cận thông tin nhanh chóng,
+chính xác và mang tính cá nhân hóa ngày càng trởnên quan trọng. Trong giáo dục
+đại học, sinh viên thường xuyên phát sinh các nhu cầu tra cứu liên quan đến chương
+trình đào tạo và quy chếhọc vụ, với yêu cầu câu trảlời phải phù hợp với từng ngữ
+cảnh cụthểnhư ngành học, khóa học hoặc tiến độhọc tập. Tuy nhiên, các phương
+thức tra cứu truyền thống chủyếu dựa trên việc đọc và tìm kiếm thủcông trong các
+văn bản hành chính bán cấu trúc, chứa nhiều cấp mục, bảng biểu và các mối quan
+hệngữnghĩa phức tạp. Bên cạnh đó, nội dung còn thường xuyên thay đổi theo từng
+năm học, gây khó khăn trong việc khai thác thông tin một cách hiệu quảvà nhất
+quán.
+Hình 1 minh họa một trích đoạn thực tếtừtài liệu chương trình đào tạo ởdạng
+PDF. Có thểthấy nội dung được trình bày dưới dạng bảng với nhiều cấp thông tin
+khác nhau, bao gồm mã học phần, tên học phần, sốtín chỉ, cũng như các ghi chú
+liên quan đến điều kiện học.
+Hình 1. Trích đoạn nội dung chương trình đào tạo trong tệp PDF
+Hình 2 minh họa một phần trong bảng chương trình đào tạo, trong đó các học
+6
+
+=== PAGE 18 ===
+phần được tổchức kèm theo các ràng buộc vềđiều kiện tiên quyết. Có thểthấy các
+mối quan hệphụthuộc như CT101 là điều kiện tiên quyết của CT177 và CT176,
+trong khi CT177 tiếp tục là điều kiện tiên quyết của các học phần CT174 và CT175.
+Các liên kết này tạo thành một chuỗi phụthuộc có phân nhánh, phản ánh cấu trúc
+quá trình học tập mà sinh viên cần tuân thủ.
+Hình 2. Minh họa quan hệtiên quyết trong tài liệu vềchương trình đào tạo
+Ví dụtrên cho thấy rằng việc trảlời các câu hỏi mang tính ngữcảnh như “Sinh
+viên đã hoàn thành CT101 nhưng chưa học CT177 có thểđăng ký học CT174 hoặc
+CT175 hay không?” đòi hỏi hệthống không chỉtruy xuất thông tin đơn lẻmà còn
+phải tổng hợp và suy luận dựa trên nhiều mối quan hệgiữa các học phần. Điều này
+cho thấy dữliệu tuy được biểu diễn dưới dạng bảng nhưng thực chất mang bản chất
+của một mạng lưới liên kết, có thểđược mô hình hóa dưới dạng đồthị. Do đó, các
+phương pháp truy xuất truyền thống hoặc dựa thuần trên văn bản gặp nhiều hạn
+chếtrong việc khai thác các mối quan hệnày.
+Dựa trên những hạn chếnày, đềtài hướng đến xây dựng một hệthống chatbot
+tư vấn dựa trên GraphRAG (Graph-based Retrieval-Augmented Generation), cho
+phép biểu diễn tri thức dưới dạng đồthịvà kết hợp với mô hình ngôn ngữlớn nhằm
+nâng cao khảnăng truy xuất và suy luận theo ngữcảnh nhằm hỗtrợtra cứu và giải
+đáp các vấn đềliên quan đến chương trình đào tạo và quy chếhọc vụ. Bài toán đặt
+ra là khai thác hiệu quảthông tin từcác văn bản phức tạp, nhiều mối liên hệvà
+thường xuyên cập nhật, từđó cung cấp câu trảlời chính xác, nhất quán và phù hợp
+với từng ngữcảnh người dùng.
+Đểgiải quyết bài toán đặt ra, hệthống được thiết kếtheo hai thành phần chính,
+7
+
+=== PAGE 19 ===
+bao gồm: (i) mô hình xây dựng và khai thác tri thức dựa trên GraphRAG, và (ii)
+ứng dụng chatbot triển khai trên nền tảng web nhằm cung cấp giao diện tương tác
+với người dùng.
+1.1. Bài toán xây dựng và khai thác tri thức dựa trên GraphRAG
+Dữliệu đầu vào của hệthống là các tài liệu chương trình đào tạo, tồn tại dưới
+dạng văn bản bán cấu trúc, chứa nhiều cấp mục, bảng biểu và các mối quan hệngữ
+nghĩa phức tạp. Do đó, đểkhai thác hiệu quả, cần thực hiện bước chuyển đổi dữ
+liệu từdạng văn bản thô sang dạng có cấu trúc, phản ánh được các thực thểvà mối
+quan hệtiềm ẩn trong nội dung.
+Cụthể, hệthống tiến hành xửlý và trích xuất thông tin từvăn bản đểxây dựng
+đồthịtri thức trên nền tảng Neo4j, trong đó các thông tin vềchương trình đào tạo
+được biểu diễn dưới dạng các nút, và các mối quan hệgiữa chúng được biểu diễn
+dưới dạng các cạnh. Quá trình này cho phép chuyển đổi dữliệu từdạng rời rạc sang
+một cấu trúc liên kết, tạo nền tảng cho việc truy xuất và suy luận.
+Trên cơ sởđồthịtri thức đã xây dựng, hệthống thực hiện truy xuất thông tin
+bằng cách kết hợp giữa tìm kiếm ngữnghĩa dựa trên vector embedding và truy vấn
+đồthịnhằm khai thác đồng thời nội dung và cấu trúc dữliệu. Các thông tin truy
+xuất được sau đó được tổng hợp và đưa vào mô hình ngôn ngữlớn đểsinh câu trả
+lời tựnhiên, phù hợp với ngữcảnh truy vấn của người dùng.
+1.2. Website chatbot tư vấn
+Nhằm cung cấp một môi trường tương tác cho người dùng, đềtài triển khai
+chatbot thông qua giao diện web, cho phép người dùng đặt câu hỏi. Hệthống hỗ
+trợtruy vấn bằng ngôn ngữtựnhiên và cung cấp câu trảlời được tổng hợp từcác
+tài liệu, đảm bảo rõ ràng và phù hợp với ngữcảnh người dùng.
+Bên cạnh đó, hệthống cung cấp chức năng quản trịcho phép bổsung và quản
+lý dữliệu. Người quản trịcó thểtải lên tài liệu mới, kiểm tra và xác nhận nội dung
+trích xuất trước khi đưa vào cơ sởtri thức, nhằm đảm bảo tính chính xác và cập
+nhật của dữliệu.
+Việc triển khai dưới dạng ứng dụng web giúp tăng tính tiện lợi trong sửdụng,
+đồng thời tạo điều kiện đánh giá khảnăng áp dụng thực tếcủa hệthống trong môi
+trường giáo dục, góp phần hỗtrợhiệu quảcho nhu cầu tư vấn của sinh viên.
+2. Vấn đềgiải pháp liên quan đến bài toán
+2.1. Tổng quan vềmô hình ngôn ngữlớn (LLM)
+Mô hình ngôn ngữlớn (LLM) là các hệthống học sâu được huấn luyện trên quy
+mô dữliệu lớn nhằm học biểu diễn ngôn ngữvà dựđoán chuỗi token. Phần lớn các
+LLM hiện đại được xây dựng dựa trên kiến trúc Transformer [5], trong đó cơ chế
+self-attention cho phép mô hình nắm bắt hiệu quảcác mối quan hệngữcảnh phức
+tạp trong dữliệu. Trong sốđó, cấu trúc Decoder-Only đã trởthành tiêu chuẩn cho
+các tác vụsinh văn bản nhờcơ chếtựhồi quy (auto-regressive), cho phép mô hình
+dựđoán token tiếp theo dựa trên toàn bộngữcảnh trước đó.
+8
+
+=== PAGE 20 ===
+Hình 3. Kiến trúc của Qwen3.5
+Tiêu biểu cho hướng phát triển này là các mô hình thuộc họQwen, trong đó
+phiên bản Qwen3.5 [6] được xem là một bước tiến đáng chú ý với kiến trúc Hybrid
+Mixture-of-Experts (MoE). Như minh họa trong Hình 3, kiến trúc này kết hợp giữa
+cơ chếattention truyền thống và Gated DeltaNet (một dạng linear attention), cùng
+với các thành phần như Mixture-of-Experts và các lớp chuẩn hóa, nhằm tối ưu hóa
+hiệu quảtính toán và khảnăng biểu diễn. Sựkết hợp này giúp mô hình cải thiện
+đáng kểtốc độsuy luận đồng thời duy trì hiệu suất cao trên các tác vụphức tạp.
+Bên cạnh đó, Qwen3.5 còn hỗtrợkhảnăng xửlý đa phương thức gốc (native
+multimodal) và mởrộng cửa sổngữcảnh lên đến 1 triệu token ởphiên bản nâng
+cao. Đặc biệt, cơ chế"thinking mode" cho phép mô hình thực hiện suy luận nội tại,
+góp phần nâng cao hiệu quảtrong các bài toán yêu cầu lập luận logic, lập trình và
+xửlý tài liệu dài. Những cải tiến này đánh dấu bước tiến quan trọng trong việc phát
+triển các hệthống AI có khảnăng xửlý ngôn ngữlinh hoạt và tiến gần hơn đến các
+mô hình tác tửtựtrị.
+2.2. Mô hình embedding
+Mô hình embedding là một thành phần cốt lõi trong xửlý ngôn ngữtựnhiên và
+các hệthống học biểu diễn, thực hiện nhiệm vụchuyển đổi dữliệu đầu vào thành
+các vector toán học trong không gian đa chiều nhằm phản ánh đặc trưng ngữnghĩa.
+Dữliệu đầu vào không chỉgiới hạn ởvăn bản mà còn có thểbao gồm hình ảnh,
+âm thanh hoặc các dạng tín hiệu khác trong các mô hình đa phương thức. Kiến
+9
+
+=== PAGE 21 ===
+trúc phổbiến cho tác vụnày thường là các mô hình Encoder-Only, chẳng hạn như
+BGE-M3, sửdụng chồng các lớp Transformer bao gồm cơ chếself-attention và
+mạng feed-forward đểcập nhật biểu diễn cho từng token dựa trên toàn bộngữcảnh
+xung quanh [5]. Kết quảcủa quá trình này là các vector biểu diễn có khảnăng nắm
+bắt quan hệngữnghĩa giữa các đơn vịdữliệu như câu, đoạn văn hoặc thực thể
+đa phương thức. Đáng chú ý, các mô hình embedding hiện đại như BGE-M3 được
+thiết kếtheo hướng đa chức năng và đa ngôn ngữ, hỗtrợđồng thời nhiều cơ chế
+biểu diễn như dense, sparse và multi-vector [7], từđó cho phép thực hiện các phép
+toán so sánh độtương đồng, phân cụm hoặc truy vấn ngữnghĩa một cách hiệu quả
+trên các tập dữliệu đa dạng.
+Hình 4. Minh họa quá trình ánh xạdữliệu đa phương thức vào không gian vector thông
+qua mô hình embedding
+2.3. Kỹthuật RAG (Retrieval-Augmented Generation)
+Kỹthuật tạo sinh tăng cường truy xuất (Retrieval-Augmented Generation - RAG)
+là một quy trình kết hợp giữa khảnăng suy luận ngôn ngữcủa LLM và khảnăng
+lưu trữthông tin của các hệthống truy xuất bên ngoài [1]. Trong kiến trúc RAG,
+dữliệu tri thức được chuyển đổi thành các embedding và lưu trữtrong các cơ sởdữ
+liệu vector chuyên dụng. Khi tiếp nhận một truy vấn, hệthống thực hiện tìm kiếm
+lân cận xấp xỉthông qua các cấu trúc chỉmục tối ưu như HNSW (Hierarchical
+Navigable Small World) [8] đểtrích xuất các đoạn văn bản có độtương đồng ngữ
+nghĩa cao nhất. Các đoạn văn bản này sau đó được sửdụng làm ngữcảnh bổsung
+đểLLM sinh câu trảlời, giúp giải quyết các hạn chếvềtri thức tĩnh và hiện tượng
+ảo giác thông tin (hallucination) của mô hình ngôn ngữ[9].
+10
+
+=== PAGE 22 ===
+Hình 5. Minh họa kiến trúc RAG
+2.4. Đồthịtri thức (Knowledge Graph - KG)
+Đồthịtri thức là một phương thức biểu diễn dữliệu dưới dạng mạng lưới các
+thực thểvà mối quan hệquan niệm giữa chúng [10]. Vềmặt cấu trúc, tri thức trong
+đồthịđược tổchức dưới dạng các bộba (triples) (Sub ject,Predicate,Ob ject),
+trong đó các nút biểu thịcho các đối tượng thực tếhoặc khái niệm trừu tượng, và
+các cạnh có nhãn biểu thịcho bản chất của mối liên kết logic [11]. Khác với dữ
+liệu văn bản phi cấu trúc, đồthịtri thức cung cấp khảnăng mô hình hóa các phụ
+thuộc phức tạp và các quan hệbắc cầu, cho phép thực hiện các phép suy luận cấu
+trúc minh bạch thông qua các thuật toán duyệt đồthịhoặc ngôn ngữtruy vấn hình
+thức. Điều này tạo điều kiện cho máy tính hiểu được các liên kết thực thểmột cách
+hệthống, vượt qua các giới hạn của việc xửlý dựa trên từkhóa đơn thuần hoặc độ
+tương đồng vector phẳng trong không gian embedding [12].
+Hình 6. Minh họa đồthịtri thức
+11
+
+=== PAGE 23 ===
+2.5. Kiến trúc GraphRAG
+GraphRAG là một bước tiến đột phá trong lĩnh vực trích xuất tri thức, tích hợp
+sức mạnh của đồthịtri thức vào luồng hoạt động của hệthống RAG [12]. Kiến
+trúc này thực hiện quá trình chỉmục hóa bằng cách trích xuất các thực thểvà quan
+hệtừvăn bản đểxây dựng một mạng lưới tri thức liên kết chặt chẽ. Điểm đặc
+trưng của GraphRAG nằm ởkhảnăng sửdụng các thuật toán phát hiện cộng đồng
+(community detection) đểphân cấp và tóm tắt thông tin theo từng cụm chủđềliên
+quan [2]. Cơ chếnày cho phép hệthống thực hiện truy xuất đa bước (multi-hop
+reasoning) và tổng hợp thông tin ởcấp độtoàn cục, giúp trảlời các câu hỏi phức
+tạp đòi hỏi sựkết nối giữa nhiều thực thểnằm rời rạc trong kho dữliệu mà RAG
+truyền thống thường bỏsót [13].
+Hình 7. Minh hoạluồng xửlý của GraphRAG
+2.6. Phương pháp đánh giá hệthống
+Đểđánh giá hệthống RAG một cách toàn diện, đềtài xem xét trên hai khía cạnh
+chính: hiệu quảtruy xuất và chất lượng câu trảlời sinh ra.
+2.6.1. Đánh giá hiệu quảtruy xuất
+Hiệu quảcủa bộtruy xuất được đánh giá thông qua độtương đồng Cosine. Đây
+là một thước đo phổbiến dùng đểđánh giá mức độtương đồng giữa hai vector
+embedding q và d trong không gian ngữnghĩa đa chiều [14]. Thước đo này được
+xác định dựa trên cosin của góc giữa hai vector và được tính bởi công thức sau:
+cosine_sim(q,d) =
+q·d
+∥q∥∥d∥
+(.1)
+Trong đó:
+12
+
+=== PAGE 24 ===
+– q·d là tích vô hướng của hai vector q và d;
+– ∥q∥và ∥d∥lần lượt là chuẩn Euclid (chuẩn ℓ2) của các vector tương ứng.
+Giá trịcủa độtương đồng Cosine nằm trong khoảng [−1,1]. Trong các bài toán
+xửlý ngôn ngữtựnhiên với embedding không âm hoặc đã được chuẩn hóa, giá trị
+này thường nằm trong khoảng [0,1], trong đó giá trịcàng gần 1 biểu thịmức độ
+tương đồng ngữnghĩa càng cao giữa hai vector.
+2.6.2. Đánh giá chất lượng sinh câu trảlời
+Sau khi thu được ngữcảnh, chất lượng câu trảlời cuối cùng được kiểm chứng
+dựa trên khung tham chiếu giữa truy vấn, đáp án chuẩn và câu trảlời thực tếtừhệ
+thống. Các chỉsốthành phần được sửdụng đểđánh giá bao gồm:
+– Correctness (Tính chính xác): Đánh giá mức độtrung thực của câu trảlời so
+với đáp án chuẩn (Ground Truth) và dữliệu thực tế, đảm bảo các thực thểnhư
+mã học phần, sốtín chỉvà các quy định đào tạo là hoàn toàn chính xác.
+– Relevance (Tính phù hợp): Đo lường khảnăng của hệthống trong việc tập
+trung vào đúng yêu cầu của người dùng, không trảlời lan man và trích xuất
+đúng các mối quan hệtrọng tâm từđồthịtri thức.
+– Helpfulness (Tính hữu ích): Đánh giá giá trịthực tiễn của phản hồi đối với
+sinh viên, bao gồm việc trình bày thông tin có cấu trúc, dễhiểu và khảnăng
+hỗtrợgiải quyết vấn đềtra cứu một cách nhanh chóng.
+Mỗi tiêu chí sẽđược chấm theo thang điểm từ1 đến 5. Chi tiết thang điểm
+được quy định cụthểnhư sau:
+Bảng 1. Quy định thang điểm đánh giá hệthống
+Mức điểm
+Phân loại
+Mô tảchi tiết
+5
+Xuất sắc
+Chính xác hoàn toàn, đầy đủmọi khía cạnh và phù hợp
+tuyệt đối với ngữcảnh.
+4
+Tốt
+Gần đúng và khá đầy đủ, chỉthiếu sót một vài chi tiết nhỏ
+không đáng kể.
+3
+Trung bình
+Đúng một phần nội dung chính nhưng còn thiếu thông tin
+quan trọng đểhoàn thiện câu trảlời.
+2
+Yếu
+Có liên quan đến chủđềnhưng thông tin sai lệch hoặc
+thiếu hụt nghiêm trọng.
+1
+Kém
+Sai hoàn toàn vềmặt nội dung hoặc không liên quan đến
+yêu cầu của người dùng.
+Bên cạnh đó, đểđảm bảo tính khách quan và toàn diện trong việc đánh giá
+chất lượng câu trảlời, hệthống được kiểm chứng thông qua sựkết hợp giữa hai
+phương pháp: LLM-as-a-Judge và Human-as-a-Judge. Việc kết hợp này giúp
+cân bằng giữa khảnăng mởrộng của đánh giá tựđộng và độchính xác ngữnghĩa
+chuyên sâu của đánh giá thủcông.
+13
+
+=== PAGE 25 ===
+a. Đánh giá bằng mô hình ngôn ngữlớn (LLM-as-a-Judge)
+Các câu trảlời của hệthống được đưa vào một mô hình ngôn ngữlớn độc lập để
+đánh giá tựđộng. Ởđây, LLM đóng vai trò như một bộkhung tham chiếu khách
+quan nhờkhảnăng hiểu ngôn ngữtựnhiên và kiểm tra logic ởquy mô lớn, giúp
+duy trì tính nhất quán trên toàn bộtập dữliệu thực nghiệm.
+b. Đánh giá bởi chuyên gia (Human-as-a-Judge)
+Nhằm đảm bảo tính thực tếvà giá trịứng dụng dữliệu được đánh giá thủcông
+bởi cán bộphụtrách công tác đào tạo thuộc văn phòng Trường Công nghệThông
+tin và Truyền thông, Đại học Cần Thơ. Đội ngũ này dựa trên kiến thức nghiệp vụ
+và các văn bản quy định đào tạo hiện hành đểkiểm chứng độtin cậy của hệthống,
+từđó đối chiếu và xác định tính hiệu quảcủa phương pháp LLM-as-a-Judge.
+2.7. Cơ sởdữliệu đồthịneo4j
+Cơ sởdữliệu đồthịNeo4j1 là một hệquản trịcơ sởdữliệu thuộc nhóm NoSQL,
+được thiết kếđểlưu trữvà xửlý dữliệu dưới dạng đồthị. Khác với mô hình quan
+hệtruyền thống, Neo4j sửdụng mô hình đồthịthuộc tính (property graph), trong
+đó dữliệu được biểu diễn thông qua các nút (nodes), các quan hệ(relationships) và
+các thuộc tính (properties) gắn với cảnút và quan hệ. Cách biểu diễn này cho phép
+mô hình hóa trực tiếp các thực thểvà mối liên kết giữa chúng, từđó phản ánh tự
+nhiên cấu trúc của nhiều hệthống dữliệu phức tạp trong thực tế.
+Hình 8. Minh hoạbiểu diễn các nút và quan hệtrong cơ sởdữliệu đồthịNeo4j
+Một đặc điểm quan trọng của Neo4j là khảnăng xửlý hiệu quảcác truy vấn liên
+quan đến quan hệđa bậc, vốn thường gặp trong các bài toán như mạng xã hội, hệ
+1https://neo4j.com/
+14
+
+=== PAGE 26 ===
+thống gợi ý, phân tích liên kết hay biểu diễn tri thức. Thay vì sửdụng các phép kết
+nối (join) tốn kém như trong cơ sởdữliệu quan hệ, Neo4j khai thác trực tiếp các
+liên kết đã được lưu trữ, giúp giảm độphức tạp và cải thiện hiệu năng đối với các
+truy vấn duyệt đồthị. Ngôn ngữtruy vấn Cypher được Neo4j phát triển nhằm hỗ
+trợbiểu diễn các mẫu đồthịmột cách trực quan và khai báo, qua đó nâng cao khả
+năng diễn đạt và tối ưu hóa truy vấn.
+Vềmặt hệthống, Neo4j hỗtrợcác tính chất ACID nhằm đảm bảo tính toàn vẹn
+và nhất quán của dữliệu trong quá trình giao dịch. Đồng thời, hệquản trịnày cung
+cấp các cơ chếlập chỉmục, tối ưu hóa truy vấn và mởrộng theo chiều ngang trong
+các phiên bản phân tán, đáp ứng nhu cầu xửlý dữliệu quy mô lớn. Nhờnhững đặc
+điểm trên, Neo4j được ứng dụng rộng rãi trong nhiều lĩnh vực, bao gồm quản lý tri
+thức, phát hiện gian lận, phân tích mạng và xây dựng các hệthống dựa trên đồthị
+như GraphRAG.
+2.8. Framework web
+2.8.1. FastAPI
+FastAPI2 là một framework hiện đại, tối ưu cho các hệthống yêu cầu hiệu năng
+cao và tính nhất quán dữliệu nghiêm ngặt nhờnền tảng Python bất đồng bộ(ASGI)
+và thư viện Pydantic. Với cơ chếkiểm soát kiểu dữliệu (Type Hints) chặt chẽvà
+khảnăng tựđộng hóa tài liệu hóa theo chuẩn OpenAPI, FastAPI không chỉđảm
+bảo tính toàn vẹn dữliệu mà còn hỗtrợđắc lực cho khảnăng tái lập trong nghiên
+cứu khoa học. Đặc biệt, trong lĩnh vực xửlý ngôn ngữtựnhiên, framework này
+trởthành lựa chọn ưu việt đểtriển khai các hệthống chatbot và mô hình ngôn
+ngữlớn (LLM) nhờkhảnăng duy trì hàng nghìn kết nối đồng thời qua giao thức
+WebSockets với độtrễtối thiểu. Sựkết hợp giữa tốc độthực thi tiệm cận ngôn
+ngữhệthống và khảnăng tích hợp linh hoạt các thư viện học sâu như PyTorch hay
+TensorFlow giúp FastAPI trởthành giải pháp trung gian tin cậy, chuyển đổi hiệu
+quảcác mô hình thực nghiệm thành những dịch vụchatbot có quy mô lớn và hiệu
+suất tối ưu.
+2.8.2. Next.js
+Next.js3 là một framework dựa trên React, được thiết kếđểgiải quyết các thách
+thức vềhiệu năng và tối ưu hóa công cụtìm kiếm (SEO) trong phát triển ứng dụng
+web hiện đại. Khác với các thư viện client-side truyền thống, Next.js cung cấp cơ
+chếServer-Side Rendering (SSR) và Static Site Generation (SSG), cho phép kết
+xuất dữliệu ngay tại phía máy chủđểgiảm thiểu thời gian hiển thịlần đầu (First
+Contentful Paint). Với kiến trúc App Router dựa trên React Server Components,
+framework này tối ưu hóa việc truyền tải mã nguồn bằng cách chỉgửi những thành
+phần cần thiết đến trình duyệt, giúp giảm tải tài nguyên hệthống đáng kể. Trong
+nghiên cứu và triển khai hệthống, Next.js đóng vai trò là giải pháp giao diện
+(frontend) linh hoạt, hỗtrợtích hợp mượt mà với các nền tảng backend như FastAPI
+thông qua cơ chếAPI Routes và khảnăng truyền tải dữliệu thời gian thực. Chính
+sựkết hợp giữa tính năng tối ưu hóa hình ảnh tựđộng và khảnăng mởrộng biên
+2https://fastapi.tiangolo.com/
+3https://nextjs.org/
+15
+
+=== PAGE 27 ===
+(Edge Computing) đã biến Next.js thành tiêu chuẩn công nghiệp cho các dựán yêu
+cầu sựcân bằng giữa tốc độxửlý phức tạp và trải nghiệm tương tác mượt mà.
+2.9. Thông tư quy định vềchuẩn chương trình đào tạo đại học các trình độcủa
+giáo dục đại học
+Chương trình đào tạo (CTĐT) tại Trường Đại học Cần Thơ được xây dựng, thẩm
+định và ban hành dựa trên khung pháp lý quy định tại Thông tư số17/2021/TT-
+BGDĐT ngày 14 tháng 5 năm 2021 của BộGiáo dục và Đào tạo [15]. Việc tuân
+thủquy định này nhằm đảm bảo tính thống nhất, chất lượng và khảnăng liên thông
+giữa các trình độcủa giáo dục đại học. Theo đó, cấu trúc nội dung của một CTĐT
+được chuẩn hóa theo các thành phần cốt lõi sau:
+– Thông tin tổng quan: Xác định các thuộc tính định danh bao gồm tên ngành,
+mã ngành, trình độđào tạo, hình thức đào tạo, đối tượng tuyển sinh và quy
+trình đào tạo.
+– Mục tiêu chương trình: Bao gồm mục tiêu chung và các mục tiêu cụthể, mô
+tảnhững năng lực và phẩm chất mà người học dựkiến đạt được sau khi tốt
+nghiệp.
+– Chuẩn đầu ra: Hệthống các yêu cầu vềkiến thức, kỹnăng, mức độtựchủ
+và trách nhiệm của người học. Đây là thành phần then chốt đểđo lường chất
+lượng đào tạo và định hướng cho việc thiết kếhọc phần.
+– Khối lượng học tập và Cấu trúc nội dung: Tổng sốtín chỉyêu cầu cho toàn
+bộchương trình và sựphân bổtheo các khối kiến thức (kiến thức đại cương,
+kiến thức chuyên nghiệp). Thành phần này quy định sựphân cấp giữa các
+nhóm học phần bắt buộc và tựchọn.
+– Đềcương chi tiết học phần: Quy định cụthểvềmã học phần, sốtín chỉ, các
+học phần tiên quyết (Prerequisite), học phần song hành (Corequisite) và sự
+đóng góp của học phần vào chuẩn đầu ra của chương trình.
+– Căn cứvà Chuẩn tham khảo: Các văn bản pháp lý quốc gia (Khung trình
+độquốc gia Việt Nam - VQF), các bộtiêu chuẩn kiểm định (AUN-QA) và các
+chuẩn quốc tếngành (như ACM trong lĩnh vực CNTT) nhằm đảm bảo tính
+cập nhật và hội nhập.
+Đây chính là căn cứpháp lý và chuyên môn đểđềtài tiến hành xác định các thực
+thể(Entities), thuộc tính (Properties) và mối quan hệ(Relationships) trong quá
+trình thiết kếlược đồđồthị(Graph Schema). Việc tuân thủcác quy định này nhằm
+đảm bảo tính hợp lý và tính ứng dụng của cơ sởtri thức.
+16
+
+=== PAGE 28 ===
+CHƯƠNG 2. THIẾT KẾVÀ CÀI ĐẶT GIẢI PHÁP
+1. Thiết kếhệthống
+1.1. Quy trình xửlý của hệthống khi nhận câu hỏi từngười dùng
+Quy trình xửlý truy vấn của hệthống được minh họa tại Hình 9, trong đó mô
+hình ngôn ngữlớn (LLM) đóng vai trò trung tâm trong toàn bộquá trình, từphân
+tích truy vấn, điều phối xửlý cho đến sinh câu trảlời. Hệthống được tổchức thành
+hai phân hệchính gồm chương trình đào tạo (CTĐT) và quy chếhọc vụ(QCHV);
+tuy nhiên, trong phạm vi luận văn này, nội dung tập trung vào phân hệchương trình
+đào tạo.
+Hình 9. Minh họa quy trình xửlý của hệthống
+Quy trình xửlý của hệthống bắt đầu khi người dùng gửi câu hỏi, ví dụ: “Môn
+CT177 có học phần tiên quyết là gì?”. Truy vấn trước hết được đưa vào khối Bộ
+phân tích tổng hợp, nơi mô hình ngôn ngữlớn Qwen3.5-9B thực hiện một bước
+phân tích hợp nhất thông qua prompt được thiết kếsẵn (trình bày tại Hình 21 ở
+phần phụlục).
+Tại đây, mô hình đồng thời xác định liệu truy vấn có cần tra cứu dữliệu hay
+không (Cần truy vấn?), phân loại phân hệ(CTĐT hoặc QCHV), nhận diện ý định
+câu hỏi (ví dụ: hỏi quan hệtiên quyết), trích xuất các thực thểquan trọng như mã
+17
+
+=== PAGE 29 ===
+học phần “CT177”, và thực hiện viết lại truy vấn (query rewrite) đểchuẩn hóa
+câu hỏi (sửa lỗi chính tả, mởrộng từviết tắt, làm rõ ngữnghĩa). Kết quảcủa bước
+này là một biểu diễn truy vấn có cấu trúc, đóng vai trò đầu vào cho toàn bộpipeline
+phía sau.
+Dựa trên kết quảphân tích, tại bước “Xác định phân hệ”, hệthống điều phối
+truy vấn đến pipeline phù hợp. Với ví dụtrên, truy vấn thuộc phân hệchương trình
+đào tạo (CTĐT), nên được chuyển sang khối Graph Search. Tại đây, câu hỏi đã
+được chuẩn hóa sẽđược mô hình LLM chuyển đổi thành truy vấn Cypher dựa trên
+schema của cơ sởdữliệu Neo4j đểtìm kiếm các học phần tiên quyết của CT177.
+Truy vấn sinh ra được kiểm tra an toàn trước khi thực thi nhằm đảm bảo không làm
+thay đổi dữliệu. Kết quảtruy xuất sau đó được chuẩn hóa thành ngữcảnh có cấu
+trúc.
+Ngữcảnh thu được được đưa vào bước “Đánh giá kết quả”, nơi một prompt
+đánh giá (Hình 10) được sửdụng đểxác định mức độđầy đủcủa thông tin so với
+câu hỏi ban đầu. Nếu ngữcảnh chưa đủhoặc truy vấn đồthịkhông trảvềkết quả,
+hệthống kích hoạt cơ chếfallback một lần sang Vector Search, trong đó truy vấn
+được biểu diễn dưới dạng vector embedding đểtìm kiếm ngữnghĩa trên tập tài liệu
+văn bản. Trong trường hợp cần thiết, hệthống cũng có thểsửdụng lại bước query
+rewrite đểđiều chỉnh câu hỏi nhằm cải thiện khảnăng truy xuất. Tuy nhiên, sốlần
+lặp được giới hạn (tối đa 1 lần) đểđảm bảo hiệu năng.
+Hình 10. Prompt đánh giá ngữcảnh
+Cuối cùng, toàn bộngữcảnh thu thập được (từđồthịhoặc vector search) cùng
+với câu hỏi đã được chuẩn hóa sẽđược đưa vào mô hình LLM thông qua prompt
+18
+
+=== PAGE 30 ===
+sinh câu trảlời (Hình 11). Quá trình sinh câu trảlời được ràng buộc theo ngữcảnh
+(context-grounded), đảm bảo mô hình chỉsửdụng thông tin đã truy xuất. Ví dụ, hệ
+thống có thểtrảlời: “Học phần CT177 có học phần tiên quyết là CT101.”, và trả
+vềcho người dùng tại khối “Câu trảlời cuối cùng”. Quy trình này thểhiện rõ vai
+trò trung tâm của LLM trong việc phân tích, điều phối, đánh giá và tổng hợp thông
+tin từnhiều nguồn khác nhau.
+Hình 11. Prompt sinh câu trảlời
+19
+
+=== PAGE 31 ===
+1.2. Quy trình nạp dữliệu vào hệthống bởi quản trịviên
+Hình 12. Minh họa quy trình nạp dữliệu vào hệthống
+Quá trình bổsung dữliệu vào hệthống được thực hiện thông qua vai trò quản
+trịviên (Admin), với mục tiêu đảm bảo dữliệu đầu vào được kiểm soát trước khi
+đưa vào cơ sởtri thức.
+Trước hết, quản trịviên thực hiện tải lên các tệp chương trình đào tạo dưới dạng
+PDF vào hệthống. Các tệp này sau đó được chuyển đến module xửlý PDF đểtiến
+hành trích xuất nội dung.
+Sau khi xửlý, module sẽtrảvềdữliệu đã được trích xuất dưới dạng JSON, bao
+gồm các thực thểvà mối quan hệđược nhận diện từtài liệu (cụthểviệc xửlý của
+module này sẽđược mô tảchi tiết trong phần 2.3). Kết quảnày chưa được đưa ngay
+vào hệthống mà được gửi lại cho quản trịviên đểkiểm tra.
+Tại bước này, quản trịviên có thểxem xét, chỉnh sửa hoặc bổsung thông tin
+trong dữliệu JSON nếu cần thiết, nhằm đảm bảo tính chính xác và phù hợp với cấu
+trúc dữliệu của hệthống. Đây là bước quan trọng giúp hạn chếsai sót do quá trình
+trích xuất tựđộng.
+Sau khi hoàn tất kiểm tra, quản trịviên xác nhận việc nạp dữliệu. Khi đó, dữ
+liệu sẽđược chuyển lại cho module xửlý đểthực hiện bước cuối cùng là thêm các
+node và relationship vào cơ sởdữliệu đồthịNeo4j.
+2. Cài đặt giải pháp
+2.1. Thu thập dữliệu
+2.1.1. Đối với dữliệu tri thức
+Dữliệu tri thức được sửdụng đểxây dựng hệthống chatbot được thu thập từcác
+tài liệu chính thức do Đại học Cần Thơ ban hành, bao gồm các chương trình đào
+tạo và các quy chếhọc vụliên quan. Đây là các văn bản có tính pháp lý, được công
+20
+
+=== PAGE 32 ===
+bốcông khai dưới dạng tệp PDF trên website của nhà trường, do đó đảm bảo độtin
+cậy, tính chính xác và tính nhất quán của nguồn dữliệu.
+Cụthể, dữliệu chương trình đào tạo được thu thập từhai khóa K50 và K51 của
+trường Công nghệThông tin và Tuyền Thông - Đại học Cần Thơ, với sốlượng
+tương ứng là 10 và 12 tệp PDF. Mỗi tệp thểhiện một chương trình đào tạo của một
+ngành cụthể. Nội dung các tài liệu bao gồm các thành phần như thông tin chung,
+mục tiêu đào tạo (PEOs), chuẩn đầu ra (PLOs), vịtrí việc làm, khảnăng học tập
+nâng cao và khung chương trình đào tạo. Bảng 2 dưới đây liệt kê chi tiết các chương
+trình đào tạo được sửdụng trong hệthống.
+Bảng 2. Danh sách chương trình đào tạo sửdụng trong hệthống
+STT
+Khóa 50
+Khóa 51
+1
+An toàn thông tin
+An toàn thông tin
+2
+Truyền thông đa phương tiện
+Truyền thông đa phương tiện
+3
+Công nghệthông tin (đại trà và chất lượng
+cao)
+Công nghệthông tin (đại trà và chất lượng
+cao)
+4
+Hệthống thông tin (đại trà và chất lượng cao)
+Hệthống thông tin (đại trà và chất lượng cao)
+5
+Kỹthuật phần mềm (đại trà và chất lượng cao)
+Kỹthuật phần mềm (đại trà và chất lượng cao)
+6
+Mạng máy tính và Truyền thông dữliệu
+Mạng máy tính và Truyền thông dữliệu (đại
+trà và chất lượng cao)
+7
+Khoa học máy tính
+Khoa học máy tính
+8
+Trí tuệnhân tạo
+Hình 13. Trích đoạn nội dung chương trình đào tạo trong tệp PDF
+21
+
+=== PAGE 33 ===
+Nhìn chung, các nội dung trong chương trình đào tạo được trình bày chủyếu
+dưới dạng văn bản có cấu trúc. Hình 13 minh họa một trích đoạn nội dung trong
+tệp PDF, thểhiện phần thông tin chung và một phần vềmục tiêu đào tạo của chương
+trình.
+Bên cạnh đó, phần khung CTĐT được trình bày dưới dạng bảng có cấu trúc.
+Trong đó, mỗi học phần được mô tảthông qua các thuộc tính như mã học phần, tên
+học phần, sốtín chỉ, sốtiết lý thuyết – thực hành, cũng như các ràng buộc vềhọc
+phần tiên quyết và học phần song hành. Các học phần đồng thời được phân nhóm
+theo các khối kiến thức (giáo dục đại cương, cơ sởngành, chuyên ngành). Hình 14
+minh họa một phần của bảng khung chương trình đào tạo này.
+Hình 14. Bảng mô tảkhung chương trình đào tạo trong tệp PDF
+Sau khi thu thập, nội dung từcác tệp PDF được trích xuất và xửlý nhằm tổchức
+lại dưới dạng các thực thể(như chương trình đào tạo, học phần, chuẩn đầu ra) và
+các mối quan hệtương ứng (như thuộc về, tiên quyết, liên quan), phục vụcho việc
+xây dựng cơ sởtri thức dưới dạng đồthịtrong hệquản trịNeo4j.
+2.1.2. Đối với dữliệu đánh giá
+Đểđánh giá hiệu quảcủa hệthống chatbot, tập dữliệu kiểm thửđược xây dựng
+dựa trên bộcâu hỏi và câu trảlời chuẩn do cán bộchuyên môn của Trường Công
+nghệThông tin và Truyền thông cung cấp. Bộdữliệu này phản ánh các tình huống
+tra cứu thông tin thực tế, đảm bảo tính chính xác và độtin cậy trong quá trình đánh
+giá.
+Cụthể, tập dữliệu bao gồm tổng cộng 45 câu hỏi, trong đó có 16 câu liên quan
+đến chương trình đào tạo và 29 câu liên quan đến quy chếhọc vụ. Tuy nhiên, trong
+phạm vi luận văn này, quá trình đánh giá chỉtập trung trên 16 câu hỏi thuộc lĩnh
+vực chương trình đào tạo nhằm đảm bảo tính nhất quán với nội dung nghiên cứu.
+Các câu hỏi trong tập đánh giá được thiết kếvới nhiều mức độkhác nhau, từcác
+22
+
+=== PAGE 34 ===
+câu hỏi tra cứu thông tin cơ bản (như sốtín chỉ, tên học phần) đến các câu hỏi yêu
+cầu xác định mối quan hệgiữa các học phần (ví dụ: học phần tiên quyết, cấu trúc
+chương trình). Mỗi câu hỏi đều đi kèm với một câu trảlời chuẩn, đóng vai trò làm
+cơ sởđối chiếu đểđánh giá chất lượng phản hồi của hệthống.
+Tập dữliệu này được sửdụng làm đầu vào cho quá trình kiểm thử, trong đó hệ
+thống chatbot sẽsinh câu trảlời tương ứng với từng câu hỏi và được so sánh với
+đáp án chuẩn. Kết quảthu được là cơ sởđểđánh giá khảnăng truy xuất thông tin
+và mức độchính xác của hệthống trong các kịch bản sửdụng thực tế.
+2.2. Thiết kếlược đồdữliệu cho Chương trình đào tạo
+Đểchuyển đổi các văn bản chương trình đào tạo từdạng phi cấu trúc sang dạng
+dữliệu có thểkhai thác hiệu quả, hệthống xây dựng một lược đồdữliệu dựa trên
+mô hình đồthị. Lược đồnày định nghĩa rõ ràng các thực thể(nodes) và mối quan hệ
+(relationships), cho phép biểu diễn tri thức dưới dạng mạng liên kết có ngữnghĩa.
+Thiết kếnày không chỉđảm bảo bảo toàn thông tin gốc mà còn hỗtrợhiệu quảcho
+các truy vấn phức tạp và suy luận quan hệtrong quá trình khai thác dữliệu.
+Bên cạnh đó, lược đồdữliệu được xây dựng dựa trên các quy định và cấu
+trúc chuẩn của chương trình đào tạo được nêu trong các thông tư ởmục 2.9 trong
+Chương 1. Cụthể, các thành phần như mục tiêu đào tạo, chuẩn đầu ra, cấu trúc học
+phần, điều kiện tốt nghiệp hay thông tin tuyển sinh đều được ánh xạtrực tiếp thành
+các thực thểvà mối quan hệtrong đồthị. Cách tiếp cận này giúp đảm bảo tính nhất
+quán giữa dữliệu sốhóa và khung pháp lý, đồng thời tạo điều kiện thuận lợi cho
+việc mởrộng, đối chiếu và kiểm định chất lượng chương trình đào tạo trong các
+bước xửlý tiếp theo.
+2.2.1. Định nghĩa các thực thể(Nodes)
+Các thực thểtrong hệthống được tổchức xoay quanh thực thểtrung tâm là
+Chương trình đào tạo, đóng vai trò liên kết với toàn bộcác thành phần còn lại.
+Mỗi thực thểđược biểu diễn dưới dạng một node với nhãn (label) tương ứng và tập
+thuộc tính mô tảchi tiết.
+Danh sách các loại thực thểchính và thuộc tính tương ứng được trình bày trong
+Bảng 3.
+23
+
+=== PAGE 35 ===
+Bảng 3. Danh sách các thực thểvà thuộc tính
+STT
+Loại node
+Mô tả
+Thuộc tính chính
+1
+ChuongTrinhDaoTao
+Thực thểtrung tâm của
+chương trình đào tạo
+id, ma_chuong_trinh, khoa, he, ngon_ngu,
+tong_tin_chi, thoi_gian_dao_tao,
+thang_diem
+2
+HocPhan
+Thông tin chi tiết học phần
+id, ma_hoc_phan, ten_hoc_phan,
+so_tin_chi, so_tiet_ly_thuyet,
+so_tiet_thuc_hanh, dieu_kien, bat_buoc
+3
+KhoiKienThuc
+Các khối kiến thức trong
+CTĐT
+id, ma_khoi, ten_khoi, tong_tin_chi,
+tin_chi_bat_buoc, tin_chi_tu_chon
+4
+Nganh
+Thông tin ngành đào tạo
+id, ma_nganh, ten_nganh_vi,
+ten_nganh_en
+5
+Khoa
+Đơn vịquản lý cấp
+khoa/trường
+id, ma_khoa, ten_khoa
+6
+BoMon
+Đơn vịchuyên môn trực
+thuộc khoa
+id, ma_bo_mon, ten_bo_mon
+7
+TrinhDo
+Trình độđào tạo
+id, ma_trinh_do, ten_trinh_do
+8
+LoaiVanBang
+Loại văn bằng
+id, ma_loai, loai_van_bang
+9
+HinhThucDaoTao
+Hình thức đào tạo
+id, ma_hinh_thuc, ten_hinh_thuc
+10
+PhuongThucDaoTao
+Phương thức đào tạo
+id, ma_phuong_thuc, ten_phuong_thuc
+11
+MucTieuDaoTao
+Mục tiêu đào tạo
+id, loai, noi_dung
+12
+ChuanDauRa
+Chuẩn đầu ra (PLO)
+id, ma_chuan, noi_dung, nhom, loai
+13
+DoiTuongTuyenSinh
+Đối tượng tuyển sinh
+id, noi_dung
+14
+DieuKienTotNghiep
+Điều kiện tốt nghiệp
+id, noi_dung
+15
+ViTriViecLam
+Cơ hội việc làm
+id, noi_dung
+16
+KhaNangHocTap
+Khảnăng học tập sau tốt
+nghiệp
+id, noi_dung
+17
+VanBanPhapLy
+Văn bản pháp lý liên quan
+id, so, ten, loai, ngay_ban_hanh,
+co_quan_ban_hanh, noi_dung_goc
+18
+ChuanThamKhao
+Tài liệu tham chiếu
+id, noi_dung, link, noi_dung_goc
+19
+DanhGiaKiemDinh
+Thông tin kiểm định chất
+lượng
+id, noi_dung
+20
+NhomHocPhanTuChon Nhóm học phần tựchọn
+id, ten_nhom
+21
+YeuCauTuChon
+Ràng buộc tín chỉtựchọn
+id, noi_dung_yeu_cau,
+so_tin_chi_yeu_cau
+Bên cạnh các thuộc tính cấu trúc, mỗi node trong đồthịcòn được mởrộng với
+hai thuộc tính bổsung nhằm phục vụtruy xuất ngữnghĩa:
+– text: Chuỗi văn bản được tổng hợp từcác thuộc tính quan trọng của node,
+đóng vai trò biểu diễn ngữnghĩa cô đọng của thực thể.
+– embedding: Vector ngữnghĩa được sinh ra từthuộc tính text thông qua mô
+hình BGE-M3, cho phép thực hiện tìm kiếm dựa trên độtương đồng ngữnghĩa
+trong không gian vector.
+Trong hình 15 bên dưới là ví dụvềnode ChuongTrinhDaoTao trong cơ sởdữ
+24
+
+=== PAGE 36 ===
+liệu đồthị. Node chứa thông tin vềchương trình đào tạo hệđại trà khóa 50 của
+ngành An toàn thông tin.
+Hình 15. Ví dụminh họa một node trong cơ sởdữliệu đồthị
+2.2.2. Định nghĩa các mối quan hệ(Relationships)
+Các mối quan hệtrong đồthịđóng vai trò kết nối các thực thểthành một mạng
+lưới tri thức thống nhất, cho phép biểu diễn đầy đủcấu trúc và các ràng buộc học
+thuật trong chương trình đào tạo. Mỗi quan hệmang một ý nghĩa ngữnghĩa cụthể,
+giúp hệthống không chỉtruy xuất dữliệu trực tiếp mà còn hỗtrợcác truy vấn suy
+diễn dựa trên liên kết giữa các thực thể.
+Dựa trên lược đồđã thiết kế, các mối quan hệcó thểđược phân thành một số
+nhóm chính như sau:
+– Quan hệphân cấp và tổchức: Mô tảcấu trúc quản lý giữa các thực thể, bao
+gồm mối liên hệgiữa chương trình đào tạo, ngành, khoa và bộmôn (ví dụ:
+THUOC_VE). Nhóm quan hệnày giúp xác định rõ ngữcảnh tổchức của chương
+trình.
+– Quan hệmô tảchương trình: Liên kết chương trình đào tạo với các thành
+phần cốt lõi như trình độđào tạo, văn bằng, hình thức và phương thức đào tạo,
+25
+
+=== PAGE 37 ===
+mục tiêu đào tạo, chuẩn đầu ra, cũng như các thông tin đầu vào và đầu ra (ví
+dụ: DAO_TAO, CAP, CO, YEU_CAU).
+– Quan hệcấu trúc học phần: Thểhiện cách tổchức nội dung đào tạo thông
+qua các khối kiến thức, học phần và các nhóm học phần tựchọn (ví dụ: GOM,
+DOI_VOI). Nhóm này cho phép truy vết cấu trúc chương trình một cách linh
+hoạt.
+– Quan hệràng buộc học thuật: Biểu diễn các điều kiện học tập giữa các học
+phần, bao gồm quan hệtiên quyết và song hành (ví dụ: YEU_CAU_TIEN_QUYET,
+CO_THE_SONG_HANH), hỗtrợkiểm tra logic đăng ký học phần.
+– Quan hệtham chiếu và pháp lý: Liên kết chương trình đào tạo với các văn
+bản pháp lý và tài liệu tham khảo (ví dụ: BAN_HANH_THEO, THAM_KHAO), đảm
+bảo tính minh bạch và truy xuất nguồn gốc thông tin.
+Chi tiết các mối quan hệtrong đồthịđược trình bày trong Bảng 4.
+Bảng 4. Danh sách các mối quan hệtrong đồthị
+STT
+Nguồn
+Quan hệ
+Đích
+Ý nghĩa
+1
+ChuongTrinhDaoTao
+BAN_HANH_THEO
+VanBanPhapLy
+Liên kết văn bản ban
+hành
+2
+ChuongTrinhDaoTao
+DAO_TAO
+TrinhDo
+Xác định trình độđào
+tạo
+3
+ChuongTrinhDaoTao
+THUOC_VE
+Nganh
+Thuộc ngành đào tạo
+4
+Nganh
+THUOC_VE
+Khoa
+Ngành thuộc khoa quản
+lý
+5
+Nganh
+THUOC_VE
+BoMon
+Ngành thuộc bộmôn
+6
+BoMon
+THUOC_VE
+Khoa
+Bộmôn thuộc khoa
+7
+ChuongTrinhDaoTao
+CAP
+LoaiVanBang
+Văn bằng được cấp
+8
+ChuongTrinhDaoTao
+CO
+HinhThucDaoTao
+Hình thức đào tạo
+9
+ChuongTrinhDaoTao
+CO
+PhuongThucDaoTao
+Phương thức đào tạo
+10
+ChuongTrinhDaoTao
+CO
+DoiTuongTuyenSinh
+Đối tượng tuyển sinh
+11
+ChuongTrinhDaoTao
+CO
+MucTieuDaoTao
+Mục tiêu đào tạo
+12
+ChuongTrinhDaoTao
+CO
+DanhGiaKiemDinh
+Thông tin kiểm định
+13
+ChuongTrinhDaoTao
+CO
+ViTriViecLam
+Cơ hội việc làm
+14
+ChuongTrinhDaoTao
+THAM_KHAO
+ChuanThamKhao
+Tài liệu tham khảo
+15
+ChuongTrinhDaoTao
+DAT_DUOC
+KhaNangHocTap
+Khảnăng học tập
+16
+ChuongTrinhDaoTao
+CO
+ChuanDauRa
+Chuẩn đầu ra
+17
+ChuongTrinhDaoTao
+YEU_CAU
+DieuKienTotNghiep
+Điều kiện tốt nghiệp
+18
+ChuongTrinhDaoTao
+GOM
+KhoiKienThuc
+Gồm khối kiến thức
+19
+ChuongTrinhDaoTao
+GOM
+HocPhan
+Gồm học phần
+20
+KhoiKienThuc
+GOM
+HocPhan
+Khối chứa học phần
+21
+YeuCauTuChon
+DOI_VOI
+NhomHocPhanTuChon
+Áp dụng cho nhóm
+22
+YeuCauTuChon
+GOM
+HocPhan
+Bao gồm học phần
+23
+NhomHocPhanTuChon
+GOM
+HocPhan
+Nhóm chứa học phần
+24
+HocPhan
+YEU_CAU_TIEN_QUYET
+HocPhan
+Quan hệtiên quyết
+25
+HocPhan
+CO_THE_SONG_HANH
+HocPhan
+Quan hệsong hành
+26
+
+=== PAGE 38 ===
+Với thiết kếnày, hệthống có khảnăng khai thác thông tin không chỉởmức thực
+thểđơn lẻmà còn theo các chuỗi quan hệ, từđó hỗtrợhiệu quảcác truy vấn phức
+tạp như truy vết lộtrình học tập, xác định điều kiện tiên quyết hoặc phân tích cấu
+trúc tổng thểcủa chương trình đào tạo.
+2.3. Xửlý và mô hình hóa dữliệu Chương trình đào tạo
+Quá trình xửlý dữliệu chương trình đào tạo được thiết kếtheo pipeline nhiều
+giai đoạn, bắt đầu từviệc phân tích tài liệu PDF đầu vào, trích xuất thông tin có
+cấu trúc, đến xây dựng và nạp dữliệu vào cơ sởdữliệu đồthịNeo4j. Toàn bộquy
+trình nhằm đảm bảo dữliệu được chuyển đổi chính xác từdạng phi cấu trúc sang
+dạng tri thức có thểtruy vấn hiệu quả.
+Ởmức tổng quát, pipeline xửlý từtài liệu PDF đến dữliệu JSON trung gian
+được mô tảtrong Thuật toán 1.
+Algorithm 1 Pipeline xửlý dữliệu chương trình đào tạo
+Require: Tệp PDF chương trình đào tạo
+Ensure: Dữliệu JSON gồm nodes và relationships
+1: Trích xuất văn bản và bảng từPDF
+2: Phân tích cấu trúc tài liệu (heading, section)
+3: Khởi tạo danh sách nodes và relationships
+4: for mỗi section do
+5:
+Trích xuất thông tin tổng quan
+6:
+Trích xuất học phần từbảng
+7:
+Chuẩn hóa dữliệu
+8:
+Thêm vào nodes
+9: end for
+10: Xây dựng relationships giữa các thực thể
+11: Loại bỏtrùng lặp và chuẩn hóa theo schema
+12: return JSON(nodes, relationships)
+a. Tiếp nhận và khởi tạo xửlý
+Hệthống tiếp nhận file PDF chương trình đào tạo và thực hiện kiểm tra các điều
+kiện cơ bản như định dạng và tính hợp lệ. Sau đó, tài liệu được đưa vào pipeline xử
+lý, trong đó mỗi file được gắn một định danh duy nhất đểphục vụviệc theo dõi và
+quản lý xuyên suốt các giai đoạn xửlý.
+b. Phân tích và trích xuất cấu trúc từPDF
+Tài liệu PDF được xửlý bằng thư viện PyMuPDF đểtrích xuất văn bản và
+PDFPlumber cho bảng dữliệu. Quá trình này bao gồm:
+– Trích xuất văn bản: đọc toàn bộnội dung từcác trang và ghép thành chuỗi
+liên tục.
+– Trích xuất bảng: Nhận diện và chuẩn hóa các bảng học phần, bao gồm tiêu
+đềcột và các dòng dữliệu. Đối với các bảng có cấu trúc phức tạp chứa các ô
+gộp (merged cells), hệthống thực hiện xác định tọa độbốn góc của ô gốc để
+xác định phạm vi ảnh hưởng. Sau đó, nội dung dữliệu sẽđược điền đầy (fill)
+vào tất cảcác ô đơn tương ứng trong phạm vi tọa độđó, giúp duy trì tính toàn
+27
+
+=== PAGE 39 ===
+vẹn của dữliệu và đảm bảo cấu trúc bảng luôn ởdạng phẳng (flattened) trước
+khi đưa vào xửlý các bước tiếp theo.
+– Nhận diện tiêu đề(heading): sửdụng biểu thức chính quy đểphát hiện các
+mục như I., 1., 2.1, a), từđó phân chia tài liệu thành các section có cấu
+trúc.
+Quy trình phân tích chi tiết được mô tảtrong Thuật toán 2.
+Algorithm 2 Phân tích tài liệu PDF thành cấu trúc phân cấp
+Require: Tệp PDF đầu vào
+Ensure: Cây cấu trúc gồm các section, văn bản và bảng
+1: Khởi tạo danh sách sections, current_section, cover_section
+2: for mỗi trang trong PDF do
+3:
+Trích xuất danh sách phần tử(elements) gồm văn bản và bảng
+4:
+for mỗi phần tửdo
+5:
+if phần tửlà văn bản then
+6:
+Làm sạch nội dung dòng
+7:
+if khớp với mẫu tiêu đềhợp lệthen
+8:
+Kết thúc section hiện tại (nếu có)
+9:
+Tạo section mới với heading và tiêu đề
+10:
+Gán làm current_section
+11:
+else
+12:
+if chưa có section then
+13:
+Gán vào cover_section
+14:
+else
+15:
+Thêm vào current_section
+16:
+end if
+17:
+end if
+18:
+else
+19:
+Chuẩn hóa bảng (header, dòng dữliệu, bản ghi)
+20:
+Gán bảng vào section hiện tại hoặc section mởđầu
+21:
+end if
+22:
+end for
+23: end for
+24: Thêm section cuối vào danh sách
+25: if cover_section có dữliệu then
+26:
+Chèn vào đầu danh sách
+27: end if
+28: Chuẩn hóa nội dung mỗi section (văn bản và bảng)
+29: Xây dựng cây phân cấp dựa trên heading
+30: return Cây cấu trúc tài liệu
+Kết quảcủa bước này là một cây phân cấp nội dung, trong đó mỗi node chứa
+tiêu đề, nội dung văn bản và các bảng liên quan, đóng vai trò đầu vào cho bước
+trích xuất thực thể.
+c. Trích xuất thực thểvà chuẩn hóa dữliệu
+Từcấu trúc đã phân tích, hệthống tiến hành trích xuất các thực thể(entities)
+tương ứng với lược đồdữliệu đã thiết kế. Quá trình này chủyếu dựa trên các quy
+tắc xác định, bao gồm:
+28
+
+=== PAGE 40 ===
+– Trích xuất thông tin tổng quan: mã chương trình, tổng tín chỉ, thời gian đào
+tạo, khoa quản lý.
+– Trích xuất học phần: từcác bảng dữliệu (mã học phần, tên, sốtín chỉ, điều
+kiện tiên quyết,...).
+– Trích xuất cấu trúc chương trình: khối kiến thức, nhóm học phần, yêu cầu
+tựchọn.
+– Trích xuất nội dung mô tả: mục tiêu đào tạo, chuẩn đầu ra (PLOs), điều kiện
+tốt nghiệp, vịtrí việc làm.
+Đồng thời, dữliệu được chuẩn hóa thông qua các bước như loại bỏký tựđặc
+biệt, chuẩn hóa định dạng văn bản, và ánh xạcác tên thuộc tính vềmột schema
+thống nhất thông qua cơ chếtừđiển.
+Thuật toán 3 minh họa quy trình trích xuất thực thểcho node ChuongTrinhDao-
+Tao.
+Algorithm 3 Trích xuất thực thểChương trình đào tạo
+Require: Dữliệu trạng thái state, nguồn dữliệu source (tuỳchọn)
+Ensure: Node ChuongTrinhDaoTao
+1: Khởi tạo các biến: ma_nganh, ten_nganh, tong_tc, thoi_gian, thang_diem
+2: Lấy ten_nganh từmetadata; nếu không có thì trích xuất từvăn bản
+3: Lấy tong_tc từmetadata; nếu không có thì trích xuất từvăn bản
+4: if có thông tin thời gian đào tạo trong metadata then
+5:
+Sửdụng trực tiếp
+6: else
+7:
+Trích xuất từvăn bản và chuẩn hóa vềsốnăm
+8: end if
+9: Lấy thang_diem và chuyển vềdạng sốthực
+10: Trích xuất ma_nganh từmetadata hoặc bằng biểu thức chính quy
+11: if văn bản chứa “chất lượng cao” hoặc “CLC” then
+12:
+he ←CLC
+13: else
+14:
+he ←Đại trà
+15: end if
+16: if có thông tin khóa trong source then
+17:
+Trích xuất khóa
+18: else
+19:
+if tìm thấy “khóa xx” trong văn bản then
+20:
+Trích xuất khóa
+21:
+else
+22:
+Suy ra từnăm: cohort = year −1974
+23:
+end if
+24: end if
+25: if có ma_nganh và cohort then
+26:
+id ←ma_nganh_cohort_he
+27: else
+28:
+id ←ma_nganh_UNKNOWN_he
+29: end if
+30: Tạo node ChuongTrinhDaoTao
+31: Cập nhật trạng thái hệthống
+32: return Node chương trình đào tạo
+29
+
+=== PAGE 41 ===
+d. Xây dựng dữliệu trung gian dạng JSON
+Sau khi trích xuất, toàn bộdữliệu được tổchức lại dưới dạng JSON trung gian
+gồm hai thành phần chính:
+– Tập thực thể(nodes): được nhóm theo từng loại (ChuongTrinhDaoTao, HocPhan,
+KhoiKienThuc, ...), mỗi thực thểchứa đầy đủthuộc tính đã trích xuất.
+– Tập quan hệ(relationships): biểu diễn liên kết giữa các thực thểdưới dạng
+bộba (source, type, target).
+Dữliệu JSON này đóng vai trò trung gian, cho phép kiểm tra, hiệu chỉnh thủ
+công (nếu cần) trước khi đưa vào bước xây dựng đồthị. Dưới đây là ảnh minh họa
+một phần dữliệu JSON sau khi trích xuất:
+Hình 16. Minh họa cấu trúc dữliệu JSON sau khi trích xuất
+e. Xây dựng node và định danh duy nhất
+Từdữliệu JSON, hệthống tiến hành tạo các node trong đồthị. Mỗi node được
+gán một định danh duy nhất (id), được ưu tiên lấy từcác trường tựnhiên như mã
+học phần hoặc mã chương trình; trong trường hợp không tồn tại, id được sinh tự
+động dựa trên ngữcảnh chương trình.
+Bên cạnh đó, mỗi node được bổsung thuộc tính text là đoạn văn bản tổng hợp
+từcác thuộc tính chính, nhằm phục vụcho việc biểu diễn ngữnghĩa và tính toán
+embedding.
+30
+
+=== PAGE 42 ===
+f. Xây dựng và suy luận quan hệ
+Các quan hệtrong đồthịđược hình thành từhai nguồn:
+– Quan hệtrích xuất trực tiếp: được lấy từdữliệu JSON (ví dụ: chương trình
+gồm học phần, khối kiến thức chứa học phần).
+– Quan hệsuy luận: được bổsung dựa trên cấu trúc logic của chương trình đào
+tạo (ví dụ: chương trình thuộc ngành, ngành thuộc khoa/bộmôn).
+Tất cảcác quan hệđược kiểm tra trùng lặp và chuẩn hóa theo danh sách quan hệ
+cho phép trong schema.
+g. Vector hóa và biểu diễn ngữnghĩa
+Sau khi hoàn thiện node, hệthống sửdụng mô hình BGE-M3 đểchuyển đổi nội
+dung trong thuộc tính text của mỗi node thành vector embedding. Các vector này
+được gắn trực tiếp vào thuộc tính embedding của node, cho phép thực hiện các
+phép đo độtương đồng ngữnghĩa trong quá trình truy vấn.
+h. Nạp dữliệu vào Neo4j
+Dữliệu cuối cùng được nạp vào Neo4j theo thứtự:
+– Tạo các ràng buộc định danh duy nhất (unique constraints).
+– Nạp toàn bộnode với các thuộc tính tương ứng.
+– Nạp các quan hệgiữa các node.
+– Tạo chỉmục (index) phục vụtìm kiếm và truy vấn.
+Sau bước này, dữliệu chương trình đào tạo được biểu diễn dưới dạng đồthịtri
+thức hoàn chỉnh, sẵn sàng cho các tác vụtruy vấn, tìm kiếm ngữnghĩa và hệthống
+hỏi đáp.
+Thực tếtrong hệthống, dữliệu thuộc phân hệchương trình đào tạo được xây
+dựng từ10 tệp PDF của khóa 50 và và 12 tệp PDF của khóa 51, bao gồm thông tin
+vềhọc phần, khối kiến thức, ngành đào tạo, khoa quản lý,... Kết quả, hệthống đã
+xây dựng được 1.601 nút (node) cùng với 4.927 mối quan hệ(relationship).
+Bên cạnh đó, dữliệu quy chếhọc vụcũng được tích hợp từbốn loại văn bản
+chính gồm: quy chếhọc vụ, quy định đào tạo trực tuyến, quy chếđào tạo từxa và
+quy chếđào tạo vừa làm vừa học. Trong đó, hệthống bao gồm 21 chương, 133
+điều, 461 khoản và 283 điểm, cùng với 913 mối quan hệtham chiếu giữa các thực
+thể, phản ánh cấu trúc nội dung của các văn bản quy định đào tạo.
+Tổng thể, cơ sởdữliệu Neo4j của hệthống hiện bao gồm 2.503 nút và 5.840
+mối quan hệ, tạo thành một đồthịtri thức thống nhất phục vụcho việc truy xuất
+và khai thác thông tin đào tạo.
+31
+
+=== PAGE 43 ===
+CHƯƠNG 3. CICTBOT: TRỢLÝ ẢO TRÍCH XUẤT VÀ TRẢLỜI
+THÔNG TIN VĂN BẢN CHO VĂN PHÒNG TRƯỜNG CNTT-TT
+1. Giao diện và chức năng chính của hệthống
+Nhằm minh họa khảnăng ứng dụng thực tếcủa hệthống, đềtài xây dựng một
+ứng dụng web CICTBot cho phép người dùng tương tác trực tiếp với hệthống thông
+qua giao diện trực quan. Tổng thểhệthống bao gồm hai nhóm giao diện chính: giao
+diện dành cho người dùng và giao diện dành cho quản trịviên.
+1.1. Giao diện người dùng
+Hình 17. Giao diện chatbot dành cho người dùng
+Hình 17 minh họa giao diện chatbot dành cho người dùng. Giao diện này được
+thiết kếdưới dạng một chatbot, cho phép người dùng nhập câu hỏi bằng ngôn ngữ
+tựnhiên và nhận câu trảlời tương ứng từhệthống. Thành phần chính của giao diện
+bao gồm ô nhập liệu, khu vực hiển thịhội thoại và các phản hồi từhệthống.
+Khi người dùng nhập câu hỏi, hệthống sẽtiến hành xửlý truy vấn thông qua
+pipeline GraphRAG, bao gồm bước truy xuất thông tin từđồthịtri thức và bước
+sinh câu trảlời bằng mô hình ngôn ngữ. Kết quảsau đó được hiển thịdưới dạng
+văn bản rõ ràng, giúp người dùng dễdàng tiếp cận thông tin cần thiết.
+1.2. Giao diện quản trị
+Bên cạnh giao diện người dùng, hệthống cung cấp một giao diện quản trịnhằm
+hỗtrợviệc quản lý và cập nhật dữliệu tri thức. Giao diện này chỉdành cho người
+quản trịvà bao gồm các chức năng chính như đăng nhập, nạp dữliệu và kiểm tra
+nội dung trước khi đưa vào hệthống.
+32
+
+=== PAGE 44 ===
+Hình 18. Giao diện đăng nhập cho quản trịviên
+Trước hết, người quản trịcần đăng nhập đểtruy cập vào hệthống quản lý (Hình
+18). Sau khi xác thực thành công, người dùng có thểthực hiện chức năng tải lên
+các tài liệu mới như chương trình đào tạo hoặc quy chếhọc vụ.
+Hình 19. Giao diện tải lên tài liệu cho quản trịviên
+Hình 19 minh họa giao diện trang tải lên tài liệu cho quản trịviên. Quản trịviên
+có thểtải lên các tài liệu mới như chương trình đào tạo hoặc quy chếhọc vụ. Các
+33
+
+=== PAGE 45 ===
+tài liệu này sau đó sẽđược xửlý và chuyển đổi sang dạng phù hợp đểtích hợp vào
+cơ sởtri thức.
+Đặc biệt, hệthống hỗtrợbước kiểm tra dữliệu trước khi nạp vào cơ sởdữliệu
+chính. Tại bước này, người quản trịcó thểxem lại nội dung đã được trích xuất và
+điều chỉnh nếu cần thiết, nhằm đảm bảo tính chính xác và nhất quán của dữliệu.
+Điều này giúp hạn chếcác lỗi phát sinh trong quá trình tựđộng xửlý văn bản. Dưới
+đây là hình minh hoạcho chức năng này.
+Hình 20. Giao diện quản trịvới chức năng kiểm tra dữliệu trước khi nạp vào hệthống
+2. Kết quảthực nghiệm
+Nhằm đánh giá hiệu quảcủa hệthống CICTBot, các thực nghiệm được tiến hành
+trên tập câu hỏi được xây dựng từcác tài liệu chương trình đào tạo. Hệthống được
+kiểm tra khảnăng truy xuất và sinh câu trảlời trong nhiều kịch bản khác nhau, từ
+các câu hỏi tra cứu đơn giản đến các câu hỏi yêu cầu suy luận và tổng hợp thông
+tin. Trong phạm vi luận văn này, việc đánh giá tập trung vào phân hệxửlý chương
+trình đào tạo, trong khi các nội dung liên quan đến quy chếhọc vụđược trình bày
+trong công trình riêng.
+2.1. Thiết lập thực nghiệm
+Thực nghiệm được thực hiện trên hệthống với cấu hình như sau:
+34
+
+=== PAGE 46 ===
+Bảng 5. Cấu hình hệthống thực nghiệm
+Thành phần
+Cấu hình
+CPU
+Intel(R) Core(TM) i7-14700K
+GPU
+NVIDIA GeForce RTX 4090 (24GB)
+RAM
+14GB
+Hệđiều hành
+Debian 13 (Trixie)
+Cơ sởdữliệu
+Neo4j (2.1.3)
+Mô hình embedding
+BGE-M3 (BAAI)
+Mô hình ngôn ngữ(LLM)
+Qwen3.5-9B
+Môi trường triển khai
+Local + Neo4j Aura
+Tập dữliệu đánh giá bao gồm 16 câu hỏi thuộc chương trình đào tạo, được
+xây dựng dựa trên các tài liệu thực tế. Do sốlượng câu hỏi tương đối lớn, phần này
+chỉtrình bày kết quảtrung bình, toàn bộkết quảchi tiết được đưa vào phần phụ
+lục.
+2.2. Tiêu chí đánh giá
+Hệthống được đánh giá dựa trên ba tiêu chí là Correctness (Tính chính xác),
+Relevance (Mức độliên quan) và Helpfulness (Tính hữu ích). Mỗi tiêu chí sửdụng
+thang điểm từ1 đến 5 và được kiểm chứng bởi mô hình ngôn ngữlớn (LLM-as-a-
+Judge) và chuyên gia (Human-as-a-Judge).
+2.3. Kết quảvà đánh giá
+Đểđánh giá chất lượng câu trảlời của hệthống, đềtài sửdụng hai phương
+pháp: (i) LLM-as-a-Judge đểđánh giá tựđộng bằng mô hình ngôn ngữlớn, và (ii)
+Human-as-a-Judge đểđánh giá thủcông bởi chuyên gia, qua đó đối chiếu với kết
+quảđánh giá tựđộng.
+Trong phương pháp LLM-as-a-Judge, mô hình gpt-4o-mini được sửdụng để
+chấm điểm các câu trảlời dựa trên một prompt đánh giá được thiết kếsẵn (trình
+bày ởHình 22 trong mục B ởphần phụlục).
+Dưới đây là kết quảđánh giá được trình bày ởmức tổng quan bằng cách tính
+giá trịtrung bình của ba tiêu chí Correctness, Relevance và Helpfulness trên toàn
+bộtập dữliệu thông qua hai phương pháp LLM-as-a-Judge và Human-as-a-Judge.
+Các bảng đánh giá chi tiết cho từng câu hỏi theo từng tiêu chí của mỗi phương pháp
+được trình bày tại Phụlục C và Phụlục D.
+(i) Kết quảđánh giá bằng LLM-as-a-Judge
+35
+
+=== PAGE 47 ===
+Bảng 6. Kết quảđánh giá tổng quan hệthống (LLM-as-a-Judge)
+Chỉsố
+Giá trị
+Đánh giá
+Correctness
+4.00/5
+Hệthống phản hồi chính xác đối với các thực thểđơn lẻ
+(tên học phần, mã số). Tuy nhiên, điểm sốbịkéo thấp do
+sựthiếu hụt thông tin trong bước truy xuất (Retrieval) đối
+với các quy định phức tạp (như điều kiện tốt nghiệp) và
+sựsai lệch nội dung giữa ngữcảnh tìm thấy so với đáp án
+chuẩn.
+Relevance
+4.05/5
+Chỉsốcao nhất trong các tiêu chí, cho thấy thếmạnh
+của GraphRAG trong việc định vịchính xác các thực
+thể(nodes) và mối quan hệ(edges) trọng tâm từyêu cầu
+người dùng. Tuy nhiên, điểm sốchưa đạt tuyệt đối do các
+quy định biến thiên theo thời gian/khóa học, dẫn đến việc
+trích xuất ngữcảnh đôi khi bịnhầm lẫn giữa các phiên
+bản dữliệu khác nhau. Điều này là do hiện tại hệthống
+chỉcó thông tin vềchương trình đào tạo các ngành học
+khóa 50 và 51, vốn không có nhiều thay đổi so với các
+khóa cũ hơn như khóa 47.
+Helpfulness
+4.00/5
+Thông tin cung cấp có cấu trúc tốt, dễhiểu cho sinh viên.
+Hạn chếnằm ởviệc hệthống chỉtrảlời đúng những gì có
+trong ngữcảnh truy xuất được, chưa thểtựbổsung các
+thông tin mang tính hệthống nếu dữliệu đầu vào bịchia
+cắt hoặc thiếu sót.
+(ii) Kết quảđánh giá bằng Human-as-a-Judge
+Đểkiểm chứng độtin cậy của phương pháp đánh giá tựđộng, nghiên cứu thực
+hiện đánh giá thủcông bởi chuyên gia dựa trên cùng tiêu chí.
+Bảng 7. Kết quảđánh giá tổng quan hệthống (Human Evaluation)
+Chỉsố
+Giá trị
+Đánh giá
+Correctness
+4.41/5
+Con người đánh giá độchính xác cao hơn LLM vì khả
+năng nhận diện sựtương đồng vềngữnghĩa (semantic
+equivalence). Những câu trảlời có nội dung đúng nhưng
+khác cách diễn đạt với Ground Truth (như mã học phần,
+sốtín chỉkèm theo) vẫn được ghi nhận điểm tối đa.
+Relevance
+4.45/5
+Được đánh giá rất cao nhờkhảnăng của GraphRAG trong
+việc trích xuất đúng các thực thểtrọng tâm. Câu trảlời đi
+thẳng vào vấn đề, không bịhiện tượng trảlời lan man
+thường thấy ởcác hệthống RAG truyền thống.
+Helpfulness
+4.41/5
+Hệthống hỗtrợtốt trong việc tra cứu nhanh. Định dạng
+câu trảlời bằng gạch đầu dòng và phân loại rõ ràng (ví
+dụ: chia rõ điều kiện thực tập và luận văn) giúp người học
+dễdàng tiếp nhận thông tin hơn so với văn bản thuần túy.
+(3) Phân tích và so sánh
+Kết quảthực nghiệm cho thấy sựtương đồng đáng kểgiữa hai phương pháp
+đánh giá, với tất cảcác chỉsốđều đạt trên 4.0/5.0. Cụthể, với LLM-as-a-Judge,
+hệthống đạt các giá trịtrung bình 4.00 (Correctness), 4.05 (Relevance) và 4.00
+36
+
+=== PAGE 48 ===
+(Helpfulness). Khi đánh giá bởi con người, các giá trịnày tăng nhẹlên 4.41, 4.45
+và 4.41. Sựchênh lệch dương (khoảng 0.25–0.3 điểm) cho thấy hệthống thực tế
+hoạt động tốt hơn so với đánh giá tựđộng, đồng thời khẳng định hiệu quảcủa cách
+tiếp cận GraphRAG trong bài toán truy xuất thông tin đào tạo.
+Điểm nổi bật nhất của hệthống nằm ởchỉsốRelevance, đạt mức cao nhất trong
+cảhai phương pháp (4.05 và 4.45). Điều này cho thấy đồthịtri thức đã hỗtrợhiệu
+quảtrong việc xác định đúng các thực thểvà mối quan hệquan trọng. Đặc biệt, với
+các câu hỏi yêu cầu kết nối thông tin, hệthống có khảnăng tổng hợp ngữcảnh từ
+nhiều nguồn trong đồthịđểtạo ra câu trảlời mạch lạc và đúng trọng tâm, hạn chế
+hiện tượng trảlời lan man.
+Tuy nhiên, sựkhác biệt giữa hai phương pháp đánh giá cũng chỉra một sốhạn
+chế. ChỉsốCorrectness trong đánh giá tựđộng bịgiảm do tính cứng nhắc của LLM
+khi so sánh với Ground Truth, đặc biệt trong các trường hợp câu trảlời đúng vềnội
+dung nhưng khác vềcách diễn đạt. Điển hình là câu hỏi liên quan đến học phần
+“Cấu trúc dữliệu”, mặc dù hệthống đưa ra câu trảlời chính xác nhưng chỉđược
+chấm 2/5 do khác biệt nhỏvềhình thức biểu đạt so với đáp án chuẩn. Ngoài ra, cả
+hai phương pháp đều cho thấy hệthống còn gặp khó khăn với các quy định thay
+đổi theo thời gian hoặc theo khóa học, dẫn đến khảnăng nhầm lẫn giữa các phiên
+bản dữliệu. Điều này cho thấy cần bổsung yếu tốthời gian vào đồthịtri thức để
+nâng cao độchính xác.
+Một điểm đáng chú ý là sựkhác biệt trong cách đánh giá giữa máy và con người.
+Trong khi con người dựa trên sựtương đồng ngữnghĩa đểchấm điểm, LLM-as-
+a-Judge có xu hướng đánh giá nghiêm ngặt hơn theo hình thức biểu đạt. Điều này
+dẫn đến một sốtrường hợp câu trảlời chính xác nhưng vẫn bịchấm điểm thấp. Do
+đó, việc cải thiện cơ chếđánh giá tựđộng là cần thiết đểphản ánh đúng hơn chất
+lượng thực tếcủa hệthống.
+37
+
+=== PAGE 49 ===
+III. PHẦN KẾT LUẬN
+1. Kết quảđạt được
+Nghiên cứu đã hoàn thành mục tiêu xây dựng hệthống trợlý ảo thông minh hỗ
+trợtra cứu chương trình đào tạo khóa 50 và 51 của trường Công nghệThông tin và
+Truyền thông - Đại học Cần Thơ. Trước hết, đềtài đã xây dựng thành công quy trình
+chuyển đổi dữliệu từcác tệp PDF chương trình đào tạo sang cơ sởtri thức dạng
+đồthị. Cụthể, từ22 tệp PDF (gồm 10 chương trình khóa 50 và 12 chương trình
+khóa 51), hệthống đã trích xuất và xây dựng được đồthịgồm 1.601 nút (nodes)
+và 4.927 quan hệ(relationships), biểu diễn các thực thểnhư học phần, ngành đào
+tạo,... và các ràng buộc giữa chúng.
+Trên nền tảng dữliệu đồthịđã xây dựng, hệthống khai thác hiệu quảcác mối
+quan hệgiữa các thực thểthông qua kiến trúc GraphRAG, cải thiện đáng kểkhả
+năng hiểu ngữcảnh và truy xuất thông tin. Cụthể, hệthống có thểxửlý tốt các truy
+vấn phức tạp liên quan đến chuỗi học phần tiên quyết và cấu trúc chương trình đào
+tạo, vốn là những bài toán mà các phương pháp RAG truyền thống thường gặp hạn
+chế. Hiệu quảnày được thểhiện qua kết quảđánh giá trên tập dữliệu kiểm thửgồm
+22 câu hỏi liên quan đến chương trình đào tạo thông qua hai phương pháp là LLM-
+as-a-Judge và Human-as-a-Judge. Kết quảtrung bình ởcảba tiêu chí Correctness
+(tính chính xác), Relevance (độliên quan) và Helpfulness (tính hữu ích) lần lượt
+là 4.02/5 và 4.42/5, qua đó chứng minh khảnăng truy xuất thông tin chính xác và
+cung cấp câu trảlời có tính liên quan, hữu ích. Bên cạnh đó, hệthống còn có khả
+năng phản hồi tựnhiên, mạch lạc và được triển khai dưới dạng website CICTBot,
+hỗtrợngười dùng tương tác và tra cứu thông tin theo thời gian thực. Ngoài ra, hệ
+thống đã tích hợp chức năng cho phép quản trịviên nạp dữliệu từcác tệp PDF với
+cơ chếkiểm duyệt và xác nhận trước khi cập nhật vào cơ sởtri thức, góp phần đảm
+bảo tính chính xác và độtin cậy của dữliệu.
+Bên cạnh đó, hệthống vẫn tồn tại một sốhạn chếcần được xem xét và cải thiện
+trong tương lai. Trước hết, quy mô dữliệu thửnghiệm còn tương đối hạn chế, hiện
+chỉbao gồm 22 tệp PDF (10 tệp thuộc khóa 50 và 12 tệp thuộc khóa 51), đủđể
+chứng minh tính khảthi của mô hình nhưng chưa phản ánh đầy đủsựđa dạng
+của các loại văn bản chương trình đào tạo và quy chếhọc vụtrong toàn trường.
+Bên cạnh đó, quy trình trích xuất dữliệu vẫn phụthuộc nhiều vào cấu trúc của tài
+liệu đầu vào; hệthống hiện hoạt động tốt với các tệp PDF dạng văn bản có cấu trúc
+tương tựnhưng dễphát sinh lỗi khi định dạng thay đổi hoặc không đồng nhất, đồng
+thời chưa hỗtrợxửlý các tài liệu dạng scan (hình ảnh), gây hạn chếtrong việc số
+hóa các nguồn dữliệu cũ. Ngoài ra, vềmặt trải nghiệm người dùng, phân hệquản
+trịvẫn còn bất cập khi giao diện xác nhận dữliệu ởdạng JSON đòi hỏi người sử
+dụng có kiến thức kỹthuật nhất định, gây khó khăn cho các cán bộkhông chuyên
+trong quá trình kiểm duyệt và chỉnh sửa dữliệu trước khi nạp vào hệthống. Cuối
+cùng, hiệu năng vềthời gian phản hồi còn hạn chế, với mỗi truy vấn có thểmất từ
+2 đến 3 phút đểxửlý hoàn chỉnh, ảnh hưởng đến khảnăng tương tác thời gian thực
+và tính sẵn sàng của hệthống trong môi trường triển khai thực tế.
+38
+
+=== PAGE 50 ===
+2. Hướng phát triển
+Từnhững hạn chếnêu trên, nghiên cứu định hướng các nhiệm vụnhằm nâng
+cấp hệthống CICTBot trong tương lai theo hướng mởrộng dữliệu và cải thiện về
+kỹthuật lẫn trải nghiệm người dùng. Trước hết, cần mởrộng quy mô và đa dạng
+hóa cơ sởdữliệu bằng cách tiếp tục thu thập và tích hợp dữliệu từcác khóa học
+khác. Đồng thời, pipeline trích xuất dữliệu cần được tối ưu hóa đểtăng khảnăng
+thích ứng với sựthay đổi cấu trúc tài liệu, kết hợp với việc tích hợp các mô hình
+OCR nhằm hỗtrợxửlý hiệu quảcác tài liệu dạng scan và hình ảnh.
+Bên cạnh đó, việc cải thiện giao diện website CICTBot cũng là một hướng quan
+trọng. Đối với phân hệquản trị, cần phát triển các công cụquản lý dữliệu thân
+thiện hơn, thay thếthao tác trực tiếp với JSON bằng các biểu mẫu và trình soạn
+thảo trực quan, giúp người dùng không chuyên dễdàng kiểm duyệt và chỉnh sửa
+dữliệu. Đối với người dùng cuối, cần bổsung các tính năng như quản lý tài khoản,
+lưu lịch sửtương tác và cá nhân hóa trải nghiệm nhằm nâng cao tính tiện dụng của
+hệthống. Ngoài ra, vềmặt hiệu năng, cần nghiên cứu và áp dụng các kỹthuật tối
+ưu với mục tiêu giảm thời gian phản hồi.
+39
+
+=== PAGE 51 ===
+TÀI LIỆU THAM KHẢO
+[1] P. Lewis, E. Perez, A. Piktus, F. Petroni, V. Karpukhin, N. Goyal, et al.,
+“Retrieval-augmented generation for knowledge-intensive nlp tasks,” Ad-
+vances in Neural Information Processing Systems, vol. 33, pp. 9459–9474,
+2020.
+[2] D. Edge, H. Trinh, N. Cheng, et al., “From local to global: A graphrag ap-
+proach to query-focused summarization,” arXiv preprint arXiv:2404.16130,
+2024.
+[3] Q. Zhang, S. Chen, Y. Bei, et al., “A survey of graph retrieval-augmented
+generation for customized large language models,” arXiv preprint arXiv:250-
+1.13958, 2025. arXiv: 2501.13958 [cs.CL].
+[4] K. Wojtasik, A. Berdowski, I. Okulska, and M. Piasecki, “Polichat: Retrieval
+augmented generation on university documents and regulations,” in Com-
+putational Science – ICCS 2025 Workshops, M. Paszynski, A. S. Barnard,
+and Y. J. Zhang, Eds., ser. Lecture Notes in Computer Science, vol. 15911,
+Cham: Springer Nature Switzerland, 2025, pp. 273–288. DOI: 10.1007/
+978-3-031-97570-7_21.
+[5] A. Vaswani, N. Shazeer, N. Parmar, et al., Attention is all you need, 2017.
+arXiv: 1706.03762 [cs.CL]. [Online]. Available: https://arxiv.org/
+abs/1706.03762.
+[6] Q. Team, Qwen3.5: Towards native multimodal agents, Alibaba Cloud Tech-
+nical Report, 2026. [Online]. Available: https://qwen.ai/blog?id=
+qwen3.5.
+[7] J. Chen, S. Xiao, P. Zhang, et al., “Bge m3-embedding: Multi-lingual, multi-
+functionality, multi-granularity text retrieval,” arXiv preprint arXiv:2402.03-
+216, 2024. [Online]. Available: https://arxiv.org/abs/2402.03216.
+[8] Y. A. Malkov and D. A. Yashunin, “Efficient and robust approximate near-
+est neighbor search using hierarchical navigable small world graphs,” IEEE
+transactions on pattern analysis and machine intelligence, vol. 42, no. 4,
+pp. 824–836, 2018.
+[9] Z. Ji, N. Lee, R. Frieske, et al., “Survey of hallucination in natural language
+generation,” ACM Computing Surveys, vol. 55, no. 12, pp. 1–38, 2023.
+[10] A. Hogan, E. Blomqvist, M. Cochez, C. d’Amato, G. D. Melo, C. Gutier-
+rez, et al., “Knowledge graphs,” ACM Computing Surveys (CSUR), vol. 54,
+no. 4, pp. 1–37, 2021.
+40
+
+=== PAGE 52 ===
+[11] S. Ji, S. Pan, E. Cambria, P. Marttinen, and S. Y. Philip, “A survey on knowl-
+edge graphs: Representation, acquisition, and applications,” IEEE transac-
+tions on neural networks and learning systems, vol. 33, no. 2, pp. 494–514,
+2021.
+[12] S. Pan, L. Luo, Y. Wang, C. Chen, J. Wang, and X. Wu, “Unifying large
+language models and knowledge graphs: A roadmap,” IEEE Transactions
+on Knowledge and Data Engineering, 2024.
+[13] Y. Shao, M. Gondal, et al., “A survey of knowledge enhanced text genera-
+tion,” arXiv preprint arXiv:2401.00123, 2024.
+[14] C. D. Manning, P. Raghavan, and H. Sch¨utze, Introduction to information
+retrieval. Cambridge university press, 2008.
+[15] BộGiáo dục và Đào tạo, Thông tư số17/2021/tt-bgdđt: Quy định vềchuẩn
+chương trình đào tạo; xây dựng, thẩm định và ban hành chương trình đào
+tạo các trình độcủa giáo dục đại học, Ban hành ngày 14 tháng 5 năm 2021,
+2021. [Online]. Available: https://vanban.chinhphu.vn/?pageid=
+27160&docid=203478.
+41
+
+=== PAGE 53 ===
+PHỤLỤC
+A. Prompt phân tích truy vấn
+Hình 21. Prompt sửdụng cho bước phân tích truy vấn
+42
+
+=== PAGE 54 ===
+B. Prompt đánh giá với LLM-as-a-Judge
+Hình 22. Prompt đánh giá với LLM-as-a-Judge
+43
+
+=== PAGE 55 ===
+C. Kết quảđánh giá chi tiết LLM-as-a-Judge
+Bảng 8. Chi tiết kết quảđánh giá hệthống bằng LLM-as-a-Judge
+STT Câu hỏi
+Câu trảlời (AI)
+Đáp án chuẩn (Ground Truth)
+C
+R
+H
+1
+Học phần Kiến
+trúc máy tính
+trong chương
+trình đào tạo đại
+trà ngành Kỹ
+thuật phần mềm
+khóa 51 có thực
+hành không?
+Chào bạn, dựa trên thông tin có trong hệ
+thống vềchương trình đào tạo đại trà
+ngành Kỹthuật phần mềm khóa 51, học
+phần Kiến trúc máy tính không có tiết
+thực hành.
+Chúc bạn học tập tốt!
+Học phần Kiến trúc máy tính không có
+tiết thực hành.
+5
+5
+5
+2
+Tổng sốtín chỉ
+và thời gian đào
+tạo của chương
+trình đào tạo đại
+trà khóa 51
+ngành KHMT?
+Chào bạn,
+Mình đã tra cứu thông tin chương trình
+đào tạo của ngành Khoa học máy tính
+(KHMT), hệĐại trà thuộc Khoa 51 cho
+bạn. Dưới đây là chi tiết:
+• Tổng sốtín chỉ: 161 tín chỉ.
+• Thời gian đào tạo: 4.5 năm.
+Chúc bạn tiếp tục nỗlực học tập tốt và
+sớm hoàn thành chương trình nhé!
+Từkhóa 47 trởvềtrước: 156 TC. TừKhóa
+48 trởvềsau: 161 TC với thời gian đào
+tạo thiết kếlà 4,5 năm.
+2
+2
+2
+3
+Sinh viên tốt
+nghiệp ngành
+CNTT đại trà
+khóa 51 được
+cấp loại văn
+bằng nào?
+Chào bạn,
+Dựa trên thông tin vềchương trình đào
+tạo ngành Công nghệthông tin (CNTT)
+hệđại trà thuộc khóa 51, Sinh viên tốt
+nghiệp sẽđược cấp bằng Kỹsư.
+Chúc bạn tiếp tục nỗlực học tập tốt và
+sớm hoàn thành chương trình nhé!
+Sinh viên tốt nghiệp ngành Công nghệ
+thông tin sẽđược cấp bằng Kỹsư.
+5
+5
+5
+4
+Phương thức đào
+tạo ngành
+KHMT khóa 51
+hệđại trà?
+Chào bạn,
+Dựa trên thông tin vềchương trình đào
+tạo có trong hệthống, chương trình đào
+tạo ngành Khoa học máy tính (KHMT)
+khóa 51 được tổchức đào tạo theo
+phương thức: trực tiếp và trực tuyến.
+Chúc bạn học tập tốt!
+Chương trình được tổchức đào tạo theo
+phương thức trực tiếp và trực tuyến.
+5
+5
+5
+5
+Chuẩn đầu ra
+ngoại ngữngành
+KHMT hệđại trà
+khóa 51?
+Chào bạn, rất vui được hỗtrợbạn!
+Dựa trên thông tin vềchương trình đào
+tạo có trong hệthống, chuẩn đầu ra của
+ngành Khoa học máy tính (KHMT) hệđại
+trà thuộc khóa 51 như sau: Bậc 3/6
+Khung năng lực ngoại ngữVN hoặc trình
+độB1 Châu Âu.
+Người học phải đạt trình độbậc 3/6 theo
+Khung VN hoặc trình độB1 theo khung
+Châu Âu.
+4
+4
+4
+Tiếp tục trang sau...
+44
+
+=== PAGE 56 ===
+STT Câu hỏi
+Câu trảlời (AI)
+Đáp án chuẩn (Ground Truth)
+C
+R
+H
+6
+Thông tin
+chương trình đào
+tạo đại trà ngành
+KHMT khóa 51?
+Chào bạn,
+Dựa trên thông tin vềchương trình đào
+tạo có trong hệthống, chương trình đào
+tạo ngành Khoa học máy tính (KHMT)
+thuộc khóa 51 như sau:
+• Ngành: Khoa học máy tính
+• Khóa: 51
+• Hệ: Đại trà
+• Tín chỉ: 161
+• Thời gian: 4.5 năm
+• Thang điểm: 4.0
+Thông tin này có hữu ích cho bạn không?
+Khóa 51. Hình thức: Đại trà. Tổng sốTC:
+161. Thời gian tiêu chuẩn: 4.5 năm. Ngôn
+ngữ: Tiếng Việt. Thang điểm: 4.0.
+5
+5
+5
+7
+Tín chỉtối thiểu
+đăng ký thực tập
+doanh nghiệp
+hoặc luận văn tốt
+nghiệp của
+chương trình đào
+tạo đại trà khóa
+51 ngành An
+toàn thông tin là
+bao nhiêu?
+Chào bạn! Dựa trên thông tin trong
+chương trình đào tạo hệđại trà thuộc
+Khóa 51 của ngành An toàn thông tin,
+bạn cần tích lũy từ125 TC trởlên cho cả
+hai học phần Thực tập doanh nghiệp và
+Luận văn. Chúc bạn học tập thật tốt và
+sớm hoàn thành chương trình đào tạo nhé!
+Sinh viên cần tích lũy tối thiểu từ125 tín
+chỉtrởlên.
+5
+5
+5
+8
+Học phần tiên
+quyết của học
+phần Cấu trúc dữ
+liệu trong
+chương trình đào
+tạo clc khóa 50
+ngành Công
+nghệthông tin?
+Rất vui được hỗtrợbạn! Dựa trên thông
+tin vềchương trình đào tạo chất lượng cao
+(clc) thuộc khóa 50 của ngành Công nghệ
+thông tin, học phần tiên quyết của học
+phần Cấu trúc dữliệu là CT101 Lập
+trình căn bản A (3 tín chỉ).
+Chúc bạn học tập thật tốt nhé!
+Học phần tiên quyết của Cấu trúc dữliệu
+là CT101 (Lập trình căn bản A).
+2
+2
+2
+9
+Điều kiện tốt
+nghiệp ngành
+KTPM khóa 50
+hệđại trà là gì?
+Chào bạn, dựa trên thông tin của hệthống
+vềđiều kiện tốt nghiệp ngành Kỹthuật
+phần mềm khóa 51 hệđại trà, bạn cần
+phải đáp ứng các điều kiện sau:
+• Tích lũy đủhọc phần và sốtín chỉ;
+• GPA ≥2.0;
+• Đạt chuẩn đầu ra ngoại ngữvà
+không bịkỷluật hay truy cứu trách
+nhiệm hình sự.
+Chúc bạn học tập thật tốt!
+Tích lũy đủhọc phần; GPA ≥2.0; Điểm
+GDQP ≥5.0; Không bịkỷluật hay hình
+sự.
+2
+2
+2
+Tiếp tục trang sau...
+45
+
+=== PAGE 57 ===
+STT Câu hỏi
+Câu trảlời (AI)
+Đáp án chuẩn (Ground Truth)
+C
+R
+H
+10 Điều kiện đểcó
+thểthực hiện học
+phần Niên luận
+cơ sởngành
+KHMT khóa 51
+hệđại trà là gì?
+Chào bạn! Rất vui được hỗtrợbạn!
+Theo thông tin vềchương trình đào tạo
+ngành Khoa học máy tính (KMHT) khóa
+51 hệđại trà, đểcó thểthực hiện học
+phần Niên luận cơ sởngành KHMT thì
+cần phải hoàn thành học phần Phân tích
+thiết kếthuật toán (mã CT174) và Lập
+trình hướng đối tượng (mã CT176).
+Mong rằng thông tin này hữu ích cho
+bạn! Chúc bạn học tập thật tốt!
+Tích lũy học phần CT174 (Phân tích thiết
+kếthuật toán) và CT176 (Lập trình hướng
+đối tượng).
+5
+5
+5
+11 TN001 là tiên
+quyết của môn
+nào trong
+chương trình đào
+tạo đại trà ngành
+Kỹthuật phần
+mềm khóa 50?
+Chào bạn!
+Theo thông tin có trong hệthống, TN001
+là học phần tiên quyết của học phần Vi -
+Tích Phân A2 (mã TN002).
+Chúc bạn học tập tốt!
+TN001 là tiên quyết của học phần Vi -
+Tích Phân A2 (TN002).
+2
+2
+2
+12 Kiến thức cốt lõi
+của học phần Trí
+tuệnhân tạo
+trong chương
+trình đào tạo đại
+trà khóa 50
+ngành công nghệ
+thông tin là gì?
+Chào bạn, mình rất sẵn lòng hỗtrợbạn.
+Theo thông tin có trong chương trình đào
+tạo đại trà khóa 50 ngành công nghệ
+thông tin, học phần Trí tuệnhân tạo bao
+gồm những kiến thức cốt lõi như sau:
+Tổng quan AI, máy học, xửlý ngôn ngữ
+tựnhiên, robotics; Kỹthuật giải quyết bài
+toán AI.
+Chúc bạn học tập thật tốt nhé!
+Cài đặt giải pháp bằng tìm kiếm mù; biểu
+diễn tri thức bằng logic vịtừ, mạng ngữ
+nghĩa.
+2
+2
+2
+Tiếp tục trang sau...
+46
+
+=== PAGE 58 ===
+STT Câu hỏi
+Câu trảlời (AI)
+Đáp án chuẩn (Ground Truth)
+C
+R
+H
+13 Vịtrí việc làm
+ngành HTTT
+khóa 51 clc là
+gì?
+Dựa trên chương trình đào tạo hệĐại trà,
+Khóa 51, sau khi tốt nghiệp ngành Hệ
+thống thông tin, sinh viên sẽđược trang
+bịkiến thức đểđáp ứng cho các vịtrí việc
+làm sau:
+• Lập trình viên: Làm việc trong
+các công ty, tập đoàn sản xuất
+hoặc gia công phần mềm.
+• Chuyên viên phân tích & Thiết
+kếhệthống: Phân tích, xây dựng
+các dạng hệthống thông tin (quản
+lý, thông minh) trong các công ty.
+• Chuyên viên phân tích dữliệu:
+Tư vấn, thiết kếgiải pháp hệthống
+và tham gia hoạch định chính sách
+phát triển HTTT.
+• Quản lý dựán phần mềm &
+CIO: Đương chức là giám đốc
+thông tin, quản lý dựán tại các
+doanh nghiệp.
+• Giảng viên: Dạy học tại các
+trường Đại học, Cao đẳng, THPT...
+• Hỗtrợchuyển đổi số: Phục vụ
+công cuộc chuyển đổi số, hỗtrợra
+quyết định trong các tổchức và
+doanh nghiệp.
+Hy vọng những thông tin này giúp bạn
+hình dung rõ hơn vềnhững cơ hội nghề
+nghiệp phía trước. Chúc bạn sớm xác
+định được định hướng phù hợp và học tập
+tốt nhé!
+Lập trình viên, phân tích thiết kế, chuyên
+viên dữliệu, cán bộdựán, giảng viên...
+5
+5
+5
+14 Tín chỉtối thiểu
+làm Luận văn tốt
+nghiệp ngành
+KHMT hệđại trà
+khóa 50 là bao
+nhiêu?
+Chào bạn,
+Dựa trên thông tin có trong hệthống, sinh
+viên ngành Khoa học máy tính (KMHT)
+hệđại trà thuộc khóa 50 cần đạt từ125 tín
+chỉtrởlên.
+Chúc bạn học tập thật tốt nhé!
+Sinh viên phải tích lũy từ125 tín chỉtrở
+lên mới đủđiều kiện đăng ký Luận văn.
+4
+5
+4
+15 Học phần song
+hành với CT182
+trong chương
+trình đào tạo đại
+trà khóa 51
+ngành công nghệ
+thông tin là học
+phần nào?
+Chào bạn! Dựa trên thông tin trong
+chương trình đào tạo hệđại trà thuộc
+Khóa 51, mình cung cấp thông tin sau:
+Học phần có mã CT182 là Ngôn ngữmô
+hình hóa. Theo dữliệu hiện có của ngành
+Công nghệthông tin, học phần này có
+môn học song hành là Cơ sởdữliệu.
+Chúc bạn học tập thật tốt và sớm hoàn
+thành chương trình đào tạo nhé!
+Học phần song hành với CT182 là Cơ sở
+dữliệu (CT180).
+5
+5
+5
+Tiếp tục trang sau...
+47
+
+=== PAGE 59 ===
+STT Câu hỏi
+Câu trảlời (AI)
+Đáp án chuẩn (Ground Truth)
+C
+R
+H
+16 Cơ hội học tập
+sau tốt nghiệp
+ngành HTTT
+khóa 51 hệđại
+trà?
+Chào bạn,
+Rất vui được giải đáp thắc mắc của bạn!
+Đối với chương trình đào tạo ngành Hệ
+thống thông tin (mã 7480104, khóa 51, hệ
+đại trà), sau khi tốt nghiệp bạn sẽcó cơ
+hội và khảnăng như sau:
+• Nghiên cứu chuyên sâu
+• Học sau đại học
+• Được xét miễn học phần bậc Thạc
+sĩ
+Nếu bạn đang quan tâm đến các chương
+trình học tập tiếp sau đại học (như thạc
+sĩ), mình chưa tìm thấy thông tin cụthể
+trong dữliệu này. Bạn vui lòng kiểm tra
+thêm trên website chính thức của Đại học
+Cần Thơ (https://www.ctu.edu.vn) đểcó
+thông tin chính xác nhất nhé!
+Mong thông tin này hữu ích với bạn.
+Có khảnăng nghiên cứu chuyên sâu, học
+sau đại học, xét miễn học phần Thạc sĩ
+HTTT.
+5
+5
+5
+17 Theo chương
+trình đào tạo đại
+trà ngành Khoa
+học máy tính
+khóa 50, có thể
+học cùng lúc
+CT101 và
+CT177 không?
+Chào bạn!
+Dựa trên dữliệu có trong hệthống, mình
+cung cấp thông tin đến bạn như sau:
+Không được phép học cùng lúc hai học
+phần này vì CT101 là học phần tiên
+quyết của CT177.
+Chúc bạn học tập thật giỏi!
+Không. Phải học CT101 trước CT177
+(CT101 là tiên quyết của CT177).
+5
+5
+5
+18 Theo chương
+trình đào tạo đại
+trà ngành Khoa
+học máy tính
+khóa 50, có thể
+học cùng lúc
+CT180 và
+CT182 không?
+Chào bạn,
+Rất vui được giải đáp thắc mắc của bạn!
+Dựa trên dữliệu có trong hệthống, mình
+sẽcung cấp thông tin đến bạn như sau:
+Bạn có thểhọc cùng lúc hai học phần này
+vì CT180 là học phần song hành với
+CT182.
+Chúc bạn học tập thật tốt!
+Được. CT180 là học phần song hành với
+CT182.
+5
+5
+5
+19 Theo chương
+trình đào tạo đại
+trà ngành Khoa
+học máy tính
+khóa 51, học
+Anh văn căn bản
+3 rồi mới học 1
+có được không?
+Chào bạn,
+Dựa trên thông tin vềchương trình đào
+tạo đại trà ngành Khoa học máy tính khóa
+51 , bạn phải hoàn thành Anh văn căn bản
+1, rồi đến Anh văn căn bản 2 thì mới được
+học Anh văn căn bản 3.
+Chúc bạn học tập tốt!
+Không. Phải học theo thứtựAnh văn căn
+bản 1 →2 →3.
+1
+1
+1
+Tiếp tục trang sau...
+48
+
+=== PAGE 60 ===
+STT Câu hỏi
+Câu trảlời (AI)
+Đáp án chuẩn (Ground Truth)
+C
+R
+H
+20 Sốtín chỉcần
+hoàn thành của
+ngành KHMT
+K51 hệđại trà là
+bao nhiêu?
+Cảm ơn bạn đã quan tâm đến chương
+trình đào tạo tại Trường. Theo dữliệu hệ
+thống hiện có, đối với hệĐại trà, Khóa
+51, chương trình đào tạo ghi nhận là
+ngành Khoa học máy tính với tổng sốtín
+chỉcần hoàn thành là 161 tín chỉ.
+Sốtín chỉcần phải hoàn thành đểtốt
+nghiệp ngành KHMT K51 là 161 tín chỉ.
+5
+5
+5
+21 Trong chương
+trình đào tạo đại
+trà ngành KTPM
+khóa 51, khi nào
+được học học
+phần CT174?
+Chào bạn,
+Mình có thểtrảlời bạn dựa trên thông tin
+vềđiều kiện tiên quyết có trong hệthống
+vềchương trình đào tạo ngành Kỹthuật
+phần mềm (KTPM) hệđại trà khóa 51
+như sau:
+Bạn phải hoàn thành học phần CT101
+trước, sau đó là hoàn thành học phần
+CT177 thì mới được học CT174.
+Khi đã hoàn thành học phần CT101 và
+CT177 theo thứtự: CT101 →CT177.
+4
+4
+4
+22 Khi nào được
+làm luận văn tốt
+nghiệp ngành
+KHMT khóa 51
+hệđại trà?
+Chào bạn, rất vui được hỗtrợbạn!
+Theo thông tin có trong hệthống về
+ngành KHMT khóa 51 hệđại trà, bạn
+phải hoàn thành 125 tín chỉthì mới được
+phép làm luận văn tốt nghiệp.
+Mong rằng thông tin này hữu ích cho
+bạn! Chúc bạn học tập thật tốt!
+Tích lũy tối thiểu 125 tín chỉ.
+5
+5
+5
+D. Kết quảđánh giá chi tiết Human-as-a-Judge
+Bảng 9. Chi tiết kết quảđánh giá hệthống bằng Human-as-a-Judge
+STT Câu hỏi
+Câu trảlời (AI)
+Đáp án chuẩn (Ground Truth)
+C
+R
+H
+1
+Học phần Kiến
+trúc máy tính
+trong chương
+trình đào tạo đại
+trà ngành Kỹ
+thuật phần mềm
+khóa 51 có thực
+hành không?
+Chào bạn, dựa trên thông tin có trong hệ
+thống vềchương trình đào tạo đại trà
+ngành Kỹthuật phần mềm khóa 51, học
+phần Kiến trúc máy tính không có tiết
+thực hành.
+Chúc bạn học tập tốt!
+Học phần Kiến trúc máy tính không có
+tiết thực hành.
+5
+5
+5
+Tiếp tục trang sau...
+49
+
+=== PAGE 61 ===
+STT Câu hỏi
+Câu trảlời (AI)
+Đáp án chuẩn (Ground Truth)
+C
+R
+H
+2
+Tổng sốtín chỉ
+và thời gian đào
+tạo của chương
+trình đào tạo đại
+trà khóa 51
+ngành KHMT?
+Chào bạn,
+Mình đã tra cứu thông tin chương trình
+đào tạo của ngành Khoa học máy tính
+(KHMT), hệĐại trà thuộc Khoa 51 cho
+bạn. Dưới đây là chi tiết:
+• Tổng sốtín chỉ: 161 tín chỉ.
+• Thời gian đào tạo: 4.5 năm.
+Chúc bạn tiếp tục nỗlực học tập tốt và
+sớm hoàn thành chương trình nhé!
+Từkhóa 47 trởvềtrước: 156 TC. TừKhóa
+48 trởvềsau: 161 TC với thời gian đào
+tạo thiết kếlà 4,5 năm.
+3
+3
+3
+3
+Sinh viên tốt
+nghiệp ngành
+CNTT đại trà
+khóa 51 được
+cấp loại văn
+bằng nào?
+Chào bạn,
+Dựa trên thông tin vềchương trình đào
+tạo ngành Công nghệthông tin (CNTT)
+hệđại trà thuộc khóa 51, Sinh viên tốt
+nghiệp sẽđược cấp bằng Kỹsư.
+Chúc bạn tiếp tục nỗlực học tập tốt và
+sớm hoàn thành chương trình nhé!
+Sinh viên tốt nghiệp ngành Công nghệ
+thông tin sẽđược cấp bằng Kỹsư.
+5
+5
+5
+4
+Phương thức đào
+tạo ngành
+KHMT khóa 51
+hệđại trà?
+Chào bạn,
+Dựa trên thông tin vềchương trình đào
+tạo có trong hệthống, chương trình đào
+tạo ngành Khoa học máy tính (KHMT)
+khóa 51 được tổchức đào tạo theo
+phương thức: trực tiếp và trực tuyến.
+Chúc bạn học tập tốt!
+Chương trình được tổchức đào tạo theo
+phương thức trực tiếp và trực tuyến.
+5
+5
+5
+5
+Chuẩn đầu ra
+ngoại ngữngành
+KHMT hệđại trà
+khóa 51?
+Chào bạn, rất vui được hỗtrợbạn!
+Dựa trên thông tin vềchương trình đào
+tạo có trong hệthống, chuẩn đầu ra của
+ngành Khoa học máy tính (KHMT) hệđại
+trà thuộc khóa 51 như sau: Bậc 3/6
+Khung năng lực ngoại ngữVN hoặc trình
+độB1 Châu Âu.
+Người học phải đạt trình độbậc 3/6 theo
+Khung VN hoặc trình độB1 theo khung
+Châu Âu.
+4
+4
+4
+Tiếp tục trang sau...
+50
+
+=== PAGE 62 ===
+STT Câu hỏi
+Câu trảlời (AI)
+Đáp án chuẩn (Ground Truth)
+C
+R
+H
+6
+Thông tin
+chương trình đào
+tạo đại trà ngành
+KHMT khóa 51?
+Chào bạn,
+Dựa trên thông tin vềchương trình đào
+tạo có trong hệthống, chương trình đào
+tạo ngành Khoa học máy tính (KHMT)
+thuộc khóa 51 như sau:
+• Ngành: Khoa học máy tính
+• Khóa: 51
+• Hệ: Đại trà
+• Tín chỉ: 161
+• Thời gian: 4.5 năm
+• Thang điểm: 4.0
+Thông tin này có hữu ích cho bạn không?
+Khóa 51. Hình thức: Đại trà. Tổng sốTC:
+161. Thời gian tiêu chuẩn: 4.5 năm. Ngôn
+ngữ: Tiếng Việt. Thang điểm: 4.0.
+5
+5
+5
+7
+Tín chỉtối thiểu
+đăng ký thực tập
+doanh nghiệp
+hoặc luận văn tốt
+nghiệp của
+chương trình đào
+tạo đại trà khóa
+51 ngành An
+toàn thông tin là
+bao nhiêu?
+Chào bạn! Dựa trên thông tin trong
+chương trình đào tạo hệđại trà thuộc
+Khóa 51 của ngành An toàn thông tin,
+bạn cần tích lũy từ125 TC trởlên cho cả
+hai học phần Thực tập doanh nghiệp và
+Luận văn. Chúc bạn học tập thật tốt và
+sớm hoàn thành chương trình đào tạo nhé!
+Sinh viên cần tích lũy tối thiểu từ125 tín
+chỉtrởlên.
+5
+5
+5
+8
+Học phần tiên
+quyết của học
+phần Cấu trúc dữ
+liệu trong
+chương trình đào
+tạo clc khóa 50
+ngành Công
+nghệthông tin?
+Rất vui được hỗtrợbạn! Dựa trên thông
+tin vềchương trình đào tạo chất lượng cao
+(clc) thuộc khóa 50 của ngành Công nghệ
+thông tin, học phần tiên quyết của học
+phần Cấu trúc dữliệu là CT101 Lập
+trình căn bản A (3 tín chỉ).
+Chúc bạn học tập thật tốt nhé!
+Học phần tiên quyết của Cấu trúc dữliệu
+là CT101 (Lập trình căn bản A).
+5
+5
+5
+9
+Điều kiện tốt
+nghiệp ngành
+KTPM khóa 50
+hệđại trà là gì?
+Chào bạn, dựa trên thông tin của hệthống
+vềđiều kiện tốt nghiệp ngành Kỹthuật
+phần mềm khóa 51 hệđại trà, bạn cần
+phải đáp ứng các điều kiện sau:
+• Tích lũy đủhọc phần và sốtín chỉ;
+• GPA ≥2.0;
+• Đạt chuẩn đầu ra ngoại ngữvà
+không bịkỷluật hay truy cứu trách
+nhiệm hình sự.
+Chúc bạn học tập thật tốt!
+Tích lũy đủhọc phần; GPA ≥2.0; Điểm
+GDQP ≥5.0; Không bịkỷluật hay hình
+sự.
+2
+2
+2
+Tiếp tục trang sau...
+51
+
+=== PAGE 63 ===
+STT Câu hỏi
+Câu trảlời (AI)
+Đáp án chuẩn (Ground Truth)
+C
+R
+H
+10 Điều kiện đểcó
+thểthực hiện học
+phần Niên luận
+cơ sởngành
+KHMT khóa 51
+hệđại trà là gì?
+Chào bạn! Rất vui được hỗtrợbạn!
+Theo thông tin vềchương trình đào tạo
+ngành Khoa học máy tính (KMHT) khóa
+51 hệđại trà, đểcó thểthực hiện học
+phần Niên luận cơ sởngành KHMT thì
+cần phải hoàn thành học phần Phân tích
+thiết kếthuật toán (mã CT174) và Lập
+trình hướng đối tượng (mã CT176).
+Mong rằng thông tin này hữu ích cho
+bạn! Chúc bạn học tập thật tốt!
+Tích lũy học phần CT174 (Phân tích thiết
+kếthuật toán) và CT176 (Lập trình hướng
+đối tượng).
+5
+5
+5
+11 TN001 là tiên
+quyết của môn
+nào trong
+chương trình đào
+tạo đại trà ngành
+Kỹthuật phần
+mềm khóa 50?
+Chào bạn!
+Theo thông tin có trong hệthống, TN001
+là học phần tiên quyết của học phần Vi -
+Tích Phân A2 (mã TN002).
+Chúc bạn học tập tốt!
+TN001 là tiên quyết của học phần Vi -
+Tích Phân A2 (TN002).
+4
+4
+4
+12 Kiến thức cốt lõi
+của học phần Trí
+tuệnhân tạo
+trong chương
+trình đào tạo đại
+trà khóa 50
+ngành công nghệ
+thông tin là gì?
+Chào bạn, mình rất sẵn lòng hỗtrợbạn.
+Theo thông tin có trong chương trình đào
+tạo đại trà khóa 50 ngành công nghệ
+thông tin, học phần Trí tuệnhân tạo bao
+gồm những kiến thức cốt lõi như sau:
+Tổng quan AI, máy học, xửlý ngôn ngữ
+tựnhiên, robotics; Kỹthuật giải quyết bài
+toán AI.
+Chúc bạn học tập thật tốt nhé!
+Cài đặt giải pháp bằng tìm kiếm mù; biểu
+diễn tri thức bằng logic vịtừ, mạng ngữ
+nghĩa.
+2
+2
+2
+Tiếp tục trang sau...
+52
+
+=== PAGE 64 ===
+STT Câu hỏi
+Câu trảlời (AI)
+Đáp án chuẩn (Ground Truth)
+C
+R
+H
+13 Vịtrí việc làm
+ngành HTTT
+khóa 51 clc là
+gì?
+Dựa trên chương trình đào tạo hệĐại trà,
+Khóa 51, sau khi tốt nghiệp ngành Hệ
+thống thông tin, sinh viên sẽđược trang
+bịkiến thức đểđáp ứng cho các vịtrí việc
+làm sau:
+• Lập trình viên: Làm việc trong
+các công ty, tập đoàn sản xuất
+hoặc gia công phần mềm.
+• Chuyên viên phân tích & Thiết
+kếhệthống: Phân tích, xây dựng
+các dạng hệthống thông tin (quản
+lý, thông minh) trong các công ty.
+• Chuyên viên phân tích dữliệu:
+Tư vấn, thiết kếgiải pháp hệthống
+và tham gia hoạch định chính sách
+phát triển HTTT.
+• Quản lý dựán phần mềm &
+CIO: Đương chức là giám đốc
+thông tin, quản lý dựán tại các
+doanh nghiệp.
+• Giảng viên: Dạy học tại các
+trường Đại học, Cao đẳng, THPT...
+• Hỗtrợchuyển đổi số: Phục vụ
+công cuộc chuyển đổi số, hỗtrợra
+quyết định trong các tổchức và
+doanh nghiệp.
+Hy vọng những thông tin này giúp bạn
+hình dung rõ hơn vềnhững cơ hội nghề
+nghiệp phía trước. Chúc bạn sớm xác
+định được định hướng phù hợp và học tập
+tốt nhé!
+Lập trình viên, phân tích thiết kế, chuyên
+viên dữliệu, cán bộdựán, giảng viên...
+5
+5
+5
+14 Tín chỉtối thiểu
+làm Luận văn tốt
+nghiệp ngành
+KHMT hệđại trà
+khóa 50 là bao
+nhiêu?
+Chào bạn,
+Dựa trên thông tin có trong hệthống, sinh
+viên ngành Khoa học máy tính (KMHT)
+hệđại trà thuộc khóa 50 cần đạt từ125 tín
+chỉtrởlên.
+Chúc bạn học tập thật tốt nhé!
+Sinh viên phải tích lũy từ125 tín chỉtrở
+lên mới đủđiều kiện đăng ký Luận văn.
+5
+5
+5
+15 Học phần song
+hành với CT182
+trong chương
+trình đào tạo đại
+trà khóa 51
+ngành công nghệ
+thông tin là học
+phần nào?
+Chào bạn! Dựa trên thông tin trong
+chương trình đào tạo hệđại trà thuộc
+Khóa 51, mình cung cấp thông tin sau:
+Học phần có mã CT182 là Ngôn ngữmô
+hình hóa. Theo dữliệu hiện có của ngành
+Công nghệthông tin, học phần này có
+môn học song hành là Cơ sởdữliệu.
+Chúc bạn học tập thật tốt và sớm hoàn
+thành chương trình đào tạo nhé!
+Học phần song hành với CT182 là Cơ sở
+dữliệu (CT180).
+4
+5
+4
+Tiếp tục trang sau...
+53
+
+=== PAGE 65 ===
+STT Câu hỏi
+Câu trảlời (AI)
+Đáp án chuẩn (Ground Truth)
+C
+R
+H
+16 Cơ hội học tập
+sau tốt nghiệp
+ngành HTTT
+khóa 51 hệđại
+trà?
+Chào bạn,
+Rất vui được giải đáp thắc mắc của bạn!
+Đối với chương trình đào tạo ngành Hệ
+thống thông tin (mã 7480104, khóa 51, hệ
+đại trà), sau khi tốt nghiệp bạn sẽcó cơ
+hội và khảnăng như sau:
+• Nghiên cứu chuyên sâu
+• Học sau đại học
+• Được xét miễn học phần bậc Thạc
+sĩ
+Nếu bạn đang quan tâm đến các chương
+trình học tập tiếp sau đại học (như thạc
+sĩ), mình chưa tìm thấy thông tin cụthể
+trong dữliệu này. Bạn vui lòng kiểm tra
+thêm trên website chính thức của Đại học
+Cần Thơ (https://www.ctu.edu.vn) đểcó
+thông tin chính xác nhất nhé!
+Mong thông tin này hữu ích với bạn.
+Có khảnăng nghiên cứu chuyên sâu, học
+sau đại học, xét miễn học phần Thạc sĩ
+HTTT.
+5
+5
+5
+17 Theo chương
+trình đào tạo đại
+trà ngành Khoa
+học máy tính
+khóa 50, có thể
+học cùng lúc
+CT101 và
+CT177 không?
+Chào bạn!
+Dựa trên dữliệu có trong hệthống, mình
+cung cấp thông tin đến bạn như sau:
+Không được phép học cùng lúc hai học
+phần này vì CT101 là học phần tiên
+quyết của CT177.
+Chúc bạn học tập thật giỏi!
+Không. Phải học CT101 trước CT177
+(CT101 là tiên quyết của CT177).
+5
+5
+5
+18 Theo chương
+trình đào tạo đại
+trà ngành Khoa
+học máy tính
+khóa 50, có thể
+học cùng lúc
+CT180 và
+CT182 không?
+Chào bạn,
+Rất vui được giải đáp thắc mắc của bạn!
+Dựa trên dữliệu có trong hệthống, mình
+sẽcung cấp thông tin đến bạn như sau:
+Bạn có thểhọc cùng lúc hai học phần này
+vì CT180 là học phần song hành với
+CT182.
+Chúc bạn học tập thật tốt!
+Được. CT180 là học phần song hành với
+CT182.
+5
+5
+5
+19 Theo chương
+trình đào tạo đại
+trà ngành Khoa
+học máy tính
+khóa 51, học
+Anh văn căn bản
+3 rồi mới học 1
+có được không?
+Chào bạn,
+Dựa trên thông tin vềchương trình đào
+tạo đại trà ngành Khoa học máy tính khóa
+51 , bạn phải hoàn thành Anh văn căn bản
+1, rồi đến Anh văn căn bản 2 thì mới được
+học Anh văn căn bản 3.
+Chúc bạn học tập tốt!
+Không. Phải học theo thứtựAnh văn căn
+bản 1 →2 →3.
+4
+4
+4
+Tiếp tục trang sau...
+54
+
+=== PAGE 66 ===
+STT Câu hỏi
+Câu trảlời (AI)
+Đáp án chuẩn (Ground Truth)
+C
+R
+H
+20 Sốtín chỉcần
+hoàn thành của
+ngành KHMT
+K51 hệđại trà là
+bao nhiêu?
+Cảm ơn bạn đã quan tâm đến chương
+trình đào tạo tại Trường. Theo dữliệu hệ
+thống hiện có, đối với hệĐại trà, Khóa
+51, chương trình đào tạo ghi nhận là
+ngành Khoa học máy tính với tổng sốtín
+chỉcần hoàn thành là 161 tín chỉ.
+Sốtín chỉcần phải hoàn thành đểtốt
+nghiệp ngành KHMT K51 là 161 tín chỉ.
+5
+5
+5
+21 Trong chương
+trình đào tạo đại
+trà ngành KTPM
+khóa 51, khi nào
+được học học
+phần CT174?
+Chào bạn,
+Mình có thểtrảlời bạn dựa trên thông tin
+vềđiều kiện tiên quyết có trong hệthống
+vềchương trình đào tạo ngành Kỹthuật
+phần mềm (KTPM) hệđại trà khóa 51
+như sau:
+Bạn phải hoàn thành học phần CT101
+trước, sau đó là hoàn thành học phần
+CT177 thì mới được học CT174.
+Khi đã hoàn thành học phần CT101 và
+CT177 theo thứtự: CT101 →CT177.
+4
+4
+4
+22 Khi nào được
+làm luận văn tốt
+nghiệp ngành
+KHMT khóa 51
+hệđại trà?
+Chào bạn, rất vui được hỗtrợbạn!
+Theo thông tin có trong hệthống về
+ngành KHMT khóa 51 hệđại trà, bạn
+phải hoàn thành 125 tín chỉthì mới được
+phép làm luận văn tốt nghiệp.
+Mong rằng thông tin này hữu ích cho
+bạn! Chúc bạn học tập thật tốt!
+Tích lũy tối thiểu 125 tín chỉ.
+5
+5
+5
+55

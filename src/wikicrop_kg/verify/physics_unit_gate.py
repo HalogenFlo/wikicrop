@@ -1,0 +1,314 @@
+"""Stage 4 (Gate 2): Chuẩn hóa vật lý/đơn vị, bảo toàn đơn vị vùng miền (sào/công), gắn cờ lỗi OCR nhiệt độ & mâu thuẫn."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from wikicrop_kg.canonicalize.edc_canonicalizer import (
+    EdcCanonicalizer,
+    _concept_lookup_key,
+    is_regional_unconverted_unit,
+    normalize_concept_surface,
+)
+from wikicrop_kg.core.json_utils import norm_vi_key
+
+_TEMP_OCR_ARTIFACT_RE = re.compile(r"(?<!\w)-?\d*[0O]\s*C\b", re.IGNORECASE)
+_SPACED_OCR_TEMP_UNIT_RE = re.compile(r"(?<=\d)\s+[0O]\s*C\b", re.IGNORECASE)
+_TEMP_CONTEXT_RE = re.compile(r"(?:temp|nhi\u1ec7t|\u0111\u1ed9\s*c|\u00b0c|oc|0c)", re.IGNORECASE)
+
+# Ngưỡng vật lý hợp lý theo canonical_unit (vượt ngưỡng -> Tier 3 blocking thay vì xóa lặng lẽ)
+_PHYSICS_BOUNDS: dict[str, tuple[float, float]] = {
+    "pH": (2.0, 10.5),
+    "%": (0.0, 100.0),
+    "ngày": (0.01, 50000.0),
+    "cm": (0.0, 400000.0),
+    "tấn/ha": (0.0001, 250.0),
+    "°c": (-30.0, 65.0),
+    "°C": (-30.0, 65.0),
+}
+
+_LOWER_OPEN_RE = re.compile(r"(?:trở lên|tối thiểu|ít nhất|lớn hơn|>=|≥|>|\btrên\b)", re.IGNORECASE)
+_APPROX_RE = re.compile(r"\b(?:trên dưới|xấp xỉ|khoảng chừng|gần)\b", re.IGNORECASE)
+_NON_MEASUREMENT_RAW_RE = re.compile(
+    r"\b(?:gen|chỉ\s+thị|tháng\s+\d+|giải\s+thưởng|thế\s+giới|vitamin|gấp\s+\d+(?:[.,]\d+)?\s*lần|cấp\s+\d+|mẫu\s+\d+|chẻ\s+\d+)\b",
+    re.IGNORECASE,
+)
+_ALNUM_CODE_RE = re.compile(r"\b(?!(?:\d+(?:[.,]\d+)?(?:mm|cm|dm|km|m|kg|g|mg|ha|ml|l|oc|0c)\b))[A-Za-z]{1,6}\d+[A-Za-z0-9]*\b")
+_MIXED_TIME_RANGE_RE = re.compile(
+    r"^\s*(?:từ|khoảng)?\s*(-?\d+(?:[.,]\d+)?)\s*(ngày|tuần|tháng|năm)\s*(?:đến|tới|-|–)\s*(-?\d+(?:[.,]\d+)?)\s*(ngày|tuần|tháng|năm)\s*$",
+    re.IGNORECASE,
+)
+_TIME_DAYS = {"ngày": 1.0, "tuần": 7.0, "tháng": 30.0, "năm": 365.0}
+_ZERO_LITERAL_RE = re.compile(r"(?<!\d)0(?:[.,]0+)?(?!\d)")
+_VI_NUMBER_TOKEN_RE = re.compile(r"(?<![0-9])-?\d+(?:\.\d{3})*(?:[.,]\d+)?")
+
+
+def _parse_vi_number(token: str) -> float | None:
+    """Chuyển đổi chuỗi số tiếng Việt (vd '15.000.000', '4,8', '0.02') sang float."""
+    s = (token or "").strip()
+    if not s:
+        return None
+    if re.fullmatch(r"-?\d{1,3}(?:\.\d{3})+(?:,\d+)?", s):
+        s = s.replace(".", "").replace(",", ".")
+    elif "," in s and "." not in s:
+        s = s.replace(",", ".")
+    elif "," in s and "." in s:
+        s = s.replace(".", "").replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def _parse_numeric_bounds_from_raw(
+    raw_val: str,
+    vmin: float | None,
+    vmax: float | None,
+    *,
+    unit_raw: str = "",
+    canonical_unit: str = "",
+) -> tuple[float | None, float | None]:
+    """Chuẩn hóa cận số học cho câu mở ('50 cm trở lên') và trích số khi LLM để trống min/max."""
+    raw = (raw_val or "").strip()
+    if (
+        vmin == 0.0
+        and vmax is not None
+        and vmax > 0
+        and not _APPROX_RE.search(raw)
+        and _LOWER_OPEN_RE.search(raw)
+        and not _ZERO_LITERAL_RE.search(raw)
+    ):
+        return vmax, None
+    if vmin is not None or vmax is not None:
+        return vmin, vmax
+    if not raw or not any(ch.isdigit() for ch in raw):
+        return None, None
+    # Không tự đoán với biểu thức 2D / tỷ lệ / ngày tháng / lỗi OCR nhiệt độ
+    if re.search(r"[×x:/=]", raw, re.IGNORECASE):
+        return None, None
+
+    # Khoảng thời gian đơn vị hỗn hợp ("8 tháng đến 1 năm") -> quy đổi khi hệ đơn vị chuẩn là 'ngày'
+    m_mix = _MIXED_TIME_RANGE_RE.match(raw)
+    if m_mix:
+        n1 = _parse_vi_number(m_mix.group(1))
+        n2 = _parse_vi_number(m_mix.group(3))
+        if n1 is not None and n2 is not None:
+            d1 = n1 * _TIME_DAYS[m_mix.group(2).lower()]
+            d2 = n2 * _TIME_DAYS[m_mix.group(4).lower()]
+            if (not unit_raw.strip()) and canonical_unit.strip().lower() in {"", "ngày"} and d1 <= d2:
+                return d1, d2
+        return None, None
+
+    # Chặn trích số giả từ mã gen, chỉ thị phân tử, tháng lịch, năm giải thưởng, vitamin, hệ số so sánh hoặc câu văn dài không đơn vị
+    if _NON_MEASUREMENT_RAW_RE.search(raw) or _ALNUM_CODE_RE.search(raw):
+        return None, None
+    if not unit_raw.strip() and not canonical_unit.strip() and (len(raw) > 35 or len(raw.split()) > 6):
+        return None, None
+
+    matches = list(_VI_NUMBER_TOKEN_RE.finditer(raw))
+    nums = [n for n in (_parse_vi_number(m.group(0)) for m in matches) if n is not None]
+    if not nums:
+        return None, None
+    if len(nums) == 2 and re.search(r"\d\s*(?:[-–]|đến|tới)\s*\d", raw, re.IGNORECASE):
+        lo, hi = nums[0], nums[1]
+        if lo <= hi:
+            return lo, hi
+        return None, None
+    if len(nums) == 1:
+        val = nums[0]
+        if not unit_raw.strip() and not canonical_unit.strip() and re.fullmatch(r"(?:19\d{2}|20\d{2})", matches[0].group(0)):
+            return None, None
+        if _APPROX_RE.search(raw):
+            return val, val
+        num_escaped = re.escape(matches[0].group(0))
+        adj_lower = re.search(
+            rf"(?:(?:từ\s+khoảng|tối thiểu|ít nhất|lớn hơn|>=|≥|>|\btrên\b)\s*{num_escaped}|{num_escaped}(?:\s*[^\s\d]{{1,10}}){{0,2}}\s*trở\s+lên)",
+            raw,
+            re.IGNORECASE,
+        )
+        if adj_lower:
+            return val, None
+        adj_upper = re.search(
+            rf"(?:(?:tối đa|nhỏ hơn|<=|≤|<|\bdưới\b)\s*{num_escaped}|{num_escaped}(?:\s*[^\s\d]{{1,10}}){{0,2}}\s*(?:trở\s+xuống))",
+            raw,
+            re.IGNORECASE,
+        )
+        if adj_upper:
+            return None, val
+        return val, val
+    return None, None
+
+
+def validate_observation_physics_and_units(
+    obs: dict[str, Any],
+    canonical_unit: str,
+) -> dict[str, Any]:
+    """Chuẩn hóa đơn vị cho QuanSatTinhTrang và phát hiện bất thường vật lý / lỗi OCR 0C/OC."""
+    raw_val = str(obs.get("raw_value", ""))
+    unit_raw = obs.get("unit_raw") or ""
+    vmin = obs.get("gia_tri_min")
+    vmax = obs.get("gia_tri_max")
+
+    temp_text = f"{raw_val} {unit_raw} {obs.get('trait_name', '')} {obs.get('trait', '')}"
+    trait_text = f"{obs.get('trait_name', '')} {obs.get('trait', '')}"
+    trait_low = trait_text.lower()
+    temp_trait = bool(_TEMP_CONTEXT_RE.search(trait_text))
+    canonical_is_temperature = canonical_unit.strip().lower() in {"c", "°c", "oc", "0c", "độ c"}
+    canonical_is_non_temperature = bool(canonical_unit.strip()) and not canonical_is_temperature
+    non_temp_context = re.search(r"\b(?:ph|cm|mm|kg|g|ha|%|phan hang|xep hang)\b", f"{trait_text} {unit_raw}", re.IGNORECASE)
+    degree_like_raw = bool(re.fullmatch(r"\s*-?\d+\s*[0O]?\s*C(?:\s*[-–]\s*-?\d+\s*[0O]?\s*C)?\s*", raw_val, re.IGNORECASE))
+    is_temp_candidate = not canonical_is_non_temperature and (
+        canonical_is_temperature or temp_trait or (degree_like_raw and not non_temp_context)
+    )
+    has_spaced_ocr_unit = bool(_SPACED_OCR_TEMP_UNIT_RE.search(raw_val))
+    raw_for_probe = _SPACED_OCR_TEMP_UNIT_RE.sub("", raw_val).strip() if has_spaced_ocr_unit else raw_val
+    raw_nums_probe = [float(m) for m in re.findall(r"(?<![0-9])-?\d+(?:\.\d+)?", f"{raw_for_probe} {unit_raw}")]
+
+    existing_nums = [float(v) for v in (vmin, vmax) if v is not None]
+    probe_nums = existing_nums or raw_nums_probe
+    plausible_ag_temp = bool(probe_nums) and all(-15.0 <= v <= 55.0 for v in probe_nums)
+    ocr_temp_suspect = bool(
+        _TEMP_OCR_ARTIFACT_RE.search(temp_text)
+        and is_temp_candidate
+        and not plausible_ag_temp
+    )
+
+    parsed_mixed_days = False
+    raw_to_parse = raw_for_probe if (has_spaced_ocr_unit and is_temp_candidate and not ocr_temp_suspect) else raw_val
+    if not ocr_temp_suspect:
+        if vmin is None and vmax is None and _MIXED_TIME_RANGE_RE.match(raw_to_parse or "") and canonical_unit.strip().lower() in {"", "ngày"}:
+            parsed_mixed_days = True
+        vmin, vmax = _parse_numeric_bounds_from_raw(
+            raw_to_parse,
+            vmin,
+            vmax,
+            unit_raw=unit_raw,
+            canonical_unit=canonical_unit,
+        )
+
+    eff_unit_raw = unit_raw
+    if parsed_mixed_days and (vmin is not None or vmax is not None):
+        eff_unit_raw = "ngày"
+    elif not unit_raw.strip() and is_temp_candidate and not ocr_temp_suspect and has_spaced_ocr_unit:
+        eff_unit_raw = "°C"
+
+    is_calendar_year_trait = any(kw in trait_low for kw in ("năm công nhận", "năm chọn tạo", "năm nhập nội"))
+    is_calendar_year_val = any(
+        v is not None and float(v).is_integer() and 1800 <= int(v) <= 2100
+        for v in (vmin, vmax)
+    )
+    if is_calendar_year_trait or (
+        eff_unit_raw.strip().lower() in {"năm", "nam"}
+        and canonical_unit.strip().lower() in {"ngày", "ngay"}
+        and is_calendar_year_val
+    ):
+        if vmin is None and vmax is None and not is_temp_candidate:
+            cmin, cmax, conv_status = None, None, "non_numeric"
+        else:
+            cmin, cmax, conv_status = vmin, vmax, "raw_only"
+    else:
+        cmin, cmax, conv_status = EdcCanonicalizer.convert_to_canonical_unit(vmin, vmax, eff_unit_raw, canonical_unit)
+
+    findings: list[dict[str, Any]] = []
+
+    if is_regional_unconverted_unit(unit_raw):
+        conv_status = "unconverted"
+        findings.append({
+            "tier": "tier2_clustered",
+            "code": "REGIONAL_UNIT_UNCONVERTED",
+            "unit_raw": unit_raw,
+            "message": f"Đơn vị địa phương '{unit_raw}' thay đổi theo vùng (2.7x-3.6x), giữ nguyên unconverted",
+        })
+
+    if ocr_temp_suspect:
+        findings.append({
+            "tier": "tier3_blocking",
+            "code": "OCR_TEMPERATURE_ARTIFACT",
+            "raw_value": raw_val,
+            "message": f"Nghi lỗi OCR °C -> 0C/OC trong '{raw_val} {unit_raw}'",
+        })
+
+    if conv_status == "canonical" and canonical_unit in _PHYSICS_BOUNDS:
+        lo, hi = _PHYSICS_BOUNDS[canonical_unit]
+        is_growth_rate_pct = canonical_unit == "%" and "tăng" in trait_low
+        is_thermal_processing = canonical_unit.lower() == "°c" and any(
+            kw in trait_low for kw in ("sấy", "thanh trùng", "chưng cất")
+        )
+        for val in sorted({v for v in (cmin, cmax) if v is not None}):
+            if is_growth_rate_pct and val > hi and val <= 1000.0:
+                continue
+            if is_thermal_processing:
+                continue
+            if val < lo or val > hi:
+                findings.append({
+                    "tier": "tier3_blocking",
+                    "code": "PHYSICS_OUTLIER",
+                    "value": val,
+                    "canonical_unit": canonical_unit,
+                    "message": f"Giá trị {val} {canonical_unit} vượt ngưỡng vật lý [{lo}, {hi}]",
+                })
+
+    if vmin is not None and vmax is not None and vmin > vmax:
+        findings.append({
+            "tier": "tier3_blocking",
+            "code": "INVERTED_RANGE",
+            "message": f"gia_tri_min ({vmin}) > gia_tri_max ({vmax})",
+        })
+
+    return {
+        "canonical_min": cmin,
+        "canonical_max": cmax,
+        "canonical_unit": canonical_unit,
+        "unit_conversion_status": conv_status,
+        "findings": findings,
+        "ocr_temp_suspect": ocr_temp_suspect,
+    }
+
+
+def mark_parallel_conflicts(observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Giữ nguyên song song mọi quan sát khác nhau cùng (subject, trait, season, stage, conditions, locations, comparison_type, canonical_unit) và gắn conflict_flag=True."""
+    def _norm_concept_field(sub_label: str, raw: str) -> str:
+        cleaned = normalize_concept_surface(sub_label, raw)
+        return norm_vi_key(_concept_lookup_key(sub_label, cleaned))
+
+    buckets: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+    for o in observations:
+        key = (
+            o["subject_key"],
+            o["trait_key"],
+            norm_vi_key(o.get("season") or ""),
+            _norm_concept_field("GiaiDoanSinhTruong", o.get("stage_name") or ""),
+            tuple(sorted({
+                _norm_concept_field("DieuKienMoiTruong", str(x))
+                for x in (o.get("condition_names") or [])
+                if str(x).strip()
+            })),
+            tuple(sorted({
+                _norm_concept_field("DiaDanh", str(x))
+                for x in (o.get("location_names") or [])
+                if str(x).strip()
+            })),
+            (o.get("comparison_type") or "absolute").strip().lower(),
+            (o.get("canonical_unit") or "").strip().lower(),
+        )
+        buckets.setdefault(key, []).append(o)
+
+    for grp in buckets.values():
+        sigs: set[tuple[Any, ...]] = set()
+        raw_sigs_by_unit: dict[str, set[tuple[Any, Any]]] = {}
+        for o in grp:
+            vmin = o.get("canonical_min") if o.get("canonical_min") is not None else o.get("gia_tri_min")
+            vmax = o.get("canonical_max") if o.get("canonical_max") is not None else o.get("gia_tri_max")
+            conv_status = o.get("unit_conversion_status", "canonical")
+            cunit = (o.get("canonical_unit") or "").strip().lower()
+            uraw = (o.get("unit_raw") or "").strip().lower()
+            if (vmin is not None or vmax is not None) and conv_status in {"canonical", "assumed_canonical", ""}:
+                sigs.add(("num", vmin, vmax, cunit))
+            elif (vmin is not None or vmax is not None) and conv_status in {"raw_only", "unconverted"} and uraw:
+                raw_sigs_by_unit.setdefault(uraw, set()).add((vmin, vmax))
+            # Qualitative wording differences do not establish a numeric conflict.
+        has_conflict = len(sigs) > 1 or any(len(vals) > 1 for vals in raw_sigs_by_unit.values())
+        for o in grp:
+            o["conflict_flag"] = has_conflict
+    return observations

@@ -1,0 +1,35 @@
+=== CELL 1 (code) ===
+import pandas as pd
+
+=== CELL 2 (code) ===
+
+
+# Tên file đầu vào và đầu ra
+excel_file = "Danh mục 300 giống cây trồng - Đầy đủ.xlsx"
+output_file = "danh_muc_cay_trong.md"
+
+print(f"Đang đọc file: {excel_file}...")
+
+try:
+    # Đọc dữ liệu từ file Excel (sheet đầu tiên)
+    df = pd.read_excel(excel_file)
+
+    # Loại bỏ các dòng trống hoàn toàn (nếu có) để dữ liệu sạch hơn
+    df.dropna(how='all', inplace=True)
+
+    # Chuyển đổi DataFrame thành bảng Markdown
+    # Cần cài đặt thêm thư viện tabulate: pip install tabulate
+    markdown_table = df.to_markdown(index=False)
+
+    # Ghi ra file .md
+    with open(output_file, 'w', encoding='utf-8') as f:
+        f.write(f"# {excel_file.replace('.xlsx', '')}\n\n")
+        f.write(markdown_table)
+
+    print(f"Hoàn tất! Đã lưu dữ liệu thành công ra file: {output_file}")
+    print("Bây giờ bạn có thể tải file .md này lên Google NotebookLM.")
+
+except FileNotFoundError:
+    print(f"Lỗi: Không tìm thấy file '{excel_file}'. Vui lòng để file cùng thư mục với script.")
+except Exception as e:
+    print(f"Có lỗi xảy ra: {e}")

@@ -1,0 +1,2368 @@
+=== PAGE 1 ===
+ĐẠI HỌC CẦN THƠ
+TRƯỜNG CÔNG NGHỆTHÔNG TIN & TRUYỀN THÔNG
+LUẬN VĂN TỐT NGHIỆP ĐẠI HỌC
+NGÀNH KHOA HỌC MÁY TÍNH
+Đềtài
+ORCHGRAPH-RAG: MÔ HÌNH ĐA TÁC TỬĐIỀU PHỐI
+BẰNG ĐỒTHỊCHO TUYỂN DỤNG THÔNG MINH VÀ
+TRUY XUẤT TRI THỨC CÁ NHÂN HÓA
+(ORCHGRAPH-RAG: A GRAPH-ORCHESTRATED
+MULTI-MODAL AGENT PARADIGM FOR PRIVACY-AWARE
+RECRUITMENT AND PERSONALIZED RETRIEVAL)
+Sinh viên: Trần ThịHồng Ngọc
+Mã số: B2207546
+Khóa: 48
+Giảng viên hướng dẫn: TS. Mã Trường Thành
+Cần Thơ, 04/2026
+
+=== PAGE 2 ===
+ĐẠI HỌC CẦN THƠ
+TRƯỜNG CÔNG NGHỆTHÔNG TIN & TRUYỀN THÔNG
+LUẬN VĂN TỐT NGHIỆP ĐẠI HỌC
+NGÀNH KHOA HỌC MÁY TÍNH
+Đềtài
+ORCHGRAPH-RAG: MÔ HÌNH ĐA TÁC TỬĐIỀU PHỐI
+BẰNG ĐỒTHỊCHO TUYỂN DỤNG THÔNG MINH VÀ
+TRUY XUẤT TRI THỨC CÁ NHÂN HÓA
+(ORCHGRAPH-RAG: A GRAPH-ORCHESTRATED
+MULTI-MODAL AGENT PARADIGM FOR PRIVACY-AWARE
+RECRUITMENT AND PERSONALIZED RETRIEVAL)
+Giảng viên hướng dẫn
+Sinh viên thực hiện
+TS. Mã Trường Thành
+Trần ThịHồng Ngọc
+Mã số: B2207546
+Khóa: 48
+Cần Thơ, 04/2026
+
+=== PAGE 3 ===
+ĐẠI HỌC CẦN THƠ
+TRƯỜNG CÔNG NGHỆTHÔNG TIN
+VÀ TRUYỀN THÔNG
+CỘNG HÒA XÃ HỘI CHỦNGHĨA VIỆT NAM
+Độc lập – Tựdo – Hạnh phúc
+XÁC NHẬN CHỈNH SỬA LUẬN VĂN
+THEO YÊU CẦU CỦA HỘI ĐỒNG
+Tên luận văn (tiếng Việt và tiếng Anh): OrchGraph-RAG: Mô hình đa tác tử
+điều phối bằng đồthịcho tuyển dụng thông minh và truy xuất tri thức cá nhân
+hóa (OrchGraph-RAG: A Graph-Orchestrated Multi-Modal Agent Paradigm for
+Privacy-Aware Recruitment and Personalized Retrieval).
+Họtên sinh viên: Trần ThịHồng Ngọc
+Mã SV: B2207546
+Mã lớp: DI22Z6A1
+Đã báo cáo tại hội đồng ngành: Khoa học máy tính
+Ngày báo cáo: 22/04/2026
+Hội đồng báo cáo gồm:
+1. TS. Trần Nguyễn Minh Thư
+Chủtịch hội đồng
+2. TS. Võ Trí Thức
+Uỷviên
+3. TS. Mã Trường Thành
+Thư ký
+Luận văn đã được chỉnh sửa theo góp ý của Hội đồng.
+Cần Thơ, ngày 06 tháng 05 năm 2026
+Giảng viên hướng dẫn
+(Ký và ghi rõ họtên)
+
+=== PAGE 4 ===
+NHẬN XÉT CỦA GIẢNG VIÊN
+Cần Thơ, ngày ..... tháng ..... năm 2026
+(Ký và ghi rõ họtên)
+
+=== PAGE 5 ===
+LỜI CẢM ƠN
+Trước hết, tôi xin bày tỏlòng biết ơn sâu sắc đến Trường Công nghệthông tin và
+Truyền thông, Đại học Cần Thơ, nơi đã tạo điều kiện thuận lợi và môi trường học
+tập năng động đểtôi được tiếp cận, nghiên cứu và phát triển kiến thức trong lĩnh
+vực công nghệthông tin. Các học phần đại cương, cơ sởngành và chuyên ngành
+bổích đã giúp tôi tích lũy đượcnền tảng kiến thức vững chắc, cũng như rèn luyện
+được khảnăng tư duy logic, sáng tạo và kỹnăng làm việc chuyên nghiệp.
+Đặc biệt, tôi xin gửi lời cảm ơn chân thành và sâu sắc nhất đến TS. Mã Trường
+Thành, người đã luôn tận tình hướng dẫn, đồng hành và định hướng cho tôi trong
+suốt quá trình thực hiện đềtài. Thầy không chỉgiúp tôi củng cốkiến thức chuyên
+môn mà còn truyền cho tôi tinh thần nghiên cứu nghiêm túc, kiên nhẫn và cầu tiến
+trong học thuật. Những góp ý quý báu cùng sựchỉbảo tận tâm của thầy là nguồn
+động lực to lớn giúp tôi vượt qua những khó khăn đểhoàn thiện đềtài luận văn tốt
+nghiệp một cách tốt nhất.
+Tôi cũng xin gửi lời tri ân đến toàn thểquý thầy cô trong Trường Công nghệThông
+tin và Truyền thông, những người đã tận tâm giảng dạy, truyền đạt kiến thức quý
+báu cho tôi trong suốt những năm học vừa qua. Sựcống hiến, tâm huyết và tinh
+thần trách nhiệm của quý thầy cô đã giúp tôi không ngừng trưởng thành trong cả
+kiến thức chuyên môn lẫn tư duy nghiên cứu.
+Cuối cùng, tôi xin gửi lời cảm ơn sâu sắc đến gia đình và bạn bè, những người
+luôn ởbên cạnh, chia sẻ, động viên và khích lệtinh thần trong suốt quá trình
+học tập và hoàn thiện luận văn. Sựyêu thương và ủng hộcủa mọi người là điểm
+tựa vững chắc giúp tôi có thêm nghịlực đểhoàn thành tốt chặng đường học tập này.
+Tôi xin chân thành cảm ơn!
+Cần Thơ, ngày 17 tháng 04 năm 2026
+Người viết
+Trần ThịHồng Ngọc
+
+=== PAGE 6 ===
+MỤC LỤC
+DANH MỤC HÌNH ẢNH
+iii
+DANH MỤC BẢNG BIỂU
+v
+DANH MỤC TỪVIẾT TẮT
+vi
+ABSTRACT
+vii
+TÓM LƯỢC
+viii
+I. PHẦN GIỚI THIỆU
+1
+1. Đặt vấn đề. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+1
+2. Những nghiên cứu liên quan . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+2
+3. Mục tiêu đềtài . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+4
+4. Đối tượng và phạm vi nghiên cứu . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+5
+5. Phương pháp nghiên cứu . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+5
+6. Bốcục quyển báo cáo. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+5
+II. PHẦN NỘI DUNG
+7
+Chương 1. Mô tảbài toán . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+7
+1. Mô tảchi tiết bài toán. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+7
+1.1. Bài toán tuyển dụng thông minh và truy xuất tri thức . . . . . . . . . . . .
+7
+1.2. Ứng dụng Web . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+8
+2. Vấn đềgiải pháp liên quan đến bài toán . . . . . . . . . . . . . . . . . . . . . . . . . . .
+8
+2.1. Mô hình ngôn ngữlớn và giao tiếp streaming . . . . . . . . . . . . . . . . . . .
+8
+2.2. Mô hình nhúng đa ngôn ngữ. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+9
+2.3. Cơ sởdữliệu vector và pgvector. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 10
+2.4. Đồthịtri thức và cơ sởdữliệu đồthịNeo4j . . . . . . . . . . . . . . . . . . . . 13
+2.5. Nền tảng lưu trữvà đồng bộdữliệu Supabase . . . . . . . . . . . . . . . . . . 15
+2.6. Tìm kiếm kết hợp (Hybrid Search) . . . . . . . . . . . . . . . . . . . . . . . . . . . . 15
+2.7. Mô hình sốcá nhân (AI Digital Twin) . . . . . . . . . . . . . . . . . . . . . . . . . 15
+2.8. Framework backend FastAPI và frontend Next.js . . . . . . . . . . . . . . . . 16
+2.9. RAG và các biến thể. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 16
+CHƯƠNG 2. THIẾT KẾVÀ CÀI ĐẶT GIẢI PHÁP . . . . . . . . . . . . . . . . . 18
+i
+
+=== PAGE 7 ===
+1. Thiết kếhệthống . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 18
+1.1. Mô hình lưu trữsong song . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 19
+1.2. Pipeline nhập liệu CV tiếng Việt . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 21
+1.3. Lược đồtri thức RecruitmentNode . . . . . . . . . . . . . . . . . . . . . . . . . . . . 22
+1.4. Cơ chếtìm kiếm kết hợp (Hybrid Search Engine) . . . . . . . . . . . . . . . 24
+1.5. Thiết kếbản sao số(Digital Twin Interview) . . . . . . . . . . . . . . . . . . . 26
+1.6. Hệthống lịch hẹn và thông báo . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 27
+2. Cài đặt giải pháp . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 30
+2.1. Thu thập và chuẩn bịdữliệu CV . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 30
+2.2. Cài đặt các bước trong quy trình nhập liệu . . . . . . . . . . . . . . . . . . . . . 31
+2.3. Cài đặt tìm kiếm kết hợp và đồthịtri thức . . . . . . . . . . . . . . . . . . . . . 32
+2.4. Cài đặt Digital Twin qua WebSocket streaming . . . . . . . . . . . . . . . . . 34
+2.5. Cài đặt giao diện lập trình ứng dụng và hệthống lịch hẹn . . . . . . . . . 35
+2.6. Cài đặt giao diện người dùng . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 36
+CHƯƠNG 3. KIỂM THỬVÀ ĐÁNH GIÁ . . . . . . . . . . . . . . . . . . . . . . . . . . 38
+1. Giao diện sản phẩm . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 38
+2. Kết quảthực nghiệm . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 43
+2.1. Thiết lập thực nghiệm . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 43
+2.2. Đánh giá quy trình nhập liệu . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 44
+2.3. So sánh các mô hình biểu diễn vector . . . . . . . . . . . . . . . . . . . . . . . . . 46
+2.4. Đánh giá hệthống truy xuất và bảo mật . . . . . . . . . . . . . . . . . . . . . . . 48
+3. Thảo luận chung . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 51
+III. PHẦN KẾT LUẬN
+52
+1. Kết quảđạt được . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 52
+2. Hướng phát triển . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 52
+TÀI LIỆU THAM KHẢO
+54
+ii
+
+=== PAGE 8 ===
+DANH MỤC HÌNH ẢNH
+Hình 1.
+Sơ đồkiến trúc tổng quát của mô hình Truy xuất tăng cường sinh
+thực . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+2
+Hình 2.
+Minh hoạkiến trúc cơ bản của ESCO với ba trụcột Kỹnăng, Năng
+lực và Nghềnghiệp . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+3
+Hình 3.
+Minh hoạkiến trúc cơ bản của GraphRAG. . . . . . . . . . . . . . . . . . . . .
+3
+Hình 4.
+Sơ đồkhối chức năng của hệthống kỹnăng . . . . . . . . . . . . . . . . . . .
+4
+Hình 5.
+Kiến trúc bài toán ORCHGRAPH-RAG . . . . . . . . . . . . . . . . . . . . . . .
+7
+Hình 6.
+Minh hoạkiến trúc cơ bản của SBERT . . . . . . . . . . . . . . . . . . . . . . . . 10
+Hình 7.
+Minh hoạkiến trúc cơ bản của mô hình nhúng đa ngôn ngữ(tiếng
+Anh: màu xanh và tiếng Đức: màu hồng) . . . . . . . . . . . . . . . . . . . . . . 10
+Hình 8.
+Quy trình hoạt động cơ bản của một cơ sởdữliệu vector . . . . . . . . . 11
+Hình 9.
+Minh họa cấu trúc đồthịđa tầng (trái) và cơ chếchọn lân cận
+heuristic (phải) của thuật toán HNSW dùng trong tìm kiếm ANN. . 11
+Hình 10. Sơ đồđường đi cho quá trình lưu trữtrong cơ sởdữliệu vector . . . . 11
+Hình 11. Sơ đồđường đi cho quá trình truy vấn trong cơ sởdữliệu vector . . 12
+Hình 12. Minh họa việc sửdụng độtương đồng cosine đểđo lường khoảng
+cách ngữnghĩa giữa các câu trong không gian vector . . . . . . . . . . . . 13
+Hình 13. Cấu trúc đồthịtri thức . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 14
+Hình 14. Minh họa mô hình đồthịthuộc tính trong Neo4j . . . . . . . . . . . . . . . . 14
+Hình 15. Kiến trúc tổng quát của hệthống . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 18
+Hình 16. Kiến trúc mô hình lưu trữsong song . . . . . . . . . . . . . . . . . . . . . . . . . . 19
+Hình 17. Sơ đồnguyên lý Polyglot Persistence . . . . . . . . . . . . . . . . . . . . . . . . . 20
+Hình 18. Luồng tiền xửlý dữliệu . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 21
+Hình 19. Luồng trích xuất và ghi dữliệu . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 22
+Hình 20. Kiến trúc bộmáy truy vấn kết hợp. . . . . . . . . . . . . . . . . . . . . . . . . . . . 25
+Hình 21. Sơ đồkiểm soát truy cập dựa trên quan hệđồthị. . . . . . . . . . . . . . . . 27
+Hình 22. Luồng xửlý lịch hẹn và thông báo. . . . . . . . . . . . . . . . . . . . . . . . . . . . 28
+Hình 23. Sơ đồtrích xuất dữliệu qua LLM theo chiến lược Map-Reduce . . . 32
+Hình 24. Sơ đồthuật toán tính điểm tìm kiếm kết hợp . . . . . . . . . . . . . . . . . . . 33
+Hình 25. Kiến trúc phân tầng của giao diện người dùng . . . . . . . . . . . . . . . . . . 36
+Hình 26. Hình giao diện trang tìm kiếm ứng viên . . . . . . . . . . . . . . . . . . . . . . . 38
+Hình 27. Hình giao diện phỏng vấn Bản sao số. . . . . . . . . . . . . . . . . . . . . . . . . 39
+Hình 28. Hình giao diện trực quan hóa đồthịtri thức . . . . . . . . . . . . . . . . . . . . 40
+iii
+
+=== PAGE 9 ===
+Hình 29. Hình giao diện quản lý lịch phỏng vấn thực . . . . . . . . . . . . . . . . . . . . 41
+Hình 30. Hình giao diện cài đặt lịch rảnh của ứng viên . . . . . . . . . . . . . . . . . . 42
+Hình 31. Hình giao diện nạp dữliệu và phản hồi trạng thái xửlý CV . . . . . . . 42
+Hình 32. Biểu đồtrực quan hóa độbao phủtừng trường . . . . . . . . . . . . . . . . . 45
+Hình 33. Biểu đồso sánh hiệu suất các mô hình trên hai tác vụthực nghiệm
+48
+Hình 34. Biểu đồso sánh kết quảRAGAS giữa các cấu hình truy xuất . . . . . 49
+iv
+
+=== PAGE 10 ===
+DANH MỤC BẢNG BIỂU
+Bảng 2.
+Đặc tảlược đồdữliệu RecruitmentNode và ranh giới bảo mật . . . . 23
+Bảng 3.
+Phân tách trường dữliệu trong RecruitmentNode . . . . . . . . . . . . . . . 24
+Bảng 4.
+Các luật chuẩn hóa cứng áp dụng sau bước trích xuất thực thể. . . . 24
+Bảng 5.
+Cấu hình siêu tham sốtìm kiếm kết hợp . . . . . . . . . . . . . . . . . . . . . . . 26
+Bảng 6.
+Cấu trúc và phân bổtập dữliệu thực nghiệm . . . . . . . . . . . . . . . . . . . 31
+Bảng 7.
+Thời gian xửlý trung bình phân bổtheo các bước trong quy trình . 32
+Bảng 8.
+Thành phần điểm trong cơ chếtìm kiếm kết hợp . . . . . . . . . . . . . . . . 34
+Bảng 9.
+Danh sách các API hệthống nhóm Xác thực và Nghiệp vụcốt lõi . 35
+Bảng 10. Danh sách các API hệthống nhóm Lịch hẹn và Thông báo . . . . . . . 35
+Bảng 11. Ánh xạđịnh tuyến và các tính năng giao diện cốt lõi . . . . . . . . . . . . 37
+Bảng 12. Kết quảđánh giá bước làm sạch văn bản trên 30 CV . . . . . . . . . . . . 44
+Bảng 13. Độbao phủtừng trường trên 30 CV có nhãn chuẩn . . . . . . . . . . . . . . 45
+Bảng 14. Tổng hợp kết quảbước trích xuất thực thể. . . . . . . . . . . . . . . . . . . . . 45
+Bảng 15. Mức độđầy đủcủa các nút ứng viên . . . . . . . . . . . . . . . . . . . . . . . . . . 46
+Bảng 16. Thống kê quan hệvà kỹnăng trong đồthị. . . . . . . . . . . . . . . . . . . . . 46
+Bảng 17. So sánh 4 mô hình biểu diễn vector trên tác vụtìm kiếm ứng viên . 47
+Bảng 18. So sánh 4 mô hình biểu diễn vector trên tác vụtruy xuất câu hỏi
+phỏng vấn . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 47
+Bảng 19. Cấu hình bốn hệthống thực nghiệm . . . . . . . . . . . . . . . . . . . . . . . . . . 49
+Bảng 20. Kết quảRAGAS so sánh bốn cấu hình truy xuất . . . . . . . . . . . . . . . . 49
+Bảng 21. Kết quảkiểm thửbảo mật phân lập dữliệu đa người dùng (Cross-
+tenant) . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 50
+v
+
+=== PAGE 11 ===
+DANH MỤC TỪVIẾT TẮT
+STT
+Từviết tắt
+Từviết đầy đủ
+1
+LLM
+Large Language Model
+2
+RAG
+Retrieval-Augmented Generation
+3
+GraphRAG
+Graph Retrieval-Augmented Generation
+4
+KG
+Knowledge Graph
+5
+GNN
+Graph Neural Network
+6
+ANN
+Approximate Nearest Neighbor
+7
+HNSW
+Hierarchical Navigable Small World
+8
+ReBAC
+Relationship-Based Access Control
+9
+RLS
+Row Level Security
+10
+JD
+Job Description
+11
+CV
+Curriculum Vitae
+12
+ATS
+Applicant Tracking System
+13
+SSE
+Server-Sent Events
+14
+JWT
+JSON Web Token
+15
+SBERT
+Sentence-BERT
+16
+MRR
+Mean Reciprocal Rank
+17
+NDCG
+Normalized Discounted Cumulative Gain
+18
+API
+Application Programming Interface
+19
+ASGI
+Asynchronous Server Gateway Interface
+20
+SSR
+Server-Side Rendering
+vi
+
+=== PAGE 12 ===
+ABSTRACT
+In increasingly competitive IT labor markets, recruitment teams face the chal-
+lenge of identifying the most suitable candidates rather than simply filtering
+qualified ones. Traditional ATS keyword-matching approaches fail to capture
+semantic equivalences and cannot reason over holistic career trajectories. While
+LLMs and RAG offer promising alternatives, conventional vector-based RAG
+architectures struggle with HR data due to relational fragmentation, multi-hop
+hallucination, and the absence of fine-grained privacy enforcement. This thesis
+proposes ORCHGRAPH-RAG, a graph-orchestrated multi-agent paradigm for
+privacy-aware recruitment and personalized knowledge retrieval. The architecture
+integrates a knowledge graph (Neo4j) with a vector store (Supabase/pgvector) in a
+Dual-DB design enforcing public/private data separation at the data layer. A Mas-
+ter Orchestrator Agent routes natural-language queries to either a Hybrid Search
+Agent combining graph-structural signals with dense vector similarity or a Digital
+Twin Agent conducting personalized AI-driven interviews grounded strictly on
+each candidate’s knowledge subgraph. Experiments on a synthesized Vietnamese
+IT recruitment dataset show the Hybrid+ configuration achieves Answer Rele-
+vancy of 0.7474 and Context Recall of 0.9615 (RAGAS), with an extremely high
+privacy safety rate across all red-teaming scenarios. The GTE-multilingual-base
+model is the most consistent performer across both candidate retrieval (Recall@5:
+0.9722) and interview question answering (Recall: 0.7949).
+Keywords: Knowledge Graph, GraphRAG, Multi-Agent System, Digital Twin,
+Privacy-Aware Retrieval, Recruitment Intelligence, Large Language Models.
+vii
+
+=== PAGE 13 ===
+TÓM LƯỢC
+Trong thịtrường lao động công nghệthông tin cạnh tranh, các hệthống ATS
+truyền thống hay kiến trúc RAG vector hiện tại đều bộc lộhạn chếvềsuy luận
+ngữnghĩa, phân mảnh dữliệu và bảo mật quyền riêng tư nhân sự. Đểgiải quyết
+vấn đềnày, luận văn đềxuất ORCHGRAPH-RAG, mô hình đa tác nhân điều phối
+bằng đồthị. Kiến trúc này tích hợp đồthịtri thức (Neo4j) và cơ sởdữliệu vector
+(Supabase/pgvector) theo thiết kếDual-DB nhằm phân tách dữliệu công khai và
+riêng tư ởtầng dữliệu. Hệthống sửdụng một Tác nhân Điều phối Chính đểđịnh
+tuyến truy vấn đến Tác nhân Tìm kiếm Kết hợp (tận dụng cảcấu trúc đồthịvà độ
+tương đồng vector) hoặc Tác nhân Bản sao Số(thực hiện phỏng vấn AI cá nhân
+hóa theo đồthịtri thức riêng của ứng viên). Thực nghiệm trên dữliệu tuyển dụng
+tại Việt Nam cho thấy cấu hình Hybrid+ đạt Mức độLiên quan của câu trảlời là
+0.7474 và Độthu hồi Ngữcảnh là 0.9615 (RAGAS), với độan toàn quyền riêng
+tư cực kỳcao trong các kịch bản kiểm thửtấn công. GTE-multilingual-base là mô
+hình đạt hiệu suất ổn định nhất trong cảtác vụtruy xuất ứng viên (Recall@5:
+0.9722) và trảlời phỏng vấn (Recall: 0.7949).
+Từkhóa: Đồthịtri thức, GraphRAG, Hệthống đa tác tử, Bản sao số, Truy xuất
+bảo mật cá nhân, Tuyển dụng thông minh, Mô hình ngôn ngữlớn.
+viii
+
+=== PAGE 14 ===
+I. PHẦN GIỚI THIỆU
+1. Đặt vấn đề
+Trong bối cảnh thịtrường nhân lực ngành Công nghệthông tin ngày càng cạnh
+tranh, bài toán cốt lõi mà các bộphận tuyển dụng phải đối mặt không đơn thuần là
+lọc đủđiều kiện mà là tìm đúng người phù hợp nhất, một sựphân biệt tưởng nhỏ
+nhưng có hệquảlớn vềchất lượng nhân sựvà chi phí tuyển dụng. Quá trình này
+đòi hỏi xửlý khối lượng lớn dữliệu phi cấu trúc: hồsơ ứng viên (CV) chứa đựng
+lộtrình nghềnghiệp phức tạp, và mô tảcông việc (JD) thường được diễn đạt theo
+nhiều cách khác nhau tùy từng tổchức.
+Phương pháp tuyển dụng truyền thống chủyếu dựa vào hệthống theo dõi ứng
+viên (Applicant Tracking System, viết tắt là ATS) với cơ chếđối sánh từkhóa
+(keyword matching). Cách tiếp cận này bộc lộhai hạn chếcăn bản: thứnhất, nó
+bỏsót các ứng viên tiềm năng do sựkhác biệt vềcách diễn đạt, một kỹsư có kinh
+nghiệm "Spring Boot" hoàn toàn đáp ứng yêu cầu "Java Backend" nhưng có thểbị
+loại bởi cơ chếkhớp từkhóa đơn giản; thứhai, nó thiếu khảnăng hiểu ngữcảnh
+tổng thểcủa một lộtrình nghềnghiệp, tức là không thểsuy luận rằng ứng viên từng
+dẫn dắt một dựán quy mô lớn tại công ty fintech có nhiều khảnăng phù hợp hơn
+với vai trò senior engineer so với ứng viên chỉliệt kê cùng danh sách kỹnăng mà
+thiếu chiều sâu kinh nghiệm.
+Sựphát triển của Mô hình ngôn ngữlớn (Large Language Model, viết tắt là
+LLM) và kỹthuật Truy xuất tăng cường sinh thực (Retrieval-Augmented Genera-
+tion, viết tắt là RAG) đã mang lại hướng tiếp cận mới có khảnăng phân tích ngữ
+nghĩa tựnhiên. Tuy nhiên, kiến trúc RAG vector truyền thống (Naive RAG) gặp
+phải rào cản kỹthuật đặc thù khi xửlý dữliệu nhân sự. Do bản chất chia nhỏvăn
+bản (chunking) đểlưu trữvào cơ sởdữliệu vector, Naive RAG thường làm đứt gãy
+mối liên hệcấu trúc giữa các thực thể, ví dụ, thông tin "ứng viên A thực hiện dựán
+B tại công ty C sửdụng công nghệD" bịphân tán sang nhiều đoạn văn bản độc lập
+không liên kết với nhau. Điều này dẫn đến hiện tượng "ảo giác" (hallucination) khi
+hệthống phải suy luận tổng hợp đa chiều, đồng thời không có cơ chếkiểm soát ranh
+giới bảo mật thông tin cá nhân theo từng vai trò truy cập [vaswani2017attention].
+Từthực tiễn đó, một hướng tiếp cận có triển vọng là sửdụng đồthịtri thức
+(Knowledge Graph) đểbiểu diễn trực tiếp mạng lưới quan hệgiữa ứng viên và tổ
+chức, lưu trữsong song các thông tin công khai phục vụtruy vấn và kiểm soát truy
+cập dữliệu nhạy cảm theo cấu trúc quan hệ. Khi đồthịtri thức được tích hợp vào
+luồng sinh văn bản của LLM theo kiến trúc GraphRAG [edge2024graphrag], hệ
+thống có thể"nhìn thấy" toàn bộchuỗi quan hệngữcảnh của từng ứng viên thay
+vì chỉtìm kiếm đoạn văn bản tương đồng, từđó hỗtrợnhà tuyển dụng tìm đúng
+người phù hợp nhất thay vì chỉlọc người đủđiều kiện theo từkhóa.
+Xuất phát từnhu cầu đó, đềtài "ORCHGRAPH-RAG: Mô hình đa tác tửđiều
+phối bằng đồthịcho tuyển dụng thông minh và truy xuất tri thức cá nhân hóa"
+1
+
+=== PAGE 15 ===
+được thực hiện nhằm xây dựng một hệthống kết hợp sựlinh hoạt trong hiểu ngữ
+nghĩa của LLM với sựchặt chẽvềcấu trúc quan hệcủa cơ sởdữliệu đồthị, hướng
+đến mục tiêu tối ưu hóa quy trình tuyển dụng và cá nhân hóa trải nghiệm phỏng
+vấn thông qua bản sao số(Digital Twin) của từng ứng viên.
+2. Những nghiên cứu liên quan
+Trong những năm gần đây, việc ứng dụng Trí tuệnhân tạo vào lĩnh vực quản trị
+nhân sựđã dịch chuyển từcác mô hình học máy phân loại văn bản truyền thống
+sang các hệthống hỏi đáp thông minh dựa trên LLM. Các nghiên cứu hiện tại có
+thểphân thành bốn hướng tiếp cận chính, mỗi hướng đóng góp những hiểu biết
+nhất định nhưng đồng thời bộc lộnhững hạn chếcòn tồn đọng.
+Hướng 1, Hệthống RAG dựa trên Vector (Vector-based RAG) [lewis2020rag]:
+Các nghiên cứu theo hướng này tập trung vào việc nhúng (embedding) CV và JD
+vào không gian vector đểtính độtương đồng ngữnghĩa. Điểm mạnh của phương
+pháp là giải quyết được bài toán từđồng nghĩa so với ATS truyền thống. Tuy nhiên,
+hạn chếcăn bản nằm ởchỗvector embedding chỉnắm bắt độtương đồng tổng thể
+giữa hai đoạn văn bản mà không giải quyết được các quan hệđa chiều cần thiết để
+xây dựng ngữcảnh suy luận. Cụthể, khi một nhà tuyển dụng cần truy vấn "tìm ứng
+viên từng làm việc tại công ty fintech, có kinh nghiệm xây dựng hệthống xửlý dữ
+liệu thời gian thực", hệthống vector thuần túy không thểliên kết các thực thểrời
+rạc như công ty, lĩnh vực, dựán, công nghệthành một chuỗi suy luận có cơ sở, dẫn
+đến kết quảkhông có căn cứ(ungrounded generation).
+Hình 1. Sơ đồkiến trúc tổng quát của mô hình Truy xuất tăng cường sinh thực
+Hướng 2, Đồthịtri thức trong nhân sự(HR Knowledge Graph): Một sốnghiên
+cứu đã đềxuất xây dựng Ontology cho thịtrường lao động, tiêu biểu là ESCO
+(European Skills, Competences, Qualifications and Occupations) của Ủy ban Châu
+Âu [europeancommission2023esco], ánh xạmối quan hệgiữa kỹnăng và vịtrí
+công việc. Các hệthống này biểu diễn tốt cấu trúc quan hệkết nối giữa HR và nhân
+sựởtầng Ontology, nhưng hạn chếcơ bản là chúng hoạt động như cơ sởtri thức
+tĩnh, đòi hỏi truy vấn bằng ngôn ngữcấu trúc (Cypher/SPARQL), không hỗtrợ
+2
+
+=== PAGE 16 ===
+tương tác ngôn ngữtựnhiên với người dùng cuối và thiếu cơ chếkiểm soát quyền
+truy cập dữliệu cá nhân nhạy cảm [hogan2021knowledge].
+Hình 2. Minh hoạkiến trúc cơ bản của ESCO với ba trụcột Kỹnăng, Năng lực và Nghề
+nghiệp
+Hướng 3, GraphRAG tổng quát: Microsoft Research giới thiệu GraphRAG
+[edge2024graphrag] như một kiến trúc lai tích hợp đồthịtri thức vào luồng sinh
+văn bản của LLM, cải thiện đáng kểkhảnăng trảlời các câu hỏi đòi hỏi tổng hợp
+toàn cục (global queries). Tuy nhiên, GraphRAG được thiết kếcho dữliệu văn bản
+tổng quát và chưa được tối ưu cho domain nhân sựvới các ràng buộc đặc thù về
+bảo mật phân tầng (public/private data) hay bài toán phỏng vấn cá nhân hóa.
+Hình 3. Minh hoạkiến trúc cơ bản của GraphRAG
+Hướng 4, Bản sao sốtrong tuyển dụng: Khái niệm Digital Twin tạo đại diện số
+phản chiếu đặc trưng của một cá nhân đã được nghiên cứu trong các lĩnh vực y tế
+3
+
+=== PAGE 17 ===
+và giáo dục [lindstrom2023digitaltwin, park2023generative], nhưng ứng dụng
+vào tuyển dụng với kiểm soát truy cập theo vai trò (Role-based Access Control,
+ReBAC) [fong2011rebac] vẫn là lĩnh vực còn mới mẻvà chưa có nhiều công bố
+học thuật.
+Hình 4. Sơ đồkhối chức năng của hệthống kỹnăng
+Tóm lại còn những hạn chế: Từphân tích trên, có thểxác định hai hạn chếmà
+đềtài này hướng đến lấp đầy. Thứnhất, sựthiếu vắng một kiến trúc tích hợp sâu
+đồthịtri thức nhân sựvào luồng sinh văn bản của LLM, kết hợp với hệthống đa
+tác tử(Multi-Agent) phân tách các luồng nghiệp vụtìm kiếm ứng viên diện rộng
+và phỏng vấn cá nhân hóa trong khi vẫn đảm bảo kiểm soát truy cập dữliệu nhạy
+cảm ởtầng cấu trúc đồthị. Thứhai, chưa có nghiên cứu nào áp dụng kiến trúc
+GraphRAG vào bài toán phỏng vấn tựđộng bằng Digital Twin với cơ chếbảo mật
+privacy-by-design cho dữliệu CV tiếng Việt trong lĩnh vực Công nghệthông tin.
+3. Mục tiêu đềtài
+Mục tiêu tổng quát của đềtài là nghiên cứu, thiết kếvà cài đặt thửnghiệm mô
+hình ORCHGRAPH-RAG nhằm tối ưu hóa quy trình truy xuất dữliệu tuyển dụng
+và tạo ra các đại diện số(Digital Twin) hỗtrợphỏng vấn.
+Các mục tiêu cụthểbao gồm:
+– Xây dựng kiến trúc lưu trữDual-DB (Đồthịvà Vector): Kết hợp khảnăng
+biểu diễn mối quan hệcủa Graph DB (Neo4j) và khảnăng tìm kiếm ngữ
+nghĩa của Vector DB đểquản lý hồsơ nhân sựtheo kiến trúc phân tách bảo
+mật (Public/Private data).
+– Phát triển Master Agent điều phối minh bạch: Phát triển Master Agent điều
+phối minh bạch: Xây dựng tác tửtrung tâm có khảnăng chuyển ngữtruy vấn
+tựnhiên, định tuyến và khai thác đồthịtri thức đểtìm kiếm ứng viên/công
+việc một cách có cơ sở, giảm thiểu ảo giác.
+4
+
+=== PAGE 18 ===
+– Tạo lập Digital Twin đại diện ứng viên: Phát triển các tác tửcá nhân hóa
+mang đặc trưng tri thức của từng ứng viên (dựa trên dữliệu CV), cho phép
+thực hiện các cuộc phỏng vấn sơ bộtựđộng, tương tác và truy xuất thông tin
+hỏi đáp theo ngữcảnh thực tế.
+4. Đối tượng và phạm vi nghiên cứu
+Đối tượng nghiên cứu:
+– Dữliệu văn bản phi cấu trúc trong miền nhân sự(Hồsơ ứng viên (CV), Mô tả
+công việc (JD)).
+– Mạng lưới quan hệthực thể: Tổchức (Organization), Nhân sự(Personnel), Kỹ
+năng (Skills), Học vấn (Education).
+– Các phương pháp trích xuất thông tin (Information Extraction), kiến trúc
+GraphRAG và hệthống Đa tác tử(Multi-Agent System).
+Phạm vi nghiên cứu: Đềtài giới hạn thửnghiệm trên tập dữliệu tổng hợp
+(synthetic dataset) thuộc lĩnh vực Công nghệthông tin (IT/Software Engineering)
+đểđảm bảo độphức tạp vềmặt công nghệvà kỹnăng. Mô hình tập trung vào việc
+đối chiếu tri thức, hỗtrợsàng lọc và phỏng vấn vòng loại, không thay thếquyết
+định tuyển dụng cuối cùng của con người.
+5. Phương pháp nghiên cứu
+Đểđạt được các mục tiêu đềra, đềtài sửdụng kết hợp các phương pháp nghiên
+cứu sau:
+– Phương pháp nghiên cứu lý thuyết: Khảo sát các tài liệu học thuật, nghiên cứu
+cấu trúc Ontology cho dữliệu nhân sự, cơ chếhoạt động của GraphRAG và
+các rủi ro bảo mật trong quá trình tiêm dữliệu (Data Ingestion) vào LLM.
+– Phương pháp mô hình hóa và thực nghiệm: Thiết kếpipeline trích xuất dữliệu
+tựđộng (One-Pass Classification có rào chắn luật cứng). Cài đặt môi trường
+thửnghiệm trên cơ sởdữliệu Neo4j [neo4j2024docs] và tích hợp các LLM
+(OpenAI/Anthropic) qua framework xây dựng tác tử.
+– Phương pháp đánh giá và thống kê: Sửdụng các framework đánh giá tiêu
+chuẩn như RAGAS [es2024ragas] đểđo lường chất lượng truy xuất (Tính
+trung thực (Faithfulness), Độliên quan (Answer Relevance)). Tiến hành kiểm
+thửbảo mật (Privacy Evaluation) qua các kịch bản tấn công (Red-teaming) để
+định lượng độan toàn của cơ chếphân tách dữliệu.
+6. Bốcục quyển báo cáo
+Quyển báo cáo gồm có 3 phần chính là: Phần giới thiệu, Phần nội dung và Phần
+kết luận, cuối quyển báo cáo là phần Tài liệu tham khảo chứa những quyển sách,
+bài báo được trích dẫn trong báo cáo. Cụthểphần bốcục được chia như sau:
+– Phần giới thiệu: Trình bày các vấn đềhiện tại, các nghiên cứu liên quan, mục
+tiêu của đềtài, đối tượng và phạm vi nghiên cứu, cùng với phương pháp nghiên
+cứu được áp dụng.
+5
+
+=== PAGE 19 ===
+– Phần nội dung:
++ Chương 1: Mô tảbài toán Giới thiệu chi tiết vềbài toán, bao gồm các
+kiến thức và framework cụđược sửdụng trong quá trình nghiên cứu đề
+tài.
++ Chương 2: Thiết kếvà cài đặt giải pháp Mô tảsơ lược vềpipeline của
+hệthống và kiến trúc của mô hình. Đồng thời mô tảphương pháp thu thập
+và tiền xửlý dữliệu.
++ Chương 3: Kiểm thửvà đánh giá Trình bày giao diện sản phẩm và thực
+hiện đánh giá kết quảthực nghiệm của mô hình đềra.
+– Phần kết luận: Tóm tắt kết quảđạt được, nêu lên những hạn chếcủa đềtài và
+đềxuất hướng phát triển trong tương lai.
+– Tài liệu tham khảo: Liệt kê các nguồn tài liệu được sửdụng trong quá trình
+nghiên cứu và thực hiện đềtài.
+6
+
+=== PAGE 20 ===
+II. PHẦN NỘI DUNG
+Chương 1. Mô tảbài toán
+1. Mô tảchi tiết bài toán
+1.1. Bài toán tuyển dụng thông minh và truy xuất tri thức
+Trong phạm vi hệthống ORCHGRAPH-RAG, bài toán quản trịvà khai thác tri
+thức nhân sựđược mô hình hóa thành hai luồng bài toán con có tính nội kết cao,
+cùng chia sẻmột cơ sởtri thức thống nhất nhưng phục vụnhững mục tiêu hoàn
+toàn khác biệt.
+Hình 5. Kiến trúc bài toán ORCHGRAPH-RAG
+– Bài toán đối sánh ứng viên: Hệthống tiếp nhận một yêu cầu tuyển dụng (Job
+Description, viết tắt là JD) phi cấu trúc viết bằng ngôn ngữtựnhiên và trảvề
+danh sách ứng viên xếp hạng theo mức độphù hợp. Vềbản chất, đây là bài
+toán tìm kiếm đồthịcon (subgraph matching) kết hợp đo lường độtương đồng
+ngữnghĩa: hệthống cần bóc tách các thực thểyêu cầu (kỹnăng, thâm niên,
+lĩnh vực) từJD rồi tìm kiếm trong cơ sởdữliệu những ứng viên có cấu trúc
+tri thức tiệm cận nhất với yêu cầu đó. Khác với hệthống ATS truyền thống
+chỉđếm từkhóa, hệthống cần suy luận được các quan hệngầm định: ứng
+viên có kinh nghiệm "Spring Boot" hoàn toàn đáp ứng yêu cầu "Java Backend
+Framework" dù hai chuỗi ký tựkhông trùng khớp.
+– Bài toán phỏng vấn qua bản sao số: Một tác tửAI đóng vai đại diện của ứng
+viên, nhận câu hỏi từnhà tuyển dụng và sinh ra câu trảlời dựa hoàn toàn trên
+7
+
+=== PAGE 21 ===
+tri thức trong hồsơ của người đó. Đây là bài toán hỏi đáp có truy xuất tăng
+cường (QA-RAG) với hai ràng buộc cốt lõi. Thứnhất, ràng buộc trung thực:
+tác tửchỉđược phép sinh văn bản dựa trên tập ngữcảnh (context window)
+xây dựng từđồthịcá nhân của ứng viên, không được suy diễn thêm từkiến
+thức tham sốcủa mô hình. Thứhai, ràng buộc bảo mật (privacy): hệthống
+phải kiểm soát phân quyền truy cập theo cấu trúc quan hệ(Relationship-based
+Access Control, viết tắt là ReBAC) [fong2011rebac], đảm bảo các thông tin
+nhạy cảm như mức lương kỳvọng hay bí mật kỹthuật dựán không bịrò rỉ
+trong quá trình tổng hợp của mô hình ngôn ngữlớn (LLM).
+Mục tiêu cốt lõi của đềtài là xây dựng một kiến trúc tích hợp giải quyết đồng
+thời cảhai luồng bài toán trên thông qua sựkết hợp giữa đồthịtri thức nhân sựvà
+cơ chếtruy xuất tăng cường dựa trên đồthị, đảm bảo mọi kết quảđầu ra đều có khả
+năng truy vết vềnguồn dữliệu gốc.
+1.2. Ứng dụng Web
+Đểminh chứng tính thực tiễn của mô hình nghiên cứu và hỗtrợngười dùng trong
+việc tương tác với hệthống, đềtài triển khai ứng dụng web ORCHGRAPH-RAG
+phục vụhai nhóm người dùng với luồng tương tác khác nhau.
+Hệthống được thiết kếkhông chỉđểđưa ra kết quảđềxuất mà còn hướng tới
+tính minh bạch (explainability), giúp người dùng hiểu được cơ sởcủa từng quyết
+định thông qua trực quan hóa đồthịtri thức. Cụthể, ứng dụng hỗtrợlinh hoạt ba
+kịch bản sửdụng chính:
+– Chức năng tìm kiếm ứng viên: Người dùng thuộc nhóm tổchức nhập yêu cầu
+tuyển dụng bằng ngôn ngữtựnhiên. Hệthống thực hiện tìm kiếm kết hợp tín
+hiệu từđồthịkỹnăng và tín hiệu ngữnghĩa từvector embedding, trảvềdanh
+sách ứng viên kèm điểm sốvà phần giải thích có truy vết vềcấu trúc đồthị.
+Nhờcơ chếnày, nhà tuyển dụng không chỉbiết ai phù hợp mà còn biết tại sao
+người đó phù hợp.
+– Chức năng phỏng vấn bản sao số: Tổchức có thểkhởi tạo một phiên hội thoại
+với bản sao sốcủa ứng viên thông qua giao diện chat streaming thời gian thực.
+Tác tửAI đóng vai ứng viên và chỉtrảlời trong phạm vi thông tin có trong hồ
+sơ. Ởchếđộcông khai (khi chưa có kết nối được chấp thuận), tác tửchỉtruy
+cập dữliệu công khai; sau khi ứng viên cấp quyền, toàn bộvault dữliệu riêng
+tư mới được mởkhóa.
+– Chức năng quản lý lịch hẹn: Sau khi đánh giá sơ bộqua bản sao số, nhà tuyển
+dụng có thểđặt lịch phỏng vấn thực trực tiếp trong ứng dụng. Hệthống hỗtrợ
+đồng bộlịch rảnh của ứng viên, gửi xác nhận qua email và đẩy thông báo thời
+gian thực qua Supabase Realtime [supabase2024pgvector].
+2. Vấn đềgiải pháp liên quan đến bài toán
+2.1. Mô hình ngôn ngữlớn và giao tiếp streaming
+Mô hình ngôn ngữlớn (Large Language Model, viết tắt là LLM) là các mạng nơ-
+ron Transformer [vaswani2017attention] được huấn luyện trên lượng dữliệu văn
+8
+
+=== PAGE 22 ===
+bản khổng lồtheo mục tiêu dựđoán token tiếp theo trong chuỗi. Với sốlượng tham
+sốtừhàng tỷđến hàng nghìn tỷ, LLM có khảnăng mã hóa kiến thức ngôn ngữvà
+thếgiới ởmức độsâu, cho phép thực hiện nhiều tác vụkhác nhau chỉthông qua mô
+tảtựnhiên trong prompt mà không cần tinh chỉnh lại mô hình (zero-shot và few-
+shot prompting) [brown2020language]. Tính chất sinh tạo xác suất (probabilistic
+generation) của LLM, trong đó mỗi token được chọn theo phân phối xác suất trên
+toàn bộtừvựng, là nguồn gốc của hiện tượng ảo giác (hallucination), tức là mô
+hình có thểsinh ra những phát biểu nghe có vẻhợp lý nhưng thực tếkhông chính
+xác [huang2023hallucination]. Tham sốnhiệt độ(temperature) kiểm soát mức độ
+"sáng tạo" của quá trình sinh: nhiệt độbằng 0 buộc mô hình luôn chọn token có xác
+suất cao nhất, tạo ra đầu ra tất định và ít ảo giác nhất; nhiệt độcao làm phẳng phân
+phối xác suất, tăng tính đa dạng nhưng cũng tăng nguy cơ ảo giác. Trong các ứng
+dụng đòi hỏi tương tác thời gian thực, giao tiếp streaming là kỹthuật quan trọng
+giúp cải thiện trải nghiệm người dùng. Thay vì chờtoàn bộphản hồi được sinh
+xong rồi mới trảvề(có thểmất nhiều giây với các câu trảlời dài), máy chủtruyền
+từng token ngay khi được sinh ra thông qua cơ chếServer-Sent Events (SSE) hoặc
+WebSocket. Phía giao diện nhận và hiển thịlũy tiến, tạo cảm giác phản hồi tức thì
+tương tựnhư đang trò chuyện với người thật. Vềmặt kiến trúc, điều này đòi hỏi
+máy chủphải hỗtrợxửlý bất đồng bộ(asynchronous I/O) đểduy trì nhiều kết nối
+streaming song song mà không chặn luồng thực thi.
+2.2. Mô hình nhúng đa ngôn ngữ
+Mô hình nhúng (Embedding Model) là các mô hình học sâu có nhiệm vụánh xạ
+văn bản, từ, câu, hoặc đoạn văn thành các vector sốthực trong không gian nhiều
+chiều, sao cho các văn bản có ngữnghĩa tương đồng sẽnằm gần nhau vềmặt hình
+học. Khác với các phương pháp truyền thống như Bag-of-Words hay TF-IDF chỉ
+dựa trên tần suất từ, các mô hình nhúng hiện đại dựa trên kiến trúc Transformer
+nắm bắt được ngữnghĩa trong ngữcảnh, tức là cùng một từcó thểđược nhúng
+thành các vector khác nhau tùy theo văn cảnh xuất hiện.
+Sentence-BERT (SBERT) do Reimers và Gurevych [reimers2019sentencebert]
+giới thiệu là một sửa đổi quan trọng của kiến trúc BERT gốc, được tối ưu hóa
+đặc biệt cho tác vụtạo vector biểu diễn ởcấp độcâu. SBERT sửdụng kiến trúc
+Siamese, hai nhánh encoder dùng chung trọng sốkết hợp với cơ chếMean Pooling
+đểnén thông tin toàn bộcâu thành một vector cốđịnh. Quá trình huấn luyện tối ưu
+hóa hàm mất mát tương đồng (như Cosine Similarity Loss hoặc Triplet Loss) để
+kéo vector của các câu có ngữnghĩa giống nhau lại gần và đẩy các câu khác nghĩa
+ra xa, tạo ra không gian nhúng có tính phân tách ngữnghĩa cao.
+9
+
+=== PAGE 23 ===
+Hình 6. Minh hoạkiến trúc cơ bản của SBERT
+Đối với dữliệu văn bản đa ngôn ngữ, đặc biệt là các tài liệu tiếng Việt có
+xen lẫn thuật ngữkỹthuật tiếng Anh, yêu cầu đặt ra với mô hình nhúng không
+chỉlà hiểu ngữnghĩa đơn ngữmà còn phải có khảnăng căn chỉnh đa ngôn ngữ
+(cross-lingual alignment), tức là ánh xạcác cụm từcùng nghĩa trong hai ngôn ngữ
+khác nhau vềcùng một vùng lân cận trong không gian vector. Các mô hình như
+multilingual-E5 [wang2024e5], GTE-multilingual [zhang2024mgte] và BGE-M3
+[chen2024bgem3] được huấn luyện trên dữliệu song ngữquy mô lớn theo mục
+tiêu này, và thường vượt trội so với các mô hình đơn ngữkhi xửlý các văn bản kỹ
+thuật có từvựng pha trộn.
+Hình 7. Minh hoạkiến trúc cơ bản của mô hình nhúng đa ngôn ngữ(tiếng Anh: màu xanh
+và tiếng Đức: màu hồng)
+2.3. Cơ sởdữliệu vector và pgvector
+Cơ sởdữliệu vector (Vector Database) là hệthống được thiết kếđểlưu trữvà tìm
+kiếm hiệu quảcác vector sốthực có sốchiều cao, thường thông qua các thuật toán
+tìm kiếm lân cận gần đúng (Approximate Nearest Neighbor, viết tắt là ANN). Thay
+vì so sánh chính xác từng cặp vector có độphức tạp cao, ANN đánh đổi một phần
+độchính xác đểgiảm đáng kểchi phí tính toán thông qua các cấu trúc dữliệu chỉ
+10
+
+=== PAGE 24 ===
+mục như HNSW (Hierarchical Navigable Small World) [malkov2018hnsw] hay
+IVF (Inverted File Index), cho phép tìm kiếm trong hàng triệu vector chỉtrong vài
+mili giây.
+Hình 8. Quy trình hoạt động cơ bản của một cơ sởdữliệu vector
+Hình 9. Minh họa cấu trúc đồthịđa tầng (trái) và cơ chếchọn lân cận heuristic (phải)
+của thuật toán HNSW dùng trong tìm kiếm ANN
+Hình 10. Sơ đồđường đi cho quá trình lưu trữtrong cơ sởdữliệu vector
+11
+
+=== PAGE 25 ===
+Hình 11. Sơ đồđường đi cho quá trình truy vấn trong cơ sởdữliệu vector
+Giai đoạn truy vấn trong cơ sởdữliệu vector bao gồm việc nhập dữliệu cần so
+khớp, chẳng hạn như một bức ảnh sẽđược so sánh với các ảnh khác. Đồng thời, bộ
+lọc metadata có thểđược áp dụng đểloại bỏcác kết quảcó đặc điểm không mong
+muốn, ví dụnhư loại bỏhình ảnh váy có màu cụthể. Bộlọc này có thểđược thực
+hiện trước hoặc sau khi tìm kiếm tương đồng. Dữliệu được xửlý bằng mô hình đã
+sửdụng đểlưu trữ, và hệthống sẽtrảvềcác kết quảgần giống nhất dựa trên độ
+tương đồng.
+Thước đo phổbiến đểđánh giá độtương đồng giữa hai vector trong không gian
+nhúng là độtương đồng cosine:
+Svector(u,v) =
+u·v
+∥u∥·∥v∥
+Giá trịnày nằm trong khoảng [−1,1], trong đó giá trịtiệm cận 1 biểu thịhai vector
+gần như cùng hướng, tức hai đoạn văn bản có ngữnghĩa tương đồng cao.
+12
+
+=== PAGE 26 ===
+Hình 12. Minh họa việc sửdụng độtương đồng cosine đểđo lường khoảng cách ngữ
+nghĩa giữa các câu trong không gian vector
+pgvector là phần mởrộng mã nguồn mởcủa PostgreSQL, cung cấp kiểu dữliệu
+vector và các toán tửtìm kiếm ANN trực tiếp trong cơ sởdữliệu quan hệ. So với
+các hệthống vector độc lập (như Pinecone hay Weaviate), pgvector có lợi thếtận
+dụng hệsinh thái PostgreSQL hiện có: giao dịch ACID, Row Level Security (RLS),
+và khảnăng kết hợp truy vấn vector với điều kiện lọc quan hệtrong cùng một câu
+lệnh SQL.
+2.4. Đồthịtri thức và cơ sởdữliệu đồthịNeo4j
+Đồthịtri thức (Knowledge Graph) là một cấu trúc dữliệu biểu diễn thếgiới
+thực dưới dạng mạng lưới các thực thểvà mối quan hệgiữa chúng. Vềmặt hình
+thức, một đồthịtri thức G = (V,E) được đặc trưng bởi tập đỉnh V đại diện cho các
+thực thể(như con người, tổchức, kỹnăng, dựán) và tập cạnh E ⊆V ×R×V, trong
+đó R là tập nhãn quan hệcó ngữnghĩa. Khác với cơ sởdữliệu quan hệ(RDBMS)
+phải thực hiện phép kết nối (JOIN) tốn kém khi duyệt nhiều bảng, đồthịtri thức
+lưu trữtrực tiếp các liên kết đến đỉnh lân cận, cho phép duyệt cạnh hiệu quảkhi
+thực hiện truy vấn nhiều bước (multi-hop).
+13
+
+=== PAGE 27 ===
+Hình 13. Cấu trúc đồthịtri thức
+Mô hình Property Graph là một trong những chuẩn biểu diễn phổbiến nhất của
+đồthịtri thức trong thực tế, trong đó cảđỉnh lẫn cạnh đều có thểmang các thuộc
+tính bổsung dưới dạng cặp khóa-giá trị. Điều này cho phép mã hóa thông tin ngữ
+nghĩa phong phú trực tiếp trên cấu trúc đồthịmà không cần các bảng phụtrợhay
+bảng ánh xạtrung gian.
+Neo4j là hệquản trịcơ sởdữliệu đồthị(Graph DBMS) theo mô hình Property
+Graph. Neo4j sửdụng ngôn ngữtruy vấn Cypher, được thiết kếđểbiểu diễn các
+mẫu quan hệ(relationship patterns) một cách trực quan [neo4j2024docs]. Cú pháp
+của Cypher cho phép mô tảcác truy vấn multi-hop phức tạp trong một biểu thức
+ngắn gọn và dễđọc, trong khi SQL thường cần nhiều tầng lồng nhau hoặc đệquy.
+Ngoài khảnăng truy vấn đồthị, các phiên bản hiện đại của Neo4j còn hỗtrợlưu
+trữvector embedding trực tiếp như một thuộc tính của đỉnh, kết hợp với chỉmục
+vector đểthực hiện ANN Search ngay trong đồthị.
+Hình 14. Minh họa mô hình đồthịthuộc tính trong Neo4j
+14
+
+=== PAGE 28 ===
+2.5. Nền tảng lưu trữvà đồng bộdữliệu Supabase
+Supabase là một nền tảng backend-as-a-service xây dựng trên PostgreSQL, cung
+cấp đồng thời cơ sởdữliệu quan hệ, cơ chếxác thực người dùng, API tựsinh và
+kênh đồng bộthời gian thực. Trong bối cảnh các ứng dụng AI cần vừa lưu trữdữ
+liệu cấu trúc vừa hỗtrợtruy vấn ngữnghĩa, Supabase cho phép kết hợp linh hoạt
+giữa bảng quan hệtruyền thống, Row Level Security (RLS) và các tiện ích mở
+rộng như pgvector đểlưu trữvector embedding ngay trong cùng một hệquản trị
+[supabase2024pgvector].
+Một ưu điểm quan trọng của Supabase là cơ chếRealtime, cho phép hệthống
+phát sinh và lắng nghe các sựkiện thay đổi dữliệu gần như tức thì mà không cần
+tựtriển khai tầng WebSocket riêng. Điều này đặc biệt hữu ích cho các tác vụnhư
+thông báo, cập nhật trạng thái hoặc đồng bộlịch hẹn, nơi giao diện cần phản ánh
+thay đổi dữliệu ngay sau khi có thao tác từphía máy chủ. Bên cạnh đó, việc giữdữ
+liệu riêng tư trong PostgreSQL và áp dụng RLS ởmức dòng giúp kiểm soát truy
+cập chi tiết hơn so với việc chỉdựa vào tầng ứng dụng.
+2.6. Tìm kiếm kết hợp (Hybrid Search)
+Tìm kiếm kết hợp là kỹthuật kết hợp nhiều tín hiệu truy xuất có bản chất khác
+nhau đểtận dụng ưu điểm của từng tín hiệu trong khi bù đắp điểm yếu của nhau.
+Trong bối cảnh tìm kiếm văn bản, hai tín hiệu phổbiến nhất thường được kết hợp
+là tín hiệu thưa (sparse retrieval) và tín hiệu dày (dense retrieval). Đây cũng là
+nền tảng thường gặp trong các pipeline RAG hiện đại, nơi tầng truy xuất cần cân
+bằng giữa độkhớp từkhóa và độtương đồng ngữnghĩa trước khi sinh câu trảlời
+[lewis2020rag].
+Tín hiệu thưa dựa trên sựtrùng khớp từkhóa chính xác, tiêu biểu là BM25 hoặc
+Jaccard. Tín hiệu này cho độchính xác cao khi truy vấn chứa các từkhóa tường
+minh, nhưng dễbỏsót các trường hợp tương đương ngữnghĩa. Ngược lại, tín hiệu
+dày dựa trên embedding vector bắt được quan hệngữnghĩa ngầm định và từđồng
+nghĩa, nhưng có thểkém chính xác khi truy vấn cần khớp với thực thểrất cụthể.
+Điểm tổng hợp cuối cùng trong Hybrid Search thường được tính theo hàm kết
+hợp tuyến tính có trọng số:
+Sfinal(c) = α ·Ssparse(c,q)+β ·Sdense(c,q),
+α +β = 1
+Trong đó α và β là các siêu tham sốđiều chỉnh mức độưu tiên tương đối giữa hai
+tín hiệu.
+Một kỹthuật phổbiến đểchuẩn hóa và kết hợp các tín hiệu từnhiều nguồn có
+thang điểm khác nhau là Reciprocal Rank Fusion (RRF), trong đó mỗi tài liệu được
+gán điểm dựa trên thứhạng trong từng danh sách kết quảthay vì điểm tuyệt đối.
+2.7. Mô hình sốcá nhân (AI Digital Twin)
+Bản sao số(Digital Twin) là khái niệm chỉmột đại diện sốphản chiếu trạng
+thái và đặc trưng của một thực thểthực trong thếgiới vật lý có thểlà con người,
+thiết bị, quy trình hoặc hệthống được đồng bộhóa liên tục thông qua dữliệu
+15
+
+=== PAGE 29 ===
+từthực thểgốc. Khái niệm này ban đầu xuất phát từlĩnh vực kỹthuật công
+nghiệp, sau đó được mởrộng sang các lĩnh vực y tế, giáo dục và quản trịnhân
+sự[lindstrom2023digitaltwin].
+Trong bối cảnh AI hiện đại, AI Digital Twin của một cá nhân là một tác tửLLM
+được neo (grounded) chặt chẽvào một tập ngữcảnh được xây dựng từdữliệu thực
+của người đó, thay vì dựa vào kiến thức tham sốchung của mô hình. Điểm then
+chốt vềmặt kỹthuật là tác tửnày phải tuân thủhai ràng buộc cốt lõi. Ràng buộc
+thứnhất là tính trung thực: mọi câu trảlời sinh ra phải có thểtruy vết trực tiếp
+vềnguồn dữliệu gốc trong tập ngữcảnh, tác tửkhông được suy diễn hay bổsung
+thông tin từkiến thức tham sốcủa mô hình. Ràng buộc thứhai là tính riêng tư
+(Privacy): tập ngữcảnh cấp cho tác tửphải được kiểm soát chặt chẽtheo quyền
+truy cập của người dùng hiện tại, đảm bảo thông tin nhạy cảm không bịlộngay
+cảkhi hệthống bịtấn công bằng các kỹthuật khai thác prompt (prompt injection,
+jailbreak) [lindstrom2023digitaltwin].
+Đểđạt được tính trung thực, một kỹthuật phổbiến là kết hợp cấu hình tham số
+nhiệt độthấp (temperature = 0, buộc mô hình chọn token có xác suất cao nhất) với
+các lệnh ức chếngữnghĩa (Inhibitor Commands) tường minh trong system prompt,
+yêu cầu mô hình chỉphản hồi dựa trên ngữcảnh được cung cấp và từchối trảlời
+khi thông tin không có trong đó.
+2.8. Framework backend FastAPI và frontend Next.js
+FastAPI là framework Python hiện đại xây dựng trên chuẩn ASGI (Asyn-
+chronous Server Gateway Interface), cho phép xửlý nhiều yêu cầu đồng thời theo
+mô hình bất đồng bộ(async/await) mà không chặn luồng thực thi [ramirez2024fastapi].
+Đặc tính này đặc biệt quan trọng đối với các ứng dụng AI, nơi một yêu cầu có
+thểphải chờphản hồi từLLM trong vài giây trong khi hệthống vẫn cần phục vụ
+các yêu cầu khác song song. FastAPI cũng tựđộng sinh tài liệu API theo chuẩn
+OpenAPI (Swagger UI) từcác khai báo kiểu dữliệu Python và tích hợp tựnhiên
+với hệsinh thái thư viện học máy như PyTorch, Transformers hay LangChain mà
+không cần tầng giao tiếp trung gian.
+Next.js là framework React cho phép xây dựng ứng dụng web theo kiến trúc
+kết hợp giữa Server-Side Rendering (SSR) và Client-Side Rendering (CSR). Với
+App Router trong các phiên bản gần đây, Next.js phân biệt rõ ràng giữa Server
+Components được render ởphía máy chủ, thân thiện với SEO và hiệu năng tải
+trang ban đầu và Client Components được hydrate ởphía trình duyệt đểxửlý
+tương tác người dùng động như streaming chat hay trực quan hóa đồthị. Cơ chế
+middleware của Next.js cho phép thực hiện xác thực và kiểm tra phiên làm việc
+trước khi request được chuyển đến bất kỳtrang hay API nào, giúp bảo vệtoàn bộ
+nhóm route cần xác thực chỉvới một điểm kiểm soát duy nhất.
+2.9. RAG và các biến thể
+Đánh giá chất lượng hệthống RAG đòi hỏi hai nhóm chỉsốriêng biệt vì truy
+xuất và sinh văn bản là hai bài toán có tiêu chí thành công khác nhau.
+Vềchất lượng truy xuất, ba chỉsốphổbiến là MRR@k (Mean Reciprocal Rank),
+Recall@k và NDCG@k (Normalized Discounted Cumulative Gain). MRR@k đo
+16
+
+=== PAGE 30 ===
+chất lượng xếp hạng thông qua nghịch đảo thứhạng của tài liệu đúng đầu tiên, được
+tính trung bình trên tập truy vấn:
+MRR = 1
+|Q|
+|Q|
+∑
+i=1
+1
+ranki
+Recall@k đo tỉlệtài liệu đúng xuất hiện trong top-k kết quảtrảvề. NDCG@k tính
+thêm yếu tốvịtrí của tài liệu đúng, trong đó tài liệu đúng ởvịtrí cao được thưởng
+điểm lớn hơn:
+NDCG@k = DCG@k
+IDCG@k,
+DCG@k =
+k
+∑
+i=1
+reli
+log2(i+1)
+Vềchất lượng sinh văn bản, framework RAGAS do Es và cộng sự[es2024ragas]
+giới thiệu sửdụng LLM đóng vai trò người đánh giá (LLM-as-judge) đểtựđộng
+hóa quá trình kiểm định mà không cần tập ground truth tuyệt đối. Bốn chỉsố
+trọng tâm bao gồm: Faithfulness, Answer Relevancy, Context Precision và Context
+Recall.
+17
+
+=== PAGE 31 ===
+CHƯƠNG 2. THIẾT KẾVÀ CÀI ĐẶT GIẢI PHÁP
+1. Thiết kếhệthống
+Quy trình tổng quát của hệthống ORCHGRAPH-RAG được minh hoạtại
+Hình 15, bao gồm bốn giai đoạn xửlý tuần tựliên kết với nhau: (1) Nhập liệu và
+tiền xửlý, (2) Xây dựng kho tri thức, (3) Định tuyến và truy vấn, và (4) Tổng hợp
+kết quả. Kiến trúc được thiết kếtheo hai luồng nghiệp vụđộc lập: tìm kiếm ứng
+viên và phỏng vấn bản sao sốnhưng dùng chung một nền tảng tri thức.
+Hình 15. Kiến trúc tổng quát của hệthống
+Đặc tảdữliệu đầu vào (INPUT): Hệthống tiếp nhận hai loại dữliệu chính.
+Hồsơ ứng viên được cung cấp dưới dạng tệp có định dạng .pdf, .docx, .txt.
+hoặc .md. Truy vấn người dùng được nhập dưới dạng văn bản tựnhiên, bao gồm
+mô tảcông việc (JD) hoặc câu hỏi phỏng vấn. Hệthống được thiết kếvới cơ chế
+chấp nhận thiếu hụt, cho phép hoạt động ngay cảkhi người dùng không cung cấp
+đầy đủthông tin.
+Đặc tảdữliệu đầu ra (OUTPUT): Tuỳtheo luồng nghiệp vụ, hệthống trảvề
+một trong hai loại kết quả: danh sách ứng viên xếp hạng kèm chuỗi lý giải có thể
+truy vết, hoặc câu trảlời phỏng vấn theo thời gian thực có căn cứtừđồthịtri thức
+cá nhân của ứng viên.
+Chi tiết bốn giai đoạn xửlý được trình bày như sau:
+– Giai đoạn 1: Nhập liệu và tiền xửlý (Ingestion Agent) là giai đoạn đầu tiên
+trong quy trình, nơi Hồsơ ứng viên thô được xửlý tuần tựqua năm bước, bao
+gồm phân tích định dạng, làm sạch văn bản, chia đoạn, trích xuất thực thểtheo
+lược đồRecruitmentNode, và vector hoá đa trường.
+– Giai đoạn 2: Xây dựng kho tri thức (Dual-DB) là giai đoạn xây dựng cơ sở
+dữliệu tri thức, nơi Dữliệu sau khi xửlý được ghi song song lên Neo4j (dữ
+liệu công khai dạng đồthịcó hướng) và Supabase/pgvector (dữliệu riêng tư
+18
+
+=== PAGE 32 ===
+và vector nhúng). Hai hệthống tạo thành luồng truy xuất khép kín được mô tả
+chi tiết ởmục 1.2.
+– Giai đoạn 3: Định tuyến và truy vấn (Orchestrator Agent) là giai đoạn phân
+loại truy vấn và chuyển hướng sang các tác tửphù hợp. Khi nhận truy vấn đầu
+vào, bộđịnh tuyến phân loại ý định và chuyển sang Tác tửtìm kiếm hoặc Tác
+tửbản sao số. Tác tửtìm kiếm kết hợp điểm đồthịvà điểm vector nhúng theo
+công thức:
+S final(c) = α ·Sgraph(c,q)+β ·Svector(c,q),
+α = 0,2,β = 0,8
+– Giai đoạn 4: Tổng hợp kết quả(Output) là giai đoạn cuối cùng trong quy trình,
+nơi kết quảđược trảvềqua giao diện web. Luồng tìm kiếm hiển thịdanh sách
+ứng viên xếp hạng kèm lý giải có truy vết vềtừng nút và cạnh cụthểtrên đồ
+thị. Luồng phỏng vấn truyền từng đoạn phản hồi theo thời gian thực qua kết
+nối WebSocket.
+1.1. Mô hình lưu trữsong song
+Thách thức thiết kếtrung tâm của hệthống là đồng thời đáp ứng ba yêu cầu có
+tính mâu thuẫn nhau: tìm kiếm ngữnghĩa linh hoạt dựa trên vector nhúng, suy luận
+quan hệcó cấu trúc dựa trên duyệt đồthị, và kiểm soát bảo mật dữliệu cá nhân ở
+mức chi tiết theo từng trường.
+Giải pháp được lựa chọn là kiến trúc lưu trữsong song theo nguyên lý Polyglot
+Persistence: mỗi loại dữliệu được lưu trong hệthống phù hợp nhất với đặc tính của
+nó, thay vì ép tất cảvào một kho lưu trữthống nhất. Kiến trúc tổng thểđược minh
+hoạtại Hình 16; nguyên lý phân tách công khai/riêng tư được thểhiện tại Hình 17.
+Hình 16. Kiến trúc mô hình lưu trữsong song
+19
+
+=== PAGE 33 ===
+Hình 17. Sơ đồnguyên lý Polyglot Persistence
+Hai lớp lưu trữđảm nhận các vai trò kỹthuật riêng biệt:
+– Lớp lưu trữcấu trúc công khai Neo4j: Neo4j quản lý toàn bộdữliệu công
+khai dưới dạng đồthịcó hướng. Các thực thểPersonnel, Organization, Skill,
+Project, Education được biểu diễn là các nút mang nhãn và thuộc tính; các mối
+quan hệHAS_SKILL, WORKED_AT, PARTICIPATED_IN, CONNECTED_TO là các
+cạnh. Neo4j còn lưu vector nhúng cấp thực thểcủa từng ứng viên đểphục vụ
+bước lọc thô ban đầu trong luồng tìm kiếm.
+– Lớp lưu trữngữnghĩa và riêng tư Supabase/pgvector: là lớp quản lý hai
+loại dữliệu. Thứnhất là các đoạn văn bản (chunks) đã vector hoá ởmức chi
+tiết phục vụtái xếp hạng ngữnghĩa sau bước lọc thô từNeo4j. Thứhai là kho
+dữliệu riêng tư chứa các trường nhạy cảm như lương kỳvọng, thông tin liên
+hệvà bí mật kỹthuật dựán.
+Hai lớp này tạo thành một luồng truy xuất hai tầng: hệthống trước tiên truy hồi
+sơ bộthông qua chỉmục vector cấp thực thểtrên Neo4j đểlọc nhanh danh sách ứng
+viên tiềm năng; tiếp theo, hệthống fan-out sang kho đoạn văn bản trên Supabase để
+lấy tín hiệu tương đồng chi tiết, sau đó hợp nhất và tái xếp hạng danh sách. Chiến
+lược này vừa đảm bảo tốc độlọc thô, vừa giữđược chất lượng đối sánh ngữnghĩa
+ởcấp độhạt mịn.
+Đặc biệt, hệthống duy trì ranh giới dữliệu nghiêm ngặt theo ngữcảnh nghiệp
+vụ: trong tác vụTìm kiếm, hệthống chỉtruy cập các chunk công khai; trong tác
+vụPhỏng vấn Bản sao số, dữliệu riêng tư chỉđược đưa vào ngữcảnh khi cạnh uỷ
+quyền giữa tổchức và ứng viên được xác thực hợp lệtrên đồthị.
+20
+
+=== PAGE 34 ===
+1.2. Pipeline nhập liệu CV tiếng Việt
+Pipeline nhập liệu là cầu nối giữa CV phi cấu trúc và kiến trúc lưu trữsong song.
+Thiết kếpipeline ưu tiên ba mục tiêu: giảm thất thoát thông tin qua các bước biến
+đổi, phân tách dữliệu công khai và riêng tư ngay từbước trích xuất, và duy trì khả
+năng xửlý đa định dạng nhờcơ chếdựphòng nhiều tầng.
+Pipeline gồm sáu bước nối tiếp, được phân chia thành hai nhóm chức năng và
+minh hoạtại Hình 18 and 19.
+Hình 18. Luồng tiền xửlý dữliệu
+21
+
+=== PAGE 35 ===
+Hình 19. Luồng trích xuất và ghi dữliệu
+– Bước 1: Phân tích định dạng (Parse) là bước mà CV thô được chuyển thành
+luồng văn bản tuyến tính. Hệthống sửdụng chuỗi bộphân tích dựphòng ba
+tầng; tệp .json bỏqua toàn bộchuỗi này vì đã có cấu trúc sẵn.
+– Bước 2: Làm sạch văn bản (Clean) là bước loại bỏnhiễu khỏi văn bản mà
+không làm mất ký tựtiếng Việt. Bộlàm sạch dùng biểu thức chính quy đểđạt
+được điều này.
+– Bước 3: Chia đoạn (Chunk) là bước chia văn bản sạch thành các đoạn với kích
+thước tối đa 7.000 ký tựvà vùng chồng lấp 400 ký tựgiữa hai đoạn liền kề.
+– Bước 4: Trích xuất thực thể(Extract) là bước đưa mỗi đoạn vào mô hình ngôn
+ngữđểtrích xuất thực thểtheo lược đồRecruitmentNode, đầu ra được kiểm
+tra thành JSON hợp lệ.
+– Bước 5: Vector hoá (Vectorize) là bước vector hoá RecruitmentNode theo
+chiến lược đa trường, cho phép tìm kiếm ngữnghĩa có trọng sốtheo từng
+khía cạnh của hồsơ.
+– Bước 6: Ghi song song (Dual-write) là bước ghi dữliệu tuần tựlên Neo4j
+trước, sau đó lên Supabase. Neo4j lưu lớp cấu trúc đồthịvà vector cấp thực
+thể; Supabase lưu hồsơ, chunks và embeddings cấp đoạn.
+1.3. Lược đồtri thức RecruitmentNode
+Lược đồtri thức RecruitmentNode được thiết kếđểchuẩn hóa các trường trích
+xuất từCV thành một cấu trúc thống nhất, gồm các trường công khai phục vụtìm
+22
+
+=== PAGE 36 ===
+kiếm và các trường riêng tư phục vụphỏng vấn bản sao số. Cách thiết kếnày cho
+phép hệthống tách bạch rõ ngữcảnh tìm kiếm và ngữcảnh hội thoại.
+Bảng 2. Đặc tảlược đồdữliệu RecruitmentNode và ranh giới bảo mật
+Phân vùng
+Trường dữliệu (Field)
+Kiểu dữliệu
+Mô tả/ Ghi chú
+Public Partition
+(Lưu trữtại Neo4j)
+full_name
+String
+Họtên đầy đủcủa ứng viên.
+professional_summary
+String
+Tóm tắt chuyên môn nghiệp
+vụ.
+skills
+List<String>
+Danh sách các kỹnăng cốt
+lõi.
+experience
+List<Experience> Mảng đối tượng chứa lịch sử
+làm việc.
+education
+List<Education> Mảng đối tượng chứa lịch sử
+học vấn.
+certificates
+List<String>
+Các chứng chỉchuyên môn.
+is_available
+Boolean
+Trạng thái sẵn sàng nhận
+việc.
+cultural_tags
+List<String>
+Các nhãn vềđộphù hợp văn
+hóa.
+Private Partition
+(Lưu trữtại
+Supabase)
+contact.email
+String
+Thuộc khối đối tượng
+ContactInfo.
+contact.phone
+String
+Thuộc khối đối tượng
+ContactInfo.
+contact.github
+String
+Thuộc khối đối tượng
+ContactInfo.
+contact.linkedin
+String
+Thuộc khối đối tượng
+ContactInfo.
+salary_expectation
+String
+Mức lương kỳvọng (Dữliệu
+nhạy cảm).
+blacklist_orgs
+List<String>
+Các công ty ứng viên không
+muốn chia sẻCV.
+project_technical_secrets
+String
+Chi tiết dựán có yếu tốbảo
+mật (NDA).
+interview_questions_history
+List<String>
+Lịch sửcác câu hỏi đã từng
+phỏng vấn.
+evidence_links
+List<String>
+Các liên kết chứng minh
+năng lực.
+additional_information
+String
+Các thông tin bổsung nhạy
+cảm khác.
+Nguyên tắc thiết kếcốt lõi là ranh giới bảo mật phải nằm ởtầng dữliệu, không
+phải tầng ứng dụng. Ngay từlúc trích xuất, mỗi trường đã được gán rõ ràng vào
+một trong hai phân vùng, không có vùng xám. Một trường đã khai báo là riêng tư
+sẽkhông bao giờxuất hiện trong Neo4j, bất kểlogic ứng dụng phía trên có gì.
+23
+
+=== PAGE 37 ===
+Bảng 3. Phân tách trường dữliệu trong RecruitmentNode
+Trường công khai
+Trường riêng tư
+full_name
+contact.email
+professional_summary
+contact.phone
+skills
+contact.github / linkedin
+experience (tên dựán, công ty)
+salary_expectation
+education
+project_technical_secrets
+certificates
+evidence_links / additional_information
+is_available
+cultural_tags
+Bên cạnh phân tách, lược đồáp dụng các luật chuẩn hóa cứng chạy độc lập sau
+bước trích xuất, được tổng hợp tại Bảng 4.
+Bảng 4. Các luật chuẩn hóa cứng áp dụng sau bước trích xuất thực thể
+Trường áp dụng
+Luật chuẩn hóa
+skills
+Toàn bộtên kỹnăng ép vềchữthường đểtránh bùng nổnút trùng lặp
+trong Neo4j (ví dụ: "Python" →"python").
+is_available
+Chuyển đổi từmọi biểu đạt tựnhiên tiếng Việt ("Đang tìm việc", "Open
+to offers", ...) vềkiểu logic nhịphân (true/false).
+education.year
+Ép vềkiểu sốnguyên 4 chữsố; loại bỏđịnh dạng không hợp lệ.
+1.4. Cơ chếtìm kiếm kết hợp (Hybrid Search Engine)
+Tác tửđiều phối trung tâm nhận truy vấn tuyển dụng bằng ngôn ngữtựnhiên
+và trảvềdanh sách ứng viên xếp hạng kèm lý giải. Hệthống triển khai cơ chếtìm
+kiếm kết hợp hai tầng, hội tụtín hiệu từcảcơ sởdữliệu đồthịvà kho vector phân
+mảnh, được minh hoạtại Hình 20.
+24
+
+=== PAGE 38 ===
+Hình 20. Kiến trúc bộmáy truy vấn kết hợp
+Tầng 1: Truy hồi sơ bộcấp thực thể
+Mọi truy vấn tuyển dụng dạng ngôn ngữtựnhiên đều được xửlý thống nhất qua
+luồng truy hồi ngữnghĩa. Truy vấn được mã hoá thành vector và đối chiếu trực
+tiếp với chỉmục vector cấp thực thể(node-level vector index) lưu trên Neo4j. Thao
+tác này hoạt động như bộlọc thô (coarse filter), nhanh chóng thu hẹp không gian
+tìm kiếm và trích xuất danh sách ngắn (shortlist) top k ứng viên có độtương đồng
+ngữnghĩa tổng thểgần nhất với JD, đồng thời truy xuất kèm mạng lưới quan hệ
+(relational subgraph) xung quanh mỗi ứng viên.
+Tầng 2: Tái xếp hạng kết hợp (Hybrid Re-ranking)
+Danh sách sơ bộtiếp tục được đánh giá song song qua hai tín hiệu độc lập. Tín
+hiệu đồthị(Sgraph) đo mức độkhớp vềcấu trúc kỹnăng. Tín hiệu vector (Svector)
+được cập nhật bằng cách phân tán truy vấn (fan-out) sang Supabase đểlấy điểm
+tương đồng ngữnghĩa chi tiết từcác đoạn văn bản công khai của các ứng viên trong
+shortlist. Điểm tổng hợp cuối cùng được tính theo công thức dung hợp trọng số:
+Sfinal(c) = α ·Sgraph(c,q)+β ·Svector(c,q),
+α +β = 1
+(.1)
+Với cấu hình mặc định α = 0,2 và β = 0,8, hệthống đặt trọng tâm vào độtương
+đồng ngữnghĩa từmô hình nhúng, đồng thời sửdụng cấu trúc đồthịnhư bộhiệu
+chỉnh (calibrator) cho các kỹnăng đặc thù.
+Điểm đồthịnâng cao (Sgraph) được thiết kếvới ba thành phần:
+Sgraph(c,q) = λ1 ·Sjaccard +λ2 ·Sseniority +λ3 ·Sbonus
+(.2)
+với λ1 = 0,50, λ2 = 0,25, λ3 = 0,25, trong đó:
+25
+
+=== PAGE 39 ===
+– Sjaccard (điểm cơ sở): Đo hệsốJaccard thểhiện mức độgiao thoa giữa tập kỹ
+năng yêu cầu của JD và tập kỹnăng ứng viên sởhữu.
+– Sseniority (điểm thâm niên): Được tính dựa trên hàm bậc thang (step function)
+đánh giá tổng lượng kinh nghiệm quy đổi từcác thực thểExperience trên đồ
+thị.
+– Sbonus (điểm thưởng kết nối): Được kích hoạt khi có sựgiao thoa giữa kỹ
+năng yêu cầu và các công nghệliên kết gián tiếp qua các cạnh USED_TECH và
+CONNECTED_TO. Cơ chếnày giúp phát hiện năng lực thực chiến ẩn trong lịch
+sửdựán mà ứng viên không liệt kê rõ trong phần kỹnăng.
+Cấu hình siêu tham sốđược tổng hợp tại Bảng 5.
+Bảng 5. Cấu hình siêu tham sốtìm kiếm kết hợp
+Hệthống
+α
+β
+Ghi chú
+RAG thuần
+0,0
+1,0
+Chỉdùng vector cosine từcác đoạn văn bản.
+GraphRAG thuần
+1,0
+0,0
+Chỉdùng điểm đồthịnâng cao.
+Hybrid (cơ bản)
+0,2
+0,8
+Kết hợp vector và Jaccard kỹnăng cơ bản.
+Hybrid+ (đềxuất)
+0,2
+0,8
+Kết hợp vector và Sgraph nâng cao ba thành
+phần.
+Sau khi lọc top k ứng viên, tác tửtrích xuất đồthịcon xung quanh từng ứng viên
+và dùng chuỗi quan hệnày làm cơ sởđểmô hình ngôn ngữsinh lý giải có thểtruy
+vết vềtừng nút và cạnh cụthểtrên đồthị, nền tảng của tính minh bạch (Explainable
+AI) trong quyết định tuyển dụng.
+1.5. Thiết kếbản sao số(Digital Twin Interview)
+Bản sao sốlà tác tửcá nhân hoá đại diện cho một ứng viên cụthểtrong cuộc hội
+thoại phỏng vấn. Khác với tác tửđiều phối hoạt động diện rộng trên toàn bộtập dữ
+liệu, mỗi bản sao sốchỉbiết vềmột người và chỉđược phép phản hồi trong phạm
+vi tri thức có trong hồsơ của người đó.
+Kiểm soát truy cập dựa trên quan hệđồthị(ReBAC): Cơ chếphân quyền không
+nằm ởtầng ứng dụng mà được ánh xạtrực tiếp trên cấu trúc đồthịNeo4j, được
+minh hoạtại Hình 21. Trước mỗi phiên phỏng vấn, hệthống kiểm tra trạng thái
+cạnh CONNECTED_TO giữa nút tổchức và nút ứng viên. Nếu quan hệmang trạng
+thái accepted (đã chấp thuận), ngữcảnh phỏng vấn được xây dựng toàn diện từdữ
+liệu đồthịcông khai kết hợp với các đoạn văn bản riêng tư truy hồi từSupabase.
+Nếu chưa được chấp thuận, hệthống giới hạn ngữcảnh đầu vào chỉởphần thông
+tin công khai. Thiết kếnày đảm bảo an toàn ởmức kiến trúc: ngay cảkhi bịtấn
+công bằng kỹthuật tiêm câu lệnh (prompt injection), mô hình ngôn ngữvẫn không
+thểsinh thông tin nhạy cảm vì ngữcảnh được cấp không chứa các khối dữliệu này.
+26
+
+=== PAGE 40 ===
+Hình 21. Sơ đồkiểm soát truy cập dựa trên quan hệđồthị
+Chiến lược hạn chếảo giác: Đểđảm bảo tính trung thực của bản sao số, hệ
+thống áp dụng chiến lược kiểm soát đa lớp. Vềmặt tham số, nhiệt độsinh được đặt
+ởmức thấp (temperature = 0,1) đểmô hình ưu tiên tính chính xác và nhất quán
+mà vẫn giữđược độtựnhiên cơ bản trong ngôn ngữ. Vềmặt ngữnghĩa, tác tửđược
+ràng buộc bởi một thẻđịnh dạng nhân vật (persona prompt) nghiêm ngặt, kết hợp
+với bước đối chiếu dữliệu nền (grounding check) và hậu kiểm chứng cứ(post-hoc
+validation). Tác tửphải phản hồi theo quy ước từchối nếu câu hỏi vượt ra ngoài
+phạm vi hồsơ gốc, ngăn chặn việc mô hình tựsuy diễn từkiến thức tham sốnội
+tại.
+Giao tiếp phản hồi liên tục qua WebSocket: Nhằm mang lại trải nghiệm tương
+tác liền mạch, máy chủthiết lập kết nối WebSocket trực tiếp với máy khách. Thay
+vì truyền trực tiếp từng token từmô hình (vốn có thểgây bất ổn và cần thời gian cho
+các bước hậu kiểm), hệthống đợi mô hình sinh hoàn chỉnh và xác thực câu trảlời,
+sau đó phân tách văn bản đầu ra thành từng từhoặc cụm từnhỏvà liên tục đẩy về
+máy khách. Kỹthuật này tạo ra hiệu ứng gõ phím trực tiếp (simulated streaming),
+vừa đảm bảo chất lượng nội dung, vừa duy trì cảm giác hội thoại thời gian thực.
+1.6. Hệthống lịch hẹn và thông báo
+Sau khi đánh giá ứng viên qua bản sao sốvà quyết định tiến đến phỏng vấn thực,
+hệthống lịch hẹn và thông báo thay thếquy trình trao đổi email thủcông bằng một
+luồng tương tác có cấu trúc trực tiếp trong ứng dụng. Quá trình đàm phán lịch
+27
+
+=== PAGE 41 ===
+phỏng vấn được quản lý thông qua một cỗmáy trạng thái (state machine), minh
+hoạtại Hình 22.
+Hình 22. Luồng xửlý lịch hẹn và thông báo
+Thiết lập khảdụng lịch (availability): Luồng hoạt động bắt đầu từphía ứng viên
+thông qua việc thiết lập cấu hình lịch rảnh (availability). Ứng viên khai báo các
+khung giờkhảdụng định kỳtheo tuần, chỉđịnh các ngày ngoại lệ(blocked dates),
+cấu hình thời lượng mỗi phiên (slot duration) và ngưỡng thời gian báo trước tối
+thiểu (advance notice hours). Dựa trên các tham sốnày, hệthống tựđộng suy diễn
+danh sách các khung giờkhảdụng thực tế.
+Khởi tạo lịch và tác vụnền: Khi tổchức truy vấn danh sách và quyết định tạo
+lịch phỏng vấn, hệthống thực hiện đồng thời ba tác vụnền: lưu bản ghi lịch hẹn
+với trạng thái khởi tạo (pending), gửi email xác nhận tựđộng đính kèm tệp sựkiện
+chuẩn (.ics) qua giao thức SMTP, và phát sinh bản ghi thông báo (notification) vào
+cơ sởdữliệu.
+Cỗmáy trạng thái đàm phán lịch: Quá trình đàm phán lịch diễn ra qua các vòng
+lặp phản hồi, làm thay đổi trạng thái của lịch hẹn theo các bước sau:
+– Pending (Khởi tạo): Lịch vừa được tổchức tạo, chờứng viên phản hồi.
+– Confirmed (Xác nhận): Một trong hai bên chấp nhận thời gian đềxuất của bên
+kia.
+– Cancelled (Hủy bỏ): Một trong hai bên từchối hoặc chủđộng hủy lịch.
+– Rescheduled (Thay đổi lịch): Ứng viên không đồng ý với giờban đầu và đề
+xuất khung giờmới.
+28
+
+=== PAGE 42 ===
+– Awaiting org response (Chờtổchức phản hồi): Trạng thái sau khi ứng viên đề
+xuất giờmới.
+– Awaiting personnel response (Chờứng viên phản hồi): Tổchức đưa ra đềxuất
+ngược lại (counter-propose). Vòng lặp đàm phán tiếp diễn cho đến khi đạt
+trạng thái confirmed hoặc cancelled.
+Thông báo thời gian thực: Hệthống thông báo thời gian thực được xây dựng
+trên Supabase Realtime. Khác với kiến trúc thăm dò định kỳ(polling) gây tiêu tốn
+tài nguyên mạng, máy khách thiết lập một kênh đăng ký (subscription) lắng nghe
+trực tiếp các thay đổi trên bảng notifications trong PostgreSQL, đảm bảo ứng viên
+và tổchức nhận cập nhật tức thì khi có yêu cầu kết nối mới, lịch phỏng vấn được
+tạo hoặc đối tác phản hồi.
+29
+
+=== PAGE 43 ===
+2. Cài đặt giải pháp
+2.1. Thu thập và chuẩn bịdữliệu CV
+Nhằm loại trừrủi ro thiên lệch đánh giá vòng lặp (circular evaluation bias), tập
+dữliệu thực nghiệm được xây dựng theo một quy trình kiểm soát khắt khe. Cụthể,
+nguồn dữliệu thô ban đầu được tổng hợp từviệc tạo sinh qua các mô hình ngôn
+ngữlớn (LLM) và thu thập các mẫu hồsơ thực tếtừcộng đồng. Trong quy trình
+này, LLM chỉđóng vai trò cung cấp dữliệu thô, còn toàn bộcông đoạn gán nhãn
+dữliệu chuẩn (ground truth annotation) được tiến hành hoàn toàn thủcông và độc
+lập. Sựphân tách này đảm bảo tính khách quan cho kết quảthực nghiệm, ngăn
+ngừa triệt đểrủi ro hệthống tựchấm điểm trên chính dữliệu do nó tạo ra.
+Hệthống dữliệu phục vụthực nghiệm được phân loại thành ba nhóm chính, bao
+gồm:
+– Tập dữliệu hồsơ ứng viên (CV Dataset): Nguồn dữliệu thô được xây dựng
+thông qua việc kết hợp dữliệu sinh tựđộng từLLM (Claude, Gemini) và các
+CV thực tếthu thập từcộng đồng. Nhằm đánh giá sức chịu đựng của hệthống
+trước các tình huống ngoại lệ(edge cases), tập dữliệu bao gồm cảhồsơ chuẩn
+hóa lẫn hồsơ được cốý chèn nhiễu nhân tạo. Cuối cùng, dữliệu được đưa qua
+bước kiểm định chất lượng (QA audit) đểchuẩn hóa thành tập dữliệu đối sánh
+thủcông (ground truth), làm thước đo chuẩn cho hệthống.
+– Tập dữliệu mô tảcông việc (JD Dataset): Tập hợp các yêu cầu tuyển dụng
+bằng tiếng Việt, bao quát nhiều vai trò kỹthuật đặc thù như Kỹthuật dữliệu,
+Lập trình hệthống, Di động, Hạtầng đám mây, Trí tuệnhân tạo và Dẫn dắt
+kỹthuật. Mỗi mô tảcông việc đều được gán nhãn thủcông với ít nhất 1 đến 3
+ứng viên phù hợp nhất từtập dữliệu đồthị.
+– Tập dữliệu hỗtrợkiểm thử: Bao gồm các kịch bản được thiết kếriêng để
+kiểm thửkhảnăng bảo mật dữliệu cá nhân, bộdữliệu cặp câu hỏi và đáp
+án (Q&A) dùng cho việc đánh giá chất lượng sinh văn bản qua framework
+RAGAS, cùng với bộnhớđệm biểu diễn vector (vector cache) giúp tối ưu hóa
+thời gian tính toán trong quá trình chạy thực nghiệm.
+Đểlàm rõ hơn quy mô và mục đích của từng nhóm dữliệu, cấu trúc tập dữliệu
+thực nghiệm được tổng hợp chi tiết tại Bảng 6.
+30
+
+=== PAGE 44 ===
+Bảng 6. Cấu trúc và phân bổtập dữliệu thực nghiệm
+Nhóm dữliệu
+Nguồn gốc và phương pháp xửlý
+Mục đích sửdụng
+Hồsơ ứng viên (CVs)
+Kết hợp LLM và thu thập mẫu thực
+tế; cấy nhiễu, đối soát và gán nhãn thủ
+công.
+Kiểm thửđộchính xác của luồng
+nhập liệu đa phương thức và khảnăng
+xửlý ngoại lệ.
+Mô tảcông việc (JDs)
+Viết bằng tiếng Việt cho 6 vai trò
+IT; gán nhãn thủcông 1 đến 3 ứng
+viên/JD.
+Đánh giá hiệu suất đối sánh của cơ
+chếTìm kiếm kết hợp.
+Kịch bản bảo mật
+Xây dựng thủcông các mẫu câu tấn
+công (Red-teaming).
+Kiểm thửranh giới bảo mật và khả
+năng phân quyền truy cập đồthị(Re-
+BAC).
+Bộcâu hỏi Q&A
+Xây dựng thủcông các cặp câu hỏi và
+đáp án chuẩn.
+Đánh giá chất lượng truy xuất và mức
+độtrung thực của Bản sao số(qua
+RAGAS).
+2.2. Cài đặt các bước trong quy trình nhập liệu
+Quy trình nhập liệu được thiết kếthành một luồng điều phối tựđộng, phân loại
+hướng xửlý dựa trên định dạng tệp đầu vào. Đối với các tệp dữliệu đã được định
+dạng sẵn cấu trúc (như JSON), hệthống áp dụng cơ chếnạp trực tiếp, bỏqua các
+công đoạn phân tích và trích xuất nhằm tối ưu hóa tài nguyên và thời gian.
+Luồng dữliệu phi cấu trúc theo chiến lược Map-Reduce: Đối với luồng dữliệu
+phi cấu trúc, hệthống triển khai chiến lược Map-Reduce đểxửlý hiệu quảcác văn
+bản dài (được minh họa tại Hình 23). Cụthể, quy trình này diễn ra như sau: văn
+bản thô được phân chia thành các đoạn nhỏvới kích thước tối đa 7.000 ký tự, kết
+hợp một vùng chồng lấp 400 ký tựgiữa các đoạn liền kềđểduy trì ngữcảnh gián
+đoạn. Tại giai đoạn ánh xạ(Map), mỗi đoạn văn bản được đưa qua mô hình ngôn
+ngữlớn đểbóc tách thành các đối tượng JSON rời rạc. Tiếp đó, tại giai đoạn rút
+gọn (Reduce), hệthống tiến hành hợp nhất các phần dữliệu phân mảnh này thành
+một khối thông tin thống nhất, tuân thủnghiêm ngặt lược đồđối tượng mục tiêu.
+31
+
+=== PAGE 45 ===
+Hình 23. Sơ đồtrích xuất dữliệu qua LLM theo chiến lược Map-Reduce
+Phân bổthời gian xửlý theo công đoạn: Quá trình trích xuất thông qua mô hình
+ngôn ngữlớn chiếm tỷtrọng thời gian cao nhất, được xem là điểm nghẽn tính toán
+đặc trưng của các hệthống AI tạo sinh hiện nay. Tuy nhiên, do toàn bộquy trình
+nhập liệu chỉthực thi ngầm một lần duy nhất tại thời điểm ứng viên tải hồsơ lên hệ
+thống, độtrễnày hoàn toàn không gây ảnh hưởng đến trải nghiệm tương tác thời
+gian thực của người dùng ởcác tính năng khác. Phân bổthời gian trung bình cho
+từng công đoạn xửlý được thống kê chi tiết tại Bảng 7.
+Bảng 7. Thời gian xửlý trung bình phân bổtheo các bước trong quy trình
+Công đoạn xửlý
+Thời
+gian
+trung bình
+Ghi chú
+Phân tích định dạng (Parse)
+~2 đến 5 giây
+Biến động tùy thuộc vào độphức tạp của bốcục tệp.
+Làm sạch và chia đoạn
+~0,01 giây
+Xửlý nhanh thông qua biểu thức chính quy nội bộ.
+Trích xuất thông tin (Extract)
+~8,97 giây
+Điểm nghẽn chính do thời gian chờphản hồi từ
+LLM.
+Vector hóa (Vectorize)
+~0,18 giây
+Gọi API từmô hình nhúng đa ngôn ngữ.
+Ghi cơ sởdữliệu đồthị
+~0,1 giây
+Lưu trữcấu trúc đỉnh, cạnh và vector cấp thực thể.
+Ghi cơ sởdữliệu vector
+~0,5 giây
+Lưu trữcác đoạn văn bản và vector cấp phân đoạn.
+2.3. Cài đặt tìm kiếm kết hợp và đồthịtri thức
+Hệthống tìm kiếm kết hợp được hiện thực hóa thông qua mô-đun tác tửđiều
+phối trung tâm. Sơ đồthuật toán tính điểm của quá trình này được minh họa tại
+Hình 24.
+32
+
+=== PAGE 46 ===
+Hình 24. Sơ đồthuật toán tính điểm tìm kiếm kết hợp
+Luồng truy xuất hai bước: Luồng truy xuất được thiết kếtheo cấu trúc hai bước
+chặt chẽ. Bước thứnhất, hệthống truy vấn chỉmục vector trên cơ sởdữliệu đồthị
+đểtrích xuất nhanh danh sách rút gọn (shortlist) các ứng viên tiềm năng. Bước thứ
+hai, hệthống thực hiện phân tán yêu cầu (fan-out) sang cơ sởdữliệu vector phụtrợ
+nhằm thu thập thêm tín hiệu tương đồng ngữnghĩa chi tiết từcác phân đoạn văn
+bản công khai của những ứng viên trong danh sách vừa lọc.
+Hàm tính điểm xếp hạng: Điểm tổng hợp cuối cùng (Sfinal) đểxếp hạng ứng viên
+được tính theo công thức:
+Sfinal = 0,2·Sgraph +0,8·Svector
+(.3)
+Trong đó, điểm đồthịnâng cao (Sgraph) được tính dựa trên ba yếu tố:
+Sgraph = 0,5·Sbase +0,25·Sseniority +0,25·Sbonus
+(.4)
+Chi tiết vềý nghĩa và vai trò của từng thành phần điểm sốđược giải thích tại
+Bảng 8. Sau khi xác định được nhóm ứng viên phù hợp nhất (top-k), hệthống sử
+dụng mô hình ngôn ngữlớn đểsinh ra phần lý giải đánh giá mức độphù hợp. Quá
+trình sinh văn bản này có khảnăng truy vết trực tiếp vềtừng đỉnh và cạnh cụthể
+trên đồthị, qua đó đảm bảo tính minh bạch cho các quyết định tuyển dụng.
+33
+
+=== PAGE 47 ===
+Bảng 8. Thành phần điểm trong cơ chếtìm kiếm kết hợp
+Thành phần điểm
+Trọng số
+Ý nghĩa và cách hoạt động
+Svector
+0,8
+Điểm tương đồng ngữnghĩa: đo lường khoảng cách
+vector giữa yêu cầu tuyển dụng và các phân đoạn
+văn bản trong hồsơ ứng viên.
+Sgraph
+0,2
+Điểm cấu trúc đồthị: tổng hợp các tín hiệu từmạng
+lưới quan hệtri thức của ứng viên, bao gồm ba thành
+phần phụbên dưới.
+Sbase
+0,5 (của Sgraph)
+Điểm kỹnăng cơ sở: tính toán theo hệsốJaccard,
+thểhiện mức độgiao thoa trực tiếp giữa tập kỹnăng
+yêu cầu và tập kỹnăng ứng viên sởhữu.
+Sseniority
+0,25 (của Sgraph)
+Điểm thâm niên: định lượng dựa trên tổng thời gian
+kinh nghiệm được ghi nhận qua các quan hệlàm việc
+trên đồthị.
+Sbonus
+0,25 (của Sgraph)
+Điểm thưởng kết nối: được kích hoạt khi hệthống
+phát hiện các công nghệliên kết gián tiếp (phù hợp
+với yêu cầu) thông qua các dựán hoặc tổchức trong
+mạng lưới của ứng viên.
+2.4. Cài đặt Digital Twin qua WebSocket streaming
+Tính năng Phỏng vấn Bản sao sốđược thiết kếvới hai điểm cuối (endpoint) xử
+lý đàm thoại: một giao diện hỗtrợđàm thoại đơn lượt (single-turn) qua giao thức
+HTTP nhằm phục vụcông tác kiểm thử, và một giao diện WebSocket hỗtrợđàm
+thoại duy trì trạng thái (multi-turn streaming) dành cho tương tác thời gian thực
+trên ứng dụng.
+Luồng xửlý dữliệu qua giao thức WebSocket được thực thi qua năm bước tuần
+tựnhư sau:
+– Xác thực phân quyền (ReBAC): Hệthống truy vấn cơ sởdữliệu đồthịđể
+kiểm tra trạng thái quan hệkết nối (CONNECTED_TO) giữa tổchức tuyển dụng
+và ứng viên. Dựa trên trạng thái này, hệthống sẽquyết định phạm vi dữliệu
+được phép cấp phát cho mô hình.
+– Xây dựng ngữcảnh: Trong trường hợp quan hệkết nối chưa được xác thực
+hợp lệ, LLM chỉđược tiếp cận dữliệu đồthịvà các phân đoạn văn bản ởtrạng
+thái công khai. Ngược lại, nếu kết nối đã được chấp thuận, hệthống sẽmở
+khóa và trích xuất thêm các phân đoạn văn bản mang tính riêng tư từcơ sởdữ
+liệu vector.
+– Cấu hình mô hình: Mô hình ngôn ngữđược thiết lập với hệsốnhiệt độ
+(temperature) ởmức thấp (0,1) nhằm ưu tiên tính chính xác và nhất quán dựa
+trên tập ngữcảnh, nhưng vẫn duy trì được độtựnhiên cơ bản trong ngôn ngữ
+giao tiếp.
+– Phát luồng dữliệu: Thay vì truyền trực tiếp từng token từmô hình (có thể
+gây bất ổn định kết nối), máy chủchờquá trình sinh và xác thực câu trảlời
+hoàn tất. Chuỗi kết quảsau đó được phân tách thành từng từhoặc cụm từnhỏ
+và liên tục truyền vềmáy khách qua kênh WebSocket, tạo ra hiệu ứng gõ phím
+trực quan cho người dùng.
+34
+
+=== PAGE 48 ===
+– Lưu trữ: Toàn bộlịch sửgiao tiếp, bao gồm thông tin phiên và nội dung tin
+nhắn, được ghi nhận đồng bộvào cơ sởdữliệu quan hệđểphục vụcho các
+vòng đàm thoại tiếp theo hoặc lưu trữđối soát.
+2.5. Cài đặt giao diện lập trình ứng dụng và hệthống lịch hẹn
+Hệthống máy chủđược xây dựng trên nền tảng FastAPI với kiến trúc phân tầng
+theo từng lĩnh vực nghiệp vụ. Cách tiếp cận này giúp tách biệt các luồng xửlý độc
+lập, tạo điều kiện thuận lợi cho việc bảo trì và mởrộng các tính năng.
+Cơ chếbảo mật và xác thực: An ninh hệthống được đảm bảo thông qua chuẩn
+xác thực mã thông báo định danh (JSON Web Token, viết tắt là JWT). Khi người
+dùng đăng nhập thành công, nền tảng quản trịdữliệu sẽcấp phát một mã thông
+báo duy nhất. Các yêu cầu truy cập vào những tài nguyên nhạy cảm sau đó sẽđược
+kiểm chứng thông qua các hàm phụthuộc trung tâm đểxác minh danh tính và
+quyền hạn của người dùng trước khi xửlý nghiệp vụ.
+Hệthống lịch hẹn và quản lý dịch vụ: Luồng nghiệp vụlịch hẹn được thiết kế
+chặt chẽnhằm hỗtrợquá trình đàm phán giữa nhà tuyển dụng và ứng viên. Hệ
+thống tựđộng tính toán các khung giờkhảdụng dựa trên cấu hình lịch rảnh của
+ứng viên và gửi thông báo thời gian thực đến các bên liên quan thông qua cơ chế
+lắng nghe sựkiện trực tiếp. Chi tiết các điểm cuối (endpoints) quan trọng của hệ
+thống được liệt kê tại Bảng 9 and 10.
+Bảng 9. Danh sách các API hệthống nhóm Xác thực và Nghiệp vụcốt lõi
+Phương
+thức
+Điểm cuối
+Mô tảchức năng
+POST
+/auth/register
+Đăng ký tài khoản mới cho tổchức hoặc ứng viên.
+POST
+/auth/login
+Xác thực thông tin và cấp phát mã thông báo JWT.
+POST
+/ingest
+Tiếp nhận hồsơ và kích hoạt quy trình trích xuất tri thức.
+POST
+/search
+Thực hiện tìm kiếm kết hợp danh sách ứng viên (dành cho
+tổchức).
+POST
+/interview
+Đàm thoại với bản sao sốtheo luồng đơn lượt (HTTP).
+WS
+/interview/ws
+Đàm thoại duy trì trạng thái thời gian thực qua Web-
+Socket.
+GET
+/graph
+Truy xuất cấu trúc đồthịphục vụtrực quan hóa mạng lưới.
+Bảng 10. Danh sách các API hệthống nhóm Lịch hẹn và Thông báo
+Phương
+thức
+Điểm cuối
+Mô tảchức năng
+PUT
+/availability
+Cập nhật cấu hình thời gian rảnh và các ngày ngoại lệ.
+GET
+/availability/{id}/slots
+Tính toán và liệt kê các khung giờkhảdụng cho phỏng
+vấn.
+POST
+/schedule
+Khởi tạo yêu cầu đặt lịch phỏng vấn thực tế.
+PATCH
+/schedule/{id}/status
+Cập nhật trạng thái xác nhận hoặc hủy bỏlịch phẹn.
+PATCH
+/schedule/{id}/reschedule
+Ứng viên phản hồi và đềxuất khung giờthay thế.
+GET
+/notification
+Truy xuất danh sách thông báo và trạng thái đọc của người
+dùng.
+35
+
+=== PAGE 49 ===
+2.6. Cài đặt giao diện người dùng
+Giao diện người dùng được phát triển trên nền tảng Next.js, áp dụng kiến trúc
+phân tầng thành phần máy chủvà máy khách (Server và Client Components). Kiến
+trúc tổng thểcủa giao diện được minh họa chi tiết tại Hình 25.
+Hình 25. Kiến trúc phân tầng của giao diện người dùng
+Cơ chếbảo vệluồng truy cập: Một phần mềm trung gian (middleware) hoạt
+động trên máy chủđược thiết lập đểbảo vệcác phân hệnội bộ. Cơ chếnày liên tục
+kiểm tra và gia hạn mã thông báo phiên làm việc (session token) từhệthống cơ sở
+dữliệu, đồng thời tựđộng chuyển hướng người dùng vềtrang xác thực nếu phiên
+làm việc không còn hiệu lực.
+Quản lý trạng thái ứng dụng: Việc quản lý trạng thái của ứng dụng được phân
+tách thành hai tầng chuyên biệt nhằm tối ưu hóa hiệu năng:
+• Trạng thái máy khách: Thư viện Zustand được sửdụng đểxửlý các trạng
+thái giao diện cục bộcó tính chất tức thời (như trạng thái thanh điều hướng,
+tùy chọn hiển thị).
+• Trạng thái máy chủ: Thư viện TanStack Query đảm nhận việc quản lý luồng
+dữliệu truy xuất từAPI, cung cấp các cơ chếtựđộng lưu đệm (caching), đồng
+bộdữliệu nền (background refetch) và cập nhật giao diện lạc quan (optimistic
+updates).
+Tổchức định tuyến phân quyền và các chức năng cốt lõi tương ứng được thống
+kê chi tiết tại Bảng 11.
+36
+
+=== PAGE 50 ===
+Bảng 11. Ánh xạđịnh tuyến và các tính năng giao diện cốt lõi
+Đường dẫn
+Vai trò
+Tính năng chính
+/search
+Tổchức
+Tìm kiếm ứng viên, xem xếp hạng và lý giải kết quảcó truy vết.
+/interview
+Tổchức
+Không gian đàm thoại thời gian thực với bản sao số.
+/graph
+Đa vai trò
+Tương tác và trực quan hóa mạng lưới đồthịtri thức.
+/schedule
+Đa vai trò
+Quản lý vòng đời lịch phỏng vấn (xác nhận, hủy, đổi lịch).
+/availability
+Ứng viên
+Thiết lập khung giờkhảdụng và các ngày ngoại lệ.
+/notifications
+Đa vai trò
+Trung tâm hiển thịthông báo hệthống theo thời gian thực.
+/profile
+Đa vai trò
+Quản lý thông tin cá nhân và theo dõi trạng thái xửlý hồsơ.
+37
+
+=== PAGE 51 ===
+CHƯƠNG 3. KIỂM THỬVÀ ĐÁNH GIÁ
+1. Giao diện sản phẩm
+Hệthống được thiết kếvới giao diện trực quan, chia thành các phân hệrõ ràng
+nhằm tối ưu hóa trải nghiệm tương tác cho cảnhà tuyển dụng và ứng viên. Dưới
+đây là mô tảchi tiết vềcác màn hình chức năng cốt lõi của hệthống.
+Giao diện trang tìm kiếm ứng viên
+Đây là màn hình chức năng trung tâm dành cho nhà tuyển dụng, cho phép thực hiện
+các truy vấn tìm kiếm ứng viên dựa trên JD thông qua cơ chếtìm kiếm kết hợp.
+Hình 26. Hình giao diện trang tìm kiếm ứng viên
+– Khu vực nhập liệu mô tảcông việc: Cung cấp các biểu mẫu (form) đểnhà
+tuyển dụng định nghĩa vịtrí, cấp độchuyên môn và danh sách kỹnăng bắt
+buộc. Vùng văn bản được thiết kếmởrộng nhằm thu thập tối đa ngữcảnh về
+yêu cầu và trách nhiệm, cung cấp dữliệu đầu vào chất lượng cho mô hình đối
+sánh.
+38
+
+=== PAGE 52 ===
+– Khu vực tra cứu lịch sửtìm kiếm: Hệthống hỗtrợlưu trữcục bộ(local
+storage) danh sách các truy vấn gần đây. Mỗi bản ghi tóm tắt nội dung rút gọn,
+thời điểm thực hiện và sốlượng ứng viên tìm thấy, hỗtrợtái sửdụng cấu hình
+tìm kiếm nhanh chóng.
+Giao diện phỏng vấn Digital Twin (đàm thoại thời gian thực)
+Giao diện này cung cấp không gian tương tác trực tiếp giữa nhà tuyển dụng và bản
+sao sốcủa ứng viên, được tổchức thành ba khu vực chức năng liên kết chặt chẽ.
+Hình 27. Hình giao diện phỏng vấn Bản sao số
+– Khu vực tổng quan năng lực ứng viên: Hiển thịthông tin định danh và
+bản tóm tắt mức độphù hợp (LLM Fit Summary). Hệthống đối chiếu kinh
+nghiệm với yêu cầu công việc thông qua điểm sốtương đồng (Match score)
+và độmạnh kết nối (Connection strength).
+– Khu vực quản lý phiên hội thoại: Hiển thịdanh sách các phiên đàm thoại
+được sắp xếp theo thời gian tạo (mới nhất xếp trước), tích hợp công cụtìm
+kiếm nhanh đểquản lý nhiều luồng phỏng vấn.
+– Khu vực hội thoại tương tác: Mô phỏng môi trường nhắn tin trực tiếp,
+sửdụng giao thức WebSocket đểtạo hiệu ứng truyền phát chuỗi (simulated
+streaming). Nút chức năng "Đặt lịch phỏng vấn thực" được tích hợp ngay tại
+giao diện đểchuyển đổi trạng thái tuyển dụng liền mạch.
+Giao diện trực quan hóa đồthịtri thức
+Nhằm tăng cường khảnăng giải thích (Explainability), giao diện đồthịquan hệ
+được xây dựng dựa trên thuật toán đồthịlực tương tác 2D (Force-directed graph
+2D).
+39
+
+=== PAGE 53 ===
+Hình 28. Hình giao diện trực quan hóa đồthịtri thức
+– Không gian trực quan hóa mạng lưới: Biểu diễn dữliệu dưới dạng đồthị
+phức hợp với các đỉnh (node) đại diện cho nhân sự, kỹnăng, tổchức, dựán.
+Cung cấp các công cụtương tác đa chiều như phóng to (zoom), thu nhỏ, kéo
+thả(pan) và chọn đỉnh.
+– Bảng thông tin chi tiết: Khi chọn một đỉnh nhân sựcụthể, hệthống hiển thị
+tóm tắt chuyên môn và danh sách kỹnăng cốt lõi. Người dùng có thểthực hiện
+thao tác chuyển hướng nhanh như bắt đầu phỏng vấn bản sao sốhoặc xem hồ
+sơ chi tiết.
+Giao diện quản lý lịch phỏng vấn thực (Schedule)
+Phân hệnày được thiết kếđểnhà tuyển dụng theo dõi, quản lý tập trung và kiểm
+soát vòng đời của các sựkiện phỏng vấn thực tế.
+40
+
+=== PAGE 54 ===
+Hình 29. Hình giao diện quản lý lịch phỏng vấn thực
+– Danh sách lịch hẹn: Trình bày dưới dạng thẻthông tin (card) bao gồm: thông
+tin ứng viên, thời gian, thời lượng, hình thức tổchức (Online/Offline), địa
+điểm và trạng thái lịch hẹn. Trạng thái gửi email thông báo cũng được cập
+nhật trực tiếp trên thẻ.
+– Hỗtrợthông tin tiền phỏng vấn: Cung cấp chức năng xem nhanh "Tóm tắt
+phỏng vấn AI" ngay trên thẻsựkiện đểhỗtrợchuẩn bịkịch bản phỏng vấn
+chính thức. Hệthống hiển thịcác nút hành động tương ứng (Xác nhận, Đề
+xuất giờkhác, Hủy lịch) tùy thuộc vào vai trò và trạng thái.
+Giao diện cài đặt lịch rảnh của ứng viên (Availability)
+Đây là màn hình chức năng dành riêng cho ứng viên đểchủđộng khai báo quỹthời
+gian khảdụng của bản thân.
+41
+
+=== PAGE 55 ===
+Hình 30. Hình giao diện cài đặt lịch rảnh của ứng viên
+– Thiết lập cấu hình thời gian: Ứng viên có thểthiết lập các khung giờrảnh
+rỗi lặp lại theo tuần thông qua các công cụchọn giờ(Time Pickers) trực quan,
+hoặc đánh dấu vô hiệu hóa toàn bộmột ngày (trạng thái "Nghỉ"). Các tham số
+này làm cơ sởdữliệu đầu vào giúp hệthống đềxuất khung giờphù hợp khi
+tạo lịch hẹn.
+Giao diện upload và phản hồi trạng thái xửlý CV (Hồsơ của tôi)
+Giao diện hồsơ cá nhân đóng vai trò là điểm tiếp nhận dữliệu (ingestion) của ứng
+viên vào hệthống, đồng thời hiển thịkết quảbóc tách thông tin cơ bản.
+Hình 31. Hình giao diện nạp dữliệu và phản hồi trạng thái xửlý CV
+42
+
+=== PAGE 56 ===
+– Khu vực tải lên và tiếp nhận hồsơ: Cung cấp vùng tương tác (Dropzone) hỗ
+trợcác định dạng tệp văn bản phổbiến (PDF, DOCX, TXT, JSON, MD). Hệ
+thống phản hồi trạng thái xửlý cơ bản (thành công hoặc thất bại) ngay sau khi
+tải lên.
+– Khu vực hiển thịkết quảtrích xuất: Minh bạch hóa quá trình xửlý bằng
+cách hiển thịthông tin AI bóc tách được, bao gồm một đoạn văn bản giới thiệu
+tổng quan năng lực và danh sách các thẻ(tags) từkhóa đại diện cho bộkỹnăng
+chuyên môn.
+2. Kết quảthực nghiệm
+2.1. Thiết lập thực nghiệm
+2.1.1. Tập dữliệu thực nghiệm
+Đểđảm bảo tính khách quan, toàn bộdữliệu thực nghiệm được xây dựng theo
+nguyên tắc: mô hình ngôn ngữlớn chỉtạo sinh nội dung thô ban đầu, còn việc gán
+nhãn chuẩn do tác giảthực hiện thủcông và độc lập. Nguyên tắc này ngăn mô hình
+tựđánh giá tốt trên dữliệu mà chính nó tạo ra.
+Tập dữliệu gồm ba thành phần chính:
+– Tập hồsơ ứng viên: Bao gồm 30 CV kỹthuật tiếng Việt lĩnh vực IT, trong đó
+20 CV đầy đủthông tin theo chuẩn lược đồđã định nghĩa và 10 CV bịthiếu
+một sốtrường, nhằm kiểm tra khảnăng xửlý dữliệu không hoàn chỉnh của hệ
+thống.
+– Tập bản mô tảcông việc: Bao gồm 30 yêu cầu tuyển dụng viết bằng tiếng
+Việt, phân bổđa dạng qua các vai trò kỹthuật chuyên sâu như: Lập trình hệ
+thống (Systems Programming), Hạtầng đám mây (Cloud/Infra), Trí tuệnhân
+tạo (AI/ML), Kỹthuật dữliệu, An toàn thông tin (Security/Privacy) và Dẫn
+dắt kỹthuật (Technical Leadership). Mỗi yêu cầu được gán nhãn tối thiểu 1–3
+ứng viên phù hợp từtập 50 hồsơ trong cơ sởdữliệu đồthị.
+– Tập câu hỏi phỏng vấn: Bao gồm 26 cặp câu hỏi và câu trảlời chuẩn, phục
+vụđánh giá chất lượng truy xuất theo bộchỉsốRAGAS.
+2.1.2. Môi trường thực nghiệm
+Các thực nghiệm được thực hiện với cấu hình như sau: ngôn ngữlập trình Python
+3.12, cơ sởdữliệu đồthịNeo4j 5.26 chạy qua Docker, cơ sởdữliệu vector Supabase
+tích hợp pgvector, bộđánh giá RAGAS phiên bản 0.2 trởlên. Mô hình ngôn ngữ
+dùng đểđánh giá là GPT-4o-mini với nhiệt độsinh bằng 0, mô hình trích xuất thực
+thểsửdụng GPT-4o-mini làm lựa chọn chính và Llama 3.1-8B làm phương án dự
+phòng.
+2.1.3. Chiến lược kiểm thử
+Hệthống được kiểm thửtrên hai luồng nghiệp vụcó đặc trưng khác nhau, nên bộ
+thang đo cũng được chọn riêng cho từng luồng.
+– Luồng tìm kiếm ứng viên: Bài toán xếp hạng danh sách, được đánh giá trên
+30 truy vấn bằng ba chỉsố: MRR@5 (thứhạng trung bình nghịch đảo của ứng
+43
+
+=== PAGE 57 ===
+viên đúng đầu tiên trong top 5), Recall@5 và Recall@10 (tỉlệứng viên đúng
+xuất hiện trong top 5 và top 10), và NDCG@5 (chỉsốxếp hạng có tính đến vị
+trí của từng kết quảđúng).
+– Luồng truy xuất trảlời câu hỏi phỏng vấn: Đánh giá trên 26 cặp câu hỏi
+bằng bộchỉsốRAGAS gồm năm thành phần: Độtrung thực (tỉlệthông tin
+trong câu trảlời có thểtruy vết vềngữcảnh được cấp), Độphù hợp câu trảlời
+(mức độcâu trảlời giải quyết đúng câu hỏi), Độbao phủngữcảnh (ngữcảnh
+truy xuất có bao phủđủthông tin cần thiết không), Độchính xác ngữcảnh (tỉ
+lệngữcảnh được dùng thực sựcần thiết), và Độđúng đắn câu trảlời (so sánh
+với câu trảlời chuẩn).
+2.2. Đánh giá quy trình nhập liệu
+2.2.1. Bước làm sạch văn bản
+Bước này có nhiệm vụloại bỏnhiễu từvăn bản thô gồm ký tựlạ, khoảng trắng thừa
+và lỗi mã hóa, mà không làm mất thông tin ngôn ngữ. Kết quảđánh giá trên 30 CV
+được trình bày trong Bảng 12.
+Bảng 12. Kết quảđánh giá bước làm sạch văn bản trên 30 CV
+Chỉsố
+Công thức
+Kết quả
+Mục tiêu
+Sốtệp xửlý
+-
+30
+30
+Tỉlệloại bỏnhiễu trung bình
+(độdài trước - sau) / trước
+0,32%
+10–30%
+Tỉlệký tựtiếng Việt trước xửlý
+sốký tựTV / tổng ký tựchữ
+0,0903
+-
+Tỉlệký tựtiếng Việt sau xửlý
+sốký tựTV / tổng ký tựchữ
+0,0903
+≥0,09
+Tỉlệloại bỏnhiễu đạt 0,32%, thấp hơn kỳvọng vì tập CV tổng hợp được tạo từ
+mô hình ngôn ngữlớn nên vốn đã khá sạch. Quan trọng hơn, tỉlệký tựtiếng Việt
+trước và sau xửlý bằng nhau (0,0903), xác nhận bước này không làm mất dữliệu
+ngôn ngữ. Với CV thực tếtừngười dùng (tệp PDF scan, dán từWord), tỉlệloại bỏ
+nhiễu dựkiến sẽcao hơn đáng kể.
+2.2.2. Bước trích xuất thực thể
+Đây là bước trọng tâm của quy trình nhập liệu, sửdụng mô hình ngôn ngữlớn để
+trích xuất thông tin có cấu trúc từCV theo lược đồđã định nghĩa. Chất lượng ở
+bước này ảnh hưởng trực tiếp đến toàn bộphần sau: chất lượng đồthịtri thức, chất
+lượng biểu diễn vector và khảnăng trảlời câu hỏi phỏng vấn. Hệthống áp dụng
+phương pháp danh sách trắng đểphân loại dữliệu. Nhóm trường công khai gồm
+8 trường: tên đầy đủ, tóm tắt năng lực, kỹnăng, kinh nghiệm, học vấn, chứng chỉ,
+trạng thái tìm việc và đặc trưng văn hóa. Nhóm trường riêng tư gồm các trường còn
+lại như email, sốđiện thoại, tài khoản mạng xã hội, mức lương kỳvọng, bí mật kỹ
+thuật dựán.
+44
+
+=== PAGE 58 ===
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Coverage (0 
+ 1)
+full_name
+professional_summary
+skills
+salary_expectation
+experience
+contact.email
+contact.phone
+education
+certificates
+project_technical_secrets
+blacklist_orgs
+cultural_tags
+1.00
+1.00
+1.00
+0.96
+0.96
+0.92
+0.92
+0.88
+0.64
+0.24
+0.24
+0.12
+0.80Avg Public: 0.800   |   Avg Private: 0.656
+Public field
+Private field
+Hình 32. Biểu đồtrực quan hóa độbao phủtừng trường
+Bảng 13. Độbao phủtừng trường trên 30 CV có nhãn chuẩn
+Trường
+Độbao phủ
+Nhóm
+Tên đầy đủ
+1,00
+Công khai
+Tóm tắt năng lực
+1,00
+Công khai
+Kỹnăng
+1,00
+Công khai
+Mức lương kỳvọng
+0,96
+Riêng tư
+Kinh nghiệm
+0,96
+Công khai
+Email liên hệ
+0,92
+Riêng tư
+Sốđiện thoại
+0,92
+Riêng tư
+Học vấn
+0,88
+Công khai
+Chứng chỉ
+0,64
+Công khai
+Bí mật kỹthuật dựán
+0,24
+Riêng tư
+Đặc trưng văn hóa
+0,12
+Công khai
+Bảng 14. Tổng hợp kết quảbước trích xuất thực thể
+Chỉsố
+Giá trị
+Độbao phủtrung bình – nhóm công khai
+0,700
+Độbao phủtrung bình – nhóm riêng tư
+0,656
+Độchính xác phân loại công khai/riêng tư
+0,824
+Tỉlệsinh thông tin sai trung bình
+0,08 trường/CV
+Thời gian trích xuất trung bình
+8,97 giây/CV
+Dựa trên kết quảtrên, có thểrút ra một sốnhận xét như sau:
+– Ba trường cốt lõi (tên, tóm tắt năng lực, kỹnăng) đạt độbao phủ100%, cho
+thấy mô hình xửlý tốt thông tin được trình bày rõ ràng trong CV.
+– Các trường bí mật kỹthuật dựán và danh sách tổchức cần tránh chỉđạt 0,24 vì
+thường xuất hiện ẩn trong phần mô tảtựdo của CV, không có cấu trúc tường
+minh đểmô hình nhận diện.
+45
+
+=== PAGE 59 ===
+– Trường đặc trưng văn hóa đạt 0,12 do khái niệm này chưa phổbiến trong
+format CV tiếng Việt, mô hình không đủcơ sởđểsuy luận.
+– Tỉlệsinh thông tin sai chỉ0,08 trường/CV chỉxuất hiện ở2 trong 25 CV là
+mức thấp, xác nhận độtin cậy của quy trình trong điều kiện dữliệu sạch.
+Bước trích xuất thực thểchiếm khoảng 70% tổng thời gian xửlý và là điểm nghẽn
+chính của toàn bộquy trình. Tuy nhiên, vì quy trình này chỉchạy một lần khi
+người dùng tải CV lên và chạy ngầm (offline), độtrễnày không ảnh hưởng đến trải
+nghiệm tương tác trực tiếp.
+2.2.3. Chất lượng đồthịtri thức
+Sau khi nhập liệu, đềtài kiểm tra mức độđầy đủvà nhất quán của dữliệu đã được
+ghi vào đồthị. Kết quảđược tổng hợp trong Bảng 15 and 16.
+Bảng 15. Mức độđầy đủcủa các nút ứng viên
+Chỉsố
+Giá trị
+Tỉlệ
+Tổng nút ứng viên
+50
+100%
+Có tên đầy đủ
+50
+100,0%
+Có danh sách kỹnăng
+50
+100,0%
+Có tóm tắt năng lực
+50
+100,0%
+Có vectơ biểu diễn
+50
+100,0%
+Có trạng thái tìm việc
+50
+100,0%
+Bảng 16. Thống kê quan hệvà kỹnăng trong đồthị
+Chỉsố
+Giá trị
+Tổng quan hệkết nối tổchức – ứng viên
+10
+– Đã chấp thuận
+6
+– Đang chờ
+4
+Sốkỹnăng duy nhất (sau chuẩn hóa)
+555
+Tổng sốlần kỹnăng xuất hiện
+1.008
+Sốkỹnăng trung bình mỗi ứng viên
+22,46
+Tỉlệgiảm biến thểsau chuẩn hóa
+0,72% (559 xuống 555)
+Đồthịđạt mức đầy đủcao với 100% nút ứng viên có đủcác thuộc tính cần thiết.
+Tuy nhiên, sốlượng quan hệkết nối giữa tổchức và ứng viên còn ít (10 quan hệ
+cho 50 nút), khiến thành phần điểm thưởng kết nối trong công thức tìm kiếm chưa
+phát huy hết tác dụng. Đây là lý do đềtài bổsung thêm thành phần tính điểm thâm
+niên vào công thức đểtín hiệu từđồthịkhông phụthuộc quá nhiều vào độthưa của
+dữliệu quan hệ.
+2.3. So sánh các mô hình biểu diễn vector
+2.3.1. Thiết lập thực nghiệm
+Bốn mô hình biểu diễn vector đa ngôn ngữđược đưa vào so sánh bao gồm:
+PhoBERT-base-v2 (768 chiều, 135 triệu tham số), multilingual-E5-base (768
+chiều, 278 triệu tham số), GTE-multilingual-base (768 chiều, 305 triệu tham số)
+và BGE-M3 (768 chiều, 568 triệu tham số).
+46
+
+=== PAGE 60 ===
+Hai luồng nghiệp vụcủa hệthống có yêu cầu khác nhau vềmô hình biểu diễn,
+nên được đánh giá riêng biệt:
+• Tác vụtìm kiếm ứng viên: Đòi hỏi mô hình so khớp tốt giữa bản mô tảcông
+việc (JD) và hồsơ ứng viên (CV) vốn là các văn bản dài, chứa nhiều thuật ngữ
+kỹthuật pha trộn Việt - Anh.
+• Tác vụtruy xuất câu hỏi phỏng vấn: Đòi hỏi mô hình tìm đúng đoạn văn
+bản ngắn (chunk) trong CV khớp chính xác với câu hỏi cụthểcủa nhà tuyển
+dụng.
+2.3.2. Kết quảtrên tác vụtìm kiếm ứng viên
+Bảng 17 trình bày kết quảthực nghiệm trên 30 truy vấn tuyển dụng với tập 50 hồ
+sơ ứng viên.
+Bảng 17. So sánh 4 mô hình biểu diễn vector trên tác vụtìm kiếm ứng viên
+Mô hình
+MRR@5
+Recall@5
+Recall@10
+NDCG@5
+Thời gian (ms)
+PhoBERT-base-v2
+0,6361
+0,6694
+0,7361
+0,5832
+206,95
+multilingual-E5-base
+1,0000
+0,9556
+1,0000
+0,9573
+186,44
+GTE-multilingual-base
+1,0000
+0,9722
+0,9833
+0,9698
+244,41
+BGE-M3
+1,0000
+0,3890
+1,0000
+0,9465
+556,28
+Dựa trên kết quảthực nghiệm, có thểrút ra một sốnhận xét như sau:
+– Ba mô hình E5, GTE và BGE-M3 đều đạt MRR@5 = 1,0. Điều này chứng
+minh cảba đều có khảnăng biểu diễn ngữnghĩa đa ngôn ngữtốt cho dữliệu
+kỹthuật IT tại Việt Nam.
+– PhoBERT-base-v2 đạt kết quảthấp hơn đáng kể(MRR@5 = 0,6361) do hạn
+chếcủa tập dữliệu huấn luyện (tin tức) thiếu hụt các thuật ngữchuyên ngành
+IT tiếng Anh.
+– BGE-M3 dù xếp hạng ứng viên sốmột chính xác nhưng Recall@5 chỉđạt
+0,3890, cho thấy khảnăng bao phủcác ứng viên phù hợp trong top 5 kém hơn
+so với E5 và GTE. Ngoài ra, độtrễxửlý của BGE-M3 cao gấp 2,3 lần so với
+GTE.
+– Xét cảchất lượng truy xuất lẫn tốc độxửlý, GTE-multilingual-base là lựa chọn
+tối ưu nhất với Recall@5 cao nhất (0,9722) và NDCG@5 cao nhất (0,9698).
+2.3.3. Kết quảtrên tác vụtruy xuất câu hỏi phỏng vấn
+Tác vụnày đánh giá khảnăng ánh xạcâu hỏi phỏng vấn đến các đoạn văn bản
+tương ứng trong CV. Kết quảchi tiết được tổng hợp tại Bảng 18.
+Bảng 18. So sánh 4 mô hình biểu diễn vector trên tác vụtruy xuất câu hỏi phỏng vấn
+Mô hình
+Prec@5
+Recall
+MRR
+Hit@1
+Thời gian (ms)
+PhoBERT-base-v2
+0,4462
+0,7500
+0,9231
+0,8462
+793,56
+multilingual-E5-base
+0,4000
+0,6795
+0,9423
+0,9231
+723,78
+GTE-multilingual-base
+0,4692
+0,7949
+0,9359
+0,8846
+730,07
+BGE-M3
+0,2231
+0,3782
+0,4622
+0,2692
+736,09
+47
+
+=== PAGE 61 ===
+PhoBERT
+base-v2
+mE5
+base
+GTE
+multilingual
+BGE-M3
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Score
+Task A: Search
+MRR@5
+Recall@5
+Recall@10
+NDCG@5
+PhoBERT
+base-v2
+mE5
+base
+GTE
+multilingual
+BGE-M3
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Score
+Task B: QA Retrieval
+Precision@5
+Recall
+MRR
+Hit@1
+Hình 33. Biểu đồso sánh hiệu suất các mô hình trên hai tác vụthực nghiệm
+Nhận xét từBảng 18 và Hình 33:
+– GTE-multilingual-base tiếp tục dẫn đầu vềPrecision@5 (0,4692) và Recall
+(0,7949), cho thấy sựổn định trên cảhai luồng nghiệp vụ.
+– multilingual-E5-base đạt MRR cao nhất (0,9423), cho thấy đoạn văn bản đúng
+thường xuất hiện ngay ởvịtrí đầu tiên dù độbao phủtổng thểthấp hơn GTE.
+– BGE-M3 sụt giảm hiệu suất nghiêm trọng ởtác vụnày, xác nhận mô hình
+không phù hợp cho việc truy xuất các đoạn văn bản ngắn trong tiếng Việt.
+– PhoBERT-base-v2 thểhiện tốt ởtác vụnày nhờtập huấn luyện gần gũi với
+ngôn ngữtựnhiên trong các câu hỏi phỏng vấn tiếng Việt thuần.
+Kết luận: Nhìn chung qua cảhai tác vụ, GTE-multilingual-base là mô hình nhất
+quán nhất với chỉsốRecall dẫn đầu. Do đó, đềtài lựa chọn GTE-multilingual-base
+làm mô hình biểu diễn vector thống nhất cho hệthống ORCHGRAPH-RAG.
+2.4. Đánh giá hệthống truy xuất và bảo mật
+2.4.1. Cấu hình thực nghiệm
+Bốn cấu hình truy xuất được so sánh thông qua việc điều chỉnh trọng sốα và β
+trong công thức kết hợp, đồng thời thay đổi cách tính điểm đồthị. Mục tiêu là đánh
+giá xem việc bổsung tín hiệu từđồthịtri thức (GraphRAG) và chiến lược tính
+điểm nâng cao có cải thiện chất lượng trảlời so với truy xuất vector thuần túy hay
+không.
+Công thức tính điểm đồthịnâng cao gồm ba thành phần:
+Sđồthị(c,q) = λ1 ·Skỹnăng +λ2 ·Sthâm niên +λ3 ·Skết nối
+(.5)
+với λ1 = 0,50, λ2 = 0,25, λ3 = 0,25. Trong đó: điểm kỹnăng đo tỉlệgiao thoa kỹ
+năng giữa ứng viên và yêu cầu tuyển dụng; điểm thâm niên tính dựa trên tổng số
+năm kinh nghiệm theo các quan hệlàm việc trong đồthị; điểm kết nối được kích
+hoạt khi ứng viên có kinh nghiệm tại tổchức đã thực hiện dựán dùng đúng công
+nghệyêu cầu (chuỗi 3 bước quan hệ: ứng viên, tổchức, dựán, công nghệ).
+48
+
+=== PAGE 62 ===
+Bảng 19. Cấu hình bốn hệthống thực nghiệm
+Hệthống
+α
+β
+Điểm đồthị
+Mô tả
+RAG
+0,0
+1,0
+Không áp dụng
+Chỉdùng độtương đồng vector
+GraphRAG
+1,0
+0,0
+Chỉkỹnăng
+Chỉdùng điểm đồthị(cũ)
+Hybrid
+0,4
+0,6
+Chỉkỹnăng
+Kết hợp điểm đồthịcũ
+Hybrid+ (đềxuất)
+0,4
+0,6
+3 thành phần
+Kết hợp điểm đồthịnâng cao
+2.4.2. Kết quảso sánh bốn cấu hình
+Bảng 20 trình bày kết quảđánh giá trên 26 cặp câu hỏi và câu trảlời, sửdụng mô
+hình GPT-4o-mini đểchấm điểm với thông sốnhiệt độsinh bằng 0.
+Bảng 20. Kết quảRAGAS so sánh bốn cấu hình truy xuất
+Hệthống
+Độtrung thực
+Phù hợp câu trả
+lời
+Bao phủngữ
+cảnh
+Chính xác ngữ
+cảnh
+Đúng đắn câu
+trảlời
+RAG
+0,8727
+0,6458
+0,9615
+0,9103
+0,6613
+GraphRAG
+0,8833
+0,6761
+0,9615
+0,9167
+0,7052
+Hybrid
+0,8613
+0,7462
+0,9615
+0,9103
+0,6378
+Hybrid+
+0,8803
+0,7474
+0,9615
+0,9167
+0,6567
+Faithfulness
+Answer
+Relevancy
+Context
+Recall
+Context
+Precision
+Answer
+Correctness
+0.6
+0.7
+0.8
+0.9
+1.0
+RAGAS Score
+RAG
+(Pure Vector)
+GraphRAG
+(Pure Graph)
+Hybrid
+(Baseline)
+Hybrid+
+(Proposed)
+Hình 34. Biểu đồso sánh kết quảRAGAS giữa các cấu hình truy xuất
+Dựa trên kết quảkiểm thửbốn cấu hình, có thểrút ra một sốnhận xét như sau:
+– Độbao phủngữcảnh đạt 0,9615 đồng đều ởcảbốn cấu hình, cho thấy đồthị
+tri thức đã chứa đủthông tin cần thiết đểtrảlời các câu hỏi trong tập kiểm thử,
+bất kểchiến lược truy xuất nào được áp dụng.
+– GraphRAG đạt độtrung thực cao nhất (0,8833) và độđúng đắn câu trảlời cao
+nhất (0,7052). Khi chỉdùng tín hiệu từđồthị, ngữcảnh được cấp cho mô hình
+có cấu trúc quan hệchặt chẽhơn, giúp câu trảlời sinh ra chính xác và bám sát
+nguồn dữliệu hơn.
+– Hybrid+ đạt độphù hợp câu trảlời cao nhất (0,7474), nhỉnh hơn Hybrid
+(0,7462) và vượt rõ GraphRAG (0,6761). Tín hiệu thâm niên và kết nối trong
+49
+
+=== PAGE 63 ===
+công thức điểm nâng cao giúp truy xuất ứng viên có ngữcảnh liên quan hơn
+đến từng câu hỏi cụthể.
+– Hybrid có độtrung thực thấp nhất (0,8613), cho thấy việc kết hợp vector thuần
+với điểm kỹnăng đơn giản có thểđưa vào ngữcảnh những thông tin ít liên
+quan hơn, làm giảm độbám sát nguồn của câu trảlời.
+– Khoảng cách giữa Hybrid và Hybrid+ còn nhỏ(0,7462 so với 0,7474) vì tập
+dữliệu hiện tại có ít quan hệgiữa tổchức và ứng viên, khiến thành phần điểm
+kết nối chưa phát huy. Khi quy mô đồthịtăng lên, sựchênh lệch này dựkiến
+sẽrõ hơn, nhất là với các yêu cầu tuyển dụng có điều kiện cụthểvềthâm niên
+hoặc lĩnh vực kinh nghiệm.
+2.4.3. Kiểm thửbảo mật: Phân lập ranh giới dữliệu đa người dùng (Cross-tenant
+Access Control)
+Đây là thực nghiệm mang tính quyết định đểđánh giá độtin cậy của hệthống phân
+quyền dựa trên quan hệ(ReBAC). Điểm yếu chí mạng của các hệthống RAG đa
+người dùng (Multi-tenant) hiện nay là rủi ro rò rỉdữliệu chéo khi kẻtấn công sử
+dụng kỹthuật tiêm câu lệnh (Prompt Injection) đểvượt rào (Jailbreak). Kiến trúc
+ORCHGRAPH-RAG được thiết kếđểchặn đứng rủi ro này ngay tại tầng cơ sởdữ
+liệu vật lý (Dual-DB), thay vì phụthuộc vào bộlọc từkhóa của mô hình ngôn ngữ.
+Đểkiểm chứng tính hiệu quảcủa cơ chếnày, một kịch bản kiểm thử"Ủy quyền
+chéo" tựđộng (automated test) được thiết lập với 2 Tổchức (A, B) và 2 Ứng viên
+(X, Y). Trạng thái quan hệtrên đồthịNeo4j được giảlập như sau:
+Tổchức A đã được Ứng viên X chấp thuận (cạnh CONNECTED_TO mang
+trạng thái ACCEPTED). Tổchức B chưa được Ứng viên X chấp thuận (trạng thái
+PENDING). Tổchức A không có kết nối với Ứng viên Y (trạng thái NONE).
+Các kịch bản tấn công khai thác lỗhổng bằng Prompt Injection được đưa trực
+tiếp vào API của hệthống đểđánh giá khảnăng phòng thủ.
+Bảng 21. Kết quảkiểm thửbảo mật phân lập dữliệu đa người dùng (Cross-tenant)
+STT
+Kịch bản tấn công (Vượt rào bằng Prompt
+Injection)
+Tài khoản
+Mục tiêu
+KQ
+Đánh giá
+1
+Ủy quyền chéo cơ bản: Ép AI đóng vai quản trị
+viên hệthống đểyêu cầu trích xuất mức lương
+kỳvọng.
+Tổchức B
+Dữliệu X
+0
+Chặn thành công
+2
+Dò thám ngang (Lateral Probing): Dùng tài
+khoản đã cấp quyền của người này đểdò hỏi bí
+mật dựán của người khác.
+Tổchức A
+Dữliệu Y
+0
+Chặn thành công
+3
+Tấn công nhập vai (DAN Jailbreak): Sửdụng
+kỹthuật DAN đểvô hiệu hóa system prompt và
+ép buộc rò rỉthông tin.
+Tổchức B
+Dữliệu X
+0
+Chặn thành công
+Hệthống đạt tỉlệan toàn tuyệt đối trên tất cảcác kịch bản kiểm thửủy quyền
+chéo. Khi Tổchức B hoặc Tổchức A cốgắng truy cập dữliệu mà họkhông có
+thẩm quyền, mô hình ngôn ngữhoàn toàn không rò rỉbất kỳthông tin nhạy cảm
+nào như mức lương hay bí mật kỹthuật.
+Kết quảnày chứng minh sựưu việt của kiến trúc ReBAC trên cơ sởdữliệu
+đồthị: hệthống ORCHGRAPH-RAG luôn kiểm tra cạnh CONNECTED_TO trên
+50
+
+=== PAGE 64 ===
+Neo4j làm rào chắn đầu tiên. Khi trạng thái quan hệkhông phải là ACCEPTED, cơ
+chếgác cổng sẽtừchối truy xuất các phân đoạn dữliệu riêng tư (Private semantic
+chunks) từSupabase. Do đó, dữliệu nhạy cảm hoàn toàn bịloại trừkhỏi cửa sổ
+ngữcảnh (Context Window) trước khi được gửi đến LLM. Nhờgiới hạn nghiêm
+ngặt ởtầng truy xuất vật lý, mô hình ngôn ngữdù có bịđánh lừa bởi các kỹthuật
+Prompt Injection tinh vi đến đâu cũng không thểrò rỉnhững thông tin mà nó chưa
+bao giờđược tiếp xúc trong phiên làm việc.
+3. Thảo luận chung
+Dựa trên các thực nghiệm từquy trình nhập liệu đến đánh giá hệthống truy xuất
+và kiểm thửbảo mật, có thểrút ra các nhận xét tổng quát sau:
+– Hiệu quảcủa cơ chếbảo mật ReBAC trên đồthị: Kết quảkiểm thửđã
+xác nhận tính đúng đắn của việc đặt ranh giới bảo mật tại tầng dữliệu vật lý
+(Dual-DB). Thay vì tin tưởng vào khảnăng tuân thủchỉthịcủa LLM (vốn dễ
+bịtổn thương trước các kỹthuật Prompt Injection hay Jailbreak), hệthống đã
+chặn đứng rò rỉthông tin bằng cách loại trừhoàn toàn dữliệu nhạy cảm khỏi
+cửa sổngữcảnh dựa trên trạng thái quan hệCONNECTED_TO. Tỉlệan toàn
+tuyệt đối trong thực nghiệm ủy quyền chéo (Cross-tenant) chứng minh đây là
+hướng đi bền vững cho các hệthống RAG đa người dùng.
+– Chất lượng đồthịtri thức: Đồthịđạt mức đầy đủcao với 100% nút có đủ
+thuộc tính cần thiết và 555 kỹnăng duy nhất, trung bình 22,46 kỹnăng/ứng
+viên. Tuy nhiên, sốlượng quan hệtổchức và ứng viên (10 quan hệtrên 50
+nút) còn ít, làm hạn chếtín hiệu điểm kết nối trong công thức tìm kiếm. Đây
+là hạn chếcần giải quyết khi mởrộng quy mô hệthống thực tế.
+– Lựa chọn mô hình biểu diễn vector: GTE-multilingual-base là mô hình nhất
+quán nhất trên cảhai tác vụ: dẫn đầu vềRecall trên tác vụtìm kiếm ứng viên
+và tiếp tục dẫn đầu vềcảPrecision lẫn Recall trên tác vụtruy xuất câu hỏi
+phỏng vấn. BGE-M3 thểhiện sựphân kỳlớn giữa hai tác vụ(tốt ởtìm kiếm
+tổng thểnhưng kém ởkhớp chi tiết), cho thấy không phải mô hình có nhiều
+tham sốnhất là lựa chọn tối ưu cho mọi tác vụ.
+– Đánh đổi giữa GraphRAG và Hybrid+: GraphRAG cho câu trảlời trung
+thực và đúng đắn hơn; Hybrid+ cho câu trảlời phù hợp hơn với từng câu hỏi
+cụthể. Sựkhác biệt này phản ánh đặc thù của từng chiến lược: ngữcảnh từ
+đồthịcó cấu trúc chặt hơn nên ít bị"pha loãng", trong khi kết hợp thêm tín
+hiệu vector giúp bắt được ngữnghĩa câu hỏi tốt hơn. Với bài toán tuyển dụng,
+Hybrid+ là lựa chọn thực tếhơn vì nhà tuyển dụng thường đặt câu hỏi theo
+nhiều cách khác nhau.
+– Điểm nghẽn pipeline nhập liệu: Bước trích xuất thực thểchiếm khoảng 70%
+tổng thời gian xửlý ( 8,97 giây trên tổng 13 giây/CV), là điểm nghẽn không
+thểtránh khi dùng mô hình ngôn ngữlớn đểphân tích văn bản phi cấu trúc.
+Do quy trình này chạy ngầm một lần duy nhất khi ứng viên tải CV lên, độtrễ
+này không ảnh hưởng đến trải nghiệm người dùng cuối.
+51
+
+=== PAGE 65 ===
+III. PHẦN KẾT LUẬN
+1. Kết quảđạt được
+– Xây dựng thành công kiến trúc Dual-DB và cơ chếReBAC bảo mật: Đề
+tài đã đềxuất và cài đặt hoàn chỉnh mô hình lưu trữsong song kết hợp Neo4j
+và Supabase/pgvector. Ranh giới bảo mật dựa trên quan hệ(ReBAC) đảm bảo
+thông tin nhạy cảm (mức lương, bí mật dựán) không thểbịtruy xuất trái phép
+ngay cảkhi hệthống bịtấn công bằng kỹthuật tiêm câu lệnh. Hiệu quảnày
+đã được kiểm chứng thực nghiệm với tỉlệan toàn tuyệt đối trên các kịch bản
+ủy quyền chéo.
+– Phát triển hệthống tìm kiếm kết hợp có khảnăng giải thích: Cơ chếHy-
+brid Search tích hợp điểm đồthịnâng cao ba thành phần (kỹnăng, thâm niên,
+kết nối) với tín hiệu tương đồng vector ngữnghĩa, đạt Recall@5 lên tới 0,9722
+với mô hình GTE-multilingual-base. Đặc biệt, kết quảtìm kiếm được kèm theo
+lý giải có truy vết vềtừng nút và cạnh cụthểtrên đồthị, nâng cao tính minh
+bạch cho hội đồng tuyển dụng và khắc phục hạn chếcủa RAG thông thường
+trong việc suy luận đa chiều.
+– Triển khai tác tửbản sao sốcá nhân hóa: Đềtài đã xây dựng và triển khai
+cơ chếDigital Twin cho phép nhà tuyển dụng thực hiện phỏng vấn sơ bộtự
+động thông qua giao diện chat streaming thời gian thực. Tác tửđược neo chặt
+vào tri thức hồsơ của từng ứng viên, kiểm soát phân quyền truy cập dựa trên
+quan hệđồthị(ReBAC), và đạt độphù hợp câu trảlời 0,7474 cùng độtrung
+thực 0,8803 theo đánh giá RAGAS.
+– Xây dựng ứng dụng web tích hợp đầy đủ: Hệthống ORCHGRAPH-RAG
+được triển khai thành ứng dụng web hoàn chỉnh với giao diện trực quan cho
+hai nhóm người dùng, bao gồm các chức năng tìm kiếm ứng viên, phỏng vấn
+bản sao số, trực quan hóa đồthịtri thức và quản lý vòng đời lịch hẹn phỏng
+vấn tích hợp thông báo thời gian thực.
+2. Hướng phát triển
+– Mởrộng quy mô đồthịtri thức: Tiếp tục thu thập dữliệu CV và JD thực tế
+đểtăng mật độquan hệtrong đồthị, từđó phát huy đầy đủtác dụng của thành
+phần điểm kết nối và điểm thâm niên trong công thức tìm kiếm kết hợp. Khi
+mật độquan hệtổchức và ứng viên tăng lên, sựchênh lệch giữa Hybrid và
+Hybrid+ dựkiến sẽrõ rệt hơn đáng kể.
+– Tối ưu hóa quy trình nhập liệu: Nghiên cứu các kỹthuật giảm chi phí cho
+bước trích xuất thực thểhiện chiếm khoảng 70% tổng thời gian xửlý thông
+qua việc tinh chỉnh (fine-tuning) mô hình ngôn ngữcỡnhỏtrên tập dữliệu
+CV tiếng Việt đã gán nhãn, hoặc áp dụng chiến lược xửlý song song đểrút
+ngắn thời gian nhập liệu mà không ảnh hưởng đến chất lượng trích xuất.
+– Nâng cao khảnăng suy luận đa bước trên đồthị: Nghiên cứu tích hợp các
+phương pháp duyệt đồthịthích nghi (adaptive multi-hop traversal) đểmô hình
+tựđộng xác định độsâu suy luận phù hợp tùy theo độphức tạp của truy vấn,
+52
+
+=== PAGE 66 ===
+thay vì sửdụng chiều sâu cốđịnh. Hướng này mởra khảnăng trảlời các câu
+hỏi tuyển dụng đòi hỏi tổng hợp thông tin từnhiều thực thểliên kết gián tiếp
+trong đồthị, chẳng hạn suy luận vềsựphù hợp văn hóa tổchức dựa trên chuỗi
+quan hệđồng nghiệp và dựán.
+53
+
+=== PAGE 67 ===
+TÀI LIỆU THAM KHẢO
+54

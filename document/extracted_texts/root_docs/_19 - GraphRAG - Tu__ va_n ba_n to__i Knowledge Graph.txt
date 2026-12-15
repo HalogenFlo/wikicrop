@@ -1,0 +1,1199 @@
+=== PAGE 1 ===
+#19 - GraphRAG: Từvăn bản tới Knowledge
+Graph
+Bài viết này dành cho ai?
+Bài viết này dành cho người đã nắm các thao tác Python cơ bản, có kiến thức nền tảng về
+RAG và muốn tìm hiểu một cách tiếp cận nâng cao hơn trong xây dựng hệthống RAG.
+Nội dung bài viết sẽtập trung vào GraphRAG và thực hành xây dựng đồthịtri thức từ
+văn bản, tổchức thông tin trong đồthịvà khai thác cấu trúc này trong quá trình truy xuất.
+Sau bài viết, bạn sẽhiểu:
+• GraphRAG là gì và vì sao cấu trúc đồthịcó thểbổsung cho cách truy xuất dựa trên
+vector.
+• Cách thông tin trong văn bản được tổchức thành entity, relationship, community và
+community report.
+• Cách knowledge graph được xây dựng từdữliệu văn bản và được sửdụng trong
+quá trình truy xuất.
+• Local Search và Global Search trong Microsoft GraphRAG.
+Tác giả: Kỹsư AI Hoàng Duy Hưng
+AI Guru x TiniX
+By AI Guru. SĐT: 0392 121 080
+Trang 1/27
+
+=== PAGE 2 ===
+MỤC LỤC
+Bảng thuật ngữ. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+3
+1
+GraphRAG là gì?
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+4
+2
+Microsoft GraphRAG . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+4
+3
+Thực hành với Microsoft GraphRAG . . . . . . . . . . . . . . . . . . . .
+5
+4
+Chuẩn bịmôi trường
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+6
+5
+Cài đặt chi tiết . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+6
+5.1
+Cài đặt Microsoft GraphRAG . . . . . . . . . . . . . . . . . . . . . . .
+6
+5.2
+Chuẩn bịworkspace GraphRAG . . . . . . . . . . . . . . . . . . . . . .
+7
+5.3
+Chuẩn bịdữliệu . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+7
+5.4
+Cấu hình GraphRAG . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+10
+5.5
+Lập chỉmục cho dữliệu . . . . . . . . . . . . . . . . . . . . . . . . . .
+12
+5.5.1 Xác định thực thểvà mối quan hệ
+. . . . . . . . . . . . . . . . . .
+13
+5.5.2 Tạo Community từđồthịtri thức . . . . . . . . . . . . . . . . . . .
+15
+5.5.3 Community report được tạo như thếnào?
+. . . . . . . . . . . . . .
+16
+5.5.4 Thực hiện chạy bước lập chỉmục . . . . . . . . . . . . . . . . . . .
+16
+5.5.5 Kết quảlập chỉmục . . . . . . . . . . . . . . . . . . . . . . . . . .
+17
+5.6
+Truy vấn với Local Search và Global Search . . . . . . . . . . . . . . .
+18
+5.6.1 Local Search
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+18
+5.6.2 Global Search . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+19
+6
+Ví dụkhi GraphRAG có lợi thế. . . . . . . . . . . . . . . . . . . . . . . .
+20
+6.1
+Case 1: Chữký điện tửvà hợp đồng gửi qua mạng . . . . . . . . . . . .
+20
+6.2
+Case 2: Thửviệc, BHXH và công đoàn . . . . . . . . . . . . . . . . . .
+21
+6.3
+Case 3: Hợp đồng mang tên “cộng tác viên”
+. . . . . . . . . . . . . . .
+22
+7
+Đánh giá khảnăng truy xuất . . . . . . . . . . . . . . . . . . . . . . . . .
+23
+7.1
+Phương pháp truy xuất . . . . . . . . . . . . . . . . . . . . . . . . . . .
+24
+7.2
+Thực hiện đánh giá . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+25
+7.3
+Chỉsốđánh giá . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+25
+7.4
+Kết quả. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+26
+8
+Tổng kết
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+26
+Nguồn tham khảo
+. . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+26
+By AI Guru. SĐT: 0392 121 080
+Trang 2/27
+
+=== PAGE 3 ===
+Bảng thuật ngữ
+Thuật ngữ
+Cách hiểu tiếng
+Việt
+Giải thích ngắn
+RAG
+Sinh câu trảlời có
+truy xuất
+Quy trình tìm các đoạn tài liệu liên quan
+rồi đưa chúng cho model đểtạo câu trảlời
+có căn cứ.
+Corpus
+Tập tài liệu nguồn
+Toàn bộdữliệu được đưa vào hệthống.
+Corpus trong bài là 63 văn bản pháp luật
+lao động lấy từbộdữliệu YuITC.
+LLM
+Mô hình ngôn ngữ
+lớn
+Model đọc chunk, trích graph, viết report
+và sinh câu trảlời. Output của LLM có thể
+sai dù câu văn trôi chảy.
+Chunk
+Đoạn văn nhỏ
+Phần nội dung được tách ra từdocument
+đểembedding, extraction và truy xuất.
+Embedding
+Vector biểu diễn
+nội dung
+Dãy sốđại diện cho ý nghĩa của một đoạn
+văn, dùng trong vector search.
+Entity
+Thực thể
+Một đối tượng được nhắc đến trong văn
+bản, ví dụTòa án, thẻbảo hiểm y tếhoặc
+hợp đồng lao động.
+Knowledge
+graph
+Đồthịtri thức
+Mạng gồm các entity làm node và
+relationship làm cạnh.
+Community
+Cụm trong graph
+Nhóm entity và relationship có liên hệgần
+nhau, được thuật toán phân cụm gom lại.
+Community
+report
+Báo cáo của một
+cụm
+Bản tóm tắt do LLM tạo từentity và
+relationship trong một community.
+Indexing
+Lập chỉmục
+Toàn bộquá trình đọc tài liệu, chia chunk,
+trích graph, tạo community, report và
+embedding.
+Local search
+Tìm quanh thực
+thể
+Bắt đầu từentity liên quan đến câu hỏi rồi
+mởrộng sang relationship, chunk và
+community gần nó.
+Global search
+Tổng hợp toàn
+corpus
+Dùng nhiều community report và cơ chế
+map-reduce đểtrảlời câu hỏi cần cái nhìn
+tổng thể.
+Map-reduce
+Chia nhỏrồi tổng
+hợp
+Bước map xửlý từng nhóm dữliệu; bước
+reduce hợp nhất các kết quảtrung gian
+thành câu trảlời cuối.
+By AI Guru. SĐT: 0392 121 080
+Trang 3/27
+
+=== PAGE 4 ===
+Thuật ngữ
+Cách hiểu tiếng
+Việt
+Giải thích ngắn
+Parquet
+File dữliệu dạng
+cột
+Định dạng lưu bảng hiệu quả; GraphRAG
+dùng đểlưu documents, entities,
+relationships và reports.
+1. GraphRAG là gì?
+Trong kỹthuật RAG, câu hỏi được mã hóa thành vector đểtìm các đoạn văn bản liên
+quan trong kho tài liệu. Cách tiếp cận này phù hợp khi câu trảlời nằm trong một hoặc
+một vài đoạn văn bản liên quan trực tiếp đến câu hỏi.
+Nhưng khó khăn sẽxuất hiện khi câu hỏi cần sửdụng thông tin nằm ởnhiều phần khác
+nhau của tài liệu. Ví dụ, đểtrảlời câu hỏi:
+“Người thuê nhà có được tựý chấm dứt hợp đồng khi căn nhà bịhư hỏng
+nghiêm trọng hay không?”
+hệthống có thểcần đồng thời tìm được quy định vềnghĩa vụsửa chữa của bên cho thuê,
+điều kiện đơn phương chấm dứt hợp đồng và quyền yêu cầu bồi thường của bên thuê.
+Các thông tin này có thểnằm ởnhững đoạn văn bản khác nhau và không nhất thiết đều
+có độtương đồng ngữnghĩa cao với câu hỏi.
+GraphRAG được phát triển đểhỗtrợnhững bài toán như vậy bằng cách bổsung cấu trúc
+đồthịvào quá trình tổchức và truy xuất thông tin. Thay vì chỉdựa vào các đoạn văn bản
+và vector, GraphRAG còn biểu diễn các đối tượng và mối quan hệgiữa chúng, từđó hỗ
+trợviệc kết nối và tổng hợp thông tin phân tán trong tập tài liệu.
+2. Microsoft GraphRAG
+Microsoft GraphRAG là một triển khai của GraphRAG do Microsoft phát triển. Bên
+cạnh việc sửdụng các vector biểu diễn, hệthống còn tổchức thông tin trong tài liệu dưới
+dạng một đồthịtri thức (knowledge graph) đểhỗtrợquá trình truy xuất.
+Trong quá trình lập chỉmục, Microsoft GraphRAG tạo ra một sốloại dữliệu chính:
+• Entity: các đối tượng hoặc khái niệm quan trọng được phát hiện trong văn bản;
+• Relationship: mối liên hệgiữa các entity;
+• Community: các nhóm entity có liên kết chặt chẽvới nhau trong knowledge graph;
+• Community report: nội dung tổng hợp thông tin của từng community;
+By AI Guru. SĐT: 0392 121 080
+Trang 4/27
+
+=== PAGE 5 ===
+• Embedding: vector biểu diễn một sốnội dung trong hệthống đểphục vụtruy xuất
+theo độtương đồng.
+Những dữliệu này được sửdụng theo các cách khác nhau khi truy vấn. Chẳng hạn, Local
+Search khai thác thông tin quanh các entity liên quan đến câu hỏi, còn Global Search sử
+dụng các community report đểtổng hợp thông tin trên phạm vi rộng hơn của corpus.
+3. Thực hành với Microsoft GraphRAG
+Trong bài viết này, mình sẽxây dựng một hệthống Microsoft GraphRAG trên tập văn
+bản pháp luật lao động. Từdữliệu nguồn, hệthống sẽxây dựng đồthịtri thức và sử
+dụng đồthịnày đểhỗtrợquá trình truy xuất.
+Hình 1: Tổng quan pipeline triển khai GraphRAG.
+Nhìn chung, chúng ta sẽthực hiện:
+1. Chuẩn bịdữliệu đầu vào;
+2. Cấu hình và chạy quá trình xây dựng chỉmục;
+3. Kiểm tra đồthịvà dữliệu được tạo ra;
+4. Chạy thửphương thức truy xuất của Microsoft GraphRAG;
+5. Đánh giá và so sánh kết quảtruy xuất.
+By AI Guru. SĐT: 0392 121 080
+Trang 5/27
+
+=== PAGE 6 ===
+4. Chuẩn bịmôi trường
+Phần thực hành sửdụng Python 3.12 và Microsoft GraphRAG 3.1.1. Mô hình ngôn ngữ
+được gọi thông qua OpenRouter. Mô hình embedding BGE-M3 được sửdụng qua một
+API.
+Thành phần
+Cấu hình sửdụng
+Python
+3.12.4
+Microsoft GraphRAG
+3.1.1
+Mô hình ngôn ngữ
+Deepseek-V4-Flash
+Mô hình embedding
+BGE-M3
+Bảng 2: Môi trường sửdụng trong phần thực hành
+Khóa API của OpenRouter được lưu trong biến OPENROUTER_API_KEY của file .env.
+Các tham sốcòn lại được khai báo trong settings.yaml.
+Cấu trúc ban đầu của dựán như sau:
+1 graphrag-vietnamese-legal/
+2
+|-- .env.example
+3
+|-- .gitignore
+4
+|-- requirements.txt
+5
+|-- settings.yaml.example
+6
+|-- corpus/
+7
+|-- prompts/
+8
+|-- scripts/
+9
+|-- queries/
+10
+|-- graph/
+11
+`-- embeddings/
+12
+Trong đó, corpus/ lưu dữliệu đầu vào, prompts/ lưu prompt, scripts/ chứa runner
+và chương trình đánh giá. Hai thư mục graph/ và embeddings/ chứa artefact đã được
+lưu kèm project đểcó thểkiểm tra và tái lập benchmark mà không phải gọi lại LLM ngay
+từđầu.
+5. Cài đặt chi tiết
+5.1 Cài đặt Microsoft GraphRAG
+Sau khi kích hoạt môi trường Python của project, cài đặt các thư viện cần thiết:
+1 python -m pip install -r requirements.txt
+By AI Guru. SĐT: 0392 121 080
+Trang 6/27
+
+=== PAGE 7 ===
+Dựán này sửdụng Microsoft GraphRAG phiên bản 3.1.1. Bạn có thểkiểm tra phiên bản
+sau khi cài đặt bằng lệnh:
+1 graphrag --version
+Kết quảcần hiển thịphiên bản 3.1.1.
+5.2 Chuẩn bịworkspace GraphRAG
+Microsoft GraphRAG gọi thư mục chứa settings.yaml, .env, input, prompt và output
+là workspace.
+Tạo cấu hình chạy từhai file mẫu bằng lệnh:
+1 cp .env.example .env
+2
+cp settings.yaml.example settings.yaml
+Sau đó thay giá trịmẫu của OPENROUTER_API_KEY trong .env bằng khóa thật. Giữ
+EMBEDDING_API_KEY=unused nếu endpoint embedding không yêu cầu xác thực. Hai
+file vừa tạo có vai trò:
+• .env: lưu các biến môi trường và API key;
+• settings.yaml: chứa cấu hình của GraphRAG;
+• prompts/: đã có sẵn trong project và được tham chiếu từcấu hình.
+5.3 Chuẩn bịdữliệu
+Trong dựán, ta sẽsửdụng bộdữliệu YuITC/Vietnamese-Legal-Documents được
+công bốtrên Hugging Face. Đây là bộdữliệu dành cho bài toán truy xuất thông tin pháp
+luật tiếng Việt, mỗi câu hỏi được đi kèm với một hoặc nhiều văn bản pháp luật được gắn
+nhãn là có liên quan.
+Dataset gồm một tập văn bản pháp luật và các tập câu hỏi dùng cho huấn luyện và đánh
+giá. Trong bài này, chúng ta sửdụng tập test đểvừa tạo một tập dữliệu nhỏcho
+GraphRAG, vừa giữlại các câu hỏi và nhãn liên quan đểđánh giá khảnăng truy xuất ở
+các bước sau.
+Mỗi mẫu trong tập test có các trường chính:
+• qid: mã định danh của câu hỏi;
+• question: câu hỏi pháp luật bằng tiếng Việt;
+• cid: danh sách mã của các văn bản được gắn nhãn liên quan;
+By AI Guru. SĐT: 0392 121 080
+Trang 7/27
+
+=== PAGE 8 ===
+• context_list: nội dung của các văn bản tương ứng với từng cid.
+Có thểhình dung một mẫu dữliệu theo dạng:
+{
+"qid": 78013,
+"question": "Có được lồng ghép thỏa thuận thửviệc
+trong hợp đồng lao động không?",
+"cid": [62671, 61862],
+"context_list": [
+"... nội dung văn bản 62671 ...",
+"... nội dung văn bản 61862 ..."
+]
+}
+Trong ví dụtrên, câu hỏi có hai văn bản được gắn nhãn liên quan. Phần tửđầu tiên của
+context_list là nội dung của cid đầu tiên, phần tửthứhai tương ứng với cid thứhai.
+Nhờđó, từcác mẫu câu hỏi có thểkhôi phục lại từng văn bản pháp luật độc lập.
+Chọn dữliệu cho bài thực hành
+Toàn bộdataset này khá lớn, vì vậy chúng ta chỉlấy một tập con liên quan đến pháp luật
+lao động. Các câu hỏi được chọn khi:
+• Có từhai đến năm văn bản liên quan;
+• Nội dung chứa “thửviệc” hoặc “hợp đồng lao động”.
+Có 38 câu hỏi thỏa các điều kiện trên. Các cid xuất hiện trong 38 câu hỏi được hợp nhất
+và loại bỏtrùng lặp, thu được 63 văn bản pháp luật duy nhất. Đây là dữliệu sẽđược sử
+dụng đểxây dựng GraphRAG.
+Dữliệu lúc này được tách thành hai phần:
+• 63 văn bản pháp luật được dùng đểxây dựng chỉmục và đồthịtri thức;
+• 38 câu hỏi cùng danh sách cid liên quan được giữriêng đểđánh giá pha truy xuất
+thông tin.
+Chuyển văn bản sang định dạng đầu vào
+Trong dataset gốc, mỗi bản ghi tương ứng với một câu hỏi và chứa danh sách các văn
+bản pháp luật liên quan trong context_list. Cấu trúc này phù hợp cho bài toán đánh
+giá retrieval nhưng chưa phù hợp đểđưa trực tiếp vào GraphRAG, vì GraphRAG cần xử
+lý từng văn bản như một tài liệu độc lập.
+By AI Guru. SĐT: 0392 121 080
+Trang 8/27
+
+=== PAGE 9 ===
+Do đó, các văn bản trong context_list được tách ra, gắn lại với cid tương ứng và loại
+bỏcác văn bản trùng lặp. Sau bước này thu được 63 văn bản duy nhất, được lưu thành
+một file CSV trong đó mỗi dòng tương ứng với một tài liệu:
+id,title,text,source
+CID-62671,"CID 62671: Điều 24. Thửviệc",
+"CID: 62671 ...",
+"YuITC/Vietnamese-Legal-Documents"
+Mỗi tài liệu gồm bốn trường:
+• id: mã định danh được tạo từcid;
+• title: tiêu đềgiúp nhận diện văn bản;
+• text: nội dung pháp luật được đưa vào GraphRAG;
+• source: thông tin vềnguồn dữliệu.
+Trong đó, cột text là nội dung được GraphRAG chia thành các chunk và sửdụng trong
+quá trình xây dựng đồthị. id được giữlại đểkết quảtruy xuất sau này có thểđối chiếu
+với cid trong tập đánh giá.
+Cấu hình đọc file CSV trong settings.yaml như sau:
+input:
+type: csv
+storage:
+type: file
+base_dir: corpus
+id_column: id
+title_column: title
+text_column: text
+file_pattern: "legal_labor\\.csv$"
+Trong 38 câu hỏi dùng đểchọn corpus, project lưu 26 câu hỏi tình huống dùng cho
+benchmark minh họa tại scripts/generated_candidate_queries.jsonl:
+{"qid":"78013",
+"question":"Có được lồng ghép thỏa thuận thửviệc trong hợp đồng lao động
+không?",
+"relevant_ids":["62671","61862"]}
+Trong file này, relevant_ids chính là các document được xem là đúng đối với từng
+câu hỏi. Ngoài ra, queries/example_queries.jsonl chỉchứa ba case rút gọn đểđọc
+nhanh.
+By AI Guru. SĐT: 0392 121 080
+Trang 9/27
+
+=== PAGE 10 ===
+5.4 Cấu hình GraphRAG
+Các thiết lập chính của GraphRAG được khai báo trong file settings.yaml. Mô
+hình ngôn ngữđược gọi qua OpenRouter, còn BGE-M3 được sửdụng thông qua một
+API embedding. Bạn có thểtựtriển khai model BGE-M3 bằng FastAPI với mã nguồn
+scripts/bge_m3_api.py được cung cấp trong GitHub Repository ởcuối bài, sau đó
+cấu hình API này vào settings.yaml.
+Dùng lệnh sau đểkhởi động API embedding:
+1 python -m uvicorn scripts.bge_m3_api:app --host 0.0.0.0 --port 8000
+Khi chạy trên cùng máy với GraphRAG, base URL của dịch vụlà http://127.0.0.1:
+8000/v1. API nạp model BAAI/bge-m3 và cung cấp endpoint POST/v1/embeddings
+theo giao thức tương thích OpenAI.
+Các cấu hình khi đó gồm:
+completion_models:
+default_completion_model:
+type: litellm
+model_provider: openai
+model: deepseek/deepseek-v4-flash
+api_key: ${OPENROUTER_API_KEY}
+api_base: https://openrouter.ai/api/v1
+call_args:
+temperature: 0
+embedding_models:
+default_embedding_model:
+type: litellm
+model_provider: openai
+model: BAAI/bge-m3
+auth_method: api_key
+api_key: ${EMBEDDING_API_KEY}
+api_base: http://127.0.0.1:8000/v1
+retry:
+type: exponential_backoff
+max_retries: 5
+call_args:
+timeout: 120
+input:
+type: csv
+storage:
+type: file
+base_dir: corpus
+By AI Guru. SĐT: 0392 121 080
+Trang 10/27
+
+=== PAGE 11 ===
+file_pattern: "legal_labor\\.csv$"
+id_column: id
+title_column: title
+text_column: text
+chunking:
+type: tokens
+size: 600
+overlap: 80
+extract_graph:
+entity_types:
+- government_body
+- legal_document
+- organization
+- person
+- process
+- legal_concept
+max_gleanings: 1
+prompt: prompts/extract_graph.txt
+vector_store:
+type: lancedb
+db_uri: output/lancedb
+index_schema:
+text_unit_text:
+vector_size: 1024
+entity_description:
+vector_size: 1024
+community_full_content:
+vector_size: 1024
+embed_text:
+embedding_model_id: default_embedding_model
+batch_size: 16
+batch_max_tokens: 8192
+names:
+- text_unit_text
+- entity_description
+- community_full_content
+local_search:
+completion_model_id: default_completion_model
+embedding_model_id: default_embedding_model
+top_k_entities: 10
+top_k_relationships: 10
+basic_search:
+completion_model_id: default_completion_model
+By AI Guru. SĐT: 0392 121 080
+Trang 11/27
+
+=== PAGE 12 ===
+embedding_model_id: default_embedding_model
+k: 5
+API FastAPI ởtrên không yêu cầu xác thực, nhưng LiteLLM vẫn nhận trường api_key.
+Vì vậy, file .env có thểđặt:
+OPENROUTER_API_KEY=...
+EMBEDDING_API_KEY=unused
+Bài thực hành này sửdụng BGE-M3, có vector đầu ra 1024 chiều. Vì vậy, vector_size
+của các index trong vector_store được đặt bằng 1024. Nếu sửdụng một mô hình
+embedding khác, cần thay giá trịnày cho phù hợp với sốchiều vector của mô hình đó.
+Văn bản được chia thành các chunk có kích thước 600 token và overlap 80 token. Danh
+sách entity_types định hướng LLM tập trung vào các loại thực thểphù hợp với dữ
+liệu pháp luật.
+Trong standard indexing pipeline, GraphRAG tạo embedding cho ba loại nội dung:
+text_unit_text, entity_description và community_full_content. Các vector
+này được lưu trong LanceDB và được sửdụng trong quá trình truy xuất.
+Đối với truy vấn, Local Search được cấu hình lấy tối đa 10 thực thểvà 10 mối quan hệ,
+còn Basic Search lấy 5 đoạn văn bản có độtương đồng cao nhất.
+5.5 Lập chỉmục cho dữliệu
+Sau khi chuẩn bịcorpus và hoàn tất cấu hình, chúng ta bắt đầu quá trình indexing. Mục
+tiêu của bước này là chuyển các văn bản pháp luật ban đầu thành một đồthịtri thức và
+dữliệu phục vụcho việc truy xuất.
+Văn bản trước hết được chia thành các đoạn nhỏ, sau đó từng đoạn được phân tích đểtìm
+các thực thểvà mối quan hệ. Từnhững kết quảnày, GraphRAG mới xây dựng graph,
+phát hiện các community và tạo báo cáo cho từng community.
+Vềtổng quan, quá trình này có thểhình dung như Hình 2.
+By AI Guru. SĐT: 0392 121 080
+Trang 12/27
+
+=== PAGE 13 ===
+Document
+Chunk
+Entity và
+Relationship
+Knowledge Graph
+Community
+Community Report
+Text unit
+Entity description
+Community report
+BGE-M3
+Embedding vectors
+Hình 2: Luồng xây dựng graph và tạo embedding trong quá trình lập chỉmục
+5.5.1 Xác định thực thểvà mối quan hệ
+Trước hết, mỗi văn bản được chia thành các chunk. Các chunk này là đơn vịnội dung
+được đưa vào LLM đểtrích xuất thực thểvà mối quan hệ.
+Microsoft GraphRAG cung cấp sẵn prompt cho bước trích xuất các thành phần cho đồ
+thị. Trong bài này, prompt này được điều chỉnh đểđầu ra sửdụng tiếng Việt, đồng thời
+giữnguyên tên chính thức của các văn bản pháp luật, cơ quan và tổchức.
+Hình 3: Pipeline xây dựng đồthịtri thức.
+Bên cạnh đó, LLM cần được định hướng đểtập trung vào những loại thực thểphù hợp
+với dữliệu pháp luật. Khai báo các loại thực thểsau trong file settings.yaml:
+Danh sách entity_types không xác định trước những thực thểcụthểsẽxuất hiện trong
+đồthị. Nó chỉgiới hạn các nhóm mà LLM cần tập trung tìm kiếm, chẳng hạn cơ quan
+By AI Guru. SĐT: 0392 121 080
+Trang 13/27
+
+=== PAGE 14 ===
+nhà nước, văn bản pháp luật, tổchức, cá nhân, quy trình và khái niệm pháp lý.
+Với mỗi thực thểđược phát hiện, LLM trảvềba thông tin chính:
+• Tên thực thể;
+• Loại thực thể;
+• Mô tảvềthực thểdựa trên nội dung của đoạn văn bản.
+Ví dụ, một đoạn văn vềĐiều 24 của Bộluật Lao động có thểđềcập đến “người lao động”,
+“người sửdụng lao động”, “thửviệc” và “hợp đồng lao động”. Từnội dung này, LLM
+có thểnhận diện các đối tượng và khái niệm phù hợp đểtạo thành các thực thểtrong đồ
+thị.
+Sau khi xác định các thực thể, LLM tiếp tục xem xét mối liên hệgiữa chúng. Nếu hai
+thực thểcó quan hệrõ ràng trong nội dung, mô hình tạo một relationship gồm thực thể
+nguồn, thực thểđích, phần mô tảmối quan hệvà mức độliên hệgiữa hai thực thể.
+Chẳng hạn, nếu một điều luật dẫn chiếu đến một điều luật khác, LLM có thểnhận diện
+hai điều luật thành hai thực thểvà tạo một mối quan hệmô tảviệc dẫn chiếu giữa chúng.
+Sau khi các chunk được xửlý, GraphRAG gộp các kết quảtrích xuất đểhình thành đồ
+thịchung. Nếu cùng một thực thểxuất hiện ởnhiều chunk với cùng tên và loại, các lần
+xuất hiện đó được gộp thành một thực thểduy nhất. Tương tự, các mối quan hệcó cùng
+thực thểnguồn và thực thểđích cũng được gộp lại.
+Do một thực thểhoặc mối quan hệcó thểđược mô tảkhác nhau ởnhiều chunk,
+GraphRAG tiếp tục sửdụng LLM đểtổng hợp các mô tảnày thành một mô tảchung.
+Kết quảcuối cùng là một danh sách thực thểvà mối quan hệnhất quán hơn trên toàn
+corpus, trong đó các thực thểtrởthành các node và các mối quan hệtrởthành các cạnh
+của đồthị.
+Cảnh báo:
+Thực thểvà mối quan hệtrong graph là kết quảdo LLM tạo ra, không phải dữliệu
+đã được xác minh. Mô hình có thểsinh thực thểquá chung chung hoặc không có ý
+nghĩa, tách cùng một đối tượng thành nhiều thực thể, gộp nhầm các đối tượng khác
+nhau hoặc tạo quan hệchỉvì hai thực thểcùng xuất hiện trong một đoạn văn bản.
+Một relationship có mô tảhợp lý vềmặt ngôn ngữcũng chưa chắc được nội dung
+nguồn hỗtrợ. Hãy kiểm chứng và chuẩn hóa đồthịtri thức trước khi đưa vào sử
+dụng.
+By AI Guru. SĐT: 0392 121 080
+Trang 14/27
+
+=== PAGE 15 ===
+5.5.2 Tạo Community từđồthịtri thức
+Sau khi đã có đồthịtri thức, Microsoft GraphRAG tiếp tục phân chia đồthịthành
+các nhóm thực thểcó liên kết chặt chẽvới nhau. Mỗi nhóm như vậy được gọi là một
+community.
+Microsoft GraphRAG sửdụng thuật toán Hierarchical Leiden đểphát hiện community
+trực tiếp từcấu trúc của graph. Leiden xem xét cách các node kết nối với nhau và tìm
+cách phân chúng thành các nhóm sao cho các node trong cùng một nhóm có liên kết chặt
+chẽhơn so với các node ởnhững nhóm khác.
+Quá trình này tạo ra một hệthống community theo nhiều cấp. Một community lớn có
+thểchứa nhiều community nhỏhơn, nhờđó cùng một graph có thểđược quan sát ởcác
+mức độchi tiết khác nhau.
+Community con A
+Community con B
+Community cha
+Hình 4: Minh họa cấu trúc community phân cấp trong knowledge graph
+Trong Hình 4, các node trong mỗi nhóm có nhiều liên kết với nhau, trong khi sốliên kết
+giữa hai nhóm ít hơn. Leiden sửdụng cấu trúc của toàn bộgraph đểxác định cách phân
+nhóm phù hợp, thay vì dựa vào nhãn chủđềcó sẵn trong tài liệu.
+Vì vậy, community không nhất thiết tương ứng với một document, một chương hay một
+chủđềđã được định nghĩa trước. Các thực thểnằm ởnhiều văn bản khác nhau vẫn có
+thểthuộc cùng một community nếu chúng được kết nối với nhau trong graph.
+Ngoài Leiden, bạn có thểtham khảo một sốthuật toán phát hiện community phổbiến
+khác như Louvain, Infomap, Label Propagation và Girvan–Newman.
+Lưu ý:
+Bạn có thểtìm hiểu chi tiết hơn vềcách Microsoft GraphRAG tạo community tại
+GraphRAG Indexing Dataflow.
+Thuật toán Leiden được trình bày chi tiết trong bài báo From Louvain to Leiden:
+guaranteeing well-connected communities.
+By AI Guru. SĐT: 0392 121 080
+Trang 15/27
+
+=== PAGE 16 ===
+5.5.3 Community report được tạo như thếnào?
+Sau khi các community được xác định, pipeline gọi LLM ởgiai đoạn tạo báo cáo.
+Với mỗi community, GraphRAG tập hợp các thực thể, mối quan hệvà nội dung liên quan
+rồi yêu cầu LLM viết một bản tổng hợp. Kết quảnày được gọi là community report.
+Có thểhiểu sựkhác nhau như sau:
+• Community cho biết một nhóm thông tin nào đang liên kết với nhau trong graph;
+• Community report diễn giải và tổng hợp nội dung của nhóm thông tin đó thành
+văn bản.
+Các community report đặc biệt quan trọng đối với Global Search. Thay vì phải đọc lại
+từng chunk riêng lẻ, Global Search có thểsửdụng các báo cáo này đểtổng hợp thông tin
+từnhiều khu vực của graph.
+5.5.4 Thực hiện chạy bước lập chỉmục
+Ta không cần tựxây dựng lại pipeline lập chỉmục từđầu. Microsoft GraphRAG đã
+cung cấp sẵn standard indexing pipeline, bao gồm các workflow như chia văn bản thành
+chunk, trích xuất thực thểvà mối quan hệ, xây dựng đồthị, phát hiện community, tạo
+community report và tạo embedding.
+Ta tận dụng trực tiếp pipeline này thông qua PipelineFactory:
+from graphrag.config.load_config import load_config
+from graphrag.index.run.run_pipeline import run_pipeline
+from graphrag.index.workflows.factory import PipelineFactory
+async def build(root):
+config = load_config(root_dir=root)
+# Lấy standard indexing pipeline của Microsoft GraphRAG
+pipeline = PipelineFactory.create_pipeline(
+config,
+"standard",
+)
+async for result in run_pipeline(pipeline, config):
+if result.error:
+raise result.error
+Dòng
+By AI Guru. SĐT: 0392 121 080
+Trang 16/27
+
+=== PAGE 17 ===
+PipelineFactory.create_pipeline(config, "standard")
+là phần quan trọng nhất. Nó tạo pipeline chuẩn đã được Microsoft GraphRAG định nghĩa
+sẵn. Vì vậy, các bước trích xuất entity và relationship, tạo community, tạo community
+report và generate_text_embeddings đều do GraphRAG thực hiện. Runner không
+xóa hay thay thếworkflow embedding; điểm tùy chỉnh nằm trong settings.yaml, nơi
+embedding model được trỏtới API BGE-M3.
+Chạy quá trình lập chỉmục bằng lệnh:
+1 python scripts/run_index.py .
+Nếu quá trình bịgián đoạn, có thểchạy lại cùng lệnh. GraphRAG sửdụng cache đểtái
+sửdụng những kết quảđã hoàn thành, nhờđó hạn chếviệc gọi lại LLM cho những phần
+không thay đổi.
+Nếu các bảng Parquet đã tồn tại và chỉcần chạy lại workflow embedding, bạn có thể
+dùng:
+1 python scripts/run_index.py . \
+2
+--workflow generate_text_embeddings
+5.5.5 Kết quảlập chỉmục
+Sau khi quá trình lập chỉmục hoàn tất, 63 văn bản đầu vào được chia thành 68 text unit.
+Từcác đơn vịnội dung này, GraphRAG trích xuất 508 thực thểvà 1.043 mối quan hệđể
+hình thành đồthịtri thức. Đồthịsau đó được phân chia thành 37 community, tương ứng
+với 37 community report.
+Kết quảcủa lần chạy sửdụng trong bài thực hành được tóm tắt trong Bảng 3.
+Thành phần
+Sốlượng
+Văn bản
+63
+Text unit
+68
+Thực thể
+508
+Mối quan hệ
+1.043
+Community
+37
+Community report
+37
+Bảng 3: Kết quảlập chỉmục của bài thực hành
+Các con sốtrên cho phép kiểm tra nhanh toàn bộchuỗi xửlý đã diễn ra như mong đợi
+vềvăn bản được phân đoạn, thực thểvà mối quan hệđược trích xuất, đồthịđược hình
+thành và các community cùng community report đã được tạo.
+By AI Guru. SĐT: 0392 121 080
+Trang 17/27
+
+=== PAGE 18 ===
+Các kết quảnày được lưu trong thư mục output/. Những file chính cần quan tâm gồm:
+1 output/
+2
+|-- documents.parquet
+3
+|-- text_units.parquet
+4
+|-- entities.parquet
+5
+|-- relationships.parquet
+6
+|-- communities.parquet
+7
+|-- community_reports.parquet
+8
+`-- stats.json
+Các bảng Parquet tương ứng với những thành phần đã được tạo trong quá trình lập chỉ
+mục. text_units.parquet lưu các đoạn văn bản sau khi phân đoạn; entities.parqu
+et và relationships.parquet lưu các nút và cạnh của đồthị; communities.parquet
+và community_reports.parquet lưu kết quảphân nhóm và nội dung tổng hợp của
+từng community.
+Lưu ý:
+LLM được sửdụng đểtrích xuất thực thể, mối quan hệvà tạo community report. Do
+đó, sốlượng thực thể, mối quan hệvà community có thểthay đổi giữa các lần chạy.
+Các giá trịtrong Bảng 3 là kết quảcủa lần chạy được sửdụng trong bài thực hành,
+không phải các giá trịmà mọi lần chạy đều phải tái tạo chính xác.
+5.6 Truy vấn với Local Search và Global Search
+Sau khi indexing hoàn tất, GraphRAG có thểsửdụng dữliệu đã tạo đểxây dựng ngữcảnh
+trảlời câu hỏi. Trong bước này, chúng ta thửhai phương thức truy vấn của Microsoft
+GraphRAG là Local Search và Global Search.
+5.6.1 Local Search
+Local Search bắt đầu bằng việc tìm những entity có nội dung liên quan đến câu hỏi. Từ
+các entity này, GraphRAG tiếp tục khai thác vùng lân cận trong graph, bao gồm các
+relationship, entity liên quan, chunk nguồn và những thông tin khác gắn với chúng.
+Các dữliệu thu được được chọn lọc đểtạo thành context, sau đó context cùng câu hỏi
+được đưa vào LLM đểsinh câu trảlời.
+Ví dụ, với câu hỏi:
+“Có được ghi thỏa thuận thửviệc trong hợp đồng lao động không?”
+GraphRAG có thểtìm các entity liên quan đến “thửviệc” và “hợp đồng lao động”, sau
+đó lấy thêm các relationship và chunk nguồn xung quanh các entity này đểbổsung căn
+By AI Guru. SĐT: 0392 121 080
+Trang 18/27
+
+=== PAGE 19 ===
+cứcho câu trảlời.
+Chạy Local Search bằng lệnh:
+1 graphrag query \
+2
+"Có được ghi thỏa thuận thửviệc trong hợp đồng lao động không?" \
+3
+--root . \
+4
+--method local
+Local Search phù hợp với các câu hỏi tập trung vào một đối tượng, khái niệm, quy định
+hoặc mối quan hệcụthểtrong graph.
+5.6.2 Global Search
+Global Search không bắt đầu từmột entity cụthể.
+Phương thức này sửdụng các
+community report ởcấp community được chọn đểtổng hợp thông tin trên phạm vi rộng
+hơn của corpus. Khác với Local Search, standard Global Search không cần bắt đầu bằng
+phép tìm entity gần nhất trong vector store.
+Mỗi community report đã tóm tắt một vùng của knowledge graph. Khi nhận câu hỏi,
+GraphRAG xửlý nhiều report theo cơ chếmap–reduce. Trong đó, ởbước map, từng
+nhóm community report cùng với câu hỏi được đưa vào LLM đểrút ra các ý có liên quan
+và đánh giá mức độquan trọng của chúng. Các ý quan trọng từnhiều lượt map sau đó
+được gom lại thành một context mới. Ởbước reduce, context này được đưa vào LLM
+một lần nữa đểtổng hợp thành câu trảlời cuối cùng.
+Ví dụ, với câu hỏi:
+“Các nhóm nghĩa vụchính của doanh nghiệp trong quan hệlao động là gì?”
+thông tin cần thiết có thểnằm ởnhiều community khác nhau, chẳng hạn các nhóm liên
+quan đến hợp đồng lao động, tiền lương, bảo hiểm xã hội hoặc quyền và nghĩa vụcủa
+người sửdụng lao động. Global Search có thểtổng hợp các report của những community
+này thay vì chỉmởrộng từmột entity ban đầu.
+Chạy Global Search bằng lệnh:
+1 graphrag query \
+2
+"Các nhóm nghĩa vụchính của doanh nghiệp trong quan hệlao động là gì?" \
+3
+--root . \
+4
+--method global \
+5
+--community-level 0 \
+6
+--response-type "List of 3-5 points with source names"
+Tham số--community-level xác định cấp community được sửdụng đểlấy các report,
+còn --response-type quy định dạng câu trảlời mong muốn.
+By AI Guru. SĐT: 0392 121 080
+Trang 19/27
+
+=== PAGE 20 ===
+Global Search phù hợp với các câu hỏi cần tổng hợp thông tin từnhiều phần khác nhau
+của corpus, thay vì tập trung vào một vùng nhỏquanh một entity cụthể.
+6. Ví dụkhi GraphRAG có lợi thế
+6.1 Case 1: Chữký điện tửvà hợp đồng gửi qua mạng
+Xét câu hỏi:
+Ảnh chữký của giám đốc trên bảng lương và hợp đồng gửi qua mạng có giá trị
+như chữký tay không?
+Đểtrảlời câu hỏi này, hệthống cần tìm được hai nhóm thông tin khác nhau:
+• quy định vềgiá trịpháp lý của hợp đồng được gửi dưới dạng thông điệp dữliệu;
+• điều kiện đểchữký điện tửđược xem là hợp lệ.
+Với dense retrieval, các kết quảđầu tiên chứa quy định vềhợp đồng được gửi qua phương
+tiện điện tử, nhưng chưa lấy được đầy đủcác điều kiện liên quan đến việc xác thực chữ
+ký. Vì vậy, ngữcảnh cung cấp cho mô hình vẫn thiếu một phần căn cứcần thiết đểtrả
+lời câu hỏi.
+Global Search có thểtổng hợp thông tin từnhiều cộng đồng trong đồthịvà đưa cảhai
+nhóm quy định trên vào cùng một ngữcảnh. Nhờđó, câu trảlời không chỉxác định rằng
+hợp đồng điện tửcó thểcó giá trịpháp lý, mà còn chỉra rằng giá trịcủa chữký còn phụ
+thuộc vào các điều kiện xác thực tương ứng.
+Trường hợp này minh họa lợi ích của GraphRAG khi câu hỏi cần kết hợp nhiều mảnh
+thông tin có liên quan nhưng nằm ởcác phần khác nhau của corpus.
+By AI Guru. SĐT: 0392 121 080
+Trang 20/27
+
+=== PAGE 21 ===
+nh ch  ký trên b ng l
+ng và h p 
+ng g i qua m ng
+có giá tr  nh  ch  ký tay không?
+EVIDENCE C N CÓ
+DENSE TOP-5
+GRAPH RAG GLOBAL SEARCH
+Giá tr  h p 
+ng
+i n t
+CÓ - CID 62739
+Thông i p d  li u có giá tr
+nh  h p 
+ng b ng v n b n
+CÓ - REPORT 15
+Thông i p d  li u có giá tr
+t
+ng 
+ng v n b n
+i u ki n xác th c
+ch  ký
+THI U - CID 175208 ngoài top-5
+Không bi t nh scan có áp ng
+yêu c u ch  ký i n t  hay không
+CÓ - REPORTS 15 + 14
+Xác nh n ng
+i ký, s  ch p thu n
+và i u ki n an toàn ch  ký
+Liên k t hai
+quy 
+nh
+KHÔNG
+Context ch  có quy 
+nh v
+hình th c h p 
+ng
+CÓ
+N i giá tr  h p 
+ng i n t
+v i yêu c u xác th c ch  ký
+TÁC 
+NG LÊN
+CÂU TR  L
+I
+KHÔNG 
+ C N C
+Không th  k t lu n nh scan
+có giá tr  nh  ch  ký tay
+TR  L
+I 
+C CÓ 
+I U KI N
+nh scan không t  
+ng h p l ;
+ph i áp ng yêu c u xác th c
+GraphRAG b  sung m nh evidence quy t 
+nh và làm thay 
+i kh  n ng tr  l i.
+Hình 5: GraphRAG kết hợp các bằng chứng vềhợp đồng điện tửvà điều kiện xác thực chữký.
+6.2 Case 2: Thửviệc, BHXH và công đoàn
+Xét câu hỏi:
+Người thửviệc theo thỏa thuận riêng, chưa ký hợp đồng lao động chính thức,
+có phải đóng BHXH và có quyền vào công đoàn không?
+Câu hỏi này liên quan đến ba nhóm thông tin khác nhau:
+• quy định vềthỏa thuận thửviệc;
+• điều kiện thuộc đối tượng tham gia BHXH bắt buộc;
+• quyền gia nhập công đoàn của người lao động.
+Với dense retrieval, hệthống tìm được các văn bản liên quan đến thửviệc và quyền gia
+nhập công đoàn, nhưng chưa lấy được đầy đủquy định xác định trường hợp nào thuộc
+đối tượng tham gia BHXH bắt buộc. Vì vậy, nếu chỉdựa trên các kết quảnày, mô hình có
+thểsuy rộng từnghĩa vụBHXH nói chung và đưa ra kết luận chưa chính xác cho trường
+hợp thửviệc.
+Global Search có thểtổng hợp thông tin từcác cộng đồng khác nhau trong đồthị, qua đó
+đặt quy định vềthửviệc, điều kiện tham gia BHXH và quyền công đoàn trong cùng một
+By AI Guru. SĐT: 0392 121 080
+Trang 21/27
+
+=== PAGE 22 ===
+ngữcảnh. Nhờđó, hệthống có thểphân biệt rằng nghĩa vụBHXH còn phụthuộc vào
+loại và thời hạn của quan hệhợp đồng, trong khi quyền gia nhập công đoàn được xem
+xét theo một căn cứkhác.
+Trường hợp này cho thấy GraphRAG có lợi thếkhi một câu hỏi gồm nhiều vếvà mỗi vế
+cần được đối chiếu với một nhóm quy định khác nhau.
+Th a thu n th  vi c riêng có ph i óng BHXH
+và ng
+i th  vi c có quy n vào công oàn không?
+EVIDENCE C N CÓ
+DENSE TOP-5
+GRAPH RAG GLOBAL SEARCH
+Th a thu n
+th  vi c
+CÓ - CID 62671
+Có quy 
+nh v  th a thu n
+th  vi c riêng
+CÓ - REPORT 1
+Nh n di n th a thu n
+th  vi c riêng
+Ph m vi BHXH
+b t bu c
+THI U - CID 34426 ngoài top-5
+Ch  có ngh a v  BHXH chung,
+không có i u ki n v  h p 
+ng
+CÓ - REPORTS 5 + 16
+H L  t  
+ 01 tháng là c n c
+xác 
+nh ph m vi BHXH b t bu c
+Quy n gia nh p
+công oàn
+CÓ - CID 71663
+Ng
+i làm công h
+ng l
+ng
+có quy n gia nh p công oàn
+CÓ - REPORTS 1 + 5
+Quy n gia nh p t  ch c
+i di n ng
+i lao 
+ng
+TÁC 
+NG LÊN
+CÂU TR  L
+I
+SUY R
+NG SAI
+Cho r ng th a thu n th  vi c riêng
+luôn ph i óng BHXH
+TÁCH 
+C HAI V
+BHXH ph  thu c i u ki n h p 
+ng;
+v n có quy n công oàn
+GraphRAG b  sung i u ki n phân lo i BHXH thay vì suy t  ngh a v  chung.
+Hình 6: GraphRAG kết hợp các nhóm thông tin vềthửviệc, BHXH và quyền gia nhập công đoàn.
+6.3 Case 3: Hợp đồng mang tên “cộng tác viên”
+Xét câu hỏi:
+Gọi giấy tờlà hợp đồng cộng tác viên nhưng vẫn trảlương và quản lý hằng
+ngày có làm mất nghĩa vụđóng BHXH không?
+Đểtrảlời câu hỏi này, hệthống cần thực hiện hai bước. Trước hết phải xác định bản chất
+của quan hệgiữa hai bên dựa trên các dấu hiệu như trảlương và sựquản lý trong quá
+trình làm việc. Sau đó mới đối chiếu quan hệđó với các điều kiện tham gia BHXH bắt
+buộc.
+Dense retrieval tìm được quy định giúp xác định bản chất của quan hệlao động, nhưng
+chưa lấy được đầy đủcăn cứvềphạm vi tham gia BHXH. Vì vậy, câu trảlời có thểđi
+đúng hướng nhưng vẫn thiếu một phần căn cứđểnối từviệc xác định quan hệlao động
+đến nghĩa vụBHXH.
+By AI Guru. SĐT: 0392 121 080
+Trang 22/27
+
+=== PAGE 23 ===
+Global Search có thểkết hợp hai nhóm thông tin này trong cùng một ngữcảnh: một
+nhóm dùng đểxác định bản chất quan hệlao động và một nhóm quy định vềđối tượng
+tham gia BHXH. Đồng thời, kết quảcũng cho thấy corpus không đềcập trực tiếp đến
+tên gọi “hợp đồng cộng tác viên”, nên không thểchỉdựa vào tên của giấy tờđểđưa ra
+kết luận.
+Trường hợp này minh họa khảnăng của GraphRAG trong việc nối các bước suy luận
+liên tiếp khi căn cứcần thiết nằm ởnhững phần khác nhau của corpus.
+Tên h p 
+ng c ng tác viên  có làm m t ngh a v  BHXH
+khi v n tr  l
+ng và qu n lý h ng ngày không?
+EVIDENCE C N CÓ
+DENSE TOP-5
+GRAPH RAG GLOBAL SEARCH
+B n ch t quan h
+lao 
+ng
+CÓ - CID 62742
+Tr  l
+ng và qu n lý v n có th
+t o thành quan h  lao 
+ng
+CÓ - REPORT 1
+Tr  l
+ng và qu n lý là d u hi u
+c t lõi c a quan h  lao 
+ng
+Ph m vi BHXH
+b t bu c
+THI U - CID 34426 ngoài top-5
+Không có i u ki n v  lo i
+và th i h n h p 
+ng
+CÓ - REPORT 5
+H L  t  
+ 01 tháng thu c
+ph m vi BHXH b t bu c
+Gi i h n c a
+corpus
+KHÔNG NÊU
+Câu tr  l i i th ng t i
+k t lu n v  ngh a v
+CÓ NÊU
+Corpus không 
+ c p tr c ti p
+tên h p 
+ng c ng tác viên
+TÁC 
+NG LÊN
+CÂU TR  L
+I
+K T LU N 
+ÚNG, C N C
+ CH
+A 
+Tên g i không quy t 
+nh
+b n ch t quan h
+K T LU N CÓ 
+I U KI N
+Ki m tra b n ch t và th i h n;
+không ch  nhìn tên gi y t
+GraphRAG t ng 
+ 
+y 
+ và nêu gi i h n corpus; không 
+o ng
+c k t lu n.
+Hình 7: GraphRAG kết hợp thông tin vềbản chất quan hệlao động và điều kiện tham gia BHXH.
+7. Đánh giá khảnăng truy xuất
+Phần này đánh giá ảnh hưởng của thông tin từđồthịđối với khảnăng truy xuất văn bản.
+Hai phương pháp được so sánh gồm:
+• Dense: truy xuất trực tiếp trên toàn bộtập văn bản bằng độtương đồng giữa vector
+biểu diễn của câu hỏi và văn bản;
+• Graph + RRF: bổsung một nhánh truy xuất dựa trên community của GraphRAG,
+sau đó hợp nhất kết quảcủa hai nhánh bằng Reciprocal Rank Fusion (RRF).
+Tập đánh giá gồm 26 câu hỏi tình huống. Các câu hỏi được xây dựng sau khi khảo sát
+By AI Guru. SĐT: 0392 121 080
+Trang 23/27
+
+=== PAGE 24 ===
+tập văn bản, vì vậy kết quảchỉđược sửdụng đểphân tích hai phương pháp truy xuất
+trong phạm vi bài thực hành, không được xem là kết quảtrên một benchmark độc lập.
+7.1 Phương pháp truy xuất
+Dense
+Với mỗi câu hỏi, BGE-M3 tạo vector biểu diễn cho câu hỏi và so sánh với vector của 63
+văn bản trong tập dữliệu. Các vector được chuẩn hóa L2, do đó có thểsửdụng tích vô
+hướng đểtính cosine similarity.
+Các văn bản được sắp xếp theo độtương đồng giảm dần và lấy 10 kết quảcó điểm cao
+nhất.
+Graph + RRF
+Phương pháp Graph + RRF sửdụng các community được tạo trong quá trình lập chỉmục
+đểbổsung thêm các văn bản liên quan. Với mỗi câu hỏi, quá trình truy xuất gồm các
+bước:
+1. So sánh vector của câu hỏi với vector của các community report và chọn report có
+độtương đồng cao nhất;
+2. Xác định community tương ứng với report được chọn, sau đó lấy các văn bản đóng
+góp nội dung cho community này;
+3. Xếp hạng các văn bản trong community bằng độtương đồng với câu hỏi và giữtối
+đa 10 kết quả;
+4. Hợp nhất danh sách này với 10 kết quảcủa Dense bằng weighted Reciprocal Rank
+Fusion.
+Entity và relationship không được truy xuất trực tiếp trong phương pháp này. Vai trò
+của chúng được thểhiện gián tiếp thông qua các community được hình thành từcấu trúc
+entity–relationship của đồthị.
+RRF hợp nhất các danh sách dựa trên thứhạng thay vì so sánh trực tiếp điểm của hai
+phương pháp. Với một văn bản đứng ởvịtrí 𝑟trong một danh sách, phần điểm mà danh
+sách đó đóng góp được tính theo:
+𝑤
+𝑘+ 𝑟,
+trong đó 𝑤là trọng sốcủa nhánh truy xuất và 𝑘là hằng sốlàm giảm mức chênh lệch giữa
+các vịtrí xếp hạng. Nếu một văn bản xuất hiện ởcảhai nhánh, hệthống nhận diện theo
+By AI Guru. SĐT: 0392 121 080
+Trang 24/27
+
+=== PAGE 25 ===
+cùng cid, chỉgiữmột bản và cộng điểm từhai thứhạng.
+Ởđây, 𝑘được đặt bằng 60, là giá trịthường được sửdụng với RRF. Trọng sốcủa Dense
+được đặt bằng 1,0, còn nhánh community được đặt bằng 0,5. Việc giảm trọng sốcủa
+nhánh community nhằm giữDense là nguồn xếp hạng chính, trong khi thông tin từgraph
+đóng vai trò bổsung các văn bản có thểbịbỏsót.
+Tham số
+Giá trị
+Sốkết quảtừDense
+10
+Sốcommunity report được chọn
+1
+Sốvăn bản lấy từcommunity
+Tối đa 10
+Hằng sốRRF 𝑘
+60
+Trọng sốDense
+1,0
+Trọng sốnhánh community
+0,5
+Độsâu đánh giá
+10
+Bảng 4: Cấu hình của phép đánh giá truy xuất
+7.2 Thực hiện đánh giá
+Mã đánh giá được đặt tại scripts/evaluate_retrieval.py. Bạn có thểchạy bằng
+lệnh:
+1 python scripts/evaluate_retrieval.py . \
+2
+--queries scripts/generated_candidate_queries.jsonl \
+3
+--prefix generated
+Kết quảđược lưu trong thư mục evaluation/:
+• generated_metrics.json: các chỉsốtrung bình và độtrễ;
+• generated_per_query.csv: kết quảchi tiết của từng câu hỏi;
+• generated_graph_wins.json: các câu hỏi mà Graph + RRF đạt Recall@5 cao
+hơn Dense.
+7.3 Chỉsốđánh giá
+Ba chỉsốđược sửdụng:
+• Recall@k: tỷlệvăn bản liên quan được tìm thấy trong 𝑘kết quảđầu tiên;
+• MRR@10: phản ánh vịtrí của văn bản liên quan đầu tiên trong 10 kết quảđầu. Văn
+bản liên quan xuất hiện càng sớm thì giá trịMRR càng cao;
+• nDCG@10: đánh giá chất lượng thứhạng của các văn bản liên quan trong 10 kết
+quảđầu.
+By AI Guru. SĐT: 0392 121 080
+Trang 25/27
+
+=== PAGE 26 ===
+7.4 Kết quả
+Phương pháp
+Recall@1
+Recall@5
+Recall@10
+MRR@10
+nDCG@10
+Dense
+0,3205
+0,7532
+0,9135
+0,8333
+0,7804
+Graph + RRF
+0,2949
+0,8205
+0,9135
+0,7821
+0,7650
+Bảng 5: Kết quảtruy xuất trung bình trên 26 câu hỏi tình huống
+Graph + RRF đạt Recall@5 là 0,8205, cao hơn mức 0,7532 của Dense. Kết quảcho thấy
+việc bổsung văn bản từcommunity giúp tìm được nhiều văn bản liên quan hơn trong
+năm kết quảđầu tiên.
+Tuy nhiên, Dense đạt Recall@1, MRR@10 và nDCG@10 cao hơn. Trong phép thửnày,
+Graph + RRF cải thiện độbao phủởtop-5 nhưng chưa cải thiện chất lượng xếp hạng
+tổng thể.
+8. Tổng kết
+Trong bài viết này, chúng ta đã xây dựng một pipeline Microsoft GraphRAG hoàn chỉnh
+trên 63 văn bản pháp luật lao động tiếng Việt. Từcorpus ban đầu, hệthống đã xửlý văn
+bản, tạo đồthịtri thức và các thành phần liên quan đểsửdụng các dữliệu này trong quá
+trình truy xuất.
+Vì entity, relationship và community report chịu ảnh hưởng trực tiếp từoutput của LLM,
+đừng vội tin tưởng graph ngay sau khi lập chỉmục xong. Hãy dành thời gian mởvài
+thực thể, vài quan hệra xem và đối chiếu với văn bản gốc trước khi đểhệthống trảlời.
+Nếu áp dụng lên một tập văn bản lớn hơn nhiều so với dữliệu trong bài này, bạn nên thử
+nghiệm lại trên chính dữliệu của bạn, vì lợi ích của GraphRAG thường chỉrõ ràng khi
+corpus đủlớn và đủphức tạp.
+Toàn bộmã nguồn của bài viết này được cung cấp tại GitHub Repository:
+https://github.com/Hoanghung0603/RAG_Advanced_GraphRAG.git
+Nguồn tham khảo
+1. Microsoft GraphRAG, Getting Started: https://microsoft.github.io/graphrag/g
+et_started/
+2. Microsoft GraphRAG, CLI Reference: https://microsoft.github.io/graphrag/c
+li/
+By AI Guru. SĐT: 0392 121 080
+Trang 26/27
+
+=== PAGE 27 ===
+3. Microsoft GraphRAG, Detailed Configuration: https://microsoft.github.io/grap
+hrag/config/yaml/
+4. Microsoft GraphRAG, Indexing Methods: https://microsoft.github.io/graphrag
+/index/methods/
+5. Microsoft GraphRAG, Input Data: https://microsoft.github.io/graphrag/index
+/inputs/
+6. Microsoft GraphRAG, Query Overview: https://microsoft.github.io/graphrag
+/query/overview/
+7. Microsoft GraphRAG, Global Search: https://microsoft.github.io/graphrag/q
+uery/global_search/
+8. Microsoft GraphRAG source repository: https://github.com/microsoft/graphrag
+9. YuITC, Vietnamese-Legal-Documents dataset: https://huggingface.co/dataset
+s/YuITC/Vietnamese-Legal-Documents
+By AI Guru. SĐT: 0392 121 080
+Trang 27/27

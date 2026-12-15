@@ -1,0 +1,21 @@
+# TÓM TẮT CHI TIẾT wikicrop_extracted_kg.json
+Tổng số nút (nodes): 470
+Tổng số quan hệ (relationships): 852
+
+## Phân bố nhãn Nút:
+- GiongCay: 273 (ví dụ: Bưởi Da xanh, Bưởi Luận Văn, Bưởi Lông Cổ cò, Bưởi Năm Roi, Chuối ngự, Chuối tiêu, Chuối tá quạ, Chuối xiêm (chuối xứ))
+- SauBenh: 62 (ví dụ: Sâu đục thân, Rầy nâu, Bệnh đạo ôn, Sâu cuốn lá, Bệnh bạc lá, Nhện đỏ, Bệnh thối rễ, Bệnh cao)
+- LoaiCay: 54 (ví dụ: Bưởi, Citrus maxima, Chuối, Chôm chôm, Nephelium lappaceum, Dưa hấu, Citrullus lanatus, Dừa)
+- ThuocBVTV: 33 (ví dụ: BVTV khác nhau, hóa học có độc tính cao, vào gốc, gốc đồng, sát trùng theo khuyến cáo, sử dụng, trừ sâu, bệnh nên phun lúc sáng sớm)
+- DiaDanh: 30 (ví dụ: Bến Tre, Việt Nam, Thanh Hóa, Việt Nam, Tiền Giang, Việt Nam, Hậu Giang, Việt Nam, Làng Đại Hoàng, xã Nam Lý, tỉnh Ninh Bình, Thái Lan, Indonesia, Việt Nam)
+- HoThucVat: 17 (ví dụ: Rutaceae, Musaceae, Sapindaceae, Cucurbitaceae, Arecaceae, Convolvulaceae, Solanaceae, Poaceae)
+- TacGiaDonVi: 1 (ví dụ: Hồ Quang Cua và cộng sự)
+
+## Phân bố loại Quan hệ:
+- THUOC_LOAI: 262
+- CO_XUAT_XU_TU: 249
+- BI_TAN_CONG_BOI: 185
+- KHANG_TOT_VOI: 88
+- DIEU_TRI_BANG: 41
+- THUOC_HO: 26
+- DUOC_CHON_TAO_BOI: 1

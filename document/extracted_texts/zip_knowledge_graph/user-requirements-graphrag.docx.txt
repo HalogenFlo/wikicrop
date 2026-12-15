@@ -1,0 +1,70 @@
+DỰ ÁN XÂY DỰNG ĐỒ THỊ TRI THỨC VÀ CHATBOT KHUYẾN NÔNG
+TÀI LIỆU YÊU CẦU NGƯỜI DÙNG & ĐẶC TẢ HỆ THỐNG
+(USER REQUIREMENTS DOCUMENT - URD)
+Hệ thống Tra cứu Tri thức Nông nghiệp Thông minh & Dẫn chứng Mốc thời gian Video YouTube (Temporal GraphRAG)
+[Heading 1] 1. MỤC TIÊU VÀ PHẠM VI DỰ ÁN
+1.1. Bối cảnh dự án:
+Hiện nay, các chương trình khuyến nông và hướng dẫn kỹ thuật trồng trọt được chia sẻ rất phong phú trên nền tảng YouTube dưới dạng video bài giảng, đoạn tư vấn của chuyên gia. Tuy nhiên, nguồn tri thức này tồn tại ở dạng dữ liệu phi cấu trúc (lời thoại/kịch bản), khiến việc tra cứu cụ thể gặp nhiều khó khăn. Các hệ thống tra cứu văn bản thông thường (Vector RAG) thường chỉ tìm kiếm theo độ tương đồng từ khóa, dễ dẫn đến hiện tượng 'ảo giác' (hallucination) và không chỉ ra được chính xác mốc thời gian chuyên gia giảng giải trong video.
+1.2. Mục tiêu hệ thống:
+Hệ thống GraphRAG Khuyến nông được phát triển nhằm mục đích tự động số hóa toàn bộ kênh/playlist video YouTube khuyến nông thành một Đồ thị Tri thức (Knowledge Graph) tập trung lưu trữ trên CSDL Neo4j. Hệ thống cho phép bà con nông dân và cán bộ kỹ thuật đặt câu hỏi bằng ngôn ngữ tự nhiên tiếng Việt, nhận về câu trả lời chính xác, chuẩn hóa và đính kèm trình phát video YouTube nhảy chính xác đến mốc giây (timestamp) chứa bằng chứng tư vấn.
+1.3. Phạm vi ứng dụng (Scope of Work):
+• Cào tự động kịch bản toàn bộ Playlist YouTube khuyến nông và chia nhỏ thành các đoạn văn bản gắn mốc thời gian 45 giây.
+• Trích xuất thực thể nông nghiệp (Cây trồng, Sâu bệnh, Thuốc BVTV, Triệu chứng, Kỹ thuật) và mối quan hệ theo Ontology chuẩn.
+• Chuẩn hóa và gộp nốt trùng lặp/đồng nghĩa 2 tầng bằng thuật toán APOC và Từ điển nông nghiệp tùy chỉnh.
+• Cung cấp giao diện Chatbot thông minh (Streamlit) hỗ trợ dịch câu hỏi thành Cypher query và nhúng trực tiếp Trình phát Video YouTube.
+• Cung cấp Bảng điều khiển Đánh giá (Dashboard) đo lường chất lượng câu trả lời bằng bộ chỉ số Ragas.
+[Heading 1] 2. TỔNG QUAN KIẾN TRÚC VÀ LUỒNG XỬ LÝ DỮ LIỆU
+Hệ thống được thiết kế theo mô hình 3 tầng xử lý nối tiếp (3-Tier Pipeline), đảm bảo dữ liệu từ kịch bản thô được số hóa thành đồ thị tri thức và phục vụ tra cứu thời gian thực:
+[Heading 1] 3. ĐẶC TẢ YÊU CẦU CHỨC NĂNG (FUNCTIONAL REQUIREMENTS)
+3.1. Đặc tả Chi tiết Ontology Nông nghiệp (Dành cho FR-02):
+Hệ thống ràng buộc cấu trúc Đồ thị Tri thức nhằm đảm bảo tính chuẩn hóa dữ liệu:
+• Các loại Nút (Node Labels): Crop (Cây trồng), Pest_Disease (Sâu bệnh hại), Pesticide_Fertilizer (Thuốc BVTV & Phân bón), Symptom (Triệu chứng), Technique (Kỹ thuật canh tác).
+• Các loại Mối quan hệ (Relationship Types): HAS_SYMPTOM (Có triệu chứng), AFFECTED_BY (Bị gây hại bởi), TREATED_BY (Được điều trị bằng), RECOMMENDED_IN (Được khuyến nghị trong).
+3.2. Quy trình Gộp Nốt Đồng nghĩa (Dành cho FR-03):
+Khi gộp hai nốt đồng nghĩa (ví dụ 'Bưởi da xanh' gộp vào 'Bưởi'), hệ thống áp dụng cơ chế properties: 'combine' của APOC. Toàn bộ các mốc thời gian xuất hiện (`timestamp_url`) ở các video khác nhau sẽ được nối chung thành một danh sách mảng (Array), giúp bảo toàn 100% nguồn gốc bằng chứng mà không bị đè hay mất dữ liệu.
+[Heading 1] 4. ĐẶC TẢ YÊU CẦU PHI CHỨC NĂNG (NON-FUNCTIONAL REQUIREMENTS)
+[Heading 1] 5. YÊU CẦU TÍCH HỢP HẠ TẦNG VÀ BÀN GIAO
+5.1. Yêu cầu Hạ tầng & Môi trường Chạy:
+• Môi trường Python 3.10+ tích hợp đầy đủ các thư viện trong `requirements.txt`.
+• Cơ sở dữ liệu Đồ thị Neo4j (bản Docker hoặc Neo4j Desktop 5.x) đã được bật Plugin APOC (`NEO4J_PLUGINS=["apoc"]`).
+• Tài khoản OpenAI API (Model `gpt-4o` và `text-embedding-3-small`).
+5.2. Danh mục Sản phẩm Bàn giao Dự án (Deliverables):
+1. Mã nguồn Ứng dụng Chatbot: `app.py` (Giao diện Streamlit & Nhúng Video YouTube).
+2. Mã nguồn Bảng điều khiển Đánh giá: `dashboard.py` (Trực quan hóa chỉ số Ragas Radar/Bar Chart).
+3. File phụ thuộc & Cấu hình: `requirements.txt` và `env.example`.
+4. Tài liệu Kỹ thuật & Hướng dẫn Vận hành: `README.md`.
+5. Phác thảo Báo cáo Khoa học: `paper-outline.md` (Đạt chuẩn công bố tạp chí Q2).
+ĐẠI DIỆN KHÁCH HÀNG XÁC NHẬN YÊU CẦU
+
+
+
+_____________________________________
+(Ký và ghi rõ họ tên)
+
+--- TABLE 1 ---
+Tên dự án | Hệ thống GraphRAG Khuyến nông & Số hóa Playlist YouTube
+Tài liệu | Tài liệu Yêu cầu Người dùng (User Requirements Document - URD)
+Đối tượng sử dụng | Khách hàng, Ban Quản lý Dự án, Đội ngũ Phát triển Hệ thống
+Phiên bản & Ngày lập | Phiên bản 1.0 - Ngày 22 tháng 10 năm 2026
+
+--- TABLE 2 ---
+Tầng xử lý | Thành phần kỹ thuật | Chức năng chính
+Tầng 1: Thu thập & Tiền xử lý | scrapetube, youtube-transcript-api, LangChain | Quét Playlist YouTube, cào phụ đề tiếng Việt/Anh, chia nhỏ kịch bản thành chunks 45 giây gắn link mốc thời gian (timestamp_url).
+Tầng 2: Trích xuất & Dọn dẹp Đồ thị | GPT-4o, Neo4j, APOC procedures | Trích xuất thực thể/quan hệ theo Ontology ràng buộc, lưu trữ Labeled Property Graph, dọn dẹp và gộp nốt đồng nghĩa 2 tầng.
+Tầng 3: Tra cứu GraphRAG & Giao diện | GraphCypherQAChain, Streamlit, Ragas | Tự động dịch câu hỏi tiếng Việt sang Cypher Query, trả về đáp án, nhúng Trình phát Video YouTube và đánh giá chất lượng bằng Ragas.
+
+--- TABLE 3 ---
+Mã YC | Tên Chức năng | Mô tả Chi tiết Yêu cầu | Độ ưu tiên
+FR-01 | Quét Playlist & Phân đoạn Timestamp | Tự động thu thập toàn bộ danh sách video từ URL Playlist YouTube (`scrapetube`). Cào phụ đề và chia đoạn văn bản 45 giây kèm URL mốc thời gian chính xác (`&t=...s`). | Cao (Must)
+FR-02 | Trích xuất Tri thức theo Ontology | Sử dụng LLM (GPT-4o) trích xuất các Thực thể (`Crop`, `Pest_Disease`, `Pesticide_Fertilizer`, `Symptom`, `Technique`) và Mối quan hệ theo Ontology nông nghiệp chuẩn. | Cao (Must)
+FR-03 | Khử trùng & Gộp nốt 2 tầng | Tầng 1: Sử dụng APOC (`apoc.text.clean`) gộp nốt trùng viết hoa/thường. / Tầng 2: Áp dụng Từ điển quy đổi tùy chỉnh (`AGRICULTURE_SYNONYM_MAP`) gộp các từ vùng miền về tên chuẩn. | Cao (Must)
+FR-04 | Truy vấn GraphRAG (Text-to-Cypher) | Tự động dịch câu hỏi tiếng Việt của người dùng thành câu lệnh Cypher để truy vấn Đồ thị Tri thức Neo4j, trích xuất dữ liệu đa liên kết (multi-hop reasoning). | Cao (Must)
+FR-05 | Chatbot & Trình phát Video Nhúng | Cung cấp giao diện trò chuyện tiếng Việt (Streamlit Chatbot). Nhận diện URL trong câu trả lời và tự động nhúng Trình phát Video YouTube (`st.video`) phát đúng giây tư vấn. | Cao (Must)
+FR-06 | Sinh Golden Dataset & Đánh giá Ragas | Tự động tạo bộ dữ liệu kiểm thử chuẩn (`golden_dataset.csv`). Đánh giá hệ thống bằng Ragas (*Faithfulness, Answer Relevance, Context Precision, Context Recall*) và hiển thị Dashboard. | Trung bình
+
+--- TABLE 4 ---
+Mã NFR | Nhóm Yêu cầu | Chỉ số Tiêu chuẩn Bắt buộc
+NFR-01 | Hiệu năng & Độ trễ (Latency) | Thời gian phản hồi truy vấn Chatbot từ khi người dùng gửi câu hỏi đến khi hiển thị câu trả lời và nhúng Video phải đạt dưới 3.5 giây.
+NFR-02 | Độ trung thực & Minh bạch (Groundedness) | Chỉ số Faithfulness (Ragas) đạt >= 0.85/1.0. 100% câu trả lời có thông tin chuyên môn phải đính kèm đường link mốc thời gian video YouTube tương ứng.
+NFR-03 | Khả năng mở rộng (Scalability) | CSDL Neo4j có khả năng lưu trữ và vận hành ổn định với đồ thị chứa trên 100,000 thực thể và 500,000 mối quan hệ từ hàng trăm Playlist YouTube.
+NFR-04 | Bảo mật & An toàn Môi trường | Quản lý khóa API Key (OpenAI, Neo4j) qua biến môi trường bảo mật (`.env`). Không để lộ thông tin cấu hình trong mã nguồn client.

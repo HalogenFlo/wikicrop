@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wikicrop-kg"
+version = "0.1.0"
+description = "WikiCrop-KG v5.1 — Vietnamese Multi-Label Agronomy Knowledge Graph Pipeline"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.0",
+    "neo4j>=5.0",
+    "wikitextparser>=0.56.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6.0",
+]
+
+[project.scripts]
+wikicrop-kg = "wikicrop_kg.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+    "integration: tests running against local SQL dump or Neo4j/AGY",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests"]

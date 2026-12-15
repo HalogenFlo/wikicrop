@@ -1,0 +1,48 @@
+TÀI LIỆU ĐẶC TẢ YÊU CẦU NGUỜI DÙNG & KIẾN TRÚC HỆ THỐNG (URD v2.0)
+Hệ thống Tra cứu Tri thức Nông nghiệp Khuyến nông qua Đồ thị Tri thức, PhoBERT-NER & Video YouTube
+[Heading 1] 1. Thông tin Dự án & Tổng quan Kiến trúc v2.0
+[Heading 1] 2. Điểm Cải tiến Điển hình trong Kiến trúc v2.0
+Trong phiên bản URD v2.0, hệ thống đã được tối ưu hóa toàn diện ở khâu Trích xuất Thực thể (Named Entity Recognition - NER) bằng việc chuyển từ mô hình ngôn ngữ lớn (LLM API) sang mô hình chuyên biệt PhoBERT-NER. Sự thay đổi này giải quyết triệt để các bài toán về chi phí API, tốc độ phản hồi và độ ổn định khi xử lý văn bản tiếng Việt chuyên ngành.
+[Heading 2] 2.1. Lợi ích của việc chuyển sang PhoBERT-NER
+Tối ưu Chi phí 100% (Zero Token Cost): PhoBERT chạy hoàn toàn On-Premise/Local, loại bỏ hoàn toàn chi phí gọi API bên thứ ba cho bước trích xuất thực thể hàng loạt từ phụ đề video.
+Tốc độ xử lý siêu nhanh (< 0.5s): Giảm thời gian trích xuất thực thể từ vài giây down xuống mili-giây, giúp quy trình nạp dữ liệu video tự động hóa đạt hiệu suất cao.
+Độ chính xác cao với Ngôn ngữ Tiếng Việt: PhoBERT được huấn luyện chuyên sâu trên ngữ vựng tiếng Việt, hỗ trợ phân tách từ ghép và nhận diện thực thể nông nghiệp (tên cây trồng, sâu bệnh, thuốc BVTV) chuẩn xác.
+Hỗ trợ Mô hình Hybrid Tra cứu Linh hoạt: Hệ thống hỗ trợ song song 2 chế độ: Tra cứu nhanh theo Template Cypher (0đ API, 100% deterministic) và GraphRAG (Sinh câu trả lời linh hoạt khi có yêu cầu).
+[Heading 1] 3. Bảng Yêu cầu Chức năng (Functional Requirements - FR)
+[Heading 1] 4. Bảng Yêu cầu Phi chức năng (Non-Functional Requirements - NFR)
+[Heading 1] 5. Danh mục Công nghệ & Hạ tầng Triển khai
+Hệ thống được đóng gói dạng mô-đun hóa độc lập, sẵn sàng đưa vào các môi trường như Antigravity, Docker, hoặc Local Server:
+Thực thể & NLP Tiếng Việt: PhoBERT-NER (vinai/phobert-base-v2), PyTorch, Transformers, Underthesea/PyVi.
+Cơ sở dữ liệu Đồ thị: Neo4j Graph Database (v5.x) tích hợp APOC (Awesome Procedures on Cypher).
+Giao diện & Trực quan hóa: Streamlit Web UI, Plotly Charts Dashboard, Embedded YouTube Player.
+Thu thập & Xử lý Dữ liệu: YouTube Transcript API, Scrapetube, Python Chunking Pipeline (45s window).
+Đánh giá & Kiểm thử: Ragas Framework, Synthetic Golden Dataset Generator, Pandas.
+[Heading 1] 6. Kế hoạch Bàn giao & Xác nhận Yêu cầu
+Đặc tả yêu cầu người dùng phiên bản v2.0 này là căn cứ chính thức để nghiệm thu các chức năng hệ thống giữa Khách hàng và Đội ngũ Phát triển.
+
+--- TABLE 1 ---
+Tên dự án: | Hệ thống Trợ lý Tra cứu Tri thức Nông nghiệp Khuyến nông (Agri-KG)
+Phiên bản tài liệu: | v2.0 (Cập nhật Kiến trúc PhoBERT-NER & Multi-mode Query Engine)
+Đơn vị phát triển: | Hệ thống AI / Khuyến nông Số
+Đối tượng sử dụng: | Bà con nông dân, Cán bộ khuyến nông, Chuyên gia nông nghiệp
+Công nghệ cốt lõi: | PhoBERT-NER, Neo4j Graph DB, APOC Plugin, Streamlit, Ragas Benchmark
+
+--- TABLE 2 ---
+Mã Yêu cầu | Tên Chức năng | Mô tả Chi tiết Yêu cầu (v2.0 Architecture)
+FR-01 | Trích xuất Thực thể PhoBERT-NER | Sử dụng PhoBERT-NER để tự động nhận diện các thực thể nông nghiệp tiếng Việt (Crop, Pest_Disease, Pesticide_Fertilizer, Symptom, Technique) từ kịch bản phụ đề YouTube.
+FR-02 | Gán Mốc Thời gian (Timestamping) | Chia kịch bản thành chunks 45s và đính kèm thuộc tính mốc thời gian timestamp_url (link YouTube dạng &t=...s) vào mọi nút và quan hệ trong CSDL Neo4j.
+FR-03 | Khử trùng & Gộp Nốt (APOC) | Chạy quy trình dọn dẹp hai tầng bằng APOC (apoc.text.clean & từ điển đồng nghĩa) để hợp nhất các thực thể nông nghiệp trùng lặp (vd: Bưởi da xanh -> Bưởi).
+FR-04 | Tra cứu Đồ thị qua Template Cypher | Xác định ý định câu hỏi và khớp vào mẫu Cypher cố định để truy vấn CSDL Neo4j với tốc độ cực nhanh (<0.5s), không tốn chi phí gọi API LLM.
+FR-05 | Trình phát Video Nhúng Trực tiếp | Tự động trích xuất timestamp_url từ kết quả truy vấn và nhúng trình phát st.video() ngay trong khung chat, phát đúng giây chuyên gia hướng dẫn.
+FR-06 | Đánh giá Tự động Ragas Framework | Tự động tạo bộ dữ liệu golden_dataset.csv và tính toán bộ chỉ số Ragas (Faithfulness, Answer Relevance, Context Precision, Recall) xuất báo cáo Dashboard.
+
+--- TABLE 3 ---
+Mã Yêu cầu | Tiêu chí Phi chức năng | Chỉ số Cam kết & Giải pháp Kỹ thuật
+NFR-01 | Hiệu năng & Tốc độ Phản hồi | Thời gian xử lý câu hỏi và trả về dữ liệu + video < 0.5 giây đối với luồng PhoBERT + Template Cypher. Giảm 80% độ trễ so với gọi LLM.
+NFR-02 | Chi phí Hạ tầng & Vận hành | Cắt giảm 100% chi phí token cho bước trích xuất thực thể và truy vấn chuẩn. Cho phép triển khai 100% On-Premise / Local Server.
+NFR-03 | Minh bạch & Dẫn chứng (Lineage) | 100% câu trả lời có nguồn gốc rõ ràng, kèm link video phát đúng giây chuyên gia nông nghiệp phát biểu, loại bỏ triệt để ảo giác AI.
+NFR-04 | Tính Mở rộng & Tùy biến (Scalability) | Dễ dàng fine-tune mô hình PhoBERT-NER trên các tập dữ liệu chuyên ngành nông nghiệp mới và mở rộng từ điển đồng nghĩa qua APOC.
+
+--- TABLE 4 ---
+ĐẠI DIỆN KHÁCH HÀNG / (Ký và ghi rõ họ tên) | ĐẠI DIỆN ĐỘI NGŨ PHÁT TRIỂN / (Ký và ghi rõ họ tên)
+Ngày ..... tháng ..... năm 2026 | Ngày ..... tháng ..... năm 2026
