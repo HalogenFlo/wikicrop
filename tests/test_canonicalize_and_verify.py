@@ -1491,3 +1491,231 @@ def test_w3_pesticide_units_physics_and_semantic_canopies(tmp_path: Path, monkey
     assert canopy_map[("HoatChatDuongChat", "trái")] is canopy_map[("HoatChatDuongChat", "quả")]
     assert canopy_map[("HoatChatDuongChat", "sắt")] is canopy_map[("HoatChatDuongChat", "fe")]
     assert canopy_map[("HoatChatDuongChat", "đồng")] is canopy_map[("HoatChatDuongChat", "cu")]
+
+
+def test_audit_fixes_ocr_physics_non_numeric_conflict_and_si_units():
+    # 1) ocr_temp_suspect=True must NOT become canonical and must NOT also emit PHYSICS_OUTLIER
+    ocr_res = validate_observation_physics_and_units(
+        {"raw_value": "10-150", "gia_tri_min": 10.0, "gia_tri_max": 150.0, "unit_raw": "C", "trait_name": "Nhiệt độ bảo quản quả"},
+        canonical_unit="°C",
+    )
+    assert ocr_res["ocr_temp_suspect"] is True
+    assert ocr_res["unit_conversion_status"] == "raw_only"
+    assert any(f["code"] == "OCR_TEMPERATURE_ARTIFACT" for f in ocr_res["findings"])
+    assert not any(f["code"] == "PHYSICS_OUTLIER" for f in ocr_res["findings"])
+
+    # 2) Cooking / thermal processing temperature above 65°C must not be flagged PHYSICS_OUTLIER
+    cook_res = validate_observation_physics_and_units(
+        {"raw_value": "trên 170", "gia_tri_min": 170.0, "gia_tri_max": None, "unit_raw": "°C", "trait_name": "Nhiệt độ nấu ăn làm giảm chất độc"},
+        canonical_unit="°C",
+    )
+    assert cook_res["unit_conversion_status"] == "canonical"
+    assert not any(f["code"] == "PHYSICS_OUTLIER" for f in cook_res["findings"])
+
+    # 3) mark_parallel_conflicts must keep conflict_flag=False on non_numeric rows in a conflicting bucket
+    obs_list = mark_parallel_conflicts([
+        {"subject_key": "v1", "trait_key": "trait:ns", "canonical_min": 6.0, "canonical_max": 7.0, "canonical_unit": "tấn/ha", "unit_conversion_status": "canonical"},
+        {"subject_key": "v1", "trait_key": "trait:ns", "canonical_min": 8.0, "canonical_max": 9.0, "canonical_unit": "tấn/ha", "unit_conversion_status": "canonical"},
+        {"subject_key": "v1", "trait_key": "trait:ns", "canonical_min": None, "canonical_max": None, "canonical_unit": "tấn/ha", "unit_conversion_status": "non_numeric", "raw_value": "cao"},
+    ])
+    assert obs_list[0]["conflict_flag"] is True
+    assert obs_list[1]["conflict_flag"] is True
+    assert obs_list[2]["conflict_flag"] is False
+
+    # 4) Extended SI/agronomic unit normalization while keeping regional sào/công unconverted
+    assert EdcCanonicalizer.infer_canonical_unit_from_raw("0C") == "°C"
+    assert EdcCanonicalizer.infer_canonical_unit_from_raw("tấn trên hecta") == "tấn/ha"
+    assert EdcCanonicalizer.infer_canonical_unit_from_raw("tấn trên ha") == "tấn/ha"
+    assert EdcCanonicalizer.infer_canonical_unit_from_raw("phần trăm") == "%"
+    assert EdcCanonicalizer.infer_canonical_unit_from_raw("% brix") == "°Brix"
+    assert EdcCanonicalizer.infer_canonical_unit_from_raw("pound/acre") == "tấn/ha"
+
+    valid_0c = validate_observation_physics_and_units(
+        {"raw_value": "27-29", "gia_tri_min": 27.0, "gia_tri_max": 29.0, "unit_raw": "0C", "trait_name": "Nhiệt độ thích hợp"},
+        canonical_unit="°C",
+    )
+    assert valid_0c["ocr_temp_suspect"] is False
+    assert valid_0c["unit_conversion_status"] == "canonical"
+
+    pa_res = validate_observation_physics_and_units(
+        {"raw_value": "1000", "gia_tri_min": 1000.0, "gia_tri_max": 1000.0, "unit_raw": "pound/acre", "trait_name": "Năng suất"},
+        canonical_unit="tấn/ha",
+    )
+    assert pa_res["unit_conversion_status"] == "canonical"
+    assert abs(pa_res["canonical_min"] - 1.12085) < 1e-6
+
+    sao_res = validate_observation_physics_and_units(
+        {"raw_value": "500", "gia_tri_min": 500.0, "gia_tri_max": 500.0, "unit_raw": "kg/sào", "trait_name": "Năng suất"},
+        canonical_unit="tấn/ha",
+    )
+    assert sao_res["unit_conversion_status"] == "unconverted"
+
+
+def test_v52plus_f03_f05_f06_units_materials_and_trophic_promotion():
+    from wikicrop_kg.graph.neo4j_loader import assemble_graph_bundle
+    from wikicrop_kg.verify.pesticide_safety_gate import is_non_material_phrase
+
+    # 1) F-05: Syntactic diacritic-preserving filter blocks verb/prep junk while preserving valid materials
+    for junk in (
+        "cuốc xới nhiều",
+        "thúc nhiều",
+        "phơi lúa ngoài ruộng",
+        "rút nước",
+        "với các loại phân khác",
+        "chứa phấn lạ)",
+        "dưới 20gram",
+        "phân",
+        "nước",
+    ):
+        assert is_non_material_phrase(junk) is True, f"Should filter {junk}"
+    for valid_mat in ("Cát", "cây phân xanh", "Phân chuồng", "Vôi bột", "NPK 16-16-8", "Paraquat"):
+        assert is_non_material_phrase(valid_mat) is False, f"False positive on {valid_mat}"
+
+    # 2) F-03: Compound unit normalization + F-16 compliance + mark_parallel_conflicts fruit mass
+    assert EdcCanonicalizer.infer_canonical_unit_from_raw("cây/m^2") == "cây/ha"
+    assert EdcCanonicalizer.infer_canonical_unit_from_raw("gram/100 gram") == "%"
+    assert EdcCanonicalizer.infer_canonical_unit_from_raw("g/100g thịt mít") == "%"
+    assert EdcCanonicalizer.infer_canonical_unit_from_raw("kg/ năm/ cây") == "kg/cây/năm"
+    assert EdcCanonicalizer.infer_canonical_unit_from_raw("g/100 hạt") == "g/100 hạt"
+
+    dens = validate_observation_physics_and_units(
+        {"raw_value": "4", "gia_tri_min": 4.0, "gia_tri_max": 4.0, "unit_raw": "cây/m^2", "trait_name": "Mật độ"},
+        canonical_unit="cây/ha",
+    )
+    assert dens["unit_conversion_status"] == "canonical"
+    assert dens["canonical_min"] == 40000.0
+    assert not dens["findings"]
+
+    seed100 = validate_observation_physics_and_units(
+        {"raw_value": "25-30", "gia_tri_min": 25.0, "gia_tri_max": 30.0, "unit_raw": "g/100 hạt", "trait_name": "Khối lượng 100 hạt"},
+        canonical_unit="g/100 hạt",
+    )
+    assert seed100["unit_conversion_status"] == "canonical"
+    assert seed100["canonical_min"] == 25.0 and seed100["canonical_max"] == 30.0
+
+    fruit_a = validate_observation_physics_and_units(
+        {"raw_value": "500", "gia_tri_min": 500.0, "gia_tri_max": 500.0, "unit_raw": "g", "trait_name": "Trọng lượng quả"},
+        canonical_unit="g",
+    )
+    fruit_b = validate_observation_physics_and_units(
+        {"raw_value": "0,8", "gia_tri_min": 0.8, "gia_tri_max": 0.8, "unit_raw": "kg/quả", "trait_name": "Trọng lượng quả"},
+        canonical_unit="g",
+    )
+    assert fruit_b["unit_conversion_status"] == "canonical" and fruit_b["canonical_min"] == 800.0
+    fruit_obs = mark_parallel_conflicts([
+        {"subject_key": "c1", "trait_key": "t_fruit", "canonical_unit": fruit_a["canonical_unit"], "canonical_min": fruit_a["canonical_min"], "canonical_max": fruit_a["canonical_max"], "unit_conversion_status": fruit_a["unit_conversion_status"]},
+        {"subject_key": "c1", "trait_key": "t_fruit", "canonical_unit": fruit_b["canonical_unit"], "canonical_min": fruit_b["canonical_min"], "canonical_max": fruit_b["canonical_max"], "unit_conversion_status": fruit_b["unit_conversion_status"]},
+    ])
+    assert all(o["conflict_flag"] is True for o in fruit_obs)
+
+    sao_area = validate_observation_physics_and_units(
+        {"raw_value": "20", "gia_tri_min": 20.0, "gia_tri_max": 20.0, "unit_raw": "kg/sào (360m2)", "trait_name": "Bón phân"},
+        canonical_unit="kg",
+    )
+    assert sao_area["unit_conversion_status"] == "unconverted"
+
+    # 3) F-05 & F-06: Pipeline assembly filters action-verb avoid_materials & promotes biocontrol agents
+    pages_meta = [
+        {"page_id": 4, "title": "Bưởi", "page_type": "taxon_or_crop", "wiki_approval_status": "approved_current", "infobox_type": "InfoPlant1", "infobox": {"Bo": "Sapindales", "Ho": "Rutaceae", "Chi": "Citrus", "TenLoai": "Citrus maxima"}, "categories": [], "resolved_links": [], "unresolved_redlinks": [], "ncbi_txids": [], "morphology_ids": [], "plantdb_id": None, "page_hash": "h4"},
+        {"page_id": 27, "title": "Dưa hấu", "page_type": "taxon_or_crop", "wiki_approval_status": "approved_current", "infobox_type": "InfoPlant1", "infobox": {"Bo": "Cucurbitales", "Ho": "Cucurbitaceae", "Chi": "Citrullus", "TenLoai": "Citrullus lanatus"}, "categories": [], "resolved_links": [], "unresolved_redlinks": [], "ncbi_txids": [], "morphology_ids": [], "plantdb_id": None, "page_hash": "h27"},
+    ]
+    text_units = [
+        {"unit_id": "u:4:0000", "page_id": 4, "order_index": 0, "chunk_kind": "prose_section", "heading_path": "Chăm sóc", "clean_text": "Bưởi không nên cuốc xới nhiều rễ, tuyệt đối không dùng Paraquat. Sâu đục trái bị Kiến vàng và Nấm ký sinh Beauveria tấn công.", "char_start": 0, "char_end": 135, "span_hash": "s4"},
+        {"unit_id": "u:27:0000", "page_id": 27, "order_index": 0, "chunk_kind": "prose_section", "heading_path": "Sâu bệnh", "clean_text": "Dưa hấu bị bọ rùa phá hoại, phun Selecron để trị bọ rùa.", "char_start": 0, "char_end": 57, "span_hash": "s27"},
+    ]
+    extracted = [
+        {
+            "block_id": "blk:4:000",
+            "page_id": 4,
+            "result": {
+                "block_id": "blk:4:000",
+                "page_id": 4,
+                "schema_version": "wikicrop-v5.1",
+                "entities": [
+                    {"local_id": "e_buoi", "sub_label": "CayTrong", "ten": "Bưởi", "evidence": [{"chunk_id": "u:4:0000", "quote": "Bưởi"}]},
+                    {"local_id": "e_sdt", "sub_label": "SauBenh", "ten": "Sâu đục trái", "evidence": [{"chunk_id": "u:4:0000", "quote": "Sâu đục trái"}]},
+                    {"local_id": "e_kv", "sub_label": "SauBenh", "ten": "Kiến vàng", "evidence": [{"chunk_id": "u:4:0000", "quote": "Kiến vàng"}]},
+                    {"local_id": "e_beau", "sub_label": "SauBenh", "ten": "Nấm ký sinh Beauveria", "evidence": [{"chunk_id": "u:4:0000", "quote": "Nấm ký sinh Beauveria"}]},
+                ],
+                "cultivation_steps": [
+                    {"local_id": "cs1", "subject_local_id": "e_buoi", "phase": "cham_soc", "step_order": 1, "summary": "Không nên cuốc xới nhiều.", "avoid_input_names": ["cuốc xới nhiều"], "evidence": [{"chunk_id": "u:4:0000", "quote": "không nên cuốc xới nhiều"}]},
+                    {"local_id": "cs2", "subject_local_id": "e_buoi", "phase": "cham_soc", "step_order": 2, "summary": "Tuyệt đối không dùng Paraquat.", "avoid_input_names": ["Paraquat"], "evidence": [{"chunk_id": "u:4:0000", "quote": "tuyệt đối không dùng Paraquat"}]},
+                ],
+                "direct_relations": [
+                    {"local_id": "r1", "source_local_id": "e_sdt", "rel_type": "BI_HAI_BOI", "target_local_id": "e_kv", "evidence": [{"chunk_id": "u:4:0000", "quote": "Sâu đục trái bị Kiến vàng"}]},
+                ],
+                "coverage": [{"chunk_id": "u:4:0000", "status": "COVERED", "extracted_ids": ["e_buoi", "e_sdt", "e_kv", "e_beau", "cs1", "cs2", "r1"]}],
+            },
+        },
+        {
+            "block_id": "blk:27:000",
+            "page_id": 27,
+            "result": {
+                "block_id": "blk:27:000",
+                "page_id": 27,
+                "schema_version": "wikicrop-v5.1",
+                "entities": [
+                    {"local_id": "e_dh", "sub_label": "CayTrong", "ten": "Dưa hấu", "evidence": [{"chunk_id": "u:27:0000", "quote": "Dưa hấu"}]},
+                    {"local_id": "e_br", "sub_label": "SauBenh", "ten": "bọ rùa", "evidence": [{"chunk_id": "u:27:0000", "quote": "bọ rùa"}]},
+                    {"local_id": "e_sel", "sub_label": "SanPhamVatTu", "ten": "Selecron", "evidence": [{"chunk_id": "u:27:0000", "quote": "Selecron"}]},
+                ],
+                "pesticide_guidances": [
+                    {"local_id": "pg1", "subject_local_id": "e_dh", "target_pest_names": ["bọ rùa"], "product_names": ["Selecron"], "evidence": [{"chunk_id": "u:27:0000", "quote": "phun Selecron để trị bọ rùa"}]},
+                ],
+                "direct_relations": [
+                    {"local_id": "r2", "source_local_id": "e_dh", "rel_type": "BI_HAI_BOI", "target_local_id": "e_br", "evidence": [{"chunk_id": "u:27:0000", "quote": "Dưa hấu bị bọ rùa phá hoại"}]},
+                ],
+                "coverage": [{"chunk_id": "u:27:0000", "status": "COVERED", "extracted_ids": ["e_dh", "e_br", "e_sel", "pg1", "r2"]}],
+            },
+        },
+    ]
+    bundle = assemble_graph_bundle(pages_meta, text_units, extracted)
+    by_ck = {c["concept_key"]: c for c in bundle.concepts}
+    assert not any("cuốc xới" in (c.get("ten") or "").lower() for c in bundle.concepts)
+    cs1_row = next(cs for cs in bundle.cultivation_steps if cs["fact_id"] == "step:blk:4:000:cs1")
+    assert cs1_row["avoid_input_names"] == []
+    assert "sanphamvattu:paraquat" in by_ck
+    assert "sanphamvattu:kien_vang" in by_ck and "saubenh:kien_vang" not in by_ck
+    assert by_ck["sanphamvattu:kien_vang"]["properties"].get("vai_tro_sinh_hoc") == "thien_dich"
+    assert "sanphamvattu:nam_ky_sinh_beauveria" in by_ck and "saubenh:nam_ky_sinh_beauveria" not in by_ck
+    assert not any(
+        e["rel_type"] == "BI_HAI_BOI" and e["src_label"] == "CayTrong" and e["dst_key"] in {"sanphamvattu:kien_vang", "sanphamvattu:nam_ky_sinh_beauveria"}
+        for e in bundle.edges
+    )
+    assert "saubenh:bo_rua" in by_ck and by_ck["saubenh:bo_rua"]["sub_label"] == "SauBenh"
+
+
+def test_nhom_cay_intercrop_does_not_emit_false_bao_gom():
+    from wikicrop_kg.graph.neo4j_loader import assemble_graph_bundle
+
+    pages_meta = [
+        {"page_id": 31, "title": "Dừa", "page_type": "taxon_or_crop", "wiki_approval_status": "approved_current", "infobox_type": "InfoPlant1", "infobox": {"Bo": "Arecales", "Ho": "Arecaceae", "Chi": "Cocos", "TenLoai": "Cocos nucifera"}, "categories": [], "resolved_links": [], "unresolved_redlinks": [], "ncbi_txids": [], "morphology_ids": [], "plantdb_id": None, "page_hash": "h31"},
+    ]
+    text_units = [
+        {"unit_id": "u:31:0000", "page_id": 31, "order_index": 0, "chunk_kind": "prose_section", "heading_path": "Tổng quan", "clean_text": "Dừa thuộc nhóm Cây ăn quả, thường trồng xen canh với Cây họ đậu để che phủ đất.", "char_start": 0, "char_end": 85, "span_hash": "s31"},
+    ]
+    extracted = [
+        {
+            "block_id": "blk:31:000",
+            "page_id": 31,
+            "result": {
+                "block_id": "blk:31:000",
+                "page_id": 31,
+                "schema_version": "wikicrop-v5.1",
+                "entities": [
+                    {"local_id": "e_dua", "sub_label": "CayTrong", "ten": "Dừa", "evidence": [{"chunk_id": "u:31:0000", "quote": "Dừa"}]},
+                    {"local_id": "e_caq", "sub_label": "NhomCay", "ten": "Cây ăn quả", "evidence": [{"chunk_id": "u:31:0000", "quote": "Cây ăn quả"}]},
+                    {"local_id": "e_chd", "sub_label": "NhomCay", "ten": "Cây họ đậu", "evidence": [{"chunk_id": "u:31:0000", "quote": "Cây họ đậu"}]},
+                ],
+                "direct_relations": [
+                    {"local_id": "r_xen", "source_local_id": "e_dua", "rel_type": "XEN_CANH_VOI", "target_local_id": "e_chd", "evidence": [{"chunk_id": "u:31:0000", "quote": "trồng xen canh với Cây họ đậu"}]},
+                ],
+                "coverage": [{"chunk_id": "u:31:0000", "status": "COVERED", "extracted_ids": ["e_dua", "e_caq", "e_chd", "r_xen"]}],
+            },
+        }
+    ]
+    bundle = assemble_graph_bundle(pages_meta, text_units, extracted)
+    edge_sigs = {(e["src_key"], e["rel_type"], e["dst_key"]) for e in bundle.edges}
+    assert ("crop:dua:cocos_nucifera", "XEN_CANH_VOI", "group:cay_ho_dau") in edge_sigs
+    assert ("group:cay_an_qua", "BAO_GOM", "crop:dua:cocos_nucifera") in edge_sigs
+    assert ("group:cay_ho_dau", "BAO_GOM", "crop:dua:cocos_nucifera") not in edge_sigs

@@ -15,6 +15,38 @@ _UNIT_CONVERSIONS: dict[tuple[str, str], float] = {
     ("kg/ha", "tấn/ha"): 0.001,
     ("tấn/ha", "tấn/ha"): 1.0,
     ("tấn/ha/vụ", "tấn/ha"): 1.0,
+    ("tấn/ha/năm", "tấn/ha/năm"): 1.0,
+    ("kg/ha/năm", "tấn/ha/năm"): 0.001,
+    ("cây/ha", "cây/ha"): 1.0,
+    ("cây/m2", "cây/ha"): 10000.0,
+    ("cây/m²", "cây/ha"): 10000.0,
+    ("cây/1000m2", "cây/ha"): 10.0,
+    ("cây/1000 m2", "cây/ha"): 10.0,
+    ("cây/1.000 m2", "cây/ha"): 10.0,
+    ("mm/năm", "mm/năm"): 1.0,
+    ("kg/cây/năm", "kg/cây/năm"): 1.0,
+    ("g/cây/năm", "kg/cây/năm"): 0.001,
+    ("kg/cây", "kg/cây"): 1.0,
+    ("g/cây", "kg/cây"): 0.001,
+    ("quả/cây/năm", "quả/cây/năm"): 1.0,
+    ("trái/cây/năm", "quả/cây/năm"): 1.0,
+    ("quả/cây", "quả/cây"): 1.0,
+    ("trái/cây", "quả/cây"): 1.0,
+    ("g/quả", "g"): 1.0,
+    ("g/trái", "g"): 1.0,
+    ("kg/quả", "g"): 1000.0,
+    ("kg/trái", "g"): 1000.0,
+    ("kg/quả", "kg"): 1.0,
+    ("kg/trái", "kg"): 1.0,
+    ("g/quả", "kg"): 0.001,
+    ("g/trái", "kg"): 0.001,
+    ("g/100 hạt", "g/100 hạt"): 1.0,
+    ("g/100 quả", "g/100 quả"): 1.0,
+    ("hạt/kg", "hạt/kg"): 1.0,
+    ("tấn trên hecta", "tấn/ha"): 1.0,
+    ("tấn trên ha", "tấn/ha"): 1.0,
+    ("pound/acre", "tấn/ha"): 0.00112085,
+    ("lb/acre", "tấn/ha"): 0.00112085,
     ("m", "cm"): 100.0,
     ("cm", "cm"): 1.0,
     ("mm", "cm"): 0.1,
@@ -29,6 +61,7 @@ _UNIT_CONVERSIONS: dict[tuple[str, str], float] = {
     ("nss", "ngày"): 1.0,
     ("giờ", "ngày"): 1.0 / 24.0,
     ("%", "%"): 1.0,
+    ("phần trăm", "%"): 1.0,
     ("g/100g", "%"): 1.0,
     ("g/100 g", "%"): 1.0,
     ("‰", "%"): 0.1,
@@ -36,10 +69,12 @@ _UNIT_CONVERSIONS: dict[tuple[str, str], float] = {
     ("%", "°brix"): 1.0,
     ("brix", "°brix"): 1.0,
     ("độ brix", "°brix"): 1.0,
+    ("% brix", "°brix"): 1.0,
     ("°brix", "°brix"): 1.0,
     ("°brix", "%"): 1.0,
     ("brix", "%"): 1.0,
     ("độ brix", "%"): 1.0,
+    ("% brix", "%"): 1.0,
     ("mg/100 g", "%"): 0.001,
     ("mg/100g", "%"): 0.001,
     ("mg%", "%"): 0.001,
@@ -71,6 +106,7 @@ _UNIT_CONVERSIONS: dict[tuple[str, str], float] = {
     ("o c", "°c"): 1.0,
     ("độ c", "°c"): 1.0,
     ("oc", "°c"): 1.0,
+    ("0c", "°c"): 1.0,
     ("c", "°c"): 1.0,
     ("calo", "kcal"): 1.0,
     ("cal", "kcal"): 1.0,
@@ -81,6 +117,34 @@ _UNIT_CONVERSIONS: dict[tuple[str, str], float] = {
 _SI_UNIT_CANONICAL: dict[str, str] = {
     "tấn/ha": "tấn/ha",
     "tấn/ha/vụ": "tấn/ha",
+    "tấn/ha/năm": "tấn/ha/năm",
+    "kg/ha/năm": "tấn/ha/năm",
+    "cây/ha": "cây/ha",
+    "cây/m2": "cây/ha",
+    "cây/m²": "cây/ha",
+    "cây/1000m2": "cây/ha",
+    "cây/1000 m2": "cây/ha",
+    "cây/1.000 m2": "cây/ha",
+    "mm/năm": "mm/năm",
+    "kg/cây/năm": "kg/cây/năm",
+    "g/cây/năm": "kg/cây/năm",
+    "kg/cây": "kg/cây",
+    "g/cây": "kg/cây",
+    "quả/cây/năm": "quả/cây/năm",
+    "trái/cây/năm": "quả/cây/năm",
+    "quả/cây": "quả/cây",
+    "trái/cây": "quả/cây",
+    "g/quả": "g",
+    "g/trái": "g",
+    "kg/quả": "kg",
+    "kg/trái": "kg",
+    "g/100 hạt": "g/100 hạt",
+    "g/100 quả": "g/100 quả",
+    "hạt/kg": "hạt/kg",
+    "tấn trên hecta": "tấn/ha",
+    "tấn trên ha": "tấn/ha",
+    "pound/acre": "tấn/ha",
+    "lb/acre": "tấn/ha",
     "tạ/ha": "tấn/ha",
     "ta/ha": "tấn/ha",
     "kg/ha": "tấn/ha",
@@ -100,6 +164,7 @@ _SI_UNIT_CANONICAL: dict[str, str] = {
     "năm": "ngày",
     "giờ": "ngày",
     "%": "%",
+    "phần trăm": "%",
     "g/100g": "%",
     "g/100 g": "%",
     "‰": "%",
@@ -117,6 +182,7 @@ _SI_UNIT_CANONICAL: dict[str, str] = {
     "°brix": "°Brix",
     "brix": "°Brix",
     "độ brix": "°Brix",
+    "% brix": "°Brix",
     "g": "g",
     "gam": "g",
     "gram": "g",
@@ -128,6 +194,7 @@ _SI_UNIT_CANONICAL: dict[str, str] = {
     "°c": "°C",
     "o c": "°C",
     "oc": "°C",
+    "0c": "°C",
     "c": "°C",
     "độ c": "°C",
     "kcal": "kcal",
@@ -362,9 +429,26 @@ class EdcCanonicalizer:
         return key
 
     @staticmethod
+    def _clean_unit_token(unit_str: str | None) -> str:
+        """Tiền xử lý cú pháp đơn vị đo (giữ nguyên sào/công để tầng sau bảo toàn unconverted)."""
+        u = (unit_str or "").strip().lower()
+        if not u:
+            return ""
+        u = u.replace("m^2", "m2").replace("m²", "m2")
+        u = re.sub(r"\b(?:gram|gam)\b", "g", u)
+        u = re.sub(r"\s*mỗi\s+năm\b", "/năm", u)
+        u = re.sub(r"\s+", " ", re.sub(r"\s*/\s*", "/", u)).strip()
+        if u == "kg/năm/cây":
+            return "kg/cây/năm"
+        m_sub = re.match(r"^(mg|g)/100\s*g(?:\s+[^\d/;]+)?$", u)
+        if m_sub:
+            return f"{m_sub.group(1)}/100g"
+        return u
+
+    @staticmethod
     def infer_canonical_unit_from_raw(unit_raw: str | None) -> str:
         """Suy luận đơn vị chuẩn SI/nông học từ unit_raw (trừ đơn vị địa phương sào/công giữ nguyên)."""
-        u_clean = re.sub(r"\s+", " ", re.sub(r"\s*/\s*", "/", (unit_raw or "").strip().lower()))
+        u_clean = EdcCanonicalizer._clean_unit_token(unit_raw)
         if not u_clean or is_regional_unconverted_unit(u_clean):
             return ""
         return _SI_UNIT_CANONICAL.get(u_clean, "")
@@ -377,14 +461,14 @@ class EdcCanonicalizer:
         canonical_unit: str,
     ) -> tuple[float | None, float | None, str]:
         """Quy đổi về canonical_unit; giữ nguyên và gắn cờ 'unconverted' cho đơn vị địa phương (sào/công)."""
-        u_raw_clean = re.sub(r"\s+", " ", re.sub(r"\s*/\s*", "/", (unit_raw or "").strip().lower()))
+        u_raw_clean = EdcCanonicalizer._clean_unit_token(unit_raw)
         if is_regional_unconverted_unit(u_raw_clean):
             return val_min, val_max, "unconverted"
         if val_min is None and val_max is None:
             return None, None, "non_numeric"
         if not canonical_unit:
             return val_min, val_max, "raw_only"
-        canon_low = re.sub(r"\s+", " ", re.sub(r"\s*/\s*", "/", canonical_unit.strip().lower()))
+        canon_low = EdcCanonicalizer._clean_unit_token(canonical_unit)
         if (
             u_raw_clean in {"năm", "nam"}
             and canon_low in {"ngày", "ngay"}

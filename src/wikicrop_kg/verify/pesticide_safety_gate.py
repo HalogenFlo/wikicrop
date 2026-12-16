@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from typing import Any
+
+from wikicrop_kg.core.json_utils import norm_vi_key
 
 _GENERIC_MATERIALS = frozenset({
     "thuoc",
@@ -86,6 +89,40 @@ def is_vague_agro_material(term: str) -> bool:
     """Nhận diện các danh từ vật tư/thuốc BVTV vô định; không chặn phân chuồng, phân hữu cơ, phân hữu cơ vi sinh."""
     norm = _norm_term(term or "")
     return bool(norm) and norm in _VAGUE_AGRO_MATERIALS
+
+
+_NON_MAT_BARE_GENERIC = frozenset({"phân", "nước", "đất", "cỏ", "lá", "cây", "hạt", "quả", "củ"})
+_NON_MAT_NUM_RE = re.compile(r"^(?:trên|dưới|khoảng|từ|hơn)\s+\d", re.IGNORECASE)
+_NON_MAT_FUNC_START_RE = re.compile(
+    r"^(?:cho|với|dưới|trên|trong|ngoài|được|bị|nhiều|ít|quá|thúc|các\s+loại)\b",
+    re.IGNORECASE,
+)
+_NON_MAT_VERB_START_RE = re.compile(
+    r"^(?:cuốc|xới|trồng|cắt|tỉa|đào|làm\s+(?:úng|cỏ|đất)|gieo|cấy|sạ|tra|thu\s+hoạch|"
+    r"phơi|ngâm|ủ|rút|tháo|đập|vứt|nhổ|bồi|tưới|bón|phun|xịt)\b",
+    re.IGNORECASE,
+)
+_NON_MAT_LOC_CLAUSE_RE = re.compile(
+    r"\b(?:ngoài\s+ruộng|xuống\s+nguồn|cho\s+ruộng|trên\s+đất|vào\s+giữa|mật\s+độ\s+quá)\b",
+    re.IGNORECASE,
+)
+
+
+def is_non_material_phrase(term: str) -> bool:
+    """Bộ lọc cú pháp giữ dấu tiếng Việt cho :SanPhamVatTu / avoid_materials (chặn cụm động từ/hư từ/rác, giữ 'Cát', 'cây phân xanh')."""
+    s = re.sub(r"\s+", " ", (term or "").strip())
+    if not s:
+        return True
+    if s.count("(") != s.count(")"):
+        return True
+    nk = norm_vi_key(s)
+    if not nk or nk in _NON_MAT_BARE_GENERIC:
+        return True
+    if _NON_MAT_NUM_RE.match(nk) or _NON_MAT_FUNC_START_RE.match(nk) or _NON_MAT_VERB_START_RE.match(nk):
+        return True
+    if _NON_MAT_LOC_CLAUSE_RE.search(nk):
+        return True
+    return is_vague_agro_material(s)
 
 
 def filter_pesticide_terms(

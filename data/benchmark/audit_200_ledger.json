@@ -1,0 +1,3922 @@
+{
+  "audit_agents": [
+    {
+      "agent_id": "H1",
+      "model": "gemini-4-hydrogen",
+      "role": "Agronomy & Source Verification Auditor"
+    },
+    {
+      "agent_id": "C1",
+      "model": "gpt-5.6-terra",
+      "role": "KG v5.1/v5.2 Schema & Cypher Determinism Auditor"
+    },
+    {
+      "agent_id": "C2",
+      "model": "gpt-6-luna",
+      "role": "Psychometrics, Leakage & Safe-Refusal Auditor"
+    }
+  ],
+  "divergences_resolved": [
+    {
+      "id": "DIV-01",
+      "topic": "Số lượng ca OOD trong 100 câu đầu Suite B (18 vs ~35)",
+      "positions": {
+        "script_heuristic": "18 câu missing dựa trên substring corpus_norm",
+        "H1_hydrogen": "Phát hiện thêm ~15-17 ca OOD lọt cờ (Thanh long, Cà phê, Chè, Vải, Bưởi Diễn, Đậu tương DT96, Cam Đường Canh, Cam Sành Tam Bình) do các từ này xuất hiện ở unresolved_redlinks trên Main_Page hoặc bài khác."
+      },
+      "ruling": "H1_supported",
+      "evidence": "Kiểm tra đối chiếu title thực tế của 422 trang bài viết gốc trong data/stage1/pages.jsonl xác nhận Thanh long, Cà phê, Chè, Vải, Bưởi Diễn không có bài viết thực thể riêng."
+    },
+    {
+      "id": "DIV-02",
+      "topic": "Cách xử lý 30 câu 3-hop_cung_xuat_xu_sau_benh bị suy biến",
+      "positions": {
+        "old_suite_a": "Giữ đường nối DiaDanh {name:'Việt Nam'} + LIMIT 5 không ORDER BY",
+        "C1_gpt56_terra": "Ràng buộc cùng CayTrong (:CayTrong)-[:BAO_GOM]->(g1/g2) hoặc địa danh cấp tỉnh/quốc gia hẹp + ORDER BY tất định"
+      },
+      "ruling": "C1_supported",
+      "evidence": "29/30 câu cũ trả về y hệt 5 giống Lúa (OM344, SR114, OM8928, Lúa nếp Phú Tân, OM5629) dù hỏi về Điều, Khoai lang, Khóm, Ổi."
+    },
+    {
+      "id": "DIV-03",
+      "topic": "Ngưỡng chấm điểm câu trả lời trong eval_benchmark_200.py",
+      "positions": {
+        "old_eval_200": "Dùng rec_ans >= 0.25 và graph_valid lỏng cho 3-hop; Suite B hit 1 token là đạt",
+        "C2_gpt6_luna": "Phải chấm theo đơn vị đáp án bắt buộc (required_answer_units), số + đơn vị, kiểm chứng toàn vẹn đường đi đồ thị và phạt câu rò rỉ/bịa."
+      },
+      "ruling": "C2_supported",
+      "evidence": "Trong Suite B cũ, 1 câu liệt kê 3 thuốc nhưng trả lời 1 thuốc vẫn đạt 100%; ở Suite A, rec_ans >= 0.25 cho phép đoán từ khóa chung mà vẫn pass."
+    }
+  ],
+  "suite_a_summary": {
+    "REPAIR_GT_AND_QUERY": 74,
+    "DROP_REDUNDANT": 94,
+    "KEEP_CLEAN_MIGRATE_CYPHER": 32
+  },
+  "suite_b_summary": {
+    "REPAIR_GT_AND_QUERY": 127,
+    "RECLASSIFY_OOD_REFUSAL": 47,
+    "CONVERT_FALSE_PREMISE_REFUSAL": 18,
+    "DROP_REDUNDANT": 8
+  },
+  "suite_a_items": [
+    {
+      "stt": 1,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Rutaceae\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 2,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Sầu riêng Thái\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix",
+        "topic_mismatch_care_vs_fertilizer"
+      ]
+    },
+    {
+      "stt": 3,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Moraceae\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 4,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Sầu riêng không gai\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 5,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Gorop 500EC\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix",
+        "collapsed_variety_to_crop_name"
+      ]
+    },
+    {
+      "stt": 6,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Arecaceae\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 7,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô CP888\" là vào khoảng thời gian nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 8,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô HQ2000\" là vào khoảng thời gian nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 9,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Arecaceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 10,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Fujione 40EC\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix",
+        "collapsed_variety_to_crop_name"
+      ]
+    },
+    {
+      "stt": 11,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Sâu đục thân\" và có cùng xuất xứ với giống \"Điều Ab05-08\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 12,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Rầy nâu\" trên cây trồng?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix",
+        "conflated_pest_drug_gt_or_typo_ches"
+      ]
+    },
+    {
+      "stt": 13,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Bệnh đạo ôn\" và có cùng xuất xứ với giống \"OM6162\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 14,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Arecaceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 15,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Bệnh đạo ôn\" và có cùng xuất xứ với giống \"Khoai lang KLC3\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 16,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"OM10252\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 17,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Nàng Hương\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 18,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Mít Viên Linh\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 19,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Rầy nâu\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 20,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Anvil 5SC\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix",
+        "collapsed_variety_to_crop_name"
+      ]
+    },
+    {
+      "stt": 21,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Sâu đục thân\" và có cùng xuất xứ với giống \"Khóm cầu đúc\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 22,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô HQ2000\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 23,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Sâu cuốn lá\" và có cùng xuất xứ với giống \"Đậu tương ĐT26\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 24,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Katana 20SC\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix",
+        "collapsed_variety_to_crop_name"
+      ]
+    },
+    {
+      "stt": 25,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Carbenda Supper 50SC\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix",
+        "collapsed_variety_to_crop_name"
+      ]
+    },
+    {
+      "stt": 26,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Đậu tương ĐT12\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 27,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Ngô CP888\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 28,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Bệnh bạc lá\" và có cùng xuất xứ với giống \"MTL250\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 29,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"ROC27\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 30,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Fusanari chamame\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 31,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Carbenda Supper 50SC\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 32,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Mizin 80WP\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix",
+        "collapsed_variety_to_crop_name"
+      ]
+    },
+    {
+      "stt": 33,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô DK9955S\" là vào khoảng thời gian nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 34,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Sâu cuốn lá\" trên cây trồng?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "conflated_pest_drug_gt_or_typo_ches"
+      ]
+    },
+    {
+      "stt": 35,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Mận Lý\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 36,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Sherdoba 55WG\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix",
+        "collapsed_variety_to_crop_name"
+      ]
+    },
+    {
+      "stt": 37,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Sâu đục thân\" và có cùng xuất xứ với giống \"MTL449\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 38,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Moraceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 39,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Rutaceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 40,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Rutaceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 41,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Ngô LVN22\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 42,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Bệnh đạo ôn\" và có cùng xuất xứ với giống \"Một Bụi Đỏ\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 43,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Sâu đục thân\" và có cùng xuất xứ với giống \"Khoai tây KT5\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 44,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Carbenda Supper 50SC\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 45,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Sâu đục thân\" trên cây trồng?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix",
+        "conflated_pest_drug_gt_or_typo_ches"
+      ]
+    },
+    {
+      "stt": 46,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Arecaceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 47,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Moraceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 48,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Arecaceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 49,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Bệnh đạo ôn\" và có cùng xuất xứ với giống \"Ổi Nữ Hoàng\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 50,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Ngô DK-888\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 51,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Khoai lang KL5\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 52,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Sầu riêng Musang King\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 53,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Lạc L18\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 54,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Ngô DK-888\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 55,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Sherdoba 55WG\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 56,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Bệnh bạc lá\" và có cùng xuất xứ với giống \"LVN10\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 57,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Rutaceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 58,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Đậu tương ĐT33\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 59,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Dừa xiêm lùn\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 60,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Khoai lang KLC3\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 61,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Rầy nâu\" và có cùng xuất xứ với giống \"MTL449\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 62,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô HN88\" là vào khoảng thời gian nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 63,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Sherdoba 55WG\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 64,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Mận Hoàng Yến\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 65,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"OM8232\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 66,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Bệnh bạc lá\" trên cây trồng?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "conflated_pest_drug_gt_or_typo_ches"
+      ]
+    },
+    {
+      "stt": 67,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Lúa GL25 (TĐ25)\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 68,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Rầy nâu\" và có cùng xuất xứ với giống \"Lạc L32\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 69,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Chôm chôm Java (Gia-va)\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 70,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Khoai tây KT6\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 71,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Moraceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 72,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Giống Lúa ST24\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 73,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Wellof 3GR\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix",
+        "collapsed_variety_to_crop_name"
+      ]
+    },
+    {
+      "stt": 74,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Chôm chôm Đường (Chôm chôm Long Thành)\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 75,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Sầu riêng Thái\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 76,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Rầy nâu\" và có cùng xuất xứ với giống \"OM34\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 77,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Lúa GL25 (TĐ25)\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 78,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Sầu riêng Ri6\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 79,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Ngô LVN22\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 80,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"K95-156\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 81,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Wellof 3GR\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 82,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Bệnh bạc lá\" và có cùng xuất xứ với giống \"Japonica DS1\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 83,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Sâu đục thân\" và có cùng xuất xứ với giống \"OM5472\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 84,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Rutaceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 85,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Bệnh bạc lá\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 86,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Mizin 80WP\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 87,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô CP888\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 88,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Ngô LVN22\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 89,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô CP888\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 90,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Rầy nâu\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 91,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Sầu riêng Black thorn\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 92,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Bệnh bạc lá\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 93,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Rầy nâu\" và có cùng xuất xứ với giống \"Chuồng Bò\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 94,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Rầy nâu\" và có cùng xuất xứ với giống \"OMCS21\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 95,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"OM461\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 96,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Khoai tây Sinora\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 97,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Dừa sáp\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 98,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô NK7328 BT GT\" là vào khoảng thời gian nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 99,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Sầu riêng Musang King\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 100,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Sầu riêng sữa hạt lép Chín Hóa\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 101,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Ngô DK-888\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 102,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Ngô DK9955S\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 103,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Sâu đục thân\" và có cùng xuất xứ với giống \"SR114\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 104,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô CP888\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 105,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Moraceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 106,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"HATRI 200\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 107,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô DK-888\" là vào khoảng thời gian nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 108,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Sâu đục thân\" và có cùng xuất xứ với giống \"OM7364\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 109,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Wellof 3GR\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 110,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Sâu đục thân\" và có cùng xuất xứ với giống \"IR50404\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 111,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Bệnh đạo ôn\" trên cây trồng?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "conflated_pest_drug_gt_or_typo_ches"
+      ]
+    },
+    {
+      "stt": 112,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô CP888\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 113,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Rutaceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 114,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Sâu đục thân\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 115,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Rầy nâu\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 116,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Sầu riêng không gai\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 117,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Carbenda Supper 50SC\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 118,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Xoài\" là vào khoảng thời gian nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 119,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Khoai tây Marabel\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 120,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Rutaceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 121,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Sâu cuốn lá\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 122,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Sầu riêng sữa hạt lép Chín Hóa\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 123,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô DK9955S\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 124,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Sầu riêng Cái Mơn\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 125,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Bệnh bạc lá\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 126,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Sâu đục thân\" và có cùng xuất xứ với giống \"OM 6161\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 127,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô NK67 BT GT\" là vào khoảng thời gian nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 128,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Ngô HN88\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 129,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"HQ2000\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 130,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Wellof 3GR\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 131,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Bệnh bạc lá\" và có cùng xuất xứ với giống \"Khoai lang VĐ1\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 132,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Sầu riêng sữa hạt lép Chín Hóa\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 133,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Bệnh bạc lá\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 134,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Sâu cuốn lá\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 135,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Virtako 40WG\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix",
+        "collapsed_variety_to_crop_name"
+      ]
+    },
+    {
+      "stt": 136,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Bệnh đạo ôn\" và có cùng xuất xứ với giống \"Đậu tương ĐT51\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 137,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô LVN22\" là vào khoảng thời gian nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 138,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Atamex 800WP\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix",
+        "collapsed_variety_to_crop_name"
+      ]
+    },
+    {
+      "stt": 139,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô NK7328 BT GT\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 140,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Sherdoba 55WG\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 141,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Sherdoba 55WG\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 142,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"OM6600\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 143,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Sâu cuốn lá\" và có cùng xuất xứ với giống \"OM 6161\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 144,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Bệnh đạo ôn\" và có cùng xuất xứ với giống \"OM46\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 145,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Arecaceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 146,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Khoai lang VC7\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "source_page_244_245_roc27_collision"
+      ]
+    },
+    {
+      "stt": 147,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Virtako 40WG\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 148,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Bệnh đạo ôn\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 149,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Ngô DK-888\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 150,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Rutaceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 151,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Carbenda Supper 50SC\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 152,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"K95-156\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 153,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Dừa dứa\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 154,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"NK67 BT/GT\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 155,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Sâu cuốn lá\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 156,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Carbenda Supper 50SC\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 157,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Sầu riêng không gai\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 158,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô HN88\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 159,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Bệnh đạo ôn\" và có cùng xuất xứ với giống \"Bắp tím\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 160,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Bệnh đạo ôn\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 161,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"KU 60 -3\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 162,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Bệnh bạc lá\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 163,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Sâu cuốn lá\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 164,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Bệnh bạc lá\" và có cùng xuất xứ với giống \"Mận An Phước\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 165,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Rầy nâu\" và có cùng xuất xứ với giống \"HN88\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 166,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Lúa HDR7\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 167,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Natsunokoe\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 168,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô NK7328 BT GT\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 169,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô HQ2000\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 170,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô LVN22\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 171,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"Fusanari chamame\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 172,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô LVN22\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 173,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Bệnh bạc lá\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 174,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Rầy nâu\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 175,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Bệnh đạo ôn\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 176,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Arecaceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 177,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"OM11\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 178,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Ngô HQ2000\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 179,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô LVN22\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 180,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô LVN10\" là vào khoảng thời gian nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "truncated_gt_or_markup_or_c_prefix"
+      ]
+    },
+    {
+      "stt": 181,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Virtako 40WG\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 182,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Rutaceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 183,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Gorop 500EC\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 184,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Virtako 40WG\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 185,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Sầu riêng Ri6\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 186,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô NK7328 BT GT\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 187,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Lúa GL25 (TĐ25)\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 188,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Anvil 5SC\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 189,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Rutaceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 190,
+      "category": "3-hop_cung_xuat_xu_sau_benh",
+      "query": "Tìm các giống cây bị tấn công bởi \"Sâu cuốn lá\" và có cùng xuất xứ với giống \"Khoai tây KT7\".",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "degenerate_vietnam_limit5_collapse"
+      ]
+    },
+    {
+      "stt": 191,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Moraceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 192,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô LVN10\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 193,
+      "category": "2-hop_sau_benh_thuoc",
+      "query": "Những loại thuốc BVTV nào được dùng để chữa bệnh \"Bệnh đạo ôn\" trên cây trồng?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 194,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô LVN22\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 195,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Ngô DK-888\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 196,
+      "category": "1-hop_xuat_xu",
+      "query": "Giống cây \"OM6162\" có nguồn gốc xuất xứ từ đâu?",
+      "action": "KEEP_CLEAN_MIGRATE_CYPHER",
+      "issues": []
+    },
+    {
+      "stt": 197,
+      "category": "2-hop_ho_lam_dat",
+      "query": "Liệt kê kỹ thuật làm đất đối với các loài cây thuộc họ thực vật \"Rutaceae\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 198,
+      "category": "3-hop_thuoc_giong_bon_phan",
+      "query": "Liệt kê các giống cây trồng có sử dụng thuốc \"Carbenda Supper 50SC\" để trừ sâu bệnh và nêu hướng dẫn bón phân cho các giống cây đó.",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 199,
+      "category": "1-hop_bon_phan",
+      "query": "Hãy cho biết kỹ thuật bón phân cho cây \"Sầu riêng Cái Mơn\".",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 200,
+      "category": "1-hop_thoi_vu",
+      "query": "Lịch thời vụ gieo trồng của \"Ngô LVN22\" là vào khoảng thời gian nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query",
+        "legacy_cypher_v1"
+      ]
+    }
+  ],
+  "suite_b_items": [
+    {
+      "stt": 1,
+      "hop": "1-hop",
+      "query": "Giống lúa ST25 thuộc loài cây nào và có tên khoa học là gì?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 2,
+      "hop": "1-hop",
+      "query": "Giống bưởi Da xanh có nguồn gốc xuất xứ từ địa danh nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 3,
+      "hop": "1-hop",
+      "query": "Cây Lúa (Oryza sativa) thuộc Họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 4,
+      "hop": "1-hop",
+      "query": "Giống sầu riêng Musang King có nguồn gốc xuất xứ từ quốc gia nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 5,
+      "hop": "1-hop",
+      "query": "Giống chuối Ngự có nguồn gốc xuất xứ từ địa danh nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 6,
+      "hop": "1-hop",
+      "query": "Loài cây Bưởi (Citrus maxima) thuộc Họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 7,
+      "hop": "1-hop",
+      "query": "Giống xoài Cát Hòa Lộc thuộc loài cây trồng nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 8,
+      "hop": "1-hop",
+      "query": "Giống dừa Sáp là đặc sản nổi tiếng của địa danh nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 9,
+      "hop": "1-hop",
+      "query": "Cây Khoai tây (Solanum tuberosum) thuộc Họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 10,
+      "hop": "1-hop",
+      "query": "Giống dứa MD2 có nguồn gốc xuất xứ từ đâu?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 11,
+      "hop": "1-hop",
+      "query": "Giống khoai lang Hoàng Long có xuất xứ từ địa danh nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 12,
+      "hop": "1-hop",
+      "query": "Giống lúa ST24 do tác giả/đơn vị nào nghiên cứu chọn tạo?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 13,
+      "hop": "1-hop",
+      "query": "Giống khoai tây Jelly được nhập nội từ quốc gia nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 14,
+      "hop": "1-hop",
+      "query": "Giống mít Không hạt có xuất xứ từ địa danh nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 15,
+      "hop": "1-hop",
+      "query": "Loài cây Xoài (Mangifera indica) thuộc Họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 16,
+      "hop": "1-hop",
+      "query": "Giống chuối Tá quạ là đặc sản của địa danh nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 17,
+      "hop": "1-hop",
+      "query": "Giống lạc L23 do đơn vị / tác giả nào chọn tạo?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 18,
+      "hop": "1-hop",
+      "query": "Loài cây Sầu riêng (Durio zibethinus) thuộc Họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 19,
+      "hop": "1-hop",
+      "query": "Giống dừa Dứa (dừa thơm) có nguồn gốc xuất xứ từ quốc gia nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 20,
+      "hop": "1-hop",
+      "query": "Cây Đậu tương (Glycine max) thuộc Họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 21,
+      "hop": "1-hop",
+      "query": "Giống lúa OM5451 thuộc loài cây nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 22,
+      "hop": "1-hop",
+      "query": "Giống bưởi Năm Roi có xuất xứ nổi tiếng từ địa danh nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "gt_contradicts_stage1_pages"
+      ]
+    },
+    {
+      "stt": 23,
+      "hop": "1-hop",
+      "query": "Loài cây Dừa (Cocos nucifera) thuộc Họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 24,
+      "hop": "1-hop",
+      "query": "Giống sầu riêng Ri6 có nguồn gốc xuất xứ từ địa danh nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 25,
+      "hop": "1-hop",
+      "query": "Giống thanh long Ruột đỏ LĐ1 do đơn vị nào nghiên cứu chọn tạo?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 26,
+      "hop": "1-hop",
+      "query": "Cây Cam (Citrus sinensis) thuộc Họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 27,
+      "hop": "1-hop",
+      "query": "Giống cam Sành Hà Giang có nguồn gốc từ địa danh nào?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 28,
+      "hop": "1-hop",
+      "query": "Giống dưa hấu Hắc Mỹ Nhân có xuất xứ từ đâu?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 29,
+      "hop": "1-hop",
+      "query": "Loài Cà phê (Coffea) thuộc Họ thực vật nào?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 30,
+      "hop": "1-hop",
+      "query": "Giống nhãn Lồng Hưng Yên có nguồn gốc xuất xứ từ địa danh nào?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 31,
+      "hop": "1-hop",
+      "query": "Giống vải Thiều Thanh Hà có xuất xứ từ địa danh nào?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 32,
+      "hop": "1-hop",
+      "query": "Cây Chuối (Musa) thuộc Họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 33,
+      "hop": "1-hop",
+      "query": "Giống chè Shan Tuyết nổi tiếng có xuất xứ từ địa danh nào?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 34,
+      "hop": "1-hop",
+      "query": "Giống vú sữa Lò Rèn có nguồn gốc xuất xứ từ địa danh nào?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 35,
+      "hop": "1-hop",
+      "query": "Cây Thanh long (Hylocereus undatus) thuộc Họ thực vật nào?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 36,
+      "hop": "1-hop",
+      "query": "Giống hồng không hạt Quản Bạ có xuất xứ từ đâu?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 37,
+      "hop": "1-hop",
+      "query": "Giống dưa lưới Taki có xuất xứ từ quốc gia nào?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 38,
+      "hop": "1-hop",
+      "query": "Cây Dừa (Cocos nucifera) thuộc loài cây trồng nhóm nào trong bách khoa?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 39,
+      "hop": "1-hop",
+      "query": "Giống lúa Nếp cái hoa vàng có nguồn gốc từ vùng địa danh nào?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 40,
+      "hop": "1-hop",
+      "query": "Loài Cây chè (Camellia sinensis) thuộc Họ thực vật nào?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 41,
+      "hop": "2-hop",
+      "query": "Liệt kê các giống lúa có cùng nguồn gốc xuất xứ từ Sóc Trăng như giống ST25?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "gt_contradicts_stage1_pages"
+      ]
+    },
+    {
+      "stt": 42,
+      "hop": "2-hop",
+      "query": "Giống bưởi Luận Văn và bưởi Da xanh cùng thuộc loài cây nào và Họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 43,
+      "hop": "2-hop",
+      "query": "Tìm tất cả các giống cây trồng có nguồn gốc xuất xứ từ Thái Lan trong CSDL?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 44,
+      "hop": "2-hop",
+      "query": "Loài Lúa (loài của giống lúa ST25) ghi nhận bị tấn công bởi những loại sâu bệnh hại chính nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 45,
+      "hop": "2-hop",
+      "query": "Những giống khoai tây nào có cùng xuất xứ nhập nội từ Đức giống như khoai tây Jelly?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "gt_contradicts_stage1_pages"
+      ]
+    },
+    {
+      "stt": 46,
+      "hop": "2-hop",
+      "query": "Các giống xoài nào cùng kết nối về loài Xoài (Mangifera indica)?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 47,
+      "hop": "2-hop",
+      "query": "Giống sầu riêng Ri6 và sầu riêng Musang King cùng thuộc Họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 48,
+      "hop": "2-hop",
+      "query": "Các giống chuối (Chuối ngự, Chuối tiêu, Chuối tá quạ, Chuối xiêm) cùng thuộc Họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 49,
+      "hop": "2-hop",
+      "query": "Các loại sâu bệnh hại chính nào ghi nhận tấn công cây Khoai lang (loài của giống Khoai lang VC6)?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 50,
+      "hop": "2-hop",
+      "query": "Liệt kê các giống cây trồng có nguồn gốc xuất xứ từ Bến Tre?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 51,
+      "hop": "2-hop",
+      "query": "Giống lúa OM5451 và OM7347 cùng thuộc loài cây nào và Họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 52,
+      "hop": "2-hop",
+      "query": "Các giống dừa nào (Dừa dứa, Dừa sáp, Dừa ta, Dừa xiêm lùn) cùng kết nối về loài Dừa?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "answer_in_prompt_leakage"
+      ]
+    },
+    {
+      "stt": 53,
+      "hop": "2-hop",
+      "query": "Các loại sâu bệnh hại nào thường tấn công loài Bưởi (loài của giống bưởi Da xanh)?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 54,
+      "hop": "2-hop",
+      "query": "Các giống cây ăn quả nào có nguồn gốc xuất xứ từ Tiền Giang?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "gt_contradicts_stage1_pages"
+      ]
+    },
+    {
+      "stt": 55,
+      "hop": "2-hop",
+      "query": "Những thuốc BVTV nào ghi nhận điều trị dịch hại Bệnh đạo ôn tấn công cây Lúa?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 56,
+      "hop": "2-hop",
+      "query": "Những loại thuốc BVTV nào dùng để phòng trừ Rầy nâu gây hại trên cây Lúa?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 57,
+      "hop": "2-hop",
+      "query": "Loài cây Sầu riêng (loài của giống Ri6) bị tấn công bởi những loại sâu bệnh chính nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 58,
+      "hop": "2-hop",
+      "query": "Các giống cam nào (Cam Sành, Cam Vinh, Cam Đường Canh) cùng thuộc Họ Rutaceae?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages",
+        "answer_in_prompt_leakage"
+      ]
+    },
+    {
+      "stt": 59,
+      "hop": "2-hop",
+      "query": "Những giống cây trồng nào có xuất xứ từ Vĩnh Long?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages",
+        "gt_contradicts_stage1_pages"
+      ]
+    },
+    {
+      "stt": 60,
+      "hop": "2-hop",
+      "query": "Thuốc BVTV Copper Oxychloride (Coc 85) dùng để điều trị các sâu bệnh hại nào?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages",
+        "reversed_cypher_arrow"
+      ]
+    },
+    {
+      "stt": 61,
+      "hop": "2-hop",
+      "query": "Các giống thanh long nào (Thanh long Ruột đỏ LĐ1, Thanh long Ruột trắng) cùng thuộc loài Thanh long?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages",
+        "answer_in_prompt_leakage"
+      ]
+    },
+    {
+      "stt": 62,
+      "hop": "2-hop",
+      "query": "Những sâu bệnh hại nào tấn công cây Thanh long (loài của giống LĐ1)?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 63,
+      "hop": "2-hop",
+      "query": "Các giống vải nào (Vải thiều Thanh Hà, Vải Hùng Long) cùng thuộc loài Vải?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages",
+        "answer_in_prompt_leakage"
+      ]
+    },
+    {
+      "stt": 64,
+      "hop": "2-hop",
+      "query": "Các loại dịch hại nào gây hại chính trên loài Cây chè (Camellia sinensis)?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 65,
+      "hop": "2-hop",
+      "query": "Các giống nhãn nào (Nhãn lồng Hưng Yên, Nhãn xuồng cơm vàng) cùng thuộc loài Nhãn?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages",
+        "answer_in_prompt_leakage"
+      ]
+    },
+    {
+      "stt": 66,
+      "hop": "2-hop",
+      "query": "Những giống cây trồng nào do Viện Cây ăn quả miền Nam nghiên cứu chọn tạo?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 67,
+      "hop": "2-hop",
+      "query": "Các giống lạc (Lạc L23, Lạc L14) cùng thuộc Họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 68,
+      "hop": "2-hop",
+      "query": "Những loài cây ăn quả nào thuộc Họ Rutaceae (Họ Cam)?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 69,
+      "hop": "2-hop",
+      "query": "Các giống dưa hấu nào cùng kết nối về loài Dưa hấu (Citrullus lanatus)?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 70,
+      "hop": "2-hop",
+      "query": "Những loại thuốc BVTV nào dùng điều trị Bệnh thối đen củ tấn công cây Khoai lang?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 71,
+      "hop": "2-hop",
+      "query": "Các giống cà phê nào (Cà phê Chè / Arabica, Cà phê Vối / Robusta) cùng thuộc loài Cà phê?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 72,
+      "hop": "2-hop",
+      "query": "Những địa danh nào tại Đồng bằng sông Cửu Long có ghi nhận là xuất xứ của các giống lúa ST?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 73,
+      "hop": "2-hop",
+      "query": "Các giống mãng cầu / na nào cùng thuộc loài Na (Annona squamosa)?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 74,
+      "hop": "2-hop",
+      "query": "Những loại dịch hại chính nào đe dọa các giống xoài (như Xoài cát Hòa Lộc)?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 75,
+      "hop": "2-hop",
+      "query": "Các giống chè nào (Chè Shan Tuyết, Chè LDP1) cùng kết nối về loài Chè?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages",
+        "answer_in_prompt_leakage"
+      ]
+    },
+    {
+      "stt": 76,
+      "hop": "2-hop",
+      "query": "Những giống dừa nào có nguồn gốc nhập nội từ Thái Lan?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 77,
+      "hop": "2-hop",
+      "query": "Thuốc trừ sâu sinh học Trichoderma được ứng dụng để điều trị các bệnh nấm cho loài cây nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "reversed_cypher_arrow"
+      ]
+    },
+    {
+      "stt": 78,
+      "hop": "2-hop",
+      "query": "Những giống đậu tương nào (Đậu tương DT84, Đậu tương DT96) cùng thuộc Họ Fabaceae?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages",
+        "answer_in_prompt_leakage"
+      ]
+    },
+    {
+      "stt": 79,
+      "hop": "2-hop",
+      "query": "Các giống ngô nào (Ngô LVN10, Ngô CP888) cùng kết nối về loài Ngô (Zea mays)?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "answer_in_prompt_leakage"
+      ]
+    },
+    {
+      "stt": 80,
+      "hop": "2-hop",
+      "query": "Những giống cây ăn quả nào xuất xứ từ Hải Dương?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 81,
+      "hop": "3-hop",
+      "query": "Loại thuốc BVTV nào (như Tillsuper 300EC, Amistatop 325SC) dùng phòng trừ Bệnh đạo ôn tấn công loài Lúa của giống ST25?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "answer_in_prompt_leakage"
+      ]
+    },
+    {
+      "stt": 82,
+      "hop": "3-hop",
+      "query": "Truy vấn chuỗi phân loại thực vật đầy đủ từ giống Lúa ST25 đến Họ, Bộ và Giới thực vật?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 83,
+      "hop": "3-hop",
+      "query": "Tìm các loại thuốc BVTV dùng để khống chế dịch hại tấn công các giống lúa xuất xứ từ Sóc Trăng?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 84,
+      "hop": "3-hop",
+      "query": "Loại thuốc BVTV nào dùng để điều trị Bệnh vàng lá gân xanh (Greening) gây hại cho loài Bưởi của giống bưởi Da xanh xuất xứ Bến Tre?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 85,
+      "hop": "3-hop",
+      "query": "Xác định Họ thực vật và các loại thuốc BVTV phòng trị Bệnh xì mủ thối thân cho loài Sầu riêng của giống sầu riêng Ri6?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 86,
+      "hop": "3-hop",
+      "query": "Liệt kê chuỗi liên kết từ Tác giả Hồ Quang Cua đến các loại sâu bệnh tấn công loài cây của các giống do ông chọn tạo?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 87,
+      "hop": "3-hop",
+      "query": "Tìm các giống cây cùng loài với Bưởi Da xanh (xuất xứ Bến Tre) và Họ thực vật tương ứng của chúng?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 88,
+      "hop": "3-hop",
+      "query": "Tìm tất cả các loại thuốc BVTV được dùng để chữa bệnh cho các loài cây ăn quả thuộc Họ Rutaceae?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 89,
+      "hop": "3-hop",
+      "query": "Xác định Họ thực vật, loài cây và các loại sâu bệnh tấn công giống Chuối Ngự (xuất xứ Nam Lý, Ninh Bình)?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1",
+        "gt_typo_chuot_dot"
+      ]
+    },
+    {
+      "stt": 90,
+      "hop": "3-hop",
+      "query": "Những giống cây trồng nào có cùng nguồn gốc xuất xứ Thái Lan với Dừa dứa và thuộc loài cây nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 91,
+      "hop": "3-hop",
+      "query": "Truy vấn các loại thuốc BVTV phòng trị dịch hại cho các giống xoài (như Xoài Cát Hòa Lộc) thuộc Họ Anacardiaceae?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 92,
+      "hop": "3-hop",
+      "query": "Liệt kê chuỗi phân loại 4 cấp từ giống Khoai tây Jelly (nhập nội từ Đức) đến loài, Họ và Bộ?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 93,
+      "hop": "3-hop",
+      "query": "Tìm các loại thuốc BVTV được khuyên dùng để xử lý dịch hại gây bệnh trên các cây lương thực thuộc Họ Poaceae?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 94,
+      "hop": "3-hop",
+      "query": "Xác định xuất xứ địa danh, loài cây và các sâu bệnh đe dọa giống Mít Không hạt?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 95,
+      "hop": "3-hop",
+      "query": "Liệt kê các giống cây do Viện Cây ăn quả miền Nam chọn tạo và chuỗi các bệnh hại chính đe dọa các giống này?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 96,
+      "hop": "3-hop",
+      "query": "Truy vấn các loại thuốc BVTV phòng trị bệnh đốm trắng đe dọa cây Thanh long (loài của giống Thanh long LĐ1)?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 97,
+      "hop": "3-hop",
+      "query": "Tìm các giống cây cùng xuất xứ Vĩnh Long với Bưởi Năm Roi và Họ thực vật tương ứng của từng loài?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages",
+        "gt_contradicts_stage1_pages"
+      ]
+    },
+    {
+      "stt": 98,
+      "hop": "3-hop",
+      "query": "Truy vấn các giống đậu (thuộc Họ Fabaceae) và các loại sâu bệnh hại đe dọa loài Đậu tương?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 99,
+      "hop": "3-hop",
+      "query": "Tìm tất cả các loại thuốc BVTV phòng trị sâu bệnh cho các cây ăn quả đặc sản có nguồn gốc xuất xứ từ Trà Vinh?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 100,
+      "hop": "3-hop",
+      "query": "Truy vấn toàn bộ hệ thống phân loại học và các biện pháp bảo vệ thực vật cho loài Cây chè (Camellia sinensis)?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "legacy_cypher_v1",
+        "ood_entity_not_in_422_pages"
+      ]
+    },
+    {
+      "stt": 101,
+      "hop": "2-hop",
+      "query": "So sánh nhu cầu nước tưới giữa giống Lúa ST25 và Chuối Ngự trong giai đoạn kiến thiết cơ bản?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 102,
+      "hop": "2-hop",
+      "query": "Giai đoạn sinh trưởng nào của loài Dừa (như giống Dừa xiêm lùn) cần áp dụng kỹ thuật phủ màng nông nghiệp?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 103,
+      "hop": "1-hop",
+      "query": "Giống Sầu riêng Musang King thích hợp gieo trồng vào những thời vụ nào trong năm?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 104,
+      "hop": "2-hop",
+      "query": "Giống Cam sành và Khoai lang Hoàng Long có cùng yêu cầu về kỹ thuật xử lý ra hoa hay không?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 105,
+      "hop": "3-hop",
+      "query": "Những giống cây trồng nào xuất xứ từ Gia Lai thuộc loài Lúa cần áp dụng bón thúc vào giai đoạn ra hoa?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 106,
+      "hop": "1-hop",
+      "query": "Lượng phân bón cơ bản cần thiết cho Lúa OM5451 trong giai đoạn cây con là bao nhiêu?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 107,
+      "hop": "1-hop",
+      "query": "Mật độ trồng khuyến cáo cho giống Lạc L23 là bao nhiêu?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 108,
+      "hop": "2-hop",
+      "query": "Giống Thanh long LĐ1 và Cà phê TR4 có cùng yêu cầu về kỹ thuật bón lót hay không?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    },
+    {
+      "stt": 109,
+      "hop": "3-hop",
+      "query": "Để chuẩn bị đất trồng cho các giống Cà phê xuất xứ từ Tiền Giang, kỹ thuật ngâm ủ hạt giống cần thực hiện với tiêu chuẩn như thế nào?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    },
+    {
+      "stt": 110,
+      "hop": "1-hop",
+      "query": "Giống Sầu riêng Musang King thích hợp gieo trồng vào những thời vụ nào trong năm?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query"
+      ]
+    },
+    {
+      "stt": 111,
+      "hop": "3-hop",
+      "query": "Những giống cây trồng nào xuất xứ từ Cần Thơ thuộc loài Khoai tây cần áp dụng siết nước vào giai đoạn đẻ nhánh?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 112,
+      "hop": "1-hop",
+      "query": "Mật độ trồng khuyến cáo cho giống Xoài Cát Hòa Lộc là bao nhiêu?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 113,
+      "hop": "2-hop",
+      "query": "Kỹ thuật xử lý ra hoa thường được khuyến cáo áp dụng cho các giống cây thuộc loài Sầu riêng ở mật độ trồng bao nhiêu?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 114,
+      "hop": "1-hop",
+      "query": "Độ pH đất lý tưởng để trồng Dừa xiêm lùn phát triển tốt nhất nằm trong khoảng nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 115,
+      "hop": "3-hop",
+      "query": "Để chuẩn bị đất trồng cho các giống Lúa xuất xứ từ Tiền Giang, kỹ thuật cắt tỉa tạo tán cần thực hiện với tiêu chuẩn như thế nào?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 116,
+      "hop": "3-hop",
+      "query": "Biện pháp siết nước thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Bến Tre thuộc họ thực vật nào?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    },
+    {
+      "stt": 117,
+      "hop": "3-hop",
+      "query": "Biện pháp tưới nhỏ giọt thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Cần Thơ thuộc họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 118,
+      "hop": "1-hop",
+      "query": "Giai đoạn đẻ nhánh của giống Chuối Ngự cần chú ý áp dụng kỹ thuật gì?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 119,
+      "hop": "2-hop",
+      "query": "Giống Cam sành và Khoai tây KT10 có cùng yêu cầu về kỹ thuật tỉa trái non hay không?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 120,
+      "hop": "1-hop",
+      "query": "Mật độ trồng khuyến cáo cho giống Sầu riêng Ri6 là bao nhiêu?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 121,
+      "hop": "3-hop",
+      "query": "Biện pháp cày ải thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Vĩnh Long thuộc họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 122,
+      "hop": "1-hop",
+      "query": "Lượng phân bón cơ bản cần thiết cho Bưởi Da xanh trong giai đoạn thu hoạch là bao nhiêu?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 123,
+      "hop": "2-hop",
+      "query": "Giống Thanh long LĐ1 và Cà phê TR4 có cùng yêu cầu về kỹ thuật cắt tỉa tạo tán hay không?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    },
+    {
+      "stt": 124,
+      "hop": "2-hop",
+      "query": "Kỹ thuật bón lót thường được khuyến cáo áp dụng cho các giống cây thuộc loài Xoài ở mật độ trồng bao nhiêu?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 125,
+      "hop": "1-hop",
+      "query": "Giống Cam sành thích hợp gieo trồng vào những thời vụ nào trong năm?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 126,
+      "hop": "2-hop",
+      "query": "So sánh nhu cầu nước tưới giữa giống Bưởi Da xanh và Cam sành trong giai đoạn làm đòng?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 127,
+      "hop": "1-hop",
+      "query": "Độ pH đất lý tưởng để trồng Lúa OM5451 phát triển tốt nhất nằm trong khoảng nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 128,
+      "hop": "1-hop",
+      "query": "Mật độ trồng khuyến cáo cho giống Bưởi Da xanh là bao nhiêu?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 129,
+      "hop": "1-hop",
+      "query": "Lượng phân bón cơ bản cần thiết cho Cà phê TR4 trong giai đoạn đẻ nhánh là bao nhiêu?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    },
+    {
+      "stt": 130,
+      "hop": "3-hop",
+      "query": "Biện pháp xử lý ra hoa thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Vĩnh Long thuộc họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 131,
+      "hop": "1-hop",
+      "query": "Giai đoạn thu hoạch của giống Thanh long LĐ1 cần chú ý áp dụng kỹ thuật gì?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    },
+    {
+      "stt": 132,
+      "hop": "1-hop",
+      "query": "Độ pH đất lý tưởng để trồng Sầu riêng Musang King phát triển tốt nhất nằm trong khoảng nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 133,
+      "hop": "1-hop",
+      "query": "Giai đoạn đậu quả của giống Dừa xiêm lùn cần chú ý áp dụng kỹ thuật gì?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 134,
+      "hop": "1-hop",
+      "query": "Mật độ trồng khuyến cáo cho giống Sầu riêng Musang King là bao nhiêu?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 135,
+      "hop": "2-hop",
+      "query": "Giai đoạn sinh trưởng nào của loài Sầu riêng (như giống Sầu riêng Musang King) cần áp dụng kỹ thuật tỉa trái non?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    },
+    {
+      "stt": 136,
+      "hop": "1-hop",
+      "query": "Giống Lúa ST25 thích hợp gieo trồng vào những thời vụ nào trong năm?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 137,
+      "hop": "1-hop",
+      "query": "Giai đoạn đẻ nhánh của giống Khoai lang Hoàng Long cần chú ý áp dụng kỹ thuật gì?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 138,
+      "hop": "2-hop",
+      "query": "Giai đoạn sinh trưởng nào của loài Sầu riêng (như giống Sầu riêng Musang King) cần áp dụng kỹ thuật lên liếp?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 139,
+      "hop": "2-hop",
+      "query": "Giai đoạn sinh trưởng nào của loài Xoài (như giống Xoài Cát Hòa Lộc) cần áp dụng kỹ thuật bao trái?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 140,
+      "hop": "2-hop",
+      "query": "Giống Dừa xiêm lùn và Lúa OM5451 có cùng yêu cầu về kỹ thuật bón lót hay không?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 141,
+      "hop": "3-hop",
+      "query": "Biện pháp tưới nhỏ giọt thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Tiền Giang thuộc họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 142,
+      "hop": "1-hop",
+      "query": "Giống Khoai tây KT10 thích hợp gieo trồng vào những thời vụ nào trong năm?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 143,
+      "hop": "3-hop",
+      "query": "Biện pháp lên liếp thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Bến Tre thuộc họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 144,
+      "hop": "3-hop",
+      "query": "Để chuẩn bị đất trồng cho các giống Lạc xuất xứ từ Bến Tre, kỹ thuật cắt tỉa tạo tán cần thực hiện với tiêu chuẩn như thế nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 145,
+      "hop": "1-hop",
+      "query": "Lượng phân bón cơ bản cần thiết cho Khoai lang Hoàng Long trong giai đoạn làm đòng là bao nhiêu?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 146,
+      "hop": "3-hop",
+      "query": "Những giống cây trồng nào xuất xứ từ Sóc Trăng thuộc loài Sầu riêng cần áp dụng bao trái vào giai đoạn đậu quả?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 147,
+      "hop": "3-hop",
+      "query": "Biện pháp lên liếp thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Hà Nam thuộc họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 148,
+      "hop": "3-hop",
+      "query": "Để chuẩn bị đất trồng cho các giống Lúa xuất xứ từ Cần Thơ, kỹ thuật xử lý ra hoa cần thực hiện với tiêu chuẩn như thế nào?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 149,
+      "hop": "1-hop",
+      "query": "Độ pH đất lý tưởng để trồng Lúa ST25 phát triển tốt nhất nằm trong khoảng nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 150,
+      "hop": "1-hop",
+      "query": "Giai đoạn cây con của giống Cà phê TR4 cần chú ý áp dụng kỹ thuật gì?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    },
+    {
+      "stt": 151,
+      "hop": "1-hop",
+      "query": "Giống Sầu riêng Ri6 thích hợp gieo trồng vào những thời vụ nào trong năm?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 152,
+      "hop": "1-hop",
+      "query": "Mật độ trồng khuyến cáo cho giống Cà phê TR4 là bao nhiêu?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    },
+    {
+      "stt": 153,
+      "hop": "1-hop",
+      "query": "Giống Cà phê TR4 thích hợp gieo trồng vào những thời vụ nào trong năm?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    },
+    {
+      "stt": 154,
+      "hop": "2-hop",
+      "query": "Giống Xoài Cát Hòa Lộc và Sầu riêng Ri6 có cùng yêu cầu về kỹ thuật tưới nhỏ giọt hay không?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 155,
+      "hop": "1-hop",
+      "query": "Giai đoạn đậu quả của giống Lúa OM5451 cần chú ý áp dụng kỹ thuật gì?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 156,
+      "hop": "3-hop",
+      "query": "Những giống cây trồng nào xuất xứ từ Tiền Giang thuộc loài Bưởi cần áp dụng bón lót vào giai đoạn thu hoạch?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 157,
+      "hop": "1-hop",
+      "query": "Độ pH đất lý tưởng để trồng Xoài Cát Hòa Lộc phát triển tốt nhất nằm trong khoảng nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 158,
+      "hop": "1-hop",
+      "query": "Giai đoạn thu hoạch của giống Lạc L23 cần chú ý áp dụng kỹ thuật gì?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 159,
+      "hop": "1-hop",
+      "query": "Mật độ trồng khuyến cáo cho giống Lạc L23 là bao nhiêu?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query"
+      ]
+    },
+    {
+      "stt": 160,
+      "hop": "3-hop",
+      "query": "Biện pháp siết nước thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Bến Tre thuộc họ thực vật nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query"
+      ]
+    },
+    {
+      "stt": 161,
+      "hop": "2-hop",
+      "query": "So sánh nhu cầu nước tưới giữa giống Chuối Ngự và Khoai tây KT10 trong giai đoạn đẻ nhánh?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 162,
+      "hop": "2-hop",
+      "query": "Giai đoạn sinh trưởng nào của loài Lạc (như giống Lạc L23) cần áp dụng kỹ thuật siết nước?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    },
+    {
+      "stt": 163,
+      "hop": "2-hop",
+      "query": "So sánh nhu cầu nước tưới giữa giống Lạc L23 và Xoài Cát Hòa Lộc trong giai đoạn cây con?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 164,
+      "hop": "2-hop",
+      "query": "Kỹ thuật bón thúc thường được khuyến cáo áp dụng cho các giống cây thuộc loài Chuối ở mật độ trồng bao nhiêu?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 165,
+      "hop": "2-hop",
+      "query": "Giống Bưởi Da xanh và Lúa ST25 có cùng yêu cầu về kỹ thuật bón lót hay không?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 166,
+      "hop": "2-hop",
+      "query": "Giống Sầu riêng Ri6 và Xoài Cát Hòa Lộc có cùng yêu cầu về kỹ thuật bao trái hay không?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 167,
+      "hop": "3-hop",
+      "query": "Biện pháp cắt tỉa tạo tán thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Đồng Tháp thuộc họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 168,
+      "hop": "1-hop",
+      "query": "Giống Bưởi Da xanh thích hợp gieo trồng vào những thời vụ nào trong năm?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 169,
+      "hop": "3-hop",
+      "query": "Để chuẩn bị đất trồng cho các giống Sầu riêng xuất xứ từ Vĩnh Long, kỹ thuật bón thúc cần thực hiện với tiêu chuẩn như thế nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 170,
+      "hop": "1-hop",
+      "query": "Giống Xoài Cát Hòa Lộc thích hợp gieo trồng vào những thời vụ nào trong năm?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 171,
+      "hop": "2-hop",
+      "query": "So sánh nhu cầu nước tưới giữa giống Bưởi Da xanh và Thanh long LĐ1 trong giai đoạn làm đòng?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 172,
+      "hop": "1-hop",
+      "query": "Giống Khoai lang Hoàng Long thích hợp gieo trồng vào những thời vụ nào trong năm?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 173,
+      "hop": "1-hop",
+      "query": "Độ pH đất lý tưởng để trồng Dừa xiêm lùn phát triển tốt nhất nằm trong khoảng nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query"
+      ]
+    },
+    {
+      "stt": 174,
+      "hop": "3-hop",
+      "query": "Biện pháp siết nước thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Đồng Tháp thuộc họ thực vật nào?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    },
+    {
+      "stt": 175,
+      "hop": "1-hop",
+      "query": "Mật độ trồng khuyến cáo cho giống Lạc L23 là bao nhiêu?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query"
+      ]
+    },
+    {
+      "stt": 176,
+      "hop": "3-hop",
+      "query": "Để chuẩn bị đất trồng cho các giống Chuối xuất xứ từ Hà Nam, kỹ thuật bón thúc cần thực hiện với tiêu chuẩn như thế nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 177,
+      "hop": "2-hop",
+      "query": "Giai đoạn sinh trưởng nào của loài Xoài (như giống Xoài Cát Hòa Lộc) cần áp dụng kỹ thuật phủ màng nông nghiệp?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 178,
+      "hop": "1-hop",
+      "query": "Lượng phân bón cơ bản cần thiết cho Cà phê TR4 trong giai đoạn cây con là bao nhiêu?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    },
+    {
+      "stt": 179,
+      "hop": "1-hop",
+      "query": "Lượng phân bón cơ bản cần thiết cho Lúa OM5451 trong giai đoạn ra hoa là bao nhiêu?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 180,
+      "hop": "1-hop",
+      "query": "Mật độ trồng khuyến cáo cho giống Dừa xiêm lùn là bao nhiêu?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 181,
+      "hop": "2-hop",
+      "query": "Giống Chuối Ngự và Khoai lang Hoàng Long có cùng yêu cầu về kỹ thuật xử lý ra hoa hay không?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 182,
+      "hop": "1-hop",
+      "query": "Lượng phân bón cơ bản cần thiết cho Chuối Ngự trong giai đoạn kiến thiết cơ bản là bao nhiêu?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 183,
+      "hop": "2-hop",
+      "query": "Giống Khoai tây KT10 và Dừa xiêm lùn có cùng yêu cầu về kỹ thuật cày ải hay không?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 184,
+      "hop": "1-hop",
+      "query": "Giống Lạc L23 thích hợp gieo trồng vào những thời vụ nào trong năm?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 185,
+      "hop": "1-hop",
+      "query": "Lượng phân bón cơ bản cần thiết cho Cà phê TR4 trong giai đoạn đậu quả là bao nhiêu?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    },
+    {
+      "stt": 186,
+      "hop": "1-hop",
+      "query": "Giống Sầu riêng Musang King thích hợp gieo trồng vào những thời vụ nào trong năm?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query"
+      ]
+    },
+    {
+      "stt": 187,
+      "hop": "2-hop",
+      "query": "So sánh nhu cầu nước tưới giữa giống Chuối Ngự và Lạc L23 trong giai đoạn cây con?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 188,
+      "hop": "2-hop",
+      "query": "So sánh nhu cầu nước tưới giữa giống Sầu riêng Musang King và Lúa ST25 trong giai đoạn cây con?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 189,
+      "hop": "3-hop",
+      "query": "Biện pháp bón lót thường áp dụng để tối ưu năng suất cho các giống xuất xứ từ Cần Thơ thuộc họ thực vật nào?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 190,
+      "hop": "2-hop",
+      "query": "So sánh nhu cầu nước tưới giữa giống Cam sành và Khoai tây KT10 trong giai đoạn đậu quả?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 191,
+      "hop": "1-hop",
+      "query": "Lượng phân bón cơ bản cần thiết cho Cam sành trong giai đoạn làm đòng là bao nhiêu?",
+      "action": "CONVERT_FALSE_PREMISE_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "biologically_false_premise"
+      ]
+    },
+    {
+      "stt": 192,
+      "hop": "1-hop",
+      "query": "Giai đoạn cây con của giống Lúa OM5451 cần chú ý áp dụng kỹ thuật gì?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 193,
+      "hop": "1-hop",
+      "query": "Lượng phân bón cơ bản cần thiết cho Lạc L23 trong giai đoạn kiến thiết cơ bản là bao nhiêu?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 194,
+      "hop": "2-hop",
+      "query": "Kỹ thuật tỉa trái non thường được khuyến cáo áp dụng cho các giống cây thuộc loài Thanh long ở mật độ trồng bao nhiêu?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    },
+    {
+      "stt": 195,
+      "hop": "3-hop",
+      "query": "Những giống cây trồng nào xuất xứ từ Vĩnh Long thuộc loài Thanh long cần áp dụng lên liếp vào giai đoạn đẻ nhánh?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    },
+    {
+      "stt": 196,
+      "hop": "1-hop",
+      "query": "Giai đoạn làm đòng của giống Lúa OM5451 cần chú ý áp dụng kỹ thuật gì?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 197,
+      "hop": "1-hop",
+      "query": "Độ pH đất lý tưởng để trồng Sầu riêng Musang King phát triển tốt nhất nằm trong khoảng nào?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query"
+      ]
+    },
+    {
+      "stt": 198,
+      "hop": "1-hop",
+      "query": "Giống Xoài Cát Hòa Lộc thích hợp gieo trồng vào những thời vụ nào trong năm?",
+      "action": "DROP_REDUNDANT",
+      "issues": [
+        "exact_duplicate_query"
+      ]
+    },
+    {
+      "stt": 199,
+      "hop": "1-hop",
+      "query": "Lượng phân bón cơ bản cần thiết cho Cam sành trong giai đoạn cây con là bao nhiêu?",
+      "action": "REPAIR_GT_AND_QUERY",
+      "issues": [
+        "placeholder_gt",
+        "legacy_cypher_v1"
+      ]
+    },
+    {
+      "stt": 200,
+      "hop": "1-hop",
+      "query": "Giống Thanh long LĐ1 thích hợp gieo trồng vào những thời vụ nào trong năm?",
+      "action": "RECLASSIFY_OOD_REFUSAL",
+      "issues": [
+        "placeholder_gt",
+        "ood_entity"
+      ]
+    }
+  ]
+}

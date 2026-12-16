@@ -18,6 +18,8 @@ from wikicrop_kg.graph.embeddings import build_query_embedder
 from wikicrop_kg.graph.graphrag_index import (
     LocalGraphRAGIndex,
     _content_tokens,
+    _norm_surface_compact,
+    has_taxonomy_query_intent,
     parse_numeric_constraints,
     score_and_filter_facts,
     score_and_sort_relationships,
@@ -56,7 +58,7 @@ QUY TẮC BẮT BUỘC:
 1. CHỈ sử dụng thông tin có trong `evidence_context`. Tuyệt đối KHÔNG bịa đặt liều lượng thuốc BVTV, tên hoạt chất hoặc số liệu ngoài ngữ cảnh.
 2. Mọi nhận định quan trọng phải gắn trích dẫn trong `citations[]` (`source_id`, `page_title`, `quote`).
 3. Giữ nguyên đơn vị vùng miền (sào/công) nếu `unit_conversion_status` là `unconverted`, và cảnh báo rõ nếu có số liệu mâu thuẫn (`conflict_flag=true`).
-4. Nếu `evidence_context` không đủ để trả lời câu hỏi, đặt `refused=true` và giải thích rõ phần thiếu.
+4. Nếu `evidence_context` không chứa đúng thông tin/chỉ tiêu cụ thể được hỏi (ví dụ: không có số liệu %/giá cả/thuộc tính được hỏi, đoạn văn nguồn bị lệch sang tên giống khác không phải giống được hỏi, hoặc tiền đề loài/khả năng kháng cụ thể của giống trong câu hỏi mâu thuẫn hay không được khẳng định trong ngữ cảnh), BẮT BUỘC đặt `refused=true` và giải thích ngắn gọn lý do thiếu/mâu thuẫn dựa trên ngữ cảnh. Ngược lại, nếu đồ thị hiện tại có đầy đủ thực thể và bằng chứng đáp ứng tiêu chí câu hỏi nhưng quy mô kho tri thức rộng hơn cụm từ giới hạn bối cảnh trong câu hỏi (ví dụ câu hỏi nhắc mốc tập dữ liệu nhỏ hơn trong khi kho hiện có thêm thực thể), vẫn trả lời trung thực (`refused=false`) dựa trên đầy đủ bằng chứng trong ngữ cảnh và ghi chú rõ phạm vi thực tế.
 Chỉ trả về JSON hợp lệ theo schema."""
 
 
@@ -222,7 +224,72 @@ class WikiCropGraphRAG:
                 ]
                 ft_q = " ".join(ft_terms)
                 if ft_q:
-                    entities = sess.run(QUERY_FIND_CROP_BY_ANY_NAME, search_text=ft_q, limit=top_k).data()
+                    entities = sess.run(QUERY_FIND_CROP_BY_ANY_NAME, search_text=ft_q, limit=max(top_k * 6, 36)).data()
+                    q_norm_neo = norm_vi_key(query)
+                    q_compact_neo = _norm_surface_compact(query)
+                    q_tok_set_neo = set(ft_terms)
+                    quoted_or_latin = [
+                        tok.strip()
+                        for tok in (*re.findall(r'"([^"]+)"', query), *re.findall(r"\b([A-Z][a-z]{3,})\b", query))
+                        if len(tok.strip()) >= 3 and norm_vi_key(tok) not in {"việt", "nam", "thực", "vật", "thuộc"}
+                    ]
+                    seen_ekeys_raw = {str(e.get("entity_key") or "") for e in entities}
+                    found_names_norm = {norm_vi_key(str(e.get("ten_chinh") or e.get("ten") or "")) for e in entities}
+                    missing_focus = [
+                        t for t in dict.fromkeys(quoted_or_latin)
+                        if norm_vi_key(t) not in found_names_norm
+                    ]
+                    if missing_focus and len(entities) >= top_k:
+                        extra_rows = sess.run(
+                            QUERY_FIND_CROP_BY_ANY_NAME,
+                            search_text=" ".join(missing_focus),
+                            limit=top_k,
+                        ).data()
+                        for er in extra_rows:
+                            ek_er = str(er.get("entity_key") or "")
+                            if ek_er and ek_er not in seen_ekeys_raw:
+                                seen_ekeys_raw.add(ek_er)
+                                entities.append(er)
+
+                    rescored: list[tuple[int, float, float, dict[str, Any]]] = []
+                    for e in entities:
+                        nhan = [lbl for lbl in (e.get("nhan") or []) if lbl not in {"ThucTheCayTrong", "KhaiNiemMien"}]
+                        if nhan and not e.get("label"):
+                            e["label"] = nhan[0]
+                        if not e.get("ten") and e.get("ten_chinh"):
+                            e["ten"] = e["ten_chinh"]
+                        surfaces = [e.get("ten", ""), *(e.get("cach_goi") or [])]
+                        if "exact_match" not in e:
+                            ex_hit = False
+                            for nm in surfaces:
+                                nm_n = norm_vi_key(str(nm or "").strip())
+                                if not nm_n or nm_n in {"cây", "giống"}:
+                                    continue
+                                nm_c = _norm_surface_compact(str(nm or "").strip())
+                                if re.search(rf"(?<!\w){re.escape(nm_n)}(?!\w)", q_norm_neo) or (
+                                    len(nm_c) >= 3 and re.search(rf"(?<!\w){re.escape(nm_c)}(?!\w)", q_compact_neo)
+                                ):
+                                    ex_hit = True
+                                    break
+                            e["exact_match"] = ex_hit
+                        best_f1 = 0.0
+                        for nm in surfaces:
+                            nm_toks = set(_content_tokens(str(nm or "")))
+                            ov = len(q_tok_set_neo & nm_toks)
+                            if ov:
+                                f1 = 2.0 * ov / (len(q_tok_set_neo) + len(nm_toks))
+                                best_f1 = max(best_f1, f1)
+                        orig_bm25 = float(e.get("match_score", 0.0) or 0.0)
+                        if len(entities) > 1:
+                            rank_sc = (2.0 if e.get("exact_match") else 0.0) + best_f1 * 3.0 + min(orig_bm25, 5.0) * 0.05
+                        else:
+                            rank_sc = orig_bm25
+                        rescored.append((1 if e.get("exact_match") else 0, round(rank_sc, 4), orig_bm25, e))
+                    if len(entities) > 1:
+                        rescored.sort(key=lambda item: (-item[0], -item[1], -item[2], str(item[3].get("entity_key") or "")))
+                        entities = [item[3] for item in rescored[:top_k]]
+                    else:
+                        entities = entities[:top_k]
                 text_units = sess.run(QUERY_HYBRID_VECTOR_GRAPHRAG, top_k=top_k, query_vector=q_vec).data()
                 entity_keys = [e["entity_key"] for e in entities if e.get("entity_key")]
                 entity_names = [e.get("ten_chinh") or e.get("ten") for e in entities if e.get("ten_chinh") or e.get("ten")]
@@ -452,25 +519,58 @@ class WikiCropGraphRAG:
                         ).data()
                         relationships.extend(sub_rels)
                     has_tax = any("PhanLoaiSinhHoc" in (e.get("nhan") or []) and e.get("entity_key") != "taxon:plantae" for e in entities)
-                    if has_tax or (q_toks_neo & {"họ", "chi", "loài", "bộ", "phân", "loại"}):
+                    tax_flags_neo = has_taxonomy_query_intent(query)
+                    if has_tax or tax_flags_neo["is_tax"]:
                         tax_rels = sess.run(
                             """
-                            MATCH (c:CayTrong|GiongCay|NhomCay)-[:THUOC_PHAN_LOAI|BAO_GOM*1..2]->(t:PhanLoaiSinhHoc)
-                            WHERE (($use_keys AND t.taxon_key IN $entity_keys)
-                                   OR (NOT $use_keys AND t.ten IN $names))
-                              AND t.taxon_key <> 'taxon:plantae'
-                            RETURN labels(c) AS src_labels,
-                                   coalesce(c.crop_key, c.variety_key, c.key) AS src_key,
-                                   c.ten AS src_name, 'THUOC_PHAN_LOAI' AS rel_type,
+                            MATCH (c:CayTrong|GiongCay)<-[:BAO_GOM*0..1]-(root:CayTrong|GiongCay)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..3]-(t:PhanLoaiSinhHoc)
+                            WHERE t.taxon_key <> 'taxon:plantae'
+                              AND (
+                                ($use_keys AND (t.taxon_key IN $entity_keys OR leaf.taxon_key IN $entity_keys OR coalesce(root.crop_key, root.variety_key) IN $entity_keys OR coalesce(c.crop_key, c.variety_key) IN $entity_keys))
+                                OR (NOT $use_keys AND (t.ten IN $names OR leaf.ten IN $names OR root.ten IN $names OR c.ten IN $names))
+                              )
+                            RETURN labels(root) AS src_labels,
+                                   coalesce(root.crop_key, root.variety_key) AS src_key,
+                                   root.ten AS src_name, 'THUOC_PHAN_LOAI' AS rel_type,
                                    labels(t) AS dst_labels, t.taxon_key AS dst_key,
                                    t.ten AS dst_name, {} AS props
+                            LIMIT 30
+                            """,
+                            entity_keys=entity_keys,
+                            names=entity_names,
+                            use_keys=use_keys,
+                        ).data()
+                        wanted_ranks_neo: set[str] = set()
+                        if tax_flags_neo["ask_ho"] or tax_flags_neo["ask_phan_loai"]:
+                            wanted_ranks_neo.add("ho")
+                        if tax_flags_neo["ask_chi"] or tax_flags_neo["ask_phan_loai"]:
+                            wanted_ranks_neo.add("chi")
+                        if tax_flags_neo["ask_bo"] or tax_flags_neo["ask_phan_loai"]:
+                            wanted_ranks_neo.add("bo")
+                        for tr in tax_rels:
+                            dk = str(tr.get("dst_key") or "")
+                            parts_tr = dk.split(":", 2)
+                            t_rank = parts_tr[1] if len(parts_tr) >= 3 else ""
+                            boost_val = 4.8 if (t_rank in wanted_ranks_neo) else (4.4 if has_tax or len(wanted_ranks_neo) > 0 else 2.0)
+                            relationships.append({**tr, "_hop_boost": boost_val})
+                    if tax_flags_neo["ask_nhom"]:
+                        grp_rels = sess.run(
+                            """
+                            MATCH (g:NhomCay|PhanNhomGiong)-[r:BAO_GOM]->(c:CayTrong|GiongCay)
+                            WHERE ($use_keys AND (coalesce(c.crop_key, c.variety_key) IN $entity_keys OR g.key IN $entity_keys))
+                               OR (NOT $use_keys AND (c.ten IN $names OR g.ten IN $names))
+                            RETURN labels(g) AS src_labels, g.key AS src_key, g.ten AS src_name,
+                                   type(r) AS rel_type, labels(c) AS dst_labels,
+                                   coalesce(c.crop_key, c.variety_key) AS dst_key,
+                                   c.ten AS dst_name, properties(r) AS props
                             LIMIT 25
                             """,
                             entity_keys=entity_keys,
                             names=entity_names,
                             use_keys=use_keys,
                         ).data()
-                        relationships.extend(tax_rels)
+                        for gr in grp_rels:
+                            relationships.append({**gr, "_hop_boost": 4.6})
 
             if text_units:
                 seen_neo_fids = {f.get("fact_id") for f in facts if f.get("fact_id")}
@@ -479,21 +579,28 @@ class WikiCropGraphRAG:
                         lfid = linked.get("fact_id")
                         if lfid and lfid not in seen_neo_fids:
                             seen_neo_fids.add(lfid)
+                            q_str = str(linked.get("quote") or "")
                             facts.append({
                                 "fact_id": lfid,
+                                "fact_type": "BuocCanhTac" if str(lfid).startswith("step:") else "QuanSatTinhTrang",
                                 "subject_name": linked.get("subject") or "",
-                                "evidence": [{"unit_id": tu.get("chunk_id") or "", "page_title": tu.get("trang_nguon") or "", "quote": linked.get("quote") or ""}],
+                                "summary": q_str,
+                                "evidence": [{"unit_id": tu.get("chunk_id") or "", "page_title": tu.get("trang_nguon") or "", "quote": q_str}],
                             })
             if facts:
                 facts = score_and_filter_facts(query, facts, entities, text_units, top_k_facts=20)
             if relationships:
                 dedup_rels: list[dict[str, Any]] = []
-                seen_rsigs: set[tuple[str, str, str]] = set()
+                seen_ridx: dict[tuple[str, str, str], int] = {}
                 for r in relationships:
                     sig = (str(r.get("src_key") or ""), str(r.get("rel_type") or ""), str(r.get("dst_key") or ""))
-                    if sig not in seen_rsigs:
-                        seen_rsigs.add(sig)
+                    if sig not in seen_ridx:
+                        seen_ridx[sig] = len(dedup_rels)
                         dedup_rels.append(r)
+                    else:
+                        idx_ex = seen_ridx[sig]
+                        if float(r.get("_hop_boost", 0.0) or 0.0) > float(dedup_rels[idx_ex].get("_hop_boost", 0.0) or 0.0):
+                            dedup_rels[idx_ex] = r
                 relationships = score_and_sort_relationships(query, dedup_rels, entities, top_k_rels=25)
             if resolved_mode in {"global", "hybrid"}:
                 communities = sess.run(QUERY_GLOBAL_GRAPHRAG_COMMUNITIES, top_k=max(top_k, 6), query_vector=q_vec, level=None).data()
@@ -511,14 +618,22 @@ class WikiCropGraphRAG:
     def _has_grounding_evidence(
         retrieved: dict[str, Any], query: str = "", embedding_backend: str = ""
     ) -> bool:
-        q_tokens = _content_tokens(query)
+        scaffold_tokens = {
+            "cách", "sửa", "lỗi", "biện", "pháp", "điều", "trị", "hôm", "nay",
+            "tiền", "lượng", "giá", "nổi", "tiếng", "tính", "máy", "địa", "danh",
+            "quốc", "gia", "xuất", "xứ", "nguồn", "gốc", "hiện", "cùng", "thuộc",
+            "loài", "giống", "loại", "liệt", "kê", "nêu", "về", "thực", "vật",
+        }
+        q_tokens_all = _content_tokens(query)
+        q_tokens = [t for t in q_tokens_all if t not in scaffold_tokens] or q_tokens_all
         q_tok_set = set(q_tokens)
+        q_tok_all_set = set(q_tokens_all)
         q_bigrams = set(pairwise(q_tokens)) if len(q_tokens) >= 2 else set()
 
         def _doc_grounds(text: str) -> bool:
             if not q_tok_set or not text:
                 return False
-            d_tokens = _content_tokens(text)
+            d_tokens = [t for t in _content_tokens(text) if t not in scaffold_tokens]
             if not d_tokens:
                 return False
             d_tok_set = set(d_tokens)
@@ -527,7 +642,11 @@ class WikiCropGraphRAG:
                 return False
             tok_cov = tok_ov / max(1, len(q_tok_set))
             bg_ov = len(q_bigrams & set(pairwise(d_tokens))) if q_bigrams and len(d_tokens) >= 2 else 0
-            return bg_ov >= 1 or (tok_ov >= 2 and tok_cov >= 0.5 and len(q_tok_set) >= 3) or tok_ov >= 3
+            return (
+                (bg_ov >= 1 and tok_cov >= 0.25)
+                or (tok_ov >= 2 and tok_cov >= 0.5 and len(q_tok_set) >= 3)
+                or (tok_ov >= 3 and tok_cov >= 0.35)
+            )
 
         entities = retrieved.get("entities", [])
         real_entity = False
@@ -544,12 +663,15 @@ class WikiCropGraphRAG:
                 *(str(x) for x in cach_goi),
             ])
             e_toks = set(_content_tokens(e_names))
-            ov = len(q_tok_set & e_toks) if q_tok_set else 0
+            ov = len(q_tok_all_set & e_toks) if q_tok_all_set else 0
             msc = float(e.get("match_score", e.get("score", 0.0)) or 0.0)
+            elabel = str(e.get("label") or e.get("nhan") or "")
+            if elabel in {"CongDungSanPham", "TinhTrang", "DieuKienMoiTruong", "GiaiDoanSinhTruong", "BoPhanCay"} and msc < 0.6:
+                continue
             if (
-                ov >= 2
-                or (msc >= 0.75 and ov >= 1 and (len(e_toks) <= 1 or msc < 2.0 or e_toks <= q_tok_set))
-                or (len(q_tok_set) <= 2 and ov >= 1 and e_toks and e_toks <= q_tok_set)
+                (ov >= 2 and msc >= 0.5 and len(e_toks) > 0 and ov / len(e_toks) >= 0.5)
+                or (msc >= 0.75 and ov >= 1 and (len(e_toks) <= 1 or msc < 2.0 or e_toks <= q_tok_all_set))
+                or (len(q_tok_all_set) <= 2 and ov >= 1 and e_toks and e_toks <= q_tok_all_set)
             ):
                 real_entity = True
                 break
@@ -597,9 +719,55 @@ class WikiCropGraphRAG:
         backend = (embedding_backend or "").lower()
         is_transformers = backend.startswith("transformers")
         e5_vec_calibrated = is_transformers and any(
-            float(row.get("cos_score", row.get("score", 0.0)) or 0.0) >= 0.85
+            float(row.get("cos_score", row.get("score", 0.0)) or 0.0) >= 0.905
             for row in [*retrieved.get("text_units", []), *retrieved.get("communities", [])]
         )
+
+        # Bảo vệ chống bịa đặt khi người dùng nêu đích danh "Giống <Tên riêng>" không tồn tại trong kho tri thức
+        cultivar_m = re.search(
+            r"\b(?:giống|Giống)\s+(?:[a-zđàáảãạăắằẳẵặâấầẩẫậèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵ]+\s+){0,3}([A-ZĐÁÀẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬÉÈẺẼẸÊẾỀỂỄỆÍÌỈĨỊÓÒỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÚÙỦŨỤƯỨỪỬỮỰÝỲỶỸỴ][^\s,;?!\"'()\[\]]+(?:\s+[A-ZĐÁÀẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬÉÈẺẼẸÊẾỀỂỄỆÍÌỈĨỊÓÒỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÚÙỦŨỤƯỨỪỬỮỰÝỲỶỸỴ0-9][^\s,;?!\"'()\[\]]*)*)",
+            query or "",
+        )
+        ent_blob = norm_vi_key(
+            " ".join(
+                f"{e.get('ten', '')} {' '.join(e.get('cach_goi') or [])}"
+                for e in entities
+            )
+        )
+        unit_blob = norm_vi_key(
+            " ".join(
+                f"{u.get('page_title', u.get('trang_nguon', ''))} {u.get('clean_text', u.get('noi_dung', ''))}"
+                for u in retrieved.get("text_units", [])
+            )
+        )
+        if (
+            cultivar_m
+            and (cand_cultivar := norm_vi_key(cultivar_m.group(1)))
+            and (len(cand_cultivar.split()) >= 2 or re.search(r"\d", cand_cultivar))
+            and cand_cultivar not in ent_blob
+            and cand_cultivar not in unit_blob
+        ):
+            return False
+
+        # Nếu không có thực thể miền nào khớp, từ chối an toàn khi câu hỏi local/hybrid chứa tên riêng/mã kỹ thuật lạ ngoài kho
+        if not real_entity and retrieved.get("mode_used", "local") != "global":
+            fact_blob = norm_vi_key(
+                " ".join(
+                    f"{f.get('subject_name', '')} {f.get('trait_name', '')} {f.get('summary', '')} "
+                    f"{' '.join(f.get('materials') or [])} {' '.join(f.get('target_pests') or [])}"
+                    for f in retrieved.get("facts", [])
+                )
+            )
+            ctx_blob = f"{ent_blob} {unit_blob} {fact_blob}"
+            whitelist_cues = {"WikiCrop", "WikiCrop-KG", "GraphRAG", "Neo4j", "NPK", "KCl", "DAP", "BVTV"}
+            words_raw = re.findall(r"[^\s,;?!()\[\]\"']+", query or "")
+            for idx_w, w in enumerate(words_raw):
+                if w in whitelist_cues:
+                    continue
+                is_alnum_code = bool(re.fullmatch(r"(?!(?:V\d+|F\d+|KG|pH)\b)(?:[A-Za-z]+\d+|\d+[A-Za-z]+)", w))
+                is_foreign_proper = idx_w > 0 and bool(re.fullmatch(r"[A-Z][A-Za-z0-9-]{2,}", w))
+                if (is_alnum_code or is_foreign_proper) and norm_vi_key(w) not in ctx_blob:
+                    return False
 
         has_facts = bool(retrieved.get("facts")) and (real_entity or fact_overlap)
         has_units = bool(retrieved.get("text_units")) and (real_entity or lexical_unit or e5_vec_calibrated)
@@ -694,12 +862,12 @@ class WikiCropGraphRAG:
                 for e in retrieved.get("entities", [])
             ],
             "facts": retrieved.get("facts", []),
-            "relationships": retrieved.get("relationships", [])[:15],
+            "relationships": retrieved.get("relationships", [])[:25],
             "text_units": [
                 {
                     "unit_id": u.get("unit_id") or u.get("chunk_id"),
                     "page_title": u.get("page_title") or u.get("trang_nguon", ""),
-                    "clean_text": (u.get("clean_text") or u.get("noi_dung", ""))[:1200],
+                    "clean_text": (u.get("clean_text") or u.get("noi_dung", ""))[:2400],
                 }
                 for u in retrieved.get("text_units", [])
             ],

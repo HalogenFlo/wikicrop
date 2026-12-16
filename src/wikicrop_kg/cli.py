@@ -16,6 +16,7 @@ from typing import Any
 import networkx as nx
 
 from wikicrop_kg.config import settings
+from wikicrop_kg.core.json_utils import content_hash
 from wikicrop_kg.extract.agy_transport import AgyError, AgyTransport
 from wikicrop_kg.extract.checkpoint_store import CheckpointStore
 from wikicrop_kg.extract.extractor import BlockExtractor, compute_block_input_hash
@@ -307,11 +308,72 @@ def _build_indexed_bundle(
     embed_backend = args.embed_backend or getattr(settings, "embedding_backend", "auto")
     embed_model = args.embed_model or getattr(settings, "embedding_model", "intfloat/multilingual-e5-small")
     embed_dim = getattr(settings, "embedding_dim", 384)
-    embed_batch_fn, embed_backend_used, embed_dim_used = build_passage_embedder(
-        embed_backend,
-        embed_model,
-        embed_dim,
-    )
+    index_dir = Path(args.index_dir) if getattr(args, "index_dir", None) else (settings.data_dir / "graphrag_index")
+
+    cached_by_text_hash: dict[str, list[float]] = {}
+    cached_manifest_path = index_dir / "manifest.json"
+    cached_units_path = index_dir / "text_units.jsonl"
+    cached_emb_path = index_dir / "embeddings.npz"
+    if cached_manifest_path.exists() and cached_units_path.exists() and cached_emb_path.exists():
+        try:
+            prev_manifest = json.loads(cached_manifest_path.read_text(encoding="utf-8"))
+            prev_backend = str(prev_manifest.get("embedding_backend") or "")
+            prev_dim = int(prev_manifest.get("embedding_dim") or 0)
+            target_backend = f"transformers:{embed_model}" if embed_backend in {"auto", "transformers"} else str(embed_backend)
+            if prev_backend == target_backend and prev_dim == embed_dim:
+                import numpy as np
+
+                npz = np.load(cached_emb_path, allow_pickle=False)
+                prev_u_ids = [str(x) for x in npz["unit_ids"].tolist()]
+                prev_u_vecs = npz["unit_embeddings"]
+                vec_by_uid = {
+                    uid: prev_u_vecs[i].astype(float).tolist()
+                    for i, uid in enumerate(prev_u_ids)
+                }
+                for ln in cached_units_path.read_text(encoding="utf-8").splitlines():
+                    if not ln.strip():
+                        continue
+                    row = json.loads(ln)
+                    uid = str(row.get("unit_id") or "")
+                    txt = str(row.get("clean_text") or "")
+                    if uid in vec_by_uid and txt:
+                        cached_by_text_hash[content_hash(txt)] = vec_by_uid[uid]
+        except Exception as exc:  # noqa: BLE001
+            print(f"[INFO] Bỏ qua cache vector cũ ({exc}); sẽ mã hóa mới.", file=sys.stderr)
+            cached_by_text_hash.clear()
+
+    if cached_by_text_hash:
+        embed_backend_used = f"transformers:{embed_model}" if embed_backend in {"auto", "transformers"} else str(embed_backend)
+        embed_dim_used = embed_dim
+        _real_embedder: dict[str, Any] = {"fn": None, "backend": embed_backend_used, "dim": embed_dim_used}
+
+        def embed_batch_fn(texts: list[str]) -> list[list[float]]:
+            out: list[list[float] | None] = [None] * len(texts)
+            miss_idxs: list[int] = []
+            miss_texts: list[str] = []
+            for idx_t, txt in enumerate(texts):
+                hit = cached_by_text_hash.get(content_hash(txt))
+                if hit is not None and len(hit) == embed_dim:
+                    out[idx_t] = hit
+                else:
+                    miss_idxs.append(idx_t)
+                    miss_texts.append(txt)
+            if miss_texts:
+                if _real_embedder["fn"] is None:
+                    fn, b_used, d_used = build_passage_embedder(embed_backend, embed_model, embed_dim)
+                    _real_embedder["fn"] = fn
+                    _real_embedder["backend"] = b_used
+                    _real_embedder["dim"] = d_used
+                computed = _real_embedder["fn"](miss_texts)
+                for idx_m, vec in zip(miss_idxs, computed, strict=True):
+                    out[idx_m] = vec
+            return [v if v is not None else [0.0] * embed_dim for v in out]
+    else:
+        embed_batch_fn, embed_backend_used, embed_dim_used = build_passage_embedder(
+            embed_backend,
+            embed_model,
+            embed_dim,
+        )
     eff_embed_model = embed_model if embed_backend_used.startswith("transformers") else embed_backend_used
 
     bundle = assemble_graph_bundle(
@@ -341,7 +403,6 @@ def _build_indexed_bundle(
     triage_path = bundle.triage_queue.export(runs_dir)
     index_manifest: dict[str, Any] | None = None
     if export_index:
-        index_dir = Path(args.index_dir) if getattr(args, "index_dir", None) else (settings.data_dir / "graphrag_index")
         index_manifest = export_graphrag_index(
             bundle,
             index_dir,

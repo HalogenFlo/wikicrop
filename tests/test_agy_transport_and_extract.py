@@ -1712,3 +1712,77 @@ def test_extract_copy_paste_shortcircuit_midglean_resume_bidi_and_critic_prompt(
     assert len(final_res.entities) == 2
     assert store.count_ok_records(valid_input_hashes={blk["block_id"]: compute_block_input_hash(blk)}, schema_hash=ext_res.schema_hash) == 1
     store.close()
+
+
+def test_validate_block_extraction_rejects_untargeted_pesticide_flag_false():
+    from wikicrop_kg.extract.schemas import BlockExtractionResult
+    from wikicrop_kg.extract.validation import validate_block_extraction
+
+    blk = {
+        "block_id": "blk:999:000",
+        "page_id": 999,
+        "page_title": "Bưởi",
+        "chunks": [
+            {"chunk_id": "u:999:0000", "clean_text": "Phun thuốc phòng trừ bệnh virut hoặc chống rụng trái bằng NAA."},
+        ],
+    }
+    base_entities = [
+        {"local_id": "e1", "sub_label": "CayTrong", "ten": "Bưởi", "evidence": [{"chunk_id": "u:999:0000", "quote": "Phun thuốc"}]},
+    ]
+    res_no_pest = BlockExtractionResult.model_validate({
+        "block_id": "blk:999:000",
+        "page_id": 999,
+        "entities": base_entities,
+        "pesticide_guidances": [
+            {
+                "local_id": "p1",
+                "subject_local_id": "e1",
+                "target_pest_names": [],
+                "active_ingredient_names": ["NAA"],
+                "generic_untargeted": False,
+                "evidence": [{"chunk_id": "u:999:0000", "quote": "chống rụng trái bằng NAA"}],
+            },
+        ],
+        "coverage": [{"chunk_id": "u:999:0000", "status": "COVERED", "extracted_ids": ["e1", "p1"]}],
+    })
+    errs1 = validate_block_extraction(res_no_pest, blk)
+    assert "UNTARGETED_PESTICIDE_FLAG_FALSE:p1" in errs1
+
+    res_no_mat = BlockExtractionResult.model_validate({
+        "block_id": "blk:999:000",
+        "page_id": 999,
+        "entities": base_entities,
+        "pesticide_guidances": [
+            {
+                "local_id": "p2",
+                "subject_local_id": "e1",
+                "target_pest_names": ["bệnh virut"],
+                "product_names": [],
+                "active_ingredient_names": [],
+                "generic_untargeted": False,
+                "evidence": [{"chunk_id": "u:999:0000", "quote": "phòng trừ bệnh virut"}],
+            },
+        ],
+        "coverage": [{"chunk_id": "u:999:0000", "status": "COVERED", "extracted_ids": ["e1", "p2"]}],
+    })
+    errs2 = validate_block_extraction(res_no_mat, blk)
+    assert "UNTARGETED_PESTICIDE_FLAG_FALSE:p2" in errs2
+
+    res_ok = BlockExtractionResult.model_validate({
+        "block_id": "blk:999:000",
+        "page_id": 999,
+        "entities": base_entities,
+        "pesticide_guidances": [
+            {
+                "local_id": "p3",
+                "subject_local_id": "e1",
+                "target_pest_names": ["bệnh virut"],
+                "product_names": [],
+                "active_ingredient_names": [],
+                "generic_untargeted": True,
+                "evidence": [{"chunk_id": "u:999:0000", "quote": "phòng trừ bệnh virut"}],
+            },
+        ],
+        "coverage": [{"chunk_id": "u:999:0000", "status": "COVERED", "extracted_ids": ["e1", "p3"]}],
+    })
+    assert validate_block_extraction(res_ok, blk) == []

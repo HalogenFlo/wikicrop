@@ -160,6 +160,8 @@ def validate_block_extraction(result: BlockExtractionResult, block_dict: dict) -
     for p in result.pesticide_guidances:
         if p.subject_local_id not in entity_ids:
             errors.append(f"UNKNOWN_SUBJECT:{p.local_id}->{p.subject_local_id}")
+        if not p.generic_untargeted and (not p.target_pest_names or not (p.product_names or p.active_ingredient_names)):
+            errors.append(f"UNTARGETED_PESTICIDE_FLAG_FALSE:{p.local_id}")
     for s in result.cultivation_steps:
         if s.subject_local_id not in entity_ids:
             errors.append(f"UNKNOWN_SUBJECT:{s.local_id}->{s.subject_local_id}")

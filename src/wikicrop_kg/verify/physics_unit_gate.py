@@ -24,6 +24,13 @@ _PHYSICS_BOUNDS: dict[str, tuple[float, float]] = {
     "ngày": (0.01, 50000.0),
     "cm": (0.0, 400000.0),
     "tấn/ha": (0.0001, 250.0),
+    "tấn/ha/năm": (0.001, 500.0),
+    "cây/ha": (1.0, 20_000_000.0),
+    "mm/năm": (10.0, 15_000.0),
+    "kg/cây/năm": (0.01, 5_000.0),
+    "quả/cây/năm": (0.1, 50_000.0),
+    "g/100 hạt": (0.01, 5_000.0),
+    "hạt/kg": (1.0, 50_000_000.0),
     "°c": (-30.0, 65.0),
     "°C": (-30.0, 65.0),
 }
@@ -198,7 +205,13 @@ def validate_observation_physics_and_units(
         v is not None and float(v).is_integer() and 1800 <= int(v) <= 2100
         for v in (vmin, vmax)
     )
-    if is_calendar_year_trait or (
+    if ocr_temp_suspect:
+        cmin, cmax, conv_status = (
+            (vmin, vmax, "raw_only")
+            if (vmin is not None or vmax is not None)
+            else (None, None, "non_numeric")
+        )
+    elif is_calendar_year_trait or (
         eff_unit_raw.strip().lower() in {"năm", "nam"}
         and canonical_unit.strip().lower() in {"ngày", "ngay"}
         and is_calendar_year_val
@@ -233,7 +246,7 @@ def validate_observation_physics_and_units(
         lo, hi = _PHYSICS_BOUNDS[canonical_unit]
         is_growth_rate_pct = canonical_unit == "%" and "tăng" in trait_low
         is_thermal_processing = canonical_unit.lower() == "°c" and any(
-            kw in trait_low for kw in ("sấy", "thanh trùng", "chưng cất")
+            kw in trait_low for kw in ("sấy", "thanh trùng", "tiệt trùng", "chưng cất", "nấu", "chiên", "luộc", "nướng", "rang", "chế biến")
         )
         for val in sorted({v for v in (cmin, cmax) if v is not None}):
             if is_growth_rate_pct and val > hi and val <= 1000.0:
@@ -310,5 +323,11 @@ def mark_parallel_conflicts(observations: list[dict[str, Any]]) -> list[dict[str
             # Qualitative wording differences do not establish a numeric conflict.
         has_conflict = len(sigs) > 1 or any(len(vals) > 1 for vals in raw_sigs_by_unit.values())
         for o in grp:
-            o["conflict_flag"] = has_conflict
+            vmin = o.get("canonical_min") if o.get("canonical_min") is not None else o.get("gia_tri_min")
+            vmax = o.get("canonical_max") if o.get("canonical_max") is not None else o.get("gia_tri_max")
+            conv_status = o.get("unit_conversion_status", "canonical")
+            if conv_status == "non_numeric" or (vmin is None and vmax is None):
+                o["conflict_flag"] = False
+            else:
+                o["conflict_flag"] = has_conflict
     return observations

@@ -16,3 +16,13 @@ Neo4j-*.txt
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm
+
+debug.log
+~$*
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.log
+paper/*.out
+paper/*.toc
+paper/*.synctex.gz

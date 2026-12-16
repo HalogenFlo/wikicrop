@@ -56,6 +56,23 @@ def deterministic_local_embedding(text: str, dim: int = 384, *, nonzero_fallback
     return [round(v / norm, 6) for v in vec]
 
 
+def _disable_broken_optional_torch_deps(torch_mod: Any) -> None:
+    """Tránh crash khi torchvision/torchao cài sẵn trên máy lệch phiên bản với torch hiện tại."""
+    try:
+        import transformers.utils as tu
+        import transformers.utils.import_utils as iu
+    except ImportError:
+        return
+    if not hasattr(getattr(torch_mod, "library", None), "register_fake"):
+        iu._torchvision_available = False
+        iu.is_torchvision_available = lambda: False
+        tu.is_torchvision_available = lambda: False
+    if not hasattr(getattr(torch_mod, "serialization", None), "add_safe_globals"):
+        iu._torchao_available = False
+        iu.is_torchao_available = lambda: False
+        tu.is_torchao_available = lambda: False
+
+
 class LocalTransformersEmbedder:
     """Bộ nhúng ngữ nghĩa chạy 100% cục bộ bằng PyTorch + HuggingFace Transformers (0 API key)."""
 
@@ -82,6 +99,7 @@ class LocalTransformersEmbedder:
             self.tokenizer = tokenizer
             self.model = model
         else:
+            _disable_broken_optional_torch_deps(torch)
             from transformers import AutoModel, AutoTokenizer
 
             self.tokenizer = AutoTokenizer.from_pretrained(model_name, local_files_only=local_files_only)
@@ -155,7 +173,7 @@ def build_passage_embedder(
             try:
                 embedder = LocalTransformersEmbedder(mdl, local_files_only=local_only)
                 break
-            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            except (ImportError, OSError, RuntimeError, ValueError, AttributeError) as exc:
                 last_exc = exc
         if embedder is None:
             raise RuntimeError(
@@ -169,7 +187,7 @@ def build_passage_embedder(
             try:
                 embedder = LocalTransformersEmbedder(mdl, local_files_only=local_only)
                 return embedder.embed_passages, f"transformers:{mdl}", embedder.dim
-            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            except (ImportError, OSError, RuntimeError, ValueError, AttributeError) as exc:
                 last_exc = exc
         print(
             f"[CẢNH BÁO] Không tải được model ngữ nghĩa '{mdl}' ({last_exc}); "
@@ -205,7 +223,7 @@ def build_query_embedder(
             try:
                 embedder = LocalTransformersEmbedder(mdl, local_files_only=local_only)
                 return embedder.embed_query, f"transformers:{mdl}"
-            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            except (ImportError, OSError, RuntimeError, ValueError, AttributeError) as exc:
                 last_exc_q = exc
         assert last_exc_q is not None
         raise last_exc_q
@@ -215,7 +233,7 @@ def build_query_embedder(
             try:
                 embedder = LocalTransformersEmbedder(mdl, local_files_only=local_only)
                 return embedder.embed_query, f"transformers:{mdl}"
-            except (ImportError, OSError, RuntimeError, ValueError):
+            except (ImportError, OSError, RuntimeError, ValueError, AttributeError):
                 pass
         return (lambda q: deterministic_local_embedding(q, target_dim)), "hash_fallback"
 

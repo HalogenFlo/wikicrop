@@ -1,0 +1,20 @@
+# Idea Summary (`idea.md`)
+
+- **Tên bài báo (Tiếng Việt)**: *WikiCrop-KG v5.2+: Kiến trúc Đồ thị Tri thức Đa tầng Có Kiểm chứng Nguồn gốc và Truy vấn Suy luận Đa bước cho Tri thức Cây trồng Tiếng Việt*
+- **Tên bài báo (English)**: *WikiCrop-KG v5.2+: A Provenance-Grounded Multi-Tier Knowledge Graph Architecture and Multi-Hop GraphRAG Framework for Vietnamese Crop Knowledge*
+- **Định dạng mục tiêu & Ngôn ngữ**: Bài báo khoa học IMRaD chuẩn tạp chí khoa học Việt Nam (Tiêu đề/Tóm tắt/Từ khóa song ngữ Việt–Anh; nội dung chính Tiếng Việt biên dịch bằng `XeLaTeX`).
+- **Nguồn truy vết**: `specs/wikicrop_kg_v5_1_spec.md` và `wikicrop_v52_rcp_plan.md` (`rev-2`, SDD Pha 5 PASS).
+
+## 1. Bối cảnh & Khoảng trống Nghiên cứu (Problem & Gap)
+- **Bài toán thực tế**: Xây dựng hệ thống hỏi đáp tri thức cây trồng tiếng Việt trên Neo4j hỗ trợ tra cứu đặc tính giống, kỹ thuật canh tác theo mùa vụ/vùng miền, phòng trừ sâu bệnh và suy luận đa bước (`1-hop`, `2-hop`, `3-hop`, tổng hợp cụm cộng đồng) với yêu cầu **0% bịa đặt số liệu** và **100% có trích dẫn nguyên văn**.
+- **Hạn chế của các phương pháp trước đây (*prior art*)**:
+  1. **Text-RAG phẳng (Dense Vector E5 / BM25)**: Phá vỡ cấu trúc phân cấp sinh học (`Bộ → Họ → Chi → Loài → Cây trồng → Giống`) và làm đứt mạch suy luận đa bước xuyên trang (trên bộ kiểm định hỏi đáp nông học `Suite QA-28` quy mô 165 cây trồng, Vector-Only E5 đạt 53,57%; trên bộ đa bước `Suite A` 33 câu chấm sống chỉ đạt 18,18%; và trên bộ chuẩn hóa quy mô lớn `WikiCrop-Benchmark-300` chỉ đạt 48,00% với 0,00% ở nhánh 2-hop họ thực vật–canh tác).
+  2. **Phiên bản Đồ thị Nền quy mô toàn kho (`GraphRAG Baseline`) & Bộ Benchmark Cũ**: Khi nạp toàn bộ 422 trang với 165 cây trồng và 728 giống, phiên bản đồ thị nền chưa có duyệt phân loại hai chiều và các cổng hậu xử lý EDC gặp hiện tượng phân mảnh truy vấn đa bước ở nhánh `3-hop` (`23,33%`), nhầm lẫn từ khóa phân loại với bón phân, nhiễu khái niệm vật tư mất dấu, gán nhầm thiên địch vào sâu bệnh, và sai lệch quy đổi đơn vị vùng miền (`sào`, `công`, `g/quả`). Đồng thời, kiểm toán đa model trên 2 bộ benchmark 200 câu cũ phát hiện 47% trùng lặp (`Suite A`), 30/30 câu 3-hop suy biến qua `DiaDanh='Việt Nam'`, và 100 dòng placeholder/sai tiền đề ở `Suite B`.
+
+## 2. Đóng góp Cốt lõi (Core Contributions)
+1. **Kiến trúc Đồ thị Thuộc tính Đa nhãn (Multi-Label LPG) 6 Tầng liên thông tuyệt đối**: Tích hợp xương sống phân loại thực vật học (`Plantae → 21 Bộ → 31 Họ → 70 Chi → 145 Loài → 165 Cây trồng → 728 Giống`) cùng `29 Nhóm cây` và `28 Cộng đồng Louvain`, loại bỏ hoàn toàn phân mảnh (`LCC = 100,0%`, `0` nút cô lập).
+2. **Cơ chế N-ary Reification + Provenance W3C PROV-O & Cổng Kiểm soát Vật lý/Sinh học (`EDC + Gates`)**: Mô hình hóa `14.140` dữ kiện N-ary (`QuanSatTinhTrang`, `BuocCanhTac`, `HuongDanDacTri`) gắn `100,0%` cạnh chứng cứ `CHUNG_MINH_BOI` trỏ tới `DoanVanBan`, đi kèm chuẩn hóa đơn vị tách biệt `unconverted` vùng miền và thăng cấp sinh vật thiên địch (`vai_tro_sinh_hoc = 'thien_dich'`).
+3. **Truy vấn Phân loại Hai chiều, GraphRAG Lai + Từ chối An toàn & Bộ Kiểm định Đa Node `WikiCrop-Benchmark-300`**: Hợp nhất truy xuất đồ thị cục bộ (`Local`), Map-Reduce cộng đồng (`Global`) và tương đồng ngữ nghĩa `multilingual-e5-small` (`Hybrid`). Bên cạnh `Suite QA-28` (`28/28 = 100,0%`) và `Suite A` (`200/200` tất định, `30/33 = 90,91%` live), nhóm xây dựng và kiểm định chéo đa model bộ **`WikiCrop-Benchmark-300`** ($n=300$, trong đó `175/300` câu = `58,3%` truy xuất đa node và `25` câu từ chối an toàn); đánh giá sống bằng LLM-as-a-Judge (`gemini-4-hydrogen-medium`) đạt **`274/300 (91,33%)`** (`270/300 = 90,00%` tất định), vượt `Vector-Only E5 Live` (`144/300 = 48,00%`) **+43,33 điểm phần trăm**, đạt **`15/15 (100%)`** ở tầng cộng đồng toàn cục và **`25/25 (100%)`** ở tầng từ chối an toàn.
+
+## 3. Phạm vi áp dụng & Non-goals
+- Kho dữ liệu hiện tại gồm `422` trang Wikipedia tiếng Việt (`4.932` đoạn văn bản). Hệ thống không suy diễn vượt ngoài dữ liệu đã kiểm duyệt và chủ động từ chối an toàn với câu hỏi thiếu căn cứ hoặc ngoài phạm vi kho tri thức.

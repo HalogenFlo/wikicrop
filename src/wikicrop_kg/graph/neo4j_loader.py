@@ -43,7 +43,7 @@ from wikicrop_kg.graph.embeddings import deterministic_local_embedding
 from wikicrop_kg.verify.pesticide_safety_gate import (
     check_pesticide_safety,
     filter_pesticide_terms,
-    is_vague_agro_material,
+    is_non_material_phrase,
 )
 from wikicrop_kg.verify.physics_unit_gate import (
     mark_parallel_conflicts,
@@ -53,6 +53,10 @@ from wikicrop_kg.verify.span_verifier import verify_and_resolve_spans
 from wikicrop_kg.verify.triage_queue import TriageQueue
 
 _SAFE_REL_RE = re.compile(r"^[A-Z][A-Z0-9_]+$")
+_BIOCONTROL_PREFIX_RE = re.compile(
+    r"^(?:thiên\s+địch|nấm\s+ký\s+sinh|ong\s+ký\s+sinh|vi\s+khuẩn\s+đối\s+kháng|nấm\s+đối\s+kháng)\b",
+    re.IGNORECASE,
+)
 
 _TAXON_RANKS = (
     ("gioi", "Giới"),
@@ -731,6 +735,7 @@ def assemble_graph_bundle(
         "taxon:plantae": {"taxon_key": "taxon:plantae", "rank": "Gioi", "ten": "Plantae (Thực vật)", "ncbi_txid": "33090"},
     }
     taxon_first_pid: dict[str, int] = {}
+    group_first_pid: dict[str, int] = {}
     crop_groups_map: dict[str, dict[str, Any]] = {}
     variety_subgroups_map: dict[str, dict[str, Any]] = {}
     crops_map: dict[str, dict[str, Any]] = {}
@@ -1242,6 +1247,19 @@ def assemble_graph_bundle(
                     if nk and nk != page_crop_norm:
                         page_variety_norms.add(nk)
 
+        non_member_group_lids = {
+            lid
+            for dr in parsed.direct_relations
+            if dr.rel_type in {"XEN_CANH_VOI", "LUAN_CANH_VOI", "HO_TRO_CHAN_GIO", "LAM_GOC_GHEP_CHO"}
+            for lid in (dr.source_local_id, dr.target_local_id)
+        }
+        explicit_member_group_lids = {
+            lid
+            for dr in parsed.direct_relations
+            if dr.rel_type in {"BAO_GOM", "THUOC_PHAN_LOAI"}
+            for lid in (dr.source_local_id, dr.target_local_id)
+        }
+
         # Map entities only if span-verified
         for ent in parsed.entities:
             if ent.local_id not in spans_by_item:
@@ -1389,9 +1407,11 @@ def assemble_graph_bundle(
                 bare_g = _strip_generic_prefix(ent.ten, "nhóm")
                 gk = _disambiguate_key(f"group:{slugify_vi(bare_g)}", norm_vi_key(bare_g), collision_norms)
                 crop_groups_map.setdefault(gk, {"key": gk, "ten": bare_g})
+                group_first_pid.setdefault(gk, pid)
                 _register_group_lookup(gk, bare_g)
                 if crop_key_for_page in crops_map:
-                    _add_edge(bundle.edges, "BAO_GOM", "NhomCay", "key", gk, "CayTrong", "crop_key", crop_key_for_page)
+                    if ent.local_id not in non_member_group_lids or ent.local_id in explicit_member_group_lids:
+                        _add_edge(bundle.edges, "BAO_GOM", "NhomCay", "key", gk, "CayTrong", "crop_key", crop_key_for_page)
                 else:
                     _add_edge(bundle.edges, "THUOC_PHAN_LOAI", "NhomCay", "key", gk, "PhanLoaiSinhHoc", "taxon_key", "taxon:plantae")
                 local_ref_map[ent.local_id] = ("NhomCay", "key", gk)
@@ -1442,7 +1462,7 @@ def assemble_graph_bundle(
                     local_ref_map[ent.local_id] = ("PhanNhomGiong", "key", sgk)
             elif (
                 (sl in {"DieuKienMoiTruong", "GiaiDoanSinhTruong"} and not is_valid_concept_phrase(sl, ent.ten))
-                or (sl in {"SanPhamVatTu", "HoatChatDuongChat"} and (not ent.ten.strip() or is_vague_agro_material(ent.ten)))
+                or (sl in {"SanPhamVatTu", "HoatChatDuongChat"} and (not ent.ten.strip() or is_non_material_phrase(ent.ten)))
             ):
                 continue
             else:
@@ -1647,7 +1667,7 @@ def assemble_graph_bundle(
             raw_avoid_inputs = [
                 str(x).strip()
                 for x in (getattr(cs, "avoid_input_names", None) or [])
-                if str(x).strip()
+                if str(x).strip() and not is_non_material_phrase(str(x))
             ]
             prohibit_clauses = [
                 norm_vi_key(m.group(0))
@@ -1663,7 +1683,7 @@ def assemble_graph_bundle(
             for inp in cs.input_names:
                 inp_nk = norm_vi_key(inp)
                 if inp_nk and any(re.search(rf"(?<!\w){re.escape(inp_nk)}(?!\w)", cl) for cl in prohibit_clauses):
-                    if inp_nk not in avoid_norms_seen:
+                    if inp_nk not in avoid_norms_seen and not is_non_material_phrase(inp):
                         avoid_inputs.append(inp)
                         avoid_norms_seen.add(inp_nk)
                 else:
@@ -1675,13 +1695,14 @@ def assemble_graph_bundle(
                         if (
                             enk
                             and enk not in avoid_norms_seen
+                            and not is_non_material_phrase(ent.ten)
                             and any(re.search(rf"(?<!\w){re.escape(enk)}(?!\w)", cl) for cl in prohibit_clauses)
                         ):
                             avoid_inputs.append(ent.ten)
                             avoid_norms_seen.add(enk)
             if not avoid_inputs and prohibit_clauses:
                 for m_av in re.finditer(
-                    r"(?:tuyệt\s+đối\s+không|không\s+nên|không\s+được|cấm)(?:\s+(?:dùng|sử\s+dụng|bón|phun|pha|trộn|tưới|xịt))?\s+([^.;\n]+)",
+                    r"(?:tuyệt\s+đối\s+không|không\s+nên|không\s+được|cấm)\s+(?:dùng|sử\s+dụng|bón|phun|pha|trộn|tưới|xịt)\s+([^.;\n]+)",
                     cs.summary or "",
                     re.IGNORECASE,
                 ):
@@ -1698,12 +1719,13 @@ def assemble_graph_bundle(
                             cand_av
                             and len(cand_av) >= 2
                             and len(cand_av.split()) <= 6
-                            and not is_vague_agro_material(cand_av)
+                            and not is_non_material_phrase(cand_av)
                             and cand_nk not in avoid_norms_seen
                         ):
                             avoid_inputs.append(cand_av)
                             avoid_norms_seen.add(cand_nk)
 
+            clean_avoid_inputs = [av for av in avoid_inputs if not is_non_material_phrase(av)]
             bundle.cultivation_steps.append({
                 "fact_id": fid,
                 "phase": cs.phase,
@@ -1712,7 +1734,7 @@ def assemble_graph_bundle(
                 "stage_name": cs.stage_name or "",
                 "condition_names": list(cs.condition_names),
                 "location_names": list(cs.location_names),
-                "avoid_input_names": avoid_inputs,
+                "avoid_input_names": clean_avoid_inputs,
                 "stage_note": stage_note,
                 "condition_notes": cond_notes,
             })
@@ -1725,7 +1747,7 @@ def assemble_graph_bundle(
                 referenced_concepts.add(sk)
                 _add_edge(bundle.edges, "O_GIAI_DOAN", "BuocCanhTac", "fact_id", fid, "GiaiDoanSinhTruong", "concept_key", sk)
             for inp in effective_inputs:
-                if not inp or not inp.strip() or is_vague_agro_material(inp):
+                if not inp or not inp.strip() or is_non_material_phrase(inp):
                     continue
                 act_norm = norm_vi_key(normalize_concept_surface("HoatChatDuongChat", inp))
                 inp_norm = norm_vi_key(inp)
@@ -1757,8 +1779,8 @@ def assemble_graph_bundle(
                     ik = edc.canonicalize_domain_concept("SanPhamVatTu", inp)
                     referenced_concepts.add(ik)
                     _add_edge(bundle.edges, "SU_DUNG_VAT_TU", "BuocCanhTac", "fact_id", fid, "SanPhamVatTu", "concept_key", ik)
-            for av in avoid_inputs:
-                if not av or not av.strip() or is_vague_agro_material(av):
+            for av in clean_avoid_inputs:
+                if not av or not av.strip():
                     continue
                 act_norm = norm_vi_key(normalize_concept_surface("HoatChatDuongChat", av))
                 if act_norm in declared_active_norms:
@@ -1904,6 +1926,11 @@ def assemble_graph_bundle(
             )
             if name
         )
+        pest_vs_pest_targets = {
+            e["dst_key"]
+            for e in bundle.edges
+            if e["rel_type"] == "BI_HAI_BOI" and e["src_label"] == "SauBenh" and e["dst_label"] == "SauBenh"
+        }
         for ent in parsed.entities:
             ref = local_ref_map.get(ent.local_id)
             if ref and ref[1] == "concept_key" and norm_vi_key(ent.ten) in fact_concept_norms:
@@ -1923,6 +1950,11 @@ def assemble_graph_bundle(
                     "TacGiaDonVi": "DUOC_CHON_TAO_BOI",
                 }
                 rel = rel_by_sub.get(sub, "LIEN_QUAN_DEN")
+                if sub == "SauBenh" and (
+                    _BIOCONTROL_PREFIX_RE.match(edc.concepts[ref[2]].ten)
+                    or ref[2] in pest_vs_pest_targets
+                ):
+                    rel = "LIEN_QUAN_DEN"
                 _add_edge(
                     bundle.edges,
                     rel,
@@ -2220,6 +2252,56 @@ def assemble_graph_bundle(
                 )
             ]
 
+    # Thăng cấp Trophic phi-whitelist: thiên địch chỉ tấn công sâu bệnh khác hoặc mang tiền tố thiên địch (không hại cây & không bị DAC_TRI_CHO)
+    biocontrol_targets = {
+        e["dst_key"]
+        for e in bundle.edges
+        if e["rel_type"] == "BI_HAI_BOI" and e["src_label"] == "SauBenh" and e["dst_label"] == "SauBenh"
+    }
+    blocked_as_pest = {
+        e["dst_key"]
+        for e in bundle.edges
+        if (
+            (e["rel_type"] == "BI_HAI_BOI" and e["src_label"] in {"CayTrong", "GiongCay", "PhanNhomGiong", "NhomCay", "BoPhanCay"})
+            or (e["rel_type"] == "DAC_TRI_CHO" and e["src_label"] == "HuongDanDacTri")
+        )
+    }
+    promo_map: dict[str, str] = {}
+    for old_ck in list(edc.concepts.keys()):
+        old_c = edc.concepts[old_ck]
+        if old_c.sub_label != "SauBenh" or old_ck in blocked_as_pest:
+            continue
+        if old_ck in biocontrol_targets or _BIOCONTROL_PREFIX_RE.match(old_c.ten):
+            new_ck = edc.canonicalize_domain_concept(
+                "SanPhamVatTu",
+                old_c.ten,
+                extra_props={**old_c.properties, "vai_tro_sinh_hoc": "thien_dich"},
+                extra_aliases=sorted(old_c.aliases | {old_c.ten}),
+            )
+            edc.concepts[new_ck].properties["vai_tro_sinh_hoc"] = "thien_dich"
+            if old_ck in concept_first_pid and new_ck not in concept_first_pid:
+                concept_first_pid[new_ck] = concept_first_pid[old_ck]
+            promo_map[old_ck] = new_ck
+            del edc.concepts[old_ck]
+    if promo_map:
+        rewritten_edges: list[dict[str, Any]] = []
+        for e in bundle.edges:
+            sk, dk = e["src_key"], e["dst_key"]
+            if sk in promo_map or dk in promo_map:
+                e = dict(e)
+                if sk in promo_map:
+                    e["src_label"] = "SanPhamVatTu"
+                    e["src_key_field"] = "concept_key"
+                    e["src_key"] = promo_map[sk]
+                if dk in promo_map:
+                    e["dst_label"] = "SanPhamVatTu"
+                    e["dst_key_field"] = "concept_key"
+                    e["dst_key"] = promo_map[dk]
+                if e["src_key"] == e["dst_key"]:
+                    continue
+            rewritten_edges.append(e)
+        bundle.edges[:] = rewritten_edges
+
     # Hợp nhất cuối kỳ các CayTrong đồng nghĩa bằng Union-Find + Family Homonym Barrier + AI Clusters
     _merge_crops_union_find(
         crops_map,
@@ -2332,6 +2414,27 @@ def assemble_graph_bundle(
                     "PhanLoaiSinhHoc",
                     "taxon_key",
                     tk_iso,
+                    {"inferred_page_context": True},
+                )
+                attached = True
+                break
+        if attached:
+            continue
+        for gk_iso in sorted(comp):
+            pid_src = group_first_pid.get(gk_iso)
+            if pid_src is None or gk_iso not in crop_groups_map:
+                continue
+            anchor = page_anchor_by_pid.get(pid_src)
+            if anchor and anchor[2] in anchor_keys and anchor[2] not in comp:
+                _add_edge(
+                    bundle.edges,
+                    "LIEN_QUAN_DEN",
+                    anchor[0],
+                    anchor[1],
+                    anchor[2],
+                    "NhomCay",
+                    "key",
+                    gk_iso,
                     {"inferred_page_context": True},
                 )
                 break
@@ -2602,7 +2705,7 @@ class Neo4jV51Loader:
             sess.run("DROP INDEX wikicrop_vietnamese_ft IF EXISTS")
             sess.run("DROP INDEX doan_van_embedding_index IF EXISTS")
             sess.run("DROP INDEX cong_dong_embedding_index IF EXISTS")
-            sess.run("CALL { MATCH (n) DETACH DELETE n } IN TRANSACTIONS OF 1000 ROWS")
+            sess.run("CALL () { MATCH (n) DETACH DELETE n } IN TRANSACTIONS OF 1000 ROWS")
 
     def load_bundle(self, bundle: GraphBundle, *, batch_size: int = 200) -> dict[str, int]:
         actual_dim = (

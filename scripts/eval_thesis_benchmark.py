@@ -229,10 +229,9 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                     " ".join(str(x) for x in (c.get("target_entities") or [])),
                 ])
                 c_toks = set(_content_tokens(hay))
-                if not q_toks or (q_toks & c_toks):
+                if (not q_toks or (q_toks & c_toks)) and c.get("tom_tat"):
                     matched_keys.append(str(c.get("community_key", "")))
-                    if c.get("tom_tat"):
-                        points.append(str(c["tom_tat"]))
+                    points.append(str(c["tom_tat"]))
             payload = {
                 "relevant": bool(points),
                 "key_points": points[:4],
@@ -278,11 +277,14 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 citations.append({"source_id": uid, "page_title": str(u.get("page_title") or ""), "quote": txt[:160]})
 
         for pt in obj.get("global_map_points") or []:
-            snippets.extend(str(x) for x in (pt.get("key_points") or []))
-            for ck in pt.get("community_keys") or []:
-                if ck and ck not in seen_cits:
+            kps = [str(x) for x in (pt.get("key_points") or []) if str(x).strip()]
+            cks = [str(x) for x in (pt.get("community_keys") or []) if str(x).strip()]
+            snippets.extend(kps)
+            for idx_c, ck in enumerate(cks):
+                if ck not in seen_cits:
                     seen_cits.add(ck)
-                    citations.append({"source_id": str(ck), "page_title": str(ck), "quote": " ".join(pt.get("key_points") or [])[:160]})
+                    quote_src = kps[idx_c] if idx_c < len(kps) else " ".join(kps)
+                    citations.append({"source_id": ck, "page_title": ck, "quote": quote_src[:160]})
 
         for c in (obj.get("communities") or [])[:4]:
             if c.get("tom_tat"):
