@@ -2,11 +2,11 @@
   "index_dir": "data\\graphrag_index_v54",
   "schema_version": "wikicrop-v5.4-graphrag",
   "counts": {
-    "entities": 9685,
+    "entities": 9667,
     "facts": 14144,
-    "relationships": 11152,
+    "relationships": 11151,
     "text_units": 4932,
-    "communities": 27
+    "communities": 30
   },
   "structural": {
     "dup_entity_keys": 0,
@@ -35,21 +35,8 @@
     "same_label_duplicate_samples": [],
     "near_duplicate_same_label": 0,
     "near_duplicate_samples": [],
-    "cross_label_collisions": 41,
+    "cross_label_collisions": 24,
     "cross_label_collision_samples": [
-      {
-        "ten": "bảo quản",
-        "items": [
-          [
-            "DieuKienMoiTruong",
-            "dieukienmoitruong:bao_quan"
-          ],
-          [
-            "GiaiDoanSinhTruong",
-            "giaidoansinhtruong:bao_quan"
-          ]
-        ]
-      },
       {
         "ten": "cháy lá",
         "items": [
@@ -77,45 +64,6 @@
         ]
       },
       {
-        "ten": "cây 4 năm tuổi",
-        "items": [
-          [
-            "DieuKienMoiTruong",
-            "dieukienmoitruong:cay_4_nam_tuoi"
-          ],
-          [
-            "GiaiDoanSinhTruong",
-            "giaidoansinhtruong:cay_4_nam_tuoi"
-          ]
-        ]
-      },
-      {
-        "ten": "cải dầu mùa đông",
-        "items": [
-          [
-            "DieuKienMoiTruong",
-            "dieukienmoitruong:cai_dau_mua_dong"
-          ],
-          [
-            "PhanNhomGiong",
-            "subgroup:cai_dau:cai_dau_mua_dong"
-          ]
-        ]
-      },
-      {
-        "ten": "cấy",
-        "items": [
-          [
-            "DieuKienMoiTruong",
-            "dieukienmoitruong:cay"
-          ],
-          [
-            "GiaiDoanSinhTruong",
-            "giaidoansinhtruong:cay"
-          ]
-        ]
-      },
-      {
         "ten": "cận nhiệt đới",
         "items": [
           [
@@ -125,19 +73,6 @@
           [
             "DieuKienMoiTruong",
             "dieukienmoitruong:can_nhiet_doi"
-          ]
-        ]
-      },
-      {
-        "ten": "củ nhỏ",
-        "items": [
-          [
-            "DieuKienMoiTruong",
-            "dieukienmoitruong:cu_nho"
-          ],
-          [
-            "TrieuChung",
-            "trieuchung:cu_nho"
           ]
         ]
       },
@@ -168,19 +103,6 @@
         ]
       },
       {
-        "ten": "luộc",
-        "items": [
-          [
-            "CongDungSanPham",
-            "congdungsanpham:luoc"
-          ],
-          [
-            "DieuKienMoiTruong",
-            "dieukienmoitruong:luoc"
-          ]
-        ]
-      },
-      {
         "ten": "lá già",
         "items": [
           [
@@ -203,19 +125,6 @@
           [
             "DieuKienMoiTruong",
             "dieukienmoitruong:mien_nui"
-          ]
-        ]
-      },
-      {
-        "ten": "mới gặt",
-        "items": [
-          [
-            "DieuKienMoiTruong",
-            "dieukienmoitruong:moi_gat"
-          ],
-          [
-            "GiaiDoanSinhTruong",
-            "giaidoansinhtruong:moi_gat"
           ]
         ]
       },
@@ -259,19 +168,6 @@
         ]
       },
       {
-        "ten": "nước mặn",
-        "items": [
-          [
-            "DieuKienMoiTruong",
-            "dieukienmoitruong:nuoc_man"
-          ],
-          [
-            "SanPhamVatTu",
-            "sanphamvattu:nuoc_man"
-          ]
-        ]
-      },
-      {
         "ten": "phiến lá",
         "items": [
           [
@@ -296,6 +192,110 @@
             "trait:ranh_mam"
           ]
         ]
+      },
+      {
+        "ten": "rễ phụ",
+        "items": [
+          [
+            "BoPhanCay",
+            "bophancay:re_phu"
+          ],
+          [
+            "TinhTrang",
+            "trait:re_phu"
+          ]
+        ]
+      },
+      {
+        "ten": "sinh trưởng",
+        "items": [
+          [
+            "GiaiDoanSinhTruong",
+            "giaidoansinhtruong:sinh_truong"
+          ],
+          [
+            "TinhTrang",
+            "trait:sinh_truong"
+          ]
+        ]
+      },
+      {
+        "ten": "sinh trưởng và phát triển",
+        "items": [
+          [
+            "GiaiDoanSinhTruong",
+            "giaidoansinhtruong:sinh_truong_va_phat_trien"
+          ],
+          [
+            "TinhTrang",
+            "trait:sinh_truong_va_phat_trien"
+          ]
+        ]
+      },
+      {
+        "ten": "thối rễ",
+        "items": [
+          [
+            "SauBenh",
+            "saubenh:thoi_re"
+          ],
+          [
+            "TrieuChung",
+            "trieuchung:thoi_re"
+          ]
+        ]
+      },
+      {
+        "ten": "trung du",
+        "items": [
+          [
+            "DiaDanh",
+            "diadanh:trung_du"
+          ],
+          [
+            "DieuKienMoiTruong",
+            "dieukienmoitruong:trung_du"
+          ]
+        ]
+      },
+      {
+        "ten": "trấu",
+        "items": [
+          [
+            "CongDungSanPham",
+            "congdungsanpham:trau"
+          ],
+          [
+            "SanPhamVatTu",
+            "sanphamvattu:trau"
+          ]
+        ]
+      },
+      {
+        "ten": "vàng lá",
+        "items": [
+          [
+            "SauBenh",
+            "saubenh:vang_la"
+          ],
+          [
+            "TrieuChung",
+            "trieuchung:vang_la"
+          ]
+        ]
+      },
+      {
+        "ten": "xì mủ",
+        "items": [
+          [
+            "SauBenh",
+            "saubenh:xi_mu"
+          ],
+          [
+            "TrieuChung",
+            "trieuchung:xi_mu"
+          ]
+        ]
       }
     ],
     "crops_non_crop_concepts": 0,
@@ -311,7 +311,7 @@
   "schema_and_grounding": {
     "schema_violations": 0,
     "schema_violation_breakdown": {},
-    "edges_with_verbatim_quote": 10957,
+    "edges_with_verbatim_quote": 10956,
     "structural_edges_provenance_only": 195,
     "structural_provenance_breakdown": {
       "page_context_bridge": 8,
@@ -329,12 +329,12 @@
     "ocr_temp_suspect_count": 4
   },
   "connectivity": {
-    "flat_domain_entities_excl_plantae": 9684,
-    "flat_lcc_nodes_excl_plantae": 9684,
+    "flat_domain_entities_excl_plantae": 9666,
+    "flat_lcc_nodes_excl_plantae": 9666,
     "flat_lcc_ratio_excl_plantae": 1.0,
     "flat_disconnected_entities": [],
-    "flat_rel_only_lcc_ratio_excl_plantae": 0.5169,
-    "flat_rel_only_lcc_nodes_excl_plantae": 5006
+    "flat_rel_only_lcc_ratio_excl_plantae": 0.5178,
+    "flat_rel_only_lcc_nodes_excl_plantae": 5005
   },
   "gates": {
     "tier3_total": 11,

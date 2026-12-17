@@ -28,6 +28,7 @@ def _empty_curation() -> dict[str, Any]:
         "subtribe_and_subrank_denylist": set(),
         "non_plant_taxon_keys": set(),
         "taxon_backbone_chains": {},
+        "concept_reclassifications": {},
     }
 
 
@@ -90,6 +91,9 @@ def _load_curation_from_path(path_str: str) -> dict[str, Any]:
         "non_plant_taxon_keys": {str(x) for x in (raw.get("non_plant_taxon_keys") or []) if str(x).strip()},
         "taxon_backbone_chains": {
             norm_vi_key(str(k)): dict(v) for k, v in (raw.get("taxon_backbone_chains") or {}).items()
+        },
+        "concept_reclassifications": {
+            str(k): dict(v) for k, v in (raw.get("concept_reclassifications") or {}).items()
         },
     }
 

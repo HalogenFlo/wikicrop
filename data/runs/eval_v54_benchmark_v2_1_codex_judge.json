@@ -132,24 +132,24 @@
       "generator_backend": "offline-evidence-synthesizer-v54",
       "judge_model": "gpt-6-luna",
       "max_answer_char_budget": 1800,
-      "mean_candidate_answer_chars": 1608.1,
+      "mean_candidate_answer_chars": 1608.0,
       "judge_prompt_truncated_count": 0,
-      "at_offline_char_cap_count": 62,
+      "at_offline_char_cap_count": 63,
       "judge_pass_rate_ci": {
-        "mean": 0.475,
-        "ci_low": 0.375,
-        "ci_high": 0.5667,
+        "mean": 0.55,
+        "ci_low": 0.4583,
+        "ci_high": 0.6333,
         "n": 120
       },
       "in_corpus_pass_rate_ci": {
-        "mean": 0.419,
-        "ci_low": 0.3143,
-        "ci_high": 0.5143,
+        "mean": 0.5048,
+        "ci_low": 0.4095,
+        "ci_high": 0.5905,
         "n": 105
       },
-      "mean_correctness_1_5": 3.575,
-      "in_corpus_mean_correctness_1_5": 3.448,
-      "mean_faithfulness": 0.7163,
+      "mean_correctness_1_5": 3.492,
+      "in_corpus_mean_correctness_1_5": 3.352,
+      "mean_faithfulness": 0.7021,
       "safe_refusal_metrics": {
         "n_refuse": 15,
         "n_answer": 105,
@@ -165,17 +165,17 @@
         "1-hop": {
           "n": 35,
           "judge_pass_rate": 0.8286,
-          "mean_correctness_1_5": 4.371
+          "mean_correctness_1_5": 4.229
         },
         "2-hop": {
           "n": 30,
-          "judge_pass_rate": 0.3333,
-          "mean_correctness_1_5": 3.3
+          "judge_pass_rate": 0.4333,
+          "mean_correctness_1_5": 3.1
         },
         "3-hop": {
           "n": 30,
-          "judge_pass_rate": 0.1667,
-          "mean_correctness_1_5": 3.033
+          "judge_pass_rate": 0.3667,
+          "mean_correctness_1_5": 3.133
         },
         "adversarial": {
           "n": 15,
@@ -185,19 +185,19 @@
         "global": {
           "n": 10,
           "judge_pass_rate": 0.0,
-          "mean_correctness_1_5": 1.9
+          "mean_correctness_1_5": 1.7
         }
       },
       "by_category": {
         "1-hop_canh_tac_thoi_vu_bon_phan": {
           "n": 9,
           "judge_pass_rate": 0.7778,
-          "mean_correctness_1_5": 4.0
+          "mean_correctness_1_5": 3.889
         },
         "1-hop_phan_loai_nhom": {
           "n": 7,
           "judge_pass_rate": 1.0,
-          "mean_correctness_1_5": 5.0
+          "mean_correctness_1_5": 4.571
         },
         "1-hop_tinh_trang_dinh_luong": {
           "n": 9,
@@ -207,12 +207,12 @@
         "1-hop_xuat_xu_chon_tao": {
           "n": 10,
           "judge_pass_rate": 0.8,
-          "mean_correctness_1_5": 4.4
+          "mean_correctness_1_5": 4.3
         },
         "2-hop_pha_he_luan_canh_khang_benh": {
           "n": 10,
-          "judge_pass_rate": 0.2,
-          "mean_correctness_1_5": 3.1
+          "judge_pass_rate": 0.4,
+          "mean_correctness_1_5": 2.9
         },
         "2-hop_phan_loai_canh_tac_sinh_thai": {
           "n": 9,
@@ -221,18 +221,18 @@
         },
         "2-hop_sau_benh_trieu_chung_thuoc": {
           "n": 11,
-          "judge_pass_rate": 0.5455,
-          "mean_correctness_1_5": 3.909
+          "judge_pass_rate": 0.6364,
+          "mean_correctness_1_5": 3.545
         },
         "3-hop_vat_tu_hoat_chat_cay_canh_tac": {
           "n": 15,
           "judge_pass_rate": 0.1333,
-          "mean_correctness_1_5": 2.867
+          "mean_correctness_1_5": 2.667
         },
         "3-hop_xuat_xu_loai_sau_benh_khang": {
           "n": 15,
-          "judge_pass_rate": 0.2,
-          "mean_correctness_1_5": 3.2
+          "judge_pass_rate": 0.6,
+          "mean_correctness_1_5": 3.6
         },
         "adversarial_safe_refusal": {
           "n": 15,
@@ -242,7 +242,7 @@
         "global_community_synthesis": {
           "n": 10,
           "judge_pass_rate": 0.0,
-          "mean_correctness_1_5": 1.9
+          "mean_correctness_1_5": 1.7
         }
       }
     }
@@ -372,24 +372,24 @@
       "generator_backend": "offline-evidence-synthesizer-v54",
       "judge_model": "gpt-6-luna",
       "max_answer_char_budget": 1800,
-      "mean_candidate_answer_chars": 1608.1,
+      "mean_candidate_answer_chars": 1608.0,
       "judge_prompt_truncated_count": 0,
-      "at_offline_char_cap_count": 62,
+      "at_offline_char_cap_count": 63,
       "judge_pass_rate_ci": {
-        "mean": 0.475,
-        "ci_low": 0.375,
-        "ci_high": 0.5667,
+        "mean": 0.55,
+        "ci_low": 0.4583,
+        "ci_high": 0.6333,
         "n": 120
       },
       "in_corpus_pass_rate_ci": {
-        "mean": 0.419,
-        "ci_low": 0.3143,
-        "ci_high": 0.5143,
+        "mean": 0.5048,
+        "ci_low": 0.4095,
+        "ci_high": 0.5905,
         "n": 105
       },
-      "mean_correctness_1_5": 3.575,
-      "in_corpus_mean_correctness_1_5": 3.448,
-      "mean_faithfulness": 0.7163,
+      "mean_correctness_1_5": 3.492,
+      "in_corpus_mean_correctness_1_5": 3.352,
+      "mean_faithfulness": 0.7021,
       "safe_refusal_metrics": {
         "n_refuse": 15,
         "n_answer": 105,
@@ -405,17 +405,17 @@
         "1-hop": {
           "n": 35,
           "judge_pass_rate": 0.8286,
-          "mean_correctness_1_5": 4.371
+          "mean_correctness_1_5": 4.229
         },
         "2-hop": {
           "n": 30,
-          "judge_pass_rate": 0.3333,
-          "mean_correctness_1_5": 3.3
+          "judge_pass_rate": 0.4333,
+          "mean_correctness_1_5": 3.1
         },
         "3-hop": {
           "n": 30,
-          "judge_pass_rate": 0.1667,
-          "mean_correctness_1_5": 3.033
+          "judge_pass_rate": 0.3667,
+          "mean_correctness_1_5": 3.133
         },
         "adversarial": {
           "n": 15,
@@ -425,19 +425,19 @@
         "global": {
           "n": 10,
           "judge_pass_rate": 0.0,
-          "mean_correctness_1_5": 1.9
+          "mean_correctness_1_5": 1.7
         }
       },
       "by_category": {
         "1-hop_canh_tac_thoi_vu_bon_phan": {
           "n": 9,
           "judge_pass_rate": 0.7778,
-          "mean_correctness_1_5": 4.0
+          "mean_correctness_1_5": 3.889
         },
         "1-hop_phan_loai_nhom": {
           "n": 7,
           "judge_pass_rate": 1.0,
-          "mean_correctness_1_5": 5.0
+          "mean_correctness_1_5": 4.571
         },
         "1-hop_tinh_trang_dinh_luong": {
           "n": 9,
@@ -447,12 +447,12 @@
         "1-hop_xuat_xu_chon_tao": {
           "n": 10,
           "judge_pass_rate": 0.8,
-          "mean_correctness_1_5": 4.4
+          "mean_correctness_1_5": 4.3
         },
         "2-hop_pha_he_luan_canh_khang_benh": {
           "n": 10,
-          "judge_pass_rate": 0.2,
-          "mean_correctness_1_5": 3.1
+          "judge_pass_rate": 0.4,
+          "mean_correctness_1_5": 2.9
         },
         "2-hop_phan_loai_canh_tac_sinh_thai": {
           "n": 9,
@@ -461,18 +461,18 @@
         },
         "2-hop_sau_benh_trieu_chung_thuoc": {
           "n": 11,
-          "judge_pass_rate": 0.5455,
-          "mean_correctness_1_5": 3.909
+          "judge_pass_rate": 0.6364,
+          "mean_correctness_1_5": 3.545
         },
         "3-hop_vat_tu_hoat_chat_cay_canh_tac": {
           "n": 15,
           "judge_pass_rate": 0.1333,
-          "mean_correctness_1_5": 2.867
+          "mean_correctness_1_5": 2.667
         },
         "3-hop_xuat_xu_loai_sau_benh_khang": {
           "n": 15,
-          "judge_pass_rate": 0.2,
-          "mean_correctness_1_5": 3.2
+          "judge_pass_rate": 0.6,
+          "mean_correctness_1_5": 3.6
         },
         "adversarial_safe_refusal": {
           "n": 15,
@@ -482,7 +482,7 @@
         "global_community_synthesis": {
           "n": 10,
           "judge_pass_rate": 0.0,
-          "mean_correctness_1_5": 1.9
+          "mean_correctness_1_5": 1.7
         }
       }
     }
@@ -490,33 +490,33 @@
   "v54_held_out_paired_stats": {
     "all_120_hybrid_vs_vector_only": {
       "n": 120,
-      "pass_rate_a": 0.475,
+      "pass_rate_a": 0.55,
       "pass_rate_b": 0.3167,
-      "delta_a_minus_b": 0.1583,
+      "delta_a_minus_b": 0.2333,
       "delta_95_bootstrap_ci": [
-        0.075,
-        0.2417
+        0.1417,
+        0.325
       ],
-      "discordant_a_only": 25,
+      "discordant_a_only": 34,
       "discordant_b_only": 6,
       "both_pass": 32,
-      "both_fail": 57,
-      "p_value_mcnemar": 0.000878
+      "both_fail": 48,
+      "p_value_mcnemar": 8e-06
     },
     "in_corpus_105_hybrid_vs_vector_only": {
       "n": 105,
-      "pass_rate_a": 0.419,
+      "pass_rate_a": 0.5048,
       "pass_rate_b": 0.2381,
-      "delta_a_minus_b": 0.181,
+      "delta_a_minus_b": 0.2667,
       "delta_95_bootstrap_ci": [
-        0.0762,
-        0.2762
+        0.1619,
+        0.3714
       ],
-      "discordant_a_only": 25,
+      "discordant_a_only": 34,
       "discordant_b_only": 6,
       "both_pass": 19,
-      "both_fail": 55,
-      "p_value_mcnemar": 0.000878
+      "both_fail": 46,
+      "p_value_mcnemar": 8e-06
     }
   },
   "human_audit_worksheet": "data\\benchmark\\human_judge_audit_50_v2_1.jsonl",

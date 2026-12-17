@@ -86,6 +86,7 @@ ALLOWED_DOMAIN_REL_SIGNATURES: frozenset[tuple[str, str, str]] = frozenset(
     | {("LUAN_CANH_VOI", s, d) for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong") for d in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong")}
     | {("XEN_CANH_VOI", s, d) for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong") for d in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong")}
     | {("DOI_CHUNG_VOI", s, d) for s in ("GiongCay", "CayTrong") for d in ("GiongCay", "CayTrong")}
+    | {("CO_GIAI_DOAN", s, "GiaiDoanSinhTruong") for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong")}
 )
 
 _LIEN_QUAN_ALLOWED_DST: frozenset[str] = frozenset({

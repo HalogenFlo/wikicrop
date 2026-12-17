@@ -32,3 +32,8 @@ Pipeline v5.4 chạy hoàn toàn tất định hậu trích xuất trên `data/s
 4. **Communities, Manifest, Flat LCC & KC-1 (`REQ-KG54-07`, `REQ-KC1-03`)**:
    - `neo4j_loader.py` & `graphrag_index.py`: Bổ sung tóm tắt định lượng theo giống (từ `QuanSatTinhTrang` hợp lệ không `source_quarantined`) vào `tom_tat` & `diem_noi_bat` của `communities`, giảm nhiễu nối chéo; xuất `"schema_version": "wikicrop-v5.4-graphrag"` trong `manifest.json`; xuất đủ liên kết từ fact (`LIEN_QUAN_DEN` / `DOI_CHUNG_VOI` hoặc mở rộng `concept_keys` + cạnh đồng liên kết) để LCC trên file phẳng đạt `100%`.
    - `scripts/eval_extraction_kc1.py`: Loại bỏ `both_no = max(1, len(keys))`, đặt `positive_specific_agreement_f1` làm chỉ số chính cho mở-trích-xuất, hỗ trợ xuất `document/Wikicrop_KC1_Gold_Human_Review.xlsx` 2 sheet (`KC1_Gold_108_Blocks`, `KC1_IAA_43_Blocks`).
+
+5. **Tinh chỉnh sâu đợt 2 (`REQ-KG54-08..10`, `REQ-RET54-04`)**:
+   - `data/curation/kg_curation_v54.json` + `curation_rules.py` + `v53_remediation.py`: dọn 18 va chạm xuyên nhãn vùng biên + `'manga' -> 'Mangan'`.
+   - `schema_contract.py` + `audit_kg_index.py` + `neo4j_loader.py` + `v53_remediation.py`: thêm `CO_GIAI_DOAN`, cụ thể hóa `LIEN_QUAN_DEN -> CO_GIAI_DOAN / CO_TRIEU_CHUNG`, và bắc cầu `HuongDanDacTri -> HoatChatDuongChat` qua `CHUA_HOAT_CHAT`.
+   - `graphrag_query.py`: thêm `CO_GIAI_DOAN`, `CO_TRIEU_CHUNG` vào mở rộng cầu nối và giữ đoạn Infobox cây cha khi hỏi phân loại/danh pháp khoa học.

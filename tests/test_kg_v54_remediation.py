@@ -433,3 +433,270 @@ def test_v54_communities_manifest_and_flat_lcc_100pct(tmp_path: Path):
                     q.append(nxt)
         max_comp = max(max_comp, cnt)
     assert max_comp == len(dom)
+
+
+def test_v54_boundary_cross_label_cleanup_and_manga_typo():
+    pages_meta = [
+        _base_page(70, "Lạc", {"Bo": "Fabales", "Ho": "Fabaceae", "Chi": "Arachis", "TenLoai": "Arachis hypogaea"}),
+        _base_page(13, "Chuối", {"Bo": "Zingiberales", "Ho": "Musaceae", "Chi": "Musa", "TenLoai": "Musa acuminata"}),
+        _base_page(130, "Chuối tá quạ", {"TenCayTrong": "Chuối", "TenGiong": "Chuối tá quạ", "Bo": "Zingiberales", "Ho": "Musaceae", "Chi": "Musa", "TenLoai": "Musa acuminata"}, infobox_type="InfoCropPlant"),
+    ]
+    text_units = [
+        _unit(70, 0, "Lạc chứa khoáng chất manga và mangan."),
+        _unit(13, 0, "Chuối trồng vụ xuân, không tưới nước mặn."),
+        _unit(130, 0, "Chuối tá quạ khi luộc rất dẻo."),
+    ]
+    extracted_records = [
+        {
+            "block_id": "blk:70:000",
+            "page_id": 70,
+            "result": {
+                "block_id": "blk:70:000",
+                "page_id": 70,
+                "schema_version": "wikicrop-v5.1",
+                "entities": [
+                    {"local_id": "hc_manga", "sub_label": "HoatChatDuongChat", "ten": "Manga", "evidence": [{"chunk_id": "u:70:0000", "quote": "manga"}]},
+                    {"local_id": "hc_mangan", "sub_label": "HoatChatDuongChat", "ten": "Mangan", "evidence": [{"chunk_id": "u:70:0000", "quote": "mangan"}]},
+                ],
+                "direct_relations": [
+                    {"local_id": "r_m", "source_local_id": "PAGE_SUBJECT", "rel_type": "CHUA_HOAT_CHAT", "target_local_id": "hc_manga", "evidence": [{"chunk_id": "u:70:0000", "quote": "Lạc chứa khoáng chất manga"}]},
+                ],
+            },
+        },
+        {
+            "block_id": "blk:13:000",
+            "page_id": 13,
+            "result": {
+                "block_id": "blk:13:000",
+                "page_id": 13,
+                "schema_version": "wikicrop-v5.1",
+                "cultivation_steps": [
+                    {
+                        "local_id": "s1",
+                        "subject_local_id": "PAGE_SUBJECT",
+                        "phase": "cham_soc",
+                        "summary": "Chuối trồng vụ xuân, không tưới nước mặn.",
+                        "stage_name": "vụ Xuân",
+                        "avoid_input_names": ["nước mặn"],
+                        "evidence": [{"chunk_id": "u:13:0000", "quote": "Chuối trồng vụ xuân, không tưới nước mặn."}],
+                    }
+                ],
+            },
+        },
+        {
+            "block_id": "blk:130:000",
+            "page_id": 130,
+            "result": {
+                "block_id": "blk:130:000",
+                "page_id": 130,
+                "schema_version": "wikicrop-v5.1",
+                "trait_observations": [
+                    {
+                        "local_id": "o_luoc",
+                        "subject_local_id": "PAGE_SUBJECT",
+                        "trait_name": "Độ dẻo",
+                        "raw_value": "dẻo thơm",
+                        "condition_names": ["luộc"],
+                        "evidence": [{"chunk_id": "u:130:0000", "quote": "Chuối tá quạ khi luộc rất dẻo."}],
+                    }
+                ],
+            },
+        },
+    ]
+
+    bundle = assemble_graph_bundle(pages_meta, text_units, extracted_records)
+    ckeys = {c["concept_key"]: c for c in bundle.concepts}
+    assert "hoatchatduongchat:manga" not in ckeys
+    assert "hoatchatduongchat:mangan" in ckeys
+    assert any(a.lower() == "manga" for a in ckeys["hoatchatduongchat:mangan"].get("cach_goi", []))
+    assert "dieukienmoitruong:luoc" not in ckeys
+    assert "congdungsanpham:luoc" in ckeys
+    assert "giaidoansinhtruong:vu_xuan" not in ckeys
+    assert "dieukienmoitruong:vu_xuan" in ckeys
+    assert "sanphamvattu:nuoc_man" not in ckeys
+    assert "dieukienmoitruong:nuoc_man" in ckeys
+    assert any(
+        e["rel_type"] == "TRONG_DIEU_KIEN" and e["src_key"] == "step:blk:13:000:s1" and e["dst_key"] == "dieukienmoitruong:vu_xuan"
+        for e in bundle.edges
+    )
+
+
+def test_v54_specific_stage_and_symptom_relations_replace_generic_lien_quan_den():
+    pages_meta = [
+        _base_page(10, "Bưởi", {"Bo": "Sapindales", "Ho": "Rutaceae", "Chi": "Citrus", "TenLoai": "Citrus maxima"}),
+    ]
+    text_units = [
+        _unit(10, 0, "Cây bưởi giai đoạn ra hoa dễ gặp rụng trái non."),
+    ]
+    extracted_records = [
+        {
+            "block_id": "blk:10:000",
+            "page_id": 10,
+            "result": {
+                "block_id": "blk:10:000",
+                "page_id": 10,
+                "schema_version": "wikicrop-v5.1",
+                "entities": [
+                    {"local_id": "st_rh", "sub_label": "GiaiDoanSinhTruong", "ten": "ra hoa", "evidence": [{"chunk_id": "u:10:0000", "quote": "ra hoa"}]},
+                    {"local_id": "tc_rtn", "sub_label": "TrieuChung", "ten": "rụng trái non", "evidence": [{"chunk_id": "u:10:0000", "quote": "rụng trái non"}]},
+                ],
+            },
+        }
+    ]
+
+    bundle = assemble_graph_bundle(pages_meta, text_units, extracted_records)
+    assert any(
+        e["rel_type"] == "CO_GIAI_DOAN" and e["src_key"] == "crop:buoi:citrus_maxima" and e["dst_key"] == "giaidoansinhtruong:ra_hoa"
+        for e in bundle.edges
+    )
+    assert any(
+        e["rel_type"] == "CO_TRIEU_CHUNG" and e["src_key"] == "crop:buoi:citrus_maxima" and e["dst_key"] == "trieuchung:rung_trai_non"
+        for e in bundle.edges
+    )
+    assert not any(
+        e["rel_type"] == "LIEN_QUAN_DEN" and e["dst_label"] in {"GiaiDoanSinhTruong", "TrieuChung"}
+        for e in bundle.edges
+    )
+
+    # Kiểm chứng thêm hàm hậu xử lý tự nâng cấp cạnh LIEN_QUAN_DEN có sẵn sang CO_GIAI_DOAN / CO_TRIEU_CHUNG
+    from wikicrop_kg.canonicalize.edc_canonicalizer import EdcCanonicalizer
+    from wikicrop_kg.graph.v53_remediation import repair_schema_and_attach_provenance
+
+    edc = EdcCanonicalizer()
+    edc.canonicalize_domain_concept("GiaiDoanSinhTruong", "đậu trái")
+    edc.canonicalize_domain_concept("TrieuChung", "vàng lá")
+    legacy_edges = [
+        {
+            "rel_type": "LIEN_QUAN_DEN",
+            "src_label": "CayTrong",
+            "src_key_field": "crop_key",
+            "src_key": "crop:buoi:citrus_maxima",
+            "dst_label": "GiaiDoanSinhTruong",
+            "dst_key_field": "concept_key",
+            "dst_key": "giaidoansinhtruong:dau_trai",
+            "props": {"unit_id": "u:10:0000", "quote": "ra hoa"},
+        },
+        {
+            "rel_type": "LIEN_QUAN_DEN",
+            "src_label": "CayTrong",
+            "src_key_field": "crop_key",
+            "src_key": "crop:buoi:citrus_maxima",
+            "dst_label": "TrieuChung",
+            "dst_key_field": "concept_key",
+            "dst_key": "trieuchung:vang_la",
+            "props": {"unit_id": "u:10:0000", "quote": "rụng trái non"},
+        },
+    ]
+    repair_schema_and_attach_provenance(
+        edges=legacy_edges,
+        pesticide_guidances=[],
+        edc=edc,
+        page_primary_subject={},
+        units_by_pid={},
+        units_by_id={},
+        crop_first_pid={},
+        variety_first_pid={},
+        group_first_pid={},
+        subgroup_first_pid={},
+        taxon_first_pid={},
+        concept_first_pid={},
+        run_id="test",
+        triage=[],
+    )
+    assert {e["rel_type"] for e in legacy_edges} == {"CO_GIAI_DOAN", "CO_TRIEU_CHUNG"}
+
+
+def test_v54_pesticide_guidance_bridges_verified_active_ingredients():
+    pages_meta = [
+        _base_page(62, "Lúa", {"Bo": "Poales", "Ho": "Poaceae", "Chi": "Oryza", "TenLoai": "Oryza sativa"}),
+        _base_page(63, "Khoai lang", {"Bo": "Solanales", "Ho": "Convolvulaceae", "Chi": "Ipomoea", "TenLoai": "Ipomoea batatas"}),
+        _base_page(382, "Ổi ruột đỏ", {"TenCayTrong": "Ổi", "TenGiong": "Ổi ruột đỏ", "Bo": "Myrtales", "Ho": "Myrtaceae", "Chi": "Psidium", "TenLoai": "Psidium guajava"}, infobox_type="InfoCropPlant"),
+    ]
+    text_units = [
+        _unit(62, 0, "Dùng Actara 25WG chứa hoạt chất Thiamethoxam trừ rầy nâu."),
+        _unit(63, 0, "Phun Actara trừ bọ phấn trắng. Dùng Score 250EC trừ bệnh đốm lá."),
+        _unit(63, 1, "Hoạt chất của Score là Difenoconazole."),
+        _unit(382, 1, "Phun Actara trừ rệp sáp."),
+    ]
+    extracted_records = [
+        {
+            "block_id": "blk:62:000",
+            "page_id": 62,
+            "result": {
+                "block_id": "blk:62:000",
+                "page_id": 62,
+                "schema_version": "wikicrop-v5.1",
+                "pesticide_guidances": [
+                    {
+                        "local_id": "pg1",
+                        "subject_local_id": "PAGE_SUBJECT",
+                        "target_pest_names": ["rầy nâu"],
+                        "product_names": ["Actara 25WG"],
+                        "active_ingredient_names": ["Thiamethoxam"],
+                        "evidence": [{"chunk_id": "u:62:0000", "quote": "Dùng Actara 25WG chứa hoạt chất Thiamethoxam trừ rầy nâu."}],
+                    }
+                ],
+            },
+        },
+        {
+            "block_id": "blk:63:000",
+            "page_id": 63,
+            "result": {
+                "block_id": "blk:63:000",
+                "page_id": 63,
+                "schema_version": "wikicrop-v5.1",
+                "entities": [
+                    {"local_id": "p_score", "sub_label": "SanPhamVatTu", "ten": "Score 250EC", "evidence": [{"chunk_id": "u:63:0001", "quote": "Score"}]},
+                    {"local_id": "hc_dif", "sub_label": "HoatChatDuongChat", "ten": "Difenoconazole", "evidence": [{"chunk_id": "u:63:0001", "quote": "Difenoconazole"}]},
+                ],
+                "direct_relations": [
+                    {"local_id": "r_sc", "source_local_id": "p_score", "rel_type": "CHUA_HOAT_CHAT", "target_local_id": "hc_dif", "evidence": [{"chunk_id": "u:63:0001", "quote": "Hoạt chất của Score là Difenoconazole."}]},
+                ],
+                "pesticide_guidances": [
+                    {
+                        "local_id": "pg2",
+                        "subject_local_id": "PAGE_SUBJECT",
+                        "target_pest_names": ["bọ phấn trắng"],
+                        "product_names": ["Actara"],
+                        "active_ingredient_names": [],
+                        "evidence": [{"chunk_id": "u:63:0000", "quote": "Phun Actara trừ bọ phấn trắng."}],
+                    }
+                ],
+            },
+        },
+        {
+            "block_id": "blk:382:001",
+            "page_id": 382,
+            "result": {
+                "block_id": "blk:382:001",
+                "page_id": 382,
+                "schema_version": "wikicrop-v5.1",
+                "pesticide_guidances": [
+                    {
+                        "local_id": "pg_q",
+                        "subject_local_id": "PAGE_SUBJECT",
+                        "target_pest_names": ["rệp sáp"],
+                        "product_names": ["Actara"],
+                        "active_ingredient_names": [],
+                        "evidence": [{"chunk_id": "u:382:0001", "quote": "Phun Actara trừ rệp sáp."}],
+                    }
+                ],
+            },
+        },
+    ]
+
+    bundle = assemble_graph_bundle(pages_meta, text_units, extracted_records)
+    # Stem matching: Actara -> Thiamethoxam (từ Actara 25WG)
+    assert any(
+        e["rel_type"] == "SU_DUNG_VAT_TU"
+        and e["src_key"] == "pest:blk:63:000:pg2"
+        and e["dst_key"] == "hoatchatduongchat:thiamethoxam"
+        for e in bundle.edges
+    )
+    # Fact trên trang cách ly 382 KHÔNG được bắc cầu thêm hoạt chất
+    assert not any(
+        e["rel_type"] == "SU_DUNG_VAT_TU"
+        and e["src_key"] == "pest:blk:382:001:pg_q"
+        and e["dst_key"] == "hoatchatduongchat:thiamethoxam"
+        for e in bundle.edges
+    )

@@ -33,6 +33,15 @@ Tài liệu đặc tả hệ thống cho bản sửa lỗi toàn diện **WikiCr
   - `AC-KG54-07b`: `data/graphrag_index_v54/manifest.json` ghi `"schema_version": "wikicrop-v5.4-graphrag"`.
   - `AC-KG54-07c`: Xuất đủ cạnh/liên kết nối fact trong `graphrag_index.py` để LCC trên file phẳng JSONL đạt `100%` (`1.0`).
 
+- **REQ-KG54-08 (Khử va chạm xuyên nhãn vùng biên & lỗi chính tả `'manga'`)**:
+  - `AC-KG54-08a`: Bổ sung `concept_reclassifications` vào `data/curation/kg_curation_v54.json` chuyển 17 khái niệm vùng biên lấn nhãn (chế biến sang `CongDungSanPham`, `củ nhỏ` sang `TrieuChung`, `cải dầu mùa đông` sang `PhanNhomGiong`, giai đoạn/sau thu hoạch sang `GiaiDoanSinhTruong`, 4 mùa vụ + `đất phèn`/`đất thịt`/`nước mặn` sang `DieuKienMoiTruong`) và gộp `hoatchatduongchat:manga` về `hoatchatduongchat:mangan` (giữ `'manga'` trong `aliases`), viết lại toàn bộ cạnh N-ary/domain hợp đồng.
+
+- **REQ-KG54-09 (Cụ thể hóa `LIEN_QUAN_DEN` cho `GiaiDoanSinhTruong` và `TrieuChung`)**:
+  - `AC-KG54-09a`: Bổ sung `CO_GIAI_DOAN` vào `schema_contract.py` & `audit_kg_index.py`; chuyển `LIEN_QUAN_DEN` sang `CO_GIAI_DOAN` (`GiaiDoanSinhTruong`) và `CO_TRIEU_CHUNG` (`TrieuChung`), hỗ trợ mở rộng cầu nối trong `graphrag_query.py`.
+
+- **REQ-KG54-10 (Bắc cầu tự động `HuongDanDacTri -> HoatChatDuongChat` từ `CHUA_HOAT_CHAT`)**:
+  - `AC-KG54-10a`: Bổ sung `bridge_pesticide_active_ingredients` nối `SU_DUNG_VAT_TU` tới `HoatChatDuongChat` qua tên sản phẩm chính xác hoặc gốc tên thuốc sạch (`<= 2` hoạt chất, không từ chung), không ảnh hưởng fact cách ly và không sinh cạnh domain thiếu quote.
+
 ## 2. Yêu cầu Benchmark-300 v2.1 (`REQ-B300V21-01..06`)
 
 - **REQ-B300V21-01**: Sinh 100% từ dữ liệu thô Stage-1 (`pages.jsonl`, `text_units.jsonl`), loại 5 trang lỗi `{245, 331, 382, 863, 864}`, `0` giao thoa trang giữa `dev` (`180`) và `held_out_test` (`120`).
@@ -47,6 +56,7 @@ Tài liệu đặc tả hệ thống cho bản sửa lỗi toàn diện **WikiCr
 - **REQ-RET54-01**: Giữ bất biến chống overfit từ chối (`REQ-BENCH-03`: không đọc benchmark để hardcode rule từ chối) và lọc bỏ 100% fact `source_quarantined == True` trong `WikiCropGraphRAG.retrieve()`.
 - **REQ-RET54-02**: Phân rã truy vấn đa thực thể & phân bổ slot cân bằng, mở rộng bắc cầu 1–2 hop có kiểm soát; `OfflineEvidenceSynthesizer` cấp phát slot ngân sách công bằng theo thực thể/trang trong trần `1800` ký tự và chọn trọn câu.
 - **REQ-RET54-03**: `eval_independent_judge_codex.py` thay `answer_truncated=False` bằng `judge_prompt_truncated` & `at_offline_char_cap`, xuất `human_judge_audit_50_v2_1.jsonl` (`25 hybrid + 25 vector_only`, mù), thêm sheet vào Excel và chạy `run_v54_eval_matrix.py` (`McNemar exact p`, `1,000-resample Paired Bootstrap 95% CI`).
+- **REQ-RET54-04**: Bảo toàn đoạn Infobox danh pháp khoa học của trang `CayTrong` cha khi `ask_tax_or_sci` bật trên truy vấn 3-hop mở rộng trang hướng dẫn canh tác.
 
 ## 4. Yêu cầu KC-1 & Đồng bộ Bài báo (`REQ-KC1-03`, `REQ-PAPER-01`)
 

@@ -396,10 +396,50 @@ def _resolve_cross_label_collisions_v54(
                 new_sg_edges.append(e)
             edges[:] = new_sg_edges
 
+    # f) Chuyển các khái niệm vùng biên lấn nhãn + lỗi chính tả ('manga' -> 'Mangan') theo curation v5.4
+    cur = load_curation_v54()
+    concept_reclass: dict[str, dict[str, str]] = cur.get("concept_reclassifications") or {}
+    migrated_aliases: dict[str, set[str]] = defaultdict(set)
+    for old_ck, rule in concept_reclass.items():
+        if old_ck not in edc.concepts:
+            continue
+        tgt_lbl = str(rule.get("target_label") or "").strip()
+        tgt_key = str(rule.get("target_key") or "").strip()
+        tgt_ten = str(rule.get("target_ten") or edc.concepts[old_ck].ten).strip()
+        if not tgt_lbl or not tgt_key:
+            continue
+        old_c = edc.concepts[old_ck]
+        if tgt_lbl == "PhanNhomGiong":
+            if variety_subgroups_map is None or tgt_key not in variety_subgroups_map:
+                continue
+            remap_concept[old_ck] = ("PhanNhomGiong", "key", tgt_key)
+        else:
+            if tgt_key not in edc.concepts:
+                created_k = edc.canonicalize_domain_concept(
+                    tgt_lbl,
+                    tgt_ten,
+                    extra_aliases=sorted(set(old_c.aliases) | {old_c.ten}),
+                )
+                tgt_key = created_k
+            migrated_aliases[tgt_key].update(set(old_c.aliases) | {old_c.ten})
+            remap_concept[old_ck] = (tgt_lbl, "concept_key", tgt_key)
+
     if remap_concept or drop_concepts:
         for old_ck in set(remap_concept) | drop_concepts:
             edc.concepts.pop(old_ck, None)
+        for tgt_ck, al_set in migrated_aliases.items():
+            if tgt_ck in edc.concepts:
+                tgt_cf = edc.concepts[tgt_ck].ten.casefold()
+                edc.concepts[tgt_ck].aliases.update(a for a in al_set if a and a.casefold() != tgt_cf)
         cleaned: list[dict[str, Any]] = []
+        nary_fact_labels = {"QuanSatTinhTrang", "BuocCanhTac", "HuongDanDacTri"}
+        domain_rel_by_dst = {
+            "CongDungSanPham": "DUNG_DE",
+            "TrieuChung": "CO_TRIEU_CHUNG",
+            "GiaiDoanSinhTruong": "CO_GIAI_DOAN",
+            "DieuKienMoiTruong": "THICH_HOP_VOI",
+            "TacGiaDonVi": "DUOC_CHON_TAO_BOI",
+        }
         for e in edges:
             sk, dk = e["src_key"], e["dst_key"]
             if sk in drop_concepts or dk in drop_concepts:
@@ -412,10 +452,24 @@ def _resolve_cross_label_collisions_v54(
                 nl, nkf, nk = remap_concept[dk]
                 e = dict(e)
                 e["dst_label"], e["dst_key_field"], e["dst_key"] = nl, nkf, nk
-                if e["rel_type"] == "THICH_NGHI_TAI" and nl == "TacGiaDonVi":
+                if e["src_label"] in nary_fact_labels:
+                    if nl == "GiaiDoanSinhTruong" and e["rel_type"] == "TRONG_DIEU_KIEN":
+                        e["rel_type"] = "O_GIAI_DOAN"
+                    elif nl == "DieuKienMoiTruong" and e["rel_type"] in {"O_GIAI_DOAN", "SU_DUNG_VAT_TU", "TRANH_VAT_TU"}:
+                        e["rel_type"] = "TRONG_DIEU_KIEN"
+                    elif nl in {"CongDungSanPham", "TrieuChung", "PhanNhomGiong"} and e["rel_type"] in {
+                        "TRONG_DIEU_KIEN",
+                        "O_GIAI_DOAN",
+                        "SU_DUNG_VAT_TU",
+                    }:
+                        e["rel_type"] = "LIEN_QUAN_DEN"
+                elif e["rel_type"] == "THICH_NGHI_TAI" and nl == "TacGiaDonVi":
                     e["rel_type"] = "DUOC_CHON_TAO_BOI"
                 elif e["rel_type"] == "DUNG_DE" and nl == "NhomCay":
                     e["rel_type"] = "LIEN_QUAN_DEN"
+                elif not is_domain_rel_allowed(e["rel_type"], e["src_label"], nl):
+                    cand_rt = domain_rel_by_dst.get(nl, "LIEN_QUAN_DEN")
+                    e["rel_type"] = cand_rt if is_domain_rel_allowed(cand_rt, e["src_label"], nl) else "LIEN_QUAN_DEN"
             if e["src_label"] == e["dst_label"] and e["src_key"] == e["dst_key"]:
                 continue
             cleaned.append(e)
@@ -916,6 +970,10 @@ def repair_schema_and_attach_provenance(
             if not props.get("qualifier_text"):
                 props["qualifier_text"] = rt.lower()
             rt = "LIEN_QUAN_DEN"
+        elif rt == "LIEN_QUAN_DEN" and dl == "GiaiDoanSinhTruong" and sl in {"CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong"}:
+            rt = "CO_GIAI_DOAN"
+        elif rt == "LIEN_QUAN_DEN" and dl == "TrieuChung" and sl in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
+            rt = "CO_TRIEU_CHUNG"
 
         if not is_domain_rel_allowed(rt, sl, dl):
             triage.extend([{
@@ -1043,3 +1101,107 @@ def repair_schema_and_attach_provenance(
         })
 
     edges[:] = repaired
+
+
+_PEST_FORMULATION_RE = re.compile(
+    r"\s+\d+(?:[.,]\d+)?\s*(?:ec|wp|wg|wdg|sc|sl|sp|ew|me|od|fs|gr|g|bhnt|dd|nd)\b.*$",
+    re.IGNORECASE,
+)
+_GENERIC_STEM_DENY = frozenset({
+    "thuốc",
+    "phân",
+    "phân bón",
+    "thuốc trừ sâu",
+    "thuốc trừ bệnh",
+    "thuốc trừ cỏ",
+    "thuốc bvtv",
+    "thuốc bảo vệ thực vật",
+})
+
+
+def _pesticide_brand_stem(name: str) -> str:
+    stem = _PEST_FORMULATION_RE.sub("", re.sub(r"\s+", " ", (name or "").strip().lower())).strip(" .,:;-")
+    if len(stem) < 4 or stem in _GENERIC_STEM_DENY:
+        return ""
+    return stem
+
+
+def bridge_pesticide_active_ingredients(
+    *,
+    edges: list[dict[str, Any]],
+    edc: EdcCanonicalizer,
+    pesticide_guidances: list[dict[str, Any]],
+) -> int:
+    """Bắc cầu HuongDanDacTri -> HoatChatDuongChat từ cạnh CHUA_HOAT_CHAT đã xác thực trong kho."""
+    exact_prod_to_actives: dict[str, set[str]] = defaultdict(set)
+    stem_to_actives: dict[str, set[str]] = defaultdict(set)
+
+    for e in edges:
+        if (
+            e.get("rel_type") == "CHUA_HOAT_CHAT"
+            and e.get("src_label") == "SanPhamVatTu"
+            and e.get("dst_label") == "HoatChatDuongChat"
+        ):
+            pk = str(e.get("src_key") or "")
+            ak = str(e.get("dst_key") or "")
+            if not pk or not ak:
+                continue
+            exact_prod_to_actives[pk].add(ak)
+            p_con = edc.concepts.get(pk)
+            p_name = p_con.ten if p_con else pk.split(":")[-1].replace("_", " ")
+            st = _pesticide_brand_stem(p_name)
+            if st:
+                stem_to_actives[st].add(ak)
+
+    if not exact_prod_to_actives and not stem_to_actives:
+        return 0
+
+    active_guidance_fids = {
+        str(pg.get("fact_id") or "")
+        for pg in pesticide_guidances
+        if pg.get("fact_id") and not pg.get("source_quarantined")
+    }
+    prod_links_by_fid: dict[str, list[str]] = defaultdict(list)
+    existing_actives_by_fid: dict[str, set[str]] = defaultdict(set)
+    seen_sigs: set[tuple[str, str, str]] = set()
+
+    for e in edges:
+        sig = (str(e.get("rel_type") or ""), str(e.get("src_key") or ""), str(e.get("dst_key") or ""))
+        seen_sigs.add(sig)
+        if e.get("rel_type") == "SU_DUNG_VAT_TU" and e.get("src_label") == "HuongDanDacTri":
+            fid = str(e.get("src_key") or "")
+            if fid not in active_guidance_fids:
+                continue
+            if e.get("dst_label") == "SanPhamVatTu":
+                prod_links_by_fid[fid].append(str(e.get("dst_key") or ""))
+            elif e.get("dst_label") == "HoatChatDuongChat":
+                existing_actives_by_fid[fid].add(str(e.get("dst_key") or ""))
+
+    added = 0
+    for fid in sorted(prod_links_by_fid):
+        cur_actives = existing_actives_by_fid[fid]
+        for mk in prod_links_by_fid[fid]:
+            cand_actives = set(exact_prod_to_actives.get(mk, ()))
+            if not cand_actives:
+                m_con = edc.concepts.get(mk)
+                m_name = m_con.ten if m_con else mk.split(":")[-1].replace("_", " ")
+                st = _pesticide_brand_stem(m_name)
+                if st and 1 <= len(stem_to_actives.get(st, ())) <= 2:
+                    cand_actives = set(stem_to_actives[st])
+            for ak in sorted(cand_actives):
+                if ak in cur_actives or ("SU_DUNG_VAT_TU", fid, ak) in seen_sigs:
+                    continue
+                seen_sigs.add(("SU_DUNG_VAT_TU", fid, ak))
+                cur_actives.add(ak)
+                edges.append({
+                    "rel_type": "SU_DUNG_VAT_TU",
+                    "src_label": "HuongDanDacTri",
+                    "src_key_field": "fact_id",
+                    "src_key": fid,
+                    "dst_label": "HoatChatDuongChat",
+                    "dst_key_field": "concept_key",
+                    "dst_key": ak,
+                    "props": {"provenance": "active_ingredient_bridge", "bridged_from_product": mk},
+                })
+                added += 1
+    return added

@@ -265,5 +265,97 @@
     "soja": {"bo": "Fabales", "ho": "Fabaceae"},
     "dioscorea": {"bo": "Dioscoreales", "ho": "Dioscoreaceae"},
     "linaceae": {"bo": "Malpighiales"}
+  },
+  "concept_reclassifications": {
+    "dieukienmoitruong:luoc": {
+      "target_label": "CongDungSanPham",
+      "target_key": "congdungsanpham:luoc",
+      "target_ten": "luộc"
+    },
+    "dieukienmoitruong:an_truc_tiep": {
+      "target_label": "CongDungSanPham",
+      "target_key": "congdungsanpham:an_truc_tiep",
+      "target_ten": "ăn trực tiếp"
+    },
+    "giaidoansinhtruong:do_xoi": {
+      "target_label": "CongDungSanPham",
+      "target_key": "congdungsanpham:do_xoi",
+      "target_ten": "đồ xôi"
+    },
+    "dieukienmoitruong:cu_nho": {
+      "target_label": "TrieuChung",
+      "target_key": "trieuchung:cu_nho",
+      "target_ten": "củ nhỏ"
+    },
+    "dieukienmoitruong:cai_dau_mua_dong": {
+      "target_label": "PhanNhomGiong",
+      "target_key": "subgroup:cai_dau:cai_dau_mua_dong",
+      "target_ten": "Cải dầu mùa đông"
+    },
+    "dieukienmoitruong:cay_4_nam_tuoi": {
+      "target_label": "GiaiDoanSinhTruong",
+      "target_key": "giaidoansinhtruong:cay_4_nam_tuoi",
+      "target_ten": "cây 4 năm tuổi"
+    },
+    "dieukienmoitruong:moi_gat": {
+      "target_label": "GiaiDoanSinhTruong",
+      "target_key": "giaidoansinhtruong:moi_gat",
+      "target_ten": "mới gặt"
+    },
+    "dieukienmoitruong:cay": {
+      "target_label": "GiaiDoanSinhTruong",
+      "target_key": "giaidoansinhtruong:cay",
+      "target_ten": "Cấy"
+    },
+    "dieukienmoitruong:sa": {
+      "target_label": "GiaiDoanSinhTruong",
+      "target_key": "giaidoansinhtruong:sa",
+      "target_ten": "sạ"
+    },
+    "dieukienmoitruong:bao_quan": {
+      "target_label": "GiaiDoanSinhTruong",
+      "target_key": "giaidoansinhtruong:bao_quan",
+      "target_ten": "bảo quản"
+    },
+    "giaidoansinhtruong:vu_xuan": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:vu_xuan",
+      "target_ten": "Vụ Xuân"
+    },
+    "giaidoansinhtruong:vu_dong": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:vu_dong",
+      "target_ten": "vụ đông"
+    },
+    "giaidoansinhtruong:vu_he_thu": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:vu_he_thu",
+      "target_ten": "vụ Hè Thu"
+    },
+    "giaidoansinhtruong:vu_dong_xuan": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:vu_dong_xuan",
+      "target_ten": "vụ Đông Xuân"
+    },
+    "sanphamvattu:dat_phen": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:dat_phen",
+      "target_ten": "đất phèn"
+    },
+    "sanphamvattu:dat_thit": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:dat_thit",
+      "target_ten": "đất thịt"
+    },
+    "sanphamvattu:nuoc_man": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:nuoc_man",
+      "target_ten": "nước mặn"
+    },
+    "hoatchatduongchat:manga": {
+      "target_label": "HoatChatDuongChat",
+      "target_key": "hoatchatduongchat:mangan",
+      "target_ten": "Mangan"
+    }
   }
 }

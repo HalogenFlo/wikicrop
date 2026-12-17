@@ -67,6 +67,8 @@ _BRIDGE_EXPANDED_REL_TYPES = _BRIDGE_REL_TYPES | frozenset({
     "THICH_NGHI_TAI",
     "CO_NGUON_GOC_TU",
     "CUNG_CAP_DUONG_CHAT",
+    "CO_GIAI_DOAN",
+    "CO_TRIEU_CHUNG",
 })
 _GENERIC_ANCHOR_LABELS = frozenset({
     "TinhTrang",
@@ -781,6 +783,7 @@ def _expand_local_bridge_context(
     bridge_title_norms: set[str] = set()
     guide_title_norms: list[str] = []
     seen_guide_titles: set[str] = set()
+    parent_crop_only_titles: set[str] = set()
 
     def _add_guide_title(tn: str) -> None:
         if tn and tn not in seen_guide_titles:
@@ -808,6 +811,7 @@ def _expand_local_bridge_context(
                     bridge_title_norms.add(nn)
                     candidate_uidxs.update(index._unit_idxs_by_title_norm.get(nn, []))
                 if is_parent_crop and nm == bent.get("ten", ""):
+                    parent_crop_only_titles.add(nn)
                     _add_guide_title(nn)
                 if is_crop_node and len(nn) >= 2:
                     crop_guide_terms.add(nn)
@@ -857,14 +861,20 @@ def _expand_local_bridge_context(
             continue
         u_copy = dict(u)
         utn = norm_vi_key(str(u_copy.get("page_title") or u_copy.get("trang_nguon") or ""))
+        sub_boost_ex = 0.0
         if sub_intent_kws and utn in seen_guide_titles:
             u_head_plain = _plain_vi_tokens(u_copy.get("heading_path", ""))
             u_txt_plain = _plain_vi_tokens(u_copy.get("clean_text", ""))
             h_hits = len(sub_intent_kws & u_head_plain)
             t_hits = len(sub_intent_kws & u_txt_plain)
-            sub_boost = 0.45 if h_hits >= 1 else (0.30 if t_hits >= 3 else (0.15 if t_hits >= 1 else 0.0))
-            if sub_boost > 0:
-                u_copy["score"] = round(float(u_copy.get("score", 0.0) or 0.0) + sub_boost, 4)
+            sub_boost_ex = 0.45 if h_hits >= 1 else (0.30 if t_hits >= 3 else (0.15 if t_hits >= 1 else 0.0))
+        if ask_tax_or_sci and utn in parent_crop_only_titles:
+            u_kind_ex = str(u_copy.get("chunk_kind") or "").lower()
+            u_head_low_ex = str(u_copy.get("heading_path") or "").lower()
+            if u_kind_ex == "infobox" or "infoplant" in u_head_low_ex or "hộp thông tin" in u_head_low_ex:
+                sub_boost_ex = max(sub_boost_ex, 0.48)
+        if sub_boost_ex > 0:
+            u_copy["score"] = round(float(u_copy.get("score", 0.0) or 0.0) + sub_boost_ex, 4)
         units_by_id[uid] = u_copy
 
     for ui in candidate_uidxs:
@@ -891,6 +901,11 @@ def _expand_local_bridge_context(
             h_hits = len(sub_intent_kws & u_head_plain)
             t_hits = len(sub_intent_kws & u_txt_plain)
             sub_boost = 0.45 if h_hits >= 1 else (0.30 if t_hits >= 3 else (0.15 if t_hits >= 1 else 0.0))
+        if ask_tax_or_sci and utitle_n in parent_crop_only_titles:
+            u_kind = str(u.get("chunk_kind") or "").lower()
+            u_head_low = str(u.get("heading_path") or "").lower()
+            if u_kind == "infobox" or "infoplant" in u_head_low or "hộp thông tin" in u_head_low:
+                sub_boost = max(sub_boost, 0.48)
         tot_sc = round(cos_sc + 0.35 * lex + b_boost + sub_boost, 4)
         units_by_id[uid] = {**u, "score": tot_sc, "cos_score": round(cos_sc, 4), "lex_score": round(lex, 4), "_is_bridge_unit": True}
 

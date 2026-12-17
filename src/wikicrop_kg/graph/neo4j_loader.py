@@ -45,6 +45,7 @@ from wikicrop_kg.extract.schemas import BlockExtractionResult
 from wikicrop_kg.graph.embeddings import deterministic_local_embedding
 from wikicrop_kg.graph.v53_remediation import (
     apply_curation_v53,
+    bridge_pesticide_active_ingredients,
     finalize_taxon_hierarchy_and_parents,
     infer_relative_comparison_type,
     repair_adverse_thich_hop_voi_edges,
@@ -2127,6 +2128,8 @@ def assemble_graph_bundle(
                     "BoPhanCay": "BAO_GOM",
                     "TaiNguyenGen": "CO_TAI_NGUYEN_GEN",
                     "TacGiaDonVi": "DUOC_CHON_TAO_BOI",
+                    "GiaiDoanSinhTruong": "CO_GIAI_DOAN",
+                    "TrieuChung": "CO_TRIEU_CHUNG",
                 }
                 rel = rel_by_sub.get(sub, "LIEN_QUAN_DEN")
                 if sub == "SauBenh" and (
@@ -2699,6 +2702,11 @@ def assemble_graph_bundle(
         run_id=run_id,
         triage=triage,
         entity_names_by_key=entity_names_lookup,
+    )
+    bridge_pesticide_active_ingredients(
+        edges=bundle.edges,
+        edc=edc,
+        pesticide_guidances=bundle.pesticide_guidances,
     )
 
     # Bảo đảm Domain LCC sau cùng (0 nút cô lập kể cả khi bỏ taxon:plantae và sau khi sửa schema/curation)
