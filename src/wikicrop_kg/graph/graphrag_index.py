@@ -324,7 +324,11 @@ def export_graphrag_index(
     embedding_dim: int = 384,
 ) -> dict[str, Any]:
     """Xuất toàn bộ GraphBundle + embedding sang thư mục GraphRAG Index cục bộ tự chứa."""
+    from wikicrop_kg.graph.neo4j_loader import enrich_communities_v54
+
     out_dir.mkdir(parents=True, exist_ok=True)
+    if bundle.communities:
+        enrich_communities_v54(bundle, embedding_dim=embedding_dim)
     page_titles = {int(p["page_id"]): p["title"] for p in bundle.pages}
 
     # 1) TextUnits (loại bỏ vector nặng khỏi JSONL vì đã nén trong embeddings.npz)
@@ -362,14 +366,17 @@ def export_graphrag_index(
             ek = it[key_field]
             ten = it.get("ten", "")
             entity_name_by_key[ek] = ten
-            entity_rows.append({
+            row_e: dict[str, Any] = {
                 "entity_key": ek,
                 "label": label,
                 "ten": ten,
                 "cach_goi": list(it.get("cach_goi", [])),
                 "mo_ta": it.get("mo_ta", ""),
                 "plantdb_id": it.get("plantdb_id", ""),
-            })
+            }
+            if label == "CayTrong":
+                row_e["vai_tro"] = it.get("vai_tro", "cay_trong")
+            entity_rows.append(row_e)
     for c in bundle.concepts:
         ck = c["concept_key"]
         entity_name_by_key[ck] = c.get("ten", "")
@@ -399,7 +406,7 @@ def export_graphrag_index(
         rt = e["rel_type"]
         sl, sk = e["src_label"], e["src_key"]
         dl, dk = e["dst_label"], e["dst_key"]
-        if rt in {"DO_TINH_TRANG", "DAC_TRI_CHO", "SU_DUNG_VAT_TU", "TRANH_VAT_TU", "O_GIAI_DOAN", "TRONG_DIEU_KIEN", "AP_DUNG_TAI"}:
+        if rt in {"DO_TINH_TRANG", "DAC_TRI_CHO", "SU_DUNG_VAT_TU", "TRANH_VAT_TU", "O_GIAI_DOAN", "TRONG_DIEU_KIEN", "AP_DUNG_TAI", "LIEN_QUAN_DEN", "DOI_CHUNG_VOI"}:
             fact_concept_keys.setdefault(sk, []).append(dk)
         if rt in {"CO_QUAN_SAT", "CO_HUONG_DAN_DAC_TRI", "CO_BUOC_CANH_TAC"}:
             fact_subject[dk] = (sk, entity_name_by_key.get(sk, sk))
@@ -454,17 +461,20 @@ def export_graphrag_index(
             "subject_key": subj_key,
             "subject_name": subj_name,
             "trait_name": fact_trait.get(fid, ""),
+            "trait_family": obs.get("trait_family", ""),
             "gia_tri_min": obs.get("gia_tri_min"),
             "gia_tri_max": obs.get("gia_tri_max"),
             "canonical_unit": obs.get("canonical_unit", ""),
             "raw_value": obs.get("raw_value", ""),
             "unit_raw": obs.get("unit_raw", ""),
             "unit_conversion_status": obs.get("unit_conversion_status", ""),
+            "comparison_type": obs.get("comparison_type", "absolute"),
             "season": obs.get("season", ""),
             "stage_names": list(obs.get("stage_names", [obs["stage_name"]] if obs.get("stage_name") else [])),
             "condition_names": list(obs.get("condition_names", [])),
             "location_names": list(obs.get("location_names", [])),
             "ocr_temp_suspect": bool(obs.get("ocr_temp_suspect", False)),
+            "source_quarantined": bool(obs.get("source_quarantined", False)),
             "concept_keys": sorted(set(fact_concept_keys.get(fid, []))),
             "conflict_flag": bool(obs.get("conflict_flag", False)),
             "evidence": fact_evidence.get(fid, []),
@@ -482,6 +492,7 @@ def export_graphrag_index(
             "dosage_text": pg.get("dosage_text", ""),
             "timing_text": pg.get("timing_text", ""),
             "generic_untargeted": bool(pg.get("generic_untargeted", False)),
+            "source_quarantined": bool(pg.get("source_quarantined", False)),
             "concept_keys": sorted(set(fact_concept_keys.get(fid, []))),
             "evidence": fact_evidence.get(fid, []),
         })
@@ -502,6 +513,7 @@ def export_graphrag_index(
             "condition_names": list(step.get("condition_names", [])),
             "location_names": list(step.get("location_names", [])),
             "ocr_temp_suspect": bool(step.get("ocr_temp_suspect", False)),
+            "source_quarantined": bool(step.get("source_quarantined", False)),
             "concept_keys": sorted(set(fact_concept_keys.get(fid, []))),
             "evidence": fact_evidence.get(fid, []),
         })
@@ -554,7 +566,7 @@ def export_graphrag_index(
     )
 
     manifest = {
-        "schema_version": "wikicrop-v5.2-graphrag",
+        "schema_version": "wikicrop-v5.4-graphrag",
         "embedding_backend": embedding_backend,
         "embedding_model": embedding_model,
         "embedding_dim": int(actual_dim),
@@ -720,6 +732,7 @@ def score_and_filter_facts(
     safe_facts = [
         f for f in facts
         if not f.get("ocr_temp_suspect")
+        and not f.get("source_quarantined")
         and not (f.get("fact_type") == "HuongDanDacTri" and f.get("generic_untargeted"))
     ]
     if not safe_facts:

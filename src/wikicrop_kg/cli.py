@@ -27,6 +27,7 @@ from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
 from wikicrop_kg.graph.neo4j_loader import (
     Neo4jV51Loader,
     assemble_graph_bundle,
+    enrich_communities_v54,
     run_ai_canonicalization_pass,
 )
 from wikicrop_kg.graph.quality_gates import run_cypher_quality_gates
@@ -311,10 +312,18 @@ def _build_indexed_bundle(
     index_dir = Path(args.index_dir) if getattr(args, "index_dir", None) else (settings.data_dir / "graphrag_index")
 
     cached_by_text_hash: dict[str, list[float]] = {}
-    cached_manifest_path = index_dir / "manifest.json"
-    cached_units_path = index_dir / "text_units.jsonl"
-    cached_emb_path = index_dir / "embeddings.npz"
-    if cached_manifest_path.exists() and cached_units_path.exists() and cached_emb_path.exists():
+    fallback_index_dir = settings.data_dir / "graphrag_index"
+    fallback_v53_dir = settings.data_dir / "graphrag_index_v53"
+    cache_dirs = [
+        p for p in (index_dir, fallback_v53_dir, fallback_index_dir)
+        if p == index_dir or p.resolve() != index_dir.resolve()
+    ]
+    for cand_dir in cache_dirs:
+        cached_manifest_path = cand_dir / "manifest.json"
+        cached_units_path = cand_dir / "text_units.jsonl"
+        cached_emb_path = cand_dir / "embeddings.npz"
+        if not (cached_manifest_path.exists() and cached_units_path.exists() and cached_emb_path.exists()):
+            continue
         try:
             prev_manifest = json.loads(cached_manifest_path.read_text(encoding="utf-8"))
             prev_backend = str(prev_manifest.get("embedding_backend") or "")
@@ -338,8 +347,10 @@ def _build_indexed_bundle(
                     txt = str(row.get("clean_text") or "")
                     if uid in vec_by_uid and txt:
                         cached_by_text_hash[content_hash(txt)] = vec_by_uid[uid]
+                if cached_by_text_hash:
+                    break
         except Exception as exc:  # noqa: BLE001
-            print(f"[INFO] Bỏ qua cache vector cũ ({exc}); sẽ mã hóa mới.", file=sys.stderr)
+            print(f"[INFO] Bỏ qua cache vector cũ tại {cand_dir} ({exc}); thử nguồn tiếp theo.", file=sys.stderr)
             cached_by_text_hash.clear()
 
     if cached_by_text_hash:
@@ -397,6 +408,11 @@ def _build_indexed_bundle(
             embedding_dim=embed_dim_used,
             use_ai_summary=bool(getattr(args, "ai_communities", False)),
             max_critique_rounds=args.critique_rounds,
+        )
+        enrich_communities_v54(
+            bundle,
+            embed_batch_fn=embed_batch_fn,
+            embedding_dim=embed_dim_used,
         )
 
     runs_dir = settings.data_dir / "runs"
@@ -501,15 +517,29 @@ def _compute_bundle_metrics(
 
     unit_status = dict(Counter(o.get("unit_conversion_status", "unknown") for o in bundle.observations))
     triage_summary = json.loads(triage_path.read_text(encoding="utf-8")).get("summary", {}) if triage_path.exists() else {}
+    approval_breakdown = dict(Counter(str(p.get("wiki_approval_status") or "untracked") for p in bundle.pages))
+
+    from wikicrop_kg.graph.quality_gates import evaluate_bundle_quality_gates
+
+    waivers_v54 = settings.data_dir / "curation" / "triage_waivers_v54.json"
+    waivers_path = waivers_v54 if waivers_v54.exists() else (settings.data_dir / "curation" / "triage_waivers.json")
+    gates_report = evaluate_bundle_quality_gates(
+        bundle,
+        expected_page_ids=[int(p["page_id"]) for p in bundle.pages],
+        expected_plantdb_ids=[],
+        waivers_path=waivers_path if waivers_path.exists() else None,
+    )
 
     return {
         "run_id": run_id,
-        "schema_version": "wikicrop-v5.2-graphrag",
+        "schema_version": "wikicrop-v5.4-graphrag",
         "embedding": {"backend": embed_backend_used, "model": embed_model_used, "dim": embed_dim_used},
         "counts": {
             "pages": len(bundle.pages),
             "text_units": len(bundle.text_units),
             "entities_domain": len(dom_nodes) + sum(1 for t in bundle.taxa if t["taxon_key"] == "taxon:plantae"),
+            "domain_entity_count_excl_plantae": gates_report["domain_entity_count_excl_plantae"],
+            "domain_total_nodes_incl_facts_excl_plantae": gates_report["domain_total_nodes_incl_facts_excl_plantae"],
             "facts_total": total_facts,
             "communities": len(bundle.communities),
             "edges": len(bundle.edges),
@@ -517,12 +547,14 @@ def _compute_bundle_metrics(
         "labels": label_counts,
         "relationships_by_type": rel_counts,
         "domain_lcc": {
+            "domain_entity_count_excl_plantae": g.number_of_nodes(),
             "domain_nodes_excl_plantae": g.number_of_nodes(),
             "lcc_nodes": lcc_nodes,
             "lcc_pct": round(100.0 * lcc_nodes / max(1, g.number_of_nodes()), 2),
             "isolated_domain_nodes": isolated_dom,
         },
         "domain_lcc_excl_plantae": {
+            "domain_entity_count_excl_plantae": g.number_of_nodes(),
             "domain_nodes_excl_plantae": g.number_of_nodes(),
             "lcc_nodes": lcc_nodes,
             "lcc_pct": round(100.0 * lcc_nodes / max(1, g.number_of_nodes()), 2),
@@ -538,9 +570,16 @@ def _compute_bundle_metrics(
             "conflict_flag_count": sum(1 for o in bundle.observations if o.get("conflict_flag")),
             "non_numeric_conflict_count": sum(1 for o in bundle.observations if o.get("unit_conversion_status") == "non_numeric" and o.get("conflict_flag")),
             "ocr_temp_suspect_count": sum(1 for o in bundle.observations if o.get("ocr_temp_suspect")),
+            "source_quarantined_count": sum(
+                1 for row in (*bundle.observations, *bundle.pesticide_guidances, *bundle.cultivation_steps) if row.get("source_quarantined")
+            ),
             "generic_untargeted_count": sum(1 for p in bundle.pesticide_guidances if p.get("generic_untargeted")),
         },
+        "data_governance": {
+            "page_approval_breakdown": approval_breakdown,
+        },
         "triage_summary": triage_summary,
+        "quality_gates": gates_report,
     }
 
 

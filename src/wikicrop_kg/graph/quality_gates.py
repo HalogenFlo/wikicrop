@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-from collections import deque
+import json
+import re
+from collections import defaultdict, deque
+from pathlib import Path
 from typing import Any
 
 from neo4j import Driver
+
+from wikicrop_kg.graph.schema_contract import is_domain_rel_allowed
+from wikicrop_kg.graph.v53_remediation import _RANK_ORDER, _taxon_rank_from_key_or_node
 
 
 def _domain_lcc_metrics(driver: Driver, database: str) -> dict[str, Any]:
@@ -158,9 +164,233 @@ def run_cypher_quality_gates(
         report["global_isolated_nodes"] == 0
         and report["domain_isolated_nodes"] == 0
         and report["domain_lcc_ratio"] >= 0.98
+        and report["domain_isolated_nodes_excl_plantae"] == 0
+        and report["domain_lcc_ratio_excl_plantae"] >= 0.98
         and report["coverage_missing_pages"] == 0
         and report["missing_plantdb_varieties"] == 0
         and report["ungrounded_facts"] == 0
         and report["unsafe_pesticide_guidances"] == 0
+    )
+    return report
+
+
+def evaluate_bundle_quality_gates(
+    bundle: Any,
+    *,
+    expected_page_ids: list[int] | None = None,
+    expected_plantdb_ids: list[str] | None = None,
+    waivers_path: Path | None = None,
+) -> dict[str, Any]:
+    """Đánh giá đầy đủ cổng chất lượng v5.3 trực tiếp trên GraphBundle offline (dùng chung cho index & load-neo4j)."""
+    entity_nodes_excl: set[tuple[str, str]] = (
+        {("CayTrong", c["crop_key"]) for c in bundle.crops}
+        | {("GiongCay", v["variety_key"]) for v in bundle.varieties}
+        | {("NhomCay", g["key"]) for g in bundle.crop_groups}
+        | {("PhanNhomGiong", s["key"]) for s in bundle.variety_subgroups}
+        | {("PhanLoaiSinhHoc", t["taxon_key"]) for t in bundle.taxa if t["taxon_key"] != "taxon:plantae"}
+        | {(c["sub_label"], c["concept_key"]) for c in bundle.concepts}
+    )
+    fact_nodes: set[tuple[str, str]] = (
+        {("QuanSatTinhTrang", o["fact_id"]) for o in bundle.observations}
+        | {("HuongDanDacTri", p["fact_id"]) for p in bundle.pesticide_guidances}
+        | {("BuocCanhTac", s["fact_id"]) for s in bundle.cultivation_steps}
+    )
+    domain_nodes_excl = entity_nodes_excl | fact_nodes
+
+    all_nodes: set[tuple[str, str]] = (
+        domain_nodes_excl
+        | ({("PhanLoaiSinhHoc", "taxon:plantae")} if any(t["taxon_key"] == "taxon:plantae" for t in bundle.taxa) else set())
+        | {("TaiLieuNguon", str(p["page_id"])) for p in bundle.pages}
+        | {("DoanVanBan", u["unit_id"]) for u in bundle.text_units}
+        | {("TheLoaiWiki", c["name"]) for c in bundle.categories}
+        | {("PhienChay", r["run_id"]) for r in bundle.runs}
+        | {("CongDong", cm["community_key"]) for cm in bundle.communities}
+    )
+
+    adj_global: dict[tuple[str, str], set[tuple[str, str]]] = {n: set() for n in all_nodes}
+    adj_dom_excl: dict[tuple[str, str], set[tuple[str, str]]] = {n: set() for n in domain_nodes_excl}
+
+    evidenced_facts: set[str] = set()
+    prov_facts: set[str] = set()
+    pest_with_target: set[str] = set()
+    pest_with_material: set[str] = set()
+    taxon_parents: dict[str, set[str]] = defaultdict(set)
+    taxon_rank_violations = 0
+    schema_violations = 0
+    edges_without_quote_or_provenance = 0
+    non_rel_labels = {
+        "TaiLieuNguon",
+        "DoanVanBan",
+        "TheLoaiWiki",
+        "PhienChay",
+        "QuanSatTinhTrang",
+        "HuongDanDacTri",
+        "BuocCanhTac",
+        "CongDong",
+    }
+    taxa_by_key = {t["taxon_key"]: t for t in bundle.taxa}
+
+    for e in bundle.edges:
+        u = (str(e["src_label"]), str(e["src_key"]))
+        v = (str(e["dst_label"]), str(e["dst_key"]))
+        rt = str(e["rel_type"])
+        props = e.get("props") or {}
+
+        if u in adj_global and v in adj_global:
+            adj_global[u].add(v)
+            adj_global[v].add(u)
+        if u in adj_dom_excl and v in adj_dom_excl:
+            adj_dom_excl[u].add(v)
+            adj_dom_excl[v].add(u)
+
+        if rt == "CHUNG_MINH_BOI" and e["dst_label"] == "DoanVanBan":
+            evidenced_facts.add(str(e["src_key"]))
+        elif rt == "TAO_BOI" and e["dst_label"] == "PhienChay":
+            prov_facts.add(str(e["src_key"]))
+        elif rt == "DAC_TRI_CHO" and e["src_label"] == "HuongDanDacTri":
+            pest_with_target.add(str(e["src_key"]))
+        elif rt == "SU_DUNG_VAT_TU" and e["src_label"] == "HuongDanDacTri":
+            pest_with_material.add(str(e["src_key"]))
+        elif rt == "BAO_GOM" and e["src_label"] == "PhanLoaiSinhHoc" and e["dst_label"] == "PhanLoaiSinhHoc":
+            sk, dk = str(e["src_key"]), str(e["dst_key"])
+            taxon_parents[dk].add(sk)
+            sr = _taxon_rank_from_key_or_node(sk, taxa_by_key.get(sk))
+            dr = _taxon_rank_from_key_or_node(dk, taxa_by_key.get(dk))
+            if sr in _RANK_ORDER and dr in _RANK_ORDER and _RANK_ORDER[sr] >= _RANK_ORDER[dr]:
+                taxon_rank_violations += 1
+
+        if e["src_label"] not in non_rel_labels and e["dst_label"] not in non_rel_labels and rt != "CHUNG_MINH_BOI":
+            if not is_domain_rel_allowed(rt, str(e["src_label"]), str(e["dst_label"])):
+                schema_violations += 1
+            if not str(props.get("quote") or "").strip() and not str(props.get("provenance") or "").strip():
+                edges_without_quote_or_provenance += 1
+
+    # Kiểm tra node PhanLoaiSinhHoc clade / sai bậc
+    clade_names = {
+        "plantae", "angiospermae", "angiosperms", "magnoliophyta", "eudicots",
+        "monocots", "commelinids", "rosids", "fabids", "malvids", "asterids",
+        "lamiids", "campanulids", "tracheophyta", "spermatophyta",
+    }
+    for t in bundle.taxa:
+        tk = str(t["taxon_key"])
+        if tk == "taxon:plantae":
+            continue
+        nm = str(t.get("ten") or "").strip().lower()
+        rk = _taxon_rank_from_key_or_node(tk, t)
+        if nm in clade_names or (nm.endswith("ales") and rk != "bo") or (nm.endswith("aceae") and rk != "ho") or (rk == "loai" and len(nm.split()) < 2):
+            taxon_rank_violations += 1
+
+    taxa_with_multiple_parents = sum(1 for ps in taxon_parents.values() if len(ps) > 1)
+
+    global_isolated = sum(1 for deg in adj_global.values() if len(deg) == 0)
+    dom_isolated_excl = sum(1 for deg in adj_dom_excl.values() if len(deg) == 0)
+    max_comp = 0
+    visited: set[tuple[str, str]] = set()
+    for n in domain_nodes_excl:
+        if n in visited:
+            continue
+        comp_sz = 0
+        q = deque([n])
+        visited.add(n)
+        while q:
+            cur = q.popleft()
+            comp_sz += 1
+            for nxt in adj_dom_excl[cur]:
+                if nxt not in visited:
+                    visited.add(nxt)
+                    q.append(nxt)
+        max_comp = max(max_comp, comp_sz)
+    dom_lcc_ratio_excl = round(max_comp / len(domain_nodes_excl), 4) if domain_nodes_excl else 1.0
+
+    all_fact_ids = {k for _, k in fact_nodes}
+    ungrounded_facts = sum(1 for fid in all_fact_ids if fid not in evidenced_facts or fid not in prov_facts)
+    unsafe_active_pesticides = sum(
+        1
+        for pg in bundle.pesticide_guidances
+        if not pg.get("generic_untargeted")
+        and (pg["fact_id"] not in pest_with_target or pg["fact_id"] not in pest_with_material)
+    )
+
+    page_units_cnt: dict[int, int] = defaultdict(int)
+    for u in bundle.text_units:
+        page_units_cnt[int(u["page_id"])] += 1
+    missing_pages = sum(1 for pid in (expected_page_ids or []) if page_units_cnt.get(int(pid), 0) == 0)
+
+    present_plantdb = {str(v.get("plantdb_id") or "") for v in bundle.varieties if v.get("plantdb_id")}
+    missing_plantdb = sum(1 for pm in (expected_plantdb_ids or []) if str(pm) not in present_plantdb)
+
+    waived_t3: set[tuple[str, int | None, str]] = set()
+    if waivers_path and waivers_path.exists():
+        wdata = json.loads(waivers_path.read_text(encoding="utf-8"))
+        for item in wdata.get("tier3_waivers") or []:
+            waived_t3.add((
+                str(item.get("code") or ""),
+                int(item["page_id"]) if item.get("page_id") is not None else None,
+                str(item.get("fact_id") or ""),
+            ))
+
+    facts_by_pid: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    facts_by_id: dict[str, dict[str, Any]] = {}
+    for row in (*bundle.observations, *bundle.pesticide_guidances, *bundle.cultivation_steps):
+        fid_r = str(row.get("fact_id") or "")
+        facts_by_id[fid_r] = row
+        m_pid = re.match(r"^(?:obs|pest|step):blk:(\d+):", fid_r)
+        if m_pid:
+            facts_by_pid[int(m_pid.group(1))].append(row)
+
+    quarantined_fact_ids = {
+        *(o["fact_id"] for o in bundle.observations if o.get("source_quarantined")),
+        *(p["fact_id"] for p in bundle.pesticide_guidances if p.get("source_quarantined")),
+        *(s["fact_id"] for s in bundle.cultivation_steps if s.get("source_quarantined")),
+    }
+    unwaived_tier3 = 0
+    for item in bundle.triage_queue.tier3_blocking:
+        code = str(item.get("code") or "")
+        pid_i = int(item["page_id"]) if item.get("page_id") is not None else None
+        fid = str(item.get("fact_id") or "")
+        is_waived_entry = (code, pid_i, fid) in waived_t3 or (code, pid_i, "") in waived_t3
+        if is_waived_entry:
+            if code == "OCR_TEMPERATURE_ARTIFACT":
+                if fid and facts_by_id.get(fid, {}).get("ocr_temp_suspect"):
+                    continue
+                if not fid and pid_i is not None and any(f.get("ocr_temp_suspect") for f in facts_by_pid.get(pid_i, [])):
+                    continue
+            elif pid_i is not None:
+                p_facts = facts_by_pid.get(pid_i, [])
+                if all(f.get("source_quarantined") for f in p_facts):
+                    continue
+        if fid and fid in quarantined_fact_ids:
+            continue
+        unwaived_tier3 += 1
+
+    report = {
+        "global_isolated_nodes": int(global_isolated),
+        "domain_entity_count_excl_plantae": len(entity_nodes_excl),
+        "domain_total_nodes_incl_facts_excl_plantae": len(domain_nodes_excl),
+        "domain_isolated_nodes_excl_plantae": int(dom_isolated_excl),
+        "domain_lcc_ratio_excl_plantae": float(dom_lcc_ratio_excl),
+        "coverage_missing_pages": int(missing_pages),
+        "missing_plantdb_varieties": int(missing_plantdb),
+        "ungrounded_facts": int(ungrounded_facts),
+        "unsafe_active_pesticide_guidances": int(unsafe_active_pesticides),
+        "taxon_rank_violations": int(taxon_rank_violations),
+        "taxa_with_multiple_parents": int(taxa_with_multiple_parents),
+        "schema_violations": int(schema_violations),
+        "edges_without_quote_or_provenance": int(edges_without_quote_or_provenance),
+        "unwaived_tier3_blocking": int(unwaived_tier3),
+    }
+    report["all_passed"] = (
+        report["global_isolated_nodes"] == 0
+        and report["domain_isolated_nodes_excl_plantae"] == 0
+        and report["domain_lcc_ratio_excl_plantae"] >= 0.98
+        and report["coverage_missing_pages"] == 0
+        and report["missing_plantdb_varieties"] == 0
+        and report["ungrounded_facts"] == 0
+        and report["unsafe_active_pesticide_guidances"] == 0
+        and report["taxon_rank_violations"] == 0
+        and report["taxa_with_multiple_parents"] == 0
+        and report["schema_violations"] == 0
+        and report["edges_without_quote_or_provenance"] == 0
+        and report["unwaived_tier3_blocking"] == 0
     )
     return report

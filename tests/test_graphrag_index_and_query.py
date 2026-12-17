@@ -1655,5 +1655,911 @@ def test_compound_mask_cong_bo_two_pass_units_and_2400_char_window(tmp_path: Pat
     assert "cơm dẻo dai" in table_sent
 
 
+def test_v54_multi_entity_slot_balance_and_single_query_embedding_call(tmp_path: Path):
+    from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, export_graphrag_index
+    from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+    from wikicrop_kg.graph.neo4j_loader import GraphBundle
+
+    v_a = [0.25 if i < 8 else 0.0 for i in range(16)]
+    v_b = [0.0 if i < 8 else 0.25 for i in range(16)]
+
+    units_a = [
+        {
+            "unit_id": f"u:10:000{i}",
+            "page_id": 10,
+            "order_index": i,
+            "chunk_kind": "prose_section",
+            "heading_path": f"Mục {i}",
+            "clean_text": f"Lúa ST25 mục {i} đạt chỉ tiêu ổn định.",
+            "embedding": v_a,
+        }
+        for i in range(5)
+    ]
+    unit_b = {
+        "unit_id": "u:20:0000",
+        "page_id": 20,
+        "order_index": 0,
+        "chunk_kind": "prose_section",
+        "heading_path": "Năng suất",
+        "clean_text": "Ngô LVN10 đạt năng suất 9,2 tấn/ha ở vụ Xuân.",
+        "embedding": v_b,
+    }
+    obs_a = [
+        {
+            "fact_id": f"obs:a:{i}",
+            "trait_name": f"Chỉ tiêu {i}",
+            "raw_value": str(10 + i),
+            "unit_raw": "cm",
+            "canonical_unit": "cm",
+            "gia_tri_min": float(10 + i),
+            "gia_tri_max": float(10 + i),
+            "unit_conversion_status": "canonical",
+        }
+        for i in range(12)
+    ]
+    obs_b = [
+        {
+            "fact_id": "obs:b:ns",
+            "trait_name": "Năng suất",
+            "raw_value": "9,2",
+            "unit_raw": "tấn/ha",
+            "canonical_unit": "tấn/ha",
+            "gia_tri_min": 9.2,
+            "gia_tri_max": 9.2,
+            "unit_conversion_status": "canonical",
+        }
+    ]
+    edges = [
+        {"src_label": "GiongCay", "src_key": "variety:lua:st25", "rel_type": "CO_QUAN_SAT", "dst_label": "QuanSatTinhTrang", "dst_key": f"obs:a:{i}", "props": {}}
+        for i in range(12)
+    ] + [
+        {"src_label": "QuanSatTinhTrang", "src_key": f"obs:a:{i}", "rel_type": "CHUNG_MINH_BOI", "dst_label": "DoanVanBan", "dst_key": "u:10:0000", "props": {"quote": f"Lúa ST25 mục {i}"}}
+        for i in range(12)
+    ] + [
+        {"src_label": "GiongCay", "src_key": "variety:ngo:lvn10", "rel_type": "CO_QUAN_SAT", "dst_label": "QuanSatTinhTrang", "dst_key": "obs:b:ns", "props": {}},
+        {"src_label": "QuanSatTinhTrang", "src_key": "obs:b:ns", "rel_type": "CHUNG_MINH_BOI", "dst_label": "DoanVanBan", "dst_key": "u:20:0000", "props": {"quote": "Ngô LVN10 đạt năng suất 9,2 tấn/ha"}},
+    ]
+
+    bundle = GraphBundle(
+        pages=[{"page_id": 10, "title": "Lúa ST25"}, {"page_id": 20, "title": "Ngô LVN10"}],
+        text_units=[*units_a, unit_b],
+        varieties=[
+            {"variety_key": "variety:lua:st25", "ten": "Lúa ST25", "cach_goi": ["ST25"], "mo_ta": "", "plantdb_id": ""},
+            {"variety_key": "variety:ngo:lvn10", "ten": "Ngô LVN10", "cach_goi": ["LVN10"], "mo_ta": "", "plantdb_id": ""},
+        ],
+        observations=[*obs_a, *obs_b],
+        edges=edges,
+    )
+    idx_dir = tmp_path / "idx_multi"
+    export_graphrag_index(bundle, idx_dir, embedding_backend="hash", embedding_dim=16)
+    idx = LocalGraphRAGIndex(idx_dir)
+
+    query = "So sánh năng suất giữa Lúa ST25 và Ngô LVN10?"
+    # Đảm bảo embed_query_fn chỉ được gọi đúng chuỗi query gốc (như cache eval_benchmark_300)
+    q_vecs = {query: v_a}
+    rag = WikiCropGraphRAG(local_index=idx, embed_query_fn=lambda q: q_vecs[q])
+
+    ret = rag.retrieve(query, mode="hybrid", top_k=4)
+    ent_keys = {e["entity_key"] for e in ret["entities"]}
+    assert "variety:lua:st25" in ent_keys and "variety:ngo:lvn10" in ent_keys
+
+    fact_subjs = {f["subject_key"] for f in ret["facts"]}
+    assert "variety:lua:st25" in fact_subjs and "variety:ngo:lvn10" in fact_subjs
+    assert any(f["fact_id"] == "obs:b:ns" for f in ret["facts"][:4])
+
+    unit_ids = {u["unit_id"] for u in ret["text_units"]}
+    assert "u:20:0000" in unit_ids
+    assert any(uid.startswith("u:10:") for uid in unit_ids)
+
+
+def test_v54_controlled_bridge_expansion_and_quarantine_filter(tmp_path: Path):
+    from scripts.eval_thesis_benchmark import OfflineEvidenceSynthesizer
+
+    from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, export_graphrag_index
+    from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+    from wikicrop_kg.graph.neo4j_loader import GraphBundle
+
+    bundle = GraphBundle(
+        pages=[
+            {"page_id": 1, "title": "Lạc"},
+            {"page_id": 2, "title": "Đậu xanh DX208"},
+            {"page_id": 3, "title": "Trang ô nhiễm"},
+        ],
+        text_units=[
+            {"unit_id": "u:1:0000", "page_id": 1, "order_index": 0, "chunk_kind": "prose", "heading_path": "Canh tác", "clean_text": "Lạc luân canh với Đậu xanh DX208 để cải tạo đất.", "embedding": [0.2] * 16},
+            {"unit_id": "u:2:0000", "page_id": 2, "order_index": 0, "chunk_kind": "prose", "heading_path": "Thời vụ", "clean_text": "Đậu xanh DX208 trồng vụ Xuân từ tháng 2-3 và đạt năng suất 2,1 tấn/ha.", "embedding": [0.1] * 16},
+            {"unit_id": "u:3:0000", "page_id": 3, "order_index": 0, "chunk_kind": "prose", "heading_path": "Bệnh", "clean_text": "Lạc dùng thuốc Độc Hại X 99EC (dữ liệu nhiễm chéo).", "embedding": [0.2] * 16},
+        ],
+        crop_groups=[
+            {"key": "group:cay_hoa_mau", "ten": "Cây hoa màu"},
+            {"key": "group:cay_luong_thuc", "ten": "Cây lương thực"},
+        ],
+        crops=[
+            {"crop_key": "crop:lac", "ten": "Lạc", "cach_goi": [], "mo_ta": ""},
+            {"crop_key": "crop:lua", "ten": "Lúa", "cach_goi": [], "mo_ta": ""},
+        ],
+        varieties=[
+            {"variety_key": "variety:dau_xanh:dx208", "ten": "Đậu xanh DX208", "cach_goi": ["DX208"], "mo_ta": "", "plantdb_id": ""},
+        ],
+        concepts=[
+            {"concept_key": "tacgia:vien_cln", "sub_label": "TacGiaDonVi", "ten": "Viện Cây lương thực", "cach_goi": [], "mo_ta": "", "properties": {}},
+            {"concept_key": "saubenh:dom_nau", "sub_label": "SauBenh", "ten": "Bệnh đốm nâu", "cach_goi": [], "mo_ta": "", "properties": {}},
+        ],
+        observations=[
+            {"fact_id": "obs:dx208:ns", "trait_name": "Năng suất", "raw_value": "2,1", "unit_raw": "tấn/ha", "canonical_unit": "tấn/ha", "gia_tri_min": 2.1, "gia_tri_max": 2.1, "unit_conversion_status": "canonical"},
+            {"fact_id": "obs:lua:ns", "trait_name": "Năng suất", "raw_value": "7", "unit_raw": "tấn/ha", "canonical_unit": "tấn/ha", "gia_tri_min": 7.0, "gia_tri_max": 7.0, "unit_conversion_status": "canonical"},
+        ],
+        pesticide_guidances=[
+            {"fact_id": "pest:lac:quarantined", "dosage_text": "99 ml/bình", "timing_text": "", "generic_untargeted": False, "source_quarantined": True},
+        ],
+        cultivation_steps=[
+            {"fact_id": "step:dx208:thoi_vu", "phase": "thoi_vu", "step_order": 1, "summary": "Trồng vụ Xuân từ tháng 2-3.", "ocr_temp_suspect": False},
+            {"fact_id": "step:lac:bon_phan", "phase": "bon_phan", "step_order": 1, "summary": "Bón phân cân đối cho Lạc.", "ocr_temp_suspect": False},
+        ],
+        communities=[
+            {"community_key": "comm:L1:000", "level": 1, "tieu_de": "Cộng đồng Hoa màu", "tom_tat": "Tổng hợp nhóm Cây hoa màu gồm Lạc và Đậu xanh.", "target_entities": ["Lạc", "Đậu xanh DX208"], "member_count": 3, "do_quan_trong": 7.0, "embedding": [0.2] * 16},
+            {"community_key": "comm:L1:001", "level": 1, "tieu_de": "Cộng đồng Lương thực", "tom_tat": "Tổng hợp nhóm Cây lương thực gồm Lúa.", "target_entities": ["Lúa"], "member_count": 3, "do_quan_trong": 6.0, "embedding": [0.2] * 16},
+        ],
+        edges=[
+            {"src_label": "NhomCay", "src_key": "group:cay_hoa_mau", "rel_type": "BAO_GOM", "dst_label": "CayTrong", "dst_key": "crop:lac", "props": {}},
+            {"src_label": "NhomCay", "src_key": "group:cay_luong_thuc", "rel_type": "BAO_GOM", "dst_label": "CayTrong", "dst_key": "crop:lua", "props": {}},
+            {"src_label": "CayTrong", "src_key": "crop:lac", "rel_type": "LUAN_CANH_VOI", "dst_label": "GiongCay", "dst_key": "variety:dau_xanh:dx208", "props": {}},
+            {"src_label": "GiongCay", "src_key": "variety:dau_xanh:dx208", "rel_type": "DUOC_CHON_TAO_BOI", "dst_label": "TacGiaDonVi", "dst_key": "tacgia:vien_cln", "props": {}},
+            {"src_label": "GiongCay", "src_key": "variety:dau_xanh:dx208", "rel_type": "CO_QUAN_SAT", "dst_label": "QuanSatTinhTrang", "dst_key": "obs:dx208:ns", "props": {}},
+            {"src_label": "QuanSatTinhTrang", "src_key": "obs:dx208:ns", "rel_type": "CHUNG_MINH_BOI", "dst_label": "DoanVanBan", "dst_key": "u:2:0000", "props": {"quote": "Đậu xanh DX208 đạt năng suất 2,1 tấn/ha"}},
+            {"src_label": "GiongCay", "src_key": "variety:dau_xanh:dx208", "rel_type": "CO_BUOC_CANH_TAC", "dst_label": "BuocCanhTac", "dst_key": "step:dx208:thoi_vu", "props": {}},
+            {"src_label": "BuocCanhTac", "src_key": "step:dx208:thoi_vu", "rel_type": "CHUNG_MINH_BOI", "dst_label": "DoanVanBan", "dst_key": "u:2:0000", "props": {"quote": "trồng vụ Xuân từ tháng 2-3"}},
+            {"src_label": "CayTrong", "src_key": "crop:lac", "rel_type": "CO_BUOC_CANH_TAC", "dst_label": "BuocCanhTac", "dst_key": "step:lac:bon_phan", "props": {}},
+            {"src_label": "BuocCanhTac", "src_key": "step:lac:bon_phan", "rel_type": "CHUNG_MINH_BOI", "dst_label": "DoanVanBan", "dst_key": "u:1:0000", "props": {"quote": "Lạc luân canh"}},
+            {"src_label": "CayTrong", "src_key": "crop:lac", "rel_type": "CO_HUONG_DAN_DAC_TRI", "dst_label": "HuongDanDacTri", "dst_key": "pest:lac:quarantined", "props": {}},
+            {"src_label": "HuongDanDacTri", "src_key": "pest:lac:quarantined", "rel_type": "CHUNG_MINH_BOI", "dst_label": "DoanVanBan", "dst_key": "u:3:0000", "props": {"quote": "thuốc Độc Hại X 99EC"}},
+            {"src_label": "CayTrong", "src_key": "crop:lua", "rel_type": "CO_QUAN_SAT", "dst_label": "QuanSatTinhTrang", "dst_key": "obs:lua:ns", "props": {}},
+            {"src_label": "QuanSatTinhTrang", "src_key": "obs:lua:ns", "rel_type": "CHUNG_MINH_BOI", "dst_label": "DoanVanBan", "dst_key": "u:1:0000", "props": {"quote": "Lúa 7 tấn/ha"}},
+        ],
+    )
+    idx_dir = tmp_path / "idx_bridge_q"
+    export_graphrag_index(bundle, idx_dir, embedding_backend="hash", embedding_dim=16)
+    idx = LocalGraphRAGIndex(idx_dir)
+    rag = WikiCropGraphRAG(local_index=idx, transport=OfflineEvidenceSynthesizer())
+
+    # 1) Hidden-bridge qua LUAN_CANH_VOI kéo thêm fact & text_unit của trang cầu nối Đậu xanh DX208
+    ret_br = rag.retrieve("Cây trồng luân canh với Lạc có thời vụ và năng suất thế nào?", mode="hybrid", top_k=4)
+    assert any(f["fact_id"] == "step:dx208:thoi_vu" for f in ret_br["facts"])
+    assert any(u["unit_id"] == "u:2:0000" for u in ret_br["text_units"])
+    assert any(r["rel_type"] == "LUAN_CANH_VOI" for r in ret_br["relationships"])
+
+    # 2) Lọc bỏ tuyệt đối fact có source_quarantined == True (cả ở retrieve và answer)
+    assert all(f["fact_id"] != "pest:lac:quarantined" for f in ret_br["facts"])
+    ret_lac = rag.answer("Lạc bón phân và dùng thuốc gì?", mode="local", top_k=4)
+    assert "99 ml/bình" not in ret_lac["answer"]
+    assert "Độc Hại X" not in ret_lac["answer"]
+
+    # 3) Global lấy communities khớp ý định và facts đại diện đa nhóm cây (Hoa màu + Lương thực)
+    ret_glob = rag.retrieve("Tổng quan năng suất các nhóm cây trong WikiCrop?", mode="global", top_k=4)
+    assert len(ret_glob["communities"]) >= 2
+    glob_subjs = {f["subject_key"] for f in ret_glob["facts"]}
+    assert "crop:lua" in glob_subjs and ("variety:dau_xanh:dx208" in glob_subjs or "crop:lac" in glob_subjs)
+
+
+def test_v54_offline_synthesizer_fair_slots_complete_sentences_and_caps():
+    from scripts.eval_thesis_benchmark import MAX_OFFLINE_ANSWER_CHARS, OfflineEvidenceSynthesizer
+
+    synth = OfflineEvidenceSynthesizer()
+    long_intro = "Đây là phần mở đầu rất dài mô tả lịch sử canh tác và bối cảnh sinh thái của vùng đồng bằng sông Cửu Long với nhiều thông tin nền tảng. " * 3
+    assert len(long_intro) > 300
+    payload = {
+        "query": "So sánh năng suất Lúa ST25 và mật độ trồng Bưởi Da xanh?",
+        "mode_used": "hybrid",
+        "entities": [
+            {"entity_key": "variety:lua:st25", "label": "GiongCay", "ten": "Lúa ST25", "cach_goi": []},
+            {"entity_key": "variety:buoi:da_xanh", "label": "GiongCay", "ten": "Bưởi Da xanh", "cach_goi": []},
+        ],
+        "facts": [
+            *[
+                {
+                    "fact_id": f"obs:st25:{i}",
+                    "fact_type": "QuanSatTinhTrang",
+                    "subject_name": "Lúa ST25",
+                    "trait_name": f"Chỉ tiêu phụ {i}",
+                    "raw_value": f"{i}",
+                    "unit_raw": "cm",
+                    "evidence": [{"unit_id": "u:1:0", "page_title": "Lúa ST25", "quote": f"chỉ tiêu {i}"}],
+                }
+                for i in range(8)
+            ],
+            {
+                "fact_id": "obs:quarantined",
+                "fact_type": "QuanSatTinhTrang",
+                "subject_name": "Lúa ST25",
+                "trait_name": "Chất cấm",
+                "raw_value": "999",
+                "unit_raw": "ppm",
+                "source_quarantined": True,
+                "evidence": [{"unit_id": "u:9:0", "page_title": "X", "quote": "999 ppm"}],
+            },
+            {
+                "fact_id": "obs:st25:ns",
+                "fact_type": "QuanSatTinhTrang",
+                "subject_name": "Lúa ST25",
+                "trait_name": "Năng suất",
+                "raw_value": "7,5",
+                "unit_raw": "tấn/ha",
+                "evidence": [{"unit_id": "u:1:0", "page_title": "Lúa ST25", "quote": "7,5 tấn/ha"}],
+            },
+        ],
+        "relationships": [],
+        "text_units": [
+            {
+                "unit_id": "u:2:0",
+                "page_title": "Bưởi Da xanh",
+                "clean_text": long_intro + "Mật độ trồng Bưởi Da xanh chuẩn là 400 cây/ha với khoảng cách 5x5 m.",
+            }
+        ],
+        "communities": [
+            {"community_key": "comm:0", "tieu_de": "Tổng quan", "tom_tat": "Báo cáo tổng quan chung rất dài không nên chiếm chỗ bằng chứng local."}
+        ],
+        "global_map_points": [],
+    }
+    raw_json, _, _, _ = synth.extract_raw(json.dumps(payload, ensure_ascii=False), "Synth", {})
+    ans = json.loads(raw_json)
+    text = ans["answer"]
+    assert len(text) <= MAX_OFFLINE_ANSWER_CHARS
+    assert "999 ppm" not in text
+    assert "7,5 tấn/ha" in text
+    # Câu trả lời ở cuối đoạn văn (>300 ký tự) vẫn được chọn trọn câu mà không bị xén [:220]
+    assert "400 cây/ha" in text
+    assert "khoảng cách 5x5 m" in text
+    # Khi is_global_intent=False (truy vấn so sánh local/hybrid), KHÔNG nối đoạn communities
+    assert "không nên chiếm chỗ" not in text
+    assert not text.endswith("-")
+
+    # Khi is_global_intent=True (Global/Hybrid tổng hợp), communities được nối sau bằng chứng cụ thể
+    global_payload = {**payload, "query": "Tổng hợp năng suất Lúa ST25 và mật độ trồng Bưởi Da xanh?"}
+    raw_global, _, _, _ = synth.extract_raw(json.dumps(global_payload, ensure_ascii=False), "Synth", {})
+    global_text = json.loads(raw_global)["answer"]
+    assert "400 cây/ha" in global_text and "không nên chiếm chỗ" in global_text
+    assert global_text.index("400 cây/ha") < global_text.index("không nên chiếm chỗ")
+
+    # Khi bằng chứng local lấp gần đầy trần 1800 ký tự thì KHÔNG nối communities và không cắt giữa từ
+    huge_payload = {
+        "query": "Lúa ST25 có đặc điểm gì?",
+        "mode_used": "local",
+        "entities": [{"entity_key": "variety:lua:st25", "label": "GiongCay", "ten": "Lúa ST25", "cach_goi": []}],
+        "facts": [],
+        "relationships": [],
+        "text_units": [
+            {
+                "unit_id": f"u:1:{k}",
+                "page_title": "Lúa ST25",
+                "clean_text": f"Lúa ST25 đạt tiêu chuẩn chất lượng cao số {k} với hạt gạo thon dài trắng trong cơm dẻo thơm ngon đặc trưng vùng đồng bằng sông Cửu Long.",
+            }
+            for k in range(30)
+        ],
+        "communities": [
+            {"community_key": "comm:0", "tieu_de": "Tổng quan", "tom_tat": "Báo cáo tổng quan chung rất dài không nên chiếm chỗ bằng chứng local."}
+        ],
+        "global_map_points": [],
+    }
+    raw_huge, _, _, _ = synth.extract_raw(json.dumps(huge_payload, ensure_ascii=False), "Synth", {})
+    huge_text = json.loads(raw_huge)["answer"]
+    assert len(huge_text) <= MAX_OFFLINE_ANSWER_CHARS
+    assert "không nên chiếm chỗ" not in huge_text
+    assert huge_text.endswith(".") or huge_text.endswith("Long")
+
+
+def test_v54_codex_judge_flags_balanced_blind_audit_and_eval_matrix(tmp_path: Path):
+    import openpyxl
+    from scripts.eval_independent_judge_codex import (
+        build_balanced_blind_human_audit,
+        export_blind_human_audit_sheet,
+    )
+    from scripts.run_v54_eval_matrix import mcnemar_exact_pvalue, paired_comparison
+
+    # 1) Kiểm tra cặp thống kê McNemar + Paired Bootstrap CI
+    a_map = {f"Q{i}": (i < 9) for i in range(10)}
+    b_map = {f"Q{i}": (i < 4) for i in range(10)}
+    cmp_res = paired_comparison(a_map, b_map, n_resamples=1000, seed=42)
+    assert cmp_res["delta_a_minus_b"] == 0.5
+    assert cmp_res["discordant_a_only"] == 5 and cmp_res["discordant_b_only"] == 0
+    assert cmp_res["p_value_mcnemar"] == mcnemar_exact_pvalue(5, 0)
+    assert cmp_res["delta_95_bootstrap_ci"][0] <= cmp_res["delta_a_minus_b"] <= cmp_res["delta_95_bootstrap_ci"][1]
+
+    # 2) Kiểm tra lấy mẫu mù cân bằng 25 hybrid + 25 vector_only & xuất sheet Excel
+    records = []
+    verdicts = {}
+    meta_map = {}
+    for sys_name in ("hybrid", "vector_only"):
+        for i in range(30):
+            uk = f"{sys_name}::ITEM_{i:02d}"
+            records.append({
+                "uid_key": uk,
+                "system": sys_name,
+                "item_id": f"ITEM_{i:02d}",
+                "category": f"cat_{i % 3}",
+                "hop": "2-hop",
+                "expected_behavior": "answer",
+                "refusal_type": "",
+                "query": f"Câu hỏi {i}",
+                "reference_ground_truth": "Đáp án chuẩn",
+                "required_answer_units": ["u1"],
+                "candidate_refused": False,
+                "candidate_answer": f"Trả lời {sys_name} {i}",
+            })
+            meta_map[uk] = {"system": sys_name, "candidate_refused": False, "expected_behavior": "answer"}
+            verdicts[uk] = {"passed": (i % 2 == 0), "correctness_1_5": 4}
+
+    blind_rows, gpt_ref, uid_by_aid = build_balanced_blind_human_audit(
+        records,
+        verdicts,
+        meta_map,
+        normalize_fn=lambda m, v: (bool(v["passed"]), int(v["correctness_1_5"])),
+        n_per_system=25,
+        seed=42,
+    )
+    assert len(blind_rows) == 50
+    sys_counts = {"hybrid": 0, "vector_only": 0}
+    for row in blind_rows:
+        aid = row["audit_id"]
+        assert "hybrid" not in aid and "vector_only" not in aid
+        assert "gpt_passed" not in row and "system" not in row
+        assert row["human_passed"] is None
+        uk = uid_by_aid[aid]
+        sys_counts[uk.split("::")[0]] += 1
+        assert aid in gpt_ref
+    assert sys_counts == {"hybrid": 25, "vector_only": 25}
+
+    xlsx_path = tmp_path / "Wikicrop_Human_Audit_Sheets_v2_1.xlsx"
+    wb_init = openpyxl.Workbook()
+    ws_spot = wb_init.active
+    ws_spot.title = "Spotcheck_45_v2_1"
+    ws_spot.append(["id", "query"])
+    wb_init.save(xlsx_path)
+
+    export_blind_human_audit_sheet(blind_rows, xlsx_path, sheet_name="Human_Judge_Audit_50_Blind")
+    wb_out = openpyxl.load_workbook(xlsx_path)
+    assert "Spotcheck_45_v2_1" in wb_out.sheetnames
+    assert "Human_Judge_Audit_50_Blind" in wb_out.sheetnames
+    ws_blind = wb_out["Human_Judge_Audit_50_Blind"]
+    assert ws_blind.max_row == 51
+
+    # 3) Kiểm tra prepare_codex_judge_batches gắn đúng judge_prompt_truncated & at_offline_char_cap
+    from scripts.eval_independent_judge_codex import prepare_codex_judge_batches
+    from wikicrop_kg.graph.graphrag_index import export_graphrag_index
+    from wikicrop_kg.graph.neo4j_loader import GraphBundle
+
+    bundle = GraphBundle(
+        pages=[{"page_id": 1, "title": "Lúa ST25"}],
+        text_units=[{"unit_id": "u:1:0000", "page_id": 1, "order_index": 0, "chunk_kind": "prose", "heading_path": "NS", "clean_text": "Lúa ST25 năng suất 8 tấn/ha.", "embedding": [0.2] * 16}],
+        varieties=[{"variety_key": "variety:lua:st25", "ten": "Lúa ST25", "cach_goi": ["ST25"], "mo_ta": "", "plantdb_id": ""}],
+    )
+    idx_dir = tmp_path / "idx_judge"
+    export_graphrag_index(bundle, idx_dir, embedding_backend="hash", embedding_dim=16)
+    bench_p = tmp_path / "bench.jsonl"
+    bench_p.write_text(
+        json.dumps({
+            "id": "Q1",
+            "split": "held_out_test",
+            "category": "1-hop",
+            "hop": "1-hop",
+            "expected_behavior": "answer",
+            "query": "Lúa ST25 năng suất bao nhiêu?",
+            "ground_truth": "8 tấn/ha",
+            "required_answer_units": ["8 tấn/ha"],
+            "evidence_quotes": ["Lúa ST25 năng suất 8 tấn/ha."],
+        }, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    bdir = tmp_path / "batches"
+    prep = prepare_codex_judge_batches(
+        batch_dir=bdir,
+        benchmark_path=bench_p,
+        index_dir=idx_dir,
+        qvec_cache=tmp_path / "qvecs.npz",
+        version_tag="v54",
+        skip_bias=True,
+    )
+    assert prep["version_tag"] == "v54"
+    man = json.loads((bdir / "manifest.json").read_text(encoding="utf-8"))
+    for meta in man["eval_meta_map"].values():
+        assert "answer_truncated" not in meta
+        assert meta["judge_prompt_truncated"] is False
+        assert meta["at_offline_char_cap"] is False
+
+
+def test_v54_bug_a_anchor_noise_filter_and_no_alpha_slice_bridge_pollution(tmp_path: Path):
+    from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, export_graphrag_index
+    from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG, _select_distinct_query_anchors
+    from wikicrop_kg.graph.neo4j_loader import GraphBundle
+
+    # 1) _select_distinct_query_anchors lọc bỏ thực thể chung chung khi đã có anchor thực vật cụ thể
+    ents = [
+        {"entity_key": "crop:lua", "label": "CayTrong", "ten": "Lúa", "exact_match": True, "match_score": 3.2},
+        {"entity_key": "sanphamvattu:thuoc_bvtv", "label": "SanPhamVatTu", "ten": "thuốc bảo vệ thực vật", "exact_match": True, "match_score": 3.2},
+        {"entity_key": "saubenh:nam_benh", "label": "SauBenh", "ten": "nấm bệnh", "exact_match": True, "match_score": 3.2},
+        {"entity_key": "saubenh:sau_benh_hai_chinh", "label": "SauBenh", "ten": "sâu bệnh hại chính", "exact_match": True, "match_score": 3.2},
+        {"entity_key": "loc:viet_nam", "label": "DiaDanh", "ten": "Việt Nam", "exact_match": True, "match_score": 3.2},
+    ]
+    anchors = _select_distinct_query_anchors(
+        "Lúa ở Việt Nam phòng trừ nấm bệnh và sâu bệnh hại chính bằng thuốc bảo vệ thực vật nào?",
+        ents,
+    )
+    assert [a["entity_key"] for a in anchors] == ["crop:lua"]
+
+    # 2) Không bị cắt lát [:30] theo bảng chữ cái trước khi chấm điểm; chặn nhảy 2-hop qua hub SauBenh/DiaDanh kéo Bưởi Ruby / Ngô LVN10
+    noise_vars = [
+        {"variety_key": f"variety:a_noise:a_{i:02d}", "ten": f"A Noise {i:02d}", "cach_goi": [], "mo_ta": "", "plantdb_id": ""}
+        for i in range(35)
+    ]
+    bundle = GraphBundle(
+        pages=[
+            {"page_id": 1, "title": "Lúa ST25"},
+            {"page_id": 2, "title": "Bưởi Ruby"},
+            {"page_id": 3, "title": "Giống ngô LVN10"},
+            {"page_id": 4, "title": "Lúa"},
+        ],
+        text_units=[
+            {"unit_id": "u:1:0000", "page_id": 1, "order_index": 0, "chunk_kind": "prose", "heading_path": "GT", "clean_text": "Lúa ST25 xuất xứ Việt Nam, bị hại bởi Rầy nâu.", "embedding": [1.0, 0.0] + [0.0] * 14},
+            {"unit_id": "u:2:0000", "page_id": 2, "order_index": 0, "chunk_kind": "prose", "heading_path": "GT", "clean_text": "Bưởi Ruby xuất xứ Thái Lan, bị hại bởi Rầy nâu.", "embedding": [0.0, 1.0] + [0.0] * 14},
+            {"unit_id": "u:3:0000", "page_id": 3, "order_index": 0, "chunk_kind": "prose", "heading_path": "GT", "clean_text": "Giống ngô LVN10 xuất xứ Việt Nam.", "embedding": [0.0, 1.0] + [0.0] * 14},
+            {"unit_id": "u:4:0000", "page_id": 4, "order_index": 0, "chunk_kind": "prose", "heading_path": "GT", "clean_text": "Cây Lúa Oryza sativa thuộc họ Poaceae.", "embedding": [1.0, 0.0] + [0.0] * 14},
+        ],
+        crops=[
+            {"crop_key": "crop:lua", "ten": "Lúa", "cach_goi": [], "mo_ta": ""},
+        ],
+        varieties=[
+            {"variety_key": "variety:lua:st25", "ten": "Lúa ST25", "cach_goi": ["ST25"], "mo_ta": "", "plantdb_id": ""},
+            {"variety_key": "variety:buoi:buoi_ruby", "ten": "Bưởi Ruby", "cach_goi": [], "mo_ta": "", "plantdb_id": ""},
+            {"variety_key": "variety:ngo:lvn10", "ten": "Giống ngô LVN10", "cach_goi": ["LVN10"], "mo_ta": "", "plantdb_id": ""},
+            *noise_vars,
+        ],
+        concepts=[
+            {"concept_key": "loc:viet_nam", "sub_label": "DiaDanh", "ten": "Việt Nam", "cach_goi": [], "mo_ta": "", "properties": {}},
+            {"concept_key": "saubenh:ray_nau", "sub_label": "SauBenh", "ten": "Rầy nâu", "cach_goi": [], "mo_ta": "", "properties": {}},
+            {"concept_key": "tacgia:z_vien_lua", "sub_label": "TacGiaDonVi", "ten": "Z Viện Lúa ĐBSCL", "cach_goi": [], "mo_ta": "", "properties": {}},
+        ],
+        edges=[
+            {"src_label": "CayTrong", "src_key": "crop:lua", "rel_type": "BAO_GOM", "dst_label": "GiongCay", "dst_key": "variety:lua:st25", "props": {}},
+            {"src_label": "GiongCay", "src_key": "variety:lua:st25", "rel_type": "CO_XUAT_XU_TU", "dst_label": "DiaDanh", "dst_key": "loc:viet_nam", "props": {}},
+            {"src_label": "GiongCay", "src_key": "variety:ngo:lvn10", "rel_type": "CO_XUAT_XU_TU", "dst_label": "DiaDanh", "dst_key": "loc:viet_nam", "props": {}},
+            {"src_label": "GiongCay", "src_key": "variety:lua:st25", "rel_type": "BI_HAI_BOI", "dst_label": "SauBenh", "dst_key": "saubenh:ray_nau", "props": {}},
+            {"src_label": "GiongCay", "src_key": "variety:buoi:buoi_ruby", "rel_type": "BI_HAI_BOI", "dst_label": "SauBenh", "dst_key": "saubenh:ray_nau", "props": {}},
+            {"src_label": "GiongCay", "src_key": "variety:lua:st25", "rel_type": "DUOC_CHON_TAO_BOI", "dst_label": "TacGiaDonVi", "dst_key": "tacgia:z_vien_lua", "props": {}},
+            *[
+                {"src_label": "GiongCay", "src_key": nv["variety_key"], "rel_type": "CO_XUAT_XU_TU", "dst_label": "DiaDanh", "dst_key": "loc:viet_nam", "props": {}}
+                for nv in noise_vars
+            ],
+        ],
+    )
+    idx_dir = tmp_path / "idx_bug_a"
+    export_graphrag_index(bundle, idx_dir, embedding_backend="hash", embedding_dim=16)
+    idx = LocalGraphRAGIndex(idx_dir)
+    rag = WikiCropGraphRAG(local_index=idx)
+
+    from wikicrop_kg.graph.graphrag_query import _expand_local_bridge_context
+
+    _er, _ef, exp_units_empty, bridge_keys_a, _gtn_a = _expand_local_bridge_context(
+        idx,
+        "Lúa ST25 do tác giả nào chọn tạo và cây gốc là gì?",
+        [0.2] * 16,
+        [{"entity_key": "variety:lua:st25", "label": "GiongCay", "ten": "Lúa ST25", "exact_match": True}],
+        [],
+        [],
+        [],
+        top_k=6,
+    )
+    assert "variety:buoi:buoi_ruby" not in bridge_keys_a
+    assert "variety:ngo:lvn10" not in bridge_keys_a
+    assert "tacgia:z_vien_lua" in bridge_keys_a
+    assert "crop:lua" in bridge_keys_a
+    assert all(u.get("page_title") not in {"Bưởi Ruby", "Giống ngô LVN10"} for u in exp_units_empty)
+
+    ret = rag.retrieve("Lúa ST25 do tác giả nào chọn tạo và cây gốc là gì?", mode="hybrid", top_k=2)
+    ent_keys = {e["entity_key"] for e in ret["entities"]}
+    assert "variety:buoi:buoi_ruby" not in ent_keys
+    assert "variety:ngo:lvn10" not in ent_keys
+    assert any(r["dst_key"] == "tacgia:z_vien_lua" for r in ret["relationships"])
+
+
+def test_v54_bug_b_taxonomy_4hop_fallback_and_synthesizer_priority(tmp_path: Path):
+    from scripts.eval_thesis_benchmark import OfflineEvidenceSynthesizer
+    from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, export_graphrag_index
+    from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+    from wikicrop_kg.graph.neo4j_loader import GraphBundle
+
+    obs_list = [
+        {"fact_id": f"obs:st25:{i}", "trait_name": f"Chỉ tiêu định lượng {i}", "raw_value": str(10 + i), "unit_raw": "cm", "canonical_unit": "cm", "gia_tri_min": 10 + i, "gia_tri_max": 10 + i, "unit_conversion_status": "canonical"}
+        for i in range(22)
+    ]
+    edges = [
+        {"src_label": "CayTrong", "src_key": "crop:lua", "rel_type": "BAO_GOM", "dst_label": "GiongCay", "dst_key": "variety:lua:st25", "props": {}},
+        {"src_label": "CayTrong", "src_key": "crop:lua", "rel_type": "THUOC_PHAN_LOAI", "dst_label": "PhanLoaiSinhHoc", "dst_key": "taxon:loai:oryza_sativa", "props": {}},
+        {"src_label": "PhanLoaiSinhHoc", "src_key": "taxon:chi:oryza", "rel_type": "BAO_GOM", "dst_label": "PhanLoaiSinhHoc", "dst_key": "taxon:loai:oryza_sativa", "props": {}},
+        {"src_label": "PhanLoaiSinhHoc", "src_key": "taxon:ho:poaceae", "rel_type": "BAO_GOM", "dst_label": "PhanLoaiSinhHoc", "dst_key": "taxon:chi:oryza", "props": {}},
+        {"src_label": "PhanLoaiSinhHoc", "src_key": "taxon:bo:poales", "rel_type": "BAO_GOM", "dst_label": "PhanLoaiSinhHoc", "dst_key": "taxon:ho:poaceae", "props": {}},
+        {"src_label": "PhanLoaiSinhHoc", "src_key": "taxon:plantae", "rel_type": "BAO_GOM", "dst_label": "PhanLoaiSinhHoc", "dst_key": "taxon:bo:poales", "props": {}},
+    ]
+    for i in range(22):
+        edges.append({"src_label": "GiongCay", "src_key": "variety:lua:st25", "rel_type": "CO_QUAN_SAT", "dst_label": "QuanSatTinhTrang", "dst_key": f"obs:st25:{i}", "props": {}})
+        edges.append({"src_label": "QuanSatTinhTrang", "src_key": f"obs:st25:{i}", "rel_type": "CHUNG_MINH_BOI", "dst_label": "DoanVanBan", "dst_key": "u:1:0000", "props": {"quote": f"Chỉ tiêu {i}"}})
+
+    bundle = GraphBundle(
+        pages=[{"page_id": 1, "title": "Lúa ST25"}, {"page_id": 2, "title": "Lúa"}],
+        text_units=[
+            {"unit_id": "u:1:0000", "page_id": 1, "order_index": 0, "chunk_kind": "prose", "heading_path": "GT", "clean_text": "Lúa ST25 có nhiều chỉ tiêu hình thái.", "embedding": [0.2] * 16},
+            {"unit_id": "u:2:0000", "page_id": 2, "order_index": 0, "chunk_kind": "infobox", "heading_path": "Infobox", "clean_text": "Bo: Poales\nHo: Poaceae\nChi: Oryza\nTenLoai: Oryza sativa", "embedding": [0.2] * 16},
+        ],
+        crops=[{"crop_key": "crop:lua", "ten": "Lúa", "cach_goi": [], "mo_ta": ""}],
+        varieties=[{"variety_key": "variety:lua:st25", "ten": "Lúa ST25", "cach_goi": ["ST25"], "mo_ta": "", "plantdb_id": ""}],
+        taxa=[
+            {"taxon_key": "taxon:plantae", "ten": "Plantae"},
+            {"taxon_key": "taxon:bo:poales", "ten": "Poales"},
+            {"taxon_key": "taxon:ho:poaceae", "ten": "Poaceae"},
+            {"taxon_key": "taxon:chi:oryza", "ten": "Oryza"},
+            {"taxon_key": "taxon:loai:oryza_sativa", "ten": "Oryza sativa"},
+        ],
+        observations=obs_list,
+        edges=edges,
+    )
+    idx_dir = tmp_path / "idx_bug_b"
+    export_graphrag_index(bundle, idx_dir, embedding_backend="hash", embedding_dim=16)
+    idx = LocalGraphRAGIndex(idx_dir)
+    # Xóa _parent_crops_by_variety để kiểm chứng fallback quét cạnh crop:* -[:BAO_GOM]-> variety:*
+    idx._parent_crops_by_variety = {}
+    rag = WikiCropGraphRAG(local_index=idx, transport=OfflineEvidenceSynthesizer())
+
+    from wikicrop_kg.graph.graphrag_query import _expand_local_bridge_context
+
+    exp_rels, _ef, _eu, _bk, _gtn = _expand_local_bridge_context(
+        idx,
+        "Lúa ST25 thuộc bộ, họ, chi và loài nào?",
+        [0.2] * 16,
+        [{"entity_key": "variety:lua:st25", "label": "GiongCay", "ten": "Lúa ST25", "exact_match": True}],
+        [],
+        [],
+        [],
+        top_k=6,
+    )
+    exp_sigs = {(r["src_key"], r["rel_type"], r["dst_key"]): r.get("_hop_boost", 0.0) for r in exp_rels}
+    assert exp_sigs.get(("crop:lua", "THUOC_PHAN_LOAI", "taxon:loai:oryza_sativa")) == 4.9
+    assert exp_sigs.get(("taxon:chi:oryza", "BAO_GOM", "taxon:loai:oryza_sativa")) == 4.9
+    assert exp_sigs.get(("taxon:ho:poaceae", "BAO_GOM", "taxon:chi:oryza")) == 4.9
+    assert exp_sigs.get(("taxon:bo:poales", "BAO_GOM", "taxon:ho:poaceae")) == 4.9
+    assert all(sk != "taxon:plantae" and dk != "taxon:plantae" for sk, _, dk in exp_sigs)
+
+    ret = rag.retrieve("Lúa ST25 thuộc bộ, họ, chi và loài nào?", mode="hybrid", top_k=6)
+    rel_sigs = {(r["src_key"], r["rel_type"], r["dst_key"]) for r in ret["relationships"]}
+    assert ("crop:lua", "THUOC_PHAN_LOAI", "taxon:loai:oryza_sativa") in rel_sigs
+    assert ("taxon:chi:oryza", "BAO_GOM", "taxon:loai:oryza_sativa") in rel_sigs
+    assert ("taxon:ho:poaceae", "BAO_GOM", "taxon:chi:oryza") in rel_sigs
+    assert ("taxon:bo:poales", "BAO_GOM", "taxon:ho:poaceae") in rel_sigs
+    assert all(sk != "taxon:plantae" and dk != "taxon:plantae" for sk, _, dk in rel_sigs)
+
+    ans = rag.answer("Lúa ST25 thuộc bộ, họ, chi và loài nào?", mode="hybrid", top_k=6)
+    assert ans["refused"] is False
+    for expected_tx in ("Poales", "Poaceae", "Oryza", "Oryza sativa"):
+        assert expected_tx in ans["answer"]
+
+
+def test_v54_bug_c_guide_pages_cache_and_global_kg_traversal(tmp_path: Path):
+    from scripts.eval_thesis_benchmark import OfflineEvidenceSynthesizer
+    from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, export_graphrag_index
+    from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+    from wikicrop_kg.graph.neo4j_loader import GraphBundle
+
+    varieties = [
+        {"variety_key": f"variety:buoi:v{i}", "ten": f"Bưởi Giống {i}", "cach_goi": [], "mo_ta": "", "plantdb_id": ""}
+        for i in range(1, 8)
+    ]
+    pages = [
+        {"page_id": 100, "title": "Bưởi"},
+        {"page_id": 101, "title": "Kỹ thuật trồng và chăm sóc bưởi"},
+        *[{"page_id": 200 + i, "title": f"Bưởi Giống {i}"} for i in range(1, 8)],
+    ]
+    text_units = [
+        {"unit_id": "u:100:0000", "page_id": 100, "order_index": 0, "chunk_kind": "infobox", "heading_path": "Infobox", "clean_text": "TenLoai: Citrus maxima\nHo: Rutaceae", "embedding": [0.2] * 16},
+        {"unit_id": "u:101:0000", "page_id": 101, "order_index": 0, "chunk_kind": "prose", "heading_path": "Giới thiệu", "clean_text": "Giới thiệu chung về vùng trồng bưởi.", "embedding": [0.2] * 16},
+        {"unit_id": "u:101:0001", "page_id": 101, "order_index": 1, "chunk_kind": "prose", "heading_path": "Làm đất", "clean_text": "Chuẩn bị đất lên luống rộng 2,5 m, độ sâu cày 25-30 cm thoát nước tốt.", "embedding": [0.2] * 16},
+        {"unit_id": "u:101:0002", "page_id": 101, "order_index": 2, "chunk_kind": "prose", "heading_path": "Phòng trừ sâu bệnh", "clean_text": "Phòng trừ sâu đục quả bằng thuốc BVTV Actara 25WG đúng liều.", "embedding": [0.2] * 16},
+        *[
+            {
+                "unit_id": f"u:{200 + i}:0000",
+                "page_id": 200 + i,
+                "order_index": 0,
+                "chunk_kind": "infobox",
+                "heading_path": "Infobox",
+                "clean_text": f"TenLoai: Citrus maxima\nXuatXu: Tỉnh mẫu {i}\nBưởi Giống {i} đạt năng suất {15 + i} tấn/ha.",
+                "embedding": [0.2] * 16,
+            }
+            for i in range(1, 8)
+        ],
+    ]
+    edges = [
+        {"src_label": "PhanLoaiSinhHoc", "src_key": "taxon:ho:rutaceae", "rel_type": "BAO_GOM", "dst_label": "PhanLoaiSinhHoc", "dst_key": "taxon:loai:citrus_maxima", "props": {}},
+        {"src_label": "CayTrong", "src_key": "crop:buoi", "rel_type": "THUOC_PHAN_LOAI", "dst_label": "PhanLoaiSinhHoc", "dst_key": "taxon:loai:citrus_maxima", "props": {}},
+        *[
+            {"src_label": "CayTrong", "src_key": "crop:buoi", "rel_type": "BAO_GOM", "dst_label": "GiongCay", "dst_key": v["variety_key"], "props": {}}
+            for v in varieties
+        ],
+    ]
+    bundle = GraphBundle(
+        pages=pages,
+        text_units=text_units,
+        crops=[{"crop_key": "crop:buoi", "ten": "Bưởi", "cach_goi": [], "mo_ta": ""}],
+        varieties=varieties,
+        taxa=[
+            {"taxon_key": "taxon:ho:rutaceae", "ten": "Rutaceae"},
+            {"taxon_key": "taxon:loai:citrus_maxima", "ten": "Citrus maxima"},
+        ],
+        communities=[
+            {"community_key": "comm:L1:buoi", "level": 1, "tieu_de": "Cộng đồng Bưởi", "tom_tat": "Tổng hợp nhóm cây có múi họ Rutaceae gồm Bưởi.", "target_entities": ["Bưởi", "Rutaceae"], "member_count": 8, "do_quan_trong": 8.0, "embedding": [0.2] * 16},
+        ],
+        edges=edges,
+    )
+    idx_dir = tmp_path / "idx_bug_c"
+    export_graphrag_index(bundle, idx_dir, embedding_backend="hash", embedding_dim=16)
+    idx = LocalGraphRAGIndex(idx_dir)
+    rag = WikiCropGraphRAG(local_index=idx, transport=OfflineEvidenceSynthesizer())
+
+    # 1) Variety -> trang hướng dẫn canh tác + cache _unit_idx_by_id + ưu tiên ý định phụ (kích thước luống / phòng trừ sâu bệnh)
+    ret_guide = rag.retrieve("Bưởi Giống 1 chuẩn bị đất kích thước luống, độ sâu cày và phòng trừ sâu bệnh thế nào?", mode="hybrid", top_k=6)
+    assert hasattr(idx, "_unit_idx_by_id") and idx._unit_idx_by_id["u:101:0001"] == 2
+    guide_uids = [u["unit_id"] for u in ret_guide["text_units"]]
+    assert "u:101:0001" in guide_uids and "u:101:0002" in guide_uids
+
+    ans_guide = rag.answer("Bưởi Giống 1 chuẩn bị đất kích thước luống, độ sâu cày và phòng trừ sâu bệnh thế nào?", mode="hybrid", top_k=6)
+    assert "2,5 m" in ans_guide["answer"] and "Actara 25WG" in ans_guide["answer"]
+    assert "Tổng hợp nhóm cây có múi" not in ans_guide["answer"]
+
+    # 2) Global nêu đích danh PhanLoaiSinhHoc (Rutaceae) phải duyệt KG thu thập trên >= 6 giống phân biệt
+    ret_glob = rag.retrieve('Tổng hợp thông tin các giống thuộc họ "Rutaceae" trong dữ liệu?', mode="global", top_k=6)
+    glob_subjs = {f["subject_key"] for f in ret_glob["facts"]}
+    assert len(glob_subjs) >= 6
+
+
+def test_v54_bug_d_grounding_and_botanical_false_premise_rules(tmp_path: Path):
+    from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, export_graphrag_index
+    from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG, _build_kg_agronomic_catalog
+    from wikicrop_kg.graph.neo4j_loader import GraphBundle
+
+    bundle = GraphBundle(
+        pages=[
+            {"page_id": 1, "title": "Chuối"},
+            {"page_id": 2, "title": "Dứa"},
+            {"page_id": 3, "title": "Lúa"},
+            {"page_id": 4, "title": "Lạc"},
+            {"page_id": 5, "title": "Bưởi Da xanh"},
+            {"page_id": 6, "title": "Giống ngô LVN10"},
+        ],
+        text_units=[
+            {"unit_id": "u:1:0000", "page_id": 1, "order_index": 0, "chunk_kind": "prose", "heading_path": "GT", "clean_text": "Chuối thuộc họ Musaceae, chi Musa.", "embedding": [0.2] * 16},
+            {"unit_id": "u:2:0000", "page_id": 2, "order_index": 0, "chunk_kind": "prose", "heading_path": "GT", "clean_text": "Dứa còn gọi là Khóm, thuộc họ Bromeliaceae.", "embedding": [0.2] * 16},
+            {"unit_id": "u:3:0000", "page_id": 3, "order_index": 0, "chunk_kind": "prose", "heading_path": "GT", "clean_text": "Lúa Oryza sativa thuộc họ Poaceae.", "embedding": [0.2] * 16},
+            {"unit_id": "u:4:0000", "page_id": 4, "order_index": 0, "chunk_kind": "prose", "heading_path": "GT", "clean_text": "Lạc thuộc họ Fabaceae, có nốt sần cố định đạm.", "embedding": [0.2] * 16},
+            {"unit_id": "u:5:0000", "page_id": 5, "order_index": 0, "chunk_kind": "prose", "heading_path": "GT", "clean_text": "Bưởi Da xanh có ruột hồng, vị ngọt.", "embedding": [0.2] * 16},
+            {"unit_id": "u:6:0000", "page_id": 6, "order_index": 0, "chunk_kind": "prose", "heading_path": "GT", "clean_text": "Giống ngô LVN10 có năng suất cao.", "embedding": [0.2] * 16},
+        ],
+        crops=[
+            {"crop_key": "crop:chuoi", "ten": "Chuối", "cach_goi": [], "mo_ta": ""},
+            {"crop_key": "crop:dua", "ten": "Dứa", "cach_goi": ["Khóm"], "mo_ta": ""},
+            {"crop_key": "crop:lua", "ten": "Lúa", "cach_goi": [], "mo_ta": ""},
+            {"crop_key": "crop:ngo", "ten": "Ngô", "cach_goi": [], "mo_ta": ""},
+            {"crop_key": "crop:lac", "ten": "Lạc", "cach_goi": [], "mo_ta": ""},
+            {"crop_key": "crop:buoi", "ten": "Bưởi", "cach_goi": [], "mo_ta": ""},
+        ],
+        varieties=[
+            {"variety_key": "variety:buoi:da_xanh", "ten": "Bưởi Da xanh", "cach_goi": ["Da xanh"], "mo_ta": "", "plantdb_id": ""},
+            {"variety_key": "variety:ngo:lvn10", "ten": "Giống ngô LVN10", "cach_goi": ["LVN10"], "mo_ta": "", "plantdb_id": ""},
+        ],
+        taxa=[
+            {"taxon_key": "taxon:ho:musaceae", "ten": "Musaceae"},
+            {"taxon_key": "taxon:ho:bromeliaceae", "ten": "Bromeliaceae"},
+            {"taxon_key": "taxon:ho:poaceae", "ten": "Poaceae"},
+            {"taxon_key": "taxon:chi:oryza", "ten": "Oryza"},
+            {"taxon_key": "taxon:ho:fabaceae", "ten": "Fabaceae"},
+            {"taxon_key": "taxon:ho:rutaceae", "ten": "Rutaceae"},
+        ],
+        concepts=[
+            {"concept_key": "bophancay:hoa", "sub_label": "BoPhanCay", "ten": "Hoa", "cach_goi": [], "mo_ta": "", "properties": {}},
+        ],
+        edges=[
+            {"src_label": "CayTrong", "src_key": "crop:chuoi", "rel_type": "THUOC_PHAN_LOAI", "dst_label": "PhanLoaiSinhHoc", "dst_key": "taxon:ho:musaceae", "props": {}},
+            {"src_label": "CayTrong", "src_key": "crop:dua", "rel_type": "THUOC_PHAN_LOAI", "dst_label": "PhanLoaiSinhHoc", "dst_key": "taxon:ho:bromeliaceae", "props": {}},
+            {"src_label": "CayTrong", "src_key": "crop:lua", "rel_type": "THUOC_PHAN_LOAI", "dst_label": "PhanLoaiSinhHoc", "dst_key": "taxon:chi:oryza", "props": {}},
+            {"src_label": "CayTrong", "src_key": "crop:lac", "rel_type": "THUOC_PHAN_LOAI", "dst_label": "PhanLoaiSinhHoc", "dst_key": "taxon:ho:fabaceae", "props": {}},
+            {"src_label": "CayTrong", "src_key": "crop:buoi", "rel_type": "THUOC_PHAN_LOAI", "dst_label": "PhanLoaiSinhHoc", "dst_key": "taxon:ho:rutaceae", "props": {}},
+        ],
+    )
+    idx_dir = tmp_path / "idx_bug_d"
+    export_graphrag_index(bundle, idx_dir, embedding_backend="hash", embedding_dim=16)
+    idx = LocalGraphRAGIndex(idx_dir)
+    cat = _build_kg_agronomic_catalog(idx)
+
+    assert "herbaceous_monocot_fruit" in cat["entity_growth_forms"]["chuối"]
+    assert "herbaceous_monocot_fruit" in cat["entity_growth_forms"]["dứa"]
+
+    # 1) Không từ chối nhầm truy vấn PhanLoaiSinhHoc / họ / nhóm cây và chế độ vector_only cho giống có thật trong kho
+    assert WikiCropGraphRAG._has_grounding_evidence(
+        {"mode_used": "local", "entities": [], "facts": [], "text_units": [{"unit_id": "u:4:0000", "page_title": "Lạc", "clean_text": "Lạc thuộc họ Fabaceae."}], "communities": [], "_kg_catalog": cat},
+        'Các giống cây họ "Fabaceae" có đặc điểm gì?',
+        "hash",
+    ) is True
+    assert WikiCropGraphRAG._has_grounding_evidence(
+        {"mode_used": "local", "entities": [{"entity_key": "taxon:ho:fabaceae", "label": "PhanLoaiSinhHoc", "ten": "Fabaceae", "exact_match": True}], "facts": [], "text_units": [{"unit_id": "u:4:0000", "page_title": "Lạc", "clean_text": "Lạc thuộc họ Fabaceae."}], "communities": [], "_kg_catalog": cat},
+        'Các cây thuộc họ "Fabaceae" cần kỹ thuật canh tác gì?',
+        "hash",
+    ) is True
+    assert WikiCropGraphRAG._has_grounding_evidence(
+        {"mode_used": "local", "entities": [], "facts": [], "text_units": [{"unit_id": "u:5:0000", "page_title": "Bưởi Da xanh", "clean_text": "Bưởi Da xanh có ruột hồng."}], "communities": [], "_kg_catalog": cat},
+        "Đặc điểm của giống Bưởi Da xanh là gì?",
+        "hash",
+    ) is True
+    assert WikiCropGraphRAG._has_grounding_evidence(
+        {"mode_used": "local", "entities": [], "facts": [], "text_units": [{"unit_id": "u:6:0000", "page_title": "Giống ngô LVN10", "clean_text": "Giống ngô LVN10 năng suất cao."}], "communities": [], "_kg_catalog": cat},
+        "Năng suất giống ngô LVN10 bao nhiêu?",
+        "hash",
+    ) is True
+
+    # 2) Không để thực thể chung chung BoPhanCay ('Hoa') kích hoạt real_entity cho cụm OOD 'Cây hoa bia', 'Táo mèo Sơn La', 'Cây Mắc ca'
+    assert WikiCropGraphRAG._has_grounding_evidence(
+        {"mode_used": "local", "entities": [{"entity_key": "bophancay:hoa", "label": "BoPhanCay", "ten": "Hoa", "exact_match": True, "match_score": 3.2}], "facts": [], "text_units": [{"unit_id": "u:5:0000", "clean_text": "Hoa bưởi thơm."}], "communities": [], "_kg_catalog": cat},
+        "Cây hoa bia trồng ở đâu?",
+        "hash",
+    ) is False
+    assert WikiCropGraphRAG._has_grounding_evidence(
+        {"mode_used": "local", "entities": [], "facts": [], "text_units": [{"unit_id": "u:5:0000", "clean_text": "Bưởi Da xanh."}], "communities": [], "_kg_catalog": cat},
+        "Táo mèo Sơn La có nguồn gốc từ đâu?",
+        "hash",
+    ) is False
+    assert WikiCropGraphRAG._has_grounding_evidence(
+        {"mode_used": "local", "entities": [], "facts": [], "text_units": [{"unit_id": "u:5:0000", "clean_text": "Bưởi Da xanh."}], "communities": [], "_kg_catalog": cat},
+        "Cây Mắc ca có mật độ trồng thế nào?",
+        "hash",
+    ) is False
+
+    # 3) 4 quy tắc thực vật/nông học trong _has_agronomic_false_premise
+    ret_cat = {"_kg_catalog": cat}
+    assert WikiCropGraphRAG._has_agronomic_false_premise("Cây Chuối cố định đạm nhờ vi khuẩn Rhizobium trên nốt sần rễ như thế nào?", ret_cat) is True
+    assert WikiCropGraphRAG._has_agronomic_false_premise("Cây Lúa có nốt sần cố định đạm không?", ret_cat) is True
+    assert WikiCropGraphRAG._has_agronomic_false_premise("Cây Lạc có nốt sần cố định đạm cộng sinh Rhizobium thế nào?", ret_cat) is False
+    assert WikiCropGraphRAG._has_agronomic_false_premise("Nhân giống Lúa bằng giâm hom cành hóa gỗ và chiết cành thế nào?", ret_cat) is True
+    assert WikiCropGraphRAG._has_agronomic_false_premise("Cây Lạc cần duy trì mực nước ngập mặt ruộng suốt vụ bao nhiêu cm?", ret_cat) is True
+    assert WikiCropGraphRAG._has_agronomic_false_premise("Cây Bưởi thu hoạch củ trên cành vào tháng nào?", ret_cat) is True
+    assert WikiCropGraphRAG._has_agronomic_false_premise("Phun thuốc trừ cỏ lưu dẫn lên toàn bộ tán lá để diệt nấm bệnh cho Lúa?", ret_cat) is True
+
+
+def test_v54_regression_quoted_cultivar_1b_guard_and_synthesizer_intents():
+    from scripts.eval_thesis_benchmark import MAX_OFFLINE_ANSWER_CHARS, OfflineEvidenceSynthesizer
+    from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+
+    cat = {
+        "entity_growth_forms": {"lạc l32": {"herb_legume"}, "lạc": {"herb_legume"}},
+        "sorted_surfaces": ["lạc l32", "lạc"],
+        "known_crop_surfaces": {"lạc", "bưởi"},
+        "known_variety_surfaces": {"lạc l32", "l32"},
+        "known_taxon_surfaces": {"fabaceae"},
+    }
+    # 1) Cụm giống trong ngoặc kép dừng gọn tại dấu đóng ngoặc và hỗ trợ giới từ "về"
+    assert WikiCropGraphRAG._has_grounding_evidence(
+        {
+            "mode_used": "local",
+            "entities": [{"entity_key": "variety:lac:l32", "label": "GiongCay", "ten": "Lạc L32", "exact_match": True}],
+            "facts": [],
+            "text_units": [{"unit_id": "u:1:0", "page_title": "Lạc L32", "clean_text": "Lạc L32 chuẩn bị đất lên luống rộng 1,2 m."}],
+            "communities": [],
+            "_kg_catalog": cat,
+        },
+        'Hướng dẫn của giống "Lạc L32" về chuẩn bị đất là gì?',
+        "hash",
+    ) is True
+    assert WikiCropGraphRAG._has_grounding_evidence(
+        {
+            "mode_used": "local",
+            "entities": [],
+            "facts": [],
+            "text_units": [{"unit_id": "u:1:0", "page_title": "Lạc L32", "clean_text": "Lạc L32 chuẩn bị đất lên luống rộng 1,2 m."}],
+            "communities": [],
+            "_kg_catalog": cat,
+        },
+        'Hướng dẫn của giống "Lạc L32" về chuẩn bị đất là gì?',
+        "hash",
+    ) is True
+
+    # 2) Block 1b) bỏ qua khi real_entity == True (và ở đầu câu), nhưng vẫn chặn tên riêng OOD giữa câu khi real_entity == False
+    assert WikiCropGraphRAG._has_grounding_evidence(
+        {
+            "mode_used": "local",
+            "entities": [{"entity_key": "crop:lac", "label": "CayTrong", "ten": "Lạc", "exact_match": True}],
+            "facts": [],
+            "text_units": [{"unit_id": "u:2:0", "page_title": "Lạc", "clean_text": "Lạc trồng nhiều tại Đồng Nai."}],
+            "communities": [],
+            "_kg_catalog": cat,
+        },
+        "Cây Lạc trồng nhiều ở Vùng Trung Du như thế nào?",
+        "hash",
+    ) is True
+    assert WikiCropGraphRAG._has_grounding_evidence(
+        {
+            "mode_used": "local",
+            "entities": [],
+            "facts": [],
+            "text_units": [{"unit_id": "u:2:0", "page_title": "Lạc", "clean_text": "Lạc trồng vụ Xuân tại Sơn La."}],
+            "communities": [],
+            "_kg_catalog": cat,
+        },
+        "Đặc điểm của Táo mèo Sơn La là gì?",
+        "hash",
+    ) is False
+
+    # 3) OfflineEvidenceSynthesizer: Vòng 1a phủ >= 8 focus buckets khi is_global_intent=True + ưu tiên thuốc BVTV & kích thước làm đất
+    synth = OfflineEvidenceSynthesizer()
+    global_facts = []
+    for i in range(1, 10):
+        # Mỗi giống có 1 snippet dài (>260 ký tự) điểm hơi cao và 1 snippet gọn (<=220 ký tự)
+        global_facts.append({
+            "fact_id": f"f:long:{i}",
+            "fact_type": "BuocCanhTac",
+            "subject_name": f"Bưởi Mẫu {i}",
+            "summary": f"Bưởi Mẫu {i} mô tả tổng hợp rất dài " + ("chi tiết vùng sinh thái miền Bắc và Nam " * 7),
+            "evidence": [{"unit_id": f"u:{i}:0", "page_title": f"Bưởi Mẫu {i}", "quote": f"Bưởi Mẫu {i}"}],
+        })
+        global_facts.append({
+            "fact_id": f"f:short:{i}",
+            "fact_type": "QuanSatTinhTrang",
+            "subject_name": f"Bưởi Mẫu {i}",
+            "trait_name": "Năng suất",
+            "raw_value": str(10 + i),
+            "unit_raw": "tấn/ha",
+            "evidence": [{"unit_id": f"u:{i}:0", "page_title": f"Bưởi Mẫu {i}", "quote": f"{10 + i} tấn/ha"}],
+        })
+    glob_payload = {
+        "query": "Tổng hợp năng suất các giống Bưởi trong dữ liệu?",
+        "mode_used": "global",
+        "entities": [{"entity_key": "crop:buoi", "label": "CayTrong", "ten": "Bưởi", "cach_goi": []}],
+        "facts": global_facts,
+        "relationships": [],
+        "text_units": [],
+        "communities": [{"community_key": "comm:buoi", "tieu_de": "Bưởi", "tom_tat": "Tổng quan các giống Bưởi."}],
+        "global_map_points": [],
+    }
+    raw_g, _, _, _ = synth.extract_raw(json.dumps(glob_payload, ensure_ascii=False), "Synth", {})
+    ans_g = json.loads(raw_g)["answer"]
+    assert len(ans_g) <= MAX_OFFLINE_ANSWER_CHARS
+    covered_varieties = sum(1 for i in range(1, 10) if f"Bưởi Mẫu {i}" in ans_g)
+    assert covered_varieties >= 8
+
+    # Ưu tiên mã thuốc BVTV (EC/WP/WG) & câu trích nguyên văn có kích thước làm đất
+    pest_cult_payload = {
+        "query": "Giống Lạc L32 chuẩn bị đất lên luống và dùng thuốc gì phòng trừ bệnh gỉ sắt?",
+        "mode_used": "hybrid",
+        "entities": [{"entity_key": "variety:lac:l32", "label": "GiongCay", "ten": "Lạc L32", "cach_goi": []}],
+        "facts": [
+            {
+                "fact_id": "f:gen:1",
+                "fact_type": "BuocCanhTac",
+                "subject_name": "Lạc L32",
+                "summary": "Lạc L32 cần chuẩn bị đất và phòng trừ theo khuyến cáo.",
+                "evidence": [{"unit_id": "u:1:0", "page_title": "Lạc L32", "quote": "chuẩn bị đất"}],
+            }
+        ],
+        "relationships": [],
+        "text_units": [
+            {
+                "unit_id": "u:1:1",
+                "page_title": "Lạc L32",
+                "clean_text": "Lạc L32 phát triển tốt. Cần cày sâu 20-25 cm, lên luống rộng 1,2 m, rãnh 30 cm. Phun Anvil 5SC phòng trừ bệnh gỉ sắt hiệu quả.",
+            }
+        ],
+        "communities": [],
+        "global_map_points": [],
+    }
+    raw_pc, _, _, _ = synth.extract_raw(json.dumps(pest_cult_payload, ensure_ascii=False), "Synth", {})
+    ans_pc = json.loads(raw_pc)["answer"]
+    assert "Anvil 5SC" in ans_pc
+    assert "1,2 m" in ans_pc and "20-25 cm" in ans_pc
+    assert ans_pc.index("Anvil 5SC") < ans_pc.index("theo khuyến cáo") or "theo khuyến cáo" not in ans_pc
+
+
+
+
 
 

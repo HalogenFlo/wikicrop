@@ -41,6 +41,12 @@ _NON_MEASUREMENT_RAW_RE = re.compile(
     r"\b(?:gen|chỉ\s+thị|tháng\s+\d+|giải\s+thưởng|thế\s+giới|vitamin|gấp\s+\d+(?:[.,]\d+)?\s*lần|cấp\s+\d+|mẫu\s+\d+|chẻ\s+\d+)\b",
     re.IGNORECASE,
 )
+_STAT_OR_REL_RAW_RE = re.compile(
+    r"(?:mức\s+tin\s+cậy\s+\d+(?:[.,]\d+)?\s*%|\bp\s*[<≤=]\s*0[.,]0\d|\blsd\b"
+    r"|tương\s+đương\s+về\s+mặt\s+thống\s+kê"
+    r"|bằng\s+(?:một\s+nửa|1/\d+|hai\s+lần)|gấp\s+\d+(?:[.,]\d+)?\s*lần)",
+    re.IGNORECASE,
+)
 _ALNUM_CODE_RE = re.compile(r"\b(?!(?:\d+(?:[.,]\d+)?(?:mm|cm|dm|km|m|kg|g|mg|ha|ml|l|oc|0c)\b))[A-Za-z]{1,6}\d+[A-Za-z0-9]*\b")
 _MIXED_TIME_RANGE_RE = re.compile(
     r"^\s*(?:từ|khoảng)?\s*(-?\d+(?:[.,]\d+)?)\s*(ngày|tuần|tháng|năm)\s*(?:đến|tới|-|–)\s*(-?\d+(?:[.,]\d+)?)\s*(ngày|tuần|tháng|năm)\s*$",
@@ -200,12 +206,18 @@ def validate_observation_physics_and_units(
     elif not unit_raw.strip() and is_temp_candidate and not ocr_temp_suspect and has_spaced_ocr_unit:
         eff_unit_raw = "°C"
 
+    is_stat_or_rel_non_measurement = not unit_raw.strip() and bool(_STAT_OR_REL_RAW_RE.search(raw_val))
+
     is_calendar_year_trait = any(kw in trait_low for kw in ("năm công nhận", "năm chọn tạo", "năm nhập nội"))
     is_calendar_year_val = any(
         v is not None and float(v).is_integer() and 1800 <= int(v) <= 2100
         for v in (vmin, vmax)
     )
-    if ocr_temp_suspect:
+    if is_stat_or_rel_non_measurement:
+        vmin = None
+        vmax = None
+        cmin, cmax, conv_status = None, None, "non_numeric"
+    elif ocr_temp_suspect:
         cmin, cmax, conv_status = (
             (vmin, vmax, "raw_only")
             if (vmin is not None or vmax is not None)
@@ -222,6 +234,27 @@ def validate_observation_physics_and_units(
             cmin, cmax, conv_status = vmin, vmax, "raw_only"
     else:
         cmin, cmax, conv_status = EdcCanonicalizer.convert_to_canonical_unit(vmin, vmax, eff_unit_raw, canonical_unit)
+
+    # Giới hạn assumed_canonical chặt chẽ để tránh gán nhầm đơn vị chuẩn cho số không đơn vị hoặc chỉ số thống kê
+    if conv_status == "assumed_canonical":
+        canon_clean = canonical_unit.strip().lower()
+        nums_chk = [float(v) for v in (cmin, cmax) if v is not None]
+        if "%" in raw_val and canon_clean in {"%", "°brix", "brix"}:
+            conv_status = "canonical"
+        elif (
+            (canon_clean == "ph" and "ph" in trait_low and nums_chk and all(2.0 <= v <= 10.5 for v in nums_chk))
+            or (
+                canon_clean in {"%", "°brix", "brix"}
+                and any(kw in trait_low for kw in ("tỷ lệ", "tỉ lệ", "brix", "hàm lượng dầu", "chất khô", "độ ẩm", "nảy mầm", "độ đường", "tinh bột"))
+                and "chỉ số thu hoạch" not in trait_low
+                and nums_chk
+                and all(0.0 <= v <= 100.0 for v in nums_chk)
+            )
+            or (canon_clean == "ngày" and "thời gian sinh trưởng" in trait_low and nums_chk and all(15.0 <= v <= 400.0 for v in nums_chk))
+        ):
+            pass
+        else:
+            conv_status = "raw_only"
 
     findings: list[dict[str, Any]] = []
 
@@ -272,7 +305,7 @@ def validate_observation_physics_and_units(
     return {
         "canonical_min": cmin,
         "canonical_max": cmax,
-        "canonical_unit": canonical_unit,
+        "canonical_unit": canonical_unit if conv_status in {"canonical", "assumed_canonical"} else "",
         "unit_conversion_status": conv_status,
         "findings": findings,
         "ocr_temp_suspect": ocr_temp_suspect,

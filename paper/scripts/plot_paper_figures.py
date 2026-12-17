@@ -16,15 +16,22 @@ plt.rcParams["ps.fonttype"] = 42
 plt.rcParams["axes.edgecolor"] = "#94A3B8"
 plt.rcParams["axes.linewidth"] = 0.85
 
-metrics = json.loads((RUNS / "latest_metrics.json").read_text(encoding="utf-8"))
-judge_data = json.loads((RUNS / "eval_thesis_b2113348_llm_judge.json").read_text(encoding="utf-8"))
-b300_off = json.loads((RUNS / "eval_benchmark_300_latest.json").read_text(encoding="utf-8"))
-b300_live = json.loads((RUNS / "eval_benchmark_300_live_llm_judge.json").read_text(encoding="utf-8"))
+metrics = json.loads((RUNS / "wikicrop-run-v5.4_metrics.json").read_text(encoding="utf-8"))
+det_matrix = json.loads((RUNS / "eval_v54_benchmark_v2_1_deterministic.json").read_text(encoding="utf-8"))
+codex_judge = json.loads((RUNS / "eval_v54_benchmark_v2_1_codex_judge.json").read_text(encoding="utf-8"))
 
 
-def get_taxon_ranks():
-    ranks = Counter()
-    ent_path = ROOT / "data" / "graphrag_index" / "entities.jsonl"
+def save_both(fig: plt.Figure, stem: str) -> None:
+    for ext in ("pdf", "png"):
+        out = FIG_DIR / f"{stem}.{ext}"
+        fig.savefig(out, dpi=300, bbox_inches="tight", facecolor="#FFFFFF")
+        print("SAVED:", out.name, "bytes:", out.stat().st_size)
+    plt.close(fig)
+
+
+def get_taxon_ranks() -> Counter[str]:
+    ranks: Counter[str] = Counter()
+    ent_path = ROOT / "data" / "graphrag_index_v54" / "entities.jsonl"
     with ent_path.open(encoding="utf-8") as f:
         for line in f:
             if not line.strip():
@@ -40,11 +47,11 @@ def get_taxon_ranks():
     return ranks
 
 
-def make_fig1():
+def make_fig1() -> None:
     ranks = get_taxon_ranks()
     labels_data = metrics["labels"]
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.2, 4.3), gridspec_kw={"width_ratios": [1.0, 1.15]})
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.6, 4.4), gridspec_kw={"width_ratios": [1.0, 1.15]})
     fig.patch.set_facecolor("#FFFFFF")
 
     tiers = [
@@ -62,17 +69,17 @@ def make_fig1():
 
     bars = ax1.barh(y_pos, vals, color=colors, height=0.62, zorder=3)
     ax1.invert_yaxis()
-    ax1.set_xlim(0, max(vals) * 1.2)
+    ax1.set_xlim(0, max(vals) * 1.22)
     ax1.set_yticks(y_pos)
-    ax1.set_yticklabels([t[0] for t in tiers], fontsize=9.2, color="#0F172A")
-    ax1.set_xlabel("Số lượng nút trong đồ thị Neo4j", fontsize=9.5, fontweight="bold", color="#1E293B")
-    ax1.set_title("(a) Phễu Phân tầng Sinh học → Giống (LCC = 100%)", fontsize=10.5, fontweight="bold", pad=9, color="#0F172A")
+    ax1.set_yticklabels([t[0] for t in tiers], fontsize=9.0, color="#0F172A")
+    ax1.set_xlabel("Số lượng nút trong đồ thị v5.4", fontsize=9.3, fontweight="bold", color="#1E293B")
+    ax1.set_title("(a) Phễu Phân tầng Sinh học → Giống (LCC = 100%)", fontsize=10.2, fontweight="bold", pad=10, color="#0F172A")
     ax1.grid(axis="x", linestyle="--", alpha=0.45, color="#CBD5E1", zorder=0)
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
 
     for b, v in zip(bars, vals):
-        ax1.text(v + 14, b.get_y() + b.get_height() / 2, f"{v:,}".replace(",", "."), va="center", ha="left", fontsize=9.2, fontweight="bold", color="#0F172A")
+        ax1.text(v + 14, b.get_y() + b.get_height() / 2, f"{v:,}".replace(",", "."), va="center", ha="left", fontsize=9.0, fontweight="bold", color="#0F172A")
 
     top12 = sorted(labels_data.items(), key=lambda x: x[1], reverse=True)[:12]
     y2 = np.arange(len(top12))
@@ -82,209 +89,245 @@ def make_fig1():
 
     bars2 = ax2.barh(y2, v2, color=c2, height=0.64, zorder=3)
     ax2.invert_yaxis()
-    ax2.set_xlim(0, max(v2) * 1.2)
+    ax2.set_xlim(0, max(v2) * 1.22)
     ax2.set_yticks(y2)
-    ax2.set_yticklabels([k for k, _ in top12], fontsize=8.8, color="#0F172A")
-    ax2.set_xlabel("Số lượng nút (nút)", fontsize=9.5, fontweight="bold", color="#1E293B")
-    ax2.set_title("(b) Top 12 Nhãn Thực thể (Xanh) & Dữ kiện N-ary (Cam)", fontsize=10.5, fontweight="bold", pad=9, color="#0F172A")
+    ax2.set_yticklabels([k for k, _ in top12], fontsize=8.6, color="#0F172A")
+    ax2.set_xlabel("Số lượng nút (nút)", fontsize=9.3, fontweight="bold", color="#1E293B")
+    ax2.set_title("(b) Top 12 Nhãn Thực thể (Xanh) & Dữ kiện N-ary (Cam)", fontsize=10.2, fontweight="bold", pad=10, color="#0F172A")
     ax2.grid(axis="x", linestyle="--", alpha=0.45, color="#CBD5E1", zorder=0)
     ax2.spines["top"].set_visible(False)
     ax2.spines["right"].set_visible(False)
 
     for b, v in zip(bars2, v2):
-        ax2.text(v + 180, b.get_y() + b.get_height() / 2, f"{v:,}".replace(",", "."), va="center", ha="left", fontsize=8.8, fontweight="bold", color="#0F172A")
+        ax2.text(v + 190, b.get_y() + b.get_height() / 2, f"{v:,}".replace(",", "."), va="center", ha="left", fontsize=8.6, fontweight="bold", color="#0F172A")
 
-    fig.tight_layout(pad=1.4)
-    out = FIG_DIR / "fig1_graph_structure.pdf"
-    fig.savefig(out, dpi=300, bbox_inches="tight", facecolor="#FFFFFF")
-    plt.close(fig)
-    print("SAVED:", out.name, "bytes:", out.stat().st_size)
+    fig.tight_layout(pad=1.5)
+    save_both(fig, "fig1_graph_structure")
 
 
-def make_fig2():
-    t28 = judge_data["results"]["thesis_28"]
-    vec = t28["vector_only_live"]
-    gr = t28["graphrag_auto_live"]
+def make_fig2() -> None:
+    ho = codex_judge["v54_held_out_test_120"]
+    vec = ho["vector_only"]
+    hyb = ho["hybrid"]
+    p_val = codex_judge["v54_held_out_paired_stats"]["all_120_hybrid_vs_vector_only"]["p_value_mcnemar"]
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.4, 4.3), gridspec_kw={"width_ratios": [1.05, 1.15]})
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.2, 4.6), gridspec_kw={"width_ratios": [1.12, 1.08]})
     fig.patch.set_facecolor("#FFFFFF")
 
-    strata = [
-        ("direct", "Trực tiếp\n(n=6)"),
-        ("cross_page", "Xuyên trang\n(n=10)"),
-        ("qualified", "Có ĐK\n(n=6)"),
-        ("corpus_scope_shift", "Giống Điều\n(n=1)"),
-        ("insufficient", "Từ chối AT\n(n=5)"),
+    hop_order = [
+        ("1-hop", "1-hop\n(n=35)"),
+        ("2-hop", "2-hop\n(n=30)"),
+        ("3-hop", "3-hop\n(n=30)"),
+        ("global", "Global\n(n=10)"),
+        ("adversarial", "Từ chối AT\n(n=15)"),
     ]
-    vec_vals_a = [vec["by_stratum"][k]["pass_rate"] * 100 for k, _ in strata] + [vec["pass_rate"]["mean"] * 100]
-    gr_vals_a = [gr["by_stratum"][k]["pass_rate"] * 100 for k, _ in strata] + [gr["pass_rate"]["mean"] * 100]
-    x_a = np.arange(len(strata) + 1)
-    lbls_a = [lbl for _, lbl in strata] + ["Tổng QA-28\n(n=28)"]
+    vec_vals_a = [vec["by_hop"][k]["judge_pass_rate"] * 100 for k, _ in hop_order] + [
+        vec["judge_pass_rate_ci"]["mean"] * 100
+    ]
+    hyb_vals_a = [hyb["by_hop"][k]["judge_pass_rate"] * 100 for k, _ in hop_order] + [
+        hyb["judge_pass_rate_ci"]["mean"] * 100
+    ]
+    x_a = np.arange(len(hop_order) + 1)
+    lbls_a = [lbl for _, lbl in hop_order] + ["Held-Out\n(n=120)"]
 
-    w = 0.30
-    b1a = ax1.bar(x_a - w / 2 - 0.03, vec_vals_a, width=w, label="Vector-Only E5 (Live)", color="#94A3B8", zorder=3)
-    b2a = ax1.bar(x_a + w / 2 + 0.03, gr_vals_a, width=w, label="WikiCrop v5.2+ (Live)", color="#0D9488", zorder=3)
+    w = 0.35
+    b1a = ax1.bar(
+        x_a - w / 2 - 0.02,
+        vec_vals_a,
+        width=w,
+        label=f"Vector-Only v5.4 ({vec_vals_a[-1]:.2f}%)",
+        color="#94A3B8",
+        zorder=3,
+    )
+    b2a = ax1.bar(
+        x_a + w / 2 + 0.02,
+        hyb_vals_a,
+        width=w,
+        label=f"Hybrid v5.4 ({hyb_vals_a[-1]:.2f}%, p={p_val:.6f})",
+        color="#0D9488",
+        zorder=3,
+    )
     ax1.axvline(4.5, color="#64748B", linestyle=":", linewidth=1.0)
-    ax1.set_ylim(0, 125)
-    ax1.set_ylabel("Tỷ lệ Đạt (%)", fontsize=9.5, fontweight="bold", color="#1E293B")
-    ax1.set_title("(a) Hiệu năng theo Nhóm Truy vấn QA-28 (165 cây)", fontsize=10.5, fontweight="bold", pad=9, color="#0F172A")
+    ax1.set_ylim(0, 118)
+    ax1.set_ylabel("Tỷ lệ Đạt Giám khảo Mù (%)", fontsize=9.3, fontweight="bold", color="#1E293B")
+    ax1.set_title("(a) Chấm Mù gpt-6-luna theo Tầng (v2.1 Held-Out, n=120)", fontsize=10.0, fontweight="bold", pad=10, color="#0F172A")
     ax1.set_xticks(x_a)
-    ax1.set_xticklabels(lbls_a, fontsize=8.3, color="#1E293B")
+    ax1.set_xticklabels(lbls_a, fontsize=8.2, color="#1E293B")
     ax1.grid(axis="y", linestyle="--", alpha=0.45, color="#CBD5E1", zorder=0)
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
-    ax1.legend(loc="upper left", frameon=True, facecolor="#FFFFFF", edgecolor="#E2E8F0", fontsize=8.2)
+    ax1.legend(loc="upper right", frameon=True, facecolor="#FFFFFF", edgecolor="#E2E8F0", fontsize=7.8)
 
-    for b, v in zip(b1a, vec_vals_a):
-        ax1.text(b.get_x() + b.get_width() / 2 - 0.03, v + 1.8, f"{v:.0f}%", ha="center", va="bottom", fontsize=7.1, color="#475569", fontweight="bold")
-    for b, v1, v2 in zip(b2a, vec_vals_a, gr_vals_a):
-        y_off = 7.2 if abs(v2 - v1) < 3.0 else 1.8
-        ax1.text(b.get_x() + b.get_width() / 2 + 0.03, v2 + y_off, f"{v2:.0f}%", ha="center", va="bottom", fontsize=7.1, color="#0F766E", fontweight="bold")
+    for b, v1, v2 in zip(b1a, vec_vals_a, hyb_vals_a):
+        ax1.text(b.get_x() + b.get_width() / 2, v1 + 1.8, f"{v1:.1f}%", ha="center", va="bottom", fontsize=6.8, color="#475569", fontweight="bold")
+    for b, v1, v2 in zip(b2a, vec_vals_a, hyb_vals_a):
+        y_off = 8.0 if abs(v2 - v1) < 2.5 else 1.8
+        ax1.text(b.get_x() + b.get_width() / 2, v2 + y_off, f"{v2:.1f}%", ha="center", va="bottom", fontsize=6.9, color="#0F766E", fontweight="bold")
 
+    v_sr = vec["safe_refusal_metrics"]
+    h_sr = hyb["safe_refusal_metrics"]
     metrics_b = [
-        ("Judge\nTổng", vec["llm_judge_5_scale"]["overall_avg"] * 20, gr["llm_judge_5_scale"]["overall_avg"] * 20),
-        ("Ans.\nCorrect.", vec["ragas"]["answer_correctness"] * 100, gr["ragas"]["answer_correctness"] * 100),
-        ("Ctx.\nRecall", vec["ragas"]["context_recall"] * 100, gr["ragas"]["context_recall"] * 100),
-        ("Ans.\nRelev.", vec["ragas"]["answer_relevancy"] * 100, gr["ragas"]["answer_relevancy"] * 100),
-        ("Faith-\nfulness", vec["ragas"]["faithfulness"] * 100, gr["ragas"]["faithfulness"] * 100),
-        ("Quote\nMatch", vec["quote_match_rate"] * 100, gr["quote_match_rate"] * 100),
+        ("In-Corpus\n(n=105)", vec["in_corpus_pass_rate_ci"]["mean"] * 100, hyb["in_corpus_pass_rate_ci"]["mean"] * 100),
+        ("Correct.\n(÷5)", vec["mean_correctness_1_5"] * 20, hyb["mean_correctness_1_5"] * 20),
+        ("Faith-\nfulness", vec["mean_faithfulness"] * 100, hyb["mean_faithfulness"] * 100),
+        ("Non-False\nRefusal", (1.0 - v_sr["false_refusal_rate"]) * 100, (1.0 - h_sr["false_refusal_rate"]) * 100),
+        ("Refusal\nF1", v_sr["safe_refusal_f1"] * 100, h_sr["safe_refusal_f1"] * 100),
+        ("Bal. Util.\nF1", v_sr["balanced_refusal_utility_f1"] * 100, h_sr["balanced_refusal_utility_f1"] * 100),
     ]
     x_b = np.arange(len(metrics_b))
     v_vals = [m[1] for m in metrics_b]
     g_vals = [m[2] for m in metrics_b]
 
-    b1b = ax2.bar(x_b - w / 2 - 0.035, v_vals, width=w, label="Vector-Only E5 (Live)", color="#94A3B8", zorder=3)
-    b2b = ax2.bar(x_b + w / 2 + 0.035, g_vals, width=w, label="WikiCrop v5.2+ (Live)", color="#2563EB", zorder=3)
+    b1b = ax2.bar(x_b - w / 2 - 0.02, v_vals, width=w, label="Vector-Only v5.4", color="#94A3B8", zorder=3)
+    b2b = ax2.bar(x_b + w / 2 + 0.02, g_vals, width=w, label="Hybrid v5.4", color="#2563EB", zorder=3)
 
-    ax2.set_ylim(0, 125)
-    ax2.set_ylabel("Điểm quy đổi (%)", fontsize=9.5, fontweight="bold", color="#1E293B")
-    ax2.set_title("(b) Chất lượng LLM-as-a-Judge & RAGAS (QA-28 Live)", fontsize=10.5, fontweight="bold", pad=9, color="#0F172A")
+    ax2.set_ylim(0, 122)
+    ax2.set_ylabel("Chỉ số Quy đổi (%)", fontsize=9.3, fontweight="bold", color="#1E293B")
+    ax2.set_title("(b) Chất lượng, Trung thực & An toàn Từ chối (n=120)", fontsize=10.0, fontweight="bold", pad=10, color="#0F172A")
     ax2.set_xticks(x_b)
-    ax2.set_xticklabels([m[0] for m in metrics_b], fontsize=8.4, color="#1E293B")
+    ax2.set_xticklabels([m[0] for m in metrics_b], fontsize=8.0, color="#1E293B")
     ax2.grid(axis="y", linestyle="--", alpha=0.45, color="#CBD5E1", zorder=0)
     ax2.spines["top"].set_visible(False)
     ax2.spines["right"].set_visible(False)
-    ax2.legend(loc="upper left", ncol=2, frameon=True, facecolor="#FFFFFF", edgecolor="#E2E8F0", fontsize=8.0)
+    ax2.legend(loc="upper left", ncol=2, frameon=True, facecolor="#FFFFFF", edgecolor="#E2E8F0", fontsize=7.9)
 
-    for b, v in zip(b1b, v_vals):
-        ax2.text(b.get_x() + b.get_width() / 2 - 0.04, v + 1.5, f"{v:.1f}%", ha="center", va="bottom", fontsize=6.7, color="#475569", fontweight="bold")
+    for b, v1, v2 in zip(b1b, v_vals, g_vals):
+        ax2.text(b.get_x() + b.get_width() / 2, v1 + 1.8, f"{v1:.1f}%", ha="center", va="bottom", fontsize=6.8, color="#475569", fontweight="bold")
     for b, v1, v2 in zip(b2b, v_vals, g_vals):
-        y_off = 6.2 if abs(v2 - v1) < 3.0 else 1.5
-        ax2.text(b.get_x() + b.get_width() / 2 + 0.04, v2 + y_off, f"{v2:.1f}%", ha="center", va="bottom", fontsize=6.7, color="#1D4ED8", fontweight="bold")
+        y_off = 8.0 if abs(v2 - v1) < 3.5 else 1.8
+        ax2.text(b.get_x() + b.get_width() / 2, v2 + y_off, f"{v2:.1f}%", ha="center", va="bottom", fontsize=6.9, color="#1D4ED8", fontweight="bold")
 
-    fig.tight_layout(pad=1.4)
-    old_fig2 = FIG_DIR / "fig2_thesis_comparison.pdf"
-    if old_fig2.exists():
-        old_fig2.unlink()
-    out = FIG_DIR / "fig2_qa28_evaluation.pdf"
-    fig.savefig(out, dpi=300, bbox_inches="tight", facecolor="#FFFFFF")
-    plt.close(fig)
-    print("SAVED:", out.name, "bytes:", out.stat().st_size)
+    fig.tight_layout(pad=1.5)
+    for old_name in ("fig2_qa28_evaluation.pdf", "fig3_multihop_ablation.pdf", "fig2_b300_live_overview.pdf", "fig3_b300_categories_ablation.pdf"):
+        old_p = FIG_DIR / old_name
+        if old_p.exists():
+            old_p.unlink()
+    save_both(fig, "fig2_v54_v21_judge_overview")
 
 
-def make_fig3():
-    vec_live = b300_live["systems"]["vector_only_live"]
-    gr_live = b300_live["systems"]["graphrag_auto_live"]
+def make_fig3() -> None:
+    ho = codex_judge["v54_held_out_test_120"]
+    v_cat = ho["vector_only"]["by_category"]
+    h_cat = ho["hybrid"]["by_category"]
 
-    hop_order = [
-        ("1-hop", "1-hop\n(n=100)"),
-        ("2-hop", "2-hop\n(n=85)"),
-        ("3-hop", "3-hop\n(n=75)"),
-        ("global", "Global\n(n=15)"),
-        ("safe_refusal", "Từ chối AT\n(n=25)"),
+    cats_order = [
+        ("1-hop_xuat_xu_chon_tao", "1-hop Xuất xứ & Chọn tạo (10)"),
+        ("1-hop_phan_loai_nhom", "1-hop Phân loại & Nhóm (7)"),
+        ("1-hop_tinh_trang_dinh_luong", "1-hop Định lượng (9)"),
+        ("1-hop_canh_tac_thoi_vu_bon_phan", "1-hop Thời vụ & Bón phân (9)"),
+        ("2-hop_phan_loai_canh_tac_sinh_thai", "2-hop Họ → Canh tác (9)"),
+        ("2-hop_sau_benh_trieu_chung_thuoc", "2-hop Sâu bệnh → Thuốc (11)"),
+        ("2-hop_pha_he_luan_canh_khang_benh", "2-hop Phả hệ & Kháng (10)"),
+        ("3-hop_vat_tu_hoat_chat_cay_canh_tac", "3-hop Vật tư → Canh tác (15)"),
+        ("3-hop_xuat_xu_loai_sau_benh_khang", "3-hop Xuất xứ & Kháng (15)"),
+        ("global_community_synthesis", "Global Cộng đồng (10)"),
+        ("adversarial_safe_refusal", "Từ chối An toàn (15)"),
     ]
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.8, 4.4), gridspec_kw={"width_ratios": [1.22, 1.08]})
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.6, 5.4), gridspec_kw={"width_ratios": [1.28, 1.02]})
     fig.patch.set_facecolor("#FFFFFF")
 
-    x = np.arange(len(hop_order) + 1)
-    w = 0.34
-    v_rates = [vec_live["by_hop"][k]["judge_pass_rate"] * 100 for k, _ in hop_order] + [
-        vec_live["overall_300"]["judge_pass_rate"]["mean"] * 100
-    ]
-    g_rates = [gr_live["by_hop"][k]["judge_pass_rate"] * 100 for k, _ in hop_order] + [
-        gr_live["overall_300"]["judge_pass_rate"]["mean"] * 100
-    ]
-    x_lbls = [lbl for _, lbl in hop_order] + ["Tổng B300\n(n=300)"]
+    y = np.arange(len(cats_order))
+    h = 0.36
+    v_rates = [v_cat[k]["judge_pass_rate"] * 100 for k, _ in cats_order]
+    h_rates = [h_cat[k]["judge_pass_rate"] * 100 for k, _ in cats_order]
 
-    v_tot = vec_live["overall_300"]["judge_passed_count"]
-    g_tot = gr_live["overall_300"]["judge_passed_count"]
-    b1 = ax1.bar(
-        x - w / 2 - 0.02,
-        v_rates,
-        width=w,
-        label=f"Vector-Only E5 Live ({v_tot}/300 = {v_rates[-1]:.1f}%)",
-        color="#94A3B8",
-        zorder=3,
-    )
-    b2 = ax1.bar(
-        x + w / 2 + 0.02,
-        g_rates,
-        width=w,
-        label=f"WikiCrop v5.2+ Auto Live ({g_tot}/300 = {g_rates[-1]:.1f}%)",
-        color="#2563EB",
-        zorder=3,
-    )
-    ax1.axvline(4.5, color="#64748B", linestyle=":", linewidth=1.0)
-    ax1.set_ylim(0, 128)
-    ax1.set_ylabel("Tỷ lệ Đạt Judge (%)", fontsize=9.5, fontweight="bold", color="#1E293B")
-    ax1.set_title("(a) Live Judge theo 5 Tầng Truy xuất Đa Node (Benchmark-300)", fontsize=10.3, fontweight="bold", pad=9, color="#0F172A")
-    ax1.set_xticks(x)
-    ax1.set_xticklabels(x_lbls, fontsize=8.2, color="#1E293B")
-    ax1.grid(axis="y", linestyle="--", alpha=0.45, color="#CBD5E1", zorder=0)
+    b1 = ax1.barh(y - h / 2, v_rates, height=h, label=f"Vector-Only v5.4 ({ho['vector_only']['judge_pass_rate_ci']['mean']*100:.2f}%)", color="#94A3B8", zorder=3)
+    b2 = ax1.barh(y + h / 2, h_rates, height=h, label=f"Hybrid v5.4 ({ho['hybrid']['judge_pass_rate_ci']['mean']*100:.2f}%)", color="#2563EB", zorder=3)
+
+    ax1.invert_yaxis()
+    ax1.set_xlim(0, 118)
+    ax1.set_yticks(y)
+    ax1.set_yticklabels([lbl for _, lbl in cats_order], fontsize=8.0, color="#0F172A")
+    ax1.set_xlabel("Tỷ lệ Đạt Giám khảo Mù gpt-6-luna (%)", fontsize=9.1, fontweight="bold", color="#1E293B")
+    ax1.set_title("(a) 11 Nhóm Chuyên biệt (v2.1 Held-Out, n=120)", fontsize=10.0, fontweight="bold", pad=26, color="#0F172A")
+    ax1.grid(axis="x", linestyle="--", alpha=0.45, color="#CBD5E1", zorder=0)
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
-    ax1.legend(loc="upper left", frameon=True, facecolor="#FFFFFF", edgecolor="#E2E8F0", fontsize=7.9)
+    ax1.legend(
+        bbox_to_anchor=(0.5, 1.01),
+        loc="lower center",
+        ncol=2,
+        frameon=True,
+        facecolor="#FFFFFF",
+        edgecolor="#E2E8F0",
+        fontsize=7.7,
+    )
 
-    for b, v1, v2 in zip(b1, v_rates, g_rates):
-        y_off = 1.6
-        ax1.text(b.get_x() + b.get_width() / 2 - 0.03, v1 + y_off, f"{v1:.1f}%", ha="center", va="bottom", fontsize=6.9, color="#475569", fontweight="bold")
-    for b, v1, v2 in zip(b2, v_rates, g_rates):
-        y_off = 7.4 if abs(v2 - v1) < 3.0 else 1.6
-        ax1.text(b.get_x() + b.get_width() / 2 + 0.03, v2 + y_off, f"{v2:.1f}%", ha="center", va="bottom", fontsize=7.0, color="#1D4ED8", fontweight="bold")
+    for b, v in zip(b1, v_rates):
+        ax1.text(v + 1.4, b.get_y() + b.get_height() / 2, f"{v:.1f}%", va="center", ha="left", fontsize=6.7, color="#475569", fontweight="bold")
+    for b, v in zip(b2, h_rates):
+        ax1.text(v + 1.4, b.get_y() + b.get_height() / 2, f"{v:.1f}%", va="center", ha="left", fontsize=6.9, color="#1D4ED8", fontweight="bold")
 
-    m_off = b300_off["modes"]
+    v54_v21 = det_matrix["v54_on_v2_1"]["modes"]
+    v53_v21 = det_matrix["v53_on_v2_1"]["modes"]
+    v52_v21 = det_matrix["v52_on_v2_1"]["modes"]
+    v54_v2 = det_matrix["v54_on_v2"]["modes"]
+    v54_v1 = det_matrix["v54_on_v1"]["modes"]
+
     cmp_labels = [
-        "Vec Off (300)",
-        "Local Off (300)",
-        "Hybrid Off (300)",
-        "Refusal Off (25)",
-        "Vec Live (300)",
-        "v5.2+ Det (300)",
-        "v5.2+ Jdg (300)",
-        "Refusal Live (25)",
+        "Vec\nv5.4/v2.1",
+        "Loc\nv5.4/v2.1",
+        "Hyb\nv5.4/v2.1",
+        "Hyb\nv5.3/v2.1",
+        "Hyb\nv5.2/v2.1",
+        "Hyb\nv5.4/v2",
+        "Vec\nv5.4/v1*",
+        "Hyb\nv5.4/v1*",
     ]
-    cmp_vals = [
-        m_off["vector_only"]["overall_300"]["answer_pass_ci"]["mean"] * 100,
-        m_off["local"]["overall_300"]["answer_pass_ci"]["mean"] * 100,
-        m_off["hybrid"]["overall_300"]["answer_pass_ci"]["mean"] * 100,
-        m_off["hybrid"]["safe_refusal_25"]["overall_safe_refusal_rate"] * 100,
-        vec_live["overall_300"]["judge_pass_rate"]["mean"] * 100,
-        gr_live["overall_300"]["deterministic_answer_pass"]["mean"] * 100,
-        gr_live["overall_300"]["judge_pass_rate"]["mean"] * 100,
-        gr_live["safe_refusal_25"]["judge_safe_refusal_rate"] * 100,
+    ans_vals = [
+        v54_v21["vector_only"]["overall_300"]["answer_pass_ci"]["mean"] * 100,
+        v54_v21["local"]["overall_300"]["answer_pass_ci"]["mean"] * 100,
+        v54_v21["hybrid"]["overall_300"]["answer_pass_ci"]["mean"] * 100,
+        v53_v21["hybrid"]["overall_300"]["answer_pass_ci"]["mean"] * 100,
+        v52_v21["hybrid"]["overall_300"]["answer_pass_ci"]["mean"] * 100,
+        v54_v2["hybrid"]["overall_300"]["answer_pass_ci"]["mean"] * 100,
+        v54_v1["vector_only"]["overall_300"]["answer_pass_ci"]["mean"] * 100,
+        v54_v1["hybrid"]["overall_300"]["answer_pass_ci"]["mean"] * 100,
     ]
-    cmp_cols = ["#94A3B8", "#0EA5E9", "#0284C7", "#F59E0B", "#64748B", "#0D9488", "#2563EB", "#059669"]
+    ctx_vals = [
+        v54_v21["vector_only"]["overall_300"]["ctx_pass_ci"]["mean"] * 100,
+        v54_v21["local"]["overall_300"]["ctx_pass_ci"]["mean"] * 100,
+        v54_v21["hybrid"]["overall_300"]["ctx_pass_ci"]["mean"] * 100,
+        v53_v21["hybrid"]["overall_300"]["ctx_pass_ci"]["mean"] * 100,
+        v52_v21["hybrid"]["overall_300"]["ctx_pass_ci"]["mean"] * 100,
+        v54_v2["hybrid"]["overall_300"]["ctx_pass_ci"]["mean"] * 100,
+        v54_v1["vector_only"]["overall_300"]["ctx_pass_ci"]["mean"] * 100,
+        v54_v1["hybrid"]["overall_300"]["ctx_pass_ci"]["mean"] * 100,
+    ]
 
-    bars_b = ax2.bar(range(len(cmp_labels)), cmp_vals, width=0.58, color=cmp_cols, zorder=3)
-    ax2.axvline(3.5, color="#64748B", linestyle=":", linewidth=1.1)
-    ax2.set_ylim(0, 122)
-    ax2.set_ylabel("Độ chính xác / Từ chối AT (%)", fontsize=9.5, fontweight="bold", color="#1E293B")
-    ax2.set_title("(b) Offline Ablation vs. Live Model trên Benchmark-300", fontsize=10.3, fontweight="bold", pad=9, color="#0F172A")
-    ax2.set_xticks(range(len(cmp_labels)))
-    ax2.set_xticklabels(cmp_labels, fontsize=7.6, rotation=26, ha="right", rotation_mode="anchor", color="#1E293B")
+    x2 = np.arange(len(cmp_labels))
+    w2 = 0.36
+    b_ans = ax2.bar(x2 - w2 / 2 - 0.01, ans_vals, width=w2, label="Answer Pass (300)", color="#0D9488", zorder=3)
+    b_ctx = ax2.bar(x2 + w2 / 2 + 0.01, ctx_vals, width=w2, label="Context Recall (300)", color="#93C5FD", zorder=3)
+
+    ax2.axvline(5.5, color="#DC2626", linestyle="--", linewidth=1.1)
+    ax2.text(6.5, 108, "Legacy v1*", ha="center", va="bottom", fontsize=7.6, color="#DC2626", fontweight="bold")
+    ax2.set_ylim(0, 120)
+    ax2.set_ylabel("Tỷ lệ Đạt Tất định (%)", fontsize=9.1, fontweight="bold", color="#1E293B")
+    ax2.set_title("(b) Ma trận Tất định Offline (v2.1 Primary vs v2 & v1*)", fontsize=10.0, fontweight="bold", pad=26, color="#0F172A")
+    ax2.set_xticks(x2)
+    ax2.set_xticklabels(cmp_labels, fontsize=7.5, rotation=22, ha="right", rotation_mode="anchor", color="#1E293B")
     ax2.grid(axis="y", linestyle="--", alpha=0.45, color="#CBD5E1", zorder=0)
     ax2.spines["top"].set_visible(False)
     ax2.spines["right"].set_visible(False)
+    ax2.legend(
+        bbox_to_anchor=(0.5, 1.01),
+        loc="lower center",
+        ncol=2,
+        frameon=True,
+        facecolor="#FFFFFF",
+        edgecolor="#E2E8F0",
+        fontsize=7.7,
+    )
 
-    for b, v in zip(bars_b, cmp_vals):
-        ax2.text(b.get_x() + b.get_width() / 2, v + 1.8, f"{v:.1f}%", ha="center", va="bottom", fontsize=7.4, fontweight="bold", color="#0F172A")
+    for b, v in zip(b_ans, ans_vals):
+        ax2.text(b.get_x() + b.get_width() / 2, v + 1.5, f"{v:.1f}", ha="center", va="bottom", fontsize=6.4, fontweight="bold", color="#0F766E")
+    for b, v in zip(b_ctx, ctx_vals):
+        ax2.text(b.get_x() + b.get_width() / 2, v + 1.5, f"{v:.1f}", ha="center", va="bottom", fontsize=6.4, fontweight="bold", color="#1D4ED8")
 
-    fig.tight_layout(pad=1.4)
-    out = FIG_DIR / "fig3_multihop_ablation.pdf"
-    fig.savefig(out, dpi=300, bbox_inches="tight", facecolor="#FFFFFF")
-    plt.close(fig)
-    print("SAVED:", out.name, "bytes:", out.stat().st_size)
+    fig.tight_layout(pad=1.5)
+    save_both(fig, "fig3_v54_v21_categories_matrix")
 
 
 if __name__ == "__main__":

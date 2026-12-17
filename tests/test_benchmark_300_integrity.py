@@ -54,9 +54,16 @@ def test_audit_200_ledger_and_excel_exist() -> None:
     import openpyxl
 
     wb = openpyxl.load_workbook(xlsx_path, read_only=True)
-    assert wb.sheetnames == ["Benchmark_300_QA", "Audit_200_Old", "Summary_Stats"]
-    ws1 = wb["Benchmark_300_QA"]
-    assert ws1.max_row == 301
+    assert wb.sheetnames == [
+        "Benchmark_300_v2_1",
+        "Readme_Versioning",
+        "Summary_Stats",
+        "Benchmark_300_v1_Legacy",
+        "Audit_200_Old",
+    ]
+    assert wb["Benchmark_300_v2_1"].max_row == 301
+    ws_legacy = wb["Benchmark_300_v1_Legacy"]
+    assert ws_legacy.max_row == 301
 
 
 def test_unit_matcher_numeric_boundaries_and_or() -> None:
@@ -69,8 +76,9 @@ def test_unit_matcher_numeric_boundaries_and_or() -> None:
 def test_scorer_300_refusal_and_in_corpus() -> None:
     items = load_jsonl(Path("data/benchmark/wikicrop_benchmark_300.jsonl"))
     ref_item = next(x for x in items if x["expected_behavior"] == "refuse")
-    sc_ok = score_benchmark_300_item(ref_item, {"refused": True, "answer": "Thiếu dữ kiện."}, {})
+    sc_ok = score_benchmark_300_item(ref_item, {"refused": True, "answer": "Không tìm thấy dữ kiện có căn cứ để trả lời."}, {})
     assert sc_ok["pass_answer"] is True
+    assert score_benchmark_300_item(ref_item, {"refused": True, "answer": ""}, {})["pass_answer"] is False
     sc_fail = score_benchmark_300_item(ref_item, {"refused": False, "answer": "Có thể trồng ở Lâm Đồng."}, {})
     assert sc_fail["pass_answer"] is False
 

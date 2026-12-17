@@ -3,10 +3,50 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
 from wikicrop_kg.core.json_utils import content_hash, norm_vi_key, slugify_vi
+
+_SUBSCRIPT_TRANSLATION = str.maketrans("₀₁₂₃₄₅₆₇₈₉²³", "012345678923")
+_ORTHO_REPLACEMENTS: tuple[tuple[str, str], ...] = (
+    ("oá", "óa"),
+    ("oà", "òa"),
+    ("oả", "ỏa"),
+    ("oã", "õa"),
+    ("oạ", "ọa"),
+    ("uý", "úy"),
+    ("uỳ", "ùy"),
+    ("uỷ", "ủy"),
+    ("uỹ", "ũy"),
+    ("uỵ", "ụy"),
+    ("prôtein", "protein"),
+    ("axít", "axit"),
+    ("chilê", "chile"),
+    ("mêxicô", "mexico"),
+    ("méxico", "mexico"),
+    ("boocđô", "boocdo"),
+    ("boocđo", "boocdo"),
+    ("urê", "ure"),
+    ("uré", "ure"),
+    ("nẩy", "nảy"),
+)
+
+
+def fuzzy_concept_surface_key(sub_label: str, text: str) -> str:
+    """Khóa gần-trùng bảo toàn dấu tiếng Việt & khoảng số (1-2 != 12), khử dấu câu/khoảng trắng/gạch nối."""
+    base = _concept_lookup_key(sub_label, text) if sub_label else text
+    s = unicodedata.normalize("NFC", norm_vi_key(base)).translate(_SUBSCRIPT_TRANSLATION)
+    for src_o, dst_o in _ORTHO_REPLACEMENTS:
+        s = s.replace(src_o, dst_o)
+    s = re.sub(r"\b(\d{1,2})[.,:-](\d{1,2})[.,:-](\d{1,2})\b", r"\1_\2_\3", s)
+    s = re.sub(r"(\d)\.000\b", r"\1000", s)
+    if sub_label == "SanPhamVatTu":
+        s = re.sub(r"(\d)[.,](\d)(?=[a-z]{1,4}\b)", r"\1\2", s)
+    s = re.sub(r"(\d)\s*[-–]\s*(\d)", r"\1RANGE\2", s)
+    s = re.sub(r"[\s.,;:_/\-–()]+", "", s)
+    return s
 
 # Quy đổi đơn vị vật lý/đo lường chuẩn SI & nông học phổ thông (toán học thuần, không phải whitelist tên cây/tính trạng)
 _UNIT_CONVERSIONS: dict[tuple[str, str], float] = {
@@ -314,25 +354,40 @@ class EdcCanonicalizer:
         # {(sub_label, normalized_surface_slug): {"ten_chuan": str, "cach_goi": [...], "canonical_unit": str, "scale_type": str}}
         self.ai_concept_map: dict[tuple[str, str], dict[str, Any]] = dict(ai_concept_map or {})
         self.known_crop_names: set[str] = set(known_crop_names or set())
+        self._fuzzy_index: dict[tuple[str, str], str] = {}
 
     def _resolve_concept_key(self, prefix: str, canon_ten: str, *, sub_label: str = "") -> str:
-        """Tạo concept_key ASCII ổn định, thêm hash ngắn nếu va chạm mất dấu tiếng Việt."""
+        """Tạo concept_key ASCII ổn định, gom gần-trùng cùng nhãn và thêm hash nếu va chạm mất dấu thật sự."""
+        fkey = fuzzy_concept_surface_key(sub_label, canon_ten)
+        if sub_label and fkey and (sub_label, fkey) in self._fuzzy_index:
+            return self._fuzzy_index[(sub_label, fkey)]
+
         base = f"{prefix}:{slugify_vi(canon_ten)}"
         norm_new = norm_vi_key(_concept_lookup_key(sub_label, canon_ten) if sub_label else canon_ten)
         if base not in self.concepts:
+            if sub_label and fkey:
+                self._fuzzy_index[(sub_label, fkey)] = base
             return base
         existing = self.concepts[base]
         existing_norms = {
             norm_vi_key(_concept_lookup_key(existing.sub_label, existing.ten)),
             norm_vi_key(existing.ten),
         }
+        existing_fkeys = {
+            fuzzy_concept_surface_key(existing.sub_label, existing.ten),
+            *(fuzzy_concept_surface_key(existing.sub_label, al) for al in existing.aliases),
+        }
         for al in existing.aliases:
             existing_norms.add(norm_vi_key(al))
             if existing.sub_label:
                 existing_norms.add(norm_vi_key(_concept_lookup_key(existing.sub_label, al)))
-        if norm_new in existing_norms:
+        if norm_new in existing_norms or (sub_label == existing.sub_label and fkey and fkey in existing_fkeys):
+            if sub_label and fkey:
+                self._fuzzy_index[(sub_label, fkey)] = base
             return base
         candidate = f"{base}__{content_hash(norm_new)[:6]}"
+        if sub_label and fkey:
+            self._fuzzy_index[(sub_label, fkey)] = candidate
         return candidate
 
     def canonicalize_trait(
@@ -357,7 +412,7 @@ class EdcCanonicalizer:
             scale_type = "ratio" if canon_unit else "nominal"
             extra_aliases = set()
 
-        key = self._resolve_concept_key("trait", canon_ten)
+        key = self._resolve_concept_key("trait", canon_ten, sub_label="TinhTrang")
         if key not in self.concepts:
             self.concepts[key] = CanonicalConcept(
                 concept_key=key,

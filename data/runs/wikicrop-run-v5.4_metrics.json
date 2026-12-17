@@ -1,0 +1,148 @@
+{
+  "run_id": "wikicrop-run-v5.4",
+  "schema_version": "wikicrop-v5.4-graphrag",
+  "embedding": {
+    "backend": "transformers:intfloat/multilingual-e5-small",
+    "model": "intfloat/multilingual-e5-small",
+    "dim": 384
+  },
+  "counts": {
+    "pages": 422,
+    "text_units": 4932,
+    "entities_domain": 9685,
+    "domain_entity_count_excl_plantae": 9684,
+    "domain_total_nodes_incl_facts_excl_plantae": 23828,
+    "facts_total": 14144,
+    "communities": 27,
+    "edges": 84889
+  },
+  "labels": {
+    "CayTrong": 145,
+    "GiongCay": 718,
+    "NhomCay": 13,
+    "PhanNhomGiong": 221,
+    "PhanLoaiSinhHoc": 255,
+    "QuanSatTinhTrang": 9835,
+    "HuongDanDacTri": 503,
+    "BuocCanhTac": 3806,
+    "DiaDanh": 564,
+    "TinhTrang": 3059,
+    "CongDungSanPham": 917,
+    "HoatChatDuongChat": 350,
+    "GiaiDoanSinhTruong": 576,
+    "DieuKienMoiTruong": 917,
+    "TrieuChung": 352,
+    "SanPhamVatTu": 703,
+    "SauBenh": 436,
+    "TacGiaDonVi": 315,
+    "BoPhanCay": 91,
+    "TaiNguyenGen": 53
+  },
+  "relationships_by_type": {
+    "CO_DOAN_VAN": 4932,
+    "DOAN_TIEP_THEO": 4510,
+    "MO_TA_TRONG": 422,
+    "THUOC_THE_LOAI": 335,
+    "THUOC_PHAN_LOAI": 765,
+    "BAO_GOM": 1775,
+    "LIEN_KET_TOI": 975,
+    "CO_XUAT_XU_TU": 612,
+    "THICH_NGHI_TAI": 1218,
+    "DUNG_DE": 1328,
+    "CHUA_HOAT_CHAT": 508,
+    "CO_BUOC_CANH_TAC": 3806,
+    "CHUNG_MINH_BOI": 14188,
+    "TAO_BOI": 14144,
+    "O_GIAI_DOAN": 2123,
+    "TRONG_DIEU_KIEN": 1947,
+    "THICH_HOP_VOI": 1235,
+    "CO_TRIEU_CHUNG": 392,
+    "NHAY_CAM_VOI": 261,
+    "CO_HUONG_DAN_DAC_TRI": 503,
+    "DAC_TRI_CHO": 621,
+    "BI_HAI_BOI": 1004,
+    "SU_DUNG_VAT_TU": 3486,
+    "AP_DUNG_TAI": 1141,
+    "CUNG_CAP_DUONG_CHAT": 148,
+    "HO_TRO_CHAN_GIO": 11,
+    "TRANH_VAT_TU": 80,
+    "XEN_CANH_VOI": 39,
+    "LIEN_QUAN_DEN": 512,
+    "TRUYEN_BOI": 21,
+    "LAM_GOC_GHEP_CHO": 16,
+    "KHANG": 356,
+    "DUOC_CHON_TAO_BOI": 599,
+    "CO_NGUON_GOC_TU": 326,
+    "LUAN_CANH_VOI": 75,
+    "CO_TAI_NGUYEN_GEN": 81,
+    "CO_KY_CHU_PHU": 3,
+    "THAY_THE_CHO": 2,
+    "KE_NHIEM": 8,
+    "CO_QUAN_SAT": 9835,
+    "DO_TINH_TRANG": 9835,
+    "TOM_TAT": 711
+  },
+  "domain_lcc": {
+    "domain_entity_count_excl_plantae": 9684,
+    "domain_nodes_excl_plantae": 9684,
+    "lcc_nodes": 9684,
+    "lcc_pct": 100.0,
+    "isolated_domain_nodes": 0
+  },
+  "domain_lcc_excl_plantae": {
+    "domain_entity_count_excl_plantae": 9684,
+    "domain_nodes_excl_plantae": 9684,
+    "lcc_nodes": 9684,
+    "lcc_pct": 100.0,
+    "isolated_domain_nodes": 0
+  },
+  "gate1_citation_coverage": {
+    "facts_with_evidence": 14144,
+    "facts_total": 14144,
+    "coverage_pct": 100.0
+  },
+  "unit_conversion_breakdown": {
+    "non_numeric": 4919,
+    "canonical": 3777,
+    "raw_only": 994,
+    "assumed_canonical": 50,
+    "unconverted": 95
+  },
+  "quality_signals": {
+    "conflict_flag_count": 229,
+    "non_numeric_conflict_count": 0,
+    "ocr_temp_suspect_count": 4,
+    "source_quarantined_count": 111,
+    "generic_untargeted_count": 188
+  },
+  "data_governance": {
+    "page_approval_breakdown": {
+      "pending": 370,
+      "approved_current": 9,
+      "approved_stale": 17,
+      "untracked": 26
+    }
+  },
+  "triage_summary": {
+    "tier1_auto_fixes": 2814,
+    "tier2_clusters": 261,
+    "tier3_blocking": 11
+  },
+  "quality_gates": {
+    "global_isolated_nodes": 0,
+    "domain_entity_count_excl_plantae": 9684,
+    "domain_total_nodes_incl_facts_excl_plantae": 23828,
+    "domain_isolated_nodes_excl_plantae": 0,
+    "domain_lcc_ratio_excl_plantae": 1.0,
+    "coverage_missing_pages": 0,
+    "missing_plantdb_varieties": 0,
+    "ungrounded_facts": 0,
+    "unsafe_active_pesticide_guidances": 0,
+    "taxon_rank_violations": 0,
+    "taxa_with_multiple_parents": 0,
+    "schema_violations": 0,
+    "edges_without_quote_or_provenance": 0,
+    "unwaived_tier3_blocking": 0,
+    "all_passed": true
+  }
+}

@@ -1,0 +1,189 @@
+{
+  "version": "wikicrop-curation-v5.3",
+  "canonical_nhom_cay": [
+    {
+      "key": "group:cay_luong_thuc",
+      "ten": "Cây lương thực",
+      "aliases": ["Ngũ cốc", "cây ngũ cốc", "giả ngũ cốc"]
+    },
+    {
+      "key": "group:cay_an_qua",
+      "ten": "Cây ăn quả",
+      "aliases": ["Cây ăn trái", "Cây ăn quả ngắn ngày", "Cây ăn quả nhiệt đới"]
+    },
+    {
+      "key": "group:cay_co_mui",
+      "ten": "Cây có múi",
+      "aliases": []
+    },
+    {
+      "key": "group:cay_cong_nghiep_ngan_ngay",
+      "ten": "Cây công nghiệp ngắn ngày",
+      "aliases": ["Cải dầu"]
+    },
+    {
+      "key": "group:cay_cong_nghiep_dai_ngay",
+      "ten": "Cây công nghiệp dài ngày",
+      "aliases": ["Cây công nghiệp"]
+    },
+    {
+      "key": "group:cay_rau",
+      "ten": "Cây rau",
+      "aliases": ["Rau", "Rau ăn quả ngắn ngày", "Rau cải"]
+    },
+    {
+      "key": "group:cay_ho_dau",
+      "ten": "Cây họ đậu",
+      "aliases": ["Đậu đỗ", "Đậu"]
+    },
+    {
+      "key": "group:cay_lay_cu",
+      "ten": "Cây lấy củ",
+      "aliases": ["Cây củ"]
+    },
+    {
+      "key": "group:cay_phan_xanh",
+      "ten": "Cây phân xanh",
+      "aliases": ["Phân xanh"]
+    },
+    {
+      "key": "group:co_lam_thuc_an_cho_gia_suc",
+      "ten": "Cỏ làm thức ăn cho gia súc",
+      "aliases": []
+    },
+    {
+      "key": "group:hoa_mau",
+      "ten": "Hoa màu",
+      "aliases": ["Cây hoa màu ngắn ngày", "Cây hạt", "Cây ngắn ngày", "Bầu bí"]
+    },
+    {
+      "key": "group:hoa_kieng",
+      "ten": "Hoa kiểng",
+      "aliases": ["Hoa", "Cây hoa"]
+    },
+    {
+      "key": "group:cay_trong_nong_nghiep",
+      "ten": "Cây trồng nông nghiệp",
+      "aliases": ["Hướng dẫn chung"]
+    }
+  ],
+  "crop_taxon_overrides": {
+    "Mít Tố Nữ": {
+      "bo": "Rosales",
+      "ho": "Moraceae",
+      "chi": "Artocarpus",
+      "loai": "Artocarpus integer"
+    }
+  },
+  "crop_merges": [
+    {
+      "target_ten": "Lúa",
+      "target_key": "crop:lua:oryza_sativa",
+      "source_names": ["Lúa gạo", "Lúa nước"]
+    },
+    {
+      "target_ten": "Bông vải",
+      "target_key": "crop:bong_vai:gossypium_hirsutum",
+      "source_names": ["Bông"]
+    },
+    {
+      "target_ten": "Đậu đen",
+      "target_key": "crop:dau_den:vigna_mungo",
+      "source_names": ["Black gram"]
+    },
+    {
+      "target_ten": "Mít",
+      "target_key": "crop:mit:artocarpus_heterophyllus",
+      "source_names": ["Mít thường"]
+    },
+    {
+      "target_ten": "Lúa mì Emmer",
+      "target_key": "crop:lua_mi_emmer:extracted",
+      "source_names": ["Emmer", "Lúa mì emmer"]
+    }
+  ],
+  "crop_reclassifications": {
+    "Ngũ cốc": {
+      "target_label": "NhomCay",
+      "target_key": "group:cay_luong_thuc",
+      "target_ten": "Cây lương thực"
+    },
+    "Đậu đỗ": {
+      "target_label": "NhomCay",
+      "target_key": "group:cay_ho_dau",
+      "target_ten": "Cây họ đậu"
+    },
+    "Đậu": {
+      "target_label": "NhomCay",
+      "target_key": "group:cay_ho_dau",
+      "target_ten": "Cây họ đậu"
+    },
+    "Rau cải": {
+      "target_label": "NhomCay",
+      "target_key": "group:cay_rau",
+      "target_ten": "Cây rau"
+    },
+    "Bầu bí": {
+      "target_label": "NhomCay",
+      "target_key": "group:hoa_mau",
+      "target_ten": "Hoa màu"
+    },
+    "Phân xanh": {
+      "target_label": "NhomCay",
+      "target_key": "group:cay_phan_xanh",
+      "target_ten": "Cây phân xanh"
+    },
+    "Gạo": {
+      "target_label": "CongDungSanPham",
+      "target_key": "congdungsanpham:gao",
+      "target_ten": "Gạo"
+    },
+    "Đậu khô": {
+      "target_label": "CongDungSanPham",
+      "target_key": "congdungsanpham:dau_kho",
+      "target_ten": "Đậu khô"
+    }
+  },
+  "crop_english_to_vi": {
+    "Abyssinian mustard": "Cải Abyssinia",
+    "Adzuki": "Đậu đỏ Azuki",
+    "Barnyard millet": "Kê chân vịt",
+    "Chinese cabbage": "Cải thảo",
+    "Einkorn": "Lúa mì Einkorn",
+    "Emmer": "Lúa mì Emmer",
+    "Lúa mì emmer": "Lúa mì Emmer",
+    "Khorasan": "Lúa mì Khorasan",
+    "Rice bean": "Đậu gạo",
+    "Turnip": "Cải củ tròn",
+    "Turnip rape": "Cải dầu Turnip"
+  },
+  "crop_roles": {
+    "co_dai": [
+      "Cỏ lồng vực",
+      "Echinochloa colona",
+      "Cỏ đuôi phượng",
+      "Cỏ Đuôi Sói"
+    ],
+    "ho_hang_hoang_dai": [
+      "Lúa hoang dã",
+      "Đại mạch hoang dại",
+      "Dưa dại",
+      "Chuối rừng",
+      "Teosinte",
+      "Tripsacum",
+      "F. tataricum ssp. potanini",
+      "Fagopyrum esculentum ssp. ancestrale",
+      "Fagopyrum homotropicum"
+    ],
+    "cay_lam_nghiep_che_bong": [
+      "Bình linh",
+      "Bạch đàn",
+      "Sao",
+      "Sưa",
+      "Tre nứa",
+      "Tràm",
+      "Xà cừ"
+    ]
+  },
+  "quarantined_infobox_pages": [245, 331, 382, 863, 864]
+}

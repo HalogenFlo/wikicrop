@@ -1,0 +1,345 @@
+{
+  "index_dir": "data\\graphrag_index_v54",
+  "schema_version": "wikicrop-v5.4-graphrag",
+  "counts": {
+    "entities": 9685,
+    "facts": 14144,
+    "relationships": 11152,
+    "text_units": 4932,
+    "communities": 27
+  },
+  "structural": {
+    "dup_entity_keys": 0,
+    "dup_fact_ids": 0,
+    "dup_relationships": 0,
+    "dangling_rel_endpoints": 0,
+    "self_loops": 0,
+    "facts_missing_subject": 0,
+    "facts_missing_evidence": 0,
+    "fact_quotes_not_in_unit": 0,
+    "rel_quotes_not_in_unit": 0,
+    "obs_min_gt_max": 0
+  },
+  "taxonomy": {
+    "taxon_rank_violations": 0,
+    "taxon_rank_violation_samples": [],
+    "subtribe_rank_violations": 0,
+    "subtribe_samples": [],
+    "taxa_with_multiple_parents": 0,
+    "redundant_plantae_links": 0,
+    "plantae_children_count": 19,
+    "non_bo_plantae_children": 0
+  },
+  "entities": {
+    "same_label_duplicate_names": 0,
+    "same_label_duplicate_samples": [],
+    "near_duplicate_same_label": 0,
+    "near_duplicate_samples": [],
+    "cross_label_collisions": 41,
+    "cross_label_collision_samples": [
+      {
+        "ten": "bảo quản",
+        "items": [
+          [
+            "DieuKienMoiTruong",
+            "dieukienmoitruong:bao_quan"
+          ],
+          [
+            "GiaiDoanSinhTruong",
+            "giaidoansinhtruong:bao_quan"
+          ]
+        ]
+      },
+      {
+        "ten": "cháy lá",
+        "items": [
+          [
+            "SauBenh",
+            "saubenh:chay_la"
+          ],
+          [
+            "TrieuChung",
+            "trieuchung:chay_la"
+          ]
+        ]
+      },
+      {
+        "ten": "cánh mầm",
+        "items": [
+          [
+            "BoPhanCay",
+            "bophancay:canh_mam"
+          ],
+          [
+            "TinhTrang",
+            "trait:canh_mam"
+          ]
+        ]
+      },
+      {
+        "ten": "cây 4 năm tuổi",
+        "items": [
+          [
+            "DieuKienMoiTruong",
+            "dieukienmoitruong:cay_4_nam_tuoi"
+          ],
+          [
+            "GiaiDoanSinhTruong",
+            "giaidoansinhtruong:cay_4_nam_tuoi"
+          ]
+        ]
+      },
+      {
+        "ten": "cải dầu mùa đông",
+        "items": [
+          [
+            "DieuKienMoiTruong",
+            "dieukienmoitruong:cai_dau_mua_dong"
+          ],
+          [
+            "PhanNhomGiong",
+            "subgroup:cai_dau:cai_dau_mua_dong"
+          ]
+        ]
+      },
+      {
+        "ten": "cấy",
+        "items": [
+          [
+            "DieuKienMoiTruong",
+            "dieukienmoitruong:cay"
+          ],
+          [
+            "GiaiDoanSinhTruong",
+            "giaidoansinhtruong:cay"
+          ]
+        ]
+      },
+      {
+        "ten": "cận nhiệt đới",
+        "items": [
+          [
+            "DiaDanh",
+            "diadanh:can_nhiet_doi"
+          ],
+          [
+            "DieuKienMoiTruong",
+            "dieukienmoitruong:can_nhiet_doi"
+          ]
+        ]
+      },
+      {
+        "ten": "củ nhỏ",
+        "items": [
+          [
+            "DieuKienMoiTruong",
+            "dieukienmoitruong:cu_nho"
+          ],
+          [
+            "TrieuChung",
+            "trieuchung:cu_nho"
+          ]
+        ]
+      },
+      {
+        "ten": "edamame",
+        "items": [
+          [
+            "CongDungSanPham",
+            "congdungsanpham:edamame"
+          ],
+          [
+            "PhanNhomGiong",
+            "subgroup:dau_nanh_rau:edamame"
+          ]
+        ]
+      },
+      {
+        "ten": "hạt giống",
+        "items": [
+          [
+            "GiaiDoanSinhTruong",
+            "giaidoansinhtruong:hat_giong"
+          ],
+          [
+            "SanPhamVatTu",
+            "sanphamvattu:hat_giong"
+          ]
+        ]
+      },
+      {
+        "ten": "luộc",
+        "items": [
+          [
+            "CongDungSanPham",
+            "congdungsanpham:luoc"
+          ],
+          [
+            "DieuKienMoiTruong",
+            "dieukienmoitruong:luoc"
+          ]
+        ]
+      },
+      {
+        "ten": "lá già",
+        "items": [
+          [
+            "GiaiDoanSinhTruong",
+            "giaidoansinhtruong:la_gia"
+          ],
+          [
+            "TinhTrang",
+            "trait:la_gia"
+          ]
+        ]
+      },
+      {
+        "ten": "miền núi",
+        "items": [
+          [
+            "DiaDanh",
+            "diadanh:mien_nui"
+          ],
+          [
+            "DieuKienMoiTruong",
+            "dieukienmoitruong:mien_nui"
+          ]
+        ]
+      },
+      {
+        "ten": "mới gặt",
+        "items": [
+          [
+            "DieuKienMoiTruong",
+            "dieukienmoitruong:moi_gat"
+          ],
+          [
+            "GiaiDoanSinhTruong",
+            "giaidoansinhtruong:moi_gat"
+          ]
+        ]
+      },
+      {
+        "ten": "nhiệt độ",
+        "items": [
+          [
+            "DieuKienMoiTruong",
+            "dieukienmoitruong:nhiet_do"
+          ],
+          [
+            "TinhTrang",
+            "trait:nhiet_do"
+          ]
+        ]
+      },
+      {
+        "ten": "nhiệt đới",
+        "items": [
+          [
+            "DiaDanh",
+            "diadanh:nhiet_doi"
+          ],
+          [
+            "DieuKienMoiTruong",
+            "dieukienmoitruong:nhiet_doi"
+          ]
+        ]
+      },
+      {
+        "ten": "nước dừa",
+        "items": [
+          [
+            "CongDungSanPham",
+            "congdungsanpham:nuoc_dua"
+          ],
+          [
+            "SanPhamVatTu",
+            "sanphamvattu:nuoc_dua"
+          ]
+        ]
+      },
+      {
+        "ten": "nước mặn",
+        "items": [
+          [
+            "DieuKienMoiTruong",
+            "dieukienmoitruong:nuoc_man"
+          ],
+          [
+            "SanPhamVatTu",
+            "sanphamvattu:nuoc_man"
+          ]
+        ]
+      },
+      {
+        "ten": "phiến lá",
+        "items": [
+          [
+            "BoPhanCay",
+            "bophancay:phien_la"
+          ],
+          [
+            "TinhTrang",
+            "trait:phien_la"
+          ]
+        ]
+      },
+      {
+        "ten": "rãnh mầm",
+        "items": [
+          [
+            "BoPhanCay",
+            "bophancay:ranh_mam"
+          ],
+          [
+            "TinhTrang",
+            "trait:ranh_mam"
+          ]
+        ]
+      }
+    ],
+    "crops_non_crop_concepts": 0,
+    "crops_non_crop_samples": [],
+    "crops_untranslated_english_ten": 0,
+    "crops_untranslated_samples": [],
+    "subgroups_matching_crop_names": 0,
+    "subgroups_matching_crop_samples": [],
+    "nhom_cay_count": 13,
+    "nhom_cay_excess_over_14": 0,
+    "quant_facts_trait_family_coverage": 0.9894
+  },
+  "schema_and_grounding": {
+    "schema_violations": 0,
+    "schema_violation_breakdown": {},
+    "edges_with_verbatim_quote": 10957,
+    "structural_edges_provenance_only": 195,
+    "structural_provenance_breakdown": {
+      "page_context_bridge": 8,
+      "pesticide_guidance_structure": 4,
+      "taxonomy_backbone": 183
+    },
+    "edges_missing_both_quote_and_provenance": 0,
+    "edges_without_quote_or_provenance": 0,
+    "unverified_page_structure_edges": 0,
+    "adverse_thich_hop_voi_inversions": 0,
+    "adverse_thich_hop_voi_samples": [],
+    "unconverted_or_raw_with_canonical_unit": 0,
+    "unmarked_relative_observations": 0,
+    "source_quarantined_count": 111,
+    "ocr_temp_suspect_count": 4
+  },
+  "connectivity": {
+    "flat_domain_entities_excl_plantae": 9684,
+    "flat_lcc_nodes_excl_plantae": 9684,
+    "flat_lcc_ratio_excl_plantae": 1.0,
+    "flat_disconnected_entities": [],
+    "flat_rel_only_lcc_ratio_excl_plantae": 0.5169,
+    "flat_rel_only_lcc_nodes_excl_plantae": 5006
+  },
+  "gates": {
+    "tier3_total": 11,
+    "tier3_quarantined_waived": 11,
+    "unwaived_tier3_blocking": 0,
+    "rejected_waivers": []
+  }
+}

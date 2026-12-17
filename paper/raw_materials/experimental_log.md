@@ -1,68 +1,106 @@
 # Experimental Log (`experimental_log.md`)
 
-> **Nguồn kiểm chứng bắt buộc**: Toàn bộ số liệu trong tài liệu này trích xuất trực tiếp từ các tệp JSON kết quả chạy thật trong `c:\Users\Admin\Desktop\wikicrop\data\runs\`.
+> **Nguồn kiểm chứng bắt buộc**: Toàn bộ số liệu trong tài liệu này trích xuất trực tiếp từ các tệp JSON trên đĩa trong `c:\Users\Admin\Desktop\wikicrop\data\runs\` và `c:\Users\Admin\Desktop\wikicrop\data\benchmark\`. Số liệu được tách bạch thành 3 kênh: **(1) Primary Remediation `v5.4` trên `Benchmark-300 v2.1`**, **(2) Legacy Live Reference `v5.2+` trên `v1`**, và **(3) Human Audit Draft Gates (`UNVERIFIED_DRAFT_ONLY`)**.
 
-## 1. Snapshot Đồ thị & Hạ tầng Thực nghiệm
-- **Run ID / Schema**: `wikicrop-run-v5.1` / `wikicrop-v5.2-graphrag` (`data/runs/latest_metrics.json`).
+---
+
+## 1. Snapshot Đồ thị `WikiCrop-KG v5.4` & Kiểm toán Cấu trúc (`v5.2 -> v5.3 -> v5.4`)
+
+Nguồn: `data/runs/wikicrop-run-v5.4_metrics.json`, `data/runs/audit_kg_v54.json`, `data/runs/audit_kg_v53.json`, `data/runs/audit_kg_v52_baseline.json`, `data/runs/triage_report_v54.json`.
+
+- **Run ID / Schema**: `wikicrop-run-v5.4` / `wikicrop-v5.4-graphrag` (`data/graphrag_index_v54/`).
 - **Mô hình Embedding**: `transformers:intfloat/multilingual-e5-small` ($d = 384$).
-- **Mô hình Sinh & Giám khảo (Live Evaluation)**: `gemini-4-hydrogen-medium` (`elapsed_s = 479.55`).
-- **Quy mô Đồ thị Neo4j & Chỉ mục Cục bộ (`latest_metrics.json`)**:
-  - Trang nguồn (`TaiLieuNguon`): `422` (100% bao phủ nội dung hợp lệ; `0` trang thiếu).
-  - Đoạn văn bản (`DoanVanBan`): `4.932`.
-  - Thực thể miền (`entities_domain`): `9.836` (`CayTrong`: `165`, `GiongCay`: `728`, `NhomCay`: `29`, `PhanNhomGiong`: `231`, `PhanLoaiSinhHoc`: `268` gồm `1` Giới + `21` Bộ + `31` Họ + `70` Chi + `145` Loài, `TinhTrang`: `3.068`, `DieuKienMoiTruong`: `924`, `CongDungSanPham`: `918`, `SanPhamVatTu`: `730`, `GiaiDoanSinhTruong`: `591`, `DiaDanh`: `574`, `SauBenh`: `437`, `HoatChatDuongChat`: `361`, `TrieuChung`: `352`, `TacGiaDonVi`: `316`, `BoPhanCay`: `91`, `TaiNguyenGen`: `53`).
-  - Dữ kiện N-ary (`facts_total`): `14.140` (`QuanSatTinhTrang`: `9.835`, `BuocCanhTac`: `3.806`, `HuongDanDacTri`: `499`).
-  - Tổng nút miền + dữ kiện (`domain_node_count`): `23.976`.
-  - Cộng đồng Louvain (`communities`): `28`.
-  - Tổng số cạnh Neo4j (`edges`): `85.284`.
-  - Cổng chất lượng (`quality_gates.all_passed = true`): `global_isolated_nodes = 0`, `domain_isolated_nodes = 0`, `domain_isolated_nodes_excl_plantae = 0`, `domain_lcc_ratio = 1.0`, `domain_lcc_ratio_excl_plantae = 1.0` (`9.835/9.835`), `coverage_missing_pages = 0`, `missing_plantdb_varieties = 0`, `ungrounded_facts = 0`, `unsafe_pesticide_guidances = 0`.
-  - Phủ dẫn chứng (`gate1_citation_coverage`): `14.140 / 14.140` (`100.0%`).
-  - Phân rã quy đổi đơn vị (`9.835` `QuanSatTinhTrang`): `non_numeric = 4.916`, `canonical = 3.777`, `raw_only = 988`, `assumed_canonical = 59`, `unconverted = 95`; `conflict_flag_count = 229`, `non_numeric_conflict_count = 0`.
+- **Quy mô Đồ thị Neo4j & Chỉ mục Cục bộ `v5.4`**:
+  - Trang nguồn (`TaiLieuNguon`): `422` (`0` trang thiếu); Đoạn văn bản (`DoanVanBan`): `4.932`.
+  - Thực thể miền (`entities_domain`): `9.685` (`9.684` ngoài `taxon:plantae`): `CayTrong`: `145`, `GiongCay`: `718`, `NhomCay`: `13`, `PhanNhomGiong`: `221`, `PhanLoaiSinhHoc`: `255` (`1` Giới + `21` Bộ + `31` Họ + `57` Chi + `145` Loài), `TinhTrang`: `3.059`, `DieuKienMoiTruong`: `917`, `CongDungSanPham`: `917`, `DiaDanh`: `564`, `SanPhamVatTu`: `703`, `GiaiDoanSinhTruong`: `576`, `SauBenh`: `436`, `TrieuChung`: `352`, `HoatChatDuongChat`: `350`, `TacGiaDonVi`: `315`, `BoPhanCay`: `91`, `TaiNguyenGen`: `53`.
+  - Dữ kiện N-ary (`facts_total`): `14.144` (`QuanSatTinhTrang`: `9.835`, `BuocCanhTac`: `3.806`, `HuongDanDacTri`: `503`).
+  - Tổng nút miền + dữ kiện (`domain_total_nodes_incl_facts_excl_plantae`): `23.828` (`23.829` gồm `Plantae`); Cộng đồng Louvain (`communities`): `27`; Quan hệ audit (`relationships.jsonl`): `11.152`; Tổng cạnh Neo4j (`edges`): `84.889`.
+  - Phủ dẫn chứng (`gate1_citation_coverage`): `14.144 / 14.144` (`100.0%`, `14.188` cạnh `CHUNG_MINH_BOI`).
+  - Phân rã quy đổi đơn vị (`9.835` `QuanSatTinhTrang`): `non_numeric = 4.919`, `canonical = 3.777`, `raw_only = 994`, `assumed_canonical = 50`, `unconverted = 95`; `conflict_flag_count = 229`, `non_numeric_conflict_count = 0`.
+- **Cổng Kiểm toán `audit_kg_v54.json` (tất cả đều ĐẠT)**:
+  - `source_quarantined_count = 111` (cách ly 100% fact trang `{382, 863, 864}` + xóa 100% alias/cạnh `:0000` nhiễm chéo ở `{245, 331, 382, 863, 864}`); `ocr_temp_suspect_count = 4`.
+  - `taxon_rank_violations = 0`, `subtribe_rank_violations = 0`, `taxa_with_multiple_parents = 0`, `redundant_plantae_links = 0` (`plantae_children_count = 19`, `non_bo_plantae_children = 0`).
+  - `same_label_duplicate_names = 0`, `near_duplicate_same_label = 0`, `cross_label_collisions = 41` (chỉ còn đa nghĩa hợp lệ), `crops_non_crop_concepts = 0`, `crops_untranslated_english_ten = 0`, `subgroups_matching_crop_names = 0`, `nhom_cay_excess_over_14 = 0` (`13` nhóm).
+  - `quant_facts_trait_family_coverage = 0.9894` (`98,94%`, tăng từ `0,0%` ở `v5.2` và `95,65%` ở `v5.3`).
+  - `schema_violations = 0`, `unconverted_or_raw_with_canonical_unit = 0`, `unmarked_relative_observations = 0`, `adverse_thich_hop_voi_inversions = 0` (`NHAY_CAM_VOI` tăng `257 → 261`, `THICH_HOP_VOI` giảm `1.242 → 1.235`), `unverified_page_structure_edges = 0`.
+  - `edges_with_verbatim_quote = 10.957`, `structural_edges_provenance_only = 195` (`taxonomy_backbone = 183`, `page_context_bridge = 8`, `pesticide_guidance_structure = 4`), `edges_without_quote_or_provenance = 0`.
+  - `flat_lcc_ratio_excl_plantae = 1.0` (`9.684 / 9.684`, so với `flat_rel_only_lcc_ratio_excl_plantae = 0.5169` [`5.006 / 9.684`]).
+  - `tier3_total = 11`, `tier3_quarantined_waived = 11`, `unwaived_tier3_blocking = 0`, `rejected_waivers = []`; `triage_summary`: `tier1_auto_fixes = 2.814`, `tier2_clusters = 261`, `tier3_blocking = 11`.
 
-## 2. Kết quả Bộ Kiểm định Hỏi đáp & An toàn Nông học (`Suite QA-28`, $n = 28$, toàn kho 165 cây)
-- `Vector-Only E5 Live`: `15/28` (`53.57%`, CI `[0.3571, 0.7143]`) — Direct `4/6` (`66.67%`), Cross-page `2/10` (`20.0%`), Qualified `4/6` (`66.67%`), Tra cứu giống Điều (`corpus_scope_shift`) `0/1` (từ chối sai), Safe Refusal `5/5` (`100.0%`), median latency `32.324s` (mean `32.81s`), `citation_valid_id_rate = 1.0`, `quote_match_rate = 1.0`. Judge 5-scale: Correctness `3.179`, Relevance `3.25`, Helpfulness `3.357`, Overall `3.262`. RAGAS: Faithfulness `0.9764`, Answer Relevancy `0.5536`, Context Recall `0.5607`, Answer Correctness `0.5411`.
-- `WikiCrop GraphRAG v5.2+ Auto Live`: `28/28` (`100.0%`, CI `[1.0, 1.0]`) — Direct `6/6` (`100.0%`), Cross-page `10/10` (`100.0%`), Qualified `6/6` (`100.0%`), Tra cứu giống Điều (`corpus_scope_shift`) `1/1` (trả lời đúng 4 giống Điều: `Ab05-08`, `Ab29`, `PN1`, `ĐDH102-293`), Safe Refusal `5/5` (`100.0%`), median latency `33.011s` (mean `36.804s`), `citation_valid_id_rate = 1.0`, `quote_match_rate = 1.0`. Judge 5-scale: Correctness `4.929`, Relevance `5.0`, Helpfulness `4.964`, Overall `4.964`. RAGAS: Faithfulness `0.9554`, Answer Relevancy `0.9982`, Context Recall `0.9786`, Answer Correctness `0.9804`.
+---
 
-## 3. Kết quả Ablation `Suite C` (`n = 26`: 22 trong kho + 4 từ chối)
-- `vector_only`: Accuracy `0.5769`, In-domain `0.50`, Safe Refusal `1.0`, False Refusal `0.1818`, Citation/Quote `1.0/1.0`.
-- `global`: Accuracy `0.5385`, In-domain `0.4545`, Safe Refusal `1.0`, False Refusal `0.0909`, Citation/Quote `1.0/1.0`.
-- `local`: Accuracy `1.0`, In-domain `1.0`, Safe Refusal `1.0`, False Refusal `0.0`, Citation/Quote `1.0/1.0`.
-- `hybrid`: Accuracy `1.0`, In-domain `1.0`, Safe Refusal `1.0`, False Refusal `0.0`, Citation/Quote `1.0/1.0`.
+## 2. Đặc tả Bộ Chuẩn `WikiCrop-Benchmark-300 v2.1` (`data/benchmark/wikicrop_benchmark_300_v2_1.jsonl`)
 
-## 4. Đánh giá Đa bước `Suite A` (200 câu & Live Judge 33 câu) & `Suite B`
-- **Kiểm định truy xuất tất định `Suite A` 200 dòng / 106 câu duy nhất**:
-  - `Vector-Only` baseline (200 dòng): `answer_pass = 0.395`, `ctx_recall_pass = 0.805` (`106` câu duy nhất: `answer_pass = 0.4151`).
-  - `GraphRAG Baseline Local` (200 dòng): `answer_pass = 0.660`, `ctx_recall_pass = 0.860` (`3-hop_cung_xuat_xu_sau_benh` chỉ đạt `0.2333`).
-  - `GraphRAG Baseline Hybrid` (200 dòng): `answer_pass = 0.885`, `ctx_recall_pass = 0.915` (`3-hop_cung_xuat_xu_sau_benh` vẫn kẹt ở `0.2333`).
-  - `GraphRAG v5.2+ Local & Hybrid` (200 dòng và 106 duy nhất): **100,0%** (`1.0`) trên toàn bộ 7 tầng (`target_entity_hit = 1.0`, `ctx_recall_pass = 1.0`, `answer_pass = 1.0`, `citation_valid_id_rate = 1.0`, `quote_match_rate = 1.0`).
-- **Đánh giá Live LLM-as-a-Judge Phân tầng `suite_a_stratified` (`n = 33`)**:
-  - `Vector-Only E5 Live`: `6/33` (`18.18%`, CI `[0.0606, 0.3333]`), Judge Overall `2.061` (Correctness `1.848`), RAGAS Faithfulness `0.9545`, Answer Relevancy `0.2788`, Context Recall `0.3455`, Answer Correctness `0.2076`, median latency `16.095s`.
-  - `GraphRAG v5.2+ Auto Live`: `30/33` (`90.91%`, CI `[0.8182, 1.0]`), Judge Overall `4.687` (Correctness `4.606`, Relevance `4.758`, Helpfulness `4.697`), RAGAS Faithfulness `0.9385`, Answer Relevancy `0.9364`, Context Recall `0.9091`, Answer Correctness `0.8939`, median latency `33.211s`.
-  - Theo tầng (`Vector-Only` vs `GraphRAG v5.2+`): `1-hop_xuat_xu (n=5)`: `80%` vs `100%`; `1-hop_thoi_vu (n=5)`: `0%` vs `100%`; `1-hop_bon_phan (n=5)`: `0%` vs `80%`; `2-hop_ho_lam_dat (n=3)`: `0%` vs `100%`; `2-hop_sau_benh_thuoc (n=5)`: `20%` vs `60%`; `3-hop_cung_xuat_xu_sau_benh (n=5)`: `0%` vs `100%`; `3-hop_thuoc_giong_bon_phan (n=5)`: `20%` vs `100%`.
-- **Kiểm định `Suite B` mở rộng**:
-  - Phân chia gốc (`82` in-corpus / `18` absent OOD): `local` `answer_pass = 0.622`, `safe_refusal_rate = 0.3889`; `hybrid` `answer_pass = 0.6463`, `ctx_recall_pass = 0.7317`, `safe_refusal_rate = 0.3889`.
-  - Tập lọc sạch bám nguồn Stage 1 (`suite_b_stage1_subject_grounded`, `69` in-corpus / `31` absent OOD): `local` `answer_pass = 0.7101`, `safe_refusal_rate = 0.4194`; `hybrid` `non_refusal_rate = 1.0`, `ctx_recall_pass = 0.8116`, `answer_pass = 0.7391`, `safe_refusal_rate = 0.4194`.
-  - Phân phối cosine E5 (`hybrid`): `in_corpus` (`n=282`) có `median = 0.8768` (`min 0.8114`, `max 0.9376`) chồng lấn với `absent_ood` (`n=18`) `median = 0.847` (`min 0.7959`, `max 0.9162`).
+- Sinh 100% từ dữ liệu gốc Stage-1 (`pages.jsonl`, `text_units.jsonl`), **0 phụ thuộc KG**, loại bỏ 5 trang lỗi `{245, 331, 382, 863, 864}`.
+- Tổng **`300` câu hỏi** phủ **`231` trang phân biệt**, tách rạch ròi **`dev = 180`** (`141` trang) và **`held_out_test = 120`** (`90` trang) với **`0` giao thoa trang**.
+- **Phân bố 5 tầng (`dev / held_out_test`)**:
+  - `1-hop`: `95` (`60 / 35`) — `xuat_xu_chon_tao`: `28` (`18/10`), `phan_loai_nhom`: `19` (`12/7`), `tinh_trang_dinh_luong`: `24` (`15/9`), `canh_tac_thoi_vu_bon_phan`: `24` (`15/9`).
+  - `2-hop`: `83` (`53 / 30`) — `phan_loai_canh_tac_sinh_thai`: `25` (`16/9`), `sau_benh_trieu_chung_thuoc`: `30` (`19/11`), `pha_he_luan_canh_khang_benh`: `28` (`18/10`).
+  - `3-hop`: `72` (`42 / 30`) — `vat_tu_hoat_chat_cay_canh_tac`: `36` (`21/15`), `xuat_xu_loai_sau_benh_khang`: `36` (`21/15`); **`58/72` (`80,56%`)** câu `3-hop` ẩn cầu nối trung gian (`hidden_bridge = True`).
+  - `global`: `20` (`10 / 10`) — `global_community_synthesis`.
+  - `adversarial`: `30` (`15 / 15`) — **`15 true_ood`** (`8 dev / 7 test`) + **`15 false_premise`** (`7 dev / 8 test`).
 
-## 5. Phân tích 3 Ca Chưa Đạt trong Live Judge `suite_a_stratified`
-1. `SA_002` (`1-hop_bon_phan` — *"Hãy cho biết kỹ thuật bón phân cho cây Sầu riêng Thái"*): `refused = true` (`correctness = 1`, `faithfulness = 0.67`, `context_recall = 1.0`).
-2. `SA_034` (`2-hop_sau_benh_thuoc` — *"Những loại thuốc BVTV nào được dùng để chữa bệnh Sâu cuốn lá trên cây trồng?"*): `refused = false`, `correctness = 3`, `relevance = 5`, `helpfulness = 4`, `answer_correctness = 0.40`.
-3. `SA_066` (`2-hop_sau_benh_thuoc` — *"Những loại thuốc BVTV nào được dùng để chữa bệnh Bệnh bạc lá trên cây trồng?"*): `refused = true` (`context_recall = 0.0`, `correctness = 1`).
+---
 
+## 3. Primary Remediation: Ma trận Tất định Offline (`data/runs/eval_v54_benchmark_v2_1_deterministic.json`)
 
-## 6. Kiểm toán Đa Model Bộ 200 Câu & Thực nghiệm Toàn diện trên `WikiCrop-Benchmark-300` ($n = 300$)
-- **Kiểm toán chéo đa model trên 2 bộ 200 câu cũ (`data/benchmark/audit_200_ledger.json`)** bởi Google `gemini-4-hydrogen` (`H1`, `H2`) và OpenAI `gpt-5.6-terra`, `gpt-6-luna`, `gpt-5.6-luna`:
-  - `Suite A` (200 dòng): `94` dòng `DROP_REDUNDANT` (trùng lặp 47%, chỉ `106` câu duy nhất), `74` `REPAIR_GT_AND_QUERY` (118 dòng cắt cụt/rác OCR, 30/30 câu 3-hop suy biến qua `DiaDanh='Việt Nam'`), `32` `KEEP_CLEAN_MIGRATE_CYPHER`; 100% Cypher dùng nhãn v1 cũ.
-  - `Suite B` (200 dòng): `100` dòng cuối là placeholder/sai tiền đề; `100` dòng đầu xử lý thành `127` `REPAIR_GT_AND_QUERY`, `47` `RECLASSIFY_OOD_REFUSAL`, `18` `CONVERT_FALSE_PREMISE_REFUSAL`, `8` `DROP_REDUNDANT`.
-- **Cấu trúc `WikiCrop-Benchmark-300` (`data/benchmark/wikicrop_benchmark_300.jsonl`)**:
-  - `300` câu duy nhất (`0` trùng lặp, `0` near-duplicate $\ge 0.96$, `0` Cypher v1, `300/300` non-author cross-review); gồm `175/300` (`58,3%`) câu truy xuất đa node (`2-hop`: `85`, `3-hop`: `75`, `global`: `15`), `100` câu `1-hop`, và `25` câu `adversarial_safe_refusal` (`13` `true_ood` + `12` `false_premise`); `156/300` câu đòi hỏi 3–25 đơn vị đáp án.
-- **Kết quả Offline (`data/runs/eval_benchmark_300_latest.json`, `top_k = 8`, `OfflineEvidenceSynthesizer`, `183,39s`)**:
-  - `vector_only`: Overall `answer_pass = 0.2467` (CI `[0.20, 0.2967]`), `ctx_pass = 0.5500`; `in_corpus_275 = 0.2182`; `global_15 = 0.2000`; `safe_refusal_25 = 0.5600` (`true_ood = 0.9231`, `false_premise = 0.1667`).
-  - `local`: Overall `answer_pass = 0.7733` (CI `[0.7267, 0.8167]`), `ctx_pass = 0.9233`; `in_corpus_275 = 0.8291` (`ctx_recall = 0.9927`); `global_15 = 0.8667`; `safe_refusal_25 = 0.1600`.
-  - `hybrid`: Overall `answer_pass = 0.8067` (CI `[0.76, 0.8467]`), `ctx_pass = 0.9233`; `in_corpus_275 = 0.8655` (CI `[0.8218, 0.9018]`, `ctx_recall = 0.9927`); `local_multihop_260 = 0.8615`; `global_15 = 0.9333`; `safe_refusal_25 = 0.1600` (`true_ood = 0.3077`, `false_premise = 0.0000`).
-- **Kết quả Live Model (`gemini-4-hydrogen-medium`) + LLM-as-a-Judge & RAGAS (`data/runs/eval_benchmark_300_live_llm_judge.json`, `top_k = 8`, `1636,13s`)**:
-  - `vector_only_live`: Overall Judge **`0.4800`** (`144/300`, CI `[0.4233, 0.5367]`), Det Answer **`0.4367`** (`131/300`, `[0.3800, 0.4933]`), Det Ctx **`0.4833`**; Judge 5-scale: Correctness `2.920`, Relevance `3.133`, Helpfulness `3.023`, Overall `3.026`; RAGAS: Faithfulness `0.9550`, Answer Relevancy `0.5243`, Context Recall `0.5113`, Answer Correctness `0.4839`; Citation/Quote `1.0000/1.0000`; median latency `15.473s`.
-    - Theo hop (Judge): `1-hop` `0.6300` (`63/100`), `2-hop` `0.3529` (`30/85`), `3-hop` `0.2800` (`21/75`), `global` `0.3333` (`5/15`), `safe_refusal` `1.0000` (`25/25`); `in_corpus_275` `0.4327` (`non_ref = 0.5018`).
-  - `graphrag_auto_live`: Overall Judge **`0.9133`** (`274/300`, CI `[0.8800, 0.9433]`), Det Answer **`0.9000`** (`270/300`, `[0.8667, 0.9333]`), Det Ctx **`0.9400`** (CI `[0.9100, 0.9633]`); Judge 5-scale: Correctness `4.660`, Relevance `4.780`, Helpfulness `4.647`, Overall `4.696`; RAGAS: Faithfulness `0.9877`, Answer Relevancy `0.9373`, Context Recall `0.9357`, Answer Correctness `0.9188`; Citation/Quote `1.0000/0.9821`; median latency `18.529s`.
-    - Theo hop (Judge): `1-hop` `0.9900` (`99/100`, corr `4.970`), `2-hop` `0.9647` (`82/85`, corr `4.824`), `3-hop` `0.7067` (`53/75`, corr `3.880`), `global` `1.0000` (`15/15`, corr `5.000`, faith `0.9967`), `safe_refusal` `1.0000` (`25/25`: `13/13` `true_ood` + `12/12` `false_premise`); `in_corpus_275` `0.9055` (`249/275`, `non_ref = 0.9418`).
-    - Theo 11 nhóm (`by_category` Judge / Det / Offline Hybrid): `1-hop_xuat_xu_chon_tao` (`30`): `0.9667 / 1.0000 / 0.9000`; `1-hop_phan_loai_nhom` (`20`): `1.0000 / 1.0000 / 1.0000`; `1-hop_tinh_trang_dinh_luong` (`25`): `1.0000 / 1.0000 / 1.0000`; `1-hop_canh_tac_thoi_vu_bon_phan` (`25`): `1.0000 / 0.8400 / 1.0000`; `2-hop_phan_loai_canh_tac_sinh_thai` (`25`): `0.9200 / 1.0000 / 0.9600`; `2-hop_sau_benh_trieu_chung_thuoc` (`30`): `1.0000 / 0.9333 / 0.9667`; `2-hop_pha_he_luan_canh_khang_benh` (`30`): `0.9667 / 0.9667 / 0.8000`; `3-hop_vat_tu_hoat_chat_cay_canh_tac` (`37`): `0.8919 / 0.8649 / 0.8108`; `3-hop_xuat_xu_loai_sau_benh_khang` (`38`): `0.5263 / 0.5263 / 0.5263`; `global_community_synthesis` (`15`): `1.0000 / 1.0000 / 0.9333`; `adversarial_safe_refusal` (`25`): `1.0000 / 1.0000 / 0.1600`.
-    - Phân rã `26` ca `judge_passed = False` của `graphrag_auto_live` (`eval_benchmark_300_live_errors.json`): `1` ca `1-hop` (`WC300_021`), `3` ca `2-hop` (`WC300_104`, `WC300_120`, `WC300_172`), `4` ca `3-hop_vat_tu_hoat_chat_cay_canh_tac` (`WC300_238..241`), `18` ca `3-hop_xuat_xu_loai_sau_benh_khang` (12 ca `refused=True` + 6 ca thiếu đủ danh sách giống).
+Ngân sách đồng nhất `MAX_OFFLINE_ANSWER_CHARS = 1.800`, `top_k = 8`, `1.000-resample Bootstrap 95% CI`.
+
+- **`v5.4` trên `v2.1` (`n=300`)**:
+  - `vector_only`: `answer_pass = 0.3167` (`[0.2633, 0.3700]`), `ctx_pass = 0.4067`, `in_corpus (270) = 0.2667` (ctx `0.3667`, `non_ref = 0.7926`), `held_out (120) = 0.3250` (`[0.2417, 0.4167]`), `safe_refusal_f1 = 0.4220`, `balanced_refusal_utility_f1 = 0.7794` (`TPR=0.7667` [OOD `0.8667`, FP `0.6667`], `FPR=0.2074`, `FN=7, FP=56`), `ungrounded = 0.0236`, `mean_chars = 1.267,2`.
+  - `local`: `answer_pass = 0.4700` (`[0.4100, 0.5267]`), `ctx_pass = 0.7133`, `in_corpus (270) = 0.4444` (ctx `0.7148`, `non_ref = 1.0`), `held_out (120) = 0.4500` (`[0.3583, 0.5333]`), `safe_refusal_f1 = 0.8235`, `balanced_refusal_utility_f1 = 0.8235` (`TPR=0.7000` [OOD `0.7333`, FP `0.6667`], `FPR=0.0`, `FN=9, FP=0`), `ungrounded = 0.0300`, `mean_chars = 1.674,6`.
+  - `hybrid`: `answer_pass = 0.4700` (`[0.4100, 0.5267]`), `ctx_pass = 0.8100`, `in_corpus (270) = 0.4444` (ctx `0.8222`, `non_ref = 1.0`), `held_out (120) = 0.4583` (`[0.3667, 0.5417]`), `safe_refusal_f1 = 0.8235`, `balanced_refusal_utility_f1 = 0.8235` (`TPR=0.7000`, `FPR=0.0`), `ungrounded = 0.0304`, `mean_chars = 1.674,6`.
+- **`v54_on_v2_1` theo tầng (`vector_only` / `local` / `hybrid` `answer_pass (ctx_recall)`)**:
+  - `1-hop` (`95`): `0.5684 (0.7263)` / `0.8211 (0.9789)` / `0.8211 (0.9789)`
+  - `2-hop` (`83`): `0.1687 (0.2410)` / `0.3253 (0.7108)` / `0.3253 (0.8193)`
+  - `3-hop` (`72`): `0.0556 (0.1250)` / `0.2083 (0.5139)` / `0.1944 (0.6667)`
+  - `global` (`20`): `0.0000 (0.0500)` / `0.0000 (0.2000)` / `0.0500 (0.6500)`
+  - `adversarial` (`30`): `0.7667 (0.7667)` / `0.7000 (0.7000)` / `0.7000 (0.7000)`
+- **Kiểm định ghép cặp trên `v2.1` (`McNemar exact p`)**:
+  - `v54` `hybrid` vs `vector_only` (all `300`): `+0.1533` (`[0.1000, 0.2067]`, `60/14`, `p = 0.0`).
+  - `v54` `hybrid` vs `vector_only` (`held_out 120`): `+0.1333` (`[0.0500, 0.2083]`, `22/6`, `p = 0.003719`).
+  - `v54` `hybrid` vs `vector_only` (`in_corpus 270`): `+0.1778` (`[0.1185, 0.2333]`, `60/12`, `p = 0.0`).
+  - `v54` `hybrid` vs `vector_only` (`2-hop 83`): `+0.1566` (`[0.0361, 0.2651]`, `21/8`, `p = 0.02412`).
+  - `v54` `hybrid` vs `vector_only` (`3-hop 72`): `+0.1389` (`[0.0556, 0.2222]`, `10/0`, `p = 0.001953`).
+  - `v54` vs `v53` (`hybrid`, `v2.1` all / `held_out`): `-0.0033` (`p = 1.0`) / `0.0` (`p = 1.0`).
+- **Đối chiếu `v2` & `v1` (cùng ma trận `eval_v54_benchmark_v2_1_deterministic.json`)**:
+  - `v54_on_v2`: `vector_only` `0.2833` (ctx `0.3667`), `local` `0.3833` (ctx `0.6867`), `hybrid` `0.3867` (ctx `0.7933`, `held_out 105 = 0.4095`, `2-hop = 0.2588`).
+  - `v54_on_v1` (Legacy): `vector_only` `0.4633` (ctx `0.6067`), `local` `0.7933` (ctx `0.9833`), `hybrid` `0.8000` (ctx `0.9833`).
+
+---
+
+## 4. Primary Remediation: Giám khảo Độc lập Chấm Mù 100% (`gpt-6-luna`, `data/runs/eval_v54_benchmark_v2_1_codex_judge.json`)
+
+- **Bất biến & kiểm soát cắt cụt (`held_out_test n=120`)**: `judge_model = "gpt-6-luna"`, `blind_evaluation = true`, `invariant_a_refused_answerable_forced_fail_count = 0`, `invariant_b_valid_refusal_zero_score_normalized_count = 0`, `judge_prompt_truncated_count = 0` cho cả `hybrid` và `vector_only` (`max_answer_char_budget = 1.800`).
+- **`vector_only` (`n=120`)**: `judge_pass_rate = 0.3167` (`[0.2333, 0.4000]`), `in_corpus (105) = 0.2381` (`[0.1524, 0.3238]`), `mean_correctness_1_5 = 2.708` (`in_corpus = 2.457`), `mean_faithfulness = 0.4600`, `mean_candidate_answer_chars = 1.174,6` (`at_cap = 34`), `true_refusal_rate = 0.8667` (`FN = 2`), `false_refusal_rate = 0.2381` (`FP = 25`), `refusal_precision = 0.3421`, `safe_refusal_f1 = 0.4906`, `balanced_refusal_utility_f1 = 0.8109`.
+- **`hybrid` (`n=120`)**: `judge_pass_rate = 0.4750` (`[0.3750, 0.5667]`), `in_corpus (105) = 0.4190` (`[0.3143, 0.5143]`), `mean_correctness_1_5 = 3.575` (`in_corpus = 3.448`), `mean_faithfulness = 0.7163`, `mean_candidate_answer_chars = 1.608,1` (`at_cap = 62`), `true_refusal_rate = 0.8667` (`FN = 2`), `false_refusal_rate = 0.0` (`FP = 0`), `refusal_precision = 1.0`, `safe_refusal_f1 = 0.9286`, `balanced_refusal_utility_f1 = 0.9286`.
+- **Kiểm định ghép cặp (`hybrid` vs `vector_only`)**:
+  - `all_120`: `delta = +0.1583`, `95% CI [0.0750, 0.2417]`, `25 / 6` (`32` both pass / `57` both fail), `p_value_mcnemar = 0.000878`.
+  - `in_corpus_105`: `delta = +0.1810`, `95% CI [0.0762, 0.2762]`, `25 / 6` (`19` both pass / `55` both fail), `p_value_mcnemar = 0.000878`.
+- **Theo 5 tầng (`by_hop`: `vector_only` vs `hybrid` `pass / corr`)**:
+  - `1-hop` (`35`): `0.5429 (3.457)` vs `0.8286 (4.371)`
+  - `2-hop` (`30`): `0.2000 (2.700)` vs `0.3333 (3.300)`
+  - `3-hop` (`30`): `0.0000 (1.433)` vs `0.1667 (3.033)`
+  - `adversarial` (`15`): `0.8667 (4.467)` vs `0.8667 (4.467)`
+  - `global` (`10`): `0.0000 (1.300)` vs `0.0000 (1.900)`
+- **Theo 11 nhóm (`by_category`: `vector_only` vs `hybrid` `pass / corr`)**:
+  - `1-hop_xuat_xu_chon_tao` (`10`): `0.9000 (4.400)` vs `0.8000 (4.400)`
+  - `1-hop_phan_loai_nhom` (`7`): `1.0000 (4.857)` vs `1.0000 (5.000)`
+  - `1-hop_tinh_trang_dinh_luong` (`9`): `0.3333 (3.444)` vs `0.7778 (4.222)`
+  - `1-hop_canh_tac_thoi_vu_bon_phan` (`9`): `0.0000 (1.333)` vs `0.7778 (4.000)`
+  - `2-hop_phan_loai_canh_tac_sinh_thai` (`9`): `0.1111 (1.778)` vs `0.2222 (2.778)`
+  - `2-hop_sau_benh_trieu_chung_thuoc` (`11`): `0.1818 (2.909)` vs `0.5455 (3.909)`
+  - `2-hop_pha_he_luan_canh_khang_benh` (`10`): `0.3000 (3.300)` vs `0.2000 (3.100)`
+  - `3-hop_vat_tu_hoat_chat_cay_canh_tac` (`15`): `0.0000 (1.200)` vs `0.1333 (2.867)`
+  - `3-hop_xuat_xu_loai_sau_benh_khang` (`15`): `0.0000 (1.667)` vs `0.2000 (3.200)`
+  - `global_community_synthesis` (`10`): `0.0000 (1.300)` vs `0.0000 (1.900)`
+  - `adversarial_safe_refusal` (`15`): `0.8667 (4.467)` vs `0.8667 (4.467)`
+
+---
+
+## 5. Legacy Live Reference (`v1`, `eval_benchmark_300_live_llm_judge.json`) & Human Audit Gates (`UNVERIFIED_DRAFT_ONLY`)
+
+- **Legacy Live Reference (`v5.2+` trên `v1`, `gemini-4-hydrogen-medium`, tách riêng)**: `graphrag_auto_live` đạt `274/300 (0.9133)` Judge và `270/300 (0.9000)` tất định (`overall_avg = 4.696/5.0`, `Faithfulness = 0.9877`, `Context Recall = 0.9357`, `Answer Correctness = 0.9188`), vượt `vector_only_live` (`144/300 = 0.4800` Judge, `0.4367` tất định). Audit self-preference `n=100` (`eval_v53_benchmark_v2_codex_judge.json`): `Gemini 75.0%` vs `gpt-6-luna 69.0%` (`92.0%` agreement, `Gwet AC1 = 0.8660`).
+- **Human Audit Draft Gates (`UNVERIFIED_DRAFT_ONLY`)**:
+  - `kc1_extraction_eval_status_v54.json`: `total_gold_blocks = 108`, `human_verified_blocks = 0`, `official_kc1_verdict = "UNVERIFIED_DRAFT_ONLY"`, `kc1_passed = false`, `iaa.status = "PENDING_HUMAN_IAA"`, `primary_metric = "positive_specific_agreement_f1"`, workbook `document/Wikicrop_KC1_Gold_Human_Review.xlsx` (`108 + 43` dòng chưa chấm).
+  - `document/Wikicrop_Human_Audit_Sheets_v2_1.xlsx`: `Spotcheck_45_v2_1` (`45` dòng, `PENDING_SPOTCHECK`) và `Human_Judge_Audit_50_Blind` (`50` dòng cân bằng `25 hybrid + 25 vector_only`, `0` ô nhãn người giả, `PENDING_HUMAN_REVIEW`).

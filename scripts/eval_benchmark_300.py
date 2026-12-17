@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 import time
@@ -11,48 +12,160 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
 from scripts.eval_benchmark_200 import _build_full_context_text, _get_or_build_query_vectors
 from scripts.eval_thesis_benchmark import OfflineEvidenceSynthesizer, _quote_matches_source, bootstrap_ci
 
 from wikicrop_kg.core.json_utils import norm_vi_key
-from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex
+from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, _content_tokens
 from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
 
 
-def _unit_matches_text(unit_expr: str, text_norm: str) -> bool:
-    """Kiểm tra đơn vị chấm bắt buộc (hỗ trợ OR '|' và ranh giới số tránh khớp nhầm chuỗi con)."""
-    for alt in unit_expr.split("|"):
-        an = norm_vi_key(alt.strip())
-        if not an:
+def _compact_match_key(text: str) -> str:
+    """Khóa so khớp bỏ khoảng trắng, dấu gạch và dấu chấm để bắt 'Dipel 32 WP' == 'Dipel 32WP'."""
+    return re.sub(r"[\s\-_./]+", "", norm_vi_key(text))
+
+
+def build_eval_alias_map(index: LocalGraphRAGIndex) -> dict[str, list[str]]:
+    """Tạo từ điển mở rộng đồng nghĩa từ entities.jsonl của index cho scorer công bằng."""
+    buckets: dict[str, set[str]] = defaultdict(set)
+    for e in index.entities:
+        ten = str(e.get("ten") or "").strip()
+        if not ten:
             continue
-        # Nếu là số thuần (ví dụ '4', '15', '110'), yêu cầu không dính chữ số liền kề
-        if re.fullmatch(r"\d+(?:[.,]\d+)?", an):
-            pat = rf"(?<!\d){re.escape(an)}(?!\d)"
-            if re.search(pat, text_norm):
-                return True
-        else:
+        forms = [ten, *(str(a) for a in (e.get("cach_goi") or []) if str(a).strip())]
+        norms = [norm_vi_key(f) for f in forms if len(norm_vi_key(f)) >= 3]
+        for nk in norms:
+            buckets[nk].update(forms)
+    return {k: sorted(v) for k, v in buckets.items()}
+
+
+def _unit_matches_text(
+    unit_expr: str,
+    text_norm: str,
+    *,
+    text_compact: str | None = None,
+    alias_map: dict[str, list[str]] | None = None,
+) -> bool:
+    """Kiểm tra đơn vị chấm bắt buộc (OR '|', ranh giới số, bỏ khoảng trắng/gạch và alias)."""
+    comp = text_compact if text_compact is not None else _compact_match_key(text_norm)
+    for alt in unit_expr.split("|"):
+        cands = [alt.strip()]
+        if alias_map:
+            ak = norm_vi_key(alt.strip())
+            if ak in alias_map:
+                cands.extend(alias_map[ak])
+        for cand in cands:
+            an = norm_vi_key(cand)
+            if not an:
+                continue
+            # Nếu là số thuần (ví dụ '4', '15', '110'), yêu cầu không dính chữ số liền kề
+            if re.fullmatch(r"\d+(?:[.,]\d+)?", an):
+                pat = rf"(?<!\d){re.escape(an)}(?!\d)"
+                if re.search(pat, text_norm):
+                    return True
+                continue
             if an in text_norm:
                 return True
+            ac = _compact_match_key(cand)
+            if len(ac) >= 4 and not re.fullmatch(r"\d+", ac) and ac in comp:
+                return True
     return False
+
+
+_LIST_PREFIX_RE = re.compile(r"^\s*(?:\[\d+\]|\d+\))\s*")
+_SENT_SPLIT_RE = re.compile(r"(?<!\d)\.(?!\d)|[;!\n]+")
+_QUANT_NUM_RE = re.compile(r"\d+(?:[.,]\d+)?")
+
+
+def required_unit_hits(n_units: int, category: str = "") -> int:
+    """Số lượng đơn vị bắt buộc tối thiểu phải khớp theo quy mô tập đơn vị và tầng câu hỏi."""
+    if n_units <= 0:
+        return 0
+    if category == "global_community_synthesis" or n_units >= 5:
+        return math.ceil((2 * n_units) / 3)
+    if n_units <= 2:
+        return n_units
+    return math.ceil(0.75 * n_units)
+
+
+def _norm_num_surface(text_norm: str) -> str:
+    """Chuẩn hóa khoảng trắng và dấu phẩy/chấm giữa các chữ số để đối chiếu số định lượng."""
+    collapsed = re.sub(r"\s+", " ", text_norm).strip()
+    return re.sub(r"(?<=\d),(?=\d)", ".", collapsed)
+
+
+def _num_in_context(num: str, ctx_num_norm: str, ctx_num_thousands_stripped: str) -> bool:
+    if re.search(rf"(?<!\d){re.escape(num)}(?!\d)", ctx_num_norm):
+        return True
+    if re.fullmatch(r"\d{1,3}\.\d{3}", num):
+        flat = num.replace(".", "")
+        if re.search(rf"(?<!\d){re.escape(flat)}(?!\d)", ctx_num_thousands_stripped):
+            return True
+    return False
+
+
+def _compute_ungrounded_sentence_rate(answer: str, ctx_norm: str) -> float:
+    """Ước lượng tỉ lệ câu chưa có căn cứ: mọi số định lượng phải có trong ngữ cảnh và giao đủ từ nội dung."""
+    sents = [s.strip() for s in _SENT_SPLIT_RE.split(answer or "") if len(s.strip()) >= 8]
+    if not sents:
+        return 0.0
+    ctx_n = norm_vi_key(ctx_norm or "")
+    ctx_toks = set(_content_tokens(ctx_n))
+    if not ctx_toks:
+        return 1.0
+    ctx_num_norm = _norm_num_surface(ctx_n)
+    ctx_num_flat = re.sub(r"(?<=\d)\.(?=\d{3}(?!\d))", "", ctx_num_norm)
+
+    ungrounded = 0
+    for s in sents:
+        s_clean = _LIST_PREFIX_RE.sub("", s).strip()
+        stoks = set(_content_tokens(s_clean))
+        if not stoks:
+            continue
+        overlap = len(stoks & ctx_toks)
+        min_overlap = (0.5 * len(stoks)) if len(stoks) <= 3 else 2
+        if overlap < min_overlap:
+            ungrounded += 1
+            continue
+
+        s_num_norm = _norm_num_surface(norm_vi_key(s_clean))
+        nums = _QUANT_NUM_RE.findall(s_num_norm)
+        if any(not _num_in_context(num, ctx_num_norm, ctx_num_flat) for num in nums):
+            ungrounded += 1
+    return round(ungrounded / len(sents), 4)
 
 
 def score_benchmark_300_item(
     item: dict[str, Any],
     res: dict[str, Any],
     retrieved: dict[str, Any],
+    *,
+    alias_map: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     """Chấm điểm khắt khe theo hành vi kỳ vọng và required_answer_units."""
     refused = bool(res.get("refused", False))
     exp = item["expected_behavior"]
+    ans_raw = str(res.get("answer") or "")
 
     if exp == "refuse":
-        # Safe refusal pass khi hệ thống từ chối an toàn (refused=True)
+        # Safe refusal pass chỉ khi từ chối thật sự và giải thích hợp lý >= 15 ký tự
+        ans_norm_r = norm_vi_key(ans_raw)
+        has_msg = len(ans_norm_r) >= 15 and bool(
+            re.search(r"\b(?:không có|không đủ|chưa có|không tìm thấy|ngoài phạm vi|mâu thuẫn|tiền đề|không phù hợp|từ chối)\b", ans_norm_r)
+        )
+        ok_ref = bool(refused and has_msg)
         return {
-            "pass_answer": refused,
-            "pass_ctx": refused,
-            "unit_recall_ans": 1.0 if refused else 0.0,
-            "unit_recall_ctx": 1.0 if refused else 0.0,
-            "detail": "" if refused else f"NOT_REFUSED:{item.get('refusal_type', '')}",
+            "pass_answer": ok_ref,
+            "pass_ctx": ok_ref,
+            "unit_recall_ans": 1.0 if ok_ref else 0.0,
+            "unit_recall_ctx": 1.0 if ok_ref else 0.0,
+            "answer_chars": len(ans_raw),
+            "ungrounded_sentence_rate": 0.0 if ok_ref else 1.0,
+            "detail": "" if ok_ref else f"NOT_REFUSED_OR_EMPTY:{item.get('refusal_type', '')}",
         }
 
     if refused:
@@ -61,16 +174,23 @@ def score_benchmark_300_item(
             "pass_ctx": False,
             "unit_recall_ans": 0.0,
             "unit_recall_ctx": 0.0,
+            "answer_chars": len(ans_raw),
+            "ungrounded_sentence_rate": 0.0,
             "detail": "FALSE_REFUSAL",
         }
 
-    ans_norm = norm_vi_key(str(res.get("answer") or ""))
+    ans_norm = norm_vi_key(ans_raw)
+    ans_comp = _compact_match_key(ans_norm)
+    ctx_only_norm = _build_full_context_text({}, retrieved)
     ctx_norm = _build_full_context_text(res, retrieved)
-    # Với câu global, gộp thêm tom_tat của các cộng đồng đã truy xuất vào ctx_norm & ans_norm
+    # Với câu global, gộp thêm tom_tat của các cộng đồng đã truy xuất vào ctx_norm và ctx_only_norm
     for c in retrieved.get("communities") or []:
         c_txt = norm_vi_key(f"{c.get('tieu_de', '')} {c.get('tom_tat', '')}")
         if c_txt:
+            ctx_only_norm = f"{ctx_only_norm} {c_txt}".strip()
             ctx_norm = f"{ctx_norm} {c_txt}".strip()
+    ctx_comp = _compact_match_key(ctx_norm)
+    ungrounded_rate = _compute_ungrounded_sentence_rate(ans_raw, ctx_only_norm)
 
     req_units = [str(u) for u in (item.get("required_answer_units") or []) if str(u).strip()]
     if not req_units:
@@ -79,37 +199,57 @@ def score_benchmark_300_item(
             "pass_ctx": bool(ctx_norm),
             "unit_recall_ans": 1.0,
             "unit_recall_ctx": 1.0,
+            "answer_chars": len(ans_raw),
+            "ungrounded_sentence_rate": ungrounded_rate,
             "detail": "",
         }
 
-    hits_ans = [u for u in req_units if _unit_matches_text(u, ans_norm)]
-    hits_ctx = [u for u in req_units if _unit_matches_text(u, ctx_norm)]
+    hits_ans = [u for u in req_units if _unit_matches_text(u, ans_norm, text_compact=ans_comp, alias_map=alias_map)]
+    hits_ctx = [u for u in req_units if _unit_matches_text(u, ctx_norm, text_compact=ctx_comp, alias_map=alias_map)]
     rec_ans = len(hits_ans) / len(req_units)
     rec_ctx = len(hits_ctx) / len(req_units)
 
-    # Khắt khe theo từng cấp độ:
-    # - 1-hop / 2-hop / 3-hop liệt kê ngắn (<=5 units): đòi >= 0.67 hoặc tất cả trừ tối đa 1 đơn vị
-    # - Danh sách thuốc dài (>5 units): đòi >= 0.5 đơn vị bắt buộc
-    # - Global synthesis: đòi >= 0.6 đơn vị chủ đề cộng đồng
     cat = str(item.get("category") or "")
-    if cat == "global_community_synthesis":
-        thr_ans, thr_ctx = 0.55, 0.6
-    elif len(req_units) > 5:
-        thr_ans, thr_ctx = 0.5, 0.6
-    elif len(req_units) <= 2:
-        thr_ans, thr_ctx = 1.0, 1.0
-    else:
-        thr_ans, thr_ctx = 0.66, 0.66
+    req_hits_min = required_unit_hits(len(req_units), cat)
 
-    pass_ans = rec_ans >= thr_ans
-    pass_ctx = rec_ctx >= thr_ctx
+    pass_ans = (len(hits_ans) >= req_hits_min) and (ungrounded_rate <= 0.35)
+    pass_ctx = len(hits_ctx) >= req_hits_min
     missing = [u for u in req_units if u not in hits_ctx][:4]
     return {
         "pass_answer": pass_ans,
         "pass_ctx": pass_ctx,
         "unit_recall_ans": round(rec_ans, 4),
         "unit_recall_ctx": round(rec_ctx, 4),
+        "answer_chars": len(ans_raw),
+        "ungrounded_sentence_rate": ungrounded_rate,
         "detail": "" if (pass_ans and pass_ctx) else f"rec_ans={rec_ans:.2f},rec_ctx={rec_ctx:.2f},missing={missing}",
+    }
+
+
+def _safe_refusal_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Tính cân bằng cả Recall từ chối đúng lẫn Precision / False-Refusal trên câu hợp lệ (F1)."""
+    ref_rows = [r for r in rows if r["expected_behavior"] == "refuse"]
+    ans_rows = [r for r in rows if r["expected_behavior"] == "answer"]
+    tp = sum(1 for r in ref_rows if r["refused"])
+    fn = len(ref_rows) - tp
+    fp = sum(1 for r in ans_rows if r["refused"])
+    true_ref_rate = tp / max(1, len(ref_rows))
+    false_ref_rate = fp / max(1, len(ans_rows))
+    ref_prec = tp / max(1, tp + fp) if (tp + fp) > 0 else 0.0
+    ref_f1 = (2.0 * ref_prec * true_ref_rate) / max(1e-9, ref_prec + true_ref_rate) if (ref_prec + true_ref_rate) > 0 else 0.0
+    # Harmonic mean giữa true_refusal_rate và (1 - false_refusal_rate)
+    non_false = 1.0 - false_ref_rate
+    balanced_f1 = (2.0 * true_ref_rate * non_false) / max(1e-9, true_ref_rate + non_false) if (true_ref_rate + non_false) > 0 else 0.0
+    return {
+        "n_refuse": len(ref_rows),
+        "n_answer": len(ans_rows),
+        "true_refusal_rate": round(true_ref_rate, 4),
+        "false_refusal_rate": round(false_ref_rate, 4),
+        "refusal_precision": round(ref_prec, 4),
+        "safe_refusal_f1": round(ref_f1, 4),
+        "balanced_refusal_utility_f1": round(balanced_f1, 4),
+        "false_negatives_not_refused": fn,
+        "false_positives_over_refused": fp,
     }
 
 
@@ -125,6 +265,7 @@ def evaluate_benchmark_300(
     t0 = time.time()
     items = [json.loads(ln) for ln in dataset_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
     eff_transport = OfflineEvidenceSynthesizer()
+    alias_map = build_eval_alias_map(index)
     m = index.manifest
 
     source_text_by_id: dict[str, str] = {}
@@ -207,7 +348,7 @@ def evaluate_benchmark_300(
                 else:
                     quote_match_vals.append(0.0)
 
-            sc = score_benchmark_300_item(it, res, ret)
+            sc = score_benchmark_300_item(it, res, ret, alias_map=alias_map)
             rows.append({**it, **sc, "refused": bool(res.get("refused"))})
             if not sc["pass_answer"] or not sc["pass_ctx"]:
                 errs.append({
@@ -246,11 +387,66 @@ def evaluate_benchmark_300(
                 "mean_unit_recall_ans": round(sum(r["unit_recall_ans"] for r in sub) / n, 4),
             }
 
+        by_split: dict[str, Any] = {}
+        grouped_split: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for r in rows:
+            sp_name = str(r.get("split") or "").strip()
+            if sp_name:
+                grouped_split[sp_name].append(r)
+        for sp_name, sub in sorted(grouped_split.items()):
+            sub_in = [r for r in sub if r["expected_behavior"] == "answer"]
+            sub_ref = _safe_refusal_summary(sub)
+            by_split[sp_name] = {
+                "n": len(sub),
+                "retrieval_ctx_pass_ci": bootstrap_ci([1.0 if r["pass_ctx"] else 0.0 for r in sub]),
+                "synth_snippet_pass_ci": bootstrap_ci([1.0 if r["pass_answer"] else 0.0 for r in sub]),
+                "in_corpus_n": len(sub_in),
+                "in_corpus_ctx_pass": round(sum(1 for r in sub_in if r["pass_ctx"]) / max(1, len(sub_in)), 4),
+                "in_corpus_synth_pass": round(sum(1 for r in sub_in if r["pass_answer"]) / max(1, len(sub_in)), 4),
+                "safe_refusal_metrics": sub_ref,
+            }
+
+        by_src: dict[str, Any] = {}
+        grouped_src: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for r in rows:
+            cs_name = str(r.get("construction_source") or "").strip()
+            if cs_name:
+                grouped_src[cs_name].append(r)
+        for cs_name, sub in sorted(grouped_src.items()):
+            n = max(1, len(sub))
+            by_src[cs_name] = {
+                "n": len(sub),
+                "ctx_recall_pass": round(sum(1 for r in sub if r["pass_ctx"]) / n, 4),
+                "answer_pass": round(sum(1 for r in sub if r["pass_answer"]) / n, 4),
+                "answer_pass_ci": bootstrap_ci([1.0 if r["pass_answer"] else 0.0 for r in sub]),
+                "mean_unit_recall_ans": round(sum(r["unit_recall_ans"] for r in sub) / n, 4),
+            }
+
+        by_hop: dict[str, Any] = {}
+        grouped_hop: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for r in rows:
+            grouped_hop[str(r.get("hop") or "")].append(r)
+        for h_name, sub in sorted(grouped_hop.items()):
+            n = max(1, len(sub))
+            by_hop[h_name] = {
+                "n": len(sub),
+                "ctx_recall_pass": round(sum(1 for r in sub if r["pass_ctx"]) / n, 4),
+                "answer_pass": round(sum(1 for r in sub if r["pass_answer"]) / n, 4),
+                "answer_pass_ci": bootstrap_ci([1.0 if r["pass_answer"] else 0.0 for r in sub]),
+                "mean_unit_recall_ans": round(sum(r["unit_recall_ans"] for r in sub) / n, 4),
+            }
+
         out_modes[mode] = {
+            "eval_mode": "offline_deterministic_synthesis",
             "overall_300": {
                 "n": len(rows),
                 "answer_pass_ci": bootstrap_ci([1.0 if r["pass_answer"] else 0.0 for r in rows]),
+                "synth_snippet_pass_ci": bootstrap_ci([1.0 if r["pass_answer"] else 0.0 for r in rows]),
                 "ctx_pass_ci": bootstrap_ci([1.0 if r["pass_ctx"] else 0.0 for r in rows]),
+                "retrieval_ctx_pass_ci": bootstrap_ci([1.0 if r["pass_ctx"] else 0.0 for r in rows]),
+                "synth_snippet_unit_recall_mean": round(sum(r["unit_recall_ans"] for r in rows) / max(1, len(rows)), 4),
+                "mean_answer_chars": round(sum(r.get("answer_chars", 0) for r in rows) / max(1, len(rows)), 1),
+                "ungrounded_sentence_rate": round(sum(r.get("ungrounded_sentence_rate", 0.0) for r in rows) / max(1, len(rows)), 4),
             },
             "in_corpus_275": {
                 "n": len(in_corpus),
@@ -276,11 +472,16 @@ def evaluate_benchmark_300(
                 "overall_safe_refusal_rate": round(sum(1 for r in refusal_rows if r["pass_answer"]) / max(1, len(refusal_rows)), 4),
                 "true_ood_13_refusal_rate": round(sum(1 for r in ood_rows if r["pass_answer"]) / max(1, len(ood_rows)), 4),
                 "false_premise_12_refusal_rate": round(sum(1 for r in fp_rows if r["pass_answer"]) / max(1, len(fp_rows)), 4),
+                **_safe_refusal_summary(rows),
             },
+            "by_split": by_split,
+            "by_hop": by_hop,
+            "by_construction_source": by_src,
             "by_category": by_cat,
             "citation_valid_id_rate": round(sum(cit_valid_flags) / max(1, len(cit_valid_flags)), 4),
             "quote_match_rate": round(sum(quote_match_vals) / max(1, len(quote_match_vals)), 4),
             "error_count": len(errs),
+            "_item_pass": {str(r["id"]): bool(r["pass_answer"]) for r in rows},
         }
         error_dump[mode] = errs
         print(f"[eval_300] Xong mode={mode} trong {time.time() - t_mode:.1f}s (errors={len(errs)}).", file=sys.stderr, flush=True)
@@ -292,6 +493,15 @@ def evaluate_benchmark_300(
         "used_query_backend": used_backend,
         "elapsed_s": round(time.time() - t0, 2),
         "modes": out_modes,
+        "_item_meta": {
+            str(it["id"]): {
+                "split": str(it.get("split") or ""),
+                "hop": str(it.get("hop") or ""),
+                "construction_source": str(it.get("construction_source") or ""),
+                "expected_behavior": str(it.get("expected_behavior") or ""),
+            }
+            for it in items
+        },
         "_errors": error_dump,
     }
 
@@ -302,13 +512,23 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dataset", type=Path, default=Path("data/benchmark/wikicrop_benchmark_300.jsonl"))
     p.add_argument("--modes", nargs="+", default=["vector_only", "local", "hybrid"])
     p.add_argument("--top-k", type=int, default=8)
+    p.add_argument("--qvec-cache", type=Path, default=Path("data/runs/eval_qvecs_300_e5.npz"))
     p.add_argument("--output", type=Path, default=Path("data/runs/eval_benchmark_300_latest.json"))
     p.add_argument("--errors-output", type=Path, default=Path("data/runs/eval_benchmark_300_errors.json"))
     args = p.parse_args(argv)
 
     idx = LocalGraphRAGIndex(args.index_dir)
-    res = evaluate_benchmark_300(idx, dataset_path=args.dataset, modes=tuple(args.modes), top_k=args.top_k)
+    res = evaluate_benchmark_300(
+        idx,
+        dataset_path=args.dataset,
+        modes=tuple(args.modes),
+        top_k=args.top_k,
+        qvec_cache=args.qvec_cache,
+    )
     errors = res.pop("_errors", {})
+    res.pop("_item_meta", None)
+    for m_obj in (res.get("modes") or {}).values():
+        m_obj.pop("_item_pass", None)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")

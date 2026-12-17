@@ -1,0 +1,84 @@
+{
+  "gold_path": "data\\gold_set\\gold_triples_draft.jsonl",
+  "total_gold_blocks": 108,
+  "human_verified_blocks": 0,
+  "unverified_blocks": 108,
+  "official_kc1_verdict": "UNVERIFIED_DRAFT_ONLY",
+  "kc1_passed": false,
+  "kc1_thresholds": {
+    "min_precision": 0.85,
+    "min_recall": 0.8
+  },
+  "iaa": {
+    "status": "PENDING_HUMAN_IAA",
+    "primary_metric": "positive_specific_agreement_f1",
+    "positive_specific_agreement_f1": null,
+    "kappa": null,
+    "kappa_note": "Chưa có dữ liệu gán nhãn kép từ 2 người chấm; khi có sẽ dùng positive_specific_agreement_f1 làm chỉ số chính."
+  },
+  "metrics_note": "Cảnh báo: Chưa đủ HUMAN_VERIFIED, số liệu chỉ là kiểm tra tự khớp với candidate draft.",
+  "prf1": {
+    "num_records": 108,
+    "by_category": {
+      "entities": {
+        "tp": 2466,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "trait_observations": {
+        "tp": 1543,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "pesticide_guidances": {
+        "tp": 28,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "cultivation_steps": {
+        "tp": 338,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "direct_relations": {
+        "tp": 1998,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    },
+    "micro": {
+      "tp": 6373,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "record_f1_bootstrap_ci": {
+      "mean": 0.9907,
+      "ci_low": 0.9722,
+      "ci_high": 1.0,
+      "n": 108
+    }
+  },
+  "human_review_workbook": {
+    "out_xlsx": "document\\Wikicrop_KC1_Gold_Human_Review.xlsx",
+    "gold_rows": 108,
+    "iaa_rows": 43
+  }
+}

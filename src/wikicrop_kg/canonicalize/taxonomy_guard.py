@@ -136,6 +136,94 @@ def _normalize_binomial(raw: str, default_genus: str = "") -> str:
     return ""
 
 
+_CLADE_NAMES: frozenset[str] = frozenset({
+    "plantae",
+    "angiospermae",
+    "angiosperms",
+    "magnoliophyta",
+    "eudicots",
+    "monocots",
+    "commelinids",
+    "rosids",
+    "fabids",
+    "malvids",
+    "asterids",
+    "lamiids",
+    "campanulids",
+    "tracheophyta",
+    "spermatophyta",
+})
+
+_NON_STANDARD_SUBRANK_NAMES: frozenset[str] = frozenset({
+    "cajaninae",
+    "phaseolinae",
+    "ricininae",
+    "calycinae",
+    "ceratotropis",
+})
+
+_CONSERVED_FAMILY_MAP: dict[str, str] = {
+    "gramineae": "Poaceae",
+    "leguminosae": "Fabaceae",
+    "cruciferae": "Brassicaceae",
+    "compositae": "Asteraceae",
+    "umbelliferae": "Apiaceae",
+    "labiatae": "Lamiaceae",
+    "palmae": "Arecaceae",
+    "guttiferae": "Clusiaceae",
+}
+
+
+def normalize_taxon_rank_and_name(
+    rank: str,
+    raw_name: str,
+    *,
+    default_genus: str = "",
+) -> tuple[str, str] | None:
+    """Chuẩn hóa cặp (rank, name) cho PhanLoaiSinhHoc theo ICNafp, lọc clade và ép hậu tố bậc."""
+    clean = re.sub(r"\s+", " ", (raw_name or "").strip())
+    if not clean or _NON_ASCII_RE.search(clean.replace("×", " ")):
+        return None
+    low = clean.lower().strip(".,;:")
+    if low in _CLADE_NAMES or low in _NON_STANDARD_SUBRANK_NAMES:
+        return None
+    if low.endswith("inae") and len(clean.split()) == 1:
+        # Hậu tố -inae theo ICNafp là phân tông (subtribe), không thuộc 5 bậc chuẩn Gioi->Bo->Ho->Chi->Loai
+        return None
+    if low in _CONSERVED_FAMILY_MAP:
+        return ("Ho", _CONSERVED_FAMILY_MAP[low])
+
+    rk = (rank or "").strip().lower()
+    if low.endswith("ales") and len(clean.split()) == 1:
+        return ("Bo", clean.capitalize())
+    if low.endswith("aceae") and len(clean.split()) == 1:
+        return ("Ho", clean.capitalize())
+    if low.endswith("eae") and len(clean.split()) == 1:
+        # Hậu tố -eae không thuộc conserved family thường là tông/bộ lạc (vd Andropogoneae), không ép làm Bo/Chi/Ho
+        return None
+
+    norm_bin = _normalize_binomial(clean, default_genus=default_genus)
+    if rk in {"loai", "species"}:
+        if norm_bin and " " in norm_bin:
+            return ("Loai", norm_bin)
+        if norm_bin and " " not in norm_bin and re.fullmatch(r"[A-Z][a-z]{2,24}", norm_bin):
+            return ("Chi", norm_bin)
+        return None
+    if rk in {"chi", "genus"}:
+        if norm_bin and " " in norm_bin:
+            return ("Loai", norm_bin)
+        tok = clean.split()[0].strip(".,;:")
+        if re.fullmatch(r"[A-Z][a-z]{2,24}", tok):
+            return ("Chi", tok)
+        return None
+    if rk in {"bo", "ho"}:
+        tok = clean.split()[0].strip(".,;:")
+        if re.fullmatch(r"[A-Z][a-z]{2,32}", tok):
+            return ("Bo" if rk == "bo" else "Ho", tok)
+        return None
+    return None
+
+
 @dataclass
 class TaxonomyAssessment:
     """Kết quả thẩm định phân loại học phi-whitelist cho 1 trang WikiCrop."""
@@ -400,34 +488,60 @@ def assess_page_taxonomy(
         or inf.get("TenKhoaHoc", "").strip()
     )
 
-    # Luật hình thái học danh pháp quốc tế (ICNafp): Họ tận cùng '-aceae', Bộ tận cùng '-ales'.
-    if bo.lower().endswith("aceae"):
+    from wikicrop_kg.canonicalize.curation_rules import load_curation_v54
+
+    cur = load_curation_v54()
+    tax_override = (cur.get("crop_taxon_overrides") or {}).get(norm_vi_key(title))
+    if tax_override:
+        bo = tax_override.get("bo", bo)
+        ho = tax_override.get("ho", ho)
+        chi = tax_override.get("chi", chi)
+        loai = tax_override.get("loai", loai)
+        auto_fixes.append({
+            "tier": "tier1_auto",
+            "rule": "curated_taxon_override_v53",
+            "page_id": pid,
+            "after": {"Bo": bo, "Ho": ho, "Chi": chi, "TenLoai": loai},
+        })
+
+    # Chuẩn hóa bậc Bo/Ho theo ICNafp trước khi tạo taxonomy_nodes
+    norm_bo = normalize_taxon_rank_and_name("Bo", bo) if bo else None
+    norm_ho = normalize_taxon_rank_and_name("Ho", ho) if ho else None
+    norm_chi = normalize_taxon_rank_and_name("Chi", chi) if chi else None
+    if bo and norm_bo and norm_bo[0] == "Ho":
+        # Trường hợp infobox ghi Bo='Poaceae' -> chuyển sang Ho='Poaceae', thử suy Bộ từ family_to_order_map
+        inferred_bo = ""
         kp_candidates = [
             (inf.get(k) or "").strip()
             for k in ("KhongPhanLoai2", "KhongPhanLoai1", "KhongPhanLoai3")
         ]
         inferred_bo = next((c for c in kp_candidates if c.lower().endswith("ales")), "")
         if not inferred_bo and family_to_order_map:
-            inferred_bo = family_to_order_map.get(bo.lower(), "")
-        if inferred_bo:
-            auto_fixes.append({
-                "tier": "tier1_auto",
-                "rule": "bo_family_suffix_mismatch",
-                "page_id": pid,
-                "before": {"Bo": bo, "Ho": ho},
-                "after": {"Bo": inferred_bo, "Ho": ho or bo},
-            })
-            if not ho:
-                ho = bo
-            bo = inferred_bo
-        else:
-            findings.append({
-                "tier": "tier2_clustered",
-                "code": "BO_USES_FAMILY_SUFFIX",
-                "page_id": pid,
-                "title": title,
-                "message": f"Trường Bộ (Bo='{bo}') dùng hậu tố họ '-aceae' nhưng không rõ Bộ chuẩn.",
-            })
+            inferred_bo = family_to_order_map.get(norm_bo[1].lower(), "") or family_to_order_map.get(bo.lower(), "")
+        auto_fixes.append({
+            "tier": "tier1_auto",
+            "rule": "bo_family_suffix_mismatch",
+            "page_id": pid,
+            "before": {"Bo": bo, "Ho": ho},
+            "after": {"Bo": inferred_bo, "Ho": norm_ho[1] if norm_ho and norm_ho[0] == "Ho" else norm_bo[1]},
+        })
+        if not norm_ho:
+            norm_ho = ("Ho", norm_bo[1])
+        bo = inferred_bo
+    elif norm_bo and norm_bo[0] == "Bo":
+        bo = norm_bo[1]
+    elif bo:
+        bo = ""
+
+    if norm_ho and norm_ho[0] == "Ho":
+        ho = norm_ho[1]
+    elif ho and not norm_ho:
+        ho = ""
+
+    if norm_chi and norm_chi[0] == "Chi":
+        chi = norm_chi[1]
+    elif chi and not norm_chi:
+        chi = ""
 
     species_candidates: list[str] = []
     if loai:
@@ -558,8 +672,13 @@ def assess_page_taxonomy(
             crop_alias_pool.update(extract_name_variants(ten_cay_inf))
     crop_alias_pool.discard(canon_crop_ten)
 
-    # Gom biến thể tên gọi cấp Giống (lọc TenCayTrong trùng cây cha và kiểm TenGiong lệch tiêu đề)
+    # Gom biến thể tên gọi cấp Giống (lọc TenCayTrong trùng cây cha, kiểm TenGiong lệch tiêu đề, và chặn alias trang cách ly)
     variety_alias_pool: set[str] = set()
+    is_quarantined_page = pid in (cur.get("quarantined_infobox_pages") or set()) or any(
+        f.get("code") in {"SOURCE_COPY_PASTE_MISMATCH", "INFOBOX_TITLE_MISMATCH", "INFOBOX_GENUS_SPECIES_MISMATCH"}
+        for f in findings
+    )
+    forbidden_q_aliases = (cur.get("quarantined_forbidden_aliases") or {}).get(pid, set())
     if is_variety:
         variety_alias_pool.update(extract_name_variants(title))
         parent_variants = set(extract_name_variants(raw_parent_crop)) | set(extract_name_variants(canon_crop_ten))
@@ -581,7 +700,7 @@ def assess_page_taxonomy(
             return False
 
         ten_cay_val = inf.get("TenCayTrong", "").strip()
-        if ten_cay_val and not _is_parent_crop_variant(ten_cay_val):
+        if not is_quarantined_page and ten_cay_val and not _is_parent_crop_variant(ten_cay_val):
             for var in extract_name_variants(ten_cay_val):
                 if not _is_parent_crop_variant(var):
                     variety_alias_pool.add(var)
@@ -591,9 +710,10 @@ def assess_page_taxonomy(
             title_toks = _distinctive_variety_tokens(title, parent_norms)
             giong_toks = _distinctive_variety_tokens(ten_giong_val, parent_norms)
             if title_toks and giong_toks and (title_toks & giong_toks):
-                for var in extract_name_variants(ten_giong_val):
-                    if not _is_parent_crop_variant(var):
-                        variety_alias_pool.add(var)
+                if not is_quarantined_page:
+                    for var in extract_name_variants(ten_giong_val):
+                        if not _is_parent_crop_variant(var):
+                            variety_alias_pool.add(var)
             else:
                 findings.append({
                     "tier": "tier3_blocking",
@@ -603,6 +723,8 @@ def assess_page_taxonomy(
                     "message": f"Infobox TenGiong='{ten_giong_val}' lệch hoàn toàn với tiêu đề trang giống '{title}'.",
                 })
         variety_alias_pool.discard(title)
+        if forbidden_q_aliases:
+            variety_alias_pool = {a for a in variety_alias_pool if norm_vi_key(a) not in forbidden_q_aliases}
 
     return TaxonomyAssessment(
         page_id=pid,

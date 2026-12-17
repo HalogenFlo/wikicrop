@@ -1,0 +1,87 @@
+{
+  "version": "wikicrop-waivers-v5.3",
+  "same_label_homonyms": [
+    {
+      "label": "PhanNhomGiong",
+      "ten": "robusta",
+      "reason": "Đồng âm sinh học hợp lệ giữa nhóm hình thái (race) 'robusta' của Kê nhỏ (Panicum sumatrense) và Barnyard millet (Echinochloa frumentacea)."
+    },
+    {
+      "label": "GiongCay",
+      "ten": "mít nghệ",
+      "reason": "Đồng âm giống được ghi nhận riêng trên hai loài khác nhau: Mít (Artocarpus heterophyllus) và Mít Tố Nữ (Artocarpus integer)."
+    },
+    {
+      "label": "GiongCay",
+      "ten": "mít thái",
+      "reason": "Đồng âm giống được ghi nhận riêng trên hai loài khác nhau: Mít (Artocarpus heterophyllus) và Mít Tố Nữ (Artocarpus integer)."
+    },
+    {
+      "label": "GiongCay",
+      "ten": "mận lý",
+      "reason": "Đồng âm tên gọi giữa giống Mận Lý trên trang Mận (Syzygium samarangense) và trang Mận Lý (Prunus salicina)."
+    }
+  ],
+  "tier3_waivers": [
+    {
+      "code": "SOURCE_COPY_PASTE_MISMATCH",
+      "page_id": 245,
+      "resolution": "quarantined_upstream_wiki_error",
+      "reason": "Trang wiki gốc pid=245 ('Mía VN08-270') chứa lỗi copy-paste infobox ROC27; đã gắn source_quarantined=true cho fact infobox và loại khỏi truy xuất."
+    },
+    {
+      "code": "INFOBOX_TITLE_MISMATCH",
+      "page_id": 245,
+      "resolution": "quarantined_upstream_wiki_error",
+      "reason": "Infobox TenGiong='ROC27' lệch với tiêu đề trang giống 'Mía VN08-270'; đã cách ly fact infobox."
+    },
+    {
+      "code": "SOURCE_COPY_PASTE_MISMATCH",
+      "page_id": 331,
+      "resolution": "quarantined_upstream_wiki_error",
+      "reason": "Trang wiki gốc pid=331 ('Chuối sáp') mang cờ lỗi copy-paste từ nguồn; đã gắn source_quarantined=true cho fact infobox."
+    },
+    {
+      "code": "INFOBOX_TITLE_MISMATCH",
+      "page_id": 331,
+      "resolution": "quarantined_upstream_wiki_error",
+      "reason": "Infobox TenGiong='Chuối Cau' lệch với tiêu đề 'Chuối sáp'; đã cách ly fact infobox."
+    },
+    {
+      "code": "INFOBOX_TITLE_MISMATCH",
+      "page_id": 382,
+      "resolution": "quarantined_upstream_wiki_error",
+      "reason": "Infobox TenGiong='Psidium' lệch với tiêu đề 'Ổi ruột đỏ'; đã cách ly fact infobox."
+    },
+    {
+      "code": "INFOBOX_GENUS_SPECIES_MISMATCH",
+      "page_id": 863,
+      "resolution": "quarantined_upstream_wiki_error",
+      "reason": "Trang 'Cải Camelina' có infobox Chi='Camelina' nhưng TenLoai='Brassica napus'; loài sai đã bị loại bởi taxonomy_guard và fact infobox được cách ly."
+    },
+    {
+      "code": "INFOBOX_GENUS_SPECIES_MISMATCH",
+      "page_id": 864,
+      "resolution": "quarantined_upstream_wiki_error",
+      "reason": "Trang 'Mù tạt trắng' có infobox Chi='Sinapis' nhưng TenLoai='Brassica juncea'; loài sai đã bị loại bởi taxonomy_guard và fact infobox được cách ly."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "page_id": 4,
+      "resolution": "quarantined_ocr_temp_suspect",
+      "reason": "Lỗi OCR nguồn wiki '0C' trong khối blk:4:007 đã được gắn ocr_temp_suspect=true và chặn hoàn toàn khỏi truy xuất GraphRAG."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "page_id": 7,
+      "resolution": "quarantined_ocr_temp_suspect",
+      "reason": "Lỗi OCR nguồn wiki '80C' trong khối blk:7:001 đã được gắn ocr_temp_suspect=true và chặn hoàn toàn khỏi truy xuất GraphRAG."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "page_id": 18,
+      "resolution": "quarantined_ocr_temp_suspect",
+      "reason": "Lỗi OCR nguồn wiki '10-150 C' trong khối blk:18:003 đã được gắn ocr_temp_suspect=true và chặn hoàn toàn khỏi truy xuất GraphRAG."
+    }
+  ]
+}
