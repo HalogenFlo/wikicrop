@@ -35,6 +35,8 @@ _GENERIC_MATERIALS = frozenset({
     "phan huu co",
     "phan huu co vi sinh",
     "son",
+    "dau nhot thai",
+    "dat bot",
 })
 _GENERIC_PESTS = frozenset({
     "sau",
@@ -53,6 +55,8 @@ _GENERIC_PESTS = frozenset({
     "vi khuan",
     "sau ray",
     "sau an la",
+    "benh hai la",
+    "co dai",
 })
 _VAGUE_AGRO_MATERIALS = frozenset({
     "thuoc",
@@ -75,6 +79,8 @@ _VAGUE_AGRO_MATERIALS = frozenset({
     "chat lan trai be mat",
     "nuoc rua chen",
     "son",
+    "dau nhot thai",
+    "dat bot",
 })
 
 
@@ -91,7 +97,10 @@ def is_vague_agro_material(term: str) -> bool:
     return bool(norm) and norm in _VAGUE_AGRO_MATERIALS
 
 
-_NON_MAT_BARE_GENERIC = frozenset({"phân", "nước", "đất", "cỏ", "lá", "cây", "hạt", "quả", "củ"})
+_NON_MAT_BARE_GENERIC = frozenset({
+    "phân", "nước", "đất", "cỏ", "lá", "cây", "hạt", "quả", "củ",
+    "dây gốc", "dây già", "chồi ngọn", "tầng sét", "bao phân",
+})
 _NON_MAT_NUM_RE = re.compile(r"^(?:trên|dưới|khoảng|từ|hơn)\s+\d", re.IGNORECASE)
 _NON_MAT_FUNC_START_RE = re.compile(
     r"^(?:cho|với|dưới|trên|trong|ngoài|được|bị|nhiều|ít|quá|thúc|các\s+loại)\b",

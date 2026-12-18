@@ -350,6 +350,7 @@ def export_graphrag_index(
             "chunk_kind": u["chunk_kind"],
             "heading_path": u["heading_path"],
             "clean_text": u["clean_text"],
+            "source_quarantined": bool(u.get("source_quarantined", False)),
         })
 
     # 2) Entities (Layer 1 + Layer 2)
@@ -395,10 +396,13 @@ def export_graphrag_index(
     fact_pests: dict[str, list[str]] = {}
     fact_materials: dict[str, list[str]] = {}
     fact_avoid_materials: dict[str, list[str]] = {}
+    fact_replaces: dict[str, list[str]] = {}
+    fact_baseline: dict[str, list[str]] = {}
     fact_concept_keys: dict[str, list[str]] = {}
     fact_evidence: dict[str, list[dict[str, str]]] = {}
     domain_rels: list[dict[str, Any]] = []
     comm_targets: dict[str, list[str]] = {}
+    comm_parent: dict[str, str] = {}
     prov_labels = {"TaiLieuNguon", "DoanVanBan", "TheLoaiWiki", "PhienChay"}
     non_rel_export_labels = prov_labels | {"QuanSatTinhTrang", "HuongDanDacTri", "BuocCanhTac", "CongDong"}
 
@@ -418,6 +422,10 @@ def export_graphrag_index(
             fact_materials.setdefault(sk, []).append(entity_name_by_key.get(dk, dk))
         elif rt == "TRANH_VAT_TU":
             fact_avoid_materials.setdefault(sk, []).append(entity_name_by_key.get(dk, dk))
+        elif rt == "THAY_THE_CHO" and sl == "BuocCanhTac" and dl == "BuocCanhTac":
+            fact_replaces.setdefault(sk, []).append(dk)
+        elif rt == "DOI_CHUNG_VOI" and sl == "QuanSatTinhTrang":
+            fact_baseline.setdefault(sk, []).append(entity_name_by_key.get(dk, dk))
         elif rt == "CHUNG_MINH_BOI":
             uid = str(dk)
             pid = int(uid.split(":")[1]) if uid.startswith("u:") and uid.split(":")[1].isdigit() else -1
@@ -438,6 +446,8 @@ def export_graphrag_index(
             tname = entity_name_by_key.get(dk, dk)
             if tname:
                 comm_targets.setdefault(sk, []).append(tname)
+        elif rt == "BAO_GOM" and sl == "CongDong" and dl == "CongDong":
+            comm_parent[dk] = sk
 
         if sl not in non_rel_export_labels and dl not in non_rel_export_labels and rt != "CHUNG_MINH_BOI":
             domain_rels.append({
@@ -476,6 +486,7 @@ def export_graphrag_index(
             "ocr_temp_suspect": bool(obs.get("ocr_temp_suspect", False)),
             "source_quarantined": bool(obs.get("source_quarantined", False)),
             "concept_keys": sorted(set(fact_concept_keys.get(fid, []))),
+            "baseline_subject_name": (fact_baseline[fid][0] if fact_baseline.get(fid) else None),
             "conflict_flag": bool(obs.get("conflict_flag", False)),
             "evidence": fact_evidence.get(fid, []),
         })
@@ -494,6 +505,7 @@ def export_graphrag_index(
             "generic_untargeted": bool(pg.get("generic_untargeted", False)),
             "source_quarantined": bool(pg.get("source_quarantined", False)),
             "concept_keys": sorted(set(fact_concept_keys.get(fid, []))),
+            "replaces_fact_id": (fact_replaces[fid][0] if fact_replaces.get(fid) else None),
             "evidence": fact_evidence.get(fid, []),
         })
     for step in bundle.cultivation_steps:
@@ -515,6 +527,7 @@ def export_graphrag_index(
             "ocr_temp_suspect": bool(step.get("ocr_temp_suspect", False)),
             "source_quarantined": bool(step.get("source_quarantined", False)),
             "concept_keys": sorted(set(fact_concept_keys.get(fid, []))),
+            "replaces_fact_id": (fact_replaces[fid][0] if fact_replaces.get(fid) else None),
             "evidence": fact_evidence.get(fid, []),
         })
 
@@ -538,6 +551,7 @@ def export_graphrag_index(
             "do_quan_trong": float(c.get("do_quan_trong", 0.0)),
             "member_count": int(c.get("member_count", 0)),
             "taxonomy_only": bool(c.get("taxonomy_only", False)),
+            "parent_community_key": c.get("parent_community_key") or comm_parent.get(ck),
             "target_entities": sorted(set(comm_targets.get(ck, []))),
         })
 
@@ -566,7 +580,7 @@ def export_graphrag_index(
     )
 
     manifest = {
-        "schema_version": "wikicrop-v5.4-graphrag",
+        "schema_version": getattr(bundle, "schema_version", "wikicrop-v5.4-graphrag"),
         "embedding_backend": embedding_backend,
         "embedding_model": embedding_model,
         "embedding_dim": int(actual_dim),
@@ -594,12 +608,16 @@ def _normalize_matrix(mat: np.ndarray) -> np.ndarray:
 _HIGH_PRIORITY_REL_TYPES = frozenset({
     "CO_XUAT_XU_TU",
     "THICH_NGHI_TAI",
+    "PHAT_SINH_TAI",
     "KE_NHIEM",
     "CHUA_HOAT_CHAT",
     "BI_HAI_BOI",
     "DUNG_DE",
     "KHANG",
+    "NHIEM",
+    "CHONG_CHIU",
     "THICH_HOP_VOI",
+    "CHIU_DUOC",
     "NHAY_CAM_VOI",
     "CO_NGUON_GOC_TU",
     "DUOC_CHON_TAO_BOI",
@@ -620,17 +638,32 @@ _SEMANTIC_REL_TYPES = _HIGH_PRIORITY_REL_TYPES | frozenset({
 
 _VI_COMPOUND_MASK_RE = re.compile(
     r"\b(?:"
-    r"điều\s+(?:kiện|trị|chỉnh|hòa|tiết|tra|khiển|chế|dưỡng|hành|lệ|khoản|phối|động|độ|này|đó)"
+    r"điều\s+(?:kiện|trị|chỉnh|hòa|hoà|tiết|tra|khiển|chế|dưỡng|hành|lệ|khoản|phối|động|độ|này|đó)"
+    r"|đào\s+(?:hố|rãnh|mương|đất|tạo|bới|xới)"
+    r"|(?:tiến|thực|lưu|ban|vận)\s+hành"
+    r"|tiêu\s+(?:chuẩn|diệt|thụ|hóa|hoá|thoát|nước)|(?:mục|chỉ)\s+tiêu|tưới\s+tiêu"
     r"|(?:biện|phương|giải)\s+pháp|pháp\s+(?:lý|luật)"
     r"|(?:tại|làm|như|vì|ra|cớ|ngôi)\s+sao"
     r"|cam\s+(?:kết|đoan)|màu\s+cam"
     r"|bầu\s+(?:dục|trời|không\s+khí|cử|đất|ươm)"
-    r"|đậu\s+(?:trái|quả|hoa)"
+    r"|đậu\s+(?:trái|quả|hoa|hạt)|tỷ\s+lệ\s+đậu"
+    r"|(?:cổ|trổ|trỗ|đầu)\s+bông|bông\s+(?:lúa|gạo|hoa|cờ)"
+    r"|trà\s+(?:lúa|sớm|muộn|chính\s+vụ|xuân|mùa)"
+    r"|nhãn\s+(?:hiệu|mác)"
+    r"|(?:công|kỹ)\s+nghệ"
+    r"|lạc\s+hậu|liên\s+lạc"
     r"|đơn\s+vị|vị\s+(?:trí|ngọt|chua)|(?:hương|mùi)\s+vị"
     r"|(?:công|tuyên|ban|phân)\s+bố|bố\s+(?:trí|mẹ|cục)|cán\s+bộ"
-    r"|nổi\s+tiếng|quốc\s+gia|địa\s+danh"
+    r"|chỉ\s+dẫn|danh\s+pháp|(?:lưu|chú|như)\s+ý|\bý\s+(?:nghĩa|kiến|tưởng|định)"
+    r"|(?:đầy|dư|vừa)\s+đủ|hồ\s+sơ|địa\s+(?:danh|lý|phương)"
+    r"|nổi\s+tiếng|quốc\s+gia"
     r")\b"
 )
+
+
+def mask_vi_compound_homonyms(text_norm: str) -> str:
+    """Che các từ ghép tiếng Việt dễ gây nhiễu từ đơn đồng âm với tên cây trồng (điều kiện -> Điều, đào hố -> Đào...)."""
+    return _VI_COMPOUND_MASK_RE.sub(" ", text_norm or "")
 _CASE_SENSITIVE_ABBREV_RE = re.compile(r"^(?:[A-Z]{1,4}|[A-Z][a-z])$")
 _GENERIC_1WORD_LABELS = frozenset({"DieuKienMoiTruong", "BoPhanCay", "GiaiDoanSinhTruong", "CongDungSanPham"})
 _PHASE_KEYWORDS: dict[str, set[str]] = {
@@ -791,10 +824,34 @@ def score_and_filter_facts(
         for u in top_units
         if u.get("unit_id") or u.get("chunk_id")
     }
-    pest_intent_tokens = {"thuốc", "hoạt", "chất", "trị", "phòng", "sâu", "bệnh", "phun", "rầy", "nhện", "nấm"}
+    pest_intent_tokens = {"thuốc", "trị", "phòng", "sâu", "bệnh", "phun", "rầy", "nhện", "nấm", "diệt"}
     avoid_intent_tokens = {"không", "tránh", "cấm", "hạn", "chế"}
-    has_pest_intent = bool(q_tok_set & pest_intent_tokens)
+    cultivation_intent_tokens = {
+        "kỹ", "thuật", "trồng", "canh", "tác", "chăm", "sóc", "bón",
+        "tưới", "mật", "độ", "khoảng", "cách", "tỉa", "tán", "gieo", "cấy",
+    }
+    soil_env_intent_tokens = {
+        "đất", "ph", "mặn", "phèn", "hữu", "cơ", "thủy", "cấp",
+        "nhiệt", "ẩm", "mưa", "khí", "hậu", "môi", "trường",
+    }
+    q_norm_sf = norm_vi_key(query or "")
+    has_pest_intent = bool(q_tok_set & pest_intent_tokens) or any(
+        p in q_norm_sf for p in ("hoạt chất", "vật tư", "bvtv", "bảo vệ thực vật")
+    )
     has_avoid_intent = bool(q_tok_set & avoid_intent_tokens)
+    has_cultivation_intent = bool(q_tok_set & cultivation_intent_tokens) or bool(wanted_phases)
+    has_soil_env_intent = bool(q_tok_set & soil_env_intent_tokens)
+    has_quality_intent = any(
+        p in q_norm_sf
+        for p in (
+            "chất lượng", "phẩm chất", "ngon", "thơm", "dẻo", "ngọt",
+            "hương vị", "vị cơm", "chất lượng cơm", "chất lượng gạo", "chất lượng quả",
+        )
+    )
+    has_yield_intent = any(
+        p in q_norm_sf
+        for p in ("năng suất", "sản lượng", "sai quả", "trái nhiều", "ra nhiều", "cho nhiều", "và nhiều", "thu hoạch nhiều")
+    )
 
     def _score_fact(fact: dict[str, Any]) -> tuple[float, str]:
         hay_parts = [
@@ -823,7 +880,13 @@ def score_and_filter_facts(
         type_boost = 0.0
         ftype = fact.get("fact_type")
         if ftype == "HuongDanDacTri":
-            pest_toks = set(_content_tokens(" ".join(fact.get("target_pests") or [])))
+            subj_toks = set(_content_tokens(str(fact.get("subject_name") or "")))
+            generic_pest_words = {"bệnh", "sâu", "hại", "trên", "cây", "rầy", "nấm", "bọ", "nhện"}
+            pest_toks = (
+                set(_content_tokens(" ".join(fact.get("target_pests") or [])))
+                - subj_toks
+                - generic_pest_words
+            )
             mat_toks = set(_content_tokens(" ".join(fact.get("materials") or [])))
             if q_tok_set & pest_toks:
                 type_boost += 1.4
@@ -831,14 +894,33 @@ def score_and_filter_facts(
                 type_boost += 1.2
             if has_pest_intent and not wanted_phases:
                 type_boost += 0.35
+            elif not has_pest_intent and not (q_tok_set & pest_toks) and not (q_tok_set & mat_toks):
+                type_boost -= 1.8
         elif ftype == "QuanSatTinhTrang":
-            trait_toks = set(_content_tokens(str(fact.get("trait_name") or "")))
+            trait_str = str(fact.get("trait_name") or "")
+            trait_toks = set(_content_tokens(trait_str))
             subj_toks = set(_content_tokens(str(fact.get("subject_name") or "")))
             trait_ov = len(q_tok_set & trait_toks)
             if trait_ov:
                 type_boost += 1.2 * (trait_ov / max(1, len(trait_toks))) + (0.6 if trait_toks <= q_tok_set else 0.0)
             if q_tok_set & subj_toks:
                 type_boost += 0.45
+            tf_str = str(fact.get("trait_family") or "")
+            trait_norm = norm_vi_key(trait_str)
+            if has_quality_intent and tf_str == "pham_chat_cam_quan":
+                if any(w in trait_norm for w in ("cứng cây", "cứng thân", "chống đổ")):
+                    type_boost += 0.4
+                else:
+                    type_boost += 1.6
+            if has_yield_intent and tf_str == "nang_suat":
+                type_boost += 1.6
+            if has_soil_env_intent or has_cultivation_intent:
+                if tf_str in {"dat_ph_do_man", "nhiet_do", "do_am_luong_mua", "mat_do_khoang_cach", "phan_bo_thich_nghi"}:
+                    type_boost += 1.3
+                elif not trait_ov and tf_str in {"hinh_dang_cau_truc", "mau_sac", "kich_thuoc_hinh_thai"}:
+                    type_boost -= 0.6
+            elif (has_quality_intent or has_yield_intent) and not trait_ov and tf_str in {"hinh_dang_cau_truc", "mau_sac", "kich_thuoc_hinh_thai"}:
+                type_boost -= 0.6
         elif ftype == "BuocCanhTac":
             avoid_list = fact.get("avoid_materials") or []
             avoid_toks = set(_content_tokens(" ".join(avoid_list)))
@@ -846,6 +928,8 @@ def score_and_filter_facts(
                 type_boost += 0.9
             if has_avoid_intent and avoid_list:
                 type_boost += 2.2
+            if has_cultivation_intent:
+                type_boost += 1.1
             phase = str(fact.get("phase") or "").strip()
             if phase and phase in wanted_phases:
                 type_boost += 2.4
@@ -1031,7 +1115,7 @@ def score_and_sort_relationships(
         rt = str(rel.get("rel_type") or "")
         if rt == "BAO_GOM" and sk.startswith("taxon:"):
             return ("TAX_BAO_GOM", sk)
-        if rt in {"BI_HAI_BOI", "KHANG", "THICH_NGHI_TAI", "DUOC_CHON_TAO_BOI", "THUOC_PHAN_LOAI"} and sk.startswith(("crop:", "variety:")):
+        if rt in {"BI_HAI_BOI", "KHANG", "CHONG_CHIU", "NHIEM", "THICH_NGHI_TAI", "PHAT_SINH_TAI", "DUOC_CHON_TAO_BOI", "THUOC_PHAN_LOAI"} and sk.startswith(("crop:", "variety:")):
             pck = parent_map[sk][0] if (sk.startswith("variety:") and parent_map.get(sk)) else sk
             return (rt, pck)
         return (rt, sk)
@@ -1120,9 +1204,9 @@ class LocalGraphRAGIndex:
             self.rels_by_key.setdefault(r["dst_key"], []).append(r)
             rt = r.get("rel_type")
             sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
-            if rt in {"CO_XUAT_XU_TU", "CO_NGUON_GOC_TU", "THICH_NGHI_TAI"}:
+            if rt in {"CO_XUAT_XU_TU", "CO_NGUON_GOC_TU", "THICH_NGHI_TAI", "PHAT_SINH_TAI"}:
                 self._origin_by_subject.setdefault(sk, []).append(r)
-                if rt in {"CO_XUAT_XU_TU", "THICH_NGHI_TAI"}:
+                if rt in {"CO_XUAT_XU_TU", "THICH_NGHI_TAI", "PHAT_SINH_TAI"}:
                     self._origin_links_by_loc.setdefault(dk, []).append(r)
             elif rt == "BI_HAI_BOI" and (r.get("dst_label") == "SauBenh" or dk.startswith("saubenh:")):
                 pn = norm_vi_key(str(r.get("dst_name") or ""))
@@ -1343,7 +1427,7 @@ class LocalGraphRAGIndex:
             or (has_explicit_crop_anchor and has_concept_bridge_anchor)
         )
         if has_crop_to_variety_intent:
-            variety_rel_types = {"BI_HAI_BOI", "KHANG", "THICH_NGHI_TAI", "DUOC_CHON_TAO_BOI", "CO_XUAT_XU_TU"}
+            variety_rel_types = {"BI_HAI_BOI", "KHANG", "CHONG_CHIU", "NHIEM", "THICH_NGHI_TAI", "PHAT_SINH_TAI", "DUOC_CHON_TAO_BOI", "CO_XUAT_XU_TU"}
             pure_list_boost = 1.4 if (
                 (q_tok_set & {"liệt", "kê"} or "những giống" in q_norm or "các giống" in q_norm)
                 and not (q_tok_set & {"sâu", "bệnh", "gây", "hại", "kháng", "thuốc"})

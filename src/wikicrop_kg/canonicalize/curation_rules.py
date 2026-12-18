@@ -12,6 +12,7 @@ from wikicrop_kg.core.json_utils import norm_vi_key
 _CURATION_DIR = Path(__file__).resolve().parents[3] / "data" / "curation"
 _DEFAULT_CURATION_V53_PATH = _CURATION_DIR / "kg_curation_v53.json"
 _DEFAULT_CURATION_V54_PATH = _CURATION_DIR / "kg_curation_v54.json"
+_DEFAULT_CURATION_V55_PATH = _CURATION_DIR / "kg_curation_v55.json"
 
 
 def _empty_curation() -> dict[str, Any]:
@@ -19,6 +20,8 @@ def _empty_curation() -> dict[str, Any]:
         "canonical_nhom_cay": [],
         "nhom_alias_to_canon": {},
         "crop_taxon_overrides": {},
+        "infobox_taxon_sanitization": {},
+        "crop_group_overrides": {},
         "crop_merge_by_source": {},
         "crop_reclassifications": {},
         "crop_english_to_vi": {},
@@ -75,10 +78,20 @@ def _load_curation_from_path(path_str: str) -> dict[str, Any]:
         if str(pid_k).isdigit():
             forbidden_aliases[int(pid_k)] = {norm_vi_key(str(v)) for v in (vals or []) if str(v).strip()}
 
+    infobox_sanitization: dict[int, dict[str, Any]] = {}
+    for pid_k, spec in (raw.get("infobox_taxon_sanitization") or {}).items():
+        if str(pid_k).isdigit() and isinstance(spec, dict):
+            infobox_sanitization[int(pid_k)] = dict(spec)
+
     return {
+        "version": str(raw.get("version") or ""),
         "canonical_nhom_cay": list(raw.get("canonical_nhom_cay") or []),
         "nhom_alias_to_canon": nhom_alias_to_canon,
         "crop_taxon_overrides": crop_taxon_overrides,
+        "infobox_taxon_sanitization": infobox_sanitization,
+        "crop_group_overrides": {
+            norm_vi_key(str(k)): str(v) for k, v in (raw.get("crop_group_overrides") or {}).items()
+        },
         "crop_merge_by_source": crop_merge_by_source,
         "crop_reclassifications": crop_reclass,
         "crop_english_to_vi": crop_en_to_vi,
@@ -108,5 +121,13 @@ def load_curation_v54(path_str: str | None = None) -> dict[str, Any]:
     """Đọc và chuẩn bị bảng tra cứu curation v5.4 từ JSON (fallback sang v5.3 nếu thiếu)."""
     path = Path(path_str) if path_str else (
         _DEFAULT_CURATION_V54_PATH if _DEFAULT_CURATION_V54_PATH.exists() else _DEFAULT_CURATION_V53_PATH
+    )
+    return _load_curation_from_path(str(path))
+
+
+def load_curation_v55(path_str: str | None = None) -> dict[str, Any]:
+    """Đọc và chuẩn bị bảng tra cứu curation v5.5 từ JSON (fallback sang v5.4 nếu thiếu)."""
+    path = Path(path_str) if path_str else (
+        _DEFAULT_CURATION_V55_PATH if _DEFAULT_CURATION_V55_PATH.exists() else _DEFAULT_CURATION_V54_PATH
     )
     return _load_curation_from_path(str(path))

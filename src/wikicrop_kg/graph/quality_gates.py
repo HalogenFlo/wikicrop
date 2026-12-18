@@ -111,6 +111,14 @@ def run_cypher_quality_gates(
             """
         ).single()["c"]
 
+        missing_evidence_offsets = sess.run(
+            """
+            MATCH (:DuKienNongHoc)-[r:CHUNG_MINH_BOI]->(:DoanVanBan)
+            WHERE r.char_start IS NULL OR r.char_end IS NULL OR r.char_end <= r.char_start
+            RETURN count(r) AS c
+            """
+        ).single()["c"]
+
         unsafe_pesticides = sess.run(
             """
             MATCH (p:HuongDanDacTri {generic_untargeted: false})
@@ -158,6 +166,7 @@ def run_cypher_quality_gates(
         "coverage_missing_pages": int(missing_pages),
         "missing_plantdb_varieties": int(missing_plantdb),
         "ungrounded_facts": int(ungrounded_facts),
+        "missing_evidence_offsets": int(missing_evidence_offsets),
         "unsafe_pesticide_guidances": int(unsafe_pesticides),
     }
     report["all_passed"] = (
@@ -169,6 +178,7 @@ def run_cypher_quality_gates(
         and report["coverage_missing_pages"] == 0
         and report["missing_plantdb_varieties"] == 0
         and report["ungrounded_facts"] == 0
+        and report["missing_evidence_offsets"] == 0
         and report["unsafe_pesticide_guidances"] == 0
     )
     return report
@@ -218,6 +228,7 @@ def evaluate_bundle_quality_gates(
     taxon_rank_violations = 0
     schema_violations = 0
     edges_without_quote_or_provenance = 0
+    missing_evidence_offsets = 0
     non_rel_labels = {
         "TaiLieuNguon",
         "DoanVanBan",
@@ -245,6 +256,9 @@ def evaluate_bundle_quality_gates(
 
         if rt == "CHUNG_MINH_BOI" and e["dst_label"] == "DoanVanBan":
             evidenced_facts.add(str(e["src_key"]))
+            cs_off, ce_off = props.get("char_start"), props.get("char_end")
+            if cs_off is None or ce_off is None or int(ce_off) <= int(cs_off):
+                missing_evidence_offsets += 1
         elif rt == "TAO_BOI" and e["dst_label"] == "PhienChay":
             prov_facts.add(str(e["src_key"]))
         elif rt == "DAC_TRI_CHO" and e["src_label"] == "HuongDanDacTri":
@@ -377,6 +391,7 @@ def evaluate_bundle_quality_gates(
         "taxa_with_multiple_parents": int(taxa_with_multiple_parents),
         "schema_violations": int(schema_violations),
         "edges_without_quote_or_provenance": int(edges_without_quote_or_provenance),
+        "missing_evidence_offsets": int(missing_evidence_offsets),
         "unwaived_tier3_blocking": int(unwaived_tier3),
     }
     report["all_passed"] = (
@@ -386,6 +401,7 @@ def evaluate_bundle_quality_gates(
         and report["coverage_missing_pages"] == 0
         and report["missing_plantdb_varieties"] == 0
         and report["ungrounded_facts"] == 0
+        and report["missing_evidence_offsets"] == 0
         and report["unsafe_active_pesticide_guidances"] == 0
         and report["taxon_rank_violations"] == 0
         and report["taxa_with_multiple_parents"] == 0

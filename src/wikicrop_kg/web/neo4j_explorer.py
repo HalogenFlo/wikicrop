@@ -1,0 +1,1259 @@
+"""Truy vấn Neo4j phục vụ làm giàu dẫn chứng tài liệu gốc, tra cứu thực thể và thống kê đồ thị."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from wikicrop_kg.core.json_utils import norm_vi_key
+from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
+
+_LUCENE_ESCAPE_RE = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
+_INTERNAL_REL_TYPES = frozenset({
+    "MO_TA_TRONG",
+    "TOM_TAT",
+    "CO_QUAN_SAT",
+    "CO_HUONG_DAN_DAC_TRI",
+    "CO_BUOC_CANH_TAC",
+    "CHUNG_MINH_BOI",
+    "CO_DOAN_VAN",
+    "TAO_BOI",
+    "DOAN_TIEP_THEO",
+})
+
+
+def format_fact_summary(fact: dict[str, Any]) -> str:
+    """Tạo chuỗi mô tả ngắn gọn, dễ đọc cho một dữ kiện đa ngôi."""
+    ftype = str(fact.get("fact_type") or "")
+    subj = str(fact.get("subject_name") or "").strip()
+    if ftype == "QuanSatTinhTrang":
+        trait = str(fact.get("trait_name") or "").strip()
+        rv = str(fact.get("raw_value") or "").strip()
+        ur = str(fact.get("unit_raw") or "").strip()
+        val = f"{rv} {ur}".strip() if (ur and ur.lower() not in rv.lower()) else rv
+        season = str(fact.get("season") or "").strip()
+        suffix = f" ({season})" if season else ""
+        if val:
+            head = f"{subj} — {trait}".strip(" —")
+            return f"{head}: {val}{suffix}".strip() if head else f"{val}{suffix}".strip()
+        fallback = str(fact.get("summary") or "").strip()
+        if not fallback:
+            for ev in fact.get("evidence") or []:
+                if isinstance(ev, dict) and str(ev.get("quote") or "").strip():
+                    fallback = str(ev["quote"]).strip()
+                    break
+        if not fallback:
+            return ""
+        if subj and not fallback.lower().startswith(subj.lower()):
+            return f"{subj} — {fallback}"
+        return fallback
+    if ftype == "HuongDanDacTri":
+        pests = ", ".join(str(x) for x in (fact.get("target_pests") or []) if x)
+        mats = ", ".join(str(x) for x in (fact.get("materials") or []) if x)
+        dosage = str(fact.get("dosage_text") or "").strip()
+        timing = str(fact.get("timing_text") or "").strip()
+        parts = [subj]
+        if pests:
+            parts.append(f"phòng trừ {pests}")
+        if mats:
+            parts.append(f"bằng {mats}")
+        if dosage:
+            parts.append(dosage)
+        if timing:
+            parts.append(f"({timing})")
+        return " ".join(p for p in parts if p).strip()
+    if ftype == "BuocCanhTac":
+        summ = str(fact.get("summary") or "").strip()
+        avoid = ", ".join(str(x) for x in (fact.get("avoid_materials") or []) if x)
+        extra = f" (tránh: {avoid})" if avoid else ""
+        return f"{subj} — {summ}{extra}".strip(" —")
+    return str(fact.get("summary") or fact.get("trait_name") or fact.get("fact_id") or "").strip()
+
+
+def _escape_lucene(text: str) -> str:
+    cleaned = re.sub(r"\s+", " ", (text or "")).strip()
+    if not cleaned:
+        return ""
+    tokens = [
+        _LUCENE_ESCAPE_RE.sub(r"\\\1", tok)
+        for tok in cleaned.split(" ")
+        if tok.upper() not in {"AND", "OR", "NOT"}
+    ]
+    return " ".join(t for t in tokens if t)
+
+
+class Neo4jExplorer:
+    """Lớp truy vấn trực tiếp Neo4j cho dẫn chứng tài liệu gốc và tra cứu thực thể."""
+
+    def __init__(self, driver: Any, database: str = "neo4j") -> None:
+        self.driver = driver
+        self.database = database
+
+    def health_and_stats(self) -> dict[str, Any]:
+        """Kiểm tra kết nối Neo4j và lấy thông tin tổng quan đồ thị."""
+        if self.driver is None:
+            return {
+                "status": "degraded",
+                "neo4j_connected": False,
+                "database": self.database,
+                "error": "Chưa khởi tạo kết nối Neo4j.",
+            }
+        try:
+            with self.driver.session(database=self.database) as sess:
+                sess.run("RETURN 1 AS ok").single()
+                run_row = sess.run(
+                    """
+                    MATCH (r:PhienChay)
+                    RETURN r.run_id AS run_id,
+                           r.schema_version AS schema_version,
+                           r.embedding_backend AS embedding_backend,
+                           r.embedding_model AS embedding_model,
+                           r.embedding_dim AS embedding_dim
+                    ORDER BY coalesce(r.loaded_at, 0) DESC
+                    LIMIT 1
+                    """
+                ).single()
+                stats_row = sess.run(
+                    """
+                    RETURN count { (n:TaiLieuNguon) } AS pages,
+                           count { (n:DoanVanBan) } AS text_units,
+                           count { (n:CayTrong) } AS crops,
+                           count { (n:GiongCay) } AS varieties,
+                           count { (n:DuKienNongHoc) } AS facts,
+                           count { (n:CongDong) } AS communities,
+                           count { ()-[r]->() } AS relationships
+                    """
+                ).single()
+            return {
+                "status": "ok",
+                "neo4j_connected": True,
+                "database": self.database,
+                "run_info": dict(run_row) if run_row else {},
+                "stats": dict(stats_row) if stats_row else {},
+            }
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            return {
+                "status": "degraded",
+                "neo4j_connected": False,
+                "database": self.database,
+                "error": str(exc),
+            }
+
+    def enrich_source_excerpts(
+        self,
+        citations: list[dict[str, Any]],
+        facts: list[dict[str, Any]],
+        text_units: list[dict[str, Any]],
+        *,
+        max_excerpts: int = 12,
+    ) -> list[dict[str, Any]]:
+        """Tổng hợp & làm giàu danh sách trích xuất tài liệu gốc từ :DoanVanBan trên Neo4j."""
+        ordered_ids: list[str] = []
+        meta_by_uid: dict[str, dict[str, Any]] = {}
+
+        def _ensure_entry(
+            uid: str,
+            origin: str,
+            *,
+            page_title: str = "",
+            quote: str = "",
+            fallback_text: str = "",
+            score: float | None = None,
+            fact_summary: str = "",
+        ) -> None:
+            if not uid:
+                return
+            entry = meta_by_uid.get(uid)
+            if entry is None:
+                entry = {
+                    "unit_id": uid,
+                    "page_id": None,
+                    "page_title": page_title,
+                    "section_path": "",
+                    "unit_index": None,
+                    "quotes": [],
+                    "full_text": fallback_text,
+                    "excerpt_origin": origin,
+                    "score": score,
+                    "related_facts": [],
+                }
+                meta_by_uid[uid] = entry
+                ordered_ids.append(uid)
+            else:
+                if page_title and not entry["page_title"]:
+                    entry["page_title"] = page_title
+                if fallback_text and not entry["full_text"]:
+                    entry["full_text"] = fallback_text
+                if score is not None and entry["score"] is None:
+                    entry["score"] = score
+            clean_q = (quote or "").strip()
+            if clean_q and clean_q not in entry["quotes"]:
+                entry["quotes"].append(clean_q)
+            clean_fs = (fact_summary or "").strip()
+            if clean_fs and clean_fs not in entry["related_facts"]:
+                entry["related_facts"].append(clean_fs)
+
+        # 1) Ưu tiên trích dẫn trực tiếp trong câu trả lời
+        for cit in citations or []:
+            uid = str(cit.get("source_id") or "").strip()
+            if not uid or uid.startswith(("comm:", "obs:", "step:", "pest:")):
+                continue
+            _ensure_entry(
+                uid,
+                "citation",
+                page_title=str(cit.get("page_title") or "").strip(),
+                quote=str(cit.get("quote") or "").strip(),
+            )
+
+        # 2) Chứng cứ từ các dữ kiện đa ngôi không bị cách ly
+        for f in facts or []:
+            if f.get("source_quarantined"):
+                continue
+            f_sum = format_fact_summary(f)
+            for ev in f.get("evidence") or []:
+                if not isinstance(ev, dict):
+                    continue
+                uid = str(ev.get("unit_id") or "").strip()
+                if not uid:
+                    continue
+                quotes_list = [str(ev.get("quote") or "").strip()]
+                for extra_q in ev.get("quotes") or []:
+                    qs = str(extra_q or "").strip()
+                    if qs and qs not in quotes_list:
+                        quotes_list.append(qs)
+                for q_item in quotes_list:
+                    _ensure_entry(
+                        uid,
+                        "fact_evidence",
+                        page_title=str(ev.get("page_title") or "").strip(),
+                        quote=q_item,
+                        fact_summary=f_sum,
+                    )
+
+        # 3) Các đoạn văn bản truy xuất liên quan từ vector/hybrid search
+        for u in text_units or []:
+            if u.get("source_quarantined"):
+                continue
+            uid = str(u.get("unit_id") or u.get("chunk_id") or "").strip()
+            if not uid:
+                continue
+            sc_raw = u.get("score")
+            sc_val = round(float(sc_raw), 4) if isinstance(sc_raw, (int, float)) else None
+            _ensure_entry(
+                uid,
+                "retrieved_passage",
+                page_title=str(u.get("page_title") or u.get("trang_nguon") or "").strip(),
+                fallback_text=str(u.get("clean_text") or u.get("noi_dung") or "").strip(),
+                score=sc_val,
+            )
+
+        target_ids = ordered_ids[:max_excerpts]
+        if not target_ids:
+            return []
+
+        if self.driver is not None:
+            try:
+                with self.driver.session(database=self.database) as sess:
+                    rows = sess.run(
+                        """
+                        MATCH (doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
+                        WHERE u.unit_id IN $unit_ids
+                          AND coalesce(doc.source_quarantined, false) = false
+                          AND coalesce(u.source_quarantined, false) = false
+                        RETURN u.unit_id AS unit_id,
+                               doc.page_id AS page_id,
+                               doc.title AS page_title,
+                               coalesce(u.heading_path, u.section_path, '') AS section_path,
+                               coalesce(u.order_index, 0) AS unit_index,
+                               u.clean_text AS clean_text
+                        """,
+                        unit_ids=target_ids,
+                    ).data()
+                for row in rows:
+                    uid = str(row.get("unit_id") or "")
+                    if uid in meta_by_uid:
+                        entry = meta_by_uid[uid]
+                        entry["page_id"] = row.get("page_id")
+                        entry["page_title"] = str(row.get("page_title") or entry["page_title"])
+                        entry["section_path"] = str(row.get("section_path") or "")
+                        entry["unit_index"] = row.get("unit_index")
+                        if row.get("clean_text"):
+                            entry["full_text"] = str(row["clean_text"])
+            except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                # Giữ nguyên fallback_text đã thu thập từ text_units nếu Neo4j lỗi tạm thời
+                pass
+
+        return [
+            meta_by_uid[uid]
+            for uid in target_ids
+            if meta_by_uid[uid]["full_text"] or meta_by_uid[uid]["quotes"]
+        ]
+
+    def get_document_passage(self, unit_id: str) -> dict[str, Any] | None:
+        """Lấy chi tiết một đoạn văn gốc trên Neo4j kèm đoạn liền trước và liền sau."""
+        if self.driver is None or not unit_id.strip():
+            return None
+        with self.driver.session(database=self.database) as sess:
+            row = sess.run(
+                """
+                MATCH (u:DoanVanBan {unit_id: $unit_id})<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                WHERE coalesce(doc.source_quarantined, false) = false
+                  AND coalesce(u.source_quarantined, false) = false
+                OPTIONAL MATCH (prev:DoanVanBan)-[:DOAN_TIEP_THEO]->(u)
+                OPTIONAL MATCH (u)-[:DOAN_TIEP_THEO]->(nxt:DoanVanBan)
+                RETURN u.unit_id AS unit_id,
+                       doc.page_id AS page_id,
+                       doc.title AS page_title,
+                       coalesce(u.heading_path, u.section_path, '') AS section_path,
+                       coalesce(u.order_index, 0) AS unit_index,
+                       u.clean_text AS clean_text,
+                       CASE
+                         WHEN prev IS NOT NULL THEN {
+                           unit_id: prev.unit_id,
+                           section_path: coalesce(prev.heading_path, prev.section_path, ''),
+                           clean_text: prev.clean_text
+                         }
+                         ELSE null
+                       END AS prev_unit,
+                       CASE
+                         WHEN nxt IS NOT NULL THEN {
+                           unit_id: nxt.unit_id,
+                           section_path: coalesce(nxt.heading_path, nxt.section_path, ''),
+                           clean_text: nxt.clean_text
+                         }
+                         ELSE null
+                       END AS next_unit
+                LIMIT 1
+                """,
+                unit_id=unit_id.strip(),
+            ).single()
+        return dict(row) if row else None
+
+    def search_entities(self, query: str, *, limit: int = 12) -> list[dict[str, Any]]:
+        """Tìm kiếm thực thể trên Neo4j qua Fulltext Index + CONTAINS kèm xếp hạng khớp chính xác cụm từ."""
+        if self.driver is None:
+            return []
+        q_clean = re.sub(r"\s+", " ", (query or "")).strip()
+        if not q_clean:
+            return []
+        lim = max(1, min(int(limit), 30))
+        ft_limit = max(lim * 4, 40)
+        rows_by_key: dict[str, dict[str, Any]] = {}
+        ft_q = _escape_lucene(q_clean)
+        with self.driver.session(database=self.database) as sess:
+            if ft_q:
+                try:
+                    ft_rows = sess.run(
+                        """
+                        CALL db.index.fulltext.queryNodes('wikicrop_vietnamese_ft', $search_text)
+                        YIELD node AS n, score
+                        WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
+                          AND coalesce(n.taxon_key, '') <> 'taxon:plantae'
+                        RETURN labels(n) AS nhan,
+                               coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
+                               n.ten AS ten_chinh,
+                               coalesce(n.cach_goi, []) AS cach_goi,
+                               coalesce(n.mo_ta, '') AS mo_ta,
+                               score AS match_score
+                        ORDER BY match_score DESC
+                        LIMIT $limit
+                        """,
+                        search_text=ft_q,
+                        limit=ft_limit,
+                    ).data()
+                    for r in ft_rows:
+                        ek = str(r.get("entity_key") or "").strip()
+                        if ek and ek not in rows_by_key:
+                            rows_by_key[ek] = r
+                except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                    pass
+
+            if len(q_clean) >= 2:
+                try:
+                    contains_rows = sess.run(
+                        """
+                        MATCH (n)
+                        WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
+                          AND coalesce(n.taxon_key, '') <> 'taxon:plantae'
+                          AND (
+                            toLower(coalesce(n.ten, '')) CONTAINS toLower($q)
+                            OR any(a IN coalesce(n.cach_goi, []) WHERE toLower(a) CONTAINS toLower($q))
+                          )
+                        RETURN labels(n) AS nhan,
+                               coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
+                               n.ten AS ten_chinh,
+                               coalesce(n.cach_goi, []) AS cach_goi,
+                               coalesce(n.mo_ta, '') AS mo_ta,
+                               2.0 AS match_score
+                        LIMIT 15
+                        """,
+                        q=q_clean,
+                    ).data()
+                    for r in contains_rows:
+                        ek = str(r.get("entity_key") or "").strip()
+                        if ek and ek not in rows_by_key:
+                            rows_by_key[ek] = r
+                except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                    pass
+
+        q_norm = norm_vi_key(q_clean)
+        q_toks = set(q_norm.split())
+        scored_out: list[tuple[float, int, str, dict[str, Any]]] = []
+        for ek, r in rows_by_key.items():
+            ten = str(r.get("ten_chinh") or ek)
+            aliases = list(r.get("cach_goi") or [])[:8]
+            bm25 = float(r.get("match_score") or 0.0)
+            best_bonus = 0.0
+            best_f1 = 0.0
+            for surf in [ten, *aliases]:
+                sn = norm_vi_key(str(surf or ""))
+                if not sn:
+                    continue
+                if sn == q_norm:
+                    best_bonus = max(best_bonus, 100.0)
+                elif re.search(rf"(?<!\w){re.escape(q_norm)}(?!\w)", sn):
+                    best_bonus = max(best_bonus, 50.0)
+                s_toks = set(sn.split())
+                if q_toks and s_toks:
+                    ov = len(q_toks & s_toks)
+                    if ov:
+                        f1 = 2.0 * ov / (len(q_toks) + len(s_toks))
+                        best_f1 = max(best_f1, f1)
+            combined = best_bonus + best_f1 * 20.0 + min(bm25, 15.0) * 0.3
+            labels = [lbl for lbl in (r.get("nhan") or []) if lbl not in {"ThucTheCayTrong", "KhaiNiemMien"}]
+            item = {
+                "entity_key": ek,
+                "label": labels[0] if labels else ((r.get("nhan") or ["ThucThe"])[0]),
+                "labels": r.get("nhan") or [],
+                "ten": ten,
+                "cach_goi": aliases,
+                "mo_ta": str(r.get("mo_ta") or ""),
+                "score": round(combined, 4),
+            }
+            scored_out.append((combined, len(ten), ek, item))
+
+        scored_out.sort(key=lambda tup: (-tup[0], tup[1], tup[2]))
+        return [tup[3] for tup in scored_out[:lim]]
+
+    def get_entity_detail(self, entity_key: str) -> dict[str, Any] | None:
+        """Lấy hồ sơ chi tiết thực thể, phân loại sinh học, quan hệ, dữ kiện và đoạn tài liệu gốc."""
+        if self.driver is None or not entity_key.strip():
+            return None
+        ek = entity_key.strip()
+        with self.driver.session(database=self.database) as sess:
+            node_row = sess.run(
+                """
+                MATCH (n)
+                WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
+                  AND coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
+                RETURN labels(n) AS labels,
+                       coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
+                       n.ten AS ten,
+                       coalesce(n.cach_goi, []) AS cach_goi,
+                       coalesce(n.mo_ta, '') AS mo_ta
+                LIMIT 1
+                """,
+                entity_key=ek,
+            ).single()
+            if not node_row:
+                return None
+
+            tax_rows = sess.run(
+                """
+                MATCH (n)
+                WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
+                  AND coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
+                OPTIONAL MATCH (n)<-[:BAO_GOM*0..1]-(:ThucTheCayTrong)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
+                WHERE t.taxon_key <> 'taxon:plantae'
+                RETURN DISTINCT t.taxon_key AS taxon_key, t.ten AS ten, coalesce(t.rank, '') AS rank
+                LIMIT 10
+                """,
+                entity_key=ek,
+            ).data()
+
+            rel_rows = sess.run(
+                """
+                MATCH (n:ThucTheCayTrong|KhaiNiemMien)-[r]->(m:ThucTheCayTrong|KhaiNiemMien)
+                WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
+                  AND NOT type(r) IN $internal_rels
+                  AND coalesce(r.source_quarantined, false) = false
+                  AND coalesce(m.taxon_key, '') <> 'taxon:plantae'
+                RETURN coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS src_key,
+                       n.ten AS src_name,
+                       labels(n) AS src_labels,
+                       type(r) AS rel_type,
+                       coalesce(m.crop_key, m.variety_key, m.concept_key, m.key, m.taxon_key) AS dst_key,
+                       m.ten AS dst_name,
+                       labels(m) AS dst_labels
+                LIMIT 25
+                UNION
+                MATCH (m:ThucTheCayTrong|KhaiNiemMien)-[r]->(n:ThucTheCayTrong|KhaiNiemMien)
+                WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
+                  AND NOT type(r) IN $internal_rels
+                  AND coalesce(r.source_quarantined, false) = false
+                  AND coalesce(m.taxon_key, '') <> 'taxon:plantae'
+                RETURN coalesce(m.crop_key, m.variety_key, m.concept_key, m.key, m.taxon_key) AS src_key,
+                       m.ten AS src_name,
+                       labels(m) AS src_labels,
+                       type(r) AS rel_type,
+                       coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS dst_key,
+                       n.ten AS dst_name,
+                       labels(n) AS dst_labels
+                LIMIT 25
+                """,
+                entity_key=ek,
+                internal_rels=sorted(_INTERNAL_REL_TYPES),
+            ).data()
+
+            obs_rows = sess.run(
+                """
+                MATCH (n)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
+                WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
+                  AND coalesce(q.ocr_temp_suspect, false) = false
+                  AND coalesce(q.source_quarantined, false) = false
+                OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                RETURN q.fact_id AS fact_id, 'QuanSatTinhTrang' AS fact_type,
+                       n.ten AS subject_name, t.ten AS trait_name,
+                       q.raw_value AS raw_value, q.unit_raw AS unit_raw,
+                       coalesce(q.season, '') AS season,
+                       coalesce(q.comparison_type, 'absolute') AS comparison_type,
+                       coalesce(q.trait_family, '') AS trait_family,
+                       collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}) AS evidence
+                LIMIT 20
+                """,
+                entity_key=ek,
+            ).data()
+
+            pest_rows = sess.run(
+                """
+                MATCH (n)-[:CO_HUONG_DAN_DAC_TRI]->(p:HuongDanDacTri)
+                WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
+                  AND coalesce(p.generic_untargeted, false) = false
+                  AND coalesce(p.source_quarantined, false) = false
+                OPTIONAL MATCH (p)-[:DAC_TRI_CHO]->(sb:SauBenh)
+                OPTIONAL MATCH (p)-[:SU_DUNG_VAT_TU]->(m:SanPhamVatTu|HoatChatDuongChat)
+                OPTIONAL MATCH (p)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                RETURN p.fact_id AS fact_id, 'HuongDanDacTri' AS fact_type,
+                       n.ten AS subject_name,
+                       collect(DISTINCT sb.ten) AS target_pests,
+                       collect(DISTINCT m.ten) AS materials,
+                       coalesce(p.dosage_text, '') AS dosage_text,
+                       coalesce(p.timing_text, '') AS timing_text,
+                       collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}) AS evidence
+                LIMIT 15
+                """,
+                entity_key=ek,
+            ).data()
+
+            step_rows = sess.run(
+                """
+                MATCH (n)-[:CO_BUOC_CANH_TAC]->(s:BuocCanhTac)
+                WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
+                  AND coalesce(s.ocr_temp_suspect, false) = false
+                  AND coalesce(s.source_quarantined, false) = false
+                OPTIONAL MATCH (s)-[:TRANH_VAT_TU]->(am:SanPhamVatTu|HoatChatDuongChat)
+                OPTIONAL MATCH (s)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                RETURN s.fact_id AS fact_id, 'BuocCanhTac' AS fact_type,
+                       n.ten AS subject_name,
+                       coalesce(s.summary, '') AS summary,
+                       collect(DISTINCT am.ten) AS avoid_materials,
+                       collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}) AS evidence
+                LIMIT 15
+                """,
+                entity_key=ek,
+            ).data()
+
+            doc_rows = sess.run(
+                """
+                MATCH (n)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
+                WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
+                  AND coalesce(doc.source_quarantined, false) = false
+                  AND coalesce(u.source_quarantined, false) = false
+                RETURN u.unit_id AS unit_id,
+                       doc.page_id AS page_id,
+                       doc.title AS page_title,
+                       coalesce(u.heading_path, u.section_path, '') AS section_path,
+                       u.clean_text AS clean_text
+                ORDER BY coalesce(u.order_index, 0) ASC
+                LIMIT 6
+                """,
+                entity_key=ek,
+            ).data()
+
+        facts_all = [*obs_rows, *pest_rows, *step_rows]
+        facts_formatted = [
+            {**f, "formatted": format_fact_summary(f)}
+            for f in facts_all
+            if f.get("fact_id")
+        ]
+        excerpts = self.enrich_source_excerpts(
+            citations=[],
+            facts=facts_all,
+            text_units=doc_rows,
+            max_excerpts=8,
+        )
+        labels_list = [
+            lbl for lbl in (node_row.get("labels") or [])
+            if lbl not in {"ThucTheCayTrong", "KhaiNiemMien"}
+        ]
+        return {
+            "entity": {
+                "entity_key": node_row["entity_key"],
+                "label": labels_list[0] if labels_list else ((node_row.get("labels") or ["ThucThe"])[0]),
+                "labels": node_row.get("labels") or [],
+                "ten": node_row.get("ten") or node_row["entity_key"],
+                "cach_goi": list(node_row.get("cach_goi") or []),
+                "mo_ta": str(node_row.get("mo_ta") or ""),
+            },
+            "taxonomy": [t for t in tax_rows if t.get("taxon_key")],
+            "relationships": rel_rows,
+            "facts": facts_formatted,
+            "source_excerpts": excerpts,
+        }
+
+    def get_crop_groups_overview(self, *, limit: int = 12) -> list[dict[str, Any]]:
+        """Tổng hợp các nhóm cây trồng chính (:NhomCay) kèm số cây trồng, giống và ví dụ tiêu biểu."""
+        if self.driver is None:
+            return []
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    """
+                    MATCH (g:NhomCay)
+                    OPTIONAL MATCH (g)-[:BAO_GOM]->(c:CayTrong)
+                    OPTIONAL MATCH (c)-[:BAO_GOM]->(v:GiongCay)
+                    RETURN g.key AS key,
+                           g.ten AS ten,
+                           count(DISTINCT c) AS crop_count,
+                           count(DISTINCT v) AS variety_count,
+                           collect(DISTINCT c.ten)[..6] AS sample_crops
+                    ORDER BY variety_count DESC, crop_count DESC, g.ten ASC
+                    LIMIT $raw_limit
+                    """,
+                    raw_limit=max(limit * 2, 24),
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+
+        deduped: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            ten = str(r.get("ten") or "").strip()
+            if not ten:
+                continue
+            nk = norm_vi_key(ten)
+            crop_cnt = int(r.get("crop_count") or 0)
+            var_cnt = int(r.get("variety_count") or 0)
+            samples = [str(s).strip() for s in (r.get("sample_crops") or []) if str(s or "").strip()]
+            item = {
+                "key": str(r.get("key") or ""),
+                "ten": ten,
+                "crop_count": crop_cnt,
+                "variety_count": var_cnt,
+                "sample_crops": samples[:5],
+            }
+            prev = deduped.get(nk)
+            if prev is None or (var_cnt * 100 + crop_cnt) > (prev["variety_count"] * 100 + prev["crop_count"]):
+                deduped[nk] = item
+
+        all_items = list(deduped.values())
+        non_empty = [it for it in all_items if it["crop_count"] > 0 or it["variety_count"] > 0]
+        selected = non_empty or all_items
+        selected.sort(key=lambda it: (-it["variety_count"], -it["crop_count"], it["ten"]))
+        return selected[:limit]
+
+    def find_query_entities(self, query: str, *, limit: int = 6) -> list[dict[str, Any]]:
+        """Tìm động các thực thể cây/giống/sâu bệnh/hoạt chất được nêu trực tiếp trong câu hỏi."""
+        if self.driver is None:
+            return []
+        qn = norm_vi_key(query or "")
+        if not qn:
+            return []
+        q_masked = mask_vi_compound_homonyms(qn)
+        stop_surfaces = {
+            "cây", "giống", "cây trồng", "nhóm cây", "sâu bệnh", "bệnh hại", "sâu hại",
+            "thuốc", "thuốc bvtv", "thuốc bảo vệ thực vật", "phân bón", "hoạt chất",
+            "dưỡng chất", "vật tư", "nấm bệnh", "chất lượng", "năng suất", "thời gian",
+        }
+        allowed_labels = {
+            "CayTrong", "GiongCay", "PhanNhomGiong", "SauBenh",
+            "HoatChatDuongChat", "SanPhamVatTu",
+        }
+        # Trích 1-gram và 2-gram đã che đồng âm để khớp thẳng CayTrong/GiongCay không bị TinhTrang lấn chỗ
+        raw_words = [w for w in re.findall(r"[^\W_]+(?:-[^\W_]+)*", q_masked, re.UNICODE) if len(w) >= 2]
+        cand_terms: list[str] = []
+        for idx, w in enumerate(raw_words):
+            if w not in stop_surfaces and w not in cand_terms:
+                cand_terms.append(w)
+            if idx + 1 < len(raw_words):
+                bi = f"{w} {raw_words[idx + 1]}"
+                if bi not in stop_surfaces and bi not in cand_terms:
+                    cand_terms.append(bi)
+            if idx + 2 < len(raw_words):
+                tri = f"{w} {raw_words[idx + 1]} {raw_words[idx + 2]}"
+                if tri not in stop_surfaces and tri not in cand_terms:
+                    cand_terms.append(tri)
+
+        rows_by_key: dict[str, dict[str, Any]] = {}
+        ft_q = _escape_lucene(re.sub(r"\s+", " ", query).strip())
+        try:
+            with self.driver.session(database=self.database) as sess:
+                if ft_q:
+                    try:
+                        ft_rows = sess.run(
+                            """
+                            CALL db.index.fulltext.queryNodes('wikicrop_vietnamese_ft', $search_text)
+                            YIELD node AS n, score
+                            WHERE (n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:HoatChatDuongChat OR n:SanPhamVatTu)
+                              AND coalesce(n.taxon_key, '') <> 'taxon:plantae'
+                            RETURN labels(n) AS nhan,
+                                   coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
+                                   n.ten AS ten_chinh,
+                                   coalesce(n.cach_goi, []) AS cach_goi,
+                                   coalesce(n.mo_ta, '') AS mo_ta,
+                                   score AS match_score
+                            ORDER BY match_score DESC
+                            LIMIT $limit
+                            """,
+                            search_text=ft_q,
+                            limit=36,
+                        ).data()
+                        for r in ft_rows:
+                            ek = str(r.get("entity_key") or "").strip()
+                            if ek and ek not in rows_by_key:
+                                rows_by_key[ek] = r
+                    except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                        pass
+
+                if cand_terms:
+                    try:
+                        exact_rows = sess.run(
+                            """
+                            MATCH (n)
+                            WHERE (n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:HoatChatDuongChat OR n:SanPhamVatTu)
+                              AND coalesce(n.taxon_key, '') <> 'taxon:plantae'
+                              AND (
+                                toLower(coalesce(n.ten, '')) IN $terms
+                                OR any(a IN coalesce(n.cach_goi, []) WHERE toLower(a) IN $terms)
+                              )
+                            RETURN labels(n) AS nhan,
+                                   coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
+                                   n.ten AS ten_chinh,
+                                   coalesce(n.cach_goi, []) AS cach_goi,
+                                   coalesce(n.mo_ta, '') AS mo_ta,
+                                   10.0 AS match_score
+                            LIMIT 24
+                            """,
+                            terms=cand_terms[:40],
+                        ).data()
+                        for r in exact_rows:
+                            ek = str(r.get("entity_key") or "").strip()
+                            if ek and ek not in rows_by_key:
+                                rows_by_key[ek] = r
+                    except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                        pass
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            rows_by_key = {}
+
+        if not rows_by_key:
+            candidates = self.search_entities(query, limit=max(limit * 4, 24))
+        else:
+            candidates = []
+            for ek, r in rows_by_key.items():
+                labels = [lbl for lbl in (r.get("nhan") or []) if lbl not in {"ThucTheCayTrong", "KhaiNiemMien"}]
+                candidates.append({
+                    "entity_key": ek,
+                    "label": labels[0] if labels else ((r.get("nhan") or ["ThucThe"])[0]),
+                    "labels": r.get("nhan") or [],
+                    "ten": str(r.get("ten_chinh") or ek),
+                    "cach_goi": list(r.get("cach_goi") or [])[:8],
+                    "mo_ta": str(r.get("mo_ta") or ""),
+                    "score": float(r.get("match_score") or 0.0),
+                })
+
+        matched: list[tuple[int, int, float, dict[str, Any]]] = []
+        seen_keys: set[str] = set()
+        for item in candidates:
+            ek = str(item.get("entity_key") or "").strip()
+            lbl = str(item.get("label") or "")
+            if not ek or ek in seen_keys or lbl not in allowed_labels:
+                continue
+            surfaces = [str(item.get("ten") or ""), *(str(a) for a in (item.get("cach_goi") or []))]
+            best_len = 0
+            for raw_s in surfaces:
+                sn = norm_vi_key(raw_s)
+                if len(sn) < 2 or sn in stop_surfaces:
+                    continue
+                hay = q_masked if len(sn.split()) == 1 else qn
+                if re.search(rf"(?<!\w){re.escape(sn)}(?!\w)", hay):
+                    best_len = max(best_len, len(sn))
+            if best_len > 0:
+                seen_keys.add(ek)
+                # Ưu tiên GiongCay/CayTrong trước SauBenh/SanPham khi cùng độ dài khớp
+                lbl_prio = 2 if lbl in {"GiongCay", "PhanNhomGiong"} else (1 if lbl == "CayTrong" else 0)
+                matched.append((best_len, lbl_prio, float(item.get("score") or 0.0), item))
+        matched.sort(key=lambda tup: (-tup[0], -tup[1], -tup[2], str(tup[3].get("entity_key") or "")))
+        return [tup[3] for tup in matched[:limit]]
+
+    def get_crop_varieties_by_traits(
+        self,
+        crop_keys: list[str],
+        trait_families: list[str],
+        *,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """Truy xuất trực tiếp các giống thuộc cây trồng theo nhóm tính trạng yêu cầu (năng suất, phẩm chất, ...)."""
+        keys = [str(k).strip() for k in (crop_keys or []) if str(k or "").strip()]
+        families = [str(tf).strip() for tf in (trait_families or []) if str(tf or "").strip()]
+        if self.driver is None or not keys or not families:
+            return []
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    """
+                    MATCH (c:CayTrong)-[:BAO_GOM*1..2]->(v:GiongCay)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
+                    WHERE coalesce(c.crop_key, c.key) IN $crop_keys
+                      AND coalesce(q.source_quarantined, false) = false
+                      AND coalesce(q.ocr_temp_suspect, false) = false
+                      AND q.trait_family IN $trait_families
+                    OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    WHERE coalesce(doc.source_quarantined, false) = false
+                      AND coalesce(u.source_quarantined, false) = false
+                    RETURN DISTINCT q.fact_id AS fact_id,
+                           'QuanSatTinhTrang' AS fact_type,
+                           coalesce(v.variety_key, v.key, '') AS subject_key,
+                           v.ten AS subject_name,
+                           c.ten AS crop_name,
+                           t.ten AS trait_name,
+                           coalesce(q.trait_family, '') AS trait_family,
+                           coalesce(q.raw_value, '') AS raw_value,
+                           coalesce(q.unit_raw, '') AS unit_raw,
+                           q.gia_tri_min AS gia_tri_min,
+                           q.gia_tri_max AS gia_tri_max,
+                           coalesce(q.canonical_unit, '') AS canonical_unit,
+                           coalesce(q.season, '') AS season,
+                           collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote} END) AS evidence
+                    LIMIT $limit
+                    """,
+                    crop_keys=keys[:6],
+                    trait_families=families[:8],
+                    limit=max(1, min(int(limit), 400)),
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            evs = [
+                ev for ev in (r.get("evidence") or [])
+                if isinstance(ev, dict) and str(ev.get("unit_id") or "").strip()
+            ]
+            out.append({
+                "fact_id": str(r.get("fact_id") or ""),
+                "fact_type": "QuanSatTinhTrang",
+                "subject_key": str(r.get("subject_key") or ""),
+                "subject_name": str(r.get("subject_name") or ""),
+                "crop_name": str(r.get("crop_name") or ""),
+                "trait_name": str(r.get("trait_name") or ""),
+                "trait_family": str(r.get("trait_family") or ""),
+                "raw_value": str(r.get("raw_value") or ""),
+                "unit_raw": str(r.get("unit_raw") or ""),
+                "gia_tri_min": r.get("gia_tri_min"),
+                "gia_tri_max": r.get("gia_tri_max"),
+                "canonical_unit": str(r.get("canonical_unit") or ""),
+                "season": str(r.get("season") or ""),
+                "evidence": evs,
+            })
+        return out
+
+    def get_taxonomy_for_entities(self, entity_keys: list[str]) -> list[dict[str, Any]]:
+        """Tra cứu chuỗi phân loại sinh học (Bộ/Họ/Chi/Loài) và nhóm cây trồng cho các thực thể đích."""
+        keys = [str(k).strip() for k in (entity_keys or []) if str(k or "").strip()]
+        if self.driver is None or not keys:
+            return []
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    """
+                    MATCH (n:ThucTheCayTrong)
+                    WHERE coalesce(n.crop_key, n.variety_key, n.key) IN $keys
+                    OPTIONAL MATCH (n)<-[:BAO_GOM*0..1]-(root:CayTrong|GiongCay)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
+                    WHERE t.taxon_key <> 'taxon:plantae'
+                    OPTIONAL MATCH (n)<-[:BAO_GOM*0..1]-(c_grp:CayTrong)<-[:BAO_GOM]-(g:NhomCay)
+                    RETURN coalesce(n.crop_key, n.variety_key, n.key) AS entity_key,
+                           n.ten AS subject_name,
+                           coalesce(root.ten, c_grp.ten, n.ten) AS crop_name,
+                           collect(DISTINCT {taxon_key: t.taxon_key, ten: t.ten, rank: coalesce(t.rank, '')}) AS taxa,
+                           collect(DISTINCT g.ten) AS crop_groups
+                    LIMIT 10
+                    """,
+                    keys=keys[:10],
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            taxa = [t for t in (r.get("taxa") or []) if isinstance(t, dict) and t.get("taxon_key")]
+            groups = [str(g).strip() for g in (r.get("crop_groups") or []) if str(g or "").strip()]
+            if taxa or groups:
+                out.append({
+                    "entity_key": str(r.get("entity_key") or ""),
+                    "subject_name": str(r.get("subject_name") or ""),
+                    "crop_name": str(r.get("crop_name") or ""),
+                    "taxa": taxa,
+                    "crop_groups": groups,
+                })
+        return out
+
+    def get_material_usage(self, material_keys: list[str]) -> list[dict[str, Any]]:
+        """Tra cứu sản phẩm chứa hoạt chất và hướng dẫn đặc trị sâu bệnh / cây trồng sử dụng vật tư."""
+        keys = [str(k).strip() for k in (material_keys or []) if str(k or "").strip()]
+        if self.driver is None or not keys:
+            return []
+        try:
+            with self.driver.session(database=self.database) as sess:
+                prod_rows = sess.run(
+                    """
+                    MATCH (prod:SanPhamVatTu)-[:CHUA_HOAT_CHAT|CUNG_CAP_DUONG_CHAT]->(m:HoatChatDuongChat|SanPhamVatTu)
+                    WHERE m.concept_key IN $keys
+                    RETURN m.concept_key AS material_key,
+                           m.ten AS material_name,
+                           collect(DISTINCT prod.ten)[..12] AS linked_products
+                    """,
+                    keys=keys[:8],
+                ).data()
+                guide_rows = sess.run(
+                    """
+                    MATCH (m:HoatChatDuongChat|SanPhamVatTu)<-[:CHUA_HOAT_CHAT|CUNG_CAP_DUONG_CHAT*0..1]-(mat)<-[:SU_DUNG_VAT_TU]-(gd:HuongDanDacTri)<-[:CO_HUONG_DAN_DAC_TRI]-(subj:ThucTheCayTrong)
+                    WHERE m.concept_key IN $keys
+                      AND coalesce(gd.generic_untargeted, false) = false
+                      AND coalesce(gd.source_quarantined, false) = false
+                    OPTIONAL MATCH (gd)-[:DAC_TRI_CHO]->(sb:SauBenh)
+                    OPTIONAL MATCH (gd)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    RETURN DISTINCT m.concept_key AS material_key,
+                           m.ten AS material_name,
+                           gd.fact_id AS fact_id,
+                           subj.ten AS subject_name,
+                           coalesce(subj.crop_key, subj.variety_key, subj.key, '') AS subject_key,
+                           collect(DISTINCT sb.ten) AS target_pests,
+                           collect(DISTINCT mat.ten) AS matched_products,
+                           coalesce(gd.dosage_text, '') AS dosage_text,
+                           coalesce(gd.timing_text, '') AS timing_text,
+                           collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}) AS evidence
+                    LIMIT 25
+                    """,
+                    keys=keys[:8],
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+
+        linked_by_key: dict[str, tuple[str, list[str]]] = {}
+        for pr in prod_rows:
+            mk = str(pr.get("material_key") or "")
+            if mk:
+                linked_by_key[mk] = (
+                    str(pr.get("material_name") or ""),
+                    [str(x).strip() for x in (pr.get("linked_products") or []) if str(x or "").strip()],
+                )
+
+        out: list[dict[str, Any]] = []
+        seen_fids: set[str] = set()
+        seen_mkeys: set[str] = set()
+        for gr in guide_rows:
+            mk = str(gr.get("material_key") or "")
+            fid = str(gr.get("fact_id") or "")
+            if fid and fid in seen_fids:
+                continue
+            if fid:
+                seen_fids.add(fid)
+            seen_mkeys.add(mk)
+            mname, linked_p = linked_by_key.get(mk, (str(gr.get("material_name") or ""), []))
+            matched_p = [str(x).strip() for x in (gr.get("matched_products") or []) if str(x or "").strip()]
+            combined_prods = list(dict.fromkeys([*matched_p, *linked_p]))[:12]
+            evs = [
+                ev for ev in (gr.get("evidence") or [])
+                if isinstance(ev, dict) and str(ev.get("unit_id") or "").strip()
+            ]
+            out.append({
+                "material_key": mk,
+                "material_name": mname or str(gr.get("material_name") or ""),
+                "linked_products": combined_prods,
+                "fact_id": fid,
+                "subject_name": str(gr.get("subject_name") or ""),
+                "subject_key": str(gr.get("subject_key") or ""),
+                "target_pests": [str(x).strip() for x in (gr.get("target_pests") or []) if str(x or "").strip()],
+                "dosage_text": str(gr.get("dosage_text") or ""),
+                "timing_text": str(gr.get("timing_text") or ""),
+                "evidence": evs,
+            })
+
+        for mk, (mname, linked_p) in linked_by_key.items():
+            if mk not in seen_mkeys and linked_p:
+                out.append({
+                    "material_key": mk,
+                    "material_name": mname,
+                    "linked_products": linked_p,
+                    "fact_id": "",
+                    "subject_name": "",
+                    "subject_key": "",
+                    "target_pests": [],
+                    "dosage_text": "",
+                    "timing_text": "",
+                    "evidence": [],
+                })
+        return out
+
+    def get_global_source_excerpts(
+        self,
+        communities: list[dict[str, Any]],
+        crop_groups: list[dict[str, Any]],
+        *,
+        focus_entity_keys: list[str] | None = None,
+        limit: int = 6,
+    ) -> list[dict[str, Any]]:
+        """Lấy các đoạn mở đầu đại diện từ tài liệu gốc cho câu hỏi tổng quan hoặc theo chủ đề."""
+        if self.driver is None:
+            return []
+        focus_keys = [str(k).strip() for k in (focus_entity_keys or []) if str(k or "").strip()]
+        comm_keys = [str(c.get("community_key") or "") for c in (communities or []) if c.get("community_key")]
+        group_keys = [str(g.get("key") or "") for g in (crop_groups or []) if g.get("key")]
+        rows: list[dict[str, Any]] = []
+
+        def _distinct_count(cur_rows: list[dict[str, Any]]) -> int:
+            seen_p: set[Any] = set()
+            seen_u: set[str] = set()
+            cnt = 0
+            for item in cur_rows:
+                uid_i = str(item.get("unit_id") or "").strip()
+                pid_i = item.get("page_id")
+                if not uid_i or uid_i in seen_u or (pid_i is not None and pid_i in seen_p):
+                    continue
+                seen_u.add(uid_i)
+                if pid_i is not None:
+                    seen_p.add(pid_i)
+                cnt += 1
+            return cnt
+
+        try:
+            with self.driver.session(database=self.database) as sess:
+                if focus_keys:
+                    rows.extend(
+                        sess.run(
+                            """
+                            MATCH (e:ThucTheCayTrong|KhaiNiemMien)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
+                            WHERE coalesce(e.crop_key, e.variety_key, e.concept_key, e.key, e.taxon_key) IN $focus_keys
+                              AND coalesce(doc.source_quarantined, false) = false
+                              AND coalesce(u.source_quarantined, false) = false
+                              AND size(coalesce(u.clean_text, '')) >= 40
+                            WITH doc, u
+                            ORDER BY coalesce(u.order_index, 0) ASC
+                            WITH doc, collect(u)[0] AS u
+                            RETURN u.unit_id AS unit_id,
+                                   doc.page_id AS page_id,
+                                   doc.title AS page_title,
+                                   coalesce(u.heading_path, u.section_path, '') AS section_path,
+                                   coalesce(u.order_index, 0) AS unit_index,
+                                   u.clean_text AS clean_text
+                            LIMIT $limit
+                            """,
+                            focus_keys=focus_keys[:max(limit, 6)],
+                            limit=limit,
+                        ).data()
+                    )
+                    if _distinct_count(rows) < limit:
+                        rows.extend(
+                            sess.run(
+                                """
+                                MATCH (e:ThucTheCayTrong|KhaiNiemMien)-[:CO_QUAN_SAT|CO_BUOC_CANH_TAC|CO_HUONG_DAN_DAC_TRI]->(f:DuKienNongHoc)-[:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                                WHERE coalesce(e.crop_key, e.variety_key, e.concept_key, e.key, e.taxon_key) IN $focus_keys
+                                  AND coalesce(f.source_quarantined, false) = false
+                                  AND coalesce(doc.source_quarantined, false) = false
+                                  AND coalesce(u.source_quarantined, false) = false
+                                  AND size(coalesce(u.clean_text, '')) >= 40
+                                WITH doc, u
+                                ORDER BY coalesce(u.order_index, 0) ASC
+                                WITH doc, collect(u)[0] AS u
+                                RETURN u.unit_id AS unit_id,
+                                       doc.page_id AS page_id,
+                                       doc.title AS page_title,
+                                       coalesce(u.heading_path, u.section_path, '') AS section_path,
+                                       coalesce(u.order_index, 0) AS unit_index,
+                                       u.clean_text AS clean_text
+                                LIMIT $limit
+                                """,
+                                focus_keys=focus_keys[:max(limit, 6)],
+                                limit=limit,
+                            ).data()
+                        )
+                    if _distinct_count(rows) < limit:
+                        rows.extend(
+                            sess.run(
+                                """
+                                MATCH (root:ThucTheCayTrong)-[:BAO_GOM]->(v:GiongCay)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
+                                WHERE coalesce(root.crop_key, root.key) IN $focus_keys
+                                  AND coalesce(doc.source_quarantined, false) = false
+                                  AND coalesce(u.source_quarantined, false) = false
+                                  AND size(coalesce(u.clean_text, '')) >= 40
+                                WITH doc, u
+                                ORDER BY coalesce(u.order_index, 0) ASC
+                                WITH doc, collect(u)[0] AS u
+                                RETURN u.unit_id AS unit_id,
+                                       doc.page_id AS page_id,
+                                       doc.title AS page_title,
+                                       coalesce(u.heading_path, u.section_path, '') AS section_path,
+                                       coalesce(u.order_index, 0) AS unit_index,
+                                       u.clean_text AS clean_text
+                                LIMIT $limit
+                                """,
+                                focus_keys=focus_keys[:max(limit, 6)],
+                                limit=limit,
+                            ).data()
+                        )
+                    if _distinct_count(rows) < limit:
+                        rows.extend(
+                            sess.run(
+                                """
+                                MATCH (root:ThucTheCayTrong)-[:BAO_GOM]->(v:GiongCay)-[:CO_QUAN_SAT|CO_BUOC_CANH_TAC|CO_HUONG_DAN_DAC_TRI]->(f:DuKienNongHoc)-[:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                                WHERE coalesce(root.crop_key, root.key) IN $focus_keys
+                                  AND coalesce(f.source_quarantined, false) = false
+                                  AND coalesce(doc.source_quarantined, false) = false
+                                  AND coalesce(u.source_quarantined, false) = false
+                                  AND size(coalesce(u.clean_text, '')) >= 40
+                                WITH doc, u
+                                ORDER BY coalesce(u.order_index, 0) ASC
+                                WITH doc, collect(u)[0] AS u
+                                RETURN u.unit_id AS unit_id,
+                                       doc.page_id AS page_id,
+                                       doc.title AS page_title,
+                                       coalesce(u.heading_path, u.section_path, '') AS section_path,
+                                       coalesce(u.order_index, 0) AS unit_index,
+                                       u.clean_text AS clean_text
+                                LIMIT $limit
+                                """,
+                                focus_keys=focus_keys[:max(limit, 6)],
+                                limit=limit,
+                            ).data()
+                        )
+                elif group_keys:
+                    rows.extend(
+                        sess.run(
+                            """
+                            MATCH (g:NhomCay)-[:BAO_GOM]->(c:CayTrong)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
+                            WHERE g.key IN $group_keys
+                              AND coalesce(doc.source_quarantined, false) = false
+                              AND coalesce(u.source_quarantined, false) = false
+                              AND coalesce(u.order_index, 0) <= 2
+                              AND size(coalesce(u.clean_text, '')) >= 40
+                            WITH g, doc, u
+                            ORDER BY coalesce(u.order_index, 0) ASC
+                            WITH g, doc, collect(u)[0] AS u
+                            WITH g, collect({
+                                unit_id: u.unit_id,
+                                page_id: doc.page_id,
+                                page_title: doc.title,
+                                section_path: coalesce(u.heading_path, u.section_path, ''),
+                                unit_index: coalesce(u.order_index, 0),
+                                clean_text: u.clean_text
+                            })[0] AS row
+                            RETURN row.unit_id AS unit_id,
+                                   row.page_id AS page_id,
+                                   row.page_title AS page_title,
+                                   row.section_path AS section_path,
+                                   row.unit_index AS unit_index,
+                                   row.clean_text AS clean_text
+                            LIMIT $limit
+                            """,
+                            group_keys=group_keys[:max(limit, 12)],
+                            limit=limit,
+                        ).data()
+                    )
+                    if _distinct_count(rows) < limit:
+                        rows.extend(
+                            sess.run(
+                                """
+                                MATCH (g:NhomCay)-[:BAO_GOM]->(c:CayTrong)-[:CO_QUAN_SAT|CO_BUOC_CANH_TAC|CO_HUONG_DAN_DAC_TRI]->(f:DuKienNongHoc)-[:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                                WHERE g.key IN $group_keys
+                                  AND coalesce(f.source_quarantined, false) = false
+                                  AND coalesce(doc.source_quarantined, false) = false
+                                  AND coalesce(u.source_quarantined, false) = false
+                                  AND size(coalesce(u.clean_text, '')) >= 40
+                                WITH g, doc, u
+                                ORDER BY coalesce(u.order_index, 0) ASC
+                                WITH g, doc, collect(u)[0] AS u
+                                WITH g, collect({
+                                    unit_id: u.unit_id,
+                                    page_id: doc.page_id,
+                                    page_title: doc.title,
+                                    section_path: coalesce(u.heading_path, u.section_path, ''),
+                                    unit_index: coalesce(u.order_index, 0),
+                                    clean_text: u.clean_text
+                                })[0] AS row
+                                RETURN row.unit_id AS unit_id,
+                                       row.page_id AS page_id,
+                                       row.page_title AS page_title,
+                                       row.section_path AS section_path,
+                                       row.unit_index AS unit_index,
+                                       row.clean_text AS clean_text
+                                LIMIT $limit
+                                """,
+                                group_keys=group_keys[:max(limit, 12)],
+                                limit=limit,
+                            ).data()
+                        )
+                if (not focus_keys or _distinct_count(rows) == 0) and _distinct_count(rows) < limit and comm_keys:
+                    rows.extend(
+                        sess.run(
+                            """
+                            MATCH (c:CongDong)-[:TOM_TAT]->(e:ThucTheCayTrong)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
+                            WHERE c.community_key IN $comm_keys
+                              AND coalesce(doc.source_quarantined, false) = false
+                              AND coalesce(u.source_quarantined, false) = false
+                              AND coalesce(u.order_index, 0) <= 2
+                              AND size(coalesce(u.clean_text, '')) >= 40
+                            WITH doc, u
+                            ORDER BY doc.page_id ASC, coalesce(u.order_index, 0) ASC
+                            WITH doc, collect(u)[0] AS u
+                            RETURN u.unit_id AS unit_id,
+                                   doc.page_id AS page_id,
+                                   doc.title AS page_title,
+                                   coalesce(u.heading_path, u.section_path, '') AS section_path,
+                                   coalesce(u.order_index, 0) AS unit_index,
+                                   u.clean_text AS clean_text
+                            LIMIT $limit
+                            """,
+                            comm_keys=comm_keys[:max(limit, 6)],
+                            limit=limit,
+                        ).data()
+                    )
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+
+        excerpts: list[dict[str, Any]] = []
+        seen_pages: set[Any] = set()
+        seen_uids: set[str] = set()
+        for r in rows:
+            uid = str(r.get("unit_id") or "").strip()
+            pid = r.get("page_id")
+            if not uid or uid in seen_uids or (pid is not None and pid in seen_pages):
+                continue
+            seen_uids.add(uid)
+            if pid is not None:
+                seen_pages.add(pid)
+            txt = str(r.get("clean_text") or "").strip()
+            if not txt:
+                continue
+            first_sent = txt.split(". ", 1)[0].strip()
+            excerpts.append({
+                "unit_id": uid,
+                "page_id": pid,
+                "page_title": str(r.get("page_title") or "Tài liệu gốc WikiCrop"),
+                "section_path": str(r.get("section_path") or ""),
+                "unit_index": r.get("unit_index"),
+                "quotes": [first_sent] if len(first_sent) >= 20 else [],
+                "full_text": txt,
+                "excerpt_origin": "retrieved_passage",
+                "score": None,
+                "related_facts": [],
+            })
+            if len(excerpts) >= limit:
+                break
+        return excerpts

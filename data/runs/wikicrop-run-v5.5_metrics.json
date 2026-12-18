@@ -1,0 +1,160 @@
+{
+  "run_id": "wikicrop-run-v5.5",
+  "schema_version": "wikicrop-v5.5-graphrag",
+  "embedding": {
+    "backend": "transformers:intfloat/multilingual-e5-small",
+    "model": "intfloat/multilingual-e5-small",
+    "dim": 384
+  },
+  "counts": {
+    "pages": 422,
+    "text_units": 4932,
+    "entities_domain": 9494,
+    "domain_entity_count_excl_plantae": 9493,
+    "domain_total_nodes_incl_facts_excl_plantae": 23637,
+    "facts_total": 14144,
+    "communities": 40,
+    "edges": 85090
+  },
+  "labels": {
+    "CayTrong": 144,
+    "GiongCay": 698,
+    "NhomCay": 13,
+    "PhanNhomGiong": 221,
+    "PhanLoaiSinhHoc": 382,
+    "QuanSatTinhTrang": 9835,
+    "HuongDanDacTri": 503,
+    "BuocCanhTac": 3806,
+    "DiaDanh": 538,
+    "TinhTrang": 3048,
+    "CongDungSanPham": 916,
+    "HoatChatDuongChat": 281,
+    "GiaiDoanSinhTruong": 565,
+    "DieuKienMoiTruong": 878,
+    "TrieuChung": 352,
+    "SanPhamVatTu": 688,
+    "SauBenh": 387,
+    "TacGiaDonVi": 258,
+    "BoPhanCay": 88,
+    "TaiNguyenGen": 37
+  },
+  "relationships_by_type": {
+    "CO_DOAN_VAN": 4932,
+    "DOAN_TIEP_THEO": 4510,
+    "MO_TA_TRONG": 422,
+    "THUOC_THE_LOAI": 335,
+    "BAO_GOM": 1954,
+    "THUOC_PHAN_LOAI": 787,
+    "LIEN_KET_TOI": 975,
+    "CO_XUAT_XU_TU": 583,
+    "THICH_NGHI_TAI": 1200,
+    "DUNG_DE": 1326,
+    "CHUA_HOAT_CHAT": 496,
+    "CO_BUOC_CANH_TAC": 3806,
+    "CHUNG_MINH_BOI": 14188,
+    "TAO_BOI": 14144,
+    "O_GIAI_DOAN": 2126,
+    "TRONG_DIEU_KIEN": 1858,
+    "THICH_HOP_VOI": 1049,
+    "CO_TRIEU_CHUNG": 426,
+    "NHAY_CAM_VOI": 261,
+    "CO_HUONG_DAN_DAC_TRI": 503,
+    "DAC_TRI_CHO": 593,
+    "BI_HAI_BOI": 893,
+    "SU_DUNG_VAT_TU": 3624,
+    "AP_DUNG_TAI": 1137,
+    "CUNG_CAP_DUONG_CHAT": 124,
+    "HO_TRO_CHAN_GIO": 11,
+    "TRANH_VAT_TU": 74,
+    "XEN_CANH_VOI": 38,
+    "CO_GIAI_DOAN": 305,
+    "TRUYEN_BOI": 14,
+    "LAM_GOC_GHEP_CHO": 16,
+    "KHANG": 277,
+    "LIEN_QUAN_DEN": 271,
+    "DUOC_CHON_TAO_BOI": 528,
+    "CHIU_DUOC": 167,
+    "CO_NGUON_GOC_TU": 323,
+    "LUAN_CANH_VOI": 75,
+    "CO_TAI_NGUYEN_GEN": 50,
+    "PHAT_SINH_TAI": 16,
+    "CHONG_CHIU": 51,
+    "CO_KY_CHU_PHU": 2,
+    "NHIEM": 6,
+    "THAY_THE_CHO": 2,
+    "KE_NHIEM": 8,
+    "CO_QUAN_SAT": 9835,
+    "DO_TINH_TRANG": 9835,
+    "TOM_TAT": 934
+  },
+  "domain_lcc": {
+    "domain_entity_count_excl_plantae": 9493,
+    "domain_nodes_excl_plantae": 9493,
+    "lcc_nodes": 9493,
+    "lcc_pct": 100.0,
+    "isolated_domain_nodes": 0
+  },
+  "domain_lcc_excl_plantae": {
+    "domain_entity_count_excl_plantae": 9493,
+    "domain_nodes_excl_plantae": 9493,
+    "lcc_nodes": 9493,
+    "lcc_pct": 100.0,
+    "isolated_domain_nodes": 0
+  },
+  "gate1_citation_coverage": {
+    "facts_with_evidence": 14144,
+    "facts_total": 14144,
+    "coverage_pct": 100.0
+  },
+  "unit_conversion_breakdown": {
+    "non_numeric": 4919,
+    "canonical": 3785,
+    "raw_only": 995,
+    "assumed_canonical": 50,
+    "unconverted": 86
+  },
+  "quality_signals": {
+    "conflict_flag_count": 231,
+    "non_numeric_conflict_count": 0,
+    "ocr_temp_suspect_count": 31,
+    "source_quarantined_count": 111,
+    "generic_untargeted_count": 205
+  },
+  "data_governance": {
+    "page_approval_breakdown": {
+      "pending": 370,
+      "approved_current": 9,
+      "approved_stale": 17,
+      "untracked": 26
+    }
+  },
+  "triage_summary": {
+    "tier1_auto_fixes": 3774,
+    "tier2_clusters": 282,
+    "tier3_blocking": 15
+  },
+  "quality_gates": {
+    "global_isolated_nodes": 0,
+    "domain_isolated_nodes": 0,
+    "domain_node_count": 23638,
+    "domain_lcc_ratio": 1.0,
+    "domain_isolated_nodes_excl_plantae": 0,
+    "domain_lcc_ratio_excl_plantae": 1.0,
+    "coverage_missing_pages": 0,
+    "missing_plantdb_varieties": 0,
+    "ungrounded_facts": 0,
+    "missing_evidence_offsets": 0,
+    "unsafe_pesticide_guidances": 0,
+    "all_passed": true
+  },
+  "loaded": {
+    "pages": 422,
+    "text_units": 4932,
+    "crops": 144,
+    "varieties": 698,
+    "concepts": 8036,
+    "facts": 14144,
+    "communities": 40,
+    "edges": 85090
+  }
+}

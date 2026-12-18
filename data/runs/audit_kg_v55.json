@@ -1,0 +1,98 @@
+{
+  "index_dir": "data\\graphrag_index_v55",
+  "schema_version": "wikicrop-v5.5-graphrag",
+  "counts": {
+    "entities": 9494,
+    "facts": 14144,
+    "relationships": 11101,
+    "text_units": 4932,
+    "communities": 40
+  },
+  "structural": {
+    "dup_entity_keys": 0,
+    "dup_fact_ids": 0,
+    "dup_relationships": 0,
+    "dangling_rel_endpoints": 0,
+    "self_loops": 0,
+    "facts_missing_subject": 0,
+    "facts_missing_evidence": 0,
+    "fact_quotes_not_in_unit": 0,
+    "rel_quotes_not_in_unit": 0,
+    "obs_min_gt_max": 0
+  },
+  "taxonomy": {
+    "taxon_rank_violations": 0,
+    "taxon_rank_violation_samples": [],
+    "subtribe_rank_violations": 0,
+    "subtribe_samples": [],
+    "taxa_with_multiple_parents": 0,
+    "redundant_plantae_links": 0,
+    "plantae_children_count": 21,
+    "non_bo_plantae_children": 0
+  },
+  "entities": {
+    "same_label_duplicate_names": 0,
+    "same_label_duplicate_samples": [],
+    "near_duplicate_same_label": 0,
+    "near_duplicate_samples": [],
+    "cross_label_collisions": 0,
+    "cross_label_collision_samples": [],
+    "crops_non_crop_concepts": 0,
+    "crops_non_crop_samples": [],
+    "crops_untranslated_english_ten": 0,
+    "crops_untranslated_samples": [],
+    "subgroups_matching_crop_names": 0,
+    "subgroups_matching_crop_samples": [],
+    "nhom_cay_count": 13,
+    "nhom_cay_excess_over_14": 0,
+    "quant_facts_trait_family_coverage": 0.9898
+  },
+  "schema_and_grounding": {
+    "schema_violations": 0,
+    "schema_violation_breakdown": {},
+    "edges_with_verbatim_quote": 10597,
+    "structural_edges_provenance_only": 504,
+    "structural_provenance_breakdown": {
+      "intro_definition": 9,
+      "page_context_bridge": 26,
+      "page_structure": 1,
+      "pesticide_guidance_structure": 16,
+      "taxonomy_backbone": 448,
+      "wiki_category": 4
+    },
+    "edges_missing_both_quote_and_provenance": 0,
+    "edges_without_quote_or_provenance": 0,
+    "unverified_page_structure_edges": 0,
+    "adverse_thich_hop_voi_inversions": 0,
+    "adverse_thich_hop_voi_samples": [],
+    "unconverted_or_raw_with_canonical_unit": 0,
+    "unmarked_relative_observations": 0,
+    "source_quarantined_count": 111,
+    "ocr_temp_suspect_count": 31
+  },
+  "connectivity": {
+    "flat_domain_entities_excl_plantae": 9493,
+    "flat_lcc_nodes_excl_plantae": 9493,
+    "flat_lcc_ratio_excl_plantae": 1.0,
+    "flat_disconnected_entities": [],
+    "flat_rel_only_lcc_ratio_excl_plantae": 0.5167,
+    "flat_rel_only_lcc_nodes_excl_plantae": 4905
+  },
+  "gates": {
+    "tier3_total": 15,
+    "tier3_quarantined_waived": 15,
+    "unwaived_tier3_blocking": 0,
+    "rejected_waivers": []
+  },
+  "v55_deep_checks": {
+    "crops_missing_nhom_cay": 0,
+    "crops_missing_nhom_samples": [],
+    "orphan_taxa_count": 0,
+    "orphan_taxa_samples": [],
+    "saubenh_cross_pathogen_aliases": 0,
+    "element_oxide_cross_aliases": 0,
+    "rainfall_cm_errors": 0,
+    "brix_percent_errors": 0,
+    "community_0oc_leaks": 0
+  }
+}

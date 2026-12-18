@@ -17,13 +17,14 @@ from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.extract.agy_transport import AgyTransport, ExtractorPort
 from wikicrop_kg.graph.embeddings import build_query_embedder
 from wikicrop_kg.graph.graphrag_index import (
-    LocalGraphRAGIndex,
     _PHASE_KEYWORDS,
+    LocalGraphRAGIndex,
     _content_tokens,
     _detect_phase_intents,
     _norm_surface_compact,
     _plain_vi_tokens,
     has_taxonomy_query_intent,
+    mask_vi_compound_homonyms,
     parse_numeric_constraints,
     score_and_filter_facts,
     score_and_sort_relationships,
@@ -57,6 +58,8 @@ _BRIDGE_REL_TYPES = frozenset({
     "THUOC_PHAN_LOAI",
     "BI_HAI_BOI",
     "KHANG",
+    "NHIEM",
+    "CHONG_CHIU",
     "SU_DUNG_VAT_TU",
     "CHUA_HOAT_CHAT",
     "LUAN_CANH_VOI",
@@ -65,6 +68,8 @@ _BRIDGE_REL_TYPES = frozenset({
 })
 _BRIDGE_EXPANDED_REL_TYPES = _BRIDGE_REL_TYPES | frozenset({
     "THICH_NGHI_TAI",
+    "PHAT_SINH_TAI",
+    "CHIU_DUOC",
     "CO_NGUON_GOC_TU",
     "CUNG_CAP_DUONG_CHAT",
     "CO_GIAI_DOAN",
@@ -232,7 +237,7 @@ def _filter_compound_noise_entities(query: str, entities: list[dict[str, Any]]) 
     if not entities:
         return []
     q_norm = norm_vi_key(query)
-    q_masked = _EXTRA_COMPOUND_MASK_RE.sub(" ", q_norm)
+    q_masked = mask_vi_compound_homonyms(_EXTRA_COMPOUND_MASK_RE.sub(" ", q_norm))
     quoted_norms = {
         norm_vi_key(a or b)
         for a, b in re.findall(r'"([^"]{2,})"|“([^”]{2,})”', query or "")
@@ -513,8 +518,8 @@ def _expand_local_bridge_context(
     intent_q_toks = q_toks - anchor_toks
 
     ask_mat_or_pest = bool(
-        q_toks & {"thuốc", "hoạt", "chất", "vật", "tư", "thay", "thế", "tương", "đương", "bệnh", "sâu", "trị", "bvtv"}
-    )
+        q_toks & {"thuốc", "bệnh", "sâu", "trị", "bvtv", "phun"}
+    ) or any(p in q_norm for p in ("hoạt chất", "vật tư", "thay thế", "tương đương", "phòng trừ"))
     ask_list_varieties = any(
         k in q_norm for k in ("những giống", "các giống", "giống nào", "liệt kê")
     )
@@ -2011,6 +2016,8 @@ class WikiCropGraphRAG:
                                    q.canonical_unit AS canonical_unit, q.raw_value AS raw_value,
                                    q.unit_raw AS unit_raw, q.unit_conversion_status AS unit_conversion_status,
                                    q.season AS season, q.conflict_flag AS conflict_flag, false AS generic_untargeted,
+                                   coalesce(q.comparison_type, 'absolute') AS comparison_type,
+                                   coalesce(q.trait_family, '') AS trait_family,
                                    coalesce(q.ocr_temp_suspect, false) AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
                                    reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes
@@ -2033,6 +2040,8 @@ class WikiCropGraphRAG:
                                    q.canonical_unit AS canonical_unit, q.raw_value AS raw_value,
                                    q.unit_raw AS unit_raw, q.unit_conversion_status AS unit_conversion_status,
                                    q.season AS season, q.conflict_flag AS conflict_flag, false AS generic_untargeted,
+                                   coalesce(q.comparison_type, 'absolute') AS comparison_type,
+                                   coalesce(q.trait_family, '') AS trait_family,
                                    coalesce(q.ocr_temp_suspect, false) AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
                                    reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes
@@ -2040,7 +2049,8 @@ class WikiCropGraphRAG:
                         RETURN DISTINCT fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
                                materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
                                gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
-                               season, conflict_flag, generic_untargeted, ocr_temp_suspect, evidence, evidence_quotes
+                               season, conflict_flag, generic_untargeted, comparison_type, trait_family,
+                               ocr_temp_suspect, evidence, evidence_quotes
                         LIMIT 50
                         """,
                         entity_keys=entity_keys,
@@ -2067,7 +2077,9 @@ class WikiCropGraphRAG:
                                    p.dosage_text AS dosage_text, p.timing_text AS timing_text, '' AS phase, 0 AS step_order, '' AS summary,
                                    null AS gia_tri_min, null AS gia_tri_max, '' AS canonical_unit, '' AS raw_value,
                                    '' AS unit_raw, '' AS unit_conversion_status, '' AS season, false AS conflict_flag,
-                                   coalesce(p.generic_untargeted, false) AS generic_untargeted, false AS ocr_temp_suspect,
+                                   coalesce(p.generic_untargeted, false) AS generic_untargeted,
+                                   'absolute' AS comparison_type, '' AS trait_family,
+                                   false AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
                                    reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes
                             UNION ALL
@@ -2088,14 +2100,17 @@ class WikiCropGraphRAG:
                                    p.dosage_text AS dosage_text, p.timing_text AS timing_text, '' AS phase, 0 AS step_order, '' AS summary,
                                    null AS gia_tri_min, null AS gia_tri_max, '' AS canonical_unit, '' AS raw_value,
                                    '' AS unit_raw, '' AS unit_conversion_status, '' AS season, false AS conflict_flag,
-                                   coalesce(p.generic_untargeted, false) AS generic_untargeted, false AS ocr_temp_suspect,
+                                   coalesce(p.generic_untargeted, false) AS generic_untargeted,
+                                   'absolute' AS comparison_type, '' AS trait_family,
+                                   false AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
                                    reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes
                         }
                         RETURN DISTINCT fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
                                materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
                                gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
-                               season, conflict_flag, generic_untargeted, ocr_temp_suspect, evidence, evidence_quotes
+                               season, conflict_flag, generic_untargeted, comparison_type, trait_family,
+                               ocr_temp_suspect, evidence, evidence_quotes
                         LIMIT 40
                         """,
                         entity_keys=entity_keys,
@@ -2123,7 +2138,9 @@ class WikiCropGraphRAG:
                                    s.phase AS phase, s.step_order AS step_order, s.summary AS summary,
                                    null AS gia_tri_min, null AS gia_tri_max, '' AS canonical_unit, '' AS raw_value,
                                    '' AS unit_raw, '' AS unit_conversion_status, '' AS season, false AS conflict_flag,
-                                   false AS generic_untargeted, coalesce(s.ocr_temp_suspect, false) AS ocr_temp_suspect,
+                                   false AS generic_untargeted,
+                                   'absolute' AS comparison_type, '' AS trait_family,
+                                   coalesce(s.ocr_temp_suspect, false) AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
                                    reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes
                             UNION ALL
@@ -2145,14 +2162,17 @@ class WikiCropGraphRAG:
                                    s.phase AS phase, s.step_order AS step_order, s.summary AS summary,
                                    null AS gia_tri_min, null AS gia_tri_max, '' AS canonical_unit, '' AS raw_value,
                                    '' AS unit_raw, '' AS unit_conversion_status, '' AS season, false AS conflict_flag,
-                                   false AS generic_untargeted, coalesce(s.ocr_temp_suspect, false) AS ocr_temp_suspect,
+                                   false AS generic_untargeted,
+                                   'absolute' AS comparison_type, '' AS trait_family,
+                                   coalesce(s.ocr_temp_suspect, false) AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
                                    reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes
                         }
                         RETURN DISTINCT fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
                                materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
                                gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
-                               season, conflict_flag, generic_untargeted, ocr_temp_suspect, evidence, evidence_quotes
+                               season, conflict_flag, generic_untargeted, comparison_type, trait_family,
+                               ocr_temp_suspect, evidence, evidence_quotes
                         LIMIT 40
                         """,
                         entity_keys=entity_keys,
@@ -2175,6 +2195,7 @@ class WikiCropGraphRAG:
                           AND b.ten IS NOT NULL
                           AND coalesce(a.taxon_key, '') <> 'taxon:plantae'
                           AND coalesce(b.taxon_key, '') <> 'taxon:plantae'
+                          AND coalesce(r.source_quarantined, false) = false
                           AND NOT type(r) IN ['MO_TA_TRONG', 'TOM_TAT', 'CO_QUAN_SAT', 'CO_HUONG_DAN_DAC_TRI', 'CO_BUOC_CANH_TAC', 'CHUNG_MINH_BOI', 'CO_DOAN_VAN', 'TAO_BOI']
                         RETURN labels(a) AS src_labels,
                                coalesce(a.crop_key, a.variety_key, a.concept_key, a.key, a.taxon_key) AS src_key,
@@ -2188,6 +2209,7 @@ class WikiCropGraphRAG:
                           AND b.ten IS NOT NULL
                           AND coalesce(a.taxon_key, '') <> 'taxon:plantae'
                           AND coalesce(b.taxon_key, '') <> 'taxon:plantae'
+                          AND coalesce(r.source_quarantined, false) = false
                           AND NOT type(r) IN ['MO_TA_TRONG', 'TOM_TAT', 'CO_QUAN_SAT', 'CO_HUONG_DAN_DAC_TRI', 'CO_BUOC_CANH_TAC', 'CHUNG_MINH_BOI', 'CO_DOAN_VAN', 'TAO_BOI']
                         RETURN labels(b) AS src_labels,
                                coalesce(b.crop_key, b.variety_key, b.concept_key, b.key, b.taxon_key) AS src_key,
@@ -2211,6 +2233,8 @@ class WikiCropGraphRAG:
                             WHERE (($use_keys AND (p1.concept_key IN $entity_keys OR hc.concept_key IN $entity_keys))
                                    OR (NOT $use_keys AND (p1.ten IN $names OR hc.ten IN $names)))
                               AND p1 <> p2
+                              AND coalesce(r1.source_quarantined, false) = false
+                              AND coalesce(r2.source_quarantined, false) = false
                             RETURN labels(p2) AS src_labels, p2.concept_key AS src_key, p2.ten AS src_name,
                                    type(r2) AS rel_type, labels(hc) AS dst_labels, hc.concept_key AS dst_key,
                                    hc.ten AS dst_name, properties(r2) AS props
@@ -2279,14 +2303,16 @@ class WikiCropGraphRAG:
                     if entity_keys or entity_names:
                         bridge_rows = sess.run(
                             """
-                            MATCH (a:ThucTheCayTrong|KhaiNiemMien)-[r:BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI]-(b:ThucTheCayTrong|KhaiNiemMien)
+                            MATCH (a:ThucTheCayTrong|KhaiNiemMien)-[r:BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|NHIEM|CHONG_CHIU|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI]-(b:ThucTheCayTrong|KhaiNiemMien)
                             WHERE (($use_keys AND coalesce(a.crop_key, a.variety_key, a.concept_key, a.key, a.taxon_key) IN $entity_keys)
                                    OR (NOT $use_keys AND a.ten IN $names))
                               AND b.ten IS NOT NULL
                               AND coalesce(b.taxon_key, '') <> 'taxon:plantae'
+                              AND coalesce(r.source_quarantined, false) = false
                             WITH b, r, a
-                            MATCH (b)-[r2:BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI]-(c:ThucTheCayTrong|KhaiNiemMien)
+                            MATCH (b)-[r2:BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|NHIEM|CHONG_CHIU|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI]-(c:ThucTheCayTrong|KhaiNiemMien)
                             WHERE c <> a AND c.ten IS NOT NULL AND coalesce(c.taxon_key, '') <> 'taxon:plantae'
+                              AND coalesce(r2.source_quarantined, false) = false
                             RETURN labels(startNode(r2)) AS src_labels,
                                    coalesce(startNode(r2).crop_key, startNode(r2).variety_key, startNode(r2).concept_key, startNode(r2).key, startNode(r2).taxon_key) AS src_key,
                                    startNode(r2).ten AS src_name,
@@ -2310,10 +2336,13 @@ class WikiCropGraphRAG:
                     if tu.get("source_quarantined"):
                         continue
                     for linked in tu.get("du_kien_lien_ket") or []:
-                        if linked.get("source_quarantined"):
+                        if not isinstance(linked, dict) or linked.get("source_quarantined"):
                             continue
                         lfid = linked.get("fact_id")
                         if lfid and lfid not in seen_neo_fids:
+                            f_labels = set(linked.get("fact_labels") or [])
+                            if "HuongDanDacTri" in f_labels or str(lfid).startswith("pest:"):
+                                continue
                             seen_neo_fids.add(lfid)
                             q_str = str(linked.get("quote") or "")
                             facts.append({
@@ -2796,6 +2825,7 @@ class WikiCropGraphRAG:
         mode: str = "auto",
         top_k: int = 6,
         retrieval_only: bool = False,
+        include_context: bool = False,
     ) -> dict[str, Any]:
         """Truy xuất + tổng hợp câu trả lời GraphRAG (hỗ trợ Map-Reduce cho Global Search & Safe Refusal)."""
         retrieved = self.retrieve(query, mode=mode, top_k=top_k)
@@ -2815,7 +2845,7 @@ class WikiCropGraphRAG:
         domain_q_toks = set(_content_tokens(query)) - _GLOBAL_META_TOKENS
 
         def _refuse() -> dict[str, Any]:
-            return GraphRAGAnswer(
+            out_ref = GraphRAGAnswer(
                 mode_used=mode_used,
                 answer=refusal_msg,
                 citations=[],
@@ -2823,6 +2853,9 @@ class WikiCropGraphRAG:
                 entities_used=[],
                 refused=True,
             ).model_dump()
+            if include_context:
+                out_ref["context"] = retrieved
+            return out_ref
 
         if self._has_agronomic_false_premise(query, retrieved):
             return _refuse()
@@ -2908,7 +2941,10 @@ class WikiCropGraphRAG:
             ans.entities_used = []
             if not ans.answer.strip():
                 ans.answer = refusal_msg
-            return ans.model_dump()
+            out_ans_ref = ans.model_dump()
+            if include_context:
+                out_ans_ref["context"] = retrieved
+            return out_ans_ref
 
         # Post-Synthesis Grounding Verifier: xác minh citation IDs thuộc evidence_ctx
         valid_source_ids: set[str] = set()
@@ -2989,4 +3025,7 @@ class WikiCropGraphRAG:
             else:
                 return _refuse()
 
-        return ans.model_dump()
+        out_ans = ans.model_dump()
+        if include_context:
+            out_ans["context"] = retrieved
+        return out_ans

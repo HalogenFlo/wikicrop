@@ -309,13 +309,18 @@ def _build_indexed_bundle(
     embed_backend = args.embed_backend or getattr(settings, "embedding_backend", "auto")
     embed_model = args.embed_model or getattr(settings, "embedding_model", "intfloat/multilingual-e5-small")
     embed_dim = getattr(settings, "embedding_dim", 384)
-    index_dir = Path(args.index_dir) if getattr(args, "index_dir", None) else (settings.data_dir / "graphrag_index")
+    v55_default_dir = settings.data_dir / "graphrag_index_v55"
+    v54_default_dir = settings.data_dir / "graphrag_index_v54"
+    req_v55 = "v5.5" in str(args.run_id or "").lower() or "v55" in str(args.run_id or "").lower() or str(getattr(args, "schema_version", "") or "") == "wikicrop-v5.5-graphrag"
+    index_dir = Path(args.index_dir) if getattr(args, "index_dir", None) else (
+        v55_default_dir if (req_v55 or v55_default_dir.exists()) else (v54_default_dir if v54_default_dir.exists() else (settings.data_dir / "graphrag_index"))
+    )
 
     cached_by_text_hash: dict[str, list[float]] = {}
     fallback_index_dir = settings.data_dir / "graphrag_index"
     fallback_v53_dir = settings.data_dir / "graphrag_index_v53"
     cache_dirs = [
-        p for p in (index_dir, fallback_v53_dir, fallback_index_dir)
+        p for p in (index_dir, v54_default_dir, fallback_v53_dir, fallback_index_dir)
         if p == index_dir or p.resolve() != index_dir.resolve()
     ]
     for cand_dir in cache_dirs:
@@ -392,6 +397,7 @@ def _build_indexed_bundle(
         text_units,
         extracted,
         run_id=args.run_id,
+        schema_version=getattr(args, "schema_version", None),
         embed_batch_fn=embed_batch_fn,
         embedding_dim=embed_dim_used,
         embedding_backend=embed_backend_used,
@@ -417,6 +423,10 @@ def _build_indexed_bundle(
 
     runs_dir = settings.data_dir / "runs"
     triage_path = bundle.triage_queue.export(runs_dir)
+    if getattr(bundle, "schema_version", "") == "wikicrop-v5.5-graphrag":
+        triage_v55_path = runs_dir / "triage_report_v55.json"
+        triage_v55_path.write_text(triage_path.read_text(encoding="utf-8"), encoding="utf-8")
+        triage_path = triage_v55_path
     index_manifest: dict[str, Any] | None = None
     if export_index:
         index_manifest = export_graphrag_index(
@@ -521,8 +531,19 @@ def _compute_bundle_metrics(
 
     from wikicrop_kg.graph.quality_gates import evaluate_bundle_quality_gates
 
+    is_v55_bundle = (
+        getattr(bundle, "schema_version", "") == "wikicrop-v5.5-graphrag"
+        or "v5.5" in str(run_id).lower()
+        or "v55" in str(run_id).lower()
+    )
+    waivers_v55 = settings.data_dir / "curation" / "triage_waivers_v55.json"
     waivers_v54 = settings.data_dir / "curation" / "triage_waivers_v54.json"
-    waivers_path = waivers_v54 if waivers_v54.exists() else (settings.data_dir / "curation" / "triage_waivers.json")
+    if is_v55_bundle and waivers_v55.exists():
+        waivers_path = waivers_v55
+    elif waivers_v54.exists():
+        waivers_path = waivers_v54
+    else:
+        waivers_path = settings.data_dir / "curation" / "triage_waivers.json"
     gates_report = evaluate_bundle_quality_gates(
         bundle,
         expected_page_ids=[int(p["page_id"]) for p in bundle.pages],
@@ -532,7 +553,7 @@ def _compute_bundle_metrics(
 
     return {
         "run_id": run_id,
-        "schema_version": "wikicrop-v5.4-graphrag",
+        "schema_version": getattr(bundle, "schema_version", "wikicrop-v5.4-graphrag"),
         "embedding": {"backend": embed_backend_used, "model": embed_model_used, "dim": embed_dim_used},
         "counts": {
             "pages": len(bundle.pages),
@@ -569,7 +590,9 @@ def _compute_bundle_metrics(
         "quality_signals": {
             "conflict_flag_count": sum(1 for o in bundle.observations if o.get("conflict_flag")),
             "non_numeric_conflict_count": sum(1 for o in bundle.observations if o.get("unit_conversion_status") == "non_numeric" and o.get("conflict_flag")),
-            "ocr_temp_suspect_count": sum(1 for o in bundle.observations if o.get("ocr_temp_suspect")),
+            "ocr_temp_suspect_count": sum(
+                1 for row in (*bundle.observations, *bundle.cultivation_steps) if row.get("ocr_temp_suspect")
+            ),
             "source_quarantined_count": sum(
                 1 for row in (*bundle.observations, *bundle.pesticide_guidances, *bundle.cultivation_steps) if row.get("source_quarantined")
             ),
@@ -658,7 +681,13 @@ def _cmd_load_neo4j(args: argparse.Namespace) -> int:
 
 def _cmd_ask(args: argparse.Namespace) -> int:
     if args.source == "local-index":
-        index_dir = Path(args.index_dir) if args.index_dir else (settings.data_dir / "graphrag_index")
+        v55_default_dir = settings.data_dir / "graphrag_index_v55"
+        v54_default_dir = settings.data_dir / "graphrag_index_v54"
+        index_dir = Path(args.index_dir) if args.index_dir else (
+            v55_default_dir if v55_default_dir.exists() else (
+                v54_default_dir if v54_default_dir.exists() else (settings.data_dir / "graphrag_index")
+            )
+        )
         try:
             idx = LocalGraphRAGIndex(index_dir)
         except FileNotFoundError as exc:
@@ -687,6 +716,20 @@ def _cmd_ask(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from wikicrop_kg.web.app import create_app
+
+    uvicorn.run(
+        create_app(),
+        host=args.host,
+        port=int(args.port),
+        log_level=args.log_level,
+    )
+    return 0
+
+
 def _add_bundle_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--extracted-pages-only", action="store_true")
     p.add_argument("--use-ai-canonicalize", action="store_true", help="Dùng AiCanonicalizer (agy.exe) hợp nhất tên gọi & kiểm toán phân loại")
@@ -701,8 +744,9 @@ def _add_bundle_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--build-communities", action="store_true", default=True, help="Phân cụm cộng đồng Louvain Tầng 6 (:CongDong) cho Global GraphRAG")
     p.add_argument("--no-communities", dest="build_communities", action="store_false", help="Bỏ qua bước sinh cộng đồng Tầng 6 (:CongDong)")
     p.add_argument("--ai-communities", action="store_true", default=False, help="Dùng LLM + Grounding Critic để tóm tắt các :CongDong (mặc định dùng tóm tắt tất định 0 tốn quota)")
-    p.add_argument("--index-dir", default=None, help="Thư mục lưu GraphRAG Index cục bộ (mặc định: data/graphrag_index)")
-    p.add_argument("--run-id", default="wikicrop-run-v5.1")
+    p.add_argument("--index-dir", default=None, help="Thư mục lưu GraphRAG Index cục bộ (mặc định ưu tiên data/graphrag_index_v55)")
+    p.add_argument("--run-id", default="wikicrop-run-v5.5")
+    p.add_argument("--schema-version", default=None, help="Phiên bản schema bundle (ví dụ wikicrop-v5.5-graphrag hoặc wikicrop-v5.4-graphrag)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -719,7 +763,7 @@ def main(argv: list[str] | None = None) -> int:
     p_ext.add_argument("--glean-all", dest="glean_all", action="store_true", default=True, help="Chạy vòng phản biện cho mọi block (mặc định bật)")
     p_ext.add_argument("--selective-glean", dest="glean_all", action="store_false", help="Chỉ chạy phản biện chọn lọc ở block bảng/PARTIAL/dài")
     p_ext.add_argument("--workers", type=int, default=None, help="Số luồng agy.exe chạy song song (mặc định theo WIKICROP_AGY_CONCURRENCY)")
-    p_ext.add_argument("--run-id", default="wikicrop-run-v5.1")
+    p_ext.add_argument("--run-id", default="wikicrop-run-v5.4")
 
     p_idx = sub.add_parser("index", help="Lắp ráp KG + Cộng đồng + Xuất GraphRAG Index cục bộ (không cần Neo4j)")
     _add_bundle_flags(p_idx)
@@ -737,6 +781,11 @@ def main(argv: list[str] | None = None) -> int:
     p_ask.add_argument("--retrieval-only", action="store_true", help="Chỉ trả kết quả truy xuất ngữ cảnh + trích dẫn, không gọi LLM tổng hợp")
     p_ask.add_argument("--index-dir", default=None)
 
+    p_srv = sub.add_parser("serve", help="Khởi chạy Web App hỏi đáp & dẫn chứng tài liệu gốc nối Neo4j")
+    p_srv.add_argument("--host", default="127.0.0.1")
+    p_srv.add_argument("--port", type=int, default=8000)
+    p_srv.add_argument("--log-level", default="info")
+
     args = parser.parse_args(argv)
     if args.cmd == "stage1":
         return _cmd_stage1(args)
@@ -748,6 +797,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_load_neo4j(args)
     if args.cmd == "ask":
         return _cmd_ask(args)
+    if args.cmd == "serve":
+        return _cmd_serve(args)
     return 1
 
 

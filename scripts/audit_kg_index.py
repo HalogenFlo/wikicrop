@@ -10,7 +10,7 @@ from collections import Counter, defaultdict, deque
 from pathlib import Path
 from typing import Any
 
-from wikicrop_kg.canonicalize.curation_rules import load_curation_v54
+from wikicrop_kg.canonicalize.curation_rules import load_curation_v54, load_curation_v55
 from wikicrop_kg.canonicalize.edc_canonicalizer import fuzzy_concept_surface_key
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.graph.v53_remediation import _ADVERSE_CONDITION_KEYWORDS, _ADVERSE_NEG_RE, _ADVERSE_POS_RE
@@ -162,10 +162,11 @@ _DEFAULT_ALLOWED_SIGNATURES: frozenset[tuple[str, str, str]] = frozenset(
     }
     | {("CO_XUAT_XU_TU", s, "DiaDanh") for s in _CROP_SUBJ}
     | {("THICH_NGHI_TAI", s, "DiaDanh") for s in (*_CROP_SUBJ, "SauBenh")}
+    | {("PHAT_SINH_TAI", "SauBenh", "DiaDanh")}
     | {("DUOC_CHON_TAO_BOI", s, "TacGiaDonVi") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "TaiNguyenGen")}
     | {("CO_TAI_NGUYEN_GEN", s, "TaiNguyenGen") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc")}
     | {("CO_TAI_NGUYEN_GEN", "CayTrong", "PhanLoaiSinhHoc")}
-    | {("DUNG_DE", s, "CongDungSanPham") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc", "HoatChatDuongChat", "SanPhamVatTu")}
+    | {("DUNG_DE", s, "CongDungSanPham") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc", "HoatChatDuongChat", "SanPhamVatTu", "BoPhanCay")}
     | {("KHANG", s, "SauBenh") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc")}
     | {("NHIEM", s, "SauBenh") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc")}
     | {("CHONG_CHIU", s, "SauBenh") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc")}
@@ -183,6 +184,7 @@ _DEFAULT_ALLOWED_SIGNATURES: frozenset[tuple[str, str, str]] = frozenset(
     | {("XEN_CANH_VOI", s, d) for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong") for d in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong")}
     | {("DOI_CHUNG_VOI", s, d) for s in ("GiongCay", "CayTrong") for d in ("GiongCay", "CayTrong")}
     | {("CO_GIAI_DOAN", s, "GiaiDoanSinhTruong") for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong")}
+    | {("LIEN_QUAN_DEN", "HoatChatDuongChat", "HoatChatDuongChat")}
 )
 
 _LIEN_QUAN_ALLOWED_DST: frozenset[str] = frozenset({
@@ -309,7 +311,8 @@ def audit_index_dir(
     manifest_p = index_dir / "manifest.json"
     manifest = json.loads(manifest_p.read_text(encoding="utf-8")) if manifest_p.exists() else {}
 
-    cur = load_curation_v54()
+    schema_ver = str(manifest.get("schema_version") or "")
+    cur = load_curation_v55() if schema_ver == "wikicrop-v5.5-graphrag" else load_curation_v54()
     forbidden_aliases_cfg: dict[int, set[str]] = cur.get("quarantined_forbidden_aliases") or {}
     default_forbidden_by_pid: dict[int, set[str]] = {
         245: {"mía roc27", "roc27"},
@@ -642,6 +645,77 @@ def audit_index_dir(
     flat_lcc, flat_total, flat_lcc_ratio, flat_disconnected = _compute_flat_lcc(entities, rels, facts, include_facts=True)
     rel_only_lcc, _, rel_only_ratio, _ = _compute_flat_lcc(entities, rels, facts, include_facts=False)
 
+    crops_with_nhom = {
+        r["dst_key"]
+        for r in rels
+        if r.get("rel_type") == "BAO_GOM" and r.get("src_label") == "NhomCay" and r.get("dst_label") == "CayTrong"
+    }
+    crops_missing_nhom = [
+        str(e.get("ten") or e.get("entity_key"))
+        for e in entities
+        if e.get("label") == "CayTrong" and e.get("entity_key") not in crops_with_nhom
+    ]
+    taxon_adj: dict[str, set[str]] = defaultdict(set)
+    for r in rels:
+        if r.get("rel_type") == "BAO_GOM" and r.get("src_label") == "PhanLoaiSinhHoc" and r.get("dst_label") == "PhanLoaiSinhHoc":
+            taxon_adj[str(r.get("dst_key") or "")].add(str(r.get("src_key") or ""))
+    taxon_roots: list[str] = []
+    for tkey in (str(e.get("entity_key") or "") for e in entities if e.get("label") == "PhanLoaiSinhHoc" and e.get("entity_key") not in {"taxon:plantae", "taxon:fungi", "taxon:animalia", "taxon:bacteria"}):
+        cur_t = tkey
+        seen_tr: set[str] = set()
+        found_top = False
+        while cur_t and cur_t not in seen_tr:
+            seen_tr.add(cur_t)
+            if cur_t in {"taxon:plantae", "taxon:fungi", "taxon:animalia", "taxon:bacteria"} or cur_t.startswith(("taxon:bo:", "taxon:gioi:")):
+                found_top = True
+                break
+            parents_t = sorted(taxon_adj.get(cur_t) or ())
+            if not parents_t:
+                break
+            cur_t = parents_t[0]
+        if not found_top and not taxon_adj.get(tkey):
+            taxon_roots.append(tkey)
+    saubenh_cross_pathogen_aliases = []
+    element_oxide_cross_aliases = []
+    for e in entities:
+        lbl = e.get("label")
+        ten_n = _norm(e.get("ten"))
+        aliases_n = [_norm(a) for a in (e.get("aliases") or [])]
+        if lbl == "SauBenh":
+            for a_n in aliases_n:
+                if any(g in ten_n for g in ("sphaerotheca", "alternaria", "cercospora", "ralstonia", "bacillus")) and any(
+                    g in a_n for g in ("sphaerotheca", "alternaria", "cercospora", "ralstonia", "bacillus")
+                ):
+                    t_g = next((g for g in ("sphaerotheca", "alternaria", "cercospora", "ralstonia", "bacillus") if g in ten_n), "")
+                    a_g = next((g for g in ("sphaerotheca", "alternaria", "cercospora", "ralstonia", "bacillus") if g in a_n), "")
+                    if t_g and a_g and t_g != a_g:
+                        saubenh_cross_pathogen_aliases.append(f"{e.get('ten')}<-{a_n}")
+        elif lbl == "HoatChatDuongChat":
+            if (ten_n in {"kali", "k2o"} and any(x in aliases_n for x in ("k2o", "kali")) and "k2o" != ten_n) or (
+                ten_n in {"lan", "p2o5"} and any(x in aliases_n for x in ("p2o5", "lan")) and "p2o5" != ten_n
+            ):
+                element_oxide_cross_aliases.append(f"{e.get('ten')}:{aliases_n[:4]}")
+    rainfall_cm_errors = sum(
+        1
+        for f in facts
+        if f.get("fact_type") == "QuanSatTinhTrang"
+        and "mua" in _norm(f.get("trait_name"))
+        and str(f.get("canonical_unit") or "").lower() == "cm"
+    )
+    brix_percent_errors = sum(
+        1
+        for f in facts
+        if f.get("fact_type") == "QuanSatTinhTrang"
+        and "brix" in _norm(f.get("trait_name"))
+        and str(f.get("canonical_unit") or "") == "%"
+    )
+    community_0oc_leaks = sum(
+        1
+        for cm in communities
+        if re.search(r"\b\d*0oC\b", str(cm.get("tom_tat") or ""), re.I)
+        or any(re.search(r"\b\d*0oC\b", str(d), re.I) for d in (cm.get("diem_noi_bat") or []))
+    )
+
     return {
         "index_dir": str(index_dir),
         "schema_version": manifest.get("schema_version", ""),
@@ -722,6 +796,17 @@ def audit_index_dir(
             "tier3_quarantined_waived": tier3_quarantined_waived,
             "unwaived_tier3_blocking": unwaived_tier3,
             "rejected_waivers": rejected_waivers,
+        },
+        "v55_deep_checks": {
+            "crops_missing_nhom_cay": len(crops_missing_nhom),
+            "crops_missing_nhom_samples": crops_missing_nhom[:15],
+            "orphan_taxa_count": len(taxon_roots),
+            "orphan_taxa_samples": taxon_roots[:15],
+            "saubenh_cross_pathogen_aliases": len(saubenh_cross_pathogen_aliases),
+            "element_oxide_cross_aliases": len(element_oxide_cross_aliases),
+            "rainfall_cm_errors": rainfall_cm_errors,
+            "brix_percent_errors": brix_percent_errors,
+            "community_0oc_leaks": community_0oc_leaks,
         },
     }
 

@@ -11,8 +11,10 @@ data/stage1/
 data/graphrag_index/
 data/graphrag_index_v53/
 data/graphrag_index_v54/
+data/graphrag_index_v55/
 .env
 .env.*
+!.env.example
 Neo4j-*.txt
 *.sqlite
 *.sqlite-journal

@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
-from wikicrop_kg.canonicalize.curation_rules import load_curation_v54
+from wikicrop_kg.canonicalize.curation_rules import load_curation_v54, load_curation_v55
 from wikicrop_kg.canonicalize.edc_canonicalizer import EdcCanonicalizer
 from wikicrop_kg.canonicalize.taxonomy_guard import normalize_taxon_rank_and_name
 from wikicrop_kg.core.json_utils import norm_vi_key, slugify_vi
@@ -34,6 +34,7 @@ _NON_REL_LABELS: frozenset[str] = frozenset({
 
 _RELATIVE_DELTA_RE = re.compile(
     r"(?i)(?<!không\s)(?:\b(?:chậm|sớm|cao|thấp|dài|ngắn|nhiều|ít|nặng|nhẹ|tăng|giảm|vượt)\s+hơn\b"
+    r"|\bmức\s+tăng\b|\bgiảm\s+năng\s+suất\b|\btăng\s+thêm\b|\bgiảm\s+đi\b"
     r"|\bvượt\s+(?:đối\s+chứng|giống)\b"
     r"|\bso\s+với\s+(?:đối\s+chứng|giống)\b)"
 )
@@ -141,9 +142,10 @@ def apply_curation_v53(
     variety_aliases_map: dict[str, set[str]] | None = None,
     variety_first_pid: dict[str, int] | None = None,
     variety_subgroups_map: dict[str, dict[str, Any]] | None = None,
+    curation: dict[str, Any] | None = None,
 ) -> None:
-    """Áp dụng curation tường minh v5.3/v5.4: chuẩn hóa <=14 NhomCay, gộp/chuyển nhãn CayTrong, tên Việt & vai_tro."""
-    cur = load_curation_v54()
+    """Áp dụng curation tường minh v5.3/v5.4/v5.5: chuẩn hóa <=14 NhomCay, gộp/chuyển nhãn CayTrong, tên Việt & vai_tro."""
+    cur = curation or load_curation_v54()
     nhom_map: dict[str, dict[str, Any]] = cur["nhom_alias_to_canon"]
 
     # 1) Chuẩn hóa toàn bộ NhomCay về <= 14 nhóm chuẩn
@@ -169,6 +171,21 @@ def apply_curation_v53(
             for pid, subj in list(page_primary_subject.items()):
                 if subj == ("NhomCay", "key", gk):
                     page_primary_subject[pid] = ("NhomCay", "key", target_k)
+
+        # Loại bỏ 2 nhóm không chuẩn (Điều 'Cây hạt' & 'Cải dầu' vốn là tên cây trồng) để NhomCay <= 14 & tránh va chạm xuyên nhãn
+        drop_invalid_groups = {"group:cay_hat", "group:cai_dau"} & set(crop_groups_map.keys())
+        if drop_invalid_groups:
+            for dg in drop_invalid_groups:
+                crop_groups_map.pop(dg, None)
+                group_aliases_map.pop(dg, None)
+                group_first_pid.pop(dg, None)
+            edges[:] = [
+                e for e in edges
+                if not (
+                    (e["src_label"] == "NhomCay" and e["src_key"] in drop_invalid_groups)
+                    or (e["dst_label"] == "NhomCay" and e["dst_key"] in drop_invalid_groups)
+                )
+            ]
 
     # 2) Chuyển nhãn các CayTrong phi cây trồng hoặc trùng cấp giống/taxon
     reclass_cfg: dict[str, dict[str, str]] = cur["crop_reclassifications"]
@@ -268,25 +285,54 @@ def apply_curation_v53(
                 new_edges.append(e)
             edges[:] = new_edges
 
-    # 3) Gộp các cặp CayTrong đồng nghĩa đã kiểm chứng
+    # 3) Gộp các cặp CayTrong đồng nghĩa hoặc chuẩn hóa key đã kiểm chứng
     merge_cfg: dict[str, dict[str, str]] = cur["crop_merge_by_source"]
     if merge_cfg:
         by_norm_ckey = {norm_vi_key(v["ten"]): k for k, v in crops_map.items()}
         for ckey in list(crops_map.keys()):
+            if ckey not in crops_map:
+                continue
             cnode = crops_map[ckey]
             m_rule = merge_cfg.get(norm_vi_key(cnode.get("ten", "")))
             if not m_rule:
                 continue
             tgt_key = m_rule["target_key"]
+            if tgt_key == ckey:
+                cnode["ten"] = m_rule["target_ten"]
+                continue
             if tgt_key not in crops_map:
-                tgt_key = by_norm_ckey.get(norm_vi_key(m_rule["target_ten"]), "")
-            if not tgt_key or tgt_key == ckey or tgt_key not in crops_map:
+                # Nếu key đích chưa tồn tại trong crops_map (vd đổi từ vigna_mungo -> vigna_unguiculata hoặc :extracted -> :brassica_juncea)
+                same_ten_k = by_norm_ckey.get(norm_vi_key(m_rule["target_ten"]), "")
+                if same_ten_k and same_ten_k != ckey and same_ten_k in crops_map:
+                    tgt_key = same_ten_k
+                elif norm_vi_key(cnode.get("ten", "")) == norm_vi_key(m_rule["target_ten"]):
+                    # Đổi tên key trực tiếp cho cùng cây trồng chuẩn hóa
+                    moved = crops_map.pop(ckey)
+                    moved["crop_key"] = tgt_key
+                    moved["ten"] = m_rule["target_ten"]
+                    crops_map[tgt_key] = moved
+                    crop_aliases_map.setdefault(tgt_key, set()).update(crop_aliases_map.pop(ckey, set()))
+                    if ckey in crop_first_pid:
+                        crop_first_pid.setdefault(tgt_key, crop_first_pid.pop(ckey))
+                    if ckey in crop_taxon_meta:
+                        crop_taxon_meta.setdefault(tgt_key, crop_taxon_meta.pop(ckey))
+                    by_norm_ckey[norm_vi_key(moved["ten"])] = tgt_key
+                    _rewrite_node_refs_in_edges(edges, "CayTrong", ckey, "CayTrong", "crop_key", tgt_key)
+                    for pid, subj in list(page_primary_subject.items()):
+                        if subj == ("CayTrong", "crop_key", ckey):
+                            page_primary_subject[pid] = ("CayTrong", "crop_key", tgt_key)
+                    continue
+                else:
+                    continue
+            if tgt_key == ckey or tgt_key not in crops_map:
                 continue
             crops_map.pop(ckey, None)
             al = crop_aliases_map.setdefault(tgt_key, set())
             if cnode.get("ten") and cnode["ten"] != crops_map[tgt_key]["ten"]:
                 al.add(cnode["ten"])
             al.update(crop_aliases_map.pop(ckey, set()))
+            if ckey in crop_first_pid:
+                crop_first_pid.setdefault(tgt_key, crop_first_pid.pop(ckey))
             crop_taxon_meta.pop(ckey, None)
             _rewrite_node_refs_in_edges(edges, "CayTrong", ckey, "CayTrong", "crop_key", tgt_key)
             for pid, subj in list(page_primary_subject.items()):
@@ -307,6 +353,154 @@ def apply_curation_v53(
                 nk = norm_vi_key(vi_ten)
         cnode["vai_tro"] = role_map.get(norm_vi_key(orig_ten)) or role_map.get(nk) or "cay_trong"
 
+    # 4b) Dọn alias nhiễm chéo & cạnh taxon gắn sai trên CayTrong (v5.4 vòng 2)
+    bad_crop_aliases: dict[str, set[str]] = {
+        "crop:ca_chua:extracted": {"cà"},
+        "crop:dau_co_ve:phaseolus_vulgaris": {"đậu đũa", "vigna unguiculata subsp. sesquipedalis"},
+        "crop:man:syzygium_samarangense": {"roi đỏ", "mận điều", "roi hoa đỏ"},
+        "crop:dieu:anacardium_occidentale": {"anacardium curatellifolium a.st.-hil."},
+    }
+    global_garbage_aliases = {"جوز هندي", "quả cứng vĩ đại của ấn độ", "sự sống", "thịt không xương"}
+    for ckey in list(crop_aliases_map.keys()):
+        bad_set = global_garbage_aliases | bad_crop_aliases.get(ckey, set())
+        bad_norms = {norm_vi_key(x) for x in bad_set if norm_vi_key(x)}
+        crop_aliases_map[ckey] = {
+            a for a in crop_aliases_map[ckey]
+            if a.strip().casefold() not in bad_set and norm_vi_key(a) not in bad_norms
+        }
+
+    edges[:] = [
+        e for e in edges
+        if not (
+            e["rel_type"] == "THUOC_PHAN_LOAI"
+            and (
+                (e["src_key"] == "crop:dau_co_ve:phaseolus_vulgaris" and e["dst_key"] == "taxon:chi:vigna")
+                or (e["src_key"].startswith("crop:mit_to_nu:") and e["dst_key"] == "taxon:loai:artocarpus_heterophyllus")
+                or (e["src_key"] == "crop:man:syzygium_samarangense" and e["dst_key"] == "taxon:loai:syzygium_malaccense")
+            )
+        )
+    ]
+
+    # 4c) Hợp nhất GiongCay mảnh vỡ / trùng lặp & dọn PhanNhomGiong / chiều cạnh BAO_GOM
+    if varieties_map is not None:
+        def _merge_variety_into(src_vk: str, dst_vk: str, new_ten: str | None = None, skip_alias: bool = False) -> None:
+            src_node = varieties_map.pop(src_vk, None)
+            if src_node is None:
+                return
+            if dst_vk not in varieties_map:
+                varieties_map[dst_vk] = {
+                    "variety_key": dst_vk,
+                    "ten": new_ten or src_node.get("ten", ""),
+                    "plantdb_id": src_node.get("plantdb_id") or "",
+                    "morphology_ids": list(src_node.get("morphology_ids") or []),
+                    "has_own_page": bool(src_node.get("has_own_page")),
+                }
+            else:
+                dst_node = varieties_map[dst_vk]
+                if new_ten:
+                    dst_node["ten"] = new_ten
+                dst_node["has_own_page"] = bool(dst_node.get("has_own_page") or src_node.get("has_own_page"))
+                if not dst_node.get("plantdb_id") and src_node.get("plantdb_id"):
+                    dst_node["plantdb_id"] = src_node["plantdb_id"]
+                m_ids = list(dst_node.get("morphology_ids") or [])
+                for mid in src_node.get("morphology_ids") or []:
+                    if mid not in m_ids:
+                        m_ids.append(mid)
+                dst_node["morphology_ids"] = m_ids
+            if variety_aliases_map is not None:
+                src_aliases = variety_aliases_map.pop(src_vk, set())
+                dst_aliases = variety_aliases_map.setdefault(dst_vk, set())
+                if not skip_alias and src_node.get("ten") and src_node["ten"] != varieties_map[dst_vk]["ten"]:
+                    dst_aliases.add(src_node["ten"])
+                dst_aliases.update(a for a in src_aliases if a != varieties_map[dst_vk]["ten"])
+            if variety_first_pid is not None and src_vk in variety_first_pid:
+                spid = variety_first_pid.pop(src_vk)
+                variety_first_pid.setdefault(dst_vk, spid)
+            _rewrite_node_refs_in_edges(edges, "GiongCay", src_vk, "GiongCay", "variety_key", dst_vk)
+            for pid, subj in list(page_primary_subject.items()):
+                if subj == ("GiongCay", "variety_key", src_vk):
+                    page_primary_subject[pid] = ("GiongCay", "variety_key", dst_vk)
+
+        # Mảnh vỡ 'Black' + 'Cheribon' -> 'Black Cheribon'
+        for frag_vk in ("variety:mia:black", "variety:mia:cheribon"):
+            _merge_variety_into(frag_vk, "variety:mia:black_cheribon", new_ten="Black Cheribon", skip_alias=True)
+
+        # Gắn nhầm dưới Mít Tố Nữ -> chuyển sang Mít
+        _merge_variety_into("variety:mit_to_nu:mit_thai", "variety:mit:mit_thai")
+        _merge_variety_into("variety:mit_to_nu:mit_nghe", "variety:mit:mit_nghe")
+        edges[:] = [
+            e for e in edges
+            if not (
+                e["rel_type"] == "BAO_GOM"
+                and e["src_label"] == "CayTrong"
+                and e["src_key"].startswith("crop:mit_to_nu:")
+                and e["dst_label"] == "GiongCay"
+                and e["dst_key"].startswith("variety:mit:")
+            )
+        ]
+
+        # 8 cặp giống trùng cùng cây cha (ưu tiên giữ node có plantdb_id / has_own_page=True)
+        dup_variety_pairs = [
+            ("variety:sau_rieng:sau_rieng_monthong", "variety:sau_rieng:sau_rieng_thai"),
+            ("variety:khom:md2", "variety:khom:dua_md2"),
+            ("variety:dua:macapuno", "variety:dua:dua_sap"),
+            ("variety:man:roi_do_an_phuoc", "variety:man:man_an_phuoc"),
+            ("variety:lac:sen_that", "variety:lac:lac_sen_that_nghe_an"),
+            ("variety:lua:khaodaw_mali", "variety:lua:khao_dawk_mali"),
+            ("variety:dau_nanh_rau:dong_wase_edamame_so_4", "variety:dau_nanh_rau:wase_edamame"),
+            ("variety:dau_nanh_rau:wase_edamame_mau_so_9", "variety:dau_nanh_rau:dong_wase_edamame_so_9"),
+        ]
+        for vk_a, vk_b in dup_variety_pairs:
+            if vk_a not in varieties_map or vk_b not in varieties_map:
+                continue
+            na, nb = varieties_map[vk_a], varieties_map[vk_b]
+            score_a = (1 if na.get("plantdb_id") else 0, 1 if na.get("has_own_page") else 0)
+            score_b = (1 if nb.get("plantdb_id") else 0, 1 if nb.get("has_own_page") else 0)
+            if score_a > score_b:
+                _merge_variety_into(vk_b, vk_a)
+            else:
+                _merge_variety_into(vk_a, vk_b)
+
+    # Gỡ cạnh phân nhóm Lúa nương bị gán dưới Đậu tương & cạnh BAO_GOM sai giữa 2 giống sầu riêng & cạnh ngược Taxon->GiongCay
+    cleaned_var_edges: list[dict[str, Any]] = []
+    for e in edges:
+        if (
+            e["rel_type"] == "BAO_GOM"
+            and e["src_label"] == "CayTrong"
+            and e["src_key"] == "crop:dau_tuong:glycine_max"
+            and e["dst_label"] == "PhanNhomGiong"
+            and e["dst_key"] == "subgroup:dau_tuong:lua_nuong"
+        ):
+            continue
+        if (
+            e["rel_type"] == "BAO_GOM"
+            and e["src_label"] == "GiongCay"
+            and e["src_key"] == "variety:sau_rieng:sau_rieng_kho_qua_xanh"
+            and e["dst_label"] == "GiongCay"
+            and e["dst_key"] == "variety:sau_rieng:kho_qua_vang"
+        ):
+            continue
+        if e["rel_type"] == "BAO_GOM" and e["src_label"] == "PhanLoaiSinhHoc" and e["dst_label"] == "GiongCay":
+            flipped = dict(e)
+            flipped["rel_type"] = "THUOC_PHAN_LOAI"
+            flipped["src_label"], flipped["src_key_field"], flipped["src_key"] = (
+                e["dst_label"], e["dst_key_field"], e["dst_key"]
+            )
+            flipped["dst_label"], flipped["dst_key_field"], flipped["dst_key"] = (
+                e["src_label"], e["src_key_field"], e["src_key"]
+            )
+            cleaned_var_edges.append(flipped)
+            continue
+        cleaned_var_edges.append(e)
+    edges[:] = cleaned_var_edges
+    if variety_subgroups_map is not None and "subgroup:dau_tuong:lua_nuong" in variety_subgroups_map:
+        still_used = any(
+            e["src_key"] == "subgroup:dau_tuong:lua_nuong" or e["dst_key"] == "subgroup:dau_tuong:lua_nuong"
+            for e in edges
+        )
+        if not still_used:
+            variety_subgroups_map.pop("subgroup:dau_tuong:lua_nuong", None)
+
     # 5) Xử lý các va chạm xuyên nhãn rõ ràng trong đồ thị (v5.4)
     _resolve_cross_label_collisions_v54(
         crops_map=crops_map,
@@ -315,6 +509,7 @@ def apply_curation_v53(
         edc=edc,
         edges=edges,
         page_primary_subject=page_primary_subject,
+        curation=cur,
     )
 
     edges[:] = [
@@ -331,6 +526,7 @@ def _resolve_cross_label_collisions_v54(
     edc: EdcCanonicalizer,
     edges: list[dict[str, Any]],
     page_primary_subject: dict[int, tuple[str, str, str]],
+    curation: dict[str, Any] | None = None,
 ) -> None:
     """Dọn các nút KhaiNiemMien/PhanNhomGiong sinh nhầm nhãn gây va chạm xuyên nhãn bất hợp lý."""
     by_label_norm: dict[str, dict[str, str]] = defaultdict(dict)
@@ -396,8 +592,8 @@ def _resolve_cross_label_collisions_v54(
                 new_sg_edges.append(e)
             edges[:] = new_sg_edges
 
-    # f) Chuyển các khái niệm vùng biên lấn nhãn + lỗi chính tả ('manga' -> 'Mangan') theo curation v5.4
-    cur = load_curation_v54()
+    # f) Chuyển các khái niệm vùng biên lấn nhãn + lỗi chính tả ('manga' -> 'Mangan') theo curation
+    cur = curation or load_curation_v54()
     concept_reclass: dict[str, dict[str, str]] = cur.get("concept_reclassifications") or {}
     migrated_aliases: dict[str, set[str]] = defaultdict(set)
     for old_ck, rule in concept_reclass.items():
@@ -485,14 +681,23 @@ def finalize_taxon_hierarchy_and_parents(
     edges: list[dict[str, Any]],
     pest_linked_taxa: set[str],
     triage: list[dict[str, Any]],
+    curation: dict[str, Any] | None = None,
 ) -> None:
     """Làm sạch clade/phân tông -inae, ép DAG đúng thứ tự bậc, bỏ cạnh tắt Plantae và đảm bảo mỗi taxon <= 1 cha."""
-    cur = load_curation_v54()
+    cur = curation or load_curation_v54()
     subrank_deny: set[str] = set(cur.get("subtribe_and_subrank_denylist") or set())
     non_plant_taxa: set[str] = set(cur.get("non_plant_taxon_keys") or set()) | set(pest_linked_taxa)
     backbone_chains: dict[str, dict[str, str]] = dict(cur.get("taxon_backbone_chains") or {})
 
-    # 1) Chuẩn hóa hoặc ánh xạ các node PhanLoaiSinhHoc sai bậc / clade / phân tông -inae
+    # 1) Chuẩn hóa hoặc ánh xạ các node PhanLoaiSinhHoc sai bậc / clade / phân tông -inae / lỗi chính tả
+    exact_taxon_typos: dict[str, tuple[str, str]] = {
+        "taxon:loai:colletotrichum_gloeosporiodes": ("Loai", "Colletotrichum gloeosporioides"),
+        "taxon:loai:colletotrichum_gloeosporoides": ("Loai", "Colletotrichum gloeosporioides"),
+        "taxon:loai:sphaerotheca_fuligena": ("Loai", "Sphaerotheca fuliginea"),
+        "taxon:loai:solanum_juzwpczukii": ("Loai", "Solanum juzepczukii"),
+        "taxon:loai:erianthus_maxinus": ("Loai", "Erianthus maximus"),
+        "taxon:chi:rhizobia": ("Chi", "Rhizobium"),
+    }
     remap_taxa: dict[str, str | None] = {}
     for tkey in list(taxa_map.keys()):
         if tkey == "taxon:plantae":
@@ -502,12 +707,15 @@ def finalize_taxon_hierarchy_and_parents(
         if norm_vi_key(raw_ten) in subrank_deny or raw_ten.strip().lower().endswith("inae"):
             remap_taxa[tkey] = None
             continue
-        rk = _taxon_rank_from_key_or_node(tkey, tnode)
-        norm_res = normalize_taxon_rank_and_name(rk, raw_ten)
-        if norm_res is None:
-            remap_taxa[tkey] = None
-            continue
-        new_rk, new_ten = norm_res
+        if tkey in exact_taxon_typos:
+            new_rk, new_ten = exact_taxon_typos[tkey]
+        else:
+            rk = _taxon_rank_from_key_or_node(tkey, tnode)
+            norm_res = normalize_taxon_rank_and_name(rk, raw_ten)
+            if norm_res is None:
+                remap_taxa[tkey] = None
+                continue
+            new_rk, new_ten = norm_res
         new_key = f"taxon:{new_rk.lower()}:{slugify_vi(new_ten)}"
         if new_key != tkey:
             if new_key not in taxa_map:
@@ -517,6 +725,8 @@ def finalize_taxon_hierarchy_and_parents(
                     "ten": new_ten,
                     "ncbi_txid": tnode.get("ncbi_txid", "") if new_rk == "Loai" else "",
                 }
+            if tkey in non_plant_taxa:
+                non_plant_taxa.add(new_key)
             remap_taxa[tkey] = new_key
 
     if remap_taxa:
@@ -542,12 +752,47 @@ def finalize_taxon_hierarchy_and_parents(
         edges[:] = cleaned_edges
 
     # 1b) Tự động nối các Loai về Chi và Chi/Ho mồ côi theo chuỗi taxonomy chuẩn đã biết (giảm taxon:plantae hub)
-    # Tìm các loài/chi không gắn nấm/động vật
+    # Tìm các loài/chi không gắn nấm/động vật và lan truyền nhánh phi-thực-vật lên/xuống cây BAO_GOM
+    plant_subject_labels = {"CayTrong", "GiongCay", "PhanNhomGiong", "NhomCay"}
+    direct_plant_taxa: set[str] = set()
     for e in edges:
         if e["src_label"] == "SauBenh" and e["dst_label"] == "PhanLoaiSinhHoc":
             non_plant_taxa.add(e["dst_key"])
         elif e["dst_label"] == "SauBenh" and e["src_label"] == "PhanLoaiSinhHoc":
             non_plant_taxa.add(e["src_key"])
+        elif e["src_label"] in plant_subject_labels and e["dst_label"] == "PhanLoaiSinhHoc" and e["dst_key"] != "taxon:plantae":
+            direct_plant_taxa.add(e["dst_key"])
+        elif e["dst_label"] in plant_subject_labels and e["src_label"] == "PhanLoaiSinhHoc" and e["src_key"] != "taxon:plantae":
+            direct_plant_taxa.add(e["src_key"])
+
+    taxon_bao_gom_pairs = [
+        (e["src_key"], e["dst_key"])
+        for e in edges
+        if (
+            e["rel_type"] == "BAO_GOM"
+            and e["src_label"] == "PhanLoaiSinhHoc"
+            and e["dst_label"] == "PhanLoaiSinhHoc"
+            and e["src_key"] != "taxon:plantae"
+        )
+    ]
+    has_plant_subtree = set(direct_plant_taxa)
+    changed_p = True
+    while changed_p:
+        changed_p = False
+        for pk, ck in taxon_bao_gom_pairs:
+            if ck in has_plant_subtree and pk not in has_plant_subtree:
+                has_plant_subtree.add(pk)
+                changed_p = True
+    changed_np = True
+    while changed_np:
+        changed_np = False
+        for pk, ck in taxon_bao_gom_pairs:
+            if ck in non_plant_taxa and pk not in has_plant_subtree and pk not in non_plant_taxa:
+                non_plant_taxa.add(pk)
+                changed_np = True
+            if pk in non_plant_taxa and ck not in has_plant_subtree and ck not in non_plant_taxa:
+                non_plant_taxa.add(ck)
+                changed_np = True
 
     def _ensure_t(rk: str, name: str) -> str:
         tk = f"taxon:{rk.lower()}:{slugify_vi(name)}"
@@ -618,6 +863,159 @@ def finalize_taxon_hierarchy_and_parents(
                 "dst_key": cur_child,
                 "props": {"provenance": "taxonomy_backbone"},
             })
+
+    # 1c) Nối taxon phi thực vật đã biết về Họ/Bộ/Giới riêng (Fungi / Animalia / Bacteria), KHÔNG nối vào Plantae
+    _non_plant_parent_chains: dict[str, tuple[str, str, str]] = {
+        "magnaporthe": ("Ho", "Magnaporthaceae", "Magnaporthe"),
+        "colletotrichum": ("Ho", "Glomerellaceae", "Colletotrichum"),
+        "erysiphe": ("Ho", "Erysiphaceae", "Erysiphe"),
+        "sphaerotheca": ("Ho", "Erysiphaceae", "Sphaerotheca"),
+        "fusarium": ("Ho", "Nectriaceae", "Fusarium"),
+        "phomopsis": ("Ho", "Diaporthaceae", "Phomopsis"),
+        "ustilaginoidea": ("Ho", "Clavicipitaceae", "Ustilaginoidea"),
+        "rhizopus": ("Ho", "Mucoraceae", "Rhizopus"),
+        "nilaparvata": ("Ho", "Delphacidae", "Nilaparvata"),
+        "rhizobium": ("Ho", "Rhizobiaceae", "Rhizobium"),
+        "pseudococcidae": ("Bo", "Hemiptera", "Pseudococcidae"),
+        "homoptera": ("Gioi", "Animalia", "Homoptera"),
+        "acari": ("Gioi", "Animalia", "Acari"),
+        "lepidoptera": ("Gioi", "Animalia", "Lepidoptera"),
+        "diptera": ("Gioi", "Animalia", "Diptera"),
+        "thysanoptera": ("Gioi", "Animalia", "Thysanoptera"),
+    }
+    _np_family_to_order: dict[str, tuple[str, str]] = {
+        "magnaporthaceae": ("Magnaporthales", "Fungi"),
+        "glomerellaceae": ("Glomerellales", "Fungi"),
+        "erysiphaceae": ("Erysiphales", "Fungi"),
+        "nectriaceae": ("Hypocreales", "Fungi"),
+        "clavicipitaceae": ("Hypocreales", "Fungi"),
+        "diaporthaceae": ("Diaporthales", "Fungi"),
+        "mucoraceae": ("Mucorales", "Fungi"),
+        "rhizobiaceae": ("Hyphomicrobiales", "Bacteria"),
+        "delphacidae": ("Hemiptera", "Animalia"),
+    }
+    _np_existing_parents = {
+        e["dst_key"]
+        for e in (*edges, *extra_tax_edges)
+        if e["rel_type"] == "BAO_GOM"
+        and e["src_label"] == "PhanLoaiSinhHoc"
+        and e["dst_label"] == "PhanLoaiSinhHoc"
+        and e["src_key"] != "taxon:plantae"
+    }
+    if curation and curation.get("version") == "wikicrop-curation-v5.5":
+        for tkey in list(taxa_map.keys()):
+            if tkey == "taxon:plantae" or tkey not in non_plant_taxa or tkey in _np_existing_parents:
+                continue
+            tnode = taxa_map[tkey]
+            rk = _taxon_rank_from_key_or_node(tkey, tnode)
+            ten = str(tnode.get("ten") or "").strip()
+            nk = norm_vi_key(ten)
+            if rk == "loai" and " " in ten:
+                gen = ten.split()[0].strip().capitalize()
+                gen_nk = norm_vi_key(gen)
+                if gen_nk in _non_plant_parent_chains:
+                    gk = _ensure_t("Chi", gen)
+                    non_plant_taxa.add(gk)
+                    extra_tax_edges.append({
+                        "rel_type": "BAO_GOM",
+                        "src_label": "PhanLoaiSinhHoc",
+                        "src_key_field": "taxon_key",
+                        "src_key": gk,
+                        "dst_label": "PhanLoaiSinhHoc",
+                        "dst_key_field": "taxon_key",
+                        "dst_key": tkey,
+                        "props": {"provenance": "taxonomy_backbone"},
+                    })
+                    _, ho_nm, _ = _non_plant_parent_chains[gen_nk]
+                    hk = _ensure_t("Ho", ho_nm)
+                    non_plant_taxa.add(hk)
+                    extra_tax_edges.append({
+                        "rel_type": "BAO_GOM",
+                        "src_label": "PhanLoaiSinhHoc",
+                        "src_key_field": "taxon_key",
+                        "src_key": hk,
+                        "dst_label": "PhanLoaiSinhHoc",
+                        "dst_key_field": "taxon_key",
+                        "dst_key": gk,
+                        "props": {"provenance": "taxonomy_backbone"},
+                    })
+                    if norm_vi_key(ho_nm) in _np_family_to_order:
+                        bo_nm, kg_nm = _np_family_to_order[norm_vi_key(ho_nm)]
+                        bk = _ensure_t("Bo", bo_nm)
+                        kk = _ensure_t("Gioi", kg_nm)
+                        non_plant_taxa.update({bk, kk})
+                        extra_tax_edges.append({
+                            "rel_type": "BAO_GOM",
+                            "src_label": "PhanLoaiSinhHoc",
+                            "src_key_field": "taxon_key",
+                            "src_key": bk,
+                            "dst_label": "PhanLoaiSinhHoc",
+                            "dst_key_field": "taxon_key",
+                            "dst_key": hk,
+                            "props": {"provenance": "taxonomy_backbone"},
+                        })
+                        extra_tax_edges.append({
+                            "rel_type": "BAO_GOM",
+                            "src_label": "PhanLoaiSinhHoc",
+                            "src_key_field": "taxon_key",
+                            "src_key": kk,
+                            "dst_label": "PhanLoaiSinhHoc",
+                            "dst_key_field": "taxon_key",
+                            "dst_key": bk,
+                            "props": {"provenance": "taxonomy_backbone"},
+                        })
+            elif nk in _non_plant_parent_chains:
+                p_rk, p_nm, _ = _non_plant_parent_chains[nk]
+                pk = _ensure_t(p_rk, p_nm)
+                non_plant_taxa.add(pk)
+                extra_tax_edges.append({
+                    "rel_type": "BAO_GOM",
+                    "src_label": "PhanLoaiSinhHoc",
+                    "src_key_field": "taxon_key",
+                    "src_key": pk,
+                    "dst_label": "PhanLoaiSinhHoc",
+                    "dst_key_field": "taxon_key",
+                    "dst_key": tkey,
+                    "props": {"provenance": "taxonomy_backbone"},
+                })
+                if p_rk == "Ho" and norm_vi_key(p_nm) in _np_family_to_order:
+                    bo_nm, kg_nm = _np_family_to_order[norm_vi_key(p_nm)]
+                    bk = _ensure_t("Bo", bo_nm)
+                    kk = _ensure_t("Gioi", kg_nm)
+                    non_plant_taxa.update({bk, kk})
+                    extra_tax_edges.append({
+                        "rel_type": "BAO_GOM",
+                        "src_label": "PhanLoaiSinhHoc",
+                        "src_key_field": "taxon_key",
+                        "src_key": bk,
+                        "dst_label": "PhanLoaiSinhHoc",
+                        "dst_key_field": "taxon_key",
+                        "dst_key": pk,
+                        "props": {"provenance": "taxonomy_backbone"},
+                    })
+                    extra_tax_edges.append({
+                        "rel_type": "BAO_GOM",
+                        "src_label": "PhanLoaiSinhHoc",
+                        "src_key_field": "taxon_key",
+                        "src_key": kk,
+                        "dst_label": "PhanLoaiSinhHoc",
+                        "dst_key_field": "taxon_key",
+                        "dst_key": bk,
+                        "props": {"provenance": "taxonomy_backbone"},
+                    })
+                elif p_rk == "Bo":
+                    kk = _ensure_t("Gioi", "Animalia")
+                    non_plant_taxa.add(kk)
+                    extra_tax_edges.append({
+                        "rel_type": "BAO_GOM",
+                        "src_label": "PhanLoaiSinhHoc",
+                        "src_key_field": "taxon_key",
+                        "src_key": kk,
+                        "dst_label": "PhanLoaiSinhHoc",
+                        "dst_key_field": "taxon_key",
+                        "dst_key": pk,
+                        "props": {"provenance": "taxonomy_backbone"},
+                    })
 
     if extra_tax_edges:
         edges.extend(extra_tax_edges)
@@ -697,12 +1095,726 @@ def finalize_taxon_hierarchy_and_parents(
     edges[:] = [*non_taxon_bao_gom, *kept_taxon_edges]
 
 
+_TITLE_PREFIX_RE = re.compile(
+    r"(?i)^(?:gs\.?\s*ts\.?|gs\.?\s*vs\.?|pgs\.?\s*ts\.?|vs\.?\s*tskh\.?|tskh\.?|"
+    r"pgs\.?|gs\.?|ts\.?|ths\.?|ks\.?|tiến\s+sĩ|thạc\s+sĩ|kỹ\s+sư|giáo\s+sư|ông|bà)\s+"
+)
+_PEST_GENERIC_STEMS = frozenset({"vi khuẩn", "virus", "vi rút", "nấm", "tuyến trùng", "côn trùng", "dịch hại", "sâu bệnh"})
+
+
+def _normalize_vi_tone_author(text: str) -> str:
+    s = norm_vi_key(text)
+    for src_t, dst_t in (("uý", "úy"), ("oà", "òa"), ("oá", "óa"), ("uỷ", "ủy")):
+        s = s.replace(src_t, dst_t)
+    return s
+
+
+def _strip_author_titles(text: str) -> str:
+    cur = re.sub(r"\s+", " ", (text or "").strip())
+    while True:
+        nxt = _TITLE_PREFIX_RE.sub("", cur).strip(" .,:;-")
+        if nxt == cur or not nxt:
+            break
+        cur = nxt
+    return cur
+
+
+def _pest_canon_key(ten: str) -> str:
+    nk = norm_vi_key(ten)
+    nk = nk.replace("rỉ sắt", "gỉ sắt").replace("nấm bồ hống", "nấm bồ hóng")
+    nk = nk.replace("vi rút", "virus").replace("virut", "virus")
+    nk = nk.replace("rizoctonia", "rhizoctonia").replace("phytopthora", "phytophthora")
+    nk = nk.replace("béo xanh do vi khuẩn", "héo xanh vi khuẩn")
+    nk = nk.replace("hai chấm", "2 chấm").replace("–", "-")
+    if "lùn xoắn lá" not in nk and "lùn xoăn lá" not in nk:
+        nk = nk.replace("xoắn lá", "xoăn lá")
+    if nk in {"bệnh khô vằn", "khô vằn", "bệnh đốm vằn", "đốm vằn"}:
+        return "syn:benh_kho_van"
+    if nk in {"sâu đục thân 2 chấm", "sâu đục thân bướm hai chấm", "sâu đục thân lúa bướm 2 chấm"}:
+        return "syn:sau_duc_than_2_cham"
+    if nk in {
+        "bệnh vàng lùn - lùn xoắn lá",
+        "bệnh vàng lùn, lùn xoắn lá",
+        "bệnh vàng lá - lùn xoắn lá",
+        "vàng lùn - lùn xoắn lá",
+        "vàng, lùn xoắn lá",
+    }:
+        return "syn:benh_vang_lun_lun_xoan_la"
+    stem = re.sub(r"^(?:bệnh|nấm)\s+", "", nk).strip()
+    if len(stem) >= 5 and stem not in _PEST_GENERIC_STEMS:
+        return stem
+    return nk
+
+
+_SAUBENH_BAD_ALIASES_BY_NORM: dict[str, set[str]] = {
+    "bệnh thán thư": {
+        "bệnh đốm lá", "đốm lá", "cercospora", "cercospora leaf spot",
+        "phaeoisariopsis personata", "pseudoperonospora sp", "bệnh đốm trứng quốc",
+    },
+    "bệnh sương mai": {"bệnh đốm nâu", "đốm nâu", "bipolaris oryzae"},
+    "sâu đục quả và hạt": {"sâu xám", "agrotis ypsilon"},
+    "bệnh chết ẻo": {"bệnh héo xanh", "héo xanh", "héo xanh vi khuẩn", "héo rũ"},
+    "bệnh vàng lá": {"bệnh khảm vàng", "mymd", "mymv"},
+    "bệnh sọc trắng lá": {"sương mai"},
+    "sâu vẽ bùa": {"ruồi đục lá"},
+    "bọ trĩ": {"rầy lửa"},
+    "rầy mềm": {"rệp", "pentalonia nigronervosa", "rhopalosiphum maydis", "greenidea sp.", "greenidea sp"},
+    "rệp sáp phấn": {"rệp sáp", "planococcus lilacinus", "nipaecoccus viridis"},
+    "bệnh bạc lá": {"bệnh cháy bìa lá", "đốm sọc vi khuẩn"},
+}
+_SAUBENH_FORBIDDEN_ALIAS_MERGE: frozenset[str] = frozenset({
+    "bệnh đốm lá", "đốm lá", "bệnh đốm nâu", "đốm nâu", "sâu xám",
+    "bệnh héo xanh", "héo xanh", "héo xanh vi khuẩn", "héo rũ",
+    "bệnh khảm vàng", "sương mai", "ruồi đục lá", "rầy lửa",
+    "rệp", "rệp sáp", "bệnh thán thư", "sâu đục thân",
+})
+_SCIENTIFIC_BINOMIAL_GENUS_RE = re.compile(r"\b([A-Z][a-z]{3,})\s+(?:[a-z]{3,}|sp\.?)\b")
+
+_ELEMENT_OXIDE_SCRUB: dict[str, set[str]] = {
+    "kali": {"k2o", "k2 o", "k20", "k_2o", "kali k2o", "kali (k2o)"},
+    "k2o": {"kali", "kali k", "potassium", "ka li", "ka-li"},
+    "lân": {"p2o5", "p2 o5", "p205", "p_2o_5", "p2o", "lân p2o5", "lân (p2o5)"},
+    "p2o5": {"lân", "lân p", "phospho", "phosphor", "phosphorus", "phốt pho"},
+    "cao": {"canxi", "calci", "calcium", "ca"},
+    "canxi": {"cao", "canxi cao", "vôi cao"},
+}
+_FERTILIZER_BARE_ELEMENT_SCRUB: frozenset[str] = frozenset({
+    "đạm", "phân đạm", "lân", "kali", "k2o", "p2o5", "cao", "canxi", "ca", "k", "p", "n",
+})
+_BARE_TRAIT_COLLISION_RENAMES: dict[str, str] = {
+    "cánh mầm": "Đặc điểm cánh mầm",
+    "phiến lá": "Đặc điểm phiến lá",
+    "rãnh mầm": "Đặc điểm rãnh mầm",
+    "rễ phụ": "Đặc điểm rễ phụ",
+    "đai sinh trưởng": "Đặc điểm đai sinh trưởng",
+    "lá già": "Đặc điểm lá già",
+    "sinh trưởng": "Sức sinh trưởng",
+    "sinh trưởng và phát triển": "Đặc điểm sinh trưởng và phát triển",
+    "độ ph đất": "Độ pH đất thích hợp",
+    "độ ẩm": "Độ ẩm thích hợp",
+    "độ ẩm đất": "Độ ẩm đất thích hợp",
+    "nhiệt độ": "Nhiệt độ thích hợp",
+}
+_DKMT_NOISE_PAT_RE = re.compile(
+    r"(?i)^(?:"
+    r"(?:trong\s+)?100\s*g\b|mức\s+đạm\s+\d|nồng\s+độ\s+\d|bình\s+quân\s+qua\s+\d|"
+    r"cultivar\s+(?:sớm|trung\s+bình|muộn|rất\s+muộn)|năm\s+20\d\d$|ẩm\s+độ\s+0%$|"
+    r"sạ\s+với\s+lượng\s+giống|bao\s+trái\s+bằng|làm\s+đất\s+không\s+kỹ|không\s+làm\s+đất|"
+    r"cấy\s+giống\s+nhiễm|nấu\s+chín|trữ\s+lạnh|tưới\s+nước\s+tốt|có\s+tưới\s+nước|"
+    r"bón\s+\d+\s*kg\s*k2o"
+    r")"
+)
+_BIOINFO_PORTAL_KEYS: frozenset[str] = frozenset({
+    "tainguyengen:bo_suu_tap_tieu_chuan_iso_giong_khoai_tay",
+    "tainguyengen:ncbi_taxonomy",
+    "tainguyengen:ncbi_gene",
+    "tainguyengen:uniprot",
+    "tainguyengen:ensembl_plants",
+    "tainguyengen:kegg",
+    "tainguyengen:mdsi",
+    "tainguyengen:gca_009758035_1",
+    "tainguyengen:genbank_kx756177",
+    "tainguyengen:peanutbase",
+    "tainguyengen:genome_warehouse_gwhbclc00000000",
+    "tainguyengen:phan_loai_va_cong_vao_du_lieu_gen_cua_chi_cai_tren_ncbi_ncbi_taxonomy",
+    "tainguyengen:gen_da_chu_thich_chuc_nang_va_vi_tri_tren_nst_cua_cai_dau_ncbi_gene",
+    "tainguyengen:protein_da_xac_minh_mo_ta_chuc_nang_gen_cua_cai_dau_uniprot",
+    "tainguyengen:cac_ban_lap_rap_bo_gen_cua_cai_dau_jbrowse_2_genomes",
+    "tainguyengen:gen_da_chu_thich_chuc_nang_va_vi_tri_tren_nst_cua_mu_tat_an_do_ncbi_gene",
+})
+
+
+def _extract_pest_genera(concept: Any) -> set[str]:
+    genera: set[str] = set()
+    for txt in (concept.ten, *concept.aliases):
+        for m in _SCIENTIFIC_BINOMIAL_GENUS_RE.finditer(str(txt or "")):
+            g = m.group(1).lower()
+            if g not in {"bệnh", "nấm", "sâu", "rầy", "rệp"}:
+                genera.add(g)
+    return genera
+
+
+def consolidate_domain_concepts_v54(
+    *,
+    edc: EdcCanonicalizer,
+    edges: list[dict[str, Any]],
+    concept_first_pid: dict[str, int],
+    triage: Any = None,
+) -> None:
+    """Hợp nhất thực thể đồng nghĩa trong cùng sub_label (v5.4/v5.5) & dọn rào cản bản thể Tầng 2."""
+    # 1) Xóa node rác dịch máy & alias gây nhiễu (SauBenh cross-pathogen, Nguyên tố/Oxit, Phân bón, BoPhanCay, GiaiDoan R1/R6)
+    if "hoatchatduongchat:copresent" in edc.concepts:
+        edc.concepts.pop("hoatchatduongchat:copresent", None)
+        edges[:] = [
+            e for e in edges
+            if e["src_key"] != "hoatchatduongchat:copresent" and e["dst_key"] != "hoatchatduongchat:copresent"
+        ]
+
+    for ck, c in edc.concepts.items():
+        c_nk = norm_vi_key(c.ten)
+        if c.sub_label == "HoatChatDuongChat":
+            if c_nk == "protein":
+                c.aliases = {a for a in c.aliases if norm_vi_key(a) != "đạm"}
+            elif c_nk in _ELEMENT_OXIDE_SCRUB:
+                bad_al = _ELEMENT_OXIDE_SCRUB[c_nk]
+                c.aliases = {a for a in c.aliases if norm_vi_key(a) not in bad_al}
+        elif c.sub_label == "SanPhamVatTu":
+            c.aliases = {a for a in c.aliases if norm_vi_key(a) not in _FERTILIZER_BARE_ELEMENT_SCRUB}
+        elif c.sub_label == "SauBenh" and c_nk in _SAUBENH_BAD_ALIASES_BY_NORM:
+            bad_al = _SAUBENH_BAD_ALIASES_BY_NORM[c_nk]
+            c.aliases = {a for a in c.aliases if norm_vi_key(a) not in bad_al and a.strip().lower() not in bad_al}
+        elif c.sub_label == "BoPhanCay" and c_nk == "rễ phụ":
+            c.aliases = {a for a in c.aliases if norm_vi_key(a) != "rễ đực"}
+        elif c.sub_label == "GiaiDoanSinhTruong" and c_nk == "ra hoa":
+            c.aliases = {a for a in c.aliases if a.strip().upper() not in {"R5", "R6"}}
+
+    # Khử alias R1 / R6 xuất hiện trùng lặp trên nhiều nút GiaiDoanSinhTruong khác nghĩa (giữ ở nút r1/r6 chuẩn nếu có)
+    for code_sym in ("r1", "r6"):
+        holders = [
+            ck for ck, c in edc.concepts.items()
+            if c.sub_label == "GiaiDoanSinhTruong"
+            and (norm_vi_key(c.ten) == code_sym or any(norm_vi_key(a) == code_sym for a in c.aliases))
+        ]
+        if len(holders) >= 2:
+            for hck in holders:
+                hc = edc.concepts[hck]
+                if norm_vi_key(hc.ten) != code_sym:
+                    hc.aliases = {a for a in hc.aliases if norm_vi_key(a) != code_sym}
+
+    # 1b) Tái phân loại khái niệm sai nhãn cốt lõi (Metarhizium/nam_xanh/phan_dam -> SanPhamVatTu; hat_giong/cu_giong -> SanPhamVatTu; đới khí hậu DiaDanh -> DieuKienMoiTruong)
+    tier2_reclass_specs: list[tuple[str, str, str, str]] = [
+        ("hoatchatduongchat:nam_xanh", "SanPhamVatTu", "Nấm xanh (Metarhizium anisopliae)", "sanphamvattu:nam_xanh_metarhizium_anisopliae"),
+        ("hoatchatduongchat:metarhirium_anisopliae", "SanPhamVatTu", "Nấm xanh (Metarhizium anisopliae)", "sanphamvattu:nam_xanh_metarhizium_anisopliae"),
+        ("hoatchatduongchat:phan_dam", "SanPhamVatTu", "Phân đạm", "sanphamvattu:phan_dam"),
+        ("giaidoansinhtruong:hat_giong", "SanPhamVatTu", "hạt giống", "sanphamvattu:hat_giong"),
+        ("giaidoansinhtruong:cu_giong", "SanPhamVatTu", "củ giống", "sanphamvattu:cu_giong"),
+        ("diadanh:nhiet_doi", "DieuKienMoiTruong", "nhiệt đới", "dieukienmoitruong:nhiet_doi"),
+        ("diadanh:can_nhiet_doi", "DieuKienMoiTruong", "cận nhiệt đới", "dieukienmoitruong:can_nhiet_doi"),
+        ("diadanh:trung_du", "DieuKienMoiTruong", "trung du", "dieukienmoitruong:trung_du"),
+        ("diadanh:mien_nui", "DieuKienMoiTruong", "miền núi", "dieukienmoitruong:mien_nui"),
+        ("diadanh:cac_vung_nhiet_doi", "DieuKienMoiTruong", "nhiệt đới", "dieukienmoitruong:nhiet_doi"),
+    ]
+    t2_remap: dict[str, tuple[str, str]] = {}
+    for old_ck, tgt_lbl, tgt_ten, pref_tgt_ck in tier2_reclass_specs:
+        if old_ck not in edc.concepts:
+            continue
+        old_c = edc.concepts.pop(old_ck)
+        if old_ck == "hoatchatduongchat:metarhirium_anisopliae":
+            old_c.aliases.add("Metarhizium anisopliae")
+        if pref_tgt_ck in edc.concepts:
+            tgt_ck = pref_tgt_ck
+        else:
+            existing_by_norm = next(
+                (ck for ck, cc in edc.concepts.items() if cc.sub_label == tgt_lbl and norm_vi_key(cc.ten) == norm_vi_key(tgt_ten)),
+                None,
+            )
+            if existing_by_norm:
+                tgt_ck = existing_by_norm
+                edc.concepts[tgt_ck].ten = tgt_ten
+            else:
+                tgt_ck = edc.canonicalize_domain_concept(tgt_lbl, tgt_ten, extra_aliases=sorted(old_c.aliases | {old_c.ten}))
+        if tgt_ck in edc.concepts:
+            t_cf = edc.concepts[tgt_ck].ten.casefold()
+            edc.concepts[tgt_ck].aliases.update(a for a in (old_c.aliases | {old_c.ten}) if a and a.casefold() != t_cf and "metarhirium" not in a.lower())
+            if old_ck in ("hoatchatduongchat:nam_xanh", "hoatchatduongchat:metarhirium_anisopliae"):
+                edc.concepts[tgt_ck].aliases.add("Metarhizium anisopliae")
+        if old_ck in concept_first_pid:
+            concept_first_pid.setdefault(tgt_ck, concept_first_pid.pop(old_ck))
+        t2_remap[old_ck] = (tgt_lbl, tgt_ck)
+
+    if t2_remap:
+        new_t2_edges: list[dict[str, Any]] = []
+        nary_labels = {"QuanSatTinhTrang", "BuocCanhTac", "HuongDanDacTri"}
+        for e in edges:
+            e = dict(e)
+            if e["src_key"] in t2_remap:
+                nl, nk = t2_remap[e["src_key"]]
+                e["src_label"], e["src_key_field"], e["src_key"] = nl, "concept_key", nk
+            if e["dst_key"] in t2_remap:
+                nl, nk = t2_remap[e["dst_key"]]
+                e["dst_label"], e["dst_key_field"], e["dst_key"] = nl, "concept_key", nk
+                if e["src_label"] in nary_labels:
+                    if nl == "SanPhamVatTu" and e["rel_type"] in {"O_GIAI_DOAN", "LIEN_QUAN_DEN"}:
+                        e["rel_type"] = "SU_DUNG_VAT_TU"
+                    elif nl == "DieuKienMoiTruong" and e["rel_type"] == "AP_DUNG_TAI":
+                        e["rel_type"] = "TRONG_DIEU_KIEN"
+                elif nl == "DieuKienMoiTruong" and e["rel_type"] in {"THICH_NGHI_TAI", "PHAT_SINH_TAI", "CO_XUAT_XU_TU"}:
+                    e["rel_type"] = "THICH_HOP_VOI"
+                elif nl == "SanPhamVatTu" and not is_domain_rel_allowed(e["rel_type"], e["src_label"], nl):
+                    e["rel_type"] = "LIEN_QUAN_DEN"
+            if e["src_label"] == e["dst_label"] and e["src_key"] == e["dst_key"]:
+                continue
+            new_t2_edges.append(e)
+        edges[:] = new_t2_edges
+
+    # 1c) Xóa các khái niệm rác định lượng / CSDL tin sinh học / vùng chung khi giữ nguyên kết nối nguồn
+    drop_junk_keys: set[str] = set()
+    for ck, c in list(edc.concepts.items()):
+        if ck in _BIOINFO_PORTAL_KEYS:
+            drop_junk_keys.add(ck)
+        elif c.sub_label == "DiaDanh" and norm_vi_key(c.ten) == "các vùng khác":
+            drop_junk_keys.add(ck)
+        elif c.sub_label == "DieuKienMoiTruong" and _DKMT_NOISE_PAT_RE.match(norm_vi_key(c.ten)):
+            drop_junk_keys.add(ck)
+    if drop_junk_keys:
+        for dk_j in drop_junk_keys:
+            edc.concepts.pop(dk_j, None)
+        edges[:] = [e for e in edges if e["src_key"] not in drop_junk_keys and e["dst_key"] not in drop_junk_keys]
+
+    # 2) Sửa lỗi chính tả & khử tên TinhTrang trần trùng BoPhanCay / GiaiDoanSinhTruong / DieuKienMoiTruong
+    typo_renames: dict[tuple[str, str], tuple[str, bool]] = {
+        ("HoatChatDuongChat", "ignans"): ("Lignans", True),
+        ("HoatChatDuongChat", "matalaxyl"): ("Metalaxyl", True),
+        ("HoatChatDuongChat", "mancozed"): ("Mancozeb", True),
+        ("HoatChatDuongChat", "difenconazole"): ("Difenoconazole", True),
+        ("HoatChatDuongChat", "thiamethoxan"): ("Thiamethoxam", True),
+        ("HoatChatDuongChat", "beta cyflutlirin"): ("Beta-Cyfluthrin", False),
+        ("HoatChatDuongChat", "decamethirin"): ("Deltamethrin", False),
+        ("HoatChatDuongChat", "hàm lượng zm"): ("Hàm lượng Zn", False),
+        ("SanPhamVatTu", "kali cloarua"): ("Kali clorua", False),
+        ("SanPhamVatTu", "kalicorua"): ("Kali clorua", False),
+        ("SanPhamVatTu", "phân lân sper"): ("Super lân", False),
+        ("SanPhamVatTu", "surpacide 40nd"): ("Supracide 40ND", False),
+        ("SanPhamVatTu", "phân chuồng hoại mục"): ("Phân chuồng hoai mục", False),
+        ("SanPhamVatTu", "nấm xanh metarhizium anisopliae"): ("Nấm xanh (Metarhizium anisopliae)", False),
+        ("SauBenh", "meloidogyne incognit"): ("Meloidogyne incognita", True),
+        ("SauBenh", "đào rệp xanh"): ("Rệp đào", False),
+        ("SauBenh", "vivoid"): ("Viroid", True),
+        ("SauBenh", "bệnh serch"): ("Bệnh sọc", False),
+        ("SauBenh", "hiện tượng đen xơ"): ("Hiện tượng đen xơ trên mít", True),
+        ("BoPhanCay", "lá bị"): ("Lá bi", False),
+        ("BoPhanCay", "mầm mầm"): ("Chồi mầm", False),
+        ("DieuKienMoiTruong", "nhiệt độ 1-120 c"): ("nhiệt độ 10-12 °C", False),
+        ("DieuKienMoiTruong", "nhiệt độ 120c"): ("nhiệt độ 12 °C", False),
+        ("DieuKienMoiTruong", "nhiệt độ 80c"): ("nhiệt độ 8 °C", False),
+        ("DieuKienMoiTruong", "đất phù xa"): ("Đất phù sa", True),
+        ("DieuKienMoiTruong", "gió bảo"): ("gió bão", True),
+        ("DiaDanh", "keynia"): ("Kenya", True),
+        ("DiaDanh", "đông nam châu á"): ("Đông Nam Á", True),
+    }
+    for c in edc.concepts.values():
+        nk = norm_vi_key(c.ten)
+        if (c.sub_label, nk) in typo_renames:
+            new_name, keep_old_alias = typo_renames[(c.sub_label, nk)]
+            if keep_old_alias and c.ten and c.ten.casefold() != new_name.casefold():
+                c.aliases.add(c.ten)
+            else:
+                c.aliases = {a for a in c.aliases if norm_vi_key(a) != nk}
+            c.ten = new_name
+        elif c.sub_label == "TinhTrang":
+            fixed = re.sub(r"\bP205\b", "P2O5", c.ten)
+            fixed = re.sub(r"\bK20\b", "K2O", fixed)
+            if fixed != c.ten:
+                c.aliases.add(c.ten)
+                c.ten = fixed
+            elif nk in _BARE_TRAIT_COLLISION_RENAMES:
+                renamed_t = _BARE_TRAIT_COLLISION_RENAMES[nk]
+                c.aliases = {a for a in c.aliases if norm_vi_key(a) != nk}
+                c.ten = renamed_t
+        elif c.sub_label == "GiaiDoanSinhTruong" and nk == "phân hóa đồng":
+            c.aliases.add(c.ten)
+            c.ten = "phân hóa đòng"
+
+    edge_deg: dict[str, int] = defaultdict(int)
+    for e in edges:
+        edge_deg[e["src_key"]] += 1
+        edge_deg[e["dst_key"]] += 1
+
+    def _merge_concept_group(
+        member_keys: list[str],
+        *,
+        preferred_ten: str | None = None,
+        winner_key_fn: Any = None,
+        reason_code: str = "CONCEPT_SYNONYM_MERGED",
+    ) -> None:
+        live = [k for k in member_keys if k in edc.concepts]
+        if len(live) < 2:
+            return
+        if winner_key_fn is not None:
+            winner_ck = max(live, key=winner_key_fn)
+        elif preferred_ten:
+            pref_nk = norm_vi_key(preferred_ten)
+            winner_ck = max(
+                live,
+                key=lambda k: (1 if norm_vi_key(edc.concepts[k].ten) == pref_nk else 0, edge_deg.get(k, 0), -len(k)),
+            )
+        else:
+            winner_ck = max(live, key=lambda k: (edge_deg.get(k, 0), -len(k)))
+
+        winner = edc.concepts[winner_ck]
+        if preferred_ten and winner.ten.casefold() != preferred_ten.casefold():
+            winner.aliases.add(winner.ten)
+            winner.ten = preferred_ten
+
+        remap_local: dict[str, str] = {}
+        for lk in live:
+            if lk == winner_ck:
+                continue
+            loser = edc.concepts.pop(lk)
+            if loser.ten and loser.ten.casefold() != winner.ten.casefold():
+                winner.aliases.add(loser.ten)
+            for al in loser.aliases:
+                if al and al.casefold() != winner.ten.casefold():
+                    winner.aliases.add(al)
+            for pk, pv in loser.properties.items():
+                winner.properties.setdefault(pk, pv)
+            if lk in concept_first_pid:
+                concept_first_pid.setdefault(winner_ck, concept_first_pid.pop(lk))
+            edge_deg[winner_ck] += edge_deg.get(lk, 0)
+            remap_local[lk] = winner_ck
+
+        if remap_local:
+            new_edges: list[dict[str, Any]] = []
+            for e in edges:
+                sk, dk = e["src_key"], e["dst_key"]
+                if sk in remap_local or dk in remap_local:
+                    e = dict(e)
+                    if sk in remap_local:
+                        e["src_key"] = remap_local[sk]
+                    if dk in remap_local:
+                        e["dst_key"] = remap_local[dk]
+                if e["src_label"] == e["dst_label"] and e["src_key"] == e["dst_key"]:
+                    continue
+                new_edges.append(e)
+            edges[:] = new_edges
+            if triage is not None:
+                triage.extend([{
+                    "tier": "tier1_auto",
+                    "code": reason_code,
+                    "sub_label": winner.sub_label,
+                    "winner_key": winner_ck,
+                    "merged_count": len(remap_local),
+                }])
+
+    # 3) Hợp nhất theo bảng đồng nghĩa tường minh trong cùng sub_label
+    synonym_tables: dict[str, list[tuple[str, set[str]]]] = {
+        "HoatChatDuongChat": [
+            ("Đạm", {"n", "đạm", "đạm n", "nitơ", "nitrogen"}),
+            ("Lân", {"p", "lân", "lân p", "phốt pho", "phospho", "phosphor", "phosphorus"}),
+            ("P2O5", {"p2o5", "lân p2o5", "p2o", "p205"}),
+            ("Kali", {"k", "kali", "kali k", "ka-li", "potassium"}),
+            ("K2O", {"k2o", "kali k2o", "k20"}),
+            ("Canxi", {"ca", "canxi", "calci", "calcium"}),
+            ("CaO", {"cao", "canxi cao", "vôi cao"}),
+            ("Magiê", {"mg", "magiê", "magie", "ma nhê", "magnesi", "magnesium"}),
+            ("Bo", {"b", "bo", "boron"}),
+            ("Kẽm", {"zn", "kẽm", "zinc"}),
+            ("Đồng", {"cu", "đồng", "copper"}),
+            ("Sắt", {"fe", "sắt", "iron"}),
+            ("Mangan", {"mn", "mangan"}),
+            ("Lưu huỳnh", {"s", "lưu huỳnh", "sulfur", "lưu huỳnh s"}),
+            ("Selen", {"se", "selen", "seleni", "selenium"}),
+            ("Vitamin B1", {"vitamin b1", "thiamin", "thiamine"}),
+            ("Vitamin B2", {"vitamin b2", "riboflavin"}),
+            ("Vitamin B3", {"vitamin b3", "vitamin pp", "niacin"}),
+            ("Axit folic", {"axit folic", "axít folic", "acid folic", "folate", "vitamin b9"}),
+            ("Vitamin E", {"vitamin e", "tocopherol"}),
+            ("Carbohydrate", {"carbohydrate", "carbohydrat", "cacbohydrat", "hydrat cac-bon", "gluxit", "glucid"}),
+            ("Chất béo", {"chất béo", "lipid", "lipit"}),
+            ("Sucrose", {"sucrose", "saccarose", "saccaroza", "đường saccaro", "saccharose"}),
+            ("Glucose", {"glucose", "glucoza", "đường gluco"}),
+            ("Fructose", {"fructose", "fructoza"}),
+            ("Axit amin", {"axit amin", "axít amin", "amino axit", "amino acid", "acid amin"}),
+            ("Lysine", {"lysine", "lysin", "li-sin"}),
+            ("Axit citric", {"axit citric", "axít citric", "acid citric", "acid xitric", "axit xitric"}),
+            ("Lycopene", {"lycopene", "lycopen", "lycopin"}),
+            ("Caroten", {"caroten", "carotene"}),
+            ("Carotenoid", {"carotenoid", "carotenoit"}),
+            ("Solanin", {"solanin", "solanine"}),
+            ("Tannin", {"tannin", "tanin"}),
+            ("Enzyme", {"enzyme", "enzym"}),
+        ],
+        "TacGiaDonVi": [
+            ("Carl Linnaeus", {"carl linnaeus", "linnaeus", "c. linnaeus"}),
+            ("Norman Borlaug", {"norman borlaug", "norman e. borlaug"}),
+            (
+                "Bộ Nông nghiệp và Phát triển nông thôn",
+                {
+                    "bộ nông nghiệp và phát triển nông thôn",
+                    "bộ nn-ptnt",
+                    "bộ nn&ptnt",
+                    "bộ nn và ptnt",
+                    "bộ nông nghiệp & ptnt",
+                    "bộ nông nghiệp và ptnt",
+                    "bộ nông nghiệp & phát triển nông thôn",
+                },
+            ),
+            (
+                "Trung tâm Nghiên cứu và Phát triển Đậu đỗ",
+                {
+                    "trung tâm nghiên cứu và phát triển đậu đỗ",
+                    "tt nghiên cứu và phát triển đậu đỗ",
+                    "trung tâm nc và pt đậu đỗ",
+                    "trung tâm nc&pt đậu đỗ",
+                    "trung tâm nghiên cứu & phát triển đậu đỗ",
+                    "ttnc&pt đậu đỗ",
+                    "trung tâm nghiên cứu và pt đậu đỗ",
+                },
+            ),
+            ("Viện Lúa Đồng bằng sông Cửu Long", {"viện lúa đồng bằng sông cửu long", "viện lúa đbscl", "viện lúa đbcl"}),
+            (
+                "Viện Cây lương thực và Cây thực phẩm",
+                {"viện cây lương thực và cây thực phẩm", "viện clt và ctp", "viện clt&ctp", "viện cây lương thực & cây thực phẩm"},
+            ),
+            ("CIMMYT", {"cimmyt", "trung tâm cải tạo ngô và lúa mì quốc tế", "trung tâm cải tiến ngô và lúa mì quốc tế"}),
+            ("ICRISAT", {"icrisat", "viện nghiên cứu cây trồng nhiệt đới bán khô hạn quốc tế"}),
+            ("AVRDC", {"avrdc", "trung tâm nghiên cứu và phát triển rau châu á", "trung tâm rau thế giới"}),
+            ("IRRI", {"irri", "viện nghiên cứu lúa quốc tế", "viện lúa quốc tế"}),
+            (
+                "Tập đoàn Giống cây trồng Việt Nam",
+                {
+                    "vinaseed",
+                    "vinaseed group",
+                    "tập đoàn giống cây trồng việt nam",
+                    "công ty cổ phần giống cây trồng trung ương",
+                    "công ty giống cây trồng trung ương",
+                    "công ty cổ phần tập đoàn giống cây trồng việt nam",
+                },
+            ),
+            (
+                "Tập đoàn Lộc Trời",
+                {"tập đoàn lộc trời", "agpps", "công ty bảo vệ thực vật an giang", "công ty cổ phần bảo vệ thực vật an giang"},
+            ),
+            ("Đại học Kasetsart", {"đại học kasetsart", "đại học kasertsat", "kasetsart university"}),
+            ("Công ty Monsanto", {"công ty monsanto", "monsanto", "công ty mosanto", "mosanto"}),
+        ],
+        "DiaDanh": [
+            ("Đồng bằng sông Cửu Long", {"đồng bằng sông cửu long", "đbscl", "vùng đbscl", "vùng đồng bằng sông cửu long"}),
+            ("Đồng bằng sông Hồng", {"đồng bằng sông hồng", "đbsh", "vùng đbsh", "vùng đồng bằng sông hồng"}),
+            ("Bắc Trung Bộ", {"bắc trung bộ", "btb", "vùng bắc trung bộ"}),
+            ("Trung du và miền núi phía Bắc", {"trung du và miền núi phía bắc", "trung du mnpb", "tdmnpb", "trung du miền núi phía bắc"}),
+            ("Miền Bắc", {"miền bắc", "phía bắc", "các tỉnh phía bắc", "các tỉnh miền bắc"}),
+            ("Miền Nam", {"miền nam", "phía nam", "các tỉnh phía nam", "các tỉnh miền nam"}),
+            ("Việt Nam", {"việt nam", "vn"}),
+            ("Hoa Kỳ", {"hoa kỳ", "mỹ"}),
+            ("Úc", {"úc", "australia"}),
+            ("Philippines", {"philippines", "philippin", "phi-líp-pin"}),
+            ("Brazil", {"brazil", "brasil"}),
+            ("Campuchia", {"campuchia", "cambodia"}),
+            ("Mexico", {"mexico", "mêhicô", "mê-hi-cô"}),
+            ("Myanmar", {"myanmar", "miến điện"}),
+            ("Mỹ Latinh", {"mỹ latinh", "châu mỹ la tinh", "mỹ la tinh", "châu mỹ latinh"}),
+            ("Đông Nam Á", {"đông nam á", "đông nam châu á"}),
+        ],
+        "BoPhanCay": [
+            ("Trụ giữa lá mầm", {"trụ giữa lá mầm", "trụ gian lá mầm"}),
+            ("Nội nhũ rắn", {"nội nhũ rắn", "cùi dừa", "thịt dừa"}),
+            ("Vỏ quả giữa", {"vỏ quả giữa", "vỏ xơ dừa", "xơ dừa"}),
+        ],
+        "SanPhamVatTu": [
+            ("Kali clorua", {"kali clorua", "kali cloarua", "kalicorua", "kcl", "kali kcl"}),
+            ("Super lân", {"super lân", "supe lân", "lân supe", "phân lân sper", "phân super lân"}),
+        ],
+        "TinhTrang": [
+            ("Khối lượng 1000 hạt", {"khối lượng 1000 hạt", "khối lượng 1.000 hạt", "trọng lượng 1000 hạt", "trọng lượng 1.000 hạt", "p1000 hạt"}),
+        ],
+    }
+    for sub_lbl, groups in synonym_tables.items():
+        for canon_ten, variants in groups:
+            matched = [
+                ck for ck, c in edc.concepts.items()
+                if c.sub_label == sub_lbl and norm_vi_key(c.ten) in variants
+            ]
+            if len(matched) >= 2:
+                _merge_concept_group(matched, preferred_ten=canon_ten, reason_code=f"{sub_lbl.upper()}_SYNONYM_MERGED")
+            elif len(matched) == 1 and sub_lbl in {"HoatChatDuongChat", "DiaDanh"}:
+                # Giữ nguyên 'Mangan' / 'Việt Nam' không ép đổi tên nếu chỉ có 1 nút
+                pass
+
+    # 4) Hợp nhất :SauBenh theo gốc chuẩn hóa & giao thoa alias (bảo vệ Bọ dưa vs Bọ dừa)
+    pest_canon_pref: dict[str, str] = {
+        "syn:benh_kho_van": "Bệnh khô vằn",
+        "syn:sau_duc_than_2_cham": "Sâu đục thân 2 chấm",
+        "syn:benh_vang_lun_lun_xoan_la": "Bệnh vàng lùn - lùn xoắn lá",
+    }
+    pest_buckets: dict[str, list[str]] = defaultdict(list)
+    for ck, c in list(edc.concepts.items()):
+        if c.sub_label == "SauBenh":
+            pest_buckets[_pest_canon_key(c.ten)].append(ck)
+    for pkey, cks in pest_buckets.items():
+        if len(cks) < 2:
+            continue
+        # Bỏ qua nếu vô tình gom 'bọ dưa' và 'bọ dừa'
+        norms_in_grp = {norm_vi_key(edc.concepts[k].ten) for k in cks}
+        if {"bọ dưa", "bọ dừa"}.issubset(norms_in_grp):
+            continue
+        pref_t = pest_canon_pref.get(pkey)
+        _merge_concept_group(
+            cks,
+            preferred_ten=pref_t,
+            winner_key_fn=None if pref_t else (
+                lambda k: (1 if norm_vi_key(edc.concepts[k].ten).startswith("bệnh ") else 0, edge_deg.get(k, 0), -len(k))
+            ),
+            reason_code="SAUBENH_CANON_MERGED",
+        )
+
+    # Giao thoa norm_vi_key(ten) nằm trong aliases của node SauBenh khác (kèm rào cản chi khoa học & tên bệnh độc lập)
+    pest_by_norm: dict[str, list[str]] = defaultdict(list)
+    for ck, c in edc.concepts.items():
+        if c.sub_label == "SauBenh":
+            pest_by_norm[norm_vi_key(c.ten)].append(ck)
+    for host_ck in sorted(edc.concepts.keys()):
+        host = edc.concepts.get(host_ck)
+        if host is None or host.sub_label != "SauBenh":
+            continue
+        host_nk = norm_vi_key(host.ten)
+        host_genera = _extract_pest_genera(host)
+        merge_targets: list[str] = [host_ck]
+        for al in list(host.aliases):
+            al_nk = norm_vi_key(al)
+            if len(al_nk) < 5 or al_nk == host_nk or al_nk in _SAUBENH_FORBIDDEN_ALIAS_MERGE:
+                continue
+            if {host_nk, al_nk} == {"bọ dưa", "bọ dừa"}:
+                continue
+            for cand_ck in pest_by_norm.get(al_nk, ()):
+                if cand_ck in edc.concepts and cand_ck != host_ck and cand_ck not in merge_targets:
+                    cand = edc.concepts[cand_ck]
+                    cand_genera = _extract_pest_genera(cand)
+                    if host_genera and cand_genera and host_genera.isdisjoint(cand_genera):
+                        continue
+                    merge_targets.append(cand_ck)
+        if len(merge_targets) >= 2:
+            _merge_concept_group(
+                merge_targets,
+                winner_key_fn=lambda k, _h=host_ck: (1 if k == _h else 0, edge_deg.get(k, 0), -len(k)),
+                reason_code="SAUBENH_ALIAS_MERGED",
+            )
+
+    # 5) Hợp nhất :TacGiaDonVi bỏ học hàm/học vị & dấu uý/úy + giao thoa aliases
+    author_buckets: dict[str, list[str]] = defaultdict(list)
+    for ck, c in edc.concepts.items():
+        if c.sub_label == "TacGiaDonVi":
+            stripped = _strip_author_titles(c.ten)
+            ak = _normalize_vi_tone_author(stripped)
+            if len(ak) >= 6:
+                author_buckets[ak].append(ck)
+    for ak, cks in author_buckets.items():
+        if len(cks) >= 2:
+            _merge_concept_group(
+                cks,
+                winner_key_fn=lambda k: (
+                    1 if _strip_author_titles(edc.concepts[k].ten).casefold() == edc.concepts[k].ten.strip().casefold() else 0,
+                    edge_deg.get(k, 0),
+                    -len(k),
+                ),
+                reason_code="AUTHOR_TITLE_MERGED",
+            )
+
+    author_by_norm: dict[str, list[str]] = defaultdict(list)
+    for ck, c in edc.concepts.items():
+        if c.sub_label == "TacGiaDonVi":
+            author_by_norm[_normalize_vi_tone_author(_strip_author_titles(c.ten))].append(ck)
+    for host_ck in sorted(edc.concepts.keys()):
+        host = edc.concepts.get(host_ck)
+        if host is None or host.sub_label != "TacGiaDonVi":
+            continue
+        host_nk = _normalize_vi_tone_author(_strip_author_titles(host.ten))
+        merge_targets = [host_ck]
+        for al in list(host.aliases):
+            al_nk = _normalize_vi_tone_author(_strip_author_titles(al))
+            if len(al_nk) < 5 or al_nk == host_nk:
+                continue
+            for cand_ck in author_by_norm.get(al_nk, ()):
+                if cand_ck in edc.concepts and cand_ck != host_ck and cand_ck not in merge_targets:
+                    merge_targets.append(cand_ck)
+        if len(merge_targets) >= 2:
+            _merge_concept_group(
+                merge_targets,
+                winner_key_fn=lambda k: (edge_deg.get(k, 0), -len(k)),
+                reason_code="AUTHOR_ALIAS_MERGED",
+            )
+
+    # 6) Hợp nhất :GiaiDoanSinhTruong khác nhau trổ <-> trỗ (giữ nguyên số & dấu gạch ngang!)
+    stage_buckets: dict[str, list[str]] = defaultdict(list)
+    for ck, c in edc.concepts.items():
+        if c.sub_label == "GiaiDoanSinhTruong":
+            sk_norm = re.sub(r"\btrổ\b", "trỗ", norm_vi_key(c.ten))
+            stage_buckets[sk_norm].append(ck)
+    for sk_norm, cks in stage_buckets.items():
+        if len(cks) >= 2:
+            _merge_concept_group(
+                cks,
+                winner_key_fn=lambda k: (1 if "trỗ" in norm_vi_key(edc.concepts[k].ten) else 0, edge_deg.get(k, 0), -len(k)),
+                reason_code="STAGE_TONE_MERGED",
+            )
+
+    # 7) Chốt trùng tên chuẩn chính xác trong cùng sub_label sau khi sửa lỗi chính tả
+    exact_buckets: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for ck, c in edc.concepts.items():
+        exact_buckets[(c.sub_label, norm_vi_key(c.ten))].append(ck)
+    for cks in exact_buckets.values():
+        if len(cks) >= 2:
+            _merge_concept_group(cks, reason_code="EXACT_NORM_MERGED")
+
+    # 8) Bắc cầu :SauBenh -[:CO_TRIEU_CHUNG]-> :TrieuChung cho các cặp trùng tên chuẩn
+    trieu_by_norm: dict[str, str] = {}
+    for ck, c in edc.concepts.items():
+        if c.sub_label != "TrieuChung":
+            continue
+        nk = norm_vi_key(c.ten)
+        trieu_by_norm.setdefault(nk, ck)
+        t_stem = re.sub(r"^(?:triệu chứng|hiện tượng)\s+", "", nk).strip()
+        if len(t_stem) >= 4:
+            trieu_by_norm.setdefault(t_stem, ck)
+
+    existing_pairs: set[tuple[str, str]] = {
+        (e["src_key"], e["dst_key"])
+        for e in edges
+    } | {
+        (e["dst_key"], e["src_key"])
+        for e in edges
+    }
+    bridged_count = 0
+    for sb_ck, sb in list(edc.concepts.items()):
+        if sb.sub_label != "SauBenh":
+            continue
+        sb_nk = norm_vi_key(sb.ten)
+        sb_stem = re.sub(r"^(?:bệnh|nấm|hiện tượng)\s+", "", sb_nk).strip()
+        tc_ck = None
+        if len(sb_stem) >= 4 and sb_stem in trieu_by_norm:
+            tc_ck = trieu_by_norm[sb_stem]
+        elif len(sb_nk) >= 4 and sb_nk in trieu_by_norm:
+            tc_ck = trieu_by_norm[sb_nk]
+        if not tc_ck or (sb_ck, tc_ck) in existing_pairs:
+            continue
+        existing_pairs.add((sb_ck, tc_ck))
+        bridge_props: dict[str, Any] = {"provenance": "pesticide_guidance_structure"}
+        hint_pid = concept_first_pid.get(sb_ck) or concept_first_pid.get(tc_ck)
+        if hint_pid is not None:
+            bridge_props["source_page_id"] = hint_pid
+        edges.append({
+            "rel_type": "CO_TRIEU_CHUNG",
+            "src_label": "SauBenh",
+            "src_key_field": "concept_key",
+            "src_key": sb_ck,
+            "dst_label": "TrieuChung",
+            "dst_key_field": "concept_key",
+            "dst_key": tc_ck,
+            "props": bridge_props,
+        })
+        bridged_count += 1
+    if bridged_count and triage is not None:
+        triage.extend([{
+            "tier": "tier1_auto",
+            "code": "SAUBENH_TRIEUCHUNG_BRIDGED",
+            "bridged_count": bridged_count,
+        }])
+
+
+_OPTIMAL_CONDITION_RE = re.compile(
+    r"(?i)\b(?:thích\s+(?:hợp|nghi|ứng)|phù\s+hợp|thuận\s+lợi|sinh\s+trưởng\s+(?:mạnh|tốt|ổn\s+định)|"
+    r"phát\s+triển\s+(?:mạnh|tốt|rộ)|ưa\s+ẩm|ưa\s+nắng)\b"
+)
+
+
 def repair_adverse_thich_hop_voi_edges(
     edges: list[dict[str, Any]],
     triage: list[dict[str, Any]],
     entity_names_by_key: dict[str, list[str]] | None = None,
+    *,
+    promote_chiu_duoc: bool = False,
 ) -> None:
-    """Kiểm tra quote của cạnh THICH_HOP_VOI -> DieuKienMoiTruong mang tính bất lợi; sửa đảo cực hoặc loại bỏ."""
+    """Kiểm tra quote của cạnh THICH_HOP_VOI -> DieuKienMoiTruong mang tính bất lợi; sửa đảo cực, tách CHIU_DUOC (v5.5) hoặc loại bỏ."""
     names_map = entity_names_by_key or {}
     repaired: list[dict[str, Any]] = []
     for e in edges:
@@ -734,6 +1846,26 @@ def repair_adverse_thich_hop_voi_edges(
                         "src_key": e["src_key"],
                         "dst_key": e["dst_key"],
                     }])
+                continue
+            if (
+                promote_chiu_duoc
+                and is_adverse_dst
+                and txt
+                and _ENV_TOLERANCE_RE.search(txt)
+                and not _OPTIMAL_CONDITION_RE.search(quote)
+                and e["src_label"] in {"CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong"}
+            ):
+                e = dict(e)
+                e["rel_type"] = "CHIU_DUOC"
+                props["qualifier_text"] = "chịu được"
+                e["props"] = props
+                triage.extend([{
+                    "tier": "tier1_auto",
+                    "code": "THICH_HOP_VOI_PROMOTED_CHIU_DUOC",
+                    "src_key": e["src_key"],
+                    "dst_key": e["dst_key"],
+                }])
+                repaired.append(e)
                 continue
         repaired.append(e)
     edges[:] = repaired
@@ -856,6 +1988,19 @@ def repair_schema_and_attach_provenance(
                     "generic_untargeted": False,
                     "biocontrol": True,
                 })
+                u_raw = units_by_id.get(uid, "")
+                u_txt = u_raw if isinstance(u_raw, str) else str((u_raw or {}).get("clean_text") or "")
+                c_start = u_txt.find(quote) if u_txt and quote else -1
+                if c_start < 0 and u_txt and quote:
+                    c_start = u_txt.lower().find(quote.lower())
+                if c_start >= 0:
+                    c_end = c_start + len(quote)
+                elif u_txt:
+                    c_start = 0
+                    c_end = min(max(1, len(quote)), len(u_txt))
+                else:
+                    c_start = 0
+                    c_end = max(1, len(quote))
                 repaired.extend([
                     {
                         "rel_type": "CO_HUONG_DAN_DAC_TRI",
@@ -895,7 +2040,14 @@ def repair_schema_and_attach_provenance(
                         "dst_label": "DoanVanBan",
                         "dst_key_field": "unit_id",
                         "dst_key": uid,
-                        "props": {"unit_id": uid, "quote": quote, "span_hash": span_hash, "run_id": run_id},
+                        "props": {
+                            "unit_id": uid,
+                            "quote": quote,
+                            "char_start": int(c_start),
+                            "char_end": int(c_end),
+                            "span_hash": span_hash,
+                            "run_id": run_id,
+                        },
                     },
                     {
                         "rel_type": "TAO_BOI",
@@ -970,7 +2122,7 @@ def repair_schema_and_attach_provenance(
             if not props.get("qualifier_text"):
                 props["qualifier_text"] = rt.lower()
             rt = "LIEN_QUAN_DEN"
-        elif rt == "LIEN_QUAN_DEN" and dl == "GiaiDoanSinhTruong" and sl in {"CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong"}:
+        elif rt in {"LIEN_QUAN_DEN", "BAO_GOM"} and dl == "GiaiDoanSinhTruong" and sl in {"CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong"}:
             rt = "CO_GIAI_DOAN"
         elif rt == "LIEN_QUAN_DEN" and dl == "TrieuChung" and sl in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
             rt = "CO_TRIEU_CHUNG"
@@ -1205,3 +2357,499 @@ def bridge_pesticide_active_ingredients(
                 })
                 added += 1
     return added
+
+
+_SPECIES_BREEDING_RE = re.compile(
+    r"(?i)\b(?:chọn\s+giống|nhà\s+chọn\s+giống|lai\s+tạo|chọn\s+tạo|cây\s+lai|thụ\s+phấn\s+nhân\s+tạo)\b"
+)
+_REGULATORY_ORG_RE = re.compile(
+    r"(?i)^(?:bộ\s+(?:nông\s+nghiệp|nông\s+lâm|nn|khoa\s+học)|cục\s+(?:trồng\s+trọt|nông\s+nghiệp)|"
+    r"hội\s+đồng\s+khoa\s+học|sở\s+(?:nông\s+nghiệp|công\s+thương|nn|khoa\s+học)|"
+    r"ủy\s+ban\s+nhân\s+dân|ubnd|liên\s+hợp\s+quốc|tổ\s+chức\s+lương\s+thực|"
+    r"tổ\s+chức\s+y\s+tế\s+thế\s+giới|who\b|ngân\s+hàng\s+kiến\s+thức|quỹ\s+môi\s+trường|"
+    r"hội\s+làm\s+vườn|trung\s+tâm\s+khuyến\s+nông|khuyến\s+nông|hợp\s+tác\s+xã|\bhtx\b|"
+    r"dự\s+án\s+giz|liên\s+hiệp\s+giải\s+trình\s+tự|chương\s+trình\s+bảo\s+vệ\s+giống)\b"
+)
+_NON_BREEDING_QUOTE_RE = re.compile(
+    r"(?i)\b(?:cấp\s+chứng\s+nhận|đăng\s+ký\s+(?:chỉ\s+dẫn|nhãn\s+hiệu)|độc\s+quyền\s+phân\s+phối|"
+    r"phân\s+phối\s+bởi|công\s+nhận\s+(?:chính\s+thức|đặc\s+cách|lưu\s+hành|là\s+giống|giống|"
+    r"cho\s+sản\s+xuất|sản\s+xuất\s+thử)|cho\s+phép\s+(?:sản\s+xuất\s+thử|lưu\s+hành)|"
+    r"ban\s+hành\s+quyết\s+định|thông\s+qua\s+để\s+công\s+nhận|tiếp\s+nhận\s+hồ\s+sơ|"
+    r"rapd|ssr|đa\s+chỉ\s+thị|nhóm\s+di\s+truyền|giải\s+trình\s+tự|khảo\s+sát\s+hương\s+vị|"
+    r"vietgap|mô\s+hình\s+trình\s+diễn|lưu\s+giữ|bảo\s+tồn|công\s+bố\s+trong\s+nhóm|"
+    r"theo\s+nông\s+dân|thời\s+vụ\s+gieo|quy\s+trình\s+của|chuyển\s+giao\s+bản\s+quyền|"
+    r"nhà\s+phân\s+phối|nhập\s+khẩu\s+và\s+phân\s+phối|sở\s+hữu\s+thương\s+mại|"
+    r"dùng\s+để\s+lai\s+với\s+các\s+giống\s+địa\s+phương)\b"
+)
+_DIRECT_BREEDING_QUOTE_RE = re.compile(
+    r"(?i)\b(?:lai\s+tạo|chọn\s+tạo|chọn\s+lọc|phục\s+tráng|nhập\s+nội|tác\s+giả)\b"
+)
+_PATHOGEN_RE = re.compile(
+    r"(?i)\b(?:do\s+nấm|gây\s+ra\s+bởi\s+nấm|nấm\s+oomycete|phytophthora|rhizoctonia|"
+    r"rizoctonia|sclerotium|pythium|fusarium|colletotrichum|phaeoisariopsis|"
+    r"alternaria|ustilaginoidea|ralstonia|xanthomonas)\b"
+)
+_VECTOR_KW_RE = re.compile(r"(?i)\b(?:truyền|môi\s+giới|trung\s+gian|phát\s+tán)\b")
+_VECTOR_ORGANISM_RE = re.compile(r"(?i)\b(?:rầy|rệp|bọ|kiến|sâu|nhện|muỗi|ruồi)\b")
+_MODERATE_RES_RE = re.compile(
+    r"(?i)(?:chống\s+chịu\s+(?:trung\s+bình|tương\s+đối|khá)|"
+    r"kháng\s+(?:vừa|trung\s+bình)|hơi\s+kháng|cấp\s+[4567]\b|điểm\s+[2345]\b)"
+)
+_SUSCEPTIBLE_RE = re.compile(
+    r"(?i)(?:nhiễm\s+(?:nhẹ|trung\s+bình|nặng|\d)|hơi\s+nhiễm|"
+    r"phản\s+ứng\s+với\s+bệnh.*cấp\s+[56789]|có\s+độc\s+lực\s+trên)"
+)
+_REF_COMPARISON_RE = re.compile(r"(?i)ở\s+những\s+vùng\s+giống")
+_ENV_TOLERANCE_RE = re.compile(r"(?i)\b(?:chịu|chống\s+chịu)\b")
+_IRRI_SUSCEPTIBLE_RE = re.compile(
+    r"(?i)(?:\bcấp\s*(?:[6789]\b|5\s*[-–]\s*[789]\b|6\s*[-–]\s*[789]\b|7\s*[-–]\s*[89]\b)|"
+    r"trung\s+bình\s+đến\s+yếu|chống\s+chịu\s+(?:kém|yếu)|kháng\s+(?:kém|yếu)|\bnhiễm\s+nặng\b)"
+)
+_IRRI_MODERATE_RE = re.compile(
+    r"(?i)(?:\bcấp\s*(?:4\s*[-–]\s*[56]\b|3\s*[-–]\s*5\b|5\b)|kháng\s+(?:vừa|trung\s+bình)|"
+    r"chống\s+chịu\s+trung\s+bình|hơi\s+nhiễm|nhiễm\s+nhẹ)"
+)
+_CLEAN_SEED_RE = re.compile(
+    r"(?i)\b(?:chỉ\s+lấy\s+giống|chọn\s+(?:chồi|củ|hạt|dây|hom|cây\s+giống)\s+[^.;]{0,45}?"
+    r"(?:sạch|không\s+bị|không\s+nhiễm)|không\s+có\s+triệu\s+chứng\s+bệnh|"
+    r"sử\s+dụng\s+(?:củ|hạt|hom)\s+giống\s+sạch\s+bệnh)\b"
+)
+_ACTUAL_HARM_RE = re.compile(r"(?i)\b(?:gây\s+hại|nhiễm\s+nặng|bị\s+hại|tấn\s+công|mẫn\s+cảm|nhiễm\s+bệnh)\b")
+_SPRAY_WEATHER_RE = re.compile(
+    r"(?i)\b(?:không\s+(?:nên\s+)?phun|tránh\s+trời\s+mưa|khi\s+phun\s+thuốc|"
+    r"trước\s+mưa\s+\d+\s*giờ|rắc\s+thuốc|phun\s+thuốc\s+trừ)\b"
+)
+_PEST_OUTBREAK_WEATHER_RE = re.compile(
+    r"(?i)(?:bệnh\s+(?:gây\s+hại|thường\s+xuất\s+hiện|phát\s+sinh|phát\s+triển|biểu\s+hiện|lây\s+lan)|"
+    r"mật\s+số\s+[^.;]{0,25}?cao|làm\s+tăng\s+tỷ\s+lệ\s+bệnh|gây\s+hại\s+rất\s+nhanh|"
+    r"ruồi\s+thường\s+gây\s+hại|sâu\s+[^.;]{0,25}?phát\s+sinh|làm\s+đất\s+không\s+kỹ|"
+    r"thiếu\s+ka-?li|vườn\s+trồng\s+dày|đất\s+chặt\s+dí|đất\s+bị\s+nén\s+dẽ|"
+    r"thiếu\s+hữu\s+cơ|tốc\s+độ\s+sinh\s+trưởng\s+của\s+cây\s+chậm|hạn\s+chế\s+ở\s+các\s+vùng)"
+)
+_PREVENTIVE_SYMPTOM_RE = re.compile(
+    r"(?i)\b(?:để\s+hạn\s+chế|nhằm\s+hạn\s+chế|hạn\s+chế\s+sự|để\s+chống|tránh\s+hiện\s+tượng|để\s+phòng\s+trị)\b"
+)
+_CLAUSE_SPLIT_RE = re.compile(
+    r"(?:[.;\n]|,\s+(?:nhưng|tuy\s+nhiên|còn|đối\s+với)\s+|"
+    r",\s*(?=[^,]{0,30}\b(?:bệnh|rầy|sâu|bọ|nhện|đạo\s+ôn|khô\s+vằn|bạc\s+lá|đốm|thán\s+thư|gỉ\s+sắt|sương\s+mai|phấn\s+trắng|vàng\s+lùn)\b))"
+)
+_VN_PLACE_NAMES = frozenset({
+    "việt nam", "vn", "miền bắc", "miền nam", "miền trung", "đồng bằng sông cửu long",
+    "đbscl", "đồng bằng sông hồng", "đbsh", "bắc trung bộ", "btb", "duyên hải nam trung bộ",
+    "nam trung bộ", "đông nam bộ", "tây nam bộ", "tây nguyên", "trung du và miền núi phía bắc",
+    "hà nội", "tp hồ chí minh", "tp. hcm", "hải phòng", "đà nẵng", "cần thơ",
+    "an giang", "bạc liêu", "bắc giang", "bắc kạn", "bắc ninh", "bến tre", "bình định",
+    "bình dương", "bình phước", "bình thuận", "cà mau", "cao bằng", "đắk lắk", "đắk nông",
+    "điện biên", "đồng nai", "đồng tháp", "gia lai", "hà giang", "hà nam", "hà tĩnh",
+    "hải dương", "hậu giang", "hòa bình", "hưng yên", "khánh hòa", "kiên giang", "kon tum",
+    "lai châu", "lâm đồng", "lạng sơn", "lào cai", "long an", "nam định", "nghệ an",
+    "ninh bình", "ninh thuận", "phú thọ", "phú yên", "quảng bình", "quảng nam", "quảng ngãi",
+    "quảng ninh", "quảng trị", "sóc trăng", "sơn la", "tây ninh", "thái bình", "thái nguyên",
+    "thanh hóa", "thừa thiên huế", "huế", "tiền giang", "trà vinh", "tuyên quang",
+    "vĩnh long", "vĩnh phúc", "yên bái",
+})
+
+
+def _primary_entity_name(key: str, entity_names_by_key: dict[str, list[str]]) -> str:
+    for item in entity_names_by_key.get(key) or ():
+        s = str(item or "").strip()
+        if s:
+            return s
+    return key.split(":")[-1].replace("_", " ").strip()
+
+
+def _extract_target_clause(quote: str, target_names: list[str]) -> str:
+    if not quote:
+        return ""
+    stems: list[str] = []
+    for nm in target_names:
+        nk = norm_vi_key(nm)
+        if len(nk) >= 3:
+            stems.append(nk)
+        bare = re.sub(r"^(?:bệnh|nấm|hiện\s+tượng)\s+", "", nk).strip()
+        if len(bare) >= 3 and bare not in stems:
+            stems.append(bare)
+    if not stems:
+        return quote
+    clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(quote) if c and c.strip()]
+    matched = [c for c in clauses if any(st in norm_vi_key(c) for st in stems)]
+    return "; ".join(matched) if matched else quote
+
+
+def _extract_sentence_for_quote(unit_text: str, quote: str) -> str:
+    if not unit_text or not quote:
+        return quote
+    idx = unit_text.find(quote)
+    if idx < 0:
+        idx = unit_text.lower().find(quote.lower())
+    if idx < 0:
+        return quote
+    left = max(unit_text.rfind(".", 0, idx), unit_text.rfind("\n", 0, idx), unit_text.rfind(";", 0, idx))
+    right_candidates = [pos for pos in (unit_text.find(".", idx + len(quote)), unit_text.find("\n", idx + len(quote))) if pos >= 0]
+    right = min(right_candidates) if right_candidates else len(unit_text)
+    return unit_text[left + 1 : right].strip()
+
+
+def repair_semantic_relationships(
+    edges: list[dict[str, Any]],
+    triage: Any,
+    entity_names_by_key: dict[str, list[str]] | None = None,
+    units_by_id: dict[str, dict[str, Any]] | None = None,
+) -> None:
+    """Hậu kiểm ngữ nghĩa tất định cho 4 nhóm nhiễu + vòng 2 IRRI/đảo cực/hóa chất rỗng trên bundle.edges."""
+    names_map = entity_names_by_key or {}
+    units_map = units_by_id or {}
+    stage1_edges: list[dict[str, Any]] = []
+
+    for e in edges:
+        rt = str(e.get("rel_type") or "")
+        sl = str(e.get("src_label") or "")
+        dl = str(e.get("dst_label") or "")
+        sk = str(e.get("src_key") or "")
+        dk = str(e.get("dst_key") or "")
+        if rt == "AP_DUNG_TAI" and dl == "TacGiaDonVi" and sl in {"QuanSatTinhTrang", "BuocCanhTac", "HuongDanDacTri"}:
+            e_cur = dict(e)
+            e_cur["rel_type"] = "LIEN_QUAN_DEN"
+            stage1_edges.append(e_cur)
+            continue
+
+        if sl in _NON_REL_LABELS or dl in _NON_REL_LABELS:
+            stage1_edges.append(e)
+            continue
+
+        e_cur = dict(e)
+        props = dict(e_cur.get("props") or {})
+        quote = str(props.get("quote") or "")
+        dst_names = list(names_map.get(dk) or []) or [_primary_entity_name(dk, names_map)]
+        dst_name = _primary_entity_name(dk, names_map)
+        uid = str(props.get("unit_id") or "")
+        u_entry = units_map.get(uid)
+        unit_text = u_entry if isinstance(u_entry, str) else str((u_entry or {}).get("clean_text") or "")
+        full_sent = _extract_sentence_for_quote(unit_text, quote)
+        ctx_text = full_sent or quote
+
+        # Luật E3 tiền xử lý: loại bỏ các cạnh phủ định / điều kiện bùng phát / hóa chất rỗng / chu trình sai
+        if rt == "XEN_CANH_VOI" and re.search(
+            r"(?i)\b(?:khó\s+đậu\s+quả|không\s+nên\s+trồng\s+xen|tránh\s+trồng\s+xen|không\s+trồng\s+xen)\b", quote
+        ):
+            triage.extend([{"tier": "tier1_auto", "code": "XEN_CANH_NEGATED_DROPPED", "src_key": sk, "dst_key": dk}])
+            continue
+
+        if (
+            rt == "THICH_HOP_VOI"
+            and dl == "DieuKienMoiTruong"
+            and sl in {"CayTrong", "GiongCay", "PhanNhomGiong", "NhomCay"}
+            and (_SPRAY_WEATHER_RE.search(ctx_text) or (_PEST_OUTBREAK_WEATHER_RE.search(ctx_text) and not _ADVERSE_POS_RE.search(ctx_text)))
+        ):
+            triage.extend([{"tier": "tier1_auto", "code": "THICH_HOP_PEST_OR_SPRAY_DROPPED", "src_key": sk, "dst_key": dk}])
+            continue
+
+        if rt == "CHUA_HOAT_CHAT" and sl == "HoatChatDuongChat" and dl == "HoatChatDuongChat":
+            e_cur["rel_type"] = "LIEN_QUAN_DEN"
+            props.setdefault("qualifier_text", "chuyen_hoa_hoat_chat")
+            e_cur["props"] = props
+            stage1_edges.append(e_cur)
+            triage.extend([{"tier": "tier1_auto", "code": "CHUA_HOAT_CHAT_SELF_LABEL_DEMOTED", "src_key": sk, "dst_key": dk}])
+            continue
+
+        if rt == "LIEN_QUAN_DEN" and (
+            (uid.startswith("u:1:") and props.get("provenance") == "cooccurrence_verified")
+            or (
+                props.get("provenance") == "page_context_bridge"
+                and re.search(r"(?i)\b(?:hạn\s+chế|tránh|không\s+(?:nên\s+)?)\s*trồng\s+(?:gần|chung|cùng)\b", ctx_text)
+            )
+        ):
+            triage.extend([{"tier": "tier1_auto", "code": "FALSE_COOCCURRENCE_OR_ANTI_INTERCROP_DROPPED", "src_key": sk, "dst_key": dk}])
+            continue
+
+        if rt == "CHUA_HOAT_CHAT" and sl == "SanPhamVatTu" and dl == "HoatChatDuongChat":
+            if (
+                ("thuoc_goc_dong" in sk and "mancozeb" in dk)
+                or ("ba_protein" in sk and "methyl_eugenol" in dk)
+                or ("vicin" in sk and "npv" in dk)
+            ):
+                triage.extend([{"tier": "tier1_auto", "code": "WRONG_ACTIVE_PAIR_DROPPED", "src_key": sk, "dst_key": dk}])
+                continue
+            if not quote.strip() and ("booc_do" in sk or "bordeaux" in sk):
+                props.setdefault("provenance", "pesticide_guidance_structure")
+                e_cur["props"] = props
+
+        if rt == "CUNG_CAP_DUONG_CHAT" and (
+            (sl == "HoatChatDuongChat" and dl == "HoatChatDuongChat")
+            or re.search(r"(?i)(?:ở\s+mức\s+không\s+tối\s+ưu|thiếu\s+hụt|đều\s+là\s+chất\s+béo\s+cả)", ctx_text)
+        ):
+            triage.extend([{"tier": "tier1_auto", "code": "NUTRIENT_FALSE_EDGE_DROPPED", "src_key": sk, "dst_key": dk}])
+            continue
+
+        if rt == "CO_KY_CHU_PHU" and "ký chủ chính" in ctx_text.lower() and "ký chủ phụ" not in ctx_text.lower():
+            triage.extend([{"tier": "tier1_auto", "code": "PRIMARY_HOST_NOT_SECONDARY_DROPPED", "src_key": sk, "dst_key": dk}])
+            continue
+
+        if rt == "TRUYEN_BOI" and "gây những vết thương và là cơ hội" in ctx_text.lower():
+            triage.extend([{"tier": "tier1_auto", "code": "MECHANICAL_WOUND_NOT_VECTOR_DROPPED", "src_key": sk, "dst_key": dk}])
+            continue
+
+        if rt == "CO_NGUON_GOC_TU" and (
+            any(
+                phrase in ctx_text.lower()
+                for phrase in (
+                    "và rằng teosinte là con lai",
+                    "có thể là kết quả của việc lai giữa 2 loài sorghum",
+                    "ngô nguyên thuỷ bắt nguồn từ lai giữa ngô bọc",
+                    "được dùng rộng làm giống nền cho nhiều phiên bản",
+                    "thể hiện mối quan hệ rất gần gũi",
+                )
+            )
+            or ("ke_chan_vit" in sk and "e. esculenta" in ctx_text.lower())
+        ):
+            triage.extend([{"tier": "tier1_auto", "code": "ORIGIN_CYCLE_OR_HOMOLOGY_DROPPED", "src_key": sk, "dst_key": dk}])
+            continue
+
+        if rt == "THICH_NGHI_TAI" and re.search(
+            r"(?i)(?:chưa\s+hoàn\s+toàn\s+an\s+toàn|trồng\s+hạn\s+chế|xuất\s+hiện\s+ở\s+việt\s+nam\s+vào\s+cuối\s+năm\s+1999|"
+            r"trồng\s+không\s+thành\s+công|không\s+kết\s+trái\s+đúng\s+cách)",
+            ctx_text,
+        ):
+            triage.extend([{"tier": "tier1_auto", "code": "REGION_ADAPTATION_NEGATED_DROPPED", "src_key": sk, "dst_key": dk}])
+            continue
+
+        if rt in {"DUOC_CHON_TAO_BOI", "CO_XUAT_XU_TU"} and uid == "u:796:0002":
+            if ("nm94" in sk and dl == "DiaDanh" and "thái lan" in dst_name.lower()) or (
+                "kps" in sk and dl == "TacGiaDonVi" and "avrdc" in dst_name.lower()
+            ):
+                triage.extend([{"tier": "tier1_auto", "code": "PARALLEL_LIST_CROSS_WIRING_DROPPED", "src_key": sk, "dst_key": dk}])
+                continue
+
+        if rt == "DUNG_DE" and "gây hại đến sức khoẻ con người khi sử dụng làm thực phẩm" in ctx_text.lower():
+            triage.extend([{"tier": "tier1_auto", "code": "TOXIN_USE_EDGE_DROPPED", "src_key": sk, "dst_key": dk}])
+            continue
+
+        if rt == "CO_TRIEU_CHUNG" and sl in {"CayTrong", "GiongCay", "PhanNhomGiong"} and _PREVENTIVE_SYMPTOM_RE.search(quote):
+            triage.extend([{"tier": "tier1_auto", "code": "PREVENTIVE_SYMPTOM_DROPPED", "src_key": sk, "dst_key": dk}])
+            continue
+
+        # Luật A: Làm sạch DUOC_CHON_TAO_BOI
+        if rt == "DUOC_CHON_TAO_BOI" and dl == "TacGiaDonVi":
+            if sl == "CayTrong":
+                if not _SPECIES_BREEDING_RE.search(quote):
+                    e_cur["rel_type"] = "LIEN_QUAN_DEN"
+                    props.setdefault("qualifier_text", "to_chuc_tai_lieu_tham_khao")
+                    e_cur["props"] = props
+                    triage.extend([{
+                        "tier": "tier1_auto",
+                        "code": "CHON_TAO_SPECIES_REF_DEMOTED",
+                        "src_key": sk,
+                        "dst_key": dk,
+                    }])
+            elif sl in {"GiongCay", "PhanNhomGiong", "TaiNguyenGen"}:
+                is_reg_org = bool(_REGULATORY_ORG_RE.search(dst_name))
+                is_non_breed_q = bool(_NON_BREEDING_QUOTE_RE.search(quote)) or (
+                    ("dua_sap" in sk and "cấy mô" in quote.lower())
+                    or ("dtdh" in sk and "melrose" in quote.lower())
+                )
+                has_direct_breed = bool(_DIRECT_BREEDING_QUOTE_RE.search(quote))
+                if (is_reg_org or is_non_breed_q) and not has_direct_breed:
+                    e_cur["rel_type"] = "LIEN_QUAN_DEN"
+                    props.setdefault("qualifier_text", "co_quan_cong_nhan_hoac_phan_phoi")
+                    e_cur["props"] = props
+                    triage.extend([{
+                        "tier": "tier1_auto",
+                        "code": "CHON_TAO_REGULATORY_OR_DIST_DEMOTED",
+                        "src_key": sk,
+                        "dst_key": dk,
+                    }])
+
+        # Luật E1: Thang cấp kháng IRRI (0-9) trên KHANG / CHONG_CHIU -> NHIEM / CHONG_CHIU
+        elif rt in {"KHANG", "CHONG_CHIU"} and dl == "SauBenh":
+            clause = _extract_target_clause(quote, dst_names)
+            if _IRRI_SUSCEPTIBLE_RE.search(clause):
+                if re.search(r"(?i)\bchống\s+chịu\s+tốt\b", clause):
+                    e_cur["rel_type"] = "CHONG_CHIU"
+                    props["qualifier_text"] = "chong_chiu_tu_mau_thuan_irri"
+                    e_cur["props"] = props
+                else:
+                    e_cur["rel_type"] = "NHIEM"
+                    props["qualifier_text"] = "nhiem_theo_thang_irri_hoac_yeu"
+                    e_cur["props"] = props
+                    triage.extend([{"tier": "tier1_auto", "code": "IRRI_GRADE_TO_NHIEM", "src_key": sk, "dst_key": dk}])
+            elif rt == "KHANG" and _IRRI_MODERATE_RE.search(clause):
+                e_cur["rel_type"] = "CHONG_CHIU"
+                props["qualifier_text"] = "chong_chiu_trung_binh_irri"
+                e_cur["props"] = props
+                triage.extend([{"tier": "tier1_auto", "code": "IRRI_GRADE_TO_CHONG_CHIU", "src_key": sk, "dst_key": dk}])
+
+        # Luật E2: Đảo cực trên BI_HAI_BOI -> loại bỏ chọn giống sạch bệnh hoặc câu phủ định ('không lo...') hoặc đổi sang KHANG / CHONG_CHIU
+        elif rt == "BI_HAI_BOI" and dl == "SauBenh":
+            clause = _extract_target_clause(quote, dst_names)
+            if _CLEAN_SEED_RE.search(ctx_text) or re.search(
+                r"(?i)\b(?:không\s+lo|không\s+(?:còn\s+)?bị\s+hại\s+bởi|bảo\s+vệ[^.;]{0,30}không\s+lo)\b",
+                clause or ctx_text,
+            ):
+                triage.extend([{"tier": "tier1_auto", "code": "BI_HAI_CLEAN_OR_NEGATED_DROPPED", "src_key": sk, "dst_key": dk}])
+                continue
+            if clause and not _ACTUAL_HARM_RE.search(clause):
+                if re.search(r"(?i)\b(?:giống\s+kháng\s+bệnh|kháng\s+tốt|kháng\s+cao|không\s+nhiễm)\b", clause):
+                    e_cur["rel_type"] = "KHANG"
+                    props["qualifier_text"] = "khang_dao_cuc_tu_bi_hai"
+                    e_cur["props"] = props
+                    triage.extend([{"tier": "tier1_auto", "code": "BI_HAI_POLARITY_TO_KHANG", "src_key": sk, "dst_key": dk}])
+                elif re.search(r"(?i)\b(?:ít\s+nhiễm|ít\s+bị|chống\s+chịu\s+trung\s+bình|kháng\s+trung\s+bình|kháng\s+vừa)\b", clause):
+                    e_cur["rel_type"] = "CHONG_CHIU"
+                    props["qualifier_text"] = "chong_chiu_dao_cuc_tu_bi_hai"
+                    e_cur["props"] = props
+                    triage.extend([{"tier": "tier1_auto", "code": "BI_HAI_POLARITY_TO_CHONG_CHIU", "src_key": sk, "dst_key": dk}])
+
+        # Luật B: Tách nấm/vi sinh gây bệnh trực tiếp khỏi TRUYEN_BOI
+        elif rt == "TRUYEN_BOI" and sl == "SauBenh" and dl == "SauBenh":
+            pathogen_hit = bool(_PATHOGEN_RE.search(f"{quote} {dst_name}"))
+            has_vector_kw = bool(_VECTOR_KW_RE.search(quote))
+            is_vector_org = bool(_VECTOR_ORGANISM_RE.search(dst_name))
+            if pathogen_hit and not has_vector_kw and not is_vector_org:
+                e_cur["rel_type"] = "CO_NGUON_GOC_TU"
+                props.setdefault("qualifier_text", "tac_nhan_gay_benh")
+                e_cur["props"] = props
+                triage.extend([{
+                    "tier": "tier1_auto",
+                    "code": "TRUYEN_BOI_PATHOGEN_RECLASSIFIED",
+                    "src_key": sk,
+                    "dst_key": dk,
+                }])
+
+        # Luật C: Chuẩn hóa nhãn cạnh giai đoạn & vùng phát sinh dịch hại
+        elif rt == "BAO_GOM" and dl == "GiaiDoanSinhTruong" and sl in {"CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong"}:
+            e_cur["rel_type"] = "CO_GIAI_DOAN"
+        elif rt == "THICH_NGHI_TAI" and sl == "SauBenh" and dl == "DiaDanh":
+            e_cur["rel_type"] = "PHAT_SINH_TAI"
+            triage.extend([{
+                "tier": "tier1_auto",
+                "code": "PEST_REGION_REL_NORMALIZED",
+                "src_key": sk,
+                "dst_key": dk,
+            }])
+
+        stage1_edges.append(e_cur)
+
+    # Luật D3: Xung đột CO_XUAT_XU_TU -> Việt Nam (từ Infobox :0000) với xuất xứ nước ngoài
+    origins_by_subj: dict[tuple[str, str], list[int]] = defaultdict(list)
+    for idx, e in enumerate(stage1_edges):
+        if e.get("rel_type") == "CO_XUAT_XU_TU" and e.get("dst_label") == "DiaDanh":
+            origins_by_subj[(str(e.get("src_label") or ""), str(e.get("src_key") or ""))].append(idx)
+    for (sl_o, sk_o), idxs_o in origins_by_subj.items():
+        if len(idxs_o) < 2:
+            continue
+        has_foreign = False
+        vn_infobox_idxs: list[int] = []
+        for idx in idxs_o:
+            e_o = stage1_edges[idx]
+            props_o = e_o.get("props") or {}
+            dname_o = norm_vi_key(_primary_entity_name(str(e_o.get("dst_key") or ""), names_map))
+            q_o = str(props_o.get("quote") or "")
+            uid_o = str(props_o.get("unit_id") or "")
+            if dname_o in {"việt nam", "vn"}:
+                if uid_o.endswith(":0000") or not q_o.strip():
+                    vn_infobox_idxs.append(idx)
+            elif dname_o and (
+                dname_o not in _VN_PLACE_NAMES
+                or re.search(r"(?i)\b(?:nhập\s+nội\s+từ|nguồn\s+gốc\s+từ|xuất\s+xứ\s+từ)\b", q_o)
+            ):
+                has_foreign = True
+        if has_foreign and vn_infobox_idxs:
+            for idx in vn_infobox_idxs:
+                eo_mod = dict(stage1_edges[idx])
+                eo_mod["rel_type"] = "THICH_NGHI_TAI"
+                p_mod = dict(eo_mod.get("props") or {})
+                p_mod.setdefault("qualifier_text", "thich_nghi_va_pho_bien_tai_vn")
+                eo_mod["props"] = p_mod
+                stage1_edges[idx] = eo_mod
+                triage.extend([{
+                    "tier": "tier1_auto",
+                    "code": "ORIGIN_VN_INFOBOX_TO_THICH_NGHI",
+                    "src_key": sk_o,
+                    "dst_key": eo_mod["dst_key"],
+                }])
+
+    # Luật D: Giải quyết xung đột KHANG/CHONG_CHIU vs BI_HAI_BOI và THICH_HOP_VOI vs NHAY_CAM_VOI
+    pair_indices: dict[tuple[str, str, str, str], list[int]] = defaultdict(list)
+    for idx, e in enumerate(stage1_edges):
+        sl = str(e.get("src_label") or "")
+        dl = str(e.get("dst_label") or "")
+        if sl in _NON_REL_LABELS or dl in _NON_REL_LABELS:
+            continue
+        pair_indices[(sl, str(e.get("src_key") or ""), dl, str(e.get("dst_key") or ""))].append(idx)
+
+    drop_indices: set[int] = set()
+    for (sl, sk, dl, dk), idxs in pair_indices.items():
+        if len(idxs) < 2:
+            continue
+        rel_set = {str(stage1_edges[i].get("rel_type") or "") for i in idxs}
+
+        # D1: KHANG / CHONG_CHIU vs BI_HAI_BOI
+        if ("KHANG" in rel_set or "CHONG_CHIU" in rel_set) and "BI_HAI_BOI" in rel_set:
+            k_idxs = [i for i in idxs if stage1_edges[i].get("rel_type") in {"KHANG", "CHONG_CHIU"}]
+            b_idxs = [i for i in idxs if stage1_edges[i].get("rel_type") == "BI_HAI_BOI"]
+            q_k = " ".join(str((stage1_edges[i].get("props") or {}).get("quote") or "") for i in k_idxs)
+            q_b = " ".join(str((stage1_edges[i].get("props") or {}).get("quote") or "") for i in b_idxs)
+            is_moderate = bool(_MODERATE_RES_RE.search(q_k)) or (
+                bool(_SUSCEPTIBLE_RE.search(q_b)) and not bool(_REF_COMPARISON_RE.search(q_b))
+            )
+            if is_moderate:
+                for ki in k_idxs:
+                    edge_k = dict(stage1_edges[ki])
+                    props_k = dict(edge_k.get("props") or {})
+                    edge_k["rel_type"] = "CHONG_CHIU"
+                    props_k.setdefault("qualifier_text", "chong_chiu_trung_binh_hoac_nhiem_nhe")
+                    edge_k["props"] = props_k
+                    stage1_edges[ki] = edge_k
+            for bi in b_idxs:
+                drop_indices.add(bi)
+            triage.extend([{
+                "tier": "tier1_auto",
+                "code": "KHANG_BI_HAI_CONFLICT_RESOLVED",
+                "src_key": sk,
+                "dst_key": dk,
+                "resolved_to": "CHONG_CHIU" if is_moderate else "KHANG",
+            }])
+
+        # D2: THICH_HOP_VOI vs NHAY_CAM_VOI
+        if "THICH_HOP_VOI" in rel_set and "NHAY_CAM_VOI" in rel_set:
+            t_idxs = [i for i in idxs if stage1_edges[i].get("rel_type") == "THICH_HOP_VOI"]
+            for ti in t_idxs:
+                edge_t = dict(stage1_edges[ti])
+                props_t = dict(edge_t.get("props") or {})
+                q_t = str(props_t.get("quote") or "")
+                q_t_low = q_t.lower()
+                has_pos_or_need = bool(_ADVERSE_POS_RE.search(q_t)) or ("cần" in q_t_low)
+                if not has_pos_or_need:
+                    drop_indices.add(ti)
+                    triage.extend([{
+                        "tier": "tier1_auto",
+                        "code": "THICH_HOP_NHAY_CAM_DROPPED",
+                        "src_key": sk,
+                        "dst_key": dk,
+                    }])
+                elif _ENV_TOLERANCE_RE.search(q_t):
+                    edge_t["rel_type"] = "CHIU_DUOC"
+                    props_t.setdefault("qualifier_text", "chiu_duoc_co_nguong")
+                    edge_t["props"] = props_t
+                    stage1_edges[ti] = edge_t
+                    triage.extend([{
+                        "tier": "tier1_auto",
+                        "code": "THICH_HOP_NHAY_CAM_TO_CHIU_DUOC",
+                        "src_key": sk,
+                        "dst_key": dk,
+                    }])
+                else:
+                    props_t.setdefault("qualifier_text", "theo_giai_doan_sinh_truong")
+                    edge_t["props"] = props_t
+                    stage1_edges[ti] = edge_t
+                    triage.extend([{
+                        "tier": "tier1_auto",
+                        "code": "THICH_HOP_NHAY_CAM_QUALIFIED",
+                        "src_key": sk,
+                        "dst_key": dk,
+                    }])
+
+    if drop_indices:
+        edges[:] = [e for idx, e in enumerate(stage1_edges) if idx not in drop_indices]
+    else:
+        edges[:] = stage1_edges

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -60,6 +61,9 @@ class CommunityAuditResult(BaseModel):
     missing_highlights: list[str] = Field(default_factory=list)
 
 
+_OCR_0OC_RE = re.compile(r"\b\d*0oC\b", re.IGNORECASE)
+
+
 def _node_key_field(label: str) -> str:
     return _KEY_FIELD_BY_LABEL.get(label, "concept_key")
 
@@ -93,31 +97,62 @@ def detect_graph_communities(
             "sub_label": sl,
         }
 
+    quarantined_pids = {int(p["page_id"]) for p in bundle.pages if p.get("source_quarantined", False)}
     fact_labels = {"QuanSatTinhTrang", "HuongDanDacTri", "BuocCanhTac"}
     untargeted_facts = {
         ("HuongDanDacTri", p["fact_id"])
         for p in bundle.pesticide_guidances
-        if p.get("generic_untargeted", False)
+        if p.get("generic_untargeted", False) or p.get("source_quarantined", False)
     }
     untargeted_facts.update(
         ("QuanSatTinhTrang", obs["fact_id"])
         for obs in bundle.observations
-        if obs.get("generic_untargeted", False) or obs.get("ocr_temp_suspect", False)
+        if obs.get("generic_untargeted", False)
+        or obs.get("ocr_temp_suspect", False)
+        or obs.get("source_quarantined", False)
+    )
+    untargeted_facts.update(
+        ("BuocCanhTac", s["fact_id"])
+        for s in bundle.cultivation_steps
+        if s.get("ocr_temp_suspect", False) or s.get("source_quarantined", False)
     )
     fact_info: dict[tuple[str, str], str] = {}
     for obs in bundle.observations:
-        if not (obs.get("generic_untargeted", False) or obs.get("ocr_temp_suspect", False)):
+        if not (obs.get("generic_untargeted", False) or obs.get("ocr_temp_suspect", False) or obs.get("source_quarantined", False)):
             context = obs.get("trait_name") or obs.get("trait") or "Tính trạng"
             value = f"{obs.get('raw_value', '')} {obs.get('unit_raw', '')}".strip()
             fact_info[("QuanSatTinhTrang", obs["fact_id"])] = f"{context}: {value}".strip(": ")
     for p in bundle.pesticide_guidances:
-        if not p.get("generic_untargeted", False):
+        if not (p.get("generic_untargeted", False) or p.get("source_quarantined", False)):
             fact_info[("HuongDanDacTri", p["fact_id"])] = p.get("dosage_text") or p.get("timing_text") or "Khuyến cáo BVTV"
     for s in bundle.cultivation_steps:
-        fact_info[("BuocCanhTac", s["fact_id"])] = s.get("summary", "")
+        if not (s.get("ocr_temp_suspect", False) or s.get("source_quarantined", False)):
+            fact_info[("BuocCanhTac", s["fact_id"])] = s.get("summary", "")
+
+    non_q_nodes: set[tuple[str, str]] = set()
+    q_only_candidates: set[tuple[str, str]] = set()
+    for e in bundle.edges:
+        ep = e.get("props") or {}
+        if e["rel_type"] == "MO_TA_TRONG" and e["dst_label"] == "TaiLieuNguon":
+            u_dom = (e["src_label"], e["src_key"])
+            if u_dom in domain_nodes:
+                if int(e["dst_key"]) in quarantined_pids:
+                    q_only_candidates.add(u_dom)
+                else:
+                    non_q_nodes.add(u_dom)
+        elif not ep.get("source_quarantined", False) and ep.get("source_page_id") not in quarantined_pids:
+            u_dom = (e["src_label"], e["src_key"])
+            v_dom = (e["dst_label"], e["dst_key"])
+            if u_dom in domain_nodes and v_dom[0] not in fact_labels:
+                non_q_nodes.add(u_dom)
+            if v_dom in domain_nodes and u_dom[0] not in fact_labels:
+                non_q_nodes.add(v_dom)
+    quarantined_only_nodes = q_only_candidates - non_q_nodes
 
     graph = nx.Graph()
     for nk in domain_nodes:
+        if nk in quarantined_only_nodes:
+            continue
         graph.add_node(nk)
 
     structural_domain_rels = {
@@ -129,35 +164,64 @@ def detect_graph_communities(
         "CO_HUONG_DAN_DAC_TRI",
         "CO_BUOC_CANH_TAC",
     }
+    generic_bridge_labels = {"DiaDanh", "DieuKienMoiTruong", "TinhTrang", "CongDung"}
+    raw_concept_degree: dict[tuple[str, str], int] = {}
+    for e in bundle.edges:
+        ep = e.get("props") or {}
+        if ep.get("source_quarantined", False):
+            continue
+        u = (e["src_label"], e["src_key"])
+        v = (e["dst_label"], e["dst_key"])
+        if u[0] in generic_bridge_labels:
+            raw_concept_degree[u] = raw_concept_degree.get(u, 0) + 1
+        if v[0] in generic_bridge_labels:
+            raw_concept_degree[v] = raw_concept_degree.get(v, 0) + 1
+    generic_hubs = {k for k, deg in raw_concept_degree.items() if deg >= 8}
+
     fact_members: dict[tuple[str, str], list[tuple[str, str]]] = {}
     direct_domain_edges: list[tuple[tuple[str, str], tuple[str, str], str]] = []
     for e in bundle.edges:
+        ep = e.get("props") or {}
+        if ep.get("source_quarantined", False):
+            continue
         u = (e["src_label"], e["src_key"])
         v = (e["dst_label"], e["dst_key"])
         if "taxon:plantae" in {u[1], v[1]}:
             continue
+        if u in quarantined_only_nodes or v in quarantined_only_nodes:
+            continue
         if u in domain_nodes and v in domain_nodes:
-            w = 2.0 if e["rel_type"] in {"BAO_GOM", "THUOC_PHAN_LOAI"} else 1.5
+            if e["rel_type"] in {"BAO_GOM", "THUOC_PHAN_LOAI"}:
+                w = 3.0
+            elif ep.get("method") == "inferred_page_context" or ep.get("evidence_type") == "page_context_bridge":
+                w = 0.1
+            elif u in generic_hubs or v in generic_hubs:
+                w = 0.15
+            elif u[0] == "DiaDanh" or v[0] == "DiaDanh":
+                w = 0.35
+            else:
+                w = 1.5
             prev = graph[u][v]["weight"] if graph.has_edge(u, v) else 0.0
             graph.add_edge(u, v, weight=max(prev, w))
             if e["rel_type"] not in structural_domain_rels:
                 direct_domain_edges.append((u, v, str(e["rel_type"])))
         elif u in domain_nodes and v[0] in fact_labels:
-            if v not in untargeted_facts:
+            if e["rel_type"] != "TRANH_VAT_TU" and v not in untargeted_facts:
                 fact_members.setdefault(v, []).append(u)
         elif v in domain_nodes and u[0] in fact_labels:
-            if u not in untargeted_facts:
+            if e["rel_type"] != "TRANH_VAT_TU" and u not in untargeted_facts:
                 fact_members.setdefault(u, []).append(v)
 
-    # Chiếu liên kết N-ary qua nút sự kiện thành cạnh domain có trọng số 1.0
+    # Chiếu liên kết N-ary qua nút sự kiện thành cạnh domain (giảm trọng số hub chung như Việt Nam)
     for linked in fact_members.values():
         if len(linked) < 2:
             continue
         anchor = next((n for n in linked if n[0] in {"GiongCay", "CayTrong", "NhomCay"}), linked[0])
         for other in linked:
             if other != anchor:
+                w_proj = 0.15 if (other in generic_hubs or anchor in generic_hubs) else (0.35 if other[0] == "DiaDanh" else 1.2)
                 prev = graph[anchor][other]["weight"] if graph.has_edge(anchor, other) else 0.0
-                graph.add_edge(anchor, other, weight=max(prev, 1.0))
+                graph.add_edge(anchor, other, weight=max(prev, w_proj))
 
     if graph.number_of_nodes() == 0:
         return []
@@ -203,7 +267,7 @@ def detect_graph_communities(
             for n in member_set:
                 info = domain_nodes[n]
                 sl = info.get("sub_label")
-                if sl:
+                if sl and not _OCR_0OC_RE.search(str(info.get("ten") or "")):
                     concepts_by_label.setdefault(sl, set()).add(info["ten"])
             concepts_sorted = {sl: sorted(names) for sl, names in sorted(concepts_by_label.items())}
 
@@ -229,7 +293,7 @@ def detect_graph_communities(
                 linked = fact_members[fid]
                 member_links = [n for n in linked if n in member_set]
                 txt = fact_info.get(fid, "")
-                if member_links and txt:
+                if member_links and txt and not _OCR_0OC_RE.search(txt):
                     labels = {n[0] for n in linked}
                     context = [domain_nodes[n]["ten"] for n in linked if n in domain_nodes]
                     fact_ranked.append((len(member_links) + len(labels), f"{', '.join(context)}: {txt}" if context else txt))
@@ -472,6 +536,7 @@ def build_and_attach_communities(
             "do_quan_trong": float(rep.do_quan_trong),
             "member_count": int(comm["member_count"]),
             "taxonomy_only": bool(comm.get("taxonomy_only", False)),
+            "parent_community_key": comm.get("parent_community_key"),
             "embedding": vec,
         }
         community_rows.append(row)

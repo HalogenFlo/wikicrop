@@ -1,0 +1,1683 @@
+"""Kiểm thử TDD cho Web App WikiCrop-KG + Neo4j & dẫn chứng tài liệu gốc."""
+
+from __future__ import annotations
+
+from typing import Any, Self
+
+from fastapi.testclient import TestClient
+
+from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+
+
+class _FakeSession:
+    def __init__(self, runner: Any) -> None:
+        self._runner = runner
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+    def run(self, query: str, **params: Any) -> _FakeResult:
+        return _FakeResult(self._runner(query, params))
+
+
+class _FakeResult:
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self._rows = rows
+
+    def data(self) -> list[dict[str, Any]]:
+        return list(self._rows)
+
+    def single(self) -> dict[str, Any] | None:
+        return self._rows[0] if self._rows else None
+
+
+class _FakeDriver:
+    def __init__(self, runner: Any) -> None:
+        self._runner = runner
+
+    def session(self, database: str | None = None) -> _FakeSession:
+        del database
+        return _FakeSession(self._runner)
+
+    def close(self) -> None:
+        return None
+
+
+class _FakeEngine:
+    def __init__(self, response: dict[str, Any] | None = None, *, error: Exception | None = None) -> None:
+        self._response = response or {}
+        self._error = error
+        self.calls: list[dict[str, Any]] = []
+        self._backend_name = "transformers"
+
+    def answer(
+        self,
+        query: str,
+        *,
+        mode: str = "auto",
+        top_k: int = 6,
+        retrieval_only: bool = False,
+        include_context: bool = False,
+    ) -> dict[str, Any]:
+        self.calls.append(
+            {
+                "query": query,
+                "mode": mode,
+                "top_k": top_k,
+                "retrieval_only": retrieval_only,
+                "include_context": include_context,
+            }
+        )
+        if self._error is not None:
+            raise self._error
+        return dict(self._response)
+
+
+def _sample_driver_runner(query: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+    q = " ".join(query.split())
+    if "RETURN 1 AS ok" in q:
+        return [{"ok": 1}]
+    if "MATCH (r:PhienChay)" in q:
+        return [
+            {
+                "run_id": "wikicrop-run-v5.4",
+                "schema_version": "wikicrop-v5.4-graphrag",
+                "embedding_backend": "transformers",
+                "embedding_model": "intfloat/multilingual-e5-small",
+                "embedding_dim": 384,
+            }
+        ]
+    if "count { (n:TaiLieuNguon) }" in q:
+        return [
+            {
+                "pages": 422,
+                "text_units": 4932,
+                "crops": 145,
+                "varieties": 718,
+                "facts": 14144,
+                "communities": 30,
+                "relationships": 85071,
+            }
+        ]
+    if "u.unit_id IN $unit_ids" in q:
+        wanted = set(params.get("unit_ids") or [])
+        db = {
+            "page:10:0001": {
+                "unit_id": "page:10:0001",
+                "page_id": 10,
+                "page_title": "Lúa ST25",
+                "section_path": "Đặc điểm nông học",
+                "unit_index": 1,
+                "clean_text": (
+                    "Giống lúa ST25 cho năng suất đạt 6,5 - 7,0 tấn/ha ở vụ Đông Xuân. "
+                    "Thời gian sinh trưởng từ 95 đến 105 ngày, chống chịu khá với bệnh đạo ôn."
+                ),
+            },
+            "page:10:0002": {
+                "unit_id": "page:10:0002",
+                "page_id": 10,
+                "page_title": "Lúa ST25",
+                "section_path": "Nguồn gốc chọn tạo",
+                "unit_index": 2,
+                "clean_text": (
+                    "Giống ST25 do nhóm tác giả Hồ Quang Cua, Trần Tấn Phương và Nguyễn Thị Thu Hương "
+                    "chọn tạo tại Sóc Trăng và đạt giải Gạo ngon nhất thế giới năm 2019."
+                ),
+            },
+            "page:11:0003": {
+                "unit_id": "page:11:0003",
+                "page_id": 11,
+                "page_title": "Cây Lúa",
+                "section_path": "Phân loại",
+                "unit_index": 3,
+                "clean_text": "Lúa (Oryza sativa) thuộc họ Hòa thảo (Poaceae), bộ Hòa thảo (Poales).",
+            },
+        }
+        return [db[uid] for uid in params.get("unit_ids") or [] if uid in wanted and uid in db]
+    if "MATCH (u:DoanVanBan {unit_id: $unit_id})" in q:
+        uid = params.get("unit_id")
+        if uid != "page:10:0001":
+            return []
+        return [
+            {
+                "unit_id": "page:10:0001",
+                "page_id": 10,
+                "page_title": "Lúa ST25",
+                "section_path": "Đặc điểm nông học",
+                "unit_index": 1,
+                "clean_text": "Giống lúa ST25 cho năng suất đạt 6,5 - 7,0 tấn/ha ở vụ Đông Xuân.",
+                "prev_unit": {
+                    "unit_id": "page:10:0000",
+                    "section_path": "Mở đầu",
+                    "clean_text": "ST25 là giống lúa thơm đặc sản Sóc Trăng.",
+                },
+                "next_unit": {
+                    "unit_id": "page:10:0002",
+                    "section_path": "Nguồn gốc chọn tạo",
+                    "clean_text": "Giống ST25 do nhóm tác giả Hồ Quang Cua chọn tạo.",
+                },
+            }
+        ]
+    if "db.index.fulltext.queryNodes('wikicrop_vietnamese_ft'" in q:
+        return [
+            {
+                "nhan": ["ThucTheCayTrong", "GiongCay"],
+                "entity_key": "variety:lua:st25",
+                "ten_chinh": "Lúa ST25",
+                "cach_goi": ["ST25", "Gạo ST25"],
+                "mo_ta": "Giống lúa thơm Sóc Trăng",
+                "match_score": 4.2,
+            }
+        ]
+    if "RETURN labels(n) AS labels" in q:
+        if params.get("entity_key") != "variety:lua:st25":
+            return []
+        return [
+            {
+                "labels": ["ThucTheCayTrong", "GiongCay"],
+                "entity_key": "variety:lua:st25",
+                "ten": "Lúa ST25",
+                "cach_goi": ["ST25", "Gạo ST25"],
+                "mo_ta": "Giống lúa thơm Sóc Trăng",
+            }
+        ]
+    if "THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)" in q:
+        return [
+            {"taxon_key": "taxon:loai:oryza_sativa", "ten": "Oryza sativa", "rank": "loai"},
+            {"taxon_key": "taxon:ho:poaceae", "ten": "Poaceae", "rank": "ho"},
+        ]
+    if "MATCH (n:ThucTheCayTrong|KhaiNiemMien)-[r]->(m:ThucTheCayTrong|KhaiNiemMien)" in q:
+        return [
+            {
+                "src_key": "variety:lua:st25",
+                "src_name": "Lúa ST25",
+                "src_labels": ["GiongCay"],
+                "rel_type": "DUOC_CHON_TAO_BOI",
+                "dst_key": "tacgia:ho_quang_cua",
+                "dst_name": "Hồ Quang Cua",
+                "dst_labels": ["TacGiaDonVi"],
+            }
+        ]
+    if "MATCH (n)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)" in q:
+        return [
+            {
+                "fact_id": "obs:st25:yield",
+                "fact_type": "QuanSatTinhTrang",
+                "subject_name": "Lúa ST25",
+                "trait_name": "Năng suất",
+                "raw_value": "6,5 - 7,0",
+                "unit_raw": "tấn/ha",
+                "season": "Đông Xuân",
+                "evidence": [
+                    {
+                        "unit_id": "page:10:0001",
+                        "page_title": "Lúa ST25",
+                        "quote": "Giống lúa ST25 cho năng suất đạt 6,5 - 7,0 tấn/ha ở vụ Đông Xuân.",
+                    }
+                ],
+            }
+        ]
+    if "MATCH (n)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)" in q:
+        return [
+            {
+                "unit_id": "page:10:0001",
+                "page_id": 10,
+                "page_title": "Lúa ST25",
+                "section_path": "Đặc điểm nông học",
+                "clean_text": "Giống lúa ST25 cho năng suất đạt 6,5 - 7,0 tấn/ha ở vụ Đông Xuân.",
+            }
+        ]
+    if "MATCH (g:NhomCay)" in q:
+        return [
+            {
+                "key": "group:cay_luong_thuc",
+                "ten": "Cây lương thực",
+                "crop_count": 12,
+                "variety_count": 180,
+                "sample_crops": ["Lúa", "Ngô", "Khoai lang"],
+            },
+            {
+                "key": "group:cay_an_qua",
+                "ten": "Cây ăn quả",
+                "crop_count": 28,
+                "variety_count": 140,
+                "sample_crops": ["Bưởi", "Xoài", "Sầu riêng"],
+            },
+        ]
+    if "MATCH (c:CongDong)-[:TOM_TAT]->(e:ThucTheCayTrong)-[:MO_TA_TRONG]->" in q:
+        return [
+            {
+                "unit_id": "page:11:0000",
+                "page_id": 11,
+                "page_title": "Cây Lúa",
+                "section_path": "Tổng quan",
+                "unit_index": 0,
+                "clean_text": "Cây lúa (Oryza sativa) là cây lương thực chủ lực thuộc họ Hòa thảo.",
+            }
+        ]
+    return []
+
+
+def test_synthesizer_reexports_and_include_context_compat() -> None:
+    import importlib.util
+    from pathlib import Path
+
+    from wikicrop_kg.graph.synthesizer import OfflineEvidenceSynthesizer as SrcSynth
+
+    eval_path = Path(__file__).resolve().parents[1] / "scripts" / "eval_thesis_benchmark.py"
+    spec = importlib.util.spec_from_file_location("eval_thesis_benchmark", eval_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.OfflineEvidenceSynthesizer is SrcSynth
+
+    # Kiểm tra tham số include_context mặc định giữ nguyên format cũ, bật lên trả context
+    fake_rows_driver = _FakeDriver(
+        lambda q, _p: (
+            [{"b": "hash", "m": "hash", "d": 384}]
+            if "PhienChay" in q
+            else (
+                [
+                    {
+                        "nhan": ["ThucTheCayTrong", "GiongCay"],
+                        "entity_key": "variety:lua:st25",
+                        "ten_chinh": "Lúa ST25",
+                        "cach_goi": ["ST25"],
+                        "mo_ta": "",
+                        "match_score": 5.0,
+                    }
+                ]
+                if "wikicrop_vietnamese_ft" in q
+                else (
+                    [
+                        {
+                            "chunk_id": "page:10:0001",
+                            "score": 0.91,
+                            "trang_nguon": "Lúa ST25",
+                            "noi_dung": "Giống lúa ST25 có năng suất 6,5 - 7,0 tấn/ha.",
+                            "du_kien_lien_ket": [],
+                        }
+                    ]
+                    if "doan_van_embedding_index" in q
+                    else []
+                )
+            )
+        )
+    )
+    engine = WikiCropGraphRAG(
+        neo4j_driver=fake_rows_driver,
+        embed_query_fn=lambda _q: [0.1] * 384,
+        transport=SrcSynth(),
+    )
+    plain = engine.answer("Giống lúa ST25 có năng suất bao nhiêu?", mode="local", include_context=False)
+    assert "context" not in plain
+    assert not plain["refused"]
+
+    with_ctx = engine.answer("Giống lúa ST25 có năng suất bao nhiêu?", mode="local", include_context=True)
+    assert "context" in with_ctx
+    assert with_ctx["context"]["source"] == "neo4j"
+    assert len(with_ctx["context"]["text_units"]) == 1
+
+
+def test_web_health_and_suggestions() -> None:
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    driver = _FakeDriver(_sample_driver_runner)
+    app = create_app(engine=_FakeEngine(), explorer=Neo4jExplorer(driver, "99ccf254"))
+    client = TestClient(app)
+
+    r_health = client.get("/api/health")
+    assert r_health.status_code == 200
+    body = r_health.json()
+    assert body["status"] == "ok"
+    assert body["neo4j_connected"] is True
+    assert body["database"] == "99ccf254"
+    assert body["stats"]["pages"] == 422
+    assert body["stats"]["facts"] == 14144
+
+    r_sug = client.get("/api/suggestions")
+    assert r_sug.status_code == 200
+    sugs = r_sug.json()["suggestions"]
+    assert len(sugs) >= 4
+    assert all("query" in s and "category" in s for s in sugs)
+
+
+def test_web_health_degraded_when_neo4j_unavailable() -> None:
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    def _boom(_q: str, _p: dict[str, Any]) -> list[dict[str, Any]]:
+        raise OSError("Neo4j unreachable")
+
+    app = create_app(engine=_FakeEngine(), explorer=Neo4jExplorer(_FakeDriver(_boom), "neo4j"))
+    client = TestClient(app)
+    r = client.get("/api/health")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["status"] == "degraded"
+    assert data["neo4j_connected"] is False
+
+
+def test_ask_returns_answer_points_and_source_excerpts_priority() -> None:
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    fake_resp = {
+        "mode_used": "hybrid",
+        "answer": "Lúa ST25 Năng suất: 6,5 - 7,0 tấn/ha (Đông Xuân) | Thời gian sinh trưởng 95 - 105 ngày",
+        "citations": [
+            {
+                "source_id": "page:10:0001",
+                "page_title": "Lúa ST25",
+                "quote": "Giống lúa ST25 cho năng suất đạt 6,5 - 7,0 tấn/ha ở vụ Đông Xuân.",
+            }
+        ],
+        "communities_used": ["comm:lua"],
+        "entities_used": ["Lúa ST25"],
+        "refused": False,
+        "context": {
+            "mode_used": "hybrid",
+            "source": "neo4j",
+            "entities": [
+                {
+                    "entity_key": "variety:lua:st25",
+                    "label": "GiongCay",
+                    "ten": "Lúa ST25",
+                    "cach_goi": ["ST25"],
+                }
+            ],
+            "facts": [
+                {
+                    "fact_id": "obs:st25:origin",
+                    "fact_type": "QuanSatTinhTrang",
+                    "subject_name": "Lúa ST25",
+                    "trait_name": "Tác giả",
+                    "raw_value": "Hồ Quang Cua",
+                    "unit_raw": "",
+                    "evidence": [
+                        {
+                            "unit_id": "page:10:0002",
+                            "page_title": "Lúa ST25",
+                            "quote": "Giống ST25 do nhóm tác giả Hồ Quang Cua",
+                        }
+                    ],
+                },
+                {
+                    "fact_id": "obs:st25:quarantined",
+                    "fact_type": "QuanSatTinhTrang",
+                    "subject_name": "Nhiễu",
+                    "source_quarantined": True,
+                    "evidence": [{"unit_id": "page:245:0000", "page_title": "Nhiễu", "quote": "bad"}],
+                },
+            ],
+            "relationships": [
+                {
+                    "src_key": "variety:lua:st25",
+                    "src_name": "Lúa ST25",
+                    "src_labels": ["GiongCay"],
+                    "rel_type": "DUOC_CHON_TAO_BOI",
+                    "dst_key": "tacgia:ho_quang_cua",
+                    "dst_name": "Hồ Quang Cua",
+                    "dst_labels": ["TacGiaDonVi"],
+                }
+            ],
+            "text_units": [
+                {
+                    "chunk_id": "page:10:0001",
+                    "trang_nguon": "Lúa ST25",
+                    "noi_dung": "Giống lúa ST25 cho năng suất đạt 6,5 - 7,0 tấn/ha ở vụ Đông Xuân.",
+                    "score": 0.92,
+                },
+                {
+                    "chunk_id": "page:11:0003",
+                    "trang_nguon": "Cây Lúa",
+                    "noi_dung": "Lúa (Oryza sativa) thuộc họ Hòa thảo (Poaceae), bộ Hòa thảo (Poales).",
+                    "score": 0.84,
+                },
+            ],
+            "communities": [],
+        },
+    }
+    engine = _FakeEngine(fake_resp)
+    app = create_app(engine=engine, explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"))
+    client = TestClient(app)
+
+    r = client.post("/api/ask", json={"query": "Giống lúa ST25 có năng suất bao nhiêu?", "mode": "auto", "top_k": 6})
+    assert r.status_code == 200
+    assert engine.calls[0]["include_context"] is True
+
+    data = r.json()
+    assert data["refused"] is False
+    assert len(data["answer_points"]) == 2
+    assert "6,5 - 7,0 tấn/ha" in data["answer_points"][0]
+
+    excerpts = data["source_excerpts"]
+    # Thứ tự ưu tiên: citation -> fact_evidence -> retrieved_passage, không trùng unit_id
+    assert [e["unit_id"] for e in excerpts] == ["page:10:0001", "page:10:0002", "page:11:0003"]
+    assert [e["excerpt_origin"] for e in excerpts] == ["citation", "fact_evidence", "retrieved_passage"]
+    assert "chống chịu khá với bệnh đạo ôn" in excerpts[0]["full_text"]
+    assert excerpts[0]["page_title"] == "Lúa ST25"
+    assert excerpts[1]["related_facts"] == ["Lúa ST25 — Tác giả: Hồ Quang Cua"]
+    assert len(data["facts"]) == 1  # fact bị source_quarantined đã bị loại
+
+
+def test_ask_validation_refusal_and_service_error() -> None:
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    driver = _FakeDriver(_sample_driver_runner)
+    explorer = Neo4jExplorer(driver, "99ccf254")
+
+    # Empty query -> 422
+    app_ok = create_app(engine=_FakeEngine({"refused": True, "answer": "Không tìm thấy.", "mode_used": "local", "citations": [], "communities_used": [], "entities_used": []}), explorer=explorer)
+    client_ok = TestClient(app_ok)
+    assert client_ok.post("/api/ask", json={"query": "   "}).status_code == 422
+
+    # Refusal -> source_excerpts rỗng
+    r_ref = client_ok.post("/api/ask", json={"query": "Sầu riêng trồng trên sao Hỏa?"})
+    assert r_ref.status_code == 200
+    assert r_ref.json()["refused"] is True
+    assert r_ref.json()["source_excerpts"] == []
+
+    # Neo4j/engine error -> 503
+    app_err = create_app(engine=_FakeEngine(error=RuntimeError("Neo4j timeout")), explorer=explorer)
+    r_err = TestClient(app_err).post("/api/ask", json={"query": "Lúa ST25"})
+    assert r_err.status_code == 503
+
+
+def test_document_passage_and_explore_endpoints() -> None:
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    app = create_app(engine=_FakeEngine(), explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"))
+    client = TestClient(app)
+
+    r_pass = client.get("/api/document/passage/page:10:0001")
+    assert r_pass.status_code == 200
+    p_data = r_pass.json()
+    assert p_data["page_title"] == "Lúa ST25"
+    assert p_data["prev_unit"]["unit_id"] == "page:10:0000"
+    assert p_data["next_unit"]["unit_id"] == "page:10:0002"
+    assert client.get("/api/document/passage/page:999:9999").status_code == 404
+
+    r_search = client.get("/api/explore/search", params={"q": "ST25"})
+    assert r_search.status_code == 200
+    assert r_search.json()["items"][0]["entity_key"] == "variety:lua:st25"
+
+    r_ent = client.get("/api/explore/entity/variety:lua:st25")
+    assert r_ent.status_code == 200
+    ent = r_ent.json()
+    assert ent["entity"]["ten"] == "Lúa ST25"
+    assert len(ent["taxonomy"]) == 2
+    assert len(ent["relationships"]) == 1
+    assert len(ent["facts"]) == 1
+    assert len(ent["source_excerpts"]) == 1
+    assert client.get("/api/explore/entity/variety:unknown:none").status_code == 404
+
+
+def test_frontend_static_routes_served() -> None:
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    app = create_app(engine=_FakeEngine(), explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"))
+    client = TestClient(app)
+
+    r_idx = client.get("/")
+    assert r_idx.status_code == 200
+    assert "Trích xuất từ tài liệu gốc" in r_idx.text
+    assert 'id="topk-select"' in r_idx.text
+    assert 'id="mode-select"' in r_idx.text
+    assert "Cách tìm kiếm:" in r_idx.text
+    assert "Số tài liệu đối chiếu:" in r_idx.text
+    assert client.get("/static/styles.css").status_code == 200
+    r_js = client.get("/static/app.js")
+    assert r_js.status_code == 200
+    assert "Trích xuất từ tài liệu gốc" in r_js.text
+
+
+def test_no_dangling_colon_and_table_regrouping() -> None:
+    import json
+
+    from wikicrop_kg.graph.graphrag_query import _SYSTEM_GRAPHRAG_ANSWER, GraphRAGAnswer
+    from wikicrop_kg.graph.synthesizer import OfflineEvidenceSynthesizer
+    from wikicrop_kg.web.app import create_app, split_answer_points
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer, format_fact_summary
+
+    # 1) Kiểm tra OfflineEvidenceSynthesizer không sinh '<Tên> :' khi fact thiếu raw_value/trait_name
+    synth = OfflineEvidenceSynthesizer()
+    ctx_payload = {
+        "query": "giống lúa nào cho chất lượng tốt nhất",
+        "mode_used": "local",
+        "entities": [{"entity_key": "variety:lua:nang_hoa_9", "label": "GiongCay", "ten": "Lúa Nàng Hoa 9", "cach_goi": []}],
+        "facts": [
+            {
+                "fact_id": "obs:empty",
+                "fact_type": "QuanSatTinhTrang",
+                "subject_name": "Lúa Nàng Hoa 9",
+                "trait_name": "",
+                "raw_value": "",
+                "summary": "",
+                "evidence": [],
+            },
+            {
+                "fact_id": "obs:with_summary",
+                "fact_type": "QuanSatTinhTrang",
+                "subject_name": "Lúa OM5451",
+                "trait_name": "",
+                "raw_value": "",
+                "summary": "Hạt gạo thon dài, cơm dẻo, chất lượng xuất khẩu.",
+                "evidence": [{"unit_id": "page:10:0001", "page_title": "Lúa OM5451", "quote": "Hạt gạo thon dài, cơm dẻo"}],
+            },
+        ],
+        "relationships": [],
+        "text_units": [],
+        "communities": [],
+        "global_map_points": [],
+    }
+    raw_out, _, _, _ = synth.extract_raw(
+        json.dumps(ctx_payload, ensure_ascii=False),
+        _SYSTEM_GRAPHRAG_ANSWER,
+        GraphRAGAnswer.model_json_schema(),
+    )
+    ans = json.loads(raw_out)
+    assert "Lúa Nàng Hoa 9 :" not in ans["answer"]
+    assert "Hạt gạo thon dài" in ans["answer"]
+
+    # 2) format_fact_summary không trả dấu ':' rỗng
+    assert format_fact_summary(ctx_payload["facts"][0]) == ""
+    assert "Hạt gạo thon dài" in format_fact_summary(ctx_payload["facts"][1])
+
+    # 3) split_answer_points gom dòng bảng STT & Việt hóa nhãn cạnh Neo4j & bỏ '<Tên> :'
+    pts = split_answer_points(
+        "STT: 37 | Tên giống lúa: Lúa VND95-20 | Năng suất: Chưa rõ | Đặc tính gạo/Cơm: Hạt thon dài"
+        " | Lúa OM3 : | Lúa HD16 CO_NGUON_GOC_TU 238H | Lúa THICH_HOP_VOI thoát nước tốt"
+    )
+    assert len(pts) == 3
+    assert pts[0] == "Tên giống lúa: Lúa VND95-20 — Đặc tính gạo/Cơm: Hạt thon dài"
+    assert pts[1] == "Lúa HD16 có nguồn gốc từ 238H"
+    assert pts[2] == "Lúa thích hợp với thoát nước tốt"
+
+    # 4) /api/ask lọc bỏ fact format rỗng khỏi facts & related_facts
+    eng = _FakeEngine(
+        {
+            "mode_used": "local",
+            "answer": ans["answer"],
+            "citations": [],
+            "communities_used": [],
+            "entities_used": ["Lúa Nàng Hoa 9"],
+            "refused": False,
+            "context": ctx_payload,
+        }
+    )
+    app = create_app(engine=eng, explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"))
+    r = TestClient(app).post("/api/ask", json={"query": "giống lúa nào cho chất lượng tốt nhất"})
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body["facts"]) == 1
+    assert all(not p.endswith(":") for p in body["answer_points"])
+
+
+def test_web_answer_formatter_focus_and_comparison() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    raw_ans = (
+        "Giống lúa ST25 có khả năng sinh trưởng tốt, lá cứng, mật độ gieo cấy lý tưởng là 30 - 35 khóm/m2. | "
+        "Lúa CO_XUAT_XU_TU châu Phi | "
+        "Lúa BAO_GOM Indica | "
+        "Lúa ST25 Chiều cao cây: 105 - 110 cm | "
+        "Lúa ST25 Thời gian sinh trưởng: 105 - 115 ngày (Vụ Xuân) | "
+        "Lúa ST25 Thời gian sinh trưởng: 102 - 110 ngày (Vụ Mùa) | "
+        "ST25 là giống lúa ngắn ngày, thời gian sinh trưởng vụ Xuân từ 105 - 115 ngày và vụ Mùa từ 102 - 110 ngày."
+    )
+    entities = [
+        {"entity_key": "variety:lua:lua_st25", "label": "GiongCay", "ten": "Lúa ST25", "cach_goi": ["ST25"]},
+        {"entity_key": "crop:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": []},
+    ]
+    facts = [
+        {
+            "fact_id": "obs:1",
+            "fact_type": "QuanSatTinhTrang",
+            "subject_name": "Lúa ST25",
+            "trait_name": "Thời gian sinh trưởng",
+            "raw_value": "105 - 115",
+            "unit_raw": "ngày",
+            "season": "Vụ Xuân",
+        },
+        {
+            "fact_id": "obs:2",
+            "fact_type": "QuanSatTinhTrang",
+            "subject_name": "Lúa ST25",
+            "trait_name": "Thời gian sinh trưởng",
+            "raw_value": "102 - 110",
+            "unit_raw": "ngày",
+            "season": "Vụ Mùa",
+        },
+        {
+            "fact_id": "obs:3",
+            "fact_type": "QuanSatTinhTrang",
+            "subject_name": "Lúa",
+            "trait_name": "Số loài",
+            "raw_value": "2",
+            "unit_raw": "loài",
+        },
+        {
+            "fact_id": "obs:4",
+            "fact_type": "QuanSatTinhTrang",
+            "subject_name": "Sầu riêng không gai",
+            "trait_name": "Năng suất trung bình",
+            "raw_value": "15 - 25",
+            "unit_raw": "tấn/ha/năm",
+        },
+    ]
+    rels = [
+        {"src_name": "Lúa", "rel_type": "BAO_GOM", "dst_name": "Lúa ST25"},
+        {"src_name": "Lúa", "rel_type": "CO_XUAT_XU_TU", "dst_name": "châu Phi"},
+    ]
+    formatted = format_web_answer(
+        "Lúa ST25 có dễ trồng không?",
+        raw_ans,
+        mode_used="local",
+        entities=entities,
+        facts=facts,
+        relationships=rels,
+    )
+    joined_prose = " ".join(formatted["summary_paragraphs"])
+    assert "châu Phi" not in joined_prose
+    assert "Indica" not in joined_prose
+    assert "30 - 35 khóm/m2" in joined_prose
+    assert "ngắn ngày" in joined_prose
+    # Gộp Vụ Xuân + Vụ Mùa thành 1 dòng bảng duy nhất cho Lúa ST25, bỏ thông số cây cha "Lúa"
+    assert len(formatted["key_specs"]) == 1
+    assert formatted["key_specs"][0]["subject"] == "Lúa ST25"
+    assert "105 - 115 ngày (Vụ Xuân)" in formatted["key_specs"][0]["value"]
+    assert "102 - 110 ngày (Vụ Mùa)" in formatted["key_specs"][0]["value"]
+
+    # So sánh 2 giống giữ nguyên cả 2 đối tượng trong key_specs
+    cmp_fmt = format_web_answer(
+        "So sánh Mía K93-236 và Mía KK2",
+        "Mía K93-236 chịu hạn tốt. | Mía KK2 cho năng suất cao.",
+        entities=[
+            {"entity_key": "v1", "label": "GiongCay", "ten": "Mía K93-236", "cach_goi": ["K93-236"]},
+            {"entity_key": "v2", "label": "GiongCay", "ten": "Mía KK2", "cach_goi": ["KK2"]},
+        ],
+        facts=[
+            {"fact_id": "f1", "fact_type": "QuanSatTinhTrang", "subject_name": "Mía K93-236", "trait_name": "Năng suất", "raw_value": "90", "unit_raw": "tấn/ha"},
+            {"fact_id": "f2", "fact_type": "QuanSatTinhTrang", "subject_name": "Mía KK2", "trait_name": "Năng suất", "raw_value": "105", "unit_raw": "tấn/ha"},
+        ],
+    )
+    assert {s["subject"] for s in cmp_fmt["key_specs"]} == {"Mía K93-236", "Mía KK2"}
+
+
+def test_web_answer_formatter_pest_focus_filters_unrelated_pests() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    raw_ans = (
+        "Lúa phòng trừ Bệnh đạo ôn bằng New Hinosan 30EC, Kitazin 50EC, Kasai 21,2% | "
+        "Lúa phòng trừ Bệnh đạo ôn bằng Fujione 40EC, Beam 75WP | "
+        "Lúa HD16 phòng trừ Bệnh đạo ôn bằng Azoxystrobin, Tricyclazole | "
+        "Khi mật độ rầy cám từ 18 - 27 con/khóm có thể dùng Bassa 50 EC."
+    )
+    entities = [
+        {"entity_key": "crop:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": []},
+        {"entity_key": "saubenh:dao_on", "label": "SauBenh", "ten": "Bệnh đạo ôn", "cach_goi": ["đạo ôn"]},
+    ]
+    facts = [
+        {
+            "fact_id": "pest:1",
+            "fact_type": "HuongDanDacTri",
+            "subject_name": "Lúa",
+            "target_pests": ["Bệnh đạo ôn"],
+            "materials": ["Fujione 40EC", "Beam 75WP"],
+            "dosage_text": "",
+            "timing_text": "trừ đạo ôn lá, cổ bông",
+        },
+        {
+            "fact_id": "pest:2",
+            "fact_type": "HuongDanDacTri",
+            "subject_name": "Lúa",
+            "target_pests": ["Bệnh khô vằn"],
+            "materials": ["Validacin 3SL"],
+            "dosage_text": "",
+            "timing_text": "",
+        },
+        {
+            "fact_id": "pest:3",
+            "fact_type": "HuongDanDacTri",
+            "subject_name": "Lúa HD16",
+            "target_pests": ["Bệnh đạo ôn"],
+            "materials": ["Azoxystrobin", "Tricyclazole"],
+            "dosage_text": "",
+            "timing_text": "ngay khi phát hiện vết bệnh",
+        },
+        {
+            "fact_id": "pest:4",
+            "fact_type": "HuongDanDacTri",
+            "subject_name": "Lúa",
+            "target_pests": ["Sâu năn hại lúa"],
+            "materials": ["Furadan 3G"],
+            "dosage_text": "",
+            "timing_text": "",
+        },
+        {
+            "fact_id": "pest:5",
+            "fact_type": "HuongDanDacTri",
+            "subject_name": "Lúa HDR7",
+            "target_pests": ["Bệnh đạo ôn"],
+            "materials": ["Fujione 40EC", "Katana 20SC"],
+            "dosage_text": "",
+            "timing_text": "",
+        },
+    ]
+    formatted = format_web_answer(
+        "Bệnh đạo ôn trên cây lúa phòng trừ bằng thuốc hoặc hoạt chất nào?",
+        raw_ans,
+        mode_used="hybrid",
+        entities=entities,
+        facts=facts,
+    )
+    joined_prose = " ".join(formatted["summary_paragraphs"])
+    assert "rầy cám" not in joined_prose
+    assert "Bassa 50 EC" not in joined_prose
+    assert "Bệnh khô vằn" not in joined_prose
+    assert "Lúa phòng trừ Bệnh đạo ôn bằng" not in joined_prose
+    assert "Lúa HD16" in joined_prose
+    assert "Lúa HDR7" in joined_prose
+
+    subjects = [r["subject"] for r in formatted["key_specs"]]
+    labels = [r["label"] for r in formatted["key_specs"]]
+    assert subjects == ["Lúa (hướng dẫn chung)", "Lúa HD16", "Lúa HDR7"]
+    assert all("đạo ôn" in lbl.lower() for lbl in labels)
+    assert all("khô vằn" not in lbl.lower() and "sâu năn" not in lbl.lower() for lbl in labels)
+
+
+def test_global_overview_uses_crop_groups_and_drops_fragments() -> None:
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    eng = _FakeEngine(
+        {
+            "mode_used": "global",
+            "answer": "dùng kim tiêm vào lỗ đục kết hợp với thuốc bám dính sinh học để diệt sâu non.",
+            "citations": [{"source_id": "comm:1", "page_title": "Cộng đồng", "quote": "dùng kim tiêm..."}],
+            "communities_used": ["comm:1"],
+            "entities_used": [],
+            "refused": False,
+            "context": {
+                "mode_used": "global",
+                "source": "neo4j",
+                "entities": [],
+                "facts": [],
+                "relationships": [],
+                "text_units": [],
+                "communities": [
+                    {
+                        "community_key": "comm:1",
+                        "tieu_de": "Nhóm cây lương thực và lúa gạo",
+                        "tom_tat": "Tập trung vào lúa và cây lương thực.",
+                    }
+                ],
+            },
+        }
+    )
+    app = create_app(engine=eng, explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"))
+    r = TestClient(app).post(
+        "/api/ask",
+        json={
+            "query": "Tổng hợp các nhóm cây trồng chính và đặc điểm nổi bật trong WikiCrop?",
+            "mode": "global",
+            "top_k": 4,
+        },
+    )
+    assert r.status_code == 200
+    body = r.json()
+    joined_prose = " ".join(body["summary_paragraphs"])
+    assert "dùng kim tiêm" not in joined_prose
+    assert "Cây lương thực" in joined_prose
+    assert "Cây ăn quả" in joined_prose
+    assert len(body["key_specs"]) == 2
+    assert {s["subject"] for s in body["key_specs"]} == {"Cây lương thực", "Cây ăn quả"}
+    assert len(body["source_excerpts"]) >= 1
+    assert body["source_excerpts"][0]["page_title"] == "Cây Lúa"
+
+
+def test_global_mode_dynamic_specific_crop_without_whitelist() -> None:
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    def _mango_runner(query: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        q = " ".join(query.split())
+        if "wikicrop_vietnamese_ft" in q:
+            return [
+                {
+                    "nhan": ["ThucTheCayTrong", "CayTrong"],
+                    "entity_key": "crop:xoai",
+                    "ten_chinh": "Xoài",
+                    "cach_goi": ["Cây xoài"],
+                    "mo_ta": "Cây ăn quả nhiệt đới phổ biến.",
+                    "match_score": 4.8,
+                }
+            ]
+        if "MATCH (g:NhomCay)" in q:
+            return [
+                {
+                    "key": "group:cay_luong_thuc",
+                    "ten": "Cây lương thực",
+                    "crop_count": 12,
+                    "variety_count": 180,
+                    "sample_crops": ["Lúa", "Ngô"],
+                },
+                {
+                    "key": "group:cay_an_qua",
+                    "ten": "Cây ăn quả",
+                    "crop_count": 28,
+                    "variety_count": 140,
+                    "sample_crops": ["Xoài", "Bưởi"],
+                },
+            ]
+        if "IN $focus_keys" in q and "MO_TA_TRONG" in q:
+            return [
+                {
+                    "unit_id": "page:77:0000",
+                    "page_id": 77,
+                    "page_title": "Cây Xoài",
+                    "section_path": "Tổng quan",
+                    "unit_index": 0,
+                    "clean_text": "Xoài là cây ăn quả nhiệt đới lâu năm trồng phổ biến tại Đồng bằng sông Cửu Long.",
+                }
+            ]
+        return []
+
+    eng = _FakeEngine(
+        {
+            "mode_used": "global",
+            "answer": "Cộng đồng cây ăn quả nhiệt đới gồm Xoài, Chôm chôm.",
+            "citations": [],
+            "communities_used": ["comm:fruit"],
+            "entities_used": [],
+            "refused": False,
+            "context": {
+                "mode_used": "global",
+                "source": "neo4j",
+                "entities": [],
+                "facts": [],
+                "relationships": [],
+                "text_units": [],
+                "communities": [
+                    {
+                        "community_key": "comm:rice",
+                        "tieu_de": "Nhóm cây lương thực và lúa gạo",
+                        "tom_tat": "Tập trung vào các giống lúa cao sản.",
+                        "target_entities": ["Lúa", "Lúa ST25"],
+                    },
+                    {
+                        "community_key": "comm:fruit",
+                        "tieu_de": "Cụm cây ăn quả nhiệt đới (Xoài)",
+                        "tom_tat": "Xoài thích hợp vùng đất phù sa thoát nước tốt và cần phòng bệnh thán thư.",
+                        "target_entities": ["Xoài", "Xoài Cát Hòa Lộc"],
+                        "sau_benh_chinh": ["Bệnh thán thư"],
+                        "ky_thuat_chinh": ["Tỉa cành tạo tán"],
+                    },
+                ],
+            },
+        }
+    )
+    app = create_app(engine=eng, explorer=Neo4jExplorer(_FakeDriver(_mango_runner), "99ccf254"))
+    r = TestClient(app).post(
+        "/api/ask",
+        json={"query": "Tổng hợp về cây xoài", "mode": "global", "top_k": 4},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    joined_prose = " ".join(body["summary_paragraphs"])
+    assert "nhóm canh tác chính" not in joined_prose
+    assert "Cây lương thực" not in joined_prose
+    assert "Xoài" in joined_prose
+    assert any(e["entity_key"] == "crop:xoai" for e in body["entities"])
+    assert len(body["key_specs"]) == 1
+    assert "Xoài" in body["key_specs"][0]["subject"]
+    assert any(ex["page_title"] == "Cây Xoài" for ex in body["source_excerpts"])
+
+
+def test_cultivation_steps_included_in_key_specs() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    formatted = format_web_answer(
+        "Kỹ thuật làm đất và bón phân cho dưa hấu?",
+        "Dưa hấu cần lên luống cao thoát nước tốt và bón phân cân đối.",
+        mode_used="hybrid",
+        entities=[{"entity_key": "crop:dua_hau", "label": "CayTrong", "ten": "Dưa hấu", "cach_goi": []}],
+        facts=[
+            {
+                "fact_id": "step:1",
+                "fact_type": "BuocCanhTac",
+                "subject_name": "Dưa hấu",
+                "phase": "lam_dat",
+                "summary": "Cày bừa kỹ, lên luống rộng 2,5 - 3 m, cao 25 - 30 cm để thoát nước tốt.",
+                "materials": ["Vôi bột"],
+                "avoid_materials": [],
+            },
+            {
+                "fact_id": "step:2",
+                "fact_type": "BuocCanhTac",
+                "subject_name": "Dưa hấu",
+                "phase": "bon_phan",
+                "summary": "Bón lót phân chuồng hoai mục và lân; bón thúc NPK chia làm 3 đợt.",
+                "materials": ["Phân chuồng hoai mục", "NPK"],
+                "avoid_materials": ["Phân tươi chưa ủ"],
+            },
+            {
+                "fact_id": "step:3",
+                "fact_type": "BuocCanhTac",
+                "subject_name": "Dưa hấu",
+                "phase": "thu_hoach",
+                "summary": "Thu hoạch khi cuống quả có tua khô và gõ nghe tiếng trầm.",
+                "materials": [],
+                "avoid_materials": [],
+            },
+        ],
+    )
+    labels = [row["label"] for row in formatted["key_specs"]]
+    assert labels == ["Làm đất", "Bón phân"]
+    assert "Thu hoạch & bảo quản" not in labels
+    assert "Vật tư: Vôi bột" in formatted["key_specs"][0]["value"]
+    assert "Tránh: Phân tươi chưa ủ" in formatted["key_specs"][1]["value"]
+
+
+def test_global_source_excerpts_diverse_pages() -> None:
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    def _diverse_runner(query: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        q = " ".join(query.split())
+        if "MATCH (c:CongDong)-[:TOM_TAT]->(e:ThucTheCayTrong)-[:MO_TA_TRONG]->" in q:
+            return [
+                {
+                    "unit_id": "page:11:0000",
+                    "page_id": 11,
+                    "page_title": "Cây Lúa",
+                    "section_path": "Tổng quan",
+                    "unit_index": 0,
+                    "clean_text": "Cây lúa là cây lương thực quan trọng hàng đầu.",
+                },
+                {
+                    "unit_id": "page:22:0000",
+                    "page_id": 22,
+                    "page_title": "Cây Ngô",
+                    "section_path": "Tổng quan",
+                    "unit_index": 0,
+                    "clean_text": "Cây ngô thích hợp đất phù sa và đất thịt nhẹ giàu hữu cơ.",
+                },
+            ]
+        if "MATCH (g:NhomCay)-[:BAO_GOM]->(c:CayTrong)-[:MO_TA_TRONG]->" in q:
+            return [
+                {
+                    "unit_id": "page:33:0000",
+                    "page_id": 33,
+                    "page_title": "Bưởi da xanh",
+                    "section_path": "Tổng quan",
+                    "unit_index": 0,
+                    "clean_text": "Bưởi da xanh là giống cây ăn quả đặc sản vùng nhiệt đới.",
+                },
+                {
+                    "unit_id": "page:44:0000",
+                    "page_id": 44,
+                    "page_title": "Cà phê vối",
+                    "section_path": "Tổng quan",
+                    "unit_index": 0,
+                    "clean_text": "Cà phê vối là cây công nghiệp lâu năm chủ lực vùng Tây Nguyên.",
+                },
+            ]
+        return []
+
+    explorer = Neo4jExplorer(_FakeDriver(_diverse_runner), "99ccf254")
+    excerpts = explorer.get_global_source_excerpts(
+        communities=[{"community_key": "comm:1"}],
+        crop_groups=[{"key": "g:1"}, {"key": "g:2"}],
+        limit=6,
+    )
+    titles = [ex["page_title"] for ex in excerpts]
+    assert len(excerpts) == 4
+    assert len(set(titles)) == 4
+    assert set(titles) == {"Cây Lúa", "Cây Ngô", "Bưởi da xanh", "Cà phê vối"}
+
+
+def test_ask_respects_requested_top_k_for_excerpts() -> None:
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    many_units = [
+        {
+            "unit_id": f"page:{i}:0000",
+            "page_id": i,
+            "page_title": f"Cây thử nghiệm {i}",
+            "clean_text": f"Đoạn tài liệu số {i} mô tả đặc điểm nông học chi tiết.",
+            "score": round(0.95 - i * 0.01, 3),
+        }
+        for i in range(1, 13)
+    ]
+
+    local_eng = _FakeEngine(
+        {
+            "mode_used": "local",
+            "answer": "Thông tin nông học tổng hợp.",
+            "citations": [],
+            "communities_used": [],
+            "entities_used": [],
+            "refused": False,
+            "context": {
+                "mode_used": "local",
+                "source": "neo4j",
+                "entities": [],
+                "facts": [],
+                "relationships": [],
+                "text_units": many_units,
+                "communities": [],
+            },
+        }
+    )
+
+    def _many_runner(query: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        q = " ".join(query.split())
+        lim = int(params.get("limit") or 10)
+        if "u.unit_id IN $unit_ids" in q:
+            return [
+                {
+                    "unit_id": u["unit_id"],
+                    "page_id": u["page_id"],
+                    "page_title": u["page_title"],
+                    "section_path": "Tổng quan",
+                    "unit_index": 0,
+                    "clean_text": u["clean_text"],
+                }
+                for u in many_units
+                if u["unit_id"] in set(params.get("unit_ids") or [])
+            ]
+        if "MATCH (g:NhomCay)" in q and "OPTIONAL MATCH" in q:
+            return [
+                {
+                    "key": "group:cay_luong_thuc",
+                    "ten": "Cây lương thực",
+                    "crop_count": 10,
+                    "variety_count": 50,
+                    "sample_crops": ["Lúa"],
+                }
+            ]
+        if "MATCH (g:NhomCay)-[:BAO_GOM]->(c:CayTrong)-[:MO_TA_TRONG]->" in q:
+            return [
+                {
+                    "unit_id": u["unit_id"],
+                    "page_id": u["page_id"],
+                    "page_title": u["page_title"],
+                    "section_path": "Tổng quan",
+                    "unit_index": 0,
+                    "clean_text": u["clean_text"],
+                }
+                for u in many_units[:lim]
+            ]
+        return []
+
+    local_app = create_app(engine=local_eng, explorer=Neo4jExplorer(_FakeDriver(_many_runner), "99ccf254"))
+    client = TestClient(local_app)
+    for k in (4, 6, 10):
+        resp = client.post("/api/ask", json={"query": "Thông tin nông học?", "mode": "local", "top_k": k})
+        assert resp.status_code == 200
+        assert len(resp.json()["source_excerpts"]) == k
+
+    global_eng = _FakeEngine(
+        {
+            "mode_used": "global",
+            "answer": "Tổng quan toàn kho.",
+            "citations": [],
+            "communities_used": ["comm:1"],
+            "entities_used": [],
+            "refused": False,
+            "context": {
+                "mode_used": "global",
+                "source": "neo4j",
+                "entities": [],
+                "facts": [],
+                "relationships": [],
+                "text_units": [],
+                "communities": [{"community_key": "comm:1", "tieu_de": "Cụm tổng quan", "tom_tat": "Tóm tắt."}],
+            },
+        }
+    )
+    global_app = create_app(engine=global_eng, explorer=Neo4jExplorer(_FakeDriver(_many_runner), "99ccf254"))
+    g_client = TestClient(global_app)
+    for k in (4, 10):
+        resp = g_client.post(
+            "/api/ask",
+            json={"query": "Tổng hợp các nhóm cây trồng chính trong WikiCrop?", "mode": "global", "top_k": k},
+        )
+        assert resp.status_code == 200
+        assert len(resp.json()["source_excerpts"]) == k
+
+
+def test_ask_auto_scale_allows_over_20_excerpts() -> None:
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    many_units = [
+        {
+            "unit_id": f"page:{i}:0000",
+            "page_id": i,
+            "page_title": f"Giống lúa {i}",
+            "clean_text": f"Giống lúa {i} có khả năng kháng đạo ôn và năng suất cao.",
+            "score": round(0.95 - i * 0.005, 3),
+        }
+        for i in range(1, 27)
+    ]
+    eng = _FakeEngine(
+        {
+            "mode_used": "hybrid",
+            "answer": "Tổng hợp các giống lúa kháng đạo ôn.",
+            "citations": [],
+            "communities_used": [],
+            "entities_used": [],
+            "refused": False,
+            "context": {
+                "mode_used": "hybrid",
+                "source": "neo4j",
+                "entities": [],
+                "facts": [],
+                "relationships": [],
+                "text_units": many_units,
+                "communities": [],
+            },
+        }
+    )
+
+    def _runner_26(query: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        q = " ".join(query.split())
+        if "u.unit_id IN $unit_ids" in q:
+            wanted = set(params.get("unit_ids") or [])
+            return [
+                {
+                    "unit_id": u["unit_id"],
+                    "page_id": u["page_id"],
+                    "page_title": u["page_title"],
+                    "section_path": "Đặc điểm",
+                    "unit_index": 0,
+                    "clean_text": u["clean_text"],
+                }
+                for u in many_units
+                if u["unit_id"] in wanted
+            ]
+        return []
+
+    app = create_app(engine=eng, explorer=Neo4jExplorer(_FakeDriver(_runner_26), "99ccf254"))
+    client = TestClient(app)
+
+    r_auto = client.post(
+        "/api/ask",
+        json={"query": "Liệt kê tất cả các giống lúa kháng đạo ôn?", "mode": "auto", "top_k": 0},
+    )
+    assert r_auto.status_code == 200
+    body_auto = r_auto.json()
+    assert eng.calls[0]["top_k"] == 20
+    assert body_auto["effective_top_k"] == 20
+    assert body_auto["total_excerpts"] == 26
+    assert len(body_auto["source_excerpts"]) == 26
+
+    r_explicit = client.post(
+        "/api/ask",
+        json={"query": "Liệt kê tất cả các giống lúa kháng đạo ôn?", "mode": "auto", "top_k": 4},
+    )
+    assert r_explicit.status_code == 200
+    assert len(r_explicit.json()["source_excerpts"]) == 4
+
+
+def test_bug1_taxonomy_and_rotation_frontloaded() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    tax_fmt = format_web_answer(
+        "Họ thực vật của bưởi da xanh là gì?",
+        "Đối với áp - xe vú nên dùng lá bưởi 4-7 cái.",
+        entities=[{"entity_key": "variety:buoi:buoi_da_xanh", "label": "GiongCay", "ten": "Bưởi da xanh", "cach_goi": []}],
+        facts=[
+            {"fact_id": "f1", "fact_type": "QuanSatTinhTrang", "subject_name": "Bưởi da xanh", "trait_name": "Đường kính quả", "raw_value": "18-20", "unit_raw": "cm"},
+        ],
+        taxonomy=[
+            {
+                "entity_key": "variety:buoi:buoi_da_xanh",
+                "subject_name": "Bưởi da xanh",
+                "crop_name": "Bưởi",
+                "taxa": [
+                    {"taxon_key": "taxon:ho:rutaceae", "ten": "Rutaceae", "rank": "Ho"},
+                    {"taxon_key": "taxon:chi:citrus", "ten": "Citrus", "rank": "Chi"},
+                    {"taxon_key": "taxon:loai:citrus_maxima", "ten": "Citrus maxima", "rank": "Loai"},
+                ],
+                "crop_groups": ["Cây có múi", "Cây ăn quả"],
+            }
+        ],
+    )
+    joined_tax = " ".join(tax_fmt["summary_paragraphs"])
+    assert "Rutaceae" in joined_tax
+    assert "Citrus maxima" in joined_tax
+    assert "áp - xe vú" not in joined_tax
+    assert any(s["label"] == "Họ thực vật" and s["value"] == "Rutaceae" for s in tax_fmt["key_specs"])
+
+    rot_fmt = format_web_answer(
+        "Cây lạc luân canh với cây gì?",
+        "Giống lạc L17. | 1 tơ + 3 gốc + 1 luân canh.",
+        entities=[{"entity_key": "crop:lac:arachis_hypogaea", "label": "CayTrong", "ten": "Lạc", "cach_goi": []}],
+        relationships=[
+            {"src_key": "crop:lac:arachis_hypogaea", "src_name": "Lạc", "src_labels": ["CayTrong"], "rel_type": "LUAN_CANH_VOI", "dst_key": "crop:lua", "dst_name": "Lúa", "dst_labels": ["CayTrong"]},
+            {"src_key": "crop:lac:arachis_hypogaea", "src_name": "Lạc", "src_labels": ["CayTrong"], "rel_type": "LUAN_CANH_VOI", "dst_key": "crop:mia", "dst_name": "Mía", "dst_labels": ["CayTrong"]},
+        ],
+    )
+    joined_rot = " ".join(rot_fmt["summary_paragraphs"])
+    assert "Lúa" in joined_rot and "Mía" in joined_rot
+    assert "1 tơ + 3 gốc" not in joined_rot
+    assert rot_fmt["key_specs"][0]["label"] == "Cây trồng luân canh"
+
+
+def test_bug2_and_bug3_foreign_crop_isolation_and_clean_prose() -> None:
+    from wikicrop_kg.web.answer_formatter import filter_excerpts_by_plant_scope, format_web_answer
+
+    fmt = format_web_answer(
+        "Bệnh thán thư trên cây xoài phòng trừ bằng thuốc gì?",
+        (
+            "# Kỹ thuật trồng xoài - https://example.com/xoai | "
+            "Lúa DUNG_DE sản xuất lương thực | "
+            "Xoài tượng phòng trừ Bệnh thán thư bằng Benlat C"
+        ),
+        entities=[
+            {"entity_key": "crop:xoai", "label": "CayTrong", "ten": "Xoài", "cach_goi": []},
+            {"entity_key": "saubenh:than_thu", "label": "SauBenh", "ten": "Bệnh thán thư", "cach_goi": ["thán thư"]},
+            {"entity_key": "crop:dieu", "label": "CayTrong", "ten": "Điều", "cach_goi": []},
+        ],
+        facts=[
+            {"fact_id": "p1", "fact_type": "HuongDanDacTri", "subject_name": "Xoài", "subject_key": "crop:xoai", "target_pests": ["Bệnh thán thư"], "materials": ["Benomyl", "Mancozeb"]},
+            {"fact_id": "p2", "fact_type": "HuongDanDacTri", "subject_name": "Điều", "subject_key": "crop:dieu", "target_pests": ["Bệnh thán thư"], "materials": ["Gốc đồng"]},
+            {"fact_id": "p3", "fact_type": "HuongDanDacTri", "subject_name": "Đậu tương", "subject_key": "crop:dau_tuong", "target_pests": ["Bệnh thán thư"], "materials": ["Somec 2SL"]},
+        ],
+    )
+    joined = " ".join(fmt["summary_paragraphs"])
+    assert "https://" not in joined
+    assert "DUNG_DE" not in joined
+    assert "Điều" not in joined
+    assert "Đậu tương" not in joined
+    assert {r["subject"] for r in fmt["key_specs"]} == {"Xoài"}
+
+    scoped_ex = filter_excerpts_by_plant_scope(
+        "Bệnh thán thư trên cây xoài",
+        [
+            {"unit_id": "u1", "page_title": "Kỹ thuật trồng và chăm sóc xoài"},
+            {"unit_id": "u2", "page_title": "Kỹ thuật trồng và chăm sóc điều"},
+            {"unit_id": "u3", "page_title": "Xoài tượng"},
+        ],
+        entities=[{"entity_key": "crop:xoai", "label": "CayTrong", "ten": "Xoài", "cach_goi": []}],
+        relationships=[],
+    )
+    assert [e["page_title"] for e in scoped_ex] == ["Kỹ thuật trồng và chăm sóc xoài", "Xoài tượng"]
+
+
+def test_bug4_resistant_varieties_vs_pesticide_treatment() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    fmt = format_web_answer(
+        "Liệt kê các giống lúa kháng đạo ôn và đặc điểm năng suất?",
+        (
+            "Lúa phòng trừ Bệnh đạo ôn bằng Fujione 40EC, Beam 75WP | "
+            "Lúa OM3: Tên giống lúa: OM3 | Thời gian sinh trưởng: 98-105 ngày | "
+            "Năng suất: 6.0-8.0 tấn/ha | Kháng sâu bệnh: Kháng đạo ôn cấp 3-5"
+        ),
+        entities=[
+            {"entity_key": "crop:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": []},
+            {"entity_key": "saubenh:dao_on", "label": "SauBenh", "ten": "Bệnh đạo ôn", "cach_goi": ["đạo ôn"]},
+        ],
+        facts=[
+            {"fact_id": "p1", "fact_type": "HuongDanDacTri", "subject_name": "Lúa", "subject_key": "crop:lua", "target_pests": ["Bệnh đạo ôn"], "materials": ["Fujione 40EC", "Beam 75WP"]},
+            {"fact_id": "o1", "fact_type": "QuanSatTinhTrang", "subject_name": "Lúa ST25", "subject_key": "variety:lua:st25", "trait_name": "Kháng bệnh đạo ôn", "raw_value": "cấp 2"},
+            {"fact_id": "o2", "fact_type": "QuanSatTinhTrang", "subject_name": "Lúa ST25", "subject_key": "variety:lua:st25", "trait_name": "Năng suất", "raw_value": "6,5 - 7,0", "unit_raw": "tấn/ha"},
+        ],
+        relationships=[
+            {"src_key": "variety:lua:c70", "src_name": "C70", "src_labels": ["GiongCay"], "rel_type": "KHANG", "dst_key": "saubenh:dao_on", "dst_name": "Bệnh đạo ôn", "dst_labels": ["SauBenh"]},
+        ],
+    )
+    joined = " ".join(fmt["summary_paragraphs"])
+    assert "Fujione 40EC" not in joined
+    assert "Lúa OM3" in joined or "OM3" in joined
+    assert "Lúa ST25" in joined
+    assert "C70" in joined
+    assert all("Phòng trừ" not in r["label"] for r in fmt["key_specs"])
+
+
+def test_bug5_active_ingredient_focus_without_foreign_crop_noise() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    fmt = format_web_answer(
+        "Thuốc có hoạt chất Tricyclazole dùng trị bệnh gì?",
+        "Mít: Thường xuyên thăm vườn và phun thuốc chứa Mancozeb, Metalaxyl. | Lúa HD16 dùng Beam 75WP chứa Tricyclazole phòng Bệnh đạo ôn.",
+        entities=[{"entity_key": "hoatchatduongchat:tricyclazole", "label": "HoatChatDuongChat", "ten": "Tricyclazole", "cach_goi": []}],
+        material_usage=[
+            {
+                "material_key": "hoatchatduongchat:tricyclazole",
+                "material_name": "Tricyclazole",
+                "linked_products": ["Beam 75WP", "Katana 20SC"],
+                "fact_id": "pest:hd16",
+                "subject_name": "Lúa HD16",
+                "subject_key": "variety:lua:hd16",
+                "target_pests": ["Bệnh đạo ôn"],
+                "dosage_text": "",
+                "timing_text": "ngay khi phát hiện vết bệnh",
+                "evidence": [],
+            }
+        ],
+    )
+    joined = " ".join(fmt["summary_paragraphs"])
+    assert "Tricyclazole" in joined
+    assert "Beam 75WP" in joined
+    assert "Bệnh đạo ôn" in joined
+    assert "Mancozeb" not in joined
+    assert "Mít" not in joined
+
+
+def test_bug6_market_price_refused_while_nutritional_value_allowed() -> None:
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    eng = _FakeEngine({"mode_used": "local", "answer": "Sầu riêng có giá trị kinh tế cao.", "refused": False, "context": {}})
+    app = create_app(engine=eng, explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"))
+    client = TestClient(app)
+
+    r_price = client.post("/api/ask", json={"query": "Giá sầu riêng hôm nay bao nhiêu tiền 1 kg?"})
+    assert r_price.status_code == 200
+    body_price = r_price.json()
+    assert body_price["refused"] is True
+    assert "giá cả thị trường" in body_price["answer"].lower()
+    assert len(eng.calls) == 0
+
+    r_econ = client.post("/api/ask", json={"query": "Sầu riêng có giá trị kinh tế như thế nào?"})
+    assert r_econ.status_code == 200
+    assert r_econ.json()["refused"] is False
+    assert len(eng.calls) == 1
+
+
+def test_bug8_explorer_search_ranks_exact_phrase_first() -> None:
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    def _search_runner(query: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        q = " ".join(query.split())
+        if "wikicrop_vietnamese_ft" in q:
+            return [
+                {"nhan": ["GiongCay"], "entity_key": "variety:buoi:buoi_do", "ten_chinh": "Bưởi Đỏ", "cach_goi": [], "mo_ta": "", "match_score": 9.0},
+                {"nhan": ["GiongCay"], "entity_key": "variety:buoi:buoi_ruby", "ten_chinh": "Bưởi Ruby", "cach_goi": [], "mo_ta": "", "match_score": 8.5},
+                {"nhan": ["GiongCay"], "entity_key": "variety:buoi:buoi_da_xanh", "ten_chinh": "Bưởi da xanh", "cach_goi": [], "mo_ta": "", "match_score": 6.2},
+            ]
+        return []
+
+    explorer = Neo4jExplorer(_FakeDriver(_search_runner), "99ccf254")
+    items = explorer.search_entities("bưởi da xanh", limit=10)
+    assert items[0]["ten"] == "Bưởi da xanh"
+    assert items[0]["entity_key"] == "variety:buoi:buoi_da_xanh"
+
+
+def test_humanize_relationship_line_and_cross_crop_partner_isolation() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer, humanize_relationship_line
+
+    assert (
+        humanize_relationship_line({
+            "rel_type": "CO_NGUON_GOC_TU",
+            "src_label": "SauBenh",
+            "src_key": "saubenh:benh_thoi_nhun",
+            "src_name": "Bệnh thối nhũn",
+            "dst_name": "Rizoctonia solani",
+        })
+        == "Bệnh thối nhũn do tác nhân gây bệnh Rizoctonia solani"
+    )
+    assert (
+        humanize_relationship_line({
+            "rel_type": "PHAT_SINH_TAI",
+            "src_label": "SauBenh",
+            "src_key": "saubenh:benh_lun_xoan_la",
+            "src_name": "Bệnh lùn xoắn lá",
+            "dst_name": "Tiền Giang",
+        })
+        == "Bệnh lùn xoắn lá phát sinh gây hại tại Tiền Giang"
+    )
+
+    fmt = format_web_answer(
+        "Cây lạc luân canh với cây gì?",
+        "Theo đồ thị tri thức, Lạc luân canh với Lúa, Mía.",
+        entities=[{"entity_key": "crop:lac:arachis_hypogaea", "label": "CayTrong", "ten": "Lạc", "cach_goi": ["Đậu phộng"]}],
+        facts=[
+            {
+                "fact_type": "BuocCanhTac",
+                "subject_name": "Mía",
+                "subject_key": "crop:mia:saccharum",
+                "summary": "Luân canh với cây họ đậu (lạc, đậu xanh).",
+                "materials": [],
+            },
+            {
+                "fact_type": "BuocCanhTac",
+                "subject_name": "Lạc",
+                "subject_key": "crop:lac:arachis_hypogaea",
+                "summary": "Luân canh với lúa nước và ngô giúp giảm bệnh héo xanh.",
+                "materials": [],
+            },
+        ],
+        relationships=[
+            {
+                "rel_type": "LUAN_CANH_VOI",
+                "src_label": "CayTrong",
+                "src_key": "crop:lac:arachis_hypogaea",
+                "src_name": "Lạc",
+                "dst_label": "CayTrong",
+                "dst_key": "crop:lua:oryza_sativa",
+                "dst_name": "Lúa",
+            }
+        ],
+    )
+    assert fmt["summary_paragraphs"][0].startswith("Theo đồ thị tri thức, Lạc có quan hệ luân canh với:")
+    assert not any(p.startswith("Mía:") for p in fmt["summary_paragraphs"])
+
+
+def test_explorer_heading_path_and_quarantine_guards() -> None:
+    from pathlib import Path
+
+    from wikicrop_kg.graph.graphrag_query import _BRIDGE_REL_TYPES
+    from wikicrop_kg.graph.queries import QUERY_HYBRID_VECTOR_GRAPHRAG
+
+    assert "NHIEM" in _BRIDGE_REL_TYPES
+    assert "source_quarantined" in QUERY_HYBRID_VECTOR_GRAPHRAG
+    explorer_src = Path("src/wikicrop_kg/web/neo4j_explorer.py").read_text(encoding="utf-8")
+    assert "coalesce(u.heading_path, u.section_path, '') AS section_path" in explorer_src
+    assert "u.section_path" not in explorer_src.replace("coalesce(u.heading_path, u.section_path, '')", "")
+
+
+def test_suggestions_omit_trap_and_homonym_mask_prevents_crop_leak() -> None:
+    from wikicrop_kg.core.json_utils import norm_vi_key
+    from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+    from wikicrop_kg.web.app import _SUGGESTED_QUERIES
+
+    assert all("bẫy" not in s["label"].lower() for s in _SUGGESTED_QUERIES)
+    masked = mask_vi_compound_homonyms(norm_vi_key("điều kiện đất đào hố trổ bông tiến hành tiêu diệt trà lúa"))
+    for bad_tok in ("điều", "đào", "bông", "hành", "tiêu", "trà"):
+        assert bad_tok not in masked.split()
+
+    fmt = format_web_answer(
+        "Bưởi da xanh thuộc họ thực vật nào và cần điều kiện đất, kỹ thuật trồng ra sao?",
+        "Bưởi Mực nước trong mương cần khống chế.",
+        entities=[
+            {"entity_key": "variety:buoi:buoi_da_xanh", "label": "GiongCay", "ten": "Bưởi da xanh", "cach_goi": []},
+            {"entity_key": "crop:buoi:citrus_maxima", "label": "CayTrong", "ten": "Bưởi", "cach_goi": []},
+            {"entity_key": "crop:dieu:anacardium_occidentale", "label": "CayTrong", "ten": "Điều", "cach_goi": []},
+        ],
+        facts=[
+            {"fact_id": "f_morph", "fact_type": "QuanSatTinhTrang", "subject_name": "Bưởi da xanh", "trait_name": "Đường kính quả", "raw_value": "18-20", "unit_raw": "cm"},
+            {"fact_id": "f_step", "fact_type": "BuocCanhTac", "subject_name": "Bưởi da xanh", "phase": "cham_soc", "summary": "Cắt tỉa tạo tán 50cm cành cấp I."},
+            {"fact_id": "f_pest", "fact_type": "HuongDanDacTri", "subject_name": "Bưởi da xanh", "target_pests": ["Sâu vẽ bùa"], "materials": ["Polytin"]},
+        ],
+        relationships=[
+            {"src_key": "crop:buoi:citrus_maxima", "src_name": "Bưởi", "rel_type": "BAO_GOM", "dst_key": "variety:buoi:buoi_da_xanh", "dst_name": "Bưởi da xanh"},
+            {"src_key": "variety:buoi:buoi_da_xanh", "src_name": "Bưởi da xanh", "rel_type": "THICH_HOP_VOI", "dst_key": "dieukien:1", "dst_name": "đất cơ giới nhẹ"},
+        ],
+        taxonomy=[
+            {"entity_key": "variety:buoi:buoi_da_xanh", "subject_name": "Bưởi da xanh", "crop_name": "Bưởi", "taxa": [{"rank": "Ho", "ten": "Rutaceae"}, {"rank": "Chi", "ten": "Citrus"}], "crop_groups": ["Cây ăn quả", "Cây có múi"]},
+            {"entity_key": "crop:dieu:anacardium_occidentale", "subject_name": "Điều", "crop_name": "Điều", "taxa": [{"rank": "Ho", "ten": "Anacardiaceae"}], "crop_groups": ["Cây công nghiệp dài ngày"]},
+        ],
+    )
+    joined_summary = " ".join(fmt["summary_paragraphs"])
+    assert "Cây công nghiệp dài ngày" not in joined_summary
+    assert "Mực nước" not in joined_summary
+    assert "đất cơ giới nhẹ" in joined_summary
+    assert not any(sp["label"].startswith("Phòng trừ") for sp in fmt["key_specs"])
+    assert any(sp["label"] == "Điều kiện đất & môi trường" for sp in fmt["key_specs"])
+    assert fmt["key_specs"][0]["subject"] == "Bưởi da xanh"
+
+
+def test_rice_quality_yield_recommendation_no_pesticide_or_foreign_crop_leak() -> None:
+    from wikicrop_kg.graph.graphrag_index import score_and_filter_facts
+    from wikicrop_kg.web.answer_formatter import (
+        _sentence_has_foreign_plant,
+        detect_variety_recommendation_traits,
+        format_web_answer,
+    )
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    query = "lúa nào ra chất lượng ngon và nhiều"
+    assert detect_variety_recommendation_traits(query) == ["pham_chat_cam_quan", "nang_suat"]
+
+    # 1) "chất lượng" không được kích hoạt pest_intent
+    scored = score_and_filter_facts(
+        query,
+        [
+            {
+                "fact_id": "f_pest",
+                "fact_type": "HuongDanDacTri",
+                "subject_key": "crop:lua:oryza_sativa",
+                "subject_name": "Lúa",
+                "target_pests": ["Sâu năn hại lúa"],
+                "materials": ["Furadan 3G"],
+                "evidence": [],
+            },
+            {
+                "fact_id": "f_qual",
+                "fact_type": "QuanSatTinhTrang",
+                "subject_key": "variety:lua:lua_st25",
+                "subject_name": "Lúa ST25",
+                "trait_name": "Chất lượng cơm",
+                "trait_family": "pham_chat_cam_quan",
+                "raw_value": "cơm dẻo, mềm, thơm lá dứa",
+                "evidence": [],
+            },
+            {
+                "fact_id": "f_yield",
+                "fact_type": "QuanSatTinhTrang",
+                "subject_key": "variety:lua:lua_st25",
+                "subject_name": "Lúa ST25",
+                "trait_name": "Năng suất",
+                "trait_family": "nang_suat",
+                "raw_value": "6,5-7,0",
+                "unit_raw": "tấn/ha",
+                "evidence": [],
+            },
+        ],
+        [{"entity_key": "crop:lua:oryza_sativa", "ten": "Lúa", "label": "CayTrong", "exact_match": True, "match_score": 5.0}],
+        [],
+        top_k_facts=10,
+    )
+    assert [f["fact_id"] for f in scored[:2]] == ["f_qual", "f_yield"] or [f["fact_id"] for f in scored[:2]] == ["f_yield", "f_qual"]
+
+    # 2) Câu mở đầu bằng cây ngoại lai ("Đậu xanh HL89-E3 ... sau 2 vụ lúa") phải bị loại
+    scope = {
+        "variety_surfaces": set(),
+        "crop_surfaces": {"lúa"},
+        "is_cross_crop": False,
+        "variety_codes": set(),
+    }
+    assert _sentence_has_foreign_plant(
+        "Đậu xanh HL89-E3 Giống trồng thích hợp trên đất đỏ bazan luân canh sau 2 vụ lúa (có tưới).",
+        scope,
+        {"đậu xanh", "đậu xanh hl89-e3"},
+    ) is True
+    assert _sentence_has_foreign_plant(
+        "Lúa ST25 cho cơm dẻo thơm và có thể luân canh với đậu xanh.",
+        scope,
+        {"đậu xanh", "đậu xanh hl89-e3"},
+    ) is False
+
+    # 3) Format câu trả lời gợi ý giống + chặn sạch HuongDanDacTri khi không hỏi sâu bệnh
+    fmt = format_web_answer(
+        query,
+        "Lúa VNR-20 Gặt lúa khi vừa độ chín. | Đậu xanh HL89-E3 Giống trồng luân canh sau 2 vụ lúa.",
+        entities=[
+            {"entity_key": "crop:lua:oryza_sativa", "label": "CayTrong", "ten": "Lúa", "cach_goi": []},
+            {"entity_key": "crop:dau_xanh:vigna", "label": "CayTrong", "ten": "Đậu xanh", "cach_goi": []},
+        ],
+        facts=[
+            {
+                "fact_id": "f_pest",
+                "fact_type": "HuongDanDacTri",
+                "subject_name": "Lúa",
+                "subject_key": "crop:lua:oryza_sativa",
+                "target_pests": ["Sâu năn hại lúa"],
+                "materials": ["Furadan 3G"],
+            }
+        ],
+        variety_trait_facts=[
+            {
+                "fact_id": "v1_y",
+                "fact_type": "QuanSatTinhTrang",
+                "subject_key": "variety:lua:dai_thom_8",
+                "subject_name": "Lúa Đài Thơm 8",
+                "crop_name": "Lúa",
+                "trait_name": "Năng suất",
+                "trait_family": "nang_suat",
+                "raw_value": "7-9",
+                "unit_raw": "tấn/ha",
+                "gia_tri_max": 9.0,
+            },
+            {
+                "fact_id": "v1_q",
+                "fact_type": "QuanSatTinhTrang",
+                "subject_key": "variety:lua:dai_thom_8",
+                "subject_name": "Lúa Đài Thơm 8",
+                "crop_name": "Lúa",
+                "trait_name": "Chất lượng cơm",
+                "trait_family": "pham_chat_cam_quan",
+                "raw_value": "cơm mềm, dẻo, thơm nhẹ, vị đậm",
+                "unit_raw": "",
+            },
+            {
+                "fact_id": "v2_q",
+                "fact_type": "QuanSatTinhTrang",
+                "subject_key": "variety:lua:st25",
+                "subject_name": "Lúa ST25",
+                "crop_name": "Lúa",
+                "trait_name": "Chất lượng cơm",
+                "trait_family": "pham_chat_cam_quan",
+                "raw_value": "cơm dẻo, thơm lá dứa, ngọt đậm",
+                "unit_raw": "",
+            },
+        ],
+        wanted_rec_traits=["pham_chat_cam_quan", "nang_suat"],
+    )
+    joined = " ".join(fmt["summary_paragraphs"])
+    assert "Lúa Đài Thơm 8" in joined
+    assert "Đậu xanh" not in joined
+    assert not any(sp["label"].startswith("Phòng trừ") for sp in fmt["key_specs"])
+    assert fmt["key_specs"][0]["subject"] == "Lúa Đài Thơm 8"
+
+    # 4) find_query_entities khớp Lúa mà vẫn không khớp Điều trong "điều kiện đất"
+    def _entity_runner(q_cypher: str, _params: dict[str, Any]) -> list[dict[str, Any]]:
+        if "CayTrong OR n:GiongCay" in q_cypher:
+            return [
+                {"nhan": ["CayTrong"], "entity_key": "crop:lua:oryza_sativa", "ten_chinh": "Lúa", "cach_goi": [], "mo_ta": "", "match_score": 10.0},
+                {"nhan": ["CayTrong"], "entity_key": "crop:dieu:anacardium", "ten_chinh": "Điều", "cach_goi": [], "mo_ta": "", "match_score": 5.0},
+            ]
+        return []
+
+    explorer = Neo4jExplorer(_FakeDriver(_entity_runner), "99ccf254")
+    ents_rice = explorer.find_query_entities("lúa nào ra chất lượng ngon và nhiều")
+    assert [e["entity_key"] for e in ents_rice] == ["crop:lua:oryza_sativa"]
+    assert explorer.find_query_entities("cây cần điều kiện đất gì") == []
+
+
+

@@ -16,6 +16,50 @@ from wikicrop_kg.core.json_utils import norm_vi_key
 _TEMP_OCR_ARTIFACT_RE = re.compile(r"(?<!\w)-?\d*[0O]\s*C\b", re.IGNORECASE)
 _SPACED_OCR_TEMP_UNIT_RE = re.compile(r"(?<=\d)\s+[0O]\s*C\b", re.IGNORECASE)
 _TEMP_CONTEXT_RE = re.compile(r"(?:temp|nhi\u1ec7t|\u0111\u1ed9\s*c|\u00b0c|oc|0c)", re.IGNORECASE)
+_OCR_DEGREE_RANGE_RE = re.compile(
+    r"(?:\b\d{1,2}\s*[-–]\s*[123]\d0\s*°?\s*C\b"
+    r"|(?<!\w)(?:[1-4]\d0|[6-9]0)\s*C\b\s*[-–]\s*(?:[1-4]\d0|[6-9]0)\s*C\b"
+    r"|-50\s*C\b)",
+    re.IGNORECASE,
+)
+_OCR_DEGREE_SINGLE_RE = re.compile(r"(?<!\w)(?:[1-4]\d0|[6-9]0)\s*C\b", re.IGNORECASE)
+_OCR_AG_TEMP_HINT_RE = re.compile(
+    r"(?:nhiệt\s*độ|bảo\s*quản|kho\s*(?:mát|lạnh)|chết|sinh\s*trưởng|rụng\s*hoa|ra\s*hoa|nảy\s*mầm)",
+    re.IGNORECASE,
+)
+_NON_TEMP_OCR_UNITS = frozenset({
+    "tuần", "ngày", "tháng", "năm", "giờ", "phút",
+    "%", "phần trăm", "g/100g", "mg/100g", "mg/kg", "ppm",
+    "ph", "cm", "mm", "mm/năm", "dm", "m", "mét", "kg", "g",
+    "tấn/ha", "tạ/ha", "kg/ha", "tấn/ha/năm", "cây/ha",
+})
+
+
+def has_ocr_degree_artifact(
+    text: str,
+    *,
+    unit_raw: str = "",
+    vmax: float | None = None,
+    canonical_unit: str = "",
+) -> bool:
+    """Phát hiện lỗi OCR ký hiệu độ (° -> 0) cho nhiệt độ bảo quản/sinh thái và độ Brix phi lý."""
+    cu = (canonical_unit or "").strip().lower()
+    ur = (unit_raw or "").strip().lower()
+    txt = text or ""
+    if cu == "°brix" or "brix" in ur:
+        return bool(vmax is not None and vmax > 90.0)
+    if ur in _NON_TEMP_OCR_UNITS or (cu and cu not in {"°c", "c", "°brix"}):
+        return False
+    if _OCR_DEGREE_RANGE_RE.search(txt):
+        return True
+    if _OCR_DEGREE_SINGLE_RE.search(txt) and _OCR_AG_TEMP_HINT_RE.search(txt):
+        return True
+    return bool(
+        (cu in {"°c", "c"} or ur in {"0c", "oc", "0 c", "o c", "°c"})
+        and vmax is not None
+        and vmax >= 60.0
+        and not any(w in txt.lower() for w in ("nấu", "luộc", "chiên", "rang", "sấy", "nước sôi"))
+    )
 
 # Ngưỡng vật lý hợp lý theo canonical_unit (vượt ngưỡng -> Tier 3 blocking thay vì xóa lặng lẽ)
 _PHYSICS_BOUNDS: dict[str, tuple[float, float]] = {
@@ -166,11 +210,17 @@ def validate_observation_physics_and_units(
     temp_text = f"{raw_val} {unit_raw} {obs.get('trait_name', '')} {obs.get('trait', '')}"
     trait_text = f"{obs.get('trait_name', '')} {obs.get('trait', '')}"
     trait_low = trait_text.lower()
+    ur_low_init = unit_raw.strip().lower()
+    # Giữ mm / mm/năm cho lượng mưa và giữ °Brix cho độ ngọt/độ Brix
+    if ("lượng mưa" in trait_low or "rainfall" in trait_low or re.search(r"\bmưa\b", trait_low)) and ur_low_init in {"mm", "mm/năm"}:
+        canonical_unit = "mm/năm" if "năm" in ur_low_init else "mm"
+    elif "brix" in ur_low_init or "brix" in trait_low:
+        canonical_unit = "°Brix"
     temp_trait = bool(_TEMP_CONTEXT_RE.search(trait_text))
     canonical_is_temperature = canonical_unit.strip().lower() in {"c", "°c", "oc", "0c", "độ c"}
     canonical_is_non_temperature = bool(canonical_unit.strip()) and not canonical_is_temperature
     non_temp_context = re.search(r"\b(?:ph|cm|mm|kg|g|ha|%|phan hang|xep hang)\b", f"{trait_text} {unit_raw}", re.IGNORECASE)
-    degree_like_raw = bool(re.fullmatch(r"\s*-?\d+\s*[0O]?\s*C(?:\s*[-–]\s*-?\d+\s*[0O]?\s*C)?\s*", raw_val, re.IGNORECASE))
+    degree_like_raw = bool(re.fullmatch(r"\s*(?:trên|dưới|khoảng|>|<)?\s*-?\d+\s*[0O]?\s*C(?:\s*[-–]\s*-?\d+\s*[0O]?\s*C)?\s*", raw_val, re.IGNORECASE))
     is_temp_candidate = not canonical_is_non_temperature and (
         canonical_is_temperature or temp_trait or (degree_like_raw and not non_temp_context)
     )
@@ -179,12 +229,30 @@ def validate_observation_physics_and_units(
     raw_nums_probe = [float(m) for m in re.findall(r"(?<![0-9])-?\d+(?:\.\d+)?", f"{raw_for_probe} {unit_raw}")]
 
     existing_nums = [float(v) for v in (vmin, vmax) if v is not None]
+    raw_nums_only = [float(m) for m in re.findall(r"(?<![0-9])-?\d+(?:\.\d+)?", raw_for_probe)]
     probe_nums = existing_nums or raw_nums_probe
-    plausible_ag_temp = bool(probe_nums) and all(-15.0 <= v <= 55.0 for v in probe_nums)
+    plausible_ag_temp = (
+        bool(probe_nums)
+        and all(-15.0 <= v <= 55.0 for v in probe_nums)
+        and not any(v >= 60.0 for v in raw_nums_only)
+    )
     ocr_temp_suspect = bool(
-        _TEMP_OCR_ARTIFACT_RE.search(temp_text)
-        and is_temp_candidate
-        and not plausible_ag_temp
+        (
+            _TEMP_OCR_ARTIFACT_RE.search(temp_text)
+            and is_temp_candidate
+            and not plausible_ag_temp
+        )
+        or (
+            is_temp_candidate
+            and bool(re.search(r"(?:(?<!\w)[1-4]\d0\b|(?<!\w)[6-9]0\s*[0O]?\s*C\b)", raw_val.strip(), re.IGNORECASE))
+            and any(v >= 60.0 for v in raw_nums_only)
+            and not any(w in trait_low for w in ("nấu", "luộc", "chiên", "rang", "sấy"))
+        )
+        or (
+            canonical_unit == "°Brix"
+            and probe_nums
+            and any(v > 90.0 for v in probe_nums)
+        )
     )
 
     parsed_mixed_days = False
@@ -213,10 +281,18 @@ def validate_observation_physics_and_units(
         v is not None and float(v).is_integer() and 1800 <= int(v) <= 2100
         for v in (vmin, vmax)
     )
+    is_linear_area_mismatch = (
+        "diện tích" in trait_low
+        and eff_unit_raw.strip().lower() in {"cm", "mm", "m", "mét"}
+        and "2" not in eff_unit_raw
+        and "²" not in eff_unit_raw
+    )
     if is_stat_or_rel_non_measurement:
         vmin = None
         vmax = None
         cmin, cmax, conv_status = None, None, "non_numeric"
+    elif is_linear_area_mismatch:
+        cmin, cmax, conv_status = vmin, vmax, "raw_only"
     elif ocr_temp_suspect:
         cmin, cmax, conv_status = (
             (vmin, vmax, "raw_only")

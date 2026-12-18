@@ -19,7 +19,7 @@
     {
       "key": "group:cay_cong_nghiep_ngan_ngay",
       "ten": "Cây công nghiệp ngắn ngày",
-      "aliases": ["Cải dầu"]
+      "aliases": []
     },
     {
       "key": "group:cay_cong_nghiep_dai_ngay",
@@ -54,7 +54,7 @@
     {
       "key": "group:hoa_mau",
       "ten": "Hoa màu",
-      "aliases": ["Cây hoa màu ngắn ngày", "Cây hạt", "Cây ngắn ngày", "Bầu bí"]
+      "aliases": ["Cây hoa màu ngắn ngày", "Cây ngắn ngày", "Bầu bí"]
     },
     {
       "key": "group:hoa_kieng",
@@ -110,6 +110,16 @@
       "target_ten": "Cải bẹ xanh",
       "target_key": "crop:cai_be_xanh:extracted",
       "source_names": ["Cải Mù tạt"]
+    },
+    {
+      "target_ten": "Mận",
+      "target_key": "crop:man:syzygium_samarangense",
+      "source_names": ["Mận Java"]
+    },
+    {
+      "target_ten": "Cà chua",
+      "target_key": "crop:ca_chua:extracted",
+      "source_names": ["Cà"]
     }
   ],
   "crop_reclassifications": {
@@ -203,7 +213,10 @@
       "Cỏ lồng vực cạn",
       "Echinochloa colona",
       "Cỏ đuôi phượng",
-      "Cỏ Đuôi Sói"
+      "Cỏ Đuôi Sói",
+      "Cỏ môi",
+      "Cỏ Elyonurus",
+      "Elyonurus"
     ],
     "ho_hang_hoang_dai": [
       "Lúa hoang dã",
@@ -214,6 +227,8 @@
       "Cỏ Teosinte",
       "Tripsacum",
       "Cỏ Tripsacum",
+      "Bạch anh độc",
+      "Thiên tiên tử",
       "F. tataricum ssp. potanini",
       "Kiều mạch đắng hoang dại",
       "Fagopyrum esculentum ssp. ancestrale",
@@ -224,6 +239,8 @@
     "cay_lam_nghiep_che_bong": [
       "Bình linh",
       "Bạch đàn",
+      "Dâm bụt",
+      "Keo đậu",
       "Sao",
       "Sưa",
       "Tre nứa",
@@ -242,16 +259,40 @@
     "phaseolinae",
     "ricininae",
     "calycinae",
-    "ceratotropis"
+    "ceratotropis",
+    "soja"
   ],
   "non_plant_taxon_keys": [
     "taxon:loai:magnaporthe_grisea",
     "taxon:loai:colletotrichum_gloeosporoides",
+    "taxon:loai:colletotrichum_gloeosporiodes",
+    "taxon:loai:colletotrichum_gloeosporioides",
+    "taxon:loai:colletotrichum_lagenarium",
+    "taxon:loai:erysiphe_cichoracearum",
+    "taxon:loai:sphaerotheca_fuligena",
+    "taxon:loai:fusarium_oxysporum",
     "taxon:loai:phomopsis_anacardii",
+    "taxon:loai:ustilaginoidea_virens",
+    "taxon:loai:rhizopus_oryzae",
+    "taxon:loai:rhizopus_artocarpi",
+    "taxon:loai:rhizopus_stolonifer",
+    "taxon:loai:nilaparvata_lugens",
     "taxon:chi:rhizobium",
     "taxon:chi:rhizobia",
     "taxon:chi:rhizopus",
-    "taxon:chi:acari"
+    "taxon:chi:acari",
+    "taxon:bo:acari",
+    "taxon:bo:lepidoptera",
+    "taxon:bo:diptera",
+    "taxon:bo:thysanoptera",
+    "taxon:bo:homoptera",
+    "taxon:ho:pyralidae",
+    "taxon:ho:yponomeutidae",
+    "taxon:ho:gracillariidae",
+    "taxon:ho:cecidomyiidae",
+    "taxon:ho:thripidae",
+    "taxon:ho:pseudococcidae",
+    "taxon:ho:eriophyidae"
   ],
   "taxon_backbone_chains": {
     "aegilops": {"bo": "Poales", "ho": "Poaceae"},
@@ -262,7 +303,6 @@
     "sorghum": {"bo": "Poales", "ho": "Poaceae"},
     "coix": {"bo": "Poales", "ho": "Poaceae"},
     "lathyrus": {"bo": "Fabales", "ho": "Fabaceae"},
-    "soja": {"bo": "Fabales", "ho": "Fabaceae"},
     "dioscorea": {"bo": "Dioscoreales", "ho": "Dioscoreaceae"},
     "linaceae": {"bo": "Malpighiales"}
   },

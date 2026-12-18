@@ -2,11 +2,11 @@
   "index_dir": "data\\graphrag_index_v54",
   "schema_version": "wikicrop-v5.4-graphrag",
   "counts": {
-    "entities": 9667,
+    "entities": 9441,
     "facts": 14144,
-    "relationships": 11151,
+    "relationships": 10966,
     "text_units": 4932,
-    "communities": 30
+    "communities": 29
   },
   "structural": {
     "dup_entity_keys": 0,
@@ -27,7 +27,7 @@
     "subtribe_samples": [],
     "taxa_with_multiple_parents": 0,
     "redundant_plantae_links": 0,
-    "plantae_children_count": 19,
+    "plantae_children_count": 16,
     "non_bo_plantae_children": 0
   },
   "entities": {
@@ -35,21 +35,8 @@
     "same_label_duplicate_samples": [],
     "near_duplicate_same_label": 0,
     "near_duplicate_samples": [],
-    "cross_label_collisions": 24,
+    "cross_label_collisions": 20,
     "cross_label_collision_samples": [
-      {
-        "ten": "cháy lá",
-        "items": [
-          [
-            "SauBenh",
-            "saubenh:chay_la"
-          ],
-          [
-            "TrieuChung",
-            "trieuchung:chay_la"
-          ]
-        ]
-      },
       {
         "ten": "cánh mầm",
         "items": [
@@ -233,19 +220,6 @@
         ]
       },
       {
-        "ten": "thối rễ",
-        "items": [
-          [
-            "SauBenh",
-            "saubenh:thoi_re"
-          ],
-          [
-            "TrieuChung",
-            "trieuchung:thoi_re"
-          ]
-        ]
-      },
-      {
         "ten": "trung du",
         "items": [
           [
@@ -272,28 +246,54 @@
         ]
       },
       {
-        "ten": "vàng lá",
+        "ten": "đai sinh trưởng",
         "items": [
           [
-            "SauBenh",
-            "saubenh:vang_la"
+            "BoPhanCay",
+            "bophancay:dai_sinh_truong"
           ],
           [
-            "TrieuChung",
-            "trieuchung:vang_la"
+            "TinhTrang",
+            "trait:dai_sinh_truong"
           ]
         ]
       },
       {
-        "ten": "xì mủ",
+        "ten": "độ ph đất",
         "items": [
           [
-            "SauBenh",
-            "saubenh:xi_mu"
+            "DieuKienMoiTruong",
+            "dieukienmoitruong:do_ph_dat"
           ],
           [
-            "TrieuChung",
-            "trieuchung:xi_mu"
+            "TinhTrang",
+            "trait:do_ph_dat"
+          ]
+        ]
+      },
+      {
+        "ten": "độ ẩm",
+        "items": [
+          [
+            "DieuKienMoiTruong",
+            "dieukienmoitruong:do_am"
+          ],
+          [
+            "TinhTrang",
+            "trait:do_am"
+          ]
+        ]
+      },
+      {
+        "ten": "độ ẩm đất",
+        "items": [
+          [
+            "DieuKienMoiTruong",
+            "dieukienmoitruong:do_am_dat"
+          ],
+          [
+            "TinhTrang",
+            "trait:do_am_dat"
           ]
         ]
       }
@@ -306,17 +306,19 @@
     "subgroups_matching_crop_samples": [],
     "nhom_cay_count": 13,
     "nhom_cay_excess_over_14": 0,
-    "quant_facts_trait_family_coverage": 0.9894
+    "quant_facts_trait_family_coverage": 0.9898
   },
   "schema_and_grounding": {
     "schema_violations": 0,
     "schema_violation_breakdown": {},
-    "edges_with_verbatim_quote": 10956,
-    "structural_edges_provenance_only": 195,
+    "edges_with_verbatim_quote": 10703,
+    "structural_edges_provenance_only": 263,
     "structural_provenance_breakdown": {
-      "page_context_bridge": 8,
-      "pesticide_guidance_structure": 4,
-      "taxonomy_backbone": 183
+      "intro_definition": 9,
+      "page_context_bridge": 26,
+      "pesticide_guidance_structure": 15,
+      "taxonomy_backbone": 209,
+      "wiki_category": 4
     },
     "edges_missing_both_quote_and_provenance": 0,
     "edges_without_quote_or_provenance": 0,
@@ -326,15 +328,15 @@
     "unconverted_or_raw_with_canonical_unit": 0,
     "unmarked_relative_observations": 0,
     "source_quarantined_count": 111,
-    "ocr_temp_suspect_count": 4
+    "ocr_temp_suspect_count": 40
   },
   "connectivity": {
-    "flat_domain_entities_excl_plantae": 9666,
-    "flat_lcc_nodes_excl_plantae": 9666,
+    "flat_domain_entities_excl_plantae": 9440,
+    "flat_lcc_nodes_excl_plantae": 9440,
     "flat_lcc_ratio_excl_plantae": 1.0,
     "flat_disconnected_entities": [],
-    "flat_rel_only_lcc_ratio_excl_plantae": 0.5178,
-    "flat_rel_only_lcc_nodes_excl_plantae": 5005
+    "flat_rel_only_lcc_ratio_excl_plantae": 0.509,
+    "flat_rel_only_lcc_nodes_excl_plantae": 4805
   },
   "gates": {
     "tier3_total": 11,

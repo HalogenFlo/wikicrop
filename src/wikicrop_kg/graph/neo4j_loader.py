@@ -14,12 +14,12 @@ from itertools import pairwise
 from typing import Any
 
 from neo4j import GraphDatabase
-from neo4j.exceptions import Neo4jError
+from neo4j.exceptions import DriverError, Neo4jError
 
 _logger = logging.getLogger(__name__)
 
 from wikicrop_kg.canonicalize.ai_canonicalizer import AiCanonicalizer, CropCluster
-from wikicrop_kg.canonicalize.curation_rules import load_curation_v54
+from wikicrop_kg.canonicalize.curation_rules import load_curation_v54, load_curation_v55
 from wikicrop_kg.canonicalize.duplicate_detector import detect_duplicate_page_candidates
 from wikicrop_kg.canonicalize.edc_canonicalizer import (
     EdcCanonicalizer,
@@ -46,10 +46,12 @@ from wikicrop_kg.graph.embeddings import deterministic_local_embedding
 from wikicrop_kg.graph.v53_remediation import (
     apply_curation_v53,
     bridge_pesticide_active_ingredients,
+    consolidate_domain_concepts_v54,
     finalize_taxon_hierarchy_and_parents,
     infer_relative_comparison_type,
     repair_adverse_thich_hop_voi_edges,
     repair_schema_and_attach_provenance,
+    repair_semantic_relationships,
 )
 from wikicrop_kg.verify.pesticide_safety_gate import (
     check_pesticide_safety,
@@ -57,6 +59,7 @@ from wikicrop_kg.verify.pesticide_safety_gate import (
     is_non_material_phrase,
 )
 from wikicrop_kg.verify.physics_unit_gate import (
+    has_ocr_degree_artifact,
     mark_parallel_conflicts,
     validate_observation_physics_and_units,
 )
@@ -121,7 +124,7 @@ def _node_label_expr(lbl: str) -> str:
 
 @dataclass
 class GraphBundle:
-    """Toàn bộ node và edge sẵn sàng nạp Neo4j Multi-Label v5.1."""
+    """Toàn bộ node và edge sẵn sàng nạp Neo4j Multi-Label v5.1..v5.5."""
 
     runs: list[dict[str, Any]] = field(default_factory=list)
     pages: list[dict[str, Any]] = field(default_factory=list)
@@ -139,9 +142,22 @@ class GraphBundle:
     communities: list[dict[str, Any]] = field(default_factory=list)
     edges: list[dict[str, Any]] = field(default_factory=list)
     triage_queue: TriageQueue = field(default_factory=TriageQueue)
+    schema_version: str = "wikicrop-v5.4-graphrag"
 
 
-def _deduplicate_edges(edges: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _unit_pid(uid: str) -> int | None:
+    if uid.startswith("u:"):
+        parts = uid.split(":")
+        if len(parts) >= 2 and parts[1].isdigit():
+            return int(parts[1])
+    return None
+
+
+def _deduplicate_edges(
+    edges: list[dict[str, Any]],
+    *,
+    quarantined_pages: set[int] | None = None,
+) -> list[dict[str, Any]]:
     """Gộp các cạnh song song trùng (rel_type, src_label, src_key, dst_label, dst_key) thành 1 cạnh và tích hợp toàn bộ chứng cứ."""
 
     def _extend_unique(acc: list[str], seen_vals: set[str], value: str) -> None:
@@ -150,6 +166,7 @@ def _deduplicate_edges(edges: list[dict[str, Any]]) -> list[dict[str, Any]]:
             seen_vals.add(v)
             acc.append(v)
 
+    q_pids = quarantined_pages or set()
     buckets: dict[tuple[Any, ...], dict[str, Any]] = {}
     out: list[dict[str, Any]] = []
     for e in edges:
@@ -176,10 +193,24 @@ def _deduplicate_edges(edges: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "hash_seen": set(),
                 "qualifiers": [],
                 "qual_seen": set(),
+                "clean_items": [],
+                "q_items": [],
                 "primary_quoted_unit_id": "",
                 "primary_quoted_span_hash": "",
                 "has_non_inferred": not bool(props.get("inferred_page_context")),
             }
+            p_uid = str(props.get("unit_id") or (u_vals[0] if u_vals else "")).strip()
+            p_pid = _unit_pid(p_uid) or (int(props["source_page_id"]) if str(props.get("source_page_id") or "").isdigit() else None)
+            if p_uid:
+                item_rec = (
+                    p_uid,
+                    str(props.get("quote") or ""),
+                    str(props.get("span_hash") or ""),
+                )
+                if p_pid in q_pids or props.get("source_quarantined"):
+                    state["q_items"].append(item_rec)
+                else:
+                    state["clean_items"].append(item_rec)
             for u in u_vals:
                 _extend_unique(state["unit_ids"], state["unit_seen"], u)
             for q in q_vals:
@@ -199,6 +230,18 @@ def _deduplicate_edges(edges: list[dict[str, Any]]) -> list[dict[str, Any]]:
         else:
             state = buckets[sig]
             merged_props = state["edge"]["props"]
+            p_uid = str(props.get("unit_id") or (u_vals[0] if u_vals else "")).strip()
+            p_pid = _unit_pid(p_uid) or (int(props["source_page_id"]) if str(props.get("source_page_id") or "").isdigit() else None)
+            if p_uid:
+                item_rec = (
+                    p_uid,
+                    str(props.get("quote") or ""),
+                    str(props.get("span_hash") or ""),
+                )
+                if p_pid in q_pids or props.get("source_quarantined"):
+                    state["q_items"].append(item_rec)
+                else:
+                    state["clean_items"].append(item_rec)
             had_quote_before = bool(state["quotes"])
             for u in u_vals:
                 _extend_unique(state["unit_ids"], state["unit_seen"], u)
@@ -228,6 +271,7 @@ def _deduplicate_edges(edges: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "evidence_span_hashes",
                     "evidence_count",
                     "inferred_page_context",
+                    "source_quarantined",
                 }:
                     continue
                 if k not in merged_props or merged_props[k] in ("", None, []):
@@ -235,6 +279,29 @@ def _deduplicate_edges(edges: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     for state in buckets.values():
         merged_props = state["edge"]["props"]
+        if state["clean_items"] and state["q_items"]:
+            c_units: list[str] = []
+            c_u_seen: set[str] = set()
+            c_quotes: list[str] = []
+            c_q_seen: set[str] = set()
+            c_hashes: list[str] = []
+            c_h_seen: set[str] = set()
+            for cu, cq, ch in state["clean_items"]:
+                _extend_unique(c_units, c_u_seen, cu)
+                _extend_unique(c_quotes, c_q_seen, cq)
+                _extend_unique(c_hashes, c_h_seen, ch)
+            if c_units:
+                state["unit_ids"] = c_units
+                state["quotes"] = c_quotes
+                state["hashes"] = c_hashes
+                state["primary_quoted_unit_id"] = c_units[0]
+                state["primary_quoted_span_hash"] = c_hashes[0] if c_hashes else ""
+                merged_props["source_quarantined"] = False
+                if _unit_pid(c_units[0]) is not None:
+                    merged_props["source_page_id"] = _unit_pid(c_units[0])
+        elif state["q_items"] and not state["clean_items"]:
+            merged_props["source_quarantined"] = True
+
         has_ev = bool(state["unit_ids"] or state["quotes"] or state["hashes"])
         if has_ev:
             if state["unit_ids"]:
@@ -243,6 +310,9 @@ def _deduplicate_edges(edges: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if state["quotes"]:
                 merged_props["quote"] = state["quotes"][0]
                 merged_props["evidence_quotes"] = state["quotes"]
+            else:
+                merged_props.pop("quote", None)
+                merged_props.pop("evidence_quotes", None)
             if state["hashes"]:
                 merged_props["span_hash"] = state["primary_quoted_span_hash"] or state["hashes"][0]
                 merged_props["evidence_span_hashes"] = state["hashes"]
@@ -665,7 +735,7 @@ def assemble_graph_bundle(
     text_units: list[dict[str, Any]],
     extracted_records: list[dict[str, Any]],
     *,
-    run_id: str = "wikicrop-run-v5.1",
+    run_id: str = "wikicrop-run-v5.4",
     embed_fn: Callable[[str, int], list[float]] | None = None,
     embed_batch_fn: Callable[[list[str]], list[list[float]]] | None = None,
     embedding_dim: int | None = None,
@@ -676,20 +746,27 @@ def assemble_graph_bundle(
     ai_concept_map: dict[tuple[str, str], dict[str, Any]] | None = None,
     extra_triage_findings: list[dict[str, Any]] | None = None,
     ai_non_crop_actions: list[dict[str, Any]] | None = None,
+    schema_version: str | None = None,
+    curation_path: Any = None,
 ) -> GraphBundle:
     """
-    Hợp nhất Stage 1..4 thành GraphBundle chuẩn WikiCrop-KG v5.1:
+    Hợp nhất Stage 1..4 thành GraphBundle chuẩn WikiCrop-KG v5.1..v5.5:
     - 0 nút cô đơn (mỗi :PhanLoaiSinhHoc nối chuỗi Plantae -> Bo -> Ho -> Chi -> Loai; mỗi thực thể đều có liên kết domain + nguồn)
     - 0 dữ kiện thiếu CHUNG_MINH_BOI hoặc TAO_BOI (:PhienChay)
     - 0 thuộc tính tắt trên :GiongCay (F-16)
     """
+    is_v55 = (schema_version == "wikicrop-v5.5-graphrag") or (
+        schema_version is None and ("v5.5" in (run_id or "").lower() or "v55" in (run_id or "").lower())
+    )
+    eff_schema_version = schema_version or ("wikicrop-v5.5-graphrag" if is_v55 else "wikicrop-v5.4-graphrag")
+
     extracted_records = sorted(
         extracted_records,
         key=lambda r: (int(r.get("page_id") or 0), str(r.get("block_id") or "")),
     )
     dim = embedding_dim or settings.embedding_dim
     embedder = embed_fn or (lambda text, d=dim: deterministic_local_embedding(text, d, nonzero_fallback=True))
-    bundle = GraphBundle()
+    bundle = GraphBundle(schema_version=eff_schema_version)
     triage = bundle.triage_queue
     if extra_triage_findings:
         triage.extend(extra_triage_findings)
@@ -743,7 +820,7 @@ def assemble_graph_bundle(
     # Provenance Run nodes (:PhienChay)
     bundle.runs.append({
         "run_id": run_id,
-        "schema_version": "wikicrop-v5.2-graphrag",
+        "schema_version": eff_schema_version,
         "model": settings.agy_model_pass1,
         "embedding_backend": embedding_backend or settings.embedding_backend,
         "embedding_model": embedding_model or settings.embedding_model,
@@ -766,8 +843,57 @@ def assemble_graph_bundle(
     crops_map: dict[str, dict[str, Any]] = {}
     varieties_map: dict[str, dict[str, Any]] = {}
     categories_map: dict[str, dict[str, Any]] = {}
-    cur_v53 = load_curation_v54()
+    cur_path_str = str(curation_path) if curation_path else None
+    cur_v53 = load_curation_v55(cur_path_str) if is_v55 else load_curation_v54(cur_path_str)
+    infobox_sanitization: dict[int, dict[str, Any]] = dict(cur_v53.get("infobox_taxon_sanitization") or {})
+    if infobox_sanitization:
+        sanitized_pages: list[dict[str, Any]] = []
+        for p in active_pages:
+            spec = infobox_sanitization.get(int(p["page_id"]))
+            if not spec:
+                sanitized_pages.append(p)
+                continue
+            p_copy = dict(p)
+            inf = dict(p.get("infobox") or {})
+            ov_tax = spec.get("override_taxon") or {}
+            drop_loai = {norm_vi_key(x) for x in (spec.get("drop_ten_loai") or ())}
+            if spec.get("drop_infobox_taxon") or (inf.get("TenLoai") and norm_vi_key(str(inf.get("TenLoai") or "")) in drop_loai):
+                if ov_tax:
+                    inf["Bo"] = ov_tax.get("bo", inf.get("Bo", ""))
+                    inf["Ho"] = ov_tax.get("ho", inf.get("Ho", ""))
+                    inf["Chi"] = ov_tax.get("chi", inf.get("Chi", ""))
+                    inf["TenLoai"] = ov_tax.get("loai", "")
+                else:
+                    inf.pop("TenLoai", None)
+            if spec.get("override_parent_crop_ten"):
+                inf["TenCayTrong"] = spec["override_parent_crop_ten"]
+            p_copy["infobox"] = inf
+            sanitized_pages.append(p_copy)
+        active_pages = sanitized_pages
     nhom_canon_map = cur_v53["nhom_alias_to_canon"]
+    _ambiguous_nhom_norms = {"đậu", "hoa", "rau", "hướng dẫn chung", "cây trồng nông nghiệp"}
+    curation_nhom_filtered = {
+        nk: entry
+        for nk, entry in nhom_canon_map.items()
+        if len(nk) >= 4 and nk not in _ambiguous_nhom_norms
+    }
+    intro_nhom_re = (
+        re.compile(
+            r"(?:là\s+(?:một\s+)?(?:loài|loại|nhóm|giống)?\s*|thuộc\s+nhóm\s+)("
+            + "|".join(re.escape(k) for k in sorted(curation_nhom_filtered, key=len, reverse=True))
+            + r")(?!\w)"
+        )
+        if curation_nhom_filtered
+        else None
+    )
+    intro_texts_by_pid: dict[int, list[str]] = {
+        p_id: [
+            str(u.get("clean_text") or "")
+            for u in p_units
+            if int(u.get("unit_index", u.get("order_index", 0)) or 0) <= 2 and u.get("clean_text")
+        ]
+        for p_id, p_units in units_by_pid.items()
+    }
     quarantined_forbidden_aliases: dict[int, set[str]] = cur_v53.get("quarantined_forbidden_aliases") or {}
 
     def _resolve_canonical_group(raw_ten: str, slug_src: str | None = None) -> tuple[str, str]:
@@ -869,6 +995,24 @@ def assemble_graph_bundle(
             crop_genus_by_title=crop_genus_by_title,
             crop_family_by_title=crop_family_by_title,
         )
+        spec_san = infobox_sanitization.get(pid)
+        if spec_san:
+            ov_tax_s = spec_san.get("override_taxon") or {}
+            if spec_san.get("override_parent_crop_ten"):
+                ov_parent = str(spec_san["override_parent_crop_ten"]).strip()
+                ov_slug = slugify_vi(ov_parent)
+                ov_loai = str(ov_tax_s.get("loai") or tax_assess.primary_species or "unknown")
+                tax_assess.crop_ten = ov_parent
+                tax_assess.crop_slug = ov_slug
+                tax_assess.crop_key = str(spec_san.get("override_parent_crop_key") or f"crop:{ov_slug}:{slugify_vi(ov_loai)}")
+                tax_assess.variety_key = f"variety:{ov_slug}:{slugify_vi(primary_display_name(p['title']))}"
+            elif spec_san.get("override_crop_key") or spec_san.get("override_crop_ten"):
+                if spec_san.get("override_crop_ten"):
+                    tax_assess.crop_ten = str(spec_san["override_crop_ten"]).strip()
+                    tax_assess.crop_slug = slugify_vi(tax_assess.crop_ten)
+                ov_loai = str(ov_tax_s.get("loai") or tax_assess.primary_species or "unknown")
+                tax_assess.crop_key = str(spec_san.get("override_crop_key") or f"crop:{tax_assess.crop_slug}:{slugify_vi(ov_loai)}")
+                tax_assess.variety_key = None
         assessment_by_pid[pid] = tax_assess
         triage.extend(tax_assess.auto_fixes)
         triage.extend(tax_assess.triage_findings)
@@ -998,6 +1142,8 @@ def assemble_graph_bundle(
         for q_tf in q_tax.triage_findings:
             if q_tf.get("code") in {"SOURCE_COPY_PASTE_MISMATCH", "INFOBOX_TITLE_MISMATCH", "INFOBOX_GENUS_SPECIES_MISMATCH"}:
                 quarantined_pages.add(q_pid)
+    for u_out in bundle.text_units:
+        u_out["source_quarantined"] = int(u_out["page_id"]) in quarantined_pages
 
     for p in active_pages:
         pid = p["page_id"]
@@ -1009,6 +1155,7 @@ def assemble_graph_bundle(
             "wiki_approval_status": p.get("wiki_approval_status", "untracked"),
             "unresolved_redlinks": p.get("unresolved_redlinks", []),
             "page_hash": p["page_hash"],
+            "source_quarantined": pid in quarantined_pages,
         })
         for cat in p.get("categories", []):
             if cat not in categories_map:
@@ -1067,7 +1214,7 @@ def assemble_graph_bundle(
                 if len(nk) >= 2:
                     norm_alias_to_crop_keys.setdefault(nk, set()).add(ckey)
 
-        # Group mapping if present in infobox NhomCay
+        # Group mapping if present in infobox NhomCay / LoaiGiong
         nhom = (p.get("infobox") or {}).get("NhomCay", "").strip()
         if nhom:
             gkey, canon_nhom = _resolve_canonical_group(nhom)
@@ -1076,6 +1223,31 @@ def assemble_graph_bundle(
             group_first_pid.setdefault(gkey, pid)
             _add_edge(bundle.edges, "BAO_GOM", "NhomCay", "key", gkey, "CayTrong", "crop_key", ckey, {"provenance": "infobox_structure", "source_page_id": pid})
             _add_edge(bundle.edges, "THUOC_PHAN_LOAI", "CayTrong", "crop_key", ckey, "PhanLoaiSinhHoc", "taxon_key", "taxon:plantae", {"provenance": "taxonomy_backbone", "source_page_id": pid})
+
+        # Grounded :NhomCay extraction from Infobox LoaiGiong, Wiki categories & explicit intro sentences
+        if curation_nhom_filtered:
+            grounded_groups: dict[str, tuple[str, str]] = {}
+            loai_giong_raw = str((p.get("infobox") or {}).get("LoaiGiong") or "").strip()
+            if loai_giong_raw:
+                lg_entry = curation_nhom_filtered.get(norm_vi_key(loai_giong_raw))
+                if lg_entry:
+                    grounded_groups.setdefault(lg_entry["key"], (lg_entry["ten"], "infobox_structure"))
+            for cat_raw in p.get("categories") or []:
+                c_entry = curation_nhom_filtered.get(norm_vi_key(str(cat_raw or "")))
+                if c_entry:
+                    grounded_groups.setdefault(c_entry["key"], (c_entry["ten"], "wiki_category"))
+            if intro_nhom_re is not None:
+                for intro_txt in intro_texts_by_pid.get(pid, []):
+                    for m_grp in intro_nhom_re.finditer(norm_vi_key(intro_txt)):
+                        c_entry = curation_nhom_filtered.get(m_grp.group(1))
+                        if c_entry:
+                            grounded_groups.setdefault(c_entry["key"], (c_entry["ten"], "intro_definition"))
+            for gkey, (canon_ten, prov_src) in grounded_groups.items():
+                if gkey not in crop_groups_map:
+                    crop_groups_map[gkey] = {"key": gkey, "ten": canon_ten}
+                group_first_pid.setdefault(gkey, pid)
+                _add_edge(bundle.edges, "BAO_GOM", "NhomCay", "key", gkey, "CayTrong", "crop_key", ckey, {"provenance": prov_src, "source_page_id": pid})
+                _add_edge(bundle.edges, "THUOC_PHAN_LOAI", "NhomCay", "key", gkey, "PhanLoaiSinhHoc", "taxon_key", "taxon:plantae", {"provenance": "taxonomy_backbone", "source_page_id": pid})
 
         # Attach taxonomy M:N
         if tax_assess.taxonomy_nodes:
@@ -1438,6 +1610,14 @@ def assemble_graph_bundle(
                         local_ref_map[ent.local_id] = ("PhanLoaiSinhHoc", "taxon_key", leaf)
                     continue
                 bare_var = _strip_generic_prefix(ent.ten, "giống")
+                if is_v55:
+                    _fn_norm = norm_vi_key(bare_var)
+                    if _fn_norm == "om42186":
+                        bare_var = "OM4218"
+                    elif _fn_norm == "om49006":
+                        bare_var = "OM4900"
+                    elif pid == 326 and _fn_norm in {"đậu đỏ", "đậu trắng", "đậu trắng lạng sơn", "đậu mắt cua", "đậu cật lợn"}:
+                        continue
                 bare_var_no_so = _strip_variety_so(bare_var)
                 crop_stripped_var = _strip_generic_prefix(bare_var, c_ten_ctx) if c_ten_ctx else bare_var
                 vkey = ""
@@ -1777,6 +1957,7 @@ def assemble_graph_bundle(
                             "quote": sp["quote"],
                             "span_hash": sp["span_hash"],
                             "run_id": blk_run_id,
+                            **({"source_quarantined": True} if pg_quarantined else {}),
                         },
                     )
             product_keys: list[str] = []
@@ -1898,8 +2079,23 @@ def assemble_graph_bundle(
                             avoid_inputs.append(cand_av)
                             avoid_norms_seen.add(cand_nk)
 
-            clean_avoid_inputs = [av for av in avoid_inputs if not is_non_material_phrase(av)]
+            step_quote_txt = " ".join(str(sp.get("quote") or "") for sp in ev_spans)
+            step_quote_low = step_quote_txt.lower()
+            clean_avoid_inputs = [
+                av for av in avoid_inputs
+                if not is_non_material_phrase(av)
+                and norm_vi_key(av) != "rãnh"
+                and not (norm_vi_key(av) == "hạt giống" and "hạt giống ở ruộng bị bệnh" in step_quote_low)
+            ]
             step_quarantined = pid in quarantined_pages
+            step_ocr_suspect = has_ocr_degree_artifact(f"{cs.summary or ''} {step_quote_txt}")
+            if step_ocr_suspect:
+                triage.extend([{
+                    "tier": "tier1_auto",
+                    "code": "OCR_DEGREE_ARTIFACT_FLAGGED",
+                    "page_id": pid,
+                    "fact_id": fid,
+                }])
             bundle.cultivation_steps.append({
                 "fact_id": fid,
                 "phase": cs.phase,
@@ -1911,6 +2107,7 @@ def assemble_graph_bundle(
                 "avoid_input_names": clean_avoid_inputs,
                 "stage_note": stage_note,
                 "condition_notes": cond_notes,
+                "ocr_temp_suspect": step_ocr_suspect,
                 "source_quarantined": step_quarantined,
             })
             _add_edge(bundle.edges, "CO_BUOC_CANH_TAC", subj[0], subj[1], subj[2], "BuocCanhTac", "fact_id", fid)
@@ -2076,6 +2273,7 @@ def assemble_graph_bundle(
                     "quote": ev_spans[0]["quote"],
                     "span_hash": ev_spans[0]["span_hash"],
                     "run_id": blk_run_id,
+                    **({"source_quarantined": True} if is_quarantined_pid else {}),
                 },
             )
 
@@ -2151,6 +2349,7 @@ def assemble_graph_bundle(
                         "quote": ev_spans[0]["quote"],
                         "span_hash": ev_spans[0]["span_hash"],
                         "run_id": blk_run_id,
+                        **({"source_quarantined": True} if is_quarantined_pid else {}),
                     },
                 )
                 referenced_concepts.add(ref[2])
@@ -2172,7 +2371,26 @@ def assemble_graph_bundle(
                 edc.concepts[tk].properties["scale_type"] = "ratio"
 
     for obs_row in valid_observations:
+        # Bảng Tam giác U (page_id == 720): gắn đúng chủ thể từng loài Brassica thay vì dồn hết vào Cải dầu
+        if obs_row["page_id"] == 720:
+            q_720 = " ".join(str(sp.get("quote") or "") for sp in obs_row["ev_spans"])
+            if "Loài: Brassica rapa" in q_720 and "crop:turnip_rape:extracted" in crops_map:
+                obs_row["subject_label"], obs_row["subject_key_field"], obs_row["subject_key"] = (
+                    "CayTrong", "crop_key", "crop:turnip_rape:extracted"
+                )
+            elif "Loài: Brassica juncea" in q_720:
+                cbx_k = "crop:cai_be_xanh:brassica_juncea" if "crop:cai_be_xanh:brassica_juncea" in crops_map else "crop:cai_be_xanh:extracted"
+                if cbx_k in crops_map:
+                    obs_row["subject_label"], obs_row["subject_key_field"], obs_row["subject_key"] = (
+                        "CayTrong", "crop_key", cbx_k
+                    )
+            elif "Loài: Brassica carinata" in q_720 and "crop:abyssinian_mustard:extracted" in crops_map:
+                obs_row["subject_label"], obs_row["subject_key_field"], obs_row["subject_key"] = (
+                    "CayTrong", "crop_key", "crop:abyssinian_mustard:extracted"
+                )
+
         tk = obs_row["trait_key"]
+        trait_name_pre = edc.concepts[tk].ten if tk in edc.concepts else ""
         trait_unit = (edc.concepts[tk].properties.get("canonical_unit") or "").strip() if tk in edc.concepts else ""
         obs_unit = obs_row["obs_inferred_unit"]
         eff_canon_unit = trait_unit or obs_unit
@@ -2180,6 +2398,12 @@ def assemble_graph_bundle(
             _, _, probe_status = EdcCanonicalizer.convert_to_canonical_unit(1.0, 1.0, obs_row["raw_obs"].get("unit_raw"), trait_unit)
             if probe_status == "unconverted":
                 eff_canon_unit = obs_unit
+        raw_unit_pre = str(obs_row["raw_obs"].get("unit_raw") or "").strip().lower()
+        trait_pre_low = trait_name_pre.lower()
+        if ("lượng mưa" in trait_pre_low or "rainfall" in trait_pre_low or re.search(r"\bmưa\b", trait_pre_low)) and raw_unit_pre in {"mm", "mm/năm"}:
+            eff_canon_unit = "mm/năm" if "năm" in raw_unit_pre else "mm"
+        elif "brix" in raw_unit_pre or "brix" in trait_pre_low:
+            eff_canon_unit = "°Brix"
         phys = validate_observation_physics_and_units(obs_row["raw_obs"], eff_canon_unit)
         for tf in phys["findings"]:
             if isinstance(tf, dict):
@@ -2191,7 +2415,57 @@ def assemble_graph_bundle(
         obs_row["gia_tri_max"] = phys["canonical_max"]
         obs_row["canonical_unit"] = phys["canonical_unit"]
         obs_row["unit_conversion_status"] = phys["unit_conversion_status"]
-        obs_row["ocr_temp_suspect"] = bool(phys.get("ocr_temp_suspect", False))
+
+        # Độ cao địa hình (phan_bo_thich_nghi) không quy đổi m -> cm
+        obs_tf_pre = assign_trait_family(trait_name_pre, obs_row["canonical_unit"])
+        raw_unit_low = str(obs_row.get("unit_raw") or "").strip().lower()
+        if obs_tf_pre == "phan_bo_thich_nghi" and obs_row["canonical_unit"] == "cm" and raw_unit_low in {"m", "mét", "met"}:
+            if obs_row["gia_tri_min"] is not None:
+                obs_row["gia_tri_min"] = round(float(obs_row["gia_tri_min"]) / 100.0, 4)
+            if obs_row["gia_tri_max"] is not None:
+                obs_row["gia_tri_max"] = round(float(obs_row["gia_tri_max"]) / 100.0, 4)
+            obs_row["canonical_unit"] = "m"
+
+        # Ngoại lai Xoài 'một trăm mét' & Lúa OM2517 '3-4%' lỗi gõ của 3-4‰
+        mango_outlier = (
+            norm_vi_key(str(obs_row.get("raw_value") or "")) == "một trăm"
+            and raw_unit_low in {"mét", "m"}
+        )
+        if mango_outlier:
+            obs_row["unit_conversion_status"] = "raw_only"
+            obs_row["gia_tri_min"] = None
+            obs_row["gia_tri_max"] = None
+            obs_row["canonical_unit"] = ""
+
+        om2517_salinity_typo = (
+            obs_row["page_id"] == 209
+            and ("mặn" in norm_vi_key(trait_name_pre) or obs_tf_pre == "khang_sau_benh_stress")
+            and raw_unit_low == "%"
+            and bool(re.match(r"^\s*3\s*[-–]\s*4\s*$", str(obs_row.get("raw_value") or "")))
+        )
+
+        obs_cunit_str = str(obs_row.get("canonical_unit") or "")
+        obs_uraw_str = str(obs_row.get("unit_raw") or "")
+        # Chỉ kiểm quote cho fact nhiệt độ/Brix thực sự khi bản thân raw_value không mang giá trị sạch ngoài vùng nghi ngờ OCR
+        raw_val_str = str(obs_row.get("raw_value") or "").strip()
+        extra_ocr_text = f"{raw_val_str} {obs_uraw_str}"
+        if obs_cunit_str.lower() in {"", "°c", "c", "°brix"} or obs_uraw_str.strip().lower() in {"", "0c", "oc", "0 c", "o c", "c"}:
+            if not (obs_cunit_str == "°C" and obs_uraw_str.strip().lower() in {"°c", "độ c"} and (obs_row["gia_tri_max"] or obs_row["gia_tri_min"] or 0.0) <= 55.0 and not re.search(r"(?:[1-4]\d0|[6-9]0)", raw_val_str)):
+                extra_ocr_text = f"{extra_ocr_text} {' '.join(str(sp.get('quote') or '') for sp in obs_row['ev_spans'])}"
+        extra_ocr = has_ocr_degree_artifact(
+            extra_ocr_text,
+            unit_raw=obs_uraw_str,
+            vmax=obs_row["gia_tri_max"] if obs_row["gia_tri_max"] is not None else obs_row["gia_tri_min"],
+            canonical_unit=obs_cunit_str,
+        )
+        obs_row["ocr_temp_suspect"] = bool(phys.get("ocr_temp_suspect", False)) or extra_ocr or mango_outlier or om2517_salinity_typo
+        if extra_ocr and not phys.get("ocr_temp_suspect", False):
+            triage.extend([{
+                "tier": "tier1_auto",
+                "code": "OCR_DEGREE_ARTIFACT_FLAGGED",
+                "page_id": obs_row["page_id"],
+                "fact_id": obs_row["fact_id"],
+            }])
 
     # Finalize parallel conflicts across all observations & emit observation nodes + edges
     mark_parallel_conflicts(valid_observations)
@@ -2509,7 +2783,7 @@ def assemble_graph_bundle(
                 a for a in crop_aliases_map[subj_q[2]] if norm_vi_key(a) not in forbid_set
             }
 
-    # Áp dụng curation v5.3/v5.4 (<=14 NhomCay, gộp/chuyển nhãn CayTrong, Việt hóa tên, vai_tro, va chạm xuyên nhãn)
+    # Áp dụng curation v5.3/v5.4/v5.5 (<=14 NhomCay, gộp/chuyển nhãn CayTrong, Việt hóa tên, vai_tro, va chạm xuyên nhãn)
     apply_curation_v53(
         crops_map=crops_map,
         crop_aliases_map=crop_aliases_map,
@@ -2527,7 +2801,187 @@ def assemble_graph_bundle(
         variety_aliases_map=variety_aliases_map,
         variety_first_pid=variety_first_pid,
         variety_subgroups_map=variety_subgroups_map,
+        curation=cur_v53,
     )
+
+    if is_v55:
+        # 1) Tách phân nhóm & giống Brassica juncea khỏi Cải dầu (B. napus) sang Cải bẹ xanh (B. juncea)
+        cbx_key = "crop:cai_be_xanh:brassica_juncea" if "crop:cai_be_xanh:brassica_juncea" in crops_map else "crop:cai_be_xanh:extracted"
+        canola_sgs = {"canola", "cai_dau_mua_dong", "cai_dau_mua_xuan"}
+        moved_juncea_sgs: set[str] = set()
+        for sgk in list(variety_subgroups_map.keys()):
+            if sgk.startswith("subgroup:cai_dau:") and sgk.split(":")[-1] not in canola_sgs:
+                new_sgk = sgk.replace("subgroup:cai_dau:", "subgroup:cai_be_xanh:", 1)
+                if new_sgk not in variety_subgroups_map:
+                    sg_obj = dict(variety_subgroups_map.pop(sgk))
+                    sg_obj["key"] = new_sgk
+                    variety_subgroups_map[new_sgk] = sg_obj
+                else:
+                    variety_subgroups_map.pop(sgk, None)
+                moved_juncea_sgs.add(new_sgk)
+                for e_sg in bundle.edges:
+                    if e_sg["src_label"] == "PhanNhomGiong" and e_sg["src_key"] == sgk:
+                        e_sg["src_key"] = new_sgk
+                    if e_sg["dst_label"] == "PhanNhomGiong" and e_sg["dst_key"] == sgk:
+                        e_sg["dst_key"] = new_sgk
+        if cbx_key in crops_map:
+            for msg_k in moved_juncea_sgs:
+                if not any(e["rel_type"] == "BAO_GOM" and e["src_key"] == cbx_key and e["dst_key"] == msg_k for e in bundle.edges):
+                    _add_edge(bundle.edges, "BAO_GOM", "CayTrong", "crop_key", cbx_key, "PhanNhomGiong", "key", msg_k, {"provenance": "taxonomy_backbone"})
+        # Chuyển variety:cai_dau:mu_tat_nau -> variety:cai_be_xanh:mu_tat_nau dưới Cải bẹ xanh
+        if "variety:cai_dau:mu_tat_nau" in varieties_map and cbx_key in crops_map:
+            mtn_v = varieties_map.pop("variety:cai_dau:mu_tat_nau")
+            new_mtn_vk = "variety:cai_be_xanh:mu_tat_nau"
+            mtn_v["variety_key"] = new_mtn_vk
+            varieties_map.setdefault(new_mtn_vk, mtn_v)
+            variety_aliases_map.setdefault(new_mtn_vk, set()).update(variety_aliases_map.pop("variety:cai_dau:mu_tat_nau", set()))
+            if "variety:cai_dau:mu_tat_nau" in variety_first_pid:
+                variety_first_pid.setdefault(new_mtn_vk, variety_first_pid.pop("variety:cai_dau:mu_tat_nau"))
+            for e_mtn in bundle.edges:
+                if e_mtn["src_label"] == "GiongCay" and e_mtn["src_key"] == "variety:cai_dau:mu_tat_nau":
+                    e_mtn["src_key"] = new_mtn_vk
+                if e_mtn["dst_label"] == "GiongCay" and e_mtn["dst_key"] == "variety:cai_dau:mu_tat_nau":
+                    e_mtn["dst_key"] = new_mtn_vk
+            if not any(e["rel_type"] == "BAO_GOM" and e["src_key"] == cbx_key and e["dst_key"] == new_mtn_vk for e in bundle.edges):
+                _add_edge(bundle.edges, "BAO_GOM", "CayTrong", "crop_key", cbx_key, "GiongCay", "variety_key", new_mtn_vk, {"provenance": "taxonomy_backbone"})
+
+        # Loại BAO_GOM sai từ Cải dầu (B. napus) -> nhóm B. juncea & loại THUOC_PHAN_LOAI ngoài B. napus trên Cải dầu
+        # + đổi subgroup:dau_tuong:lua_nuong -> subgroup:lua:lua_nuong + lọc 5 giống không phải đậu đen + dọn infobox 323/324/351/374/391 & alias nhiễm
+        bad_dau_den_vars = {
+            "variety:dau_den:dau_do",
+            "variety:dau_den:dau_trang",
+            "variety:dau_den:dau_trang_lang_son",
+            "variety:dau_den:dau_mat_cua",
+            "variety:dau_den:dau_cat_lon",
+        }
+        for bdv in bad_dau_den_vars:
+            varieties_map.pop(bdv, None)
+            variety_aliases_map.pop(bdv, None)
+        for fn_src, fn_dst, fn_ten in (
+            ("variety:lua:om42186", "variety:lua:om4218", "OM4218"),
+            ("variety:lua:om49006", "variety:lua:om4900", "OM4900"),
+        ):
+            if fn_src in varieties_map:
+                src_fn = varieties_map.pop(fn_src)
+                if fn_dst not in varieties_map:
+                    src_fn["variety_key"] = fn_dst
+                    src_fn["ten"] = fn_ten
+                    varieties_map[fn_dst] = src_fn
+                variety_aliases_map.setdefault(fn_dst, set()).update(variety_aliases_map.pop(fn_src, set()))
+                for e_fn in bundle.edges:
+                    if e_fn["src_label"] == "GiongCay" and e_fn["src_key"] == fn_src:
+                        e_fn["src_key"] = fn_dst
+                    if e_fn["dst_label"] == "GiongCay" and e_fn["dst_key"] == fn_src:
+                        e_fn["dst_key"] = fn_dst
+
+        if "subgroup:dau_tuong:lua_nuong" in variety_subgroups_map:
+            ln_sg = variety_subgroups_map.pop("subgroup:dau_tuong:lua_nuong")
+            ln_sg["key"] = "subgroup:lua:lua_nuong"
+            variety_subgroups_map.setdefault("subgroup:lua:lua_nuong", ln_sg)
+            for e_ln in bundle.edges:
+                if e_ln["src_label"] == "PhanNhomGiong" and e_ln["src_key"] == "subgroup:dau_tuong:lua_nuong":
+                    e_ln["src_key"] = "subgroup:lua:lua_nuong"
+                if e_ln["dst_label"] == "PhanNhomGiong" and e_ln["dst_key"] == "subgroup:dau_tuong:lua_nuong":
+                    e_ln["dst_key"] = "subgroup:lua:lua_nuong"
+            if "crop:lua:oryza_sativa" in crops_map and not any(
+                e["rel_type"] == "BAO_GOM" and e["src_key"] == "crop:lua:oryza_sativa" and e["dst_key"] == "subgroup:lua:lua_nuong"
+                for e in bundle.edges
+            ):
+                _add_edge(bundle.edges, "BAO_GOM", "CayTrong", "crop_key", "crop:lua:oryza_sativa", "PhanNhomGiong", "key", "subgroup:lua:lua_nuong", {"provenance": "taxonomy_backbone"})
+
+        v55_bad_crop_aliases = {
+            "crop:ke_ngon:eleusine_coracana": {"kê chân vịt"},
+            "crop:cam:citrus_sinensis": {"cam mật"},
+            "crop:day_qua_dai:corchorus_olitorius": {"đay"},
+        }
+        for c_k, bad_als in v55_bad_crop_aliases.items():
+            if c_k in crop_aliases_map:
+                crop_aliases_map[c_k] = {a for a in crop_aliases_map[c_k] if norm_vi_key(a) not in bad_als}
+
+        # Hợp nhất mọi variety:man:man_tam_hoa (nếu có từ trang Mận 342) về variety:man_ly:man_tam_hoa
+        old_mth = "variety:man:man_tam_hoa"
+        canon_mth = "variety:man_ly:man_tam_hoa"
+        if old_mth in varieties_map:
+            old_v_obj = varieties_map.pop(old_mth)
+            if canon_mth not in varieties_map:
+                old_v_obj["variety_key"] = canon_mth
+                varieties_map[canon_mth] = old_v_obj
+            variety_aliases_map.setdefault(canon_mth, set()).update(variety_aliases_map.pop(old_mth, set()))
+            if old_mth in variety_first_pid:
+                variety_first_pid.setdefault(canon_mth, variety_first_pid.pop(old_mth))
+            for e_mth in bundle.edges:
+                if e_mth["src_label"] == "GiongCay" and e_mth["src_key"] == old_mth:
+                    e_mth["src_key"] = canon_mth
+                if e_mth["dst_label"] == "GiongCay" and e_mth["dst_key"] == old_mth:
+                    e_mth["dst_key"] = canon_mth
+
+        # Hợp nhất Mận An Phước nhầm sang Mận Lý (từ u:351:0002) về variety:man:man_an_phuoc (Syzygium samarangense)
+        bad_map_vk = "variety:man_ly:man_an_phuoc"
+        canon_map_vk = "variety:man:man_an_phuoc"
+        if bad_map_vk in varieties_map:
+            bad_map_obj = varieties_map.pop(bad_map_vk)
+            if canon_map_vk not in varieties_map:
+                bad_map_obj["variety_key"] = canon_map_vk
+                varieties_map[canon_map_vk] = bad_map_obj
+            variety_aliases_map.setdefault(canon_map_vk, set()).update(variety_aliases_map.pop(bad_map_vk, set()))
+            for e_map in bundle.edges:
+                if e_map["src_label"] == "GiongCay" and e_map["src_key"] == bad_map_vk:
+                    e_map["src_key"] = canon_map_vk
+                if e_map["dst_label"] == "GiongCay" and e_map["dst_key"] == bad_map_vk:
+                    e_map["dst_key"] = canon_map_vk
+
+        filtered_v55_edges: list[dict[str, Any]] = []
+        for e in bundle.edges:
+            rt_e, sk_e, dk_e = e["rel_type"], str(e["src_key"]), str(e["dst_key"])
+            if sk_e in bad_dau_den_vars or dk_e in bad_dau_den_vars:
+                continue
+            if sk_e == "crop:cai_dau:brassica_napus" and (
+                (rt_e == "BAO_GOM" and (dk_e in moved_juncea_sgs or dk_e == "variety:cai_be_xanh:mu_tat_nau"))
+                or (rt_e == "THUOC_PHAN_LOAI" and dk_e in {"taxon:loai:brassica_juncea", "taxon:loai:brassica_rapa", "taxon:loai:brassica_carinata"})
+            ):
+                continue
+            if sk_e in {old_mth, canon_mth} and "syzygium" in dk_e:
+                continue
+            if dk_e in {old_mth, canon_mth} and sk_e == "crop:man:syzygium_samarangense":
+                continue
+            if dk_e == canon_map_vk and sk_e == "crop:man_ly:prunus_salicina":
+                continue
+            if rt_e == "THUOC_PHAN_LOAI" and sk_e.endswith(":bac_ha_au") and dk_e == "taxon:loai:mentha_arvensis":
+                continue
+            if rt_e == "THUOC_PHAN_LOAI" and sk_e.endswith(":dau_den_xanh_long") and dk_e == "taxon:loai:vigna_mungo":
+                continue
+            filtered_v55_edges.append(e)
+        bundle.edges[:] = filtered_v55_edges
+
+        # Gắn taxon đầy đủ cho mọi CayTrong theo crop_taxon_overrides nếu còn only_plantae / chưa có taxon cụ thể
+        taxon_overrides_v55 = dict(cur_v53.get("crop_taxon_overrides") or {})
+        existing_crop_specific_taxa = {
+            e["src_key"]
+            for e in bundle.edges
+            if e["rel_type"] == "THUOC_PHAN_LOAI" and e["src_label"] == "CayTrong" and e["dst_key"] != "taxon:plantae"
+        }
+        for ckey_t, cnode_t in crops_map.items():
+            if ckey_t in existing_crop_specific_taxa:
+                continue
+            ov = taxon_overrides_v55.get(norm_vi_key(cnode_t.get("ten", "")))
+            if not ov:
+                continue
+            leaf_tk = _ensure_taxon_hierarchy(ov, source_pid=crop_first_pid.get(ckey_t))
+            if leaf_tk and leaf_tk != "taxon:plantae":
+                _add_edge(bundle.edges, "THUOC_PHAN_LOAI", "CayTrong", "crop_key", ckey_t, "PhanLoaiSinhHoc", "taxon_key", leaf_tk, {"provenance": "taxonomy_backbone"})
+                fam_s = str(ov.get("ho") or "").lower()
+                sp_s = str(ov.get("loai") or "").lower()
+                crop_taxon_meta[ckey_t] = (fam_s, sp_s)
+        # Bảo đảm variety:man_ly:man_tam_hoa nối về Mận Lý (Prunus salicina)
+        if canon_mth in varieties_map:
+            _ensure_taxon_hierarchy({"bo": "Rosales", "ho": "Rosaceae", "chi": "Prunus", "loai": "Prunus salicina"}, source_pid=351)
+            if not any(e["rel_type"] == "THUOC_PHAN_LOAI" and e["src_key"] == canon_mth and e["dst_key"] == "taxon:loai:prunus_salicina" for e in bundle.edges):
+                _add_edge(bundle.edges, "THUOC_PHAN_LOAI", "GiongCay", "variety_key", canon_mth, "PhanLoaiSinhHoc", "taxon_key", "taxon:loai:prunus_salicina", {"provenance": "taxonomy_backbone", "source_page_id": 351})
+            if "crop:man_ly:prunus_salicina" in crops_map and not any(
+                e["rel_type"] == "BAO_GOM" and e["src_key"] == "crop:man_ly:prunus_salicina" and e["dst_key"] == canon_mth
+                for e in bundle.edges
+            ):
+                _add_edge(bundle.edges, "BAO_GOM", "CayTrong", "crop_key", "crop:man_ly:prunus_salicina", "GiongCay", "variety_key", canon_mth, {"provenance": "taxonomy_backbone", "source_page_id": 351})
 
     # Làm sạch chuỗi phân loại sinh học (0 clade/phân tông -inae, đúng thứ tự bậc, 0 Plantae nối tắt, <= 1 cha/taxon)
     finalize_taxon_hierarchy_and_parents(
@@ -2535,7 +2989,90 @@ def assemble_graph_bundle(
         edges=bundle.edges,
         pest_linked_taxa=pest_linked_taxa,
         triage=triage,
+        curation=cur_v53,
     )
+
+    # Mở rộng phủ :NhomCay tất định theo họ thực vật / công dụng cho cây trồng chính chưa có nhóm
+    crops_with_group = {
+        e["dst_key"]
+        for e in bundle.edges
+        if e["rel_type"] == "BAO_GOM" and e["src_label"] == "NhomCay" and e["dst_label"] == "CayTrong"
+    }
+    taxon_parent_map: dict[str, str] = {
+        e["dst_key"]: e["src_key"]
+        for e in bundle.edges
+        if e["rel_type"] == "BAO_GOM" and e["src_label"] == "PhanLoaiSinhHoc" and e["dst_label"] == "PhanLoaiSinhHoc"
+    }
+    crop_direct_taxa: dict[str, set[str]] = {}
+    for e in bundle.edges:
+        if e["rel_type"] == "THUOC_PHAN_LOAI" and e["src_label"] == "CayTrong" and e["dst_label"] == "PhanLoaiSinhHoc":
+            crop_direct_taxa.setdefault(e["src_key"], set()).add(e["dst_key"])
+
+    def _crop_ancestor_taxa(ck: str) -> set[str]:
+        anc: set[str] = set()
+        stack = list(crop_direct_taxa.get(ck, ()))
+        while stack:
+            tk = stack.pop()
+            if tk in anc:
+                continue
+            anc.add(tk)
+            pt = taxon_parent_map.get(tk)
+            if pt and pt not in anc:
+                stack.append(pt)
+        return anc
+
+    _SHORT_IND_CROPS = {
+        "hướng dương", "mè", "vừng", "thầu dầu", "bông vải", "bông",
+        "đay", "đay quả dài", "bạc hà", "cải dầu", "cải camelina",
+    }
+    _CEREAL_CROPS = {
+        "tiểu mạch lai", "ý dĩ", "kê ngón", "kê nhỏ", "kê chân vịt",
+        "kê proso", "kiều mạch", "yến mạch", "lúa mạch", "đại mạch",
+        "lúa mì", "lúa miến", "cao lương",
+    }
+    crop_group_overrides = dict(cur_v53.get("crop_group_overrides") or {})
+    canon_group_by_key = {str(g["key"]): str(g["ten"]) for g in (cur_v53.get("canonical_nhom_cay") or [])}
+    for ck_n, cnode_n in crops_map.items():
+        if ck_n in crops_with_group:
+            continue
+        if not is_v55 and (ck_n.endswith(":extracted") or cnode_n.get("vai_tro", "cay_trong") != "cay_trong"):
+            continue
+        nk_crop = norm_vi_key(cnode_n.get("ten", ""))
+        anc_taxa = _crop_ancestor_taxa(ck_n)
+        fam_low = crop_taxon_meta.get(ck_n, ("", ""))[0]
+        target_grp: tuple[str, str] | None = None
+        if is_v55 and nk_crop in crop_group_overrides:
+            gk_ov = crop_group_overrides[nk_crop]
+            gten_ov = canon_group_by_key.get(gk_ov) or (crop_groups_map[gk_ov]["ten"] if gk_ov in crop_groups_map else gk_ov)
+            crop_groups_map.setdefault(gk_ov, {"key": gk_ov, "ten": gten_ov})
+            target_grp = (gk_ov, gten_ov)
+        elif nk_crop == "mía":
+            target_grp = ("group:cay_cong_nghiep_ngan_ngay", "Cây công nghiệp ngắn ngày")
+        elif nk_crop == "cỏ voi":
+            target_grp = ("group:co_lam_thuc_an_cho_gia_suc", "Cỏ làm thức ăn cho gia súc")
+        elif nk_crop == "gấc":
+            target_grp = ("group:cay_an_qua", "Cây ăn quả")
+        elif nk_crop in _SHORT_IND_CROPS:
+            target_grp = ("group:cay_cong_nghiep_ngan_ngay", "Cây công nghiệp ngắn ngày")
+        elif fam_low == "fabaceae" or "taxon:ho:fabaceae" in anc_taxa:
+            target_grp = ("group:cay_ho_dau", "Cây họ đậu")
+        elif fam_low == "poaceae" or "taxon:ho:poaceae" in anc_taxa or nk_crop in _CEREAL_CROPS:
+            target_grp = ("group:cay_luong_thuc", "Cây lương thực")
+        if target_grp and target_grp[0] in crop_groups_map:
+            gk_t, _gten_t = target_grp
+            src_pid_t = crop_first_pid.get(ck_n)
+            if src_pid_t is not None:
+                group_first_pid.setdefault(gk_t, src_pid_t)
+            edge_props_t: dict[str, Any] = {"provenance": "taxonomy_backbone"}
+            if src_pid_t is not None:
+                edge_props_t["source_page_id"] = src_pid_t
+            _add_edge(bundle.edges, "BAO_GOM", "NhomCay", "key", gk_t, "CayTrong", "crop_key", ck_n, edge_props_t)
+            _add_edge(bundle.edges, "THUOC_PHAN_LOAI", "NhomCay", "key", gk_t, "PhanLoaiSinhHoc", "taxon_key", "taxon:plantae", {"provenance": "taxonomy_backbone"})
+            crops_with_group.add(ck_n)
+    if is_v55:
+        for gk_all in crop_groups_map:
+            if not any(e["rel_type"] == "THUOC_PHAN_LOAI" and e["src_label"] == "NhomCay" and e["src_key"] == gk_all for e in bundle.edges):
+                _add_edge(bundle.edges, "THUOC_PHAN_LOAI", "NhomCay", "key", gk_all, "PhanLoaiSinhHoc", "taxon_key", "taxon:plantae", {"provenance": "taxonomy_backbone"})
 
     # Bảo đảm Domain LCC (kể cả khi loại bỏ hub taxon:plantae): nối mọi cụm domain phụ chưa nối về nút neo Layer 1 theo trang gốc
     page_anchor_by_pid: dict[int, tuple[str, str, str]] = {}
@@ -2665,8 +3202,16 @@ def assemble_graph_bundle(
                 )
                 break
 
+    # Hợp nhất thực thể đồng nghĩa trong cùng sub_label & bắc cầu SauBenh -> TrieuChung (v5.4 vòng 2)
+    consolidate_domain_concepts_v54(
+        edc=edc,
+        edges=bundle.edges,
+        concept_first_pid=concept_first_pid,
+        triage=triage,
+    )
+
     # Khử trùng lặp trước khi sửa đảo cực, sửa schema & gắn provenance theo đồng xuất hiện
-    bundle.edges = _deduplicate_edges(bundle.edges)
+    bundle.edges = _deduplicate_edges(bundle.edges, quarantined_pages=quarantined_pages)
     entity_names_lookup: dict[str, list[str]] = {}
     for ck, cnode in crops_map.items():
         entity_names_lookup[ck] = [cnode.get("ten", ""), *sorted(crop_aliases_map.get(ck, set()))]
@@ -2685,6 +3230,7 @@ def assemble_graph_bundle(
         bundle.edges,
         triage,
         entity_names_by_key=entity_names_lookup,
+        promote_chiu_duoc=is_v55,
     )
     repair_schema_and_attach_provenance(
         edges=bundle.edges,
@@ -2703,11 +3249,26 @@ def assemble_graph_bundle(
         triage=triage,
         entity_names_by_key=entity_names_lookup,
     )
+    repair_semantic_relationships(
+        bundle.edges,
+        triage,
+        entity_names_by_key=entity_names_lookup,
+        units_by_id=units_by_id,
+    )
+    bundle.edges = _deduplicate_edges(bundle.edges, quarantined_pages=quarantined_pages)
     bridge_pesticide_active_ingredients(
         edges=bundle.edges,
         edc=edc,
         pesticide_guidances=bundle.pesticide_guidances,
     )
+    fids_with_material = {
+        e["src_key"]
+        for e in bundle.edges
+        if e["rel_type"] == "SU_DUNG_VAT_TU" and e["src_label"] == "HuongDanDacTri"
+    }
+    for pg in bundle.pesticide_guidances:
+        if pg["fact_id"] not in fids_with_material:
+            pg["generic_untargeted"] = True
 
     # Bảo đảm Domain LCC sau cùng (0 nút cô lập kể cả khi bỏ taxon:plantae và sau khi sửa schema/curation)
     post_anchor_by_pid: dict[int, tuple[str, str, str]] = {}
@@ -2820,7 +3381,42 @@ def assemble_graph_bundle(
         _finalize_node_names_and_description(c_dict, c.aliases)
         concepts_list.append(c_dict)
     bundle.concepts = concepts_list
-    bundle.edges = _deduplicate_edges(bundle.edges)
+    bundle.edges = _deduplicate_edges(bundle.edges, quarantined_pages=quarantined_pages)
+
+    # Lan truyền cờ source_quarantined=True nhất quán cho mọi cạnh chỉ thuộc trang cách ly hoặc thực thể cách ly
+    if quarantined_pages:
+        non_q_mo_ta: set[str] = set()
+        q_mo_ta_cand: set[str] = set()
+        for e in bundle.edges:
+            if e["rel_type"] == "MO_TA_TRONG" and e["dst_label"] == "TaiLieuNguon":
+                pid_mt = int(e["dst_key"]) if str(e["dst_key"]).isdigit() else None
+                if pid_mt in quarantined_pages:
+                    q_mo_ta_cand.add(str(e["src_key"]))
+                elif pid_mt is not None:
+                    non_q_mo_ta.add(str(e["src_key"]))
+        pure_q_subjects = q_mo_ta_cand - non_q_mo_ta
+        q_fact_keys = {
+            *(o["fact_id"] for o in bundle.observations if o.get("source_quarantined")),
+            *(pg["fact_id"] for pg in bundle.pesticide_guidances if pg.get("source_quarantined")),
+            *(cs["fact_id"] for cs in bundle.cultivation_steps if cs.get("source_quarantined")),
+        }
+        for e in bundle.edges:
+            ep = e.setdefault("props", {})
+            ev_uids = list(ep.get("evidence_unit_ids") or [])
+            if ep.get("unit_id"):
+                ev_uids.append(str(ep["unit_id"]))
+            ev_pids = {p_u for u_s in ev_uids if (p_u := _unit_pid(str(u_s))) is not None}
+            spid = ep.get("source_page_id")
+            if isinstance(spid, int) or (isinstance(spid, str) and spid.isdigit()):
+                ev_pids.add(int(spid))
+            sk_e, dk_e = str(e["src_key"]), str(e["dst_key"])
+            if ev_pids and ev_pids.issubset(quarantined_pages):
+                ep["source_quarantined"] = True
+            elif not ev_pids and (sk_e in pure_q_subjects or dk_e in pure_q_subjects or sk_e in q_fact_keys or dk_e in q_fact_keys):
+                ep["source_quarantined"] = True
+            elif ep.get("source_quarantined") and ev_pids and not ev_pids.issubset(quarantined_pages):
+                ep["source_quarantined"] = False
+
     return bundle
 
 
@@ -2890,6 +3486,13 @@ def enrich_communities_v54(
 
     priority_families = ("nang_suat", "thoi_gian_sinh_truong", "chieu_cao_cay", "khoi_luong", "ham_luong_dinh_duong")
 
+    def _fmt_num(val: float) -> str:
+        if abs(val - round(val)) < 1e-6:
+            return f"{round(val):,}" if abs(val) >= 10000 else str(round(val))
+        if abs(val) >= 10000:
+            return f"{val:,.1f}".rstrip("0").rstrip(".")
+        return f"{val:.3g}" if abs(val) < 1000 else f"{val:.1f}".rstrip("0").rstrip(".")
+
     def _format_obs_metric(obs: dict[str, Any]) -> str:
         tname = str(obs.get("trait_name") or "").strip()
         if not tname:
@@ -2897,13 +3500,20 @@ def enrich_communities_v54(
         vmin = obs.get("gia_tri_min")
         vmax = obs.get("gia_tri_max")
         cu = str(obs.get("canonical_unit") or "").strip()
+        u_s = cu or str(obs.get("unit_raw") or "").strip()
         if vmin is not None or vmax is not None:
-            if vmin is not None and vmax is not None and abs(float(vmin) - float(vmax)) > 1e-6:
-                val_s = f"{vmin:g}-{vmax:g}"
+            fmin = float(vmin) if vmin is not None else None
+            fmax = float(vmax) if vmax is not None else None
+            top_v = fmax if fmax is not None else fmin
+            if u_s.lower() == "kg" and top_v is not None and top_v >= 1_000_000:
+                fmin = (fmin / 1000.0) if fmin is not None else None
+                fmax = (fmax / 1000.0) if fmax is not None else None
+                u_s = "tấn"
+            if fmin is not None and fmax is not None and abs(fmin - fmax) > 1e-6:
+                val_s = f"{_fmt_num(fmin)}-{_fmt_num(fmax)}"
             else:
-                v_one = vmin if vmin is not None else vmax
-                val_s = f"{float(v_one):g}"
-            u_s = cu or str(obs.get("unit_raw") or "").strip()
+                v_one = fmin if fmin is not None else fmax
+                val_s = _fmt_num(float(v_one))
             return f"{tname}: {val_s} {u_s}".strip()
         rv = str(obs.get("raw_value") or "").strip()
         if rv and len(rv) <= 40:
@@ -2929,7 +3539,7 @@ def enrich_communities_v54(
                 crop_scores[k] = var_in_comm * 10 + obs_cnt * 2 + direct_rel_degree.get(k, 0)
         max_crop_score = max(crop_scores.values(), default=0)
         noise_crop_names: set[str] = set()
-        for k, sc in crop_scores.items():
+        for k in crop_scores:
             var_in_comm = len(crop_varieties.get(k, set()) & target_keys)
             obs_cnt = len(subj_obs.get(k, []))
             if max_crop_score >= 15 and var_in_comm == 0 and obs_cnt == 0 and direct_rel_degree.get(k, 0) <= 3:
@@ -2982,6 +3592,10 @@ def enrich_communities_v54(
                 tkey_n = norm_vi_key(str(o.get("trait_name") or ""))
                 if not tkey_n or tkey_n in seen_traits:
                     continue
+                if o.get("trait_family") == "chieu_cao_cay":
+                    meta_txt = f"{tkey_n} {norm_vi_key(str(o.get('raw_value') or ''))} {norm_vi_key(str(o.get('stage_note') or ''))}"
+                    if any(w in meta_txt for w in ("xuất bán", "cây giống")):
+                        continue
                 m_str = _format_obs_metric(o)
                 if m_str:
                     metrics.append(m_str)
@@ -2994,21 +3608,27 @@ def enrich_communities_v54(
             if metrics:
                 quant_snippets.append(f"{sname} ({'; '.join(metrics)})")
 
-        if quant_snippets or quarantined_subjects:
+        if quant_snippets or quarantined_subjects or re.search(r"\b\d*0oC\b", str(cm.get("tom_tat") or ""), re.I):
             base_sum = str(cm.get("tom_tat") or "").strip()
-            if quarantined_subjects and "Dữ kiện tiêu biểu:" in base_sum:
+            if "Dữ kiện tiêu biểu:" in base_sum:
                 head_part, _, tail_part = base_sum.partition("Dữ kiện tiêu biểu:")
                 items_dk = [seg.strip() for seg in tail_part.rstrip(".").split(";") if seg.strip()]
                 safe_items = [
                     seg for seg in items_dk
-                    if not any(qs in seg for qs in quarantined_subjects)
+                    if (not quarantined_subjects or not any(qs in seg for qs in quarantined_subjects))
+                    and not re.search(r"\b\d*0oC\b", seg, re.I)
                 ]
                 base_sum = head_part.strip()
                 if safe_items:
                     base_sum = f"{base_sum} Dữ kiện tiêu biểu: {'; '.join(safe_items)}.".strip()
+            base_sum = re.sub(r"\b\d*0oC\b", "", base_sum, flags=re.I)
+            base_sum = re.sub(r"\s{2,}", " ", base_sum).strip()
             add_txt = f"Chỉ tiêu định lượng tiêu biểu: {' | '.join(quant_snippets)}." if quant_snippets else ""
             cm["tom_tat"] = f"{base_sum} {add_txt}".strip()
-            existing_dnb = list(cm.get("diem_noi_bat") or [])
+            existing_dnb = [
+                x for x in (cm.get("diem_noi_bat") or [])
+                if not re.search(r"\b\d*0oC\b", str(x), re.I)
+            ]
             for qs in quant_snippets[:4]:
                 if qs not in existing_dnb:
                     existing_dnb.append(qs)
@@ -3198,7 +3818,13 @@ class Neo4jV51Loader:
         self.user = user or settings.neo4j_user
         self.password = password or settings.neo4j_password
         self.database = database or settings.neo4j_database
-        self.driver = GraphDatabase.driver(self.uri, auth=(self.user, self.password))
+        self.driver = GraphDatabase.driver(
+            self.uri,
+            auth=(self.user, self.password),
+            keep_alive=True,
+            connection_timeout=60.0,
+            max_connection_lifetime=300,
+        )
 
     def close(self) -> None:
         self.driver.close()
@@ -3262,7 +3888,7 @@ class Neo4jV51Loader:
             sess.run("DROP INDEX wikicrop_vietnamese_ft IF EXISTS")
             sess.run("DROP INDEX doan_van_embedding_index IF EXISTS")
             sess.run("DROP INDEX cong_dong_embedding_index IF EXISTS")
-            sess.run("CALL () { MATCH (n) DETACH DELETE n } IN TRANSACTIONS OF 1000 ROWS")
+            sess.run("CALL () { MATCH (n) DETACH DELETE n } IN TRANSACTIONS OF 500 ROWS")
 
     def load_bundle(self, bundle: GraphBundle, *, batch_size: int = 200) -> dict[str, int]:
         actual_dim = (
@@ -3272,9 +3898,30 @@ class Neo4jV51Loader:
         )
         self.ensure_schema(embedding_dim=actual_dim)
         with self.driver.session(database=self.database) as sess:
-            def run_batched(query: str, rows: list[dict[str, Any]]) -> None:
-                for start in range(0, len(rows), batch_size):
-                    sess.run(query, rows=rows[start : start + batch_size])
+            def _run_chunk(query: str, chunk: list[dict[str, Any]], attempt: int = 0) -> None:
+                try:
+                    if attempt == 0:
+                        res = sess.run(query, rows=chunk)
+                    else:
+                        with self.driver.session(database=self.database) as retry_sess:
+                            res = retry_sess.run(query, rows=chunk)
+                    if hasattr(res, "consume"):
+                        res.consume()
+                except (DriverError, Neo4jError, OSError):
+                    if attempt >= 4:
+                        raise
+                    if attempt >= 1 and len(chunk) > 10:
+                        mid = len(chunk) // 2
+                        _run_chunk(query, chunk[:mid], attempt)
+                        _run_chunk(query, chunk[mid:], attempt)
+                        return
+                    time.sleep(min(4.0, 1.0 * (attempt + 1)))
+                    _run_chunk(query, chunk, attempt + 1)
+
+            def run_batched(query: str, rows: list[dict[str, Any]], *, chunk_size: int | None = None) -> None:
+                step = max(1, chunk_size or batch_size)
+                for start in range(0, len(rows), step):
+                    _run_chunk(query, rows[start : start + step])
 
             if bundle.runs:
                 run_batched(
@@ -3299,6 +3946,7 @@ class Neo4jV51Loader:
                 run_batched(
                     "UNWIND $rows AS r MERGE (n:DoanVanBan {unit_id: r.unit_id}) SET n += r",
                     unit_rows,
+                    chunk_size=min(batch_size, 25),
                 )
             if bundle.crop_groups:
                 run_batched(
@@ -3373,10 +4021,11 @@ class Neo4jV51Loader:
                     bundle.cultivation_steps,
                 )
             sess.run("MATCH (c:CongDong) DETACH DELETE c")
-            for i in range(0, len(bundle.communities), batch_size):
-                sess.run(
+            if bundle.communities:
+                run_batched(
                     "UNWIND $rows AS r MERGE (n:CongDong {community_key: r.community_key}) SET n += r",
-                    rows=bundle.communities[i : i + batch_size],
+                    bundle.communities,
+                    chunk_size=min(batch_size, 40),
                 )
 
             # Group edges by (rel_type, src_label, src_key_field, dst_label, dst_key_field) for batched MERGE without parallel duplicates
@@ -3396,15 +4045,14 @@ class Neo4jV51Loader:
                     {"s": r["s"], "d": r["d"], "props": _sanitize_neo4j_props(r["props"])}
                     for r in rows
                 ]
-                for i in range(0, len(safe_rows), batch_size):
-                    query = (
-                        f"UNWIND $rows AS r "
-                        f"MATCH (a:{src_label_expr} {{{skf}: r.s}}), "
-                        f"(b:{dst_label_expr} {{{dkf}: r.d}}) "
-                        f"MERGE (a)-[rel:{rtype}]->(b) "
-                        f"SET rel += r.props"
-                    )
-                    sess.run(query, rows=safe_rows[i : i + batch_size])
+                query = (
+                    f"UNWIND $rows AS r "
+                    f"MATCH (a:{src_label_expr} {{{skf}: r.s}}), "
+                    f"(b:{dst_label_expr} {{{dkf}: r.d}}) "
+                    f"MERGE (a)-[rel:{rtype}]->(b) "
+                    f"SET rel += r.props"
+                )
+                run_batched(query, safe_rows, chunk_size=batch_size)
 
             try:
                 sess.run("CALL db.awaitIndexes(300)")

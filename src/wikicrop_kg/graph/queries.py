@@ -9,6 +9,7 @@ MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
 WHERE t.concept_key = $trait_key
   AND q.unit_conversion_status = 'canonical'
   AND coalesce(q.ocr_temp_suspect, false) = false
+  AND coalesce(q.source_quarantined, false) = false
   AND coalesce(q.gia_tri_max, q.gia_tri_min) >= $min_val
   AND (($canonical_unit <> '' AND q.canonical_unit = $canonical_unit)
        OR ($canonical_unit = '' AND (t.canonical_unit IS NULL OR t.canonical_unit = '' OR q.canonical_unit = t.canonical_unit)))
@@ -26,6 +27,7 @@ MATCH (p1:SanPhamVatTu)-[:CHUA_HOAT_CHAT|CUNG_CAP_DUONG_CHAT]->(hc:HoatChatDuong
       <-[:CHUA_HOAT_CHAT|CUNG_CAP_DUONG_CHAT]-(p2:SanPhamVatTu)
 WHERE toLower(p1.ten) CONTAINS toLower($product_name) AND p1 <> p2
 OPTIONAL MATCH (gd:HuongDanDacTri {generic_untargeted: false})-[:SU_DUNG_VAT_TU]->(p2)
+WHERE coalesce(gd.source_quarantined, false) = false
 OPTIONAL MATCH (gd)-[:DAC_TRI_CHO]->(sb:SauBenh)
 RETURN p1.ten AS vat_tu_hien_tai, hc.ten AS hoat_chat_chung,
        p2.ten AS vat_tu_thay_the, collect(DISTINCT sb.ten) AS sau_benh_dac_tri
@@ -38,6 +40,10 @@ MATCH (v_moi:GiongCay)-[:KE_NHIEM]->(v_cu:GiongCay)
 RETURN v_moi.ten AS giong_moi, v_cu.ten AS giong_cu
 UNION
 MATCH (b_moi:BuocCanhTac)-[:THAY_THE_CHO]->(b_cu:BuocCanhTac)
+WHERE coalesce(b_moi.source_quarantined, false) = false
+  AND coalesce(b_cu.source_quarantined, false) = false
+  AND coalesce(b_moi.ocr_temp_suspect, false) = false
+  AND coalesce(b_cu.ocr_temp_suspect, false) = false
 RETURN b_moi.summary AS giong_moi, b_cu.summary AS giong_cu
 """
 
@@ -46,12 +52,16 @@ QUERY_HYBRID_VECTOR_GRAPHRAG = """
 CALL db.index.vector.queryNodes('doan_van_embedding_index', $top_k, $query_vector)
 YIELD node AS u, score
 MATCH (doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u)
+WHERE coalesce(doc.source_quarantined, false) = false
+  AND coalesce(u.source_quarantined, false) = false
 OPTIONAL MATCH (f:DuKienNongHoc)-[ev:CHUNG_MINH_BOI]->(u)
 WHERE coalesce(f.generic_untargeted, false) = false
   AND coalesce(f.ocr_temp_suspect, false) = false
+  AND coalesce(f.source_quarantined, false) = false
 OPTIONAL MATCH (subj:ThucTheCayTrong|KhaiNiemMien)-[:CO_QUAN_SAT|CO_HUONG_DAN_DAC_TRI|CO_BUOC_CANH_TAC]->(f)
 RETURN u.unit_id AS chunk_id, score, doc.title AS trang_nguon, u.clean_text AS noi_dung,
-       collect(DISTINCT {fact_id: f.fact_id, subject: subj.ten, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS du_kien_lien_ket
+       coalesce(u.source_quarantined, doc.source_quarantined, false) AS source_quarantined,
+       collect(DISTINCT CASE WHEN f IS NULL THEN null ELSE {fact_id: f.fact_id, fact_labels: labels(f), source_quarantined: coalesce(f.source_quarantined, false), subject: subj.ten, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])} END) AS du_kien_lien_ket
 ORDER BY score DESC
 """
 

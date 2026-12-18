@@ -87,9 +87,18 @@ _UNIT_CONVERSIONS: dict[tuple[str, str], float] = {
     ("tấn trên ha", "tấn/ha"): 1.0,
     ("pound/acre", "tấn/ha"): 0.00112085,
     ("lb/acre", "tấn/ha"): 0.00112085,
+    ("dm", "cm"): 10.0,
     ("m", "cm"): 100.0,
     ("cm", "cm"): 1.0,
     ("mm", "cm"): 0.1,
+    ("mm", "mm"): 1.0,
+    ("inch", "cm"): 2.54,
+    ("vạn cây/ha", "cây/ha"): 10000.0,
+    ("ký", "kg"): 1.0,
+    ("tấn/hecta", "tấn/ha"): 1.0,
+    ("tấn hạt/ha", "tấn/ha"): 1.0,
+    ("kcal/100g", "kcal/100g"): 1.0,
+    ("kcal/100 g", "kcal/100g"): 1.0,
     ("năm", "ngày"): 365.0,
     ("tháng", "ngày"): 30.0,
     ("tuần", "ngày"): 7.0,
@@ -99,6 +108,8 @@ _UNIT_CONVERSIONS: dict[tuple[str, str], float] = {
     ("ngày sau trồng", "ngày"): 1.0,
     ("nsg", "ngày"): 1.0,
     ("nss", "ngày"): 1.0,
+    ("phút", "ngày"): 1.0 / 1440.0,
+    ("phút", "phút"): 1.0,
     ("giờ", "ngày"): 1.0 / 24.0,
     ("%", "%"): 1.0,
     ("phần trăm", "%"): 1.0,
@@ -156,10 +167,13 @@ _UNIT_CONVERSIONS: dict[tuple[str, str], float] = {
 # Ánh xạ đơn vị đo lường SI / nông học chuẩn từ đơn vị thô (0 whitelist tên cây/tính trạng)
 _SI_UNIT_CANONICAL: dict[str, str] = {
     "tấn/ha": "tấn/ha",
+    "tấn/hecta": "tấn/ha",
+    "tấn hạt/ha": "tấn/ha",
     "tấn/ha/vụ": "tấn/ha",
     "tấn/ha/năm": "tấn/ha/năm",
     "kg/ha/năm": "tấn/ha/năm",
     "cây/ha": "cây/ha",
+    "vạn cây/ha": "cây/ha",
     "cây/m2": "cây/ha",
     "cây/m²": "cây/ha",
     "cây/1000m2": "cây/ha",
@@ -189,10 +203,13 @@ _SI_UNIT_CANONICAL: dict[str, str] = {
     "ta/ha": "tấn/ha",
     "kg/ha": "tấn/ha",
     "cm": "cm",
+    "dm": "cm",
+    "inch": "cm",
     "m": "cm",
     "mét": "cm",
     "met": "cm",
     "mm": "cm",
+    "phút": "ngày",
     "ngày": "ngày",
     "ngày sau gieo": "ngày",
     "ngày sau sạ": "ngày",
@@ -228,6 +245,7 @@ _SI_UNIT_CANONICAL: dict[str, str] = {
     "gram": "g",
     "mg": "g",
     "kg": "kg",
+    "ký": "kg",
     "tấn": "kg",
     "tạ": "kg",
     "ph": "pH",
@@ -239,6 +257,8 @@ _SI_UNIT_CANONICAL: dict[str, str] = {
     "độ c": "°C",
     "kcal": "kcal",
     "calo": "kcal",
+    "kcal/100g": "kcal/100g",
+    "kcal/100 g": "kcal/100g",
 }
 
 # Các đơn vị địa phương biến thiên 2.7x–3.6x giữa các vùng -> giữ unconverted để tránh sai số
@@ -289,12 +309,17 @@ def _concept_lookup_key(sub_label: str, cleaned: str) -> str:
     elif sub_label == "DiaDanh":
         s = re.sub(r"^(?:tỉnh|vùng)\s+", "", s, flags=re.IGNORECASE)
     elif sub_label == "GiaiDoanSinhTruong":
-        s = re.sub(
+        stripped_stage = re.sub(
             r"^(?:giai đoạn|giai đọan|thời kỳ|thời điểm|lúc|khi)\s+",
             "",
             s,
             flags=re.IGNORECASE,
-        )
+        ).strip()
+        if norm_vi_key(stripped_stage) not in {
+            "một", "hai", "ba", "bốn", "tư", "năm", "sáu", "bảy", "tám", "chín", "mười",
+            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "i", "ii", "iii", "iv", "v", "vi",
+        } and not re.fullmatch(r"\d+", stripped_stage):
+            s = stripped_stage
         s = re.sub(r"^sau khi\s+", "sau ", s, flags=re.IGNORECASE)
     return s.strip() or cleaned
 

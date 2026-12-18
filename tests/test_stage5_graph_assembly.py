@@ -2661,3 +2661,300 @@ def test_w3_stage5_multispecies_variety_merge_avoid_inputs_polarity_lcc_and_load
     assert any("MATCH (c:CongDong) DETACH DELETE c" in q for q in ran_queries)
     assert any("CALL db.awaitIndexes(300)" in q for q in ran_queries)
     assert unit_rows_captured and all("raw_wikitext" not in r for r in unit_rows_captured)
+
+
+def test_assemble_extracts_nhom_cay_from_categories_and_intro_text():
+    pages_meta = [
+        {
+            "page_id": 501,
+            "title": "Xoài Cát",
+            "page_type": "taxon_or_crop",
+            "wiki_approval_status": "approved_current",
+            "infobox_type": "InfoPlant1",
+            "infobox": {"Ho": "Anacardiaceae", "Chi": "Mangifera", "Loai": "Mangifera indica"},
+            "categories": ["Cây ăn quả nhiệt đới"],
+            "resolved_links": [],
+            "unresolved_redlinks": [],
+            "ncbi_txids": [],
+            "morphology_ids": [],
+            "plantdb_id": None,
+            "page_hash": "h501",
+        },
+        {
+            "page_id": 502,
+            "title": "Lúa",
+            "page_type": "taxon_or_crop",
+            "wiki_approval_status": "approved_current",
+            "infobox_type": "InfoPlant1",
+            "infobox": {"Ho": "Poaceae", "Chi": "Oryza", "Loai": "Oryza sativa"},
+            "categories": [],
+            "resolved_links": [],
+            "unresolved_redlinks": [],
+            "ncbi_txids": [],
+            "morphology_ids": [],
+            "plantdb_id": None,
+            "page_hash": "h502",
+        },
+    ]
+    text_units = [
+        {
+            "unit_id": "u:501:0000",
+            "page_id": 501,
+            "order_index": 0,
+            "chunk_kind": "prose_section",
+            "heading_path": "Mở đầu",
+            "clean_text": "Xoài được trồng phổ biến tại miền Nam.",
+            "char_start": 0,
+            "char_end": 39,
+            "span_hash": "sh501",
+        },
+        {
+            "unit_id": "u:502:0000",
+            "page_id": 502,
+            "order_index": 0,
+            "chunk_kind": "prose_section",
+            "heading_path": "Mở đầu",
+            "clean_text": "Lúa là một loài cây lương thực chủ lực ở Việt Nam.",
+            "char_start": 0,
+            "char_end": 50,
+            "span_hash": "sh502",
+        },
+    ]
+    bundle = assemble_graph_bundle(pages_meta, text_units, extracted_records=[])
+
+    nhom_keys = {g["key"] for g in bundle.crop_groups}
+    assert {"group:cay_an_qua", "group:cay_luong_thuc"} <= nhom_keys
+    assert any(
+        e["rel_type"] == "BAO_GOM"
+        and e["src_label"] == "NhomCay"
+        and e["src_key"] == "group:cay_an_qua"
+        and e["dst_key"] == "crop:xoai_cat:mangifera_indica"
+        for e in bundle.edges
+    )
+    assert any(
+        e["rel_type"] == "BAO_GOM"
+        and e["src_label"] == "NhomCay"
+        and e["src_key"] == "group:cay_luong_thuc"
+        and e["dst_key"] == "crop:lua:oryza_sativa"
+        for e in bundle.edges
+    )
+
+
+def test_repair_semantic_relationships_cleans_all_four_noise_classes():
+    from wikicrop_kg.graph.v53_remediation import repair_semantic_relationships
+
+    edges = [
+        {
+            "rel_type": "DUOC_CHON_TAO_BOI",
+            "src_label": "CayTrong",
+            "src_key_field": "crop_key",
+            "src_key": "crop:lua:oryza_sativa",
+            "dst_label": "TacGiaDonVi",
+            "dst_key_field": "concept_key",
+            "dst_key": "tacgiadonvi:ngan_hang_kien_thuc_trong_lua",
+            "props": {"quote": "của Ngân hàng Kiến thức Trồng lúa cho ĐBSH", "unit_id": "u:62:0001"},
+        },
+        {
+            "rel_type": "DUOC_CHON_TAO_BOI",
+            "src_label": "CayTrong",
+            "src_key_field": "crop_key",
+            "src_key": "crop:tieu_mach_lai:triticosecale",
+            "dst_label": "TacGiaDonVi",
+            "dst_key_field": "concept_key",
+            "dst_key": "tacgiadonvi:wilhelm_rimpau",
+            "props": {"quote": "Năm 1888, nhà chọn giống người Đức Wilhelm Rimpau tạo được một cây lai nửa hữu thụ", "unit_id": "u:400:0001"},
+        },
+        {
+            "rel_type": "DUOC_CHON_TAO_BOI",
+            "src_label": "GiongCay",
+            "src_key_field": "variety_key",
+            "src_key": "variety:lua:st24",
+            "dst_label": "TacGiaDonVi",
+            "dst_key_field": "concept_key",
+            "dst_key": "tacgiadonvi:bo_nn_ptnt",
+            "props": {"quote": "Bộ NN-PTNT công nhận chính thức các giống lúa ST24", "unit_id": "u:11:0001"},
+        },
+        {
+            "rel_type": "DUOC_CHON_TAO_BOI",
+            "src_label": "GiongCay",
+            "src_key_field": "variety_key",
+            "src_key": "variety:lua:st25",
+            "dst_label": "TacGiaDonVi",
+            "dst_key_field": "concept_key",
+            "dst_key": "tacgiadonvi:ho_quang_cua",
+            "props": {"quote": "là kết quả nghiên cứu suốt 20 năm của kỹ sư Hồ Quang Cua", "unit_id": "u:10:0001"},
+        },
+        {
+            "rel_type": "TRUYEN_BOI",
+            "src_label": "SauBenh",
+            "src_key_field": "concept_key",
+            "src_key": "saubenh:benh_thoi_nhun",
+            "dst_label": "SauBenh",
+            "dst_key_field": "concept_key",
+            "dst_key": "saubenh:rizoctonia_solani",
+            "props": {"quote": "Bệnh do nấm Rizoctonia solani, Sclerotium gây nên", "unit_id": "u:50:0001"},
+        },
+        {
+            "rel_type": "TRUYEN_BOI",
+            "src_label": "SauBenh",
+            "src_key_field": "concept_key",
+            "src_key": "saubenh:benh_vang_lun",
+            "dst_label": "SauBenh",
+            "dst_key_field": "concept_key",
+            "dst_key": "saubenh:ray_nau",
+            "props": {"quote": "bệnh vàng lùn do virus truyền bởi rầy nâu", "unit_id": "u:51:0001"},
+        },
+        {
+            "rel_type": "BAO_GOM",
+            "src_label": "CayTrong",
+            "src_key_field": "crop_key",
+            "src_key": "crop:dai_mach:hordeum_vulgare",
+            "dst_label": "GiaiDoanSinhTruong",
+            "dst_key_field": "concept_key",
+            "dst_key": "giaidoansinhtruong:chin_hoan_toan",
+            "props": {"quote": "gồm các giai đoạn chín hoàn toàn", "unit_id": "u:60:0001"},
+        },
+        {
+            "rel_type": "THICH_NGHI_TAI",
+            "src_label": "SauBenh",
+            "src_key_field": "concept_key",
+            "src_key": "saubenh:benh_lun_xoan_la",
+            "dst_label": "DiaDanh",
+            "dst_key_field": "concept_key",
+            "dst_key": "diadanh:tien_giang",
+            "props": {"quote": "Bệnh được phát hiện đầu tiên tại Tiền Giang", "unit_id": "u:61:0001"},
+        },
+        {
+            "rel_type": "KHANG",
+            "src_label": "GiongCay",
+            "src_key_field": "variety_key",
+            "src_key": "variety:lua:om5451",
+            "dst_label": "SauBenh",
+            "dst_key_field": "concept_key",
+            "dst_key": "saubenh:benh_dao_on",
+            "props": {"quote": "Kháng mạnh mẽ bệnh bạc lá, đạo ôn", "unit_id": "u:70:0001"},
+        },
+        {
+            "rel_type": "BI_HAI_BOI",
+            "src_label": "GiongCay",
+            "src_key_field": "variety_key",
+            "src_key": "variety:lua:om5451",
+            "dst_label": "SauBenh",
+            "dst_key_field": "concept_key",
+            "dst_key": "saubenh:benh_dao_on",
+            "props": {"quote": "Các loại sâu bệnh thường gặp trên lúa OM5451", "unit_id": "u:70:0002"},
+        },
+        {
+            "rel_type": "KHANG",
+            "src_label": "GiongCay",
+            "src_key_field": "variety_key",
+            "src_key": "variety:lua:om8",
+            "dst_label": "SauBenh",
+            "dst_key_field": "concept_key",
+            "dst_key": "saubenh:benh_dao_on",
+            "props": {"quote": "Chống chịu tốt đạo ôn (cấp 7)", "unit_id": "u:71:0001"},
+        },
+        {
+            "rel_type": "BI_HAI_BOI",
+            "src_label": "GiongCay",
+            "src_key_field": "variety_key",
+            "src_key": "variety:lua:om8",
+            "dst_label": "SauBenh",
+            "dst_key_field": "concept_key",
+            "dst_key": "saubenh:benh_dao_on",
+            "props": {"quote": "Phản ứng với bệnh đạo ôn ở cấp 7", "unit_id": "u:71:0002"},
+        },
+    ]
+    names = {
+        "crop:lua:oryza_sativa": ["Lúa"],
+        "tacgiadonvi:ngan_hang_kien_thuc_trong_lua": ["Ngân hàng Kiến thức Trồng lúa"],
+        "crop:tieu_mach_lai:triticosecale": ["Tiểu mạch lai"],
+        "tacgiadonvi:wilhelm_rimpau": ["Wilhelm Rimpau"],
+        "variety:lua:st24": ["Lúa ST24"],
+        "tacgiadonvi:bo_nn_ptnt": ["Bộ NN-PTNT"],
+        "variety:lua:st25": ["Lúa ST25"],
+        "tacgiadonvi:ho_quang_cua": ["Hồ Quang Cua"],
+        "saubenh:benh_thoi_nhun": ["Bệnh thối nhũn"],
+        "saubenh:rizoctonia_solani": ["Rizoctonia solani"],
+        "saubenh:benh_vang_lun": ["Bệnh vàng lùn"],
+        "saubenh:ray_nau": ["Rầy nâu"],
+        "crop:dai_mach:hordeum_vulgare": ["Đại mạch"],
+        "giaidoansinhtruong:chin_hoan_toan": ["Chín hoàn toàn"],
+        "saubenh:benh_lun_xoan_la": ["Bệnh lùn xoắn lá"],
+        "diadanh:tien_giang": ["Tiền Giang"],
+        "variety:lua:om5451": ["Lúa OM5451"],
+        "variety:lua:om8": ["Lúa OM8"],
+        "saubenh:benh_dao_on": ["Bệnh đạo ôn"],
+    }
+    triage: list[dict] = []
+    repair_semantic_relationships(edges, triage, entity_names_by_key=names)
+
+    by_pair = {(e["src_key"], e["dst_key"]): e["rel_type"] for e in edges}
+    assert by_pair[("crop:lua:oryza_sativa", "tacgiadonvi:ngan_hang_kien_thuc_trong_lua")] == "LIEN_QUAN_DEN"
+    assert by_pair[("crop:tieu_mach_lai:triticosecale", "tacgiadonvi:wilhelm_rimpau")] == "DUOC_CHON_TAO_BOI"
+    assert by_pair[("variety:lua:st24", "tacgiadonvi:bo_nn_ptnt")] == "LIEN_QUAN_DEN"
+    assert by_pair[("variety:lua:st25", "tacgiadonvi:ho_quang_cua")] == "DUOC_CHON_TAO_BOI"
+    assert by_pair[("saubenh:benh_thoi_nhun", "saubenh:rizoctonia_solani")] == "CO_NGUON_GOC_TU"
+    assert by_pair[("saubenh:benh_vang_lun", "saubenh:ray_nau")] == "TRUYEN_BOI"
+    assert by_pair[("crop:dai_mach:hordeum_vulgare", "giaidoansinhtruong:chin_hoan_toan")] == "CO_GIAI_DOAN"
+    assert by_pair[("saubenh:benh_lun_xoan_la", "diadanh:tien_giang")] == "PHAT_SINH_TAI"
+
+    om5451_rels = [e["rel_type"] for e in edges if e["src_key"] == "variety:lua:om5451"]
+    assert om5451_rels == ["KHANG"]
+    om8_rels = [e["rel_type"] for e in edges if e["src_key"] == "variety:lua:om8"]
+    assert om8_rels == ["CHONG_CHIU"]
+
+
+def test_v54_round2_taxonomy_separates_insects_and_restores_glycine() -> None:
+    from wikicrop_kg.graph.v53_remediation import finalize_taxon_hierarchy_and_parents
+
+    taxa_map = {
+        "taxon:plantae": {"taxon_key": "taxon:plantae", "rank": "Gioi", "ten": "Plantae", "ncbi_txid": ""},
+        "taxon:bo:lepidoptera": {"taxon_key": "taxon:bo:lepidoptera", "rank": "Bo", "ten": "Lepidoptera", "ncbi_txid": ""},
+        "taxon:ho:pyralidae": {"taxon_key": "taxon:ho:pyralidae", "rank": "Ho", "ten": "Pyralidae", "ncbi_txid": ""},
+        "taxon:chi:glycine": {"taxon_key": "taxon:chi:glycine", "rank": "Chi", "ten": "Glycine", "ncbi_txid": ""},
+        "taxon:chi:soja": {"taxon_key": "taxon:chi:soja", "rank": "Chi", "ten": "Soja", "ncbi_txid": ""},
+        "taxon:loai:glycine_max": {"taxon_key": "taxon:loai:glycine_max", "rank": "Loai", "ten": "Glycine max", "ncbi_txid": "3847"},
+    }
+    edges = [
+        {"rel_type": "BAO_GOM", "src_label": "PhanLoaiSinhHoc", "src_key_field": "taxon_key", "src_key": "taxon:plantae", "dst_label": "PhanLoaiSinhHoc", "dst_key_field": "taxon_key", "dst_key": "taxon:bo:lepidoptera", "props": {}},
+        {"rel_type": "BAO_GOM", "src_label": "PhanLoaiSinhHoc", "src_key_field": "taxon_key", "src_key": "taxon:bo:lepidoptera", "dst_label": "PhanLoaiSinhHoc", "dst_key_field": "taxon_key", "dst_key": "taxon:ho:pyralidae", "props": {}},
+        {"rel_type": "BAO_GOM", "src_label": "PhanLoaiSinhHoc", "src_key_field": "taxon_key", "src_key": "taxon:chi:soja", "dst_label": "PhanLoaiSinhHoc", "dst_key_field": "taxon_key", "dst_key": "taxon:loai:glycine_max", "props": {"quote": "Soja"}},
+        {"rel_type": "THUOC_PHAN_LOAI", "src_label": "CayTrong", "src_key_field": "crop_key", "src_key": "crop:dau_tuong:glycine_max", "dst_label": "PhanLoaiSinhHoc", "dst_key_field": "taxon_key", "dst_key": "taxon:loai:glycine_max", "props": {}},
+    ]
+    triage: list[dict[str, object]] = []
+    finalize_taxon_hierarchy_and_parents(taxa_map=taxa_map, edges=edges, pest_linked_taxa=set(), triage=triage)
+
+    assert not any(e["src_key"] == "taxon:plantae" and e["dst_key"] in {"taxon:bo:lepidoptera", "taxon:ho:pyralidae"} for e in edges)
+    assert "taxon:chi:soja" not in taxa_map
+    assert any(e["src_key"] == "taxon:chi:glycine" and e["dst_key"] == "taxon:loai:glycine_max" for e in edges)
+
+
+def test_v54_round2_irri_consolidate_and_ocr_degree_helper() -> None:
+    from wikicrop_kg.canonicalize.edc_canonicalizer import EdcCanonicalizer
+    from wikicrop_kg.graph.v53_remediation import (
+        consolidate_domain_concepts_v54,
+        repair_semantic_relationships,
+    )
+    from wikicrop_kg.verify.physics_unit_gate import has_ocr_degree_artifact
+
+    edc = EdcCanonicalizer()
+    k1 = edc.canonicalize_domain_concept("SauBenh", "Đạo ôn")
+    k2 = edc.canonicalize_domain_concept("SauBenh", "Bệnh đạo ôn")
+    ka1 = edc.canonicalize_domain_concept("TacGiaDonVi", "KS Hồ Quang Cua")
+    ka2 = edc.canonicalize_domain_concept("TacGiaDonVi", "Hồ Quang Cua")
+    triage: list[dict[str, object]] = []
+    edges = [
+        {"rel_type": "KHANG", "src_label": "GiongCay", "src_key_field": "variety_key", "src_key": "variety:lua:om380", "dst_label": "SauBenh", "dst_key_field": "concept_key", "dst_key": k1, "props": {"quote": "OM380 phản ứng bệnh đạo ôn cấp 7, rầy nâu cấp 3"}},
+        {"rel_type": "DUOC_CHON_TAO_BOI", "src_label": "GiongCay", "src_key_field": "variety_key", "src_key": "variety:lua:st25", "dst_label": "TacGiaDonVi", "dst_key_field": "concept_key", "dst_key": ka1, "props": {"quote": "Do KS Hồ Quang Cua lai tạo"}},
+    ]
+    consolidate_domain_concepts_v54(edc=edc, edges=edges, concept_first_pid={k2: 1, ka2: 2}, triage=triage)
+    assert sum(1 for c in edc.concepts.values() if c.sub_label == "SauBenh") == 1
+    assert sum(1 for c in edc.concepts.values() if c.sub_label == "TacGiaDonVi") == 1
+
+    names_lookup = {ck: [c.ten, *sorted(c.aliases)] for ck, c in edc.concepts.items()}
+    repair_semantic_relationships(edges, triage, entity_names_by_key=names_lookup)
+    assert edges[0]["rel_type"] == "NHIEM"
+    assert has_ocr_degree_artifact("Ủ phân ở 160C-200C") is True
+    assert has_ocr_degree_artifact("Bảo quản ở 16-20 °C") is False
+

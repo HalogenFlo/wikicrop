@@ -1,6 +1,6 @@
 # WikiCrop-KG: Kiến trúc Đồ thị Tri thức Đa tầng Có Truy vết Nguồn gốc và Truy xuất Kết hợp cho Bài toán Hỏi đáp Nông học Tiếng Việt
 
-*Báo cáo Nghiên cứu Khoa học và Thực nghiệm Kỹ thuật Tri thức Nông nghiệp*
+*Báo cáo Nghiên cứu và Thử nghiệm Xây dựng Sơ đồ Tri thức WikiCrop*
 
 ---
 
