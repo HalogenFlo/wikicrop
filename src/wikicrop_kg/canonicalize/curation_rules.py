@@ -13,6 +13,8 @@ _CURATION_DIR = Path(__file__).resolve().parents[3] / "data" / "curation"
 _DEFAULT_CURATION_V53_PATH = _CURATION_DIR / "kg_curation_v53.json"
 _DEFAULT_CURATION_V54_PATH = _CURATION_DIR / "kg_curation_v54.json"
 _DEFAULT_CURATION_V55_PATH = _CURATION_DIR / "kg_curation_v55.json"
+_DEFAULT_CURATION_V56_PATH = _CURATION_DIR / "kg_curation_v56.json"
+_DEFAULT_CURATION_V57_PATH = _CURATION_DIR / "kg_curation_v57.json"
 
 
 def _empty_curation() -> dict[str, Any]:
@@ -131,3 +133,44 @@ def load_curation_v55(path_str: str | None = None) -> dict[str, Any]:
         _DEFAULT_CURATION_V55_PATH if _DEFAULT_CURATION_V55_PATH.exists() else _DEFAULT_CURATION_V54_PATH
     )
     return _load_curation_from_path(str(path))
+
+
+def load_curation_v56(path_str: str | None = None) -> dict[str, Any]:
+    """Đọc và chuẩn bị bảng tra cứu curation v5.6 từ JSON (kế thừa đầy đủ v5.5 + quy tắc mở rộng)."""
+    import json
+
+    path = Path(path_str) if path_str else (
+        _DEFAULT_CURATION_V56_PATH if _DEFAULT_CURATION_V56_PATH.exists() else _DEFAULT_CURATION_V55_PATH
+    )
+    res = _load_curation_from_path(str(path))
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    ver_raw = str(raw.get("version") or "5.6")
+    res["version"] = "5.6" if "5.6" in ver_raw or path == _DEFAULT_CURATION_V56_PATH else ver_raw
+    res["version_tag"] = ver_raw
+    res["quarantined_pages"] = sorted(
+        {int(p) for p in (raw.get("quarantined_pages") or res.get("quarantined_infobox_pages") or {245, 331, 382, 863, 864})}
+    )
+    res["banned_bvtv_active_keys"] = list(raw.get("banned_bvtv_active_keys") or [])
+    res["drop_entity_keys"] = set(raw.get("drop_entity_keys") or [])
+    res["entity_merges"] = dict(raw.get("entity_merges") or {})
+    res["drop_relationship_tuples"] = {tuple(x) for x in (raw.get("drop_relationship_tuples") or []) if len(x) == 3}
+    res["qualitative_vi_map"] = dict(raw.get("qualitative_vi_map") or {})
+    res["fact_patches"] = dict(raw.get("fact_patches") or {})
+    return res
+
+
+def load_curation_v57(path_str: str | None = None) -> dict[str, Any]:
+    """Đọc và chuẩn bị bảng tra cứu curation v5.7 từ JSON (kế thừa đầy đủ v5.6 + bản vá kiểm toán)."""
+    import json
+
+    path = Path(path_str) if path_str else (
+        _DEFAULT_CURATION_V57_PATH if _DEFAULT_CURATION_V57_PATH.exists() else _DEFAULT_CURATION_V56_PATH
+    )
+    res = load_curation_v56(str(path))
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    ver_raw = str(raw.get("version") or "5.7")
+    res["version"] = "5.7" if "5.7" in ver_raw or path == _DEFAULT_CURATION_V57_PATH else ver_raw
+    res["version_tag"] = ver_raw
+    res["entity_renames"] = dict(raw.get("entity_renames") or {})
+    res["edge_remaps"] = list(raw.get("edge_remaps") or [])
+    return res

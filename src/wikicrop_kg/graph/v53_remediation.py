@@ -902,7 +902,12 @@ def finalize_taxon_hierarchy_and_parents(
         and e["dst_label"] == "PhanLoaiSinhHoc"
         and e["src_key"] != "taxon:plantae"
     }
-    if curation and curation.get("version") == "wikicrop-curation-v5.5":
+    if curation and (
+        curation.get("version") in {"wikicrop-curation-v5.5", "wikicrop-curation-v5.6", "5.6", "wikicrop-curation-v5.7", "5.7"}
+        or "5.5" in str(curation.get("version_tag") or "")
+        or "5.6" in str(curation.get("version_tag") or "")
+        or "5.7" in str(curation.get("version_tag") or "")
+    ):
         for tkey in list(taxa_map.keys()):
             if tkey == "taxon:plantae" or tkey not in non_plant_taxa or tkey in _np_existing_parents:
                 continue
@@ -2853,3 +2858,548 @@ def repair_semantic_relationships(
         edges[:] = [e for idx, e in enumerate(stage1_edges) if idx not in drop_indices]
     else:
         edges[:] = stage1_edges
+
+
+_V56_NEGATED_TAXON_RE = re.compile(r"không\s+có\s+quan\s+hệ\s+họ\s+hàng|không\s+thuộc\s+họ", re.IGNORECASE)
+_V56_BIOCONTROL_SUPPRESS_RE = re.compile(r"\b(?:ức\s+chế|tiêu\s+diệt\s+nấm|xông\s+hơi\s+sinh\s+học|kháng\s+nấm)\b", re.IGNORECASE)
+_V56_IRRI_HIGH_SCORE_RE = re.compile(
+    r"(?:\bnhiễm\b[^.;]{0,25}\bcấp\s*[56789]\b|\bcấp\s*(?:5\s*[-–]\s*[789]|[6789])\b|\b(?:bạc\s+lá|rầy\s+nâu|đạo\s+ôn)\s+[56789]\s*[-–]\s*[789]\b)",
+    re.IGNORECASE,
+)
+_V56_NEGATED_SUITABILITY_RE = re.compile(
+    r"\b(?:không\s+áp\s+dụng\s+(?:trong|cho|ở|với)|không\s+thích\s+hợp|không\s+trồng\s+(?:trên|ở))\b",
+    re.IGNORECASE,
+)
+_V56_NEGATED_NUTRIENT_RE = re.compile(r"\b(?:không\s+chứa(?:\s+nhiều)?|hàm\s+lượng\s+bằng\s*0)\b", re.IGNORECASE)
+_V56_STRESS_ENV_RE = re.compile(
+    r"(?:chịu\s+(?:hạn|mặn|phèn|lạnh|nóng|úng|rét)|nhiễm\s+mặn|khô\s+hạn|đất\s+phèn|đất\s+mặn|đất\s+bạc\s+màu|ngập\s+úng|sương\s+giá|bất\s+lợi)",
+    re.IGNORECASE,
+)
+_V56_BASELINE_CLAUSE_RE = re.compile(
+    r"(?:so\s+với(?:\s+(?:giống|các\s+giống|loài|cây))?(?:\s+đối\s+chứng)?|đối\s+chứng(?:\s+với)?|(?:cao|thấp|nhiều|ít|lớn|nhỏ|nhanh|chậm|sớm|muộn|tốt|kém|nghèo|giàu)\s+hơn(?:\s+(?:giống|loài|cây)(?:\s+đối\s+chứng)?)?)\s+([^,.;()\n]{2,55})",
+    re.IGNORECASE,
+)
+_V56_BASELINE_TAIL_RE = re.compile(
+    r"\s+(?:khoảng|từ|gấp|lần|\d+(?:[.,]\d+)?\s*(?:%|ngày|tháng|tấn|tạ|kg|cm)|tới|đến)\b.*$",
+    re.IGNORECASE,
+)
+
+
+def is_negated_relation_quote(rel_type: str, quote: str) -> bool:
+    """Phát hiện cạnh bị đảo cực do phủ định hoặc ức chế sinh học trong câu trích dẫn."""
+    rt = (rel_type or "").strip().upper()
+    q = (quote or "").strip()
+    if not q:
+        return False
+    if rt == "THUOC_PHAN_LOAI" and _V56_NEGATED_TAXON_RE.search(q):
+        return True
+    if rt == "BI_HAI_BOI" and _V56_BIOCONTROL_SUPPRESS_RE.search(q):
+        return True
+    if rt in {"KHANG", "CHONG_CHIU"} and _V56_IRRI_HIGH_SCORE_RE.search(q):
+        return True
+    if rt == "THICH_HOP_VOI" and _V56_NEGATED_SUITABILITY_RE.search(q):
+        return True
+    return bool(rt == "CHUA_HOAT_CHAT" and _V56_NEGATED_NUTRIENT_RE.search(q))
+
+
+def reclassify_v56_semantic_edge(
+    rel_type: str,
+    *,
+    src_label: str,
+    dst_label: str,
+    dst_name: str,
+    quote: str,
+) -> str:
+    """Chỉnh vị từ ngữ nghĩa v5.6: NHIEM -> BI_HAI_BOI, stress THICH_HOP_VOI -> CHIU_DUOC, crop CUNG_CAP_DUONG_CHAT -> CHUA_HOAT_CHAT."""
+    rt = (rel_type or "").strip().upper()
+    if rt == "NHIEM" and dst_label == "SauBenh":
+        return "BI_HAI_BOI"
+    if rt == "CUNG_CAP_DUONG_CHAT" and src_label in {"CayTrong", "GiongCay", "PhanNhomGiong"} and dst_label == "HoatChatDuongChat":
+        return "CHUA_HOAT_CHAT"
+    if (
+        rt == "THICH_HOP_VOI"
+        and dst_label == "DieuKienMoiTruong"
+        and src_label in {"CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong"}
+        and _V56_STRESS_ENV_RE.search(f"{dst_name} {quote}")
+        and not re.search(r"\bnhạy\s+cảm\b", quote, re.IGNORECASE)
+    ):
+        return "CHIU_DUOC"
+    return rt
+
+
+def extract_baseline_subject_name(quote: str, raw_value: str = "") -> str:
+    """Trích tên đối tượng đối chứng từ quote/raw_value của quan sát so sánh relative_*."""
+    for txt in (quote or "", raw_value or ""):
+        m = _V56_BASELINE_CLAUSE_RE.search(txt)
+        if not m:
+            continue
+        cand = re.sub(r"\s+", " ", m.group(1)).strip(" .,:;\"'")
+        cand = _V56_BASELINE_TAIL_RE.sub("", cand).strip(" .,:;\"'")
+        cand_low = cand.lower()
+        if not cand or len(cand) < 2:
+            continue
+        if cand_low in {"các giống khác", "trung bình", "bình thường", "trước đây"}:
+            return cand
+        return cand
+    return ""
+
+
+def apply_curation_v56(
+    *,
+    bundle: Any,
+    edc: Any,
+    taxa_map: dict[str, dict[str, Any]],
+    crops_map: dict[str, dict[str, Any]],
+    varieties_map: dict[str, dict[str, Any]],
+    variety_subgroups_map: dict[str, dict[str, Any]] | None = None,
+    crop_aliases_map: dict[str, set[str]],
+    variety_aliases_map: dict[str, set[str]],
+    page_primary_subject: dict[int, tuple[str, str, str]] | None = None,
+    curation: dict[str, Any] | None,
+    triage: Any,
+) -> None:
+    """Áp dụng lớp dọn dẹp v5.6: kingdom cho taxon, gộp/loại nút rác, chặn cực tính đảo & sửa vị từ sai."""
+    cur = curation or {}
+    non_plant_keys = set(cur.get("non_plant_taxon_keys") or [])
+    for tk, tnode in taxa_map.items():
+        if tk == "taxon:plantae":
+            tnode["kingdom"] = "Plantae"
+        elif tk in non_plant_keys:
+            if "bacteria" in tk or "rhizob" in tk:
+                tnode.setdefault("kingdom", "Bacteria")
+            elif any(w in tk for w in ("fungi", "colletotrichum", "fusarium", "magnaporthe", "erysiphe", "sphaerotheca", "rhizopus", "phomopsis", "ustilaginoidea", "hypocreales", "diaporthales", "mucorales", "erysiphales", "glomerellales", "magnaporthales", "nectriaceae", "clavicipitaceae", "diaporthaceae", "mucoraceae", "erysiphaceae", "glomerellaceae", "magnaporthaceae")):
+                tnode.setdefault("kingdom", "Fungi")
+            else:
+                tnode.setdefault("kingdom", "Animalia")
+        else:
+            tnode.setdefault("kingdom", "Plantae")
+
+    # 1) Áp dụng entity_merges & chuyển chủ thể hợp lệ trước khi lọc drop_entity_keys (tránh làm mồ côi fact)
+    entity_merges = dict(cur.get("entity_merges") or {})
+    drop_keys = set(cur.get("drop_entity_keys") or [])
+    sg_map = variety_subgroups_map if variety_subgroups_map is not None else {}
+    pps = page_primary_subject or {}
+
+    rehome_map: dict[str, tuple[str, str, str]] = {
+        "variety:cai_dau:cai_dau_he": ("CayTrong", "crop_key", "crop:cai_dau:brassica_napus"),
+        "variety:khoai_tay:47": ("CayTrong", "crop_key", "crop:khoai_tay:solanum_tuberosum"),
+        "variety:khoai_tay:106": ("CayTrong", "crop_key", "crop:khoai_tay:solanum_tuberosum"),
+        "subgroup:dau_nanh_rau:rau_an_qua_ngan_ngay": ("NhomCay", "key", "group:cay_rau"),
+    }
+    valid_rehome_targets = set(crops_map) | set(varieties_map) | set(edc.concepts) | {"group:cay_rau"}
+    for bad_k, (tgt_lbl, tgt_kf, tgt_k) in rehome_map.items():
+        if tgt_k not in valid_rehome_targets:
+            continue
+        if bad_k in varieties_map:
+            varieties_map.pop(bad_k, None)
+            variety_aliases_map.pop(bad_k, None)
+        if bad_k in sg_map:
+            sg_map.pop(bad_k, None)
+        for e in bundle.edges:
+            if e["src_key"] == bad_k:
+                e["src_label"], e["src_key_field"], e["src_key"] = tgt_lbl, tgt_kf, tgt_k
+            if e["dst_key"] == bad_k:
+                if e["rel_type"] == "BAO_GOM" and e["src_key"] == tgt_k:
+                    e["rel_type"] = "_DROP_SELF_LOOP"
+                else:
+                    e["dst_label"], e["dst_key_field"], e["dst_key"] = tgt_lbl, tgt_kf, tgt_k
+
+    for src_k, dst_k in entity_merges.items():
+        if src_k in edc.concepts and dst_k in edc.concepts and src_k != dst_k:
+            src_c = edc.concepts.pop(src_k)
+            dst_c = edc.concepts[dst_k]
+            dst_c.aliases.update(src_c.aliases)
+            dst_c.aliases.add(src_c.ten)
+            for e in bundle.edges:
+                if e["src_key"] == src_k:
+                    e["src_key"] = dst_k
+                if e["dst_key"] == src_k:
+                    e["dst_key"] = dst_k
+        elif src_k in varieties_map and dst_k in varieties_map and src_k != dst_k:
+            src_v = varieties_map.pop(src_k)
+            variety_aliases_map.setdefault(dst_k, set()).update(variety_aliases_map.pop(src_k, set()))
+            variety_aliases_map[dst_k].add(src_v.get("ten", ""))
+            for e in bundle.edges:
+                if e["src_key"] == src_k:
+                    e["src_key"] = dst_k
+                if e["dst_key"] == src_k:
+                    e["dst_key"] = dst_k
+
+    for dk in drop_keys:
+        edc.concepts.pop(dk, None)
+        varieties_map.pop(dk, None)
+        sg_map.pop(dk, None)
+
+    drop_rel_tuples = set(cur.get("drop_relationship_tuples") or set())
+    name_by_key: dict[str, str] = {}
+    for c in edc.concepts.values():
+        name_by_key[c.concept_key] = c.ten
+    for k, v in crops_map.items():
+        name_by_key[k] = v.get("ten", "")
+    for k, v in varieties_map.items():
+        name_by_key[k] = v.get("ten", "")
+
+    cleaned_edges: list[dict[str, Any]] = []
+    for e in bundle.edges:
+        rt = str(e.get("rel_type") or "")
+        if rt == "_DROP_SELF_LOOP":
+            continue
+        sk = str(e.get("src_key") or "")
+        dk = str(e.get("dst_key") or "")
+        if rt in {"CO_QUAN_SAT", "CO_HUONG_DAN_DAC_TRI", "CO_BUOC_CANH_TAC"} and sk in drop_keys:
+            m_pid = re.match(r"^(?:obs|pest|step):blk:(\d+):", dk)
+            p_subj = pps.get(int(m_pid.group(1))) if m_pid else None
+            if p_subj and p_subj[2] not in drop_keys:
+                e = dict(e)
+                e["src_label"], e["src_key_field"], e["src_key"] = p_subj
+                sk = p_subj[2]
+        if sk in drop_keys or dk in drop_keys or sk == dk:
+            continue
+        if (rt, sk, dk) in drop_rel_tuples:
+            triage.extend([{"tier": "tier1_auto", "code": "V56_CURATED_REL_DROPPED", "rel_type": rt, "src_key": sk, "dst_key": dk}])
+            continue
+        ep = dict(e.get("props") or {})
+        q = str(ep.get("quote") or "")
+        if e.get("src_label") not in _NON_REL_LABELS and e.get("dst_label") not in _NON_REL_LABELS:
+            if is_negated_relation_quote(rt, q):
+                triage.extend([{"tier": "tier1_auto", "code": "V56_NEGATED_REL_DROPPED", "rel_type": rt, "src_key": sk, "dst_key": dk}])
+                continue
+            new_rt = reclassify_v56_semantic_edge(
+                rt,
+                src_label=str(e.get("src_label") or ""),
+                dst_label=str(e.get("dst_label") or ""),
+                dst_name=name_by_key.get(dk, dk),
+                quote=q,
+            )
+            if new_rt != rt:
+                e = dict(e)
+                e["rel_type"] = new_rt
+                triage.extend([{"tier": "tier1_auto", "code": "V56_REL_RECLASSIFIED", "from": rt, "to": new_rt, "src_key": sk, "dst_key": dk}])
+        cleaned_edges.append(e)
+    bundle.edges[:] = cleaned_edges
+    # Loại bỏ các concept mất toàn bộ cạnh sau khi dọn dẹp để bảo đảm 0 nút cô lập
+    active_edge_keys = {str(e["src_key"]) for e in bundle.edges} | {str(e["dst_key"]) for e in bundle.edges}
+    for ck in list(edc.concepts.keys()):
+        if ck not in active_edge_keys:
+            del edc.concepts[ck]
+
+
+def apply_curation_v57(
+    *,
+    bundle: Any,
+    edc: Any,
+    taxa_map: dict[str, dict[str, Any]],
+    crops_map: dict[str, dict[str, Any]],
+    varieties_map: dict[str, dict[str, Any]],
+    variety_subgroups_map: dict[str, dict[str, Any]] | None = None,
+    crop_aliases_map: dict[str, set[str]],
+    variety_aliases_map: dict[str, set[str]],
+    page_primary_subject: dict[int, tuple[str, str, str]] | None = None,
+    curation: dict[str, Any] | None,
+    triage: Any,
+) -> None:
+    """Áp dụng lớp vá kiểm toán v5.7: đổi tên OCR `0oC`, đảo tên loài, tách Robusta, sửa `NHIEM` sót & gắn `relation_scope`."""
+    cur = curation or {}
+    sg_map = variety_subgroups_map if variety_subgroups_map is not None else {}
+
+    # 1) Áp dụng entity_renames (OCR °C, Phytophthora infestans, Robusta kèm ngữ cảnh loài)
+    for ek, spec in (cur.get("entity_renames") or {}).items():
+        if not isinstance(spec, dict):
+            continue
+        new_ten = str(spec.get("ten") or "").strip()
+        add_aliases = [str(a).strip() for a in (spec.get("add_aliases") or []) if str(a).strip()]
+        extra_props = dict(spec.get("properties") or {})
+        if ek in edc.concepts:
+            c = edc.concepts[ek]
+            old_ten = c.ten
+            if new_ten and new_ten != old_ten:
+                c.aliases.add(old_ten)
+                c.ten = new_ten
+            for al in add_aliases:
+                c.aliases.add(al)
+            if extra_props:
+                if isinstance(getattr(c, "properties", None), dict):
+                    c.properties.update(extra_props)
+                else:
+                    c.properties = extra_props  # type: ignore[attr-defined]
+            triage.extend([{"tier": "tier1_auto", "code": "V57_ENTITY_RENAMED", "key": ek, "from": old_ten, "to": new_ten}])
+        elif ek in sg_map:
+            sg = sg_map[ek]
+            old_ten = str(sg.get("ten") or "")
+            if new_ten and new_ten != old_ten:
+                sg["ten"] = new_ten
+                sg.setdefault("display_name", new_ten)
+            al_list = list(sg.get("cach_goi") or [])
+            for al in [old_ten, *add_aliases]:
+                if al and al not in al_list:
+                    al_list.append(al)
+            sg["cach_goi"] = al_list
+            triage.extend([{"tier": "tier1_auto", "code": "V57_SUBGROUP_DISAMBIGUATED", "key": ek, "to": new_ten}])
+
+    # 2) Áp dụng edge_remaps (chuyển cạnh NHIEM sót -> BI_HAI_BOI trỏ đúng `Bệnh khảm vàng`)
+    for rm in cur.get("edge_remaps") or []:
+        if not isinstance(rm, dict):
+            continue
+        old_rt = str(rm.get("old_rel_type") or "")
+        sk = str(rm.get("src_key") or "")
+        old_dk = str(rm.get("old_dst_key") or "")
+        new_rt = str(rm.get("new_rel_type") or old_rt)
+        new_dk = str(rm.get("new_dst_key") or old_dk)
+        qual = str(rm.get("qualifier_text") or "")
+        for idx, e in enumerate(bundle.edges):
+            if (
+                e.get("rel_type") == old_rt
+                and e.get("src_key") == sk
+                and e.get("dst_key") == old_dk
+                and (new_dk in edc.concepts or new_dk in crops_map or new_dk in varieties_map)
+            ):
+                updated = dict(e)
+                updated["rel_type"] = new_rt
+                updated["dst_key"] = new_dk
+                if qual:
+                    props = dict(updated.get("props") or {})
+                    props["qualifier_text"] = qual
+                    updated["props"] = props
+                bundle.edges[idx] = updated
+                triage.extend([{"tier": "tier1_auto", "code": "V57_EDGE_REMAPPED", "from": f"{old_rt}:{old_dk}", "to": f"{new_rt}:{new_dk}", "src_key": sk}])
+
+    # 3) Đánh dấu `relation_scope` tường minh cho DOI_CHUNG_VOI (variety vs observation theo chuẩn MIAPPE)
+    for e in bundle.edges:
+        if e.get("rel_type") == "DOI_CHUNG_VOI":
+            props = dict(e.get("props") or {})
+            src_lbl = str(e.get("src_label") or "")
+            props["relation_scope"] = "observation" if src_lbl == "QuanSatTinhTrang" else "variety"
+            e["props"] = props
+
+    # 4) Đảm bảo mọi cạnh `Bộ môn Nghiên cứu Đậu đỗ` còn nút cha `Trung tâm Nghiên cứu và Phát triển Đậu đỗ`
+    dept_k = "tacgiadonvi:bo_mon_nghien_cuu_dau_do"
+    center_k = "tacgiadonvi:trung_tam_nghien_cuu_va_phat_trien_dau_do"
+    if dept_k in edc.concepts and center_k in edc.concepts:
+        has_link = any(
+            e.get("rel_type") == "TRUC_THUOC" and e.get("src_key") == dept_k and e.get("dst_key") == center_k
+            for e in bundle.edges
+        )
+        if not has_link:
+            bundle.edges.append({
+                "rel_type": "TRUC_THUOC",
+                "src_label": "TacGiaDonVi",
+                "src_key_field": "concept_key",
+                "src_key": dept_k,
+                "dst_label": "TacGiaDonVi",
+                "dst_key_field": "concept_key",
+                "dst_key": center_k,
+                "props": {"provenance_kind": "org_hierarchy", "source": "w3c_org_ontology_v57"},
+            })
+
+    # 5) Loại bỏ nút tuổi cây bị gán nhầm nhãn DieuKienMoiTruong (`cây trên 15 năm tuổi`, Item 5 FINAL_REPORT)
+    age_key = "dieukienmoitruong:cay_tren_15_nam_tuoi"
+    if age_key in edc.concepts:
+        has_age_edge = any(e.get("src_key") == age_key or e.get("dst_key") == age_key for e in bundle.edges)
+        if not has_age_edge:
+            del edc.concepts[age_key]
+            triage.extend([{"tier": "tier1_auto", "code": "V57_PLANT_AGE_DKMT_DROPPED", "key": age_key}])
+        else:
+            c_age = edc.concepts.pop(age_key)
+            new_age_key = "giaidoansinhtruong:cay_tren_15_nam_tuoi"
+            c_age.concept_key = new_age_key
+            c_age.sub_label = "GiaiDoanSinhTruong"
+            edc.concepts[new_age_key] = c_age
+            for idx_e, e in enumerate(bundle.edges):
+                if e.get("src_key") == age_key or e.get("dst_key") == age_key:
+                    upd = dict(e)
+                    if upd.get("src_key") == age_key:
+                        upd["src_key"] = new_age_key
+                        upd["src_label"] = "GiaiDoanSinhTruong"
+                    if upd.get("dst_key") == age_key:
+                        upd["dst_key"] = new_age_key
+                        upd["dst_label"] = "GiaiDoanSinhTruong"
+                    bundle.edges[idx_e] = upd
+            triage.extend([{"tier": "tier1_auto", "code": "V57_PLANT_AGE_RELABELED", "from": age_key, "to": new_age_key}])
+
+    # Dọn dẹp concept mồ côi nếu có sau khi drop cạnh (giữ các concept được fact N-ary trỏ tới)
+    active_edge_keys = {str(e["src_key"]) for e in bundle.edges} | {str(e["dst_key"]) for e in bundle.edges}
+    for ck in list(edc.concepts.keys()):
+        if ck not in active_edge_keys and ck == age_key:
+            del edc.concepts[ck]
+
+
+_V57_ADVERSE_ENV_CUES = (
+    "nén dẽ", "thiếu hữu cơ", "thiếu ka-li", "thiếu kali", "mưa liên tục",
+    "nắng mạnh", "nắng gắt", "trồng dày", "úng", "hạn hán", "nhiễm mặn", "phèn",
+)
+
+
+def _infer_lqd_subtype(src_lbl: str, dst_lbl: str, quote: str) -> str:
+    ql = (quote or "").lower()
+    if dst_lbl == "HoatChatDuongChat":
+        if any(k in ql for k in ("thiếu", "suy giảm", "thiếu hụt")):
+            return "thieu_hut_dinh_duong"
+        if any(k in ql for k in ("acrylamide", "độc", "gây hại")):
+            return "tac_dong_che_bien_hoac_doc_tinh"
+        return "nhu_cau_dinh_duong"
+    if dst_lbl == "TacGiaDonVi":
+        if any(k in ql for k in ("phân phối", "độc quyền")):
+            return "phan_phoi_boi"
+        if any(k in ql for k in ("chứng nhận", "chỉ dẫn địa lý", "công nhận")):
+            return "chung_nhan_hoac_cong_nhan_boi"
+        if any(k in ql for k in ("tài trợ", "quỹ", "dự án")):
+            return "tai_tro_boi"
+        return "to_chuc_lien_quan"
+    if dst_lbl == "SanPhamVatTu":
+        return "vat_tu_lien_quan"
+    return "lien_quan_mien"
+
+
+def _find_best_page_unit_for_dst(
+    dst_name: str,
+    src_pid: int | None,
+    units_by_pid: dict[int, list[dict[str, Any]]] | None,
+) -> dict[str, Any] | None:
+    if not units_by_pid or not isinstance(src_pid, int):
+        return None
+    dn = norm_vi_key(dst_name)
+    if len(dn) < 2:
+        return None
+    for u in sorted(units_by_pid.get(src_pid, []), key=lambda x: int(x.get("order_index", 0))):
+        txt = str(u.get("clean_text") or "")
+        if txt.startswith("TenCayTrong:") and len(txt) < 80:
+            continue
+        if dn in norm_vi_key(txt):
+            return u
+    return None
+
+
+def apply_v57_post_semantic_edges(
+    edges: list[dict[str, Any]],
+    curation: dict[str, Any] | None,
+    edc: Any,
+    crops_map: dict[str, dict[str, Any]],
+    varieties_map: dict[str, dict[str, Any]],
+    triage: Any,
+    *,
+    units_by_pid: dict[int, list[dict[str, Any]]] | None = None,
+    entity_names_by_key: dict[str, str] | None = None,
+) -> None:
+    """Chạy sau `repair_semantic_relationships`: khóa cứng drop/remap v5.7, phân rã `LIEN_QUAN_DEN` & sửa quote `TenCayTrong:`."""
+    cur = curation or {}
+    drop_tuples = set(cur.get("drop_relationship_tuples") or set())
+    remaps = list(cur.get("edge_remaps") or [])
+    valid_targets = set(edc.concepts) | set(crops_map) | set(varieties_map)
+    names_lookup = entity_names_by_key or {}
+
+    kept: list[dict[str, Any]] = []
+    for e in edges:
+        rt = str(e.get("rel_type") or "")
+        sl = str(e.get("src_label") or "")
+        dl = str(e.get("dst_label") or "")
+        sk = str(e.get("src_key") or "")
+        dk = str(e.get("dst_key") or "")
+        if (rt, sk, dk) in drop_tuples:
+            triage.extend([{"tier": "tier1_auto", "code": "V57_POST_SEMANTIC_DROP", "rel_type": rt, "src_key": sk, "dst_key": dk}])
+            continue
+        remapped_cur = False
+        for rm in remaps:
+            if (
+                isinstance(rm, dict)
+                and rt == str(rm.get("old_rel_type") or "")
+                and sk == str(rm.get("src_key") or "")
+                and dk == str(rm.get("old_dst_key") or "")
+                and str(rm.get("new_dst_key") or dk) in valid_targets
+            ):
+                e = dict(e)
+                e["rel_type"] = str(rm.get("new_rel_type") or rt)
+                e["dst_key"] = str(rm.get("new_dst_key") or dk)
+                qual = str(rm.get("qualifier_text") or "")
+                if qual:
+                    props = dict(e.get("props") or {})
+                    props["qualifier_text"] = qual
+                    e["props"] = props
+                triage.extend([{"tier": "tier1_auto", "code": "V57_POST_SEMANTIC_REMAP", "src_key": sk, "dst_key": e["dst_key"]}])
+                remapped_cur = True
+                break
+
+        rt = str(e.get("rel_type") or "")
+        props = dict(e.get("props") or {})
+        raw_dst_name = names_lookup.get(dk)
+        if isinstance(raw_dst_name, (list, tuple, set)):
+            dst_name = str(next((x for x in raw_dst_name if str(x).strip()), ""))
+        else:
+            dst_name = str(raw_dst_name or (edc.concepts[dk].ten if dk in edc.concepts else dk))
+
+        # Sửa trích dẫn fallback `TenCayTrong:` bằng đoạn văn thật chứa thực thể đích (nếu có trên cùng trang nguồn)
+        quote_str = str(props.get("quote") or "")
+        if quote_str.startswith("TenCayTrong:") and units_by_pid is not None:
+            hint_pid = props.get("source_page_id")
+            if isinstance(hint_pid, int):
+                u_best = _find_best_page_unit_for_dst(dst_name, hint_pid, units_by_pid)
+                if u_best is not None:
+                    e = dict(e)
+                    props["unit_id"] = str(u_best.get("unit_id") or props.get("unit_id") or "")
+                    props["quote"] = str(u_best.get("clean_text") or "")[:240].strip()
+                    props["quote_repaired_v57"] = True
+                    e["props"] = props
+
+        # Phân rã các cạnh `LIEN_QUAN_DEN` đa nghĩa sang vị từ đặc thù đúng schema (Item 7 FINAL_REPORT)
+        if not remapped_cur and rt == "LIEN_QUAN_DEN":
+            upgraded = False
+            if sl in {"CayTrong", "GiongCay"} and dl == "SauBenh" and is_domain_rel_allowed("BI_HAI_BOI", sl, dl):
+                e = dict(e)
+                e["rel_type"] = "BI_HAI_BOI"
+                upgraded = True
+            elif sl in {"CayTrong", "GiongCay"} and dl == "TrieuChung" and is_domain_rel_allowed("CO_TRIEU_CHUNG", sl, dl):
+                e = dict(e)
+                e["rel_type"] = "CO_TRIEU_CHUNG"
+                upgraded = True
+            elif sl in {"CayTrong", "GiongCay"} and dl == "CongDungSanPham" and is_domain_rel_allowed("DUNG_DE", sl, dl):
+                e = dict(e)
+                e["rel_type"] = "DUNG_DE"
+                upgraded = True
+            elif sl == "CayTrong" and dl == "DiaDanh" and is_domain_rel_allowed("THICH_NGHI_TAI", sl, dl):
+                e = dict(e)
+                e["rel_type"] = "THICH_NGHI_TAI"
+                upgraded = True
+            elif sl in {"CayTrong", "GiongCay"} and dl == "DieuKienMoiTruong":
+                dn_low = dst_name.lower()
+                if any(cue in dn_low for cue in _V57_ADVERSE_ENV_CUES) and is_domain_rel_allowed("NHAY_CAM_VOI", sl, dl):
+                    e = dict(e)
+                    e["rel_type"] = "NHAY_CAM_VOI"
+                    upgraded = True
+            elif sl == "CayTrong" and dl == "NhomCay" and is_domain_rel_allowed("BAO_GOM", dl, sl):
+                e = {
+                    **e,
+                    "rel_type": "BAO_GOM",
+                    "src_label": dl,
+                    "src_key_field": e.get("dst_key_field", "group_key"),
+                    "src_key": dk,
+                    "dst_label": sl,
+                    "dst_key_field": e.get("src_key_field", "crop_key"),
+                    "dst_key": sk,
+                }
+                upgraded = True
+            elif sl == "GiongCay" and dl == "PhanNhomGiong" and is_domain_rel_allowed("BAO_GOM", dl, sl):
+                e = {
+                    **e,
+                    "rel_type": "BAO_GOM",
+                    "src_label": dl,
+                    "src_key_field": e.get("dst_key_field", "subgroup_key"),
+                    "src_key": dk,
+                    "dst_label": sl,
+                    "dst_key_field": e.get("src_key_field", "variety_key"),
+                    "dst_key": sk,
+                }
+                upgraded = True
+
+            if upgraded:
+                triage.extend([{"tier": "tier1_auto", "code": "V57_LQD_UPGRADED", "to_rel": e["rel_type"], "src_key": e["src_key"], "dst_key": e["dst_key"]}])
+            else:
+                e = dict(e)
+                props["relation_subtype"] = _infer_lqd_subtype(sl, dl, str(props.get("quote") or ""))
+                e["props"] = props
+
+        if e.get("rel_type") == "DOI_CHUNG_VOI":
+            e = dict(e)
+            props = dict(e.get("props") or {})
+            props["relation_scope"] = "observation" if str(e.get("src_label") or "") == "QuanSatTinhTrang" else "variety"
+            e["props"] = props
+        kept.append(e)
+    edges[:] = kept

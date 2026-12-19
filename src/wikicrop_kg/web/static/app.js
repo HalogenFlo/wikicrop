@@ -193,8 +193,6 @@
   const healthText = document.getElementById("health-text");
   const askForm = document.getElementById("ask-form");
   const queryInput = document.getElementById("query-input");
-  const modeSelect = document.getElementById("mode-select");
-  const topkSelect = document.getElementById("topk-select");
   const askSubmit = document.getElementById("ask-submit");
   const suggestionsList = document.getElementById("suggestions-list");
   const qaStatus = document.getElementById("qa-status");
@@ -220,7 +218,6 @@
 
   let currentExcerpts = [];
   let visibleExcerptCount = 0;
-  let modeSetBySuggestion = false;
 
   function renderVisibleExcerpts() {
     if (!currentExcerpts.length) {
@@ -295,7 +292,7 @@
       suggestionsList.innerHTML = (data.suggestions || [])
         .map(
           (s) => `
-          <button type="button" class="suggestion-chip" data-query="${escapeHtml(s.query)}" data-mode="${escapeHtml(s.mode || "auto")}">
+          <button type="button" class="suggestion-chip" data-query="${escapeHtml(s.query)}">
             ${escapeHtml(s.label)}
           </button>
         `
@@ -310,27 +307,8 @@
     const btn = ev.target.closest(".suggestion-chip");
     if (!btn) return;
     queryInput.value = btn.dataset.query || "";
-    if (modeSelect) {
-      modeSelect.value = btn.dataset.mode || "auto";
-      modeSetBySuggestion = true;
-    }
     askForm.requestSubmit();
   });
-
-  if (queryInput) {
-    queryInput.addEventListener("input", () => {
-      if (modeSetBySuggestion && modeSelect) {
-        modeSelect.value = "auto";
-        modeSetBySuggestion = false;
-      }
-    });
-  }
-
-  if (modeSelect) {
-    modeSelect.addEventListener("change", () => {
-      modeSetBySuggestion = false;
-    });
-  }
 
   async function openPassageModal(unitId) {
     modalTitle.textContent = "Đang tải đoạn tài liệu gốc...";
@@ -423,18 +401,11 @@
     qaStatus.classList.remove("hidden");
     qaStatus.scrollIntoView({ behavior: "smooth", block: "nearest" });
 
-    const rawTopK = topkSelect ? Number(topkSelect.value) : 0;
-    const topK = Number.isFinite(rawTopK) ? rawTopK : 0;
-
     try {
       const res = await fetch("/api/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query,
-          mode: modeSelect ? modeSelect.value : "auto",
-          top_k: topK,
-        }),
+        body: JSON.stringify({ query }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -444,7 +415,10 @@
       qaStatus.classList.add("hidden");
       qaResults.classList.remove("hidden");
 
-      answerModeBadge.textContent = MODE_LABELS[data.mode_used] || data.mode_used || "auto";
+      const modeLabel = MODE_LABELS[data.mode_used] || data.mode_used || "auto";
+      const effK = data.effective_top_k ? ` · Tự động (${data.effective_top_k} tài liệu)` : "";
+      const aiTag = data.slm_used ? " · AI Local" : "";
+      answerModeBadge.textContent = `${modeLabel}${effK}${aiTag}`;
       answerEntities.innerHTML = (data.entities || [])
         .map(
           (e) =>
@@ -484,14 +458,19 @@
             </div>
           `;
         }
+        const normNotice =
+          data.normalized_query &&
+          data.normalized_query.trim().toLowerCase() !== query.trim().toLowerCase()
+            ? `<p class="panel-hint" style="margin-bottom:8px">Câu hỏi chuẩn hóa: <em>${escapeHtml(data.normalized_query)}</em></p>`
+            : "";
         answerBody.innerHTML =
           proseHtml || specsHtml
-            ? `${proseHtml}${specsHtml}`
-            : `<p class="answer-para">${escapeHtml(data.answer || "Chưa tìm thấy thông tin phù hợp trong kho tri thức.")}</p>`;
+            ? `${normNotice}${proseHtml}${specsHtml}`
+            : `${normNotice}<p class="answer-para">${escapeHtml(data.answer || "Chưa tìm thấy thông tin phù hợp trong kho tri thức.")}</p>`;
       }
 
       currentExcerpts = data.source_excerpts || [];
-      visibleExcerptCount = Math.min(currentExcerpts.length, topK > 0 ? topK : 6);
+      visibleExcerptCount = Math.min(currentExcerpts.length, Math.max(6, Math.min(data.effective_top_k || 6, 12)));
       renderVisibleExcerpts();
 
       renderGraphSvg(qaGraphCanvas, data.relationships || []);

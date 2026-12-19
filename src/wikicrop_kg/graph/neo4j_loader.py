@@ -19,11 +19,17 @@ from neo4j.exceptions import DriverError, Neo4jError
 _logger = logging.getLogger(__name__)
 
 from wikicrop_kg.canonicalize.ai_canonicalizer import AiCanonicalizer, CropCluster
-from wikicrop_kg.canonicalize.curation_rules import load_curation_v54, load_curation_v55
+from wikicrop_kg.canonicalize.curation_rules import (
+    load_curation_v54,
+    load_curation_v55,
+    load_curation_v56,
+    load_curation_v57,
+)
 from wikicrop_kg.canonicalize.duplicate_detector import detect_duplicate_page_candidates
 from wikicrop_kg.canonicalize.edc_canonicalizer import (
     EdcCanonicalizer,
     is_valid_concept_phrase,
+    normalize_chemical_ocr_text,
     normalize_concept_surface,
 )
 from wikicrop_kg.canonicalize.taxonomy_guard import (
@@ -45,8 +51,12 @@ from wikicrop_kg.extract.schemas import BlockExtractionResult
 from wikicrop_kg.graph.embeddings import deterministic_local_embedding
 from wikicrop_kg.graph.v53_remediation import (
     apply_curation_v53,
+    apply_curation_v56,
+    apply_curation_v57,
+    apply_v57_post_semantic_edges,
     bridge_pesticide_active_ingredients,
     consolidate_domain_concepts_v54,
+    extract_baseline_subject_name,
     finalize_taxon_hierarchy_and_parents,
     infer_relative_comparison_type,
     repair_adverse_thich_hop_voi_edges,
@@ -54,6 +64,7 @@ from wikicrop_kg.graph.v53_remediation import (
     repair_semantic_relationships,
 )
 from wikicrop_kg.verify.pesticide_safety_gate import (
+    assess_pesticide_regulatory_status,
     check_pesticide_safety,
     filter_pesticide_terms,
     is_non_material_phrase,
@@ -755,10 +766,26 @@ def assemble_graph_bundle(
     - 0 dữ kiện thiếu CHUNG_MINH_BOI hoặc TAO_BOI (:PhienChay)
     - 0 thuộc tính tắt trên :GiongCay (F-16)
     """
+    is_v57 = (schema_version == "wikicrop-v5.7-graphrag") or (
+        schema_version is None and ("v5.7" in (run_id or "").lower() or "v57" in (run_id or "").lower())
+    )
+    is_v56_exact = (schema_version == "wikicrop-v5.6-graphrag") or (
+        schema_version is None and ("v5.6" in (run_id or "").lower() or "v56" in (run_id or "").lower())
+    )
+    is_v56 = is_v56_exact or is_v57
     is_v55 = (schema_version == "wikicrop-v5.5-graphrag") or (
         schema_version is None and ("v5.5" in (run_id or "").lower() or "v55" in (run_id or "").lower())
     )
-    eff_schema_version = schema_version or ("wikicrop-v5.5-graphrag" if is_v55 else "wikicrop-v5.4-graphrag")
+    is_v55_or_v56 = is_v55 or is_v56
+    eff_schema_version = schema_version or (
+        "wikicrop-v5.7-graphrag"
+        if is_v57
+        else (
+            "wikicrop-v5.6-graphrag"
+            if is_v56
+            else ("wikicrop-v5.5-graphrag" if is_v55 else "wikicrop-v5.4-graphrag")
+        )
+    )
 
     extracted_records = sorted(
         extracted_records,
@@ -826,6 +853,7 @@ def assemble_graph_bundle(
         "embedding_model": embedding_model or settings.embedding_model,
         "embedding_dim": int(dim),
         "prompt_version": KNOWLEDGE_PROMPT_VERSION,
+        "status": "completed",
         "loaded_at": time.time(),
     })
 
@@ -844,7 +872,15 @@ def assemble_graph_bundle(
     varieties_map: dict[str, dict[str, Any]] = {}
     categories_map: dict[str, dict[str, Any]] = {}
     cur_path_str = str(curation_path) if curation_path else None
-    cur_v53 = load_curation_v55(cur_path_str) if is_v55 else load_curation_v54(cur_path_str)
+    cur_v53 = (
+        load_curation_v57(cur_path_str)
+        if is_v57
+        else (
+            load_curation_v56(cur_path_str)
+            if is_v56
+            else (load_curation_v55(cur_path_str) if is_v55 else load_curation_v54(cur_path_str))
+        )
+    )
     infobox_sanitization: dict[int, dict[str, Any]] = dict(cur_v53.get("infobox_taxon_sanitization") or {})
     if infobox_sanitization:
         sanitized_pages: list[dict[str, Any]] = []
@@ -1331,11 +1367,14 @@ def assemble_graph_bundle(
             _add_edge(bundle.edges, "MO_TA_TRONG", "CayTrong", "crop_key", ckey, "TaiLieuNguon", "page_id", pid)
             page_primary_subject[pid] = ("CayTrong", "crop_key", ckey)
 
-    # Link resolved Wiki pagelinks between TaiLieuNguon nodes
+    # Link resolved Wiki pagelinks between TaiLieuNguon nodes (fallback case-insensitive trong v5.6)
     title_to_pid = {p["title"]: p["page_id"] for p in active_pages}
+    norm_title_to_pid = {re.sub(r"\s+", " ", str(p["title"])).strip().casefold(): p["page_id"] for p in active_pages}
     for p in active_pages:
         for target_title in p.get("resolved_links", []):
             dst_pid = title_to_pid.get(target_title)
+            if not dst_pid and is_v56:
+                dst_pid = norm_title_to_pid.get(re.sub(r"\s+", " ", str(target_title)).strip().casefold())
             if dst_pid and dst_pid != p["page_id"]:
                 _add_edge(bundle.edges, "LIEN_KET_TOI", "TaiLieuNguon", "page_id", p["page_id"], "TaiLieuNguon", "page_id", dst_pid)
 
@@ -1610,13 +1649,16 @@ def assemble_graph_bundle(
                         local_ref_map[ent.local_id] = ("PhanLoaiSinhHoc", "taxon_key", leaf)
                     continue
                 bare_var = _strip_generic_prefix(ent.ten, "giống")
-                if is_v55:
+                if is_v55_or_v56:
                     _fn_norm = norm_vi_key(bare_var)
                     if _fn_norm == "om42186":
                         bare_var = "OM4218"
                     elif _fn_norm == "om49006":
                         bare_var = "OM4900"
-                    elif pid == 326 and _fn_norm in {"đậu đỏ", "đậu trắng", "đậu trắng lạng sơn", "đậu mắt cua", "đậu cật lợn"}:
+                    elif (
+                        (pid == 326 and _fn_norm in {"đậu đỏ", "đậu trắng", "đậu trắng lạng sơn", "đậu mắt cua", "đậu cật lợn"})
+                        or (is_v56 and re.fullmatch(r"\d+", bare_var.strip()))
+                    ):
                         continue
                 bare_var_no_so = _strip_variety_so(bare_var)
                 crop_stripped_var = _strip_generic_prefix(bare_var, c_ten_ctx) if c_ten_ctx else bare_var
@@ -1869,6 +1911,10 @@ def assemble_graph_bundle(
                 ev_spans[0].get("quote", "") if ev_spans else "",
                 (getattr(obs, "comparison_type", None) or "absolute").strip() or "absolute",
             )
+            obs_baseline = (getattr(obs, "baseline_subject_name", None) or "").strip()
+            if is_v56 and not obs_baseline and str(eff_comp_type).startswith("relative"):
+                q_str_obs = " ".join(str(sp.get("quote") or "") for sp in ev_spans)
+                obs_baseline = extract_baseline_subject_name(q_str_obs, obs.raw_value)
             obs_quarantined = pid in quarantined_pages
             obs_row = {
                 "fact_id": fid,
@@ -1892,7 +1938,7 @@ def assemble_graph_bundle(
                 "condition_names": obs.condition_names,
                 "location_names": obs.location_names,
                 "comparison_type": eff_comp_type,
-                "baseline_subject_name": (getattr(obs, "baseline_subject_name", None) or "").strip(),
+                "baseline_subject_name": obs_baseline,
                 "ocr_temp_suspect": False,
                 "source_quarantined": obs_quarantined,
                 "ev_spans": ev_spans,
@@ -1923,12 +1969,23 @@ def assemble_graph_bundle(
                         gf["message"] = "Khuyến cáo BVTV chung chung/thiếu đích cụ thể đã được gắn cờ generic_untargeted=true và loại khỏi truy vấn đặc trị."
             triage.extend(gate3_findings)
             pg_quarantined = pid in quarantined_pages
+            pg_reg = assess_pesticide_regulatory_status({
+                "fact_id": fid,
+                "target_pest_names": pg.target_pest_names,
+                "product_names": pg.product_names,
+                "active_ingredient_names": pg.active_ingredient_names,
+                "summary": f"{pg.dosage_text or ''} {pg.timing_text or ''}".strip(),
+                "quote": " ".join(str(sp.get("quote") or "") for sp in ev_spans),
+                "source_quarantined": pg_quarantined,
+            })
             bundle.pesticide_guidances.append({
                 "fact_id": fid,
                 "dosage_text": pg.dosage_text or "",
                 "timing_text": pg.timing_text or "",
                 "generic_untargeted": not allow_specific,
                 "source_quarantined": pg_quarantined,
+                "regulatory_status": pg_reg["regulatory_status"],
+                "banned_materials": pg_reg["banned_materials"],
             })
             _add_edge(bundle.edges, "CO_HUONG_DAN_DAC_TRI", subj[0], subj[1], subj[2], "HuongDanDacTri", "fact_id", fid)
             for sp in ev_spans:
@@ -2081,14 +2138,22 @@ def assemble_graph_bundle(
 
             step_quote_txt = " ".join(str(sp.get("quote") or "") for sp in ev_spans)
             step_quote_low = step_quote_txt.lower()
+            step_patches = (cur_v53.get("fact_patches") or {}).get(fid, {}) if is_v56 else {}
+            drop_avoid_set = {norm_vi_key(x) for x in (step_patches.get("drop_avoid_materials") or [])}
             clean_avoid_inputs = [
                 av for av in avoid_inputs
                 if not is_non_material_phrase(av)
                 and norm_vi_key(av) != "rãnh"
+                and norm_vi_key(av) not in drop_avoid_set
                 and not (norm_vi_key(av) == "hạt giống" and "hạt giống ở ruộng bị bệnh" in step_quote_low)
             ]
+            if is_v56 and step_patches.get("subject_key"):
+                subj = ("GiongCay" if str(step_patches["subject_key"]).startswith("variety:") else "CayTrong",
+                        "variety_key" if str(step_patches["subject_key"]).startswith("variety:") else "crop_key",
+                        str(step_patches["subject_key"]))
+            step_summary = normalize_chemical_ocr_text(cs.summary or "") if is_v56 else cs.summary
             step_quarantined = pid in quarantined_pages
-            step_ocr_suspect = has_ocr_degree_artifact(f"{cs.summary or ''} {step_quote_txt}")
+            step_ocr_suspect = has_ocr_degree_artifact(f"{step_summary or ''} {step_quote_txt}")
             if step_ocr_suspect:
                 triage.extend([{
                     "tier": "tier1_auto",
@@ -2096,11 +2161,19 @@ def assemble_graph_bundle(
                     "page_id": pid,
                     "fact_id": fid,
                 }])
+            step_reg = assess_pesticide_regulatory_status({
+                "fact_id": fid,
+                "materials": effective_inputs,
+                "avoid_materials": clean_avoid_inputs,
+                "summary": step_summary or "",
+                "quote": step_quote_txt,
+                "source_quarantined": step_quarantined,
+            })
             bundle.cultivation_steps.append({
                 "fact_id": fid,
                 "phase": cs.phase,
                 "step_order": cs.step_order or 0,
-                "summary": cs.summary,
+                "summary": step_summary,
                 "stage_name": cs.stage_name or "",
                 "condition_names": list(cs.condition_names),
                 "location_names": list(cs.location_names),
@@ -2109,6 +2182,8 @@ def assemble_graph_bundle(
                 "condition_notes": cond_notes,
                 "ocr_temp_suspect": step_ocr_suspect,
                 "source_quarantined": step_quarantined,
+                "regulatory_status": step_reg["regulatory_status"],
+                "banned_materials": step_reg["banned_materials"],
             })
             _add_edge(bundle.edges, "CO_BUOC_CANH_TAC", subj[0], subj[1], subj[2], "BuocCanhTac", "fact_id", fid)
             for sp in ev_spans:
@@ -2415,6 +2490,29 @@ def assemble_graph_bundle(
         obs_row["gia_tri_max"] = phys["canonical_max"]
         obs_row["canonical_unit"] = phys["canonical_unit"]
         obs_row["unit_conversion_status"] = phys["unit_conversion_status"]
+        if is_v56:
+            f_patch = (cur_v53.get("fact_patches") or {}).get(obs_row["fact_id"])
+            if f_patch:
+                if f_patch.get("unit_raw"):
+                    obs_row["unit_raw"] = str(f_patch["unit_raw"])
+                if f_patch.get("canonical_unit"):
+                    obs_row["canonical_unit"] = str(f_patch["canonical_unit"])
+                    if obs_row.get("gia_tri_min") is not None or obs_row.get("gia_tri_max") is not None:
+                        obs_row["unit_conversion_status"] = "canonical"
+                if f_patch.get("subject_key"):
+                    psk = str(f_patch["subject_key"])
+                    if psk.startswith("variety:"):
+                        obs_row["subject_label"], obs_row["subject_key_field"], obs_row["subject_key"] = ("GiongCay", "variety_key", psk)
+                    elif psk.startswith("crop:"):
+                        obs_row["subject_label"], obs_row["subject_key_field"], obs_row["subject_key"] = ("CayTrong", "crop_key", psk)
+                    elif psk.startswith("taxon:") and psk in taxa_map:
+                        obs_row["subject_label"], obs_row["subject_key_field"], obs_row["subject_key"] = ("PhanLoaiSinhHoc", "taxon_key", psk)
+            qual_vi = cur_v53.get("qualitative_vi_map") or {}
+            rv_s = str(obs_row.get("raw_value") or "").strip()
+            if rv_s in qual_vi:
+                obs_row["raw_value"] = qual_vi[rv_s]
+            else:
+                obs_row["raw_value"] = normalize_chemical_ocr_text(rv_s)
 
         # Độ cao địa hình (phan_bo_thich_nghi) không quy đổi m -> cm
         obs_tf_pre = assign_trait_family(trait_name_pre, obs_row["canonical_unit"])
@@ -2449,9 +2547,16 @@ def assemble_graph_bundle(
         # Chỉ kiểm quote cho fact nhiệt độ/Brix thực sự khi bản thân raw_value không mang giá trị sạch ngoài vùng nghi ngờ OCR
         raw_val_str = str(obs_row.get("raw_value") or "").strip()
         extra_ocr_text = f"{raw_val_str} {obs_uraw_str}"
-        if obs_cunit_str.lower() in {"", "°c", "c", "°brix"} or obs_uraw_str.strip().lower() in {"", "0c", "oc", "0 c", "o c", "c"}:
-            if not (obs_cunit_str == "°C" and obs_uraw_str.strip().lower() in {"°c", "độ c"} and (obs_row["gia_tri_max"] or obs_row["gia_tri_min"] or 0.0) <= 55.0 and not re.search(r"(?:[1-4]\d0|[6-9]0)", raw_val_str)):
-                extra_ocr_text = f"{extra_ocr_text} {' '.join(str(sp.get('quote') or '') for sp in obs_row['ev_spans'])}"
+        if (
+            obs_cunit_str.lower() in {"", "°c", "c", "°brix"}
+            or obs_uraw_str.strip().lower() in {"", "0c", "oc", "0 c", "o c", "c"}
+        ) and not (
+            obs_cunit_str == "°C"
+            and obs_uraw_str.strip().lower() in {"°c", "độ c"}
+            and (obs_row["gia_tri_max"] or obs_row["gia_tri_min"] or 0.0) <= 55.0
+            and not re.search(r"(?:[1-4]\d0|[6-9]0)", raw_val_str)
+        ):
+            extra_ocr_text = f"{extra_ocr_text} {' '.join(str(sp.get('quote') or '') for sp in obs_row['ev_spans'])}"
         extra_ocr = has_ocr_degree_artifact(
             extra_ocr_text,
             unit_raw=obs_uraw_str,
@@ -2535,29 +2640,87 @@ def assemble_graph_bundle(
             b_ckey = known_crop_by_norm.get(norm_vi_key(baseline_nm)) or known_crop_by_norm.get(b_crop_nk)
             target_vk = b_local_vk or b_global_vk
             if target_vk and target_vk != obs_row["subject_key"]:
-                _add_edge(
-                    bundle.edges,
-                    "LIEN_QUAN_DEN",
-                    "QuanSatTinhTrang",
-                    "fact_id",
-                    fid,
-                    "GiongCay",
-                    "variety_key",
-                    target_vk,
-                    {"role": "baseline_control"},
-                )
+                if is_v56:
+                    _add_edge(
+                        bundle.edges,
+                        "DOI_CHUNG_VOI",
+                        "QuanSatTinhTrang",
+                        "fact_id",
+                        fid,
+                        "GiongCay",
+                        "variety_key",
+                        target_vk,
+                        {"role": "baseline_control", "source_page_id": obs_row["page_id"]},
+                    )
+                    if obs_row["subject_label"] in {"GiongCay", "CayTrong"}:
+                        _add_edge(
+                            bundle.edges,
+                            "DOI_CHUNG_VOI",
+                            obs_row["subject_label"],
+                            obs_row["subject_key_field"],
+                            obs_row["subject_key"],
+                            "GiongCay",
+                            "variety_key",
+                            target_vk,
+                            {
+                                "provenance": "observation_baseline",
+                                "source_page_id": obs_row["page_id"],
+                                **({"unit_id": obs_row["ev_spans"][0]["unit_id"], "quote": obs_row["ev_spans"][0]["quote"]} if obs_row.get("ev_spans") else {}),
+                            },
+                        )
+                else:
+                    _add_edge(
+                        bundle.edges,
+                        "LIEN_QUAN_DEN",
+                        "QuanSatTinhTrang",
+                        "fact_id",
+                        fid,
+                        "GiongCay",
+                        "variety_key",
+                        target_vk,
+                        {"role": "baseline_control"},
+                    )
             elif b_ckey and b_ckey != obs_row["subject_key"]:
-                _add_edge(
-                    bundle.edges,
-                    "LIEN_QUAN_DEN",
-                    "QuanSatTinhTrang",
-                    "fact_id",
-                    fid,
-                    "CayTrong",
-                    "crop_key",
-                    b_ckey,
-                    {"role": "baseline_control"},
-                )
+                if is_v56:
+                    _add_edge(
+                        bundle.edges,
+                        "DOI_CHUNG_VOI",
+                        "QuanSatTinhTrang",
+                        "fact_id",
+                        fid,
+                        "CayTrong",
+                        "crop_key",
+                        b_ckey,
+                        {"role": "baseline_control", "source_page_id": obs_row["page_id"]},
+                    )
+                    if obs_row["subject_label"] in {"GiongCay", "CayTrong"}:
+                        _add_edge(
+                            bundle.edges,
+                            "DOI_CHUNG_VOI",
+                            obs_row["subject_label"],
+                            obs_row["subject_key_field"],
+                            obs_row["subject_key"],
+                            "CayTrong",
+                            "crop_key",
+                            b_ckey,
+                            {
+                                "provenance": "observation_baseline",
+                                "source_page_id": obs_row["page_id"],
+                                **({"unit_id": obs_row["ev_spans"][0]["unit_id"], "quote": obs_row["ev_spans"][0]["quote"]} if obs_row.get("ev_spans") else {}),
+                            },
+                        )
+                else:
+                    _add_edge(
+                        bundle.edges,
+                        "LIEN_QUAN_DEN",
+                        "QuanSatTinhTrang",
+                        "fact_id",
+                        fid,
+                        "CayTrong",
+                        "crop_key",
+                        b_ckey,
+                        {"role": "baseline_control"},
+                    )
 
         if obs_row["stage_name"] and is_valid_concept_phrase("GiaiDoanSinhTruong", obs_row["stage_name"]):
             sk = edc.canonicalize_domain_concept("GiaiDoanSinhTruong", obs_row["stage_name"])
@@ -2804,7 +2967,7 @@ def assemble_graph_bundle(
         curation=cur_v53,
     )
 
-    if is_v55:
+    if is_v55_or_v56:
         # 1) Tách phân nhóm & giống Brassica juncea khỏi Cải dầu (B. napus) sang Cải bẹ xanh (B. juncea)
         cbx_key = "crop:cai_be_xanh:brassica_juncea" if "crop:cai_be_xanh:brassica_juncea" in crops_map else "crop:cai_be_xanh:extracted"
         canola_sgs = {"canola", "cai_dau_mua_dong", "cai_dau_mua_xuan"}
@@ -3035,13 +3198,13 @@ def assemble_graph_bundle(
     for ck_n, cnode_n in crops_map.items():
         if ck_n in crops_with_group:
             continue
-        if not is_v55 and (ck_n.endswith(":extracted") or cnode_n.get("vai_tro", "cay_trong") != "cay_trong"):
+        if not is_v55_or_v56 and (ck_n.endswith(":extracted") or cnode_n.get("vai_tro", "cay_trong") != "cay_trong"):
             continue
         nk_crop = norm_vi_key(cnode_n.get("ten", ""))
         anc_taxa = _crop_ancestor_taxa(ck_n)
         fam_low = crop_taxon_meta.get(ck_n, ("", ""))[0]
         target_grp: tuple[str, str] | None = None
-        if is_v55 and nk_crop in crop_group_overrides:
+        if is_v55_or_v56 and nk_crop in crop_group_overrides:
             gk_ov = crop_group_overrides[nk_crop]
             gten_ov = canon_group_by_key.get(gk_ov) or (crop_groups_map[gk_ov]["ten"] if gk_ov in crop_groups_map else gk_ov)
             crop_groups_map.setdefault(gk_ov, {"key": gk_ov, "ten": gten_ov})
@@ -3069,7 +3232,7 @@ def assemble_graph_bundle(
             _add_edge(bundle.edges, "BAO_GOM", "NhomCay", "key", gk_t, "CayTrong", "crop_key", ck_n, edge_props_t)
             _add_edge(bundle.edges, "THUOC_PHAN_LOAI", "NhomCay", "key", gk_t, "PhanLoaiSinhHoc", "taxon_key", "taxon:plantae", {"provenance": "taxonomy_backbone"})
             crops_with_group.add(ck_n)
-    if is_v55:
+    if is_v55_or_v56:
         for gk_all in crop_groups_map:
             if not any(e["rel_type"] == "THUOC_PHAN_LOAI" and e["src_label"] == "NhomCay" and e["src_key"] == gk_all for e in bundle.edges):
                 _add_edge(bundle.edges, "THUOC_PHAN_LOAI", "NhomCay", "key", gk_all, "PhanLoaiSinhHoc", "taxon_key", "taxon:plantae", {"provenance": "taxonomy_backbone"})
@@ -3230,8 +3393,36 @@ def assemble_graph_bundle(
         bundle.edges,
         triage,
         entity_names_by_key=entity_names_lookup,
-        promote_chiu_duoc=is_v55,
+        promote_chiu_duoc=is_v55_or_v56,
     )
+    if is_v56:
+        apply_curation_v56(
+            bundle=bundle,
+            edc=edc,
+            taxa_map=taxa_map,
+            crops_map=crops_map,
+            varieties_map=varieties_map,
+            variety_subgroups_map=variety_subgroups_map,
+            crop_aliases_map=crop_aliases_map,
+            variety_aliases_map=variety_aliases_map,
+            page_primary_subject=page_primary_subject,
+            curation=cur_v53,
+            triage=triage,
+        )
+    if is_v57:
+        apply_curation_v57(
+            bundle=bundle,
+            edc=edc,
+            taxa_map=taxa_map,
+            crops_map=crops_map,
+            varieties_map=varieties_map,
+            variety_subgroups_map=variety_subgroups_map,
+            crop_aliases_map=crop_aliases_map,
+            variety_aliases_map=variety_aliases_map,
+            page_primary_subject=page_primary_subject,
+            curation=cur_v53,
+            triage=triage,
+        )
     repair_schema_and_attach_provenance(
         edges=bundle.edges,
         pesticide_guidances=bundle.pesticide_guidances,
@@ -3255,6 +3446,17 @@ def assemble_graph_bundle(
         entity_names_by_key=entity_names_lookup,
         units_by_id=units_by_id,
     )
+    if is_v57:
+        apply_v57_post_semantic_edges(
+            bundle.edges,
+            cur_v53,
+            edc,
+            crops_map,
+            varieties_map,
+            triage,
+            units_by_pid=units_by_pid,
+            entity_names_by_key=entity_names_lookup,
+        )
     bundle.edges = _deduplicate_edges(bundle.edges, quarantined_pages=quarantined_pages)
     bridge_pesticide_active_ingredients(
         edges=bundle.edges,
@@ -3343,10 +3545,56 @@ def assemble_graph_bundle(
                 "provenance": "page_context_bridge",
                 "source_page_id": pid_src,
             }
+            if is_v57:
+                bridge_props["relation_subtype"] = "page_context_bridge"
             if p_units:
-                bridge_props["unit_id"] = p_units[0]["unit_id"]
+                best_u = p_units[0]
+                dst_n_low = ""
+                if is_v57:
+                    dst_ten_raw = (
+                        edc.concepts[k_iso].ten
+                        if k_iso in edc.concepts
+                        else (
+                            crops_map[k_iso].get("ten", "")
+                            if k_iso in crops_map
+                            else (taxa_map[k_iso].get("ten", "") if k_iso in taxa_map else "")
+                        )
+                    )
+                    dst_n_low = norm_vi_key(str(dst_ten_raw or ""))
+                    if len(dst_n_low) >= 2:
+                        for cand_u in p_units:
+                            ct = str(cand_u.get("clean_text") or "")
+                            if ct.startswith("TenCayTrong:") and len(ct) < 80:
+                                continue
+                            if dst_n_low in norm_vi_key(ct):
+                                best_u = cand_u
+                                break
+                bridge_props["unit_id"] = best_u["unit_id"]
+                if is_v56:
+                    # Gắn trích dẫn ngắn nguyên văn trong đoạn văn để không còn page_context_bridge thiếu quote
+                    first_txt = str(best_u.get("clean_text") or "").strip()
+                    if first_txt:
+                        sents_u = [s.strip() for s in first_txt.split(".") if s.strip()]
+                        chosen_s = sents_u[0] if sents_u else first_txt
+                        if is_v57 and len(dst_n_low) >= 2:
+                            chosen_s = next((s for s in sents_u if dst_n_low in norm_vi_key(s)), chosen_s)
+                        bridge_props["quote"] = chosen_s[:220]
+                        bridge_props["span_hash"] = best_u.get("span_hash", "")
             _add_edge(bundle.edges, "LIEN_QUAN_DEN", anchor[0], anchor[1], anchor[2], dst_lbl, dst_kf, k_iso, bridge_props)
             break
+
+    if is_v57:
+        apply_v57_post_semantic_edges(
+            bundle.edges,
+            cur_v53,
+            edc,
+            crops_map,
+            varieties_map,
+            triage,
+            units_by_pid=units_by_pid,
+            entity_names_by_key=entity_names_lookup,
+        )
+        bundle.edges = _deduplicate_edges(bundle.edges, quarantined_pages=quarantined_pages)
 
     for ckey, cnode in crops_map.items():
         _finalize_node_names_and_description(cnode, crop_aliases_map.get(ckey, set()))
@@ -3410,9 +3658,13 @@ def assemble_graph_bundle(
             if isinstance(spid, int) or (isinstance(spid, str) and spid.isdigit()):
                 ev_pids.add(int(spid))
             sk_e, dk_e = str(e["src_key"]), str(e["dst_key"])
-            if ev_pids and ev_pids.issubset(quarantined_pages):
-                ep["source_quarantined"] = True
-            elif not ev_pids and (sk_e in pure_q_subjects or dk_e in pure_q_subjects or sk_e in q_fact_keys or dk_e in q_fact_keys):
+            if (
+                sk_e in pure_q_subjects
+                or dk_e in pure_q_subjects
+                or sk_e in q_fact_keys
+                or dk_e in q_fact_keys
+                or (ev_pids and ev_pids.issubset(quarantined_pages))
+            ):
                 ep["source_quarantined"] = True
             elif ep.get("source_quarantined") and ev_pids and not ev_pids.issubset(quarantined_pages):
                 ep["source_quarantined"] = False
@@ -3608,7 +3860,11 @@ def enrich_communities_v54(
             if metrics:
                 quant_snippets.append(f"{sname} ({'; '.join(metrics)})")
 
-        if quant_snippets or quarantined_subjects or re.search(r"\b\d*0oC\b", str(cm.get("tom_tat") or ""), re.I):
+        _comm_ocr_pat = re.compile(
+            r"\b\d+(?:\s*[-–]\s*\d+)?\s*[0oO]\s*[Cc]\b|\b(?:1[4-9]0|[2-4]\d0|[4-9]0)\s*C\b",
+            re.IGNORECASE,
+        )
+        if quant_snippets or quarantined_subjects or _comm_ocr_pat.search(str(cm.get("tom_tat") or "")):
             base_sum = str(cm.get("tom_tat") or "").strip()
             if "Dữ kiện tiêu biểu:" in base_sum:
                 head_part, _, tail_part = base_sum.partition("Dữ kiện tiêu biểu:")
@@ -3616,18 +3872,20 @@ def enrich_communities_v54(
                 safe_items = [
                     seg for seg in items_dk
                     if (not quarantined_subjects or not any(qs in seg for qs in quarantined_subjects))
-                    and not re.search(r"\b\d*0oC\b", seg, re.I)
+                    and not _comm_ocr_pat.search(seg)
                 ]
                 base_sum = head_part.strip()
                 if safe_items:
                     base_sum = f"{base_sum} Dữ kiện tiêu biểu: {'; '.join(safe_items)}.".strip()
-            base_sum = re.sub(r"\b\d*0oC\b", "", base_sum, flags=re.I)
+            base_sum = _comm_ocr_pat.sub("", base_sum)
+            base_sum = normalize_chemical_ocr_text(base_sum)
             base_sum = re.sub(r"\s{2,}", " ", base_sum).strip()
             add_txt = f"Chỉ tiêu định lượng tiêu biểu: {' | '.join(quant_snippets)}." if quant_snippets else ""
             cm["tom_tat"] = f"{base_sum} {add_txt}".strip()
             existing_dnb = [
-                x for x in (cm.get("diem_noi_bat") or [])
-                if not re.search(r"\b\d*0oC\b", str(x), re.I)
+                normalize_chemical_ocr_text(str(x))
+                for x in (cm.get("diem_noi_bat") or [])
+                if not _comm_ocr_pat.search(str(x))
             ]
             for qs in quant_snippets[:4]:
                 if qs not in existing_dnb:
@@ -4053,6 +4311,12 @@ class Neo4jV51Loader:
                     f"SET rel += r.props"
                 )
                 run_batched(query, safe_rows, chunk_size=batch_size)
+
+            if bundle.runs:
+                run_batched(
+                    "UNWIND $rows AS r MATCH (n:PhienChay {run_id: r.run_id}) SET n.status = 'completed'",
+                    bundle.runs,
+                )
 
             try:
                 sess.run("CALL db.awaitIndexes(300)")

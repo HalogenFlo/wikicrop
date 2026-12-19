@@ -309,11 +309,23 @@ def _build_indexed_bundle(
     embed_backend = args.embed_backend or getattr(settings, "embedding_backend", "auto")
     embed_model = args.embed_model or getattr(settings, "embedding_model", "intfloat/multilingual-e5-small")
     embed_dim = getattr(settings, "embedding_dim", 384)
+    v56_default_dir = settings.data_dir / "graphrag_index_v56"
     v55_default_dir = settings.data_dir / "graphrag_index_v55"
     v54_default_dir = settings.data_dir / "graphrag_index_v54"
-    req_v55 = "v5.5" in str(args.run_id or "").lower() or "v55" in str(args.run_id or "").lower() or str(getattr(args, "schema_version", "") or "") == "wikicrop-v5.5-graphrag"
+    req_v56 = (
+        "v5.6" in str(args.run_id or "").lower()
+        or "v56" in str(args.run_id or "").lower()
+        or str(getattr(args, "schema_version", "") or "") == "wikicrop-v5.6-graphrag"
+    )
+    req_v55 = (
+        "v5.5" in str(args.run_id or "").lower()
+        or "v55" in str(args.run_id or "").lower()
+        or str(getattr(args, "schema_version", "") or "") == "wikicrop-v5.5-graphrag"
+    )
     index_dir = Path(args.index_dir) if getattr(args, "index_dir", None) else (
-        v55_default_dir if (req_v55 or v55_default_dir.exists()) else (v54_default_dir if v54_default_dir.exists() else (settings.data_dir / "graphrag_index"))
+        v56_default_dir if (req_v56 or (not req_v55 and v56_default_dir.exists())) else (
+            v55_default_dir if (req_v55 or v55_default_dir.exists()) else (v54_default_dir if v54_default_dir.exists() else (settings.data_dir / "graphrag_index"))
+        )
     )
 
     cached_by_text_hash: dict[str, list[float]] = {}
@@ -531,14 +543,30 @@ def _compute_bundle_metrics(
 
     from wikicrop_kg.graph.quality_gates import evaluate_bundle_quality_gates
 
+    is_v57_bundle = (
+        getattr(bundle, "schema_version", "") == "wikicrop-v5.7-graphrag"
+        or "v5.7" in str(run_id).lower()
+        or "v57" in str(run_id).lower()
+    )
+    is_v56_bundle = (
+        getattr(bundle, "schema_version", "") == "wikicrop-v5.6-graphrag"
+        or "v5.6" in str(run_id).lower()
+        or "v56" in str(run_id).lower()
+    )
     is_v55_bundle = (
         getattr(bundle, "schema_version", "") == "wikicrop-v5.5-graphrag"
         or "v5.5" in str(run_id).lower()
         or "v55" in str(run_id).lower()
     )
+    waivers_v57 = settings.data_dir / "curation" / "triage_waivers_v57.json"
+    waivers_v56 = settings.data_dir / "curation" / "triage_waivers_v56.json"
     waivers_v55 = settings.data_dir / "curation" / "triage_waivers_v55.json"
     waivers_v54 = settings.data_dir / "curation" / "triage_waivers_v54.json"
-    if is_v55_bundle and waivers_v55.exists():
+    if is_v57_bundle and waivers_v57.exists():
+        waivers_path = waivers_v57
+    elif is_v56_bundle and waivers_v56.exists():
+        waivers_path = waivers_v56
+    elif is_v55_bundle and waivers_v55.exists():
         waivers_path = waivers_v55
     elif waivers_v54.exists():
         waivers_path = waivers_v54
@@ -680,12 +708,25 @@ def _cmd_load_neo4j(args: argparse.Namespace) -> int:
 
 
 def _cmd_ask(args: argparse.Namespace) -> int:
+    from wikicrop_kg.local_ai import LocalGGUFRunner, LocalQueryPlanner, LockedFactRewriter, run_planned_ask
+
+    v57_default_dir = settings.data_dir / "graphrag_index_v57"
+    v56_default_dir = settings.data_dir / "graphrag_index_v56"
+    v55_default_dir = settings.data_dir / "graphrag_index_v55"
+    v54_default_dir = settings.data_dir / "graphrag_index_v54"
+
+    slm_backend = LocalGGUFRunner()
+    planner = LocalQueryPlanner(slm_backend)
+    rewriter = LockedFactRewriter(slm_backend)
+
     if args.source == "local-index":
-        v55_default_dir = settings.data_dir / "graphrag_index_v55"
-        v54_default_dir = settings.data_dir / "graphrag_index_v54"
         index_dir = Path(args.index_dir) if args.index_dir else (
-            v55_default_dir if v55_default_dir.exists() else (
-                v54_default_dir if v54_default_dir.exists() else (settings.data_dir / "graphrag_index")
+            v57_default_dir if v57_default_dir.exists() else (
+                v56_default_dir if v56_default_dir.exists() else (
+                    v55_default_dir if v55_default_dir.exists() else (
+                        v54_default_dir if v54_default_dir.exists() else (settings.data_dir / "graphrag_index")
+                    )
+                )
             )
         )
         try:
@@ -694,24 +735,45 @@ def _cmd_ask(args: argparse.Namespace) -> int:
             print(str(exc), file=sys.stderr)
             return 1
         engine = WikiCropGraphRAG(local_index=idx)
-        res = engine.answer(
+        pipe = run_planned_ask(
             args.query,
-            mode=args.mode,
-            top_k=args.top_k,
+            engine,
+            planner=planner,
+            rewriter=rewriter,
+            requested_mode=args.mode,
+            requested_top_k=args.top_k if args.top_k is not None else 0,
             retrieval_only=args.retrieval_only,
+            include_context=False,
+            rewrite_answer=not args.retrieval_only,
         )
     else:
         loader = Neo4jV51Loader()
         try:
             engine = WikiCropGraphRAG(neo4j_driver=loader.driver, neo4j_database=loader.database)
-            res = engine.answer(
+            pipe = run_planned_ask(
                 args.query,
-                mode=args.mode,
-                top_k=args.top_k,
+                engine,
+                planner=planner,
+                rewriter=rewriter,
+                requested_mode=args.mode,
+                requested_top_k=args.top_k if args.top_k is not None else 0,
                 retrieval_only=args.retrieval_only,
+                include_context=False,
+                rewrite_answer=not args.retrieval_only,
             )
         finally:
             loader.close()
+    res = dict(pipe.raw_response)
+    if not args.retrieval_only:
+        res["deterministic_answer"] = pipe.deterministic_answer
+        res["final_answer"] = pipe.final_answer
+        res["answer"] = pipe.final_answer
+        res["normalized_query"] = pipe.route.normalized_query
+        res["planned_mode"] = pipe.route.mode
+        res["scope_tier"] = pipe.route.scope_tier
+        res["slm_used"] = pipe.route.used_slm or pipe.rewrite.used_slm
+        res["slm_accepted"] = pipe.rewrite.accepted
+        res["slm_fallback_reason"] = pipe.rewrite.fallback_reason or pipe.route.fallback_reason
     print(json.dumps(res, ensure_ascii=False, indent=2))
     return 0
 
@@ -744,9 +806,9 @@ def _add_bundle_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--build-communities", action="store_true", default=True, help="Phân cụm cộng đồng Louvain Tầng 6 (:CongDong) cho Global GraphRAG")
     p.add_argument("--no-communities", dest="build_communities", action="store_false", help="Bỏ qua bước sinh cộng đồng Tầng 6 (:CongDong)")
     p.add_argument("--ai-communities", action="store_true", default=False, help="Dùng LLM + Grounding Critic để tóm tắt các :CongDong (mặc định dùng tóm tắt tất định 0 tốn quota)")
-    p.add_argument("--index-dir", default=None, help="Thư mục lưu GraphRAG Index cục bộ (mặc định ưu tiên data/graphrag_index_v55)")
-    p.add_argument("--run-id", default="wikicrop-run-v5.5")
-    p.add_argument("--schema-version", default=None, help="Phiên bản schema bundle (ví dụ wikicrop-v5.5-graphrag hoặc wikicrop-v5.4-graphrag)")
+    p.add_argument("--index-dir", default=None, help="Thư mục lưu GraphRAG Index cục bộ (mặc định ưu tiên data/graphrag_index_v56)")
+    p.add_argument("--run-id", default="wikicrop-run-v5.6")
+    p.add_argument("--schema-version", default=None, help="Phiên bản schema bundle (ví dụ wikicrop-v5.6-graphrag, wikicrop-v5.5-graphrag hoặc wikicrop-v5.4-graphrag)")
 
 
 def main(argv: list[str] | None = None) -> int:

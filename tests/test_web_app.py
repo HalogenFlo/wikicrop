@@ -529,10 +529,11 @@ def test_frontend_static_routes_served() -> None:
     r_idx = client.get("/")
     assert r_idx.status_code == 200
     assert "Trích xuất từ tài liệu gốc" in r_idx.text
-    assert 'id="topk-select"' in r_idx.text
-    assert 'id="mode-select"' in r_idx.text
-    assert "Cách tìm kiếm:" in r_idx.text
-    assert "Số tài liệu đối chiếu:" in r_idx.text
+    assert 'id="topk-select"' not in r_idx.text
+    assert 'id="mode-select"' not in r_idx.text
+    assert "Cách tìm kiếm:" not in r_idx.text
+    assert "Số tài liệu đối chiếu:" not in r_idx.text
+    assert "AI tự động chuẩn hóa câu hỏi" in r_idx.text
     assert client.get("/static/styles.css").status_code == 200
     r_js = client.get("/static/app.js")
     assert r_js.status_code == 200

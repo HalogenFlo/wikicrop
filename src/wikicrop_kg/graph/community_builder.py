@@ -61,7 +61,10 @@ class CommunityAuditResult(BaseModel):
     missing_highlights: list[str] = Field(default_factory=list)
 
 
-_OCR_0OC_RE = re.compile(r"\b\d*0oC\b", re.IGNORECASE)
+_OCR_0OC_RE = re.compile(
+    r"\b\d+(?:\s*[-–]\s*\d+)?\s*[0oO]\s*[Cc]\b|\b(?:1[4-9]0|[2-4]\d0|[4-9]0)\s*C\b",
+    re.IGNORECASE,
+)
 
 
 def _node_key_field(label: str) -> str:
@@ -136,11 +139,16 @@ def detect_graph_communities(
         if e["rel_type"] == "MO_TA_TRONG" and e["dst_label"] == "TaiLieuNguon":
             u_dom = (e["src_label"], e["src_key"])
             if u_dom in domain_nodes:
-                if int(e["dst_key"]) in quarantined_pids:
+                if int(e["dst_key"]) in quarantined_pids or ep.get("source_quarantined", False):
                     q_only_candidates.add(u_dom)
                 else:
                     non_q_nodes.add(u_dom)
-        elif not ep.get("source_quarantined", False) and ep.get("source_page_id") not in quarantined_pids:
+        elif (
+            not ep.get("source_quarantined", False)
+            and ep.get("source_page_id") not in quarantined_pids
+            and ep.get("provenance") != "taxonomy_backbone"
+            and not ep.get("taxonomy_backbone", False)
+        ):
             u_dom = (e["src_label"], e["src_key"])
             v_dom = (e["dst_label"], e["dst_key"])
             if u_dom in domain_nodes and v_dom[0] not in fact_labels:
@@ -148,6 +156,26 @@ def detect_graph_communities(
             if v_dom in domain_nodes and u_dom[0] not in fact_labels:
                 non_q_nodes.add(v_dom)
     quarantined_only_nodes = q_only_candidates - non_q_nodes
+    # Lan truyền đóng cách ly qua taxonomy_backbone (vd taxon:chi:sinapis chỉ nối crop:mu_tat_trang:sinapis)
+    changed_q = True
+    while changed_q:
+        changed_q = False
+        for e in bundle.edges:
+            ep = e.get("props") or {}
+            if ep.get("source_quarantined", False):
+                continue
+            u_dom = (e["src_label"], e["src_key"])
+            v_dom = (e["dst_label"], e["dst_key"])
+            if (
+                u_dom in quarantined_only_nodes
+                and v_dom in domain_nodes
+                and v_dom not in non_q_nodes
+                and v_dom not in quarantined_only_nodes
+                and v_dom[0] == "PhanLoaiSinhHoc"
+                and v_dom[1] != "taxon:plantae"
+            ):
+                quarantined_only_nodes.add(v_dom)
+                changed_q = True
 
     graph = nx.Graph()
     for nk in domain_nodes:
@@ -192,13 +220,13 @@ def detect_graph_communities(
             continue
         if u in domain_nodes and v in domain_nodes:
             if e["rel_type"] in {"BAO_GOM", "THUOC_PHAN_LOAI"}:
-                w = 3.0
-            elif ep.get("method") == "inferred_page_context" or ep.get("evidence_type") == "page_context_bridge":
-                w = 0.1
+                w = 4.5
+            elif ep.get("method") == "inferred_page_context" or ep.get("provenance") == "page_context_bridge":
+                w = 0.05
             elif u in generic_hubs or v in generic_hubs:
-                w = 0.15
+                w = 0.1
             elif u[0] == "DiaDanh" or v[0] == "DiaDanh":
-                w = 0.35
+                w = 0.25
             else:
                 w = 1.5
             prev = graph[u][v]["weight"] if graph.has_edge(u, v) else 0.0
@@ -305,7 +333,8 @@ def detect_graph_communities(
                 if u_in or v_in:
                     score_dir = 3 if (u_in and v_in) else 1
                     rel_txt = f"{domain_nodes[u_node]['ten']} -[{rtype}]-> {domain_nodes[v_node]['ten']}"
-                    direct_ranked.append((score_dir, rel_txt))
+                    if not _OCR_0OC_RE.search(rel_txt):
+                        direct_ranked.append((score_dir, rel_txt))
 
             combined_ranked = [*fact_ranked, *direct_ranked]
             combined_ranked.sort(key=lambda item: (-item[0], item[1]))

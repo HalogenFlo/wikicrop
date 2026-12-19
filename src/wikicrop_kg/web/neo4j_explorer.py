@@ -7,6 +7,7 @@ from typing import Any
 
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
+from wikicrop_kg.verify.pesticide_safety_gate import format_banned_bvtv_warning
 
 _LUCENE_ESCAPE_RE = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
 _INTERNAL_REL_TYPES = frozenset({
@@ -61,12 +62,17 @@ def format_fact_summary(fact: dict[str, Any]) -> str:
             parts.append(dosage)
         if timing:
             parts.append(f"({timing})")
+        warn = format_banned_bvtv_warning(fact)
+        if warn:
+            parts.append(warn)
         return " ".join(p for p in parts if p).strip()
     if ftype == "BuocCanhTac":
         summ = str(fact.get("summary") or "").strip()
         avoid = ", ".join(str(x) for x in (fact.get("avoid_materials") or []) if x)
         extra = f" (tránh: {avoid})" if avoid else ""
-        return f"{subj} — {summ}{extra}".strip(" —")
+        warn = format_banned_bvtv_warning(fact)
+        warn_txt = f" {warn}" if warn else ""
+        return f"{subj} — {summ}{extra}{warn_txt}".strip(" —")
     return str(fact.get("summary") or fact.get("trait_name") or fact.get("fact_id") or "").strip()
 
 
@@ -539,6 +545,8 @@ class Neo4jExplorer:
                        collect(DISTINCT m.ten) AS materials,
                        coalesce(p.dosage_text, '') AS dosage_text,
                        coalesce(p.timing_text, '') AS timing_text,
+                       coalesce(p.regulatory_status, 'standard') AS regulatory_status,
+                       coalesce(p.banned_materials, []) AS banned_materials,
                        collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}) AS evidence
                 LIMIT 15
                 """,
@@ -557,6 +565,8 @@ class Neo4jExplorer:
                        n.ten AS subject_name,
                        coalesce(s.summary, '') AS summary,
                        collect(DISTINCT am.ten) AS avoid_materials,
+                       coalesce(s.regulatory_status, 'standard') AS regulatory_status,
+                       coalesce(s.banned_materials, []) AS banned_materials,
                        collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}) AS evidence
                 LIMIT 15
                 """,

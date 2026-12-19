@@ -7,6 +7,7 @@ import re
 from wikicrop_kg.core.json_utils import norm_vi_key
 
 _TRAIT_FAMILY_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("thoi_vu_thang", re.compile(r"\b(?:tháng thu hoạch|tháng gieo|tháng trồng|mùa thu hoạch theo tháng)\b")),
     ("nang_suat", re.compile(r"\b(?:năng suất|sản lượng|thực thu|hệ số nhân)\b")),
     ("thoi_gian_sinh_truong", re.compile(r"\b(?:thời gian|tgst|chu kỳ|tuổi thọ|tuổi cây|tuổi trái|độ tuổi thu hoạch|ngày thu hoạch|thời điểm|lứa|vòng đời|độ bền(?!\s*gel)|số lần thu hoạch|số mùa trái|số thế hệ|số đợt)\b")),
     ("khoi_luong", re.compile(r"\b(?:khối lượng|trọng lượng|p1000|1000 hạt|100 hạt|100 quả|cỡ hạt)\b")),
@@ -34,10 +35,14 @@ _UNIT_FALLBACKS: dict[str, str] = {
     "tấn/ha/năm": "nang_suat",
     "kg/cây": "nang_suat",
     "kg/cây/năm": "nang_suat",
+    "kg/ha": "mat_do_khoang_cach",
     "quả/cây": "kha_nang_sinh_san_ra_hoa",
     "quả/cây/năm": "kha_nang_sinh_san_ra_hoa",
     "ngày": "thoi_gian_sinh_truong",
+    "calendar_month": "thoi_vu_thang",
+    "hours": "thoi_gian_gio",
     "cm": "kich_thuoc_hinh_thai",
+    "cm2": "kich_thuoc_hinh_thai",
     "g": "khoi_luong",
     "kg": "khoi_luong",
     "g/100 hạt": "khoi_luong",
@@ -46,8 +51,10 @@ _UNIT_FALLBACKS: dict[str, str] = {
     "hạt/kg": "khoi_luong",
     "cây/ha": "mat_do_khoang_cach",
     "°c": "nhiet_do",
+    "mm": "do_am_luong_mua",
     "mm/năm": "do_am_luong_mua",
     "ph": "dat_ph_do_man",
+    "‰": "dat_ph_do_man",
     "°brix": "ham_luong_dinh_duong",
     "mg/100g": "ham_luong_dinh_duong",
     "mg/kg": "ham_luong_dinh_duong",
@@ -57,12 +64,21 @@ _UNIT_FALLBACKS: dict[str, str] = {
 
 
 def assign_trait_family(trait_name: str, canonical_unit: str = "") -> str:
-    """Ánh xạ tên tính trạng chi tiết (và đơn vị chuẩn nếu có) sang 1 họ tính trạng thống nhất."""
+    """Ánh xạ tên tính trạng chi tiết (và đơn vị chuẩn nếu có) sang 1 họ tính trạng thống nhất, tôn trọng tương thích đơn vị."""
     nk = norm_vi_key(trait_name)
+    u_nk = norm_vi_key(canonical_unit)
+    # Tách rõ trường hợp tính trạng năng suất/tăng trưởng đo bằng % (so sánh tương đối) khỏi năng suất tấn/ha
+    if u_nk == "%" and re.search(r"\b(?:năng suất|sản lượng|tăng|giảm)\b", nk):
+        return "ty_le_thanh_phan"
+    if u_nk == "calendar_month":
+        return "thoi_vu_thang"
+    if u_nk in {"‰", "ppt"} and re.search(r"\b(?:mặn|muối|nước)\b", nk):
+        return "dat_ph_do_man"
+    if u_nk == "mm" and "lượng mưa" in nk:
+        return "do_am_luong_mua"
     for fam, pat in _TRAIT_FAMILY_RULES:
         if pat.search(nk):
             return fam
-    u_nk = norm_vi_key(canonical_unit)
     if u_nk in _UNIT_FALLBACKS:
         return _UNIT_FALLBACKS[u_nk]
     return "khac"

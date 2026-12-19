@@ -20,6 +20,13 @@ from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
 from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
 from wikicrop_kg.graph.neo4j_loader import Neo4jV51Loader
 from wikicrop_kg.graph.synthesizer import build_web_synthesizer
+from wikicrop_kg.local_ai import (
+    LocalGGUFRunner,
+    LocalQueryPlanner,
+    LockedFactRewriter,
+    run_planned_ask,
+)
+from wikicrop_kg.verify.pesticide_safety_gate import format_banned_bvtv_warning
 from wikicrop_kg.web.answer_formatter import (
     _TAXONOMY_ONLY_HINTS,
     detect_variety_recommendation_traits,
@@ -146,17 +153,31 @@ def create_app(
     *,
     neo4j_driver: Any = None,
     neo4j_database: str | None = None,
+    local_ai_backend: Any = None,
 ) -> FastAPI:
-    """Khởi tạo ứng dụng FastAPI gắn WikiCropGraphRAG và Neo4jExplorer."""
+    """Khởi tạo ứng dụng FastAPI gắn WikiCropGraphRAG, Neo4jExplorer và AI Local GGUF tùy chọn."""
+
+    def _init_local_ai_components() -> tuple[Any, LocalQueryPlanner, LockedFactRewriter]:
+        backend = local_ai_backend if local_ai_backend is not None else LocalGGUFRunner()
+        return backend, LocalQueryPlanner(backend), LockedFactRewriter(backend)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         owned_loader: Neo4jV51Loader | None = None
+        slm_backend, slm_planner, slm_rewriter = _init_local_ai_components()
+        app.state.local_ai_backend = slm_backend
+        app.state.local_planner = slm_planner
+        app.state.local_rewriter = slm_rewriter
         if engine is not None and explorer is not None:
             app.state.engine = engine
             app.state.explorer = explorer
             app.state.init_error = None
-            yield
+            try:
+                yield
+            finally:
+                close_fn = getattr(slm_backend, "close", None)
+                if callable(close_fn):
+                    close_fn()
             return
 
         active_driver = neo4j_driver
@@ -192,6 +213,10 @@ def create_app(
         finally:
             if owned_loader is not None:
                 owned_loader.close()
+            slm_b = getattr(app.state, "local_ai_backend", None)
+            close_fn = getattr(slm_b, "close", None)
+            if callable(close_fn):
+                close_fn()
 
     app = FastAPI(
         title="WikiCrop-KG Web Q&A",
@@ -204,6 +229,10 @@ def create_app(
     if explorer is not None:
         app.state.explorer = explorer
     app.state.init_error = None
+    _slm_b, _slm_p, _slm_r = _init_local_ai_components()
+    app.state.local_ai_backend = _slm_b
+    app.state.local_planner = _slm_p
+    app.state.local_rewriter = _slm_r
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     @app.get("/", include_in_schema=False)
@@ -217,6 +246,8 @@ def create_app(
         eng = getattr(app.state, "engine", None)
         info["synthesizer"] = getattr(getattr(eng, "transport", None), "model_name", None)
         info["embedding_backend"] = getattr(eng, "_backend_name", None) or (info.get("run_info") or {}).get("embedding_backend")
+        slm_backend = getattr(app.state, "local_ai_backend", None)
+        info["local_ai"] = slm_backend.status() if slm_backend is not None else {"enabled": False, "available": False, "fallback_reason": "not_configured"}
         if getattr(app.state, "init_error", None) and not info.get("error"):
             info["error"] = app.state.init_error
         return info
@@ -231,12 +262,23 @@ def create_app(
         if eng is None:
             detail = getattr(app.state, "init_error", None) or "Chưa kết nối được cơ sở dữ liệu Neo4j."
             raise HTTPException(status_code=503, detail=detail)
-        retrieval_top_k, max_excerpts = _resolve_retrieval_budget(req.query, req.mode, req.top_k)
+        exp: Neo4jExplorer = app.state.explorer
+        slm_planner: LocalQueryPlanner = getattr(app.state, "local_planner", LocalQueryPlanner(None))
+        slm_rewriter: LockedFactRewriter = getattr(app.state, "local_rewriter", LockedFactRewriter(None))
+
+        # Cổng 1: kiểm tra ngoài phạm vi trên câu gốc trước khi gọi AI local
         oos_reason = _check_out_of_scope_query(req.query)
         if oos_reason:
+            fallback_k, _ = _resolve_retrieval_budget(req.query, req.mode, req.top_k)
             return {
                 "query": req.query,
+                "normalized_query": req.query,
                 "mode_used": req.mode,
+                "planned_mode": req.mode,
+                "scope_tier": "narrow",
+                "slm_used": False,
+                "slm_accepted": False,
+                "slm_fallback_reason": "out_of_scope_raw",
                 "answer": oos_reason,
                 "summary_paragraphs": [oos_reason],
                 "key_specs": [],
@@ -245,7 +287,7 @@ def create_app(
                 "citations": [],
                 "source_excerpts": [],
                 "total_excerpts": 0,
-                "effective_top_k": retrieval_top_k,
+                "effective_top_k": fallback_k,
                 "entities": [],
                 "facts": [],
                 "relationships": [],
@@ -254,18 +296,98 @@ def create_app(
                 "communities_used": [],
             }
 
-        exp: Neo4jExplorer = app.state.explorer
-        mentioned_entities = _call_with_neo4j_retry(lambda: exp.find_query_entities(req.query, limit=6))
-        engine_mode = "hybrid" if (req.mode in {"auto", "global"} and mentioned_entities) else req.mode
+        # Chuẩn hóa & định tuyến tự động qua AI local (tự fallback tất định nếu thiếu/lỗi)
+        pre_route = slm_planner.plan(req.query) if (req.mode == "auto" and req.top_k == 0) else None
+        if pre_route is not None:
+            effective_query = pre_route.normalized_query or req.query
+            # Cổng 2: kiểm tra ngoài phạm vi trên câu đã chuẩn hóa (F-49)
+            oos_norm = _check_out_of_scope_query(effective_query) if effective_query != req.query else None
+            if oos_norm:
+                return {
+                    "query": req.query,
+                    "normalized_query": effective_query,
+                    "mode_used": pre_route.mode,
+                    "planned_mode": pre_route.mode,
+                    "scope_tier": pre_route.scope_tier,
+                    "slm_used": pre_route.used_slm,
+                    "slm_accepted": False,
+                    "slm_fallback_reason": "out_of_scope_norm",
+                    "answer": oos_norm,
+                    "summary_paragraphs": [oos_norm],
+                    "key_specs": [],
+                    "answer_points": [oos_norm],
+                    "refused": True,
+                    "citations": [],
+                    "source_excerpts": [],
+                    "total_excerpts": 0,
+                    "effective_top_k": pre_route.top_k,
+                    "entities": [],
+                    "facts": [],
+                    "relationships": [],
+                    "communities": [],
+                    "entities_used": [],
+                    "communities_used": [],
+                }
+            retrieval_top_k = pre_route.top_k
+            max_excerpts = pre_route.max_excerpts
+            planned_mode = pre_route.mode
+            scope_tier = pre_route.scope_tier
+            planner_used_slm = pre_route.used_slm
+            planner_fallback_reason = pre_route.fallback_reason
+        else:
+            effective_query = req.query
+            retrieval_top_k, max_excerpts = _resolve_retrieval_budget(req.query, req.mode, req.top_k)
+            planned_mode = req.mode
+            scope_tier = "broad" if retrieval_top_k >= 16 else "balanced"
+            planner_used_slm = False
+            planner_fallback_reason = "explicit_override"
+
+        # Union thực thể giữa câu gốc & câu chuẩn hóa (F-53)
+        mentioned_raw = _call_with_neo4j_retry(lambda: exp.find_query_entities(req.query, limit=6))
+        if effective_query != req.query:
+            mentioned_norm = _call_with_neo4j_retry(lambda: exp.find_query_entities(effective_query, limit=6))
+            seen_m = {str(e.get("entity_key") or "") for e in mentioned_raw if e.get("entity_key")}
+            mentioned_entities = [
+                *mentioned_raw,
+                *(e for e in mentioned_norm if str(e.get("entity_key") or "") not in seen_m),
+            ][:8]
+        else:
+            mentioned_entities = mentioned_raw
+
+        engine_mode = (
+            "hybrid"
+            if (planned_mode in {"auto", "global"} and mentioned_entities and req.mode in {"auto", "global"})
+            else (req.mode if req.mode != "auto" else planned_mode)
+        )
         try:
-            res = _call_with_neo4j_retry(
-                lambda: eng.answer(
+            pipe = _call_with_neo4j_retry(
+                lambda: run_planned_ask(
                     req.query,
-                    mode=engine_mode,
-                    top_k=retrieval_top_k,
+                    eng,
+                    planner=LocalQueryPlanner(None),  # Đã định tuyến ở trên để tránh gọi SLM 2 lần
+                    rewriter=None,
+                    requested_mode=engine_mode,
+                    requested_top_k=retrieval_top_k,
                     include_context=True,
+                    rewrite_answer=False,
                 )
             )
+            res = pipe.raw_response
+            # Kiểm tra thêm bẫy sai tiền đề trên câu chuẩn hóa nếu khác câu gốc
+            if (
+                not res.get("refused")
+                and effective_query != req.query
+                and hasattr(eng, "_has_agronomic_false_premise")
+                and eng._has_agronomic_false_premise(effective_query, res.get("context") or {})
+            ):
+                res = {
+                    **res,
+                    "answer": "Không tìm thấy dữ kiện có căn cứ trong WikiCrop-KG để trả lời câu hỏi này.",
+                    "refused": True,
+                    "citations": [],
+                    "entities_used": [],
+                    "communities_used": [],
+                }
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"Lỗi truy vấn Neo4j/GraphRAG: {exc}") from exc
 
@@ -275,7 +397,13 @@ def create_app(
         if refused:
             return {
                 "query": req.query,
-                "mode_used": res.get("mode_used", req.mode),
+                "normalized_query": effective_query,
+                "mode_used": res.get("mode_used", planned_mode),
+                "planned_mode": planned_mode,
+                "scope_tier": scope_tier,
+                "slm_used": planner_used_slm,
+                "slm_accepted": False,
+                "slm_fallback_reason": "refused",
                 "answer": answer_text,
                 "summary_paragraphs": [answer_text] if answer_text else [],
                 "key_specs": [],
@@ -304,6 +432,8 @@ def create_app(
                     "fact_id": f.get("fact_id"),
                     "fact_type": f.get("fact_type"),
                     "subject_name": f.get("subject_name") or "",
+                    "regulatory_status": f.get("regulatory_status", "standard"),
+                    "banned_materials": f.get("banned_materials") or [],
                     "formatted": fmt,
                     "evidence": f.get("evidence") or [],
                 }
@@ -486,12 +616,42 @@ def create_app(
                     limit=global_limit,
                 )
             )
-        excerpts = filter_excerpts_by_plant_scope(req.query, excerpts, entities, relationships)
+        excerpts = filter_excerpts_by_plant_scope(effective_query, excerpts, entities, relationships)
+
+        # Biên tập lại `summary_paragraphs` bằng AI Local (nếu có), bảo toàn 100% số liệu/đơn vị/cảnh báo BVTV cấm
+        banned_warns = list(dict.fromkeys(w for f in safe_facts if (w := format_banned_bvtv_warning(f))))
+        det_summary = list(formatted_web["summary_paragraphs"])
+        final_summary = det_summary
+        rw_used = False
+        rw_accepted = False
+        rw_reason = planner_fallback_reason
+        if det_summary and slm_rewriter.backend is not None and slm_rewriter.backend.is_available():
+            locked_prose = " ".join(det_summary)
+            req_ents = [str(e.get("ten") or "") for e in entities if e.get("ten")][:4]
+            rw = slm_rewriter.rewrite(
+                locked_prose,
+                query=effective_query,
+                required_entities=req_ents,
+                extra_warnings=banned_warns,
+                separator="\n",
+            )
+            rw_used = rw.used_slm
+            rw_accepted = rw.accepted
+            rw_reason = rw.fallback_reason or planner_fallback_reason
+            if rw.accepted and rw.text:
+                final_summary = [rw.text]
+
         return {
             "query": req.query,
-            "mode_used": res.get("mode_used", req.mode),
+            "normalized_query": effective_query,
+            "mode_used": res.get("mode_used", planned_mode),
+            "planned_mode": planned_mode,
+            "scope_tier": scope_tier,
+            "slm_used": planner_used_slm or rw_used,
+            "slm_accepted": rw_accepted,
+            "slm_fallback_reason": rw_reason,
             "answer": answer_text,
-            "summary_paragraphs": formatted_web["summary_paragraphs"],
+            "summary_paragraphs": final_summary,
             "key_specs": formatted_web["key_specs"],
             "answer_points": formatted_web["answer_points"],
             "refused": False,

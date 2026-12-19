@@ -1,0 +1,392 @@
+"""Kiểm thử TDD cho module AI Local (SLM GGUF), khóa bảo toàn sự thật và Fallback 3 tầng."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from wikicrop_kg.local_ai import (
+    LocalGGUFRunner,
+    LocalQueryPlanner,
+    LockedFactRewriter,
+    detect_model_family,
+    preserve_query_anchors,
+    run_planned_ask,
+    split_banned_warnings,
+    strip_thinking_tags,
+    verify_gguf_file,
+    verify_rewrite_fidelity,
+)
+from wikicrop_kg.web.app import create_app
+from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+
+class _MockSLMBackend:
+    """Backend giả lập để kiểm chứng logic định tuyến, viết lại và hậu kiểm."""
+
+    def __init__(self, responses: list[tuple[str | None, str, float]] | None = None, *, available: bool = True) -> None:
+        self.model_name = "mock-slm-1.5b"
+        self._available = available
+        self._responses = list(responses or [])
+        self.calls: list[dict[str, Any]] = []
+
+    def is_available(self) -> bool:
+        return self._available
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "enabled": True,
+            "available": self._available,
+            "loaded": self._available,
+            "model_name": self.model_name if self._available else None,
+            "fallback_reason": "" if self._available else "mock_unavailable",
+        }
+
+    def generate(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: int = 256,
+        temperature: float = 0.0,
+        json_mode: bool = False,
+        timeout_s: float | None = None,
+    ) -> tuple[str | None, str, float]:
+        self.calls.append({"system": system_prompt, "user": user_prompt, "json_mode": json_mode})
+        if self._responses:
+            return self._responses.pop(0)
+        return None, "empty", 0.0
+
+
+def test_fidelity_verifier_accepts_faithful_vietnamese_rewrite() -> None:
+    src = (
+        "Giống lúa ST25 cho năng suất 6,5 - 7,0 tấn/ha ở vụ Đông Xuân | "
+        "Thời gian sinh trưởng 95-105 ngày | Chống chịu khá bệnh đạo ôn."
+    )
+    cand = (
+        "Giống lúa ST25 đạt năng suất khoảng 6.5 đến 7.0 tấn/ha trong vụ Đông Xuân, "
+        "có thời gian sinh trưởng 95-105 ngày và chống chịu khá với bệnh đạo ôn."
+    )
+    chk = verify_rewrite_fidelity(src, cand, required_entities=["ST25", "Đạo ôn"])
+    assert chk.ok, chk.reasons
+
+
+def test_fidelity_verifier_rejects_modified_numbers_units_and_polarity() -> None:
+    # 1. Thêm số đếm ý ("Có 3 ý chính") -> FAIL
+    r1 = verify_rewrite_fidelity(
+        "Lúa ST25 đạt năng suất 6,5 - 7,0 tấn/ha.",
+        "Có 3 ý chính: lúa ST25 đạt năng suất 6,5 - 7,0 tấn/ha.",
+    )
+    assert not r1.ok and any("extra_numbers" in x for x in r1.reasons)
+
+    # 2. Làm tròn mất chữ số thập phân có nghĩa ("7,0" -> "7") -> FAIL
+    r2 = verify_rewrite_fidelity(
+        "Năng suất đạt 6,5 - 7,0 tấn/ha.",
+        "Năng suất đạt 6,5 - 7 tấn/ha.",
+    )
+    assert not r2.ok and any("decimal_precision_changed" in x for x in r2.reasons)
+
+    # 3. Đổi đơn vị độ mặn `‰` sang `%` -> FAIL (F-47)
+    r3 = verify_rewrite_fidelity(
+        "Lúa OM2517 chịu mặn mức 3-4‰.",
+        "Lúa OM2517 chịu mặn mức 3-4%.",
+    )
+    assert not r3.ok and any("units" in x for x in r3.reasons)
+
+    # 4. Đảo cực / làm rơi từ phủ định `không` hoặc `nhiễm` -> `kháng` -> FAIL (F-57)
+    r4 = verify_rewrite_fidelity(
+        "Giống X không thích hợp vụ đông và dễ nhiễm rầy nâu.",
+        "Giống X thích hợp vụ đông và kháng rầy nâu.",
+    )
+    assert not r4.ok and any("polarity" in x for x in r4.reasons)
+
+    # 5. Làm rơi mã thuốc BVTV -> FAIL
+    r5 = verify_rewrite_fidelity(
+        "Phòng trừ bằng Beam 75WP theo khuyến cáo.",
+        "Phòng trừ bằng thuốc đặc trị theo khuyến cáo.",
+    )
+    assert not r5.ok and any("missing_codes" in x for x in r5.reasons)
+
+
+def test_rewriter_preserves_banned_bvtv_warning_verbatim_and_falls_back_on_reject() -> None:
+    src = (
+        "Phòng trừ bằng hoạt chất Carbendazim 50SC | "
+        "Lưu ý pháp lý: Hoạt chất Carbendazim đã bị cấm hoặc rút khỏi danh mục thuốc BVTV được phép sử dụng tại Việt Nam."
+    )
+    body, warns = split_banned_warnings(src)
+    assert "Carbendazim" in body
+    assert len(warns) == 1 and "cấm hoặc rút khỏi danh mục" in warns[0]
+
+    # Trường hợp SLM viết lại đúng -> giữ cảnh báo nguyên văn ở cuối
+    good_backend = _MockSLMBackend([("Phòng trừ bằng hoạt chất Carbendazim 50SC theo tài liệu.", "ok", 120.0)])
+    rw_ok = LockedFactRewriter(good_backend).rewrite(src, query="Phòng trừ bệnh?")
+    assert rw_ok.accepted is True
+    assert "cấm hoặc rút khỏi danh mục" in rw_ok.text
+
+    # Trường hợp SLM sửa láo (50SC -> 25SC) -> fallback nguyên văn bản gốc
+    bad_backend = _MockSLMBackend([("Phòng trừ bằng hoạt chất Carbendazim 25SC.", "ok", 120.0)])
+    rw_fail = LockedFactRewriter(bad_backend).rewrite(src, query="Phòng trừ bệnh?")
+    assert rw_fail.accepted is False
+    assert rw_fail.fallback_reason == "fidelity_rejected"
+    assert "Carbendazim 50SC" in rw_fail.text
+
+
+def test_planner_anchor_union_and_dual_gate_refusal() -> None:
+    assert "ĐTDH.02" in preserve_query_anchors(
+        'don vi chon tao cua "ĐTDH.02" nam 2015',
+        "Đơn vị chọn tạo của giống đậu tương là gì?",
+    )
+    assert "2015" in preserve_query_anchors(
+        'don vi chon tao cua "ĐTDH.02" nam 2015',
+        "Đơn vị chọn tạo của giống đậu tương là gì?",
+    )
+    assert "Bưởi Phúc Trạch" in preserve_query_anchors(
+        "Giống Bưởi Phúc Trạch có xuất xứ ở đâu?",
+        "giống bưởi phúc trạch có xuất xứ ở đâu?",
+    )
+
+    mock_json = json.dumps({
+        "normalized_query": "Tổng hợp các nhóm cây trồng chính trong WikiCrop",
+        "mode": "global",
+        "scope_tier": "narrow",  # cố tình chọn narrow cho câu global -> phải nâng lên broad
+    }, ensure_ascii=False)
+    planner = LocalQueryPlanner(_MockSLMBackend([(mock_json, "ok", 85.0)]))
+    route = planner.plan("tong hop cac nhom cay trong chinh trong wikicrop")
+    assert route.used_slm is True
+    assert route.mode == "global"
+    assert route.scope_tier == "broad"
+    assert route.top_k >= 16
+
+    # Cổng ngoài phạm vi phải chặn câu gốc dù SLM cố gắng biến đổi câu hỏi (F-49)
+    class _DummyEngine:
+        def answer(self, *_a: Any, **_kw: Any) -> dict[str, Any]:
+            raise AssertionError("Không được gọi engine cho câu ngoài phạm vi")
+
+    res = run_planned_ask(
+        "Giá bán sầu riêng hôm nay bao nhiêu tiền 1 kg?",
+        _DummyEngine(),
+        planner=LocalQueryPlanner(_MockSLMBackend([(
+            json.dumps({"normalized_query": "Đặc điểm sầu riêng", "mode": "local", "scope_tier": "narrow"}),
+            "ok",
+            50.0,
+        )])),
+        out_of_scope_checker=lambda q: "ngoài phạm vi" if "giá bán" in q.lower() else None,
+    )
+    assert res.raw_response["refused"] is True
+
+
+def test_gguf_runner_security_gate_qwen3_strip_and_fallback(tmp_path: Path) -> None:
+    assert detect_model_family("qwen3-1.7b-wikicrop-q4_k_m.gguf") == "qwen3"
+    assert strip_thinking_tags("<think>suy nghi noi bo</think>\nKết quả cuối.") == "Kết quả cuối."
+    assert strip_thinking_tags("<think>bi cat ngang khong co the dong") == ""
+
+    fake_bad = tmp_path / "bad.gguf"
+    fake_bad.write_bytes(b"NOTGGUF" + b"0" * (2 * 1024 * 1024))
+    ok, reason = verify_gguf_file(fake_bad)
+    assert not ok and reason == "invalid_gguf_magic"
+
+    # Thiếu file -> fallback tất định, không raise
+    runner = LocalGGUFRunner(tmp_path / "missing.gguf", enabled=True)
+    assert runner.is_available() is False
+    out, st, _ms = runner.generate("sys", "usr")
+    assert out is None and st == "missing_gguf_file"
+
+    # Kiểm tra non-blocking lock fallback khi request trước đang giữ lock (F-56)
+    runner_busy = LocalGGUFRunner(tmp_path / "missing.gguf", enabled=True, lock_wait_s=0.05)
+    runner_busy._llm = object()  # giả lập đã nạp xong để test đường lock
+    runner_busy._lock.acquire()
+    try:
+        t0 = time.perf_counter()
+        out_b, st_b, _ = runner_busy.generate("sys", "usr")
+        elapsed = time.perf_counter() - t0
+    finally:
+        runner_busy._lock.release()
+    assert out_b is None and st_b == "busy_lock_fallback"
+    assert elapsed < 0.5
+
+    # Thread safety smoke check
+    assert threading.active_count() >= 1
+
+
+def test_web_app_works_with_slm_unavailable_fallback_and_auto_routing() -> None:
+    import sys
+    from pathlib import Path as _Path
+
+    _tests_dir = str(_Path(__file__).resolve().parent)
+    if _tests_dir not in sys.path:
+        sys.path.insert(0, _tests_dir)
+    from test_web_app import _FakeDriver, _FakeEngine, _sample_driver_runner
+
+    eng = _FakeEngine(response={
+        "mode_used": "local",
+        "answer": "Giống lúa ST25 cho năng suất đạt 6,5 - 7,0 tấn/ha ở vụ Đông Xuân.",
+        "refused": False,
+        "citations": [{"source_id": "page:10:0001", "page_title": "Lúa ST25", "quote": "năng suất đạt 6,5 - 7,0 tấn/ha"}],
+        "entities_used": ["Lúa ST25"],
+        "communities_used": [],
+        "context": {
+            "entities": [{"entity_key": "variety:lua:st25", "label": "GiongCay", "ten": "Lúa ST25"}],
+            "facts": [],
+            "relationships": [],
+            "text_units": [{"unit_id": "page:10:0001", "page_title": "Lúa ST25", "clean_text": "Giống lúa ST25 cho năng suất đạt 6,5 - 7,0 tấn/ha ở vụ Đông Xuân."}],
+            "communities": [],
+        },
+    })
+    unavailable_slm = _MockSLMBackend(available=False)
+    app = create_app(
+        engine=eng,
+        explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "testdb"),
+        local_ai_backend=unavailable_slm,
+    )
+    client = TestClient(app)
+
+    r_health = client.get("/api/health")
+    assert r_health.status_code == 200
+    assert r_health.json()["local_ai"]["available"] is False
+
+    # Gửi chỉ {query} (không có mode/top_k như UI mới)
+    r_ask = client.post("/api/ask", json={"query": "Năng suất lúa ST25 bao nhiêu?"})
+    assert r_ask.status_code == 200
+    data = r_ask.json()
+    assert data["refused"] is False
+    assert data["slm_used"] is False
+    assert data["effective_top_k"] >= 6
+    assert "6,5 - 7,0 tấn/ha" in data["answer"]
+
+
+def test_llama_server_http_path_and_cleanup() -> None:
+    import json as _json
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    captured_auth: list[str] = []
+
+    class _MockLlamaHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def do_POST(self) -> None:
+            if self.path != "/completion":
+                self.send_response(404)
+                self.end_headers()
+                return
+            captured_auth.append(self.headers.get("Authorization", ""))
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            body = _json.dumps({"content": "<think>hidden</think>ST25 đạt 6,5 tấn/ha."}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = HTTPServer(("127.0.0.1", 0), _MockLlamaHandler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        class _DummyProc:
+            def poll(self) -> int | None:
+                return None
+
+            def terminate(self) -> None:
+                return
+
+            def wait(self, timeout: float = 1.0) -> int:
+                return 0
+
+        r = LocalGGUFRunner("qwen3-1.7b-test.gguf", enabled=True)
+        r._server_proc = _DummyProc()  # type: ignore[assignment]
+        r._server_url = f"http://127.0.0.1:{port}"
+        r._server_api_key = "ephemeral-test-key"
+        r._backend_kind = "llama_server"
+
+        assert r.is_available() is True
+        assert r.status()["backend"] == "llama_server"
+        out, st, _ms = r.generate("sys", "usr", json_mode=False, timeout_s=5.0)
+        assert st == "ok"
+        assert out == "ST25 đạt 6,5 tấn/ha."
+        assert captured_auth == ["Bearer ephemeral-test-key"]
+        r.close()
+        assert r._server_proc is None
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_lead_clause_budget_and_duplicate_number_dedup() -> None:
+    from wikicrop_kg.local_ai.planner import restore_kg_entities_from_raw
+
+    # 0. Khôi phục tên thực thể KG chính xác khi câu gốc gõ không dấu (chặn SLM bịa tên như `Bụi Lúa Vạn`)
+    guard_map = {"buoi luan van": "Bưởi Luận Văn", "dau tuong dt22": "Đậu tương ĐT22"}
+    fixed_q = restore_kg_entities_from_raw(
+        've phan loai thuc vat hoc "buoi luan van" thuoc ho nao',
+        'Về phân loại thực vật học, "Bụi Lúa Vạn" thuộc họ nào?',
+        guard_map,
+    )
+    assert "Bưởi Luận Văn" in fixed_q and "Bụi Lúa Vạn" not in fixed_q
+    partial_q = restore_kg_entities_from_raw(
+        "ve phan loai buoi luan van thuoc ho nao",
+        "Về phân loại, Bưởi luan van thuộc họ nào?",
+        guard_map,
+    )
+    assert "Bưởi Luận Văn" in partial_q and "luan van" not in partial_q.lower()
+
+    # 1. Cho phép gộp số trùng giữa 2 mệnh đề nhưng vẫn bảo toàn độ chính xác thập phân
+    chk_dup = verify_rewrite_fidelity(
+        "Năng suất 6,5 tấn/ha | Đạt 6,5 tấn/ha.",
+        "Giống đạt năng suất 6,5 tấn/ha.",
+    )
+    assert chk_dup.ok, chk_dup.reasons
+
+    # 2. Đầu vào > 1.000 ký tự chỉ gửi tối đa 2 chunk (<= 380 ký tự/chunk, KHÔNG kèm `Câu hỏi:`) sang SLM
+    head_1 = "Giống lúa ST25 đạt năng suất 6,5-7,0 tấn/ha ở vụ Đông Xuân trên vùng đất phù sa đồng bằng sông Cửu Long"
+    head_2 = "Thời gian sinh trưởng từ 95-105 ngày, chống chịu khá tốt với bệnh đạo ôn lá và rầy nâu hại lúa trong mùa mưa"
+    tail_clauses = [(f"Chi tiết bổ sung số {i}: " + ("nội dung kỹ thuật canh tác dài " * 6)).strip() for i in range(1, 8)]
+    long_src = " | ".join([head_1, head_2, *tail_clauses])
+    assert len(long_src) > 1000
+
+    mock = _MockSLMBackend([
+        (
+            (
+                "Giống lúa ST25 đạt năng suất 6,5-7,0 tấn/ha ở vụ Đông Xuân trên vùng đất phù sa đồng bằng sông Cửu Long, "
+                "có thời gian sinh trưởng từ 95-105 ngày và chống chịu khá tốt với bệnh đạo ôn lá và rầy nâu hại lúa trong mùa mưa."
+            ),
+            "ok",
+            50.0,
+        ),
+        (
+            tail_clauses[0],
+            "ok",
+            50.0,
+        ),
+    ])
+    rw = LockedFactRewriter(mock).rewrite(long_src, query="Thông số lúa ST25?", separator=" | ")
+    assert rw.accepted is True
+    assert 1 <= len(mock.calls) <= 2
+    assert "Câu hỏi:" not in mock.calls[0]["user"]
+    sent_payload = mock.calls[0]["user"].split("Dữ kiện đã khóa:\n", 1)[1]
+    assert len(sent_payload) <= 380
+    for tc in tail_clauses:
+        assert tc in rw.text
+
+
+def test_rewriter_verbalizes_uppercase_kg_relations_cleanly() -> None:
+    from wikicrop_kg.local_ai.rewriter import verbalize_kg_relations
+
+    raw = "Chôm chôm Java CO_XUAT_XU_TU Indonesia | Chôm chôm Java THICH_NGHI_TAI Đồng Nai"
+    verb = verbalize_kg_relations(raw)
+    assert "CO_XUAT_XU_TU" not in verb and "có xuất xứ từ" in verb
+    assert "THICH_NGHI_TAI" not in verb and "thích nghi tại" in verb
+
+    mock = _MockSLMBackend([
+        ("Chôm chôm Java có xuất xứ từ Indonesia và thích nghi tại Đồng Nai.", "ok", 40.0),
+    ])
+    rw = LockedFactRewriter(mock).rewrite(raw, query="Chôm chôm Java ở đâu?", separator=" | ")
+    assert rw.accepted is True
+    assert "CO_XUAT_XU_TU" not in rw.text
+    assert "Câu hỏi:" not in mock.calls[0]["user"]

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>WikiCrop-KG — Hỏi đáp Nông học & Dẫn chứng Tài liệu Gốc</title>
-  <link rel="stylesheet" href="/static/styles.css?v=2">
+  <link rel="stylesheet" href="/static/styles.css?v=3">
 </head>
 <body>
   <header class="topbar">
@@ -44,26 +44,7 @@
             ></textarea>
           </div>
           <div class="ask-controls">
-            <div class="control-group">
-              <label for="mode-select">Cách tìm kiếm:</label>
-              <select id="mode-select">
-                <option value="auto" selected>Tự động chọn cách tìm (Khuyên dùng)</option>
-                <option value="local">Tra chi tiết giống cây / sâu bệnh</option>
-                <option value="global">Tổng hợp khái quát toàn bộ kho</option>
-                <option value="hybrid">Kết hợp chi tiết &amp; tổng hợp</option>
-              </select>
-            </div>
-            <div class="control-group">
-              <label for="topk-select">Số tài liệu đối chiếu:</label>
-              <select id="topk-select">
-                <option value="0" selected>Tự động co giãn (Khuyên dùng)</option>
-                <option value="4">Tối đa 4 đoạn (Gọn, nhanh)</option>
-                <option value="6">Tối đa 6 đoạn (Cân bằng)</option>
-                <option value="10">Tối đa 10 đoạn</option>
-                <option value="20">Tối đa 20 đoạn</option>
-                <option value="50">Tối đa 50 đoạn (Mở rộng)</option>
-              </select>
-            </div>
+            <span class="panel-hint" style="margin:0;flex:1">AI tự động chuẩn hóa câu hỏi, chọn chế độ tìm kiếm và phạm vi tài liệu đối chiếu.</span>
             <button type="submit" id="ask-submit" class="btn-primary">Hỏi &amp; Truy vết nguồn</button>
           </div>
         </form>
@@ -159,6 +140,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=2"></script>
+  <script src="/static/app.js?v=3"></script>
 </body>
 </html>

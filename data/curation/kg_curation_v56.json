@@ -1,0 +1,1907 @@
+{
+  "version": "wikicrop-curation-v5.6",
+  "canonical_nhom_cay": [
+    {
+      "key": "group:cay_luong_thuc",
+      "ten": "Cây lương thực",
+      "aliases": [
+        "Ngũ cốc",
+        "cây ngũ cốc",
+        "giả ngũ cốc"
+      ]
+    },
+    {
+      "key": "group:cay_an_qua",
+      "ten": "Cây ăn quả",
+      "aliases": [
+        "Cây ăn trái",
+        "Cây ăn quả ngắn ngày",
+        "Cây ăn quả nhiệt đới"
+      ]
+    },
+    {
+      "key": "group:cay_co_mui",
+      "ten": "Cây có múi",
+      "aliases": []
+    },
+    {
+      "key": "group:cay_cong_nghiep_ngan_ngay",
+      "ten": "Cây công nghiệp ngắn ngày",
+      "aliases": []
+    },
+    {
+      "key": "group:cay_cong_nghiep_dai_ngay",
+      "ten": "Cây công nghiệp dài ngày",
+      "aliases": [
+        "Cây công nghiệp"
+      ]
+    },
+    {
+      "key": "group:cay_rau",
+      "ten": "Cây rau",
+      "aliases": [
+        "Rau",
+        "Rau ăn quả ngắn ngày",
+        "Rau cải"
+      ]
+    },
+    {
+      "key": "group:cay_ho_dau",
+      "ten": "Cây họ đậu",
+      "aliases": [
+        "Đậu đỗ",
+        "Đậu"
+      ]
+    },
+    {
+      "key": "group:cay_lay_cu",
+      "ten": "Cây lấy củ",
+      "aliases": [
+        "Cây củ"
+      ]
+    },
+    {
+      "key": "group:cay_phan_xanh",
+      "ten": "Cây phân xanh",
+      "aliases": [
+        "Phân xanh"
+      ]
+    },
+    {
+      "key": "group:co_lam_thuc_an_cho_gia_suc",
+      "ten": "Cỏ làm thức ăn cho gia súc",
+      "aliases": []
+    },
+    {
+      "key": "group:hoa_mau",
+      "ten": "Hoa màu",
+      "aliases": [
+        "Cây hoa màu ngắn ngày",
+        "Cây ngắn ngày",
+        "Bầu bí"
+      ]
+    },
+    {
+      "key": "group:hoa_kieng",
+      "ten": "Hoa kiểng",
+      "aliases": [
+        "Hoa",
+        "Cây hoa"
+      ]
+    },
+    {
+      "key": "group:cay_trong_nong_nghiep",
+      "ten": "Cây trồng nông nghiệp",
+      "aliases": [
+        "Hướng dẫn chung"
+      ]
+    },
+    {
+      "key": "group:co_dai",
+      "ten": "Cỏ dại",
+      "aliases": [
+        "Cỏ dại"
+      ]
+    },
+    {
+      "key": "group:ho_hang_hoang_dai",
+      "ten": "Họ hàng hoang dại",
+      "aliases": [
+        "Họ hàng hoang dại"
+      ]
+    },
+    {
+      "key": "group:cay_lam_nghiep",
+      "ten": "Cây lâm nghiệp và che bóng",
+      "aliases": [
+        "Cây lâm nghiệp và che bóng"
+      ]
+    }
+  ],
+  "crop_taxon_overrides": {
+    "Mít Tố Nữ": {
+      "bo": "Rosales",
+      "ho": "Moraceae",
+      "chi": "Artocarpus",
+      "loai": "Artocarpus integer"
+    },
+    "Đậu đen": {
+      "bo": "Fabales",
+      "ho": "Fabaceae",
+      "chi": "Vigna",
+      "loai": "Vigna unguiculata"
+    },
+    "Đậu đen xanh lòng": {
+      "bo": "Fabales",
+      "ho": "Fabaceae",
+      "chi": "Vigna",
+      "loai": "Vigna unguiculata"
+    },
+    "Black gram": {
+      "bo": "Fabales",
+      "ho": "Fabaceae",
+      "chi": "Vigna",
+      "loai": "Vigna mungo"
+    },
+    "Đậu đen Ấn Độ": {
+      "bo": "Fabales",
+      "ho": "Fabaceae",
+      "chi": "Vigna",
+      "loai": "Vigna mungo"
+    },
+    "Mận Tam Hoa": {
+      "bo": "Rosales",
+      "ho": "Rosaceae",
+      "chi": "Prunus",
+      "loai": "Prunus salicina"
+    },
+    "Bạc hà Âu": {
+      "bo": "Lamiales",
+      "ho": "Lamiaceae",
+      "chi": "Mentha",
+      "loai": "Mentha piperita"
+    },
+    "Húng lũi": {
+      "bo": "Lamiales",
+      "ho": "Lamiaceae",
+      "chi": "Mentha",
+      "loai": "Mentha spicata"
+    },
+    "Cải dầu": {
+      "bo": "Brassicales",
+      "ho": "Brassicaceae",
+      "chi": "Brassica",
+      "loai": "Brassica napus"
+    },
+    "Cải bẹ xanh": {
+      "bo": "Brassicales",
+      "ho": "Brassicaceae",
+      "chi": "Brassica",
+      "loai": "Brassica juncea"
+    },
+    "Sắn": {
+      "bo": "Malpighiales",
+      "ho": "Euphorbiaceae",
+      "chi": "Manihot",
+      "loai": "Manihot esculenta"
+    },
+    "Khoai mỡ": {
+      "bo": "Dioscoreales",
+      "ho": "Dioscoreaceae",
+      "chi": "Dioscorea",
+      "loai": "Dioscorea alata"
+    },
+    "Cà chua": {
+      "bo": "Solanales",
+      "ho": "Solanaceae",
+      "chi": "Solanum",
+      "loai": "Solanum lycopersicum"
+    },
+    "Cà tím": {
+      "bo": "Solanales",
+      "ho": "Solanaceae",
+      "chi": "Solanum",
+      "loai": "Solanum melongena"
+    },
+    "Ớt": {
+      "bo": "Solanales",
+      "ho": "Solanaceae",
+      "chi": "Capsicum",
+      "loai": "Capsicum annuum"
+    },
+    "Thuốc lá": {
+      "bo": "Solanales",
+      "ho": "Solanaceae",
+      "chi": "Nicotiana",
+      "loai": "Nicotiana tabacum"
+    },
+    "Rau muống": {
+      "bo": "Solanales",
+      "ho": "Convolvulaceae",
+      "chi": "Ipomoea",
+      "loai": "Ipomoea aquatica"
+    },
+    "Cà rốt": {
+      "bo": "Apiales",
+      "ho": "Apiaceae",
+      "chi": "Daucus",
+      "loai": "Daucus carota"
+    },
+    "Đu đủ": {
+      "bo": "Brassicales",
+      "ho": "Caricaceae",
+      "chi": "Carica",
+      "loai": "Carica papaya"
+    },
+    "Nhãn": {
+      "bo": "Sapindales",
+      "ho": "Sapindaceae",
+      "chi": "Dimocarpus",
+      "loai": "Dimocarpus longan"
+    },
+    "Vải thiều": {
+      "bo": "Sapindales",
+      "ho": "Sapindaceae",
+      "chi": "Litchi",
+      "loai": "Litchi chinensis"
+    },
+    "Nhãn Mamoncillo": {
+      "bo": "Sapindales",
+      "ho": "Sapindaceae",
+      "chi": "Melicoccus",
+      "loai": "Melicoccus bijugatus"
+    },
+    "Chôm chôm Pulasan": {
+      "bo": "Sapindales",
+      "ho": "Sapindaceae",
+      "chi": "Nephelium",
+      "loai": "Nephelium ramboutan-ake"
+    },
+    "Mãng cầu": {
+      "bo": "Magnoliales",
+      "ho": "Annonaceae",
+      "chi": "Annona",
+      "loai": "Annona squamosa"
+    },
+    "Vú sữa": {
+      "bo": "Ericales",
+      "ho": "Sapotaceae",
+      "chi": "Chrysophyllum",
+      "loai": "Chrysophyllum cainito"
+    },
+    "Ca cao": {
+      "bo": "Malvales",
+      "ho": "Malvaceae",
+      "chi": "Theobroma",
+      "loai": "Theobroma cacao"
+    },
+    "Dâm bụt": {
+      "bo": "Malvales",
+      "ho": "Malvaceae",
+      "chi": "Hibiscus",
+      "loai": "Hibiscus rosa-sinensis"
+    },
+    "Sao": {
+      "bo": "Malvales",
+      "ho": "Dipterocarpaceae",
+      "chi": "Hopea",
+      "loai": "Hopea odorata"
+    },
+    "Cao su": {
+      "bo": "Malpighiales",
+      "ho": "Euphorbiaceae",
+      "chi": "Hevea",
+      "loai": "Hevea brasiliensis"
+    },
+    "Lanh": {
+      "bo": "Malpighiales",
+      "ho": "Linaceae",
+      "chi": "Linum",
+      "loai": "Linum usitatissimum"
+    },
+    "Hành tây": {
+      "bo": "Asparagales",
+      "ho": "Amaryllidaceae",
+      "chi": "Allium",
+      "loai": "Allium cepa"
+    },
+    "Bầu": {
+      "bo": "Cucurbitales",
+      "ho": "Cucurbitaceae",
+      "chi": "Lagenaria",
+      "loai": "Lagenaria siceraria"
+    },
+    "Bí đỏ": {
+      "bo": "Cucurbitales",
+      "ho": "Cucurbitaceae",
+      "chi": "Cucurbita",
+      "loai": "Cucurbita moschata"
+    },
+    "Dưa dại": {
+      "bo": "Cucurbitales",
+      "ho": "Cucurbitaceae",
+      "chi": "Citrullus",
+      "loai": "Citrullus amarus"
+    },
+    "Chanh": {
+      "bo": "Sapindales",
+      "ho": "Rutaceae",
+      "chi": "Citrus",
+      "loai": "Citrus aurantiifolia"
+    },
+    "Chanh Volkameriana": {
+      "bo": "Sapindales",
+      "ho": "Rutaceae",
+      "chi": "Citrus",
+      "loai": "Citrus volkameriana"
+    },
+    "Cam chùm": {
+      "bo": "Sapindales",
+      "ho": "Rutaceae",
+      "chi": "Citrus",
+      "loai": "Citrus paradisi"
+    },
+    "Cam ba lá": {
+      "bo": "Sapindales",
+      "ho": "Rutaceae",
+      "chi": "Citrus",
+      "loai": "Citrus trifoliata"
+    },
+    "Bắp cải": {
+      "bo": "Brassicales",
+      "ho": "Brassicaceae",
+      "chi": "Brassica",
+      "loai": "Brassica oleracea"
+    },
+    "Súp lơ": {
+      "bo": "Brassicales",
+      "ho": "Brassicaceae",
+      "chi": "Brassica",
+      "loai": "Brassica oleracea"
+    },
+    "Cải xoăn": {
+      "bo": "Brassicales",
+      "ho": "Brassicaceae",
+      "chi": "Brassica",
+      "loai": "Brassica oleracea"
+    },
+    "Cải thảo": {
+      "bo": "Brassicales",
+      "ho": "Brassicaceae",
+      "chi": "Brassica",
+      "loai": "Brassica rapa"
+    },
+    "Cải củ tròn": {
+      "bo": "Brassicales",
+      "ho": "Brassicaceae",
+      "chi": "Brassica",
+      "loai": "Brassica rapa"
+    },
+    "Cải dầu Turnip": {
+      "bo": "Brassicales",
+      "ho": "Brassicaceae",
+      "chi": "Brassica",
+      "loai": "Brassica rapa"
+    },
+    "Cải củ Thụy Điển": {
+      "bo": "Brassicales",
+      "ho": "Brassicaceae",
+      "chi": "Brassica",
+      "loai": "Brassica napus"
+    },
+    "Cải Siberia": {
+      "bo": "Brassicales",
+      "ho": "Brassicaceae",
+      "chi": "Brassica",
+      "loai": "Brassica napus"
+    },
+    "Mù tạt đen": {
+      "bo": "Brassicales",
+      "ho": "Brassicaceae",
+      "chi": "Brassica",
+      "loai": "Brassica nigra"
+    },
+    "Cải Abyssinia": {
+      "bo": "Brassicales",
+      "ho": "Brassicaceae",
+      "chi": "Brassica",
+      "loai": "Brassica carinata"
+    },
+    "Mù tạt trắng": {
+      "bo": "Brassicales",
+      "ho": "Brassicaceae",
+      "chi": "Sinapis",
+      "loai": "Sinapis alba"
+    },
+    "Sa-kê": {
+      "bo": "Rosales",
+      "ho": "Moraceae",
+      "chi": "Artocarpus",
+      "loai": "Artocarpus altilis"
+    },
+    "Húng quế": {
+      "bo": "Lamiales",
+      "ho": "Lamiaceae",
+      "chi": "Ocimum",
+      "loai": "Ocimum basilicum"
+    },
+    "Hương nhu": {
+      "bo": "Lamiales",
+      "ho": "Lamiaceae",
+      "chi": "Ocimum",
+      "loai": "Ocimum tenuiflorum"
+    },
+    "Cúc": {
+      "bo": "Asterales",
+      "ho": "Asteraceae",
+      "chi": "Chrysanthemum",
+      "loai": "Chrysanthemum indicum"
+    },
+    "Vạn thọ": {
+      "bo": "Asterales",
+      "ho": "Asteraceae",
+      "chi": "Tagetes",
+      "loai": "Tagetes erecta"
+    },
+    "Thược dược": {
+      "bo": "Asterales",
+      "ho": "Asteraceae",
+      "chi": "Dahlia",
+      "loai": "Dahlia pinnata"
+    },
+    "Đậu Bambara": {
+      "bo": "Fabales",
+      "ho": "Fabaceae",
+      "chi": "Vigna",
+      "loai": "Vigna subterranea"
+    },
+    "Đậu đỏ Azuki": {
+      "bo": "Fabales",
+      "ho": "Fabaceae",
+      "chi": "Vigna",
+      "loai": "Vigna angularis"
+    },
+    "Đậu gạo": {
+      "bo": "Fabales",
+      "ho": "Fabaceae",
+      "chi": "Vigna",
+      "loai": "Vigna umbellata"
+    },
+    "Đậu dây": {
+      "bo": "Fabales",
+      "ho": "Fabaceae",
+      "chi": "Vigna",
+      "loai": "Vigna unguiculata"
+    },
+    "Đậu tằm": {
+      "bo": "Fabales",
+      "ho": "Fabaceae",
+      "chi": "Vicia",
+      "loai": "Vicia faba"
+    },
+    "Bình linh": {
+      "bo": "Fabales",
+      "ho": "Fabaceae",
+      "chi": "Leucaena",
+      "loai": "Leucaena leucocephala"
+    },
+    "Keo đậu": {
+      "bo": "Fabales",
+      "ho": "Fabaceae",
+      "chi": "Leucaena",
+      "loai": "Leucaena leucocephala"
+    },
+    "Cỏ Kudzu": {
+      "bo": "Fabales",
+      "ho": "Fabaceae",
+      "chi": "Pueraria",
+      "loai": "Pueraria montana"
+    },
+    "Sưa": {
+      "bo": "Fabales",
+      "ho": "Fabaceae",
+      "chi": "Dalbergia",
+      "loai": "Dalbergia tonkinensis"
+    },
+    "Bạch đàn": {
+      "bo": "Myrtales",
+      "ho": "Myrtaceae",
+      "chi": "Eucalyptus",
+      "loai": "Eucalyptus camaldulensis"
+    },
+    "Tràm": {
+      "bo": "Myrtales",
+      "ho": "Myrtaceae",
+      "chi": "Melaleuca",
+      "loai": "Melaleuca cajuputi"
+    },
+    "Trâm": {
+      "bo": "Myrtales",
+      "ho": "Myrtaceae",
+      "chi": "Syzygium",
+      "loai": "Syzygium cumini"
+    },
+    "Xà cừ": {
+      "bo": "Sapindales",
+      "ho": "Meliaceae",
+      "chi": "Khaya",
+      "loai": "Khaya senegalensis"
+    },
+    "Dừa nước": {
+      "bo": "Arecales",
+      "ho": "Arecaceae",
+      "chi": "Nypa",
+      "loai": "Nypa fruticans"
+    },
+    "Chuối rừng": {
+      "bo": "Zingiberales",
+      "ho": "Musaceae",
+      "chi": "Musa",
+      "loai": "Musa acuminata"
+    },
+    "Kiều mạch Tartary": {
+      "bo": "Caryophyllales",
+      "ho": "Polygonaceae",
+      "chi": "Fagopyrum",
+      "loai": "Fagopyrum tataricum"
+    },
+    "Kiều mạch hoang dại": {
+      "bo": "Caryophyllales",
+      "ho": "Polygonaceae",
+      "chi": "Fagopyrum",
+      "loai": "Fagopyrum homotropicum"
+    },
+    "Kiều mạch đắng hoang dại": {
+      "bo": "Caryophyllales",
+      "ho": "Polygonaceae",
+      "chi": "Fagopyrum",
+      "loai": "Fagopyrum tataricum"
+    },
+    "Kiều mạch thường hoang dại": {
+      "bo": "Caryophyllales",
+      "ho": "Polygonaceae",
+      "chi": "Fagopyrum",
+      "loai": "Fagopyrum esculentum"
+    },
+    "Lúa mì Einkorn": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Triticum",
+      "loai": "Triticum monococcum"
+    },
+    "Lúa mì Emmer": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Triticum",
+      "loai": "Triticum dicoccum"
+    },
+    "Lúa mì Khorasan": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Triticum",
+      "loai": "Triticum turgidum"
+    },
+    "Lúa mì compact": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Triticum",
+      "loai": "Triticum compactum"
+    },
+    "Lúa mì cứng": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Triticum",
+      "loai": "Triticum durum"
+    },
+    "Lúa mì spelt": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Triticum",
+      "loai": "Triticum spelta"
+    },
+    "Lúa mạch đen": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Secale",
+      "loai": "Secale cereale"
+    },
+    "Yến mạch nhỏ": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Avena",
+      "loai": "Avena strigosa"
+    },
+    "Kê proso": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Panicum",
+      "loai": "Panicum miliaceum"
+    },
+    "Lúa hoang dã": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Oryza",
+      "loai": "Oryza rufipogon"
+    },
+    "Đại mạch hoang dại": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Hordeum",
+      "loai": "Hordeum spontaneum"
+    },
+    "Tre nứa": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Bambusa",
+      "loai": "Bambusa bambos"
+    },
+    "Cỏ Teosinte": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Zea",
+      "loai": "Zea mays"
+    },
+    "Cỏ Tripsacum": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Tripsacum",
+      "loai": "Tripsacum dactyloides"
+    },
+    "Cỏ lồng vực": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Echinochloa",
+      "loai": "Echinochloa crus-galli"
+    },
+    "Cỏ lồng vực cạn": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Echinochloa",
+      "loai": "Echinochloa colona"
+    },
+    "Cỏ Ruzi": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Urochloa",
+      "loai": "Urochloa ruziziensis"
+    },
+    "Cỏ đuôi phượng": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Leptochloa",
+      "loai": "Leptochloa chinensis"
+    },
+    "Cỏ Đuôi Sói": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Phleum",
+      "loai": "Phleum pratense"
+    },
+    "Cỏ môi": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Rottboellia",
+      "loai": "Rottboellia cochinchinensis"
+    },
+    "Cỏ Elyonurus": {
+      "bo": "Poales",
+      "ho": "Poaceae",
+      "chi": "Elionurus",
+      "loai": "Elionurus muticus"
+    },
+    "Cỏ rau trai": {
+      "bo": "Commelinales",
+      "ho": "Commelinaceae",
+      "chi": "Commelina",
+      "loai": "Commelina diffusa"
+    },
+    "Bạch anh độc": {
+      "bo": "Solanales",
+      "ho": "Solanaceae",
+      "chi": "Solanum",
+      "loai": "Solanum dulcamara"
+    },
+    "Thiên tiên tử": {
+      "bo": "Solanales",
+      "ho": "Solanaceae",
+      "chi": "Hyoscyamus",
+      "loai": "Hyoscyamus niger"
+    }
+  },
+  "infobox_taxon_sanitization": {
+    "323": {
+      "drop_infobox_taxon": true,
+      "drop_ten_loai": [
+        "mentha arvensis"
+      ],
+      "forbidden_aliases": [
+        "mentha arvensis",
+        "mentha arvensis l."
+      ],
+      "override_crop_key": "crop:bac_ha:mentha_piperita",
+      "override_crop_ten": "Bạc hà Âu",
+      "override_taxon": {
+        "bo": "Lamiales",
+        "ho": "Lamiaceae",
+        "chi": "Mentha",
+        "loai": "Mentha piperita"
+      }
+    },
+    "324": {
+      "drop_infobox_taxon": true,
+      "drop_ten_loai": [
+        "mentha arvensis",
+        "mentha arvensis l."
+      ],
+      "forbidden_aliases": [
+        "bạc hà",
+        "mentha arvensis",
+        "mentha arvensis l.",
+        "bạc hà (mentha arvensis)"
+      ],
+      "override_crop_ten": "Húng lũi",
+      "override_taxon": {
+        "bo": "Lamiales",
+        "ho": "Lamiaceae",
+        "chi": "Mentha",
+        "loai": "Mentha spicata"
+      }
+    },
+    "351": {
+      "drop_infobox_taxon": true,
+      "drop_ten_loai": [
+        "syzygium samarangense"
+      ],
+      "forbidden_aliases": [
+        "syzygium samarangense"
+      ],
+      "override_parent_crop_ten": "Mận Lý",
+      "override_parent_crop_key": "crop:man_ly:prunus_salicina",
+      "override_taxon": {
+        "bo": "Rosales",
+        "ho": "Rosaceae",
+        "chi": "Prunus",
+        "loai": "Prunus salicina"
+      }
+    },
+    "374": {
+      "drop_infobox_taxon": true,
+      "drop_ten_loai": [
+        "artocarpus heterophyllus"
+      ],
+      "forbidden_aliases": [
+        "artocarpus heterophyllus"
+      ],
+      "override_taxon": {
+        "bo": "Rosales",
+        "ho": "Moraceae",
+        "chi": "Artocarpus",
+        "loai": "Artocarpus integer"
+      }
+    },
+    "391": {
+      "drop_infobox_taxon": true,
+      "drop_ten_loai": [
+        "vigna mungo"
+      ],
+      "forbidden_aliases": [
+        "vigna mungo",
+        "black gram"
+      ],
+      "override_parent_crop_ten": "Đậu đen",
+      "override_parent_crop_key": "crop:dau_den:vigna_unguiculata",
+      "override_taxon": {
+        "bo": "Fabales",
+        "ho": "Fabaceae",
+        "chi": "Vigna",
+        "loai": "Vigna unguiculata"
+      }
+    }
+  },
+  "crop_group_overrides": {
+    "sắn": "group:cay_lay_cu",
+    "khoai mỡ": "group:cay_lay_cu",
+    "khoai tây": "group:cay_lay_cu",
+    "khoai lang": "group:cay_lay_cu",
+    "cà chua": "group:cay_rau",
+    "cà rốt": "group:cay_rau",
+    "cà tím": "group:cay_rau",
+    "bắp cải": "group:cay_rau",
+    "súp lơ": "group:cay_rau",
+    "cải bẹ xanh": "group:cay_rau",
+    "cải thảo": "group:cay_rau",
+    "cải xoăn": "group:cay_rau",
+    "cải siberia": "group:cay_rau",
+    "cải củ tròn": "group:cay_rau",
+    "cải củ thụy điển": "group:cay_rau",
+    "rau muống": "group:cay_rau",
+    "hành tây": "group:cay_rau",
+    "bầu": "group:hoa_mau",
+    "bí đỏ": "group:hoa_mau",
+    "ớt": "group:hoa_mau",
+    "húng quế": "group:hoa_mau",
+    "hương nhu": "group:hoa_mau",
+    "bạc hà âu": "group:hoa_mau",
+    "húng lũi": "group:hoa_mau",
+    "đu đủ": "group:cay_an_qua",
+    "nhãn": "group:cay_an_qua",
+    "vải thiều": "group:cay_an_qua",
+    "mãng cầu": "group:cay_an_qua",
+    "vú sữa": "group:cay_an_qua",
+    "sa-kê": "group:cay_an_qua",
+    "nhãn mamoncillo": "group:cay_an_qua",
+    "chôm chôm pulasan": "group:cay_an_qua",
+    "chuối rừng": "group:cay_an_qua",
+    "dừa nước": "group:cay_an_qua",
+    "trâm": "group:cay_an_qua",
+    "chanh": "group:cay_co_mui",
+    "chanh volkameriana": "group:cay_co_mui",
+    "cam chùm": "group:cay_co_mui",
+    "cam ba lá": "group:cay_co_mui",
+    "đậu đen": "group:cay_ho_dau",
+    "đậu đen ấn độ": "group:cay_ho_dau",
+    "black gram": "group:cay_ho_dau",
+    "đậu bambara": "group:cay_ho_dau",
+    "đậu đỏ azuki": "group:cay_ho_dau",
+    "đậu gạo": "group:cay_ho_dau",
+    "đậu dây": "group:cay_ho_dau",
+    "đậu tằm": "group:cay_ho_dau",
+    "ca cao": "group:cay_cong_nghiep_dai_ngay",
+    "cao su": "group:cay_cong_nghiep_dai_ngay",
+    "bạch đàn": "group:cay_cong_nghiep_dai_ngay",
+    "sao": "group:cay_cong_nghiep_dai_ngay",
+    "sưa": "group:cay_cong_nghiep_dai_ngay",
+    "tràm": "group:cay_cong_nghiep_dai_ngay",
+    "xà cừ": "group:cay_cong_nghiep_dai_ngay",
+    "tre nứa": "group:cay_cong_nghiep_dai_ngay",
+    "thuốc lá": "group:cay_cong_nghiep_ngan_ngay",
+    "lanh": "group:cay_cong_nghiep_ngan_ngay",
+    "cải abyssinia": "group:cay_cong_nghiep_ngan_ngay",
+    "cải dầu turnip": "group:cay_cong_nghiep_ngan_ngay",
+    "mù tạt đen": "group:cay_cong_nghiep_ngan_ngay",
+    "mù tạt trắng": "group:cay_cong_nghiep_ngan_ngay",
+    "cúc": "group:hoa_kieng",
+    "vạn thọ": "group:hoa_kieng",
+    "thược dược": "group:hoa_kieng",
+    "dâm bụt": "group:hoa_kieng",
+    "bình linh": "group:cay_phan_xanh",
+    "keo đậu": "group:cay_phan_xanh",
+    "cỏ kudzu": "group:co_lam_thuc_an_cho_gia_suc",
+    "cỏ ruzi": "group:co_lam_thuc_an_cho_gia_suc",
+    "cỏ elyonurus": "group:co_lam_thuc_an_cho_gia_suc",
+    "cỏ lồng vực": "group:cay_trong_nong_nghiep",
+    "cỏ lồng vực cạn": "group:cay_trong_nong_nghiep",
+    "cỏ đuôi phượng": "group:cay_trong_nong_nghiep",
+    "cỏ đuôi sói": "group:cay_trong_nong_nghiep",
+    "cỏ môi": "group:cay_trong_nong_nghiep",
+    "cỏ rau trai": "group:cay_trong_nong_nghiep",
+    "cỏ teosinte": "group:cay_luong_thuc",
+    "cỏ tripsacum": "group:cay_luong_thuc",
+    "lúa mì einkorn": "group:cay_luong_thuc",
+    "lúa mì emmer": "group:cay_luong_thuc",
+    "lúa mì khorasan": "group:cay_luong_thuc",
+    "lúa mì compact": "group:cay_luong_thuc",
+    "lúa mì cứng": "group:cay_luong_thuc",
+    "lúa mì spelt": "group:cay_luong_thuc",
+    "lúa mạch đen": "group:cay_luong_thuc",
+    "yến mạch nhỏ": "group:cay_luong_thuc",
+    "kê proso": "group:cay_luong_thuc",
+    "kiều mạch tartary": "group:cay_luong_thuc",
+    "kiều mạch hoang dại": "group:cay_luong_thuc",
+    "kiều mạch đắng hoang dại": "group:cay_luong_thuc",
+    "kiều mạch thường hoang dại": "group:cay_luong_thuc",
+    "lúa hoang dã": "group:cay_luong_thuc",
+    "đại mạch hoang dại": "group:cay_luong_thuc",
+    "dưa dại": "group:hoa_mau",
+    "bạch anh độc": "group:cay_trong_nong_nghiep",
+    "thiên tiên tử": "group:cay_trong_nong_nghiep"
+  },
+  "crop_merges": [
+    {
+      "target_ten": "Lúa",
+      "target_key": "crop:lua:oryza_sativa",
+      "source_names": [
+        "Lúa gạo",
+        "Lúa nước"
+      ]
+    },
+    {
+      "target_ten": "Bông vải",
+      "target_key": "crop:bong_vai:gossypium_hirsutum",
+      "source_names": [
+        "Bông"
+      ]
+    },
+    {
+      "target_ten": "Đậu đen",
+      "target_key": "crop:dau_den:vigna_unguiculata",
+      "source_names": [
+        "đỗ đen",
+        "Đậu đen"
+      ]
+    },
+    {
+      "target_ten": "Đậu đen Ấn Độ",
+      "target_key": "crop:dau_den_an_do:vigna_mungo",
+      "source_names": [
+        "Black gram",
+        "Vigna mungo"
+      ]
+    },
+    {
+      "target_ten": "Mít",
+      "target_key": "crop:mit:artocarpus_heterophyllus",
+      "source_names": [
+        "Mít thường"
+      ]
+    },
+    {
+      "target_ten": "Lúa mì Emmer",
+      "target_key": "crop:lua_mi_emmer:extracted",
+      "source_names": [
+        "Emmer",
+        "Lúa mì emmer"
+      ]
+    },
+    {
+      "target_ten": "Đậu Bambara",
+      "target_key": "crop:dau_bambara:extracted",
+      "source_names": [
+        "Đậu phộng Bambara"
+      ]
+    },
+    {
+      "target_ten": "Cải bẹ xanh",
+      "target_key": "crop:cai_be_xanh:brassica_juncea",
+      "source_names": [
+        "Cải Mù tạt",
+        "Mù tạt lấy hạt dầu",
+        "Cải bẹ xanh"
+      ]
+    },
+    {
+      "target_ten": "Mận",
+      "target_key": "crop:man:syzygium_samarangense",
+      "source_names": [
+        "Mận Java"
+      ]
+    },
+    {
+      "target_ten": "Cà chua",
+      "target_key": "crop:ca_chua:extracted",
+      "source_names": [
+        "Cà"
+      ]
+    },
+    {
+      "target_ten": "Trâm",
+      "target_key": "crop:tram:extracted",
+      "source_names": [
+        "Trâm"
+      ]
+    },
+    {
+      "target_ten": "Keo đậu",
+      "target_key": "crop:keo_dau:extracted",
+      "source_names": [
+        "Bình linh",
+        "Cây bình linh",
+        "Leucaena leucocephala"
+      ]
+    }
+  ],
+  "crop_reclassifications": {
+    "Ngũ cốc": {
+      "target_label": "NhomCay",
+      "target_key": "group:cay_luong_thuc",
+      "target_ten": "Cây lương thực"
+    },
+    "Đậu đỗ": {
+      "target_label": "NhomCay",
+      "target_key": "group:cay_ho_dau",
+      "target_ten": "Cây họ đậu"
+    },
+    "Đậu": {
+      "target_label": "NhomCay",
+      "target_key": "group:cay_ho_dau",
+      "target_ten": "Cây họ đậu"
+    },
+    "Rau cải": {
+      "target_label": "NhomCay",
+      "target_key": "group:cay_rau",
+      "target_ten": "Cây rau"
+    },
+    "Bầu bí": {
+      "target_label": "NhomCay",
+      "target_key": "group:hoa_mau",
+      "target_ten": "Hoa màu"
+    },
+    "Phân xanh": {
+      "target_label": "NhomCay",
+      "target_key": "group:cay_phan_xanh",
+      "target_ten": "Cây phân xanh"
+    },
+    "Gạo": {
+      "target_label": "CongDungSanPham",
+      "target_key": "congdungsanpham:gao",
+      "target_ten": "Gạo"
+    },
+    "Đậu khô": {
+      "target_label": "CongDungSanPham",
+      "target_key": "congdungsanpham:dau_kho",
+      "target_ten": "Đậu khô"
+    },
+    "Coix": {
+      "target_label": "PhanLoaiSinhHoc",
+      "target_key": "taxon:chi:coix",
+      "target_ten": "Coix"
+    },
+    "Bạc hà Âu": {
+      "target_label": "GiongCay",
+      "target_key": "variety:bac_ha:bac_ha_au",
+      "target_ten": "Bạc hà Âu"
+    },
+    "Húng lũi": {
+      "target_label": "GiongCay",
+      "target_key": "variety:bac_ha:hung_lui",
+      "target_ten": "Húng lũi"
+    },
+    "Chuối hột": {
+      "target_label": "GiongCay",
+      "target_key": "variety:chuoi:chuoi_hot",
+      "target_ten": "Chuối hột"
+    }
+  },
+  "crop_english_to_vi": {
+    "Abyssinian mustard": "Cải Abyssinia",
+    "Adzuki": "Đậu đỏ Azuki",
+    "Barnyard millet": "Kê chân vịt",
+    "Black gram": "Đậu đen Ấn Độ",
+    "Chinese cabbage": "Cải thảo",
+    "Einkorn": "Lúa mì Einkorn",
+    "Emmer": "Lúa mì Emmer",
+    "Lúa mì emmer": "Lúa mì Emmer",
+    "Khorasan": "Lúa mì Khorasan",
+    "Rice bean": "Đậu gạo",
+    "Turnip": "Cải củ tròn",
+    "Turnip rape": "Cải dầu Turnip",
+    "Echinochloa colona": "Cỏ lồng vực cạn",
+    "Teosinte": "Cỏ Teosinte",
+    "Tripsacum": "Cỏ Tripsacum",
+    "Volkameriana": "Chanh Volkameriana",
+    "Elyonurus": "Cỏ Elyonurus",
+    "Mamoncillo": "Nhãn Mamoncillo",
+    "Pulasan": "Chôm chôm Pulasan",
+    "Fagopyrum homotropicum": "Kiều mạch hoang dại",
+    "F. tataricum ssp. potanini": "Kiều mạch đắng hoang dại",
+    "Fagopyrum esculentum ssp. ancestrale": "Kiều mạch thường hoang dại"
+  },
+  "crop_roles": {
+    "co_dai": [
+      "Cỏ lồng vực",
+      "Cỏ lồng vực cạn",
+      "Echinochloa colona",
+      "Cỏ đuôi phượng",
+      "Cỏ Đuôi Sói",
+      "Cỏ môi",
+      "Cỏ Elyonurus",
+      "Elyonurus",
+      "Cỏ rau trai"
+    ],
+    "ho_hang_hoang_dai": [
+      "Lúa hoang dã",
+      "Đại mạch hoang dại",
+      "Dưa dại",
+      "Chuối rừng",
+      "Teosinte",
+      "Cỏ Teosinte",
+      "Tripsacum",
+      "Cỏ Tripsacum",
+      "Bạch anh độc",
+      "Thiên tiên tử",
+      "F. tataricum ssp. potanini",
+      "Kiều mạch đắng hoang dại",
+      "Fagopyrum esculentum ssp. ancestrale",
+      "Kiều mạch thường hoang dại",
+      "Fagopyrum homotropicum",
+      "Kiều mạch hoang dại"
+    ],
+    "cay_lam_nghiep_che_bong": [
+      "Bình linh",
+      "Bạch đàn",
+      "Dâm bụt",
+      "Keo đậu",
+      "Sao",
+      "Sưa",
+      "Tre nứa",
+      "Tràm",
+      "Xà cừ",
+      "Trâm"
+    ]
+  },
+  "quarantined_infobox_pages": [
+    245,
+    331,
+    382,
+    863,
+    864
+  ],
+  "quarantined_forbidden_aliases": {
+    "245": [
+      "Mía ROC27",
+      "ROC27"
+    ],
+    "331": [
+      "Chuối Cau"
+    ],
+    "382": [
+      "Taiwan Guava",
+      "Ổi Lê",
+      "Ổi Đài Loan",
+      "Ổi Đài Loan (Ổi Lê)",
+      "Psidium"
+    ],
+    "323": [
+      "Mentha arvensis"
+    ],
+    "324": [
+      "Bạc hà",
+      "Mentha arvensis",
+      "Mentha arvensis L."
+    ],
+    "351": [
+      "Syzygium samarangense"
+    ],
+    "374": [
+      "Artocarpus heterophyllus"
+    ],
+    "391": [
+      "Vigna mungo",
+      "Black gram"
+    ]
+  },
+  "subtribe_and_subrank_denylist": [
+    "cajaninae",
+    "phaseolinae",
+    "ricininae",
+    "calycinae",
+    "ceratotropis",
+    "soja"
+  ],
+  "non_plant_taxon_keys": [
+    "taxon:bo:acari",
+    "taxon:bo:diaporthales",
+    "taxon:bo:diptera",
+    "taxon:bo:erysiphales",
+    "taxon:bo:glomerellales",
+    "taxon:bo:hemiptera",
+    "taxon:bo:homoptera",
+    "taxon:bo:hyphomicrobiales",
+    "taxon:bo:hypocreales",
+    "taxon:bo:lepidoptera",
+    "taxon:bo:magnaporthales",
+    "taxon:bo:mucorales",
+    "taxon:bo:thysanoptera",
+    "taxon:bo:trombidiformes",
+    "taxon:chi:acari",
+    "taxon:chi:colletotrichum",
+    "taxon:chi:erysiphe",
+    "taxon:chi:fusarium",
+    "taxon:chi:magnaporthe",
+    "taxon:chi:phomopsis",
+    "taxon:chi:rhizobia",
+    "taxon:chi:rhizobium",
+    "taxon:chi:rhizopus",
+    "taxon:chi:sphaerotheca",
+    "taxon:chi:ustilaginoidea",
+    "taxon:gioi:animalia",
+    "taxon:gioi:bacteria",
+    "taxon:gioi:fungi",
+    "taxon:ho:cecidomyiidae",
+    "taxon:ho:clavicipitaceae",
+    "taxon:ho:diaporthaceae",
+    "taxon:ho:eriophyidae",
+    "taxon:ho:erysiphaceae",
+    "taxon:ho:glomerellaceae",
+    "taxon:ho:gracillariidae",
+    "taxon:ho:magnaporthaceae",
+    "taxon:ho:mucoraceae",
+    "taxon:ho:nectriaceae",
+    "taxon:ho:pseudococcidae",
+    "taxon:ho:pyralidae",
+    "taxon:ho:rhizobiaceae",
+    "taxon:ho:thripidae",
+    "taxon:ho:yponomeutidae",
+    "taxon:loai:colletotrichum_gloeosporiodes",
+    "taxon:loai:colletotrichum_gloeosporioides",
+    "taxon:loai:colletotrichum_gloeosporoides",
+    "taxon:loai:colletotrichum_lagenarium",
+    "taxon:loai:erysiphe_cichoracearum",
+    "taxon:loai:fusarium_oxysporum",
+    "taxon:loai:magnaporthe_grisea",
+    "taxon:loai:nilaparvata_lugens",
+    "taxon:loai:phomopsis_anacardii",
+    "taxon:loai:rhizopus_artocarpi",
+    "taxon:loai:rhizopus_oryzae",
+    "taxon:loai:rhizopus_stolonifer",
+    "taxon:loai:sphaerotheca_fuligena",
+    "taxon:loai:sphaerotheca_fuliginea",
+    "taxon:loai:ustilaginoidea_virens"
+  ],
+  "taxon_backbone_chains": {
+    "aegilops": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "secale": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "erianthus": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "setaria": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "eleusine": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "sorghum": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "coix": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "panicum": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "echinochloa": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "triticum": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "avena": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "hordeum": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "oryza": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "zea": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "tripsacum": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "bambusa": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "urochloa": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "leptochloa": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "phleum": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "rottboellia": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "elionurus": {
+      "bo": "Poales",
+      "ho": "Poaceae"
+    },
+    "lathyrus": {
+      "bo": "Fabales",
+      "ho": "Fabaceae"
+    },
+    "vigna": {
+      "bo": "Fabales",
+      "ho": "Fabaceae"
+    },
+    "vicia": {
+      "bo": "Fabales",
+      "ho": "Fabaceae"
+    },
+    "leucaena": {
+      "bo": "Fabales",
+      "ho": "Fabaceae"
+    },
+    "pueraria": {
+      "bo": "Fabales",
+      "ho": "Fabaceae"
+    },
+    "dalbergia": {
+      "bo": "Fabales",
+      "ho": "Fabaceae"
+    },
+    "dioscorea": {
+      "bo": "Dioscoreales",
+      "ho": "Dioscoreaceae"
+    },
+    "linaceae": {
+      "bo": "Malpighiales"
+    },
+    "linum": {
+      "bo": "Malpighiales",
+      "ho": "Linaceae"
+    },
+    "manihot": {
+      "bo": "Malpighiales",
+      "ho": "Euphorbiaceae"
+    },
+    "hevea": {
+      "bo": "Malpighiales",
+      "ho": "Euphorbiaceae"
+    },
+    "solanum": {
+      "bo": "Solanales",
+      "ho": "Solanaceae"
+    },
+    "capsicum": {
+      "bo": "Solanales",
+      "ho": "Solanaceae"
+    },
+    "nicotiana": {
+      "bo": "Solanales",
+      "ho": "Solanaceae"
+    },
+    "hyoscyamus": {
+      "bo": "Solanales",
+      "ho": "Solanaceae"
+    },
+    "ipomoea": {
+      "bo": "Solanales",
+      "ho": "Convolvulaceae"
+    },
+    "daucus": {
+      "bo": "Apiales",
+      "ho": "Apiaceae"
+    },
+    "carica": {
+      "bo": "Brassicales",
+      "ho": "Caricaceae"
+    },
+    "brassica": {
+      "bo": "Brassicales",
+      "ho": "Brassicaceae"
+    },
+    "sinapis": {
+      "bo": "Brassicales",
+      "ho": "Brassicaceae"
+    },
+    "camelina": {
+      "bo": "Brassicales",
+      "ho": "Brassicaceae"
+    },
+    "dimocarpus": {
+      "bo": "Sapindales",
+      "ho": "Sapindaceae"
+    },
+    "litchi": {
+      "bo": "Sapindales",
+      "ho": "Sapindaceae"
+    },
+    "nephelium": {
+      "bo": "Sapindales",
+      "ho": "Sapindaceae"
+    },
+    "melicoccus": {
+      "bo": "Sapindales",
+      "ho": "Sapindaceae"
+    },
+    "citrus": {
+      "bo": "Sapindales",
+      "ho": "Rutaceae"
+    },
+    "khaya": {
+      "bo": "Sapindales",
+      "ho": "Meliaceae"
+    },
+    "annona": {
+      "bo": "Magnoliales",
+      "ho": "Annonaceae"
+    },
+    "chrysophyllum": {
+      "bo": "Ericales",
+      "ho": "Sapotaceae"
+    },
+    "theobroma": {
+      "bo": "Malvales",
+      "ho": "Malvaceae"
+    },
+    "hibiscus": {
+      "bo": "Malvales",
+      "ho": "Malvaceae"
+    },
+    "hopea": {
+      "bo": "Malvales",
+      "ho": "Dipterocarpaceae"
+    },
+    "allium": {
+      "bo": "Asparagales",
+      "ho": "Amaryllidaceae"
+    },
+    "lagenaria": {
+      "bo": "Cucurbitales",
+      "ho": "Cucurbitaceae"
+    },
+    "cucurbita": {
+      "bo": "Cucurbitales",
+      "ho": "Cucurbitaceae"
+    },
+    "citrullus": {
+      "bo": "Cucurbitales",
+      "ho": "Cucurbitaceae"
+    },
+    "artocarpus": {
+      "bo": "Rosales",
+      "ho": "Moraceae"
+    },
+    "prunus": {
+      "bo": "Rosales",
+      "ho": "Rosaceae"
+    },
+    "mentha": {
+      "bo": "Lamiales",
+      "ho": "Lamiaceae"
+    },
+    "ocimum": {
+      "bo": "Lamiales",
+      "ho": "Lamiaceae"
+    },
+    "chrysanthemum": {
+      "bo": "Asterales",
+      "ho": "Asteraceae"
+    },
+    "tagetes": {
+      "bo": "Asterales",
+      "ho": "Asteraceae"
+    },
+    "dahlia": {
+      "bo": "Asterales",
+      "ho": "Asteraceae"
+    },
+    "eucalyptus": {
+      "bo": "Myrtales",
+      "ho": "Myrtaceae"
+    },
+    "melaleuca": {
+      "bo": "Myrtales",
+      "ho": "Myrtaceae"
+    },
+    "syzygium": {
+      "bo": "Myrtales",
+      "ho": "Myrtaceae"
+    },
+    "nypa": {
+      "bo": "Arecales",
+      "ho": "Arecaceae"
+    },
+    "musa": {
+      "bo": "Zingiberales",
+      "ho": "Musaceae"
+    },
+    "fagopyrum": {
+      "bo": "Caryophyllales",
+      "ho": "Polygonaceae"
+    },
+    "commelina": {
+      "bo": "Commelinales",
+      "ho": "Commelinaceae"
+    }
+  },
+  "concept_reclassifications": {
+    "dieukienmoitruong:luoc": {
+      "target_label": "CongDungSanPham",
+      "target_key": "congdungsanpham:luoc",
+      "target_ten": "luộc"
+    },
+    "dieukienmoitruong:an_truc_tiep": {
+      "target_label": "CongDungSanPham",
+      "target_key": "congdungsanpham:an_truc_tiep",
+      "target_ten": "ăn trực tiếp"
+    },
+    "giaidoansinhtruong:do_xoi": {
+      "target_label": "CongDungSanPham",
+      "target_key": "congdungsanpham:do_xoi",
+      "target_ten": "đồ xôi"
+    },
+    "dieukienmoitruong:cu_nho": {
+      "target_label": "TrieuChung",
+      "target_key": "trieuchung:cu_nho",
+      "target_ten": "củ nhỏ"
+    },
+    "dieukienmoitruong:cai_dau_mua_dong": {
+      "target_label": "PhanNhomGiong",
+      "target_key": "subgroup:cai_dau:cai_dau_mua_dong",
+      "target_ten": "Cải dầu mùa đông"
+    },
+    "dieukienmoitruong:cay_4_nam_tuoi": {
+      "target_label": "GiaiDoanSinhTruong",
+      "target_key": "giaidoansinhtruong:cay_4_nam_tuoi",
+      "target_ten": "cây 4 năm tuổi"
+    },
+    "dieukienmoitruong:moi_gat": {
+      "target_label": "GiaiDoanSinhTruong",
+      "target_key": "giaidoansinhtruong:moi_gat",
+      "target_ten": "mới gặt"
+    },
+    "dieukienmoitruong:cay": {
+      "target_label": "GiaiDoanSinhTruong",
+      "target_key": "giaidoansinhtruong:cay",
+      "target_ten": "Cấy"
+    },
+    "dieukienmoitruong:sa": {
+      "target_label": "GiaiDoanSinhTruong",
+      "target_key": "giaidoansinhtruong:sa",
+      "target_ten": "sạ"
+    },
+    "dieukienmoitruong:bao_quan": {
+      "target_label": "GiaiDoanSinhTruong",
+      "target_key": "giaidoansinhtruong:bao_quan",
+      "target_ten": "bảo quản"
+    },
+    "giaidoansinhtruong:vu_xuan": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:vu_xuan",
+      "target_ten": "Vụ Xuân"
+    },
+    "giaidoansinhtruong:vu_dong": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:vu_dong",
+      "target_ten": "vụ đông"
+    },
+    "giaidoansinhtruong:vu_he_thu": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:vu_he_thu",
+      "target_ten": "vụ Hè Thu"
+    },
+    "giaidoansinhtruong:vu_dong_xuan": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:vu_dong_xuan",
+      "target_ten": "vụ Đông Xuân"
+    },
+    "sanphamvattu:dat_phen": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:dat_phen",
+      "target_ten": "đất phèn"
+    },
+    "sanphamvattu:dat_thit": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:dat_thit",
+      "target_ten": "đất thịt"
+    },
+    "sanphamvattu:nuoc_man": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:nuoc_man",
+      "target_ten": "nước mặn"
+    },
+    "hoatchatduongchat:manga": {
+      "target_label": "HoatChatDuongChat",
+      "target_key": "hoatchatduongchat:mangan",
+      "target_ten": "Mangan"
+    },
+    "hoatchatduongchat:nam_xanh": {
+      "target_label": "SanPhamVatTu",
+      "target_key": "sanphamvattu:nam_xanh_metarhizium_anisopliae",
+      "target_ten": "Nấm xanh (Metarhizium anisopliae)"
+    },
+    "hoatchatduongchat:metarhirium_anisopliae": {
+      "target_label": "SanPhamVatTu",
+      "target_key": "sanphamvattu:nam_xanh_metarhizium_anisopliae",
+      "target_ten": "Nấm xanh (Metarhizium anisopliae)"
+    },
+    "hoatchatduongchat:phan_dam": {
+      "target_label": "SanPhamVatTu",
+      "target_key": "sanphamvattu:phan_dam",
+      "target_ten": "Phân đạm"
+    },
+    "giaidoansinhtruong:hat_giong": {
+      "target_label": "SanPhamVatTu",
+      "target_key": "sanphamvattu:hat_giong",
+      "target_ten": "hạt giống"
+    },
+    "giaidoansinhtruong:cu_giong": {
+      "target_label": "SanPhamVatTu",
+      "target_key": "sanphamvattu:cu_giong",
+      "target_ten": "củ giống"
+    },
+    "diadanh:nhiet_doi": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:nhiet_doi",
+      "target_ten": "nhiệt đới"
+    },
+    "diadanh:can_nhiet_doi": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:can_nhiet_doi",
+      "target_ten": "cận nhiệt đới"
+    },
+    "diadanh:trung_du": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:trung_du",
+      "target_ten": "trung du"
+    },
+    "diadanh:mien_nui": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:mien_nui",
+      "target_ten": "miền núi"
+    },
+    "diadanh:cac_vung_nhiet_doi": {
+      "target_label": "DieuKienMoiTruong",
+      "target_key": "dieukienmoitruong:nhiet_doi",
+      "target_ten": "nhiệt đới"
+    },
+    "congdungsanpham:edamame": {
+      "target_label": "PhanNhomGiong",
+      "target_key": "subgroup:dau_nanh_rau:edamame",
+      "target_ten": "Edamame"
+    }
+  },
+  "quarantined_pages": [
+    245,
+    331,
+    382,
+    863,
+    864
+  ],
+  "banned_bvtv_active_keys": [
+    "paraquat",
+    "gramoxone",
+    "gramaxone",
+    "2,4-d",
+    "2,4 d",
+    "zico",
+    "glyphosate",
+    "monocrotophos",
+    "nuvacron",
+    "carbofuran",
+    "furadan",
+    "vibam",
+    "carbendazim",
+    "carban",
+    "derosal",
+    "vicarben",
+    "viben",
+    "appencarb",
+    "benomyl",
+    "benlat",
+    "diazinon",
+    "basudin",
+    "diaphos",
+    "vibasu",
+    "methidathion",
+    "supracide",
+    "trichlorfon",
+    "dipterex",
+    "ofatox",
+    "fipronil",
+    "regent",
+    "carbaryl",
+    "sevin",
+    "forvin",
+    "fenitrothion",
+    "sumithion",
+    "methyl parathion",
+    "methamidophos",
+    "endosulfan",
+    "chlorpyrifos"
+  ],
+  "drop_entity_keys": [
+    "giaidoansinhtruong:au_trung",
+    "giaidoansinhtruong:bo_truong_thanh",
+    "giaidoansinhtruong:con_truong_thanh",
+    "giaidoansinhtruong:thanh_trung",
+    "hoatchatduongchat:bt",
+    "hoatchatduongchat:chat_tro",
+    "hoatchatduongchat:cholesterol",
+    "hoatchatduongchat:kiem",
+    "hoatchatduongchat:npv",
+    "sanphamvattu:ca_chua_thoi",
+    "sanphamvattu:che_mat_qua",
+    "sanphamvattu:hat_giong_da_het_thoi_gian_ngu",
+    "sanphamvattu:hat_giong_sau_khi_cap_xac_nhan_1",
+    "sanphamvattu:kien_vang",
+    "sanphamvattu:ong_ky_sinh",
+    "sanphamvattu:ong_mat_do",
+    "sanphamvattu:phan_khac_ngoai_dam",
+    "sanphamvattu:tranh_troi_mua",
+    "saubenh:co_long_vuc",
+    "saubenh:duoi_phung",
+    "subgroup:dau_nanh_rau:rau_an_qua_ngan_ngay",
+    "tacgiadonvi:carl_linnaeus",
+    "tainguyengen:danh_muc_chung_cac_giong_bao_ton_cua_chau_au",
+    "variety:cai_dau:cai_dau_he",
+    "variety:khoai_tay:106",
+    "variety:khoai_tay:47"
+  ],
+  "entity_merges": {
+    "crop:binh_linh:extracted": "crop:keo_dau:extracted",
+    "sanphamvattu:mun_dua__a6a4d4": "sanphamvattu:mun_dua",
+    "sanphamvattu:virtaco": "sanphamvattu:virtako",
+    "sanphamvattu:norshied": "sanphamvattu:norshield",
+    "variety:chuoi:chuoi_su": "variety:chuoi:chuoi_xiem"
+  },
+  "drop_relationship_tuples": [
+    [
+      "THUOC_PHAN_LOAI",
+      "crop:lanh:extracted",
+      "taxon:ho:linaceae"
+    ],
+    [
+      "BI_HAI_BOI",
+      "variety:cai_dau:cai_dau_he",
+      "saubenh:benh_thoi_re_take_all"
+    ],
+    [
+      "KHANG",
+      "variety:lua:lua_om468",
+      "saubenh:benh_bac_la"
+    ],
+    [
+      "KHANG",
+      "variety:lua:lua_om468",
+      "saubenh:ray_nau"
+    ],
+    [
+      "THICH_HOP_VOI",
+      "crop:dau_tuong:glycine_max",
+      "dieukienmoitruong:vu_dong"
+    ],
+    [
+      "THICH_HOP_VOI",
+      "crop:dau_tuong:glycine_max",
+      "dieukienmoitruong:dat_uot"
+    ],
+    [
+      "CHUA_HOAT_CHAT",
+      "variety:chuoi:chuoi_tieu",
+      "hoatchatduongchat:canxi"
+    ],
+    [
+      "CO_NGUON_GOC_TU",
+      "saubenh:benh_thoi_nhun",
+      "saubenh:benh_kho_van"
+    ],
+    [
+      "DUOC_CHON_TAO_BOI",
+      "variety:dau_tuong:dau_tuong_dtdh_02",
+      "tacgiadonvi:vien_lua_dong_bang_song_cuu_long"
+    ],
+    [
+      "TRUYEN_BOI",
+      "saubenh:benh_dao_on_la",
+      "saubenh:ray_nau"
+    ],
+    [
+      "TRUYEN_BOI",
+      "saubenh:rep_sap",
+      "saubenh:kien"
+    ],
+    [
+      "THUOC_PHAN_LOAI",
+      "crop:chuoi:musa_acuminata",
+      "taxon:loai:musa_troglodytarum"
+    ],
+    [
+      "BAO_GOM",
+      "crop:cai_be_xanh:brassica_juncea",
+      "subgroup:cai_dau:canola"
+    ],
+    [
+      "THICH_NGHI_TAI",
+      "variety:dua:dua_sap",
+      "diadanh:nhat_ban"
+    ],
+    [
+      "BI_HAI_BOI",
+      "crop:buoi:citrus_maxima",
+      "saubenh:kien"
+    ]
+  ],
+  "qualitative_vi_map": {
+    "dark_tan": "nâu sẫm",
+    "brown": "nâu",
+    "white": "trắng",
+    "green": "xanh lục",
+    "light_brown": "nâu nhạt",
+    "sub_spherical": "gần hình cầu",
+    "purple": "tím",
+    "black": "đen",
+    "spherical": "hình cầu",
+    "yellow_green": "xanh vàng",
+    "dark_brown": "nâu đậm",
+    "yellow": "vàng",
+    "buff": "vàng nâu nhạt",
+    "colorless": "không màu",
+    "reddish_brown": "nâu đỏ",
+    "elliptical": "hình bầu dục",
+    "oval": "hình trái xoan",
+    "bright_yellow": "vàng tươi",
+    "short_elliptical": "bầu dục ngắn",
+    "oblong": "thuôn dài",
+    "medium_tall": "trung bình cao",
+    "semi_dwarf": "bán lùn",
+    "spreading": "xòe rộng",
+    "erect": "thẳng đứng"
+  },
+  "fact_patches": {
+    "obs:blk:90:008:obs_dien_tich_la_1_cay": {
+      "unit_raw": "cm2",
+      "canonical_unit": "cm2"
+    },
+    "obs:blk:209:000:obs:1": {
+      "unit_raw": "‰",
+      "canonical_unit": "‰"
+    },
+    "step:blk:18:003:step:2": {
+      "drop_avoid_materials": [
+        "che mát quả",
+        "tránh trời mưa"
+      ]
+    },
+    "step:blk:155:002:step:155:015": {
+      "drop_avoid_materials": [
+        "hạt giống"
+      ]
+    },
+    "obs:blk:275:000:o1": {
+      "subject_key": "variety:lua:lua_nep_phu_tan",
+      "subject_name": "Nếp AG"
+    },
+    "obs:blk:275:000:o2": {
+      "subject_key": "variety:lua:lua_nep_phu_tan",
+      "subject_name": "Nếp AG"
+    },
+    "obs:blk:275:000:o3": {
+      "subject_key": "variety:lua:lua_nep_phu_tan",
+      "subject_name": "Nếp AG"
+    },
+    "obs:blk:275:000:o4": {
+      "subject_key": "variety:lua:lua_nep_phu_tan",
+      "subject_name": "Nếp AG"
+    },
+    "step:blk:275:000:c1": {
+      "subject_key": "variety:lua:lua_nep_phu_tan",
+      "subject_name": "Nếp AG"
+    },
+    "step:blk:275:000:c2": {
+      "subject_key": "variety:lua:lua_nep_phu_tan",
+      "subject_name": "Nếp AG"
+    },
+    "obs:blk:714:000:o_ploidy_arboreum": {
+      "subject_key": "taxon:loai:gossypium_arboreum",
+      "subject_name": "Gossypium arboreum"
+    },
+    "obs:blk:714:000:o_ploidy_herbaceum": {
+      "subject_key": "taxon:loai:gossypium_herbaceum",
+      "subject_name": "Gossypium herbaceum"
+    },
+    "obs:blk:714:000:o_ploidy_barbadense": {
+      "subject_key": "taxon:loai:gossypium_barbadense",
+      "subject_name": "Gossypium barbadense"
+    }
+  }
+}

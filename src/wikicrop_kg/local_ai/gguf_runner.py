@@ -1,0 +1,492 @@
+"""Runner GGUF an toàn ưu tiên tiến trình con `llama-server` (dynamic CPU SIMD) rồi fallback `llama-cpp-python` -> tất định."""
+
+from __future__ import annotations
+
+import atexit
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeoutError
+from pathlib import Path
+from typing import Any, Protocol
+
+from wikicrop_kg.config import settings
+
+_THINK_TAG_RE = re.compile(r"<think>[\s\S]*?(?:</think>|$)", re.IGNORECASE)
+_GGUF_MAGIC = b"GGUF"
+_LLAMA_SERVER_START_TIMEOUT_S = 30.0
+_NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def strip_thinking_tags(text: str) -> str:
+    """Loại bỏ hoàn toàn thẻ `<think>...</think>` phòng rò rỉ từ họ mô hình Qwen3."""
+    return _THINK_TAG_RE.sub("", text or "").strip()
+
+
+def detect_model_family(model_path: str | Path, explicit_family: str = "auto") -> str:
+    """Nhận diện họ mô hình (`qwen3` vs `qwen2.5` vs `generic`) để khóa đúng template `/no_think`."""
+    fam = (explicit_family or "auto").strip().lower()
+    if fam and fam != "auto":
+        return fam
+    name = Path(model_path).name.lower()
+    if "qwen3" in name:
+        return "qwen3"
+    if "qwen" in name:
+        return "qwen2.5"
+    if "llama" in name:
+        return "llama"
+    return "generic"
+
+
+def verify_gguf_file(path: Path, expected_sha256: str = "", min_bytes: int = 1024 * 1024) -> tuple[bool, str]:
+    """Security Gate: xác thực file GGUF tồn tại, đúng magic header `b'GGUF'`, đủ kích thước và khớp SHA-256."""
+    if not path.is_file():
+        return False, "missing_gguf_file"
+    try:
+        size = path.stat().st_size
+        if size < min_bytes:
+            return False, f"gguf_too_small:{size}"
+        with path.open("rb") as fh:
+            magic = fh.read(4)
+        if magic != _GGUF_MAGIC:
+            return False, "invalid_gguf_magic"
+        exp = (expected_sha256 or "").strip().lower()
+        if exp:
+            h = hashlib.sha256()
+            with path.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    h.update(chunk)
+            actual = h.hexdigest().lower()
+            if actual != exp:
+                return False, f"sha256_mismatch:{actual[:12]}"
+    except OSError as exc:
+        return False, f"gguf_io_error:{exc}"
+    return True, "ok"
+
+
+class LocalSLMBackend(Protocol):
+    """Giao diện tối giản cho backend sinh văn bản AI local (dùng thật hoặc mock trong test)."""
+
+    model_name: str
+
+    def is_available(self) -> bool: ...
+
+    def status(self) -> dict[str, Any]: ...
+
+    def generate(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: int = 256,
+        temperature: float = 0.0,
+        json_mode: bool = False,
+        timeout_s: float | None = None,
+    ) -> tuple[str | None, str, float]:
+        """Trả về `(output_text_or_none, status_reason, latency_ms)`."""
+
+
+def _find_llama_server_bin() -> Path | None:
+    """Tìm binary `llama-server` theo thứ tự ưu tiên env -> $WIKICROP_HOME/bin -> models/tools -> PATH."""
+    exe_name = "llama-server.exe" if os.name == "nt" else "llama-server"
+    candidates: list[Path] = []
+    env_bin = (os.getenv("WIKICROP_LLAMA_SERVER_BIN") or "").strip()
+    if env_bin:
+        candidates.append(Path(env_bin))
+    env_home = (os.getenv("WIKICROP_HOME") or "").strip()
+    if env_home:
+        candidates.append(Path(env_home) / "bin" / exe_name)
+    candidates.append(settings.project_root / "models" / "tools" / "llama_cpp_b13494" / "bin" / exe_name)
+    tools_dir = settings.project_root / "models" / "tools"
+    if tools_dir.is_dir():
+        candidates.extend(sorted(tools_dir.glob(f"llama_cpp_*/bin/{exe_name}"), reverse=True))
+    which_bin = shutil.which("llama-server")
+    if which_bin:
+        candidates.append(Path(which_bin))
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _pick_free_loopback_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+class LocalGGUFRunner:
+    """Wrapper an toàn ưu tiên tiến trình con `llama-server` (dynamic SIMD), sau đó `llama_cpp.Llama`, rồi fallback tất định."""
+
+    def __init__(
+        self,
+        model_path: Path | str | None = None,
+        *,
+        enabled: bool | None = None,
+        expected_sha256: str | None = None,
+        n_threads: int | None = None,
+        n_ctx: int | None = None,
+        timeout_s: float | None = None,
+        family: str | None = None,
+        n_gpu_layers: int = 0,
+        lock_wait_s: float = 0.3,
+        llama_server_bin: Path | str | None = None,
+    ) -> None:
+        self.enabled = settings.local_ai_enabled if enabled is None else bool(enabled)
+        self.model_path = Path(model_path) if model_path is not None else settings.local_ai_gguf_path
+        self.expected_sha256 = (
+            settings.local_ai_sha256 if expected_sha256 is None else expected_sha256
+        ).strip().lower()
+        self.n_threads = max(1, min(4, int(n_threads if n_threads is not None else settings.local_ai_threads)))
+        self.n_ctx = max(512, int(n_ctx if n_ctx is not None else settings.local_ai_ctx))
+        self.timeout_s = float(timeout_s if timeout_s is not None else settings.local_ai_timeout_s)
+        self.family = detect_model_family(self.model_path, family or settings.local_ai_family)
+        self.n_gpu_layers = int(n_gpu_layers)
+        self.lock_wait_s = float(lock_wait_s)
+        self.model_name = self.model_path.stem if self.model_path else "none"
+        self._explicit_server_bin = Path(llama_server_bin) if llama_server_bin else None
+
+        self._lock = threading.Lock()
+        self._init_lock = threading.Lock()
+        self._llm: Any = None
+        self._server_proc: subprocess.Popen[bytes] | None = None
+        self._server_url: str = ""
+        self._server_api_key: str = ""
+        self._backend_kind: str = ""
+        self._atexit_registered = False
+        self._init_attempted = False
+        self._unavailable_reason: str = ""
+
+        if not self.enabled:
+            self._unavailable_reason = "disabled_by_config"
+
+    def _resolve_server_bin(self) -> Path | None:
+        if self._explicit_server_bin is not None:
+            return self._explicit_server_bin if self._explicit_server_bin.is_file() else None
+        return _find_llama_server_bin()
+
+    def _is_loaded(self) -> bool:
+        if self._server_proc is not None and self._server_proc.poll() is None:
+            return True
+        return self._llm is not None
+
+    def close(self) -> None:
+        """Dừng sạch tiến trình con `llama-server` (nếu có) để không rò rỉ tiến trình nền / RAM."""
+        proc = self._server_proc
+        self._server_proc = None
+        self._server_url = ""
+        self._server_api_key = ""
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=5.0)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    proc.kill()
+                    proc.wait(timeout=3.0)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+        if self._atexit_registered:
+            try:
+                atexit.unregister(self.close)
+            except ValueError:
+                pass
+            self._atexit_registered = False
+
+    def _start_llama_server(self, bin_path: Path, eff_threads: int) -> tuple[bool, str]:
+        port = _pick_free_loopback_port()
+        api_key = secrets.token_urlsafe(24)
+        cmd = [
+            str(bin_path.resolve()),
+            "-m",
+            str(self.model_path.resolve()),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "-c",
+            str(self.n_ctx),
+            "-t",
+            str(eff_threads),
+            "-np",
+            "1",
+            "-ngl",
+            str(self.n_gpu_layers),
+            "--no-webui",
+            "--offline",
+            "--log-disable",
+            "--api-key",
+            api_key,
+        ]
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                cwd=str(bin_path.parent),
+                creationflags=creationflags,
+            )
+        except OSError as exc:
+            return False, f"llama_server_spawn_failed:{type(exc).__name__}"
+
+        url_base = f"http://127.0.0.1:{port}"
+        deadline = time.monotonic() + _LLAMA_SERVER_START_TIMEOUT_S
+        headers = {"Authorization": f"Bearer {api_key}"}
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                return False, f"llama_server_exited:{proc.returncode}"
+            try:
+                req = urllib.request.Request(f"{url_base}/health", headers=headers, method="GET")
+                with _NO_PROXY_OPENER.open(req, timeout=1.5) as resp:
+                    if resp.status == 200:
+                        self._server_proc = proc
+                        self._server_url = url_base
+                        self._server_api_key = api_key
+                        self._backend_kind = "llama_server"
+                        if not self._atexit_registered:
+                            atexit.register(self.close)
+                            self._atexit_registered = True
+                        return True, ""
+            except (urllib.error.URLError, OSError, TimeoutError):
+                pass
+            time.sleep(0.15)
+
+        try:
+            proc.terminate()
+            proc.wait(timeout=3.0)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        return False, "llama_server_health_timeout"
+
+    def _ensure_loaded(self) -> bool:
+        """Tầng 1 (llama-server dynamic SIMD) -> Tầng 2 (llama-cpp-python) -> Tầng 3 (fallback tất định)."""
+        if not self.enabled:
+            self._unavailable_reason = "disabled_by_config"
+            return False
+        if self._is_loaded():
+            return True
+        with self._init_lock:
+            if self._is_loaded():
+                return True
+            if self._init_attempted:
+                return False
+            self._init_attempted = True
+
+            ok_file, reason = verify_gguf_file(self.model_path, self.expected_sha256)
+            if not ok_file:
+                self._unavailable_reason = reason
+                return False
+
+            # Khóa CPU nhẹ để không tranh chấp với plantdb và dịch vụ embedding
+            eff_threads = min(self.n_threads, max(1, (os.cpu_count() or 2) // 2 or 1))
+
+            # Ưu tiên 1: tiến trình con llama-server chính thức (an toàn với mọi đời CPU x86_64)
+            server_bin = self._resolve_server_bin()
+            server_err = ""
+            if server_bin is not None:
+                ok_srv, srv_reason = self._start_llama_server(server_bin, eff_threads)
+                if ok_srv:
+                    self._unavailable_reason = ""
+                    return True
+                server_err = srv_reason
+
+            # Ưu tiên 2: llama_cpp.Llama in-process nếu có wheel tương thích CPU
+            try:
+                from llama_cpp import Llama
+            except (ImportError, OSError) as exc:  # pragma: no cover - tùy môi trường có cài extra [local_ai]
+                self._unavailable_reason = server_err or f"llama_cpp_unavailable:{type(exc).__name__}"
+                return False
+            try:
+                self._llm = Llama(
+                    model_path=str(self.model_path),
+                    n_ctx=self.n_ctx,
+                    n_threads=eff_threads,
+                    n_batch=256,
+                    use_mmap=True,
+                    n_gpu_layers=self.n_gpu_layers,
+                    verbose=False,
+                )
+                self._backend_kind = "llama_cpp"
+                self._unavailable_reason = ""
+                return True
+            except (OSError, RuntimeError, ValueError) as exc:
+                self._unavailable_reason = server_err or f"llama_init_failed:{type(exc).__name__}"
+                self._llm = None
+                return False
+
+    def is_available(self) -> bool:
+        if not self.enabled:
+            return False
+        if self._is_loaded():
+            return True
+        if self._init_attempted:
+            return False
+        ok_file, reason = verify_gguf_file(self.model_path, self.expected_sha256)
+        if not ok_file:
+            self._unavailable_reason = reason
+            return False
+        if self._resolve_server_bin() is not None:
+            return True
+        try:
+            if importlib.util.find_spec("llama_cpp") is None:
+                self._unavailable_reason = "no_llama_runtime_installed"
+                return False
+        except (ImportError, ValueError):
+            self._unavailable_reason = "llama_cpp_check_failed"
+            return False
+        return True
+
+    def warmup(self) -> tuple[bool, float]:
+        """Khởi động sẵn backend (tách riêng `cold_start_ms` khỏi độ trễ suy luận steady-state)."""
+        t0 = time.perf_counter()
+        ok = self._ensure_loaded()
+        return ok, round((time.perf_counter() - t0) * 1000.0, 1)
+
+    def status(self) -> dict[str, Any]:
+        avail = self.is_available()
+        resolved_backend = self._backend_kind or (
+            "llama_server" if self._resolve_server_bin() is not None else "llama_cpp"
+        )
+        return {
+            "enabled": self.enabled,
+            "available": avail,
+            "loaded": self._is_loaded(),
+            "backend": resolved_backend if avail else None,
+            "model_name": self.model_name if avail else None,
+            "model_path": str(self.model_path) if self.enabled else None,
+            "family": self.family,
+            "n_threads": self.n_threads,
+            "fallback_reason": "" if avail else (self._unavailable_reason or "unavailable"),
+        }
+
+    def _format_chatml_prompt(self, system_prompt: str, user_prompt: str) -> str:
+        """Tạo prompt ChatML; khóa cứng chế độ `/no_think` cho Qwen3 (F-56)."""
+        sys_txt = system_prompt.strip()
+        usr_txt = user_prompt.strip()
+        if self.family == "qwen3":
+            if not usr_txt.endswith("/no_think"):
+                usr_txt = f"{usr_txt}\n/no_think"
+            return (
+                f"<|im_start|>system\n{sys_txt}<|im_end|>\n"
+                f"<|im_start|>user\n{usr_txt}<|im_end|>\n"
+                f"<|im_start|>assistant\n<think>\n\n</think>\n\n"
+            )
+        if self.family == "llama":
+            return (
+                f"<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n\n{sys_txt}<|eot_id|>"
+                f"<|start_header_id|>user<|end_header_id|>\n\n{usr_txt}<|eot_id|>"
+                f"<|start_header_id|>assistant<|end_header_id|>\n\n"
+            )
+        return (
+            f"<|im_start|>system\n{sys_txt}<|im_end|>\n"
+            f"<|im_start|>user\n{usr_txt}<|im_end|>\n"
+            f"<|im_start|>assistant\n"
+        )
+
+    def _call_llama_server(
+        self,
+        prompt_str: str,
+        *,
+        max_tokens: int,
+        temperature: float,
+        stop_tokens: list[str],
+        json_mode: bool,
+        timeout_s: float,
+    ) -> str:
+        payload = {
+            "prompt": prompt_str,
+            "n_predict": int(max_tokens),
+            "temperature": 0.0 if json_mode else float(temperature),
+            "top_p": 0.9,
+            "repeat_penalty": 1.05,
+            "stop": stop_tokens,
+            "stream": False,
+        }
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self._server_api_key}",
+        }
+        req = urllib.request.Request(f"{self._server_url}/completion", data=data, headers=headers, method="POST")
+        with _NO_PROXY_OPENER.open(req, timeout=timeout_s) as resp:
+            body = json.loads(resp.read().decode("utf-8", errors="replace"))
+        return str(body.get("content") or "")
+
+    def generate(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: int = 256,
+        temperature: float = 0.0,
+        json_mode: bool = False,
+        timeout_s: float | None = None,
+    ) -> tuple[str | None, str, float]:
+        t0 = time.perf_counter()
+        if not self._ensure_loaded():
+            return None, self._unavailable_reason or "unavailable", (time.perf_counter() - t0) * 1000.0
+
+        # Tầng 3a: Non-blocking short-wait lock tránh xếp hàng gây treo CPU khi có nhiều request đồng thời
+        acquired = self._lock.acquire(timeout=self.lock_wait_s)
+        if not acquired:
+            return None, "busy_lock_fallback", (time.perf_counter() - t0) * 1000.0
+
+        limit = float(timeout_s if timeout_s is not None else self.timeout_s)
+        prompt_str = self._format_chatml_prompt(system_prompt, user_prompt)
+        stop_tokens = ["<|eot_id|>"] if self.family == "llama" else ["<|im_end|>", "<|endoftext|>"]
+
+        try:
+            if self._backend_kind == "llama_server" and self._server_proc is not None:
+                try:
+                    raw = self._call_llama_server(
+                        prompt_str,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                        stop_tokens=stop_tokens,
+                        json_mode=json_mode,
+                        timeout_s=limit,
+                    )
+                except TimeoutError:
+                    return None, "timeout_fallback", (time.perf_counter() - t0) * 1000.0
+                except (urllib.error.URLError, OSError, ValueError) as exc:
+                    return None, f"inference_error:{type(exc).__name__}", (time.perf_counter() - t0) * 1000.0
+                return strip_thinking_tags(raw), "ok", (time.perf_counter() - t0) * 1000.0
+
+            def _call() -> str:
+                kwargs: dict[str, Any] = {
+                    "max_tokens": int(max_tokens),
+                    "temperature": 0.0 if json_mode else float(temperature),
+                    "top_p": 0.9,
+                    "repeat_penalty": 1.05,
+                    "stop": stop_tokens,
+                }
+                resp = self._llm(prompt_str, **kwargs)
+                return str((resp.get("choices") or [{}])[0].get("text") or "")
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                fut = pool.submit(_call)
+                try:
+                    raw = fut.result(timeout=limit)
+                except FuturesTimeoutError:
+                    return None, "timeout_fallback", (time.perf_counter() - t0) * 1000.0
+            return strip_thinking_tags(raw), "ok", (time.perf_counter() - t0) * 1000.0
+        except (OSError, RuntimeError, ValueError, TypeError) as exc:
+            return None, f"inference_error:{type(exc).__name__}", (time.perf_counter() - t0) * 1000.0
+        finally:
+            self._lock.release()

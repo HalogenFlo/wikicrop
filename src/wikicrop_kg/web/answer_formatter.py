@@ -16,6 +16,7 @@ from wikicrop_kg.graph.synthesizer import (
     _split_complete_sentences,
     _trim_at_word_boundary,
 )
+from wikicrop_kg.verify.pesticide_safety_gate import format_banned_bvtv_warning
 
 _REL_LABELS_VI: dict[str, str] = {
     "CO_NGUON_GOC_TU": "có nguồn gốc từ",
@@ -688,7 +689,7 @@ def _collect_key_specs(
             mats = ", ".join(str(x) for x in (f.get("materials") or []) if x)
             dosage = str(f.get("dosage_text") or "").strip()
             timing = str(f.get("timing_text") or "").strip()
-            val = " — ".join(p for p in [f"Thuốc/hoạt chất: {mats}" if mats else "", dosage, timing] if p)
+            val = " — ".join(p for p in [f"Thuốc/hoạt chất: {mats}" if mats else "", dosage, timing, format_banned_bvtv_warning(f)] if p)
             if val:
                 _add_spec(subj, f"Phòng trừ {pests}" if pests else "Hướng dẫn đặc trị", val)
         elif ftype == "BuocCanhTac":
@@ -713,6 +714,9 @@ def _collect_key_specs(
             avoid_mats = [str(m).strip() for m in (f.get("avoid_materials") or []) if str(m or "").strip()]
             if avoid_mats and f"tránh: {norm_vi_key(', '.join(avoid_mats))}" not in summ_norm:
                 val = f"{val} — Tránh: {', '.join(avoid_mats)}"
+            warn_bct = format_banned_bvtv_warning(f)
+            if warn_bct:
+                val = f"{val} — {warn_bct}"
             chosen_phase = ""
             if step_phase and (not w_phases or step_phase in w_phases):
                 chosen_phase = step_phase
@@ -1911,6 +1915,13 @@ def format_web_answer(
     if not selected_prose and key_specs:
         for sp in key_specs[:4]:
             selected_prose.append(f"{sp['subject']} có {sp['label'].lower()}: {sp['value']}.")
+
+    banned_warnings = list(dict.fromkeys(w for f in f_list if (w := format_banned_bvtv_warning(f))))
+    for bw in banned_warnings:
+        if "cấm hoặc rút khỏi danh mục" not in " ".join(selected_prose).lower():
+            selected_prose.append(bw)
+        if not any("cấm" in pt.lower() for pt in points):
+            points.append(bw)
 
     # Giữ answer_points sạch sẽ cho client/test
     filtered_points = [

@@ -19,10 +19,15 @@ _TEMP_CONTEXT_RE = re.compile(r"(?:temp|nhi\u1ec7t|\u0111\u1ed9\s*c|\u00b0c|oc|0
 _OCR_DEGREE_RANGE_RE = re.compile(
     r"(?:\b\d{1,2}\s*[-–]\s*[123]\d0\s*°?\s*C\b"
     r"|(?<!\w)(?:[1-4]\d0|[6-9]0)\s*C\b\s*[-–]\s*(?:[1-4]\d0|[6-9]0)\s*C\b"
+    r"|\b\d+(?:\s*[-–]\s*\d+)?\s*[0oO]\s*[Cc]\b"
     r"|-50\s*C\b)",
     re.IGNORECASE,
 )
-_OCR_DEGREE_SINGLE_RE = re.compile(r"(?<!\w)(?:[1-4]\d0|[6-9]0)\s*C\b", re.IGNORECASE)
+_OCR_DEGREE_SINGLE_RE = re.compile(
+    r"(?<!\w)(?:(?:[1-4]\d0|[6-9]0)\s*C|\d+[0oO]\s*C)\b",
+    re.IGNORECASE,
+)
+_EXPANDED_OCR_0OC_RE = re.compile(r"\b\d+(?:\s*[-–]\s*\d+)?\s*[0oO][Cc]\b|\b(?:1[4-9]0|[2-4]\d0|[4-9]0)\s*C\b", re.IGNORECASE)
 _OCR_AG_TEMP_HINT_RE = re.compile(
     r"(?:nhiệt\s*độ|bảo\s*quản|kho\s*(?:mát|lạnh)|chết|sinh\s*trưởng|rụng\s*hoa|ra\s*hoa|nảy\s*mầm)",
     re.IGNORECASE,
@@ -42,7 +47,7 @@ def has_ocr_degree_artifact(
     vmax: float | None = None,
     canonical_unit: str = "",
 ) -> bool:
-    """Phát hiện lỗi OCR ký hiệu độ (° -> 0) cho nhiệt độ bảo quản/sinh thái và độ Brix phi lý."""
+    """Phát hiện lỗi OCR ký hiệu độ (° -> 0/o) cho nhiệt độ bảo quản/sinh thái và độ Brix phi lý."""
     cu = (canonical_unit or "").strip().lower()
     ur = (unit_raw or "").strip().lower()
     txt = text or ""
@@ -50,6 +55,8 @@ def has_ocr_degree_artifact(
         return bool(vmax is not None and vmax > 90.0)
     if ur in _NON_TEMP_OCR_UNITS or (cu and cu not in {"°c", "c", "°brix"}):
         return False
+    if _EXPANDED_OCR_0OC_RE.search(txt):
+        return True
     if _OCR_DEGREE_RANGE_RE.search(txt):
         return True
     if _OCR_DEGREE_SINGLE_RE.search(txt) and _OCR_AG_TEMP_HINT_RE.search(txt):
@@ -197,15 +204,25 @@ def _parse_numeric_bounds_from_raw(
     return None, None
 
 
+_CALENDAR_MONTH_RE = re.compile(
+    r"\b(?:từ\s+tháng|giữa\s+tháng|cuối\s+tháng|đầu\s+tháng|vào\s+tháng|tháng)\s*(\d{1,2})(?:\s*(?:[-–]|đến|tới)\s*(?:tháng\s*)?(\d{1,2}))?",
+    re.IGNORECASE,
+)
+_CLOCK_HOURS_RE = re.compile(r"^\s*(?:từ\s+|khoảng\s+)?(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?\s*giờ\b", re.IGNORECASE)
+_SALINITY_CONTEXT_RE = re.compile(r"\b(?:mặn|độ mặn|chịu mặn|nồng độ muối|salinity)\b", re.IGNORECASE)
+
+
 def validate_observation_physics_and_units(
     obs: dict[str, Any],
-    canonical_unit: str,
+    canonical_unit: str = "",
 ) -> dict[str, Any]:
     """Chuẩn hóa đơn vị cho QuanSatTinhTrang và phát hiện bất thường vật lý / lỗi OCR 0C/OC."""
     raw_val = str(obs.get("raw_value", ""))
     unit_raw = obs.get("unit_raw") or ""
-    vmin = obs.get("gia_tri_min")
-    vmax = obs.get("gia_tri_max")
+    if not canonical_unit:
+        canonical_unit = str(obs.get("canonical_unit") or "")
+    vmin = obs.get("gia_tri_min") if obs.get("gia_tri_min") is not None else obs.get("value_min")
+    vmax = obs.get("gia_tri_max") if obs.get("gia_tri_max") is not None else obs.get("value_max")
 
     temp_text = f"{raw_val} {unit_raw} {obs.get('trait_name', '')} {obs.get('trait', '')}"
     trait_text = f"{obs.get('trait_name', '')} {obs.get('trait', '')}"
@@ -287,10 +304,67 @@ def validate_observation_physics_and_units(
         and "2" not in eff_unit_raw
         and "²" not in eff_unit_raw
     )
+    # Tách tháng dương lịch & giờ đồng hồ trước khi quy đổi sang ngày; giữ chuẩn độ mặn ‰ khi nguồn viết nhầm %
+    cal_m = _CALENDAR_MONTH_RE.search(raw_val)
+    is_specific_day_date = bool(re.search(r"\bngày\s+\d{1,2}\s+tháng\b", raw_val, re.IGNORECASE))
+    is_temporal_trait_or_unit = (
+        unit_raw.strip().lower() in {"tháng", "days", "ngày"}
+        or canonical_unit.strip().lower() in {"ngày", "days", "calendar_month"}
+        or any(
+            kw in trait_low
+            for kw in ("thu hoạch", "thời vụ", "mùa", "gieo", "trồng", "ra hoa", "trổ", "chín", "thời điểm", "thời gian")
+        )
+    )
+    is_cal_month = bool(
+        cal_m
+        and not is_specific_day_date
+        and is_temporal_trait_or_unit
+        and all(1 <= int(g) <= 12 for g in cal_m.groups() if g)
+        and "tuổi" not in trait_low
+        and "sinh trưởng" not in trait_low
+    )
+    clk_m = _CLOCK_HOURS_RE.match(raw_val)
+    has_clock_hint = bool(
+        re.search(r"\b(?:sáng|chiều|tối|đêm)\b", raw_val, re.IGNORECASE)
+        or re.search(r"\d{1,2}\s*[-–]\s*\d{1,2}\s*giờ", raw_val, re.IGNORECASE)
+        or any(kw in trait_low for kw in ("thời điểm", "tung phấn", "nở hoa"))
+        or canonical_unit.strip().lower() == "hours"
+    )
+    is_clock_hours = bool(
+        clk_m
+        and has_clock_hint
+        and (
+            unit_raw.strip().lower() in {"", "giờ", "hours"}
+            or canonical_unit.strip().lower() in {"ngày", "days", "hours"}
+        )
+        and not any(w in trait_low for w in ("chu kỳ", "tuổi", "thời gian sinh trưởng", "bảo quản", "ngâm", "sấy", "ủ"))
+    )
+    is_salinity_pct_typo = bool(
+        _SALINITY_CONTEXT_RE.search(f"{trait_text} {obs.get('quote', '')}")
+        and ("%" in raw_val or unit_raw.strip() == "%")
+        and any(v is not None and 0.5 <= float(v) <= 20.0 for v in (vmin, vmax))
+    )
+
     if is_stat_or_rel_non_measurement:
         vmin = None
         vmax = None
         cmin, cmax, conv_status = None, None, "non_numeric"
+    elif is_cal_month and cal_m:
+        m1 = float(int(cal_m.group(1)))
+        m2 = float(int(cal_m.group(2))) if cal_m.group(2) else m1
+        cmin, cmax = (m1, m2) if m1 <= m2 else (m2, m1)
+        canonical_unit = "calendar_month"
+        conv_status = "canonical"
+    elif is_clock_hours and clk_m:
+        h1 = float(int(clk_m.group(1)))
+        h2 = float(int(clk_m.group(2))) if clk_m.group(2) else h1
+        cmin, cmax = (h1, h2) if h1 <= h2 else (h2, h1)
+        canonical_unit = "hours"
+        conv_status = "canonical"
+    elif is_salinity_pct_typo:
+        cmin, cmax = vmin, vmax
+        canonical_unit = "‰"
+        conv_status = "canonical"
     elif is_linear_area_mismatch:
         cmin, cmax, conv_status = vmin, vmax, "raw_only"
     elif ocr_temp_suspect:

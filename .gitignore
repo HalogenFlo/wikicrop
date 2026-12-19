@@ -1,4 +1,10 @@
 .venv/
+.venv*/
+models/
+*.gguf
+*.safetensors
+*.pt
+*.bin
 __pycache__/
 *.pyc
 .pytest_cache/
@@ -6,12 +12,15 @@ __pycache__/
 *.egg-info/
 data/checkpoints.sqlite*
 data/*.sqlite*
+data/slm_sft/
 data/runs/
 data/stage1/
 data/graphrag_index/
 data/graphrag_index_v53/
 data/graphrag_index_v54/
 data/graphrag_index_v55/
+data/graphrag_index_v56/
+data/graphrag_index_v57/
 .env
 .env.*
 !.env.example

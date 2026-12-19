@@ -15,6 +15,7 @@ from wikicrop_kg.graph.graphrag_query import (
     _has_global_synthesis_intent,
     classify_query_mode,
 )
+from wikicrop_kg.verify.pesticide_safety_gate import format_banned_bvtv_warning
 
 MAX_OFFLINE_ANSWER_CHARS = 1800
 
@@ -252,6 +253,23 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
 
     model_name = "offline-deterministic-bench"
 
+    def synthesize(self, query: str, facts: list[dict[str, Any]]) -> str:
+        """Tạo nhanh câu trả lời tổng hợp từ danh sách facts cho một truy vấn."""
+        prompt = json.dumps(
+            {
+                "query": query,
+                "mode_used": "local",
+                "facts": facts,
+                "entities": [],
+                "relationships": [],
+                "text_units": [],
+                "communities": [],
+            },
+            ensure_ascii=False,
+        )
+        raw_json, *_ = self.extract_raw(prompt, "", {})
+        return str(json.loads(raw_json).get("answer") or "")
+
     def extract_raw(
         self,
         prompt: str,
@@ -432,15 +450,20 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 mats = ", ".join(f.get("materials") or [])
                 dosage = str(f.get("dosage_text") or "").strip()
                 timing = str(f.get("timing_text") or "").strip()
+                warn = format_banned_bvtv_warning(f)
                 fact_text = f"{subj} phòng trừ {pests} bằng {mats} {dosage} {timing}".strip()
+                if warn:
+                    fact_text = f"{fact_text} {warn}".strip()
             elif ftype == "BuocCanhTac":
                 avoid = ", ".join(f.get("avoid_materials") or [])
                 extra = f" (tránh: {avoid})" if avoid else ""
                 summ = str(f.get("summary") or "").strip()
+                warn = format_banned_bvtv_warning(f)
+                warn_txt = f" {warn}" if warn else ""
                 if subj and summ and not summ.lower().startswith(subj.lower()):
-                    fact_text = f"{subj}: {summ}{extra}".strip()
+                    fact_text = f"{subj}: {summ}{extra}{warn_txt}".strip()
                 else:
-                    fact_text = f"{subj} {summ}{extra}".strip()
+                    fact_text = f"{subj} {summ}{extra}{warn_txt}".strip()
 
             if fact_text:
                 ev_list = [ev for ev in (f.get("evidence") or []) if isinstance(ev, dict) and ev.get("unit_id")]
@@ -941,6 +964,23 @@ class OpenAICompatibleSynthesizer(ExtractorPort):
         self.model_name = (model_name or os.getenv("WIKICROP_LLM_MODEL") or "gpt-4o-mini").strip()
         if not self.api_key:
             raise ValueError("Thiếu WIKICROP_LLM_API_KEY cho OpenAICompatibleSynthesizer.")
+
+    def synthesize(self, query: str, facts: list[dict[str, Any]]) -> str:
+        """Tạo nhanh câu trả lời tổng hợp từ danh sách facts cho một truy vấn."""
+        prompt = json.dumps(
+            {
+                "query": query,
+                "mode_used": "local",
+                "facts": facts,
+                "entities": [],
+                "relationships": [],
+                "text_units": [],
+                "communities": [],
+            },
+            ensure_ascii=False,
+        )
+        raw_json, *_ = self.extract_raw(prompt, "", {})
+        return str(json.loads(raw_json).get("answer") or "")
 
     def extract_raw(
         self,

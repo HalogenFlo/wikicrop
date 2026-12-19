@@ -2078,6 +2078,8 @@ class WikiCropGraphRAG:
                                    null AS gia_tri_min, null AS gia_tri_max, '' AS canonical_unit, '' AS raw_value,
                                    '' AS unit_raw, '' AS unit_conversion_status, '' AS season, false AS conflict_flag,
                                    coalesce(p.generic_untargeted, false) AS generic_untargeted,
+                                   coalesce(p.regulatory_status, 'standard') AS regulatory_status,
+                                   coalesce(p.banned_materials, []) AS banned_materials,
                                    'absolute' AS comparison_type, '' AS trait_family,
                                    false AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
@@ -2101,6 +2103,8 @@ class WikiCropGraphRAG:
                                    null AS gia_tri_min, null AS gia_tri_max, '' AS canonical_unit, '' AS raw_value,
                                    '' AS unit_raw, '' AS unit_conversion_status, '' AS season, false AS conflict_flag,
                                    coalesce(p.generic_untargeted, false) AS generic_untargeted,
+                                   coalesce(p.regulatory_status, 'standard') AS regulatory_status,
+                                   coalesce(p.banned_materials, []) AS banned_materials,
                                    'absolute' AS comparison_type, '' AS trait_family,
                                    false AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
@@ -2109,7 +2113,8 @@ class WikiCropGraphRAG:
                         RETURN DISTINCT fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
                                materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
                                gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
-                               season, conflict_flag, generic_untargeted, comparison_type, trait_family,
+                               season, conflict_flag, generic_untargeted, regulatory_status, banned_materials,
+                               comparison_type, trait_family,
                                ocr_temp_suspect, evidence, evidence_quotes
                         LIMIT 40
                         """,
@@ -2139,6 +2144,8 @@ class WikiCropGraphRAG:
                                    null AS gia_tri_min, null AS gia_tri_max, '' AS canonical_unit, '' AS raw_value,
                                    '' AS unit_raw, '' AS unit_conversion_status, '' AS season, false AS conflict_flag,
                                    false AS generic_untargeted,
+                                   coalesce(s.regulatory_status, 'standard') AS regulatory_status,
+                                   coalesce(s.banned_materials, []) AS banned_materials,
                                    'absolute' AS comparison_type, '' AS trait_family,
                                    coalesce(s.ocr_temp_suspect, false) AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
@@ -2163,6 +2170,8 @@ class WikiCropGraphRAG:
                                    null AS gia_tri_min, null AS gia_tri_max, '' AS canonical_unit, '' AS raw_value,
                                    '' AS unit_raw, '' AS unit_conversion_status, '' AS season, false AS conflict_flag,
                                    false AS generic_untargeted,
+                                   coalesce(s.regulatory_status, 'standard') AS regulatory_status,
+                                   coalesce(s.banned_materials, []) AS banned_materials,
                                    'absolute' AS comparison_type, '' AS trait_family,
                                    coalesce(s.ocr_temp_suspect, false) AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
@@ -2171,7 +2180,8 @@ class WikiCropGraphRAG:
                         RETURN DISTINCT fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
                                materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
                                gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
-                               season, conflict_flag, generic_untargeted, comparison_type, trait_family,
+                               season, conflict_flag, generic_untargeted, regulatory_status, banned_materials,
+                               comparison_type, trait_family,
                                ocr_temp_suspect, evidence, evidence_quotes
                         LIMIT 40
                         """,
@@ -2299,18 +2309,18 @@ class WikiCropGraphRAG:
                         for gr in grp_rels:
                             relationships.append({**gr, "_hop_boost": 4.6})
 
-                    # Mở rộng bắc cầu 1-2 hop cho các cạnh trọng yếu còn lại trong Neo4j (LUAN_CANH_VOI, DUOC_CHON_TAO_BOI, KHANG, BI_HAI_BOI, CO_XUAT_XU_TU)
+                    # Mở rộng bắc cầu 1-2 hop đồng bộ với _BRIDGE_EXPANDED_REL_TYPES (giữ chặn hub & bỏ qua LIEN_QUAN_DEN tránh nổ nhiễu)
                     if entity_keys or entity_names:
                         bridge_rows = sess.run(
                             """
-                            MATCH (a:ThucTheCayTrong|KhaiNiemMien)-[r:BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|NHIEM|CHONG_CHIU|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI]-(b:ThucTheCayTrong|KhaiNiemMien)
+                            MATCH (a:ThucTheCayTrong|KhaiNiemMien)-[r:BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|NHIEM|CHONG_CHIU|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI|THICH_NGHI_TAI|PHAT_SINH_TAI|CHIU_DUOC|NHAY_CAM_VOI|CO_NGUON_GOC_TU|CUNG_CAP_DUONG_CHAT|CO_GIAI_DOAN|CO_TRIEU_CHUNG|DOI_CHUNG_VOI|XEN_CANH_VOI|LAM_GOC_GHEP_CHO|KE_NHIEM|TRUYEN_BOI]-(b:ThucTheCayTrong|KhaiNiemMien)
                             WHERE (($use_keys AND coalesce(a.crop_key, a.variety_key, a.concept_key, a.key, a.taxon_key) IN $entity_keys)
                                    OR (NOT $use_keys AND a.ten IN $names))
                               AND b.ten IS NOT NULL
                               AND coalesce(b.taxon_key, '') <> 'taxon:plantae'
                               AND coalesce(r.source_quarantined, false) = false
                             WITH b, r, a
-                            MATCH (b)-[r2:BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|NHIEM|CHONG_CHIU|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI]-(c:ThucTheCayTrong|KhaiNiemMien)
+                            MATCH (b)-[r2:BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|NHIEM|CHONG_CHIU|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI|THICH_NGHI_TAI|PHAT_SINH_TAI|CHIU_DUOC|NHAY_CAM_VOI|CO_NGUON_GOC_TU|CUNG_CAP_DUONG_CHAT|CO_GIAI_DOAN|CO_TRIEU_CHUNG|DOI_CHUNG_VOI|XEN_CANH_VOI|LAM_GOC_GHEP_CHO|KE_NHIEM|TRUYEN_BOI]-(c:ThucTheCayTrong|KhaiNiemMien)
                             WHERE c <> a AND c.ten IS NOT NULL AND coalesce(c.taxon_key, '') <> 'taxon:plantae'
                               AND coalesce(r2.source_quarantined, false) = false
                             RETURN labels(startNode(r2)) AS src_labels,

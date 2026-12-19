@@ -441,6 +441,8 @@ def export_graphrag_index(
                     "unit_id": uid,
                     "page_title": page_titles.get(pid, ""),
                     "quote": q_str,
+                    "char_start": props.get("char_start"),
+                    "char_end": props.get("char_end"),
                 })
         elif rt == "TOM_TAT" and sl == "CongDong":
             tname = entity_name_by_key.get(dk, dk)
@@ -486,7 +488,10 @@ def export_graphrag_index(
             "ocr_temp_suspect": bool(obs.get("ocr_temp_suspect", False)),
             "source_quarantined": bool(obs.get("source_quarantined", False)),
             "concept_keys": sorted(set(fact_concept_keys.get(fid, []))),
-            "baseline_subject_name": (fact_baseline[fid][0] if fact_baseline.get(fid) else None),
+            "baseline_subject_name": (
+                (obs.get("baseline_subject_name") or "").strip()
+                or (fact_baseline[fid][0] if fact_baseline.get(fid) else None)
+            ) or None,
             "conflict_flag": bool(obs.get("conflict_flag", False)),
             "evidence": fact_evidence.get(fid, []),
         })
@@ -503,6 +508,8 @@ def export_graphrag_index(
             "dosage_text": pg.get("dosage_text", ""),
             "timing_text": pg.get("timing_text", ""),
             "generic_untargeted": bool(pg.get("generic_untargeted", False)),
+            "regulatory_status": pg.get("regulatory_status", "standard"),
+            "banned_materials": list(pg.get("banned_materials", [])),
             "source_quarantined": bool(pg.get("source_quarantined", False)),
             "concept_keys": sorted(set(fact_concept_keys.get(fid, []))),
             "replaces_fact_id": (fact_replaces[fid][0] if fact_replaces.get(fid) else None),
@@ -525,6 +532,8 @@ def export_graphrag_index(
             "condition_names": list(step.get("condition_names", [])),
             "location_names": list(step.get("location_names", [])),
             "ocr_temp_suspect": bool(step.get("ocr_temp_suspect", False)),
+            "regulatory_status": step.get("regulatory_status", "standard"),
+            "banned_materials": list(step.get("banned_materials", [])),
             "source_quarantined": bool(step.get("source_quarantined", False)),
             "concept_keys": sorted(set(fact_concept_keys.get(fid, []))),
             "replaces_fact_id": (fact_replaces[fid][0] if fact_replaces.get(fid) else None),

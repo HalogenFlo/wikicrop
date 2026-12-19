@@ -10,10 +10,11 @@ from collections import Counter, defaultdict, deque
 from pathlib import Path
 from typing import Any
 
-from wikicrop_kg.canonicalize.curation_rules import load_curation_v54, load_curation_v55
+from wikicrop_kg.canonicalize.curation_rules import load_curation_v54, load_curation_v55, load_curation_v56
 from wikicrop_kg.canonicalize.edc_canonicalizer import fuzzy_concept_surface_key
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.graph.v53_remediation import _ADVERSE_CONDITION_KEYWORDS, _ADVERSE_NEG_RE, _ADVERSE_POS_RE
+from wikicrop_kg.verify.pesticide_safety_gate import assess_pesticide_regulatory_status
 
 _RANK_ORDER: dict[str, int] = {
     "gioi": 0,
@@ -300,6 +301,7 @@ def audit_index_dir(
     index_dir: Path,
     triage_path: Path | None = None,
     waivers_path: Path | None = None,
+    schema_version: str | None = None,
 ) -> dict[str, Any]:
     """Chạy đầy đủ bộ kiểm toán chất lượng lên thư mục GraphRAG index."""
     entities = _load_jsonl(index_dir / "entities.jsonl")
@@ -311,8 +313,12 @@ def audit_index_dir(
     manifest_p = index_dir / "manifest.json"
     manifest = json.loads(manifest_p.read_text(encoding="utf-8")) if manifest_p.exists() else {}
 
-    schema_ver = str(manifest.get("schema_version") or "")
-    cur = load_curation_v55() if schema_ver == "wikicrop-v5.5-graphrag" else load_curation_v54()
+    schema_ver = str(schema_version or manifest.get("schema_version") or "")
+    cur = (
+        load_curation_v56()
+        if schema_ver == "wikicrop-v5.6-graphrag"
+        else (load_curation_v55() if schema_ver == "wikicrop-v5.5-graphrag" else load_curation_v54())
+    )
     forbidden_aliases_cfg: dict[int, set[str]] = cur.get("quarantined_forbidden_aliases") or {}
     default_forbidden_by_pid: dict[int, set[str]] = {
         245: {"mía roc27", "roc27"},
@@ -709,16 +715,72 @@ def audit_index_dir(
         and "brix" in _norm(f.get("trait_name"))
         and str(f.get("canonical_unit") or "") == "%"
     )
+    _expanded_ocr_re = re.compile(
+        r"\b\d+(?:\s*[-–]\s*\d+)?\s*[0oO]\s*[Cc]\b|\b(?:1[4-9]0|[2-4]\d0|[4-9]0)\s*C\b",
+        re.IGNORECASE,
+    )
     community_0oc_leaks = sum(
         1
         for cm in communities
-        if re.search(r"\b\d*0oC\b", str(cm.get("tom_tat") or ""), re.I)
-        or any(re.search(r"\b\d*0oC\b", str(d), re.I) for d in (cm.get("diem_noi_bat") or []))
+        if _expanded_ocr_re.search(str(cm.get("tom_tat") or ""))
+        or _expanded_ocr_re.search(str(cm.get("tieu_de") or ""))
+        or any(_expanded_ocr_re.search(str(d)) for d in (cm.get("diem_noi_bat") or []))
+    )
+
+    q_pids_cfg = {int(p) for p in (cur.get("quarantined_pages") or cur.get("quarantined_infobox_pages") or {245, 331, 382, 863, 864})}
+    q_only_entity_keys = {
+        "crop:mu_tat_trang:sinapis",
+        "crop:cai_camelina:camelina",
+        "variety:mia:mia_vn08_270",
+        "variety:chuoi:chuoi_sap",
+        "variety:oi:oi_ruot_do",
+    }
+    quarantined_community_leaks = sum(
+        1
+        for cm in communities
+        if "mù tạt trắng" in _norm(str(cm.get("tieu_de") or ""))
+        or "mù tạt trắng" in _norm(str(cm.get("tom_tat") or ""))
+        or any("mù tạt trắng" in _norm(str(x)) for x in (cm.get("target_entities") or []))
+    )
+    unlabelled_banned_bvtv_facts = 0
+    for f in facts:
+        if f.get("fact_type") not in {"HuongDanDacTri", "BuocCanhTac"}:
+            continue
+        if f.get("source_quarantined"):
+            continue
+        if assess_pesticide_regulatory_status(f)["regulatory_status"] == "banned_or_withdrawn_vn" and f.get("regulatory_status") != "banned_or_withdrawn_vn":
+            unlabelled_banned_bvtv_facts += 1
+    quarantined_edges_missing_flag = 0
+    ungrounded_page_context_bridge_edges = 0
+    doi_chung_voi_edge_count = 0
+    for r in rels:
+        rp = r.get("props") or {}
+        rt_r = str(r.get("rel_type") or "")
+        if rt_r == "DOI_CHUNG_VOI":
+            doi_chung_voi_edge_count += 1
+        if rp.get("provenance") == "page_context_bridge" and not str(rp.get("quote") or "").strip():
+            ungrounded_page_context_bridge_edges += 1
+        spid_r = rp.get("source_page_id")
+        uid_r = str(rp.get("unit_id") or "")
+        u_pid_r = int(uid_r.split(":")[1]) if uid_r.startswith("u:") and uid_r.split(":")[1].isdigit() else None
+        touches_q_key = (str(r.get("src_key") or "") in q_only_entity_keys) or (str(r.get("dst_key") or "") in q_only_entity_keys)
+        if (touches_q_key or spid_r in q_pids_cfg or u_pid_r in q_pids_cfg) and not rp.get("source_quarantined"):
+            quarantined_edges_missing_flag += 1
+    rel_obs_total = sum(
+        1 for f in facts
+        if f.get("fact_type") == "QuanSatTinhTrang" and str(f.get("comparison_type") or "").startswith("relative")
+    )
+    rel_obs_with_baseline = sum(
+        1 for f in facts
+        if f.get("fact_type") == "QuanSatTinhTrang"
+        and str(f.get("comparison_type") or "").startswith("relative")
+        and bool(str(f.get("baseline_subject_name") or "").strip())
     )
 
     return {
         "index_dir": str(index_dir),
-        "schema_version": manifest.get("schema_version", ""),
+        "schema_version": schema_ver,
+        "community_0oc_leaks": community_0oc_leaks,
         "counts": {
             "entities": len(entities),
             "facts": len(facts),
@@ -808,7 +870,73 @@ def audit_index_dir(
             "brix_percent_errors": brix_percent_errors,
             "community_0oc_leaks": community_0oc_leaks,
         },
+        "v56_deep_checks": {
+            "community_0oc_leaks": community_0oc_leaks,
+            "quarantined_community_leaks": quarantined_community_leaks,
+            "unlabelled_banned_bvtv_facts": unlabelled_banned_bvtv_facts,
+            "quarantined_edges_missing_flag": quarantined_edges_missing_flag,
+            "ungrounded_page_context_bridge_edges": ungrounded_page_context_bridge_edges,
+            "relative_obs_total": rel_obs_total,
+            "relative_obs_with_baseline": rel_obs_with_baseline,
+            "doi_chung_voi_edge_count": doi_chung_voi_edge_count,
+        },
+        "v57_deep_checks": {
+            "remaining_nhiem_edges": sum(1 for r in rels if r.get("rel_type") == "NHIEM"),
+            "entity_0oc_leaks": sum(
+                1 for e in entities if re.search(r"\b\d+\s*(?:-\s*\d+\s*)?[0oO]\s*[Cc]\b", str(e.get("ten") or ""))
+            ),
+            "bad_saubenh_self_disease_origin": sum(
+                1
+                for r in rels
+                if r.get("rel_type") == "CO_NGUON_GOC_TU"
+                and (r.get("src_key"), r.get("dst_key"))
+                in {
+                    ("saubenh:benh_thoi_nhun", "saubenh:benh_kho_van"),
+                    ("saubenh:benh_dom_nau_la", "saubenh:benh_dom_la"),
+                }
+            ),
+            "inverted_phytophthora_name": sum(
+                1 for e in entities if str(e.get("ten") or "").strip() == "nấm oomycete infestans Phytophthora"
+            ),
+            "unmerged_dau_do_center_dups": sum(
+                1
+                for e in entities
+                if e.get("label") == "TacGiaDonVi"
+                and "đậu đỗ" in str(e.get("ten") or "").lower()
+                and "bộ môn" not in str(e.get("ten") or "").lower()
+                and str(e.get("entity_key") or "") != "tacgiadonvi:trung_tam_nghien_cuu_va_phat_trien_dau_do"
+            ),
+            "ambiguous_robusta_subgroups": sum(
+                1 for e in entities if e.get("label") == "PhanNhomGiong" and str(e.get("ten") or "").strip() == "Robusta"
+            ),
+            "plant_age_in_dkmt": sum(
+                1
+                for e in entities
+                if e.get("label") == "DieuKienMoiTruong"
+                and re.search(r"\b(?:năm\s+tuổi|tháng\s+tuổi)\b", str(e.get("ten") or ""), re.IGNORECASE)
+            ),
+            "untyped_lien_quan_den": sum(
+                1
+                for r in rels
+                if r.get("rel_type") == "LIEN_QUAN_DEN" and not (r.get("props") or {}).get("relation_subtype")
+            ),
+        },
     }
+
+
+def run_audit(
+    index_dir: Path | str,
+    triage_path: Path | str | None = None,
+    waiver_path: Path | str | None = None,
+    schema_version: str | None = None,
+) -> dict[str, Any]:
+    """Alias tiện ích cho audit_index_dir."""
+    return audit_index_dir(
+        Path(index_dir),
+        triage_path=Path(triage_path) if triage_path else None,
+        waivers_path=Path(waiver_path) if waiver_path else None,
+        schema_version=schema_version,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

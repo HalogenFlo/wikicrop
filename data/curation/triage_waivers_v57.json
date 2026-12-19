@@ -1,0 +1,266 @@
+{
+  "version": "wikicrop-waivers-v5.7",
+  "same_label_homonyms": [
+    {
+      "label": "PhanNhomGiong",
+      "ten": "robusta",
+      "reason": "Đồng âm sinh học hợp lệ giữa nhóm hình thái (race) 'robusta' của Kê nhỏ (Panicum sumatrense) và Barnyard millet (Echinochloa frumentacea)."
+    },
+    {
+      "label": "GiongCay",
+      "ten": "mít nghệ",
+      "reason": "Đồng âm giống được ghi nhận riêng trên hai loài khác nhau: Mít (Artocarpus heterophyllus) và Mít Tố Nữ (Artocarpus integer)."
+    },
+    {
+      "label": "GiongCay",
+      "ten": "mít thái",
+      "reason": "Đồng âm giống được ghi nhận riêng trên hai loài khác nhau: Mít (Artocarpus heterophyllus) và Mít Tố Nữ (Artocarpus integer)."
+    },
+    {
+      "label": "GiongCay",
+      "ten": "mận lý",
+      "reason": "Đồng âm tên gọi giữa giống Mận Lý trên trang Mận (Syzygium samarangense) và trang Mận Lý (Prunus salicina)."
+    }
+  ],
+  "cross_label_homonyms": [
+    {
+      "ten": "cỏ lồng vực",
+      "labels": [
+        "CayTrong",
+        "SauBenh"
+      ],
+      "reason": "Cỏ lồng vực vừa là thực thể thực vật (vai_tro=co_dai) vừa là đích BI_HAI_BOI trên ruộng lúa."
+    },
+    {
+      "ten": "đậu nành rau",
+      "labels": [
+        "CayTrong",
+        "CayTrong"
+      ],
+      "reason": "Đậu nành rau (Edamame) là giống/nhóm rau ăn quả non chuyên biệt thuộc loài Glycine max, tách riêng khỏi Đậu tương lấy hạt khô."
+    },
+    {
+      "ten": "chile",
+      "labels": [
+        "PhanNhomGiong",
+        "DiaDanh"
+      ],
+      "reason": "Nhóm giống đậu cô ve Chile trùng tên địa danh Chile."
+    },
+    {
+      "ten": "peru",
+      "labels": [
+        "PhanNhomGiong",
+        "DiaDanh"
+      ],
+      "reason": "Nhóm giống đậu cô ve Peru trùng tên địa danh Peru."
+    },
+    {
+      "ten": "valencia",
+      "labels": [
+        "PhanNhomGiong",
+        "DiaDanh"
+      ],
+      "reason": "Nhóm giống lạc Valencia trùng tên địa danh Valencia."
+    },
+    {
+      "ten": "r1",
+      "labels": [
+        "TaiNguyenGen",
+        "GiaiDoanSinhTruong"
+      ],
+      "reason": "Mã gen kháng R1 trùng ký hiệu giai đoạn sinh trưởng R1."
+    },
+    {
+      "ten": "rhizopus",
+      "labels": [
+        "PhanLoaiSinhHoc",
+        "SauBenh"
+      ],
+      "reason": "Chi nấm Rhizopus vừa là taxon nấm vừa là tác nhân gây bệnh."
+    },
+    {
+      "ten": "fusarium",
+      "labels": [
+        "PhanLoaiSinhHoc",
+        "SauBenh"
+      ],
+      "reason": "Chi nấm Fusarium vừa là taxon nấm (Fungi) vừa là tên gọi chung tác nhân bệnh héo rũ."
+    },
+    {
+      "ten": "phomopsis",
+      "labels": [
+        "PhanLoaiSinhHoc",
+        "SauBenh"
+      ],
+      "reason": "Chi nấm Phomopsis vừa là taxon nấm (Fungi) vừa là tên gọi tác nhân bệnh khô cành/thối quả."
+    },
+    {
+      "ten": "nước dừa",
+      "labels": [
+        "CongDungSanPham",
+        "SanPhamVatTu"
+      ],
+      "reason": "Nước dừa vừa là sản phẩm thu hoạch vừa là thành phần môi trường nuôi cấy mô."
+    },
+    {
+      "ten": "trấu",
+      "labels": [
+        "CongDungSanPham",
+        "SanPhamVatTu"
+      ],
+      "reason": "Trấu vừa là phụ phẩm đầu ra vừa là giá thể nông học đầu vào."
+    }
+  ],
+  "tier3_waivers": [
+    {
+      "code": "SOURCE_COPY_PASTE_MISMATCH",
+      "page_id": 245,
+      "verify_mode": "quarantined_page_all_facts_and_clean_aliases",
+      "resolution": "quarantined_upstream_wiki_error",
+      "reason": "Trang wiki gốc pid=245 ('Mía VN08-270') chứa lỗi copy-paste infobox ROC27; toàn bộ fact & cạnh trang 245 gắn source_quarantined=true và đã xóa alias nhiễm chéo."
+    },
+    {
+      "code": "INFOBOX_TITLE_MISMATCH",
+      "page_id": 245,
+      "verify_mode": "quarantined_page_all_facts_and_clean_aliases",
+      "resolution": "quarantined_upstream_wiki_error",
+      "reason": "Infobox TenGiong='ROC27' lệch với tiêu đề trang giống 'Mía VN08-270'; toàn bộ fact & cạnh trang 245 đã cách ly và xóa alias ROC27."
+    },
+    {
+      "code": "SOURCE_COPY_PASTE_MISMATCH",
+      "page_id": 331,
+      "verify_mode": "quarantined_page_all_facts_and_clean_aliases",
+      "resolution": "quarantined_upstream_wiki_error",
+      "reason": "Trang wiki gốc pid=331 ('Chuối sáp') mang cờ lỗi copy-paste từ nguồn; toàn bộ fact & cạnh trang 331 gắn source_quarantined=true và đã xóa alias Chuối Cau."
+    },
+    {
+      "code": "INFOBOX_TITLE_MISMATCH",
+      "page_id": 331,
+      "verify_mode": "quarantined_page_all_facts_and_clean_aliases",
+      "resolution": "quarantined_upstream_wiki_error",
+      "reason": "Infobox TenGiong='Chuối Cau' lệch với tiêu đề 'Chuối sáp'; toàn bộ fact & cạnh trang 331 đã cách ly và xóa alias Chuối Cau."
+    },
+    {
+      "code": "INFOBOX_TITLE_MISMATCH",
+      "page_id": 382,
+      "verify_mode": "quarantined_page_all_facts_and_clean_aliases",
+      "resolution": "quarantined_upstream_wiki_error",
+      "reason": "Infobox TenGiong='Psidium' lệch với tiêu đề 'Ổi ruột đỏ'; toàn bộ fact & cạnh trang 382 gắn source_quarantined=true và đã dọn sạch alias/cạnh nhiễm chéo."
+    },
+    {
+      "code": "INFOBOX_GENUS_SPECIES_MISMATCH",
+      "page_id": 863,
+      "verify_mode": "quarantined_page_all_facts_and_clean_aliases",
+      "resolution": "quarantined_upstream_wiki_error",
+      "reason": "Trang 'Cải Camelina' có infobox Chi='Camelina' nhưng TenLoai='Brassica napus'; loài sai bị loại và toàn bộ fact/cạnh trang 863 đã cách ly khỏi cộng đồng."
+    },
+    {
+      "code": "INFOBOX_GENUS_SPECIES_MISMATCH",
+      "page_id": 864,
+      "verify_mode": "quarantined_page_all_facts_and_clean_aliases",
+      "resolution": "quarantined_upstream_wiki_error",
+      "reason": "Trang 'Mù tạt trắng' có infobox Chi='Sinapis' nhưng TenLoai='Brassica juncea'; loài sai bị loại và toàn bộ fact trang 864 đã cách ly."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "page_id": 4,
+      "fact_id": "obs:blk:4:007:t3",
+      "verify_mode": "ocr_temp_suspect_fact",
+      "resolution": "quarantined_ocr_temp_suspect",
+      "reason": "Lỗi OCR nguồn wiki '160-200 0C' trong khối blk:4:007 đã được gắn ocr_temp_suspect=true và chặn hoàn toàn khỏi truy xuất GraphRAG."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "page_id": 4,
+      "fact_id": "obs:blk:4:007:t4",
+      "verify_mode": "ocr_temp_suspect_fact",
+      "resolution": "quarantined_ocr_temp_suspect",
+      "reason": "Lỗi OCR nguồn wiki '60 - 80 0C' trong khối blk:4:007 đã được gắn ocr_temp_suspect=true và chặn hoàn toàn khỏi truy xuất GraphRAG."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "page_id": 7,
+      "fact_id": "obs:blk:7:001:t:7",
+      "verify_mode": "ocr_temp_suspect_fact",
+      "resolution": "quarantined_ocr_temp_suspect",
+      "reason": "Lỗi OCR nguồn wiki '80C' trong khối blk:7:001 đã được gắn ocr_temp_suspect=true và chặn hoàn toàn khỏi truy xuất GraphRAG."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "page_id": 18,
+      "fact_id": "obs:blk:18:003:obs:5",
+      "verify_mode": "ocr_temp_suspect_fact",
+      "resolution": "quarantined_ocr_temp_suspect",
+      "reason": "Lỗi OCR nguồn wiki '10-150 C' trong khối blk:18:003 đã được gắn ocr_temp_suspect=true và chặn hoàn toàn khỏi truy xuất GraphRAG."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "page_id": 16,
+      "fact_id": "obs:blk:16:003:obs_nhiet_do_thich_hop",
+      "verify_mode": "ocr_temp_suspect_fact",
+      "resolution": "quarantined_ocr_temp_suspect",
+      "reason": "Lỗi OCR nguồn wiki '22-300 °C' trong khối blk:16:003 đã được gắn ocr_temp_suspect=true và chặn khỏi truy xuất GraphRAG."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "page_id": 16,
+      "fact_id": "obs:blk:16:003:obs_nhiet_do_rung_hoa_qua",
+      "verify_mode": "ocr_temp_suspect_fact",
+      "resolution": "quarantined_ocr_temp_suspect",
+      "reason": "Lỗi OCR nguồn wiki 'trên 400 °C' trong khối blk:16:003 đã được gắn ocr_temp_suspect=true và chặn khỏi truy xuất GraphRAG."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "page_id": 16,
+      "fact_id": "obs:blk:16:003:obs_nhiet_do_anh_huong_ra_hoa",
+      "verify_mode": "ocr_temp_suspect_fact",
+      "resolution": "quarantined_ocr_temp_suspect",
+      "reason": "Lỗi OCR nguồn wiki 'dưới 220 °C' trong khối blk:16:003 đã được gắn ocr_temp_suspect=true và chặn khỏi truy xuất GraphRAG."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "page_id": 87,
+      "fact_id": "obs:blk:87:000:obs_do_ngot_brix",
+      "verify_mode": "ocr_temp_suspect_fact",
+      "resolution": "quarantined_ocr_temp_suspect",
+      "reason": "Lỗi OCR nguồn wiki '180 đến 240 độ Brix' trong khối blk:87:000 đã được gắn ocr_temp_suspect=true và chặn khỏi truy xuất GraphRAG."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "fact_id": "obs:blk:11:003:t7",
+      "resolution": "quarantined_ocr_flag_preserved",
+      "reason": "Giữ nguyên số gốc và gắn cờ ocr_temp_suspect=True theo quyết định người dùng ở v5.6."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "fact_id": "obs:blk:16:000:obs_nhiet_do",
+      "resolution": "quarantined_ocr_flag_preserved",
+      "reason": "Giữ nguyên số gốc và gắn cờ ocr_temp_suspect=True theo quyết định người dùng ở v5.6."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "fact_id": "obs:blk:28:001:obs4",
+      "resolution": "quarantined_ocr_flag_preserved",
+      "reason": "Giữ nguyên số gốc và gắn cờ ocr_temp_suspect=True theo quyết định người dùng ở v5.6."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "fact_id": "obs:blk:54:001:to5",
+      "resolution": "quarantined_ocr_flag_preserved",
+      "reason": "Giữ nguyên số gốc và gắn cờ ocr_temp_suspect=True theo quyết định người dùng ở v5.6."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "fact_id": "obs:blk:54:001:to7",
+      "resolution": "quarantined_ocr_flag_preserved",
+      "reason": "Giữ nguyên số gốc và gắn cờ ocr_temp_suspect=True theo quyết định người dùng ở v5.6."
+    },
+    {
+      "code": "OCR_TEMPERATURE_ARTIFACT",
+      "fact_id": "obs:blk:96:001:obs:012",
+      "resolution": "quarantined_ocr_flag_preserved",
+      "reason": "Giữ nguyên số gốc và gắn cờ ocr_temp_suspect=True theo quyết định người dùng ở v5.6."
+    }
+  ]
+}

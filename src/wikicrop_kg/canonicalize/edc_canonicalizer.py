@@ -278,12 +278,19 @@ def _strip_parens_norm(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"\([^)]*\)", "", text or "")).strip()
 
 
+def normalize_chemical_ocr_text(text: str) -> str:
+    """Chuẩn hóa lỗi OCR công thức hóa học phổ biến (P205 -> P2O5, K20 -> K2O)."""
+    cleaned = text or ""
+    cleaned = re.sub(r"\bP205\b", "P2O5", cleaned)
+    cleaned = re.sub(r"\bK20\b", "K2O", cleaned)
+    return cleaned
+
+
 def normalize_concept_surface(sub_label: str, raw_name: str) -> str:
     """Chuẩn hóa hình thức bề mặt thuần cú pháp (0 whitelist): sửa lỗi khoảng trắng & OCR hóa học cơ bản."""
     cleaned = re.sub(r"\s+", " ", (raw_name or "").strip()).rstrip(".,;:")
-    if sub_label in {"HoatChatDuongChat", "SanPhamVatTu"}:
-        cleaned = re.sub(r"\bP205\b", "P2O5", cleaned)
-        cleaned = re.sub(r"\bK20\b", "K2O", cleaned)
+    if sub_label in {"HoatChatDuongChat", "SanPhamVatTu", "TinhTrang"}:
+        cleaned = normalize_chemical_ocr_text(cleaned)
         cleaned = re.sub(r"\(\s*([A-Za-z0-9]+)\s+\)", r"(\1)", cleaned)
         cleaned = re.sub(r"\s+\)", ")", cleaned)
     return cleaned
