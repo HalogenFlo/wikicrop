@@ -839,7 +839,7 @@ def main(argv: list[str] | None = None) -> int:
     p_ask.add_argument("query", help="Câu hỏi tiếng Việt cần truy xuất/tổng hợp")
     p_ask.add_argument("--mode", choices=["auto", "local", "global", "hybrid"], default="auto")
     p_ask.add_argument("--source", choices=["local-index", "neo4j"], default="local-index")
-    p_ask.add_argument("--top-k", type=int, default=6)
+    p_ask.add_argument("--top-k", type=int, default=0)
     p_ask.add_argument("--retrieval-only", action="store_true", help="Chỉ trả kết quả truy xuất ngữ cảnh + trích dẫn, không gọi LLM tổng hợp")
     p_ask.add_argument("--index-dir", default=None)
 

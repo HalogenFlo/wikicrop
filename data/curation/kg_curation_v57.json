@@ -1747,7 +1747,10 @@
     "tacgiadonvi:trung_tam_nghien_cuu_phat_trien_dau_do_vien_cay_luong_thuc_ctp": "tacgiadonvi:trung_tam_nghien_cuu_va_phat_trien_dau_do",
     "tacgiadonvi:trung_tam_nghien_cuu_phat_trien_dau_do_vien_cay_luong_thuc_va_cay_thuc_pham": "tacgiadonvi:trung_tam_nghien_cuu_va_phat_trien_dau_do",
     "tacgiadonvi:trung_tam_nctn_dau_do_vien_cay_luong_thuc_va_cay_thuc_pham": "tacgiadonvi:trung_tam_nghien_cuu_va_phat_trien_dau_do",
-    "tacgiadonvi:trung_tam_nghien_cuu_va_thuc_nghiem_dau_do_vien_cay_luong_thuc_va_cay_thuc_pham": "tacgiadonvi:trung_tam_nghien_cuu_va_phat_trien_dau_do"
+    "tacgiadonvi:trung_tam_nghien_cuu_va_thuc_nghiem_dau_do_vien_cay_luong_thuc_va_cay_thuc_pham": "tacgiadonvi:trung_tam_nghien_cuu_va_phat_trien_dau_do",
+    "dieukienmoitruong:trong_chau__fcb3f1": "dieukienmoitruong:trong_chau",
+    "dieukienmoitruong:phu_nilon": "dieukienmoitruong:che_phu_nilon",
+    "dieukienmoitruong:khong_phu_nilon": "dieukienmoitruong:khong_che_phu_nilon"
   },
   "drop_relationship_tuples": [
     [
@@ -1912,9 +1915,99 @@
     "obs:blk:714:000:o_ploidy_barbadense": {
       "subject_key": "taxon:loai:gossypium_barbadense",
       "subject_name": "Gossypium barbadense"
+    },
+    "obs:blk:4:007:t3": {
+      "gia_tri_min": 16.0,
+      "gia_tri_max": 20.0,
+      "raw_value": "16-20",
+      "unit_raw": "°C",
+      "canonical_unit": "°C",
+      "ocr_temp_suspect": false
+    },
+    "obs:blk:4:007:t4": {
+      "gia_tri_min": 6.0,
+      "gia_tri_max": 8.0,
+      "raw_value": "6 - 8",
+      "unit_raw": "°C",
+      "canonical_unit": "°C",
+      "ocr_temp_suspect": false
+    },
+    "obs:blk:7:001:t:7": {
+      "gia_tri_min": 8.0,
+      "gia_tri_max": 8.0,
+      "raw_value": "8",
+      "unit_raw": "°C",
+      "canonical_unit": "°C",
+      "ocr_temp_suspect": false
+    },
+    "obs:blk:7:001:t:8": {
+      "gia_tri_min": 8.0,
+      "gia_tri_max": 8.0,
+      "raw_value": "8",
+      "unit_raw": "°C",
+      "canonical_unit": "°C",
+      "ocr_temp_suspect": false
+    },
+    "obs:blk:18:003:obs:5": {
+      "gia_tri_min": 10.0,
+      "gia_tri_max": 15.0,
+      "raw_value": "10-15",
+      "unit_raw": "°C",
+      "canonical_unit": "°C",
+      "ocr_temp_suspect": false
+    },
+    "obs:blk:16:003:obs_nhiet_do_thich_hop": {
+      "gia_tri_min": 22.0,
+      "gia_tri_max": 30.0,
+      "raw_value": "22-30",
+      "unit_raw": "°C",
+      "canonical_unit": "°C",
+      "ocr_temp_suspect": false
+    },
+    "obs:blk:16:003:obs_nhiet_do_rung_hoa_qua": {
+      "gia_tri_min": 40.0,
+      "gia_tri_max": null,
+      "raw_value": "trên 40",
+      "unit_raw": "°C",
+      "canonical_unit": "°C",
+      "ocr_temp_suspect": false
+    },
+    "obs:blk:16:003:obs_nhiet_do_anh_huong_ra_hoa": {
+      "gia_tri_min": null,
+      "gia_tri_max": 22.0,
+      "raw_value": "dưới 22",
+      "unit_raw": "°C",
+      "canonical_unit": "°C",
+      "ocr_temp_suspect": false
+    },
+    "obs:blk:87:000:obs_do_ngot_brix": {
+      "gia_tri_min": 18.0,
+      "gia_tri_max": 24.0,
+      "raw_value": "18,0 đến 24,0",
+      "unit_raw": "độ Brix",
+      "canonical_unit": "°Brix",
+      "ocr_temp_suspect": false
     }
   },
   "entity_renames": {
+    "congdungsanpham:nuoc_dua": {
+      "ten": "giải khát và chế biến nước dừa",
+      "add_aliases": [
+        "Nước dừa"
+      ]
+    },
+    "congdungsanpham:trau": {
+      "ten": "tận dụng vỏ trấu",
+      "add_aliases": [
+        "trấu"
+      ]
+    },
+    "tainguyengen:ban_lap_rap_he_gen_cua_giong_ml_365_bmc_genomics": {
+      "ten": "Bản lắp ráp hệ gen giống ML-365",
+      "properties": {
+        "publication": "BMC Genomics"
+      }
+    },
     "dieukienmoitruong:nhiet_do_0oc": {
       "ten": "Nhiệt độ 0°C",
       "properties": {

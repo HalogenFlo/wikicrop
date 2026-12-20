@@ -344,7 +344,7 @@ def main() -> int:
                 if is_mode_match:
                     mode_matches += 1
 
-                # End-to-end degraded-query retrieval recovery (matching facade.py:122-149)
+                # End-to-end degraded-query retrieval recovery (matching facade.py)
                 deg_query_eff = route.normalized_query or degraded_q
                 deg_res = engine.answer(
                     deg_query_eff,
@@ -352,20 +352,21 @@ def main() -> int:
                     top_k=route.top_k,
                     include_context=True,
                 )
-                if (
-                    not deg_res.get("refused")
-                    and deg_query_eff != degraded_q
-                    and hasattr(engine, "_has_agronomic_false_premise")
-                    and engine._has_agronomic_false_premise(degraded_q, deg_res.get("context") or {})
-                ):
-                    deg_res = {
-                        **deg_res,
-                        "answer": "Không tìm thấy dữ kiện có căn cứ trong WikiCrop-KG để trả lời câu hỏi này.",
-                        "refused": True,
-                        "citations": [],
-                        "entities_used": [],
-                        "communities_used": [],
-                    }
+                if not deg_res.get("refused") and deg_query_eff != degraded_q:
+                    deg_ctx = deg_res.get("context") or {}
+                    deg_raw_bad = bool(
+                        (hasattr(engine, "_has_agronomic_false_premise") and engine._has_agronomic_false_premise(degraded_q, deg_ctx))
+                        or (hasattr(engine, "_has_unaccented_ood_plant") and engine._has_unaccented_ood_plant(degraded_q, deg_ctx))
+                    )
+                    if deg_raw_bad:
+                        deg_res = {
+                            **deg_res,
+                            "answer": "Không tìm thấy dữ kiện có căn cứ trong WikiCrop-KG để trả lời câu hỏi này.",
+                            "refused": True,
+                            "citations": [],
+                            "entities_used": [],
+                            "communities_used": [],
+                        }
                 deg_sc = score_benchmark_300_item(row, deg_res, deg_res.get("context") or {}, alias_map=alias_map)
                 deg_pass = bool(deg_sc["pass_answer"])
                 if deg_pass:

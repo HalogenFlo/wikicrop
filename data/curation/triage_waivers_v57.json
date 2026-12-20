@@ -166,65 +166,57 @@
       "code": "OCR_TEMPERATURE_ARTIFACT",
       "page_id": 4,
       "fact_id": "obs:blk:4:007:t3",
-      "verify_mode": "ocr_temp_suspect_fact",
-      "resolution": "quarantined_ocr_temp_suspect",
-      "reason": "Lỗi OCR nguồn wiki '160-200 0C' trong khối blk:4:007 đã được gắn ocr_temp_suspect=true và chặn hoàn toàn khỏi truy xuất GraphRAG."
+      "resolution": "repaired_numeric_value_v57",
+      "reason": "Đã sửa giá trị OCR nguồn wiki '160-200 0C' thành 16-20 °C (ocr_temp_suspect=false) qua fact_patches trong kg_curation_v57.json."
     },
     {
       "code": "OCR_TEMPERATURE_ARTIFACT",
       "page_id": 4,
       "fact_id": "obs:blk:4:007:t4",
-      "verify_mode": "ocr_temp_suspect_fact",
-      "resolution": "quarantined_ocr_temp_suspect",
-      "reason": "Lỗi OCR nguồn wiki '60 - 80 0C' trong khối blk:4:007 đã được gắn ocr_temp_suspect=true và chặn hoàn toàn khỏi truy xuất GraphRAG."
+      "resolution": "repaired_numeric_value_v57",
+      "reason": "Đã sửa giá trị OCR nguồn wiki '60 - 80 0C' thành 6-8 °C (ocr_temp_suspect=false) qua fact_patches trong kg_curation_v57.json."
     },
     {
       "code": "OCR_TEMPERATURE_ARTIFACT",
       "page_id": 7,
       "fact_id": "obs:blk:7:001:t:7",
-      "verify_mode": "ocr_temp_suspect_fact",
-      "resolution": "quarantined_ocr_temp_suspect",
-      "reason": "Lỗi OCR nguồn wiki '80C' trong khối blk:7:001 đã được gắn ocr_temp_suspect=true và chặn hoàn toàn khỏi truy xuất GraphRAG."
+      "resolution": "repaired_numeric_value_v57",
+      "reason": "Đã sửa giá trị OCR nguồn wiki '80C' thành 8 °C (ocr_temp_suspect=false) qua fact_patches trong kg_curation_v57.json."
     },
     {
       "code": "OCR_TEMPERATURE_ARTIFACT",
       "page_id": 18,
       "fact_id": "obs:blk:18:003:obs:5",
-      "verify_mode": "ocr_temp_suspect_fact",
-      "resolution": "quarantined_ocr_temp_suspect",
-      "reason": "Lỗi OCR nguồn wiki '10-150 C' trong khối blk:18:003 đã được gắn ocr_temp_suspect=true và chặn hoàn toàn khỏi truy xuất GraphRAG."
+      "resolution": "repaired_numeric_value_v57",
+      "reason": "Đã sửa giá trị OCR nguồn wiki '10-150 C' thành 10-15 °C (ocr_temp_suspect=false) qua fact_patches trong kg_curation_v57.json."
     },
     {
       "code": "OCR_TEMPERATURE_ARTIFACT",
       "page_id": 16,
       "fact_id": "obs:blk:16:003:obs_nhiet_do_thich_hop",
-      "verify_mode": "ocr_temp_suspect_fact",
-      "resolution": "quarantined_ocr_temp_suspect",
-      "reason": "Lỗi OCR nguồn wiki '22-300 °C' trong khối blk:16:003 đã được gắn ocr_temp_suspect=true và chặn khỏi truy xuất GraphRAG."
+      "resolution": "repaired_numeric_value_v57",
+      "reason": "Đã sửa giá trị OCR nguồn wiki '22-300 °C' thành 22-30 °C (ocr_temp_suspect=false) qua fact_patches trong kg_curation_v57.json."
     },
     {
       "code": "OCR_TEMPERATURE_ARTIFACT",
       "page_id": 16,
       "fact_id": "obs:blk:16:003:obs_nhiet_do_rung_hoa_qua",
-      "verify_mode": "ocr_temp_suspect_fact",
-      "resolution": "quarantined_ocr_temp_suspect",
-      "reason": "Lỗi OCR nguồn wiki 'trên 400 °C' trong khối blk:16:003 đã được gắn ocr_temp_suspect=true và chặn khỏi truy xuất GraphRAG."
+      "resolution": "repaired_numeric_value_v57",
+      "reason": "Đã sửa giá trị OCR nguồn wiki 'trên 400 °C' thành trên 40 °C (ocr_temp_suspect=false) qua fact_patches trong kg_curation_v57.json."
     },
     {
       "code": "OCR_TEMPERATURE_ARTIFACT",
       "page_id": 16,
       "fact_id": "obs:blk:16:003:obs_nhiet_do_anh_huong_ra_hoa",
-      "verify_mode": "ocr_temp_suspect_fact",
-      "resolution": "quarantined_ocr_temp_suspect",
-      "reason": "Lỗi OCR nguồn wiki 'dưới 220 °C' trong khối blk:16:003 đã được gắn ocr_temp_suspect=true và chặn khỏi truy xuất GraphRAG."
+      "resolution": "repaired_numeric_value_v57",
+      "reason": "Đã sửa giá trị OCR nguồn wiki 'dưới 220 °C' thành dưới 22 °C (ocr_temp_suspect=false) qua fact_patches trong kg_curation_v57.json."
     },
     {
       "code": "OCR_TEMPERATURE_ARTIFACT",
       "page_id": 87,
       "fact_id": "obs:blk:87:000:obs_do_ngot_brix",
-      "verify_mode": "ocr_temp_suspect_fact",
-      "resolution": "quarantined_ocr_temp_suspect",
-      "reason": "Lỗi OCR nguồn wiki '180 đến 240 độ Brix' trong khối blk:87:000 đã được gắn ocr_temp_suspect=true và chặn khỏi truy xuất GraphRAG."
+      "resolution": "repaired_numeric_value_v57",
+      "reason": "Đã sửa giá trị OCR nguồn wiki '180 đến 240 độ Brix' thành 18,0–24,0 °Brix (ocr_temp_suspect=false) qua fact_patches trong kg_curation_v57.json."
     },
     {
       "code": "OCR_TEMPERATURE_ARTIFACT",

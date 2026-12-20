@@ -2393,13 +2393,120 @@ class WikiCropGraphRAG:
         }
 
     @staticmethod
+    def _fold_vi_ascii(text: str) -> str:
+        import unicodedata
+
+        s = (text or "").replace("đ", "d").replace("Đ", "D")
+        return "".join(ch for ch in unicodedata.normalize("NFD", s) if unicodedata.category(ch) != "Mn").lower()
+
+    @staticmethod
+    def _has_unaccented_ood_plant(
+        query: str, retrieved: dict[str, Any] | None = None
+    ) -> bool:
+        """Phát hiện tên cây/giống ngoại lai khi người dùng gõ không dấu (tránh lọt bẫy sau khi SLM biến âm)."""
+        q = (query or "").strip()
+        if not q:
+            return False
+        qa = re.sub(r"\s+", " ", WikiCropGraphRAG._fold_vi_ascii(q)).strip()
+        catalog = (retrieved or {}).get("_kg_catalog") if isinstance(retrieved, dict) else None
+        if not isinstance(catalog, dict):
+            return False
+        known_all_ascii: set[str] | None = catalog.get("_known_all_ascii")
+        if known_all_ascii is None:
+            raw_union = (
+                set(catalog.get("known_crop_surfaces") or ())
+                | set(catalog.get("known_variety_surfaces") or ())
+                | set(catalog.get("known_taxon_surfaces") or ())
+            )
+            known_all_ascii = {
+                re.sub(r"\s+", " ", WikiCropGraphRAG._fold_vi_ascii(s)).strip()
+                for s in raw_union
+                if s
+            }
+            known_crops_ascii = {
+                re.sub(r"\s+", " ", WikiCropGraphRAG._fold_vi_ascii(s)).strip()
+                for s in (catalog.get("known_crop_surfaces") or ())
+                if s
+            }
+            catalog["_known_all_ascii"] = known_all_ascii
+            catalog["_known_crops_ascii"] = known_crops_ascii
+        else:
+            known_crops_ascii = catalog.get("_known_crops_ascii") or set()
+
+        if not known_all_ascii:
+            return False
+
+        # Bắt cụm `cay/giong <ten 2-4 tu>` dừng trước động từ hỏi/bối cảnh thông thường
+        m = re.search(
+            r"\b(?:cay|giong)\s+(?:(?:cay|trong|thuoc)\s+)?"
+            r"([a-z0-9.-]+(?:\s+[a-z0-9.-]+){1,4})"
+            r"(?=\s+(?:thuong|duoc|co|nao|o|tai|la|tren|trong|ra\s+sao|the\s+nao|vao|can|nen|dat|bi|khuyen|yeu\s+cau|tien\s+hanh|dien\s+ra|duoi|gi|nhu|khi|va|de|voi|cho|theo|nhung|cac|khong)\b|[?,;.!()]|$)",
+            qa,
+        )
+        if not m:
+            return False
+        phrase = m.group(1).strip()
+        toks = phrase.split()
+        if len(toks) < 2:
+            return False
+        # Bỏ qua nếu là câu hỏi phân loại / mô tả chung
+        if toks[0] in {"ho", "bo", "chi", "loai", "nhom", "he", "thong", "phan", "nay", "do", "khac", "goc", "dai", "ngan", "an", "cong", "rau", "hoa"}:
+            return False
+        # Bỏ qua nếu là tên cây/giống đã có đủ trong KG
+        if phrase in known_all_ascii:
+            return False
+        h2 = " ".join(toks[:2])
+        h3 = " ".join(toks[:3]) if len(toks) >= 3 else ""
+        h4 = " ".join(toks[:4]) if len(toks) >= 4 else ""
+        # Các loài/giống ngoại lai đặc trưng (ưu tiên kiểm trước early-return `h3 in known_all_ascii`)
+        _compound_ood_heads = {
+            "cha la", "tao meo", "chanh day", "chanh leo", "man tam",
+            "sau rieng thai", "dau tay", "mac ca", "thanh tra", "bo booth",
+            "viet quat", "phuc bon tu", "hong xiem", "tao tau", "dua luoi",
+        }
+        if h2 in _compound_ood_heads:
+            if h3 in known_all_ascii and len(toks) >= 4:
+                return True
+            if h2 not in known_all_ascii and h3 not in known_all_ascii:
+                return True
+        if h4 and h4 in known_all_ascii:
+            return False
+        if h3 and h3 in known_all_ascii:
+            return False
+        if h2 in known_all_ascii:
+            return False
+        if toks[0] not in known_crops_ascii:
+            # Tránh dương tính giả với cụm động từ/đặc tính như `cay cao`, `cay sinh truong`
+            _non_crop_starts = {
+                "cao", "thap", "to", "nho", "sinh", "phat", "truong", "cho", "mang", "lay",
+                "tieu", "bao", "chong", "chiu", "khang", "nhiem", "benh", "sau", "nam",
+                "trai", "qua", "la", "than", "re", "hoa", "canh", "hat", "cu", "dau",
+                "lua", "ngo", "lac", "khoai", "buoi", "cam", "xoai", "mit", "dua", "chuoi", "mia",
+            }
+            if (
+                toks[0] not in _non_crop_starts
+                and not any(t.isdigit() for t in toks)
+                and not re.search(
+                    rf"(?<!\w){re.escape(h2)}(?!\w)",
+                    " ".join(
+                        WikiCropGraphRAG._fold_vi_ascii(str(e.get("ten") or ""))
+                        for e in (retrieved or {}).get("entities", [])
+                        if str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"}
+                    ),
+                )
+            ):
+                return True
+        return False
+
+    @staticmethod
     def _has_agronomic_false_premise(
         query: str, retrieved: dict[str, Any] | None = None
     ) -> bool:
-        """Phát hiện tiền đề sai sinh học/nông học dựa trên hình thái cây từ KG (fallback tối thiểu nếu thiếu local index)."""
+        """Phát hiện tiền đề sai sinh học/nông học dựa trên hình thái cây từ KG (hỗ trợ cả câu không dấu)."""
         qn = norm_vi_key(query or "")
         if not qn:
             return False
+        qa = WikiCropGraphRAG._fold_vi_ascii(qn)
 
         matched_forms: set[str] = set()
         catalog = (retrieved or {}).get("_kg_catalog") if isinstance(retrieved, dict) else None
@@ -2411,15 +2518,25 @@ class WikiCropGraphRAG:
                 if re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", qn):
                     matched_forms |= gf_map.get(surf, set())
         if not matched_forms:
-            if re.search(r"\b(?:lúa|ngô|bắp|đại mạch|lúa mì|lúa miến|ý dĩ|kê\s+\w+)\b", qn):
+            if re.search(r"\b(?:lúa|ngô|bắp|đại mạch|lúa mì|lúa miến|ý dĩ|kê\s+\w+)\b", qn) or re.search(
+                r"\b(?:cay\s+lua|giong\s+lua|ruong\s+lua|ngo\s+bap|cay\s+ngo|dai\s+mach|lua\s+mi|lua\s+mien)\b", qa
+            ):
                 matched_forms.add("annual_graminoid")
-            if re.search(r"\b(?:bưởi|cam|chanh|sầu riêng|dừa|xoài|mít|chôm chôm|măng cụt|điều|nhãn|vải|ổi|mận|vú sữa)\b", qn):
+            if re.search(r"\b(?:bưởi|cam|chanh|sầu riêng|dừa|xoài|mít|chôm chôm|măng cụt|điều|nhãn|vải|ổi|mận|vú sữa)\b", qn) or re.search(
+                r"\b(?:cay\s+buoi|giong\s+buoi|qua\s+buoi|cam\s+sanh|cay\s+cam|cay\s+chanh|sau\s+rieng|cay\s+dua|cay\s+xoai|cay\s+mit|chom\s+chom|mang\s+cut|cay\s+dieu|cay\s+nhan|cay\s+vai|cay\s+oi|cay\s+man|vu\s+sua)\b", qa
+            ):
                 matched_forms.add("perennial_woody")
-            if re.search(r"\b(?:khoai lang|khoai tây|khoai mỡ|củ sắn|cây sắn|\bsắn\b)\b", qn):
+            if re.search(r"\b(?:khoai lang|khoai tây|khoai mỡ|củ sắn|cây sắn|\bsắn\b)\b", qn) or re.search(
+                r"\b(?:khoai\s+lang|khoai\s+tay|khoai\s+mo|cu\s+san|cay\s+san)\b", qa
+            ):
                 matched_forms.add("root_tuber")
-            if re.search(r"\b(?:cây lạc|\blạc\b|đậu tương|đậu xanh|đậu đen|đậu cô ve|đậu hà lan)\b", qn):
+            if re.search(r"\b(?:cây lạc|\blạc\b|đậu tương|đậu xanh|đậu đen|đậu cô ve|đậu hà lan)\b", qn) or re.search(
+                r"\b(?:cay\s+lac|giong\s+lac|dau\s+tuong|dau\s+nanh|dau\s+xanh|dau\s+den|dau\s+co\s+ve|dau\s+ha\s+lan)\b", qa
+            ):
                 matched_forms.add("herb_legume")
-            if re.search(r"\b(?:chuối|dứa|khóm)\b", qn):
+            if re.search(r"\b(?:chuối|dứa|khóm)\b", qn) or re.search(
+                r"\b(?:cay\s+chuoi|buong\s+chuoi|cay\s+khom)\b", qa
+            ):
                 matched_forms.add("herbaceous_monocot_fruit")
 
         is_cereal = "annual_graminoid" in matched_forms
@@ -2432,13 +2549,20 @@ class WikiCropGraphRAG:
         if (
             is_cereal
             and not is_woody_fruit
-            and re.search(
-                r"(?:cắt\s+tỉa\s+tạo\s+tán|đốn\s+tạo\s+tán|đốn\s+trẻ\s+hóa|kiến\s+thiết\s+cơ\s+bản"
-                r"|khoanh\s+vỏ|xử\s+lý\s+ra\s+hoa\s+(?:trái\s+vụ|đồng\s+loạt)"
-                r"|ghép\s+(?:[^\n]{0,30}\blên\s+gốc\b|mắt)|(?:chuẩn\s+bị\s+đất|làm\s+đất)\s+[^\n]{0,60}\bxử\s+lý\s+ra\s+hoa\b"
-                r"|tỉa\s+trái\s+non|bao\s+trái"
-                r"|giâm\s+hom(?:\s+cành)?(?:\s+hóa\s+gỗ)?|hom\s+cành\s+hóa\s+gỗ|chiết\s+cành|giâm\s+cành)",
-                qn,
+            and (
+                re.search(
+                    r"(?:cắt\s+tỉa\s+tạo\s+tán|đốn\s+tạo\s+tán|đốn\s+trẻ\s+hóa|kiến\s+thiết\s+cơ\s+bản"
+                    r"|khoanh\s+vỏ|xử\s+lý\s+ra\s+hoa\s+(?:trái\s+vụ|đồng\s+loạt)"
+                    r"|ghép\s+(?:[^\n]{0,30}\blên\s+gốc\b|mắt)|(?:chuẩn\s+bị\s+đất|làm\s+đất)\s+[^\n]{0,60}\bxử\s+lý\s+ra\s+hoa\b"
+                    r"|tỉa\s+trái\s+non|bao\s+trái"
+                    r"|giâm\s+hom(?:\s+cành)?(?:\s+hóa\s+gỗ)?|hom\s+cành\s+hóa\s+gỗ|chiết\s+cành|giâm\s+cành)",
+                    qn,
+                )
+                or re.search(
+                    r"(?:cat\s+tia\s+tao\s+tan|don\s+tao\s+tan|don\s+tre\s+hoa|khoanh\s+vo(?:\s+than\s+go)?|than\s+go\s+chinh"
+                    r"|giam\s+hom(?:\s+canh)?(?:\s+hoa\s+go)?|hom\s+canh\s+hoa\s+go|chiet\s+canh|tia\s+trai\s+non)",
+                    qa,
+                )
             )
         ):
             return True
@@ -2450,6 +2574,9 @@ class WikiCropGraphRAG:
                 r"|ruộng\s+ngập\s+nước|ốc\s+bươu\s+vàng\s+trên\s+ruộng"
                 r"|bón\s+thúc\s+[^\n]{0,45}ngay\s+trong\s+giai\s+đoạn\s+(?:đang\s+)?thu\s+hoạch)",
                 qn,
+            ) or re.search(
+                r"(?:cu\s+ngam(?:\s+duoi\s+dat)?|thu\s+hoach\s+cu\s+ngam|oc\s+buou\s+vang\s+tren\s+ruong)",
+                qa,
             ):
                 return True
             if re.search(r"\b(?:giai\s+đoạn\s+làm\s+đòng|làm\s+đòng)\b", qn) and (not is_cereal or "so sánh" in qn):
@@ -2485,12 +2612,16 @@ class WikiCropGraphRAG:
             return True
 
         # 6) Phun thuốc trừ cỏ lưu dẫn lên tán lá để diệt/trừ bệnh nấm
-        if re.search(
-            r"phun\s+thuốc\s+trừ\s+cỏ[^\n]{0,70}(?:lên\s+(?:toàn\s+bộ\s+)?tán\s+lá|để\s+diệt\s+nấm|trừ\s+nấm|diệt\s+bệnh\s+nấm)",
-            qn,
-        ):
-            return True
-        return False
+        return bool(
+            re.search(
+                r"phun\s+thuốc\s+trừ\s+cỏ[^\n]{0,70}(?:lên\s+(?:toàn\s+bộ\s+)?tán\s+lá|để\s+diệt\s+nấm|trừ\s+nấm|diệt\s+bệnh\s+nấm)",
+                qn,
+            )
+            or re.search(
+                r"phun\s+thuoc\s+tru\s+co[^\n]{0,70}(?:len\s+(?:toan\s+bo\s+)?tan\s+la|de\s+diet\s+nam|tru\s+nam|diet\s+benh\s+nam)",
+                qa,
+            )
+        )
 
     @staticmethod
     def _has_grounding_evidence(

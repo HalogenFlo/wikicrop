@@ -2493,6 +2493,12 @@ def assemble_graph_bundle(
         if is_v56:
             f_patch = (cur_v53.get("fact_patches") or {}).get(obs_row["fact_id"])
             if f_patch:
+                if "gia_tri_min" in f_patch:
+                    obs_row["gia_tri_min"] = f_patch["gia_tri_min"]
+                if "gia_tri_max" in f_patch:
+                    obs_row["gia_tri_max"] = f_patch["gia_tri_max"]
+                if f_patch.get("raw_value"):
+                    obs_row["raw_value"] = str(f_patch["raw_value"])
                 if f_patch.get("unit_raw"):
                     obs_row["unit_raw"] = str(f_patch["unit_raw"])
                 if f_patch.get("canonical_unit"):
@@ -2564,7 +2570,11 @@ def assemble_graph_bundle(
             canonical_unit=obs_cunit_str,
         )
         obs_row["ocr_temp_suspect"] = bool(phys.get("ocr_temp_suspect", False)) or extra_ocr or mango_outlier or om2517_salinity_typo
-        if extra_ocr and not phys.get("ocr_temp_suspect", False):
+        if is_v57:
+            f_patch_ocr = (cur_v53.get("fact_patches") or {}).get(obs_row["fact_id"])
+            if f_patch_ocr and "ocr_temp_suspect" in f_patch_ocr:
+                obs_row["ocr_temp_suspect"] = bool(f_patch_ocr["ocr_temp_suspect"])
+        if extra_ocr and not phys.get("ocr_temp_suspect", False) and obs_row["ocr_temp_suspect"]:
             triage.extend([{
                 "tier": "tier1_auto",
                 "code": "OCR_DEGREE_ARTIFACT_FLAGGED",

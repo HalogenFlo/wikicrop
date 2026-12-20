@@ -3216,6 +3216,24 @@ def apply_curation_v57(
                     bundle.edges[idx_e] = upd
             triage.extend([{"tier": "tier1_auto", "code": "V57_PLANT_AGE_RELABELED", "from": age_key, "to": new_age_key}])
 
+    # 6) Gắn nhãn phụ `condition_kind` cho các cụm động từ canh tác trong DieuKienMoiTruong (giữ nguyên schema 17 nhãn)
+    _practice_verb_prefixes = (
+        "trong ", "bon ", "tuoi ", "gieo ", "phun ", "tia ", "cat ", "lam ",
+        "vuon trong ", "xu ly ", "thu hoach ", "ngam ", "u ", "cay ", "su dung ",
+        "dat trong ", "nuoi ", "be ", "che ", "phu ", "khoanh ", "tiep xuc ",
+    )
+    import unicodedata as _ud
+
+    for c_obj in edc.concepts.values():
+        if getattr(c_obj, "sub_label", "") != "DieuKienMoiTruong":
+            continue
+        t_raw = (getattr(c_obj, "ten", "") or "").replace("đ", "d").replace("Đ", "D")
+        t_asc = "".join(ch for ch in _ud.normalize("NFD", t_raw) if _ud.category(ch) != "Mn").lower().strip()
+        if any(t_asc.startswith(p) for p in _practice_verb_prefixes):
+            extra_p = getattr(c_obj, "extra_props", None)
+            if isinstance(extra_p, dict):
+                extra_p["condition_kind"] = "agronomic_practice_condition"
+
     # Dọn dẹp concept mồ côi nếu có sau khi drop cạnh (giữ các concept được fact N-ary trỏ tới)
     active_edge_keys = {str(e["src_key"]) for e in bundle.edges} | {str(e["dst_key"]) for e in bundle.edges}
     for ck in list(edc.concepts.keys()):

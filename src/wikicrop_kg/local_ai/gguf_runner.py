@@ -39,13 +39,39 @@ def detect_model_family(model_path: str | Path, explicit_family: str = "auto") -
     fam = (explicit_family or "auto").strip().lower()
     if fam and fam != "auto":
         return fam
-    name = Path(model_path).name.lower()
+    p = Path(model_path)
+    name = p.name.lower()
     if "qwen3" in name:
         return "qwen3"
     if "qwen" in name:
         return "qwen2.5"
     if "llama" in name:
         return "llama"
+    # Tra cứu manifest_sha256.json cùng thư mục (vd `wikicrop_slm_active.gguf` copy từ `qwen3-1.7b-nothink-v2`)
+    manifest_p = p.parent / "manifest_sha256.json"
+    if manifest_p.is_file() and p.is_file():
+        try:
+            data = json.loads(manifest_p.read_text(encoding="utf-8"))
+            target_size = p.stat().st_size
+            target_sha = ""
+            models_dict = data.get("models") or {}
+            for info in models_dict.values():
+                if not isinstance(info, dict):
+                    continue
+                if round(target_size / (1024 * 1024), 2) != float(info.get("size_mb") or -1):
+                    continue
+                if not target_sha:
+                    h = hashlib.sha256()
+                    with p.open("rb") as fh:
+                        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                            h.update(chunk)
+                    target_sha = h.hexdigest().lower()
+                if target_sha == str(info.get("sha256") or "").lower():
+                    mfam = str(info.get("family") or "").strip().lower()
+                    if mfam:
+                        return mfam
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
     return "generic"
 
 

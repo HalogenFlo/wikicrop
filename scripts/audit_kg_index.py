@@ -595,7 +595,12 @@ def audit_index_dir(
     def _is_waiver_verified_in_index(code: str, pid: int | None, fid: str) -> bool:
         if code == "OCR_TEMPERATURE_ARTIFACT":
             if fid and fid in fk:
-                return bool(fk[fid].get("ocr_temp_suspect"))
+                f_obj = fk[fid]
+                if f_obj.get("ocr_temp_suspect"):
+                    return True
+                f_max = f_obj.get("gia_tri_max")
+                f_min = f_obj.get("gia_tri_min")
+                return (f_max is None or float(f_max) <= 50.0) and (f_min is None or float(f_min) <= 50.0)
             if pid is not None:
                 return any(bool(f.get("ocr_temp_suspect")) for f in facts_by_pid.get(pid, []))
             return False

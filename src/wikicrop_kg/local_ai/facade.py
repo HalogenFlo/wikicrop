@@ -128,15 +128,22 @@ def run_planned_ask(
         include_context=include_context,
     )
 
-    # Nếu câu gốc có bẫy sai tiền đề nhưng câu chuẩn hóa lách được -> kiểm tra thêm bằng câu gốc (chỉ khi khác nhau)
+    # Cổng 2.5: chặn tiền đề sai sinh học/nông học hoặc cây ngoại lai ngay trên câu gốc KHÔNG DẤU trước khi cho SLM biến âm lách cổng
     if (
         not retrieval_only
         and not res.get("refused")
         and route.normalized_query != raw_q
-        and hasattr(engine, "_has_agronomic_false_premise")
     ):
         ctx_check = res.get("context") or {}
-        if engine._has_agronomic_false_premise(raw_q, ctx_check):
+        raw_false_premise = bool(
+            hasattr(engine, "_has_agronomic_false_premise")
+            and engine._has_agronomic_false_premise(raw_q, ctx_check)
+        )
+        raw_ood_plant = bool(
+            hasattr(engine, "_has_unaccented_ood_plant")
+            and engine._has_unaccented_ood_plant(raw_q, ctx_check)
+        )
+        if raw_false_premise or raw_ood_plant:
             ref_msg = "Không tìm thấy dữ kiện có căn cứ trong WikiCrop-KG để trả lời câu hỏi này."
             res = {
                 **res,

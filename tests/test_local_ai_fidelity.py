@@ -390,3 +390,118 @@ def test_rewriter_verbalizes_uppercase_kg_relations_cleanly() -> None:
     assert rw.accepted is True
     assert "CO_XUAT_XU_TU" not in rw.text
     assert "Câu hỏi:" not in mock.calls[0]["user"]
+
+
+def test_p0_inplace_entity_restore_and_anchor_order() -> None:
+    from wikicrop_kg.local_ai.planner import needs_slm_normalization, restore_kg_entities_from_raw
+
+    emap = {
+        "khoai tay kt4": "Khoai tây KT4",
+        "dau tuong dtdh.02": "Đậu tương ĐTDH.02",
+        "buoi long co co": "Bưởi Lông Cổ cò",
+        "dau tuong": "Đậu tương",
+    }
+    # Thay tại chỗ tên giống bị SLM bịa trong ngoặc kép (không nối hậu tố thừa)
+    q1 = restore_kg_entities_from_raw(
+        'don vi chon tao cua "khoai tay kt4" la gi',
+        'Đơn vị chọn tạo của "Khoai tây KTC4" là gì?',
+        emap,
+    )
+    assert '"Khoai tây KT4"' in q1 and "KTC4" not in q1
+
+    q2 = restore_kg_entities_from_raw(
+        'don vi chon tao cua "dau tuong dtdh.02" la gi',
+        'Đơn vị chọn tạo của "Đậu tím ĐTDH.02" là gì?',
+        emap,
+    )
+    assert '"Đậu tương ĐTDH.02"' in q2 and "Đậu tím" not in q2
+
+    q3 = restore_kg_entities_from_raw(
+        'tu ho so giong "buoi long co co" cho biet chieu cao',
+        'Từ hồ sơ giống "Bụi long có hoa", cho biết chiều cao.',
+        emap,
+    )
+    assert '"Bưởi Lông Cổ cò"' in q3 and "Bụi long có hoa" not in q3
+
+    # Kiểm tra anchor-union không nối thêm (kt4) khi đã khôi phục "Khoai tây KT4"
+    assert "(kt4)" not in preserve_query_anchors('don vi chon tao "khoai tay kt4"', q1).lower()
+
+    # Fast clean bypass chỉ bỏ qua SLM cho câu đã có dấu sạch và không viết tắt
+    assert needs_slm_normalization("cho hoi ns lua st25") is True
+    assert needs_slm_normalization("don vi chon tao cua dau tuong") is True
+    assert needs_slm_normalization("Đơn vị chọn tạo của giống Lúa ST25 là tổ chức nào?") is False
+
+    # Kiểm tra thứ tự restore TRƯỚC preserve_query_anchors trong LocalQueryPlanner.plan
+    mock = _MockSLMBackend([(
+        json.dumps({
+            "normalized_query": 'Đơn vị chọn tạo của "Khoai tây KTC4" là tổ chức nào?',
+            "mode": "local",
+            "scope_tier": "narrow",
+        }, ensure_ascii=False),
+        "ok",
+        50.0,
+    )])
+    planner = LocalQueryPlanner(mock, entity_accent_map=emap)
+    route = planner.plan('don vi chon tao cua "khoai tay kt4" la to chuc nao')
+    assert route.used_slm is True
+    assert '"Khoai tây KT4"' in route.normalized_query
+    assert "KTC4" not in route.normalized_query
+
+    # Kiểm tra fast_clean_bypass không gọi SLM cho câu sạch
+    mock_clean = _MockSLMBackend([])
+    route_clean = LocalQueryPlanner(mock_clean, entity_accent_map=emap, fast_clean_bypass=True).plan(
+        "Thời gian sinh trưởng của giống Lúa ST25 là bao nhiêu?"
+    )
+    assert route_clean.used_slm is False
+    assert route_clean.fallback_reason == "fast_clean_bypass"
+    assert len(mock_clean.calls) == 0
+
+
+def test_p0_unaccented_adversarial_false_premise_and_ood_guards() -> None:
+    from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+
+    catalog = {
+        "known_crop_surfaces": {"lúa", "bưởi", "ngô bắp", "đậu tương", "chanh", "mận"},
+        "known_variety_surfaces": {"mận tam hoa"},
+        "known_taxon_surfaces": {"oryza sativa", "citrus maxima"},
+    }
+    ret = {"_kg_catalog": catalog, "entities": []}
+
+    assert WikiCropGraphRAG._has_agronomic_false_premise(
+        "ky thuat thu hoach cu ngam duoi dat cua cay buoi sau nam thu tu", ret
+    ) is True
+    assert WikiCropGraphRAG._has_agronomic_false_premise(
+        "xu ly phan hoa mam hoa tren cay lua bang cach khoanh vo than go chinh", ret
+    ) is True
+    assert WikiCropGraphRAG._has_agronomic_false_premise(
+        "giam hom canh hoa go de nhan giong cay ngo bap vu xuan", ret
+    ) is True
+    assert WikiCropGraphRAG._has_agronomic_false_premise(
+        "phun thuoc tru co luu dan len toan bo tan la non de diet nam phan trang tren ruong dau tuong", ret
+    ) is True
+    assert WikiCropGraphRAG._has_unaccented_ood_plant(
+        "mat do trong va ky thuat thu phan nhan tao cho cay cha la trung dong duoc mo ta ra sao", ret
+    ) is True
+    assert WikiCropGraphRAG._has_unaccented_ood_plant(
+        "dac diem sinh thai va cach phong tru sau duc qua tren cay tao meo son la", ret
+    ) is True
+    assert WikiCropGraphRAG._has_unaccented_ood_plant(
+        "giong man tam hoa bac ha thuong ra hoa vao thang may", ret
+    ) is True
+    assert WikiCropGraphRAG._has_unaccented_ood_plant(
+        "mat do lam gian leo va cach phong tru benh dom nau tren cay chanh day tim", ret
+    ) is True
+    # Không được từ chối nhầm câu trong miền hợp lệ
+    assert WikiCropGraphRAG._has_unaccented_ood_plant(
+        "nang suat va thoi gian sinh truong cua cay lua la bao nhieu", ret
+    ) is False
+
+
+def test_p0_rewriter_max_chunks_default_is_one() -> None:
+    chunks = [(f"Điều kiện kỹ thuật thứ {i}: " + ("nội dung canh tác đầy đủ " * 14)).strip() for i in range(1, 5)]
+    src = " | ".join(chunks)
+    mock = _MockSLMBackend([(chunks[0] + ".", "ok", 30.0), (chunks[1] + ".", "ok", 30.0)])
+    rw1 = LockedFactRewriter(mock, max_chunks=1).rewrite(src, separator=" | ")
+    assert rw1.accepted is True
+    assert len(mock.calls) == 1
+    assert chunks[1] in rw1.text

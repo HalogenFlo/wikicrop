@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from wikicrop_kg.config import settings
 from wikicrop_kg.local_ai.fidelity_verifier import verify_rewrite_fidelity
 from wikicrop_kg.local_ai.gguf_runner import LocalSLMBackend
 
@@ -115,8 +116,11 @@ class LockedFactRewriter:
     MAX_REWRITE_CHARS = 380
     MAX_SINGLE_CLAUSE_CHARS = 460
 
-    def __init__(self, backend: LocalSLMBackend | None = None) -> None:
+    def __init__(self, backend: LocalSLMBackend | None = None, max_chunks: int | None = None) -> None:
         self.backend = backend
+        self.max_chunks = (
+            settings.local_ai_max_chunks if max_chunks is None else max(1, int(max_chunks))
+        )
 
     def _split_into_chunks(self, text: str, separator: str) -> tuple[list[list[str]], str, bool]:
         has_sep = separator in text
@@ -214,7 +218,7 @@ class LockedFactRewriter:
             clean_chunk_fallback = (
                 _join_clean_sentences(chunk_clauses) if (has_sep or separator == " | ") else chunk_raw
             )
-            if ch_idx >= self.MAX_REWRITE_CHUNKS or len(chunk_raw) > self.MAX_SINGLE_CLAUSE_CHARS:
+            if ch_idx >= self.max_chunks or len(chunk_raw) > self.MAX_SINGLE_CLAUSE_CHARS:
                 assembled_segments.append(clean_chunk_fallback)
                 continue
 

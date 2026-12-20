@@ -31,6 +31,23 @@ def _strip_vi_accents_plain(text: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFD", s) if unicodedata.category(ch) != "Mn")
 
 
+_SHORTHAND_RE = re.compile(
+    r"(?<!\w)(?:tgst|ns|dx|đx|ht|bvtv|ko|dc|đc|bn|ntn|vs|trc|k)(?!\w)",
+    re.IGNORECASE,
+)
+_VI_DIACRITIC_RE = re.compile(r"[à-ỹÀ-ỸđĐ]")
+
+
+def needs_slm_normalization(query: str) -> bool:
+    """Trả về True nếu câu hỏi thiếu dấu tiếng Việt hoặc chứa từ viết tắt cần SLM chuẩn hóa."""
+    q = (query or "").strip()
+    if not q:
+        return False
+    if not _VI_DIACRITIC_RE.search(q):
+        return True
+    return bool(_SHORTHAND_RE.search(q))
+
+
 def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
     """Tạo từ điển ánh xạ không-dấu -> tên chuẩn có dấu (chỉ giữ ánh xạ duy nhất không mơ hồ)."""
     candidates: list[Path] = []
@@ -46,6 +63,20 @@ def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
         return {}
 
     buckets: dict[str, set[str]] = {}
+
+    def _register(surface: str, canon: str) -> None:
+        s = (surface or "").strip()
+        if not s:
+            return
+        toks = s.split()
+        has_code = bool(re.search(r"\d", s))
+        if len(toks) < 2 and not has_code:
+            return
+        key = re.sub(r"\s+", " ", _strip_vi_accents_plain(s).lower()).strip()
+        if len(key) < 4:
+            return
+        buckets.setdefault(key, set()).add(canon)
+
     for ln in ent_path.read_text(encoding="utf-8").splitlines():
         if not ln.strip():
             continue
@@ -58,14 +89,10 @@ def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
         ten = str(obj.get("ten") or "").strip()
         if not ten:
             continue
-        toks = ten.split()
-        has_code = bool(re.search(r"\d", ten))
-        if len(toks) < 2 and not has_code:
-            continue
-        key = re.sub(r"\s+", " ", _strip_vi_accents_plain(ten).lower()).strip()
-        if len(key) < 4:
-            continue
-        buckets.setdefault(key, set()).add(ten)
+        _register(ten, ten)
+        for alias in obj.get("cach_goi") or []:
+            if isinstance(alias, str):
+                _register(alias, ten)
     # Chỉ giữ ánh xạ 1-1 không mơ hồ để tránh ép sai tên giống trùng nhau
     return {k: next(iter(v)) for k, v in buckets.items() if len(v) == 1}
 
@@ -77,18 +104,104 @@ def _get_default_entity_guard() -> dict[str, str]:
     return _DEFAULT_ENTITY_GUARD_CACHE
 
 
+def _lookup_quoted_entity_canon(raw_inner: str, emap: dict[str, str]) -> str:
+    """Tìm tên chuẩn KG cho cụm trong dấu ngoặc kép (có thể có tiền tố `giống`/`cây`)."""
+    cleaned = re.sub(r"\s+", " ", _strip_vi_accents_plain(raw_inner).lower()).strip()
+    if not cleaned:
+        return ""
+    if cleaned in emap:
+        return emap[cleaned]
+    stripped = re.sub(r"^(?:giong\s+|cay\s+)+", "", cleaned).strip()
+    if stripped and stripped in emap:
+        return emap[stripped]
+    toks = stripped.split()
+    for span_len in range(min(5, len(toks)), 0, -1):
+        for start in range(len(toks) - span_len + 1):
+            cand = " ".join(toks[start : start + span_len])
+            if cand in emap:
+                return emap[cand]
+    return ""
+
+
+def _replace_quoted_span_inplace(
+    text: str,
+    canon: str,
+    preferred_idx: int | None = None,
+    expected_quote_count: int = 0,
+) -> tuple[str, bool]:
+    """Thay thế tại chỗ cụm ngoặc kép bị SLM biến âm bằng tên chuẩn KG (tránh nối hậu tố rác)."""
+    q_matches = list(re.finditer(r'"([^"]+)"|“([^”]+)”', text))
+    if not q_matches:
+        return text, False
+    c_ascii = _strip_vi_accents_plain(canon).lower()
+    c_digits = set(re.findall(r"\d+", canon))
+    c_words = c_ascii.split()
+
+    # Ưu tiên 1: khớp vị trí dấu ngoặc kép tương ứng giữa câu gốc & câu chuẩn hóa (chỉ khi số cặp ngoặc khớp)
+    if (
+        preferred_idx is not None
+        and expected_quote_count > 0
+        and len(q_matches) == expected_quote_count
+        and 0 <= preferred_idx < len(q_matches)
+    ):
+        qm = q_matches[preferred_idx]
+        return text[: qm.start()] + f'"{canon}"' + text[qm.end() :], True
+
+    # Ưu tiên 2: khớp mã số (vd KTC4 -> KT4, DT22 -> ĐT22, ĐTDH.02)
+    if c_digits:
+        for qm in q_matches:
+            inner = (qm.group(1) or qm.group(2) or "").strip()
+            i_digits = set(re.findall(r"\d+", inner))
+            if i_digits and i_digits == c_digits:
+                return text[: qm.start()] + f'"{canon}"' + text[qm.end() :], True
+
+    # Ưu tiên 3: cùng số từ và cùng chữ cái đầu (vd "Bụi long có hoa" -> "Bưởi Lông Cổ cò", "Dừa táng" -> "Đậu tương")
+    for qm in q_matches:
+        inner = (qm.group(1) or qm.group(2) or "").strip()
+        i_ascii = _strip_vi_accents_plain(inner).lower()
+        if (
+            len(inner.split()) == len(c_words)
+            and i_ascii != c_ascii
+            and inner
+            and _strip_vi_accents_plain(inner[0]).lower() == c_ascii[0]
+        ):
+            return text[: qm.start()] + f'"{canon}"' + text[qm.end() :], True
+    return text, False
+
+
 def restore_kg_entities_from_raw(
     original_query: str,
     normalized_query: str,
     entity_map: dict[str, str] | None = None,
 ) -> str:
-    """Khôi phục tên thực thể KG chính xác có dấu khi câu gốc gõ không dấu (chặn SLM bịa tên như `Bụi Lúa Vạn`)."""
+    """Khôi phục tên thực thể KG chính xác có dấu tại chỗ khi câu gốc gõ không dấu (chặn SLM bịa tên như `Bụi Lúa Vạn`)."""
     orig = (original_query or "").strip()
     norm_q = (normalized_query or "").strip()
     emap = _get_default_entity_guard() if entity_map is None else entity_map
     if not orig or not norm_q or not emap:
         return norm_q
 
+    out = norm_q
+    restored_canons: set[str] = set()
+
+    # Bước 1: thay thế tại chỗ cho các thực thể nằm trong dấu ngoặc kép ở câu gốc
+    orig_quoted = list(re.finditer(r'"([^"]+)"|“([^”]+)”', orig))
+    for q_idx, qm in enumerate(orig_quoted):
+        inner = (qm.group(1) or qm.group(2) or "").strip()
+        canon = _lookup_quoted_entity_canon(inner, emap)
+        if not canon:
+            continue
+        if canon.lower() in out.lower():
+            restored_canons.add(canon.lower())
+            continue
+        out_new, did = _replace_quoted_span_inplace(
+            out, canon, preferred_idx=q_idx, expected_quote_count=len(orig_quoted)
+        )
+        if did:
+            out = out_new
+            restored_canons.add(canon.lower())
+
+    # Bước 2: quét các thực thể KG trong toàn câu gốc
     orig_tokens = re.findall(r"[A-Za-zÀ-ỹĐđ0-9.-]+", orig)
     orig_ascii = [_strip_vi_accents_plain(t).lower() for t in orig_tokens]
     n = len(orig_ascii)
@@ -110,15 +223,14 @@ def restore_kg_entities_from_raw(
             i += 1
 
     if not matched:
-        return norm_q
+        return out
 
-    out = norm_q
     out_ascii = _strip_vi_accents_plain(out).lower()
-    # Nếu SLM làm méo tên thực thể (ví dụ `buoi luan van` -> `Bụi Lúa Vạn`), thay/khôi phục tên chuẩn KG
+    # Nếu SLM làm méo tên thực thể (ví dụ `buoi luan van` -> `Bụi Lúa Vạn`), thay tại chỗ bằng tên chuẩn KG
     for canon in matched:
-        c_ascii = _strip_vi_accents_plain(canon).lower()
-        if canon.lower() in out.lower():
+        if canon.lower() in restored_canons or canon.lower() in out.lower():
             continue
+        c_ascii = _strip_vi_accents_plain(canon).lower()
         if c_ascii in out_ascii:
             c_words = c_ascii.split()
             spans = [
@@ -138,22 +250,10 @@ def restore_kg_entities_from_raw(
                 c_pat = r"\s+".join(re.escape(t) for t in canon.split())
                 out = re.sub(c_pat, canon, out, flags=re.IGNORECASE)
         else:
-            # Nếu cụm bị SLM biến âm hoàn toàn trong dấu ngoặc kép (vd `"Bụi Lúa Vạn"`), thay nội dung ngoặc nếu cùng số từ
-            n_words = len(canon.split())
-            replaced = False
-            for qm in re.finditer(r'"([^"]+)"|“([^”]+)”', out):
-                inner = (qm.group(1) or qm.group(2) or "").strip()
-                if len(inner.split()) == n_words and _strip_vi_accents_plain(inner).lower() != c_ascii:
-                    # Chỉ thay nếu giống ít nhất 1 chữ cái đầu hoặc có mã số trùng
-                    c_digits = set(re.findall(r"\d+", canon))
-                    i_digits = set(re.findall(r"\d+", inner))
-                    if (c_digits and c_digits == i_digits) or (
-                        inner and _strip_vi_accents_plain(inner[0]).lower() == c_ascii[0]
-                    ):
-                        out = out[: qm.start()] + f'"{canon}"' + out[qm.end() :]
-                        replaced = True
-                        break
-            if not replaced:
+            out_new, did = _replace_quoted_span_inplace(out, canon, preferred_idx=None)
+            if did:
+                out = out_new
+            else:
                 out = f"{out} ({canon})".strip()
         out_ascii = _strip_vi_accents_plain(out).lower()
     return out
@@ -235,11 +335,17 @@ def preserve_query_anchors(original_query: str, normalized_query: str) -> str:
             norm_q = re.sub(rf"(?<!\w){re.escape(w.lower())}(?!\w)", w, norm_q)
 
     norm_low = norm_vi_key(norm_q)
+    norm_ascii = _strip_vi_accents_plain(norm_low).lower()
     missing: list[str] = []
+
+    def _already_present(phrase_text: str) -> bool:
+        pn = norm_vi_key(phrase_text)
+        pa = _strip_vi_accents_plain(pn).lower()
+        return (pn and pn in norm_low) or (pa and pa in norm_ascii)
 
     for a, b in _QUOTED_RE.findall(orig):
         phrase = (a or b).strip()
-        if phrase and norm_vi_key(phrase) not in norm_low:
+        if phrase and not _already_present(phrase):
             missing.append(f'"{phrase}"')
 
     for m_cult in re.finditer(
@@ -247,11 +353,11 @@ def preserve_query_anchors(original_query: str, normalized_query: str) -> str:
         orig,
     ):
         span = m_cult.group(1).strip()
-        if span and norm_vi_key(span) not in norm_low and span not in missing:
+        if span and not _already_present(span) and span not in missing:
             missing.append(span)
 
     for tok in _CODE_ANCHOR_RE.findall(orig):
-        if norm_vi_key(tok) not in norm_low and tok not in missing:
+        if not _already_present(tok) and tok not in missing:
             missing.append(tok)
 
     orig_nums = _NUM_ANCHOR_RE.findall(orig)
@@ -290,9 +396,14 @@ class LocalQueryPlanner:
         self,
         backend: LocalSLMBackend | None = None,
         entity_accent_map: dict[str, str] | None = None,
+        *,
+        fast_clean_bypass: bool | None = None,
     ) -> None:
         self.backend = backend
         self._entity_accent_map = entity_accent_map
+        self.fast_clean_bypass = (
+            settings.local_ai_fast_clean_plan if fast_clean_bypass is None else bool(fast_clean_bypass)
+        )
 
     def plan(self, query: str) -> PlannedRoute:
         orig = (query or "").strip()
@@ -312,6 +423,19 @@ class LocalQueryPlanner:
                 max_excerpts=fallback.max_excerpts,
                 used_slm=False,
                 fallback_reason=reason,
+            )
+
+        # Đường nhanh P1: bỏ qua gọi SLM (~4.8s CPU) nếu câu đã có dấu tiếng Việt sạch và không có viết tắt
+        if self.fast_clean_bypass and not needs_slm_normalization(orig):
+            return PlannedRoute(
+                original_query=fallback.original_query,
+                normalized_query=fallback.normalized_query,
+                mode=fallback.mode,
+                scope_tier=fallback.scope_tier,
+                top_k=fallback.top_k,
+                max_excerpts=fallback.max_excerpts,
+                used_slm=False,
+                fallback_reason="fast_clean_bypass",
             )
 
         raw, status, latency_ms = self.backend.generate(
@@ -363,14 +487,19 @@ class LocalQueryPlanner:
                 latency_ms=latency_ms,
             )
 
-        safe_norm_q = preserve_query_anchors(orig, norm_q_raw)
-        safe_norm_q = restore_kg_entities_from_raw(orig, safe_norm_q, self._entity_accent_map)
-        # Sàn bảo vệ phạm vi & chặn gán nhầm mode=global cho câu hỏi thực thể cụ thể
+        # P0 Fix: khôi phục tên thực thể KG TẠI CHỖ TRƯỚC, rồi mới Anchor-Union cho phần còn thiếu
+        restored_q = restore_kg_entities_from_raw(orig, norm_q_raw, self._entity_accent_map)
+        safe_norm_q = preserve_query_anchors(orig, restored_q)
+        # Sàn bảo vệ phạm vi & chặn gán nhầm mode=global cho câu hỏi thực thể cụ thể / 1 loài cây
         qn_both = f"{norm_vi_key(orig)} {norm_vi_key(safe_norm_q)}"
         eff_tier: Literal["narrow", "balanced", "broad"] = tier_str  # type: ignore[assignment]
         eff_mode: Literal["local", "global", "hybrid"] = mode_str  # type: ignore[assignment]
+        det_on_norm = classify_query_mode(safe_norm_q)
         if eff_mode == "global" and not any(c in qn_both for c in _BROAD_CUES):
-            eff_mode = fallback.mode
+            eff_mode = det_on_norm
+        elif eff_mode == "global" and det_on_norm != "global":
+            eff_mode = "hybrid"
+            eff_tier = "broad"
         if eff_tier == "narrow" and (eff_mode == "global" or any(c in qn_both for c in _BROAD_CUES)):
             eff_tier = "broad"
         top_k, max_excerpts = SCOPE_TIER_BUDGET[eff_tier]

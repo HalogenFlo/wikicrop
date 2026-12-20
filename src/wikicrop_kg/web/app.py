@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -168,6 +169,9 @@ def create_app(
         app.state.local_ai_backend = slm_backend
         app.state.local_planner = slm_planner
         app.state.local_rewriter = slm_rewriter
+        # Khởi động ấm llama-server ở nền khi chạy server thật để tránh Cold Start 7.2s ở request đầu
+        if local_ai_backend is None and hasattr(slm_backend, "warmup") and slm_backend.is_available():
+            threading.Thread(target=slm_backend.warmup, name="wikicrop-slm-warmup", daemon=True).start()
         if engine is not None and explorer is not None:
             app.state.engine = engine
             app.state.explorer = explorer
@@ -373,21 +377,26 @@ def create_app(
                 )
             )
             res = pipe.raw_response
-            # Kiểm tra thêm bẫy sai tiền đề trên câu chuẩn hóa nếu khác câu gốc
-            if (
-                not res.get("refused")
-                and effective_query != req.query
-                and hasattr(eng, "_has_agronomic_false_premise")
-                and eng._has_agronomic_false_premise(effective_query, res.get("context") or {})
-            ):
-                res = {
-                    **res,
-                    "answer": "Không tìm thấy dữ kiện có căn cứ trong WikiCrop-KG để trả lời câu hỏi này.",
-                    "refused": True,
-                    "citations": [],
-                    "entities_used": [],
-                    "communities_used": [],
-                }
+            # Kiểm tra thêm bẫy sai tiền đề/OOD trên cả câu gốc không dấu lẫn câu chuẩn hóa
+            if not res.get("refused") and effective_query != req.query:
+                ctx_chk = res.get("context") or {}
+                bad_norm = bool(
+                    hasattr(eng, "_has_agronomic_false_premise")
+                    and eng._has_agronomic_false_premise(effective_query, ctx_chk)
+                )
+                bad_raw = bool(
+                    (hasattr(eng, "_has_agronomic_false_premise") and eng._has_agronomic_false_premise(req.query, ctx_chk))
+                    or (hasattr(eng, "_has_unaccented_ood_plant") and eng._has_unaccented_ood_plant(req.query, ctx_chk))
+                )
+                if bad_norm or bad_raw:
+                    res = {
+                        **res,
+                        "answer": "Không tìm thấy dữ kiện có căn cứ trong WikiCrop-KG để trả lời câu hỏi này.",
+                        "refused": True,
+                        "citations": [],
+                        "entities_used": [],
+                        "communities_used": [],
+                    }
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"Lỗi truy vấn Neo4j/GraphRAG: {exc}") from exc
 
