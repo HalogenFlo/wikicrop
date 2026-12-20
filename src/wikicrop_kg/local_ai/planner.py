@@ -298,12 +298,39 @@ class PlannedRoute:
     latency_ms: float = 0.0
 
 
+_COMMON_VI_TYPO_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bnăng\s+xuất\b", re.IGNORECASE), "năng suất"),
+    (re.compile(r"\bvà\s+đau\s+là\b", re.IGNORECASE), "và đâu là"),
+    (re.compile(r"(?<!\w)đau\s+là\b", re.IGNORECASE), "đâu là"),
+    (re.compile(r"\bsinh\s+trưỡng\b", re.IGNORECASE), "sinh trưởng"),
+    (re.compile(r"\bchống\s+chiệu\b", re.IGNORECASE), "chống chịu"),
+    (re.compile(r"\bbao\s+nhiu\b", re.IGNORECASE), "bao nhiêu"),
+)
+
+
+def _match_case(src: str, repl: str) -> str:
+    if src.isupper():
+        return repl.upper()
+    if src and src[0].isupper():
+        return repl[0].upper() + repl[1:]
+    return repl
+
+
+def fix_common_vi_agronomic_typos(query: str) -> str:
+    """Sửa tất định các lỗi chính tả nông học phổ biến (giữ nguyên `sản xuất`)."""
+    out = query or ""
+    for pat, repl in _COMMON_VI_TYPO_RULES:
+        out = pat.sub(lambda m, r=repl: _match_case(m.group(0), r), out)
+    return out
+
+
 def deterministic_plan_query(query: str) -> PlannedRoute:
     """Luồng định tuyến tất định mặc định (dùng khi không có AI local hoặc fallback)."""
     q = (query or "").strip()
-    mode = classify_query_mode(q)
-    qn = norm_vi_key(q)
-    is_broad = mode == "global" or len(q.split()) >= 18 or any(c in qn for c in _BROAD_CUES)
+    q_fixed = fix_common_vi_agronomic_typos(q)
+    mode = classify_query_mode(q_fixed)
+    qn = norm_vi_key(q_fixed)
+    is_broad = mode == "global" or len(q_fixed.split()) >= 18 or any(c in qn for c in _BROAD_CUES)
     if is_broad:
         tier: Literal["narrow", "balanced", "broad"] = "broad"
     else:
@@ -311,7 +338,7 @@ def deterministic_plan_query(query: str) -> PlannedRoute:
     top_k, max_excerpts = SCOPE_TIER_BUDGET[tier]
     return PlannedRoute(
         original_query=q,
-        normalized_query=q,
+        normalized_query=q_fixed,
         mode=mode,
         scope_tier=tier,
         top_k=top_k,
@@ -489,7 +516,7 @@ class LocalQueryPlanner:
 
         # P0 Fix: khôi phục tên thực thể KG TẠI CHỖ TRƯỚC, rồi mới Anchor-Union cho phần còn thiếu
         restored_q = restore_kg_entities_from_raw(orig, norm_q_raw, self._entity_accent_map)
-        safe_norm_q = preserve_query_anchors(orig, restored_q)
+        safe_norm_q = fix_common_vi_agronomic_typos(preserve_query_anchors(orig, restored_q))
         # Sàn bảo vệ phạm vi & chặn gán nhầm mode=global cho câu hỏi thực thể cụ thể / 1 loài cây
         qn_both = f"{norm_vi_key(orig)} {norm_vi_key(safe_norm_q)}"
         eff_tier: Literal["narrow", "balanced", "broad"] = tier_str  # type: ignore[assignment]

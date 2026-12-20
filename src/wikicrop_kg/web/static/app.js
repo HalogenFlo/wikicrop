@@ -473,7 +473,8 @@
       visibleExcerptCount = Math.min(currentExcerpts.length, Math.max(6, Math.min(data.effective_top_k || 6, 12)));
       renderVisibleExcerpts();
 
-      renderGraphSvg(qaGraphCanvas, data.relationships || []);
+      const rels = data.relationships || [];
+      renderGraphSvg(qaGraphCanvas, rels);
 
       const facts = data.facts || [];
       qaFactsList.innerHTML = facts.length
@@ -500,6 +501,21 @@
             : ""
         }
       `;
+
+      // Tự động mở tab có dữ liệu khi không có cạnh quan hệ trực tiếp
+      const autoSubtab = rels.length
+        ? "graph"
+        : facts.length
+          ? "facts"
+          : (data.entities || []).length || comms.length
+            ? "entities"
+            : "graph";
+      document.querySelectorAll(".subtab").forEach((b) => {
+        b.classList.toggle("is-active", b.dataset.subtab === autoSubtab);
+      });
+      document.querySelectorAll(".subtab-body").forEach((p) => {
+        p.classList.toggle("is-active", p.id === `subtab-${autoSubtab}`);
+      });
     } catch (err) {
       qaResults.classList.add("hidden");
       qaStatus.className = "status-banner is-error";

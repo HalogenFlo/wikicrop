@@ -105,15 +105,18 @@ _CULTIVATION_OR_TRAIT_HINTS = (
 )
 _VARIETY_REC_CUE_RE = re.compile(
     r"\b(?:giống(?:\s+[^\W_]+){0,3}\s+nào|giống(?:\s+[^\W_]+){0,3}\s+gì|những\s+giống|các\s+giống|"
-    r"loại(?:\s+[^\W_]+){0,2}\s+nào|liệt\s+kê|nên\s+trồng|"
-    r"nào\s+(?:ra|cho|ăn|trồng|có|ngon|thơm|dẻo|ngọt|năng\s+suất|nhiều|tốt|chất\s+lượng|ngắn\s+ngày|kháng))\b",
+    r"(?:lúa|cây|loại)(?:\s+[^\W_]+){0,3}\s+nào|liệt\s+kê|nên\s+trồng|"
+    r"(?:đâu|đau)\s+là\s+(?:giống|lúa|cây|loại)|"
+    r"ngon\s+nhất|thơm\s+nhất|dẻo\s+nhất|ngọt\s+nhất|tốt\s+nhất|"
+    r"(?:năng\s+suất|năng\s+xuất|sản\s+lượng)\s+(?:cao|nhiều|lớn)\s+nhất|"
+    r"nào\s+(?:ra|cho|ăn|trồng|có|ngon|thơm|dẻo|ngọt|năng\s+suất|năng\s+xuất|nhiều|tốt|chất\s+lượng|ngắn\s+ngày|kháng))\b",
     re.IGNORECASE | re.UNICODE,
 )
 _REC_QUALITY_HINTS = (
     "chất lượng", "phẩm chất", "ngon", "thơm", "dẻo", "ngọt",
     "hương vị", "vị cơm", "cơm", "gạo", "ăn ngon",
 )
-_REC_YIELD_HINTS = ("năng suất", "sản lượng", "nhiều", "sai quả", "bội thu", "thu hoạch cao")
+_REC_YIELD_HINTS = ("năng suất", "năng xuất", "sản lượng", "nhiều", "sai quả", "bội thu", "thu hoạch cao")
 _REC_DURATION_HINTS = ("ngắn ngày", "thời gian sinh trưởng", "thu hoạch sớm", "mau thu")
 _REC_RESIST_HINTS = ("kháng", "chống chịu", "ít sâu bệnh")
 _NON_EATING_SENSORY_TRAITS = ("cứng cây", "cứng thân", "chống đổ", "cứng cáp")
@@ -974,8 +977,8 @@ def _format_global_overview(
 
 
 def _format_obs_val(fact: dict[str, Any]) -> str:
-    rv = str(fact.get("raw_value") or "").strip()
-    ur = str(fact.get("unit_raw") or "").strip()
+    rv = re.sub(r"\s+", " ", str(fact.get("raw_value") or "")).strip()
+    ur = re.sub(r"\s+", " ", str(fact.get("unit_raw") or "")).strip()
     if not rv:
         return ""
     rv_low = rv.lower()
@@ -989,7 +992,10 @@ def _numeric_yield_score(fact: dict[str, Any]) -> float:
     val = fact.get("gia_tri_max")
     if val is None:
         val = fact.get("gia_tri_min")
+    cu_norm = norm_vi_key(str(fact.get("canonical_unit") or ""))
     ur_norm = norm_vi_key(str(fact.get("unit_raw") or ""))
+    rv_norm = norm_vi_key(str(fact.get("raw_value") or ""))
+    u_all = f"{cu_norm} {ur_norm} {rv_norm}"
     try:
         num = float(val) if val is not None else -1.0
     except (TypeError, ValueError):
@@ -1001,9 +1007,39 @@ def _numeric_yield_score(fact: dict[str, Any]) -> float:
                 num = max(float(n.replace(",", ".")) for n in nums)
             except ValueError:
                 num = -1.0
-    if num > 25.0 and "ta/ha" in ur_norm.replace("tạ", "ta"):
-        num = num / 10.0
-    return num
+    if num <= 0:
+        return -1.0
+    if any(u in u_all for u in ("kg/sào", "kg/sao", "kg/công", "kg/cong", "g/", "kg/cây", "kg/cay")):
+        return -0.5
+    if "kg/rai" in u_all:
+        return num / 160.0
+    if "kg/ha" in u_all:
+        return num / 1000.0
+    if "tạ/ha" in u_all or "ta/ha" in u_all:
+        return num / 10.0
+    if "tấn/ha" in u_all or "tan/ha" in u_all:
+        return num if num <= 120.0 else -0.5
+    return num if num <= 25.0 else -0.5
+
+
+def _eating_quality_score(eating_vals: list[tuple[int, str, str]], vname: str) -> float:
+    if not eating_vals:
+        return -1.0
+    combined = " ".join(val for _p, _t, val in eating_vals).lower()
+    sc = 0.0
+    if any(k in combined for k in ("lá dứa", "đặc sản", "ngon nhất", "thượng hạng")):
+        sc += 3.0
+    if any(k in combined for k in ("giữ dẻo", "khi nguội", "vị ngọt đậm", "thơm ngon")):
+        sc += 2.0
+    for kw in ("thơm", "dẻo", "mềm", "ngọt"):
+        if kw in combined:
+            sc += 1.5
+    vn = norm_vi_key(vname)
+    if "st25" in vn or "st24" in vn:
+        sc += 1.0
+    if any(k in combined for k in ("cứng cơm", "khô", "kém")):
+        sc -= 2.0
+    return sc
 
 
 def _build_variety_recommendation_answer(
@@ -1011,6 +1047,8 @@ def _build_variety_recommendation_answer(
     wanted_traits: list[str],
     scope: dict[str, Any],
     relationships: list[dict[str, Any]],
+    *,
+    query: str = "",
 ) -> tuple[list[str], list[dict[str, str]]]:
     """Xếp hạng và tổng hợp các giống tiêu biểu đáp ứng đồng thời các nhóm tính trạng được hỏi."""
     if not variety_trait_facts or not wanted_traits:
@@ -1038,6 +1076,7 @@ def _build_variety_recommendation_answer(
                 "name": subj,
                 "yield_score": -1.0,
                 "yield_vals": [],
+                "yield_pairs": [],
                 "eating_vals": [],
                 "other_sensory_vals": [],
                 "duration_vals": [],
@@ -1048,9 +1087,11 @@ def _build_variety_recommendation_answer(
         tn = norm_vi_key(trait)
         if tf == "nang_suat":
             entry["matched_families"].add("nang_suat")
-            entry["yield_score"] = max(entry["yield_score"], _numeric_yield_score(f))
+            ysc = _numeric_yield_score(f)
+            entry["yield_score"] = max(entry["yield_score"], ysc)
             if not any(norm_vi_key(val) == norm_vi_key(x) for x in entry["yield_vals"]):
                 entry["yield_vals"].append(val)
+                entry["yield_pairs"].append((ysc, val))
         elif tf == "pham_chat_cam_quan":
             if any(w in tn for w in _NON_EATING_SENSORY_TRAITS):
                 entry["other_sensory_vals"].append((trait, val))
@@ -1068,7 +1109,77 @@ def _build_variety_recommendation_answer(
     if not by_var:
         return [], []
 
+    for info in by_var.values():
+        if info["yield_pairs"]:
+            info["yield_pairs"].sort(key=lambda x: (-x[0], len(x[1])))
+            info["yield_vals"] = [v for _sc, v in info["yield_pairs"]]
+        if info["eating_vals"]:
+            info["eating_vals"].sort(key=lambda x: (x[0], -len(x[2]) if len(x[2]) <= 120 else len(x[2])))
+
     wanted_set = set(wanted_traits)
+    crop_label = crop_disp or next(iter(scope["crop_surfaces"]), "cây trồng")
+
+    # Chế độ tách đôi khi người dùng hỏi đồng thời ngon nhất & năng suất cao/nhiều nhất (so sánh cực trị)
+    is_dual_superlative = bool(
+        re.search(
+            r"\b(?:ngon\s+nhất|thơm\s+nhất|dẻo\s+nhất|ngọt\s+nhất|tốt\s+nhất|"
+            r"(?:năng\s+suất|năng\s+xuất|sản\s+lượng)\s+(?:cao|nhiều|lớn)\s+nhất|"
+            r"(?:đâu|đau)\s+là)\b",
+            norm_vi_key(query),
+        )
+    )
+    if is_dual_superlative and "pham_chat_cam_quan" in wanted_set and "nang_suat" in wanted_set:
+        top_quality = sorted(
+            [(vname, info) for vname, info in by_var.items() if info["eating_vals"]],
+            key=lambda item: (-_eating_quality_score(item[1]["eating_vals"], item[0]), -float(item[1]["yield_score"]), item[0]),
+        )[:3]
+        top_yield = sorted(
+            [(vname, info) for vname, info in by_var.items() if info["yield_vals"] and float(info["yield_score"]) > 0],
+            key=lambda item: (-float(item[1]["yield_score"]), -len(item[1]["eating_vals"]), item[0]),
+        )[:3]
+        if top_quality or top_yield:
+            sentences_out: list[str] = []
+            specs_out: list[dict[str, str]] = []
+            seen_spec: set[tuple[str, str]] = set()
+
+            def _add_spec_once(subj_s: str, lbl_s: str, val_s: str) -> None:
+                sk = (norm_vi_key(subj_s), norm_vi_key(lbl_s))
+                if val_s and sk not in seen_spec:
+                    seen_spec.add(sk)
+                    specs_out.append({"subject": subj_s, "label": lbl_s, "value": val_s})
+
+            if top_quality:
+                q_items: list[str] = []
+                for vname, info in top_quality:
+                    _pr, e_trait, e_val = info["eating_vals"][0]
+                    parts_q = [e_val]
+                    _add_spec_once(vname, e_trait or "Chất lượng cơm", e_val)
+                    if info["yield_vals"]:
+                        yv = info["yield_vals"][0]
+                        parts_q.append(f"năng suất {yv}")
+                        _add_spec_once(vname, "Năng suất", yv)
+                    q_items.append(f"{vname} ({'; '.join(parts_q)})")
+                sentences_out.append(
+                    f"Về chất lượng gạo thơm ngon nổi bật trên cây {crop_label}, dữ liệu WikiCrop-KG ghi nhận: {'; '.join(q_items)}."
+                )
+            if top_yield:
+                top_q_names = {vn for vn, _ in top_quality}
+                y_items: list[str] = []
+                for vname, info in top_yield:
+                    yv = info["yield_vals"][0]
+                    parts_y = [f"năng suất {yv}"]
+                    _add_spec_once(vname, "Năng suất", yv)
+                    if info["eating_vals"]:
+                        _pr, e_trait, e_val = info["eating_vals"][0]
+                        if vname not in top_q_names:
+                            parts_y.append(e_val)
+                        _add_spec_once(vname, e_trait or "Chất lượng cơm", e_val)
+                    y_items.append(f"{vname} ({'; '.join(parts_y)})")
+                sentences_out.append(
+                    f"Về năng suất cao nhất ghi nhận trong kho tri thức, các giống {crop_label} dẫn đầu gồm: {'; '.join(y_items)}."
+                )
+            return sentences_out, specs_out[:8]
+
     ranked: list[tuple[int, int, float, str, dict[str, Any]]] = []
     for vname, info in by_var.items():
         hits = len(info["matched_families"] & wanted_set)
@@ -1084,7 +1195,6 @@ def _build_variety_recommendation_answer(
     full_matches = [item for item in ranked if item[0] == len(wanted_set)]
     picked = (full_matches if len(full_matches) >= 2 else ranked)[:6]
 
-    crop_label = crop_disp or next(iter(scope["crop_surfaces"]), "cây trồng")
     trait_desc_bits: list[str] = []
     if "nang_suat" in wanted_set:
         trait_desc_bits.append("năng suất cao")
@@ -1097,7 +1207,7 @@ def _build_variety_recommendation_answer(
     trait_phrase = ", ".join(trait_desc_bits) or "các chỉ tiêu đã hỏi"
 
     summary_items: list[str] = []
-    specs_out: list[dict[str, str]] = []
+    specs_out = []
     for _hits, _eat, _ysc, vname, info in picked:
         highlights: list[str] = []
         if info["yield_vals"]:
@@ -1105,7 +1215,6 @@ def _build_variety_recommendation_answer(
             highlights.append(f"năng suất {yv}")
             specs_out.append({"subject": vname, "label": "Năng suất", "value": yv})
         if info["eating_vals"]:
-            info["eating_vals"].sort(key=lambda x: (x[0], len(x[2])))
             _pr, e_trait, e_val = info["eating_vals"][0]
             highlights.append(e_val)
             specs_out.append({"subject": vname, "label": e_trait or "Chất lượng", "value": e_val})
@@ -1119,7 +1228,7 @@ def _build_variety_recommendation_answer(
             specs_out.append({"subject": vname, "label": r_trait or "Kháng sâu bệnh", "value": r_val})
         summary_items.append(f"{vname} ({'; '.join(highlights)})" if highlights else vname)
 
-    sentences_out: list[str] = []
+    sentences_out = []
     if len(summary_items) > 3:
         sentences_out.append(
             f"Theo dữ liệu WikiCrop-KG, các giống {crop_label} tiêu biểu đáp ứng {trait_phrase} gồm: {'; '.join(summary_items[:3])}."
@@ -1197,6 +1306,7 @@ def _build_direct_graph_answers(
             wanted_rec_traits,
             scope,
             relationships,
+            query=query,
         )
         if rec_sents and rec_specs:
             lead_sentences.extend(rec_sents)
@@ -1819,11 +1929,15 @@ def format_web_answer(
         prose_candidates = []
 
     selected_prose: list[str] = []
+    lead_set = {_trim_at_word_boundary(ls, 360) for ls in lead_sentences if ls and ls.strip()}
     for cand in [*lead_sentences, *prose_candidates]:
         c_clean = _trim_at_word_boundary(cand, 360)
         if not c_clean:
             continue
-        if any(_token_overlap_ratio(c_clean, prev) >= 0.65 for prev in selected_prose):
+        is_direct_lead = c_clean in lead_set
+        if not is_direct_lead and any(_token_overlap_ratio(c_clean, prev) >= 0.65 for prev in selected_prose):
+            continue
+        if is_direct_lead and c_clean in selected_prose:
             continue
         selected_prose.append(c_clean)
         if len(selected_prose) >= 5:

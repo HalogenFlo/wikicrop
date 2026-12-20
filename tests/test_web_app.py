@@ -1681,4 +1681,94 @@ def test_rice_quality_yield_recommendation_no_pesticide_or_foreign_crop_leak() -
     assert explorer.find_query_entities("cây cần điều kiện đất gì") == []
 
 
+def test_dual_superlative_rice_typo_fix_yield_units_and_chip_filtering() -> None:
+    from wikicrop_kg.local_ai.planner import deterministic_plan_query, fix_common_vi_agronomic_typos
+    from wikicrop_kg.web.answer_formatter import (
+        _numeric_yield_score,
+        detect_variety_recommendation_traits,
+        format_web_answer,
+    )
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    raw_q = "lúa nào được đánh giá là ngon nhất và đau là lúa có năng xuất nhiều nhất"
+    fixed_q = fix_common_vi_agronomic_typos(raw_q)
+    assert "đâu là" in fixed_q and "năng suất" in fixed_q
+    assert "sản xuất" in fix_common_vi_agronomic_typos("sản xuất kem đánh răng và năng xuất lúa")
+    assert deterministic_plan_query(raw_q).normalized_query == fixed_q
+
+    traits = detect_variety_recommendation_traits(fixed_q)
+    assert "pham_chat_cam_quan" in traits and "nang_suat" in traits
+
+    assert _numeric_yield_score({"gia_tri_max": 11.0, "canonical_unit": "tấn/ha", "unit_raw": "tấn/ha/vụ", "raw_value": "8.5-11 tấn/ha/vụ"}) > _numeric_yield_score({"gia_tri_max": 1500.0, "canonical_unit": "", "unit_raw": "kg/rai", "raw_value": "1.200-1.500 kg/rai"})
+    assert _numeric_yield_score({"gia_tri_max": 11.0, "canonical_unit": "tấn/ha", "unit_raw": "tấn/ha", "raw_value": "8.5-11"}) > _numeric_yield_score({"gia_tri_max": 71.02, "canonical_unit": "", "unit_raw": "tạ/ha", "raw_value": "54,20-71,02 tạ/ha"})
+
+    vtf = [
+        {"fact_id": "q_st25", "fact_type": "QuanSatTinhTrang", "subject_key": "variety:lua:st25", "subject_name": "Lúa ST25", "crop_name": "Lúa", "trait_name": "Chất lượng cơm", "trait_family": "pham_chat_cam_quan", "raw_value": "Hương thơm lá dứa tự nhiên; cơm dẻo, mềm, vị ngọt đậm, giữ dẻo và thơm khi nguội", "unit_raw": "", "evidence": [{"unit_id": "u:st25", "page_title": "Lúa ST25", "quote": "Hương thơm lá dứa"}]},
+        {"fact_id": "y_st25", "fact_type": "QuanSatTinhTrang", "subject_key": "variety:lua:st25", "subject_name": "Lúa ST25", "crop_name": "Lúa", "trait_name": "Năng suất", "trait_family": "nang_suat", "raw_value": "6,5-7,0", "unit_raw": "tấn/ha", "gia_tri_max": 7.0, "canonical_unit": "tấn/ha", "evidence": [{"unit_id": "u:st25", "page_title": "Lúa ST25", "quote": "6,5-7,0 tấn/ha"}]},
+        {"fact_id": "y_vt404", "fact_type": "QuanSatTinhTrang", "subject_key": "variety:lua:vt404", "subject_name": "Lúa VT404", "crop_name": "Lúa", "trait_name": "Năng suất", "trait_family": "nang_suat", "raw_value": "8.5-11 tấn/ha/vụ", "unit_raw": "tấn/ha/vụ", "gia_tri_max": 11.0, "canonical_unit": "tấn/ha", "evidence": [{"unit_id": "u:vt404", "page_title": "Lúa VT404", "quote": "8.5-11 tấn/ha/vụ"}]},
+        {"fact_id": "y_jas", "fact_type": "QuanSatTinhTrang", "subject_key": "variety:lua:jasmine_85", "subject_name": "Lúa Jasmine 85", "crop_name": "Lúa", "trait_name": "Năng suất", "trait_family": "nang_suat", "raw_value": "1.200-1.500 kg/rai", "unit_raw": "kg/rai", "gia_tri_max": 1500.0, "canonical_unit": "", "evidence": []},
+    ]
+    fmt = format_web_answer(
+        fixed_q,
+        "Lúa có 4 vụ/năm.",
+        entities=[{"entity_key": "crop:lua:oryza_sativa", "label": "CayTrong", "ten": "Lúa", "cach_goi": []}],
+        facts=[
+            {"fact_id": "f_irr", "fact_type": "BuocCanhTac", "subject_name": "Lúa", "phase": "tuoi_tieu", "summary": "Tưới ngập nông"},
+            {"fact_id": "f_h", "fact_type": "QuanSatTinhTrang", "subject_name": "OM8928", "trait_name": "Chiều cao cây", "raw_value": "95-100 cm"},
+        ],
+        variety_trait_facts=vtf,
+        wanted_rec_traits=traits,
+    )
+    prose = " ".join(fmt["summary_paragraphs"])
+    assert "Lúa ST25" in prose and "Lúa VT404" in prose
+    assert all(sp["label"] not in {"Tưới tiêu", "Chiều cao cây"} for sp in fmt["key_specs"])
+    assert fmt["key_specs"][0]["subject"] == "Lúa ST25"
+
+    # Kiểm tra /api/ask lọc sạch chip nhiễu (`sản xuất kem đánh răng`, `Giá xuất khẩu`) và sinh cạnh đồ thị đề xuất
+    class _RecExplorer(Neo4jExplorer):
+        def find_query_entities(self, query: str, *, limit: int = 8) -> list[dict[str, Any]]:
+            return [{"entity_key": "crop:lua:oryza_sativa", "label": "CayTrong", "ten": "Lúa", "cach_goi": []}]
+
+        def get_crop_varieties_by_traits(self, crop_keys: list[str], trait_families: list[str], *, limit: int = 200) -> list[dict[str, Any]]:
+            return vtf
+
+    eng = _FakeEngine(
+        {
+            "mode_used": "hybrid",
+            "answer": "Lúa có 4 vụ/năm.",
+            "citations": [],
+            "entities_used": ["Lúa"],
+            "communities_used": [],
+            "refused": False,
+            "context": {
+                "entities": [
+                    {"entity_key": "crop:lua:oryza_sativa", "label": "CayTrong", "ten": "Lúa", "cach_goi": []},
+                    {"entity_key": "congdungsanpham:san_xuat_kem_danh_rang", "label": "CongDungSanPham", "ten": "sản xuất kem đánh răng", "cach_goi": []},
+                    {"entity_key": "tinhtrang:gia_xuat_khau", "label": "TinhTrang", "ten": "Giá xuất khẩu", "cach_goi": []},
+                ],
+                "facts": [{"fact_id": "f_irr", "fact_type": "BuocCanhTac", "subject_name": "Lúa", "phase": "tuoi_tieu", "summary": "Tưới ngập nông"}],
+                "relationships": [],
+                "text_units": [],
+                "communities": [],
+            },
+        }
+    )
+    app = create_app(
+        engine=eng,
+        explorer=_RecExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"),
+        local_ai_backend=type("_Off", (), {"is_available": lambda self: False, "status": lambda self: {"available": False}})(),
+    )
+    resp = TestClient(app).post("/api/ask", json={"query": raw_q})
+    assert resp.status_code == 200
+    body = resp.json()
+    chip_names = {e["ten"] for e in body["entities"]}
+    assert "sản xuất kem đánh răng" not in chip_names
+    assert "Giá xuất khẩu" not in chip_names
+    assert "Lúa ST25" in chip_names and "Lúa VT404" in chip_names
+    assert any(r["rel_type"] == "BAO_GOM" and r["dst_name"] == "Lúa ST25" for r in body["relationships"])
+    assert all("Tưới ngập nông" not in f["formatted"] for f in body["facts"])
+
+
+
 

@@ -366,7 +366,7 @@ def create_app(
         try:
             pipe = _call_with_neo4j_retry(
                 lambda: run_planned_ask(
-                    req.query,
+                    effective_query,
                     eng,
                     planner=LocalQueryPlanner(None),  # Đã định tuyến ở trên để tránh gọi SLM 2 lần
                     rewriter=None,
@@ -449,6 +449,17 @@ def create_app(
             )
         safe_units = [u for u in (ctx.get("text_units") or []) if not u.get("source_quarantined")]
 
+        qn = norm_vi_key(effective_query or "")
+        q_masked = mask_vi_compound_homonyms(qn)
+        noisy_chip_labels = {
+            "CongDungSanPham",
+            "TinhTrang",
+            "DieuKienMoiTruong",
+            "GiaiDoanSinhTruong",
+            "BoPhanCay",
+            "TacGiaDonVi",
+            "DiaDanh",
+        }
         entities_raw = [
             {
                 "entity_key": e.get("entity_key"),
@@ -464,13 +475,27 @@ def create_app(
             ek = str(e.get("entity_key") or "").strip()
             if ek and ek in seen_ekeys:
                 continue
+            lbl_e = str(e.get("label") or ((e.get("nhan") or [""])[0]))
+            ten_e = str(e.get("ten") or e.get("ten_chinh") or "")
+            aliases_e = list(e.get("cach_goi") or [])
+            if lbl_e in noisy_chip_labels:
+                matched_in_q = any(
+                    len(norm_vi_key(nm)) >= 2
+                    and re.search(
+                        rf"(?<!\w){re.escape(norm_vi_key(nm))}(?!\w)",
+                        q_masked if len(norm_vi_key(nm).split()) == 1 else qn,
+                    )
+                    for nm in [ten_e, *(str(a) for a in aliases_e)]
+                )
+                if not matched_in_q:
+                    continue
             if ek:
                 seen_ekeys.add(ek)
             entities.append({
                 "entity_key": e.get("entity_key"),
-                "label": e.get("label") or ((e.get("nhan") or [""])[0]),
-                "ten": e.get("ten") or e.get("ten_chinh") or "",
-                "cach_goi": e.get("cach_goi") or [],
+                "label": lbl_e,
+                "ten": ten_e,
+                "cach_goi": aliases_e,
             })
 
         relationships = [
@@ -486,8 +511,6 @@ def create_app(
             for r in (ctx.get("relationships") or [])[:25]
         ]
 
-        qn = norm_vi_key(req.query or "")
-        q_masked = mask_vi_compound_homonyms(qn)
         raw_plant_keys = [
             str(e.get("entity_key") or "")
             for e in entities
@@ -533,7 +556,7 @@ def create_app(
         crop_only_keys = [k for k in plant_keys if k.startswith("crop:")]
         has_var_key = any(k.startswith("variety:") for k in plant_keys)
         wanted_rec_traits = (
-            detect_variety_recommendation_traits(req.query)
+            detect_variety_recommendation_traits(effective_query)
             if (crop_only_keys and not has_var_key)
             else []
         )
@@ -575,7 +598,7 @@ def create_app(
             crop_groups = _call_with_neo4j_retry(lambda: exp.get_crop_groups_overview(limit=max(retrieval_top_k, 16)))
 
         formatted_web = format_web_answer(
-            req.query,
+            effective_query,
             answer_text,
             mode_used=resolved_mode,
             refused=False,
@@ -595,20 +618,79 @@ def create_app(
         prioritized_rec_facts = (
             [
                 f for f in variety_trait_facts
-                if norm_vi_key(str(f.get("subject_name") or "")) in rec_subject_norms and f.get("evidence")
+                if norm_vi_key(str(f.get("subject_name") or "")) in rec_subject_norms
             ]
             if (variety_trait_facts and rec_subject_norms)
             else []
         )
+        prioritized_rec_ev_facts = [f for f in prioritized_rec_facts if f.get("evidence")]
+        rec_mode_active = bool(wanted_rec_traits and prioritized_rec_facts and rec_subject_norms)
+        if rec_mode_active:
+            # Căn chỉnh chip thực thể, bảng dữ kiện đa ngôi và sơ đồ quan hệ theo đúng các giống được đề xuất
+            primary_crop_ent = next(
+                (e for e in entities if str(e.get("entity_key") or "") in crop_only_keys),
+                None,
+            )
+            rec_var_entities: list[dict[str, Any]] = []
+            seen_rec_ek: set[str] = set()
+            for rf in prioritized_rec_facts:
+                r_ek = str(rf.get("subject_key") or "").strip()
+                r_nm = str(rf.get("subject_name") or "").strip()
+                if r_ek and r_ek not in seen_rec_ek:
+                    seen_rec_ek.add(r_ek)
+                    rec_var_entities.append({
+                        "entity_key": r_ek,
+                        "label": "GiongCay",
+                        "ten": r_nm,
+                        "cach_goi": [],
+                    })
+            if rec_var_entities:
+                entities = ([primary_crop_ent] if primary_crop_ent else []) + rec_var_entities
+                if primary_crop_ent:
+                    c_key = str(primary_crop_ent.get("entity_key") or "")
+                    c_name = str(primary_crop_ent.get("ten") or "")
+                    existing_pairs = {(r.get("src_key"), r.get("dst_key")) for r in relationships}
+                    rec_edges = [
+                        {
+                            "src_key": c_key,
+                            "src_name": c_name,
+                            "src_labels": ["CayTrong"],
+                            "rel_type": "BAO_GOM",
+                            "dst_key": ve["entity_key"],
+                            "dst_name": ve["ten"],
+                            "dst_labels": ["GiongCay"],
+                        }
+                        for ve in rec_var_entities
+                        if (c_key, ve["entity_key"]) not in existing_pairs
+                    ]
+                    if len(relationships) < 2 or rec_edges:
+                        relationships = [*rec_edges, *relationships][:25]
+            rec_formatted_facts = []
+            for rf in prioritized_rec_facts:
+                fmt_r = format_fact_summary(rf)
+                if not fmt_r:
+                    continue
+                rec_formatted_facts.append({
+                    "fact_id": rf.get("fact_id"),
+                    "fact_type": rf.get("fact_type"),
+                    "subject_name": rf.get("subject_name") or "",
+                    "regulatory_status": rf.get("regulatory_status", "standard"),
+                    "banned_materials": rf.get("banned_materials") or [],
+                    "formatted": fmt_r,
+                    "evidence": rf.get("evidence") or [],
+                })
+            if rec_formatted_facts:
+                formatted_facts = rec_formatted_facts
+
         excerpt_facts = (
             [*mat_fact_proxies, *safe_facts]
             if mat_fact_proxies
-            else ([*prioritized_rec_facts, *safe_facts] if prioritized_rec_facts else safe_facts)
+            else (prioritized_rec_ev_facts if rec_mode_active and prioritized_rec_ev_facts else safe_facts)
         )
-        excerpt_units = [] if mat_fact_proxies else safe_units
+        excerpt_units = [] if (mat_fact_proxies or (rec_mode_active and prioritized_rec_ev_facts)) else safe_units
         excerpts = _call_with_neo4j_retry(
             lambda: exp.enrich_source_excerpts(
-                citations=[] if mat_fact_proxies else (res.get("citations") or []),
+                citations=[] if (mat_fact_proxies or (rec_mode_active and prioritized_rec_ev_facts)) else (res.get("citations") or []),
                 facts=excerpt_facts,
                 text_units=excerpt_units,
                 max_excerpts=max_excerpts,
