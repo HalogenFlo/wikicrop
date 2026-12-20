@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 
 from wikicrop_kg.config import settings
+from wikicrop_kg.core.json_utils import strip_json_fences
 from wikicrop_kg.local_ai.fidelity_verifier import verify_rewrite_fidelity
-from wikicrop_kg.local_ai.gguf_runner import LocalSLMBackend
+from wikicrop_kg.local_ai.gguf_runner import LocalSLMBackend, strip_thinking_tags
 
 SYSTEM_REWRITE_LOCKED_FACTS = (
     "[TASK: REWRITE_LOCKED_FACTS]\n"
@@ -19,9 +21,82 @@ SYSTEM_REWRITE_LOCKED_FACTS = (
     "- KHÔNG thêm lời mở đầu, KHÔNG đếm số ý (không viết 'có 3 ý chính'), chỉ trả về trực tiếp đoạn văn đã biên tập."
 )
 
+SYSTEM_FILTER_IRRELEVANT_FACTS = (
+    "[TASK: FILTER_IRRELEVANT_FACTS]\n"
+    "Bạn là bộ lọc dữ kiện nông học tiếng Việt có độ phủ cao (High-Recall). "
+    "Cho CÂU HỎI và danh sách dữ kiện đánh số [F1], [F2], ...:\n"
+    "- CHỈ loại bỏ các dữ kiện rõ ràng lạc đề (tiêu đề URL rác, hướng dẫn chung thừa như tưới tiêu/số vụ khi chỉ hỏi năng suất, hay khía cạnh/cây trồng không liên quan).\n"
+    "- BẮT BUỘC GIỮ LẠI mọi dữ kiện trả lời trực tiếp câu hỏi, mọi mắt xích phân loại thực vật học (thuộc phân loại, bao gồm, bộ/họ/chi/loài), mọi cầu nối suy luận nhiều bước, và mọi thông số/mùa vụ/địa danh liên quan. Khi phân vân, HÃY GIỮ LẠI.\n"
+    'Chỉ trả về DUY NHẤT JSON: {"keep_ids": ["F1", ...]}.'
+)
+
+SYSTEM_SELECT_AND_REWRITE = (
+    "[TASK: SELECT_AND_REWRITE]\n"
+    "Bạn là biên tập viên nông học tiếng Việt. Cho CÂU HỎI và danh sách DỮ KIỆN ĐÃ KHÓA đánh số [F1], [F2], ...:\n"
+    "1) Chỉ chọn các mã dữ kiện (`selected_ids`) thực sự trả lời đúng trọng tâm CÂU HỎI; bỏ các dữ kiện lạc đề hoặc không liên quan.\n"
+    "2) Viết lại CHỈ CÁC DỮ KIỆN ĐÃ CHỌN thành đoạn văn tiếng Việt mạch lạc, tự nhiên. TUYỆT ĐỐI KHÔNG sửa số liệu, khoảng số, đơn vị (tấn/ha, kg/ha, ‰, %, °C, sào, công...), tên giống/cây/thuốc, cực tính phủ định (không, tránh, nhiễm, kháng, nhạy cảm) hay thêm bất kỳ nội dung nào ngoài các dữ kiện đã chọn.\n"
+    "3) KHÔNG thêm lời mở đầu, KHÔNG đếm số ý.\n"
+    'Chỉ trả về DUY NHẤT JSON: {"selected_ids": ["F1", ...], "answer": "..."}.'
+)
+
 _BANNED_WARN_RE = re.compile(
     r"cấm hoặc rút khỏi danh mục|đã bị cấm sử dụng tại việt nam",
     re.IGNORECASE,
+)
+_QUERY_CODE_ANCHOR_RE = re.compile(r"\b(?:[A-Za-zĐđ]+\d+[A-Za-z0-9.-]*|\d+[A-Za-zĐđ]+)\b")
+_BROAD_KEEP_RE = re.compile(r"\b(?:tổng\s+hợp|toàn\s+bộ|toàn\s+diện|so\s+sánh|liệt\s+kê|tất\s+cả)\b", re.IGNORECASE)
+_TAXONOMY_QUERY_RE = re.compile(r"\b(?:họ|bộ|chi|loài|danh\s+pháp|phân\s+loại)\b", re.IGNORECASE)
+_TAXONOMY_FACT_RE = re.compile(r"\b(?:thuộc\s+phân\s+loại|bao\s+gồm|THUOC_PHAN_LOAI|BAO_GOM|danh\s+pháp)\b", re.IGNORECASE)
+_URL_HEADER_LINE_RE = re.compile(r"^\s*#.*https?://|^\s*https?://\S+\s*$", re.IGNORECASE)
+_OBVIOUS_NOISE_RE = re.compile(
+    r"tưới\s+ngập\s+nông|số\s+vụ\s+(?:lúa\s+)?trong\s+năm|thuần\s+hóa.{0,60}tiền\s+phong\s+kiến",
+    re.IGNORECASE,
+)
+_QUERY_ALLOWS_NOISE_RE = re.compile(r"\b(?:tưới|số\s+vụ|thuần\s+hóa)\b", re.IGNORECASE)
+_FACET_RULES: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
+    (
+        re.compile(
+            r"\b(?:thuốc|hoạt\s+chất|phòng\s+trừ|biện\s+pháp|sâu\s+bệnh|dịch\s+hại|kháng|chịu|nhiễm|môi\s+trường)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b(?:thuốc|hoạt\s+chất|phun|phòng\s+trừ|kháng|chịu\s+(?:hạn|mặn|phèn|lạnh|rét|úp|úng|bệnh|sâu)|nhiễm|bệnh|sâu)\b"
+            r"|\b\d+(?:[.,]\d+)?\s*(?:EC|SC|WP|WG|SL|SG|WDG|SP|OD|EW)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        re.compile(
+            r"\b(?:nguồn\s+gốc|xuất\s+xứ|xuất\s+phát|chọn\s+tạo|đơn\s+vị|tổ\s+chức|dòng\s+lai|mốc\s+năm|năm)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b(?:chọn\s+tạo|chọn\s+lọc|xuất\s+xứ|nguồn\s+gốc|nhập\s+nội|tổ\s+hợp\s+lai|viện|trung\s+tâm|đại\s+học|"
+            r"thái\s+lan|nhật\s+bản|ấn\s+độ|việt\s+nam)\b|\b(?:19|20)\d{2}\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        re.compile(
+            r"\b(?:thời\s+vụ|vụ|gieo\s+trồng|chuẩn\s+bị\s+đất|làm\s+đất|mật\s+độ|khoảng\s+cách|bón\s+phân|quy\s+trình|canh\s+tác)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b(?:vụ\s+(?:đông|xuân|hè|thu|mùa|chính)|đông\s+xuân|hè\s+thu|thu\s+đông|cày\s+sâu|lên\s+luống|luống|"
+            r"mật\s+độ|khoảng\s+cách|gieo|bón\s+lót|bón\s+thúc|chuẩn\s+bị\s+đất)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        re.compile(
+            r"\b(?:thời\s+gian\s+sinh\s+trưởng|hàm\s+lượng|nhiệt\s+độ|chiều\s+cao|năng\s+suất|chỉ\s+tiêu|thông\s+số|định\s+mức|độ\s+ph|mặn)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?\s*(?:ngày|tháng|cm|mm|m\b|%|‰|°\s*c|tấn/ha|tạ/ha|kg/ha|cây/m2|cây/ha|g\b|kg\b)",
+            re.IGNORECASE,
+        ),
+    ),
 )
 
 # Chuyển trước các nhãn cạnh IN HOA sang cụm tiếng Việt tự nhiên trước khi đưa qua SLM & hậu kiểm
@@ -84,6 +159,81 @@ class RewriteResult:
     fallback_reason: str = ""
     verify_reasons: list[str] = field(default_factory=list)
     latency_ms: float = 0.0
+    selected_ids: list[str] = field(default_factory=list)
+    dropped_count: int = 0
+
+
+def _split_candidate_facts(text: str, separator: str = " | ", *, max_facts: int = 10) -> list[str]:
+    """Tách văn bản nháp thành danh sách mệnh đề `[F1]..[Fn]` (giữ nguyên số thập phân như 6.5)."""
+    s = (text or "").strip()
+    if not s:
+        return []
+    if " | " in s:
+        parts = [p.strip() for p in s.split(" | ") if p.strip()]
+    elif separator != " | " and separator in s:
+        parts = [p.strip() for p in s.split(separator) if p.strip()]
+    else:
+        parts = [
+            p.strip()
+            for p in re.split(r"\n+|(?<!\d)(?<=[.!?])\s+(?=[A-ZĐÁÀẢÃẠĂÂÊÔƠƯ0-9\"“])", s)
+            if p.strip()
+        ]
+    return parts[:max_facts]
+
+
+def parse_keep_ids_json(raw_text: str, valid_ids: set[str]) -> list[str] | None:
+    """Giải mã JSON `{"keep_ids": [...]}` (tương thích ngược `selected_ids`) và lọc theo `valid_ids`."""
+    cleaned = strip_json_fences(strip_thinking_tags(raw_text))
+    m = re.search(r"\{[\s\S]*\}", cleaned)
+    if not m:
+        return None
+    try:
+        obj = json.loads(m.group(0))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    raw_ids = obj.get("keep_ids")
+    if raw_ids is None:
+        raw_ids = obj.get("selected_ids")
+    if not isinstance(raw_ids, list):
+        return None
+    seen: set[str] = set()
+    kept: list[str] = []
+    for item in raw_ids:
+        fid = str(item or "").strip().upper()
+        if fid in valid_ids and fid not in seen:
+            seen.add(fid)
+            kept.append(fid)
+    return kept or None
+
+
+def parse_select_rewrite_json(raw_text: str, valid_ids: set[str]) -> tuple[list[str], str] | None:
+    """Giải mã JSON `{"selected_ids": [...], "answer": "..."}` và kiểm tra tính hợp lệ của mã dữ kiện."""
+    cleaned = strip_json_fences(strip_thinking_tags(raw_text))
+    m = re.search(r"\{[\s\S]*\}", cleaned)
+    if not m:
+        return None
+    try:
+        obj = json.loads(m.group(0))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    raw_ids = obj.get("selected_ids")
+    answer = re.sub(r"\s+", " ", str(obj.get("answer") or "")).strip()
+    if not isinstance(raw_ids, list) or not answer:
+        return None
+    seen: set[str] = set()
+    kept_ids: list[str] = []
+    for item in raw_ids:
+        fid = str(item or "").strip().upper()
+        if fid in valid_ids and fid not in seen:
+            seen.add(fid)
+            kept_ids.append(fid)
+    if not kept_ids:
+        return None
+    return kept_ids, answer
 
 
 def split_banned_warnings(text: str, separator: str = " | ") -> tuple[str, list[str]]:
@@ -115,6 +265,7 @@ class LockedFactRewriter:
     MAX_REWRITE_CLAUSES = 4
     MAX_REWRITE_CHARS = 380
     MAX_SINGLE_CLAUSE_CHARS = 460
+    MAX_SELECT_CHARS = 1800
 
     def __init__(self, backend: LocalSLMBackend | None = None, max_chunks: int | None = None) -> None:
         self.backend = backend
@@ -150,16 +301,113 @@ class LockedFactRewriter:
             chunks.append(cur)
         return chunks, join_sep, has_sep
 
+    def filter_relevant(
+        self,
+        query: str,
+        clauses: list[str],
+        *,
+        max_facts: int = 12,
+    ) -> tuple[list[str], list[str], int, float, str]:
+        """Lọc dữ kiện rõ ràng lạc đề theo độ phủ cao (High-Recall) kèm cắt URL rác và 4 chốt cứu vớt tất định."""
+        all_ids = [f"F{idx}" for idx in range(1, len(clauses) + 1)]
+        q = (query or "").strip()
+        if (
+            self.backend is None
+            or not self.backend.is_available()
+            or len(clauses) < 2
+            or not q
+        ):
+            return list(clauses), all_ids, 0, 0.0, "skipped"
+
+        head = list(clauses[:max_facts])
+        tail = list(clauses[max_facts:])
+        id_map = {f"F{idx}": cl for idx, cl in enumerate(head, start=1)}
+        ordered_ids = list(id_map.keys())
+        url_ids = {fid for fid, cl in id_map.items() if _URL_HEADER_LINE_RE.search(cl)}
+        non_url_ids = [fid for fid in ordered_ids if fid not in url_ids]
+        if not non_url_ids:
+            return list(clauses), all_ids, 0, 0.0, "all_url_headers"
+
+        # Rút gọn preview 160 ký tự khi gửi bộ lọc CPU để tăng tốc ~2x, nhưng giữ nguyên câu đầy đủ trong id_map
+        numbered = "\n".join(f"[{fid}] {id_map[fid][:160]}" for fid in non_url_ids)
+        prompt = f"Câu hỏi: {q}\nDữ kiện:\n{numbered}"
+
+        raw_out, status, lat_ms = self.backend.generate(
+            SYSTEM_FILTER_IRRELEVANT_FACTS,
+            prompt,
+            max_tokens=96,
+            temperature=0.0,
+            json_mode=True,
+        )
+        if not raw_out or status != "ok":
+            return list(clauses), all_ids, 0, lat_ms, status or "empty_output"
+
+        parsed_ids = parse_keep_ids_json(raw_out, set(non_url_ids))
+        if not parsed_ids:
+            # An toàn High-Recall: nếu JSON hỏng, vẫn bỏ các tiêu đề URL rác và giữ phần còn lại
+            kept_head = [id_map[fid] for fid in non_url_ids]
+            tail_ids = [f"F{idx}" for idx in range(len(head) + 1, len(clauses) + 1)]
+            return [*kept_head, *tail], [*non_url_ids, *tail_ids], len(url_ids), lat_ms, "invalid_keep_ids_json"
+
+        kept_set = {fid for fid in parsed_ids if fid not in url_ids}
+
+        # Chốt 1 (Broad-query guard): câu hỏi tổng hợp/so sánh mà cắt quá mạnh -> giữ toàn bộ non-URL
+        if _BROAD_KEEP_RE.search(q) and len(kept_set) < max(2, len(non_url_ids) // 2):
+            kept_head = [id_map[fid] for fid in non_url_ids]
+            tail_ids = [f"F{idx}" for idx in range(len(head) + 1, len(clauses) + 1)]
+            return [*kept_head, *tail], [*non_url_ids, *tail_ids], len(url_ids), lat_ms, "guard_broad_keep_all"
+
+        # Chốt 2 (Code-anchor rescue): cứu mảnh chứa mã giống/sản phẩm trong câu hỏi nếu bị bỏ mất
+        q_codes = {c.lower() for c in _QUERY_CODE_ANCHOR_RE.findall(q)}
+        for code in q_codes:
+            if any(code in id_map[fid].lower() for fid in kept_set):
+                continue
+            for fid in non_url_ids:
+                if fid not in kept_set and code in id_map[fid].lower():
+                    kept_set.add(fid)
+
+        # Chốt 3 (Taxonomy-chain rescue): cứu mắt xích phân loại thực vật học khi câu hỏi hỏi phân loại
+        if _TAXONOMY_QUERY_RE.search(q):
+            for fid in non_url_ids:
+                if fid not in kept_set and _TAXONOMY_FACT_RE.search(id_map[fid]):
+                    kept_set.add(fid)
+
+        # Chốt 4 (Query-facet rescue): cứu mảnh khớp khía cạnh câu hỏi (thuốc/bệnh, nguồn gốc/năm, vụ/đất, số liệu)
+        allow_noise = bool(_QUERY_ALLOWS_NOISE_RE.search(q))
+        active_clause_pats = [c_pat for q_pat, c_pat in _FACET_RULES if q_pat.search(q)]
+        if active_clause_pats:
+            for fid in non_url_ids:
+                if fid in kept_set:
+                    continue
+                cl_txt = id_map[fid]
+                if not allow_noise and _OBVIOUS_NOISE_RE.search(cl_txt):
+                    continue
+                if any(c_pat.search(cl_txt) for c_pat in active_clause_pats):
+                    kept_set.add(fid)
+
+        kept_head_ids = [fid for fid in non_url_ids if fid in kept_set]
+        if not kept_head_ids:
+            kept_head = [id_map[fid] for fid in non_url_ids]
+            tail_ids = [f"F{idx}" for idx in range(len(head) + 1, len(clauses) + 1)]
+            return [*kept_head, *tail], [*non_url_ids, *tail_ids], len(url_ids), lat_ms, "empty_after_guard"
+
+        kept_head = [id_map[fid] for fid in kept_head_ids]
+        tail_ids = [f"F{idx}" for idx in range(len(head) + 1, len(clauses) + 1)]
+        kept_clauses = [*kept_head, *tail]
+        kept_ids = [*kept_head_ids, *tail_ids]
+        dropped_count = len(head) - len(kept_head)
+        return kept_clauses, kept_ids, dropped_count, lat_ms, "ok"
+
     def rewrite(
         self,
         locked_text: str,
         *,
-        query: str = "",  # Giữ chữ ký tương thích ngược nhưng TUYỆT ĐỐI không truyền vào prompt SLM
+        query: str = "",
         required_entities: list[str] | None = None,
         extra_warnings: list[str] | None = None,
         separator: str = " | ",
+        select_relevant: bool = False,
     ) -> RewriteResult:
-        del query
         raw = (locked_text or "").strip()
         if not raw:
             return RewriteResult(text="", used_slm=False, accepted=False, fallback_reason="empty_input")
@@ -175,6 +423,14 @@ class LockedFactRewriter:
             )
 
         verbalized_body = verbalize_kg_relations(body_raw)
+        if separator == " | " and " | " in verbalized_body:
+            non_url_parts = [
+                p.strip()
+                for p in verbalized_body.split(" | ")
+                if p.strip() and not _URL_HEADER_LINE_RE.search(p)
+            ]
+            if non_url_parts:
+                verbalized_body = " | ".join(non_url_parts)
 
         if self.backend is None or not self.backend.is_available():
             reason = (
@@ -194,22 +450,58 @@ class LockedFactRewriter:
                 fallback_reason=reason,
             )
 
+        # Chế độ tách rời v6: [FILTER_IRRELEVANT_FACTS] (High-Recall) -> Chunked [REWRITE_LOCKED_FACTS] + Subset-Fidelity
+        filter_used_slm = False
+        filter_lat_ms = 0.0
+        kept_ids: list[str] = []
+        dropped_count = 0
+        kept_clauses_for_fallback: list[str] = []
+        if select_relevant and (query or "").strip():
+            candidates = _split_candidate_facts(verbalized_body, separator=separator, max_facts=12)
+            if len(candidates) >= 2:
+                kept_clauses, kept_ids, dropped_count, filter_lat_ms, filter_status = self.filter_relevant(
+                    query, candidates, max_facts=12
+                )
+                if filter_status in {"ok", "guard_broad_keep_all"}:
+                    filter_used_slm = True
+                if dropped_count > 0:
+                    kept_clauses_for_fallback = kept_clauses
+                    join_sel_sep = separator if separator in verbalized_body else " | "
+                    verbalized_body = join_sel_sep.join(kept_clauses)
+                    if separator not in verbalized_body:
+                        separator = " | "
+
+        del query
+
         chunks, join_sep, has_sep = self._split_into_chunks(verbalized_body, separator)
         if not chunks or not chunks[0]:
-            return RewriteResult(text=raw, used_slm=False, accepted=False, fallback_reason="empty_input")
+            return RewriteResult(text=raw, used_slm=filter_used_slm, accepted=False, fallback_reason="empty_input", latency_ms=filter_lat_ms, selected_ids=kept_ids, dropped_count=dropped_count)
 
         if len(chunks[0][0]) > self.MAX_SINGLE_CLAUSE_CHARS:
+            if dropped_count > 0 and kept_clauses_for_fallback:
+                return RewriteResult(
+                    text=_rejoin_with_warnings(_join_clean_sentences(kept_clauses_for_fallback), all_warnings),
+                    used_slm=True,
+                    accepted=True,
+                    fallback_reason="filter_only_clause_too_long",
+                    latency_ms=filter_lat_ms,
+                    selected_ids=kept_ids,
+                    dropped_count=dropped_count,
+                )
             return RewriteResult(
                 text=raw,
-                used_slm=False,
+                used_slm=filter_used_slm,
                 accepted=False,
                 fallback_reason="clause_too_long",
+                latency_ms=filter_lat_ms,
+                selected_ids=kept_ids,
+                dropped_count=dropped_count,
             )
 
         assembled_segments: list[str] = []
         any_used_slm = False
         any_accepted = False
-        total_latency_ms = 0.0
+        total_latency_ms = filter_lat_ms
         last_reject_reasons: list[str] = []
         last_err = ""
 
@@ -254,15 +546,38 @@ class LockedFactRewriter:
                 assembled_segments.append(clean_chunk_fallback)
 
         if not any_used_slm:
+            if dropped_count > 0 and kept_clauses_for_fallback:
+                return RewriteResult(
+                    text=_rejoin_with_warnings(_join_clean_sentences(kept_clauses_for_fallback), all_warnings),
+                    used_slm=True,
+                    accepted=True,
+                    fallback_reason="filter_only_rewrite_unavailable",
+                    latency_ms=total_latency_ms,
+                    selected_ids=kept_ids,
+                    dropped_count=dropped_count,
+                )
             return RewriteResult(
                 text=raw,
-                used_slm=False,
+                used_slm=filter_used_slm,
                 accepted=False,
                 fallback_reason=last_err or "empty_output",
                 latency_ms=total_latency_ms,
+                selected_ids=kept_ids,
+                dropped_count=dropped_count,
             )
 
         if not any_accepted:
+            if dropped_count > 0 and kept_clauses_for_fallback:
+                return RewriteResult(
+                    text=_rejoin_with_warnings(_join_clean_sentences(kept_clauses_for_fallback), all_warnings),
+                    used_slm=True,
+                    accepted=True,
+                    fallback_reason="filter_only_rewrite_rejected",
+                    verify_reasons=last_reject_reasons,
+                    latency_ms=total_latency_ms,
+                    selected_ids=kept_ids,
+                    dropped_count=dropped_count,
+                )
             return RewriteResult(
                 text=raw,
                 used_slm=True,
@@ -270,16 +585,29 @@ class LockedFactRewriter:
                 fallback_reason="fidelity_rejected",
                 verify_reasons=last_reject_reasons,
                 latency_ms=total_latency_ms,
+                selected_ids=kept_ids,
+                dropped_count=dropped_count,
             )
 
         combined_body = " ".join(seg.strip() for seg in assembled_segments if seg and seg.strip()).strip()
         full_check = verify_rewrite_fidelity(
             verbalized_body,
             combined_body,
-            required_entities=required_entities,
+            required_entities=None if dropped_count > 0 else required_entities,
             max_length_ratio=1.75,
         )
         if not full_check.ok:
+            if dropped_count > 0 and kept_clauses_for_fallback:
+                return RewriteResult(
+                    text=_rejoin_with_warnings(_join_clean_sentences(kept_clauses_for_fallback), all_warnings),
+                    used_slm=True,
+                    accepted=True,
+                    fallback_reason="filter_only_full_check_rejected",
+                    verify_reasons=full_check.reasons,
+                    latency_ms=total_latency_ms,
+                    selected_ids=kept_ids,
+                    dropped_count=dropped_count,
+                )
             return RewriteResult(
                 text=raw,
                 used_slm=True,
@@ -287,6 +615,8 @@ class LockedFactRewriter:
                 fallback_reason="fidelity_rejected",
                 verify_reasons=full_check.reasons,
                 latency_ms=total_latency_ms,
+                selected_ids=kept_ids,
+                dropped_count=dropped_count,
             )
 
         return RewriteResult(
@@ -295,4 +625,6 @@ class LockedFactRewriter:
             accepted=True,
             fallback_reason="",
             latency_ms=total_latency_ms,
+            selected_ids=kept_ids,
+            dropped_count=dropped_count,
         )

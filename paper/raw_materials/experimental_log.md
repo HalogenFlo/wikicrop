@@ -104,3 +104,42 @@ Ngân sách đồng nhất `MAX_OFFLINE_ANSWER_CHARS = 1.800`, `top_k = 8`, `1.0
 - **Human Audit Draft Gates (`UNVERIFIED_DRAFT_ONLY`)**:
   - `kc1_extraction_eval_status_v54.json`: `total_gold_blocks = 108`, `human_verified_blocks = 0`, `official_kc1_verdict = "UNVERIFIED_DRAFT_ONLY"`, `kc1_passed = false`, `iaa.status = "PENDING_HUMAN_IAA"`, `primary_metric = "positive_specific_agreement_f1"`, workbook `document/Wikicrop_KC1_Gold_Human_Review.xlsx` (`108 + 43` dòng chưa chấm).
   - `document/Wikicrop_Human_Audit_Sheets_v2_1.xlsx`: `Spotcheck_45_v2_1` (`45` dòng, `PENDING_SPOTCHECK`) và `Human_Judge_Audit_50_Blind` (`50` dòng cân bằng `25 hybrid + 25 vector_only`, `0` ô nhãn người giả, `PENDING_HUMAN_REVIEW`).
+
+---
+
+## 6. Kiểm toán Đồ thị `WikiCrop-KG v5.7` (`data/runs/audit_kg_v57.json`, `data/graphrag_index_v57/manifest.json`)
+
+- **Schema / Embedding**: `wikicrop-v5.7-graphrag`, `transformers:intfloat/multilingual-e5-small` ($d = 384$).
+- **Quy mô chỉ mục `v5.7`**:
+  - Trang nguồn (`pages`): `422`; Đoạn văn (`text_units`): `4.932`.
+  - Thực thể miền (`entities`): `9.455` thuộc `17` nhãn (`CayTrong`: `143`, `GiongCay`: `694`, `NhomCay`: `13`, `PhanNhomGiong`: `220`, `PhanLoaiSinhHoc`: `382`, `TinhTrang`: `3.048`, `CongDungSanPham`: `916`, `DieuKienMoiTruong`: `873`, `SanPhamVatTu`: `677`, `GiaiDoanSinhTruong`: `562`, `DiaDanh`: `538`, `SauBenh`: `385`, `TrieuChung`: `352`, `HoatChatDuongChat`: `276`, `TacGiaDonVi`: `252`, `BoPhanCay`: `88`, `TaiNguyenGen`: `36`).
+  - Dữ kiện đa ngôi (`facts`): `14.142` (`QuanSatTinhTrang`: `9.835`, `BuocCanhTac`: `3.806`, `HuongDanDacTri`: `501`).
+  - Quan hệ kiểm toán (`relationships`): `11.117` thuộc `28` loại (`BAO_GOM`: `1.919`, `DUNG_DE`: `1.326`, `THICH_NGHI_TAI`: `1.204`, `THICH_HOP_VOI`: `930`, `BI_HAI_BOI`: `896`, `THUOC_PHAN_LOAI`: `782`, `CO_XUAT_XU_TU`: `582`, `CHUA_HOAT_CHAT`: `539`, `DUOC_CHON_TAO_BOI`: `527`, `CO_TRIEU_CHUNG`: `429`, `CO_NGUON_GOC_TU`: `319`, `CO_GIAI_DOAN`: `305`, `CHIU_DUOC`: `283`, `KHANG`: `272`, `NHAY_CAM_VOI`: `268`, `LIEN_QUAN_DEN`: `115`, `DOI_CHUNG_VOI`: `80`, `LUAN_CANH_VOI`: `75`, `CUNG_CAP_DUONG_CHAT`: `66`, `CO_TAI_NGUYEN_GEN`: `49`, `CHONG_CHIU`: `48`, `XEN_CANH_VOI`: `38`, `LAM_GOC_GHEP_CHO`: `16`, `PHAT_SINH_TAI`: `16`, `TRUYEN_BOI`: `12`, `HO_TRO_CHAN_GIO`: `11`, `KE_NHIEM`: `8`, `CO_KY_CHU_PHU`: `2`).
+  - Cụm cộng đồng Louvain (`communities`): `39`.
+- **Chỉ số kiểm toán `audit_kg_v57.json`**:
+  - Lỗi cấu trúc / phân loại / lược đồ / trùng lặp cùng nhãn / `remaining_nhiem_edges` / `entity_0oc_leaks` / `community_0oc_leaks` / `untyped_lien_quan_den`: đều bằng **`0`**.
+  - Va chạm xuyên nhãn còn lại (`cross_label_collisions`): **`2`** (`fusarium`, `phomopsis` — đa nghĩa hợp lệ giữa `PhanLoaiSinhHoc` và `SauBenh`).
+  - `edges_with_verbatim_quote = 10.641`, `structural_edges_provenance_only = 476`, `edges_missing_both_quote_and_provenance = 0`.
+  - `quant_facts_trait_family_coverage = 0.9899` (`98,99%`).
+  - `flat_lcc_ratio_excl_plantae = 1.0` (`9.454 / 9.454`).
+  - `source_quarantined_count = 111`, `ocr_temp_suspect_count = 63`, `unwaived_tier3_blocking = 0`.
+
+---
+
+## 7. Đánh giá Trợ lý AI Cục bộ trên CPU (6 Hệ thống, Trọng tài Độc lập `gemini-4-hydrogen-high`)
+
+Nguồn: `data/runs/eval_slm_arena_v57_v6_agy_judge.json`, `data/runs/eval_slm_arena_v57_v6_summary.md` và đối chứng cắt bỏ bộ lọc `data/runs/eval_slm_arena_v57_v6_filter_summary.md`.
+- Chỉ mục: `data/graphrag_index_v57` | Tập kiểm tra độc lập: `120` câu | Tập đối kháng mới: `60` câu (`40` câu từ chối) | Chạy CPU 4 luồng (`llama-server`, `Q4_K_M`, dự phòng 3 tầng khi không có mô hình).
+
+| Hệ thống | Size (MB) | Cold Start (ms) | Det Pass | Degraded Pass | Safe Refusal (Unseen60) | Route Acc | Budget Acc | Fidelity Accept | CPU Plan p50 (ms) | CPU Rewrite p50 (ms) | AGY Pass | Corr | Coh | Fid | Norm | Route (LLM) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `offline_deterministic` | 0.0 | 0.0 | 0.4500 | 0.3083 | 40/40 | 0.8083 | 0.4833 | 0.0000 | 0.0 | 0.0 | 0.4333 | 3.042 | 1.800 | 4.258 | 2.817 | 3.017 |
+| `qwen2.5-0.5b` | 379.38 | 2742.6 | 0.4333 | 0.2333 | 40/40 | 0.9250 | 0.7000 | 0.8785 | 2165.5 | 3831.2 | 0.4000 | 2.950 | 1.792 | 4.042 | 2.575 | 4.217 |
+| `qwen3-1.7b-nothink` (v1) | 1056.11 | 6323.0 | 0.4333 | 0.3000 | 40/40 | 0.9083 | 0.6250 | 0.7383 | 4505.6 | 7427.3 | 0.4250 | 2.975 | 1.800 | 4.058 | 3.058 | 3.975 |
+| `qwen3-1.7b-nothink-v2` | 1056.11 | 6619.5 | 0.4500 | 0.4250 | 40/40 | 0.9083 | 0.6083 | 0.9907 | 4816.6 | 7038.6 | 0.4333 | 3.033 | 2.375 | 4.250 | 4.292 | 3.800 |
+| `qwen3-1.7b-nothink-v4` | 1056.11 | 6321.7 | 0.4417 | 0.4000 | 40/40 | 0.9333 | 0.9250 | 0.9907 | 5373.5 | 7303.0 | 0.4333 | 3.033 | 2.392 | 4.258 | 4.100 | 4.533 |
+| `qwen3-1.7b-nothink-v6` (production) | 1056.11 | 6542.6 | 0.4417 | 0.4167 | 40/40 | 0.9667 | 0.9667 | 1.0000 | 5134.5 | 6836.7 | 0.4333 | 3.033 | 2.392 | 4.258 | 4.508 | 4.617 |
+
+- **Đối chứng ablation chế độ lọc trong đoạn văn (`qwen3-1.7b-nothink-v6-filter`, cùng trọng số `16f2a3f2...dec`)**:
+  - `Det Pass = 0.4000`, `Degraded Pass = 0.4250`, `Route Acc = 0.9667`, `Budget Acc = 0.9667`, `Fidelity Accept = 1.0000`, `CPU Rewrite p50 = 15467.6 ms`, `AGY Pass = 0.3750`, `Corr = 2.925`, `Coh = 2.650`, `Fid = 4.300`, `Norm = 4.517`, `Route (LLM) = 4.533`.
+  - Kết luận kỹ thuật: lọc trực tiếp trên đoạn văn đã xếp hạng giúp tăng độ mạch lạc (`2,392 -> 2,650`) nhưng làm mất một số dữ kiện trả lời khi câu trích không lặp lại tên cây (`AGY Pass 0,4333 -> 0,3750`) và tăng gấp đôi độ trễ CPU (`6,84s -> 15,47s`). Vì vậy, cấu hình vận hành chính chỉ áp dụng bộ lọc cho bảng thông số phụ trên giao diện web và loại bỏ tiêu đề đường dẫn rác, còn đoạn văn trả lời dùng biên tập theo cụm ngắn giữ đủ dữ kiện.

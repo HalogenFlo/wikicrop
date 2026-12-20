@@ -709,6 +709,19 @@ def create_app(
             )
         excerpts = filter_excerpts_by_plant_scope(effective_query, excerpts, entities, relationships)
 
+        # Lọc bỏ dòng thông số/dữ kiện lạc đề trong bảng `key_specs` bằng AI Local (High-Recall)
+        filtered_key_specs = list(formatted_web["key_specs"])
+        if len(filtered_key_specs) >= 2 and slm_rewriter.backend is not None and slm_rewriter.backend.is_available():
+            spec_clauses = [
+                f"{sp.get('subject', '')}: {sp.get('label', '')} {sp.get('value', '')}".strip()
+                for sp in filtered_key_specs
+            ]
+            _, kept_spec_ids, dropped_specs, _, _ = slm_rewriter.filter_relevant(effective_query, spec_clauses)
+            if dropped_specs > 0 and kept_spec_ids:
+                kept_idxs = {int(fid[1:]) - 1 for fid in kept_spec_ids if fid.startswith("F") and fid[1:].isdigit()}
+                if kept_idxs:
+                    filtered_key_specs = [sp for idx, sp in enumerate(filtered_key_specs) if idx in kept_idxs]
+
         # Biên tập lại `summary_paragraphs` bằng AI Local (nếu có), bảo toàn 100% số liệu/đơn vị/cảnh báo BVTV cấm
         banned_warns = list(dict.fromkeys(w for f in safe_facts if (w := format_banned_bvtv_warning(f))))
         det_summary = list(formatted_web["summary_paragraphs"])
@@ -725,6 +738,7 @@ def create_app(
                 required_entities=req_ents,
                 extra_warnings=banned_warns,
                 separator="\n",
+                select_relevant=False,
             )
             rw_used = rw.used_slm
             rw_accepted = rw.accepted
@@ -743,7 +757,7 @@ def create_app(
             "slm_fallback_reason": rw_reason,
             "answer": answer_text,
             "summary_paragraphs": final_summary,
-            "key_specs": formatted_web["key_specs"],
+            "key_specs": filtered_key_specs,
             "answer_points": formatted_web["answer_points"],
             "refused": False,
             "citations": res.get("citations") or [],

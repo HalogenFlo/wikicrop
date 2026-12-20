@@ -23,13 +23,19 @@ from wikicrop_kg.local_ai.planner import (
     preserve_query_anchors,
 )
 from wikicrop_kg.local_ai.rewriter import (
+    SYSTEM_FILTER_IRRELEVANT_FACTS,
+    SYSTEM_SELECT_AND_REWRITE,
     LockedFactRewriter,
     RewriteResult,
+    parse_keep_ids_json,
+    parse_select_rewrite_json,
     split_banned_warnings,
 )
 
 __all__ = [
     "SCOPE_TIER_BUDGET",
+    "SYSTEM_FILTER_IRRELEVANT_FACTS",
+    "SYSTEM_SELECT_AND_REWRITE",
     "AskPipelineResult",
     "FidelityCheckResult",
     "LocalGGUFRunner",
@@ -40,6 +46,8 @@ __all__ = [
     "RewriteResult",
     "detect_model_family",
     "deterministic_plan_query",
+    "parse_keep_ids_json",
+    "parse_select_rewrite_json",
     "preserve_query_anchors",
     "run_planned_ask",
     "split_banned_warnings",

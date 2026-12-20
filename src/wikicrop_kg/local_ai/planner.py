@@ -248,13 +248,16 @@ def restore_kg_entities_from_raw(
 
 SYSTEM_NORMALIZE_AND_ROUTE = (
     "[TASK: NORMALIZE_AND_ROUTE]\n"
-    "Bạn chuẩn hóa toàn diện câu hỏi nông học tiếng Việt theo đúng ngữ cảnh câu (khôi phục dấu tiếng Việt, sửa lỗi chính tả có dấu, dấu thanh, lỗi phụ âm vùng miền, lỗi gõ Telex sót phím, lỗi dính/lệch dấu cách giữa các từ, lặp phím và mở rộng viết tắt/khẩu ngữ; không biến đại từ hay từ nghi vấn thành tên riêng). "
+    "Bạn chuẩn hóa câu hỏi nông học tiếng Việt theo đúng ngữ cảnh câu với nguyên tắc chỉnh sửa tối thiểu: "
+    "Nếu câu hỏi đã đúng chính tả và rõ nghĩa, giữ nguyên 100% câu gốc (không tự ý đổi từ đồng nghĩa hay thêm từ mới). "
+    "Chỉ sửa lỗi dấu tiếng Việt, lỗi chính tả có dấu, lỗi gõ Telex sót phím, lệch dấu cách và mở rộng viết tắt phổ thông theo đúng ngữ cảnh câu; "
+    "tuyệt đối giữ nguyên cực tính phủ định (không, chưa, ít, khác), tên riêng, thương hiệu, thực thể lạ ngoài kho, đơn vị đo và mã kỹ thuật. "
     "Đồng thời tự đánh giá và chọn: "
     "mode (local|global|hybrid), "
     "scope_tier (narrow|balanced|broad) và "
     "top_k là số nguyên số tài liệu truy xuất phù hợp từ 4 đến 30 "
-    "(4–6 cho câu narrow hỏi 1 thực thể/chỉ tiêu đơn; 8–12 cho câu balanced hỏi nhiều chỉ tiêu/2-hop/sâu bệnh & thuốc; 16–28 cho câu broad so sánh nhiều giống/tìm nhất/3-hop/tổng hợp toàn kho). "
-    "BẮT BUỘC giữ nguyên mọi mã giống, con số, tên thuốc, tên khoa học, tên riêng và ý định câu hỏi gốc (không biến câu hỏi bẫy thành câu khác). "
+    "(gợi ý bucket: 5 cho local/narrow 1 thực thể/chỉ tiêu đơn; 8 cho local/balanced nhiều chỉ tiêu; 12 cho hybrid/balanced 2-hop/sâu bệnh & thuốc; 20 cho hybrid/broad so sánh nhiều giống/tìm nhất/3-hop; 26 cho global/broad tổng hợp toàn kho). "
+    "BẮT BUỘC giữ nguyên ý định câu hỏi gốc (không biến câu hỏi bẫy thành câu khác). "
     'Chỉ trả về DUY NHẤT JSON: {"normalized_query": "...", "mode": "local|global|hybrid", "scope_tier": "narrow|balanced|broad", "top_k": 4..30}.'
 )
 

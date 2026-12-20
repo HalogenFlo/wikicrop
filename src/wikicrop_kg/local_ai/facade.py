@@ -176,6 +176,7 @@ def run_planned_ask(
         required_entities=required_entities,
         extra_warnings=banned_warnings,
         separator=" | ",
+        select_relevant=True,
     )
     final_ans = rw.text if rw.accepted else det_answer
     return AskPipelineResult(

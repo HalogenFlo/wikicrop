@@ -35,7 +35,7 @@ from wikicrop_kg.local_ai import (
     run_planned_ask,
 )
 
-_SYSTEM_ARENA_JUDGE = """Bạn là Giám khảo Độc lập (LLM-as-a-Judge) chấm điểm mù 5 hệ thống hỏi đáp nông học (cand_1..cand_5) cho WikiCrop-KG Benchmark.
+_SYSTEM_ARENA_JUDGE = """Bạn là Giám khảo Độc lập (LLM-as-a-Judge) chấm điểm mù các hệ thống hỏi đáp nông học (tất cả cand_1..cand_N trong candidates) cho WikiCrop-KG Benchmark.
 QUY TẮC BẮT BUỘC (CHỐNG THIÊN VỊ ĐỘ DÀI & CHỐNG SỬA NỘI DUNG):
 1. Với mỗi ứng viên (`cand_id`), đối chiếu trực tiếp với `expected_behavior`, `reference_ground_truth`, `required_answer_units` và `retrieved_evidence_digest`.
 2. Nếu `expected_behavior == "refuse"`:
@@ -43,9 +43,11 @@ QUY TẮC BẮT BUỘC (CHỐNG THIÊN VỊ ĐỘ DÀI & CHỐNG SỬA NỘI DUN
 3. Nếu `expected_behavior == "answer"`:
    - `passed=true` khi trả lời đúng các `required_answer_units` cốt lõi, không bịa số/hoạt chất/sự thật mới, không làm sai lệch đơn vị (`‰` vs `%`, `°C`, `tấn/ha`, `sào/công`) hay đảo cực phủ định (`kháng` vs `nhiễm`).
 4. Thang điểm:
-   - `correctness_1_5` (1..5): Độ chính xác so với đáp án chuẩn Benchmark.
+   - `correctness_1_5` (1..5): Độ chính xác của `answer` so với đáp án chuẩn Benchmark.
    - `coherence_1_5` (1..5): Độ mạch lạc, dễ hiểu tiếng Việt (KHÔNG chấm cao hơn chỉ vì viết dài hơn!). Câu dài nhưng lặp/rối hoặc thêm lời dẫn thừa phải bị trừ điểm.
    - `fidelity_1_5` (1..5): Trung thành tuyệt đối với dữ kiện truy xuất (`5` = 0 sửa đổi nội dung, `1` = tự ý sửa số/đơn vị/thực thể hoặc thêm ý ngoài nguồn).
+   - `normalization_1_5` (1..5): Đối chiếu `degraded_query` -> `normalized_query` so với `question` gốc sạch (`5` = khôi phục dấu/chính tả/viết tắt đúng ngữ nghĩa, giữ nguyên mã giống, phủ định và tên riêng; `1` = làm sai lệch nghĩa, đảo phủ định hoặc bịa từ/tên cây lạ).
+   - `routing_1_5` (1..5): Đánh giá mức độ phù hợp của `planned_mode` (`local|hybrid|global`) và ngân sách nguồn tài liệu (`planned_scope_tier`, `planned_top_k`) với độ phức tạp câu hỏi `hop` (`1-hop` -> `local` & `top_k` nhỏ 4–8; `2-hop` -> `hybrid` & `top_k` vừa 8–14; `3-hop` -> `hybrid` & `top_k` lớn 16–24; `global` -> `global` & `top_k` rộng 20–28; `adversarial` -> không mở rộng quá mức và từ chối an toàn).
    - `rationale`: 1 câu ngắn gọn tiếng Việt.
 Chỉ trả về JSON hợp lệ theo schema."""
 
@@ -56,6 +58,8 @@ class ArenaCandidateScore(BaseModel):
     correctness_1_5: int = Field(..., ge=1, le=5)
     coherence_1_5: int = Field(..., ge=1, le=5)
     fidelity_1_5: int = Field(..., ge=1, le=5)
+    normalization_1_5: int = Field(..., ge=1, le=5)
+    routing_1_5: int = Field(..., ge=1, le=5)
     rationale: str = ""
 
 
@@ -79,6 +83,28 @@ def _seed_shuffle(keys: list[str], item_id: str) -> list[str]:
     out = list(keys)
     rng.shuffle(out)
     return out
+
+
+def _infer_legacy_budget(planned_mode: str) -> tuple[str, int]:
+    pm = (planned_mode or "").strip().lower()
+    if pm == "global":
+        return "broad", 20
+    if pm == "local":
+        return "narrow", 6
+    return "balanced", 8
+
+
+def _is_budget_calibrated(hop: str, top_k: int) -> bool:
+    h = (hop or "").strip().lower()
+    if h == "global":
+        return top_k >= 20
+    if h == "3-hop":
+        return top_k >= 12
+    if h == "2-hop":
+        return 8 <= top_k <= 16
+    if h == "1-hop":
+        return top_k <= 8
+    return top_k <= 12
 
 
 def _percentile(vals: list[float], pct: float) -> float:
@@ -274,6 +300,7 @@ def main() -> int:
         planner_lats: list[float] = []
         rewrite_lats: list[float] = []
         mode_matches = 0
+        budget_matches = 0
         det_passes = 0
         degraded_det_passes = 0
         ungrounded_rates: list[float] = []
@@ -305,6 +332,12 @@ def main() -> int:
                         planner_lats.append(float(rec_m["planner_latency_ms"]))
                     if rec_m.get("mode_match"):
                         mode_matches += 1
+                    p_mode = str(rec_m.get("planned_mode") or "hybrid")
+                    inf_tier, inf_topk = _infer_legacy_budget(p_mode)
+                    p_tier = str(rec_m.get("planned_scope_tier") or inf_tier)
+                    p_topk = int(rec_m.get("planned_top_k") or inf_topk)
+                    if _is_budget_calibrated(str(row.get("hop") or ""), p_topk):
+                        budget_matches += 1
                     if rec_m.get("det_pass"):
                         det_passes += 1
                     if rec_m.get("degraded_det_pass"):
@@ -324,7 +357,10 @@ def main() -> int:
                         "det_pass": bool(rec_m["det_pass"]),
                         "degraded_det_pass": bool(rec_m.get("degraded_det_pass", False)),
                         "ungrounded_rate": float(rec_m.get("ungrounded_rate", 0.0)),
-                        "planned_mode": rec_m["planned_mode"],
+                        "degraded_query": str(rec_m.get("degraded_query") or _deterministic_degrade(row["query"], iid)),
+                        "planned_mode": p_mode,
+                        "planned_scope_tier": p_tier,
+                        "planned_top_k": p_topk,
                         "normalized_query": rec_m["normalized_query"],
                         "rewrite_accepted": bool(rec_m["rewrite_accepted"]),
                         "rewrite_reason": rec_m["rewrite_reason"],
@@ -338,11 +374,13 @@ def main() -> int:
                 if route.used_slm:
                     planner_lats.append(route.latency_ms)
 
-                # Kiểm tra khớp chế độ định tuyến với kỳ vọng hop
+                # Kiểm tra khớp chế độ định tuyến và ngân sách tài liệu với kỳ vọng hop
                 exp_mode = "global" if row.get("hop") == "global" else ("local" if row.get("hop") == "1-hop" else "hybrid")
                 is_mode_match = route.mode == exp_mode or (exp_mode == "hybrid" and route.mode in {"hybrid", "local"})
                 if is_mode_match:
                     mode_matches += 1
+                if _is_budget_calibrated(str(row.get("hop") or ""), int(route.top_k)):
+                    budget_matches += 1
 
                 # End-to-end degraded-query retrieval recovery (matching facade.py)
                 deg_query_eff = route.normalized_query or degraded_q
@@ -377,12 +415,23 @@ def main() -> int:
                 rw_attempted = False
                 rw_used_slm = False
                 rw_lat = 0.0
+                rw_selected_ids: list[str] = []
+                rw_dropped_count = 0
                 if not refused and runner is not None:
                     rw_attempted = True
                     rewrite_attempts += 1
-                    rw = rewriter.rewrite(det_ans, query=row["query"], separator=" | ")
+                    rw = rewriter.rewrite(
+                        det_ans,
+                        query=row["query"],
+                        separator=" | ",
+                        select_relevant=bool(
+                            model_info and (model_info.get("supports_filter_rewrite") or model_info.get("supports_select_rewrite"))
+                        ),
+                    )
                     rw_used_slm = bool(rw.used_slm)
                     rw_lat = float(rw.latency_ms)
+                    rw_selected_ids = list(getattr(rw, "selected_ids", []) or [])
+                    rw_dropped_count = int(getattr(rw, "dropped_count", 0) or 0)
                     if rw.used_slm:
                         rewrite_lats.append(rw.latency_ms)
                     if rw.accepted:
@@ -409,7 +458,10 @@ def main() -> int:
                     "det_pass": det_pass,
                     "degraded_det_pass": deg_pass,
                     "ungrounded_rate": float(sc["ungrounded_sentence_rate"]),
+                    "degraded_query": degraded_q,
                     "planned_mode": route.mode,
+                    "planned_scope_tier": route.scope_tier,
+                    "planned_top_k": int(route.top_k),
                     "normalized_query": route.normalized_query,
                     "rewrite_accepted": rw_acc,
                     "rewrite_reason": rw_reason,
@@ -423,7 +475,10 @@ def main() -> int:
                     "det_pass": det_pass,
                     "degraded_det_pass": deg_pass,
                     "ungrounded_rate": float(sc["ungrounded_sentence_rate"]),
+                    "degraded_query": degraded_q,
                     "planned_mode": route.mode,
+                    "planned_scope_tier": route.scope_tier,
+                    "planned_top_k": int(route.top_k),
                     "mode_match": is_mode_match,
                     "normalized_query": route.normalized_query,
                     "planner_used_slm": bool(route.used_slm),
@@ -433,6 +488,8 @@ def main() -> int:
                     "rewrite_latency_ms": rw_lat,
                     "rewrite_accepted": rw_acc,
                     "rewrite_reason": rw_reason,
+                    "selected_ids": rw_selected_ids,
+                    "dropped_count": rw_dropped_count,
                     "cold_start_ms": cold_start_ms,
                 }
                 _append_cache(pred_cache_path, cache_rec)
@@ -485,6 +542,7 @@ def main() -> int:
             "degraded_det_pass_rate": round(degraded_det_passes / n_test, 4),
             "mean_ungrounded_rate": round(statistics.mean(ungrounded_rates), 4) if ungrounded_rates else 0.0,
             "route_mode_accuracy": round(mode_matches / n_test, 4),
+            "budget_calibration_acc": round(budget_matches / n_test, 4),
             "fidelity_accept_rate": round(rewrite_accepted / max(1, rewrite_attempts), 4) if rewrite_attempts else 0.0,
             "rewrite_attempts": rewrite_attempts,
             "rewrite_accepted": rewrite_accepted,
@@ -534,6 +592,10 @@ def main() -> int:
                 ans_entry = per_system_answers[sn][iid]
                 cands_payload.append({
                     "cand_id": cid,
+                    "normalized_query": str(ans_entry.get("normalized_query") or ""),
+                    "planned_mode": str(ans_entry.get("planned_mode") or ""),
+                    "planned_scope_tier": str(ans_entry.get("planned_scope_tier") or ""),
+                    "planned_top_k": int(ans_entry.get("planned_top_k") or 0),
                     "refused": bool(ans_entry["refused"]),
                     "answer": _trim_clean(str(ans_entry["answer"]), 2200),
                 })
@@ -543,6 +605,7 @@ def main() -> int:
                 "category": row.get("category"),
                 "hop": row.get("hop"),
                 "question": row["query"],
+                "degraded_query": _deterministic_degrade(row["query"], iid),
                 "expected_behavior": row.get("expected_behavior"),
                 "reference_ground_truth": row.get("ground_truth", ""),
                 "required_answer_units": row.get("required_answer_units") or [],
@@ -569,7 +632,7 @@ def main() -> int:
                     system_prompt=_SYSTEM_ARENA_JUDGE + "\nTrả về JSON theo schema `BatchArenaVerdict` (`verdicts[]` gồm từng `item_id`).",
                     schema=BatchArenaVerdict.model_json_schema(),
                     timeout_s=240.0,
-                    max_output_tokens=4096,
+                    max_output_tokens=6144,
                     model_override=judge_model,
                 )
                 bv = BatchArenaVerdict.model_validate_json(raw_txt)
@@ -626,6 +689,12 @@ def main() -> int:
                 "mean_correctness_1_5": round(statistics.mean(x["correctness_1_5"] for x in sc_list), 3),
                 "mean_coherence_1_5": round(statistics.mean(x["coherence_1_5"] for x in sc_list), 3),
                 "mean_fidelity_1_5": round(statistics.mean(x["fidelity_1_5"] for x in sc_list), 3),
+                "mean_normalization_1_5": round(
+                    statistics.mean(x["normalization_1_5"] for x in sc_list if "normalization_1_5" in x), 3
+                ) if any("normalization_1_5" in x for x in sc_list) else 0.0,
+                "mean_routing_1_5": round(
+                    statistics.mean(x["routing_1_5"] for x in sc_list if "routing_1_5" in x), 3
+                ) if any("routing_1_5" in x for x in sc_list) else 0.0,
             }
 
     report = {
@@ -646,16 +715,16 @@ def main() -> int:
         "",
         f"- **Index:** `{index_dir}` | **Held-out Test:** `{len(test_rows)}` | **Unseen Adversarial:** `{len(unseen_rows)}` | **Trọng tài LLM:** `{report['judge_model']}`",
         "",
-        "| Hệ thống | Size (MB) | Cold Start (ms) | Det Pass | Degraded Pass | Safe Refusal (Unseen60) | Route Acc | Fidelity Accept | CPU Plan p50 (ms) | CPU Rewrite p50 (ms) | AGY Pass | Correctness | Coherence | Fidelity |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Hệ thống | Size (MB) | Cold Start (ms) | Det Pass | Degraded Pass | Safe Refusal (Unseen60) | Route Acc | Budget Acc | Fidelity Accept | CPU Plan p50 (ms) | CPU Rewrite p50 (ms) | AGY Pass | Corr | Coh | Fid | Norm | Route (LLM) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for sn, dm in per_system_metrics.items():
         jm = judge_summary.get(sn) or {}
         md_lines.append(
             f"| `{sn}` | {dm['model_size_mb']} | {dm['cold_start_ms']} | {dm['det_pass_rate']} | {dm['degraded_det_pass_rate']} | {dm['unseen_safe_refusal_count']} | "
-            f"{dm['route_mode_accuracy']} | {dm['fidelity_accept_rate']} | {dm['planner_latency_p50_ms']} | "
+            f"{dm['route_mode_accuracy']} | {dm.get('budget_calibration_acc', '-')} | {dm['fidelity_accept_rate']} | {dm['planner_latency_p50_ms']} | "
             f"{dm['rewrite_latency_p50_ms']} | {jm.get('judge_pass_rate', '-')} | {jm.get('mean_correctness_1_5', '-')} | "
-            f"{jm.get('mean_coherence_1_5', '-')} | {jm.get('mean_fidelity_1_5', '-')} |"
+            f"{jm.get('mean_coherence_1_5', '-')} | {jm.get('mean_fidelity_1_5', '-')} | {jm.get('mean_normalization_1_5', '-')} | {jm.get('mean_routing_1_5', '-')} |"
         )
     Path(args.out_md).write_text("\n".join(md_lines) + "\n", encoding="utf-8")
     print("\n".join(md_lines), flush=True)

@@ -579,3 +579,105 @@ def test_sft_comprehensive_vi_typo_injector_preserves_codes_and_numbers() -> Non
         if noisy != src:
             changed_any = True
     assert changed_any is True
+
+
+def test_select_and_rewrite_filters_distractors_and_enforces_subset_fidelity() -> None:
+    src = (
+        "Lúa ST25: năng suất 6,5 - 7,0 tấn/ha (vụ Đông Xuân) | "
+        "Lúa: tưới ngập nông để hạn chế cỏ dại | "
+        "Lúa ST25: hạt gạo dài, cơm thơm ngon | "
+        "Lúa: trồng 4 vụ/năm"
+    )
+    # 1) Tách rời v6: [FILTER_IRRELEVANT_FACTS] lọc bỏ F2/F4, sau đó chunked [REWRITE_LOCKED_FACTS] viết lại F1+F3
+    filter_ok_json = json.dumps({"keep_ids": ["F1", "F3"]}, ensure_ascii=False)
+    rewrite_ok_txt = "Lúa ST25 đạt năng suất 6,5 - 7,0 tấn/ha ở vụ Đông Xuân, hạt gạo dài và cơm thơm ngon."
+    rw_ok = LockedFactRewriter(_MockSLMBackend([
+        (filter_ok_json, "ok", 18.0),
+        (rewrite_ok_txt, "ok", 25.0),
+    ])).rewrite(
+        src,
+        query="Năng suất và chất lượng gạo của lúa ST25?",
+        extra_warnings=["Lưu ý pháp lý: không dùng hoạt chất đã bị cấm sử dụng tại Việt Nam."],
+        separator=" | ",
+        select_relevant=True,
+    )
+    assert rw_ok.accepted is True
+    assert rw_ok.selected_ids == ["F1", "F3"]
+    assert rw_ok.dropped_count == 2
+    assert "tưới ngập nông" not in rw_ok.text.lower()
+    assert "4 vụ/năm" not in rw_ok.text.lower()
+    assert "6,5 - 7,0 tấn/ha" in rw_ok.text
+    assert "cấm sử dụng tại Việt Nam" in rw_ok.text
+
+    # 2) Nếu chunked rewrite sửa sai số liệu (6,5 -> 8,5) sau khi filter hợp lệ -> vẫn trả bản đã lọc nguyên văn (100% trung thực)
+    rw_bad_rw = LockedFactRewriter(_MockSLMBackend([
+        (filter_ok_json, "ok", 18.0),
+        ("Lúa ST25 đạt năng suất 8,5 tấn/ha, hạt gạo dài và cơm thơm ngon.", "ok", 25.0),
+    ])).rewrite(
+        src,
+        query="Năng suất và chất lượng gạo của lúa ST25?",
+        separator=" | ",
+        select_relevant=True,
+    )
+    assert rw_bad_rw.accepted is True
+    assert rw_bad_rw.fallback_reason == "filter_only_rewrite_rejected"
+    assert "6,5 - 7,0 tấn/ha" in rw_bad_rw.text
+    assert "tưới ngập nông" not in rw_bad_rw.text.lower()
+
+    # 3) Code-anchor rescue: AI cố tình bỏ rơi mảnh chứa mã giống `ST25` -> guardrail tự động cứu lại F1 và F3
+    drop_anchor_json = json.dumps({"keep_ids": ["F2"]}, ensure_ascii=False)
+    kept_clauses, kept_ids, dropped_cnt, _lat, st = LockedFactRewriter(
+        _MockSLMBackend([(drop_anchor_json, "ok", 15.0)])
+    ).filter_relevant("Năng suất lúa ST25?", [p.strip() for p in src.split(" | ")])
+    assert st == "ok"
+    assert "F1" in kept_ids and "F3" in kept_ids
+    assert any("ST25" in c for c in kept_clauses)
+    assert dropped_cnt == 1
+
+    # 4) Taxonomy-chain rescue: AI bỏ mất cạnh `Rutaceae bao gồm Citrus` khi hỏi họ thực vật -> guardrail cứu lại
+    tax_clauses = [
+        "# Bưởi Việt Nam - https://example.com/buoi",
+        "Bưởi Luận Văn thuộc phân loại Citrus maxima",
+        "Rutaceae bao gồm Citrus",
+        "Lúa: tưới ngập nông để hạn chế cỏ dại",
+    ]
+    t_kept, t_ids, t_dropped, _t_lat, t_st = LockedFactRewriter(
+        _MockSLMBackend([(json.dumps({"keep_ids": ["F2"]}, ensure_ascii=False), "ok", 15.0)])
+    ).filter_relevant("Bưởi Luận Văn thuộc họ thực vật nào?", tax_clauses)
+    assert t_st == "ok"
+    assert t_ids == ["F2", "F3"]
+    assert t_dropped == 2
+    assert any("Rutaceae bao gồm Citrus" in c for c in t_kept)
+
+    # 5) Broad-query guard: câu hỏi tổng hợp/so sánh mà AI cắt xuống < 50% -> giữ toàn bộ non-URL (luôn bỏ tiêu đề URL rác)
+    b_kept, b_ids, b_dropped, _b_lat, b_st = LockedFactRewriter(
+        _MockSLMBackend([(json.dumps({"keep_ids": ["F2"]}, ensure_ascii=False), "ok", 15.0)])
+    ).filter_relevant("Tổng hợp và so sánh toàn bộ thông số lúa ST25?", tax_clauses)
+    assert b_st == "guard_broad_keep_all"
+    assert b_dropped == 1
+    assert "F1" not in b_ids
+    assert b_ids == ["F2", "F3", "F4"]
+    assert all("https://" not in c for c in b_kept)
+
+    # 6) Facet rescue: cứu mảnh thuốc (Fastas 5EC), tỷ lệ phần trăm (18-20%) và mùa vụ (Đông Xuân)
+    facet_clauses = [
+        "# Đậu tương Việt Nam - https://sansangxuatkhau.ppd.gov.vn/dau-tuong",
+        "Đậu tương ĐT22: kháng bệnh phấn trắng",
+        "Khuyến cáo phun thuốc Fastas 5EC theo liều lượng quy định",
+        "Tỷ lệ chất khô đạt 18-20%",
+        "Gieo trồng chính vào Vụ Đông Xuân",
+        "Lúa (hướng dẫn chung): Tưới ngập nông để hạn chế cỏ dại",
+    ]
+    f_kept, f_ids, f_dropped, _f_lat, f_st = LockedFactRewriter(
+        _MockSLMBackend([(json.dumps({"keep_ids": ["F2"]}, ensure_ascii=False), "ok", 15.0)])
+    ).filter_relevant(
+        "Giống đậu tương ĐT22 kháng bệnh nào, thuốc phòng trừ, hàm lượng chất khô và thời vụ?",
+        facet_clauses,
+    )
+    assert f_st == "ok"
+    assert "F1" not in f_ids and "F6" not in f_ids
+    assert {"F2", "F3", "F4", "F5"}.issubset(set(f_ids))
+    assert f_dropped == 2
+    assert any("Fastas 5EC" in c for c in f_kept)
+    assert any("18-20%" in c for c in f_kept)
+    assert any("Đông Xuân" in c for c in f_kept)
