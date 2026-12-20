@@ -248,10 +248,14 @@ def restore_kg_entities_from_raw(
 
 SYSTEM_NORMALIZE_AND_ROUTE = (
     "[TASK: NORMALIZE_AND_ROUTE]\n"
-    "Bạn chuẩn hóa câu hỏi nông học tiếng Việt (khôi phục dấu tiếng Việt, sửa lỗi chính tả gõ phím và dấu thanh tiếng Việt theo đúng ngữ cảnh câu hỏi — không biến đại từ/từ nghi vấn thành tên riêng, "
-    "mở rộng các từ viết tắt nông học phổ biến) và đánh giá tự động mode (local|global|hybrid) cùng scope_tier (narrow|balanced|broad). "
-    "BẮT BUỘC giữ nguyên mọi mã giống, con số, tên thuốc, tên riêng và ý định câu hỏi gốc (không biến câu hỏi bẫy thành câu khác). "
-    'Chỉ trả về DUY NHẤT JSON: {"normalized_query": "...", "mode": "local|global|hybrid", "scope_tier": "narrow|balanced|broad"}.'
+    "Bạn chuẩn hóa toàn diện câu hỏi nông học tiếng Việt theo đúng ngữ cảnh câu (khôi phục dấu tiếng Việt, sửa lỗi chính tả có dấu, dấu thanh, lỗi phụ âm vùng miền, lỗi gõ Telex sót phím, lỗi dính/lệch dấu cách giữa các từ, lặp phím và mở rộng viết tắt/khẩu ngữ; không biến đại từ hay từ nghi vấn thành tên riêng). "
+    "Đồng thời tự đánh giá và chọn: "
+    "mode (local|global|hybrid), "
+    "scope_tier (narrow|balanced|broad) và "
+    "top_k là số nguyên số tài liệu truy xuất phù hợp từ 4 đến 30 "
+    "(4–6 cho câu narrow hỏi 1 thực thể/chỉ tiêu đơn; 8–12 cho câu balanced hỏi nhiều chỉ tiêu/2-hop/sâu bệnh & thuốc; 16–28 cho câu broad so sánh nhiều giống/tìm nhất/3-hop/tổng hợp toàn kho). "
+    "BẮT BUỘC giữ nguyên mọi mã giống, con số, tên thuốc, tên khoa học, tên riêng và ý định câu hỏi gốc (không biến câu hỏi bẫy thành câu khác). "
+    'Chỉ trả về DUY NHẤT JSON: {"normalized_query": "...", "mode": "local|global|hybrid", "scope_tier": "narrow|balanced|broad", "top_k": 4..30}.'
 )
 
 SCOPE_TIER_BUDGET: dict[str, tuple[int, int]] = {
@@ -357,7 +361,25 @@ def preserve_query_anchors(original_query: str, normalized_query: str) -> str:
     return f"{norm_q} ({', '.join(missing)})".strip()
 
 
-def _parse_planner_json(raw_text: str) -> tuple[str, str, str] | None:
+def _parse_optional_top_k(raw_val: object) -> int | None:
+    if isinstance(raw_val, bool) or raw_val is None:
+        return None
+    val: int | None = None
+    if isinstance(raw_val, int):
+        val = raw_val
+    elif isinstance(raw_val, float):
+        if raw_val.is_integer():
+            val = int(raw_val)
+    elif isinstance(raw_val, str):
+        s = raw_val.strip()
+        if s.isdigit():
+            val = int(s)
+    if val is None:
+        return None
+    return max(4, min(30, val))
+
+
+def _parse_planner_json(raw_text: str) -> tuple[str, str, str, int | None] | None:
     cleaned = strip_json_fences(strip_thinking_tags(raw_text))
     m = re.search(r"\{[\s\S]*\}", cleaned)
     if not m:
@@ -373,7 +395,7 @@ def _parse_planner_json(raw_text: str) -> tuple[str, str, str] | None:
     tier = str(obj.get("scope_tier") or "").strip().lower()
     if not nq or mode not in {"local", "global", "hybrid"} or tier not in SCOPE_TIER_BUDGET:
         return None
-    return nq, mode, tier
+    return nq, mode, tier, _parse_optional_top_k(obj.get("top_k"))
 
 
 class LocalQueryPlanner:
@@ -441,7 +463,7 @@ class LocalQueryPlanner:
                 latency_ms=latency_ms,
             )
 
-        norm_q_raw, mode_str, tier_str = parsed
+        norm_q_raw, mode_str, tier_str, ai_top_k = parsed
         # Bảo vệ độ dài câu hỏi chuẩn hóa (chặn SLM tự bịa thêm câu trả lời dài vào normalized_query)
         if len(norm_q_raw) > max(120, int(len(orig) * 2.5)):
             return PlannedRoute(
@@ -459,14 +481,21 @@ class LocalQueryPlanner:
         # Khôi phục tên thực thể KG động (từ catalog entities.jsonl) tại chỗ trước, rồi Anchor-Union cho số/mã/ngoặc kép
         restored_q = restore_kg_entities_from_raw(orig, norm_q_raw, self._entity_accent_map)
         safe_norm_q = preserve_query_anchors(orig, restored_q)
-        # Tin tưởng quyết định ngữ nghĩa mode & scope_tier của AI local; chỉ giữ bất biến ngân sách cấu trúc cho global
+        # Tin tưởng quyết định ngữ nghĩa mode, scope_tier & top_k của AI local; chỉ giữ bất biến ngân sách cấu trúc cho global
         eff_tier: Literal["narrow", "balanced", "broad"] = tier_str  # type: ignore[assignment]
         eff_mode: Literal["local", "global", "hybrid"] = mode_str  # type: ignore[assignment]
         if eff_mode == "global":
             eff_tier = "broad"
-        top_k, max_excerpts = SCOPE_TIER_BUDGET[eff_tier]
-        if eff_mode == "global" and top_k < 16:
-            top_k, max_excerpts = SCOPE_TIER_BUDGET["broad"]
+        if ai_top_k is not None:
+            top_k = max(4, min(30, ai_top_k))
+            if eff_mode == "global" and top_k < 16:
+                top_k = 20
+            max_excerpts = max(12, min(60, top_k * 3))
+            eff_tier = "broad" if (eff_mode == "global" or top_k >= 16) else ("narrow" if top_k <= 6 else "balanced")
+        else:
+            top_k, max_excerpts = SCOPE_TIER_BUDGET[eff_tier]
+            if eff_mode == "global" and top_k < 16:
+                top_k, max_excerpts = SCOPE_TIER_BUDGET["broad"]
 
         return PlannedRoute(
             original_query=orig,

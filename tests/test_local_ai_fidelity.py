@@ -518,3 +518,64 @@ def test_p0_rewriter_max_chunks_default_is_one() -> None:
     assert rw1.accepted is True
     assert len(mock.calls) == 1
     assert chunks[1] in rw1.text
+
+
+def test_planner_dynamic_top_k_parsing_clamping_and_backwards_compat() -> None:
+    # 1) AI trả về top_k hợp lệ -> dùng đúng top_k, suy ra max_excerpts = top_k * 3
+    m1 = _MockSLMBackend([(json.dumps({"normalized_query": "Bưởi da xanh bị bệnh gì và thuốc nào phòng trừ?", "mode": "hybrid", "scope_tier": "balanced", "top_k": 12}, ensure_ascii=False), "ok", 10.0)])
+    r1 = LocalQueryPlanner(m1).plan("buoi da xanh bi benh gi va thuoc nao phong tru")
+    assert r1.used_slm is True
+    assert r1.mode == "hybrid"
+    assert r1.scope_tier == "balanced"
+    assert r1.top_k == 12
+    assert r1.max_excerpts == 36
+
+    # 2) Kẹp sàn dưới top_k=2 -> 4 trên local/narrow
+    m2 = _MockSLMBackend([(json.dumps({"normalized_query": "Năng suất lúa ST25?", "mode": "local", "scope_tier": "narrow", "top_k": 2}, ensure_ascii=False), "ok", 10.0)])
+    r2 = LocalQueryPlanner(m2).plan("ns lua st25")
+    assert r2.top_k == 4
+    assert r2.max_excerpts == 12
+    assert r2.scope_tier == "narrow"
+
+    # 3) Bất biến global: top_k=8 -> nâng lên 20 & scope_tier=broad
+    m3 = _MockSLMBackend([(json.dumps({"normalized_query": "Tổng hợp các nhóm cây trồng chính?", "mode": "global", "scope_tier": "broad", "top_k": 8}, ensure_ascii=False), "ok", 10.0)])
+    r3 = LocalQueryPlanner(m3).plan("tong hop cac nhom cay trong chinh")
+    assert r3.mode == "global"
+    assert r3.scope_tier == "broad"
+    assert r3.top_k == 20
+
+    # 4) Kẹp trần trên top_k=99 -> 30, max_excerpts=60
+    m4 = _MockSLMBackend([(json.dumps({"normalized_query": "So sánh toàn bộ giống lúa?", "mode": "hybrid", "scope_tier": "broad", "top_k": 99}, ensure_ascii=False), "ok", 10.0)])
+    r4 = LocalQueryPlanner(m4).plan("so sanh toan bo giong lua")
+    assert r4.top_k == 30
+    assert r4.max_excerpts == 60
+    assert r4.scope_tier == "broad"
+
+    # 5) Tương thích ngược: JSON cũ không có top_k -> lấy SCOPE_TIER_BUDGET[tier]
+    m5 = _MockSLMBackend([(json.dumps({"normalized_query": "Năng suất lúa ST25?", "mode": "local", "scope_tier": "narrow"}, ensure_ascii=False), "ok", 10.0)])
+    r5 = LocalQueryPlanner(m5).plan("ns lua st25")
+    assert r5.top_k == 6
+    assert r5.max_excerpts == 16
+    assert r5.scope_tier == "narrow"
+
+
+def test_sft_comprehensive_vi_typo_injector_preserves_codes_and_numbers() -> None:
+    import importlib.util
+    import random
+
+    script_path = Path("scripts/build_slm_sft_dataset.py").resolve()
+    spec = importlib.util.spec_from_file_location("build_slm_sft_dataset", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    src = 'Cho biết năng suất giống "Lúa ST25" đạt 6,5 tấn/ha và giống HQ2000 trồng ở đâu tốt nhất?'
+    changed_any = False
+    for seed in range(25):
+        noisy = mod._inject_vi_semantic_typos(src, random.Random(seed))
+        assert '"Lúa ST25"' in noisy
+        assert "6,5" in noisy
+        assert "HQ2000" in noisy
+        if noisy != src:
+            changed_any = True
+    assert changed_any is True
