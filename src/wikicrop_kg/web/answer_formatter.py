@@ -106,17 +106,17 @@ _CULTIVATION_OR_TRAIT_HINTS = (
 _VARIETY_REC_CUE_RE = re.compile(
     r"\b(?:giống(?:\s+[^\W_]+){0,3}\s+nào|giống(?:\s+[^\W_]+){0,3}\s+gì|những\s+giống|các\s+giống|"
     r"(?:lúa|cây|loại)(?:\s+[^\W_]+){0,3}\s+nào|liệt\s+kê|nên\s+trồng|"
-    r"(?:đâu|đau)\s+là\s+(?:giống|lúa|cây|loại)|"
+    r"đâu\s+là\s+(?:giống|lúa|cây|loại)|"
     r"ngon\s+nhất|thơm\s+nhất|dẻo\s+nhất|ngọt\s+nhất|tốt\s+nhất|"
-    r"(?:năng\s+suất|năng\s+xuất|sản\s+lượng)\s+(?:cao|nhiều|lớn)\s+nhất|"
-    r"nào\s+(?:ra|cho|ăn|trồng|có|ngon|thơm|dẻo|ngọt|năng\s+suất|năng\s+xuất|nhiều|tốt|chất\s+lượng|ngắn\s+ngày|kháng))\b",
+    r"(?:năng\s+suất|sản\s+lượng)\s+(?:cao|nhiều|lớn)\s+nhất|"
+    r"nào\s+(?:ra|cho|ăn|trồng|có|ngon|thơm|dẻo|ngọt|năng\s+suất|nhiều|tốt|chất\s+lượng|ngắn\s+ngày|kháng))\b",
     re.IGNORECASE | re.UNICODE,
 )
 _REC_QUALITY_HINTS = (
     "chất lượng", "phẩm chất", "ngon", "thơm", "dẻo", "ngọt",
     "hương vị", "vị cơm", "cơm", "gạo", "ăn ngon",
 )
-_REC_YIELD_HINTS = ("năng suất", "năng xuất", "sản lượng", "nhiều", "sai quả", "bội thu", "thu hoạch cao")
+_REC_YIELD_HINTS = ("năng suất", "sản lượng", "nhiều", "sai quả", "bội thu", "thu hoạch cao")
 _REC_DURATION_HINTS = ("ngắn ngày", "thời gian sinh trưởng", "thu hoạch sớm", "mau thu")
 _REC_RESIST_HINTS = ("kháng", "chống chịu", "ít sâu bệnh")
 _NON_EATING_SENSORY_TRAITS = ("cứng cây", "cứng thân", "chống đổ", "cứng cáp")
@@ -1022,26 +1022,6 @@ def _numeric_yield_score(fact: dict[str, Any]) -> float:
     return num if num <= 25.0 else -0.5
 
 
-def _eating_quality_score(eating_vals: list[tuple[int, str, str]], vname: str) -> float:
-    if not eating_vals:
-        return -1.0
-    combined = " ".join(val for _p, _t, val in eating_vals).lower()
-    sc = 0.0
-    if any(k in combined for k in ("lá dứa", "đặc sản", "ngon nhất", "thượng hạng")):
-        sc += 3.0
-    if any(k in combined for k in ("giữ dẻo", "khi nguội", "vị ngọt đậm", "thơm ngon")):
-        sc += 2.0
-    for kw in ("thơm", "dẻo", "mềm", "ngọt"):
-        if kw in combined:
-            sc += 1.5
-    vn = norm_vi_key(vname)
-    if "st25" in vn or "st24" in vn:
-        sc += 1.0
-    if any(k in combined for k in ("cứng cơm", "khô", "kém")):
-        sc -= 2.0
-    return sc
-
-
 def _build_variety_recommendation_answer(
     variety_trait_facts: list[dict[str, Any]],
     wanted_traits: list[str],
@@ -1082,8 +1062,10 @@ def _build_variety_recommendation_answer(
                 "duration_vals": [],
                 "resist_vals": [],
                 "matched_families": set(),
+                "ev_count": 0,
             },
         )
+        entry["ev_count"] += len(f.get("evidence") or [])
         tn = norm_vi_key(trait)
         if tf == "nang_suat":
             entry["matched_families"].add("nang_suat")
@@ -1123,15 +1105,21 @@ def _build_variety_recommendation_answer(
     is_dual_superlative = bool(
         re.search(
             r"\b(?:ngon\s+nhất|thơm\s+nhất|dẻo\s+nhất|ngọt\s+nhất|tốt\s+nhất|"
-            r"(?:năng\s+suất|năng\s+xuất|sản\s+lượng)\s+(?:cao|nhiều|lớn)\s+nhất|"
-            r"(?:đâu|đau)\s+là)\b",
+            r"(?:năng\s+suất|sản\s+lượng)\s+(?:cao|nhiều|lớn)\s+nhất|"
+            r"đâu\s+là)\b",
             norm_vi_key(query),
         )
     )
     if is_dual_superlative and "pham_chat_cam_quan" in wanted_set and "nang_suat" in wanted_set:
         top_quality = sorted(
             [(vname, info) for vname, info in by_var.items() if info["eating_vals"]],
-            key=lambda item: (-_eating_quality_score(item[1]["eating_vals"], item[0]), -float(item[1]["yield_score"]), item[0]),
+            key=lambda item: (
+                int(item[1]["eating_vals"][0][0]),
+                -int(item[1]["ev_count"]),
+                -len(item[1]["eating_vals"]),
+                -float(item[1]["yield_score"]),
+                item[0],
+            ),
         )[:3]
         top_yield = sorted(
             [(vname, info) for vname, info in by_var.items() if info["yield_vals"] and float(info["yield_score"]) > 0],

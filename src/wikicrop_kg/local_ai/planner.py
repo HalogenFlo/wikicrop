@@ -31,23 +31,6 @@ def _strip_vi_accents_plain(text: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFD", s) if unicodedata.category(ch) != "Mn")
 
 
-_SHORTHAND_RE = re.compile(
-    r"(?<!\w)(?:tgst|ns|dx|đx|ht|bvtv|ko|dc|đc|bn|ntn|vs|trc|k)(?!\w)",
-    re.IGNORECASE,
-)
-_VI_DIACRITIC_RE = re.compile(r"[à-ỹÀ-ỸđĐ]")
-
-
-def needs_slm_normalization(query: str) -> bool:
-    """Trả về True nếu câu hỏi thiếu dấu tiếng Việt hoặc chứa từ viết tắt cần SLM chuẩn hóa."""
-    q = (query or "").strip()
-    if not q:
-        return False
-    if not _VI_DIACRITIC_RE.search(q):
-        return True
-    return bool(_SHORTHAND_RE.search(q))
-
-
 def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
     """Tạo từ điển ánh xạ không-dấu -> tên chuẩn có dấu (chỉ giữ ánh xạ duy nhất không mơ hồ)."""
     candidates: list[Path] = []
@@ -184,10 +167,12 @@ def restore_kg_entities_from_raw(
     out = norm_q
     restored_canons: set[str] = set()
 
-    # Bước 1: thay thế tại chỗ cho các thực thể nằm trong dấu ngoặc kép ở câu gốc
+    # Bước 1: thay thế tại chỗ cho các thực thể nằm trong dấu ngoặc kép ở câu gốc (chỉ khi cụm gốc không dấu hoặc có mã số)
     orig_quoted = list(re.finditer(r'"([^"]+)"|“([^”]+)”', orig))
     for q_idx, qm in enumerate(orig_quoted):
         inner = (qm.group(1) or qm.group(2) or "").strip()
+        if re.search(r"[à-ỹÀ-ỸđĐ]", inner) and not re.search(r"\d", inner):
+            continue
         canon = _lookup_quoted_entity_canon(inner, emap)
         if not canon:
             continue
@@ -201,7 +186,7 @@ def restore_kg_entities_from_raw(
             out = out_new
             restored_canons.add(canon.lower())
 
-    # Bước 2: quét các thực thể KG trong toàn câu gốc
+    # Bước 2: quét các thực thể KG trong toàn câu gốc (chỉ khôi phục cụm KHÔNG DẤU hoặc chứa mã số — tuyệt đối không ghi đè tiếng Việt có dấu như `lúa có` -> `Lúa cỏ`!)
     orig_tokens = re.findall(r"[A-Za-zÀ-ỹĐđ0-9.-]+", orig)
     orig_ascii = [_strip_vi_accents_plain(t).lower() for t in orig_tokens]
     n = len(orig_ascii)
@@ -211,6 +196,9 @@ def restore_kg_entities_from_raw(
         hit_canon = ""
         hit_len = 0
         for span_len in range(min(5, n - i), 0, -1):
+            raw_span = " ".join(orig_tokens[i : i + span_len])
+            if re.search(r"[à-ỹÀ-ỸđĐ]", raw_span) and not re.search(r"\d", raw_span):
+                continue
             cand_k = " ".join(orig_ascii[i : i + span_len])
             if cand_k in emap:
                 hit_canon = emap[cand_k]
@@ -260,9 +248,8 @@ def restore_kg_entities_from_raw(
 
 SYSTEM_NORMALIZE_AND_ROUTE = (
     "[TASK: NORMALIZE_AND_ROUTE]\n"
-    "Bạn chuẩn hóa câu hỏi nông học tiếng Việt (khôi phục dấu tiếng Việt, sửa chính tả nhẹ, "
-    "giải thích từ viết tắt như tgst->thời gian sinh trưởng, ns->năng suất, đx->Đông Xuân, ht->Hè Thu, "
-    "bvtv->bảo vệ thực vật) và đánh giá tự động mode (local|global|hybrid) cùng scope_tier (narrow|balanced|broad). "
+    "Bạn chuẩn hóa câu hỏi nông học tiếng Việt (khôi phục dấu tiếng Việt, sửa lỗi chính tả gõ phím và dấu thanh tiếng Việt theo đúng ngữ cảnh câu hỏi — không biến đại từ/từ nghi vấn thành tên riêng, "
+    "mở rộng các từ viết tắt nông học phổ biến) và đánh giá tự động mode (local|global|hybrid) cùng scope_tier (narrow|balanced|broad). "
     "BẮT BUỘC giữ nguyên mọi mã giống, con số, tên thuốc, tên riêng và ý định câu hỏi gốc (không biến câu hỏi bẫy thành câu khác). "
     'Chỉ trả về DUY NHẤT JSON: {"normalized_query": "...", "mode": "local|global|hybrid", "scope_tier": "narrow|balanced|broad"}.'
 )
@@ -298,39 +285,12 @@ class PlannedRoute:
     latency_ms: float = 0.0
 
 
-_COMMON_VI_TYPO_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\bnăng\s+xuất\b", re.IGNORECASE), "năng suất"),
-    (re.compile(r"\bvà\s+đau\s+là\b", re.IGNORECASE), "và đâu là"),
-    (re.compile(r"(?<!\w)đau\s+là\b", re.IGNORECASE), "đâu là"),
-    (re.compile(r"\bsinh\s+trưỡng\b", re.IGNORECASE), "sinh trưởng"),
-    (re.compile(r"\bchống\s+chiệu\b", re.IGNORECASE), "chống chịu"),
-    (re.compile(r"\bbao\s+nhiu\b", re.IGNORECASE), "bao nhiêu"),
-)
-
-
-def _match_case(src: str, repl: str) -> str:
-    if src.isupper():
-        return repl.upper()
-    if src and src[0].isupper():
-        return repl[0].upper() + repl[1:]
-    return repl
-
-
-def fix_common_vi_agronomic_typos(query: str) -> str:
-    """Sửa tất định các lỗi chính tả nông học phổ biến (giữ nguyên `sản xuất`)."""
-    out = query or ""
-    for pat, repl in _COMMON_VI_TYPO_RULES:
-        out = pat.sub(lambda m, r=repl: _match_case(m.group(0), r), out)
-    return out
-
-
 def deterministic_plan_query(query: str) -> PlannedRoute:
-    """Luồng định tuyến tất định mặc định (dùng khi không có AI local hoặc fallback)."""
+    """Luồng định tuyến tất định dự phòng (chỉ dùng khi không có AI local hoặc AI lỗi/quá tải)."""
     q = (query or "").strip()
-    q_fixed = fix_common_vi_agronomic_typos(q)
-    mode = classify_query_mode(q_fixed)
-    qn = norm_vi_key(q_fixed)
-    is_broad = mode == "global" or len(q_fixed.split()) >= 18 or any(c in qn for c in _BROAD_CUES)
+    mode = classify_query_mode(q)
+    qn = norm_vi_key(q)
+    is_broad = mode == "global" or len(q.split()) >= 18 or any(c in qn for c in _BROAD_CUES)
     if is_broad:
         tier: Literal["narrow", "balanced", "broad"] = "broad"
     else:
@@ -338,7 +298,7 @@ def deterministic_plan_query(query: str) -> PlannedRoute:
     top_k, max_excerpts = SCOPE_TIER_BUDGET[tier]
     return PlannedRoute(
         original_query=q,
-        normalized_query=q_fixed,
+        normalized_query=q,
         mode=mode,
         scope_tier=tier,
         top_k=top_k,
@@ -423,14 +383,9 @@ class LocalQueryPlanner:
         self,
         backend: LocalSLMBackend | None = None,
         entity_accent_map: dict[str, str] | None = None,
-        *,
-        fast_clean_bypass: bool | None = None,
     ) -> None:
         self.backend = backend
         self._entity_accent_map = entity_accent_map
-        self.fast_clean_bypass = (
-            settings.local_ai_fast_clean_plan if fast_clean_bypass is None else bool(fast_clean_bypass)
-        )
 
     def plan(self, query: str) -> PlannedRoute:
         orig = (query or "").strip()
@@ -450,19 +405,6 @@ class LocalQueryPlanner:
                 max_excerpts=fallback.max_excerpts,
                 used_slm=False,
                 fallback_reason=reason,
-            )
-
-        # Đường nhanh P1: bỏ qua gọi SLM (~4.8s CPU) nếu câu đã có dấu tiếng Việt sạch và không có viết tắt
-        if self.fast_clean_bypass and not needs_slm_normalization(orig):
-            return PlannedRoute(
-                original_query=fallback.original_query,
-                normalized_query=fallback.normalized_query,
-                mode=fallback.mode,
-                scope_tier=fallback.scope_tier,
-                top_k=fallback.top_k,
-                max_excerpts=fallback.max_excerpts,
-                used_slm=False,
-                fallback_reason="fast_clean_bypass",
             )
 
         raw, status, latency_ms = self.backend.generate(
@@ -514,20 +456,13 @@ class LocalQueryPlanner:
                 latency_ms=latency_ms,
             )
 
-        # P0 Fix: khôi phục tên thực thể KG TẠI CHỖ TRƯỚC, rồi mới Anchor-Union cho phần còn thiếu
+        # Khôi phục tên thực thể KG động (từ catalog entities.jsonl) tại chỗ trước, rồi Anchor-Union cho số/mã/ngoặc kép
         restored_q = restore_kg_entities_from_raw(orig, norm_q_raw, self._entity_accent_map)
-        safe_norm_q = fix_common_vi_agronomic_typos(preserve_query_anchors(orig, restored_q))
-        # Sàn bảo vệ phạm vi & chặn gán nhầm mode=global cho câu hỏi thực thể cụ thể / 1 loài cây
-        qn_both = f"{norm_vi_key(orig)} {norm_vi_key(safe_norm_q)}"
+        safe_norm_q = preserve_query_anchors(orig, restored_q)
+        # Tin tưởng quyết định ngữ nghĩa mode & scope_tier của AI local; chỉ giữ bất biến ngân sách cấu trúc cho global
         eff_tier: Literal["narrow", "balanced", "broad"] = tier_str  # type: ignore[assignment]
         eff_mode: Literal["local", "global", "hybrid"] = mode_str  # type: ignore[assignment]
-        det_on_norm = classify_query_mode(safe_norm_q)
-        if eff_mode == "global" and not any(c in qn_both for c in _BROAD_CUES):
-            eff_mode = det_on_norm
-        elif eff_mode == "global" and det_on_norm != "global":
-            eff_mode = "hybrid"
-            eff_tier = "broad"
-        if eff_tier == "narrow" and (eff_mode == "global" or any(c in qn_both for c in _BROAD_CUES)):
+        if eff_mode == "global":
             eff_tier = "broad"
         top_k, max_excerpts = SCOPE_TIER_BUDGET[eff_tier]
         if eff_mode == "global" and top_k < 16:

@@ -93,7 +93,6 @@ class Settings:
     local_ai_timeout_s: float = float(os.getenv("WIKICROP_LOCAL_AI_TIMEOUT_S", "12.0"))
     local_ai_family: str = os.getenv("WIKICROP_LOCAL_AI_FAMILY", "auto").strip().lower()
     local_ai_max_chunks: int = max(1, min(4, int(os.getenv("WIKICROP_LOCAL_AI_MAX_CHUNKS", "1"))))
-    local_ai_fast_clean_plan: bool = _parse_bool_env("WIKICROP_LOCAL_AI_FAST_CLEAN_PLAN", True)
 
 
 settings = Settings()

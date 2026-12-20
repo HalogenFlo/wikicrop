@@ -393,7 +393,7 @@ def test_rewriter_verbalizes_uppercase_kg_relations_cleanly() -> None:
 
 
 def test_p0_inplace_entity_restore_and_anchor_order() -> None:
-    from wikicrop_kg.local_ai.planner import needs_slm_normalization, restore_kg_entities_from_raw
+    from wikicrop_kg.local_ai.planner import restore_kg_entities_from_raw
 
     emap = {
         "khoai tay kt4": "Khoai tây KT4",
@@ -426,11 +426,6 @@ def test_p0_inplace_entity_restore_and_anchor_order() -> None:
     # Kiểm tra anchor-union không nối thêm (kt4) khi đã khôi phục "Khoai tây KT4"
     assert "(kt4)" not in preserve_query_anchors('don vi chon tao "khoai tay kt4"', q1).lower()
 
-    # Fast clean bypass chỉ bỏ qua SLM cho câu đã có dấu sạch và không viết tắt
-    assert needs_slm_normalization("cho hoi ns lua st25") is True
-    assert needs_slm_normalization("don vi chon tao cua dau tuong") is True
-    assert needs_slm_normalization("Đơn vị chọn tạo của giống Lúa ST25 là tổ chức nào?") is False
-
     # Kiểm tra thứ tự restore TRƯỚC preserve_query_anchors trong LocalQueryPlanner.plan
     mock = _MockSLMBackend([(
         json.dumps({
@@ -447,14 +442,32 @@ def test_p0_inplace_entity_restore_and_anchor_order() -> None:
     assert '"Khoai tây KT4"' in route.normalized_query
     assert "KTC4" not in route.normalized_query
 
-    # Kiểm tra fast_clean_bypass không gọi SLM cho câu sạch
-    mock_clean = _MockSLMBackend([])
-    route_clean = LocalQueryPlanner(mock_clean, entity_accent_map=emap, fast_clean_bypass=True).plan(
+    # BẮT BUỘC: Mọi câu hỏi (kể cả đã có dấu tiếng Việt sạch) đều đi qua AI Local để chuẩn hóa & định tuyến
+    mock_accented = _MockSLMBackend([(
+        json.dumps({
+            "normalized_query": "Lúa nào được đánh giá là ngon nhất và đâu là lúa có năng suất nhiều nhất?",
+            "mode": "hybrid",
+            "scope_tier": "broad",
+        }, ensure_ascii=False),
+        "ok",
+        40.0,
+    )])
+    route_accented = LocalQueryPlanner(mock_accented, entity_accent_map=emap).plan(
+        "lúa nào được đánh giá là ngon nhất và đau là lúa có năng xuất nhiều nhất"
+    )
+    assert route_accented.used_slm is True
+    assert len(mock_accented.calls) == 1
+    assert "năng suất" in route_accented.normalized_query
+    assert "đâu là" in route_accented.normalized_query
+    assert route_accented.mode == "hybrid"
+    assert route_accented.scope_tier == "broad"
+
+    # Khi AI local không sẵn sàng -> fallback tất định sạch
+    route_offline = LocalQueryPlanner(_MockSLMBackend(available=False)).plan(
         "Thời gian sinh trưởng của giống Lúa ST25 là bao nhiêu?"
     )
-    assert route_clean.used_slm is False
-    assert route_clean.fallback_reason == "fast_clean_bypass"
-    assert len(mock_clean.calls) == 0
+    assert route_offline.used_slm is False
+    assert route_offline.fallback_reason == "mock_unavailable"
 
 
 def test_p0_unaccented_adversarial_false_premise_and_ood_guards() -> None:

@@ -9,6 +9,24 @@ from fastapi.testclient import TestClient
 from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
 
 
+class _OfflineSLMBackend:
+    """Backend giả lập offline để cô lập unit test khỏi suy luận GGUF thật trên CPU."""
+
+    model_name: str | None = None
+
+    def is_available(self) -> bool:
+        return False
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "enabled": True,
+            "available": False,
+            "loaded": False,
+            "model_name": None,
+            "fallback_reason": "test_offline",
+        }
+
+
 class _FakeSession:
     def __init__(self, runner: Any) -> None:
         self._runner = runner
@@ -327,7 +345,7 @@ def test_web_health_and_suggestions() -> None:
     from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
 
     driver = _FakeDriver(_sample_driver_runner)
-    app = create_app(engine=_FakeEngine(), explorer=Neo4jExplorer(driver, "99ccf254"))
+    app = create_app(engine=_FakeEngine(), explorer=Neo4jExplorer(driver, "99ccf254"), local_ai_backend=_OfflineSLMBackend())
     client = TestClient(app)
 
     r_health = client.get("/api/health")
@@ -353,7 +371,7 @@ def test_web_health_degraded_when_neo4j_unavailable() -> None:
     def _boom(_q: str, _p: dict[str, Any]) -> list[dict[str, Any]]:
         raise OSError("Neo4j unreachable")
 
-    app = create_app(engine=_FakeEngine(), explorer=Neo4jExplorer(_FakeDriver(_boom), "neo4j"))
+    app = create_app(engine=_FakeEngine(), explorer=Neo4jExplorer(_FakeDriver(_boom), "neo4j"), local_ai_backend=_OfflineSLMBackend())
     client = TestClient(app)
     r = client.get("/api/health")
     assert r.status_code == 200
@@ -443,7 +461,7 @@ def test_ask_returns_answer_points_and_source_excerpts_priority() -> None:
         },
     }
     engine = _FakeEngine(fake_resp)
-    app = create_app(engine=engine, explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"))
+    app = create_app(engine=engine, explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"), local_ai_backend=_OfflineSLMBackend())
     client = TestClient(app)
 
     r = client.post("/api/ask", json={"query": "Giống lúa ST25 có năng suất bao nhiêu?", "mode": "auto", "top_k": 6})
@@ -473,7 +491,7 @@ def test_ask_validation_refusal_and_service_error() -> None:
     explorer = Neo4jExplorer(driver, "99ccf254")
 
     # Empty query -> 422
-    app_ok = create_app(engine=_FakeEngine({"refused": True, "answer": "Không tìm thấy.", "mode_used": "local", "citations": [], "communities_used": [], "entities_used": []}), explorer=explorer)
+    app_ok = create_app(engine=_FakeEngine({"refused": True, "answer": "Không tìm thấy.", "mode_used": "local", "citations": [], "communities_used": [], "entities_used": []}), explorer=explorer, local_ai_backend=_OfflineSLMBackend())
     client_ok = TestClient(app_ok)
     assert client_ok.post("/api/ask", json={"query": "   "}).status_code == 422
 
@@ -484,7 +502,7 @@ def test_ask_validation_refusal_and_service_error() -> None:
     assert r_ref.json()["source_excerpts"] == []
 
     # Neo4j/engine error -> 503
-    app_err = create_app(engine=_FakeEngine(error=RuntimeError("Neo4j timeout")), explorer=explorer)
+    app_err = create_app(engine=_FakeEngine(error=RuntimeError("Neo4j timeout")), explorer=explorer, local_ai_backend=_OfflineSLMBackend())
     r_err = TestClient(app_err).post("/api/ask", json={"query": "Lúa ST25"})
     assert r_err.status_code == 503
 
@@ -493,7 +511,7 @@ def test_document_passage_and_explore_endpoints() -> None:
     from wikicrop_kg.web.app import create_app
     from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
 
-    app = create_app(engine=_FakeEngine(), explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"))
+    app = create_app(engine=_FakeEngine(), explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"), local_ai_backend=_OfflineSLMBackend())
     client = TestClient(app)
 
     r_pass = client.get("/api/document/passage/page:10:0001")
@@ -523,7 +541,7 @@ def test_frontend_static_routes_served() -> None:
     from wikicrop_kg.web.app import create_app
     from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
 
-    app = create_app(engine=_FakeEngine(), explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"))
+    app = create_app(engine=_FakeEngine(), explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"), local_ai_backend=_OfflineSLMBackend())
     client = TestClient(app)
 
     r_idx = client.get("/")
@@ -614,7 +632,7 @@ def test_no_dangling_colon_and_table_regrouping() -> None:
             "context": ctx_payload,
         }
     )
-    app = create_app(engine=eng, explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"))
+    app = create_app(engine=eng, explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"), local_ai_backend=_OfflineSLMBackend())
     r = TestClient(app).post("/api/ask", json={"query": "giống lúa nào cho chất lượng tốt nhất"})
     assert r.status_code == 200
     body = r.json()
@@ -824,7 +842,7 @@ def test_global_overview_uses_crop_groups_and_drops_fragments() -> None:
             },
         }
     )
-    app = create_app(engine=eng, explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"))
+    app = create_app(engine=eng, explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"), local_ai_backend=_OfflineSLMBackend())
     r = TestClient(app).post(
         "/api/ask",
         json={
@@ -926,7 +944,7 @@ def test_global_mode_dynamic_specific_crop_without_whitelist() -> None:
             },
         }
     )
-    app = create_app(engine=eng, explorer=Neo4jExplorer(_FakeDriver(_mango_runner), "99ccf254"))
+    app = create_app(engine=eng, explorer=Neo4jExplorer(_FakeDriver(_mango_runner), "99ccf254"), local_ai_backend=_OfflineSLMBackend())
     r = TestClient(app).post(
         "/api/ask",
         json={"query": "Tổng hợp về cây xoài", "mode": "global", "top_k": 4},
@@ -1120,7 +1138,7 @@ def test_ask_respects_requested_top_k_for_excerpts() -> None:
             ]
         return []
 
-    local_app = create_app(engine=local_eng, explorer=Neo4jExplorer(_FakeDriver(_many_runner), "99ccf254"))
+    local_app = create_app(engine=local_eng, explorer=Neo4jExplorer(_FakeDriver(_many_runner), "99ccf254"), local_ai_backend=_OfflineSLMBackend())
     client = TestClient(local_app)
     for k in (4, 6, 10):
         resp = client.post("/api/ask", json={"query": "Thông tin nông học?", "mode": "local", "top_k": k})
@@ -1146,7 +1164,7 @@ def test_ask_respects_requested_top_k_for_excerpts() -> None:
             },
         }
     )
-    global_app = create_app(engine=global_eng, explorer=Neo4jExplorer(_FakeDriver(_many_runner), "99ccf254"))
+    global_app = create_app(engine=global_eng, explorer=Neo4jExplorer(_FakeDriver(_many_runner), "99ccf254"), local_ai_backend=_OfflineSLMBackend())
     g_client = TestClient(global_app)
     for k in (4, 10):
         resp = g_client.post(
@@ -1209,7 +1227,7 @@ def test_ask_auto_scale_allows_over_20_excerpts() -> None:
             ]
         return []
 
-    app = create_app(engine=eng, explorer=Neo4jExplorer(_FakeDriver(_runner_26), "99ccf254"))
+    app = create_app(engine=eng, explorer=Neo4jExplorer(_FakeDriver(_runner_26), "99ccf254"), local_ai_backend=_OfflineSLMBackend())
     client = TestClient(app)
 
     r_auto = client.post(
@@ -1383,7 +1401,7 @@ def test_bug6_market_price_refused_while_nutritional_value_allowed() -> None:
     from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
 
     eng = _FakeEngine({"mode_used": "local", "answer": "Sầu riêng có giá trị kinh tế cao.", "refused": False, "context": {}})
-    app = create_app(engine=eng, explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"))
+    app = create_app(engine=eng, explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"), local_ai_backend=_OfflineSLMBackend())
     client = TestClient(app)
 
     r_price = client.post("/api/ask", json={"query": "Giá sầu riêng hôm nay bao nhiêu tiền 1 kg?"})
@@ -1681,8 +1699,9 @@ def test_rice_quality_yield_recommendation_no_pesticide_or_foreign_crop_leak() -
     assert explorer.find_query_entities("cây cần điều kiện đất gì") == []
 
 
-def test_dual_superlative_rice_typo_fix_yield_units_and_chip_filtering() -> None:
-    from wikicrop_kg.local_ai.planner import deterministic_plan_query, fix_common_vi_agronomic_typos
+def test_dual_superlative_rice_ai_normalization_yield_units_and_chip_filtering() -> None:
+    import json as _json
+
     from wikicrop_kg.web.answer_formatter import (
         _numeric_yield_score,
         detect_variety_recommendation_traits,
@@ -1692,12 +1711,9 @@ def test_dual_superlative_rice_typo_fix_yield_units_and_chip_filtering() -> None
     from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
 
     raw_q = "lúa nào được đánh giá là ngon nhất và đau là lúa có năng xuất nhiều nhất"
-    fixed_q = fix_common_vi_agronomic_typos(raw_q)
-    assert "đâu là" in fixed_q and "năng suất" in fixed_q
-    assert "sản xuất" in fix_common_vi_agronomic_typos("sản xuất kem đánh răng và năng xuất lúa")
-    assert deterministic_plan_query(raw_q).normalized_query == fixed_q
+    ai_norm_q = "Lúa nào được đánh giá là ngon nhất và đâu là lúa có năng suất nhiều nhất?"
 
-    traits = detect_variety_recommendation_traits(fixed_q)
+    traits = detect_variety_recommendation_traits(ai_norm_q)
     assert "pham_chat_cam_quan" in traits and "nang_suat" in traits
 
     assert _numeric_yield_score({"gia_tri_max": 11.0, "canonical_unit": "tấn/ha", "unit_raw": "tấn/ha/vụ", "raw_value": "8.5-11 tấn/ha/vụ"}) > _numeric_yield_score({"gia_tri_max": 1500.0, "canonical_unit": "", "unit_raw": "kg/rai", "raw_value": "1.200-1.500 kg/rai"})
@@ -1710,7 +1726,7 @@ def test_dual_superlative_rice_typo_fix_yield_units_and_chip_filtering() -> None
         {"fact_id": "y_jas", "fact_type": "QuanSatTinhTrang", "subject_key": "variety:lua:jasmine_85", "subject_name": "Lúa Jasmine 85", "crop_name": "Lúa", "trait_name": "Năng suất", "trait_family": "nang_suat", "raw_value": "1.200-1.500 kg/rai", "unit_raw": "kg/rai", "gia_tri_max": 1500.0, "canonical_unit": "", "evidence": []},
     ]
     fmt = format_web_answer(
-        fixed_q,
+        ai_norm_q,
         "Lúa có 4 vụ/năm.",
         entities=[{"entity_key": "crop:lua:oryza_sativa", "label": "CayTrong", "ten": "Lúa", "cach_goi": []}],
         facts=[
@@ -1725,7 +1741,7 @@ def test_dual_superlative_rice_typo_fix_yield_units_and_chip_filtering() -> None
     assert all(sp["label"] not in {"Tưới tiêu", "Chiều cao cây"} for sp in fmt["key_specs"])
     assert fmt["key_specs"][0]["subject"] == "Lúa ST25"
 
-    # Kiểm tra /api/ask lọc sạch chip nhiễu (`sản xuất kem đánh răng`, `Giá xuất khẩu`) và sinh cạnh đồ thị đề xuất
+    # Kiểm tra /api/ask luôn đưa câu có dấu qua AI Local (slm_used=True), lọc sạch chip nhiễu và sinh cạnh đồ thị đề xuất
     class _RecExplorer(Neo4jExplorer):
         def find_query_entities(self, query: str, *, limit: int = 8) -> list[dict[str, Any]]:
             return [{"entity_key": "crop:lua:oryza_sativa", "label": "CayTrong", "ten": "Lúa", "cach_goi": []}]
@@ -1733,6 +1749,30 @@ def test_dual_superlative_rice_typo_fix_yield_units_and_chip_filtering() -> None
         def get_crop_varieties_by_traits(self, crop_keys: list[str], trait_families: list[str], *, limit: int = 200) -> list[dict[str, Any]]:
             return vtf
 
+    class _MockPlannerSLM:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def is_available(self) -> bool:
+            return True
+
+        def status(self) -> dict[str, Any]:
+            return {"available": True, "model_name": "mock-qwen3"}
+
+        def generate(self, system_prompt: str, user_prompt: str, **_kw: Any) -> tuple[str | None, str, float]:
+            self.calls += 1
+            if "NORMALIZE_AND_ROUTE" in system_prompt:
+                return (
+                    _json.dumps(
+                        {"normalized_query": ai_norm_q, "mode": "hybrid", "scope_tier": "broad"},
+                        ensure_ascii=False,
+                    ),
+                    "ok",
+                    40.0,
+                )
+            return None, "skip", 0.0
+
+    mock_slm = _MockPlannerSLM()
     eng = _FakeEngine(
         {
             "mode_used": "hybrid",
@@ -1757,11 +1797,14 @@ def test_dual_superlative_rice_typo_fix_yield_units_and_chip_filtering() -> None
     app = create_app(
         engine=eng,
         explorer=_RecExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"),
-        local_ai_backend=type("_Off", (), {"is_available": lambda self: False, "status": lambda self: {"available": False}})(),
+        local_ai_backend=mock_slm,
     )
     resp = TestClient(app).post("/api/ask", json={"query": raw_q})
     assert resp.status_code == 200
     body = resp.json()
+    assert mock_slm.calls >= 1
+    assert body["slm_used"] is True
+    assert body["normalized_query"] == ai_norm_q
     chip_names = {e["ten"] for e in body["entities"]}
     assert "sản xuất kem đánh răng" not in chip_names
     assert "Giá xuất khẩu" not in chip_names

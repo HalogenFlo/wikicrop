@@ -2423,78 +2423,62 @@ class WikiCropGraphRAG:
                 for s in raw_union
                 if s
             }
-            known_crops_ascii = {
-                re.sub(r"\s+", " ", WikiCropGraphRAG._fold_vi_ascii(s)).strip()
-                for s in (catalog.get("known_crop_surfaces") or ())
-                if s
-            }
             catalog["_known_all_ascii"] = known_all_ascii
-            catalog["_known_crops_ascii"] = known_crops_ascii
-        else:
-            known_crops_ascii = catalog.get("_known_crops_ascii") or set()
 
         if not known_all_ascii:
             return False
 
-        # Bắt cụm `cay/giong <ten 2-4 tu>` dừng trước động từ hỏi/bối cảnh thông thường
-        m = re.search(
-            r"\b(?:cay|giong)\s+(?:(?:cay|trong|thuoc)\s+)?"
-            r"([a-z0-9.-]+(?:\s+[a-z0-9.-]+){1,4})"
-            r"(?=\s+(?:thuong|duoc|co|nao|o|tai|la|tren|trong|ra\s+sao|the\s+nao|vao|can|nen|dat|bi|khuyen|yeu\s+cau|tien\s+hanh|dien\s+ra|duoi|gi|nhu|khi|va|de|voi|cho|theo|nhung|cac|khong)\b|[?,;.!()]|$)",
-            qa,
-        )
-        if not m:
-            return False
-        phrase = m.group(1).strip()
-        toks = phrase.split()
-        if len(toks) < 2:
-            return False
-        # Bỏ qua nếu là câu hỏi phân loại / mô tả chung
-        if toks[0] in {"ho", "bo", "chi", "loai", "nhom", "he", "thong", "phan", "nay", "do", "khac", "goc", "dai", "ngan", "an", "cong", "rau", "hoa"}:
-            return False
-        # Bỏ qua nếu là tên cây/giống đã có đủ trong KG
-        if phrase in known_all_ascii:
-            return False
-        h2 = " ".join(toks[:2])
-        h3 = " ".join(toks[:3]) if len(toks) >= 3 else ""
-        h4 = " ".join(toks[:4]) if len(toks) >= 4 else ""
-        # Các loài/giống ngoại lai đặc trưng (ưu tiên kiểm trước early-return `h3 in known_all_ascii`)
-        _compound_ood_heads = {
-            "cha la", "tao meo", "chanh day", "chanh leo", "man tam",
-            "sau rieng thai", "dau tay", "mac ca", "thanh tra", "bo booth",
-            "viet quat", "phuc bon tu", "hong xiem", "tao tau", "dua luoi",
+        # Bắt các cụm `cay/giong <ten 2-4 tu>` dừng trước hư từ/động từ ngữ pháp thông thường (100% dựa catalog KG động, không whitelist tên cây)
+        _grammar_stops = {
+            "ho", "bo", "chi", "loai", "nhom", "he", "thong", "phan", "nay", "do",
+            "khac", "goc", "dai", "ngan", "an", "cong", "rau", "hoa", "tuong", "ung",
+            "ghi", "nhan", "trong", "moi", "tot", "lon", "nho", "co", "duoc", "cua",
+            "chu", "yeu", "nhieu", "it", "cao", "thap", "sinh", "phat", "truong",
+            "cho", "mang", "lay", "tieu", "bao", "chong", "chiu", "khang", "nhiem",
+            "benh", "sau", "nam", "trai", "qua", "la", "than", "re", "canh", "hat", "cu",
+            "thuoc", "chon", "lai", "neu", "quy", "can", "nen", "phai", "de", "va", "hay",
+            "ma", "dang", "da", "se", "vua", "bi", "tai", "o", "khi", "tu", "den",
+            "mua", "vu", "gioi", "tren", "duoi", "voi", "nhu", "the", "nao", "gi",
+            "dat", "thuong", "ra", "vao", "khuyen", "tien", "dien", "theo",
+            "nhung", "cac", "khong", "truoc",
         }
-        if h2 in _compound_ood_heads:
-            if h3 in known_all_ascii and len(toks) >= 4:
+        ctx_plant_ascii = " ".join(
+            WikiCropGraphRAG._fold_vi_ascii(str(e.get("ten") or ""))
+            for e in (retrieved or {}).get("entities", [])
+            if str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"}
+        )
+        pattern = re.compile(
+            r"\b(?:cay|giong)\s+(?:cay\s+)?"
+            r"([a-z0-9.-]+(?:\s+[a-z0-9.-]+){0,4}?)"
+            r"(?=\s+(?:thuong|duoc|co|nao|o|tai|tren|trong|ra|the|vao|can|nen|dat|bi|khuyen|yeu|tien|dien|duoi|gi|nhu|khi|va|de|voi|cho|theo|nhung|cac|khong|sau|truoc|vu|mua|cua|hay|ma|ghi|tuong|neu|quy|du|den|tu|moi|da|dang|se|do)\b|\s+la\s+(?:gi|nao|bao|nhung|cac|mot|loai|cay|giong|nhu|o|tai|do)\b|[?,;.!()\"”]|$)"
+        )
+        for m in pattern.finditer(qa):
+            phrase = m.group(1).strip()
+            toks = phrase.split()
+            if len(toks) < 2:
+                continue
+            if toks[0] in _grammar_stops or toks[0] in {"cay", "giong"}:
+                continue
+            if any(ch.isdigit() for ch in phrase):
+                continue
+            # Bỏ qua nếu đứng ngay sau `nhom`/`loai`/`he thong`/`phan` (đang nói chung về nhóm cây)
+            if m.start() > 0 and re.search(r"\b(?:nhom|loai|he\s+thong|phan)\s+$", qa[: m.start()]):
+                continue
+            # Bỏ qua tên cây/giống đã có đủ trong catalog KG động hoặc trong thực thể truy xuất
+            if phrase in known_all_ascii or (ctx_plant_ascii and re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", ctx_plant_ascii)):
+                continue
+            h2 = " ".join(toks[:2])
+            h3 = " ".join(toks[:3]) if len(toks) >= 3 else ""
+            h4 = " ".join(toks[:4]) if len(toks) >= 4 else ""
+            if h4 and h4 in known_all_ascii:
+                continue
+            # 1) Biến thể mở rộng nằm ngoài KG (vd `man tam hoa bac ha` khi KG chỉ có `man tam hoa`)
+            if h3 and h3 in known_all_ascii and len(toks) >= 4:
                 return True
-            if h2 not in known_all_ascii and h3 not in known_all_ascii:
-                return True
-        if h4 and h4 in known_all_ascii:
-            return False
-        if h3 and h3 in known_all_ascii:
-            return False
-        if h2 in known_all_ascii:
-            return False
-        if toks[0] not in known_crops_ascii:
-            # Tránh dương tính giả với cụm động từ/đặc tính như `cay cao`, `cay sinh truong`
-            _non_crop_starts = {
-                "cao", "thap", "to", "nho", "sinh", "phat", "truong", "cho", "mang", "lay",
-                "tieu", "bao", "chong", "chiu", "khang", "nhiem", "benh", "sau", "nam",
-                "trai", "qua", "la", "than", "re", "hoa", "canh", "hat", "cu", "dau",
-                "lua", "ngo", "lac", "khoai", "buoi", "cam", "xoai", "mit", "dua", "chuoi", "mia",
-            }
-            if (
-                toks[0] not in _non_crop_starts
-                and not any(t.isdigit() for t in toks)
-                and not re.search(
-                    rf"(?<!\w){re.escape(h2)}(?!\w)",
-                    " ".join(
-                        WikiCropGraphRAG._fold_vi_ascii(str(e.get("ten") or ""))
-                        for e in (retrieved or {}).get("entities", [])
-                        if str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"}
-                    ),
-                )
-            ):
+            h2_in_ctx = bool(ctx_plant_ascii and re.search(rf"(?<!\w){re.escape(h2)}(?!\w)", ctx_plant_ascii))
+            h2_is_known_prefix = h2 in known_all_ascii or any(s.startswith(f"{h2} ") for s in known_all_ascii)
+            # 2) Cụm 2 từ đầu không thuộc catalog KG động lẫn thực thể truy xuất
+            if not h2_is_known_prefix and not h2_in_ctx:
                 return True
         return False
 
