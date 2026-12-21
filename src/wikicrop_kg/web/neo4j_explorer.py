@@ -351,8 +351,9 @@ class Neo4jExplorer:
                 try:
                     ft_rows = sess.run(
                         """
-                        CALL db.index.fulltext.queryNodes('wikicrop_vietnamese_ft', $search_text)
-                        YIELD node AS n, score
+                        MATCH (n)
+                        SEARCH n IN (FULLTEXT INDEX wikicrop_vietnamese_ft FOR $search_text LIMIT $limit)
+                        SCORE AS score
                         WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
                           AND coalesce(n.taxon_key, '') <> 'taxon:plantae'
                         RETURN labels(n) AS nhan,
@@ -711,8 +712,9 @@ class Neo4jExplorer:
                     try:
                         ft_rows = sess.run(
                             """
-                            CALL db.index.fulltext.queryNodes('wikicrop_vietnamese_ft', $search_text)
-                            YIELD node AS n, score
+                            MATCH (n)
+                            SEARCH n IN (FULLTEXT INDEX wikicrop_vietnamese_ft FOR $search_text LIMIT $limit)
+                            SCORE AS score
                             WHERE (n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:HoatChatDuongChat OR n:SanPhamVatTu)
                               AND coalesce(n.taxon_key, '') <> 'taxon:plantae'
                             RETURN labels(n) AS nhan,

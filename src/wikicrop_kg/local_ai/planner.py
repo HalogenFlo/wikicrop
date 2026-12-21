@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import unicodedata
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -420,8 +422,71 @@ def _parse_planner_json(raw_text: str) -> tuple[str, str, str, int | None] | Non
     return nq, mode, tier, _parse_optional_top_k(obj.get("top_k"))
 
 
+_VI_DIACRITIC_RE = re.compile(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", re.IGNORECASE)
+
+
+def _restore_dropped_accents(source_text: str, slm_text: str) -> str:
+    """Restore Vietnamese diacritics from `source_text` ONLY when the SLM actually dropped an accented occurrence (count-conservation invariant: prevents corrupting 'trong' when 'trồng' already appears in the same sentence)."""
+    src = (source_text or "").strip()
+    out = (slm_text or "").strip()
+    if not src or not out:
+        return out
+    src_words = re.findall(r"[A-Za-zÀ-ỹĐđ]+", src)
+    out_words = re.findall(r"[A-Za-zÀ-ỹĐđ]+", out)
+
+    by_plain_forms: dict[str, set[str]] = {}
+    src_accented_counts: dict[str, int] = {}
+    for w in src_words:
+        if len(w) < 2 or not _VI_DIACRITIC_RE.search(w):
+            continue
+        wl = w.lower()
+        plain = _strip_vi_accents_plain(wl).lower()
+        by_plain_forms.setdefault(plain, set()).add(wl)
+        src_accented_counts[wl] = src_accented_counts.get(wl, 0) + 1
+
+    out_accented_counts: dict[str, int] = {}
+    for w in out_words:
+        if len(w) < 2 or not _VI_DIACRITIC_RE.search(w):
+            continue
+        wl = w.lower()
+        out_accented_counts[wl] = out_accented_counts.get(wl, 0) + 1
+
+    # Only restore forms with a strict deficit (e.g. 'xì': src=1, out=0 -> deficit 1; 'trồng': src=1, out=1 -> deficit 0!)
+    deficit: dict[str, tuple[str, int]] = {}
+    for plain, forms in by_plain_forms.items():
+        if len(forms) != 1:
+            continue
+        acc = next(iter(forms))
+        missing = src_accented_counts.get(acc, 0) - out_accented_counts.get(acc, 0)
+        if missing > 0:
+            deficit[plain] = (acc, missing)
+
+    if not deficit:
+        return out
+
+    def _fix_tok(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        if len(tok) < 2 or _VI_DIACRITIC_RE.search(tok):
+            return tok
+        plain = _strip_vi_accents_plain(tok).lower()
+        entry = deficit.get(plain)
+        if entry is None:
+            return tok
+        accented, rem = entry
+        if rem <= 0 or accented == tok.lower():
+            return tok
+        deficit[plain] = (accented, rem - 1)
+        if tok[0].isupper():
+            return accented[:1].upper() + accented[1:]
+        return accented
+
+    return re.sub(r"[A-Za-zÀ-ỹĐđ]+", _fix_tok, out)
+
+
 class LocalQueryPlanner:
     """Điều phối chuẩn hóa câu hỏi & tự chọn chế độ/phạm vi qua SLM GGUF hoặc fallback tất định."""
+
+    CACHE_MAX_SIZE = 256
 
     def __init__(
         self,
@@ -430,6 +495,8 @@ class LocalQueryPlanner:
     ) -> None:
         self.backend = backend
         self._entity_accent_map = entity_accent_map
+        self._cache: OrderedDict[str, PlannedRoute] = OrderedDict()
+        self._cache_lock = threading.Lock()
 
     def plan(self, query: str) -> PlannedRoute:
         from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
@@ -454,10 +521,27 @@ class LocalQueryPlanner:
                 fallback_reason=reason,
             )
 
+        cache_key = (pre_norm or orig).strip().lower()
+        with self._cache_lock:
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                self._cache.move_to_end(cache_key)
+                return PlannedRoute(
+                    original_query=orig,
+                    normalized_query=cached.normalized_query,
+                    mode=cached.mode,
+                    scope_tier=cached.scope_tier,
+                    top_k=cached.top_k,
+                    max_excerpts=cached.max_excerpts,
+                    used_slm=cached.used_slm,
+                    fallback_reason="",
+                    latency_ms=0.0,
+                )
+
         raw, status, latency_ms = self.backend.generate(
             SYSTEM_NORMALIZE_AND_ROUTE,
             pre_norm or orig,
-            max_tokens=192,
+            max_tokens=128,
             temperature=0.0,
             json_mode=True,
         )
@@ -503,8 +587,9 @@ class LocalQueryPlanner:
                 latency_ms=latency_ms,
             )
 
-        # Khôi phục tên thực thể KG động (từ catalog entities.jsonl) tại chỗ trước, rồi Anchor-Union cho số/mã/ngoặc kép
-        restored_q = restore_kg_entities_from_raw(pre_norm or orig, norm_q_raw, self._entity_accent_map)
+        # Khôi phục tên thực thể KG động (từ catalog entities.jsonl) tại chỗ trước, rồi giữ dấu gốc & Anchor-Union cho số/mã/ngoặc kép
+        accent_kept_q = _restore_dropped_accents(pre_norm or orig, norm_q_raw)
+        restored_q = restore_kg_entities_from_raw(pre_norm or orig, accent_kept_q, self._entity_accent_map)
         safe_norm_q = preserve_query_anchors(orig, restored_q)
         # Bảo toàn cụm tiếng Việt đã giải mã chắc chắn (vd 'đạo ôn', 'bị cấm') nếu SLM làm rơi
         for must_term in ("đạo ôn", "bị cấm", "bạc lá", "hoạt chất"):
@@ -526,7 +611,7 @@ class LocalQueryPlanner:
             if eff_mode == "global" and top_k < 16:
                 top_k, max_excerpts = SCOPE_TIER_BUDGET["broad"]
 
-        return PlannedRoute(
+        route_out = PlannedRoute(
             original_query=orig,
             normalized_query=safe_norm_q,
             mode=eff_mode,
@@ -537,3 +622,9 @@ class LocalQueryPlanner:
             fallback_reason="",
             latency_ms=latency_ms,
         )
+        with self._cache_lock:
+            self._cache[cache_key] = route_out
+            self._cache.move_to_end(cache_key)
+            while len(self._cache) > self.CACHE_MAX_SIZE:
+                self._cache.popitem(last=False)
+        return route_out

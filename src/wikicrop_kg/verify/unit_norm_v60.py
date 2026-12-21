@@ -20,11 +20,19 @@ _YIELD_ATTR_RE = re.compile(r"(?:năng\s*suất|sản\s*lượng)", re.IGNORECAS
 _PH_ATTR_RE = re.compile(r"\bph\b", re.IGNORECASE)
 _TEMP_ATTR_RE = re.compile(r"(?:nhiệt\s*độ|\bnhiệt\b)", re.IGNORECASE)
 
-# Explicit OCR degree artifacts (does NOT match normal 20°C / 30°C / 22-30°C)
+# Explicit OCR degree artifacts (does NOT match normal 0 °C / 20°C / 22-30°C / 23-29o C)
 _OCR_ZERO_C_RE = re.compile(
-    r"(?:(?<!\d)0\s*[°ºoO]?\s*C\b|\b\d+\s*[0oO]\s*C\b)",
+    r"(?:(?<!\d)0\s*C\b|\b\d+0\s*C\b)",
 )
-_OCR_LETTER_OC_UNIT_RE = re.compile(r"^(?:0\s*c|o\s*c)$", re.IGNORECASE)
+_OCR_LETTER_OC_UNIT_RE = re.compile(r"^(?:0\s*c)$", re.IGNORECASE)
+_NON_BIO_HEAT_ATTR_RE = re.compile(
+    r"(?:làm\s*giảm\s*chất\s*độc|chế\s*biến|sấy|rang|nấu|đun|chiên|hấp|luộc|khử\s*trùng|tiệt\s*trùng|nướng|phá\s*hủy)",
+    re.IGNORECASE,
+)
+_DIMLESS_PCT_RE = re.compile(r"(?:tỷ\s*lệ|hàm\s*lượng|phần\s*trăm)", re.IGNORECASE)
+_DIMLESS_DEG_RE = re.compile(r"(?:vĩ\s*tuyến|kinh\s*tuyến|\bgóc\b)", re.IGNORECASE)
+_DIMLESS_RATIO_RE = re.compile(r"(?:hệ\s*số|tỷ\s*số|chỉ\s*số)", re.IGNORECASE)
+_DIMLESS_SCORE_RE = re.compile(r"(?:điểm|cấp|mức|bậc|mẫu\s*hoa)", re.IGNORECASE)
 
 _NON_TEMP_UNIT_LOWER = frozenset({
     "ngày", "tuần", "tháng", "năm", "giờ", "phút",
@@ -83,6 +91,10 @@ _SIMPLE_UNIT_MAP: dict[str, tuple[str, float]] = {
     "phần nghìn": ("‰", 1.0),
     "ph": ("pH", 1.0),
     "°c": ("°C", 1.0),
+    "ºc": ("°C", 1.0),
+    "º c": ("°C", 1.0),
+    "oc": ("°C", 1.0),
+    "o c": ("°C", 1.0),
     "độ c": ("°C", 1.0),
     "c": ("°C", 1.0),
     "kcal/100g": ("kcal/100g", 1.0),
@@ -122,12 +134,18 @@ def _detect_temp_ocr_suspect(
     is_temp = canonical_unit == "°C" or bool(_TEMP_ATTR_RE.search(attr)) or bool(_OCR_LETTER_OC_UNIT_RE.match(unit_low))
     if not is_temp:
         return False
+    if _OCR_LETTER_OC_UNIT_RE.match(unit_low):
+        return True
+    has_real_degree = ("°" in unit_low) or ("º" in unit_low) or ("°" in raw_value) or ("º" in raw_value)
+    if _NON_BIO_HEAT_ATTR_RE.search(attr) and has_real_degree:
+        return False
     if vmax is not None and (vmax >= 100.0 or vmax <= -20.0):
         return True
     if vmin is not None and (vmin >= 100.0 or vmin <= -20.0):
         return True
-    if _OCR_LETTER_OC_UNIT_RE.match(unit_low):
-        return True
+    # Only flag genuine missing-degree artifacts (e.g. '130 C', '220 C', '-50C', '0 C'); never flag '0 °C' or '23-29o C'
+    if has_real_degree:
+        return False
     combined = f"{raw_value} {unit_low}"
     return bool(_OCR_ZERO_C_RE.search(combined))
 
@@ -241,7 +259,7 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         out["ocr_temp_suspect"] = _detect_temp_ocr_suspect(attr, raw_value, unit_low, canon_u, vmin, vmax)
         return out
 
-    # 10. OCR temperature unit literal ('0c' / 'oc')
+    # 10. OCR temperature unit literal ('0c' / '0 c')
     if _OCR_LETTER_OC_UNIT_RE.match(unit_low):
         out["canonical_unit"] = "°C"
         out["canonical_value_min"] = vmin
@@ -250,9 +268,28 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         out["ocr_temp_suspect"] = True
         return out
 
+    # 11. Dimensionless numeric observations (preserve raw_value/unit_raw untouched, F-79)
+    if not unit_clean:
+        val_ref = vmax if vmax is not None else vmin
+        if _DIMLESS_PCT_RE.search(attr) and val_ref is not None and 0.0 <= val_ref <= 100.0:
+            canon_dim = "%"
+        elif _DIMLESS_DEG_RE.search(attr):
+            canon_dim = "°"
+        elif _DIMLESS_RATIO_RE.search(attr):
+            canon_dim = "ratio"
+        elif _DIMLESS_SCORE_RE.search(attr):
+            canon_dim = "score"
+        else:
+            canon_dim = "count"
+        out["canonical_unit"] = canon_dim
+        out["canonical_value_min"] = vmin
+        out["canonical_value_max"] = vmax
+        out["unit_conversion_status"] = "canonical"
+        return out
+
     out["canonical_unit"] = unit_clean
     out["canonical_value_min"] = vmin
     out["canonical_value_max"] = vmax
-    out["unit_conversion_status"] = "canonical" if unit_clean else "unconverted"
+    out["unit_conversion_status"] = "canonical"
     out["ocr_temp_suspect"] = _detect_temp_ocr_suspect(attr, raw_value, unit_low, unit_clean, vmin, vmax)
     return out

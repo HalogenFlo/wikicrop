@@ -1177,9 +1177,9 @@ def create_app(
             )
         excerpts = filter_excerpts_by_plant_scope(effective_query, excerpts, entities, relationships)
 
-        # Lọc bỏ dòng thông số/dữ kiện lạc đề trong bảng `key_specs` bằng AI Local (chỉ chạy khi > 4 dòng để giảm độ trễ CPU)
+        # Lọc bỏ dòng thông số/dữ kiện lạc đề trong bảng `key_specs` bằng AI Local (chỉ chạy khi > 8 dòng để giảm độ trễ CPU)
         filtered_key_specs = list(formatted_web["key_specs"])
-        if ga_ctx is None and use_ai and len(filtered_key_specs) > 4 and slm_rewriter.backend is not None and slm_rewriter.backend.is_available():
+        if ga_ctx is None and use_ai and len(filtered_key_specs) > 8 and slm_rewriter.backend is not None and slm_rewriter.backend.is_available():
             spec_clauses = [
                 f"{sp.get('subject', '')}: {sp.get('label', '')} {sp.get('value', '')}".strip()
                 for sp in filtered_key_specs

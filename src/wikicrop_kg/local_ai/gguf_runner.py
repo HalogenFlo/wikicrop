@@ -180,7 +180,7 @@ class LocalGGUFRunner:
         self.expected_sha256 = (
             settings.local_ai_sha256 if expected_sha256 is None else expected_sha256
         ).strip().lower()
-        self.n_threads = max(1, min(4, int(n_threads if n_threads is not None else settings.local_ai_threads)))
+        self.n_threads = max(1, min(8, int(n_threads if n_threads is not None else settings.local_ai_threads)))
         self.n_ctx = max(512, int(n_ctx if n_ctx is not None else settings.local_ai_ctx))
         self.timeout_s = float(timeout_s if timeout_s is not None else settings.local_ai_timeout_s)
         self.family = detect_model_family(self.model_path, family or settings.local_ai_family)
@@ -249,6 +249,10 @@ class LocalGGUFRunner:
             str(port),
             "-c",
             str(self.n_ctx),
+            "-b",
+            "512",
+            "-ub",
+            "256",
             "-t",
             str(eff_threads),
             "-np",
@@ -447,6 +451,7 @@ class LocalGGUFRunner:
             "temperature": 0.0 if json_mode else float(temperature),
             "top_p": 0.9,
             "repeat_penalty": 1.05,
+            "cache_prompt": True,
             "stop": stop_tokens,
             "stream": False,
         }

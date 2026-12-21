@@ -484,3 +484,101 @@ def test_v62_paraquat_direct_hub_priority_ood_and_title_anchoring() -> None:
     assert eng.ask("Giống Sắn KM140 đạt hàm lượng tinh bột bao nhiêu %?", top_k=3)["refused"] is True
     assert eng.ask("Giống Thanh long ruột đỏ Long Định 1 cần chong đèn bao nhiêu đêm?", top_k=3)["refused"] is True
     assert eng.ask("Tỉ lệ bao nhiêu trái non cần tỉa bỏ cho giống Sắn KM94 trong mỗi vụ?", top_k=3)["refused"] is True
+
+
+def test_v64_ood_homograph_guard_active_hub_global_5hop_and_local_ai_speed() -> None:
+    import json as _json
+
+    from wikicrop_kg.local_ai.planner import LocalQueryPlanner, _restore_dropped_accents
+    from wikicrop_kg.local_ai.rewriter import ShortSummaryPolisher
+    from wikicrop_kg.retrieval.engine import UnifiedRetrievalEngine
+
+    # 1. Retrieval: accented multi-word homograph guard, 'nguồn gốc' mask, 3 OOD fixes, active hub, 5-hop global
+    entities = [
+        {"entity_key": "caytrong:bac_ha", "sub_label": "CayTrong", "ten": "Bạc hà", "aliases": []},
+        {"entity_key": "giongcay:hung_lui", "sub_label": "GiongCay", "ten": "Húng lủi", "aliases": ["Bạc hà"]},
+        {"entity_key": "giongcay:man_tam_hoa", "sub_label": "GiongCay", "ten": "Mận Tam Hoa", "aliases": []},
+        {"entity_key": "bophancay:goc", "sub_label": "BoPhanCay", "ten": "gốc", "aliases": []},
+        {"entity_key": "giaidoansinhtruong:ra_hoa", "sub_label": "GiaiDoanSinhTruong", "ten": "Giai đoạn ra hoa", "aliases": ["ra hoa"]},
+        {"entity_key": "hoatchat:fipronil", "sub_label": "HoatChatDuongChat", "ten": "Fipronil", "aliases": []},
+        {"entity_key": "hoatchat:paraquat", "sub_label": "HoatChatDuongChat", "ten": "Paraquat", "aliases": []},
+        {"entity_key": "saubenh:co_dai", "sub_label": "SauBenh", "ten": "cỏ dại", "aliases": []},
+        {"entity_key": "taxon:poaceae", "sub_label": "PhanLoaiSinhHoc", "ten": "Poaceae", "aliases": []},
+        {"entity_key": "taxon:oryza", "sub_label": "PhanLoaiSinhHoc", "ten": "Oryza", "aliases": []},
+        {"entity_key": "taxon:oryza_sativa", "sub_label": "PhanLoaiSinhHoc", "ten": "Oryza sativa", "aliases": []},
+        {"entity_key": "caytrong:ngo", "sub_label": "CayTrong", "ten": "Ngô", "aliases": ["bắp"]},
+        {"entity_key": "caytrong:lua", "sub_label": "CayTrong", "ten": "Lúa", "aliases": []},
+        {"entity_key": "giongcay:lua_st25", "sub_label": "GiongCay", "ten": "Lúa ST25", "aliases": ["ST25"]},
+    ]
+    rels = [
+        {"rel_type": "THUOC_PHAN_LOAI", "src_key": "taxon:oryza", "dst_key": "taxon:poaceae", "quote": "Oryza thuộc Poaceae", "unit_id": "u:10:0000"},
+        {"rel_type": "THUOC_PHAN_LOAI", "src_key": "taxon:oryza_sativa", "dst_key": "taxon:oryza", "quote": "Oryza sativa thuộc Oryza", "unit_id": "u:10:0000"},
+        {"rel_type": "THUOC_PHAN_LOAI", "src_key": "caytrong:lua", "dst_key": "taxon:oryza_sativa", "quote": "Lúa thuộc Oryza sativa", "unit_id": "u:10:0000"},
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:lua", "dst_key": "giongcay:lua_st25", "quote": "Lúa gồm ST25", "unit_id": "u:11:0000"},
+    ]
+    units = [
+        {"unit_id": "u:10:0000", "page_id": 10, "heading_path": "Lúa", "clean_text": "Lúa (Oryza sativa) thuộc họ Poaceae."},
+        {"unit_id": "u:11:0000", "page_id": 11, "heading_path": "Lúa ST25", "clean_text": "Lúa ST25 đạt năng suất 7,5 tấn/ha."},
+        {"unit_id": "u:20:0000", "page_id": 20, "heading_path": "Ngô (bắp)", "clean_text": "Ngô (Zea mays) là cây lương thực."},
+        {"unit_id": "u:30:0000", "page_id": 30, "heading_path": "Mận Tam Hoa", "clean_text": "Mận Tam Hoa là giống cây ăn quả."},
+    ]
+    eng = UnifiedRetrievalEngine(entities=entities, relationships=rels, facts=[], text_units=units, communities=[], use_dense=False)
+
+    # Accented homograph guard: 'Bắc Hà' must NOT link 'Bạc hà' or 'Húng lủi'
+    linked_mth = {e["entity_key"] for e in eng.link_entities("Giống Mận tam hoa Bắc Hà thường ra hoa vào tháng mấy?")}
+    assert "caytrong:bac_ha" not in linked_mth
+    assert "giongcay:hung_lui" not in linked_mth
+    assert "bophancay:goc" not in {e["entity_key"] for e in eng.link_entities("Giống Hồ tiêu Vĩnh Linh có nguồn gốc từ đâu?")}
+
+    # All 3 previously missed true_ood queries now refused
+    assert eng.ask("Giống Mận tam hoa Bắc Hà thường ra hoa vào tháng mấy và kỹ thuật tỉa quả non tiến hành ra sao?", top_k=5)["refused"] is True
+    assert eng.ask("Giống Thanh long ruột đỏ Long Định 1 cần chong đèn bao nhiêu đêm để ra hoa nghịch vụ?", top_k=5)["refused"] is True
+    assert eng.ask("Giống Hồ tiêu Vĩnh Linh có nguồn gốc từ địa phương nào và thích hợp với đất có độ pH bao nhiêu?", top_k=5)["refused"] is True
+
+    # Pure active-ingredient queries anchor to the active ingredient
+    assert eng.ask("hoạt chất Fipronil có trong thuốc nào và có bị cấm không", top_k=5)["primary_entity_key"] == "hoatchat:fipronil"
+    assert eng.ask("dùng Paraquat phòng trừ cỏ dại như thế nào", top_k=5)["primary_entity_key"] == "hoatchat:paraquat"
+
+    # Global 5-hop taxonomy reaches Lúa + Lúa ST25; relaxed quoted "ngô bắp" reaches Ngô (bắp)
+    gl_poa = eng.ask('Tổng hợp các loài và giống thuộc họ thực vật "Poaceae": tên loài và chỉ tiêu?', top_k=5)
+    assert "u:10:0000" in {u["unit_id"] for u in gl_poa["source_excerpts"]}
+    gl_ngo = eng.ask('Tổng hợp bức tranh đa trang về cây "ngô bắp": các giống tiêu biểu?', top_k=5)
+    assert "u:20:0000" in {u["unit_id"] for u in gl_ngo["source_excerpts"]}
+
+    # 2. Local AI accent restoration, LRU caching & zero formulaic "Ngoài ra,"
+    assert _restore_dropped_accents("Bệnh nứt thân xì mủ trên sầu riêng", "Bệnh nứt thân xi mủ trên sầu riêng") == "Bệnh nứt thân xì mủ trên sầu riêng"
+    assert _restore_dropped_accents("Tổng quan các nhóm cây trồng chính trong WikiCrop-KG", "Tổng quan các nhóm cây trồng chính trong WikiCrop-KG") == "Tổng quan các nhóm cây trồng chính trong WikiCrop-KG"
+    # Regression: 'rừng' before 'cây' & 'thuộc họ thực vật' must NOT bypass OOD gate
+    assert eng.ask("Điều kiện độ cao và tán rừng thích hợp để phát triển cây Sâm Ngọc Linh là bao nhiêu mét?", top_k=5)["refused"] is True
+    assert eng.ask("Cây Bạch đậu khấu thuộc họ thực vật nào và thích hợp với chế độ che bóng bao nhiêu phần trăm?", top_k=5)["refused"] is True
+
+    class _CountingSLM:
+        model_name = "mock"
+        def __init__(self) -> None:
+            self.calls = 0
+        def is_available(self) -> bool:
+            return True
+        def status(self) -> dict:
+            return {"available": True}
+        def generate(self, system_prompt: str, user_prompt: str, **_kw: object) -> tuple[str | None, str, float]:
+            self.calls += 1
+            if "NORMALIZE_AND_ROUTE" in system_prompt:
+                return _json.dumps({"normalized_query": "Bệnh nứt thân xi mủ trên sầu riêng xử lý sao?", "mode": "hybrid", "scope_tier": "balanced", "top_k": 12}, ensure_ascii=False), "ok", 5.0
+            return "Lúa ST25 đạt năng suất 7-8 tấn/ha. Ngoài ra, giống này chịu mặn đến 4‰.", "ok", 5.0
+
+    mock_b = _CountingSLM()
+    planner = LocalQueryPlanner(mock_b)
+    r1 = planner.plan("bệnh nứt thân xì mủ trên sầu rieg xử lí sao")
+    r2 = planner.plan("bệnh nứt thân xì mủ trên sầu rieg xử lí sao")
+    assert "xì mủ" in r1.normalized_query
+    assert mock_b.calls == 1
+    assert r2.normalized_query == r1.normalized_query
+
+    pol = ShortSummaryPolisher(mock_b)
+    p1 = pol.polish("Lúa ST25?", ["Lúa ST25 đạt năng suất 7-8 tấn/ha", "Giống này chịu mặn đến 4‰"])
+    p2 = pol.polish("Lúa ST25?", ["Lúa ST25 đạt năng suất 7-8 tấn/ha", "Giống này chịu mặn đến 4‰"])
+    assert p1.accepted is True
+    assert "Ngoài ra," not in p1.text
+    assert "7-8 tấn/ha" in p1.text and "4‰" in p1.text
+    assert mock_b.calls == 2
+    assert p2.text == p1.text

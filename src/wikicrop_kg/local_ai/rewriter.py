@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -20,7 +22,7 @@ SYSTEM_POLISH_SHORT_SUMMARY = (
     "TUYỆT ĐỐI KHÔNG được sửa đổi, thêm, bớt hay suy diễn bất kỳ nội dung nào:\n"
     "- Giữ nguyên 100% mọi con số, khoảng số, số thập phân (vd 6,5 - 7,0), mã giống/mã thuốc và đơn vị (tấn/ha, kg/ha, ‰, %, °C, sào, công...).\n"
     "- Giữ nguyên nghĩa phủ định và phân cực (không, chưa, tránh, nhiễm, kháng, nhạy cảm, chịu được).\n"
-    "- Nối ý tự nhiên, tránh lặp mở đầu câu bằng 'Ngoài ra,' (ưu tiên nối trực tiếp hoặc luân phiên 'Đồng thời,', 'Bên cạnh đó,').\n"
+    "- Nối ý tự nhiên trực tiếp giữa các câu; TUYỆT ĐỐI KHÔNG dùng cụm mở đầu 'Ngoài ra,' (có thể dùng câu nối thẳng hoặc 'Đồng thời,', 'Bên cạnh đó,' khi thật sự cần).\n"
     "- KHÔNG thêm lời mở đầu, KHÔNG đếm số ý (không viết 'có 3 ý chính'), KHÔNG bịa cảnh báo hay nội dung ngoài bằng chứng."
 )
 
@@ -664,8 +666,9 @@ def _polish_vn_punctuation_and_connectors(
     text: str,
     *,
     required_entities: list[str] | None = None,
+    drop_first_ngoai_ra: bool = False,
 ) -> str:
-    """Sửa lỗi viết hoa sau liên từ ('Ngoài ra, Liều lượng...') & giảm lặp 'Ngoài ra,' mà giữ nguyên số/thực thể."""
+    """Sửa lỗi viết hoa sau liên từ ('Ngoài ra, Liều lượng...') & giảm/loại lặp 'Ngoài ra,' mà giữ nguyên số/thực thể."""
     s = (text or "").strip()
     if not s:
         return ""
@@ -675,6 +678,23 @@ def _polish_vn_punctuation_and_connectors(
             if tok and tok[0].isupper():
                 protected_first_words.add(tok)
 
+    # Rotate formulaic "Ngoài ra, " deterministically to natural connectors
+    seen_cnt = 0
+    alt_conns = ("Đồng thời, ", "Bên cạnh đó, ")
+
+    def _dedup_ngoai_ra(m: re.Match[str]) -> str:
+        nonlocal seen_cnt
+        seen_cnt += 1
+        if seen_cnt == 1 and not drop_first_ngoai_ra:
+            return m.group(0)
+        idx_pick = (sum(ord(c) for c in s[:24]) + seen_cnt) % (len(alt_conns) + (1 if drop_first_ngoai_ra else 0))
+        if drop_first_ngoai_ra and idx_pick == len(alt_conns):
+            # Direct sentence start (next character will be re-capitalized below)
+            return ""
+        return alt_conns[idx_pick % len(alt_conns)]
+
+    s = _REPEATED_NGOAI_RA_RE.sub(_dedup_ngoai_ra, s)
+
     def _lower_after_connector(m: re.Match[str]) -> str:
         conn, first_ch, rest = m.group(1), m.group(2), m.group(3)
         full_word = f"{first_ch}{rest}"
@@ -683,18 +703,14 @@ def _polish_vn_punctuation_and_connectors(
         return f"{conn}, {first_ch.lower()}{rest}"
 
     s = _CONNECTOR_CAP_RE.sub(_lower_after_connector, s)
-    # Vary repeated "Ngoài ra," beyond the first occurrence
-    seen_cnt = 0
-    alt_conns = ("Đồng thời, ", "Bên cạnh đó, ")
-
-    def _dedup_ngoai_ra(m: re.Match[str]) -> str:
-        nonlocal seen_cnt
-        seen_cnt += 1
-        if seen_cnt == 1:
-            return m.group(0)
-        return alt_conns[(seen_cnt - 2) % len(alt_conns)]
-
-    return _REPEATED_NGOAI_RA_RE.sub(_dedup_ngoai_ra, s)
+    # Capitalize sentence start after a dropped "Ngoài ra, "
+    if drop_first_ngoai_ra:
+        s = re.sub(
+            r"(^|[.!?]\s+)([a-zà-ỹđ])",
+            lambda m: f"{m.group(1)}{m.group(2).upper()}",
+            s,
+        )
+    return s
 
 
 class ShortSummaryPolisher:
@@ -702,9 +718,12 @@ class ShortSummaryPolisher:
 
     MAX_BULLETS = 8
     MAX_SOURCE_CHARS = 900
+    CACHE_MAX_SIZE = 256
 
     def __init__(self, backend: LocalSLMBackend | None = None) -> None:
         self.backend = backend
+        self._cache: OrderedDict[str, RewriteResult] = OrderedDict()
+        self._cache_lock = threading.Lock()
 
     @staticmethod
     def _unpack_backend_output(result: Any) -> tuple[str | None, str, float]:
@@ -780,9 +799,22 @@ class ShortSummaryPolisher:
                 fallback_reason="source_too_long",
             )
 
+        cache_key = f"{(query or '').strip().lower()}||{deterministic_body}||{'|'.join(warnings)}"
+        with self._cache_lock:
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                self._cache.move_to_end(cache_key)
+                return RewriteResult(
+                    text=cached.text,
+                    used_slm=cached.used_slm,
+                    accepted=cached.accepted,
+                    fallback_reason="",
+                    latency_ms=0.0,
+                )
+
         bullet_block = "\n".join(f"- {b}" for b in verbalized_bullets)
         user_prompt = f"Câu hỏi: {(query or '').strip()}\nBằng chứng:\n{bullet_block}"
-        est_tokens = max(96, min(280, int(len(deterministic_body) * 0.75) + 48))
+        est_tokens = max(72, min(220, int(len(deterministic_body) * 0.65) + 32))
 
         try:
             raw_ret = self.backend.generate(
@@ -820,7 +852,11 @@ class ShortSummaryPolisher:
                 latency_ms=lat_ms,
             )
 
-        cand = _polish_vn_punctuation_and_connectors(cand, required_entities=required_entities)
+        cand = _polish_vn_punctuation_and_connectors(
+            cand,
+            required_entities=required_entities,
+            drop_first_ngoai_ra=True,
+        )
 
         chk = verify_rewrite_fidelity(
             deterministic_body,
@@ -851,10 +887,16 @@ class ShortSummaryPolisher:
             )
 
         final_body = cand if cand.endswith((".", "!", "?")) else f"{cand}."
-        return RewriteResult(
+        res_out = RewriteResult(
             text=_rejoin_with_warnings(final_body, warnings),
             used_slm=True,
             accepted=True,
             fallback_reason="",
             latency_ms=lat_ms,
         )
+        with self._cache_lock:
+            self._cache[cache_key] = res_out
+            self._cache.move_to_end(cache_key)
+            while len(self._cache) > self.CACHE_MAX_SIZE:
+                self._cache.popitem(last=False)
+        return res_out

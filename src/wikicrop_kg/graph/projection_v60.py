@@ -306,13 +306,16 @@ def materialize_binary_edges_v60(
                         _emit("DAC_TRI_CHO", act, pest, a_lbl, p_lbl, prov, fact_id, "nary_projection_v60")
                 if subject_key and a_lbl in {"HoatChatDuongChat", "SanPhamVatTu"}:
                     _emit("SU_DUNG_VAT_TU", subject_key, act, subject_label, a_lbl, prov, fact_id, "nary_projection_v60")
+            # Only project CHUA_HOAT_CHAT when unambiguous (1 product x 1 active); never Cartesian-multiply multi-product alternatives!
+            single_pair = len(prods) == 1 and len(acts) == 1
             for prod in prods:
                 pr_lbl = label_by_key.get(prod, "SanPhamVatTu")
                 for pest in pests:
                     p_lbl = label_by_key.get(pest, "SauBenh")
                     if pr_lbl in {"HoatChatDuongChat", "SanPhamVatTu"} and p_lbl == "SauBenh":
                         _emit("DAC_TRI_CHO", prod, pest, pr_lbl, p_lbl, prov, fact_id, "nary_projection_v60")
-                for act in acts:
+                if single_pair:
+                    act = acts[0]
                     a_lbl = label_by_key.get(act, "HoatChatDuongChat")
                     if pr_lbl == "SanPhamVatTu" and a_lbl == "HoatChatDuongChat":
                         _emit("CHUA_HOAT_CHAT", prod, act, pr_lbl, a_lbl, prov, fact_id, "nary_projection_v60")

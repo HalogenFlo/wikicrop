@@ -67,9 +67,10 @@ ORDER BY score DESC
 
 # 5. Tìm cây trồng hoặc giống cây theo BẤT KỲ tên gọi / tên vùng miền nào (qua Fulltext + mảng cach_goi)
 QUERY_FIND_CROP_BY_ANY_NAME = """
-CALL db.index.fulltext.queryNodes('wikicrop_vietnamese_ft', $search_text)
-YIELD node AS n, score
-WHERE n:ThucTheCayTrong OR n:KhaiNiemMien
+MATCH (n)
+SEARCH n IN (FULLTEXT INDEX wikicrop_vietnamese_ft FOR $search_text LIMIT $limit)
+SCORE AS score
+WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
 RETURN labels(n) AS nhan, coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
        n.ten AS ten_chinh, n.cach_goi AS cach_goi, n.mo_ta AS mo_ta, score AS match_score
 ORDER BY match_score DESC

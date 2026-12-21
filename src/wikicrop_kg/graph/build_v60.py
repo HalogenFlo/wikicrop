@@ -541,6 +541,155 @@ def build_communities_v60(
     return communities
 
 
+_BANNED_PAIR_RE = re.compile(r"^([^()]+?)(?:\s*\(([^()]+)\))?$")
+_PARTIAL_RESIST_RE = re.compile(
+    r"(?:kháng\s+vừa|kháng\s+trung\s+bình|nhiễm\s+nhẹ|tương\s+đối|chống\s+chịu|hơi\s+nhiễm|ít\s+nhiễm|\bkhá\b)",
+    re.IGNORECASE,
+)
+
+
+def _materialize_banned_actives_v60(
+    entities: list[dict[str, Any]],
+    facts: list[dict[str, Any]],
+    relationships: list[dict[str, Any]],
+) -> tuple[int, int]:
+    """Ensure every banned BVTV active ingredient is a real HoatChatDuongChat node linked via CHUA_HOAT_CHAT."""
+    ent_by_key: dict[str, dict[str, Any]] = {
+        str(e.get("entity_key") or ""): e for e in entities if e.get("entity_key")
+    }
+    act_key_by_norm: dict[str, str] = {}
+    for e in entities:
+        if str(e.get("sub_label") or e.get("label") or "") != "HoatChatDuongChat":
+            continue
+        ek = str(e.get("entity_key") or "")
+        for nm in [e.get("ten"), *list(e.get("aliases") or []), *list(e.get("cach_goi") or [])]:
+            nk = norm_vi_key(str(nm or ""))
+            if nk and ek:
+                act_key_by_norm.setdefault(nk, ek)
+
+    seen_chua: set[tuple[str, str]] = {
+        (str(r.get("src_key") or ""), str(r.get("dst_key") or ""))
+        for r in relationships
+        if str(r.get("rel_type") or "") == "CHUA_HOAT_CHAT"
+    }
+    added_entities = 0
+    added_edges = 0
+
+    for fact in facts:
+        banned_list = fact.get("banned_materials") or []
+        if not banned_list:
+            continue
+        if fact.get("fact_type") not in {"HuongDanDacTri", "BuocCanhTac"}:
+            continue
+        quote = str(fact.get("quote") or "").strip()
+        if not quote and isinstance(fact.get("evidence"), list) and fact["evidence"]:
+            quote = str(fact["evidence"][0].get("quote") or "").strip()
+        uid = str(fact.get("unit_id") or "")
+        if not uid and isinstance(fact.get("evidence"), list) and fact["evidence"]:
+            uid = str(fact["evidence"][0].get("unit_id") or "")
+        cs = int(fact.get("char_start") or 0)
+        ce = int(fact.get("char_end") or len(quote))
+        fact_id = str(fact.get("fact_id") or "")
+
+        act_keys = list(fact.get("active_ingredient_keys") or [])
+        prod_keys = list(fact.get("product_keys") or [])
+
+        for raw_bm in banned_list:
+            bm_s = str(raw_bm or "").strip()
+            m = _BANNED_PAIR_RE.match(bm_s)
+            if not m:
+                continue
+            active_name = m.group(1).strip()
+            trade_name = (m.group(2) or "").strip()
+            if not active_name:
+                continue
+            act_norm = norm_vi_key(active_name)
+            act_key = act_key_by_norm.get(act_norm)
+            if not act_key:
+                act_key = f"hoatchatduongchat:{slugify_vi(active_name)}"
+                if act_key not in ent_by_key:
+                    new_ent = {
+                        "entity_key": act_key,
+                        "sub_label": "HoatChatDuongChat",
+                        "label": "HoatChatDuongChat",
+                        "ten": active_name,
+                        "aliases": [],
+                        "cach_goi": [],
+                        "vai_tro": "hoat_chat_cam_vn",
+                        "kingdom": "",
+                        "regulatory_status": "banned_or_withdrawn_vn",
+                    }
+                    entities.append(new_ent)
+                    ent_by_key[act_key] = new_ent
+                    added_entities += 1
+                act_key_by_norm[act_norm] = act_key
+            else:
+                ent_by_key[act_key]["regulatory_status"] = "banned_or_withdrawn_vn"
+
+            if act_key not in act_keys:
+                act_keys.append(act_key)
+
+            if trade_name and quote:
+                tn_norm = norm_vi_key(trade_name)
+                for pk in prod_keys:
+                    p_ent = ent_by_key.get(str(pk))
+                    if not p_ent or str(p_ent.get("sub_label") or p_ent.get("label") or "") != "SanPhamVatTu":
+                        continue
+                    p_norm = norm_vi_key(str(p_ent.get("ten") or ""))
+                    p_aliases_n = [norm_vi_key(str(a or "")) for a in (p_ent.get("aliases") or [])]
+                    if tn_norm in p_norm or any(tn_norm in an for an in p_aliases_n):
+                        sig = (str(pk), act_key)
+                        if sig not in seen_chua:
+                            seen_chua.add(sig)
+                            relationships.append({
+                                "rel_type": "CHUA_HOAT_CHAT",
+                                "src_key": str(pk),
+                                "dst_key": act_key,
+                                "src_label": "SanPhamVatTu",
+                                "dst_label": "HoatChatDuongChat",
+                                "quote": quote,
+                                "char_start": cs,
+                                "char_end": ce,
+                                "unit_id": uid,
+                                "fact_id": fact_id,
+                                "provenance": "banned_bvtv_active_v64",
+                                "props": {
+                                    "provenance": "banned_bvtv_active_v64",
+                                    "fact_id": fact_id,
+                                    "unit_id": uid,
+                                    "quote": quote,
+                                    "char_start": cs,
+                                    "char_end": ce,
+                                },
+                            })
+                            added_edges += 1
+        fact["active_ingredient_keys"] = list(dict.fromkeys(act_keys))
+
+    return added_entities, added_edges
+
+
+def _annotate_dual_resistance_v60(relationships: list[dict[str, Any]]) -> int:
+    """Annotate KHANG edges that co-occur with BI_HAI_BOI on the same (host, pest) pair."""
+    bi_hai_pairs: set[tuple[str, str]] = {
+        (str(r.get("src_key") or ""), str(r.get("dst_key") or ""))
+        for r in relationships
+        if str(r.get("rel_type") or "") == "BI_HAI_BOI"
+    }
+    annotated = 0
+    for rel in relationships:
+        if str(rel.get("rel_type") or "") != "KHANG":
+            continue
+        pair = (str(rel.get("src_key") or ""), str(rel.get("dst_key") or ""))
+        if pair in bi_hai_pairs:
+            quote = str(rel.get("quote") or "")
+            level = "moderate_or_partial" if _PARTIAL_RESIST_RE.search(quote) else "documented_alongside_pest"
+            rel["resistance_level"] = level
+            if isinstance(rel.get("props"), dict):
+                rel["props"]["resistance_level"] = level
+            annotated += 1
+    return annotated
+
+
 def build_v60_index(
     *,
     stage1_dir: Path | str = "data/stage1_v60",
@@ -562,7 +711,10 @@ def build_v60_index(
     canon = canonicalize_bundle_v60(raw_entities, raw_facts, raw_rels)
     entities = canon["entities"]
     facts = annotate_banned_bvtv_v60(canon["observations"])
-    relationships = materialize_binary_edges_v60(facts, canon["relationships"], entities=entities)
+    relationships = list(canon["relationships"])
+    banned_actives_added, banned_chua_added = _materialize_banned_actives_v60(entities, facts, relationships)
+    relationships = materialize_binary_edges_v60(facts, relationships, entities=entities)
+    dual_resistance_annotated = _annotate_dual_resistance_v60(relationships)
 
     # Prune only truly unreferenced degree-0 entities (never fabricate edges for standalone mentions)
     referenced_keys: set[str] = set()
@@ -634,6 +786,9 @@ def build_v60_index(
             "duplicate_crop_prefix_clusters": canon.get("duplicate_crop_prefix_clusters", 0),
             "duplicate_variety_prefix_clusters": canon.get("duplicate_variety_prefix_clusters", 0),
             "remaining_code_sharing_clusters": canon.get("remaining_code_sharing_clusters", 0),
+            "banned_actives_added": banned_actives_added,
+            "banned_chua_edges_added": banned_chua_added,
+            "dual_resistance_annotated": dual_resistance_annotated,
         },
     }
     with (out / "manifest.json").open("w", encoding="utf-8") as fh:

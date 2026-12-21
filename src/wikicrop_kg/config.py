@@ -88,9 +88,9 @@ class Settings:
         os.getenv("WIKICROP_LOCAL_AI_GGUF_PATH", str(_default_models_dir() / "wikicrop_slm_active.gguf"))
     )
     local_ai_sha256: str = os.getenv("WIKICROP_LOCAL_AI_SHA256", "").strip().lower()
-    local_ai_threads: int = max(1, min(4, int(os.getenv("WIKICROP_LOCAL_AI_THREADS", "4"))))
+    local_ai_threads: int = max(1, min(8, int(os.getenv("WIKICROP_LOCAL_AI_THREADS", "6"))))
     local_ai_ctx: int = max(512, int(os.getenv("WIKICROP_LOCAL_AI_CTX", "2048")))
-    local_ai_timeout_s: float = float(os.getenv("WIKICROP_LOCAL_AI_TIMEOUT_S", "12.0"))
+    local_ai_timeout_s: float = float(os.getenv("WIKICROP_LOCAL_AI_TIMEOUT_S", "20.0"))
     local_ai_family: str = os.getenv("WIKICROP_LOCAL_AI_FAMILY", "auto").strip().lower()
     local_ai_max_chunks: int = max(1, min(4, int(os.getenv("WIKICROP_LOCAL_AI_MAX_CHUNKS", "1"))))
 

@@ -156,7 +156,7 @@ def _chemical_category(name: str, sub_label: str) -> str:
         return "fertilizer"
     if low.startswith(("phan ", "super ", "supe ", "che pham ", "thuoc ", "voi ")):
         return "fertilizer"
-    if low in _CHEM_ELEMENTS:
+    if low in _CHEM_ELEMENTS or (sub_label == "HoatChatDuongChat" and low == "manga"):
         return "element"
     return "other"
 
@@ -167,6 +167,9 @@ def _chemical_canonical_key(name: str, sub_label: str) -> str:
     low = re.sub(r"\bnpk\s*\(\s*(\d{1,2}[-:]\d{1,2}[-:]\d{1,2}(?:[-+][a-z0-9]+)?)\s*\)", r"npk \1", low)
     if low in _UREA_SYNONYMS:
         return "phan_ure"
+    # Fix known source OCR typo under HoatChatDuongChat ("manga" -> "mangan") without touching GiongCay: Manga
+    if sub_label == "HoatChatDuongChat" and low == "manga":
+        return "mangan"
     return slugify_vi(low)
 
 
@@ -392,6 +395,11 @@ def _canonical_entity_name(label: str, members: list[dict[str, Any]]) -> str:
             )
         )
         return names[0]
+    if label == "HoatChatDuongChat":
+        if any(_norm_ascii(n) == "mangan" for n in names):
+            return "mangan"
+        if all(_norm_ascii(n) == "manga" for n in names):
+            return "mangan"
     # Prefer capitalized diacritic form, then shortest clean surface
     names.sort(key=lambda s: (not s[0].isupper(), not any(ord(c) > 127 for c in s), len(s), s))
     return names[0]

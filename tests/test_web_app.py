@@ -179,7 +179,7 @@ def _sample_driver_runner(query: str, params: dict[str, Any]) -> list[dict[str, 
                 },
             }
         ]
-    if "db.index.fulltext.queryNodes('wikicrop_vietnamese_ft'" in q:
+    if "wikicrop_vietnamese_ft" in q:
         return [
             {
                 "nhan": ["ThucTheCayTrong", "GiongCay"],
@@ -1951,6 +1951,24 @@ def test_web_v62_paraquat_banned_lookup_and_st25_short_summary_polisher() -> Non
     assert "|" not in joined_st25
     assert "ST24" not in joined_st25
     assert "ST25" in joined_st25
+
+
+def test_web_v64_full_endpoint_contract() -> None:
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    app = create_app(
+        engine=_FakeEngine({"mode_used": "local", "answer": "Lúa ST25 đạt năng suất 6,5 - 7,0 tấn/ha.", "citations": [], "entities_used": ["Lúa ST25"], "communities_used": [], "refused": False, "context": {"entities": [], "facts": [], "relationships": [], "text_units": [], "communities": []}}),
+        explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"),
+    )
+    client = TestClient(app)
+    assert client.get("/").status_code == 200
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/explore/search?q=ST25").json()["items"][0]["entity_key"] == "variety:lua:st25"
+    assert client.get("/api/explore/entity/variety:lua:st25").status_code == 200
+    assert client.get("/api/document/passage/page:10:0001").status_code == 200
 
 
 

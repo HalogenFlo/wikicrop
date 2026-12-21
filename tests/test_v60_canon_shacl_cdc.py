@@ -592,3 +592,128 @@ def test_v63_cross_label_preserves_vietnamese_diacritics_no_false_merge() -> Non
     res = canonicalize_bundle_v60(entities=entities, observations=[], relationships=[])
     assert res["cross_label_merged_count"] == 0
     assert len(res["entities"]) == len(entities)
+
+
+def test_v64_unit_norm_banned_actives_dual_resistance_and_manga_fix() -> None:
+    from wikicrop_kg.canonicalize.edc_v60 import canonicalize_bundle_v60
+    from wikicrop_kg.graph.build_v60 import _annotate_dual_resistance_v60, _materialize_banned_actives_v60
+    from wikicrop_kg.graph.projection_v60 import annotate_banned_bvtv_v60
+    from wikicrop_kg.verify.unit_norm_v60 import normalize_observation_unit_v60
+
+    # 1. Temperature 'o C' & genuine '0 °C' & heat detox are canonical & NOT OCR suspect; '130 C' IS suspect
+    t_oc = normalize_observation_unit_v60(
+        {"trait_name": "Nhiệt độ thích hợp", "raw_value": "23-29o C", "unit_raw": "o C", "gia_tri_min": 23.0, "gia_tri_max": 29.0}
+    )
+    assert t_oc["canonical_unit"] == "°C"
+    assert t_oc["unit_conversion_status"] == "canonical"
+    assert t_oc["ocr_temp_suspect"] is False
+
+    t_zero = normalize_observation_unit_v60(
+        {"trait_name": "Nhiệt độ tối thiểu", "raw_value": "0 °C", "unit_raw": "°C", "gia_tri_min": 0.0, "gia_tri_max": 0.0}
+    )
+    assert t_zero["canonical_unit"] == "°C"
+    assert t_zero["ocr_temp_suspect"] is False
+
+    t_detox = normalize_observation_unit_v60(
+        {"trait_name": "Nhiệt độ làm giảm chất độc", "raw_value": "trên 170 °C", "unit_raw": "°C", "gia_tri_min": 170.0, "gia_tri_max": None}
+    )
+    assert t_detox["ocr_temp_suspect"] is False
+
+    t_bad = normalize_observation_unit_v60(
+        {"trait_name": "Nhiệt độ ngừng sinh trưởng", "raw_value": "dưới 130 C", "unit_raw": "C", "gia_tri_min": None, "gia_tri_max": 130.0}
+    )
+    assert t_bad["ocr_temp_suspect"] is True
+
+    # 2. Dimensionless numeric observations normalize while preserving unit_raw=""; regional units stay unconverted
+    dim_cnt = normalize_observation_unit_v60(
+        {"trait_name": "Số lá mầm", "raw_value": "2", "unit_raw": "", "gia_tri_min": 2.0, "gia_tri_max": 2.0}
+    )
+    assert dim_cnt["unit_raw"] == ""
+    assert dim_cnt["canonical_unit"] == "count"
+    assert dim_cnt["unit_conversion_status"] == "canonical"
+
+    dim_ratio = normalize_observation_unit_v60(
+        {"trait_name": "Hệ số kinh tế", "raw_value": "0,65-0,8", "unit_raw": "", "gia_tri_min": 0.65, "gia_tri_max": 0.8}
+    )
+    assert dim_ratio["canonical_unit"] == "ratio"
+    assert dim_ratio["unit_conversion_status"] == "canonical"
+
+    reg = normalize_observation_unit_v60(
+        {"trait_name": "Lượng bón", "raw_value": "5", "unit_raw": "kg/sào", "gia_tri_min": 5.0, "gia_tri_max": 5.0}
+    )
+    assert reg["unit_conversion_status"] == "unconverted"
+
+    # 3. Banned BVTV active materialization & CHUA_HOAT_CHAT edges
+    ents = [
+        {"entity_key": "caytrong:buoi", "sub_label": "CayTrong", "ten": "Bưởi", "aliases": []},
+        {"entity_key": "sanphamvattu:regent", "sub_label": "SanPhamVatTu", "ten": "Regent", "aliases": []},
+        {"entity_key": "saubenh:con_trung", "sub_label": "SauBenh", "ten": "côn trùng", "aliases": []},
+        {"entity_key": "hoatchatduongchat:manga", "sub_label": "HoatChatDuongChat", "ten": "manga", "aliases": []},
+        {"entity_key": "hoatchatduongchat:mangan", "sub_label": "HoatChatDuongChat", "ten": "mangan", "aliases": []},
+        {"entity_key": "giongcay:manga", "sub_label": "GiongCay", "ten": "Manga", "aliases": []},
+    ]
+    facts = annotate_banned_bvtv_v60([
+        {
+            "fact_id": "pg:1",
+            "fact_type": "HuongDanDacTri",
+            "subject_key": "caytrong:buoi",
+            "target_pest_keys": ["saubenh:con_trung"],
+            "product_keys": ["sanphamvattu:regent"],
+            "active_ingredient_keys": [],
+            "materials": ["Regent"],
+            "quote": "Dùng Regent xử lý côn trùng hại rễ bưởi.",
+            "unit_id": "u:1:0001",
+            "char_start": 0,
+            "char_end": 41,
+        }
+    ])
+    rels = [
+        {"rel_type": "BI_HAI_BOI", "src_key": "caytrong:buoi", "dst_key": "saubenh:con_trung", "quote": "côn trùng hại bưởi"},
+        {"rel_type": "KHANG", "src_key": "caytrong:buoi", "dst_key": "saubenh:con_trung", "quote": "kháng trung bình với côn trùng"},
+    ]
+    added_e, added_r = _materialize_banned_actives_v60(ents, facts, rels)
+    assert added_e >= 1
+    assert added_r >= 1
+    assert any(e["sub_label"] == "HoatChatDuongChat" and e["ten"] == "Fipronil" for e in ents)
+    assert any(r["rel_type"] == "CHUA_HOAT_CHAT" and r["src_key"] == "sanphamvattu:regent" for r in rels)
+    assert _annotate_dual_resistance_v60(rels) == 1
+    assert next(r for r in rels if r["rel_type"] == "KHANG")["resistance_level"] == "moderate_or_partial"
+
+    # 4. HoatChatDuongChat 'manga' merges into 'mangan' while GiongCay 'Manga' stays separate
+    canon = canonicalize_bundle_v60(ents, facts, rels)
+    mn_nodes = [e for e in canon["entities"] if e["sub_label"] == "HoatChatDuongChat" and e["ten"].lower() in {"manga", "mangan"}]
+    assert len(mn_nodes) == 1 and mn_nodes[0]["ten"] == "mangan"
+    assert any(e["sub_label"] == "GiongCay" and e["ten"] == "Manga" for e in canon["entities"])
+
+    # 5. Regression: multi-product fact must NEVER Cartesian-multiply CHUA_HOAT_CHAT edges to unrelated products
+    from wikicrop_kg.graph.projection_v60 import materialize_binary_edges_v60
+
+    mp_ents = [
+        {"entity_key": "caytrong:lua", "sub_label": "CayTrong", "ten": "Lúa", "aliases": []},
+        {"entity_key": "saubenh:ray_nau", "sub_label": "SauBenh", "ten": "Rầy nâu", "aliases": []},
+        {"entity_key": "sanphamvattu:regent", "sub_label": "SanPhamVatTu", "ten": "Regent", "aliases": []},
+        {"entity_key": "sanphamvattu:actara", "sub_label": "SanPhamVatTu", "ten": "Actara", "aliases": []},
+        {"entity_key": "sanphamvattu:applaud", "sub_label": "SanPhamVatTu", "ten": "Applaud", "aliases": []},
+    ]
+    mp_facts = annotate_banned_bvtv_v60([
+        {
+            "fact_id": "pg:multi",
+            "fact_type": "HuongDanDacTri",
+            "subject_key": "caytrong:lua",
+            "target_pest_keys": ["saubenh:ray_nau"],
+            "product_keys": ["sanphamvattu:regent", "sanphamvattu:actara", "sanphamvattu:applaud"],
+            "active_ingredient_keys": [],
+            "materials": ["Regent", "Actara", "Applaud"],
+            "quote": "Luân phiên phun Regent, Actara hoặc Applaud trừ rầy nâu.",
+            "unit_id": "u:2:0001",
+            "char_start": 0,
+            "char_end": 56,
+        }
+    ])
+    mp_rels: list[dict] = []
+    _materialize_banned_actives_v60(mp_ents, mp_facts, mp_rels)
+    mp_proj = materialize_binary_edges_v60(mp_facts, mp_rels, entities=mp_ents)
+    chua_sigs = {(r["src_key"], r["dst_key"]) for r in mp_proj if r["rel_type"] == "CHUA_HOAT_CHAT"}
+    assert ("sanphamvattu:regent", "hoatchatduongchat:fipronil") in chua_sigs
+    assert ("sanphamvattu:actara", "hoatchatduongchat:fipronil") not in chua_sigs
+    assert ("sanphamvattu:applaud", "hoatchatduongchat:fipronil") not in chua_sigs
