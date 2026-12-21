@@ -653,6 +653,49 @@ def _content_token_set(text: str) -> set[str]:
     return {t for t in toks if len(t) >= 2 and t not in stopwords}
 
 
+_CONNECTOR_CAP_RE = re.compile(
+    r"\b(Ngoài ra|Đồng thời|Bên cạnh đó|Hơn nữa),\s+([A-ZÀ-ỸĐ])([a-zà-ỹđ]+)"
+)
+_REPEATED_NGOAI_RA_RE = re.compile(r"(?:\bNgoài ra,\s+)")
+
+
+def _polish_vn_punctuation_and_connectors(
+    text: str,
+    *,
+    required_entities: list[str] | None = None,
+) -> str:
+    """Sửa lỗi viết hoa sau liên từ ('Ngoài ra, Liều lượng...') & giảm lặp 'Ngoài ra,' mà giữ nguyên số/thực thể."""
+    s = (text or "").strip()
+    if not s:
+        return ""
+    protected_first_words: set[str] = {"Việt", "Nam", "Sóc", "Trăng", "Bến", "Tre", "Đồng", "Tháp", "Mận", "Tam", "Hoa", "ST25", "OM5451", "Regent", "Fipronil", "Paraquat", "Azoxystrobin", "Citrus", "Rutaceae"}
+    for ent in required_entities or []:
+        for tok in re.findall(r"[A-Za-zÀ-ỹĐđ0-9]+", str(ent or "")):
+            if tok and tok[0].isupper():
+                protected_first_words.add(tok)
+
+    def _lower_after_connector(m: re.Match[str]) -> str:
+        conn, first_ch, rest = m.group(1), m.group(2), m.group(3)
+        full_word = f"{first_ch}{rest}"
+        if full_word in protected_first_words or full_word.isupper():
+            return m.group(0)
+        return f"{conn}, {first_ch.lower()}{rest}"
+
+    s = _CONNECTOR_CAP_RE.sub(_lower_after_connector, s)
+    # Vary repeated "Ngoài ra," beyond the first occurrence
+    seen_cnt = 0
+    alt_conns = ("Đồng thời, ", "Bên cạnh đó, ")
+
+    def _dedup_ngoai_ra(m: re.Match[str]) -> str:
+        nonlocal seen_cnt
+        seen_cnt += 1
+        if seen_cnt == 1:
+            return m.group(0)
+        return alt_conns[(seen_cnt - 2) % len(alt_conns)]
+
+    return _REPEATED_NGOAI_RA_RE.sub(_dedup_ngoai_ra, s)
+
+
 class ShortSummaryPolisher:
     """Trau chuốt tóm tắt ngắn từ bằng chứng đã lọc (`[POLISH_SHORT_SUMMARY]`) với khóa hậu kiểm tất định."""
 
@@ -775,6 +818,8 @@ class ShortSummaryPolisher:
                 fallback_reason="empty_candidate",
                 latency_ms=lat_ms,
             )
+
+        cand = _polish_vn_punctuation_and_connectors(cand, required_entities=required_entities)
 
         chk = verify_rewrite_fidelity(
             deterministic_body,

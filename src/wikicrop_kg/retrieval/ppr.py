@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -11,9 +12,9 @@ from scipy import sparse
 
 
 class PersonalizedPageRankIndex:
-    """Reusable sparse CSR Personalized PageRank index (bidirectional weighted edges, HippoRAG 2 style)."""
+    """Reusable sparse CSR Personalized PageRank index with Hub Dampening (HippoRAG 2 style)."""
 
-    def __init__(self, edges: Iterable[Any]) -> None:
+    def __init__(self, edges: Iterable[Any], *, hub_alpha: float = 0.5) -> None:
         node_to_idx: dict[str, int] = {}
         edge_weights: dict[tuple[int, int], float] = {}
 
@@ -42,9 +43,24 @@ class PersonalizedPageRankIndex:
         self.n_nodes = len(self.nodes)
 
         if edge_weights and self.n_nodes > 0:
+            # Hub dampening: penalize transitions into ultra-high-degree hubs so specific paths remain visible
+            deg = np.zeros(self.n_nodes, dtype=np.float64)
+            for si, di in edge_weights:
+                if si != di:
+                    deg[di] += 1.0
+            ha = max(0.0, float(hub_alpha))
             rows = np.fromiter((si for si, _ in edge_weights), dtype=np.int32, count=len(edge_weights))
             cols = np.fromiter((di for _, di in edge_weights), dtype=np.int32, count=len(edge_weights))
-            vals = np.fromiter(edge_weights.values(), dtype=np.float64, count=len(edge_weights))
+            raw_vals = np.fromiter(edge_weights.values(), dtype=np.float64, count=len(edge_weights))
+            if ha > 0.0:
+                damp = np.fromiter(
+                    (math.log1p(deg[di]) ** ha if deg[di] > 0.0 else 1.0 for _, di in edge_weights),
+                    dtype=np.float64,
+                    count=len(edge_weights),
+                )
+                vals = raw_vals / np.maximum(damp, 1.0)
+            else:
+                vals = raw_vals
             # Transition matrix M^T where column j sums to 1 (out-degree normalized from j -> i)
             out_sum = np.zeros(self.n_nodes, dtype=np.float64)
             np.add.at(out_sum, rows, vals)

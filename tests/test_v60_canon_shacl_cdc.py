@@ -243,3 +243,66 @@ def test_cdc_sync_skips_unchanged_supersedes_modified_and_merges_new(tmp_path: P
     assert "f2" in r2["superseded_fact_ids"]
     assert "f2_v2" in r2["active_fact_ids"]
     assert "f3" in r2["active_fact_ids"]
+
+
+def test_v61_parent_scoped_er_merges_prefixes_and_unique_codes_zero_ctcr() -> None:
+    from wikicrop_kg.canonicalize.edc_v60 import can_merge_entities_v60, canonicalize_bundle_v60
+
+    # CayTrong prefix dedup
+    assert can_merge_entities_v60(
+        {"sub_label": "CayTrong", "ten": "Bưởi", "aliases": []},
+        {"sub_label": "CayTrong", "ten": "Cây bưởi", "aliases": []},
+    ) is True
+    # GiongCay prefix dedup
+    assert can_merge_entities_v60(
+        {"sub_label": "GiongCay", "ten": "Lúa ST25", "aliases": []},
+        {"sub_label": "GiongCay", "ten": "Giống lúa ST25", "aliases": []},
+    ) is True
+    # Different crops sharing a code MUST NOT merge directly
+    assert can_merge_entities_v60(
+        {"sub_label": "GiongCay", "ten": "Lúa HT1", "aliases": []},
+        {"sub_label": "GiongCay", "ten": "Cà chua HT1", "aliases": []},
+    ) is False
+
+    entities = [
+        {"entity_key": "caytrong:buoi", "sub_label": "CayTrong", "ten": "Bưởi", "aliases": []},
+        {"entity_key": "caytrong:cay_buoi", "sub_label": "CayTrong", "ten": "Cây bưởi", "aliases": []},
+        {"entity_key": "caytrong:lua", "sub_label": "CayTrong", "ten": "Lúa", "aliases": []},
+        {"entity_key": "caytrong:ca_chua", "sub_label": "CayTrong", "ten": "Cà chua", "aliases": []},
+        {"entity_key": "giongcay:lua_st25", "sub_label": "GiongCay", "ten": "Lúa ST25", "aliases": []},
+        {"entity_key": "giongcay:giong_lua_st25", "sub_label": "GiongCay", "ten": "Giống lúa ST25", "aliases": []},
+        {"entity_key": "giongcay:st25", "sub_label": "GiongCay", "ten": "ST25", "aliases": []},
+        # Ambiguous code HT1 across 2 distinct crops -> must NOT merge!
+        {"entity_key": "giongcay:lua_ht1", "sub_label": "GiongCay", "ten": "Lúa HT1", "aliases": []},
+        {"entity_key": "giongcay:ca_chua_ht1", "sub_label": "GiongCay", "ten": "Cà chua HT1", "aliases": []},
+        {"entity_key": "giongcay:ht1", "sub_label": "GiongCay", "ten": "HT1", "aliases": []},
+    ]
+    obs = [
+        {"fact_id": "f1", "subject_key": "giongcay:st25", "subject_name": "ST25", "unit_id": "u:1:0001", "evidence": [{"unit_id": "u:1:0001", "quote": "ST25 đạt 8 tấn/ha"}]},
+        {"fact_id": "f2", "subject_key": "giongcay:giong_lua_st25", "subject_name": "Giống lúa ST25", "unit_id": "u:1:0002", "evidence": [{"unit_id": "u:1:0002", "quote": "Giống lúa ST25 kháng bạc lá"}]},
+    ]
+    rels = [
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:lua", "dst_key": "giongcay:lua_st25", "unit_id": "u:1:0001", "quote": "Lúa ST25"},
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:lua", "dst_key": "giongcay:lua_ht1", "unit_id": "u:1:0003", "quote": "Lúa HT1"},
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:ca_chua", "dst_key": "giongcay:ca_chua_ht1", "unit_id": "u:2:0001", "quote": "Cà chua HT1"},
+    ]
+    res = canonicalize_bundle_v60(entities=entities, observations=obs, relationships=rels)
+    buoi_nodes = [e for e in res["entities"] if e["sub_label"] == "CayTrong" and "bưởi" in e["ten"].lower()]
+    assert len(buoi_nodes) == 1
+    assert buoi_nodes[0]["ten"] == "Bưởi"
+    assert "Cây bưởi" in buoi_nodes[0]["aliases"]
+
+    st25_nodes = [e for e in res["entities"] if e["sub_label"] == "GiongCay" and "st25" in e["ten"].lower()]
+    assert len(st25_nodes) == 1
+    assert st25_nodes[0]["ten"] == "Lúa ST25"
+    assert "ST25" in st25_nodes[0]["aliases"]
+    assert "Giống lúa ST25" in st25_nodes[0]["aliases"]
+    assert all(o["subject_key"] == st25_nodes[0]["entity_key"] for o in res["observations"])
+    assert all(o["subject_name"] == "Lúa ST25" for o in res["observations"])
+
+    # Ambiguous HT1 must remain 3 distinct nodes (zero cross-species false merge)
+    ht1_nodes = [e for e in res["entities"] if e["sub_label"] == "GiongCay" and "ht1" in e["ten"].lower()]
+    assert len(ht1_nodes) == 3
+    assert res["ctcr"] == 0.0
+    assert res["pcr_facts"] == 1.0
+    assert res["pcr_rels"] == 1.0

@@ -32,6 +32,8 @@ from wikicrop_kg.local_ai import (
     LockedFactRewriter,
     run_planned_ask,
 )
+from wikicrop_kg.local_ai.planner import build_entity_accent_map
+from wikicrop_kg.local_ai.rewriter import ShortSummaryPolisher
 from wikicrop_kg.verify.pesticide_safety_gate import format_banned_bvtv_warning
 from wikicrop_kg.web.answer_formatter import (
     _TAXONOMY_ONLY_HINTS,
@@ -381,17 +383,19 @@ def create_app(
 ) -> FastAPI:
     """Khởi tạo ứng dụng FastAPI gắn WikiCropGraphRAG, Neo4jExplorer và AI Local GGUF tùy chọn."""
 
-    def _init_local_ai_components() -> tuple[Any, LocalQueryPlanner, LockedFactRewriter]:
+    def _init_local_ai_components() -> tuple[Any, LocalQueryPlanner, LockedFactRewriter, ShortSummaryPolisher]:
         backend = local_ai_backend if local_ai_backend is not None else LocalGGUFRunner()
-        return backend, LocalQueryPlanner(backend), LockedFactRewriter(backend)
+        accent_map = build_entity_accent_map()
+        return backend, LocalQueryPlanner(backend, entity_accent_map=accent_map), LockedFactRewriter(backend), ShortSummaryPolisher(backend)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         owned_loader: Neo4jV51Loader | None = None
-        slm_backend, slm_planner, slm_rewriter = _init_local_ai_components()
+        slm_backend, slm_planner, slm_rewriter, slm_polisher = _init_local_ai_components()
         app.state.local_ai_backend = slm_backend
         app.state.local_planner = slm_planner
         app.state.local_rewriter = slm_rewriter
+        app.state.local_polisher = slm_polisher
         # Khởi động ấm llama-server ở nền khi chạy server thật để tránh Cold Start 7.2s ở request đầu
         if local_ai_backend is None and hasattr(slm_backend, "warmup") and slm_backend.is_available():
             threading.Thread(target=slm_backend.warmup, name="wikicrop-slm-warmup", daemon=True).start()
@@ -456,10 +460,11 @@ def create_app(
     if explorer is not None:
         app.state.explorer = explorer
     app.state.init_error = None
-    _slm_b, _slm_p, _slm_r = _init_local_ai_components()
+    _slm_b, _slm_p, _slm_r, _slm_pol = _init_local_ai_components()
     app.state.local_ai_backend = _slm_b
     app.state.local_planner = _slm_p
     app.state.local_rewriter = _slm_r
+    app.state.local_polisher = _slm_pol
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     @app.get("/", include_in_schema=False)

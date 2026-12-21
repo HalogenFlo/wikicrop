@@ -30,10 +30,14 @@ _ORTHO_REPLACEMENTS: tuple[tuple[str, str], ...] = (
 _SUBSCRIPT_MAP = str.maketrans("₀₁₂₃₄₅₆₇₈₉²³", "012345678923")
 
 _GENERIC_PREFIX_RE = {
+    "CayTrong": re.compile(r"^(?:cây|loài)\s+", re.IGNORECASE),
+    "GiongCay": re.compile(r"^(?:giống\s+(?:cây\s+)?|cây\s+)", re.IGNORECASE),
     "SauBenh": re.compile(r"^(?:bệnh|con|loài|sâu hại)\s+", re.IGNORECASE),
     "DiaDanh": re.compile(r"^(?:tỉnh|thành phố|vùng|huyện)\s+", re.IGNORECASE),
     "GiaiDoanSinhTruong": re.compile(r"^(?:giai đoạn|thời kỳ|thời điểm|lúc|khi)\s+", re.IGNORECASE),
 }
+_VARIETY_CODE_RE = re.compile(r"\b([A-Za-z]{1,6}[-.]?\d{1,5}[A-Za-z0-9-]*)\b")
+_IGNORE_ORPHAN_CODES: frozenset[str] = frozenset({"f1", "f2", "f3", "p1", "p2", "v1", "v2", "r1", "r2"})
 
 # Trailing stage/part modifiers safe to strip when canonicalizing a TinhTrang concept name
 # (observations still preserve full qualifier_part / stage_name / season in composite bucket keys).
@@ -305,9 +309,218 @@ def _canonical_entity_name(label: str, members: list[dict[str, Any]]) -> str:
         # Prefer shortest core name with Vietnamese diacritics/capitalization
         cores.sort(key=lambda s: (len(s), not any(ord(c) > 127 for c in s), not s[0].isupper(), s))
         return cores[0]
+    if label in {"CayTrong", "GiongCay"}:
+        prefix_re = _GENERIC_PREFIX_RE[label]
+        # Prefer form without leading "Cây "/"Giống ", with diacritics, capitalized, then shortest
+        names.sort(
+            key=lambda s: (
+                bool(prefix_re.match(s)),
+                not any(ord(c) > 127 for c in s),
+                not s[0].isupper(),
+                len(s),
+                s,
+            )
+        )
+        return names[0]
     # Prefer capitalized diacritic form, then shortest clean surface
     names.sort(key=lambda s: (not s[0].isupper(), not any(ord(c) > 127 for c in s), len(s), s))
     return names[0]
+
+
+def _extract_single_variety_code(name: str) -> str:
+    """Return normalized single alphanumeric cultivar code if present and unambiguous."""
+    matches = _VARIETY_CODE_RE.findall(name or "")
+    if len(matches) != 1:
+        return ""
+    code = re.sub(r"[-_.\s]+", "", matches[0].lower())
+    if len(code) < 3 or code in _IGNORE_ORPHAN_CODES:
+        return ""
+    if re.fullmatch(r"\d+(?:g|kg|cm|mm|m|ha|ml|l|ec|sc|wp|wg|sl)", code):
+        return ""
+    return code
+
+
+def _parent_scoped_orphan_code_merge(
+    merged_entities: list[dict[str, Any]],
+    relationships: list[dict[str, Any]],
+    key_remap: dict[str, str],
+) -> tuple[list[dict[str, Any]], int]:
+    """Merge bare cultivar codes (e.g. 'ST25') into '<Crop> <Code>' ONLY when uniquely mapped to 1 parent crop (CTCR = 0%)."""
+    ent_by_key: dict[str, dict[str, Any]] = {str(e.get("entity_key") or ""): e for e in merged_entities if e.get("entity_key")}
+    crop_keys: dict[str, str] = {}
+    for e in merged_entities:
+        if str(e.get("sub_label") or e.get("label") or "") == "CayTrong":
+            ck = str(e.get("entity_key") or "")
+            for nm in [e.get("ten"), *list(e.get("aliases") or [])]:
+                na = _norm_ascii(_GENERIC_PREFIX_RE["CayTrong"].sub("", str(nm or "")).strip())
+                if na and len(na) >= 2:
+                    crop_keys.setdefault(na, ck)
+    sorted_crop_names = sorted(crop_keys.keys(), key=len, reverse=True)
+
+    # Explicit BAO_GOM (CayTrong -> GiongCay) parents (already remapped by Phase 1)
+    explicit_parents: dict[str, set[str]] = {}
+    for rel in relationships:
+        if str(rel.get("rel_type") or "") != "BAO_GOM":
+            continue
+        sk = key_remap.get(str(rel.get("src_key") or ""), str(rel.get("src_key") or ""))
+        dk = key_remap.get(str(rel.get("dst_key") or ""), str(rel.get("dst_key") or ""))
+        s_ent = ent_by_key.get(sk)
+        d_ent = ent_by_key.get(dk)
+        if s_ent and d_ent and s_ent.get("sub_label") == "CayTrong" and d_ent.get("sub_label") == "GiongCay":
+            explicit_parents.setdefault(dk, set()).add(sk)
+
+    def _infer_prefix_crop(name: str) -> str:
+        clean = _GENERIC_PREFIX_RE["GiongCay"].sub("", name or "").strip()
+        na = _norm_ascii(clean)
+        for cname in sorted_crop_names:
+            if na.startswith(f"{cname} "):
+                return crop_keys[cname]
+        return ""
+
+    # Index non-bare-code varieties by (code -> parent_crop_key -> list[(is_exact_crop_code, entity_key)])
+    code_targets: dict[str, dict[str, list[tuple[bool, str]]]] = {}
+    bare_code_items: list[tuple[str, str]] = []  # (code, entity_key)
+    for e in merged_entities:
+        if str(e.get("sub_label") or e.get("label") or "") != "GiongCay":
+            continue
+        ek = str(e.get("entity_key") or "")
+        ten = str(e.get("ten") or "").strip()
+        code = _extract_single_variety_code(ten)
+        if not code:
+            continue
+        clean_ascii = _norm_ascii(_GENERIC_PREFIX_RE["GiongCay"].sub("", ten).strip())
+        compact_clean = re.sub(r"[-_.\s]+", "", clean_ascii)
+        if compact_clean == code:
+            bare_code_items.append((code, ek))
+            continue
+        p_crop = _infer_prefix_crop(ten)
+        if not p_crop:
+            ep = explicit_parents.get(ek, set())
+            if len(ep) == 1:
+                p_crop = next(iter(ep))
+        if not p_crop:
+            continue
+        # Is this exactly "<crop_name> <code>"?
+        p_ten_ascii = _norm_ascii(str(ent_by_key[p_crop].get("ten") or ""))
+        expected_compact = re.sub(r"[-_.\s]+", "", f"{p_ten_ascii}{code}")
+        is_exact = compact_clean == expected_compact
+        code_targets.setdefault(code, {}).setdefault(p_crop, []).append((is_exact, ek))
+
+    # Merge bare code into target ONLY when code maps to exactly 1 parent crop & unambiguous target
+    orphan_remap: dict[str, str] = {}
+    for code, orphan_key in bare_code_items:
+        by_crop = code_targets.get(code, {})
+        if len(by_crop) != 1:
+            continue
+        target_crop, candidates = next(iter(by_crop.items()))
+        ep_orphan = explicit_parents.get(orphan_key, set())
+        if ep_orphan and target_crop not in ep_orphan:
+            continue
+        if len(ep_orphan) > 1:
+            continue
+        exact_cands = [ek for is_ex, ek in candidates if is_ex]
+        if len(exact_cands) == 1:
+            target_key = exact_cands[0]
+        elif len(candidates) == 1:
+            target_key = candidates[0][1]
+        else:
+            continue
+        if target_key != orphan_key:
+            orphan_remap[orphan_key] = target_key
+
+    if not orphan_remap:
+        return merged_entities, 0
+
+    for orphan_key, target_key in orphan_remap.items():
+        orphan = ent_by_key.get(orphan_key)
+        target = ent_by_key.get(target_key)
+        if not orphan or not target:
+            continue
+        target_aliases = list(target.get("aliases") or [])
+        seen = {norm_vi_key(str(target.get("ten") or ""))} | {norm_vi_key(a) for a in target_aliases}
+        for cand in [orphan.get("ten"), *list(orphan.get("aliases") or []), *list(orphan.get("cach_goi") or [])]:
+            s = str(cand or "").strip()
+            nk = norm_vi_key(s)
+            if s and nk and nk not in seen:
+                seen.add(nk)
+                target_aliases.append(s)
+        target["aliases"] = target_aliases
+        target["cach_goi"] = list(target_aliases)
+
+    # Fold orphan_remap into key_remap transitively
+    for old_k, mapped_k in list(key_remap.items()):
+        if mapped_k in orphan_remap:
+            key_remap[old_k] = orphan_remap[mapped_k]
+    for ok, tk in orphan_remap.items():
+        key_remap[ok] = tk
+
+    kept = [e for e in merged_entities if str(e.get("entity_key") or "") not in orphan_remap]
+    return kept, len(orphan_remap)
+
+
+def _compute_reliability_metrics(
+    entities: list[dict[str, Any]],
+    observations: list[dict[str, Any]],
+    relationships: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compute KG reliability metrics beyond SHACL: CTCR, PCR, and remaining duplicate clusters."""
+    ent_by_key = {str(e.get("entity_key") or ""): e for e in entities if e.get("entity_key")}
+    var_parents: dict[str, set[str]] = {}
+    for rel in relationships:
+        if str(rel.get("rel_type") or "") != "BAO_GOM":
+            continue
+        sk = str(rel.get("src_key") or "")
+        dk = str(rel.get("dst_key") or "")
+        if ent_by_key.get(sk, {}).get("sub_label") == "CayTrong" and ent_by_key.get(dk, {}).get("sub_label") == "GiongCay":
+            var_parents.setdefault(dk, set()).add(sk)
+    var_nodes = [e for e in entities if e.get("sub_label") == "GiongCay"]
+    contaminated = sum(1 for v in var_nodes if len(var_parents.get(str(v.get("entity_key") or ""), set())) > 1)
+    ctcr = round(contaminated / len(var_nodes), 6) if var_nodes else 0.0
+
+    pcr_facts = (
+        round(
+            sum(1 for o in observations if (o.get("unit_id") or o.get("evidence"))) / len(observations),
+            6,
+        )
+        if observations
+        else 1.0
+    )
+    pcr_rels = (
+        round(
+            sum(1 for r in relationships if r.get("quote") and r.get("unit_id")) / len(relationships),
+            6,
+        )
+        if relationships
+        else 1.0
+    )
+
+    crop_pref: dict[str, int] = {}
+    var_pref: dict[str, int] = {}
+    var_code: dict[str, int] = {}
+    for e in entities:
+        lbl = str(e.get("sub_label") or e.get("label") or "")
+        ten = str(e.get("ten") or "").strip()
+        if lbl == "CayTrong":
+            k = _norm_ascii(_GENERIC_PREFIX_RE["CayTrong"].sub("", ten).strip())
+            if k:
+                crop_pref[k] = crop_pref.get(k, 0) + 1
+        elif lbl == "GiongCay":
+            k = _norm_ascii(_GENERIC_PREFIX_RE["GiongCay"].sub("", ten).strip())
+            if k:
+                var_pref[k] = var_pref.get(k, 0) + 1
+            cd = _extract_single_variety_code(ten)
+            if cd:
+                var_code[cd] = var_code.get(cd, 0) + 1
+
+    return {
+        "ctcr": ctcr,
+        "contaminated_variety_count": contaminated,
+        "pcr_facts": pcr_facts,
+        "pcr_rels": pcr_rels,
+        "duplicate_crop_prefix_clusters": sum(1 for v in crop_pref.values() if v > 1),
+        "duplicate_variety_prefix_clusters": sum(1 for v in var_pref.values() if v > 1),
+        "remaining_code_sharing_clusters": sum(1 for v in var_code.values() if v > 1),
+    }
 
 
 def canonicalize_bundle_v60(
@@ -373,6 +586,18 @@ def canonicalize_bundle_v60(
         rep["cach_goi"] = list(alias_pool)
         merged_entities.append(rep)
 
+    # Phase 2: Parent-scoped orphan cultivar code merge (CTCR = 0%)
+    merged_entities, orphan_merged_count = _parent_scoped_orphan_code_merge(
+        merged_entities,
+        rel_copies,
+        key_remap,
+    )
+    canonical_name_by_key = {
+        str(e.get("entity_key") or ""): str(e.get("ten") or "")
+        for e in merged_entities
+        if e.get("entity_key")
+    }
+
     def _rk(k: Any) -> Any:
         if isinstance(k, str) and k in key_remap:
             return key_remap[k]
@@ -382,6 +607,12 @@ def canonicalize_bundle_v60(
         for field in ("subject_key", "baseline_subject_key", "trait_key"):
             if obs.get(field):
                 obs[field] = _rk(obs[field])
+        sk = str(obs.get("subject_key") or "")
+        if sk and sk in canonical_name_by_key and canonical_name_by_key[sk]:
+            obs["subject_name"] = canonical_name_by_key[sk]
+        bk = str(obs.get("baseline_subject_key") or "")
+        if bk and bk in canonical_name_by_key and canonical_name_by_key[bk]:
+            obs["baseline_subject_name"] = canonical_name_by_key[bk]
         for list_field in ("target_pest_keys", "product_keys", "active_ingredient_keys", "concept_keys"):
             if isinstance(obs.get(list_field), list):
                 obs[list_field] = list(dict.fromkeys(_rk(x) for x in obs[list_field] if x))
@@ -403,6 +634,7 @@ def canonicalize_bundle_v60(
         dedup_rels.append(rel)
 
     conflict_count = mark_conflicts_v60(obs_copies)
+    rel_metrics = _compute_reliability_metrics(merged_entities, obs_copies, dedup_rels)
     return {
         "entities": merged_entities,
         "observations": obs_copies,
@@ -410,4 +642,6 @@ def canonicalize_bundle_v60(
         "key_remap": key_remap,
         "conflict_count": conflict_count,
         "non_plant_taxa": non_plant_taxa,
+        "orphan_merged_count": orphan_merged_count,
+        **rel_metrics,
     }

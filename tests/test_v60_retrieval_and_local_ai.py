@@ -339,3 +339,59 @@ def test_primary_entity_page_anchoring_and_accent_guard() -> None:
     assert "caytrong:me" not in linked_keys
     ret_uids = [u["unit_id"] for u in res["source_excerpts"]]
     assert "u:62:0001" in ret_uids
+
+
+def test_v61_telex_norm_anti_repetition_and_calibrated_ood() -> None:
+    from wikicrop_kg.local_ai.rewriter import _polish_vn_punctuation_and_connectors
+    from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+    from wikicrop_kg.retrieval.engine import UnifiedRetrievalEngine
+
+    # 1. Deterministic Vietnamese Telex + domain-lexicon diacritic restoration
+    lex = {"benh dao on": "bệnh đạo ôn", "buoi da xanh": "bưởi da xanh"}
+    telex_out = normalize_vietnamese_input("beenhj ddao oon treen luua OM5451 phung thuoc gi", lex)
+    assert "bệnh" in telex_out.lower()
+    assert "đạo ôn" in telex_out.lower()
+    assert "OM5451" in telex_out
+    assert "lúa" in telex_out.lower()
+
+    cam_out = normalize_vietnamese_input("hoat chat paraquat co bi cam o viet nam khong", lex)
+    assert "hoạt chất" in cam_out.lower()
+    assert "có bị cấm" in cam_out.lower()
+    assert "paraquat" in cam_out.lower()
+
+    # Keep codes & scientific Latin names intact
+    sci_out = normalize_vietnamese_input("Azoxystrobin 50EC VND95-20 Citrus maxima Rutaceae", lex)
+    assert "Azoxystrobin" in sci_out
+    assert "50EC" in sci_out
+    assert "VND95-20" in sci_out
+    assert "Citrus maxima" in sci_out
+
+    # 2. Anti-repetition & Vietnamese connector capitalization polish
+    raw_pol = "Lúa ST25 năng suất 7-8 tấn/ha. Ngoài ra, Liều lượng theo khuyến cáo. Ngoài ra, Chịu mặn 4‰."
+    clean_pol = _polish_vn_punctuation_and_connectors(raw_pol, required_entities=["ST25"])
+    assert "Ngoài ra, liều lượng" in clean_pol
+    assert clean_pol.count("Ngoài ra,") == 1
+    assert "7-8 tấn/ha" in clean_pol
+    assert "4‰" in clean_pol
+
+    # 3. Calibrated OOD: block "ra sao" -> "sao", block non-prefixed OOD crops & unknown capitalized epithets
+    entities = [
+        {"entity_key": "caytrong:sao", "sub_label": "CayTrong", "ten": "sao", "aliases": []},
+        {"entity_key": "caytrong:tao", "sub_label": "CayTrong", "ten": "Táo", "aliases": []},
+        {"entity_key": "caytrong:sup_lo", "sub_label": "CayTrong", "ten": "Súp lơ", "aliases": []},
+        {"entity_key": "caytrong:lan", "sub_label": "CayTrong", "ten": "Lan", "aliases": []},
+        {"entity_key": "tinhtrang:mat_do_trong", "sub_label": "TinhTrang", "ten": "Mật độ trồng", "aliases": []},
+    ]
+    units = [
+        {"unit_id": "u:1:0000", "page_id": 1, "clean_text": "Táo tây chịu khí hậu ôn đới. Súp lơ xanh trồng vụ đông."},
+    ]
+    eng = UnifiedRetrievalEngine(entities=entities, relationships=[], facts=[], text_units=units, communities=[], use_dense=False)
+    for ood_q in [
+        "Khoảng cách trồng và độ pH đất lý tưởng cho ruộng Măng tây xanh đạt năng suất cao là bao nhiêu?",
+        "Thời điểm cắt cành tạo tán cho vườn Nho Ninh Thuận vào hai vụ chính diễn ra ra sao?",
+        "Cây Táo mèo Sơn La chịu lạnh ở ngưỡng nào và kỹ thuật đốn tỉa sau thu hoạch ra sao?",
+        "Giống Súp lơ trắng Baby cần bón bo liều lượng bao nhiêu để tránh thối ruột hoa?",
+        "Hoa lan hồ điệp cần chênh lệch nhiệt độ ngày đêm bao nhiêu °C để phân hóa ngồng hoa?",
+    ]:
+        r = eng.ask(ood_q, top_k=5)
+        assert r["refused"] is True, f"Should refuse OOD: {ood_q} -> linked={r.get('linked_entities')}"

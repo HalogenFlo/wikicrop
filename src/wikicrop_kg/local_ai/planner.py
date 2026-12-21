@@ -38,6 +38,7 @@ def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
         candidates.append(index_dir / "entities.jsonl")
     else:
         candidates.extend([
+            settings.data_dir / "graphrag_index_v60" / "entities.jsonl",
             settings.data_dir / "graphrag_index_v57" / "entities.jsonl",
             settings.data_dir / "graphrag_index_v56" / "entities.jsonl",
         ])
@@ -67,13 +68,13 @@ def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
             obj = json.loads(ln)
         except json.JSONDecodeError:
             continue
-        if str(obj.get("label") or "") not in _GUARD_LABELS:
+        if str(obj.get("sub_label") or obj.get("label") or "") not in _GUARD_LABELS:
             continue
         ten = str(obj.get("ten") or "").strip()
         if not ten:
             continue
         _register(ten, ten)
-        for alias in obj.get("cach_goi") or []:
+        for alias in obj.get("aliases") or obj.get("cach_goi") or []:
             if isinstance(alias, str):
                 _register(alias, ten)
     # Chỉ giữ ánh xạ 1-1 không mơ hồ để tránh ép sai tên giống trùng nhau
@@ -431,8 +432,11 @@ class LocalQueryPlanner:
         self._entity_accent_map = entity_accent_map
 
     def plan(self, query: str) -> PlannedRoute:
+        from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+
         orig = (query or "").strip()
-        fallback = deterministic_plan_query(orig)
+        pre_norm = normalize_vietnamese_input(orig, self._entity_accent_map) if orig else ""
+        fallback = deterministic_plan_query(pre_norm or orig)
         if not orig or self.backend is None or not self.backend.is_available():
             reason = (
                 "no_backend"
@@ -440,8 +444,8 @@ class LocalQueryPlanner:
                 else str((self.backend.status() or {}).get("fallback_reason") or "unavailable")
             )
             return PlannedRoute(
-                original_query=fallback.original_query,
-                normalized_query=fallback.normalized_query,
+                original_query=orig,
+                normalized_query=pre_norm or fallback.normalized_query,
                 mode=fallback.mode,
                 scope_tier=fallback.scope_tier,
                 top_k=fallback.top_k,
@@ -452,15 +456,15 @@ class LocalQueryPlanner:
 
         raw, status, latency_ms = self.backend.generate(
             SYSTEM_NORMALIZE_AND_ROUTE,
-            orig,
+            pre_norm or orig,
             max_tokens=192,
             temperature=0.0,
             json_mode=True,
         )
         if not raw or status != "ok":
             return PlannedRoute(
-                original_query=fallback.original_query,
-                normalized_query=fallback.normalized_query,
+                original_query=orig,
+                normalized_query=pre_norm or fallback.normalized_query,
                 mode=fallback.mode,
                 scope_tier=fallback.scope_tier,
                 top_k=fallback.top_k,
@@ -473,8 +477,8 @@ class LocalQueryPlanner:
         parsed = _parse_planner_json(raw)
         if parsed is None:
             return PlannedRoute(
-                original_query=fallback.original_query,
-                normalized_query=fallback.normalized_query,
+                original_query=orig,
+                normalized_query=pre_norm or fallback.normalized_query,
                 mode=fallback.mode,
                 scope_tier=fallback.scope_tier,
                 top_k=fallback.top_k,
@@ -488,8 +492,8 @@ class LocalQueryPlanner:
         # Bảo vệ độ dài câu hỏi chuẩn hóa (chặn SLM tự bịa thêm câu trả lời dài vào normalized_query)
         if len(norm_q_raw) > max(120, int(len(orig) * 2.5)):
             return PlannedRoute(
-                original_query=fallback.original_query,
-                normalized_query=fallback.normalized_query,
+                original_query=orig,
+                normalized_query=pre_norm or fallback.normalized_query,
                 mode=fallback.mode,
                 scope_tier=fallback.scope_tier,
                 top_k=fallback.top_k,
@@ -500,8 +504,12 @@ class LocalQueryPlanner:
             )
 
         # Khôi phục tên thực thể KG động (từ catalog entities.jsonl) tại chỗ trước, rồi Anchor-Union cho số/mã/ngoặc kép
-        restored_q = restore_kg_entities_from_raw(orig, norm_q_raw, self._entity_accent_map)
+        restored_q = restore_kg_entities_from_raw(pre_norm or orig, norm_q_raw, self._entity_accent_map)
         safe_norm_q = preserve_query_anchors(orig, restored_q)
+        # Bảo toàn cụm tiếng Việt đã giải mã chắc chắn (vd 'đạo ôn', 'bị cấm') nếu SLM làm rơi
+        for must_term in ("đạo ôn", "bị cấm", "bạc lá", "hoạt chất"):
+            if must_term in (pre_norm or "").lower() and must_term not in safe_norm_q.lower():
+                safe_norm_q = f"{safe_norm_q} ({must_term})"
         # Tin tưởng quyết định ngữ nghĩa mode, scope_tier & top_k của AI local; chỉ giữ bất biến ngân sách cấu trúc cho global
         eff_tier: Literal["narrow", "balanced", "broad"] = tier_str  # type: ignore[assignment]
         eff_mode: Literal["local", "global", "hybrid"] = mode_str  # type: ignore[assignment]

@@ -445,6 +445,16 @@ def build_v60_index(
             "passed": bool(shacl["passed"]),
             "violation_count": len(shacl["violations"]),
         },
+        "reliability_metrics": {
+            "ctcr": canon.get("ctcr", 0.0),
+            "contaminated_variety_count": canon.get("contaminated_variety_count", 0),
+            "pcr_facts": canon.get("pcr_facts", 1.0),
+            "pcr_rels": canon.get("pcr_rels", 1.0),
+            "orphan_merged_count": canon.get("orphan_merged_count", 0),
+            "duplicate_crop_prefix_clusters": canon.get("duplicate_crop_prefix_clusters", 0),
+            "duplicate_variety_prefix_clusters": canon.get("duplicate_variety_prefix_clusters", 0),
+            "remaining_code_sharing_clusters": canon.get("remaining_code_sharing_clusters", 0),
+        },
     }
     with (out / "manifest.json").open("w", encoding="utf-8") as fh:
         json.dump(manifest, fh, ensure_ascii=False, indent=2)
