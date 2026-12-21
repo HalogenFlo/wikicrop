@@ -17,7 +17,12 @@ from pydantic import BaseModel, Field, field_validator
 
 from wikicrop_kg.config import settings
 from wikicrop_kg.core.json_utils import norm_vi_key
-from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
+from wikicrop_kg.graph.global_analytics import classify_global_analytical_intent
+from wikicrop_kg.graph.graphrag_index import (
+    _CASE_SENSITIVE_ABBREV_RE,
+    GENERIC_SINGLE_WORD_ALIAS_NOISE,
+    mask_vi_compound_homonyms,
+)
 from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
 from wikicrop_kg.graph.neo4j_loader import Neo4jV51Loader
 from wikicrop_kg.graph.synthesizer import build_web_synthesizer
@@ -119,6 +124,223 @@ def _check_out_of_scope_query(query: str) -> str | None:
     return None
 
 
+_FOCUS_ENTITY_LABELS = frozenset({
+    "GiongCay", "PhanNhomGiong", "CayTrong",
+    "SauBenh", "HoatChatDuongChat", "SanPhamVatTu",
+    "TacGiaDonVi", "DiaDanh", "PhanLoaiSinhHoc",
+})
+_RELATIONAL_CROSS_CROP_CUES = (
+    "luân canh", "xen canh", "gốc ghép", "kế nhiệm", "thay thế",
+    "cùng họ", "cùng chi", "cùng nhóm", "cùng xuất xứ", "cùng nguồn gốc",
+)
+_COMPARISON_CUES = ("so sánh", "đối chiếu", "khác nhau", "giống nhau")
+_VARIETY_LIST_CUES = ("giống nào", "những giống", "các giống")
+_PEDIGREE_CUES = ("nguồn gốc", "xuất xứ", "lai tạo", "phả hệ", "cùng nguồn gốc", "cùng xuất xứ")
+
+
+def _surface_match_in_query(
+    query: str,
+    q_norm: str,
+    q_masked: str,
+    entity: dict[str, Any],
+) -> str:
+    """Trả về bề mặt khớp chính xác dài nhất của thực thể trong câu hỏi (che đồng âm & alias nhiễu)."""
+    canon_raw = str(entity.get("ten") or entity.get("ten_chinh") or "").strip()
+    canon_norm = norm_vi_key(canon_raw)
+    lbl = str(entity.get("label") or "")
+    best_surf = ""
+    for raw_sf in [canon_raw, *(str(a or "").strip() for a in (entity.get("cach_goi") or []))]:
+        sf_n = norm_vi_key(raw_sf)
+        if len(sf_n) < 2:
+            continue
+        if _CASE_SENSITIVE_ABBREV_RE.fullmatch(raw_sf) and not re.search(
+            rf"(?<![A-Za-z0-9_]){re.escape(raw_sf)}(?![A-Za-z0-9_])",
+            query or "",
+        ):
+            continue
+        is_single = len(sf_n.split()) == 1
+        if (
+            is_single
+            and lbl in {"GiongCay", "CayTrong", "PhanNhomGiong"}
+            and sf_n != canon_norm
+            and sf_n in GENERIC_SINGLE_WORD_ALIAS_NOISE
+        ):
+            continue
+        hay = q_masked if is_single else q_norm
+        if re.search(rf"(?<!\w){re.escape(sf_n)}(?!\w)", hay):
+            if len(sf_n) > len(best_surf):
+                best_surf = sf_n
+    return best_surf
+
+
+def _resolve_query_focus_entities(
+    query: str,
+    entities: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Xác định chính xác thực thể đích trung tâm và chế độ vẽ đồ thị cho câu hỏi."""
+    qn = norm_vi_key(query or "")
+    q_masked = mask_vi_compound_homonyms(qn)
+    hits: list[tuple[dict[str, Any], str]] = []
+    for e in entities:
+        ek = str(e.get("entity_key") or "").strip()
+        lbl = str(e.get("label") or "")
+        if not ek or lbl not in _FOCUS_ENTITY_LABELS:
+            continue
+        surf = _surface_match_in_query(query, qn, q_masked, e)
+        if surf:
+            hits.append((e, surf))
+
+    # Loại bỏ các bề mặt ngắn nằm trọn bên trong bề mặt exact-match dài hơn (vd "trắng" trong "bệnh phấn trắng", "lúa" trong "lúa miến")
+    longer_surfs = sorted({s for _e, s in hits}, key=lambda s: (-len(s), s))
+    filtered_hits: list[tuple[dict[str, Any], str]] = []
+    for e, surf in hits:
+        covering = [
+            ls for ls in longer_surfs
+            if len(ls) > len(surf) and re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", ls)
+        ]
+        if covering:
+            residual = q_masked if len(surf.split()) == 1 else qn
+            for ls in covering:
+                residual = re.sub(rf"(?<!\w){re.escape(ls)}(?!\w)", " ", residual)
+            if not re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", residual):
+                continue
+        filtered_hits.append((e, surf))
+
+    by_lbl = lambda lbls: [e for e, _s in filtered_hits if str(e.get("label") or "") in lbls]
+    exact_vars = by_lbl({"GiongCay", "PhanNhomGiong"})
+    exact_mats = by_lbl({"HoatChatDuongChat", "SanPhamVatTu"})
+    exact_pests = by_lbl({"SauBenh"})
+    exact_crops = by_lbl({"CayTrong"})
+    exact_others = by_lbl({"TacGiaDonVi", "DiaDanh", "PhanLoaiSinhHoc"})
+
+    is_comparison_q = any(k in qn for k in _COMPARISON_CUES)
+    is_relational_cross_q = any(k in qn for k in _RELATIONAL_CROSS_CROP_CUES)
+    is_variety_list_q = any(k in qn for k in _VARIETY_LIST_CUES)
+    wants_pedigree_q = any(k in qn for k in _PEDIGREE_CUES)
+
+    # Xác định primary_focus_keys & primary_entity_key theo thứ tự ưu tiên rõ ràng
+    primary_focus_ents: list[dict[str, Any]] = []
+    primary_entity_key = ""
+    if exact_vars:
+        primary_focus_ents = [*exact_vars]
+        if is_comparison_q:
+            for e in [*exact_crops, *exact_pests, *exact_mats]:
+                if str(e["entity_key"]) not in {str(x["entity_key"]) for x in primary_focus_ents}:
+                    primary_focus_ents.append(e)
+        primary_entity_key = str(exact_vars[0]["entity_key"])
+    elif exact_mats:
+        primary_focus_ents = [*exact_mats, *exact_pests, *exact_crops] if is_comparison_q else [*exact_mats]
+        primary_entity_key = str(exact_mats[0]["entity_key"])
+    elif exact_pests and exact_crops:
+        # Câu "bệnh đạo ôn trên lúa" -> cả 2 là focus; nếu câu bắt đầu bằng "bệnh ..." hoặc hỏi về bệnh thì ưu tiên pest hoặc crop
+        primary_focus_ents = [*exact_crops, *exact_pests]
+        q_starts_pest = bool(re.match(r"^(?:bệnh|sâu|rầy|rệp|bọ|nhện|nấm)\b", qn))
+        primary_entity_key = str(exact_pests[0]["entity_key"] if q_starts_pest and "phòng trừ" not in qn else exact_crops[0]["entity_key"])
+    elif exact_pests:
+        primary_focus_ents = [*exact_pests]
+        primary_entity_key = str(exact_pests[0]["entity_key"])
+    elif exact_crops:
+        primary_focus_ents = [*exact_crops]
+        primary_entity_key = str(exact_crops[0]["entity_key"])
+    elif exact_others:
+        primary_focus_ents = [*exact_others]
+        primary_entity_key = str(exact_others[0]["entity_key"])
+
+    primary_focus_keys = {str(e["entity_key"]) for e in primary_focus_ents if e.get("entity_key")}
+    return {
+        "exact_vars": exact_vars,
+        "exact_mats": exact_mats,
+        "exact_pests": exact_pests,
+        "exact_crops": exact_crops,
+        "exact_others": exact_others,
+        "primary_focus_keys": primary_focus_keys,
+        "primary_entity_key": primary_entity_key,
+        "is_comparison_q": is_comparison_q,
+        "is_relational_cross_q": is_relational_cross_q,
+        "is_variety_list_q": is_variety_list_q,
+        "wants_pedigree_q": wants_pedigree_q,
+        "dropped_keys": {
+            str(e.get("entity_key") or "")
+            for e, _s in hits
+            if (e, _s) not in filtered_hits and e.get("entity_key")
+        },
+    }
+
+
+def _synthesize_material_edges(
+    mat_ents: list[dict[str, Any]],
+    safe_facts: list[dict[str, Any]],
+    material_rows: list[dict[str, Any]],
+    existing_rels: list[dict[str, Any]],
+    *,
+    max_edges: int = 16,
+) -> list[dict[str, Any]]:
+    """Tổng hợp cạnh quan hệ grounded cho câu hỏi hoạt chất/vật tư từ dữ kiện HuongDanDacTri và material_usage."""
+    out = list(existing_rels)
+    seen = {(str(r.get("src_key") or ""), str(r.get("rel_type") or ""), str(r.get("dst_key") or "")) for r in out}
+
+    def _add(sk: str, sn: str, sl: list[str], rt: str, dk: str, dn: str, dl: list[str]) -> None:
+        if not sk or not dk or sk == dk or len(out) >= max_edges:
+            return
+        sig = (sk, rt, dk)
+        if sig in seen:
+            return
+        seen.add(sig)
+        out.append({
+            "src_key": sk,
+            "src_name": sn,
+            "src_labels": sl,
+            "rel_type": rt,
+            "dst_key": dk,
+            "dst_name": dn,
+            "dst_labels": dl,
+        })
+
+    for me in mat_ents:
+        mk = str(me.get("entity_key") or "").strip()
+        mn = str(me.get("ten") or mk).strip()
+        ml = [str(me.get("label") or "HoatChatDuongChat")]
+        mn_norm = norm_vi_key(mn)
+        if not mk or not mn_norm:
+            continue
+
+        for mr in material_rows or []:
+            if str(mr.get("material_key") or "") != mk:
+                continue
+            for prod in (mr.get("linked_products") or [])[:6]:
+                p_nm = str(prod or "").strip()
+                if p_nm and norm_vi_key(p_nm) != mn_norm:
+                    p_key = f"sanphamvattu:{norm_vi_key(p_nm).replace(' ', '_')}"
+                    _add(p_key, p_nm, ["SanPhamVatTu"], "CHUA_HOAT_CHAT", mk, mn, ml)
+            for pest in (mr.get("target_pests") or [])[:6]:
+                pest_nm = str(pest or "").strip()
+                if pest_nm:
+                    pest_key = f"saubenh:{norm_vi_key(pest_nm).replace(' ', '_')}"
+                    _add(mk, mn, ml, "DAC_TRI_CHO", pest_key, pest_nm, ["SauBenh"])
+            s_key = str(mr.get("subject_key") or "").strip()
+            s_nm = str(mr.get("subject_name") or "").strip()
+            if s_key and s_nm:
+                _add(s_key, s_nm, ["CayTrong"], "SU_DUNG_VAT_TU", mk, mn, ml)
+
+        for f in safe_facts or []:
+            if f.get("fact_type") != "HuongDanDacTri":
+                continue
+            mats_f = [norm_vi_key(str(x or "")) for x in (f.get("materials") or [])]
+            ckeys_f = {str(x or "") for x in (f.get("concept_keys") or [])}
+            if mk not in ckeys_f and not any(mn_norm in m_str or m_str == mn_norm for m_str in mats_f if m_str):
+                continue
+            for pest in (f.get("target_pests") or [])[:6]:
+                pest_nm = str(pest or "").strip()
+                if pest_nm:
+                    pest_key = f"saubenh:{norm_vi_key(pest_nm).replace(' ', '_')}"
+                    _add(mk, mn, ml, "DAC_TRI_CHO", pest_key, pest_nm, ["SauBenh"])
+            s_key = str(f.get("subject_key") or "").strip()
+            s_nm = str(f.get("subject_name") or "").strip()
+            if s_key and s_nm:
+                _add(s_key, s_nm, ["CayTrong"], "SU_DUNG_VAT_TU", mk, mn, ml)
+    return out[:max_edges]
+
+
 def _resolve_retrieval_budget(query: str, mode: str, requested_top_k: int) -> tuple[int, int]:
     """Tính ngân sách truy xuất vector và số đoạn dẫn chứng (requested_top_k=0 -> tự động co giãn)."""
     if requested_top_k > 0:
@@ -138,6 +360,7 @@ class AskRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=1000)
     mode: Literal["auto", "local", "global", "hybrid"] = "auto"
     top_k: int = Field(default=0, ge=0, le=100)
+    use_local_ai: bool = True
 
     @field_validator("query")
     @classmethod
@@ -269,6 +492,7 @@ def create_app(
         exp: Neo4jExplorer = app.state.explorer
         slm_planner: LocalQueryPlanner = getattr(app.state, "local_planner", LocalQueryPlanner(None))
         slm_rewriter: LockedFactRewriter = getattr(app.state, "local_rewriter", LockedFactRewriter(None))
+        use_ai = bool(req.use_local_ai)
 
         # Cổng 1: kiểm tra ngoài phạm vi trên câu gốc trước khi gọi AI local
         oos_reason = _check_out_of_scope_query(req.query)
@@ -280,6 +504,7 @@ def create_app(
                 "mode_used": req.mode,
                 "planned_mode": req.mode,
                 "scope_tier": "narrow",
+                "use_local_ai": use_ai,
                 "slm_used": False,
                 "slm_accepted": False,
                 "slm_fallback_reason": "out_of_scope_raw",
@@ -300,8 +525,11 @@ def create_app(
                 "communities_used": [],
             }
 
-        # Chuẩn hóa & định tuyến tự động qua AI local (tự fallback tất định nếu thiếu/lỗi)
-        pre_route = slm_planner.plan(req.query) if (req.mode == "auto" and req.top_k == 0) else None
+        # Chuẩn hóa & định tuyến tự động qua AI local (tự fallback tất định nếu thiếu/lỗi hoặc khi người dùng tắt AI)
+        if req.mode == "auto" and req.top_k == 0:
+            pre_route = slm_planner.plan(req.query) if use_ai else LocalQueryPlanner(None).plan(req.query)
+        else:
+            pre_route = None
         if pre_route is not None:
             effective_query = pre_route.normalized_query or req.query
             # Cổng 2: kiểm tra ngoài phạm vi trên câu đã chuẩn hóa (F-49)
@@ -313,7 +541,8 @@ def create_app(
                     "mode_used": pre_route.mode,
                     "planned_mode": pre_route.mode,
                     "scope_tier": pre_route.scope_tier,
-                    "slm_used": pre_route.used_slm,
+                    "use_local_ai": use_ai,
+                    "slm_used": pre_route.used_slm if use_ai else False,
                     "slm_accepted": False,
                     "slm_fallback_reason": "out_of_scope_norm",
                     "answer": oos_norm,
@@ -336,8 +565,8 @@ def create_app(
             max_excerpts = pre_route.max_excerpts
             planned_mode = pre_route.mode
             scope_tier = pre_route.scope_tier
-            planner_used_slm = pre_route.used_slm
-            planner_fallback_reason = pre_route.fallback_reason
+            planner_used_slm = pre_route.used_slm if use_ai else False
+            planner_fallback_reason = pre_route.fallback_reason if use_ai else "disabled_by_user"
         else:
             effective_query = req.query
             retrieval_top_k, max_excerpts = _resolve_retrieval_budget(req.query, req.mode, req.top_k)
@@ -410,6 +639,7 @@ def create_app(
                 "mode_used": res.get("mode_used", planned_mode),
                 "planned_mode": planned_mode,
                 "scope_tier": scope_tier,
+                "use_local_ai": use_ai,
                 "slm_used": planner_used_slm,
                 "slm_accepted": False,
                 "slm_fallback_reason": "refused",
@@ -508,8 +738,141 @@ def create_app(
                 "dst_name": r.get("dst_name"),
                 "dst_labels": r.get("dst_labels") or [],
             }
-            for r in (ctx.get("relationships") or [])[:25]
+            for r in (ctx.get("relationships") or [])[:40]
         ]
+
+        # Khóa phạm vi entity chips & sơ đồ quan hệ theo thực thể đích được hỏi
+        # (chặn Lúa HD16, Lúa OM5451, Mè trắng, Kê Ý, Bạc hà/Lạc trên Azoxystrobin, Lúa mì trên so sánh ST24/ST25)
+        ga_ctx = ctx.get("global_analytics") if isinstance(ctx.get("global_analytics"), dict) else None
+        focus_info = _resolve_query_focus_entities(effective_query or req.query, entities)
+        focus_var_keys = {str(e["entity_key"]) for e in focus_info["exact_vars"]}
+        focus_mat_keys = {str(e["entity_key"]) for e in focus_info["exact_mats"]}
+        focus_pest_keys = {str(e["entity_key"]) for e in focus_info["exact_pests"]}
+        focus_crop_keys_s = {str(e["entity_key"]) for e in focus_info["exact_crops"]}
+        primary_focus_keys: set[str] = focus_info["primary_focus_keys"]
+        primary_entity_key: str = focus_info["primary_entity_key"]
+        is_comparison_q: bool = focus_info["is_comparison_q"]
+        is_relational_cross_q: bool = focus_info["is_relational_cross_q"]
+        is_variety_list_q: bool = focus_info["is_variety_list_q"]
+        wants_pedigree_q: bool = focus_info["wants_pedigree_q"]
+        dropped_focus_keys: set[str] = focus_info["dropped_keys"]
+
+        if ga_ctx is not None:
+            graph_mode = "analytical_ranking"
+            primary_entity_key = ""
+            relationships = relationships[:25]
+        elif is_comparison_q and len(primary_focus_keys) >= 2:
+            graph_mode = "comparison"
+            # Chỉ giữ cạnh chạm ít nhất một thực thể đang so sánh (bỏ Lúa mì & giống ngoài)
+            relationships = [
+                r for r in relationships
+                if (
+                    str(r.get("src_key") or "") in primary_focus_keys
+                    or str(r.get("dst_key") or "") in primary_focus_keys
+                )
+                and (wants_pedigree_q or r.get("rel_type") != "CO_NGUON_GOC_TU" or str(r.get("src_key") or "") in focus_var_keys)
+            ][:25]
+            connected_cmp: set[str] = set(primary_focus_keys)
+            for r in relationships:
+                connected_cmp.add(str(r.get("src_key") or ""))
+                connected_cmp.add(str(r.get("dst_key") or ""))
+            entities = [
+                e for e in entities
+                if str(e.get("entity_key") or "") in primary_focus_keys
+                or (
+                    str(e.get("entity_key") or "") in connected_cmp
+                    and str(e.get("entity_key") or "") not in dropped_focus_keys
+                    and str(e.get("label") or "") not in {"GiaiDoanSinhTruong", "TinhTrang", "CongDungSanPham"}
+                    and not (str(e.get("label") or "") == "GiongCay" and str(e.get("entity_key") or "") not in focus_var_keys)
+                )
+            ]
+            entities.sort(
+                key=lambda e: (
+                    0 if str(e.get("entity_key") or "") == primary_entity_key else (1 if str(e.get("entity_key") or "") in primary_focus_keys else 2),
+                )
+            )
+        elif primary_focus_keys and not is_relational_cross_q:
+            graph_mode = "entity_focus"
+            # Tìm cây cha của giống đích qua BAO_GOM
+            parent_crop_keys_ui: set[str] = set()
+            if focus_var_keys:
+                for r in relationships:
+                    if r.get("rel_type") == "BAO_GOM" and str(r.get("dst_key") or "") in focus_var_keys:
+                        sk_p = str(r.get("src_key") or "")
+                        if sk_p.startswith("crop:"):
+                            parent_crop_keys_ui.add(sk_p)
+            allowed_parent_rel_types = {"BI_HAI_BOI", "THUOC_PHAN_LOAI", "KHANG", "CHONG_CHIU", "BAO_GOM"}
+            filtered_rels: list[dict[str, Any]] = []
+            connected_to_focus: set[str] = set(primary_focus_keys) | parent_crop_keys_ui
+            for r in relationships:
+                sk_r = str(r.get("src_key") or "")
+                dk_r = str(r.get("dst_key") or "")
+                rt_r = str(r.get("rel_type") or "")
+                if not wants_pedigree_q and rt_r == "CO_NGUON_GOC_TU" and sk_r not in focus_var_keys:
+                    continue
+                touches_primary = sk_r in primary_focus_keys or dk_r in primary_focus_keys
+                is_parent_safe = (
+                    sk_r in parent_crop_keys_ui
+                    and rt_r in allowed_parent_rel_types
+                    and (not dk_r.startswith("variety:") or dk_r in focus_var_keys)
+                )
+                if touches_primary:
+                    # Khi hỏi danh sách giống của một cây (chưa có rec_mode_active), bỏ cạnh nguồn gốc giống khác
+                    if is_variety_list_q and not focus_var_keys and rt_r == "CO_NGUON_GOC_TU":
+                        continue
+                    filtered_rels.append(r)
+                    connected_to_focus.add(sk_r)
+                    connected_to_focus.add(dk_r)
+                elif is_parent_safe and not (focus_var_keys and rt_r == "BAO_GOM" and dk_r not in focus_var_keys):
+                    filtered_rels.append(r)
+                    connected_to_focus.add(sk_r)
+                    connected_to_focus.add(dk_r)
+            filtered_rels.sort(
+                key=lambda r: (
+                    0 if (str(r.get("src_key") or "") == primary_entity_key or str(r.get("dst_key") or "") == primary_entity_key) else (
+                        1 if (str(r.get("src_key") or "") in primary_focus_keys or str(r.get("dst_key") or "") in primary_focus_keys) else 2
+                    ),
+                    0 if r.get("rel_type") in {"KHANG", "CHONG_CHIU", "BI_HAI_BOI", "NHIEM", "DAC_TRI_CHO", "SU_DUNG_VAT_TU", "CHUA_HOAT_CHAT"} else 1,
+                )
+            )
+            relationships = filtered_rels[:25]
+
+            # Lọc entity chips: chỉ giữ thực thể đích, cây cha và nút thực sự nối trực tiếp với thực thể đích
+            entities = [
+                e for e in entities
+                if str(e.get("entity_key") or "") not in dropped_focus_keys
+                and (
+                    str(e.get("entity_key") or "") in primary_focus_keys
+                    or str(e.get("entity_key") or "") in parent_crop_keys_ui
+                    or (
+                        str(e.get("entity_key") or "") in connected_to_focus
+                        and str(e.get("label") or "") not in {"GiaiDoanSinhTruong", "TinhTrang", "CongDungSanPham"}
+                    )
+                )
+                and not (
+                    str(e.get("label") or "") == "GiongCay"
+                    and str(e.get("entity_key") or "") not in focus_var_keys
+                    and not (is_variety_list_q and not focus_var_keys)
+                )
+                and not (
+                    str(e.get("label") or "") == "CayTrong"
+                    and str(e.get("entity_key") or "") not in (primary_focus_keys | parent_crop_keys_ui)
+                    and not (focus_pest_keys or focus_mat_keys)
+                )
+            ]
+            # Đặt primary_entity_key lên entities[0] để SVG luôn chọn đúng hub trung tâm
+            entities.sort(
+                key=lambda e: (
+                    0 if str(e.get("entity_key") or "") == primary_entity_key else (
+                        1 if str(e.get("entity_key") or "") in primary_focus_keys else (
+                            2 if str(e.get("entity_key") or "") in parent_crop_keys_ui else 3
+                        )
+                    ),
+                )
+            )
+        else:
+            graph_mode = "entity_focus" if primary_entity_key else "analytical_ranking"
+            relationships = relationships[:25]
 
         raw_plant_keys = [
             str(e.get("entity_key") or "")
@@ -518,14 +881,8 @@ def create_app(
                 str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"}
                 or str(e.get("entity_key") or "").startswith(("crop:", "variety:"))
             )
-            and any(
-                len(norm_vi_key(nm)) >= 2
-                and re.search(
-                    rf"(?<!\w){re.escape(norm_vi_key(nm))}(?!\w)",
-                    q_masked if len(norm_vi_key(nm).split()) == 1 else qn,
-                )
-                for nm in [str(e.get("ten") or ""), *(str(a) for a in (e.get("cach_goi") or []))]
-            )
+            and str(e.get("entity_key") or "") not in dropped_focus_keys
+            and _surface_match_in_query(effective_query or req.query, qn, q_masked, e)
         ]
         # Ưu tiên variety:* trước crop:*, và bỏ crop:<slug> nếu đã có variety:<slug>:* cùng cây
         variety_slugs = {
@@ -552,6 +909,22 @@ def create_app(
         material_rows: list[dict[str, Any]] = []
         if mat_keys and not plant_keys:
             material_rows = _call_with_neo4j_retry(lambda: exp.get_material_usage(mat_keys))
+
+        if ga_ctx is None and focus_mat_keys and not is_relational_cross_q:
+            direct_mat_rels = [
+                r for r in relationships
+                if str(r.get("src_key") or "") in focus_mat_keys or str(r.get("dst_key") or "") in focus_mat_keys
+            ]
+            if len(direct_mat_rels) < 3:
+                relationships = _synthesize_material_edges(
+                    focus_info["exact_mats"],
+                    safe_facts,
+                    material_rows,
+                    direct_mat_rels,
+                    max_edges=16,
+                )
+            else:
+                relationships = direct_mat_rels[:16]
 
         crop_only_keys = [k for k in plant_keys if k.startswith("crop:")]
         has_var_key = any(k.startswith("variety:") for k in plant_keys)
@@ -593,8 +966,14 @@ def create_app(
             for c in (ctx.get("communities") or [])[:max(retrieval_top_k, 8)]
         ]
         resolved_mode = str(res.get("mode_used") or req.mode)
+        global_intent_ui = classify_global_analytical_intent(effective_query) if resolved_mode == "global" else None
         crop_groups: list[dict[str, Any]] = []
-        if resolved_mode == "global":
+        if (
+            resolved_mode == "global"
+            and ga_ctx is None
+            and global_intent_ui is not None
+            and global_intent_ui.kind == "crop_groups_overview"
+        ):
             crop_groups = _call_with_neo4j_retry(lambda: exp.get_crop_groups_overview(limit=max(retrieval_top_k, 16)))
 
         formatted_web = format_web_answer(
@@ -612,6 +991,7 @@ def create_app(
             material_usage=material_rows,
             variety_trait_facts=variety_trait_facts,
             wanted_rec_traits=wanted_rec_traits,
+            global_analytics=ga_ctx,
         )
 
         rec_subject_norms = {norm_vi_key(sp["subject"]) for sp in formatted_web["key_specs"] if sp.get("subject")}
@@ -663,8 +1043,20 @@ def create_app(
                         for ve in rec_var_entities
                         if (c_key, ve["entity_key"]) not in existing_pairs
                     ]
+                    rec_var_key_set = {ve["entity_key"] for ve in rec_var_entities}
+                    safe_existing_rels = [
+                        r for r in relationships
+                        if (
+                            str(r.get("src_key") or "") == c_key
+                            or str(r.get("dst_key") or "") == c_key
+                            or str(r.get("src_key") or "") in rec_var_key_set
+                            or str(r.get("dst_key") or "") in rec_var_key_set
+                        )
+                        and (wants_pedigree_q or r.get("rel_type") != "CO_NGUON_GOC_TU")
+                    ]
                     if len(relationships) < 2 or rec_edges:
-                        relationships = [*rec_edges, *relationships][:25]
+                        relationships = [*rec_edges, *safe_existing_rels][:25]
+                    primary_entity_key = c_key
             rec_formatted_facts = []
             for rf in prioritized_rec_facts:
                 fmt_r = format_fact_summary(rf)
@@ -711,7 +1103,7 @@ def create_app(
 
         # Lọc bỏ dòng thông số/dữ kiện lạc đề trong bảng `key_specs` bằng AI Local (High-Recall)
         filtered_key_specs = list(formatted_web["key_specs"])
-        if len(filtered_key_specs) >= 2 and slm_rewriter.backend is not None and slm_rewriter.backend.is_available():
+        if ga_ctx is None and use_ai and len(filtered_key_specs) >= 2 and slm_rewriter.backend is not None and slm_rewriter.backend.is_available():
             spec_clauses = [
                 f"{sp.get('subject', '')}: {sp.get('label', '')} {sp.get('value', '')}".strip()
                 for sp in filtered_key_specs
@@ -723,13 +1115,14 @@ def create_app(
                     filtered_key_specs = [sp for idx, sp in enumerate(filtered_key_specs) if idx in kept_idxs]
 
         # Biên tập lại `summary_paragraphs` bằng AI Local (nếu có), bảo toàn 100% số liệu/đơn vị/cảnh báo BVTV cấm
+        # Không cho SLM viết lại phản hồi Global Analytics (bảo toàn hợp đồng Epistemic Honesty / Rank-Certificate)
         banned_warns = list(dict.fromkeys(w for f in safe_facts if (w := format_banned_bvtv_warning(f))))
         det_summary = list(formatted_web["summary_paragraphs"])
         final_summary = det_summary
         rw_used = False
         rw_accepted = False
         rw_reason = planner_fallback_reason
-        if det_summary and slm_rewriter.backend is not None and slm_rewriter.backend.is_available():
+        if ga_ctx is None and use_ai and det_summary and slm_rewriter.backend is not None and slm_rewriter.backend.is_available():
             locked_prose = " ".join(det_summary)
             req_ents = [str(e.get("ten") or "") for e in entities if e.get("ten")][:4]
             rw = slm_rewriter.rewrite(
@@ -752,6 +1145,7 @@ def create_app(
             "mode_used": res.get("mode_used", planned_mode),
             "planned_mode": planned_mode,
             "scope_tier": scope_tier,
+            "use_local_ai": use_ai,
             "slm_used": planner_used_slm or rw_used,
             "slm_accepted": rw_accepted,
             "slm_fallback_reason": rw_reason,
@@ -765,6 +1159,8 @@ def create_app(
             "total_excerpts": len(excerpts),
             "effective_top_k": retrieval_top_k,
             "entities": entities,
+            "primary_entity_key": primary_entity_key,
+            "graph_mode": graph_mode,
             "facts": formatted_facts,
             "relationships": relationships,
             "communities": communities,

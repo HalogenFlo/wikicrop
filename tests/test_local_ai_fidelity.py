@@ -681,3 +681,67 @@ def test_select_and_rewrite_filters_distractors_and_enforces_subset_fidelity() -
     assert any("Fastas 5EC" in c for c in f_kept)
     assert any("18-20%" in c for c in f_kept)
     assert any("Đông Xuân" in c for c in f_kept)
+
+
+def test_web_app_ai_toggle_disables_and_enables_slm() -> None:
+    import sys
+    from pathlib import Path as _Path
+
+    _tests_dir = str(_Path(__file__).resolve().parent)
+    if _tests_dir not in sys.path:
+        sys.path.insert(0, _tests_dir)
+    from test_web_app import _FakeDriver, _FakeEngine, _sample_driver_runner
+
+    eng = _FakeEngine(response={
+        "mode_used": "local",
+        "answer": "Giống lúa ST25 cho năng suất đạt 6,5 - 7,0 tấn/ha ở vụ Đông Xuân.",
+        "refused": False,
+        "citations": [{"source_id": "page:10:0001", "page_title": "Lúa ST25", "quote": "năng suất đạt 6,5 - 7,0 tấn/ha"}],
+        "entities_used": ["Lúa ST25"],
+        "communities_used": [],
+        "context": {
+            "entities": [{"entity_key": "variety:lua:st25", "label": "GiongCay", "ten": "Lúa ST25"}],
+            "facts": [],
+            "relationships": [],
+            "text_units": [{"unit_id": "page:10:0001", "page_title": "Lúa ST25", "clean_text": "Giống lúa ST25 cho năng suất đạt 6,5 - 7,0 tấn/ha ở vụ Đông Xuân."}],
+            "communities": [],
+        },
+    })
+    plan_json = json.dumps(
+        {"normalized_query": "Năng suất lúa ST25?", "mode": "local", "scope_tier": "narrow", "top_k": 5},
+        ensure_ascii=False,
+    )
+    mock_slm = _MockSLMBackend(
+        responses=[
+            (plan_json, "ok", 20.0),
+            ("Giống lúa ST25 đạt năng suất 6,5 - 7,0 tấn/ha ở vụ Đông Xuân.", "ok", 25.0),
+        ],
+        available=True,
+    )
+    app = create_app(
+        engine=eng,
+        explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "testdb"),
+        local_ai_backend=mock_slm,
+    )
+    client = TestClient(app)
+
+    r_html = client.get("/")
+    assert r_html.status_code == 200
+    assert 'id="use-ai-toggle"' in r_html.text
+
+    # Tắt chế độ AI: không gọi SLM dù backend đang sẵn sàng
+    r_off = client.post("/api/ask", json={"query": "Năng suất lúa ST25?", "use_local_ai": False})
+    assert r_off.status_code == 200
+    d_off = r_off.json()
+    assert d_off["use_local_ai"] is False
+    assert d_off["slm_used"] is False
+    assert d_off["slm_fallback_reason"] == "disabled_by_user"
+    assert len(mock_slm.calls) == 0
+
+    # Bật chế độ AI: gọi SLM như bình thường
+    r_on = client.post("/api/ask", json={"query": "Năng suất lúa ST25?", "use_local_ai": True})
+    assert r_on.status_code == 200
+    d_on = r_on.json()
+    assert d_on["use_local_ai"] is True
+    assert d_on["slm_used"] is True
+    assert len(mock_slm.calls) >= 1

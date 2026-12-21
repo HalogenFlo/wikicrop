@@ -1,0 +1,245 @@
+"""Test-First (RED) cho Pha 2 WikiCrop-KG v6.0: EDC, đơn vị, chiếu cạnh N-ary, SHACL & CDC."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+
+def test_f73_composite_key_prevents_cross_stage_and_part_conflict() -> None:
+    from wikicrop_kg.canonicalize.edc_v60 import (
+        canonicalize_bundle_v60,
+        composite_trait_bucket_key,
+        mark_conflicts_v60,
+    )
+
+    obs = [
+        {
+            "fact_id": "o1",
+            "subject_key": "variety:lua:st25",
+            "attribute_canonical": "Chiều cao",
+            "qualifier_part": "cây",
+            "stage_name": "cây con",
+            "season": "Đông Xuân",
+            "gia_tri_min": 25.0,
+            "gia_tri_max": 30.0,
+            "canonical_value_min": 25.0,
+            "canonical_value_max": 30.0,
+            "canonical_unit": "cm",
+            "unit_conversion_status": "canonical",
+        },
+        {
+            "fact_id": "o2",
+            "subject_key": "variety:lua:st25",
+            "attribute_canonical": "Chiều cao",
+            "qualifier_part": "cây",
+            "stage_name": "trưởng thành",
+            "season": "Đông Xuân",
+            "gia_tri_min": 105.0,
+            "gia_tri_max": 110.0,
+            "canonical_value_min": 105.0,
+            "canonical_value_max": 110.0,
+            "canonical_unit": "cm",
+            "unit_conversion_status": "canonical",
+        },
+        # True conflict in the SAME composite key (same stage & part & season)
+        {
+            "fact_id": "o3",
+            "subject_key": "variety:lua:st25",
+            "attribute_canonical": "Chiều cao",
+            "qualifier_part": "cây",
+            "stage_name": "trưởng thành",
+            "season": "Đông Xuân",
+            "gia_tri_min": 150.0,
+            "gia_tri_max": 160.0,
+            "canonical_value_min": 150.0,
+            "canonical_value_max": 160.0,
+            "canonical_unit": "cm",
+            "unit_conversion_status": "canonical",
+        },
+    ]
+    assert composite_trait_bucket_key(obs[0]) != composite_trait_bucket_key(obs[1])
+    assert composite_trait_bucket_key(obs[1]) == composite_trait_bucket_key(obs[2])
+    conflicts = mark_conflicts_v60(obs)
+    assert obs[0]["conflict_flag"] is False
+    assert obs[1]["conflict_flag"] is True
+    assert obs[2]["conflict_flag"] is True
+    assert conflicts == 2
+
+    # Same concept collapses to 1 canonical TinhTrang entity while keeping separate observations
+    entities = [
+        {"entity_key": "t1", "sub_label": "TinhTrang", "ten": "Chiều cao cây", "aliases": []},
+        {"entity_key": "t2", "sub_label": "TinhTrang", "ten": "Chiều cao cây con", "aliases": []},
+        {"entity_key": "c1", "sub_label": "CongDungSanPham", "ten": "ăn tươi", "aliases": []},
+        {"entity_key": "c2", "sub_label": "CongDungSanPham", "ten": "Ăn tươi", "aliases": []},
+        {"entity_key": "s1", "sub_label": "SanPhamVatTu", "ten": "Phân Urê", "aliases": []},
+        {"entity_key": "s2", "sub_label": "SanPhamVatTu", "ten": "Phân đạm ure", "aliases": []},
+    ]
+    canon = canonicalize_bundle_v60(entities=entities, observations=obs, relationships=[])
+    tinh_trangs = [e for e in canon["entities"] if e["sub_label"] == "TinhTrang"]
+    assert len(tinh_trangs) == 1
+    assert tinh_trangs[0]["ten"] == "Chiều cao"
+    assert len([e for e in canon["entities"] if e["sub_label"] == "CongDungSanPham"]) == 1
+    assert len([e for e in canon["entities"] if e["sub_label"] == "SanPhamVatTu"]) == 1
+
+
+def test_f78_biological_and_chemical_guards_prevent_alias_hijacking() -> None:
+    from wikicrop_kg.canonicalize.edc_v60 import can_merge_entities_v60, scope_growth_stage_key
+
+    assert can_merge_entities_v60(
+        {"sub_label": "SauBenh", "ten": "Bệnh thán thư", "aliases": ["đốm lá"]},
+        {"sub_label": "SauBenh", "ten": "Bệnh đốm lá", "aliases": []},
+    ) is False
+    assert can_merge_entities_v60(
+        {"sub_label": "SauBenh", "ten": "Sâu đục quả", "aliases": []},
+        {"sub_label": "SauBenh", "ten": "Sâu xám", "aliases": []},
+    ) is False
+    assert can_merge_entities_v60(
+        {"sub_label": "HoatChatDuongChat", "ten": "Kali", "aliases": ["K2O"]},
+        {"sub_label": "HoatChatDuongChat", "ten": "K2O", "aliases": []},
+    ) is False
+    assert can_merge_entities_v60(
+        {"sub_label": "HoatChatDuongChat", "ten": "Lân", "aliases": []},
+        {"sub_label": "SanPhamVatTu", "ten": "Super lân", "aliases": []},
+    ) is False
+    assert can_merge_entities_v60(
+        {"sub_label": "SanPhamVatTu", "ten": "Phân Urê", "aliases": []},
+        {"sub_label": "SanPhamVatTu", "ten": "Phân đạm ure", "aliases": []},
+    ) is True
+
+    k_soy = scope_growth_stage_key("R1", crop_slug="dau_tuong")
+    k_rice = scope_growth_stage_key("R1", crop_slug="lua")
+    assert k_soy != k_rice
+
+
+def test_f79_unit_norm_v60_preserves_meteorology_brix_calendar_month_and_ocr() -> None:
+    from wikicrop_kg.verify.unit_norm_v60 import normalize_observation_unit_v60
+
+    rain = normalize_observation_unit_v60(
+        {"attribute_canonical": "Lượng mưa", "raw_value": "2000-5000", "unit_raw": "mm/năm", "gia_tri_min": 2000.0, "gia_tri_max": 5000.0}
+    )
+    assert rain["canonical_unit"] == "mm/năm"
+    assert rain["canonical_value_min"] == 2000.0
+
+    brix = normalize_observation_unit_v60(
+        {"attribute_canonical": "Độ ngọt", "raw_value": "14-16", "unit_raw": "độ Brix", "gia_tri_min": 14.0, "gia_tri_max": 16.0}
+    )
+    assert brix["canonical_unit"] == "°Brix"
+
+    cal = normalize_observation_unit_v60(
+        {"attribute_canonical": "Thời vụ thu hoạch", "raw_value": "tháng 11-12", "unit_raw": "tháng", "gia_tri_min": 11.0, "gia_tri_max": 12.0}
+    )
+    assert cal["canonical_unit"] == "calendar_month"
+
+    sal = normalize_observation_unit_v60(
+        {"attribute_canonical": "Chịu mặn", "raw_value": "3-4%", "unit_raw": "%", "gia_tri_min": 3.0, "gia_tri_max": 4.0}
+    )
+    assert sal["canonical_unit"] == "‰"
+
+    sao = normalize_observation_unit_v60(
+        {"attribute_canonical": "Năng suất", "raw_value": "250", "unit_raw": "kg/sào", "gia_tri_min": 250.0, "gia_tri_max": 250.0}
+    )
+    assert sao["unit_conversion_status"] == "unconverted"
+
+    yield_fruit = normalize_observation_unit_v60(
+        {"attribute_canonical": "Năng suất", "raw_value": "32", "unit_raw": "tấn quả/ha", "gia_tri_min": 32.0, "gia_tri_max": 32.0}
+    )
+    assert yield_fruit["canonical_unit"] == "tấn/ha"
+    assert yield_fruit["unit_conversion_status"] == "canonical"
+
+    ocr_temp = normalize_observation_unit_v60(
+        {"attribute_canonical": "Nhiệt độ", "raw_value": "160-200", "unit_raw": "°C", "gia_tri_min": 160.0, "gia_tri_max": 200.0}
+    )
+    assert ocr_temp["ocr_temp_suspect"] is True
+    assert ocr_temp["gia_tri_min"] == 160.0  # Never silently divide by 10!
+
+    ocr_brix = normalize_observation_unit_v60(
+        {"attribute_canonical": "Độ Brix", "raw_value": "180-240", "unit_raw": "°Brix", "gia_tri_min": 180.0, "gia_tri_max": 240.0}
+    )
+    assert ocr_brix["ocr_temp_suspect"] is True
+    assert ocr_brix["gia_tri_min"] == 180.0
+
+
+def test_projection_v60_materializes_binary_edges_and_shacl_gate() -> None:
+    from wikicrop_kg.graph.projection_v60 import (
+        annotate_banned_bvtv_v60,
+        materialize_binary_edges_v60,
+    )
+    from wikicrop_kg.verify.shacl_gate import validate_graph_shacl_v60
+
+    facts = [
+        {
+            "fact_id": "pg1",
+            "fact_type": "HuongDanDacTri",
+            "subject_key": "crop:lua",
+            "target_pest_keys": ["pest:dao_on"],
+            "product_keys": ["prod:amistar"],
+            "active_ingredient_keys": ["act:azoxystrobin"],
+            "materials": ["Azoxystrobin", "Paraquat"],
+            "evidence": [{"unit_id": "u:1:0001", "quote": "Phun Azoxystrobin trị đạo ôn, tránh Paraquat", "char_start": 0, "char_end": 43}],
+        },
+        {
+            "fact_id": "obs_cmp",
+            "fact_type": "QuanSatTinhTrang",
+            "subject_key": "variety:lua:st25",
+            "baseline_subject_key": "variety:lua:om5451",
+            "comparison_type": "relative_delta",
+            "evidence": [{"unit_id": "u:1:0002", "quote": "ST25 cao hơn OM5451", "char_start": 0, "char_end": 19}],
+        },
+    ]
+    annotate_banned_bvtv_v60(facts)
+    assert facts[0]["regulatory_status"] == "banned_or_withdrawn_vn"
+    assert "Paraquat" in facts[0]["banned_materials"]
+
+    projected = materialize_binary_edges_v60(facts, existing_edges=[])
+    sigs = {(e["rel_type"], e["src_key"], e["dst_key"]) for e in projected}
+    assert ("DAC_TRI_CHO", "act:azoxystrobin", "pest:dao_on") in sigs
+    assert ("CHUA_HOAT_CHAT", "prod:amistar", "act:azoxystrobin") in sigs
+    assert ("SU_DUNG_VAT_TU", "crop:lua", "act:azoxystrobin") in sigs
+    assert ("DOI_CHUNG_VOI", "variety:lua:st25", "variety:lua:om5451") in sigs
+    assert all(e["quote"] and e["char_end"] > e["char_start"] for e in projected)
+
+    entities = [
+        {"entity_key": "crop:lua", "sub_label": "CayTrong", "ten": "Lúa", "aliases": []},
+        {"entity_key": "variety:lua:st25", "sub_label": "GiongCay", "ten": "Lúa ST25", "aliases": ["ST25"]},
+        {"entity_key": "variety:lua:om5451", "sub_label": "GiongCay", "ten": "Lúa OM5451", "aliases": ["OM5451"]},
+        {"entity_key": "pest:dao_on", "sub_label": "SauBenh", "ten": "Bệnh đạo ôn", "aliases": []},
+        {"entity_key": "prod:amistar", "sub_label": "SanPhamVatTu", "ten": "Amistar", "aliases": []},
+        {"entity_key": "act:azoxystrobin", "sub_label": "HoatChatDuongChat", "ten": "Azoxystrobin", "aliases": []},
+    ]
+    clean_res = validate_graph_shacl_v60(entities=entities, facts=facts, relationships=projected, communities=[])
+    assert clean_res["passed"] is True
+    assert clean_res["violations"] == []
+
+    # Bad edge (empty quote / reversed direction) must FAIL SHACL gate
+    bad_edges = projected + [
+        {"rel_type": "BI_HAI_BOI", "src_key": "pest:dao_on", "dst_key": "crop:lua", "src_label": "SauBenh", "dst_label": "CayTrong", "quote": ""},
+    ]
+    bad_res = validate_graph_shacl_v60(entities=entities, facts=facts, relationships=bad_edges, communities=[])
+    assert bad_res["passed"] is False
+    assert len(bad_res["violations"]) >= 2
+
+
+def test_cdc_sync_skips_unchanged_supersedes_modified_and_merges_new(tmp_path: Path) -> None:
+    from wikicrop_kg.graph.cdc_sync import apply_cdc_sync_v60
+
+    state_path = tmp_path / "cdc_state.json"
+    pages_v1 = [
+        {"page_id": 1, "content_hash": "aaa", "facts": [{"fact_id": "f1", "value": "6 tấn/ha"}]},
+        {"page_id": 2, "content_hash": "bbb", "facts": [{"fact_id": "f2", "value": "100 ngày"}]},
+    ]
+    r1 = apply_cdc_sync_v60(pages_v1, state_path=state_path)
+    assert r1["inserted_pages"] == [1, 2]
+    assert r1["skipped_pages"] == []
+
+    pages_v2 = [
+        {"page_id": 1, "content_hash": "aaa", "facts": [{"fact_id": "f1", "value": "6 tấn/ha"}]},
+        {"page_id": 2, "content_hash": "bbb_new", "facts": [{"fact_id": "f2_v2", "value": "105 ngày"}]},
+        {"page_id": 3, "content_hash": "ccc", "facts": [{"fact_id": "f3", "value": "chịu mặn 3‰"}]},
+    ]
+    r2 = apply_cdc_sync_v60(pages_v2, state_path=state_path)
+    assert r2["skipped_pages"] == [1]
+    assert r2["updated_pages"] == [2]
+    assert r2["inserted_pages"] == [3]
+    assert "f2" in r2["superseded_fact_ids"]
+    assert "f2_v2" in r2["active_fact_ids"]
+    assert "f3" in r2["active_fact_ids"]

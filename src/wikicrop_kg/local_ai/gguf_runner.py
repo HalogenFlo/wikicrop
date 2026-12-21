@@ -58,7 +58,13 @@ def detect_model_family(model_path: str | Path, explicit_family: str = "auto") -
             for info in models_dict.values():
                 if not isinstance(info, dict):
                     continue
-                if round(target_size / (1024 * 1024), 2) != float(info.get("size_mb") or -1):
+                if info.get("size_bytes") is not None:
+                    if target_size != int(info["size_bytes"]):
+                        continue
+                elif info.get("size_mb") is not None:
+                    if round(target_size / (1024 * 1024), 2) != float(info["size_mb"]):
+                        continue
+                else:
                     continue
                 if not target_sha:
                     h = hashlib.sha256()

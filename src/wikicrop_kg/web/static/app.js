@@ -115,64 +115,295 @@
       .join("");
   }
 
-  function renderGraphSvg(container, relationships) {
+  const REL_LABELS_VI = {
+    KHANG: "kháng",
+    CHONG_CHIU: "chống chịu",
+    BI_HAI_BOI: "bị hại bởi",
+    NHIEM: "nhiễm",
+    CHIU_DUOC: "chịu được",
+    NHAY_CAM_VOI: "nhạy cảm với",
+    THICH_HOP_VOI: "thích hợp với",
+    THICH_NGHI_TAI: "thích nghi tại",
+    CO_XUAT_XU_TU: "xuất xứ",
+    CO_NGUON_GOC_TU: "nguồn gốc",
+    DUOC_CHON_TAO_BOI: "chọn tạo bởi",
+    THUOC_PHAN_LOAI: "phân loại",
+    BAO_GOM: "bao gồm",
+    CHUA_HOAT_CHAT: "chứa hoạt chất",
+    CUNG_CAP_DUONG_CHAT: "cung cấp dưỡng chất",
+    DAC_TRI_CHO: "đặc trị",
+    SU_DUNG_VAT_TU: "dùng vật tư",
+    TRANH_VAT_TU: "tránh vật tư",
+    CO_TRIEU_CHUNG: "triệu chứng",
+    LUAN_CANH_VOI: "luân canh với",
+    XEN_CANH_VOI: "xen canh với",
+    LAM_GOC_GHEP_CHO: "gốc ghép cho",
+    KE_NHIEM: "kế nhiệm",
+    THAY_THE_CHO: "thay thế cho",
+    DOI_CHUNG_VOI: "đối chứng với",
+    PHAT_SINH_TAI: "phát sinh tại",
+    TRUYEN_BOI: "truyền bởi",
+    DUNG_DE: "dùng để",
+    LIEN_QUAN_DEN: "liên quan đến",
+  };
+
+  function humanizeRelLabel(relType) {
+    const key = String(relType || "").trim();
+    return REL_LABELS_VI[key] || key.toLowerCase().replace(/_/g, " ");
+  }
+
+  function renderGraphSvg(container, relationships, primaryEntityKey, options = {}) {
     if (!relationships || !relationships.length) {
       container.innerHTML = '<p class="panel-hint">Chưa có cạnh quan hệ đồ thị trực tiếp để vẽ sơ đồ.</p>';
       return;
     }
-    const nodesMap = new Map();
-    const edges = relationships.slice(0, 16);
-    for (const r of edges) {
-      if (r.src_key && !nodesMap.has(r.src_key)) {
-        nodesMap.set(r.src_key, { key: r.src_key, name: r.src_name || r.src_key });
+
+    const graphMode = String(options.graphMode || "entity_focus");
+    const focusKeySet = new Set((options.focusKeys || []).filter(Boolean));
+    if (primaryEntityKey) focusKeySet.add(primaryEntityKey);
+
+    const allNodesMap = new Map();
+    const degreeMap = new Map();
+    for (const r of relationships) {
+      if (!r.src_key || !r.dst_key) continue;
+      if (!allNodesMap.has(r.src_key)) {
+        allNodesMap.set(r.src_key, { key: r.src_key, name: r.src_name || r.src_key });
       }
-      if (r.dst_key && !nodesMap.has(r.dst_key)) {
-        nodesMap.set(r.dst_key, { key: r.dst_key, name: r.dst_name || r.dst_key });
+      if (!allNodesMap.has(r.dst_key)) {
+        allNodesMap.set(r.dst_key, { key: r.dst_key, name: r.dst_name || r.dst_key });
+      }
+      degreeMap.set(r.src_key, (degreeMap.get(r.src_key) || 0) + 1);
+      degreeMap.set(r.dst_key, (degreeMap.get(r.dst_key) || 0) + 1);
+    }
+
+    const boxWidthFor = (name) => {
+      const label = name.length > 26 ? `${name.slice(0, 24)}…` : name;
+      return Math.max(108, Math.min(204, label.length * 6.8 + 22));
+    };
+
+    const renderBipartite = (edgeList) => {
+      const edges = edgeList.filter((r) => r.src_key && r.dst_key).slice(0, 12);
+      if (!edges.length) {
+        container.innerHTML = '<p class="panel-hint">Chưa có cạnh quan hệ đồ thị trực tiếp để vẽ sơ đồ.</p>';
+        return;
+      }
+      const leftMap = new Map();
+      const rightMap = new Map();
+      for (const r of edges) {
+        if (!leftMap.has(r.src_key)) {
+          leftMap.set(r.src_key, { ...allNodesMap.get(r.src_key), isFocus: focusKeySet.has(r.src_key) });
+        }
+        if (!rightMap.has(r.dst_key)) {
+          rightMap.set(r.dst_key, { ...allNodesMap.get(r.dst_key), isFocus: focusKeySet.has(r.dst_key) });
+        }
+      }
+      // Nếu một nút xuất hiện ở cả 2 bên, giữ ở bên nào ít xung đột hơn
+      const leftNodes = Array.from(leftMap.values());
+      const rightNodes = Array.from(rightMap.values()).filter((n) => !leftMap.has(n.key));
+      const useRightOnly = rightNodes.length === 0;
+      const rightCol = useRightOnly ? Array.from(rightMap.values()) : rightNodes;
+
+      const rowGap = 50;
+      const maxRows = Math.max(leftNodes.length, rightCol.length, 1);
+      const width = 880;
+      const height = Math.max(280, maxRows * rowGap + 72);
+      const cy = height / 2;
+      const leftX = 165;
+      const rightX = width - 165;
+      const posMap = new Map();
+
+      const layoutCol = (col, x) => {
+        const span = (col.length - 1) * rowGap;
+        const startY = cy - span / 2;
+        col.forEach((n, idx) => {
+          n.x = x;
+          n.y = startY + idx * rowGap;
+          posMap.set(n.key, n);
+        });
+      };
+      layoutCol(leftNodes, leftX);
+      layoutCol(rightCol, rightX);
+
+      const edgeSvg = edges
+        .map((r) => {
+          const s = posMap.get(r.src_key);
+          const d = posMap.get(r.dst_key);
+          if (!s || !d || s.key === d.key) return "";
+          const sHalf = boxWidthFor(s.name) / 2;
+          const dHalf = boxWidthFor(d.name) / 2;
+          const x1 = s.x < d.x ? s.x + sHalf : s.x - sHalf;
+          const x2 = s.x < d.x ? d.x - dHalf - 4 : d.x + dHalf + 4;
+          const y1 = s.y;
+          const y2 = d.y;
+          const mx = (x1 + x2) / 2;
+          const my = (y1 + y2) / 2;
+          const relTxt = humanizeRelLabel(r.rel_type);
+          const lblW = Math.max(46, relTxt.length * 5.8 + 12);
+          return `
+            <line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"
+                  stroke="#94a3b8" stroke-width="1.4" marker-end="url(#kg-arrow)" />
+            <rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9).toFixed(1)}" width="${lblW.toFixed(1)}" height="17"
+                  rx="6" fill="#f8fafc" stroke="#e2e8f0" stroke-width="0.8" />
+            <text x="${mx.toFixed(1)}" y="${(my + 3).toFixed(1)}" font-size="9.5" fill="#334155" text-anchor="middle">${escapeHtml(relTxt)}</text>
+          `;
+        })
+        .join("");
+
+      const allPlaced = [...leftNodes, ...rightCol];
+      const nodeSvg = allPlaced
+        .map((n) => {
+          const label = n.name.length > 26 ? `${n.name.slice(0, 24)}…` : n.name;
+          const fill = n.isFocus ? "#0f766e" : "#ffffff";
+          const textFill = n.isFocus ? "#ffffff" : "#18231e";
+          const boxW = boxWidthFor(n.name);
+          return `
+            <g class="svg-node" data-entity-key="${escapeHtml(n.key)}" style="cursor:pointer">
+              <rect x="${(n.x - boxW / 2).toFixed(1)}" y="${(n.y - 16).toFixed(1)}" width="${boxW}" height="32" rx="16" fill="${fill}" stroke="#0f766e" stroke-width="${n.isFocus ? 2.2 : 1.5}" />
+              <text x="${n.x.toFixed(1)}" y="${(n.y + 4).toFixed(1)}" font-size="11.5" font-weight="600" fill="${textFill}" text-anchor="middle">${escapeHtml(label)}</text>
+            </g>
+          `;
+        })
+        .join("");
+
+      container.innerHTML = `
+        <svg viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img" aria-label="Sơ đồ quan hệ đồ thị tri thức">
+          <defs>
+            <marker id="kg-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
+            </marker>
+          </defs>
+          ${edgeSvg}
+          ${nodeSvg}
+        </svg>
+        <p class="panel-hint">Bấm vào bất kỳ nút nào trên sơ đồ để mở hồ sơ chi tiết từ Neo4j.</p>
+      `;
+    };
+
+    // Chế độ phân tích toàn đồ thị hoặc so sánh đa thực thể: dùng bố cục 2 cột lưỡng phân tránh dây cắt ngang nút trung tâm giả
+    if (graphMode === "analytical_ranking" || graphMode === "comparison") {
+      renderBipartite(relationships);
+      return;
+    }
+
+    // Chế độ tập trung 1 thực thể: CHỈ vẽ các cạnh nối trực tiếp với đúng nút được hỏi
+    let centerKey = "";
+    if (primaryEntityKey) {
+      if (allNodesMap.has(primaryEntityKey)) {
+        centerKey = primaryEntityKey;
+      } else if (options.allowFallbackCenter === true) {
+        let bestDeg = -1;
+        for (const [k, deg] of degreeMap.entries()) {
+          if (deg > bestDeg) {
+            bestDeg = deg;
+            centerKey = k;
+          }
+        }
+      } else {
+        container.innerHTML =
+          '<p class="panel-hint">Thực thể này chưa có cạnh quan hệ nhị phân trực tiếp để vẽ sơ đồ (xem tab Dữ kiện đa ngôi).</p>';
+        return;
+      }
+    } else {
+      let bestDeg = -1;
+      for (const [k, deg] of degreeMap.entries()) {
+        if (deg > bestDeg) {
+          bestDeg = deg;
+          centerKey = k;
+        }
       }
     }
-    const nodes = Array.from(nodesMap.values());
-    const width = 820;
-    const height = Math.max(300, Math.min(460, 180 + nodes.length * 14));
-    const cx = width / 2;
-    const cy = height / 2;
-    const rx = width * 0.36;
-    const ry = height * 0.36;
 
-    nodes.forEach((n, idx) => {
-      if (idx === 0) {
-        n.x = cx;
-        n.y = cy;
-      } else {
-        const angle = ((idx - 1) / Math.max(1, nodes.length - 1)) * Math.PI * 2;
-        n.x = cx + rx * Math.cos(angle);
-        n.y = cy + ry * Math.sin(angle);
+    const directEdges = relationships
+      .filter((r) => r.src_key === centerKey || r.dst_key === centerKey)
+      .slice(0, 12);
+    if (!directEdges.length) {
+      container.innerHTML =
+        '<p class="panel-hint">Thực thể này chưa có cạnh quan hệ nhị phân trực tiếp để vẽ sơ đồ (xem tab Dữ kiện đa ngôi).</p>';
+      return;
+    }
+
+    const nodesMap = new Map();
+    nodesMap.set(centerKey, { ...allNodesMap.get(centerKey), isCenter: true });
+    for (const r of directEdges) {
+      if (r.src_key && !nodesMap.has(r.src_key)) {
+        nodesMap.set(r.src_key, { ...allNodesMap.get(r.src_key), isCenter: false });
       }
+      if (r.dst_key && !nodesMap.has(r.dst_key)) {
+        nodesMap.set(r.dst_key, { ...allNodesMap.get(r.dst_key), isCenter: false });
+      }
+    }
+
+    const neighbors = Array.from(nodesMap.values()).filter((n) => !n.isCenter);
+    const leftNodes = [];
+    const rightNodes = [];
+    neighbors.forEach((n, idx) => {
+      if (idx % 2 === 0) leftNodes.push(n);
+      else rightNodes.push(n);
     });
 
-    const edgeSvg = edges
+    const rowGap = 48;
+    const maxRows = Math.max(leftNodes.length, rightNodes.length, 1);
+    const width = 880;
+    const height = Math.max(280, maxRows * rowGap + 72);
+    const cx = width / 2;
+    const cy = height / 2;
+    const leftX = 140;
+    const rightX = width - 140;
+
+    nodesMap.get(centerKey).x = cx;
+    nodesMap.get(centerKey).y = cy;
+
+    function layoutColumn(colNodes, colX) {
+      const span = (colNodes.length - 1) * rowGap;
+      const startY = cy - span / 2;
+      colNodes.forEach((n, idx) => {
+        n.x = colX;
+        n.y = startY + idx * rowGap;
+      });
+    }
+    layoutColumn(leftNodes, leftX);
+    layoutColumn(rightNodes, rightX);
+
+    const nodes = Array.from(nodesMap.values());
+    const edgeSvg = directEdges
       .map((r) => {
         const s = nodesMap.get(r.src_key);
         const d = nodesMap.get(r.dst_key);
         if (!s || !d) return "";
-        const mx = (s.x + d.x) / 2;
-        const my = (s.y + d.y) / 2;
+        const sHalf = boxWidthFor(s.name) / 2;
+        const dHalf = boxWidthFor(d.name) / 2;
+        let x1 = s.x;
+        let y1 = s.y;
+        let x2 = d.x;
+        let y2 = d.y;
+        if (Math.abs(s.x - d.x) > 40) {
+          x1 = s.x < d.x ? s.x + sHalf : s.x - sHalf;
+          x2 = s.x < d.x ? d.x - dHalf - 4 : d.x + dHalf + 4;
+        }
+        const mx = (x1 + x2) / 2;
+        const my = (y1 + y2) / 2;
+        const relTxt = humanizeRelLabel(r.rel_type);
+        const lblW = Math.max(46, relTxt.length * 5.8 + 12);
         return `
-          <line x1="${s.x.toFixed(1)}" y1="${s.y.toFixed(1)}" x2="${d.x.toFixed(1)}" y2="${d.y.toFixed(1)}" stroke="#94a3b8" stroke-width="1.4" />
-          <text x="${mx.toFixed(1)}" y="${(my - 4).toFixed(1)}" font-size="10" fill="#475569" text-anchor="middle">${escapeHtml(r.rel_type)}</text>
+          <line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"
+                stroke="#94a3b8" stroke-width="1.4" marker-end="url(#kg-arrow)" />
+          <rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9).toFixed(1)}" width="${lblW.toFixed(1)}" height="17"
+                rx="6" fill="#f8fafc" stroke="#e2e8f0" stroke-width="0.8" />
+          <text x="${mx.toFixed(1)}" y="${(my + 3).toFixed(1)}" font-size="9.5" fill="#334155" text-anchor="middle">${escapeHtml(relTxt)}</text>
         `;
       })
       .join("");
 
     const nodeSvg = nodes
-      .map((n, idx) => {
+      .map((n) => {
         const label = n.name.length > 26 ? `${n.name.slice(0, 24)}…` : n.name;
-        const fill = idx === 0 ? "#0f766e" : "#ffffff";
-        const textFill = idx === 0 ? "#ffffff" : "#18231e";
-        const stroke = idx === 0 ? "#0f766e" : "#0f766e";
-        const boxW = Math.max(96, Math.min(185, label.length * 7 + 18));
+        const fill = n.isCenter ? "#0f766e" : "#ffffff";
+        const textFill = n.isCenter ? "#ffffff" : "#18231e";
+        const stroke = "#0f766e";
+        const boxW = boxWidthFor(n.name);
         return `
           <g class="svg-node" data-entity-key="${escapeHtml(n.key)}" style="cursor:pointer">
-            <rect x="${(n.x - boxW / 2).toFixed(1)}" y="${(n.y - 14).toFixed(1)}" width="${boxW}" height="28" rx="14" fill="${fill}" stroke="${stroke}" stroke-width="1.5" />
+            <rect x="${(n.x - boxW / 2).toFixed(1)}" y="${(n.y - 16).toFixed(1)}" width="${boxW}" height="32" rx="16" fill="${fill}" stroke="${stroke}" stroke-width="${n.isCenter ? 2.2 : 1.5}" />
             <text x="${n.x.toFixed(1)}" y="${(n.y + 4).toFixed(1)}" font-size="11.5" font-weight="600" fill="${textFill}" text-anchor="middle">${escapeHtml(label)}</text>
           </g>
         `;
@@ -181,6 +412,11 @@
 
     container.innerHTML = `
       <svg viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img" aria-label="Sơ đồ quan hệ đồ thị tri thức">
+        <defs>
+          <marker id="kg-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
+          </marker>
+        </defs>
         ${edgeSvg}
         ${nodeSvg}
       </svg>
@@ -194,6 +430,64 @@
   const askForm = document.getElementById("ask-form");
   const queryInput = document.getElementById("query-input");
   const askSubmit = document.getElementById("ask-submit");
+  const useAiToggle = document.getElementById("use-ai-toggle");
+  const aiToggleLabel = document.getElementById("ai-toggle-label");
+  const askModeHint = document.getElementById("ask-mode-hint");
+  const AI_PREF_KEY = "wikicrop_use_local_ai";
+
+  let serverAiAvailable = true;
+
+  function loadAiPref() {
+    try {
+      const saved = window.localStorage.getItem(AI_PREF_KEY);
+      return saved === null ? true : saved === "true";
+    } catch (_err) {
+      return true;
+    }
+  }
+
+  function saveAiPref(enabled) {
+    try {
+      window.localStorage.setItem(AI_PREF_KEY, enabled ? "true" : "false");
+    } catch (_err) {
+      // ignore storage errors
+    }
+  }
+
+  function syncAiToggleUi(available) {
+    if (!useAiToggle) return;
+    serverAiAvailable = Boolean(available);
+    if (!serverAiAvailable) {
+      useAiToggle.checked = false;
+      useAiToggle.disabled = true;
+      if (aiToggleLabel) aiToggleLabel.textContent = "Chế độ AI: Không khả dụng";
+      if (askModeHint) {
+        askModeHint.textContent = "Máy chủ chưa nạp mô hình AI cục bộ; đang tra cứu trực tiếp trên đồ thị.";
+      }
+      return;
+    }
+    useAiToggle.disabled = false;
+    if (useAiToggle.checked) {
+      if (aiToggleLabel) aiToggleLabel.textContent = "Chế độ AI: Bật";
+      if (askModeHint) {
+        askModeHint.textContent = "AI tự động chuẩn hóa câu hỏi, chọn chế độ tìm kiếm và biên tập câu trả lời.";
+      }
+    } else {
+      if (aiToggleLabel) aiToggleLabel.textContent = "Chế độ AI: Tắt";
+      if (askModeHint) {
+        askModeHint.textContent = "Chế độ nhanh (tắt AI): tra cứu trực tiếp đồ thị tri thức và trích nguyên văn.";
+      }
+    }
+  }
+
+  if (useAiToggle) {
+    useAiToggle.checked = loadAiPref();
+    syncAiToggleUi(true);
+    useAiToggle.addEventListener("change", () => {
+      saveAiPref(useAiToggle.checked);
+      syncAiToggleUi(serverAiAvailable);
+    });
+  }
   const suggestionsList = document.getElementById("suggestions-list");
   const qaStatus = document.getElementById("qa-status");
   const qaResults = document.getElementById("qa-results");
@@ -278,6 +572,11 @@
         healthPill.classList.add("is-degraded");
         healthText.textContent = `Neo4j chưa sẵn sàng${data.error ? `: ${data.error}` : ""}`;
       }
+      const aiAvail = !(data.local_ai && data.local_ai.available === false);
+      if (useAiToggle) {
+        useAiToggle.checked = aiAvail ? loadAiPref() : false;
+      }
+      syncAiToggleUi(aiAvail);
     } catch (err) {
       healthPill.classList.remove("is-loading", "is-ok");
       healthPill.classList.add("is-degraded");
@@ -392,12 +691,15 @@
     const query = queryInput.value.trim();
     if (!query) return;
 
+    const useLocalAi = Boolean(useAiToggle && !useAiToggle.disabled && useAiToggle.checked);
     const origBtnText = askSubmit.textContent;
     askSubmit.disabled = true;
     askSubmit.textContent = "Đang tìm...";
     qaResults.style.opacity = "0.45";
     qaStatus.className = "status-banner";
-    qaStatus.textContent = "Đang truy vấn Neo4j và đối chiếu trích xuất tài liệu gốc...";
+    qaStatus.textContent = useLocalAi
+      ? "Đang chuẩn hóa bằng AI và truy vấn Neo4j..."
+      : "Đang truy vấn Neo4j và đối chiếu trích xuất tài liệu gốc...";
     qaStatus.classList.remove("hidden");
     qaStatus.scrollIntoView({ behavior: "smooth", block: "nearest" });
 
@@ -405,7 +707,7 @@
       const res = await fetch("/api/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query }),
+        body: JSON.stringify({ query, use_local_ai: useLocalAi }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -417,7 +719,7 @@
 
       const modeLabel = MODE_LABELS[data.mode_used] || data.mode_used || "auto";
       const effK = data.effective_top_k ? ` · Tự động (${data.effective_top_k} tài liệu)` : "";
-      const aiTag = data.slm_used ? " · AI Local" : "";
+      const aiTag = data.slm_used ? " · AI Local" : (!useLocalAi ? " · Tắt AI" : "");
       answerModeBadge.textContent = `${modeLabel}${effK}${aiTag}`;
       answerEntities.innerHTML = (data.entities || [])
         .map(
@@ -474,7 +776,12 @@
       renderVisibleExcerpts();
 
       const rels = data.relationships || [];
-      renderGraphSvg(qaGraphCanvas, rels);
+      const primaryKey = data.primary_entity_key || (data.entities && data.entities[0] && data.entities[0].entity_key) || "";
+      const focusKeys = (data.entities || []).slice(0, 4).map((e) => e.entity_key).filter(Boolean);
+      renderGraphSvg(qaGraphCanvas, rels, primaryKey, {
+        graphMode: data.graph_mode || "entity_focus",
+        focusKeys,
+      });
 
       const facts = data.facts || [];
       qaFactsList.innerHTML = facts.length
@@ -592,7 +899,7 @@
         <h3>Trích xuất từ tài liệu gốc</h3>
         <div class="excerpts-list">${renderExcerptsHtml(data.source_excerpts || [])}</div>
       `;
-      renderGraphSvg(document.getElementById("explore-graph-canvas"), data.relationships || []);
+      renderGraphSvg(document.getElementById("explore-graph-canvas"), data.relationships || [], ent.entity_key || entityKey);
     } catch (err) {
       exploreDetail.innerHTML = `<div class="status-banner is-error">Lỗi tải thực thể: ${escapeHtml(err.message)}</div>`;
     }

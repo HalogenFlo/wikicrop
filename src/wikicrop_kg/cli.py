@@ -792,6 +792,111 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _select_v60_pilot_blocks(blocks: list[dict[str, Any]], pilot_count: int) -> list[dict[str, Any]]:
+    """Chọn deterministically `pilot_count` block khó nhất cho cổng Pilot v6.0."""
+    from wikicrop_kg.ingest.stage1_v60 import detect_extended_ocr_temp
+
+    fixed_pids = {863, 864, 323, 324, 374, 391, 351}
+    priority_terms = ("st25", "om5451", "bưởi da xanh", "azoxystrobin", "imidacloprid", "paraquat", "chuối")
+
+    def _score(blk: dict[str, Any]) -> tuple[int, int, str]:
+        txt = str(blk.get("rendered_prompt_text") or "").lower()
+        title = str(blk.get("page_title") or "").lower()
+        pid = int(blk.get("page_id") or 0)
+        sc = 0
+        if pid in fixed_pids:
+            sc += 50
+        if detect_extended_ocr_temp(txt):
+            sc += 40
+        if "|" in txt:
+            sc += 25
+        for term in priority_terms:
+            if term in title or term in txt:
+                sc += 15
+        if any(c.get("chunk_kind") == "table_rows" for c in (blk.get("chunks") or [])):
+            sc += 20
+        sc += min(len(txt) // 500, 10)
+        return (-sc, -len(txt), str(blk.get("block_id") or ""))
+
+    ranked = sorted(blocks, key=_score)
+    return ranked[: max(1, int(pilot_count))]
+
+
+def _cmd_stage1_v60(args: argparse.Namespace) -> int:
+    from wikicrop_kg.ingest.stage1_v60 import export_stage1_v60
+
+    src_dir = Path(args.src_dir)
+    dst_dir = Path(args.dst_dir)
+    summary = export_stage1_v60(src_dir, dst_dir)
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_extract_v60(args: argparse.Namespace) -> int:
+    from wikicrop_kg.extract.agy_transport import AgyTransport
+    from wikicrop_kg.extract.parallel_runner import ParallelExtractionRunner
+
+    stage1_dir = Path(args.stage1_dir)
+    blocks_path = stage1_dir / "extraction_blocks.jsonl"
+    if not blocks_path.exists():
+        print(f"Thiếu {blocks_path}. Hãy chạy `wikicrop-kg stage1-v60` trước.", file=sys.stderr)
+        return 1
+    blocks = [
+        json.loads(ln)
+        for ln in blocks_path.read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+    if args.pilot and int(args.pilot) > 0:
+        blocks = _select_v60_pilot_blocks(blocks, int(args.pilot))
+    elif args.limit and int(args.limit) > 0:
+        blocks = blocks[: int(args.limit)]
+
+    transport = AgyTransport(max_concurrency=int(args.workers))
+    runner = ParallelExtractionRunner(
+        transport=transport,
+        db_path=Path(args.db_path),
+        workers=int(args.workers),
+        run_id=str(args.run_id),
+        max_critique_rounds=int(args.critique_rounds),
+    )
+    summary = runner.run(blocks, resume=bool(args.resume))
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0 if int(summary.get("fail", 0)) == 0 and summary.get("stopped_reason") is None else 2
+
+
+def _cmd_build_v60(args: argparse.Namespace) -> int:
+    from wikicrop_kg.graph.build_v60 import build_v60_index
+
+    block_ids: set[str] | None = None
+    if args.pilot_ids_file:
+        p = Path(args.pilot_ids_file)
+        block_ids = {ln.strip() for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()}
+    out = build_v60_index(
+        stage1_dir=Path(args.stage1_dir),
+        checkpoint_db=Path(args.db_path),
+        out_dir=Path(args.index_dir),
+        block_ids=block_ids,
+        run_id=str(args.run_id),
+    )
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0 if out["shacl"]["passed"] else 2
+
+
+def _cmd_load_neo4j_v60(args: argparse.Namespace) -> int:
+    from wikicrop_kg.graph.neo4j_loader_v60 import load_v60_index_to_neo4j
+
+    summary = load_v60_index_to_neo4j(
+        index_dir=Path(args.index_dir),
+        stage1_dir=Path(args.stage1_dir) if args.stage1_dir else None,
+        reset=bool(args.reset),
+        batch_size=int(args.batch_size),
+        cdc_state_path=Path(args.cdc_state) if args.cdc_state else None,
+        run_id=args.run_id,
+    )
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
 def _add_bundle_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--extracted-pages-only", action="store_true")
     p.add_argument("--use-ai-canonicalize", action="store_true", help="Dùng AiCanonicalizer (agy.exe) hợp nhất tên gọi & kiểm toán phân loại")
@@ -848,6 +953,36 @@ def main(argv: list[str] | None = None) -> int:
     p_srv.add_argument("--port", type=int, default=8000)
     p_srv.add_argument("--log-level", default="info")
 
+    p_s1v6 = sub.add_parser("stage1-v60", help="Xuất Stage 1 sạch v6.0 giữ 100% unit_id parity")
+    p_s1v6.add_argument("--src-dir", default="data/stage1")
+    p_s1v6.add_argument("--dst-dir", default="data/stage1_v60")
+
+    p_ev6 = sub.add_parser("extract-v60", help="Trích xuất song song v6.0 qua AGY (10-15 luồng, WAL resume)")
+    p_ev6.add_argument("--stage1-dir", default="data/stage1_v60")
+    p_ev6.add_argument("--db-path", default="data/checkpoints_v60.sqlite")
+    p_ev6.add_argument("--workers", type=int, default=12)
+    p_ev6.add_argument("--pilot", type=int, default=0)
+    p_ev6.add_argument("--limit", type=int, default=0)
+    p_ev6.add_argument("--critique-rounds", type=int, default=1)
+    p_ev6.add_argument("--resume", action="store_true", default=True)
+    p_ev6.add_argument("--no-resume", dest="resume", action="store_false")
+    p_ev6.add_argument("--run-id", default="wikicrop-run-v6.0")
+
+    p_bv6 = sub.add_parser("build-v60", help="Lắp ráp GraphRAG Index v6.0 + cổng SHACL (0 waiver)")
+    p_bv6.add_argument("--stage1-dir", default="data/stage1_v60")
+    p_bv6.add_argument("--db-path", default="data/checkpoints_v60.sqlite")
+    p_bv6.add_argument("--index-dir", default="data/graphrag_index_v60")
+    p_bv6.add_argument("--pilot-ids-file", default=None)
+    p_bv6.add_argument("--run-id", default="wikicrop-run-v6.0")
+
+    p_nv6 = sub.add_parser("load-neo4j-v60", help="Nạp data/graphrag_index_v60 vào Neo4j 5 (chỉ chạy khi được duyệt)")
+    p_nv6.add_argument("--index-dir", default="data/graphrag_index_v60")
+    p_nv6.add_argument("--stage1-dir", default="data/stage1_v60")
+    p_nv6.add_argument("--reset", action="store_true", help="Xóa dữ liệu cũ trước khi nạp (mặc định: tắt)")
+    p_nv6.add_argument("--batch-size", type=int, default=200)
+    p_nv6.add_argument("--cdc-state", default=None, help="Đường dẫn file trạng thái CDC content_hash")
+    p_nv6.add_argument("--run-id", default=None)
+
     args = parser.parse_args(argv)
     if args.cmd == "stage1":
         return _cmd_stage1(args)
@@ -861,6 +996,14 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_ask(args)
     if args.cmd == "serve":
         return _cmd_serve(args)
+    if args.cmd == "stage1-v60":
+        return _cmd_stage1_v60(args)
+    if args.cmd == "extract-v60":
+        return _cmd_extract_v60(args)
+    if args.cmd == "build-v60":
+        return _cmd_build_v60(args)
+    if args.cmd == "load-neo4j-v60":
+        return _cmd_load_neo4j_v60(args)
     return 1
 
 

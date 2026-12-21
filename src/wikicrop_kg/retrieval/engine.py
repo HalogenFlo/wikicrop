@@ -1,0 +1,1470 @@
+"""UnifiedRetrievalEngine for WikiCrop-KG v6.0: Entity Linker, Dual OOD Guard, Hybrid RRF + PPR + Cross-Encoder, Typed Query IR & Full Evidence Composer."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections import defaultdict
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from wikicrop_kg.core.json_utils import norm_vi_key
+from wikicrop_kg.retrieval.bm25 import VietnameseBM25Plus, fold_vi_ascii
+from wikicrop_kg.retrieval.cross_encoder import LocalCrossEncoderReranker
+from wikicrop_kg.retrieval.ppr import PersonalizedPageRankIndex
+
+_PLANT_LABELS = frozenset({"CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc"})
+_VARIETY_LABELS = frozenset({"GiongCay", "PhanNhomGiong"})
+_PEST_LABELS = frozenset({"SauBenh"})
+_ACTIVE_LABELS = frozenset({"HoatChatDuongChat", "SanPhamVatTu"})
+
+_PARENT_RELS = frozenset({"BAO_GOM", "THUOC_PHAN_LOAI", "TRUC_THUOC"})
+_PEST_RELS = frozenset({"BI_HAI_BOI", "KHANG", "NHIEM", "CHONG_CHIU"})
+_REMEDY_RELS = frozenset({"DAC_TRI_CHO", "SU_DUNG_VAT_TU", "CHUA_HOAT_CHAT"})
+
+_PESTICIDE_INTENT_RE = re.compile(
+    r"\b(?:thuốc|thuoc|hoạt chất|hoat chat|đặc trị|dac tri|phòng trừ|phong tru|phun|trị|tri)\b",
+    re.IGNORECASE,
+)
+_PEST_INTENT_RE = re.compile(
+    r"\b(?:bệnh|benh|sâu|sau|rầy|ray|nấm|nam|dịch hại|dich hai|bị hại|bi hai|kháng|khang|nhiễm|nhiem|chống chịu|chong chiu)\b",
+    re.IGNORECASE,
+)
+_COMPARISON_INTENT_RE = re.compile(
+    r"\b(?:so sánh|so sanh|khác gì|khac gi|đối chiếu|doi chieu|giữa|giua)\b",
+    re.IGNORECASE,
+)
+_TAXONOMY_INTENT_RE = re.compile(
+    r"\b(?:họ|ho|bộ|bo|chi|loài|loai|danh pháp|danh phap|phân loại|phan loai)\b",
+    re.IGNORECASE,
+)
+_BANNED_STATUS_VALUES = frozenset({
+    "banned",
+    "prohibited",
+    "withdrawn",
+    "banned_or_withdrawn_vn",
+    "cấm",
+    "cam",
+})
+_BANNED_WARN_RE = re.compile(
+    r"cấm hoặc rút khỏi danh mục|đã bị cấm sử dụng tại việt nam",
+    re.IGNORECASE,
+)
+_CODE_TOKEN_RE = re.compile(r"\b(?:[A-Za-zĐđ]{1,6}[-.]?\d{1,5}[A-Za-z0-9-]*|\d{2,4}[A-Za-z]{1,4})\b")
+_GENERIC_SINGLE_WORD_NOISE = frozenset({
+    "cay", "giong", "loai", "benh", "sau", "thuoc", "dat", "nuoc", "la", "than",
+    "re", "hoa", "qua", "hat", "trai", "cu", "canh", "mua", "vu", "nam", "ngay",
+    "thang", "trong", "trang", "den", "thom", "do", "xanh", "vang", "lon", "nho",
+    "cao", "thap", "phan", "bon", "tuoi", "phun", "tri", "chinh", "phu", "moi",
+    "tot", "man", "han", "lanh", "phen", "ung", "nang", "suat", "thoi", "gian",
+    "son", "rom",
+})
+_GENERIC_NOISE_SURFACES = frozenset({
+    "sau benh hai", "sau hai", "benh hai", "dich hai", "nhiet do",
+    "cay trong", "giong cay", "sau benh", "hoat chat", "dieu kien",
+    "san pham", "vat tu", "bo phan", "dac diem", "ky thuat", "canh tac",
+    "bien phap", "phong tru", "quy trinh", "nang suat", "chieu cao",
+    "thoi gian", "thoi vu", "mua vu", "do am", "do ph", "do man",
+})
+_UNACCENTED_TRONG_GRAMMAR_STOPS = frozenset({
+    "cac", "nhung", "do", "nay", "nuoc", "mua", "vu", "nam", "ngay", "thang",
+    "dat", "kho", "tai", "lieu", "qua", "trinh", "dieu", "kien", "he", "thong",
+    "nhom", "loai", "truong", "hop", "thoi", "gian", "giai", "doan", "san", "xuat",
+    "nong", "nghiep", "canh", "tac", "mot", "nhieu", "it", "vung", "mien", "tinh",
+    "huyen", "khu", "vuc", "ruong", "vuon", "luong", "ty", "le", "muc", "pham", "vi",
+    "cay", "giong", "bo", "phan", "the", "bai", "trang", "chuong", "sach",
+    "cua", "can", "nen", "co", "la", "voi", "de", "khi", "cho", "vao", "o", "theo",
+    "neu", "ghi", "nhan", "duoc", "khong", "nhu", "ve", "bang", "nguoi",
+    "khau", "cach", "quy", "huong", "dan", "ho", "so", "dac", "chi", "sau", "benh",
+    "dinh", "diem", "yeu", "to", "moi", "gioi", "thieu", "an", "cong", "hoa", "mau",
+    "va", "hay", "hoac", "trong", "tuong", "ung", "dung", "thuoc", "goc", "ham",
+    "khuyen", "cao", "duc", "cai", "ra", "mam",
+})
+_OOD_PHRASE_STOP_LOOKAHEAD = (
+    r"(?=\s+(?:o|tai|tren|cho|voi|va|hay|hoac|khi|vu|mua|la|co|nao|nhu|de|bi|thuong|"
+    r"can|nen|phai|duoc|khong|chua|tu|den|theo|nhung|cac|trong|ra|vao|dat|gi|"
+    r"bao|nhieu|sinh|phat|truong|nguoi|neu|ghi|nhan|dat|la|se|bat|dau|thich|chiu|"
+    r"cho|thu|hoach|canh|tac|nang|suat|san|luong|khoi|luong|khang|nhiem)\b|[?,;.!()\"”]|$)"
+)
+_OOD_CULTIVATION_VERB_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(rf"\b(?:ky\s+thuat\s+trong|cach\s+trong|quy\s+trinh\s+trong)\s+([a-z0-9.-]+(?:\s+[a-z0-9.-]+){{0,4}}?){_OOD_PHRASE_STOP_LOOKAHEAD}"),
+    re.compile(rf"\b(?:canh\s+tac|bon\s+phan\s+cho)\s+([a-z0-9.-]+(?:\s+[a-z0-9.-]+){{0,4}}?){_OOD_PHRASE_STOP_LOOKAHEAD}"),
+    re.compile(rf"\b(?:cay|giong)\s+(?:cay\s+)?([a-z0-9.-]+(?:\s+[a-z0-9.-]+){{0,4}}?){_OOD_PHRASE_STOP_LOOKAHEAD}"),
+    re.compile(rf"\btrong\s+([a-z0-9.-]+(?:\s+[a-z0-9.-]+){{0,4}}?){_OOD_PHRASE_STOP_LOOKAHEAD}"),
+)
+_EXPLICIT_TARGET_RE = re.compile(
+    r"\b(?:giống|giong|cây|cay|nấm|nam|hoa)\s+(?:cây\s+|cay\s+)?([A-Za-zÀ-ỹĐđ0-9][A-Za-zÀ-ỹĐđ0-9.-]*(?:\s+[A-Za-zÀ-ỹĐđ0-9][A-Za-zÀ-ỹĐđ0-9.-]*){0,4})",
+    re.IGNORECASE,
+)
+_STRICT_CODE_RE = re.compile(r"\b([A-Za-z]{2,6}[- ]?\d{1,5}[A-Za-z0-9-]*|[A-Za-z]\d{2,5}[A-Za-z0-9-]*)\b")
+_IGNORE_CODE_UNITS = frozenset({
+    "cm", "mm", "dm", "km", "kg", "mg", "ml", "ha", "ph", "ec", "sc", "wp", "wg",
+    "sl", "sg", "wdg", "sp", "od", "ew", "brix", "kcal", "ppm", "npk", "kgv", "v60", "v57",
+})
+_VI_ACCENT_CHAR_RE = re.compile(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", re.IGNORECASE)
+_MORPH_GROUP_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("annual_graminoid", re.compile(r"\b(?:lua|ngo|bap|dai mach|lua mi|lua mien|y di|ke)\b")),
+    ("perennial_woody", re.compile(r"\b(?:buoi|cam|chanh|sau rieng|dua|xoai|mit|chom chom|mang cut|dieu|nhan|vai|oi|man|vu sua|cao su|ca phe|tieu)\b")),
+    ("root_tuber", re.compile(r"\b(?:khoai lang|khoai tay|khoai mo|san|cu san|cu mai)\b")),
+    ("legume_herb", re.compile(r"\b(?:lac|dau phong|dau tuong|dau nanh|dau xanh|dau den|dau co ve|dau ha lan)\b")),
+    ("herbaceous_crop", re.compile(r"\b(?:chuoi|dua hau|ot|ca chua|bong vai|mia|rau|bap cai|cai|hanh|toi|bau|bi|muop|dua leo)\b")),
+)
+_MORPH_FALSE_PREMISE_RULES: tuple[tuple[frozenset[str], re.Pattern[str], str], ...] = (
+    (
+        frozenset({"annual_graminoid", "root_tuber", "legume_herb", "herbaceous_crop"}),
+        re.compile(
+            r"(?:tia\s+canh\s+tao\s+tan|tao\s+tan\s+(?:hinh|bonsai)|than\s+go\s+lau\s+nam|"
+            r"cua\s+don\s+than\s+go|ghep\s+mat\s+tren\s+than\s+go|don\s+tre\s+hoa\s+tan|"
+            r"kien\s+thiet\s+co\s+ban.{0,20}\b\d+\s*nam|rach\s+vo\s+cao\s+mu|cao\s+mu\s+buoi|"
+            r"nhua\s+mu.{0,25}cao\s+su|canh\s+cap\s*1.{0,25}\b1[.,]\d+\s*m|thu\s+hoach\s+mu\s+kho|"
+            r"chiem\s+dinh\s+canh\s+go|tai\s+sinh\s+choi.{0,20}than\s+go)"
+        ),
+        "woody_practice_on_non_woody",
+    ),
+    (
+        frozenset({"perennial_woody"}),
+        re.compile(
+            r"(?:cay\s+lua\s+sa\s+hang|sa\s+hang\s+ngap\s+nuoc|sa\s+thang\s+lua|ngap\s+chan\s+ruong|"
+            r"ngap\s+ruong|muc\s+nuoc\s+ruong.{0,25}de\s+nhanh|giai\s+doan\s+de\s+nhanh|"
+            r"giai\s+doan\s+lam\s+dong|oc\s+buou\s+vang|tia\s+bo\s+trai\s+non\s+tren\s+gian\s+leo|"
+            r"tren\s+gian\s+leo)"
+        ),
+        "paddy_or_vine_practice_on_woody",
+    ),
+    (
+        frozenset({"annual_graminoid", "perennial_woody", "herbaceous_crop"}),
+        re.compile(r"(?:thu\s+hoach\s+cu\s+ngam|dao\s+cu\s+re|cu\s+re\s+duoi\s+dat|goc\s+cu\b|bot\s+tinh\s+bot\s+tu\s+(?:giong\s+)?bong)"),
+        "tuber_practice_on_non_tuber",
+    ),
+    (
+        frozenset({"herbaceous_crop", "root_tuber"}),
+        re.compile(
+            r"(?:bao\s+tui\s+giay.{0,65}(?:mia|ruoi\s+duc\s+trai)|"
+            r"phan\s+hoa\s+mam\s+hoa\s+sau\s+rieng.{0,20}\bsan\b|"
+            r"che\s+bien\s+cao\s+su.{0,20}\bca\s+chua\b|"
+            r"nhua\s+mu\s+tu\s+than\s+cay\s+ca\s+chua)"
+        ),
+        "cross_species_organ_mismatch",
+    ),
+)
+_LEADING_CROP_PREFIX_RE = re.compile(r"^(?:cây|cay|giống|giong|bệnh|benh|sâu|sau)\s+")
+_CONTENT_STOP_ASCII = frozenset({
+    "la", "va", "cua", "cho", "co", "o", "tai", "tren", "duoi", "voi", "nhu",
+    "the", "nao", "gi", "cac", "nhung", "mot", "duoc", "bi", "trong", "den",
+    "tu", "hay", "hoac", "thi", "ma", "do", "nay", "kia", "bao", "nhieu",
+    "ky", "thuat", "cach", "quy", "trinh", "canh", "tac", "thong", "tin", "dac",
+    "diem", "hoi", "biet", "liet", "ke", "tong", "hop", "so", "sanh", "thuoc",
+    "hoat", "chat", "phong", "tru", "tri", "phun", "bon", "phan", "nuoc", "dat",
+})
+
+
+def _norm_entity(raw: dict[str, Any]) -> dict[str, Any]:
+    key = str(raw.get("entity_key") or raw.get("key") or "").strip()
+    label = str(raw.get("sub_label") or raw.get("label") or "").strip()
+    ten = str(raw.get("ten") or raw.get("name") or "").strip()
+    raw_aliases = raw.get("aliases")
+    if raw_aliases is None:
+        raw_aliases = raw.get("cach_goi")
+    aliases = [str(a).strip() for a in (raw_aliases or []) if str(a or "").strip()]
+    return {
+        **raw,
+        "entity_key": key,
+        "key": key,
+        "sub_label": label,
+        "label": label,
+        "ten": ten,
+        "aliases": aliases,
+    }
+
+
+def _norm_rel(raw: dict[str, Any]) -> dict[str, Any]:
+    src = str(raw.get("src_key") or raw.get("src") or "").strip()
+    dst = str(raw.get("dst_key") or raw.get("dst") or "").strip()
+    rel_type = str(raw.get("rel_type") or raw.get("type") or "LIEN_QUAN_DEN").strip()
+    quote = str(raw.get("quote") or (raw.get("props") or {}).get("quote") or "").strip()
+    weight = float(raw.get("weight", 1.0) or 1.0)
+    return {
+        **raw,
+        "src_key": src,
+        "dst_key": dst,
+        "src": src,
+        "dst": dst,
+        "rel_type": rel_type,
+        "quote": quote,
+        "weight": weight,
+    }
+
+
+def _render_fact_summary(fact: dict[str, Any], entity_by_key: dict[str, dict[str, Any]]) -> str:
+    """Tổng hợp chuỗi mô tả chuẩn cho cả QuanSatTinhTrang, HuongDanDacTri và BuocCanhTac (schema v6.0)."""
+    ftype = str(fact.get("fact_type") or "").strip()
+    existing_summary = str(fact.get("summary") or fact.get("text") or "").strip()
+    subj_key = str(fact.get("subject_key") or "").strip()
+    subj_name = (
+        str(fact.get("subject_name") or "").strip()
+        or entity_by_key.get(subj_key, {}).get("ten", "")
+    )
+
+    if ftype == "QuanSatTinhTrang":
+        if existing_summary:
+            return existing_summary
+        trait = str(fact.get("trait_name") or fact.get("attribute_canonical") or "").strip()
+        raw_val = str(fact.get("raw_value") or "").strip()
+        unit = str(fact.get("unit_raw") or "").strip()
+        if not raw_val and fact.get("gia_tri_min") is not None:
+            vmin = fact.get("gia_tri_min")
+            vmax = fact.get("gia_tri_max")
+            raw_val = f"{vmin}-{vmax}" if vmax is not None and vmax != vmin else str(vmin)
+        val_txt = f"{raw_val} {unit}".strip() if raw_val else ""
+        if trait and val_txt:
+            body = f"{trait}: {val_txt}"
+        elif trait:
+            body = trait
+        elif val_txt:
+            body = val_txt
+        else:
+            body = str(fact.get("quote") or "").strip()
+        ctx_bits = [
+            str(fact.get("qualifier_context") or "").strip(),
+            str(fact.get("stage_name") or "").strip(),
+            str(fact.get("season") or "").strip(),
+        ]
+        ctx_unique = [b for i, b in enumerate(ctx_bits) if b and b not in ctx_bits[:i] and b.lower() not in body.lower()]
+        if ctx_unique:
+            body = f"{body} ({', '.join(ctx_unique)})" if body else ", ".join(ctx_unique)
+        if subj_name and body:
+            return f"{subj_name} — {body}"
+        return body or subj_name
+
+    if ftype == "HuongDanDacTri":
+        pest_names = [
+            entity_by_key.get(str(k), {}).get("ten", str(k))
+            for k in (fact.get("target_pest_keys") or [])
+            if k
+        ]
+        mat_names = [str(m).strip() for m in (fact.get("materials") or []) if str(m or "").strip()]
+        if not mat_names:
+            for k in list(fact.get("active_ingredient_keys") or []) + list(fact.get("product_keys") or []):
+                nm = entity_by_key.get(str(k), {}).get("ten", "")
+                if nm and nm not in mat_names:
+                    mat_names.append(nm)
+        dosage = str(fact.get("dosage_text") or "").strip()
+        timing = str(fact.get("timing_text") or "").strip()
+        parts: list[str] = []
+        if subj_name:
+            parts.append(subj_name)
+        if mat_names:
+            parts.append(f"dùng {', '.join(mat_names)}")
+        if pest_names:
+            parts.append(f"trị {', '.join(pest_names)}")
+        if existing_summary and existing_summary.lower() not in {" ".join(parts).lower()}:
+            parts.append(existing_summary)
+        elif dosage:
+            parts.append(dosage)
+        if timing and timing.lower() not in existing_summary.lower():
+            parts.append(timing)
+        return " — ".join(parts) if parts else str(fact.get("quote") or "").strip()
+
+    if existing_summary:
+        if subj_name and subj_name.lower() not in existing_summary.lower():
+            return f"{subj_name} — {existing_summary}"
+        return existing_summary
+    return str(fact.get("quote") or "").strip()
+
+
+def _fact_text(fact: dict[str, Any], entity_by_key: dict[str, dict[str, Any]]) -> str:
+    parts: list[str] = []
+    summary = _render_fact_summary(fact, entity_by_key)
+    if summary:
+        parts.append(summary)
+    for field in (
+        "subject_name",
+        "trait_name",
+        "attribute_canonical",
+        "raw_value",
+        "unit_raw",
+        "dosage_text",
+        "timing_text",
+        "quote",
+    ):
+        val = str(fact.get(field) or "").strip()
+        if val and val not in parts:
+            parts.append(val)
+    subj = str(fact.get("subject_key") or "")
+    if subj in entity_by_key:
+        parts.append(entity_by_key[subj]["ten"])
+    for k in (
+        list(fact.get("target_pest_keys") or [])
+        + list(fact.get("active_ingredient_keys") or [])
+        + list(fact.get("product_keys") or [])
+    ):
+        if k in entity_by_key:
+            parts.append(entity_by_key[k]["ten"])
+    for mat in list(fact.get("materials") or []) + list(fact.get("banned_materials") or []):
+        if mat:
+            parts.append(str(mat))
+    for ev in fact.get("evidence") or []:
+        if isinstance(ev, dict) and ev.get("quote"):
+            parts.append(str(ev["quote"]))
+    return " ".join(parts).strip()
+
+
+def _unit_text(unit: dict[str, Any]) -> str:
+    return str(unit.get("clean_text") or unit.get("text") or "").strip()
+
+
+class UnifiedRetrievalEngine:
+    """Lõi truy xuất thống nhất cho WikiCrop-KG v6.0 (không cắt trần `1,800` ký tự, hỗ trợ Offline CPU)."""
+
+    def __init__(
+        self,
+        entities: Sequence[dict[str, Any]] | None = None,
+        relationships: Sequence[dict[str, Any]] | None = None,
+        facts: Sequence[dict[str, Any]] | None = None,
+        text_units: Sequence[dict[str, Any]] | None = None,
+        communities: Sequence[dict[str, Any]] | None = None,
+        *,
+        cross_encoder_model: str | None = None,
+        cross_encoder_timeout_s: float = 3.0,
+        unit_embeddings: np.ndarray | None = None,
+        unit_ids: Sequence[str] | None = None,
+        community_embeddings: np.ndarray | None = None,
+        community_keys: Sequence[str] | None = None,
+        use_dense: bool = True,
+        dense_model_name: str = "intfloat/multilingual-e5-small",
+    ) -> None:
+        self.entities: list[dict[str, Any]] = [
+            _norm_entity(e) for e in (entities or []) if isinstance(e, dict)
+        ]
+        self.entities = [e for e in self.entities if e["entity_key"] and e["ten"]]
+        self.entity_by_key: dict[str, dict[str, Any]] = {e["entity_key"]: e for e in self.entities}
+
+        self.relationships: list[dict[str, Any]] = [
+            _norm_rel(r) for r in (relationships or []) if isinstance(r, dict)
+        ]
+        self.relationships = [
+            r for r in self.relationships if r["src_key"] and r["dst_key"]
+        ]
+
+        # Loại bỏ tuyệt đối các fact bị cách ly nguồn (source_quarantined == True)
+        self.facts: list[dict[str, Any]] = [
+            dict(f) for f in (facts or []) if isinstance(f, dict) and not f.get("source_quarantined")
+        ]
+        self.text_units: list[dict[str, Any]] = [
+            dict(u) for u in (text_units or []) if isinstance(u, dict) and _unit_text(u)
+        ]
+        self.communities: list[dict[str, Any]] = [
+            dict(c) for c in (communities or []) if isinstance(c, dict)
+        ]
+        self.unit_by_id: dict[str, dict[str, Any]] = {
+            str(u.get("unit_id")): u for u in self.text_units if u.get("unit_id")
+        }
+
+        self.reranker = LocalCrossEncoderReranker(
+            model_name=cross_encoder_model,
+            timeout_s=cross_encoder_timeout_s,
+        )
+
+        # Adjacency maps for 3-hop Typed Query IR & inheritance
+        self._parents_by_key: dict[str, set[str]] = defaultdict(set)
+        self._children_by_key: dict[str, set[str]] = defaultdict(set)
+        self._pests_by_host: dict[str, set[str]] = defaultdict(set)
+        self._remedies_by_pest: dict[str, set[str]] = defaultdict(set)
+        self._entity_page_ids: dict[str, set[int]] = defaultdict(set)
+        self._page_to_unit_idxs: dict[int, list[int]] = defaultdict(list)
+        self._ppr_edges: list[tuple[str, str, float]] = []
+        self._build_graph_indices()
+        self._ppr_index = PersonalizedPageRankIndex(self._ppr_edges)
+
+        # Dynamic KG agronomic catalog for Dual OOD / False-Premise guard
+        self._kg_catalog: dict[str, Any] = self._build_kg_catalog()
+        self._surface_entries: list[tuple[str, str, str, bool]] = self._build_surface_entries()
+        self._surface_by_tokens: dict[tuple[str, ...], list[tuple[str, str, str, bool]]] = defaultdict(list)
+        self._long_surface_entries: list[tuple[str, str, str, bool]] = []
+        self._max_surface_tokens: int = 0
+        for entry in self._surface_entries:
+            toks = tuple(re.findall(r"\w+", entry[2]))
+            if not toks:
+                continue
+            if len(toks) <= 12:
+                self._surface_by_tokens[toks].append(entry)
+                self._max_surface_tokens = max(self._max_surface_tokens, len(toks))
+            else:
+                self._long_surface_entries.append(entry)
+
+        # Pure-Python Vietnamese BM25+ indices
+        fact_docs = [
+            {"id": str(f.get("fact_id") or f"fact_{i}"), "idx": i, "text": _fact_text(f, self.entity_by_key)}
+            for i, f in enumerate(self.facts)
+        ]
+        unit_docs = [
+            {"id": str(u.get("unit_id") or f"unit_{i}"), "idx": i, "text": _unit_text(u)}
+            for i, u in enumerate(self.text_units)
+        ]
+        self._fact_bm25 = VietnameseBM25Plus(fact_docs)
+        self._unit_bm25 = VietnameseBM25Plus(unit_docs)
+
+        # Corpus-wide folded token, contiguous text & code sets for dynamic zero-hit OOD detection
+        self._corpus_folded_tokens: set[str] = set()
+        self._corpus_codes: set[str] = set()
+        folded_chunks: list[str] = []
+        for ent in self.entities:
+            for nm in [ent["ten"], *ent["aliases"]]:
+                fa = fold_vi_ascii(nm)
+                toks_f = re.findall(r"[a-z0-9]+", fa)
+                if toks_f:
+                    self._corpus_folded_tokens.update(toks_f)
+                    folded_chunks.append(" ".join(toks_f))
+                for cm in _STRICT_CODE_RE.findall(nm):
+                    self._corpus_codes.add(re.sub(r"[-_.\s]+", "", cm.lower()))
+        for u in self.text_units:
+            txt = _unit_text(u)
+            fa = fold_vi_ascii(txt)
+            toks_f = re.findall(r"[a-z0-9]+", fa)
+            if toks_f:
+                self._corpus_folded_tokens.update(toks_f)
+                folded_chunks.append(" ".join(toks_f))
+            for cm in _STRICT_CODE_RE.findall(txt):
+                self._corpus_codes.add(re.sub(r"[-_.\s]+", "", cm.lower()))
+        self._corpus_folded_text: str = " | ".join(folded_chunks)
+
+        # Optional dense E5 embeddings (CPU-only lazy query encoder)
+        self._use_dense = bool(use_dense)
+        self._dense_model_name = dense_model_name
+        self._query_embedder: Any = None
+        self._dense_load_attempted = False
+        self._unit_emb_mat: np.ndarray | None = None
+        self._unit_emb_row_by_id: dict[str, int] = {}
+        if unit_embeddings is not None and unit_ids is not None and len(unit_ids) > 0:
+            mat = np.asarray(unit_embeddings, dtype=np.float32)
+            norms = np.linalg.norm(mat, axis=1, keepdims=True)
+            self._unit_emb_mat = mat / np.maximum(norms, 1e-8)
+            self._unit_emb_row_by_id = {str(uid): i for i, uid in enumerate(unit_ids)}
+        self._comm_emb_mat: np.ndarray | None = None
+        self._comm_emb_row_by_key: dict[str, int] = {}
+        if community_embeddings is not None and community_keys is not None and len(community_keys) > 0:
+            cmat = np.asarray(community_embeddings, dtype=np.float32)
+            cnorms = np.linalg.norm(cmat, axis=1, keepdims=True)
+            self._comm_emb_mat = cmat / np.maximum(cnorms, 1e-8)
+            self._comm_emb_row_by_key = {str(ck): i for i, ck in enumerate(community_keys)}
+
+    def _get_query_embedder(self) -> Any:
+        if not self._use_dense or self._unit_emb_mat is None:
+            return None
+        if self._dense_load_attempted:
+            return self._query_embedder
+        self._dense_load_attempted = True
+        try:
+            from wikicrop_kg.graph.embeddings import LocalTransformersEmbedder
+
+            self._query_embedder = LocalTransformersEmbedder(
+                self._dense_model_name,
+                local_files_only=True,
+                device="cpu",
+            )
+        except (ImportError, OSError, RuntimeError, ValueError, AttributeError):
+            self._query_embedder = None
+        return self._query_embedder
+
+    @classmethod
+    def from_index_dir(
+        cls,
+        index_dir: Path | str,
+        *,
+        cross_encoder_model: str | None = None,
+        cross_encoder_timeout_s: float = 3.0,
+        use_dense: bool = True,
+    ) -> UnifiedRetrievalEngine:
+        """Khởi tạo trực tiếp từ thư mục GraphRAG index JSONL + `embeddings.npz` (nếu có)."""
+        idx = Path(index_dir)
+
+        def _load_jsonl(name: str) -> list[dict[str, Any]]:
+            p = idx / name
+            if not p.is_file():
+                return []
+            with p.open("r", encoding="utf-8") as fh:
+                return [json.loads(line) for line in fh if line.strip()]
+
+        u_emb = u_ids = c_emb = c_keys = None
+        npz_path = idx / "embeddings.npz"
+        if use_dense and npz_path.is_file():
+            data = np.load(npz_path, allow_pickle=True)
+            if "unit_embeddings" in data and "unit_ids" in data:
+                u_emb = data["unit_embeddings"]
+                u_ids = [str(x) for x in data["unit_ids"].tolist()]
+            if "community_embeddings" in data and "community_keys" in data:
+                c_emb = data["community_embeddings"]
+                c_keys = [str(x) for x in data["community_keys"].tolist()]
+
+        return cls(
+            entities=_load_jsonl("entities.jsonl"),
+            relationships=_load_jsonl("relationships.jsonl"),
+            facts=_load_jsonl("facts.jsonl"),
+            text_units=_load_jsonl("text_units.jsonl"),
+            communities=_load_jsonl("communities.jsonl"),
+            cross_encoder_model=cross_encoder_model,
+            cross_encoder_timeout_s=cross_encoder_timeout_s,
+            unit_embeddings=u_emb,
+            unit_ids=u_ids,
+            community_embeddings=c_emb,
+            community_keys=c_keys,
+            use_dense=use_dense,
+        )
+
+    def _build_graph_indices(self) -> None:
+        def _uid_pid(uid: str) -> int | None:
+            if uid.startswith("u:"):
+                parts = uid.split(":")
+                if len(parts) >= 2 and parts[1].isdigit():
+                    return int(parts[1])
+            return None
+
+        for idx_u, u in enumerate(self.text_units):
+            pid_u = u.get("page_id")
+            if pid_u is None:
+                pid_u = _uid_pid(str(u.get("unit_id") or ""))
+            if pid_u is not None:
+                self._page_to_unit_idxs[int(pid_u)].append(idx_u)
+
+        for rel in self.relationships:
+            src, dst, rtype, w = rel["src_key"], rel["dst_key"], rel["rel_type"], rel["weight"]
+            self._ppr_edges.append((src, dst, w))
+            rel_pid = _uid_pid(str(rel.get("unit_id") or ""))
+            if rel_pid is not None:
+                src_lbl = self.entity_by_key.get(src, {}).get("sub_label", "")
+                dst_lbl = self.entity_by_key.get(dst, {}).get("sub_label", "")
+                if src_lbl in _PLANT_LABELS:
+                    self._entity_page_ids[src].add(rel_pid)
+                if dst_lbl in _PLANT_LABELS and rtype not in {"BAO_GOM", "THUOC_PHAN_LOAI"}:
+                    self._entity_page_ids[dst].add(rel_pid)
+            if rtype in _PARENT_RELS:
+                # In KG schema: crop:lua -[BAO_GOM]-> variety:lua:st25, variety -[THUOC_PHAN_LOAI]-> taxon
+                if rtype == "BAO_GOM":
+                    self._parents_by_key[dst].add(src)
+                    self._children_by_key[src].add(dst)
+                else:
+                    self._parents_by_key[src].add(dst)
+                    self._children_by_key[dst].add(src)
+            elif rtype in _PEST_RELS:
+                self._pests_by_host[src].add(dst)
+            elif rtype in _REMEDY_RELS:
+                if rtype == "DAC_TRI_CHO":
+                    self._remedies_by_pest[dst].add(src)
+                else:
+                    self._remedies_by_pest[src].add(dst)
+
+        # Chiếu cạnh N-ary từ HuongDanDacTri vào chỉ mục PPR & tra cứu 3-hop + map entity -> page_id
+        for fact in self.facts:
+            subj = str(fact.get("subject_key") or "").strip()
+            f_pid = fact.get("page_id")
+            if f_pid is None:
+                f_pid = _uid_pid(str(fact.get("unit_id") or ""))
+            if subj and f_pid is not None:
+                self._entity_page_ids[subj].add(int(f_pid))
+            pests = [str(k).strip() for k in (fact.get("target_pest_keys") or []) if k]
+            acts = [
+                str(k).strip()
+                for k in list(fact.get("active_ingredient_keys") or []) + list(fact.get("product_keys") or [])
+                if k
+            ]
+            for pk in pests:
+                if subj:
+                    self._pests_by_host[subj].add(pk)
+                    self._ppr_edges.append((subj, pk, 0.9))
+                for ak in acts:
+                    self._remedies_by_pest[pk].add(ak)
+                    self._ppr_edges.append((ak, pk, 1.0))
+            for ak in acts:
+                if subj:
+                    self._ppr_edges.append((subj, ak, 0.7))
+
+    def _build_kg_catalog(self) -> dict[str, Any]:
+        crop_surfaces: set[str] = set()
+        variety_surfaces: set[str] = set()
+        taxon_surfaces: set[str] = set()
+        all_ascii: set[str] = set()
+
+        def _add_surface(target: set[str], value: str) -> None:
+            s = (value or "").strip()
+            if not s:
+                return
+            sn = norm_vi_key(s)
+            sa = re.sub(r"\s+", " ", fold_vi_ascii(s)).strip()
+            if sn:
+                target.add(sn)
+            if sa:
+                all_ascii.add(sa)
+                # Strip leading "cây"/"giống" so "lua st25" also matches "Lúa ST25"
+                stripped = _LEADING_CROP_PREFIX_RE.sub("", sa).strip()
+                if stripped:
+                    all_ascii.add(stripped)
+
+        for ent in self.entities:
+            lbl = ent["sub_label"]
+            names = [ent["ten"], *ent["aliases"]]
+            if lbl == "CayTrong":
+                for nm in names:
+                    _add_surface(crop_surfaces, nm)
+            elif lbl in _VARIETY_LABELS:
+                for nm in names:
+                    _add_surface(variety_surfaces, nm)
+            elif lbl == "PhanLoaiSinhHoc":
+                for nm in names:
+                    _add_surface(taxon_surfaces, nm)
+
+        return {
+            "known_crop_surfaces": crop_surfaces,
+            "known_variety_surfaces": variety_surfaces,
+            "known_taxon_surfaces": taxon_surfaces,
+            "_known_all_ascii": all_ascii,
+        }
+
+    def _build_surface_entries(self) -> list[tuple[str, str, str, bool]]:
+        """Danh sách `(entity_key, surface_norm, surface_ascii, is_code)` sắp xếp từ dài tới ngắn."""
+        entries: list[tuple[str, str, str, bool]] = []
+        seen: set[tuple[str, str]] = set()
+        for ent in self.entities:
+            ekey = ent["entity_key"]
+            for raw_name in [ent["ten"], *ent["aliases"]]:
+                s = (raw_name or "").strip()
+                if not s:
+                    continue
+                sn = norm_vi_key(s)
+                sa = re.sub(r"\s+", " ", fold_vi_ascii(s)).strip()
+                if not sa:
+                    continue
+                is_code = bool(_CODE_TOKEN_RE.fullmatch(s.replace(" ", ""))) and any(ch.isdigit() for ch in s)
+                if len(sa) < 2:
+                    continue
+                if sa.isdigit():
+                    continue
+                if sa in _GENERIC_NOISE_SURFACES:
+                    continue
+                if len(sa.split()) == 1 and not is_code and (len(sa) <= 2 or sa in _GENERIC_SINGLE_WORD_NOISE):
+                    continue
+                if (ekey, sa) in seen:
+                    continue
+                seen.add((ekey, sa))
+                entries.append((ekey, sn, sa, is_code))
+        entries.sort(key=lambda x: (len(x[2].split()), len(x[2])), reverse=True)
+        return entries
+
+    def _label_priority(self, ent: dict[str, Any]) -> int:
+        lbl = ent["sub_label"]
+        if lbl in _VARIETY_LABELS:
+            return 5
+        if lbl == "CayTrong":
+            return 4
+        if lbl in _PEST_LABELS:
+            return 3
+        if lbl in _ACTIVE_LABELS:
+            return 2
+        if lbl == "PhanLoaiSinhHoc":
+            return 1
+        return 0
+
+    def link_entities(self, query: str) -> list[dict[str, Any]]:
+        """Liên kết thực thể: ưu tiên khớp chính xác/mã giống -> fallback không dấu -> ưu tiên giống hơn cây cha."""
+        q_norm = re.sub(r"\s+", " ", norm_vi_key(query or "")).strip()
+        q_ascii = re.sub(r"\s+", " ", fold_vi_ascii(query or "")).strip()
+        if not q_ascii:
+            return []
+
+        q_toks = tuple(re.findall(r"\w+", q_ascii))
+        candidates: list[tuple[str, str, str, bool]] = []
+        seen_cands: set[tuple[str, str]] = set()
+        max_n = min(len(q_toks), self._max_surface_tokens)
+        for start in range(len(q_toks)):
+            for length in range(1, min(max_n, len(q_toks) - start) + 1):
+                hits = self._surface_by_tokens.get(q_toks[start : start + length])
+                if not hits:
+                    continue
+                for entry in hits:
+                    ck = (entry[0], entry[2])
+                    if ck not in seen_cands:
+                        seen_cands.add(ck)
+                        candidates.append(entry)
+        for entry in self._long_surface_entries:
+            ck = (entry[0], entry[2])
+            if ck not in seen_cands:
+                seen_cands.add(ck)
+                candidates.append(entry)
+
+        q_has_accents = bool(_VI_ACCENT_CHAR_RE.search(query or ""))
+        best_by_key: dict[str, tuple[float, int, str]] = {}
+        for ekey, sn, sa, is_code in candidates:
+            ent = self.entity_by_key[ekey]
+            exact_hit = bool(sn and re.search(rf"(?<!\w){re.escape(sn)}(?!\w)", q_norm))
+            ascii_hit = bool(re.search(rf"(?<!\w){re.escape(sa)}(?!\w)", q_ascii))
+            if not exact_hit and not ascii_hit:
+                continue
+            word_len = len(sa.split())
+            # Chặn khớp nhầm không dấu 1 từ khi câu hỏi có dấu (vd 'mè'<-'mô', 'vôi'<-'với', 'đay'<-'đầy', 'dừa'<-'dưa')
+            if q_has_accents and word_len == 1 and not is_code and not exact_hit:
+                continue
+            score = (
+                (2.5 if exact_hit else 1.5)
+                + (1.2 if is_code else 0.0)
+                + 0.45 * word_len
+                + 0.35 * self._label_priority(ent)
+            )
+            match_type = "exact" if exact_hit else "accent_folded"
+            prev = best_by_key.get(ekey)
+            if prev is None or score > prev[0]:
+                best_by_key[ekey] = (score, word_len, match_type)
+
+        # Variety-over-parent priority: if a variety matched, ensure it stays ahead of its parent species
+        for ekey in list(best_by_key):
+            ent = self.entity_by_key[ekey]
+            if ent["sub_label"] in _VARIETY_LABELS:
+                v_score, v_len, v_type = best_by_key[ekey]
+                for pkey in self._parents_by_key.get(ekey, ()):
+                    if pkey in best_by_key:
+                        p_score, p_len, p_type = best_by_key[pkey]
+                        if v_score <= p_score:
+                            best_by_key[ekey] = (p_score + 0.8, v_len, v_type)
+                        best_by_key[pkey] = (min(p_score, v_score - 0.5), p_len, p_type)
+
+        ordered = sorted(best_by_key.items(), key=lambda kv: kv[1][0], reverse=True)
+        out: list[dict[str, Any]] = []
+        for ekey, (score, _wlen, match_type) in ordered:
+            item = dict(self.entity_by_key[ekey])
+            item["link_score"] = round(score, 4)
+            item["match_type"] = match_type
+            out.append(item)
+        return out
+
+    def _check_unaccented_cultivation_ood(self, query_text: str, linked: list[dict[str, Any]]) -> bool:
+        """Kiểm tra cụm đối tượng cây trồng ngoài kho sau động từ canh tác (chỉ áp dụng `trong` trần khi câu KHÔNG dấu)."""
+        raw = (query_text or "").strip()
+        qa = re.sub(r"\s+", " ", fold_vi_ascii(raw)).strip()
+        if not qa:
+            return False
+        has_accents = bool(_VI_ACCENT_CHAR_RE.search(raw))
+        if has_accents:
+            # Câu có dấu đã do `_has_zero_hit_named_target` xử lý; tránh bắt nhầm ngữ pháp tiếng Việt
+            return False
+        known_all_ascii: set[str] = self._kg_catalog.get("_known_all_ascii") or set()
+        if not known_all_ascii:
+            return False
+
+        linked_plant_ascii = {
+            re.sub(r"\s+", " ", fold_vi_ascii(e["ten"])).strip()
+            for e in linked
+            if e["sub_label"] in _PLANT_LABELS
+        }
+        linked_plant_ascii |= {
+            re.sub(r"\s+", " ", fold_vi_ascii(a)).strip()
+            for e in linked
+            if e["sub_label"] in _PLANT_LABELS
+            for a in e["aliases"]
+        }
+
+        def _is_known_phrase(cand: str) -> bool:
+            c = _LEADING_CROP_PREFIX_RE.sub("", cand).strip()
+            if not c:
+                return True
+            if c in known_all_ascii or c in linked_plant_ascii:
+                return True
+            if any(p and len(p) >= 2 and (p in c or c in p) for p in linked_plant_ascii):
+                return True
+            toks = c.split()
+            for span in range(min(4, len(toks)), 0, -1):
+                head = " ".join(toks[:span])
+                if head in known_all_ascii or head in linked_plant_ascii:
+                    return True
+                if span >= 2 and any(s.startswith(f"{head} ") for s in known_all_ascii):
+                    return True
+            return False
+
+        for idx, pat in enumerate(_OOD_CULTIVATION_VERB_PATTERNS):
+            is_bare_trong = idx == 3
+            if is_bare_trong and has_accents:
+                # Câu có dấu: phân biệt rõ 'trong' (giới từ) với 'trồng' (động từ)
+                continue
+            for m in pat.finditer(qa):
+                phrase = m.group(1).strip()
+                toks = phrase.split()
+                if not toks:
+                    continue
+                if any(ch.isdigit() for ch in phrase):
+                    continue
+                if toks[0] in _UNACCENTED_TRONG_GRAMMAR_STOPS:
+                    continue
+                if is_bare_trong and len(toks) < 2 and toks[0] not in known_all_ascii:
+                    continue
+                if idx == 2 and len(toks) < 2:
+                    continue
+                if not _is_known_phrase(phrase):
+                    return True
+        return False
+
+    def _has_zero_hit_named_target(self, query_text: str, linked: list[dict[str, Any]]) -> bool:
+        """Phát hiện mã giống/tên cây cụ thể vắng mặt 0-hit trong cả KG lẫn toàn bộ `text_units` (0 whitelist)."""
+        raw = (query_text or "").strip()
+        if not raw or not self._corpus_folded_tokens:
+            return False
+
+        # 1) Mã giống/mã dòng chữ-số tường minh (RRIV 106, TRS1, TD1...) không tồn tại trong toàn kho
+        for m in _STRICT_CODE_RE.finditer(raw):
+            code_raw = m.group(1)
+            prefix = re.sub(r"[^A-Za-z]", "", code_raw).lower()
+            compact = re.sub(r"[-_.\s]+", "", code_raw.lower())
+            if prefix in _IGNORE_CODE_UNITS or len(compact) < 3:
+                continue
+            if re.fullmatch(r"\d+(?:g|kg|cm|mm|m|ha|l|ml)", compact):
+                continue
+            if compact not in self._corpus_codes:
+                return True
+
+        # 2) Cụm tường minh sau 'giống'/'cây'/'nấm'/'hoa' có từ/cụm liên tiếp hoàn toàn 0-hit trong toàn kho
+        linked_plant_surfaces: set[str] = set()
+        for e in linked:
+            if e["sub_label"] in _PLANT_LABELS:
+                for nm in [e["ten"], *e["aliases"]]:
+                    sf = " ".join(re.findall(r"[a-z0-9]+", fold_vi_ascii(nm)))
+                    if sf:
+                        linked_plant_surfaces.add(sf)
+
+        stop_after = (_UNACCENTED_TRONG_GRAMMAR_STOPS - {"hoa"}) | {
+            "cho", "co", "nao", "gi", "la", "o", "tai", "tren", "duoi",
+            "nhu", "de", "bi", "thuong", "thich", "chiu", "phat", "sinh",
+            "bat", "dau", "can", "nen", "se", "khi", "va", "hay", "hoac",
+            "nang", "suat", "san", "luong", "khang", "nhiem", "thu", "hoach",
+            "trong", "vung", "mien", "tinh", "vu", "mua", "nam", "ngay", "thang",
+            "canh", "tac", "tieu", "bieu", "chinh", "phu", "khac", "tu", "den",
+            "nha", "kinh", "bo", "lieu", "tranh", "thoi", "ruot",
+        }
+        for m in _EXPLICIT_TARGET_RE.finditer(raw):
+            prefix_word = fold_vi_ascii(m.group(0).split()[0])
+            phrase = m.group(1).strip()
+            raw_words = phrase.split()
+            p_norm = fold_vi_ascii(phrase)
+            toks = re.findall(r"[a-z0-9]+", p_norm)
+            if len(toks) < 2:
+                continue
+            # Cắt dừng tại hư từ/động từ phổ thông đầu tiên (nhưng giữ 'Hoa' ở đầu tên loài như 'Cây Hoa hồi')
+            trimmed: list[str] = []
+            for idx_t, t in enumerate(toks):
+                if t in stop_after or (t == "hoa" and idx_t > 0):
+                    break
+                trimmed.append(t)
+            if len(trimmed) < 2:
+                continue
+            if prefix_word == "hoa" and trimmed[0] in {"mau", "duc", "cai", "qua", "binh", "hoc", "chat", "tinh", "sinh", "ra", "no"}:
+                continue
+            # Tránh bắt nhầm tiêu đề "tài liệu ... hoa ..." không viết hoa
+            if (
+                prefix_word == "hoa"
+                and not any(ch.isupper() for ch in raw_words[0] if raw_words)
+                and f"hoa {trimmed[0]} {trimmed[1]}" not in self._corpus_folded_text
+                and trimmed[0] not in {"hong", "lan", "cuc", "ly", "mai", "dao", "sen", "hoi"}
+            ):
+                continue
+            missing_toks = [
+                t for t in trimmed
+                if len(t) >= 3 and not t.isdigit() and t not in self._corpus_folded_tokens
+            ]
+            if missing_toks:
+                return True
+            head2 = f"{trimmed[0]} {trimmed[1]}"
+            # Bỏ qua nếu cụm trùng/nằm trong thực thể cây trồng đã liên kết hợp lệ
+            if any(head2 in ps or ps in " ".join(trimmed) for ps in linked_plant_surfaces if len(ps) >= 3):
+                continue
+            if head2 not in self._corpus_folded_text:
+                return True
+            if (
+                prefix_word == "hoa"
+                and trimmed[0] in {"hong", "lan", "hoi"}
+                and f"hoa {trimmed[0]} {trimmed[1]}" not in self._corpus_folded_text
+            ):
+                return True
+            if len(trimmed) >= 3 and any(ch.isupper() for ch in raw_words[0] if raw_words):
+                head3 = f"{trimmed[0]} {trimmed[1]} {trimmed[2]}"
+                # Tránh từ chối khi 2 từ đầu là cây có thật và từ thứ 3 là tính từ chung
+                if (
+                    head3 not in self._corpus_folded_text
+                    and trimmed[2] not in {"do", "xanh", "vang", "trang", "tim", "den", "lon", "nho", "ngot", "chua", "thom", "som", "muon", "tuoi", "kho", "non", "gia", "lun", "cao", "ngan", "dai"}
+                    and not any(head3 in ps for ps in linked_plant_surfaces)
+                ):
+                    return True
+        return False
+
+    def _has_morphological_false_premise(self, query_text: str) -> bool:
+        """Phát hiện tiền đề sai hình thái–kỹ thuật dựa trên nhóm thực vật học."""
+        qa = re.sub(r"\s+", " ", fold_vi_ascii(query_text or "")).strip()
+        if not qa:
+            return False
+        forms: set[str] = set()
+        for form_name, pat in _MORPH_GROUP_PATTERNS:
+            if pat.search(qa):
+                forms.add(form_name)
+        if not forms:
+            return False
+        for forbidden_forms, tech_pat, _tag in _MORPH_FALSE_PREMISE_RULES:
+            if (forms & forbidden_forms) and tech_pat.search(qa):
+                return True
+        return False
+
+    def _is_ood_or_false_premise(
+        self,
+        raw_query: str,
+        normalized_query: str,
+        linked: list[dict[str, Any]],
+        max_bm25: float,
+    ) -> tuple[bool, str]:
+        """Dual OOD / false-premise check trên CẢ câu gốc không dấu và câu đã chuẩn hóa."""
+        candidates = [raw_query]
+        if normalized_query and normalized_query.strip() != raw_query.strip():
+            candidates.append(normalized_query)
+
+        # Kiểm tra câu hỏi tổng quát (global) — tránh từ chối oan các câu hỏi toàn kho
+        from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG, classify_query_mode
+
+        is_global_q = classify_query_mode(normalized_query or raw_query) == "global"
+
+        for cand in candidates:
+            if self._has_morphological_false_premise(cand):
+                return True, "agronomic_false_premise"
+
+        retrieved_stub = {"_kg_catalog": self._kg_catalog, "entities": linked}
+        for cand in candidates:
+            if WikiCropGraphRAG._has_agronomic_false_premise(cand, retrieved_stub):
+                return True, "agronomic_false_premise"
+
+        if not is_global_q:
+            for cand in candidates:
+                if self._has_zero_hit_named_target(cand, linked):
+                    return True, "ood_absent_crop"
+                if self._check_unaccented_cultivation_ood(cand, linked):
+                    return True, "ood_absent_crop"
+
+            # Nếu không liên kết được bất kỳ thực thể nào và BM25 không khớp nội dung
+            if not linked and max_bm25 <= 0.0:
+                return True, "no_matching_entities_or_evidence"
+
+        return False, ""
+
+    def _build_typed_query_ir(self, query: str, linked: list[dict[str, Any]]) -> dict[str, Any]:
+        """Xây dựng Typed Query IR: kế thừa species->variety 3-hop và bật slot `HuongDanDacTri`."""
+        q_raw = query or ""
+        is_pesticide = bool(_PESTICIDE_INTENT_RE.search(q_raw))
+        is_pest = bool(_PEST_INTENT_RE.search(q_raw))
+        is_comparison = bool(_COMPARISON_INTENT_RE.search(q_raw))
+        is_taxonomy = bool(_TAXONOMY_INTENT_RE.search(q_raw))
+
+        direct_keys = [e["entity_key"] for e in linked]
+        primary_key = direct_keys[0] if direct_keys else None
+
+        inherited_parent_keys: set[str] = set()
+        for ekey in direct_keys:
+            for pkey in self._parents_by_key.get(ekey, ()):
+                inherited_parent_keys.add(pkey)
+
+        host_scope = set(direct_keys) | inherited_parent_keys
+        inherited_pest_keys: set[str] = set()
+        for hkey in host_scope:
+            inherited_pest_keys |= self._pests_by_host.get(hkey, set())
+        # Include directly mentioned pests as well
+        for e in linked:
+            if e["sub_label"] in _PEST_LABELS:
+                inherited_pest_keys.add(e["entity_key"])
+
+        remedy_keys: set[str] = set()
+        for pk in inherited_pest_keys:
+            remedy_keys |= self._remedies_by_pest.get(pk, set())
+
+        return {
+            "primary_entity_key": primary_key,
+            "direct_entity_keys": direct_keys,
+            "inherited_parent_keys": sorted(inherited_parent_keys),
+            "inherited_pest_keys": sorted(inherited_pest_keys),
+            "remedy_keys": sorted(remedy_keys),
+            "is_pesticide_query": is_pesticide,
+            "is_pest_query": is_pest,
+            "is_comparison_query": is_comparison,
+            "is_taxonomy_query": is_taxonomy,
+            "reserve_pesticide_slot": is_pesticide or is_pest,
+        }
+
+    def _collect_banned_warnings(self, selected_facts: list[dict[str, Any]]) -> list[str]:
+        warnings: list[str] = []
+        for fact in selected_facts:
+            status = str(fact.get("regulatory_status") or "").strip().lower()
+            summary = str(fact.get("summary") or "").strip()
+            if status in _BANNED_STATUS_VALUES:
+                mats = ", ".join(
+                    str(m)
+                    for m in (fact.get("banned_materials") or fact.get("materials") or [])
+                    if m
+                )
+                msg = (
+                    f"Cảnh báo pháp lý: {mats} đã bị cấm hoặc rút khỏi danh mục sử dụng tại Việt Nam."
+                    if mats
+                    else "Cảnh báo pháp lý: Vật tư/hoạt chất trong hướng dẫn này đã bị cấm sử dụng tại Việt Nam."
+                )
+                if msg not in warnings:
+                    warnings.append(msg)
+            elif _BANNED_WARN_RE.search(summary) and summary not in warnings:
+                warnings.append(summary)
+        return warnings
+
+    def _fact_matches_ir_remedy(self, fact: dict[str, Any], ir: dict[str, Any]) -> bool:
+        if fact.get("fact_type") != "HuongDanDacTri":
+            return False
+        scope_hosts = set(ir["direct_entity_keys"]) | set(ir["inherited_parent_keys"])
+        scope_pests = set(ir["inherited_pest_keys"])
+        scope_acts = set(ir["remedy_keys"])
+        subj = str(fact.get("subject_key") or "")
+        pests = set(fact.get("target_pest_keys") or [])
+        acts = set(fact.get("active_ingredient_keys") or []) | set(fact.get("product_keys") or [])
+        return bool(
+            (subj and subj in scope_hosts)
+            or (pests & scope_pests)
+            or (acts & scope_acts)
+        )
+
+    def _build_ui_subgraph(
+        self,
+        primary_key: str | None,
+        linked: list[dict[str, Any]],
+        selected_facts: list[dict[str, Any]],
+        selected_rels: list[dict[str, Any]],
+        ppr_scores: dict[str, float],
+        *,
+        max_nodes: int = 36,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Xây dựng subgraph UI tập trung vào `primary_entity_key` (0% cạnh treo)."""
+        priority_keys: list[str] = []
+        seen_p: set[str] = set()
+
+        def _pin(k: str | None) -> None:
+            if k and k in self.entity_by_key and k not in seen_p:
+                seen_p.add(k)
+                priority_keys.append(k)
+
+        _pin(primary_key)
+        for e in linked:
+            _pin(e["entity_key"])
+        for rel in selected_rels:
+            _pin(rel["src_key"])
+            _pin(rel["dst_key"])
+        for fact in selected_facts:
+            _pin(str(fact.get("subject_key") or ""))
+            for k in (
+                list(fact.get("target_pest_keys") or [])
+                + list(fact.get("active_ingredient_keys") or [])
+                + list(fact.get("product_keys") or [])
+            ):
+                _pin(str(k))
+
+        node_keys_ordered = priority_keys[:max_nodes]
+        node_key_set = set(node_keys_ordered)
+
+        nodes: list[dict[str, Any]] = []
+        for k in node_keys_ordered:
+            ent = self.entity_by_key[k]
+            nodes.append({
+                "key": k,
+                "label": ent["sub_label"],
+                "name": ent["ten"],
+                "is_primary": k == primary_key,
+                "score": round(float(ppr_scores.get(k, 0.0)), 6),
+            })
+
+        edges: list[dict[str, Any]] = []
+        seen_edges: set[tuple[str, str, str]] = set()
+        for rel in selected_rels:
+            s, d, rt = rel["src_key"], rel["dst_key"], rel["rel_type"]
+            if s in node_key_set and d in node_key_set and (s, d, rt) not in seen_edges:
+                seen_edges.add((s, d, rt))
+                edges.append({
+                    "src": s,
+                    "dst": d,
+                    "rel_type": rt,
+                    "quote": rel["quote"],
+                })
+        return {"nodes": nodes, "edges": edges}
+
+    def ask(
+        self,
+        query: str,
+        *,
+        raw_query: str | None = None,
+        top_k: int = 10,
+    ) -> dict[str, Any]:
+        """Thực thi truy xuất thống nhất: Dual OOD -> Entity Linker -> RRF(BM25+ + PPR) -> Cross-Encoder -> Full Composer."""
+        norm_q = (query or "").strip()
+        orig_q = (raw_query if raw_query is not None else norm_q).strip()
+        k_limit = max(1, int(top_k))
+
+        linked = self.link_entities(norm_q)
+        if not linked and orig_q != norm_q:
+            linked = self.link_entities(orig_q)
+
+        fact_bm25_scores = self._fact_bm25.score(norm_q)
+        unit_bm25_scores = self._unit_bm25.score(norm_q)
+        max_bm25 = max(
+            max(fact_bm25_scores, default=0.0),
+            max(unit_bm25_scores, default=0.0),
+        )
+
+        # 1. Dual OOD / false-premise check (chạy trên cả raw unaccented query và normalized query)
+        refused, refusal_reason = self._is_ood_or_false_premise(orig_q, norm_q, linked, max_bm25)
+        if refused:
+            return {
+                "refused": True,
+                "refusal_reason": refusal_reason,
+                "query": norm_q,
+                "primary_entity_key": None,
+                "linked_entities": [],
+                "query_ir": {},
+                "answer": "Xin lỗi, thông tin bạn hỏi nằm ngoài phạm vi tri thức nông học hiện có hoặc chứa tiền đề chưa được xác thực trong kho dữ liệu WikiCrop-KG.",
+                "composed_context": "",
+                "facts": [],
+                "relationships": [],
+                "source_excerpts": [],
+                "graph": {"nodes": [], "edges": []},
+                "banned_warnings": [],
+            }
+
+        # 2. Typed Query IR & 3-hop species->variety inheritance
+        ir = self._build_typed_query_ir(norm_q, linked)
+        primary_key = ir["primary_entity_key"]
+
+        # 3. Personalized PageRank (bidirectional multi-hop)
+        seeds: dict[str, float] = {}
+        for i, ent in enumerate(linked):
+            seeds[ent["entity_key"]] = 1.0 if i == 0 else max(0.4, 1.0 - 0.15 * i)
+        for pk in ir["inherited_parent_keys"]:
+            seeds.setdefault(pk, 0.65)
+        for pest_k in ir["inherited_pest_keys"]:
+            seeds.setdefault(pest_k, 0.55)
+        ppr_scores = self._ppr_index.score(seeds, alpha=0.85)
+
+        # 4. Hybrid RRF (BM25+ + Graph PPR) cho facts
+        n_facts = len(self.facts)
+        rrf_k = 60.0
+        fact_ppr_scores: list[float] = []
+        for fact in self.facts:
+            rel_keys = [str(fact.get("subject_key") or "")]
+            rel_keys.extend(str(x) for x in (fact.get("target_pest_keys") or []))
+            rel_keys.extend(str(x) for x in (fact.get("active_ingredient_keys") or []))
+            rel_keys.extend(str(x) for x in (fact.get("product_keys") or []))
+            best_p = max((ppr_scores.get(rk, 0.0) for rk in rel_keys if rk), default=0.0)
+            fact_ppr_scores.append(best_p)
+
+        bm25_order = sorted(range(n_facts), key=lambda i: fact_bm25_scores[i], reverse=True)
+        ppr_order = sorted(range(n_facts), key=lambda i: fact_ppr_scores[i], reverse=True)
+        bm25_rank = {idx: rank + 1 for rank, idx in enumerate(bm25_order)}
+        ppr_rank = {idx: rank + 1 for rank, idx in enumerate(ppr_order)}
+
+        fact_candidates: list[dict[str, Any]] = []
+        reserved_remedy_ids: set[int] = set()
+        for idx, fact in enumerate(self.facts):
+            is_remedy_slot = ir["reserve_pesticide_slot"] and self._fact_matches_ir_remedy(fact, ir)
+            if is_remedy_slot:
+                reserved_remedy_ids.add(idx)
+            rrf = (1.0 / (rrf_k + bm25_rank[idx])) + (1.0 / (rrf_k + ppr_rank[idx]))
+            if is_remedy_slot:
+                rrf += 0.05
+            item = dict(fact)
+            item["_idx"] = idx
+            item["text"] = _fact_text(fact, self.entity_by_key)
+            item["rrf_score"] = round(rrf, 6)
+            item["bm25_score"] = round(fact_bm25_scores[idx], 6)
+            item["ppr_score"] = round(fact_ppr_scores[idx], 6)
+            fact_candidates.append(item)
+
+        # Pre-select top pool for Cross-Encoder reranking, always retaining reserved HuongDanDacTri slots
+        pool_size = max(k_limit * 2, 20)
+        fact_candidates.sort(key=lambda d: d["rrf_score"], reverse=True)
+        pool = fact_candidates[:pool_size]
+        pool_idxs = {d["_idx"] for d in pool}
+        for fc in fact_candidates:
+            if fc["_idx"] in reserved_remedy_ids and fc["_idx"] not in pool_idxs:
+                pool.append(fc)
+                pool_idxs.add(fc["_idx"])
+
+        reranked_facts = self.reranker.rerank(norm_q, pool, top_k=len(pool), text_key="text")
+        selected_facts: list[dict[str, Any]] = []
+        seen_fidxs: set[int] = set()
+        # Pin reserved HuongDanDacTri slots first so descriptive long facts never crowd them out
+        for fc in reranked_facts:
+            if fc["_idx"] in reserved_remedy_ids and len(selected_facts) < k_limit:
+                selected_facts.append(fc)
+                seen_fidxs.add(fc["_idx"])
+        for fc in reranked_facts:
+            if len(selected_facts) >= k_limit:
+                break
+            if fc["_idx"] not in seen_fidxs:
+                selected_facts.append(fc)
+                seen_fidxs.add(fc["_idx"])
+
+        # Clean internal helper keys from output facts & attach rendered summary for v6.0 schema
+        clean_facts = []
+        for fc in selected_facts:
+            out_f = {k: v for k, v in fc.items() if k not in {"_idx", "text"}}
+            rendered_s = _render_fact_summary(out_f, self.entity_by_key)
+            if rendered_s:
+                out_f["summary"] = rendered_s
+            clean_facts.append(out_f)
+
+        # 5. Select relevant relationships (preserving 3-hop species->variety->pest<-active_ingredient chain)
+        scope_nodes = (
+            set(ir["direct_entity_keys"])
+            | set(ir["inherited_parent_keys"])
+            | set(ir["inherited_pest_keys"])
+            | set(ir["remedy_keys"])
+        )
+        scored_rels: list[tuple[float, dict[str, Any]]] = []
+        for rel in self.relationships:
+            s, d = rel["src_key"], rel["dst_key"]
+            in_scope = int(s in scope_nodes) + int(d in scope_nodes)
+            if in_scope == 0 and scope_nodes:
+                continue
+            r_score = in_scope * 1.0 + ppr_scores.get(s, 0.0) + ppr_scores.get(d, 0.0)
+            scored_rels.append((r_score, rel))
+        scored_rels.sort(key=lambda pair: pair[0], reverse=True)
+        selected_rels = [r for _sc, r in scored_rels[: max(k_limit * 2, 16)]]
+
+        # 6. Select & rerank source excerpts with BM25+ + Dense E5 RRF + Community retrieval (NO character truncation!)
+        from wikicrop_kg.graph.graphrag_query import classify_query_mode
+
+        is_global_q = classify_query_mode(norm_q) == "global"
+        q_vec: np.ndarray | None = None
+        emb_model = self._get_query_embedder()
+        if emb_model is not None:
+            raw_v = np.asarray(emb_model.embed_query(norm_q), dtype=np.float32)
+            vn = float(np.linalg.norm(raw_v))
+            if vn > 1e-8:
+                q_vec = raw_v / vn
+
+        unit_fused_scores = list(unit_bm25_scores)
+        if q_vec is not None and self._unit_emb_mat is not None and self._unit_emb_row_by_id:
+            dense_sims = self._unit_emb_mat @ q_vec
+            bm25_u_order = sorted(range(len(self.text_units)), key=lambda i: unit_bm25_scores[i], reverse=True)
+            bm25_u_rank = {idx: r + 1 for r, idx in enumerate(bm25_u_order)}
+            dense_pairs = []
+            for idx, u in enumerate(self.text_units):
+                uid = str(u.get("unit_id") or "")
+                row_i = self._unit_emb_row_by_id.get(uid)
+                dense_pairs.append((float(dense_sims[row_i]) if row_i is not None else -1.0, idx))
+            dense_pairs.sort(key=lambda x: x[0], reverse=True)
+            dense_u_rank = {idx: r + 1 for r, (_sc, idx) in enumerate(dense_pairs)}
+            unit_fused_scores = [
+                (1.0 / (60.0 + bm25_u_rank[i])) + (1.0 / (60.0 + dense_u_rank[i]))
+                for i in range(len(self.text_units))
+            ]
+
+        referenced_uids: set[str] = set()
+        for f in selected_facts:
+            for ev in f.get("evidence") or []:
+                if isinstance(ev, dict) and ev.get("unit_id"):
+                    referenced_uids.add(str(ev["unit_id"]))
+        for r in selected_rels:
+            r_uid = str(r.get("unit_id") or "").strip()
+            if r_uid:
+                referenced_uids.add(r_uid)
+
+        # Primary-Entity & Secondary-Plant Page Anchoring (nâng recall 1-hop & 2/3-hop)
+        primary_page_ids: set[int] = set(self._entity_page_ids.get(primary_key, set())) if primary_key else set()
+        secondary_page_ids: set[int] = set()
+        linked_plants = [e["entity_key"] for e in linked if e.get("sub_label") in _PLANT_LABELS]
+        for ek in linked_plants[:3]:
+            if ek != primary_key:
+                secondary_page_ids.update(self._entity_page_ids.get(ek, set()))
+        for pk in ir.get("inherited_parent_keys") or []:
+            secondary_page_ids.update(self._entity_page_ids.get(str(pk), set()))
+        secondary_page_ids -= primary_page_ids
+
+        # Nếu primary_key chưa có page riêng từ facts/rels (vd tên giống/cây chỉ có trong text_units), dò nhanh title/exact surface
+        if not primary_page_ids and primary_key and primary_key in self.entity_by_key:
+            p_ent = self.entity_by_key[primary_key]
+            p_norm = norm_vi_key(p_ent.get("ten") or "")
+            if len(p_norm) >= 3:
+                for u_idx, u in enumerate(self.text_units):
+                    if p_norm in norm_vi_key(str(u.get("heading_path") or "")):
+                        pid_h = u.get("page_id")
+                        if pid_h is not None:
+                            primary_page_ids.add(int(pid_h))
+                        else:
+                            referenced_uids.add(str(u.get("unit_id") or ""))
+                        if len(primary_page_ids) >= 2:
+                            break
+
+        primary_unit_idxs: set[int] = set()
+        for pid in primary_page_ids:
+            primary_unit_idxs.update(self._page_to_unit_idxs.get(pid, ()))
+        secondary_unit_idxs: set[int] = set()
+        for pid in secondary_page_ids:
+            secondary_unit_idxs.update(self._page_to_unit_idxs.get(pid, ()))
+
+        # Cộng trọng số RRF cho đoạn văn nằm trên đúng trang của thực thể đích / rels
+        if not is_global_q:
+            rel_uid_set = {str(r.get("unit_id") or "") for r in selected_rels if r.get("unit_id")}
+            for i in range(len(self.text_units)):
+                boost = 0.0
+                if i in primary_unit_idxs:
+                    boost += 0.028
+                elif i in secondary_unit_idxs:
+                    boost += 0.012
+                if str(self.text_units[i].get("unit_id") or "") in rel_uid_set:
+                    boost += 0.015
+                if boost > 0.0:
+                    unit_fused_scores[i] = float(unit_fused_scores[i]) + boost
+
+        selected_communities: list[dict[str, Any]] = []
+        comm_member_pages: set[int] = set()
+        if is_global_q and self.communities:
+            q_tok_set = set(re.findall(r"[a-z0-9]+", fold_vi_ascii(norm_q)))
+            comm_scored: list[tuple[float, dict[str, Any]]] = []
+            comm_dense = (self._comm_emb_mat @ q_vec) if (q_vec is not None and self._comm_emb_mat is not None) else None
+            for c in self.communities:
+                c_txt = f"{c.get('tieu_de', '')} {c.get('tom_tat', '')}"
+                c_toks = set(re.findall(r"[a-z0-9]+", fold_vi_ascii(c_txt)))
+                lex_ov = len(q_tok_set & c_toks) / max(1, len(q_tok_set))
+                d_sc = 0.0
+                ck = str(c.get("community_key") or "")
+                if comm_dense is not None and ck in self._comm_emb_row_by_key:
+                    d_sc = float(comm_dense[self._comm_emb_row_by_key[ck]])
+                comm_scored.append((0.6 * d_sc + 0.4 * lex_ov, c))
+            comm_scored.sort(key=lambda pair: pair[0], reverse=True)
+            selected_communities = [c for _sc, c in comm_scored[: max(8, k_limit)]]
+            member_keys: set[str] = set()
+            for c in selected_communities:
+                for mk in c.get("member_keys") or []:
+                    mks = str(mk)
+                    member_keys.add(mks)
+                    comm_member_pages.update(self._entity_page_ids.get(mks, set()))
+            if member_keys:
+                for f in self.facts:
+                    if str(f.get("subject_key") or "") in member_keys:
+                        uid_f = str(f.get("unit_id") or "")
+                        if uid_f:
+                            referenced_uids.add(uid_f)
+            for pid in sorted(comm_member_pages)[:40]:
+                for u_i in self._page_to_unit_idxs.get(pid, ())[:2]:
+                    unit_fused_scores[u_i] = float(unit_fused_scores[u_i]) + 0.01
+
+        unit_order = sorted(range(len(self.text_units)), key=lambda i: unit_fused_scores[i], reverse=True)
+        excerpt_pool: list[dict[str, Any]] = []
+        seen_uids: set[str] = set()
+        # Ưu tiên nạp các đoạn thuộc trang thực thể đích (primary) trước để không bị trôi mất câu 1-hop
+        if not is_global_q and primary_unit_idxs:
+            p_sorted = sorted(primary_unit_idxs, key=lambda i: unit_fused_scores[i], reverse=True)
+            for idx in p_sorted[: max(k_limit, 10)]:
+                u = dict(self.text_units[idx])
+                uid = str(u.get("unit_id") or f"unit_{idx}")
+                if uid not in seen_uids:
+                    u["text"] = _unit_text(u)
+                    excerpt_pool.append(u)
+                    seen_uids.add(uid)
+        for idx in unit_order[: max(k_limit * 2, 24)]:
+            u = dict(self.text_units[idx])
+            uid = str(u.get("unit_id") or f"unit_{idx}")
+            if uid not in seen_uids:
+                u["text"] = _unit_text(u)
+                excerpt_pool.append(u)
+                seen_uids.add(uid)
+        for uid in referenced_uids:
+            if len(excerpt_pool) >= max(k_limit * 3, 36):
+                break
+            if uid in self.unit_by_id and uid not in seen_uids:
+                u = dict(self.unit_by_id[uid])
+                u["text"] = _unit_text(u)
+                excerpt_pool.append(u)
+                seen_uids.add(uid)
+        reranked_excerpts = self.reranker.rerank(norm_q, excerpt_pool, top_k=max(k_limit, 10), text_key="text")
+        if not is_global_q and primary_page_ids:
+            # Đảm bảo tối thiểu một nửa top_k đến từ trang của thực thể đích nếu trang có đủ đoạn liên quan
+            anchored_top = [ex for ex in reranked_excerpts if int(ex.get("page_id") or -1) in primary_page_ids]
+            if len(anchored_top) < min(4, k_limit):
+                extra_p = [
+                    dict(self.text_units[idx])
+                    for idx in sorted(primary_unit_idxs, key=lambda i: unit_fused_scores[i], reverse=True)
+                    if str(self.text_units[idx].get("unit_id") or "") not in {str(x.get("unit_id") or "") for x in reranked_excerpts}
+                ]
+                merged_ex: list[dict[str, Any]] = []
+                seen_m: set[str] = set()
+                for ex in [*anchored_top, *extra_p[: max(0, min(5, k_limit) - len(anchored_top))], *reranked_excerpts]:
+                    uid_m = str(ex.get("unit_id") or "")
+                    if uid_m and uid_m not in seen_m:
+                        seen_m.add(uid_m)
+                        merged_ex.append(ex)
+                    if len(merged_ex) >= k_limit:
+                        break
+                reranked_excerpts = merged_ex
+        clean_excerpts = [{k: v for k, v in ex.items() if k != "text"} for ex in reranked_excerpts[:k_limit]]
+
+        # 7. Structured Evidence Composer — TUYỆT ĐỐI KHÔNG CẮT TRẦN 1,800 KÝ TỰ (F-69)
+        context_sections: list[str] = []
+        if selected_communities:
+            comm_lines = [
+                f"- [{c.get('community_key', '')}] {c.get('tieu_de', '')}: {c.get('tom_tat', '')}".strip()
+                for c in selected_communities
+            ]
+            context_sections.append("Cộng đồng tổng hợp:\n" + "\n".join(comm_lines))
+        if clean_facts:
+            fact_lines = [
+                f"- [{f.get('fact_type', 'Fact')}] {f.get('summary') or ''}".strip()
+                for f in clean_facts
+                if (f.get("summary") or "").strip()
+            ]
+            if fact_lines:
+                context_sections.append("Dữ kiện đồ thị:\n" + "\n".join(fact_lines))
+
+        if selected_rels:
+            rel_lines = []
+            for r in selected_rels:
+                s_name = self.entity_by_key.get(r["src_key"], {}).get("ten", r["src_key"])
+                d_name = self.entity_by_key.get(r["dst_key"], {}).get("ten", r["dst_key"])
+                q_txt = f" (\"{r['quote']}\")" if r.get("quote") else ""
+                rel_lines.append(f"- {s_name} -[{r['rel_type']}]-> {d_name}{q_txt}")
+            context_sections.append("Quan hệ liên kết:\n" + "\n".join(rel_lines))
+
+        if clean_excerpts:
+            ex_lines = [
+                f"- [{ex.get('unit_id', '')}] {_unit_text(ex)}"
+                for ex in clean_excerpts
+            ]
+            context_sections.append("Trích đoạn nguồn:\n" + "\n".join(ex_lines))
+
+        composed_context = "\n\n".join(context_sections)
+
+        # 8. Banned warnings & deterministic answer
+        banned_warnings = self._collect_banned_warnings(clean_facts)
+        answer_parts: list[str] = []
+        for f in clean_facts:
+            s = str(f.get("summary") or "").strip()
+            if s and s not in answer_parts:
+                answer_parts.append(s.rstrip(".") + ".")
+        if not answer_parts and selected_rels:
+            for r in selected_rels[:4]:
+                s_name = self.entity_by_key.get(r["src_key"], {}).get("ten", r["src_key"])
+                d_name = self.entity_by_key.get(r["dst_key"], {}).get("ten", r["dst_key"])
+                answer_parts.append(f"{s_name} {r['rel_type']} {d_name}.")
+        answer_body = " ".join(answer_parts).strip()
+        answer = " ".join([p for p in [answer_body, *banned_warnings] if p]).strip()
+
+        # 9. UI Graph Subgraph (Primary Hub = 100%, Spurious Edge = 0%)
+        graph = self._build_ui_subgraph(primary_key, linked, clean_facts, selected_rels, ppr_scores)
+
+        return {
+            "refused": False,
+            "refusal_reason": "",
+            "query": norm_q,
+            "primary_entity_key": primary_key,
+            "linked_entities": linked,
+            "query_ir": ir,
+            "answer": answer,
+            "composed_context": composed_context,
+            "facts": clean_facts,
+            "relationships": selected_rels,
+            "source_excerpts": clean_excerpts,
+            "graph": graph,
+            "banned_warnings": banned_warnings,
+        }

@@ -242,7 +242,25 @@ def restore_kg_entities_from_raw(
             if did:
                 out = out_new
             else:
-                out = f"{out} ({canon})".strip()
+                # Nếu mã giống/tên ngắn đặc trưng (vd "ST25" trong "Lúa ST25") đã nằm trong câu,
+                # mở rộng tại chỗ thành tên chuẩn KG thay vì nối đuôi rác "(Lúa ST25)"
+                canon_parts = canon.split()
+                replaced_short = False
+                if len(canon_parts) >= 2:
+                    tail_tok = canon_parts[-1]
+                    if re.search(r"\d", tail_tok) or len(tail_tok) >= 4:
+                        pat_short = re.compile(rf"(?<!\w){re.escape(tail_tok)}(?!\w)", re.IGNORECASE)
+                        if pat_short.search(out):
+                            prefix_tok = canon_parts[0]
+                            pat_already_full = re.compile(
+                                rf"(?<!\w){re.escape(prefix_tok)}\s+{re.escape(tail_tok)}(?!\w)",
+                                re.IGNORECASE,
+                            )
+                            if not pat_already_full.search(out):
+                                out = pat_short.sub(canon, out, count=1)
+                            replaced_short = True
+                if not replaced_short:
+                    out = f"{out} ({canon})".strip()
         out_ascii = _strip_vi_accents_plain(out).lower()
     return out
 

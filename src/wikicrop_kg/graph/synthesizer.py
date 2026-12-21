@@ -9,7 +9,7 @@ from typing import Any
 
 from wikicrop_kg.core.json_utils import norm_vi_key, strip_json_fences
 from wikicrop_kg.extract.agy_transport import ExtractorPort
-from wikicrop_kg.graph.graphrag_index import _content_tokens, has_taxonomy_query_intent
+from wikicrop_kg.graph.graphrag_index import _PHASE_KEYWORDS, _content_tokens, _detect_phase_intents, _plain_vi_tokens, has_taxonomy_query_intent
 from wikicrop_kg.graph.graphrag_query import (
     GraphRAGAnswer,
     _has_global_synthesis_intent,
@@ -154,10 +154,45 @@ def _extract_query_pest_phrases(query: str) -> list[str]:
     phrases: list[str] = []
     for m in _PEST_PHRASE_RE.finditer(qn):
         ph = m.group(1).strip()
-        ph = re.sub(r"\s+(?:gây|hại|trên|của|cho|bằng|là|gì|nào|có|và|hoặc|ở|tại)\b.*$", "", ph).strip()
+        ph = re.sub(r"\s+(?:gây|hại|trên|của|cho|bằng|là|gì|nào|có|và|hoặc|ở|tại|cần|nên|này|đó)\b.*$", "", ph).strip()
+        ph = re.sub(r"^(?:của|cho|trên|ở|tại|về|cần|nên|này|đó)\b.*$", "", ph).strip()
         if ph and ph not in {"hại", "hại chính", "nào", "gì", "chính"} and ph not in phrases:
             phrases.append(ph)
     return phrases
+
+
+_RAW_META_INFOBOX_RE = re.compile(
+    r"^(?:TenGiong|TenCayTrong|TenLoai|CacLoai|XuatXu|NguonGoc|TacGia|Ho|Bo|Chi|MaGiong)\s*:",
+    re.IGNORECASE,
+)
+_TABLE_ROW_START_RE = re.compile(r"(?:^|\s|\|)\s*(?=STT\s*:\s*\d+|Tên\s+giống(?:\s+lúa)?\s*:)", re.IGNORECASE)
+_TABLE_VAR_NAME_RE = re.compile(r"Tên\s+giống(?:\s+lúa)?\s*:\s*([^|\n;]+)", re.IGNORECASE)
+
+
+def _split_table_aware_units(text: str) -> list[tuple[str, str]]:
+    """Tách đoạn văn dạng bảng nhiều giống thành các đơn vị hàng nguyên tử `(row_variety_norm, chunk_text)`."""
+    raw = (text or "").strip()
+    if not raw:
+        return []
+    var_matches = list(_TABLE_VAR_NAME_RE.finditer(raw))
+    if len(var_matches) < 2 and not (var_matches and re.search(r"\bSTT\s*:\s*\d+", raw, re.IGNORECASE)):
+        return [("", s) for s in _split_complete_sentences(raw)]
+    parts = [p.strip(" |") for p in _TABLE_ROW_START_RE.split(raw) if p and p.strip(" |")]
+    rows: list[tuple[str, str]] = []
+    # Ghép `STT: N` đi liền với hàng `Tên giống: ...` kế tiếp
+    i = 0
+    while i < len(parts):
+        cur = parts[i]
+        if re.fullmatch(r"STT\s*:\s*\d+", cur, re.IGNORECASE) and i + 1 < len(parts) and _TABLE_VAR_NAME_RE.search(parts[i + 1]):
+            cur = f"{cur} | {parts[i + 1]}"
+            i += 2
+        else:
+            i += 1
+        m_v = _TABLE_VAR_NAME_RE.search(cur)
+        r_var_norm = norm_vi_key(m_v.group(1).strip()) if m_v else ""
+        if len(cur) >= 8:
+            rows.append((r_var_norm, _trim_at_word_boundary(cur, 420)))
+    return rows
 
 
 def _score_evidence_text(
@@ -418,6 +453,17 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 bucket_order.append(bkey)
             bucket_items[bkey].append((score, clean_t, cit))
 
+        wanted_phases_synth = _detect_phase_intents(query_for_scoring)
+        is_pure_cult_phase_q = (
+            bool(wanted_phases_synth)
+            and not has_pest_intent
+            and not has_tax_intent
+            and len(clause_tok_sets) <= 1
+            and not any(
+                k in q_scoring_norm
+                for k in ("năng suất", "thời gian sinh trưởng", "khối lượng", "chiều cao", "hàm lượng", "độ ngọt", "brix")
+            )
+        )
         safe_facts = [f for f in (obj.get("facts") or []) if not f.get("source_quarantined")]
         for idx_f, f in enumerate(safe_facts):
             ftype = f.get("fact_type")
@@ -498,7 +544,27 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                     kind_bonus=0.65,
                     orig_idx=idx_f,
                 )
+                if ftype == "BuocCanhTac" and is_pure_cult_phase_q:
+                    fp = str(f.get("phase") or "").strip().lower()
+                    if fp and fp in wanted_phases_synth:
+                        sc = round(sc + 1.5, 4)
+                    elif fp and fp not in wanted_phases_synth:
+                        sc = round(sc - 1.2, 4)
                 _add_bucket_item(bkey, sc, fact_text, cit_obj)
+
+        # Nhận diện neo mã giống cụ thể trong câu hỏi để khóa phạm vi hàng bảng Wikipedia (chặn OM5451 -> OM19)
+        queried_variety_codes: set[str] = {
+            norm_vi_key(tok)
+            for tok in re.findall(r"\b(?:[A-Za-zĐđ]{1,5}[-.]?\d{1,5}[A-Za-z0-9.-]*)\b", query_str)
+            if tok.upper() not in {"KG", "V5", "V6", "V7", "NPK", "DAP", "KCL", "BVTV", "EC", "WP", "SC", "SL", "PH", "CM", "MM", "HA"}
+        }
+        variety_anchor_norms = [
+            norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or ""))
+            for e in (obj.get("entities") or [])
+            if str(e.get("label") or "") in {"GiongCay", "PhanNhomGiong"}
+            and norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or "")) in q_norm
+        ]
+        strict_row_filter = bool(queried_variety_codes or variety_anchor_norms)
 
         raw_units = [u for u in (obj.get("text_units") or []) if not u.get("source_quarantined")]
         for idx_u, u in enumerate(raw_units):
@@ -508,10 +574,24 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
             ptitle = str(u.get("page_title") or u.get("trang_nguon") or "")
             uid = str(u.get("unit_id") or u.get("chunk_id") or "")
             bkey = _bucket_for_name(ptitle or uid)
-            sents = _split_complete_sentences(txt)
-            if not sents:
-                sents = [_trim_at_word_boundary(txt, 360)]
-            for s_idx, sent in enumerate(sents):
+            table_units = _split_table_aware_units(txt)
+            if not table_units:
+                table_units = [("", _trim_at_word_boundary(txt, 360))]
+            for s_idx, (row_var_norm, sent) in enumerate(table_units):
+                if _RAW_META_INFOBOX_RE.match(sent.strip()):
+                    continue
+                if row_var_norm and strict_row_filter:
+                    row_matches_var = any(
+                        (va and (va in row_var_norm or row_var_norm in va))
+                        for va in variety_anchor_norms
+                    )
+                    row_matches_code = any(
+                        re.search(rf"(?<!\w){re.escape(vc)}(?!\w)", row_var_norm)
+                        for vc in queried_variety_codes
+                    )
+                    if not (row_matches_var or row_matches_code):
+                        # Loại bỏ hàng của giống khác (vd đang hỏi OM5451 -> bỏ hàng Lúa OM19 / OM6377)
+                        continue
                 sc = _score_evidence_text(
                     sent,
                     q_toks,
@@ -527,6 +607,17 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                     kind_bonus=0.60 - 0.015 * idx_u,
                     orig_idx=s_idx,
                 )
+                if is_pure_cult_phase_q and has_cult_intent:
+                    s_plain = _plain_vi_tokens(sent)
+                    hit_wanted_ph = any(len(s_plain & _PHASE_KEYWORDS.get(wp, set())) >= 1 for wp in wanted_phases_synth)
+                    hit_wrong_ph = any(
+                        op not in wanted_phases_synth and len(s_plain & _PHASE_KEYWORDS.get(op, set())) >= 2
+                        for op in _PHASE_KEYWORDS
+                    )
+                    if hit_wanted_ph:
+                        sc = round(sc + 1.5, 4)
+                    elif hit_wrong_ph:
+                        sc = round(sc - 1.2, 4)
                 cit_obj = (
                     {"source_id": uid, "page_title": ptitle, "quote": _trim_at_word_boundary(sent, 220)}
                     if uid
@@ -885,13 +976,39 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 _try_append(ex, cit_c, cap_limit=MAX_OFFLINE_ANSWER_CHARS)
         elif is_global_intent and comm_items_sorted and has_named_entity_in_global:
             comm_match_surfs = list(dict.fromkeys([*matched_anchor_surfaces, *focus_buckets]))
+            quoted_targets_syn = [
+                norm_vi_key(a or b)
+                for a, b in re.findall(r'"([^"]{2,})"|“([^”]{2,})”', query_str)
+                if (a or b).strip()
+            ]
+            def _is_compound_crop_conflict(txt_c: str) -> bool:
+                tn_c = norm_vi_key(txt_c)
+                if "lúa" in quoted_targets_syn and ("lúa miến" in tn_c or "lúa mì" in tn_c):
+                    return True
+                return False
             matching_comms = [
                 it for it in comm_items_sorted
-                if any(re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", norm_vi_key(it[1])) for surf in comm_match_surfs)
+                if not _is_compound_crop_conflict(it[1])
+                and any(re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", norm_vi_key(it[1])) for surf in comm_match_surfs)
             ]
-            other_comms = [it for it in comm_items_sorted if it not in matching_comms]
+            other_comms = [it for it in comm_items_sorted if it not in matching_comms and not _is_compound_crop_conflict(it[1])]
             for _sc, ex, cit_c in matching_comms[:1]:
                 _try_append(ex, cit_c, cap_limit=340)
+            # Bảo vệ tối đa 2 cạnh phân loại THUOC_PHAN_LOAI (loài / họ) của cây đích trong câu tổng hợp đa trang
+            tax_added = 0
+            for r_tax in obj.get("relationships") or []:
+                if str(r_tax.get("rel_type") or "") != "THUOC_PHAN_LOAI":
+                    continue
+                dk_tax = str(r_tax.get("dst_key") or "")
+                b_src_tax = _bucket_for_name(str(r_tax.get("src_name") or ""))
+                if b_src_tax in ordered_entity_buckets and (
+                    dk_tax.startswith("taxon:loai:") or dk_tax.startswith("taxon:ho:")
+                ):
+                    r_tax_txt = f"{r_tax.get('src_name', '')} THUOC_PHAN_LOAI {r_tax.get('dst_name', '')}".strip()
+                    if _try_append(r_tax_txt, None, cap_limit=MAX_OFFLINE_ANSWER_CHARS):
+                        tax_added += 1
+                        if tax_added >= 3:
+                            break
             _fill_entity_buckets(MAX_OFFLINE_ANSWER_CHARS)
             for _sc, ex, cit_c in other_comms:
                 if used_chars >= MAX_OFFLINE_ANSWER_CHARS - 140:

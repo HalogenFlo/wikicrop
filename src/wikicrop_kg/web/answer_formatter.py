@@ -103,6 +103,24 @@ _CULTIVATION_OR_TRAIT_HINTS = (
     "chất lượng", "phẩm chất", "ngon", "thơm", "dẻo", "ngọt", "cơm", "gạo",
     "nhiều", "giống nào", "lúa nào", "cây nào", "loại nào",
 )
+_NON_PEST_TRAIT_HINTS = (
+    "đất", "ph ", "độ ph", "bón phân", "tưới", "mật độ", "khoảng cách",
+    "năng suất", "sinh trưởng", "chiều cao", "dạng lá", "thời vụ",
+    "thu hoạch", "chất lượng", "phẩm chất", "ngon", "thơm", "dẻo", "ngọt",
+    "cơm", "gạo", "xuất xứ", "nguồn gốc", "chọn tạo", "tác giả",
+)
+_RAW_INFOBOX_META_RE = re.compile(
+    r"^(?:TenGiong|TenCayTrong|TenLoai|CacLoai|XuatXu|NguonGoc|TacGia|Ho|Bo|Chi|STT|MaGiong)\s*:",
+    re.IGNORECASE,
+)
+_RAW_INFOBOX_TAIL_RE = re.compile(
+    r"\s*(?:TenGiong|TenCayTrong|TenLoai|CacLoai|XuatXu|NguonGoc|TacGia)\s*:\s*[^.;|]{1,60}\.?\s*$",
+    re.IGNORECASE,
+)
+_ORPHAN_DISEASE_SENT_RE = re.compile(
+    r"^(?:Bệnh|Sâu|Rầy|Rệp)\s+(?:do\s+(?:vi\s+khuẩn|nấm|vi\s*rút|virus)|gây\s+hại\s+(?:trên|mạnh|nặng)|này|đó)\b",
+    re.IGNORECASE,
+)
 _VARIETY_REC_CUE_RE = re.compile(
     r"\b(?:giống(?:\s+[^\W_]+){0,3}\s+nào|giống(?:\s+[^\W_]+){0,3}\s+gì|những\s+giống|các\s+giống|"
     r"(?:lúa|cây|loại)(?:\s+[^\W_]+){0,3}\s+nào|liệt\s+kê|nên\s+trồng|"
@@ -230,7 +248,7 @@ def split_answer_points(answer: str) -> list[str]:
         table_buf.clear()
 
     for part in raw_parts:
-        if _TRAILING_COLON_RE.match(part):
+        if _TRAILING_COLON_RE.match(part) or _RAW_INFOBOX_META_RE.match(part):
             continue
         if re.match(r"^STT\s*:\s*\d+$", part, re.IGNORECASE):
             _flush_table()
@@ -274,13 +292,18 @@ def _ensure_period(text: str) -> str:
 
 
 def _clean_prose_sentence(text: str) -> str:
-    """Làm sạch câu văn trả lời: bỏ URL, tiêu đề markdown, câu hỏi vọng lại và mảnh cụt."""
+    """Làm sạch câu văn trả lời: bỏ URL, tiêu đề markdown, metadata infobox thô, câu hỏi vọng lại và mảnh cụt."""
     s = humanize_relation_text(re.sub(r"\s+", " ", (text or "")).strip())
     if not s:
         return ""
     if _URL_OR_HEADING_RE.search(s):
         return ""
     s = re.sub(r"^[\*\+\-•]+\s+", "", s).strip()
+    if _RAW_INFOBOX_META_RE.match(s):
+        return ""
+    s = _RAW_INFOBOX_TAIL_RE.sub("", s).strip()
+    if _ORPHAN_DISEASE_SENT_RE.match(s):
+        return ""
     if not s or _is_broken_fragment(s):
         return ""
     if s.endswith("?") or len(s.split()) < 5:
@@ -592,6 +615,7 @@ def _collect_key_specs(
     relationships: list[dict[str, Any]] | None = None,
     exclude_pesticide_specs: bool = False,
     prioritize_soil_cultivation: bool = False,
+    pest_profile_only: bool = False,
     max_specs: int = 8,
 ) -> list[dict[str, str]]:
     """Tổng hợp và gộp trùng bảng thông số chính (gộp mùa vụ cùng chỉ tiêu)."""
@@ -677,6 +701,11 @@ def _collect_key_specs(
             val = rv if (not ur or unit_dup) else f"{rv} {ur}".strip()
             season = str(f.get("season") or "").strip()
             if has_matching_pest_facts and not _matches_pest_focus(f"{trait} {val}", p_focus):
+                continue
+            if pest_profile_only and not any(
+                kw in norm_vi_key(trait)
+                for kw in ("kháng", "chống chịu", "sâu", "bệnh", "nhiễm", "rầy", "đạo ôn", "bạc lá", "dịch hại")
+            ):
                 continue
             if val and trait:
                 if season and season.lower() not in val.lower():
@@ -1728,6 +1757,134 @@ def _build_direct_graph_answers(
                 f"Các giống ghi nhận khả năng kháng / chống chịu ({pest_disp}) gồm: {'; '.join(desc_items)}."
             )
 
+    # 6) Hồ sơ bệnh / sâu hại trọng tâm cho 1 giống hoặc cây cụ thể (vd "các loại bệnh của st25 cần lưu ý")
+    wants_non_pest_trait = any(h in qn for h in _NON_PEST_TRAIT_HINTS)
+    pest_profile_only = False
+    if (
+        wants_any_pest
+        and has_plant_focus
+        and not pest_focus
+        and not wants_pest_treatment
+        and not wants_resistant_varieties
+        and not wants_non_pest_trait
+        and not wants_taxonomy
+        and not wants_cross_rel
+    ):
+        pest_profile_only = True
+        v_surfs_p = scope["variety_surfaces"]
+        c_surfs_p = scope["crop_surfaces"]
+        primary_disp = ""
+        parent_disp = ""
+        resists: list[str] = []
+        direct_pests: list[str] = []
+        parent_pests: list[str] = []
+        resist_notes: list[str] = []
+        control_items: list[str] = []
+        monitor_notes: list[str] = []
+
+        for r in relationships:
+            rt = str(r.get("rel_type") or "")
+            if rt not in {"KHANG", "CHONG_CHIU", "BI_HAI_BOI", "NHIEM"}:
+                continue
+            sn = str(r.get("src_name") or "").strip()
+            dn = str(r.get("dst_name") or "").strip()
+            if not sn or not dn:
+                continue
+            sn_n = norm_vi_key(sn)
+            is_var_match = bool(v_surfs_p) and any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", sn_n) for vs in v_surfs_p)
+            is_crop_match = sn_n in c_surfs_p
+            if is_var_match:
+                if not primary_disp:
+                    primary_disp = sn
+                if rt in {"KHANG", "CHONG_CHIU"} and dn not in resists:
+                    resists.append(dn)
+                elif rt in {"BI_HAI_BOI", "NHIEM"} and dn not in direct_pests:
+                    direct_pests.append(dn)
+            elif is_crop_match and not v_surfs_p:
+                if not primary_disp:
+                    primary_disp = sn
+                if rt in {"BI_HAI_BOI", "NHIEM"} and dn not in direct_pests:
+                    direct_pests.append(dn)
+                elif rt in {"KHANG", "CHONG_CHIU"} and dn not in resists:
+                    resists.append(dn)
+            elif is_crop_match and v_surfs_p:
+                if not parent_disp:
+                    parent_disp = sn
+                if rt in {"BI_HAI_BOI", "NHIEM"} and dn not in parent_pests:
+                    parent_pests.append(dn)
+
+        for f in facts:
+            if f.get("source_quarantined"):
+                continue
+            fsubj = str(f.get("subject_name") or "").strip()
+            fsubj_n = norm_vi_key(fsubj)
+            is_var_f = bool(v_surfs_p) and any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", fsubj_n) for vs in v_surfs_p)
+            is_crop_f = fsubj_n in c_surfs_p
+            if not (is_var_f or is_crop_f):
+                continue
+            if is_var_f and not primary_disp:
+                primary_disp = fsubj
+            elif is_crop_f and not v_surfs_p and not primary_disp:
+                primary_disp = fsubj
+            ftype = str(f.get("fact_type") or "")
+            if ftype == "QuanSatTinhTrang":
+                tn = norm_vi_key(str(f.get("trait_name") or ""))
+                val = _format_obs_val(f)
+                if val and any(k in tn for k in ("kháng", "chống chịu", "sâu bệnh", "nhiễm")):
+                    note = f"{f.get('trait_name')}: {val}"
+                    if note not in resist_notes:
+                        resist_notes.append(note)
+            elif ftype == "HuongDanDacTri" and not f.get("generic_untargeted"):
+                mats = ", ".join(str(m) for m in (f.get("materials") or []) if m)
+                t_pests = ", ".join(str(p) for p in (f.get("target_pests") or []) if p)
+                dosage = str(f.get("dosage_text") or "").strip()
+                timing = str(f.get("timing_text") or "").strip()
+                warn = format_banned_bvtv_warning(f)
+                desc = " ".join(x for x in [
+                    f"phòng trừ {t_pests}" if t_pests else "hướng dẫn đặc trị",
+                    f"bằng {mats}" if mats else "",
+                    dosage,
+                    f"({timing})" if timing else "",
+                    warn,
+                ] if x).strip()
+                if desc and desc not in control_items and (is_var_f or not v_surfs_p):
+                    control_items.append(desc)
+            elif ftype == "BuocCanhTac":
+                summ = str(f.get("summary") or "").strip()
+                ph = str(f.get("phase") or "").strip().lower()
+                if summ and (ph in {"phong_tru", "cham_soc"} or any(k in norm_vi_key(summ) for k in ("sâu bệnh", "bệnh hại", "phòng trừ", "phát hiện sâu"))):
+                    if len(monitor_notes) < 2 and summ not in monitor_notes and (is_var_f or not v_surfs_p):
+                        monitor_notes.append(_trim_at_word_boundary(summ, 220))
+
+        # Sắp xếp bệnh lên trước nếu câu hỏi chỉ nhắc "bệnh"
+        if "bệnh" in qn and "sâu" not in qn:
+            parent_pests_filtered = [p for p in parent_pests if any(k in norm_vi_key(p) for k in ("bệnh", "nấm", "vi rút", "virus", "vi khuẩn", "đạo ôn", "bạc lá", "khô vằn", "đốm", "thối", "héo", "vàng"))]
+            if parent_pests_filtered:
+                parent_pests = parent_pests_filtered
+
+        subj_label = primary_disp or (next(iter(v_surfs_p), "") or next(iter(c_surfs_p), "") or "Giống/Cây trồng").title()
+        if resists or direct_pests or resist_notes or control_items or parent_pests:
+            if resists:
+                lead_sentences.append(f"Về khả năng kháng bệnh, {subj_label} ghi nhận kháng / chống chịu: {', '.join(resists[:6])}.")
+                lead_specs.append({"subject": subj_label, "label": "Kháng / chống chịu sâu bệnh", "value": ", ".join(resists[:8])})
+            if direct_pests:
+                lead_sentences.append(f"Các sâu bệnh gây hại trực tiếp ghi nhận trên {subj_label}: {', '.join(direct_pests[:6])}.")
+                lead_specs.append({"subject": subj_label, "label": "Sâu bệnh hại trực tiếp", "value": ", ".join(direct_pests[:8])})
+            if resist_notes:
+                best_rn = resist_notes[0]
+                if not resists:
+                    lead_sentences.append(f"Ghi nhận trên {subj_label}: {best_rn}.")
+                lead_specs.append({"subject": subj_label, "label": "Đặc tính chống chịu", "value": "; ".join(resist_notes[:3])})
+            if control_items:
+                lead_sentences.append(f"Khuyến cáo phòng trừ ghi nhận trên {subj_label}: {'; '.join(control_items[:2])}.")
+                lead_specs.append({"subject": subj_label, "label": "Khuyến cáo thuốc / phòng trừ", "value": "; ".join(control_items[:3])})
+            if parent_pests and parent_disp:
+                p_str = ", ".join(parent_pests[:8])
+                lead_sentences.append(f"Trên cây {parent_disp} nói chung, các bệnh hại chính cần lưu ý theo dõi thêm gồm: {p_str} (đặc tính cấp loài, không phải điểm yếu riêng của {subj_label}).")
+                lead_specs.append({"subject": f"{parent_disp} (lưu ý chung)", "label": "Bệnh hại cần theo dõi trên loài gốc", "value": p_str})
+            if monitor_notes:
+                lead_specs.append({"subject": subj_label, "label": "Lưu ý theo dõi đồng ruộng", "value": monitor_notes[0]})
+
     return lead_sentences, lead_specs, {
         "wants_taxonomy": wants_taxonomy,
         "taxonomy_only": taxonomy_only,
@@ -1742,6 +1899,7 @@ def _build_direct_graph_answers(
         "has_material_focus": has_material_focus,
         "linked_materials": linked_materials,
         "variety_recommendation_only": variety_recommendation_only,
+        "pest_profile_only": pest_profile_only,
     }
 
 
@@ -1761,6 +1919,7 @@ def format_web_answer(
     material_usage: list[dict[str, Any]] | None = None,
     variety_trait_facts: list[dict[str, Any]] | None = None,
     wanted_rec_traits: list[str] | None = None,
+    global_analytics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Tạo câu trả lời tự nhiên (summary_paragraphs) và bảng thông số gọn (key_specs) cho Web UI."""
     raw_clean = (raw_answer or "").strip()
@@ -1786,6 +1945,14 @@ def format_web_answer(
     parent_crop_noise = scope["parent_crop_noise"]
 
     if mode_used == "global":
+        if isinstance(global_analytics, dict) and global_analytics.get("summary_paragraphs"):
+            g_paras = [str(p).strip() for p in global_analytics["summary_paragraphs"] if str(p).strip()]
+            g_specs = list(global_analytics.get("key_specs") or [])
+            return {
+                "summary_paragraphs": g_paras,
+                "key_specs": g_specs,
+                "answer_points": g_paras,
+            }
         global_res = _format_global_overview(query, comms, groups, variety_surfaces, ents)
         if global_res is not None:
             g_paras, g_specs = global_res
@@ -1913,7 +2080,7 @@ def format_web_answer(
             if len(prose_candidates) >= 4:
                 break
 
-    if (intent_flags["taxonomy_only"] or intent_flags["cross_rel_only"] or intent_flags["variety_recommendation_only"]) and lead_sentences:
+    if (intent_flags["taxonomy_only"] or intent_flags["cross_rel_only"] or intent_flags["variety_recommendation_only"] or intent_flags.get("pest_profile_only")) and lead_sentences:
         prose_candidates = []
 
     selected_prose: list[str] = []
@@ -1931,7 +2098,7 @@ def format_web_answer(
         if len(selected_prose) >= 5:
             break
 
-    if (intent_flags["has_material_focus"] or intent_flags["taxonomy_only"] or intent_flags["cross_rel_only"] or intent_flags["variety_recommendation_only"]) and lead_specs:
+    if (intent_flags["has_material_focus"] or intent_flags["taxonomy_only"] or intent_flags["cross_rel_only"] or intent_flags["variety_recommendation_only"] or intent_flags.get("pest_profile_only")) and lead_specs:
         key_specs = lead_specs[:8]
     else:
         excl_pest = intent_flags["wants_resistant_varieties"] or (
@@ -1953,6 +2120,7 @@ def format_web_answer(
             relationships=rels,
             exclude_pesticide_specs=excl_pest,
             prioritize_soil_cultivation=prio_soil_cult,
+            pest_profile_only=bool(intent_flags.get("pest_profile_only")),
             max_specs=8,
         )
         if not collected_specs and excl_pest and not intent_flags["wants_resistant_varieties"]:

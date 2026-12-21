@@ -333,15 +333,16 @@ def evaluate_bundle_quality_gates(
     present_plantdb = {str(v.get("plantdb_id") or "") for v in bundle.varieties if v.get("plantdb_id")}
     missing_plantdb = sum(1 for pm in (expected_plantdb_ids or []) if str(pm) not in present_plantdb)
 
-    waived_t3: set[tuple[str, int | None, str]] = set()
+    waived_t3: dict[tuple[str, int | None, str], str] = {}
     if waivers_path and waivers_path.exists():
         wdata = json.loads(waivers_path.read_text(encoding="utf-8"))
         for item in wdata.get("tier3_waivers") or []:
-            waived_t3.add((
+            key_w = (
                 str(item.get("code") or ""),
                 int(item["page_id"]) if item.get("page_id") is not None else None,
                 str(item.get("fact_id") or ""),
-            ))
+            )
+            waived_t3[key_w] = str(item.get("resolution") or "")
 
     facts_by_pid: dict[int, list[dict[str, Any]]] = defaultdict(list)
     facts_by_id: dict[str, dict[str, Any]] = {}
@@ -362,10 +363,15 @@ def evaluate_bundle_quality_gates(
         code = str(item.get("code") or "")
         pid_i = int(item["page_id"]) if item.get("page_id") is not None else None
         fid = str(item.get("fact_id") or "")
-        is_waived_entry = (code, pid_i, fid) in waived_t3 or (code, pid_i, "") in waived_t3
-        if is_waived_entry:
+        w_res = waived_t3.get((code, pid_i, fid))
+        if w_res is None:
+            w_res = waived_t3.get((code, pid_i, ""))
+        if w_res is not None:
             if code == "OCR_TEMPERATURE_ARTIFACT":
-                if fid and facts_by_id.get(fid, {}).get("ocr_temp_suspect"):
+                fact_row = facts_by_id.get(fid, {}) if fid else {}
+                if fid and fact_row.get("ocr_temp_suspect"):
+                    continue
+                if fid and w_res.startswith("repaired_numeric_value") and fact_row and not fact_row.get("ocr_temp_suspect"):
                     continue
                 if not fid and pid_i is not None and any(f.get("ocr_temp_suspect") for f in facts_by_pid.get(pid_i, [])):
                     continue

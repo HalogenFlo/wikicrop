@@ -5,11 +5,23 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 from wikicrop_kg.config import settings
 from wikicrop_kg.core.json_utils import strip_json_fences
 from wikicrop_kg.local_ai.fidelity_verifier import verify_rewrite_fidelity
 from wikicrop_kg.local_ai.gguf_runner import LocalSLMBackend, strip_thinking_tags
+
+SYSTEM_POLISH_SHORT_SUMMARY = (
+    "[TASK: POLISH_SHORT_SUMMARY]\n"
+    "Bạn là biên tập viên tiếng Việt ngắn gọn cho hệ thống hỏi đáp nông học. "
+    "Từ CÂU HỎI và danh sách GẠCH ĐẦU DÒNG BẰNG CHỨNG đã được lọc sẵn dưới đây, "
+    "hãy trau chuốt thành MỘT đoạn tóm tắt ngắn gọn, tự nhiên, dễ hiểu bằng tiếng Việt. "
+    "TUYỆT ĐỐI KHÔNG được sửa đổi, thêm, bớt hay suy diễn bất kỳ nội dung nào:\n"
+    "- Giữ nguyên 100% mọi con số, khoảng số, số thập phân (vd 6,5 - 7,0), mã giống/mã thuốc và đơn vị (tấn/ha, kg/ha, ‰, %, °C, sào, công...).\n"
+    "- Giữ nguyên nghĩa phủ định và phân cực (không, chưa, tránh, nhiễm, kháng, nhạy cảm, chịu được).\n"
+    "- KHÔNG thêm lời mở đầu, KHÔNG đếm số ý (không viết 'có 3 ý chính'), KHÔNG bịa cảnh báo hay nội dung ngoài bằng chứng."
+)
 
 SYSTEM_REWRITE_LOCKED_FACTS = (
     "[TASK: REWRITE_LOCKED_FACTS]\n"
@@ -627,4 +639,176 @@ class LockedFactRewriter:
             latency_ms=total_latency_ms,
             selected_ids=kept_ids,
             dropped_count=dropped_count,
+        )
+
+
+def _content_token_set(text: str) -> set[str]:
+    """Tập token nội dung chuẩn hóa phục vụ kiểm tra chống bỏ sót ý (anti-over-dropping)."""
+    stopwords = {
+        "la", "va", "cua", "cho", "co", "o", "tai", "tren", "duoi", "voi", "nhu",
+        "cac", "nhung", "mot", "duoc", "bi", "trong", "den", "tu", "hay", "hoac",
+        "thi", "ma", "do", "nay", "kia", "rat", "kha", "dat", "theo", "bang",
+    }
+    toks = re.findall(r"[A-Za-zÀ-ỹĐđ0-9]+", (text or "").lower())
+    return {t for t in toks if len(t) >= 2 and t not in stopwords}
+
+
+class ShortSummaryPolisher:
+    """Trau chuốt tóm tắt ngắn từ bằng chứng đã lọc (`[POLISH_SHORT_SUMMARY]`) với khóa hậu kiểm tất định."""
+
+    MAX_BULLETS = 8
+    MAX_SOURCE_CHARS = 900
+
+    def __init__(self, backend: LocalSLMBackend | None = None) -> None:
+        self.backend = backend
+
+    @staticmethod
+    def _unpack_backend_output(result: Any) -> tuple[str | None, str, float]:
+        if isinstance(result, tuple):
+            if len(result) == 3:
+                out, status, lat = result
+                return (None if out is None else str(out)), str(status or "ok"), float(lat or 0.0)
+            if len(result) == 2:
+                out, lat = result
+                return (None if out is None else str(out)), ("ok" if out else "empty_output"), float(lat or 0.0)
+        return None, "invalid_backend_response", 0.0
+
+    @staticmethod
+    def _check_anti_over_dropping(bullets: list[str], candidate: str) -> tuple[bool, str]:
+        cand_low = candidate.lower()
+        cand_toks = _content_token_set(candidate)
+        if not cand_toks:
+            return False, "over_dropped:empty_tokens"
+        for idx, bullet in enumerate(bullets, start=1):
+            b_toks = _content_token_set(bullet)
+            if len(b_toks) < 2:
+                continue
+            hit = len(b_toks & cand_toks)
+            ratio = hit / len(b_toks)
+            if ratio < 0.45 and bullet.lower() not in cand_low:
+                return False, f"over_dropped:bullet_{idx}_cov_{ratio:.2f}"
+        return True, ""
+
+    def polish(
+        self,
+        query: str,
+        bullets: list[str],
+        *,
+        banned_warnings: list[str] | None = None,
+        required_entities: list[str] | None = None,
+    ) -> RewriteResult:
+        clean_bullets = [re.sub(r"\s+", " ", str(b or "")).strip().lstrip("-•* ").strip() for b in (bullets or [])]
+        clean_bullets = [b for b in clean_bullets if b][: self.MAX_BULLETS]
+        warnings = list(dict.fromkeys(str(w).strip() for w in (banned_warnings or []) if str(w or "").strip()))
+
+        if not clean_bullets:
+            return RewriteResult(
+                text=_rejoin_with_warnings("", warnings),
+                used_slm=False,
+                accepted=False,
+                fallback_reason="empty_bullets",
+            )
+
+        verbalized_bullets = [verbalize_kg_relations(b) for b in clean_bullets]
+        deterministic_body = _join_clean_sentences(verbalized_bullets)
+        fallback_text = _rejoin_with_warnings(deterministic_body, warnings)
+
+        if self.backend is None or not self.backend.is_available():
+            reason = "no_backend"
+            if self.backend is not None:
+                status_fn = getattr(self.backend, "status", None)
+                if callable(status_fn):
+                    reason = str((status_fn() or {}).get("fallback_reason") or "unavailable")
+                else:
+                    reason = "unavailable"
+            return RewriteResult(
+                text=fallback_text,
+                used_slm=False,
+                accepted=False,
+                fallback_reason=reason,
+            )
+
+        if len(deterministic_body) > self.MAX_SOURCE_CHARS:
+            return RewriteResult(
+                text=fallback_text,
+                used_slm=False,
+                accepted=False,
+                fallback_reason="source_too_long",
+            )
+
+        bullet_block = "\n".join(f"- {b}" for b in verbalized_bullets)
+        user_prompt = f"Câu hỏi: {(query or '').strip()}\nBằng chứng:\n{bullet_block}"
+        est_tokens = max(96, min(280, int(len(deterministic_body) * 0.75) + 48))
+
+        try:
+            raw_ret = self.backend.generate(
+                SYSTEM_POLISH_SHORT_SUMMARY,
+                user_prompt,
+                max_tokens=est_tokens,
+                temperature=0.0,
+                json_mode=False,
+            )
+        except (OSError, RuntimeError, ValueError, TypeError, TimeoutError) as exc:  # pragma: no cover - defensive runtime fallback
+            return RewriteResult(
+                text=fallback_text,
+                used_slm=False,
+                accepted=False,
+                fallback_reason=f"backend_exception:{type(exc).__name__}",
+            )
+
+        raw_out, status, lat_ms = self._unpack_backend_output(raw_ret)
+        if not raw_out or status != "ok":
+            return RewriteResult(
+                text=fallback_text,
+                used_slm=False,
+                accepted=False,
+                fallback_reason=status or "empty_output",
+                latency_ms=lat_ms,
+            )
+
+        cand = re.sub(r"\s+", " ", strip_thinking_tags(raw_out)).strip()
+        if not cand:
+            return RewriteResult(
+                text=fallback_text,
+                used_slm=True,
+                accepted=False,
+                fallback_reason="empty_candidate",
+                latency_ms=lat_ms,
+            )
+
+        chk = verify_rewrite_fidelity(
+            deterministic_body,
+            cand,
+            required_entities=required_entities,
+            max_length_ratio=1.75,
+            min_length_ratio=0.45,
+        )
+        if not chk.ok:
+            return RewriteResult(
+                text=fallback_text,
+                used_slm=True,
+                accepted=False,
+                fallback_reason="fidelity_rejected",
+                verify_reasons=chk.reasons,
+                latency_ms=lat_ms,
+            )
+
+        ok_drop, drop_reason = self._check_anti_over_dropping(verbalized_bullets, cand)
+        if not ok_drop:
+            return RewriteResult(
+                text=fallback_text,
+                used_slm=True,
+                accepted=False,
+                fallback_reason="over_dropping_rejected",
+                verify_reasons=[drop_reason],
+                latency_ms=lat_ms,
+            )
+
+        final_body = cand if cand.endswith((".", "!", "?")) else f"{cand}."
+        return RewriteResult(
+            text=_rejoin_with_warnings(final_body, warnings),
+            used_slm=True,
+            accepted=True,
+            fallback_reason="",
+            latency_ms=lat_ms,
         )

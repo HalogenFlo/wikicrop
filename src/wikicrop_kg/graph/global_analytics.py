@@ -1,0 +1,1369 @@
+"""Lớp phân tích & tổng hợp toàn kho (Global Analytical & Faceted Aggregation) cho WikiCrop-KG.
+
+Hỗ trợ song song 2 backend (LocalGraphRAGIndex JSONL & Neo4j 5 live Cypher) với cùng hợp đồng
+đầu ra, kết hợp Pareto Skyline, Rank-Certificate và diễn giải trung thực nhận thức
+(Epistemic Honesty) cho câu hỏi cực trị chủ quan khi đồ thị không có điểm severity vô hướng.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from wikicrop_kg.core.json_utils import norm_vi_key
+from wikicrop_kg.verify.pesticide_safety_gate import format_banned_bvtv_warning
+
+GlobalIntentKind = Literal[
+    "pest_disease_ranking",
+    "material_ranking",
+    "taxonomy_ranking",
+    "author_origin_ranking",
+    "quantitative_extrema",
+    "crop_groups_overview",
+    "thematic_community",
+]
+PestSubFilter = Literal["disease_only", "pest_only", "all"]
+
+
+@dataclass(frozen=True)
+class GlobalAnalyticalIntent:
+    """Ý định phân tích toàn kho đã chuẩn hóa."""
+
+    kind: GlobalIntentKind
+    sub_filter: str = "all"
+    is_subjective_superlative: bool = False
+    metric_focus: str = ""
+    target_entity_hint: str = ""
+
+
+_SUBJECTIVE_SUPERLATIVE_RE = re.compile(
+    r"(?:nguy\s+hiểm\s+nhất|nghiêm\s+trọng\s+nhất|đáng\s+sợ\s+nhất|"
+    r"gây\s+hại\s+nặng\s+nhất|tác\s+hại\s+lớn\s+nhất|tàn\s+phá\s+nhất|"
+    r"khó\s+trị\s+nhất|thiệt\s+hại\s+(?:nặng|lớn)\s+nhất|độc\s+hại\s+nhất)",
+    re.IGNORECASE | re.UNICODE,
+)
+_PEST_DISEASE_GLOBAL_RE = re.compile(
+    r"\b(?:bệnh|nấm\s+bệnh|dịch\s+bệnh|sâu\s+hại|sâu\s+bệnh|dịch\s+hại|"
+    r"côn\s+trùng|rầy|rệp|sinh\s+vật\s+gây\s+hại|tác\s+nhân\s+gây\s+bệnh)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_DISEASE_ONLY_RE = re.compile(
+    r"\b(?:bệnh|nấm\s+bệnh|dịch\s+bệnh|vi\s+khuẩn|vi\s+rút|virus)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_PEST_ONLY_RE = re.compile(
+    r"\b(?:sâu\s+hại|sâu\b|côn\s+trùng|rầy|rệp|bọ\s+trĩ|bọ\s+hại|nhện)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_BOTH_PEST_AND_DISEASE_RE = re.compile(
+    r"\b(?:sâu\s+bệnh|dịch\s+hại|sinh\s+vật\s+gây\s+hại)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_GLOBAL_RANK_OR_LIST_RE = re.compile(
+    r"(?:nhất\b|phổ\s+biến|thường\s+gặp|nổi\s+bật|chính\b|đa\s+số|nhiều\s+cây|"
+    r"nhiều\s+loài|nhiều\s+giống|thống\s+kê|xếp\s+hạng|top\s+\d+|nào\s+.*(?:nhiều|nặng|lớn|nguy\s+hiểm|phổ\s+biến|cao|ngắn))",
+    re.IGNORECASE | re.UNICODE,
+)
+_CROP_GROUP_OVERVIEW_RE = re.compile(
+    r"(?:nhóm\s+cây|các\s+nhóm|nhóm\s+canh\s+tác|có\s+bao\s+nhiêu\s+nhóm|"
+    r"phân\s+loại\s+hệ\s+thống|tổng\s+quan\s+kho|cấu\s+trúc\s+kho|"
+    r"(?:tổng\s+hợp|khái\s+quát|thống\s+kê)\s+(?:toàn\s+bộ\s+)?(?:kho|hệ\s+thống|dữ\s+liệu|wikicrop)|"
+    r"wikicrop\s+(?:gồm|có)\s+những\s+nhóm|trong\s+wikicrop\s*$)",
+    re.IGNORECASE | re.UNICODE,
+)
+_MATERIAL_RANK_RE = re.compile(
+    r"\b(?:hoạt\s+chất|thuốc\s+bvtv|thuốc\s+bảo\s+vệ\s+thực\s+vật|thuốc\s+trừ|vật\s+tư|chế\s+phẩm)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_TAXONOMY_RANK_RE = re.compile(
+    r"\b(?:họ\s+thực\s+vật|họ\s+nào|bộ\s+nào|chi\s+nào|những\s+họ|các\s+họ|các\s+bộ|các\s+chi)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_AUTHOR_RANK_RE = re.compile(
+    r"\b(?:tác\s+giả|viện\s+nào|đơn\s+vị\s+nào|cơ\s+quan\s+nào|tổ\s+chức\s+nào|ai\s+chọn\s+tạo|nhà\s+khoa\s+học)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_LOCATION_RANK_RE = re.compile(
+    r"\b(?:vùng\s+nào|địa\s+danh\s+nào|tỉnh\s+nào|địa\s+phương\s+nào|khu\s+vực\s+nào)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_QUANT_EXTREMA_RE = re.compile(
+    r"(?:năng\s+suất\s+(?:cao|lớn)\s+nhất|thời\s+gian\s+sinh\s+trưởng\s+ngắn\s+nhất|"
+    r"ngắn\s+ngày\s+nhất|hàm\s+lượng\s+đường\s+cao\s+nhất|độ\s+ngọt\s+cao\s+nhất|brix\s+cao\s+nhất|"
+    r"chiều\s+cao\s+(?:cao|lớn|thấp)\s+nhất|hàm\s+lượng\s+dầu\s+cao\s+nhất)",
+    re.IGNORECASE | re.UNICODE,
+)
+
+# Phân loại nút :SauBenh tách bạch bệnh hại thực vật vs sâu/côn trùng/nhện
+_DISEASE_PREFIX_RE = re.compile(
+    r"^(?:bệnh|nấm|vi\s*rút|virus|vi\s+khuẩn|tuyến\s+trùng|thối|héo|đốm|phấn\s+trắng|"
+    r"gỉ\s+sắt|đạo\s+ôn|khô\s+vằn|lở\s+cổ\s+rễ|vàng\s+lá|bạc\s+lá|sương\s+mai|thán\s+thư|"
+    r"xì\s+mủ|ghẻ|loét|chết\s+(?:cây|rũ|ẻo|thắt)|cháy\s+(?:lá|bìa)|khảm|xoăn\s+lá|lùn\s+xoắn|"
+    r"rỉ\s+sắt|muội\s+đen|hồ\s+điệp|phytophthora|fusarium|rhizoctonia|sclerotinia|aspergillus|"
+    r"phomopsis|colletotrichum|pythium|ralstonia|xanthomonas|alternaria|cercospora|botrytis|"
+    r"pyricularia|rhizopus|erwinia|oidium|pseudomonas)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_PEST_PREFIX_RE = re.compile(
+    r"^(?:sâu|rầy|rệp|bọ|nhện|mọt|ruồi|muỗi|ốc|sùng|kiến|dế|châu\s+chấu|cào\s+cào|"
+    r"côn\s+trùng|bù\s+lạch|ban\s+miêu|ngài|bướm|dòi|sên|chuột|chim|mối|ve\b|diệp\s+hại|"
+    r"scirtothrips|thrips|spodoptera|helicoverpa|plutella|nilaparvata|aleurodicus)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+
+# Từ khóa mô tả mức độ nghiêm trọng trong văn bản nguồn gốc
+_SEVERITY_KW_RE = re.compile(
+    r"(?:nguy\s+hiểm|nghiêm\s+trọng|thiệt\s+hại\s+nặng|gây\s+hại\s+nặng|gây\s+hại\s+nghiêm\s+trọng|"
+    r"mất\s+trắng|chết\s+cây|chết\s+rũ|chết\s+hàng\s+loạt|giảm\s+năng\s+suất|"
+    r"bệnh\s+hại\s+(?:chính|nguy\s+hiểm|nghiêm\s+trọng)|sâu\s+hại\s+(?:chính|nguy\s+hiểm)|"
+    r"phổ\s+biến\s+nhất|bùng\s+phát|tàn\s+phá|khó\s+(?:trị|phòng\s+trừ))",
+    re.IGNORECASE | re.UNICODE,
+)
+_SPECIFIC_CROP_HINT_RE = re.compile(
+    r'\b(?:cây|giống)\s+"([^"]{2,40})"',
+    re.IGNORECASE | re.UNICODE,
+)
+_SPECIFIC_CROP_PLAIN_RE = re.compile(
+    r"\b(?:của|về|trên)\s+(?:cây|giống)\s+([a-zà-ỹ0-9][^\s,;?!.()]{1,25}(?:\s+[a-zà-ỹ0-9][^\s,;?!.()]{1,20}){0,2})",
+    re.IGNORECASE | re.UNICODE,
+)
+_GENERIC_HOST_WORDS = frozenset({
+    "cây trồng", "các loại cây", "nhiều cây", "nhiều loài", "mọi loại cây",
+    "cây ăn quả", "cây lương thực", "cây công nghiệp", "cây rau", "cây họ đậu",
+    "cây có múi", "hoa màu", "cây lấy củ", "cây nông nghiệp", "cây", "giống",
+    "trồng", "trồng trọt", "nông nghiệp", "đồng ruộng", "cây nhà", "vườn cây",
+})
+_GENERIC_SAUBENH_NAMES = frozenset({
+    "sâu bệnh", "sâu bệnh hại", "sâu hại", "bệnh hại", "dịch hại", "nấm bệnh",
+    "sâu", "bệnh", "nấm", "vi khuẩn", "vi rút", "virus", "côn trùng",
+    "sinh vật gây hại", "sâu bệnh hại chính", "một số sâu bệnh hại", "bệnh hại chính",
+    "côn trùng gây hại bộ rễ non", "sâu hại rễ", "bệnh nấm",
+})
+
+
+def normalize_display_name(name: str) -> str:
+    """Chuẩn hóa chữ hoa đầu khi hiển thị tên thực thể nhưng giữ nguyên mã viết tắt."""
+    s = re.sub(r"\s+", " ", (name or "")).strip()
+    if not s:
+        return ""
+    if s[0].islower():
+        return s[0].upper() + s[1:]
+    return s
+
+
+def classify_saubenh_kind(name: str) -> Literal["disease", "pest", "other"]:
+    """Tách bạch nút :SauBenh thành bệnh hại thực vật, sâu/côn trùng/nhện gây hại, hay khác."""
+    s = norm_vi_key(name or "")
+    if not s or s in _GENERIC_SAUBENH_NAMES:
+        return "other"
+    if _DISEASE_PREFIX_RE.search(s):
+        return "disease"
+    if _PEST_PREFIX_RE.search(s):
+        return "pest"
+    if any(k in s for k in ("bệnh", "nấm", "virus", "vi rút", "vi khuẩn", "thối", "héo", "đốm", "gỉ sắt")):
+        return "disease"
+    if any(k in s for k in ("sâu", "rầy", "rệp", "bọ", "nhện", "mọt", "ruồi", "muỗi", "ốc")):
+        return "pest"
+    return "other"
+
+
+def _has_specific_quoted_or_named_crop(query: str) -> str:
+    """Trích tên cây đích nếu câu hỏi nhắm riêng 1 cây (vd 'Tổng hợp về cây xoài', 'cây \"lúa\"')."""
+    m_q = _SPECIFIC_CROP_HINT_RE.search(query or "")
+    if m_q:
+        cand = norm_vi_key(m_q.group(1))
+        if cand and cand not in _GENERIC_HOST_WORDS:
+            return cand
+    m_p = _SPECIFIC_CROP_PLAIN_RE.search(query or "")
+    if m_p:
+        cand = norm_vi_key(m_p.group(1))
+        if cand.startswith(("trồng ", "trồng")):
+            return ""
+        cand = re.sub(r"\s+(?:cần|nên|là|gồm|có|qua|trong|như|nào|gì|ở|tại|và|hoặc|của|nổi|bật).*$", "", cand).strip()
+        if cand and cand not in _GENERIC_HOST_WORDS and f"cây {cand}" not in _GENERIC_HOST_WORDS and len(cand.split()) <= 3:
+            return cand
+    return ""
+
+
+def classify_global_analytical_intent(query: str) -> GlobalAnalyticalIntent:
+    """Phân loại ý định phân tích toàn kho một cách chặt chẽ (không rơi nhầm về crop_groups_overview)."""
+    raw = (query or "").strip()
+    qn = norm_vi_key(raw)
+    if not qn:
+        return GlobalAnalyticalIntent(kind="thematic_community")
+
+    is_subj_sup = bool(_SUBJECTIVE_SUPERLATIVE_RE.search(qn))
+    specific_hint = _has_specific_quoted_or_named_crop(raw)
+
+    # 1) Nếu hỏi rõ ràng về các nhóm cây trồng / cấu trúc tổng quan WikiCrop -> crop_groups_overview
+    if _CROP_GROUP_OVERVIEW_RE.search(qn) and not _PEST_DISEASE_GLOBAL_RE.search(qn) and not _MATERIAL_RANK_RE.search(qn) and not _TAXONOMY_RANK_RE.search(qn) and not specific_hint:
+        return GlobalAnalyticalIntent(kind="crop_groups_overview")
+
+    # 2) Xếp hạng bệnh / sâu hại trên toàn kho
+    if _PEST_DISEASE_GLOBAL_RE.search(qn) and (_GLOBAL_RANK_OR_LIST_RE.search(qn) or is_subj_sup) and not specific_hint:
+        if _BOTH_PEST_AND_DISEASE_RE.search(qn):
+            sub_f = "all"
+        elif _DISEASE_ONLY_RE.search(qn) and not _PEST_ONLY_RE.search(qn):
+            sub_f = "disease_only"
+        elif _PEST_ONLY_RE.search(qn) and not _DISEASE_ONLY_RE.search(qn):
+            sub_f = "pest_only"
+        else:
+            sub_f = "all"
+        return GlobalAnalyticalIntent(
+            kind="pest_disease_ranking",
+            sub_filter=sub_f,
+            is_subjective_superlative=is_subj_sup,
+            metric_focus="danger_severity" if is_subj_sup else "prevalence",
+        )
+
+    # 3) Hoạt chất / thuốc BVTV / vật tư dùng nhiều nhất
+    if _MATERIAL_RANK_RE.search(qn) and (_GLOBAL_RANK_OR_LIST_RE.search(qn) or is_subj_sup) and not specific_hint:
+        return GlobalAnalyticalIntent(
+            kind="material_ranking",
+            is_subjective_superlative=is_subj_sup,
+        )
+
+    # 4) Họ / bộ / chi có nhiều cây trồng/giống nhất
+    if _TAXONOMY_RANK_RE.search(qn) and (_GLOBAL_RANK_OR_LIST_RE.search(qn) or "những họ" in qn or "các họ" in qn or "những bộ" in qn or "các bộ" in qn):
+        rank_filter = "ho"
+        if "chi nào" in qn or "các chi" in qn or "những chi" in qn:
+            rank_filter = "chi"
+        elif "bộ nào" in qn or "các bộ" in qn or "những bộ" in qn:
+            rank_filter = "bo"
+        elif "loài nào" in qn:
+            rank_filter = "loai"
+        return GlobalAnalyticalIntent(kind="taxonomy_ranking", sub_filter=rank_filter)
+
+    # 5) Tác giả / đơn vị chọn tạo hoặc vùng/địa danh có nhiều giống nhất
+    if _AUTHOR_RANK_RE.search(qn) and _GLOBAL_RANK_OR_LIST_RE.search(qn):
+        return GlobalAnalyticalIntent(kind="author_origin_ranking", sub_filter="author")
+    if _LOCATION_RANK_RE.search(qn) and _GLOBAL_RANK_OR_LIST_RE.search(qn):
+        return GlobalAnalyticalIntent(kind="author_origin_ranking", sub_filter="location")
+
+    # 6) Cực trị định lượng toàn kho (không neo 1 cây cụ thể)
+    if _QUANT_EXTREMA_RE.search(qn) and not specific_hint:
+        metric = "nang_suat"
+        if "ngắn" in qn or "sinh trưởng" in qn:
+            metric = "thoi_gian_sinh_truong"
+        elif "đường" in qn or "ngọt" in qn or "brix" in qn:
+            metric = "do_ngot"
+        elif "dầu" in qn:
+            metric = "ham_luong_dau"
+        elif "chiều cao" in qn:
+            metric = "chieu_cao_cay"
+        return GlobalAnalyticalIntent(kind="quantitative_extrema", metric_focus=metric)
+
+    return GlobalAnalyticalIntent(kind="thematic_community", target_entity_hint=specific_hint)
+
+
+def _compute_pareto_frontier(
+    items: list[dict[str, Any]],
+    dims: tuple[str, ...],
+) -> list[dict[str, Any]]:
+    """Tính tập biên Pareto (Skyline) không bị trội trên các trục đo lường dương."""
+    if not items:
+        return []
+    frontier: list[dict[str, Any]] = []
+    for a in items:
+        va = tuple(float(a.get(d, 0) or 0) for d in dims)
+        dominated = False
+        for b in items:
+            if b is a:
+                continue
+            vb = tuple(float(b.get(d, 0) or 0) for d in dims)
+            if all(x >= y for x, y in zip(vb, va)) and any(x > y for x, y in zip(vb, va)):
+                dominated = True
+                break
+        if not dominated:
+            frontier.append(a)
+    return frontier
+
+
+def _trim_quote(text: str, max_len: int = 190) -> str:
+    s = re.sub(r"\s+", " ", (text or "")).strip()
+    if len(s) <= max_len:
+        return s
+    cut = s[: max_len + 1].rfind(" ")
+    return (s[:cut] if cut > 40 else s[:max_len]).strip(" ,;") + "…"
+
+
+def _extract_severity_evidence_for_term(
+    term_norm: str,
+    quotes_pool: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    """Lọc các trích dẫn nguồn nhắc trực tiếp đối tượng kèm mô tả mức độ nghiêm trọng/thiệt hại."""
+    hits: list[dict[str, str]] = []
+    seen_q: set[str] = set()
+    short_term = re.sub(r"^(?:bệnh|sâu|rầy|rệp|bọ|nhện|nấm)\s+", "", term_norm).strip()
+    pats = [re.compile(rf"(?<!\w){re.escape(term_norm)}(?!\w)")]
+    if len(short_term) >= 4 and short_term != term_norm:
+        pats.append(re.compile(rf"(?<!\w){re.escape(short_term)}(?!\w)"))
+    for qobj in quotes_pool:
+        qtxt = str(qobj.get("quote") or "").strip()
+        if not qtxt or not _SEVERITY_KW_RE.search(qtxt):
+            continue
+        # Bỏ qua mảnh bảng Wikipedia dạng "STT: 16 | Tên giống..." khi trích dẫn mức độ nghiêm trọng
+        if re.match(r"^STT\s*:\s*\d+\b", qtxt, re.IGNORECASE):
+            continue
+        qn = norm_vi_key(qtxt)
+        if not any(p.search(qn) for p in pats):
+            continue
+        sig = qn[:80]
+        if sig in seen_q:
+            continue
+        seen_q.add(sig)
+        hits.append({
+            "unit_id": str(qobj.get("unit_id") or ""),
+            "page_title": str(qobj.get("page_title") or ""),
+            "quote": _trim_quote(qtxt, 190),
+        })
+        if len(hits) >= 4:
+            break
+    return hits
+
+
+def _build_pest_disease_response(
+    candidates: list[dict[str, Any]],
+    *,
+    intent: GlobalAnalyticalIntent,
+    limit: int,
+) -> dict[str, Any]:
+    """Tạo câu trả lời trung thực nhận thức (Pareto Skyline + Rank-Certificate) cho xếp hạng bệnh/sâu."""
+    sub_f = intent.sub_filter
+    if sub_f == "disease_only":
+        filtered = [c for c in candidates if c["kind"] == "disease"]
+        target_noun = "bệnh hại"
+        target_noun_cap = "Bệnh hại"
+    elif sub_f == "pest_only":
+        filtered = [c for c in candidates if c["kind"] == "pest"]
+        target_noun = "sâu hại / côn trùng"
+        target_noun_cap = "Sâu hại / côn trùng"
+    else:
+        filtered = [c for c in candidates if c["kind"] in {"disease", "pest"}] or candidates
+        target_noun = "sâu bệnh hại"
+        target_noun_cap = "Sâu bệnh hại"
+
+    if not filtered:
+        return {
+            "intent_kind": intent.kind,
+            "sub_filter": sub_f,
+            "is_subjective_superlative": intent.is_subjective_superlative,
+            "methodology_note": "Không có dữ liệu phù hợp trong kho tri thức.",
+            "rank_certificate": {"epistemic_verdict": "underdetermined", "pareto_leaders": []},
+            "summary_paragraphs": [f"Không tìm thấy dữ liệu {target_noun} hợp lệ trong WikiCrop-KG."],
+            "key_specs": [],
+            "ranked_items": [],
+            "entities": [],
+            "facts": [],
+            "relationships": [],
+            "citations": [],
+            "source_unit_ids": [],
+        }
+
+    # Chấm điểm sắp xếp hiển thị minh bạch (không tuyên bố là thang độc lực sinh học)
+    for it in filtered:
+        it["severity_mentions_count"] = len(it.get("severity_quotes") or [])
+        it["display_name"] = normalize_display_name(it["ten"])
+        if intent.is_subjective_superlative:
+            it["display_score"] = (
+                it["host_crop_count"] * 2.0
+                + it["host_variety_count"] * 0.6
+                + it["severity_mentions_count"] * 3.0
+                + min(it["guidance_count"], 15) * 0.35
+            )
+        else:
+            it["display_score"] = (
+                it["host_crop_count"] * 2.5
+                + it["host_variety_count"] * 0.8
+                + min(it["guidance_count"], 15) * 0.3
+            )
+
+    filtered.sort(
+        key=lambda x: (
+            -float(x["display_score"]),
+            -int(x["host_crop_count"]),
+            -int(x["severity_mentions_count"]),
+            -int(x["host_variety_count"]),
+            x["display_name"],
+        )
+    )
+    top_items = filtered[:limit]
+    pareto_dims = ("host_crop_count", "host_variety_count", "severity_mentions_count")
+    frontier = _compute_pareto_frontier(filtered[: max(limit * 2, 25)], pareto_dims)
+    frontier_keys = {it["entity_key"] for it in frontier}
+    for it in top_items:
+        it["is_pareto_optimal"] = it["entity_key"] in frontier_keys
+
+    top_by_crop = max(filtered, key=lambda x: (x["host_crop_count"], x["host_variety_count"]))
+    top_by_sev = max(filtered, key=lambda x: (x["severity_mentions_count"], x["host_crop_count"]))
+    top_by_var = max(filtered, key=lambda x: (x["host_variety_count"], x["host_crop_count"]))
+
+    if len(frontier) == 1 and top_by_crop["severity_mentions_count"] > 0:
+        verdict = "robustly_dominant"
+    elif len(frontier) >= 2:
+        verdict = "conditional_superlative"
+    else:
+        verdict = "underdetermined"
+
+    top_names_summary = "; ".join(
+        f"{it['display_name']} ({it['host_crop_count']} loài cây"
+        + (f", {it['host_variety_count']} giống" if it["host_variety_count"] else "")
+        + (f", {it['severity_mentions_count']} trích dẫn mức nặng" if it["severity_mentions_count"] else "")
+        + ")"
+        for it in top_items[:5]
+    )
+
+    paras: list[str] = []
+    if intent.is_subjective_superlative:
+        paras.append(
+            f"Trong kho tri thức WikiCrop-KG không có một thang điểm định lượng duy nhất để kết luận tuyệt đối 1 {target_noun} \"nguy hiểm nhất\" cho mọi cây trồng. "
+            f"Xét theo các chỉ tiêu đo được trực tiếp từ đồ thị — (1) phạm vi ký chủ (số loài cây và giống bị hại) và (2) số trích dẫn tài liệu gốc mô tả trực tiếp mức độ nghiêm trọng/thiệt hại nặng — "
+            f"các {target_noun} nổi bật nhất gồm: {top_names_summary}."
+        )
+        if verdict == "conditional_superlative":
+            axis_bits = [
+                f"rộng nhất theo số loài cây bị hại là {top_by_crop['display_name']} ({top_by_crop['host_crop_count']} loài)"
+            ]
+            if top_by_var["entity_key"] != top_by_crop["entity_key"] and top_by_var["host_variety_count"] > 0:
+                axis_bits.append(
+                    f"ghi nhận trên nhiều giống nhất là {top_by_var['display_name']} ({top_by_var['host_variety_count']} giống)"
+                )
+            if top_by_sev["severity_mentions_count"] > 0:
+                axis_bits.append(
+                    f"có nhiều trích dẫn mô tả thiệt hại nặng nhất trong nguồn là {top_by_sev['display_name']} ({top_by_sev['severity_mentions_count']} trích dẫn)"
+                )
+            paras.append(
+                "Tùy tiêu chí ưu tiên: " + "; ".join(axis_bits) + "."
+            )
+    else:
+        paras.append(
+            f"Theo thống kê toàn đồ thị WikiCrop-KG (loại trừ dữ liệu cách ly), các {target_noun} phổ biến nhất xét theo số loài cây trồng và giống bị hại gồm: {top_names_summary}."
+        )
+
+    # Thêm trích dẫn mức độ nghiêm trọng thực tế từ nguồn cho top items
+    sev_lines: list[str] = []
+    for it in top_items[:4]:
+        sq_list = it.get("severity_quotes") or []
+        if sq_list:
+            q0 = sq_list[0]
+            src_lbl = f" ({q0['page_title']})" if q0.get("page_title") else ""
+            sev_lines.append(f"{it['display_name']}{src_lbl}: “{q0['quote']}”")
+    if sev_lines:
+        paras.append("Dẫn chứng mô tả mức độ gây hại trong tài liệu gốc: " + " | ".join(sev_lines[:2]))
+
+    paras.append(
+        "Lưu ý phương pháp luận (giả định thế giới mở): số liệu phản ánh mức độ ghi nhận trong 422 trang WikiCrop (các cây kinh tế lớn như Lúa, Dừa, Ngô có mật độ tài liệu cao hơn). "
+        "Số hướng dẫn đặc trị cao không đồng nghĩa độc lực sinh học cao hơn, và việc chưa ghi nhận hướng dẫn trị bệnh (0) không có nghĩa là bệnh ít nguy hiểm."
+    )
+
+    specs: list[dict[str, str]] = []
+    entities_out: list[dict[str, Any]] = []
+    rels_out: list[dict[str, Any]] = []
+    cits_out: list[dict[str, str]] = []
+    src_uids: list[str] = []
+    seen_uids: set[str] = set()
+    seen_cits: set[str] = set()
+    facts_out: list[dict[str, Any]] = []
+
+    for rank_idx, it in enumerate(top_items, start=1):
+        hosts_txt = ", ".join((it.get("sample_hosts") or [])[:5])
+        parts_val = [f"{it['host_crop_count']} loài cây"]
+        if it["host_variety_count"]:
+            parts_val.append(f"{it['host_variety_count']} giống")
+        if it["guidance_count"]:
+            parts_val.append(f"{it['guidance_count']} hướng dẫn đặc trị")
+        if it["severity_mentions_count"]:
+            parts_val.append(f"{it['severity_mentions_count']} dẫn chứng mức nặng")
+        if hosts_txt:
+            parts_val.append(f"Gây hại trên: {hosts_txt}")
+        if it.get("severity_quotes"):
+            parts_val.append(f"Nguồn: “{it['severity_quotes'][0]['quote']}”")
+        specs.append({
+            "subject": f"#{rank_idx} {it['display_name']}",
+            "label": "Phạm vi gây hại & Dẫn chứng",
+            "value": " · ".join(parts_val[:4]) + (" — " + " | ".join(parts_val[4:]) if len(parts_val) > 4 else ""),
+        })
+        entities_out.append({
+            "entity_key": it["entity_key"],
+            "label": "SauBenh",
+            "ten": it["display_name"],
+            "cach_goi": [],
+            "match_score": round(float(it["display_score"]), 3),
+            "exact_match": True,
+        })
+        for hr in (it.get("sample_rels") or [])[:2]:
+            rels_out.append(hr)
+        for qobj in [*(it.get("severity_quotes") or []), *(it.get("evidence_quotes") or [])]:
+            uid = str(qobj.get("unit_id") or "").strip()
+            if not uid:
+                continue
+            if uid not in seen_uids:
+                seen_uids.add(uid)
+                src_uids.append(uid)
+            if uid not in seen_cits and len(cits_out) < 10:
+                seen_cits.add(uid)
+                cits_out.append({
+                    "source_id": uid,
+                    "page_title": str(qobj.get("page_title") or it["display_name"]),
+                    "quote": _trim_quote(str(qobj.get("quote") or ""), 220),
+                })
+        facts_out.extend((it.get("sample_facts") or [])[:1])
+
+    rank_cert = {
+        "epistemic_verdict": verdict,
+        "target_filter": sub_f,
+        "total_candidates_evaluated": len(filtered),
+        "pareto_dimensions": list(pareto_dims),
+        "pareto_leaders": [it["display_name"] for it in frontier[:6]],
+        "missing_vs_zero_note": "OWA: 0 hướng dẫn đặc trị hoặc 0 trích dẫn mức nặng có nghĩa là chưa ghi nhận trong corpus, không phải an toàn.",
+        "exposure_bias_note": "Cây trồng kinh tế lớn có số lượng tài liệu cao hơn nên số lần ghi nhận bệnh nghiêng về các cây này.",
+        "treatment_footprint_note": "guidance_count chỉ mang tính tham khảo mức độ phổ biến của tài liệu phòng trừ, không quy đổi tuyến tính sang độc lực.",
+        "prohibited_claims": ["điểm nguy hiểm tuyệt đối /10", "% thiệt hại toàn quốc không có trong nguồn"],
+    }
+
+    return {
+        "intent_kind": intent.kind,
+        "sub_filter": sub_f,
+        "is_subjective_superlative": intent.is_subjective_superlative,
+        "methodology_note": (
+            f"Xếp hạng đa tiêu chí Pareto trên {len(filtered)} {target_noun} hợp lệ (đã lọc dữ liệu cách ly)."
+        ),
+        "rank_certificate": rank_cert,
+        "summary_paragraphs": paras,
+        "key_specs": specs,
+        "ranked_items": [
+            {
+                "entity_key": it["entity_key"],
+                "label": "SauBenh",
+                "ten": it["display_name"],
+                "kind": it["kind"],
+                "host_crop_count": it["host_crop_count"],
+                "host_variety_count": it["host_variety_count"],
+                "guidance_count": it["guidance_count"],
+                "severity_mentions_count": it["severity_mentions_count"],
+                "is_pareto_optimal": it["is_pareto_optimal"],
+                "sample_hosts": it.get("sample_hosts") or [],
+                "severity_quotes": it.get("severity_quotes") or [],
+            }
+            for it in top_items
+        ],
+        "entities": entities_out,
+        "facts": facts_out[:12],
+        "relationships": rels_out[:16],
+        "citations": cits_out,
+        "source_unit_ids": src_uids[:20],
+    }
+
+
+def _build_simple_ranking_response(
+    *,
+    intent: GlobalAnalyticalIntent,
+    heading_plural: str,
+    metric_label: str,
+    rows: list[dict[str, Any]],
+    limit: int,
+    extra_note: str = "",
+) -> dict[str, Any]:
+    """Tạo phản hồi chuẩn hóa cho material_ranking / taxonomy_ranking / author_origin_ranking."""
+    top = rows[:limit]
+    if not top:
+        return {
+            "intent_kind": intent.kind,
+            "sub_filter": intent.sub_filter,
+            "is_subjective_superlative": intent.is_subjective_superlative,
+            "methodology_note": f"Không tìm thấy dữ liệu cho nhóm {heading_plural}.",
+            "rank_certificate": {"epistemic_verdict": "underdetermined", "pareto_leaders": []},
+            "summary_paragraphs": [f"Không tìm thấy dữ liệu {heading_plural} hợp lệ trong WikiCrop-KG."],
+            "key_specs": [],
+            "ranked_items": [],
+            "entities": [],
+            "facts": [],
+            "relationships": [],
+            "citations": [],
+            "source_unit_ids": [],
+        }
+
+    top_str = "; ".join(f"{r['ten']} ({r['count']} {r['unit_label']})" for r in top[:5])
+    paras = [f"Theo thống kê toàn đồ thị WikiCrop-KG (loại trừ dữ liệu cách ly), các {heading_plural} nổi bật nhất gồm: {top_str}."]
+    if any(r.get("warning") for r in top):
+        warn_names = ", ".join(r["ten"] for r in top if r.get("warning"))
+        paras.append(f"Lưu ý an toàn pháp lý: một số mục ({warn_names}) có gắn cờ hoạt chất/sản phẩm đã bị cấm hoặc rút khỏi danh mục sử dụng tại Việt Nam trong tài liệu nguồn — tuyệt đối không khuyến cáo sử dụng.")
+    if extra_note:
+        paras.append(extra_note)
+
+    specs: list[dict[str, str]] = []
+    ents: list[dict[str, Any]] = []
+    cits: list[dict[str, str]] = []
+    uids: list[str] = []
+    seen_u: set[str] = set()
+    for idx, r in enumerate(top, start=1):
+        val = f"{r['count']} {r['unit_label']}"
+        if r.get("samples"):
+            val += f" — Tiêu biểu: {', '.join(r['samples'][:5])}"
+        if r.get("warning"):
+            val += f" · {r['warning']}"
+        specs.append({
+            "subject": f"#{idx} {r['ten']}",
+            "label": metric_label,
+            "value": val,
+        })
+        ents.append({
+            "entity_key": r["entity_key"],
+            "label": r["label"],
+            "ten": r["ten"],
+            "cach_goi": [],
+            "match_score": float(r["count"]),
+            "exact_match": True,
+        })
+        for ev in r.get("evidence") or []:
+            uid = str(ev.get("unit_id") or "").strip()
+            if uid and uid not in seen_u:
+                seen_u.add(uid)
+                uids.append(uid)
+                if len(cits) < 10:
+                    cits.append({
+                        "source_id": uid,
+                        "page_title": str(ev.get("page_title") or r["ten"]),
+                        "quote": _trim_quote(str(ev.get("quote") or ""), 200),
+                    })
+    return {
+        "intent_kind": intent.kind,
+        "sub_filter": intent.sub_filter,
+        "is_subjective_superlative": intent.is_subjective_superlative,
+        "methodology_note": f"Xếp hạng trực tiếp trên đồ thị tri thức ({len(rows)} mục hợp lệ).",
+        "rank_certificate": {
+            "epistemic_verdict": "robustly_dominant" if (len(top) == 1 or top[0]["count"] > top[1]["count"]) else "conditional_superlative",
+            "pareto_leaders": [r["ten"] for r in top[:3]],
+        },
+        "summary_paragraphs": paras,
+        "key_specs": specs,
+        "ranked_items": top,
+        "entities": ents,
+        "facts": [],
+        "relationships": [],
+        "citations": cits,
+        "source_unit_ids": uids[:20],
+    }
+
+
+def _collect_local_severity_pool(index: Any) -> list[dict[str, str]]:
+    """Thu thập tập trích dẫn nguồn có từ khóa nghiêm trọng từ index cục bộ (cached)."""
+    cached = getattr(index, "_severity_quote_pool", None)
+    if isinstance(cached, list):
+        return cached
+    pool: list[dict[str, str]] = []
+    for u in getattr(index, "text_units", []) or []:
+        if u.get("source_quarantined"):
+            continue
+        txt = str(u.get("clean_text") or "")
+        if not txt or not _SEVERITY_KW_RE.search(txt):
+            continue
+        uid = str(u.get("unit_id") or "")
+        ptitle = str(u.get("page_title") or "")
+        for sent in re.split(r"(?<=[.!?])\s+|\n+", txt):
+            s = sent.strip()
+            if len(s) >= 15 and _SEVERITY_KW_RE.search(s):
+                pool.append({"unit_id": uid, "page_title": ptitle, "quote": s})
+    try:
+        index._severity_quote_pool = pool
+    except AttributeError:
+        pass
+    return pool
+
+
+def execute_global_analytics_local(
+    index: Any,
+    intent: GlobalAnalyticalIntent,
+    query: str,
+    *,
+    limit: int = 10,
+) -> dict[str, Any] | None:
+    """Thực thi truy vấn phân tích toàn kho trên LocalGraphRAGIndex (JSONL)."""
+    del query
+    if intent.kind in {"crop_groups_overview", "thematic_community"}:
+        return None
+
+    entities = getattr(index, "entities", []) or []
+    rels = getattr(index, "relationships", []) or []
+    facts = [f for f in (getattr(index, "facts", []) or []) if not f.get("source_quarantined")]
+    ent_by_key = {str(e.get("entity_key") or ""): e for e in entities if e.get("entity_key")}
+
+    # Bản đồ giống -> cây cha (BAO_GOM)
+    var_to_crop: dict[str, str] = {}
+    for r in rels:
+        if r.get("rel_type") == "BAO_GOM" and str(r.get("src_key") or "").startswith("crop:") and str(r.get("dst_key") or "").startswith("variety:"):
+            var_to_crop.setdefault(str(r["dst_key"]), str(r["src_key"]))
+
+    if intent.kind == "pest_disease_ranking":
+        sev_pool = _collect_local_severity_pool(index)
+        by_sb: dict[str, dict[str, Any]] = {}
+
+        def _ensure_sb(key: str, raw_name: str) -> dict[str, Any]:
+            rec = by_sb.get(key)
+            if rec is None:
+                rec = {
+                    "entity_key": key,
+                    "ten": raw_name,
+                    "kind": classify_saubenh_kind(raw_name),
+                    "crops": set(),
+                    "varieties": set(),
+                    "host_names": [],
+                    "host_names_seen": set(),
+                    "guidance_ids": set(),
+                    "sample_rels": [],
+                    "sample_facts": [],
+                    "evidence_quotes": [],
+                }
+                by_sb[key] = rec
+            return rec
+
+        for r in rels:
+            if r.get("rel_type") != "BI_HAI_BOI":
+                continue
+            props = r.get("props") or {}
+            if props.get("source_quarantined"):
+                continue
+            if r.get("dst_label") != "SauBenh" and not str(r.get("dst_key") or "").startswith("saubenh:"):
+                continue
+            sb_key = str(r.get("dst_key") or "")
+            sb_name = str(r.get("dst_name") or (ent_by_key.get(sb_key) or {}).get("ten") or sb_key)
+            rec = _ensure_sb(sb_key, sb_name)
+            sk = str(r.get("src_key") or "")
+            sl = str(r.get("src_label") or "")
+            sname = str(r.get("src_name") or (ent_by_key.get(sk) or {}).get("ten") or "")
+            if sl == "CayTrong" or sk.startswith("crop:"):
+                rec["crops"].add(sk)
+                if sname and sname not in rec["host_names_seen"]:
+                    rec["host_names_seen"].add(sname)
+                    rec["host_names"].append(sname)
+            elif sl == "GiongCay" or sk.startswith("variety:"):
+                rec["varieties"].add(sk)
+                parent_ck = var_to_crop.get(sk)
+                if parent_ck:
+                    rec["crops"].add(parent_ck)
+                    pn = str((ent_by_key.get(parent_ck) or {}).get("ten") or "")
+                    if pn and pn not in rec["host_names_seen"]:
+                        rec["host_names_seen"].add(pn)
+                        rec["host_names"].append(pn)
+            if len(rec["sample_rels"]) < 3:
+                rec["sample_rels"].append({
+                    "src_key": sk,
+                    "src_name": sname,
+                    "src_labels": [sl] if sl else [],
+                    "rel_type": "BI_HAI_BOI",
+                    "dst_key": sb_key,
+                    "dst_name": normalize_display_name(sb_name),
+                    "dst_labels": ["SauBenh"],
+                })
+            uid = str(props.get("unit_id") or "")
+            q = str(props.get("quote") or "")
+            if uid and q and len(rec["evidence_quotes"]) < 5:
+                rec["evidence_quotes"].append({"unit_id": uid, "page_title": sname, "quote": q})
+
+        # Kết hợp HuongDanDacTri -> DAC_TRI_CHO -> SauBenh
+        sb_by_name = {norm_vi_key(v["ten"]): k for k, v in by_sb.items()}
+        for f in facts:
+            if f.get("fact_type") != "HuongDanDacTri" or f.get("generic_untargeted"):
+                continue
+            fid = str(f.get("fact_id") or "")
+            sk = str(f.get("subject_key") or "")
+            sname = str(f.get("subject_name") or "")
+            for tp in f.get("target_pests") or []:
+                tp_n = norm_vi_key(str(tp or ""))
+                sb_k = sb_by_name.get(tp_n)
+                if not sb_k:
+                    continue
+                rec = by_sb[sb_k]
+                if fid:
+                    rec["guidance_ids"].add(fid)
+                if sk.startswith("crop:"):
+                    rec["crops"].add(sk)
+                elif sk.startswith("variety:"):
+                    rec["varieties"].add(sk)
+                    if sk in var_to_crop:
+                        rec["crops"].add(var_to_crop[sk])
+                if len(rec["sample_facts"]) < 2:
+                    rec["sample_facts"].append(f)
+                for ev in f.get("evidence") or []:
+                    if isinstance(ev, dict) and ev.get("unit_id") and len(rec["evidence_quotes"]) < 6:
+                        rec["evidence_quotes"].append({
+                            "unit_id": str(ev["unit_id"]),
+                            "page_title": str(ev.get("page_title") or sname),
+                            "quote": str(ev.get("quote") or ""),
+                        })
+
+        candidates: list[dict[str, Any]] = []
+        for rec in by_sb.values():
+            if rec["kind"] == "other":
+                continue
+            combined_quotes = [*rec["evidence_quotes"], *sev_pool]
+            sev_hits = _extract_severity_evidence_for_term(norm_vi_key(rec["ten"]), combined_quotes)
+            candidates.append({
+                "entity_key": rec["entity_key"],
+                "ten": rec["ten"],
+                "kind": rec["kind"],
+                "host_crop_count": len(rec["crops"]),
+                "host_variety_count": len(rec["varieties"]),
+                "guidance_count": len(rec["guidance_ids"]),
+                "sample_hosts": rec["host_names"][:6],
+                "sample_rels": rec["sample_rels"],
+                "sample_facts": rec["sample_facts"],
+                "evidence_quotes": rec["evidence_quotes"],
+                "severity_quotes": sev_hits,
+            })
+        return _build_pest_disease_response(candidates, intent=intent, limit=limit)
+
+    if intent.kind == "material_ranking":
+        by_mat: dict[str, dict[str, Any]] = {}
+        for f in facts:
+            if f.get("fact_type") != "HuongDanDacTri" or f.get("generic_untargeted"):
+                continue
+            sk = str(f.get("subject_key") or "")
+            sname = str(f.get("subject_name") or "")
+            warn = format_banned_bvtv_warning(f)
+            for m in f.get("materials") or []:
+                mname = str(m or "").strip()
+                if not mname:
+                    continue
+                mk = norm_vi_key(mname)
+                rec = by_mat.setdefault(mk, {
+                    "entity_key": f"sanphamvattu:{mk.replace(' ', '_')}",
+                    "label": "HoatChatDuongChat",
+                    "ten": mname,
+                    "subjects": set(),
+                    "pests": [],
+                    "pest_seen": set(),
+                    "crops": [],
+                    "crop_seen": set(),
+                    "warning": "",
+                    "evidence": [],
+                })
+                if sk:
+                    rec["subjects"].add(sk)
+                if sname and sname not in rec["crop_seen"]:
+                    rec["crop_seen"].add(sname)
+                    rec["crops"].append(sname)
+                for p in f.get("target_pests") or []:
+                    ps = normalize_display_name(str(p or ""))
+                    if ps and ps not in rec["pest_seen"]:
+                        rec["pest_seen"].add(ps)
+                        rec["pests"].append(ps)
+                if warn and not rec["warning"]:
+                    rec["warning"] = warn
+                for ev in f.get("evidence") or []:
+                    if isinstance(ev, dict) and ev.get("unit_id") and len(rec["evidence"]) < 2:
+                        rec["evidence"].append({
+                            "unit_id": str(ev["unit_id"]),
+                            "page_title": str(ev.get("page_title") or sname),
+                            "quote": str(ev.get("quote") or ""),
+                        })
+        rows = sorted(
+            (
+                {
+                    "entity_key": r["entity_key"],
+                    "label": r["label"],
+                    "ten": r["ten"],
+                    "count": len(r["subjects"]),
+                    "unit_label": "đối tượng cây/giống",
+                    "samples": r["crops"][:5],
+                    "warning": r["warning"],
+                    "evidence": r["evidence"],
+                }
+                for r in by_mat.values()
+            ),
+            key=lambda x: (-x["count"], x["ten"]),
+        )
+        return _build_simple_ranking_response(
+            intent=intent,
+            heading_plural="hoạt chất / vật tư phòng trừ",
+            metric_label="Phạm vi sử dụng",
+            rows=rows,
+            limit=limit,
+            extra_note="Số liệu tính từ các hướng dẫn đặc trị hợp lệ (:HuongDanDacTri) đã xác minh trong WikiCrop-KG.",
+        )
+
+    if intent.kind == "taxonomy_ranking":
+        # Duyệt cây phân loại từ taxon lá lên bậc được yêu cầu (mặc định họ: 'ho')
+        target_rank = intent.sub_filter or "ho"
+        tax_parent: dict[str, str] = {}
+        for r in rels:
+            if r.get("rel_type") == "BAO_GOM" and r.get("src_label") == "PhanLoaiSinhHoc" and r.get("dst_label") == "PhanLoaiSinhHoc":
+                tax_parent[str(r["dst_key"])] = str(r["src_key"])
+
+        def _ancestor_of_rank(tk: str) -> str:
+            cur = tk
+            visited: set[str] = set()
+            while cur and cur not in visited and cur != "taxon:plantae":
+                visited.add(cur)
+                if cur.startswith(f"taxon:{target_rank}:"):
+                    return cur
+                cur = tax_parent.get(cur, "")
+            return ""
+
+        by_tax: dict[str, dict[str, Any]] = {}
+        for r in rels:
+            if r.get("rel_type") != "THUOC_PHAN_LOAI":
+                continue
+            sk = str(r.get("src_key") or "")
+            sl = str(r.get("src_label") or "")
+            if sl not in {"CayTrong", "GiongCay"}:
+                continue
+            anc = _ancestor_of_rank(str(r.get("dst_key") or ""))
+            if not anc:
+                continue
+            tname = str((ent_by_key.get(anc) or {}).get("ten") or anc.split(":")[-1])
+            rec = by_tax.setdefault(anc, {
+                "entity_key": anc,
+                "label": "PhanLoaiSinhHoc",
+                "ten": tname,
+                "crops": set(),
+                "vars": set(),
+                "samples": [],
+                "sample_seen": set(),
+                "evidence": [],
+            })
+            sname = str(r.get("src_name") or "")
+            if sl == "CayTrong":
+                rec["crops"].add(sk)
+                if sname and sname not in rec["sample_seen"]:
+                    rec["sample_seen"].add(sname)
+                    rec["samples"].append(sname)
+            else:
+                rec["vars"].add(sk)
+            props = r.get("props") or {}
+            if props.get("unit_id") and len(rec["evidence"]) < 2:
+                rec["evidence"].append({
+                    "unit_id": str(props["unit_id"]),
+                    "page_title": sname,
+                    "quote": str(props.get("quote") or ""),
+                })
+        rank_vi = {"ho": "họ thực vật", "chi": "chi thực vật", "bo": "bộ thực vật", "loai": "loài thực vật"}.get(target_rank, "nhóm phân loại")
+        rows = sorted(
+            (
+                {
+                    "entity_key": r["entity_key"],
+                    "label": r["label"],
+                    "ten": r["ten"],
+                    "count": len(r["crops"]) or len(r["vars"]),
+                    "unit_label": f"cây trồng ({len(r['vars'])} giống)" if r["crops"] else "giống cây",
+                    "samples": r["samples"][:5],
+                    "evidence": r["evidence"],
+                }
+                for r in by_tax.values()
+            ),
+            key=lambda x: (-x["count"], x["ten"]),
+        )
+        return _build_simple_ranking_response(
+            intent=intent,
+            heading_plural=rank_vi,
+            metric_label="Số cây / giống trực thuộc",
+            rows=rows,
+            limit=limit,
+        )
+
+    if intent.kind == "author_origin_ranking":
+        is_author = intent.sub_filter == "author"
+        rel_type = "DUOC_CHON_TAO_BOI" if is_author else "THICH_NGHI_TAI"
+        by_node: dict[str, dict[str, Any]] = {}
+        for r in rels:
+            if r.get("rel_type") != rel_type:
+                continue
+            dk = str(r.get("dst_key") or "")
+            dn = str(r.get("dst_name") or (ent_by_key.get(dk) or {}).get("ten") or dk)
+            sk = str(r.get("src_key") or "")
+            sname = str(r.get("src_name") or "")
+            rec = by_node.setdefault(dk, {
+                "entity_key": dk,
+                "label": "TacGiaDonVi" if is_author else "DiaDanh",
+                "ten": dn,
+                "items": set(),
+                "samples": [],
+                "sample_seen": set(),
+                "evidence": [],
+            })
+            if sk:
+                rec["items"].add(sk)
+            if sname and sname not in rec["sample_seen"]:
+                rec["sample_seen"].add(sname)
+                rec["samples"].append(sname)
+            props = r.get("props") or {}
+            if props.get("unit_id") and len(rec["evidence"]) < 2:
+                rec["evidence"].append({
+                    "unit_id": str(props["unit_id"]),
+                    "page_title": sname,
+                    "quote": str(props.get("quote") or ""),
+                })
+        rows = sorted(
+            (
+                {
+                    "entity_key": r["entity_key"],
+                    "label": r["label"],
+                    "ten": r["ten"],
+                    "count": len(r["items"]),
+                    "unit_label": "giống/cây",
+                    "samples": r["samples"][:5],
+                    "evidence": r["evidence"],
+                }
+                for r in by_node.values()
+            ),
+            key=lambda x: (-x["count"], x["ten"]),
+        )
+        return _build_simple_ranking_response(
+            intent=intent,
+            heading_plural="tác giả / đơn vị chọn tạo" if is_author else "địa danh / vùng thích nghi",
+            metric_label="Số giống / cây ghi nhận",
+            rows=rows,
+            limit=limit,
+        )
+
+    if intent.kind == "quantitative_extrema":
+        metric = intent.metric_focus or "nang_suat"
+        want_min = metric == "thoi_gian_sinh_truong"
+        cands_q: list[tuple[float, dict[str, Any]]] = []
+        for f in facts:
+            if f.get("fact_type") != "QuanSatTinhTrang" or f.get("ocr_temp_suspect"):
+                continue
+            if str(f.get("trait_family") or "") != metric:
+                continue
+            val = f.get("gia_tri_min") if want_min else (f.get("gia_tri_max") if f.get("gia_tri_max") is not None else f.get("gia_tri_min"))
+            if val is None:
+                continue
+            try:
+                num = float(val)
+            except (TypeError, ValueError):
+                continue
+            if num <= 0:
+                continue
+            cu = norm_vi_key(str(f.get("canonical_unit") or f.get("unit_raw") or ""))
+            if metric == "nang_suat" and cu not in {"tấn/ha", "tan/ha", "kg/ha", "tạ/ha", "ta/ha"}:
+                continue
+            norm_num = num / 1000.0 if ("kg/ha" in cu) else (num / 10.0 if "tạ/ha" in cu or "ta/ha" in cu else num)
+            if metric == "nang_suat" and norm_num > 200:
+                continue
+            cands_q.append((norm_num, f))
+        cands_q.sort(key=lambda pair: (pair[0] if want_min else -pair[0], str(pair[1].get("subject_name") or "")))
+        seen_subj: set[str] = set()
+        rows_q: list[dict[str, Any]] = []
+        for num_v, f in cands_q:
+            sn = str(f.get("subject_name") or "")
+            if not sn or sn in seen_subj:
+                continue
+            seen_subj.add(sn)
+            rv = str(f.get("raw_value") or "").strip()
+            ur = str(f.get("unit_raw") or "").strip()
+            disp = f"{rv} {ur}".strip() if (ur and ur.lower() not in rv.lower()) else rv
+            rows_q.append({
+                "entity_key": str(f.get("subject_key") or ""),
+                "label": "GiongCay",
+                "ten": sn,
+                "count": round(num_v, 2),
+                "unit_label": f"({disp})" if disp else str(f.get("canonical_unit") or ""),
+                "samples": [str(f.get("trait_name") or "")],
+                "evidence": [
+                    {"unit_id": str(ev["unit_id"]), "page_title": str(ev.get("page_title") or sn), "quote": str(ev.get("quote") or "")}
+                    for ev in (f.get("evidence") or [])
+                    if isinstance(ev, dict) and ev.get("unit_id")
+                ][:1],
+            })
+            if len(rows_q) >= limit:
+                break
+        return _build_simple_ranking_response(
+            intent=intent,
+            heading_plural="giống / cây trồng theo chỉ tiêu định lượng",
+            metric_label="Giá trị ghi nhận (đã quy chuẩn)",
+            rows=rows_q,
+            limit=limit,
+            extra_note="Đã loại bỏ các giá trị nghi ngờ lỗi OCR và chỉ so sánh các bản ghi có cùng đơn vị chuẩn hóa.",
+        )
+
+    return None
+
+
+def execute_global_analytics_neo4j(
+    driver: Any,
+    database: str,
+    intent: GlobalAnalyticalIntent,
+    query: str,
+    *,
+    limit: int = 10,
+) -> dict[str, Any] | None:
+    """Thực thi truy vấn phân tích toàn kho trực tiếp trên Neo4j 5 (đồng nhất schema với bản local)."""
+    del query
+    if driver is None or intent.kind in {"crop_groups_overview", "thematic_community"}:
+        return None
+
+    try:
+        with driver.session(database=database) as sess:
+            if intent.kind == "pest_disease_ranking":
+                rows = sess.run(
+                    """
+                    MATCH (h:ThucTheCayTrong)-[r:BI_HAI_BOI]->(sb:SauBenh)
+                    WHERE coalesce(r.source_quarantined, false) = false
+                    OPTIONAL MATCH (p:CayTrong)-[:BAO_GOM]->(h)
+                    WHERE h:GiongCay
+                    WITH sb,
+                         collect(DISTINCT CASE WHEN h:CayTrong THEN h.crop_key WHEN p IS NOT NULL THEN p.crop_key ELSE null END) AS crops,
+                         collect(DISTINCT CASE WHEN h:GiongCay THEN h.variety_key ELSE null END) AS vars,
+                         collect(DISTINCT CASE WHEN h:CayTrong THEN h.ten WHEN p IS NOT NULL THEN p.ten ELSE null END)[..6] AS host_names,
+                         collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(h.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..6] AS evs,
+                         collect(DISTINCT {src_key: coalesce(h.crop_key, h.variety_key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']})[..3] AS srels
+                    OPTIONAL MATCH (gd:HuongDanDacTri)-[:DAC_TRI_CHO]->(sb)
+                    WHERE coalesce(gd.source_quarantined, false) = false
+                      AND coalesce(gd.generic_untargeted, false) = false
+                    WITH sb, crops, vars, host_names, evs, srels, count(DISTINCT gd) AS guidance_cnt
+                    RETURN sb.concept_key AS entity_key,
+                           sb.ten AS ten,
+                           size([x IN crops WHERE x IS NOT NULL]) AS host_crop_count,
+                           size([x IN vars WHERE x IS NOT NULL]) AS host_variety_count,
+                           guidance_cnt,
+                           [x IN host_names WHERE x IS NOT NULL] AS sample_hosts,
+                           [x IN evs WHERE x IS NOT NULL] AS evidence_quotes,
+                           srels AS sample_rels
+                    ORDER BY host_crop_count DESC, host_variety_count DESC, guidance_cnt DESC
+                    LIMIT 120
+                    """
+                ).data()
+                sev_rows = sess.run(
+                    """
+                    MATCH (doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
+                    WHERE coalesce(doc.source_quarantined, false) = false
+                      AND coalesce(u.source_quarantined, false) = false
+                      AND (u.clean_text CONTAINS 'nguy hiểm' OR u.clean_text CONTAINS 'nghiêm trọng'
+                           OR u.clean_text CONTAINS 'thiệt hại nặng' OR u.clean_text CONTAINS 'mất trắng'
+                           OR u.clean_text CONTAINS 'chết rũ' OR u.clean_text CONTAINS 'giảm năng suất'
+                           OR u.clean_text CONTAINS 'bệnh hại chính')
+                    RETURN u.unit_id AS unit_id, coalesce(doc.title, '') AS page_title, u.clean_text AS clean_text
+                    LIMIT 250
+                    """
+                ).data()
+                sev_pool: list[dict[str, str]] = []
+                for sr in sev_rows:
+                    txt = str(sr.get("clean_text") or "")
+                    for sent in re.split(r"(?<=[.!?])\s+|\n+", txt):
+                        s = sent.strip()
+                        if len(s) >= 15 and _SEVERITY_KW_RE.search(s):
+                            sev_pool.append({
+                                "unit_id": str(sr.get("unit_id") or ""),
+                                "page_title": str(sr.get("page_title") or ""),
+                                "quote": s,
+                            })
+                candidates: list[dict[str, Any]] = []
+                for r in rows:
+                    ten = str(r.get("ten") or "")
+                    kind = classify_saubenh_kind(ten)
+                    if kind == "other":
+                        continue
+                    ev_q = [ev for ev in (r.get("evidence_quotes") or []) if isinstance(ev, dict)]
+                    sev_hits = _extract_severity_evidence_for_term(norm_vi_key(ten), [*ev_q, *sev_pool])
+                    candidates.append({
+                        "entity_key": str(r.get("entity_key") or ""),
+                        "ten": ten,
+                        "kind": kind,
+                        "host_crop_count": int(r.get("host_crop_count") or 0),
+                        "host_variety_count": int(r.get("host_variety_count") or 0),
+                        "guidance_count": int(r.get("guidance_cnt") or 0),
+                        "sample_hosts": list(r.get("sample_hosts") or []),
+                        "sample_rels": list(r.get("sample_rels") or []),
+                        "sample_facts": [],
+                        "evidence_quotes": ev_q,
+                        "severity_quotes": sev_hits,
+                    })
+                return _build_pest_disease_response(candidates, intent=intent, limit=limit)
+
+            if intent.kind == "material_ranking":
+                rows = sess.run(
+                    """
+                    MATCH (subj:ThucTheCayTrong)-[:CO_HUONG_DAN_DAC_TRI]->(gd:HuongDanDacTri)-[:SU_DUNG_VAT_TU]->(m:HoatChatDuongChat|SanPhamVatTu)
+                    WHERE coalesce(gd.source_quarantined, false) = false
+                      AND coalesce(gd.generic_untargeted, false) = false
+                    OPTIONAL MATCH (gd)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    WITH m,
+                         collect(DISTINCT coalesce(subj.crop_key, subj.variety_key, subj.ten)) AS subjs,
+                         collect(DISTINCT subj.ten)[..5] AS samples,
+                         collect(DISTINCT CASE WHEN gd.regulatory_status = 'banned_or_withdrawn_vn' THEN coalesce(gd.banned_materials, []) ELSE [] END) AS banned_lists,
+                         collect(DISTINCT CASE WHEN u IS NOT NULL THEN {unit_id: u.unit_id, page_title: coalesce(doc.title, ''), quote: coalesce(ev.quote, '')} ELSE null END)[..2] AS evs
+                    RETURN m.concept_key AS entity_key,
+                           labels(m)[0] AS label,
+                           m.ten AS ten,
+                           size(subjs) AS cnt,
+                           samples,
+                           banned_lists,
+                           [x IN evs WHERE x IS NOT NULL] AS evidence
+                    ORDER BY cnt DESC, ten ASC
+                    LIMIT $lim
+                    """,
+                    lim=max(limit, 15),
+                ).data()
+                out_rows = []
+                for r in rows:
+                    flat_banned = [b for sub in (r.get("banned_lists") or []) for b in (sub or []) if b]
+                    warn = f"⚠️ Cảnh báo: {', '.join(dict.fromkeys(flat_banned))} đã bị cấm hoặc rút khỏi danh mục tại Việt Nam." if flat_banned else ""
+                    out_rows.append({
+                        "entity_key": str(r.get("entity_key") or ""),
+                        "label": str(r.get("label") or "SanPhamVatTu"),
+                        "ten": str(r.get("ten") or ""),
+                        "count": int(r.get("cnt") or 0),
+                        "unit_label": "đối tượng cây/giống",
+                        "samples": list(r.get("samples") or []),
+                        "warning": warn,
+                        "evidence": list(r.get("evidence") or []),
+                    })
+                return _build_simple_ranking_response(
+                    intent=intent,
+                    heading_plural="hoạt chất / vật tư phòng trừ",
+                    metric_label="Phạm vi sử dụng",
+                    rows=out_rows,
+                    limit=limit,
+                )
+
+            if intent.kind == "taxonomy_ranking":
+                target_rank = intent.sub_filter or "ho"
+                prefix = f"taxon:{target_rank}:"
+                rows = sess.run(
+                    """
+                    MATCH (s:CayTrong)-[:THUOC_PHAN_LOAI]->(:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
+                    WHERE t.taxon_key STARTS WITH $prefix
+                    WITH t, collect(DISTINCT s.crop_key) AS crops, collect(DISTINCT s.ten)[..5] AS samples
+                    RETURN t.taxon_key AS entity_key, 'PhanLoaiSinhHoc' AS label, t.ten AS ten,
+                           size(crops) AS cnt, samples
+                    ORDER BY cnt DESC, ten ASC
+                    LIMIT $lim
+                    """,
+                    prefix=prefix,
+                    lim=limit,
+                ).data()
+                rank_vi = {"ho": "họ thực vật", "chi": "chi thực vật", "bo": "bộ thực vật", "loai": "loài thực vật"}.get(target_rank, "nhóm phân loại")
+                out_rows = [
+                    {
+                        "entity_key": str(r.get("entity_key") or ""),
+                        "label": "PhanLoaiSinhHoc",
+                        "ten": str(r.get("ten") or ""),
+                        "count": int(r.get("cnt") or 0),
+                        "unit_label": "cây trồng",
+                        "samples": list(r.get("samples") or []),
+                        "evidence": [],
+                    }
+                    for r in rows
+                ]
+                return _build_simple_ranking_response(
+                    intent=intent,
+                    heading_plural=rank_vi,
+                    metric_label="Số cây trồng trực thuộc",
+                    rows=out_rows,
+                    limit=limit,
+                )
+
+            if intent.kind == "author_origin_ranking":
+                is_author = intent.sub_filter == "author"
+                rel_t = "DUOC_CHON_TAO_BOI" if is_author else "THICH_NGHI_TAI"
+                rows = sess.run(
+                    f"""
+                    MATCH (s:ThucTheCayTrong)-[r:{rel_t}]->(d)
+                    WHERE coalesce(r.source_quarantined, false) = false
+                    WITH d, collect(DISTINCT coalesce(s.variety_key, s.crop_key, s.ten)) AS items,
+                         collect(DISTINCT s.ten)[..5] AS samples
+                    RETURN d.concept_key AS entity_key, labels(d)[0] AS label, d.ten AS ten,
+                           size(items) AS cnt, samples
+                    ORDER BY cnt DESC, ten ASC
+                    LIMIT $lim
+                    """,
+                    lim=limit,
+                ).data()
+                out_rows = [
+                    {
+                        "entity_key": str(r.get("entity_key") or ""),
+                        "label": "TacGiaDonVi" if is_author else "DiaDanh",
+                        "ten": str(r.get("ten") or ""),
+                        "count": int(r.get("cnt") or 0),
+                        "unit_label": "giống/cây",
+                        "samples": list(r.get("samples") or []),
+                        "evidence": [],
+                    }
+                    for r in rows
+                ]
+                return _build_simple_ranking_response(
+                    intent=intent,
+                    heading_plural="tác giả / đơn vị chọn tạo" if is_author else "địa danh / vùng thích nghi",
+                    metric_label="Số giống / cây ghi nhận",
+                    rows=out_rows,
+                    limit=limit,
+                )
+
+            if intent.kind == "quantitative_extrema":
+                metric = intent.metric_focus or "nang_suat"
+                want_min = metric == "thoi_gian_sinh_truong"
+                rows = sess.run(
+                    """
+                    MATCH (s:ThucTheCayTrong)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
+                    WHERE coalesce(q.source_quarantined, false) = false
+                      AND coalesce(q.ocr_temp_suspect, false) = false
+                      AND q.trait_family = $metric
+                      AND (q.gia_tri_min IS NOT NULL OR q.gia_tri_max IS NOT NULL)
+                    OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    RETURN coalesce(s.variety_key, s.crop_key, '') AS entity_key,
+                           labels(s)[0] AS label,
+                           s.ten AS ten,
+                           t.ten AS trait_name,
+                           q.gia_tri_min AS gia_tri_min,
+                           q.gia_tri_max AS gia_tri_max,
+                           coalesce(q.canonical_unit, q.unit_raw, '') AS canonical_unit,
+                           coalesce(q.raw_value, '') AS raw_value,
+                           coalesce(q.unit_raw, '') AS unit_raw,
+                           collect(DISTINCT CASE WHEN u IS NOT NULL THEN {unit_id: u.unit_id, page_title: coalesce(doc.title, ''), quote: coalesce(ev.quote, '')} ELSE null END)[..1] AS evidence
+                    LIMIT 300
+                    """,
+                    metric=metric,
+                ).data()
+                cands_q: list[tuple[float, dict[str, Any]]] = []
+                for r in rows:
+                    val = r.get("gia_tri_min") if want_min else (r.get("gia_tri_max") if r.get("gia_tri_max") is not None else r.get("gia_tri_min"))
+                    if val is None:
+                        continue
+                    try:
+                        num = float(val)
+                    except (TypeError, ValueError):
+                        continue
+                    if num <= 0:
+                        continue
+                    cu = norm_vi_key(str(r.get("canonical_unit") or r.get("unit_raw") or ""))
+                    if metric == "nang_suat" and cu not in {"tấn/ha", "tan/ha", "kg/ha", "tạ/ha", "ta/ha"}:
+                        continue
+                    norm_num = num / 1000.0 if ("kg/ha" in cu) else (num / 10.0 if ("tạ/ha" in cu or "ta/ha" in cu) else num)
+                    if metric == "nang_suat" and norm_num > 200:
+                        continue
+                    cands_q.append((norm_num, r))
+                cands_q.sort(key=lambda pair: (pair[0] if want_min else -pair[0], str(pair[1].get("ten") or "")))
+                seen_s: set[str] = set()
+                rows_q: list[dict[str, Any]] = []
+                for num_v, r in cands_q:
+                    sn = str(r.get("ten") or "")
+                    if not sn or sn in seen_s:
+                        continue
+                    seen_s.add(sn)
+                    rv = str(r.get("raw_value") or "").strip()
+                    ur = str(r.get("unit_raw") or "").strip()
+                    disp = f"{rv} {ur}".strip() if (ur and ur.lower() not in rv.lower()) else rv
+                    rows_q.append({
+                        "entity_key": str(r.get("entity_key") or ""),
+                        "label": str(r.get("label") or "GiongCay"),
+                        "ten": sn,
+                        "count": round(num_v, 2),
+                        "unit_label": f"({disp})" if disp else str(r.get("canonical_unit") or ""),
+                        "samples": [str(r.get("trait_name") or "")],
+                        "evidence": [ev for ev in (r.get("evidence") or []) if isinstance(ev, dict)],
+                    })
+                    if len(rows_q) >= limit:
+                        break
+                return _build_simple_ranking_response(
+                    intent=intent,
+                    heading_plural="giống / cây trồng theo chỉ tiêu định lượng",
+                    metric_label="Giá trị ghi nhận (đã quy chuẩn)",
+                    rows=rows_q,
+                    limit=limit,
+                    extra_note="Đã loại bỏ các giá trị nghi ngờ lỗi OCR và chỉ so sánh các bản ghi có cùng đơn vị chuẩn hóa.",
+                )
+    except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        return None
+    return None

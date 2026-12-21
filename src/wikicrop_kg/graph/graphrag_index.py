@@ -664,10 +664,19 @@ _VI_COMPOUND_MASK_RE = re.compile(
     r"|đơn\s+vị|vị\s+(?:trí|ngọt|chua)|(?:hương|mùi)\s+vị"
     r"|(?:công|tuyên|ban|phân)\s+bố|bố\s+(?:trí|mẹ|cục)|cán\s+bộ"
     r"|chỉ\s+dẫn|danh\s+pháp|(?:lưu|chú|như)\s+ý|\bý\s+(?:nghĩa|kiến|tưởng|định)"
+    r"|(?:liệt|thống)\s+kê|kê\s+khai"
     r"|(?:đầy|dư|vừa)\s+đủ|hồ\s+sơ|địa\s+(?:danh|lý|phương)"
     r"|nổi\s+tiếng|quốc\s+gia"
     r")\b"
 )
+
+GENERIC_SINGLE_WORD_ALIAS_NOISE = frozenset({
+    "trắng", "đỏ", "vàng", "xanh", "đen", "tím", "nâu", "hồng", "xám",
+    "cao", "thấp", "ngắn", "dài", "sớm", "muộn", "lớn", "nhỏ", "mới", "cũ",
+    "thơm", "ngọt", "chua", "đắng", "cay", "nhạt", "mặn", "tươi", "khô",
+    "sạch", "tốt", "xấu", "nhanh", "chậm", "mạnh", "yếu", "cứng", "mềm",
+    "cây", "giống", "bệnh", "sâu", "thuốc", "phân", "lá", "hoa", "quả", "hạt", "rễ", "thân",
+})
 
 
 def mask_vi_compound_homonyms(text_norm: str) -> str:
@@ -944,10 +953,12 @@ def score_and_filter_facts(
                 type_boost += 2.4
             elif wanted_phases:
                 summ_plain = _plain_vi_tokens(str(fact.get("summary") or ""))
-                for wp in wanted_phases:
-                    if len(summ_plain & _PHASE_KEYWORDS.get(wp, set())) >= 2:
-                        type_boost += 1.4
-                        break
+                matched_wp = any(len(summ_plain & _PHASE_KEYWORDS.get(wp, set())) >= 2 for wp in wanted_phases)
+                if matched_wp:
+                    type_boost += 1.4
+                elif phase and phase not in wanted_phases and not has_pest_intent and not has_yield_intent and not has_quality_intent:
+                    # Chỉ phạt pha lệch khi câu hỏi tập trung thuần vào pha canh tác
+                    type_boost -= 1.4
 
         if exact_subj_keys:
             if subj_key in exact_subj_keys:
@@ -1313,6 +1324,7 @@ class LocalGraphRAGIndex:
         for ent_idx in candidate_idxs:
             ent = self.entities[ent_idx]
             elabel = str(ent.get("label") or "")
+            canon_norm = norm_vi_key(str(ent.get("ten") or ""))
             best = 0.0
             exact_matched = False
             best_overlap = 0
@@ -1325,6 +1337,12 @@ class LocalGraphRAGIndex:
                 ):
                     continue
                 if is_single_word:
+                    if (
+                        elabel in {"GiongCay", "CayTrong", "PhanNhomGiong"}
+                        and nm_norm != canon_norm
+                        and nm_norm in GENERIC_SINGLE_WORD_ALIAS_NOISE
+                    ):
+                        continue
                     if elabel in _GENERIC_1WORD_LABELS and nm_norm in mid_cap_words and nm_raw[:1].islower():
                         continue
                     if re.search(rf"(?<!\w){re.escape(nm_norm)}(?!\w)", q_norm_single):
@@ -1377,6 +1395,9 @@ class LocalGraphRAGIndex:
             key=lambda s: (-len(s), s),
         )
         if longer_exact_surfaces:
+            covered_tokens_by_exact: set[str] = set()
+            for ls in longer_exact_surfaces:
+                covered_tokens_by_exact.update(_content_tokens(ls))
             suppressed: list[tuple[float, bool, int, dict[str, Any], str]] = []
             for sc, ex, ov, ent, surf in scored_entities:
                 if ex and surf:
@@ -1390,6 +1411,24 @@ class LocalGraphRAGIndex:
                                 continue
                             sc = round(sc * 0.2, 4)
                             ex = False
+                elif not ex and ov == 1:
+                    # Loại bỏ ứng viên khớp một phần (1 token) khi toàn bộ token trùng khớp đã nằm trọn trong thực thể exact-match dài hơn
+                    cand_ov_toks: set[str] = set()
+                    for _nm_n, nm_toks, _nm_r, _nm_c in self._entity_names_info[self._entity_idx_by_key[ent["entity_key"]]] if hasattr(self, "_entity_idx_by_key") else ():
+                        cand_ov_toks.update(q_tok_set & nm_toks)
+                    if not cand_ov_toks:
+                        for nm_s in [str(ent.get("ten") or ""), *(str(a) for a in (ent.get("cach_goi") or []))]:
+                            cand_ov_toks.update(q_tok_set & set(_content_tokens(nm_s)))
+                    if cand_ov_toks and cand_ov_toks <= covered_tokens_by_exact:
+                        # Giữ lại giống cây con nếu khớp tên cây trồng exact (vd Lúa OM5451 khi hỏi "các giống lúa")
+                        exact_crop_toks = {
+                            t
+                            for _sc2, ex2, _ov2, ent2, surf2 in scored_entities
+                            if ex2 and ent2.get("label") == "CayTrong" and surf2
+                            for t in _content_tokens(surf2)
+                        }
+                        if not (ent.get("label") in {"GiongCay", "PhanNhomGiong"} and (cand_ov_toks & exact_crop_toks)):
+                            sc = round(sc * 0.15, 4)
                 suppressed.append((sc, ex, ov, ent, surf))
             scored_entities = suppressed
 
@@ -1436,6 +1475,27 @@ class LocalGraphRAGIndex:
             or (has_explicit_crop_anchor and has_concept_bridge_anchor)
         )
         if has_crop_to_variety_intent:
+            wants_pedigree_q = any(
+                k in q_norm for k in ("nguồn gốc", "xuất xứ", "lai tạo", "phả hệ", "cùng nguồn gốc", "cùng xuất xứ")
+            )
+            if not wants_pedigree_q and any(e.get("exact_match") and e.get("label") == "CayTrong" for e in top_entities):
+                exact_var_keys_local = {
+                    str(e.get("entity_key") or "")
+                    for e in top_entities
+                    if e.get("exact_match") and e.get("label") == "GiongCay"
+                }
+                expanded_rels = [
+                    r for r in expanded_rels
+                    if not (
+                        r.get("rel_type") == "CO_NGUON_GOC_TU"
+                        and str(r.get("src_key") or "").startswith("variety:")
+                        and str(r.get("src_key") or "") not in exact_var_keys_local
+                    )
+                ]
+                seen_rel_idx = {
+                    (r["src_key"], r["rel_type"], r["dst_key"]): i
+                    for i, r in enumerate(expanded_rels)
+                }
             variety_rel_types = {"BI_HAI_BOI", "KHANG", "CHONG_CHIU", "NHIEM", "THICH_NGHI_TAI", "PHAT_SINH_TAI", "DUOC_CHON_TAO_BOI", "CO_XUAT_XU_TU"}
             pure_list_boost = 1.4 if (
                 (q_tok_set & {"liệt", "kê"} or "những giống" in q_norm or "các giống" in q_norm)

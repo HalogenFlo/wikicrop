@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>WikiCrop-KG — Hỏi đáp Nông học & Dẫn chứng Tài liệu Gốc</title>
-  <link rel="stylesheet" href="/static/styles.css?v=3">
+  <link rel="stylesheet" href="/static/styles.css?v=4">
 </head>
 <body>
   <header class="topbar">
@@ -44,7 +44,12 @@
             ></textarea>
           </div>
           <div class="ask-controls">
-            <span class="panel-hint" style="margin:0;flex:1">AI tự động chuẩn hóa câu hỏi, chọn chế độ tìm kiếm và phạm vi tài liệu đối chiếu.</span>
+            <label class="ai-toggle" for="use-ai-toggle" title="Bật/tắt trợ lý AI cục bộ (chuẩn hóa câu hỏi, lọc thông số thừa và biên tập câu trả lời)">
+              <input type="checkbox" id="use-ai-toggle" checked>
+              <span class="ai-toggle-track" aria-hidden="true"><span class="ai-toggle-thumb"></span></span>
+              <span id="ai-toggle-label" class="ai-toggle-label">Chế độ AI: Bật</span>
+            </label>
+            <span id="ask-mode-hint" class="panel-hint" style="margin:0;flex:1">AI tự động chuẩn hóa câu hỏi, chọn chế độ tìm kiếm và biên tập câu trả lời.</span>
             <button type="submit" id="ask-submit" class="btn-primary">Hỏi &amp; Truy vết nguồn</button>
           </div>
         </form>
@@ -140,6 +145,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=6"></script>
 </body>
 </html>

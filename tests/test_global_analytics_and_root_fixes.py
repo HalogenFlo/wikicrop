@@ -1,0 +1,459 @@
+"""Kiểm thử hồi quy & chức năng cho Global Analytics, lọc phạm vi thực thể ST25, planner, tabular scoping, OOD và v5.7 gate."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from wikicrop_kg.graph.global_analytics import (
+    classify_global_analytical_intent,
+    classify_saubenh_kind,
+    execute_global_analytics_local,
+)
+from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex
+from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+from wikicrop_kg.graph.synthesizer import OfflineEvidenceSynthesizer, _split_table_aware_units
+from wikicrop_kg.local_ai.planner import restore_kg_entities_from_raw
+from wikicrop_kg.web.answer_formatter import format_web_answer
+from wikicrop_kg.web.app import create_app
+from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+_V57_INDEX_DIR = Path("data/graphrag_index_v57")
+
+
+def _load_v57_engine() -> WikiCropGraphRAG:
+    idx = LocalGraphRAGIndex(_V57_INDEX_DIR)
+    return WikiCropGraphRAG(local_index=idx, transport=OfflineEvidenceSynthesizer())
+
+
+class _EmptyDriver:
+    class _Sess:
+        def __enter__(self) -> _EmptyDriver._Sess:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def run(self, *_args: object, **_kwargs: object) -> Any:
+            class _Res:
+                def data(self) -> list[dict[str, Any]]:
+                    return []
+
+                def single(self) -> None:
+                    return None
+
+            return _Res()
+
+    def session(self, **_kwargs: object) -> _EmptyDriver._Sess:
+        return self._Sess()
+
+
+class _OfflineSLM:
+    def is_available(self) -> bool:
+        return False
+
+    def status(self) -> dict[str, Any]:
+        return {"enabled": False, "available": False}
+
+
+def test_saubenh_kind_separation() -> None:
+    assert classify_saubenh_kind("Bệnh đạo ôn") == "disease"
+    assert classify_saubenh_kind("Bệnh đốm lá") == "disease"
+    assert classify_saubenh_kind("nấm Fusarium") == "disease"
+    assert classify_saubenh_kind("Sâu đục thân") == "pest"
+    assert classify_saubenh_kind("Rầy nâu") == "pest"
+    assert classify_saubenh_kind("sâu cuốn lá") == "pest"
+    assert classify_saubenh_kind("Bọ trĩ") == "pest"
+    assert classify_saubenh_kind("sâu bệnh hại") == "other"
+
+
+def test_global_intent_routing_no_crop_group_hijack() -> None:
+    i1 = classify_global_analytical_intent("bệnh nào nguy hiểm nhất đối với cây trồng")
+    assert i1.kind == "pest_disease_ranking"
+    assert i1.sub_filter == "disease_only"
+    assert i1.is_subjective_superlative is True
+
+    i2 = classify_global_analytical_intent("sâu hại nào phổ biến nhất trên cây trồng")
+    assert i2.kind == "pest_disease_ranking"
+    assert i2.sub_filter == "pest_only"
+
+    i3 = classify_global_analytical_intent("hoạt chất thuốc BVTV nào được sử dụng nhiều nhất")
+    assert i3.kind == "material_ranking"
+
+    i4 = classify_global_analytical_intent("họ thực vật nào có nhiều cây trồng nhất trong WikiCrop")
+    assert i4.kind == "taxonomy_ranking"
+    assert i4.sub_filter == "ho"
+
+    i5 = classify_global_analytical_intent("viện nào chọn tạo nhiều giống nhất")
+    assert i5.kind == "author_origin_ranking"
+    assert i5.sub_filter == "author"
+
+    i6 = classify_global_analytical_intent("Các nhóm cây trồng chính trong WikiCrop")
+    assert i6.kind == "crop_groups_overview"
+
+
+def test_most_dangerous_disease_end_to_end_v57() -> None:
+    eng = _load_v57_engine()
+    res = eng.answer("bệnh nào nguy hiểm nhất đối với cây trồng", mode="global", top_k=26, include_context=True)
+    assert res["mode_used"] == "global"
+    assert res["refused"] is False
+    assert "13 nhóm canh tác chính" not in res["answer"]
+    assert "không có một thang điểm định lượng duy nhất" in res["answer"].lower()
+    assert len(res["citations"]) >= 1
+
+    ga = res["context"]["global_analytics"]
+    assert ga["intent_kind"] == "pest_disease_ranking"
+    assert ga["sub_filter"] == "disease_only"
+    names = [x["ten"] for x in ga["ranked_items"]]
+    assert any(n in names for n in ("Bệnh gỉ sắt", "Bệnh phấn trắng", "Bệnh đốm lá", "Bệnh thán thư", "Bệnh đạo ôn"))
+    for forbidden_pest in ("Sâu đục thân", "Rầy nâu", "Bọ trĩ", "Sâu cuốn lá", "Rệp"):
+        assert forbidden_pest not in names
+
+    # Xác nhận qua FastAPI /api/ask
+    app = create_app(
+        engine=eng,
+        explorer=Neo4jExplorer(_EmptyDriver(), "test"),
+        local_ai_backend=_OfflineSLM(),
+    )
+    resp = TestClient(app).post("/api/ask", json={"query": "bệnh nào nguy hiểm nhất đối với cây trồng", "mode": "global", "top_k": 26})
+    assert resp.status_code == 200
+    body = resp.json()
+    joined = " ".join(body["summary_paragraphs"])
+    assert "13 nhóm canh tác chính" not in joined
+    assert "Cây lương thực" not in joined or "Bệnh " in joined
+    assert len(body["key_specs"]) >= 5
+    assert all("Bệnh" in sp["subject"] or "Nấm" in sp["subject"] or "Thối" in sp["subject"] or "Héo" in sp["subject"] or "Đốm" in sp["subject"] or "Đạo" in sp["subject"] or "Khô" in sp["subject"] or "Gỉ" in sp["subject"] or "Phấn" in sp["subject"] or "Sương" in sp["subject"] or "Lở" in sp["subject"] or "Vàng" in sp["subject"] for sp in body["key_specs"][:5])
+
+
+def test_st25_disease_profile_clean_scope_and_formatter() -> None:
+    # Kiểm thử planner không nối đuôi `(Lúa ST25)` khi câu đã chứa `ST25`
+    restored = restore_kg_entities_from_raw(
+        "các loại bệnh của st25 cần lưu ý",
+        "Các loại bệnh của ST25 cần lưu ý?",
+        entity_map={"lua st25": "Lúa ST25", "st25": "Lúa ST25"},
+    )
+    assert "(Lúa ST25)" not in restored
+    assert "Lúa ST25" in restored
+
+    # Kiểm thử app.py + answer_formatter lọc sạch giống/bệnh ngoại lai & metadata infobox thô
+    mock_res = {
+        "mode_used": "hybrid",
+        "answer": "Lúa ST25: Mặc dù ST25 là giống lúa chống bệnh chịu sâu bệnh tốt. | Bệnh do vi khuẩn gây ra và phát triển mạnh. | Lúa ST25 kháng Bệnh đạo ôn. | Lúa ST25 kháng Bệnh bạc lá. | TenGiong: ST25.",
+        "refused": False,
+        "citations": [],
+        "entities_used": ["Lúa ST25"],
+        "communities_used": [],
+        "context": {
+            "mode_used": "hybrid",
+            "entities": [
+                {"entity_key": "variety:lua:lua_st25", "label": "GiongCay", "ten": "Lúa ST25", "cach_goi": ["ST25"]},
+                {"entity_key": "crop:lua:oryza_sativa", "label": "CayTrong", "ten": "Lúa", "cach_goi": []},
+                {"entity_key": "variety:lua:lua_hd16", "label": "GiongCay", "ten": "Lúa HD16", "cach_goi": []},
+                {"entity_key": "variety:lua:lua_om5451", "label": "GiongCay", "ten": "Lúa OM5451", "cach_goi": []},
+                {"entity_key": "saubenh:benh_thoi_do", "label": "SauBenh", "ten": "Bệnh thối đỏ", "cach_goi": []},
+                {"entity_key": "saubenh:benh_loet_la", "label": "SauBenh", "ten": "Bệnh loét lá", "cach_goi": []},
+            ],
+            "relationships": [
+                {"src_key": "variety:lua:lua_st25", "src_name": "Lúa ST25", "src_labels": ["GiongCay"], "rel_type": "KHANG", "dst_key": "saubenh:benh_dao_on", "dst_name": "Bệnh đạo ôn", "dst_labels": ["SauBenh"]},
+                {"src_key": "variety:lua:lua_st25", "src_name": "Lúa ST25", "src_labels": ["GiongCay"], "rel_type": "KHANG", "dst_key": "saubenh:benh_bac_la", "dst_name": "Bệnh bạc lá", "dst_labels": ["SauBenh"]},
+                {"src_key": "crop:lua:oryza_sativa", "src_name": "Lúa", "src_labels": ["CayTrong"], "rel_type": "BAO_GOM", "dst_key": "variety:lua:lua_st25", "dst_name": "Lúa ST25", "dst_labels": ["GiongCay"]},
+                {"src_key": "crop:lua:oryza_sativa", "src_name": "Lúa", "src_labels": ["CayTrong"], "rel_type": "BI_HAI_BOI", "dst_key": "saubenh:benh_lua_von", "dst_name": "Bệnh lúa von", "dst_labels": ["SauBenh"]},
+                {"src_key": "variety:lua:lua_hd16", "src_name": "Lúa HD16", "src_labels": ["GiongCay"], "rel_type": "CO_NGUON_GOC_TU", "dst_key": "variety:lua:238h", "dst_name": "238H", "dst_labels": ["GiongCay"]},
+                {"src_key": "variety:lua:lua_om8", "src_name": "Lúa OM8", "src_labels": ["GiongCay"], "rel_type": "CO_NGUON_GOC_TU", "dst_key": "variety:lua:basmati", "dst_name": "Basmati", "dst_labels": ["GiongCay"]},
+            ],
+            "facts": [
+                {"fact_id": "obs:1", "fact_type": "QuanSatTinhTrang", "subject_key": "variety:lua:lua_st25", "subject_name": "Lúa ST25", "trait_name": "Chiều cao cây", "raw_value": "105 – 110", "unit_raw": "cm"},
+                {"fact_id": "obs:2", "fact_type": "QuanSatTinhTrang", "subject_key": "variety:lua:lua_st25", "subject_name": "Lúa ST25", "trait_name": "Dạng lá", "raw_value": "lá đứng", "unit_raw": ""},
+                {"fact_id": "obs:3", "fact_type": "QuanSatTinhTrang", "subject_key": "variety:lua:lua_st25", "subject_name": "Lúa ST25", "trait_name": "Kháng bệnh đạo ôn", "raw_value": "cấp 2", "unit_raw": ""},
+            ],
+            "text_units": [],
+            "communities": [],
+        },
+    }
+
+    class _MockEng:
+        def answer(self, *_args: object, **_kwargs: object) -> dict[str, Any]:
+            return mock_res
+
+    app = create_app(
+        engine=_MockEng(),
+        explorer=Neo4jExplorer(_EmptyDriver(), "test"),
+        local_ai_backend=_OfflineSLM(),
+    )
+    resp = TestClient(app).post("/api/ask", json={"query": "các loại bệnh của st25 cần lưu ý", "mode": "hybrid", "top_k": 12})
+    assert resp.status_code == 200
+    body = resp.json()
+
+    # Entity chips & graph sạch
+    ent_names = [e["ten"] for e in body["entities"]]
+    assert ent_names[0] == "Lúa ST25"
+    for bad in ("Lúa HD16", "Lúa OM5451", "Bệnh thối đỏ", "Bệnh loét lá"):
+        assert bad not in ent_names
+    rel_nodes = {r["src_name"] for r in body["relationships"]} | {r["dst_name"] for r in body["relationships"]}
+    for bad_node in ("Lúa HD16", "Lúa OM8", "Basmati", "238H"):
+        assert bad_node not in rel_nodes
+
+    # Summary sạch metadata thô & nêu đúng bệnh ST25
+    prose = " ".join(body["summary_paragraphs"])
+    assert "TenGiong:" not in prose
+    assert "Bệnh do vi khuẩn" not in prose
+    assert "Bệnh đạo ôn" in prose
+    assert "Bệnh bạc lá" in prose
+
+    # key_specs không lẫn Chiều cao cây / Dạng lá
+    spec_labels = [s["label"] for s in body["key_specs"]]
+    assert "Chiều cao cây" not in spec_labels
+    assert "Dạng lá" not in spec_labels
+    assert any("Kháng" in lbl or "Bệnh" in lbl for lbl in spec_labels)
+
+
+def test_tabular_row_scoping_and_synthesizer() -> None:
+    chunk = (
+        "STT: 34 | Tên giống lúa: Lúa OM19 | Thời gian sinh trưởng: 95 ngày | Năng suất: 6 tấn/ha | "
+        "STT: 42 | Tên giống lúa: Lúa OM5451 | Thời gian sinh trưởng: 95-100 ngày | Năng suất: 7-8 tấn/ha"
+    )
+    rows = _split_table_aware_units(chunk)
+    assert len(rows) == 2
+    synth = OfflineEvidenceSynthesizer()
+    prompt = json.dumps({
+        "query": 'Thông số năng suất đối với "Lúa OM5451"?',
+        "mode_used": "local",
+        "entities": [{"entity_key": "variety:lua:lua_om5451", "label": "GiongCay", "ten": "Lúa OM5451", "cach_goi": ["OM5451"]}],
+        "facts": [],
+        "relationships": [],
+        "text_units": [{"unit_id": "u:1", "page_title": "Danh sách giống lúa", "clean_text": chunk}],
+        "communities": [],
+    }, ensure_ascii=False)
+    raw, *_ = synth.extract_raw(prompt, "", {})
+    ans = json.loads(raw)["answer"]
+    assert "OM5451" in ans
+    assert "OM19" not in ans
+
+
+def test_global_lua_does_not_leak_lua_mien_and_ood_refusal() -> None:
+    eng = _load_v57_engine()
+    ans_lua = eng.answer(
+        'Tổng hợp bức tranh đa trang về cây "lúa": các giống tiêu biểu, chỉ tiêu sinh trưởng và năng suất, sâu bệnh chính và khuyến cáo canh tác nổi bật là gì?',
+        mode="global",
+        top_k=12,
+        include_context=True,
+    )
+    assert "Oryza sativa" in ans_lua["answer"]
+    assert "Lúa miến" not in ans_lua["answer"]
+
+    for ood_q in (
+        "Khoảng cách trồng và độ pH đất lý tưởng cho ruộng Măng tây xanh đạt năng suất cao là bao nhiêu?",
+        "Chu kỳ khai thác vỏ Quế Trà My thương phẩm đạt hàm lượng tinh dầu cao là bao nhiêu năm sau trồng?",
+        "Liều lượng bón phân và kỹ thuật thu hoạch cụm hoa Atiso Đà Lạt để đạt chất lượng dược liệu là gì?",
+        "Khi cưa đốn toàn bộ thân gỗ chính của cây Ngô bắp để nuôi chồi gốc tái sinh vụ sau cần chừa lại bao nhiêu cm?",
+        "Biện pháp đánh rãnh giữ ngập nước liên tục trên ruộng Khoai lang trong suốt thời gian nuôi trái trên cành gồm những bước nào?",
+    ):
+        r = eng.answer(ood_q, mode="hybrid", top_k=8)
+        assert r["refused"] is True, f"Should refuse OOD/false-premise query: {ood_q} -> {r['answer'][:120]}"
+
+
+def test_global_other_analytics_and_positive_control() -> None:
+    idx = LocalGraphRAGIndex(_V57_INDEX_DIR)
+    for q, expected_kind in [
+        ("sâu hại nào phổ biến nhất trên cây trồng", "pest_disease_ranking"),
+        ("hoạt chất thuốc BVTV nào được sử dụng nhiều nhất", "material_ranking"),
+        ("họ thực vật nào có nhiều cây trồng nhất trong WikiCrop", "taxonomy_ranking"),
+        ("viện nào chọn tạo nhiều giống nhất", "author_origin_ranking"),
+    ]:
+        intent = classify_global_analytical_intent(q)
+        assert intent.kind == expected_kind
+        res = execute_global_analytics_local(idx, intent, q, limit=5)
+        assert res is not None and len(res["ranked_items"]) >= 3
+
+    # Positive control cho bảng nhóm cây
+    fmt = format_web_answer(
+        "Các nhóm cây trồng chính trong WikiCrop",
+        "Tổng quan.",
+        mode_used="global",
+        crop_groups=[{"key": "group:lua", "ten": "Cây lương thực", "crop_count": 31, "variety_count": 295, "sample_crops": ["Lúa"]}],
+    )
+    assert any("Cây lương thực" in p for p in fmt["summary_paragraphs"])
+
+
+def test_graph_entity_scoping_across_local_index_queries() -> None:
+    idx = LocalGraphRAGIndex(_V57_INDEX_DIR)
+    dim = int(idx.unit_embeddings.shape[1]) if idx.unit_embeddings.ndim == 2 else 384
+    eng = WikiCropGraphRAG(
+        local_index=idx,
+        embed_query_fn=lambda q: [0.0] * dim,
+        transport=OfflineEvidenceSynthesizer(),
+    )
+    app = create_app(
+        engine=eng,
+        explorer=Neo4jExplorer(_EmptyDriver(), "test"),
+        local_ai_backend=_OfflineSLM(),
+    )
+    client = TestClient(app)
+
+    # 1) "liệt kê các loại bệnh của st25": không lọt Kê Ý/chân vịt/ngón, hub đúng là Lúa ST25
+    r1 = client.post("/api/ask", json={"query": "liệt kê các loại bệnh của st25", "use_local_ai": False}).json()
+    assert r1["primary_entity_key"] == "variety:lua:lua_st25"
+    assert r1["graph_mode"] == "entity_focus"
+    ent1 = [e["ten"] for e in r1["entities"]]
+    assert ent1[0] == "Lúa ST25"
+    for bad in ("Kê Ý", "Kê chân vịt", "Kê ngón", "Kê nhỏ", "Kê proso"):
+        assert bad not in ent1
+
+    # 2) "bệnh phấn trắng gây hại cây nào": không lọt Mè trắng (alias "Trắng"), hub đúng là Bệnh phấn trắng
+    r2 = client.post("/api/ask", json={"query": "bệnh phấn trắng gây hại cây nào", "use_local_ai": False}).json()
+    assert r2["primary_entity_key"] == "saubenh:benh_phan_trang"
+    assert r2["graph_mode"] == "entity_focus"
+    assert "Mè trắng" not in [e["ten"] for e in r2["entities"]]
+    assert r2["relationships"]
+    assert all(
+        x["src_key"] == "saubenh:benh_phan_trang" or x["dst_key"] == "saubenh:benh_phan_trang"
+        for x in r2["relationships"]
+    )
+
+    # 3) "các giống lúa năng suất cao": không lấy trait hay Lúa HD16/OM8 làm hub, không rò rỉ CO_NGUON_GOC_TU
+    r3 = client.post("/api/ask", json={"query": "các giống lúa năng suất cao", "use_local_ai": False}).json()
+    assert r3["primary_entity_key"] == "crop:lua:oryza_sativa"
+    assert r3["graph_mode"] == "entity_focus"
+    assert all(x["rel_type"] != "CO_NGUON_GOC_TU" for x in r3["relationships"])
+    assert all(
+        x["src_key"] == "crop:lua:oryza_sativa" or x["dst_key"] == "crop:lua:oryza_sativa"
+        for x in r3["relationships"]
+    )
+    rel_nodes_3 = {x["src_name"] for x in r3["relationships"]} | {x["dst_name"] for x in r3["relationships"]}
+    assert "Lúa HD16" not in rel_nodes_3
+    assert "Lúa OM8" not in rel_nodes_3
+
+    # 4) "hoạt chất azoxystrobin dùng trị bệnh gì": không rò rỉ Bạc hà/Chuối tiêu/Lạc DUNG_DE
+    r4 = client.post("/api/ask", json={"query": "hoạt chất azoxystrobin dùng trị bệnh gì", "use_local_ai": False}).json()
+    assert r4["primary_entity_key"] == "hoatchatduongchat:azoxystrobin"
+    assert r4["graph_mode"] == "entity_focus"
+    rel_nodes_4 = {x["src_name"] for x in r4["relationships"]} | {x["dst_name"] for x in r4["relationships"]}
+    for bad in ("Bạc hà", "Chuối tiêu", "Sầu Riêng"):
+        assert bad not in rel_nodes_4
+    assert all(
+        x["src_key"] == "hoatchatduongchat:azoxystrobin" or x["dst_key"] == "hoatchatduongchat:azoxystrobin"
+        for x in r4["relationships"]
+    )
+
+    # 5) "so sánh lúa st24 và st25": không lọt Lúa mì, graph_mode=comparison
+    r5 = client.post("/api/ask", json={"query": "so sánh lúa st24 và st25", "use_local_ai": False}).json()
+    assert r5["graph_mode"] == "comparison"
+    assert "Lúa mì" not in [e["ten"] for e in r5["entities"]]
+    assert all(
+        x["src_key"] in {"variety:lua:lua_st24", "variety:lua:lua_st25"}
+        or x["dst_key"] in {"variety:lua:lua_st24", "variety:lua:lua_st25"}
+        for x in r5["relationships"]
+    )
+
+    # 6) Global analytics ranking -> graph_mode=analytical_ranking
+    r6 = client.post("/api/ask", json={"query": "bệnh nào nguy hiểm nhất đối với cây trồng", "use_local_ai": False}).json()
+    assert r6["graph_mode"] == "analytical_ranking"
+    assert r6["primary_entity_key"] == ""
+
+
+def test_neo4j_backend_rescue_homonym_mask_and_no_sibling_explosion() -> None:
+    recorded_queries: list[tuple[str, dict[str, Any]]] = []
+
+    class _MockRes:
+        def __init__(self, rows: list[dict[str, Any]]) -> None:
+            self._rows = rows
+
+        def data(self) -> list[dict[str, Any]]:
+            return self._rows
+
+        def single(self) -> dict[str, Any] | None:
+            return self._rows[0] if self._rows else None
+
+    class _MockSess:
+        def __enter__(self) -> _MockSess:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def run(self, cypher: str, **kwargs: Any) -> _MockRes:
+            recorded_queries.append((cypher, kwargs))
+            if "wikicrop_vietnamese_ft" in cypher:
+                return _MockRes([
+                    {
+                        "nhan": ["ThucTheCayTrong", "GiongCay"],
+                        "entity_key": "variety:lua:lua_hd16",
+                        "ten_chinh": "Lúa HD16",
+                        "cach_goi": ["HD16"],
+                        "mo_ta": "",
+                        "match_score": 5.0,
+                    },
+                    {
+                        "nhan": ["ThucTheCayTrong", "CayTrong"],
+                        "entity_key": "crop:dieu:extracted",
+                        "ten_chinh": "Điều",
+                        "cach_goi": [],
+                        "mo_ta": "",
+                        "match_score": 4.5,
+                    },
+                    {
+                        "nhan": ["ThucTheCayTrong", "CayTrong"],
+                        "entity_key": "crop:ke_y:setaria_italica",
+                        "ten_chinh": "Kê Ý",
+                        "cach_goi": [],
+                        "mo_ta": "",
+                        "match_score": 4.2,
+                    },
+                ])
+            if "toLower(coalesce(n.ten" in cypher:
+                # Rescue ST25 via exact surface lookup
+                if "st25" in [str(x).lower() for x in (kwargs.get("terms") or [])]:
+                    return _MockRes([
+                        {
+                            "nhan": ["ThucTheCayTrong", "GiongCay"],
+                            "entity_key": "variety:lua:lua_st25",
+                            "ten_chinh": "Lúa ST25",
+                            "cach_goi": ["ST25"],
+                            "mo_ta": "",
+                            "match_score": 10.0,
+                        }
+                    ])
+                return _MockRes([])
+            if "MATCH (c:CayTrong)-[:BAO_GOM]->(v:GiongCay)" in cypher:
+                return _MockRes([{"crop_key": "crop:lua:oryza_sativa", "ten": "Lúa"}])
+            if "NOT type(r) IN ['MO_TA_TRONG'" in cypher:
+                return _MockRes([
+                    {
+                        "src_labels": ["GiongCay"],
+                        "src_key": "variety:lua:lua_st25",
+                        "src_name": "Lúa ST25",
+                        "rel_type": "KHANG",
+                        "dst_labels": ["SauBenh"],
+                        "dst_key": "saubenh:benh_dao_on",
+                        "dst_name": "Bệnh đạo ôn",
+                        "props": {},
+                    }
+                ])
+            if "WITH b, r, a" in cypher:
+                # Should NOT execute for single-variety ST25 query
+                raise AssertionError("2-hop bridge_rows must not execute for single-variety query")
+            return _MockRes([])
+
+    class _MockDriver:
+        def session(self, **_kwargs: Any) -> _MockSess:
+            return _MockSess()
+
+    eng = WikiCropGraphRAG(
+        neo4j_driver=_MockDriver(),
+        neo4j_database="test",
+        embed_query_fn=lambda _q: [0.0] * 16,
+        transport=OfflineEvidenceSynthesizer(),
+    )
+    ctx = eng.retrieve("liệt kê các loại bệnh của st25 và điều kiện trồng", mode="local", top_k=6)
+    ent_keys = [e["entity_key"] for e in ctx["entities"]]
+    assert ent_keys[0] == "variety:lua:lua_st25"
+    assert "variety:lua:lua_hd16" not in ent_keys
+    assert "crop:dieu:extracted" not in ent_keys
+    assert "crop:ke_y:setaria_italica" not in ent_keys
+    assert any(r["src_key"] == "variety:lua:lua_st25" for r in ctx["relationships"])
+    # Ensure 1-hop relationship query excluded parent_crop_keys_neo so sibling BAO_GOM edges can't starve LIMIT 60
+    rel_calls = [kw for cy, kw in recorded_queries if "NOT type(r) IN ['MO_TA_TRONG'" in cy]
+    assert rel_calls and "crop:lua:oryza_sativa" not in rel_calls[0]["entity_keys"]
