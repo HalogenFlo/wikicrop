@@ -203,13 +203,13 @@ def evaluate_extraction_prf1(
 
 
 from wikicrop_kg.graph.synthesizer import (  # noqa: F401
-    MAX_OFFLINE_ANSWER_CHARS,
-    OfflineEvidenceSynthesizer,
     _BVTV_FORMULATION_RE,
     _PEST_PHRASE_RE,
     _QUANT_QUERY_HINTS,
     _SENT_SPLIT_RE,
     _SYNTH_SCAFFOLD_TOKS,
+    MAX_OFFLINE_ANSWER_CHARS,
+    OfflineEvidenceSynthesizer,
     _compact_community_excerpt,
     _extract_query_pest_phrases,
     _score_evidence_text,

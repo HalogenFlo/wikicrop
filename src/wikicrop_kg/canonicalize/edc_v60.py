@@ -37,6 +37,7 @@ _GENERIC_PREFIX_RE = {
     "GiaiDoanSinhTruong": re.compile(r"^(?:giai đoạn|thời kỳ|thời điểm|lúc|khi)\s+", re.IGNORECASE),
 }
 _VARIETY_CODE_RE = re.compile(r"\b([A-Za-z]{1,6}[-.]?\d{1,5}[A-Za-z0-9-]*)\b")
+_CODE_HYPHEN_RE = re.compile(r"(?<=[a-z])-(?=\d)|(?<=\d)-(?=[a-z0-9])")
 _IGNORE_ORPHAN_CODES: frozenset[str] = frozenset({"f1", "f2", "f3", "p1", "p2", "v1", "v2", "r1", "r2"})
 
 # Trailing stage/part modifiers safe to strip when canonicalizing a TinhTrang concept name
@@ -284,6 +285,9 @@ def can_merge_entities_v60(ent_a: dict[str, Any], ent_b: dict[str, Any]) -> bool
     clean_b = prefix_re.sub("", name_b).strip() if prefix_re else name_b
     norm_a = _norm_ascii(_norm_ortho(clean_a))
     norm_b = _norm_ascii(_norm_ortho(clean_b))
+    if label_a == "GiongCay":
+        norm_a = _CODE_HYPHEN_RE.sub("", norm_a)
+        norm_b = _CODE_HYPHEN_RE.sub("", norm_b)
     return bool(norm_a and norm_a == norm_b)
 
 
@@ -377,9 +381,10 @@ def _parent_scoped_orphan_code_merge(
                 return crop_keys[cname]
         return ""
 
-    # Index non-bare-code varieties by (code -> parent_crop_key -> list[(is_exact_crop_code, entity_key)])
-    code_targets: dict[str, dict[str, list[tuple[bool, str]]]] = {}
+    # Index non-bare-code varieties by (code -> parent_crop_key -> list[(is_exact_crop_code, norm_clean, entity_key)])
+    code_targets: dict[str, dict[str, list[tuple[bool, str, str]]]] = {}
     bare_code_items: list[tuple[str, str]] = []  # (code, entity_key)
+    crop_omitted_items: list[tuple[str, str, str]] = []  # (code, norm_clean, entity_key)
     for e in merged_entities:
         if str(e.get("sub_label") or e.get("label") or "") != "GiongCay":
             continue
@@ -388,26 +393,30 @@ def _parent_scoped_orphan_code_merge(
         code = _extract_single_variety_code(ten)
         if not code:
             continue
-        clean_ascii = _norm_ascii(_GENERIC_PREFIX_RE["GiongCay"].sub("", ten).strip())
+        clean_ascii = _CODE_HYPHEN_RE.sub("", _norm_ascii(_GENERIC_PREFIX_RE["GiongCay"].sub("", ten).strip()))
         compact_clean = re.sub(r"[-_.\s]+", "", clean_ascii)
         if compact_clean == code:
             bare_code_items.append((code, ek))
             continue
         p_crop = _infer_prefix_crop(ten)
+        has_crop_prefix = bool(p_crop)
         if not p_crop:
             ep = explicit_parents.get(ek, set())
             if len(ep) == 1:
                 p_crop = next(iter(ep))
+        if not has_crop_prefix:
+            crop_omitted_items.append((code, clean_ascii, ek))
         if not p_crop:
             continue
         # Is this exactly "<crop_name> <code>"?
         p_ten_ascii = _norm_ascii(str(ent_by_key[p_crop].get("ten") or ""))
         expected_compact = re.sub(r"[-_.\s]+", "", f"{p_ten_ascii}{code}")
         is_exact = compact_clean == expected_compact
-        code_targets.setdefault(code, {}).setdefault(p_crop, []).append((is_exact, ek))
+        code_targets.setdefault(code, {}).setdefault(p_crop, []).append((is_exact, clean_ascii, ek))
 
     # Merge bare code into target ONLY when code maps to exactly 1 parent crop & unambiguous target
     orphan_remap: dict[str, str] = {}
+    strip_giong_prefix_targets: set[str] = set()
     for code, orphan_key in bare_code_items:
         by_crop = code_targets.get(code, {})
         if len(by_crop) != 1:
@@ -418,15 +427,43 @@ def _parent_scoped_orphan_code_merge(
             continue
         if len(ep_orphan) > 1:
             continue
-        exact_cands = [ek for is_ex, ek in candidates if is_ex]
+        exact_cands = [ek for is_ex, _nc, ek in candidates if is_ex]
         if len(exact_cands) == 1:
             target_key = exact_cands[0]
         elif len(candidates) == 1:
-            target_key = candidates[0][1]
+            # Guard: do not fold a base code (e.g. IR64) into a distinct modified line (e.g. IR64 Saltol)
+            p_ten_ascii = _norm_ascii(str(ent_by_key[target_crop].get("ten") or ""))
+            cand_norm = candidates[0][1]
+            if cand_norm.startswith(f"{p_ten_ascii} "):
+                target_key = candidates[0][2]
+            else:
+                continue
         else:
             continue
         if target_key != orphan_key:
             orphan_remap[orphan_key] = target_key
+
+    # Merge crop-prefix-omitted varieties (e.g. "Japonica DS1" -> "Lúa Japonica DS1", "NK67 BT/GT" -> "Ngô NK67 BT/GT")
+    for code, orphan_norm, orphan_key in crop_omitted_items:
+        if orphan_key in orphan_remap:
+            continue
+        by_crop = code_targets.get(code, {})
+        if len(by_crop) != 1:
+            continue
+        target_crop, candidates = next(iter(by_crop.items()))
+        ep_orphan = explicit_parents.get(orphan_key, set())
+        if ep_orphan and ep_orphan != {target_crop}:
+            continue
+        p_ten_ascii = _norm_ascii(str(ent_by_key[target_crop].get("ten") or ""))
+        expected_norm = f"{p_ten_ascii} {orphan_norm}"
+        matched_targets = [
+            ek for _is_ex, cand_norm, ek in candidates
+            if ek != orphan_key and cand_norm == expected_norm
+        ]
+        if len(matched_targets) == 1:
+            target_key = matched_targets[0]
+            orphan_remap[orphan_key] = target_key
+            strip_giong_prefix_targets.add(target_key)
 
     if not orphan_remap:
         return merged_entities, 0
@@ -438,6 +475,15 @@ def _parent_scoped_orphan_code_merge(
             continue
         target_aliases = list(target.get("aliases") or [])
         seen = {norm_vi_key(str(target.get("ten") or ""))} | {norm_vi_key(a) for a in target_aliases}
+        if target_key in strip_giong_prefix_targets:
+            orig_ten = str(target.get("ten") or "").strip()
+            stripped = _GENERIC_PREFIX_RE["GiongCay"].sub("", orig_ten).strip()
+            if stripped and stripped != orig_ten:
+                canonical_new = stripped[0].upper() + stripped[1:]
+                if norm_vi_key(orig_ten) not in {norm_vi_key(a) for a in target_aliases}:
+                    target_aliases.append(orig_ten)
+                seen.add(norm_vi_key(canonical_new))
+                target["ten"] = canonical_new
         for cand in [orphan.get("ten"), *list(orphan.get("aliases") or []), *list(orphan.get("cach_goi") or [])]:
             s = str(cand or "").strip()
             nk = norm_vi_key(s)

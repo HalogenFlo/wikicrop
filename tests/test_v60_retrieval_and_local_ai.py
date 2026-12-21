@@ -395,3 +395,92 @@ def test_v61_telex_norm_anti_repetition_and_calibrated_ood() -> None:
     ]:
         r = eng.ask(ood_q, top_k=5)
         assert r["refused"] is True, f"Should refuse OOD: {ood_q} -> linked={r.get('linked_entities')}"
+
+
+def test_v62_paraquat_direct_hub_priority_ood_and_title_anchoring() -> None:
+    from wikicrop_kg.retrieval.engine import UnifiedRetrievalEngine
+
+    entities = [
+        {"entity_key": "caytrong:lua", "sub_label": "CayTrong", "ten": "Lúa", "aliases": []},
+        {"entity_key": "caytrong:buoi", "sub_label": "CayTrong", "ten": "Bưởi", "aliases": []},
+        {"entity_key": "giongcay:buoi_da_xanh", "sub_label": "GiongCay", "ten": "Bưởi da xanh", "aliases": []},
+        {"entity_key": "caytrong:sau_rieng", "sub_label": "CayTrong", "ten": "Sầu riêng", "aliases": []},
+        {"entity_key": "caytrong:san", "sub_label": "CayTrong", "ten": "Sắn", "aliases": []},
+        {"entity_key": "giongcay:san_km94", "sub_label": "GiongCay", "ten": "Sắn KM94", "aliases": ["KM94"]},
+        {"entity_key": "giongcay:ngo_hq2000", "sub_label": "GiongCay", "ten": "Giống ngô lai HQ2000", "aliases": ["HQ2000"]},
+        {"entity_key": "saubenh:benh_dao_on", "sub_label": "SauBenh", "ten": "Bệnh đạo ôn", "aliases": []},
+        {"entity_key": "saubenh:benh_nut_than", "sub_label": "SauBenh", "ten": "bệnh nứt thân", "aliases": []},
+        {"entity_key": "diadanh:viet_nam", "sub_label": "DiaDanh", "ten": "Việt Nam", "aliases": []},
+    ]
+    facts = [
+        {
+            "fact_id": "pg:paraquat",
+            "fact_type": "HuongDanDacTri",
+            "page_id": 80,
+            "subject_key": "caytrong:lua",
+            "subject_name": "Lúa",
+            "materials": ["Gramoxone 20 SL"],
+            "banned_materials": ["Paraquat (Gramoxone)"],
+            "regulatory_status": "banned_or_withdrawn_vn",
+            "summary": "Gramoxone 20 SL (Paraquat) trừ cỏ dại.",
+            "evidence": [{"unit_id": "u:80:0001", "quote": "Gramoxone 20 SL"}],
+        },
+        {
+            "fact_id": "obs:buoi",
+            "fact_type": "QuanSatTinhTrang",
+            "page_id": 2,
+            "subject_key": "giongcay:buoi_da_xanh",
+            "subject_name": "Bưởi da xanh",
+            "trait_name": "Ghi chú",
+            "raw_value": "tham khảo",
+            "evidence": [{"unit_id": "u:2:0000", "quote": "tham khảo"}],
+        },
+        {
+            "fact_id": "obs:unrelated",
+            "fact_type": "QuanSatTinhTrang",
+            "page_id": 99,
+            "subject_key": "caytrong:buoi",
+            "subject_name": "Bưởi",
+            "trait_name": "Phổ biến",
+            "raw_value": "phổ biến tại Việt Nam",
+            "evidence": [{"unit_id": "u:99:0001", "quote": "phổ biến tại Việt Nam"}],
+        },
+    ]
+    text_units = [
+        {"unit_id": "u:2:0000", "page_id": 2, "heading_path": "Bưởi", "clean_text": "Cây bưởi có nhiều giống như Bưởi da xanh."},
+        {"unit_id": "u:5:0000", "page_id": 5, "heading_path": "Bưởi da xanh > Phân loại", "clean_text": "Bưởi da xanh thuộc họ Rutaceae, loài Citrus maxima."},
+        {"unit_id": "u:80:0001", "page_id": 80, "heading_path": "Thuốc cỏ", "clean_text": "Gramoxone 20 SL chứa Paraquat."},
+        {"unit_id": "u:99:0001", "page_id": 99, "heading_path": "Tổng quan", "clean_text": "Bưởi phổ biến tại Việt Nam."},
+        {"unit_id": "u:234:0002", "page_id": 234, "heading_path": "Giống ngô lai HQ2000", "clean_text": "HQ2000 do Viện Nghiên cứu Ngô phát triển."},
+    ]
+    eng = UnifiedRetrievalEngine(
+        entities=entities,
+        relationships=[],
+        facts=facts,
+        text_units=text_units,
+        communities=[],
+        use_dense=False,
+    )
+
+    # 1. Direct Paraquat query pins banned fact & warning instead of unrelated Việt Nam fact
+    pq = eng.ask("Hoạt chất Paraquat có bị cấm ở Việt Nam không?", top_k=5)
+    assert pq["refused"] is False
+    assert any("Paraquat" in w for w in pq["banned_warnings"])
+    assert pq["facts"][0]["fact_id"] == "pg:paraquat"
+
+    # 2. Host crop beats pest for primary_entity_key
+    r1 = eng.ask("thuốc hoạt chất nào phòng trừ bệnh đạo ôn trên lúa", top_k=5)
+    assert r1["primary_entity_key"] == "caytrong:lua"
+    r2 = eng.ask("sầu riêng bị bệnh nứt thân xì mủ xử lý ra sao", top_k=5)
+    assert r2["primary_entity_key"] == "caytrong:sau_rieng"
+
+    # 3. Exact title-page anchoring beats parent mention page
+    bx = eng.ask('Trong hệ thống phân loại, "Bưởi da xanh" được xếp vào bộ và họ nào, cùng tên loài ra sao?', top_k=2)
+    assert any(ex["unit_id"] == "u:5:0000" for ex in bx["source_excerpts"])
+
+    # 4. Zero-FRR on confirmed code HQ2000 & TRR on KM140 + accented OOD + root_tuber fruit thinning FP
+    hq = eng.ask('Theo hồ sơ lai tạo, "Giống ngô HQ2000" do đơn vị nào phát triển?', top_k=3)
+    assert hq["refused"] is False
+    assert eng.ask("Giống Sắn KM140 đạt hàm lượng tinh bột bao nhiêu %?", top_k=3)["refused"] is True
+    assert eng.ask("Giống Thanh long ruột đỏ Long Định 1 cần chong đèn bao nhiêu đêm?", top_k=3)["refused"] is True
+    assert eng.ask("Tỉ lệ bao nhiêu trái non cần tỉa bỏ cho giống Sắn KM94 trong mỗi vụ?", top_k=3)["refused"] is True

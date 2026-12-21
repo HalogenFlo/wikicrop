@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from fastapi.testclient import TestClient
 
@@ -368,7 +368,7 @@ def test_neo4j_backend_rescue_homonym_mask_and_no_sibling_explosion() -> None:
             return self._rows[0] if self._rows else None
 
     class _MockSess:
-        def __enter__(self) -> _MockSess:
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *args: object) -> None:

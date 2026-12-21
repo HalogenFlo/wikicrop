@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
-from wikicrop_kg.canonicalize.curation_rules import load_curation_v54, load_curation_v55
+from wikicrop_kg.canonicalize.curation_rules import load_curation_v54
 from wikicrop_kg.canonicalize.edc_canonicalizer import EdcCanonicalizer
 from wikicrop_kg.canonicalize.taxonomy_guard import normalize_taxon_rank_and_name
 from wikicrop_kg.core.json_utils import norm_vi_key, slugify_vi
@@ -1355,11 +1355,7 @@ def consolidate_domain_concepts_v54(
     # 1c) Xóa các khái niệm rác định lượng / CSDL tin sinh học / vùng chung khi giữ nguyên kết nối nguồn
     drop_junk_keys: set[str] = set()
     for ck, c in list(edc.concepts.items()):
-        if ck in _BIOINFO_PORTAL_KEYS:
-            drop_junk_keys.add(ck)
-        elif c.sub_label == "DiaDanh" and norm_vi_key(c.ten) == "các vùng khác":
-            drop_junk_keys.add(ck)
-        elif c.sub_label == "DieuKienMoiTruong" and _DKMT_NOISE_PAT_RE.match(norm_vi_key(c.ten)):
+        if ck in _BIOINFO_PORTAL_KEYS or c.sub_label == "DiaDanh" and norm_vi_key(c.ten) == "các vùng khác" or c.sub_label == "DieuKienMoiTruong" and _DKMT_NOISE_PAT_RE.match(norm_vi_key(c.ten)):
             drop_junk_keys.add(ck)
     if drop_junk_keys:
         for dk_j in drop_junk_keys:
@@ -2618,12 +2614,16 @@ def repair_semantic_relationships(
             triage.extend([{"tier": "tier1_auto", "code": "REGION_ADAPTATION_NEGATED_DROPPED", "src_key": sk, "dst_key": dk}])
             continue
 
-        if rt in {"DUOC_CHON_TAO_BOI", "CO_XUAT_XU_TU"} and uid == "u:796:0002":
-            if ("nm94" in sk and dl == "DiaDanh" and "thái lan" in dst_name.lower()) or (
-                "kps" in sk and dl == "TacGiaDonVi" and "avrdc" in dst_name.lower()
-            ):
-                triage.extend([{"tier": "tier1_auto", "code": "PARALLEL_LIST_CROSS_WIRING_DROPPED", "src_key": sk, "dst_key": dk}])
-                continue
+        if (
+            rt in {"DUOC_CHON_TAO_BOI", "CO_XUAT_XU_TU"}
+            and uid == "u:796:0002"
+            and (
+                ("nm94" in sk and dl == "DiaDanh" and "thái lan" in dst_name.lower())
+                or ("kps" in sk and dl == "TacGiaDonVi" and "avrdc" in dst_name.lower())
+            )
+        ):
+            triage.extend([{"tier": "tier1_auto", "code": "PARALLEL_LIST_CROSS_WIRING_DROPPED", "src_key": sk, "dst_key": dk}])
+            continue
 
         if rt == "DUNG_DE" and "gây hại đến sức khoẻ con người khi sử dụng làm thực phẩm" in ctx_text.lower():
             triage.extend([{"tier": "tier1_auto", "code": "TOXIN_USE_EDGE_DROPPED", "src_key": sk, "dst_key": dk}])

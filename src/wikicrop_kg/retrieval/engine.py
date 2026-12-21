@@ -15,6 +15,10 @@ from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.retrieval.bm25 import VietnameseBM25Plus, fold_vi_ascii
 from wikicrop_kg.retrieval.cross_encoder import LocalCrossEncoderReranker
 from wikicrop_kg.retrieval.ppr import PersonalizedPageRankIndex
+from wikicrop_kg.verify.pesticide_safety_gate import (
+    detect_banned_bvtv_materials,
+    format_banned_bvtv_warning,
+)
 
 _PLANT_LABELS = frozenset({"CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc"})
 _VARIETY_LABELS = frozenset({"GiongCay", "PhanNhomGiong"})
@@ -109,8 +113,43 @@ _TAXONOMY_ORIGIN_CUE_RE = re.compile(
 _QUOTED_ENTITY_RE = re.compile(r'"([^"]{2,60})"|“([^”]{2,60})”')
 _STRICT_CODE_RE = re.compile(r"\b([A-Za-z]{2,6}[- ]?\d{1,5}[A-Za-z0-9-]*|[A-Za-z]\d{2,5}[A-Za-z0-9-]*)\b")
 _IGNORE_CODE_UNITS = frozenset({
-    "cm", "mm", "dm", "km", "kg", "mg", "ml", "ha", "ph", "ec", "sc", "wp", "wg",
-    "sl", "sg", "wdg", "sp", "od", "ew", "brix", "kcal", "ppm", "npk", "kgv", "v60", "v57",
+    "ph", "npk", "v60", "v57", "f1", "f2", "f3",
+    "r1", "r2", "r3", "r4", "r5", "r6",
+    "v1", "v2", "v3", "v4", "v5", "v6",
+    "k2o", "p2o5", "co2", "nh4", "no3", "h2o", "cao", "mgo",
+})
+_GUIDE_TITLE_PREFIX_RE = re.compile(
+    r"^(?:quy trình trồng và chăm sóc(?: cây)?|hướng dẫn kỹ thuật(?: trồng)?(?: cây)?|tài liệu hướng dẫn canh tác(?: cây)?|kỹ thuật trồng(?: và chăm sóc)?(?: cây)?)\s+",
+    re.IGNORECASE,
+)
+_PHASE_HEADING_PATTERNS: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
+    (re.compile(r"chuẩn\s+bị\s+đất|làm\s+đất", re.IGNORECASE), re.compile(r"đất|làm\s+đất|chuẩn\s+bị", re.IGNORECASE)),
+    (re.compile(r"thời\s+vụ|gieo\s+trồng|lịch\s+thời\s+vụ", re.IGNORECASE), re.compile(r"thời\s+vụ|gieo|xuống\s+giống", re.IGNORECASE)),
+    (re.compile(r"mật\s+độ|khoảng\s+cách", re.IGNORECASE), re.compile(r"mật\s+độ|khoảng\s+cách|hố\s+trồng", re.IGNORECASE)),
+    (re.compile(r"bón\s+phân|dinh\s+dưỡng", re.IGNORECASE), re.compile(r"bón\s+phân|phân\s+bón|chăm\s+sóc", re.IGNORECASE)),
+    (re.compile(r"tưới\s+tiêu|tưới\s+nước", re.IGNORECASE), re.compile(r"tưới|nước", re.IGNORECASE)),
+    (re.compile(r"thu\s+hoạch|bảo\s+quản", re.IGNORECASE), re.compile(r"thu\s+hoạch|bảo\s+quản", re.IGNORECASE)),
+)
+_ACCENTED_OOD_STOPS = frozenset({
+    "các", "những", "đó", "này", "nước", "mùa", "vụ", "năm", "ngày", "tháng",
+    "đất", "kho", "tài", "liệu", "quá", "trình", "điều", "kiện", "hệ", "thống",
+    "nhóm", "loại", "loài", "trường", "hợp", "thời", "gian", "giai", "đoạn",
+    "sản", "xuất", "nông", "nghiệp", "canh", "tác", "một", "nhiều", "ít",
+    "vùng", "miền", "tỉnh", "huyện", "khu", "vực", "ruộng", "vườn", "lượng",
+    "tỷ", "lệ", "mức", "phạm", "vi", "cây", "giống", "bộ", "phận", "thể",
+    "bài", "trang", "chương", "sách", "của", "cần", "nên", "có", "với", "để",
+    "khi", "cho", "vào", "ở", "theo", "nêu", "ghi", "nhận", "được", "không",
+    "như", "về", "bằng", "người", "khâu", "cách", "quy", "hướng", "dẫn",
+    "sơ", "đặc", "chỉ", "sâu", "bệnh", "định", "điểm", "yếu", "tố",
+    "môi", "giới", "thiệu", "ăn", "công", "màu", "và", "hay", "hoặc",
+    "trong", "tương", "ứng", "dùng", "thuốc", "gốc", "hàm", "khuyến", "cáo",
+    "đục", "cái", "ra", "mầm", "thường", "thích", "chịu", "phát", "sinh",
+    "bắt", "đầu", "sẽ", "năng", "suất", "kháng", "nhiễm", "thu", "hoạch",
+    "tiêu", "biểu", "chính", "phụ", "khác", "từ", "đến", "nhà", "kính",
+    "tránh", "thối", "ruột", "nào", "gì", "tại", "trên", "dưới", "dễ", "bị",
+    "là", "trồng", "rất", "khá", "mạnh", "nhẹ", "lớn", "nhỏ", "mới", "cũ",
+    "bao", "nhiêu", "thế", "do", "đơn", "vị", "chọn", "tạo", "lai", "giữa",
+    "sau", "trước", "vừa", "tốt", "đẹp", "làm", "nếu",
 })
 _VI_ACCENT_CHAR_RE = re.compile(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", re.IGNORECASE)
 _MORPH_GROUP_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -156,6 +195,21 @@ _MORPH_FALSE_PREMISE_RULES: tuple[tuple[frozenset[str], re.Pattern[str], str], .
             r"nhua\s+mu\s+tu\s+than\s+cay\s+ca\s+chua)"
         ),
         "cross_species_organ_mismatch",
+    ),
+    (
+        frozenset({"herbaceous_crop", "annual_graminoid", "root_tuber", "legume_herb"}),
+        re.compile(r"(?:mu\s+nhua|nhua\s+mu|rach\s+vo)"),
+        "latex_tapping_on_non_woody",
+    ),
+    (
+        frozenset({"perennial_woody"}),
+        re.compile(r"(?:hat.{0,30}ep\s+dau\s+an)"),
+        "seed_oil_pressing_on_fleshy_fruit",
+    ),
+    (
+        frozenset({"root_tuber"}),
+        re.compile(r"(?:tia.{0,20}trai\s+non|trai\s+non.{0,20}tia)"),
+        "fruit_thinning_on_root_tuber",
     ),
 )
 _LEADING_CROP_PREFIX_RE = re.compile(r"^(?:cây|cay|giống|giong|bệnh|benh|sâu|sau)\s+")
@@ -382,6 +436,7 @@ class UnifiedRetrievalEngine:
         self._pests_by_host: dict[str, set[str]] = defaultdict(set)
         self._remedies_by_pest: dict[str, set[str]] = defaultdict(set)
         self._entity_page_ids: dict[str, set[int]] = defaultdict(set)
+        self._title_page_ids: dict[str, set[int]] = defaultdict(set)
         self._page_to_unit_idxs: dict[int, list[int]] = defaultdict(list)
         self._ppr_edges: list[tuple[str, str, float]] = []
         self._build_graph_indices()
@@ -403,22 +458,28 @@ class UnifiedRetrievalEngine:
             else:
                 self._long_surface_entries.append(entry)
 
-        # Pure-Python Vietnamese BM25+ indices
+        # Pure-Python Vietnamese BM25+ indices (include heading_path for unit BM25 to boost 1-hop phase/title matching)
         fact_docs = [
             {"id": str(f.get("fact_id") or f"fact_{i}"), "idx": i, "text": _fact_text(f, self.entity_by_key)}
             for i, f in enumerate(self.facts)
         ]
         unit_docs = [
-            {"id": str(u.get("unit_id") or f"unit_{i}"), "idx": i, "text": _unit_text(u)}
+            {
+                "id": str(u.get("unit_id") or f"unit_{i}"),
+                "idx": i,
+                "text": f"{str(u.get('heading_path') or '').strip()}\n{_unit_text(u)}".strip(),
+            }
             for i, u in enumerate(self.text_units)
         ]
         self._fact_bm25 = VietnameseBM25Plus(fact_docs)
         self._unit_bm25 = VietnameseBM25Plus(unit_docs)
 
-        # Corpus-wide folded token, contiguous text & code sets for dynamic zero-hit OOD detection
+        # Corpus-wide folded & accent-preserving token/text/code sets for dynamic zero-hit OOD detection
         self._corpus_folded_tokens: set[str] = set()
+        self._corpus_norm_tokens: set[str] = set()
         self._corpus_codes: set[str] = set()
         folded_chunks: list[str] = []
+        norm_chunks: list[str] = []
         for ent in self.entities:
             for nm in [ent["ten"], *ent["aliases"]]:
                 fa = fold_vi_ascii(nm)
@@ -426,18 +487,29 @@ class UnifiedRetrievalEngine:
                 if toks_f:
                     self._corpus_folded_tokens.update(toks_f)
                     folded_chunks.append(" ".join(toks_f))
+                nm_n = norm_vi_key(nm)
+                toks_n = re.findall(r"\w+", nm_n)
+                if toks_n:
+                    self._corpus_norm_tokens.update(toks_n)
+                    norm_chunks.append(" ".join(toks_n))
                 for cm in _STRICT_CODE_RE.findall(nm):
                     self._corpus_codes.add(re.sub(r"[-_.\s]+", "", cm.lower()))
         for u in self.text_units:
-            txt = _unit_text(u)
+            txt = f"{str(u.get('heading_path') or '').strip()} {_unit_text(u)}".strip()
             fa = fold_vi_ascii(txt)
             toks_f = re.findall(r"[a-z0-9]+", fa)
             if toks_f:
                 self._corpus_folded_tokens.update(toks_f)
                 folded_chunks.append(" ".join(toks_f))
+            nm_n = norm_vi_key(txt)
+            toks_n = re.findall(r"\w+", nm_n)
+            if toks_n:
+                self._corpus_norm_tokens.update(toks_n)
+                norm_chunks.append(" ".join(toks_n))
             for cm in _STRICT_CODE_RE.findall(txt):
                 self._corpus_codes.add(re.sub(r"[-_.\s]+", "", cm.lower()))
         self._corpus_folded_text: str = " | ".join(folded_chunks)
+        self._corpus_norm_text: str = " | ".join(norm_chunks)
 
         # Optional dense E5 embeddings (CPU-only lazy query encoder)
         self._use_dense = bool(use_dense)
@@ -530,12 +602,31 @@ class UnifiedRetrievalEngine:
                     return int(parts[1])
             return None
 
+        page_title_to_pids: dict[str, set[int]] = defaultdict(set)
         for idx_u, u in enumerate(self.text_units):
             pid_u = u.get("page_id")
             if pid_u is None:
                 pid_u = _uid_pid(str(u.get("unit_id") or ""))
             if pid_u is not None:
-                self._page_to_unit_idxs[int(pid_u)].append(idx_u)
+                pid_int = int(pid_u)
+                self._page_to_unit_idxs[pid_int].append(idx_u)
+                raw_title = str(u.get("heading_path") or "").split(">")[0].strip()
+                t_norm = norm_vi_key(raw_title)
+                if t_norm:
+                    page_title_to_pids[t_norm].add(pid_int)
+                    g_norm = _GUIDE_TITLE_PREFIX_RE.sub("", t_norm).strip()
+                    if g_norm and g_norm != t_norm:
+                        page_title_to_pids[g_norm].add(pid_int)
+        for ent in self.entities:
+            ek = ent["entity_key"]
+            for nm in [ent["ten"], *ent["aliases"]]:
+                nm_n = norm_vi_key(nm)
+                if nm_n and nm_n in page_title_to_pids:
+                    self._title_page_ids[ek].update(page_title_to_pids[nm_n])
+                if nm_n:
+                    stripped_nm = _LEADING_CROP_PREFIX_RE.sub("", nm_n).strip()
+                    if stripped_nm and stripped_nm in page_title_to_pids:
+                        self._title_page_ids[ek].update(page_title_to_pids[stripped_nm])
 
         for rel in self.relationships:
             src, dst, rtype, w = rel["src_key"], rel["dst_key"], rel["rel_type"], rel["weight"]
@@ -663,15 +754,15 @@ class UnifiedRetrievalEngine:
     def _label_priority(self, ent: dict[str, Any]) -> int:
         lbl = ent["sub_label"]
         if lbl in _VARIETY_LABELS:
-            return 5
+            return 6
         if lbl == "CayTrong":
-            return 4
+            return 5
         if lbl in _PEST_LABELS:
-            return 3
+            return 4
         if lbl in _ACTIVE_LABELS:
-            return 2
+            return 3
         if lbl == "PhanLoaiSinhHoc":
-            return 1
+            return 2
         return 0
 
     def link_entities(self, query: str) -> list[dict[str, Any]]:
@@ -829,11 +920,14 @@ class UnifiedRetrievalEngine:
                 return True
 
         # 2) Cụm tường minh sau 'giống'/'cây'/'nấm'/'hoa' có từ/cụm liên tiếp hoàn toàn 0-hit trong toàn kho
+        has_accents = bool(_VI_ACCENT_CHAR_RE.search(raw))
+        corpus_toks = self._corpus_norm_tokens if has_accents else self._corpus_folded_tokens
+        corpus_txt = self._corpus_norm_text if has_accents else self._corpus_folded_text
         linked_plant_surfaces: set[str] = set()
         for e in linked:
             if e["sub_label"] in _PLANT_LABELS:
                 for nm in [e["ten"], *e["aliases"]]:
-                    sf = " ".join(re.findall(r"[a-z0-9]+", fold_vi_ascii(nm)))
+                    sf = " ".join(re.findall(r"\w+", norm_vi_key(nm))) if has_accents else " ".join(re.findall(r"[a-z0-9]+", fold_vi_ascii(nm)))
                     if sf:
                         linked_plant_surfaces.add(sf)
 
@@ -850,68 +944,90 @@ class UnifiedRetrievalEngine:
             prefix_word = fold_vi_ascii(m.group(0).split()[0])
             phrase = m.group(1).strip()
             raw_words = phrase.split()
-            p_norm = fold_vi_ascii(phrase)
-            toks = re.findall(r"[a-z0-9]+", p_norm)
+            p_norm = norm_vi_key(phrase) if has_accents else fold_vi_ascii(phrase)
+            toks = re.findall(r"\w+" if has_accents else r"[a-z0-9]+", p_norm)
             if len(toks) < 2:
                 continue
-            # Cắt dừng tại hư từ/động từ phổ thông đầu tiên (giữ 'Hoa' đầu tên loài & giữ 'trắng'/'bông' có dấu != 'trang'/'bộ')
+            # Zero-FRR guard: if the phrase carries a strict alphanumeric code confirmed in the corpus (e.g. HQ2000), skip contiguous check
+            phrase_codes = [
+                re.sub(r"[-_.\s]+", "", cm.lower())
+                for cm in _STRICT_CODE_RE.findall(phrase)
+                if re.sub(r"[^A-Za-z]", "", cm).lower() not in _IGNORE_CODE_UNITS
+            ]
+            if any(pc in self._corpus_codes for pc in phrase_codes):
+                continue
+            # Cắt dừng tại hư từ/động từ phổ thông đầu tiên (giữ 'là' trong tên riêng 'Chà là' & giữ từ có dấu != từ không dấu)
             trimmed: list[str] = []
+            trimmed_raw: list[str] = []
             for idx_t, t in enumerate(toks):
-                orig_t_low = raw_words[idx_t].lower() if idx_t < len(raw_words) else t
-                # Không cắt ở tính từ/từ ghép có dấu trùng hình không dấu với stopword (vd 'trắng' != 'trang', 'hồ' != 'họ')
-                if orig_t_low in {"trắng", "hồ", "bó", "bơ", "mới", "mối", "đỏ", "đồ", "đá", "nấm", "năm", "lớn", "lợn", "cao", "cào"} and idx_t > 0:
-                    trimmed.append(t)
-                    continue
-                if t in stop_after or (t == "hoa" and idx_t > 0):
-                    break
+                orig_w = raw_words[idx_t] if idx_t < len(raw_words) else t
+                orig_t_low = orig_w.lower()
+                if has_accents:
+                    if t == "là" and idx_t == 1 and raw_words and raw_words[0][:1].isupper():
+                        trimmed.append(t)
+                        trimmed_raw.append(orig_w)
+                        continue
+                    nxt_t = toks[idx_t + 1] if idx_t + 1 < len(toks) else ""
+                    if t == "hồ" and nxt_t == "sơ":
+                        break
+                    if t in _ACCENTED_OOD_STOPS or (t == "hoa" and idx_t > 0):
+                        break
+                else:
+                    if orig_t_low in {"trắng", "hồ", "bó", "bơ", "mới", "mối", "đỏ", "đồ", "đá", "nấm", "năm", "lớn", "lợn", "cao", "cào"} and idx_t > 0:
+                        trimmed.append(t)
+                        trimmed_raw.append(orig_w)
+                        continue
+                    if t in stop_after or (t == "hoa" and idx_t > 0):
+                        break
                 trimmed.append(t)
+                trimmed_raw.append(orig_w)
             if len(trimmed) < 2:
                 continue
-            if prefix_word == "hoa" and trimmed[0] in {"mau", "duc", "cai", "qua", "binh", "hoc", "chat", "tinh", "sinh", "ra", "no"}:
+            t0_fold = fold_vi_ascii(trimmed[0])
+            if prefix_word == "hoa" and t0_fold in {"mau", "duc", "cai", "qua", "binh", "hoc", "chat", "tinh", "sinh", "ra", "no"}:
                 continue
-            # Tránh bắt nhầm tiêu đề "tài liệu ... hoa ..." không viết hoa
             if (
                 prefix_word == "hoa"
                 and not any(ch.isupper() for ch in raw_words[0] if raw_words)
-                and f"hoa {trimmed[0]} {trimmed[1]}" not in self._corpus_folded_text
-                and trimmed[0] not in {"hong", "lan", "cuc", "ly", "mai", "dao", "sen", "hoi"}
+                and f"hoa {trimmed[0]} {trimmed[1]}" not in corpus_txt
+                and t0_fold not in {"hong", "lan", "cuc", "ly", "mai", "dao", "sen", "hoi"}
             ):
                 continue
             missing_toks = [
                 t for t in trimmed
-                if len(t) >= 3 and not t.isdigit() and t not in self._corpus_folded_tokens
+                if len(t) >= (2 if has_accents else 3) and not t.isdigit() and t not in corpus_toks
             ]
             if missing_toks:
                 return True
             head2 = f"{trimmed[0]} {trimmed[1]}"
             exact_head2_linked = any(ps == head2 or ps.startswith(f"{head2} ") for ps in linked_plant_surfaces)
-            # Check trailing capitalized epithet (e.g. "Súp lơ trắng Baby") near the base crop name
             if len(trimmed) >= 3:
-                for orig_w, tok_w in zip(raw_words, trimmed, strict=False):
-                    if orig_w and orig_w[0].isupper() and tok_w not in {trimmed[0]} and len(tok_w) >= 3 and not tok_w.isdigit():
+                for orig_w, tok_w in zip(trimmed_raw, trimmed, strict=False):
+                    tok_f = fold_vi_ascii(tok_w)
+                    if orig_w and (orig_w[0].isupper() or orig_w.isdigit()) and tok_w != trimmed[0] and len(tok_w) >= 3 and not tok_w.isdigit():
                         ep_pat = rf"\b{re.escape(head2)}(?:\W+\w+){{0,4}}\W+{re.escape(tok_w)}\b|\b{re.escape(trimmed[0])}(?:\W+\w+){{0,3}}\W+{re.escape(tok_w)}\b"
                         if (
-                            not re.search(ep_pat, self._corpus_folded_text)
-                            and tok_w not in {"do", "xanh", "vang", "trang", "tim", "den", "lon", "nho", "viet", "nam", "bac", "trung", "thai", "nhat", "an"}
+                            not re.search(ep_pat, corpus_txt)
+                            and tok_f not in {"do", "xanh", "vang", "trang", "tim", "den", "lon", "nho", "viet", "nam", "bac", "trung", "thai", "nhat", "an"}
                             and not any(tok_w in ps.split() for ps in linked_plant_surfaces)
                         ):
                             return True
             if exact_head2_linked:
                 continue
-            if head2 not in self._corpus_folded_text:
+            if head2 not in corpus_txt:
                 return True
             if (
                 prefix_word == "hoa"
-                and trimmed[0] in {"hong", "lan", "hoi"}
-                and f"hoa {trimmed[0]} {trimmed[1]}" not in self._corpus_folded_text
+                and t0_fold in {"hong", "lan", "hoi"}
+                and f"hoa {trimmed[0]} {trimmed[1]}" not in corpus_txt
             ):
                 return True
             if len(trimmed) >= 3 and any(ch.isupper() for ch in raw_words[0] if raw_words):
                 head3 = f"{trimmed[0]} {trimmed[1]} {trimmed[2]}"
-                # Tránh từ chối khi 2 từ đầu là cây có thật và từ thứ 3 là tính từ chung
+                t2_fold = fold_vi_ascii(trimmed[2])
                 if (
-                    head3 not in self._corpus_folded_text
-                    and trimmed[2] not in {"do", "xanh", "vang", "trang", "tim", "den", "lon", "nho", "ngot", "chua", "thom", "som", "muon", "tuoi", "kho", "non", "gia", "lun", "cao", "ngan", "dai"}
+                    head3 not in corpus_txt
+                    and t2_fold not in {"do", "xanh", "vang", "trang", "tim", "den", "lon", "nho", "ngot", "chua", "thom", "som", "muon", "tuoi", "kho", "non", "gia", "lun", "cao", "ngan", "dai"}
                     and not any(head3 in ps for ps in linked_plant_surfaces)
                 ):
                     return True
@@ -919,14 +1035,14 @@ class UnifiedRetrievalEngine:
         # 3) Khi KHÔNG liên kết được bất kỳ thực thể cây/giống nào: quét cụm danh từ riêng viết hoa 2-4 từ 0-hit
         if not linked_plant_surfaces:
             non_plant_linked = {
-                " ".join(re.findall(r"[a-z0-9]+", fold_vi_ascii(e["ten"])))
+                " ".join(re.findall(r"\w+" if has_accents else r"[a-z0-9]+", norm_vi_key(e["ten"]) if has_accents else fold_vi_ascii(e["ten"])))
                 for e in linked
             }
             for m in _CAP_TARGET_AFTER_PREP_RE.finditer(raw):
-                cand_words = re.findall(r"[a-z0-9]+", fold_vi_ascii(m.group(1)))
+                cand_words = re.findall(r"\w+" if has_accents else r"[a-z0-9]+", norm_vi_key(m.group(1)) if has_accents else fold_vi_ascii(m.group(1)))
                 trimmed_c: list[str] = []
                 for cw in cand_words:
-                    if cw in stop_after:
+                    if (cw in _ACCENTED_OOD_STOPS) if has_accents else (cw in stop_after):
                         break
                     trimmed_c.append(cw)
                 if len(trimmed_c) < 2:
@@ -934,7 +1050,7 @@ class UnifiedRetrievalEngine:
                 head2_c = f"{trimmed_c[0]} {trimmed_c[1]}"
                 if head2_c in non_plant_linked or any(head2_c in ns for ns in non_plant_linked if len(ns) >= 4):
                     continue
-                if head2_c not in self._corpus_folded_text:
+                if head2_c not in corpus_txt:
                     return True
         return False
 
@@ -1002,7 +1118,11 @@ class UnifiedRetrievalEngine:
         is_taxonomy = bool(_TAXONOMY_INTENT_RE.search(q_raw))
 
         direct_keys = [e["entity_key"] for e in linked]
-        primary_key = direct_keys[0] if direct_keys else None
+        if linked:
+            best_ent = max(linked, key=lambda e: (self._label_priority(e), float(e.get("link_score", 0.0))))
+            primary_key = best_ent["entity_key"]
+        else:
+            primary_key = None
 
         inherited_parent_keys: set[str] = set()
         for ekey in direct_keys:
@@ -1190,7 +1310,33 @@ class UnifiedRetrievalEngine:
             seeds.setdefault(pest_k, 0.55)
         ppr_scores = self._ppr_index.score(seeds, alpha=0.85)
 
-        # 4. Hybrid RRF (BM25+ + Graph PPR) cho facts
+        # 4. Hybrid RRF (BM25+ + Graph PPR) + Direct Banned BVTV active-ingredient pinning
+        query_banned = detect_banned_bvtv_materials(summary=norm_q) or detect_banned_bvtv_materials(summary=orig_q)
+        query_banned_bases = {
+            re.sub(r"\s*\(.*?\)\s*", "", b).strip().lower()
+            for b in query_banned
+            if b.strip()
+        }
+        has_crop_or_pest_focus = any(
+            e.get("sub_label") in (_PLANT_LABELS | _PEST_LABELS)
+            for e in linked
+        )
+        matched_banned_fact_idxs: set[int] = set()
+        if query_banned_bases:
+            for idx_b, f_b in enumerate(self.facts):
+                b_mats = [str(m).lower() for m in (f_b.get("banned_materials") or [])]
+                r_stat = str(f_b.get("regulatory_status") or "").lower()
+                if r_stat not in _BANNED_STATUS_VALUES and not b_mats:
+                    continue
+                hay_b = " ".join([
+                    *b_mats,
+                    *(str(m).lower() for m in (f_b.get("materials") or [])),
+                    str(f_b.get("summary") or "").lower(),
+                    str(f_b.get("quote") or "").lower(),
+                ])
+                if any(base in hay_b for base in query_banned_bases):
+                    matched_banned_fact_idxs.add(idx_b)
+
         n_facts = len(self.facts)
         rrf_k = 60.0
         fact_ppr_scores: list[float] = []
@@ -1210,11 +1356,14 @@ class UnifiedRetrievalEngine:
         fact_candidates: list[dict[str, Any]] = []
         reserved_remedy_ids: set[int] = set()
         for idx, fact in enumerate(self.facts):
-            is_remedy_slot = ir["reserve_pesticide_slot"] and self._fact_matches_ir_remedy(fact, ir)
+            is_banned_pin = idx in matched_banned_fact_idxs
+            is_remedy_slot = (ir["reserve_pesticide_slot"] and self._fact_matches_ir_remedy(fact, ir)) or is_banned_pin
             if is_remedy_slot:
                 reserved_remedy_ids.add(idx)
             rrf = (1.0 / (rrf_k + bm25_rank[idx])) + (1.0 / (rrf_k + ppr_rank[idx]))
-            if is_remedy_slot:
+            if is_banned_pin:
+                rrf += 0.25
+            elif is_remedy_slot:
                 rrf += 0.05
             item = dict(fact)
             item["_idx"] = idx
@@ -1237,17 +1386,23 @@ class UnifiedRetrievalEngine:
         reranked_facts = self.reranker.rerank(norm_q, pool, top_k=len(pool), text_key="text")
         selected_facts: list[dict[str, Any]] = []
         seen_fidxs: set[int] = set()
-        # Pin reserved HuongDanDacTri slots first so descriptive long facts never crowd them out
+        # Pin direct banned-BVTV matches first (especially when asking about a banned active ingredient directly)
         for fc in reranked_facts:
-            if fc["_idx"] in reserved_remedy_ids and len(selected_facts) < k_limit:
+            if fc["_idx"] in matched_banned_fact_idxs and len(selected_facts) < k_limit:
                 selected_facts.append(fc)
                 seen_fidxs.add(fc["_idx"])
-        for fc in reranked_facts:
-            if len(selected_facts) >= k_limit:
-                break
-            if fc["_idx"] not in seen_fidxs:
-                selected_facts.append(fc)
-                seen_fidxs.add(fc["_idx"])
+        # Pin reserved HuongDanDacTri slots so descriptive long facts never crowd them out
+        if not (matched_banned_fact_idxs and not has_crop_or_pest_focus):
+            for fc in reranked_facts:
+                if fc["_idx"] in reserved_remedy_ids and fc["_idx"] not in seen_fidxs and len(selected_facts) < k_limit:
+                    selected_facts.append(fc)
+                    seen_fidxs.add(fc["_idx"])
+            for fc in reranked_facts:
+                if len(selected_facts) >= k_limit:
+                    break
+                if fc["_idx"] not in seen_fidxs:
+                    selected_facts.append(fc)
+                    seen_fidxs.add(fc["_idx"])
 
         # Clean internal helper keys from output facts & attach rendered summary for v6.0 schema
         clean_facts = []
@@ -1315,33 +1470,44 @@ class UnifiedRetrievalEngine:
             if r_uid:
                 referenced_uids.add(r_uid)
 
-        # Primary-Entity & Secondary-Plant Page Anchoring (nâng recall 1-hop & 2/3-hop)
-        primary_page_ids: set[int] = set(self._entity_page_ids.get(primary_key, set())) if primary_key else set()
-        # Quoted entity exact anchoring: e.g. "Dưa hấu Hắc Mỹ Nhân", "Lúa", "Mía"
+        # Primary-Entity Exact Title-Page Anchoring & Secondary-Plant Page Anchoring (nâng recall 1-hop & 2/3-hop)
+        exact_title_pids: set[int] = set(self._title_page_ids.get(primary_key, set())) if primary_key else set()
+        mention_primary_pids: set[int] = set(self._entity_page_ids.get(primary_key, set())) if primary_key else set()
+        # Quoted entity exact anchoring: e.g. "Dưa hấu Hắc Mỹ Nhân", "Lúa", "Mía", "Bưởi da xanh"
         for qa, qb in _QUOTED_ENTITY_RE.findall(norm_q):
             q_ent_norm = norm_vi_key(qa or qb)
             if not q_ent_norm:
                 continue
             for ent in linked:
                 names_n = {norm_vi_key(ent["ten"])} | {norm_vi_key(a) for a in ent.get("aliases") or []}
-                if q_ent_norm in names_n and ent["entity_key"] in self._entity_page_ids:
-                    primary_page_ids.update(self._entity_page_ids[ent["entity_key"]])
-            # Match page heading_path directly for quoted titles
+                if q_ent_norm in names_n:
+                    exact_title_pids.update(self._title_page_ids.get(ent["entity_key"], set()))
+                    mention_primary_pids.update(self._entity_page_ids.get(ent["entity_key"], set()))
             for u in self.text_units:
-                hp = norm_vi_key(str(u.get("heading_path") or "").split(">")[0].strip())
-                if hp == q_ent_norm and u.get("page_id") is not None:
-                    primary_page_ids.add(int(u["page_id"]))
+                raw_t = str(u.get("heading_path") or "").split(">")[0].strip()
+                hp = norm_vi_key(raw_t)
+                g_hp = _GUIDE_TITLE_PREFIX_RE.sub("", hp).strip()
+                if (hp == q_ent_norm or g_hp == q_ent_norm) and u.get("page_id") is not None:
+                    exact_title_pids.add(int(u["page_id"]))
 
-        secondary_page_ids: set[int] = set()
+        if exact_title_pids:
+            primary_page_ids: set[int] = set(exact_title_pids)
+            secondary_page_ids: set[int] = mention_primary_pids - primary_page_ids
+        else:
+            primary_page_ids = set(mention_primary_pids)
+            secondary_page_ids = set()
+
         linked_plants = [e["entity_key"] for e in linked if e.get("sub_label") in _PLANT_LABELS]
         for ek in linked_plants[:3]:
             if ek != primary_key:
+                secondary_page_ids.update(self._title_page_ids.get(ek, set()))
                 secondary_page_ids.update(self._entity_page_ids.get(ek, set()))
         for pk in ir.get("inherited_parent_keys") or []:
+            secondary_page_ids.update(self._title_page_ids.get(str(pk), set()))
             secondary_page_ids.update(self._entity_page_ids.get(str(pk), set()))
         secondary_page_ids -= primary_page_ids
 
-        # Nếu primary_key chưa có page riêng từ facts/rels (vd tên giống/cây chỉ có trong text_units), dò nhanh title/exact surface
+        # Nếu primary_key chưa có page riêng từ facts/rels/title, dò nhanh heading_path
         if not primary_page_ids and primary_key and primary_key in self.entity_by_key:
             p_ent = self.entity_by_key[primary_key]
             p_norm = norm_vi_key(p_ent.get("ten") or "")
@@ -1367,6 +1533,7 @@ class UnifiedRetrievalEngine:
                         pinned_head_uids.append(cand_uid)
                         referenced_uids.add(cand_uid)
 
+        active_phase_heading_pats = [h_pat for q_pat, h_pat in _PHASE_HEADING_PATTERNS if q_pat.search(norm_q)]
         primary_unit_idxs: set[int] = set()
         for pid in primary_page_ids:
             primary_unit_idxs.update(self._page_to_unit_idxs.get(pid, ()))
@@ -1374,68 +1541,142 @@ class UnifiedRetrievalEngine:
         for pid in secondary_page_ids:
             secondary_unit_idxs.update(self._page_to_unit_idxs.get(pid, ()))
 
-        # Cộng trọng số RRF cho đoạn văn nằm trên đúng trang của thực thể đích / rels
+        # Cộng trọng số RRF cho đoạn văn nằm trên đúng trang tiêu đề / pha canh tác / rels
         if not is_global_q:
             rel_uid_set = {str(r.get("unit_id") or "") for r in selected_rels if r.get("unit_id")}
             pinned_set = set(pinned_head_uids)
             for i in range(len(self.text_units)):
                 boost = 0.0
-                if i in primary_unit_idxs:
-                    boost += 0.032
-                elif i in secondary_unit_idxs:
+                in_primary = i in primary_unit_idxs
+                in_secondary = i in secondary_unit_idxs
+                if in_primary:
+                    boost += 0.045
+                elif in_secondary:
                     boost += 0.012
                 uid_i = str(self.text_units[i].get("unit_id") or "")
                 if uid_i in rel_uid_set:
                     boost += 0.015
                 if uid_i in pinned_set:
-                    boost += 0.04
+                    boost += 0.05
+                if active_phase_heading_pats and (in_primary or in_secondary):
+                    hp_i = str(self.text_units[i].get("heading_path") or "")
+                    if any(hp_pat.search(hp_i) for hp_pat in active_phase_heading_pats):
+                        boost += 0.04
                 if boost > 0.0:
                     unit_fused_scores[i] = float(unit_fused_scores[i]) + boost
 
         selected_communities: list[dict[str, Any]] = []
         comm_member_pages: set[int] = set()
         stratified_global_uids: list[str] = []
-        if is_global_q and self.communities:
-            q_tok_set = set(re.findall(r"[a-z0-9]+", fold_vi_ascii(norm_q)))
-            comm_scored: list[tuple[float, dict[str, Any]]] = []
-            comm_dense = (self._comm_emb_mat @ q_vec) if (q_vec is not None and self._comm_emb_mat is not None) else None
-            for c in self.communities:
-                c_txt = f"{c.get('tieu_de', '')} {c.get('tom_tat', '')}"
-                c_toks = set(re.findall(r"[a-z0-9]+", fold_vi_ascii(c_txt)))
-                lex_ov = len(q_tok_set & c_toks) / max(1, len(q_tok_set))
-                d_sc = 0.0
-                ck = str(c.get("community_key") or "")
-                if comm_dense is not None and ck in self._comm_emb_row_by_key:
-                    d_sc = float(comm_dense[self._comm_emb_row_by_key[ck]])
-                comm_scored.append((0.6 * d_sc + 0.4 * lex_ov, c))
-            comm_scored.sort(key=lambda pair: pair[0], reverse=True)
-            selected_communities = [c for _sc, c in comm_scored[: max(12, k_limit)]]
-            # DRIFT-Lite Stratified MMR: pull best 1-2 representative units from EACH distinct community
-            seen_strat: set[str] = set()
-            for c in selected_communities:
-                c_pages: set[int] = set()
-                for mk in c.get("member_keys") or []:
-                    mks = str(mk)
-                    c_pages.update(self._entity_page_ids.get(mks, set()))
-                    comm_member_pages.update(self._entity_page_ids.get(mks, set()))
-                c_unit_idxs: list[int] = []
-                for pid in sorted(c_pages)[:15]:
-                    c_unit_idxs.extend(self._page_to_unit_idxs.get(pid, ())[:3])
-                c_unit_idxs.sort(key=lambda i: unit_fused_scores[i], reverse=True)
-                picked = 0
-                for ui in c_unit_idxs:
-                    uid_c = str(self.text_units[ui].get("unit_id") or "")
-                    if uid_c and uid_c not in seen_strat:
-                        seen_strat.add(uid_c)
-                        stratified_global_uids.append(uid_c)
-                        referenced_uids.add(uid_c)
-                        unit_fused_scores[ui] = float(unit_fused_scores[ui]) + 0.015
-                        picked += 1
-                    if picked >= 2:
-                        break
-            for pid in sorted(comm_member_pages)[:60]:
-                for u_i in self._page_to_unit_idxs.get(pid, ())[:2]:
-                    unit_fused_scores[u_i] = float(unit_fused_scores[u_i]) + 0.008
+        if is_global_q:
+            # Scoped Multi-Page Global Retrieval: khi câu hỏi global nhắc tới một cây trồng/họ thực vật cụ thể,
+            # duyệt 1-2 hop con cháu (CayTrong -> GiongCay, PhanLoaiSinhHoc -> CayTrong -> GiongCay) và chọn đại diện từng trang.
+            scope_roots: set[str] = set()
+            quoted_norms = {norm_vi_key(qa or qb) for qa, qb in _QUOTED_ENTITY_RE.findall(norm_q) if (qa or qb).strip()}
+            for ent in linked:
+                lbl_e = ent.get("sub_label") or ""
+                if lbl_e in {"CayTrong", "PhanLoaiSinhHoc", "GiongCay"}:
+                    ent_n = norm_vi_key(ent.get("ten") or "")
+                    if quoted_norms:
+                        names_n = {ent_n} | {norm_vi_key(a) for a in ent.get("aliases") or []}
+                        if not (names_n & quoted_norms):
+                            continue
+                    scope_roots.add(ent["entity_key"])
+                    # Include same-name CayTrong/GiongCay siblings (e.g. "chuối", "khoai tây")
+                    for other in self.entities:
+                        if other.get("sub_label") in {"CayTrong", "GiongCay"} and norm_vi_key(other.get("ten") or "") == ent_n:
+                            scope_roots.add(other["entity_key"])
+            if quoted_norms and not scope_roots:
+                for other in self.entities:
+                    if other.get("sub_label") in {"CayTrong", "PhanLoaiSinhHoc", "GiongCay"}:
+                        names_n = {norm_vi_key(other.get("ten") or "")} | {norm_vi_key(a) for a in other.get("aliases") or []}
+                        if names_n & quoted_norms:
+                            scope_roots.add(other["entity_key"])
+
+            scope_pages: set[int] = set()
+            if scope_roots:
+                frontier = set(scope_roots)
+                visited_scope = set(scope_roots)
+                for _depth in range(2):
+                    nxt_f: set[str] = set()
+                    for node_k in frontier:
+                        for ch_k in self._children_by_key.get(node_k, ()):
+                            if ch_k not in visited_scope:
+                                visited_scope.add(ch_k)
+                                nxt_f.add(ch_k)
+                    frontier = nxt_f
+                # Include child/descendant title & entity pages first; keep root pages too
+                child_pages: set[int] = set()
+                root_pages: set[int] = set()
+                for sk_e in visited_scope:
+                    ep_s = self._title_page_ids.get(sk_e, set()) | self._entity_page_ids.get(sk_e, set())
+                    if sk_e in scope_roots:
+                        root_pages.update(ep_s)
+                    else:
+                        child_pages.update(ep_s)
+                # Prefer dedicated pages (title matches or child entity pages) over unrelated cross-mention pages
+                title_child_pages: set[int] = set()
+                for sk_e in visited_scope:
+                    if sk_e not in scope_roots:
+                        title_child_pages.update(self._title_page_ids.get(sk_e, set()))
+                scope_pages = (title_child_pages | child_pages | root_pages)
+                page_best_units: list[tuple[int, float, str]] = []
+                for pid in scope_pages:
+                    u_idxs = self._page_to_unit_idxs.get(pid, ())
+                    if not u_idxs:
+                        continue
+                    best_ui = max(u_idxs, key=lambda idx_u: unit_fused_scores[idx_u])
+                    uid_b = str(self.text_units[best_ui].get("unit_id") or "")
+                    if uid_b:
+                        tier = 2 if pid in title_child_pages else (1 if pid in child_pages else 0)
+                        page_best_units.append((tier, float(unit_fused_scores[best_ui]), uid_b))
+                page_best_units.sort(key=lambda t: (t[0], t[1]), reverse=True)
+                for _tier, _sc_u, uid_b in page_best_units[:k_limit]:
+                    stratified_global_uids.append(uid_b)
+                    referenced_uids.add(uid_b)
+
+            if self.communities:
+                q_tok_set = set(re.findall(r"[a-z0-9]+", fold_vi_ascii(norm_q)))
+                comm_scored: list[tuple[float, dict[str, Any]]] = []
+                comm_dense = (self._comm_emb_mat @ q_vec) if (q_vec is not None and self._comm_emb_mat is not None) else None
+                for c in self.communities:
+                    c_txt = f"{c.get('tieu_de', '')} {c.get('tom_tat', '')}"
+                    c_toks = set(re.findall(r"[a-z0-9]+", fold_vi_ascii(c_txt)))
+                    lex_ov = len(q_tok_set & c_toks) / max(1, len(q_tok_set))
+                    d_sc = 0.0
+                    ck = str(c.get("community_key") or "")
+                    if comm_dense is not None and ck in self._comm_emb_row_by_key:
+                        d_sc = float(comm_dense[self._comm_emb_row_by_key[ck]])
+                    comm_scored.append((0.6 * d_sc + 0.4 * lex_ov, c))
+                comm_scored.sort(key=lambda pair: pair[0], reverse=True)
+                selected_communities = [c for _sc, c in comm_scored[: max(12, k_limit)]]
+                if not stratified_global_uids:
+                    # DRIFT-Lite Stratified MMR fallback when no crop/taxon scope is present
+                    seen_strat: set[str] = set()
+                    for c in selected_communities:
+                        c_pages: set[int] = set()
+                        for mk in c.get("member_keys") or []:
+                            mks = str(mk)
+                            c_pages.update(self._entity_page_ids.get(mks, set()))
+                            comm_member_pages.update(self._entity_page_ids.get(mks, set()))
+                        c_unit_idxs: list[int] = []
+                        for pid in sorted(c_pages)[:15]:
+                            c_unit_idxs.extend(self._page_to_unit_idxs.get(pid, ())[:3])
+                        c_unit_idxs.sort(key=lambda i: unit_fused_scores[i], reverse=True)
+                        picked = 0
+                        for ui in c_unit_idxs:
+                            uid_c = str(self.text_units[ui].get("unit_id") or "")
+                            if uid_c and uid_c not in seen_strat:
+                                seen_strat.add(uid_c)
+                                stratified_global_uids.append(uid_c)
+                                referenced_uids.add(uid_c)
+                                unit_fused_scores[ui] = float(unit_fused_scores[ui]) + 0.015
+                                picked += 1
+                            if picked >= 2:
+                                break
+                    for pid in sorted(comm_member_pages)[:60]:
+                        for u_i in self._page_to_unit_idxs.get(pid, ())[:2]:
+                            unit_fused_scores[u_i] = float(unit_fused_scores[u_i]) + 0.008
 
         unit_order = sorted(range(len(self.text_units)), key=lambda i: unit_fused_scores[i], reverse=True)
         excerpt_pool: list[dict[str, Any]] = []
@@ -1493,10 +1734,10 @@ class UnifiedRetrievalEngine:
                     break
             reranked_excerpts = merged_ex
         elif is_global_q and stratified_global_uids:
-            # Ensure global top_k retains diverse stratified community representatives
+            # Ensure global top_k retains diverse stratified scoped/community representatives
             merged_g: list[dict[str, Any]] = []
             seen_g: set[str] = set()
-            for uid_s in stratified_global_uids[: max(3, k_limit // 2)]:
+            for uid_s in stratified_global_uids[:k_limit]:
                 if uid_s in self.unit_by_id and uid_s not in seen_g:
                     seen_g.add(uid_s)
                     merged_g.append(dict(self.unit_by_id[uid_s]))
@@ -1545,8 +1786,15 @@ class UnifiedRetrievalEngine:
 
         composed_context = "\n\n".join(context_sections)
 
-        # 8. Banned warnings & deterministic answer
+        # 8. Banned warnings & deterministic answer (always include direct query banned-BVTV warning!)
         banned_warnings = self._collect_banned_warnings(clean_facts)
+        if query_banned:
+            direct_warn = format_banned_bvtv_warning({
+                "regulatory_status": "banned_or_withdrawn_vn",
+                "banned_materials": query_banned,
+            })
+            if direct_warn and not any(base in w.lower() for w in banned_warnings for base in query_banned_bases) or direct_warn and direct_warn not in banned_warnings:
+                banned_warnings = [direct_warn, *banned_warnings]
         answer_parts: list[str] = []
         for f in clean_facts:
             s = str(f.get("summary") or "").strip()
@@ -1558,7 +1806,10 @@ class UnifiedRetrievalEngine:
                 d_name = self.entity_by_key.get(r["dst_key"], {}).get("ten", r["dst_key"])
                 answer_parts.append(f"{s_name} {r['rel_type']} {d_name}.")
         answer_body = " ".join(answer_parts).strip()
-        answer = " ".join([p for p in [answer_body, *banned_warnings] if p]).strip()
+        if query_banned:
+            answer = " ".join([p for p in [*banned_warnings, answer_body] if p]).strip()
+        else:
+            answer = " ".join([p for p in [answer_body, *banned_warnings] if p]).strip()
 
         # 9. UI Graph Subgraph (Primary Hub = 100%, Spurious Edge = 0%)
         graph = self._build_ui_subgraph(primary_key, linked, clean_facts, selected_rels, ppr_scores)

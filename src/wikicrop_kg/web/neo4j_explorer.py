@@ -1267,3 +1267,62 @@ class Neo4jExplorer:
             if len(excerpts) >= limit:
                 break
         return excerpts
+
+    def get_banned_material_facts(
+        self,
+        banned_names: list[str],
+        *,
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        """Truy vấn trực tiếp các dữ kiện `DuKienNongHoc` bị cấm/rút khỏi danh mục VN khớp hoạt chất nêu trong câu hỏi."""
+        if self.driver is None or not banned_names:
+            return []
+        bases = sorted({
+            re.sub(r"\s*\(.*?\)\s*", "", str(b or "")).strip().lower()
+            for b in banned_names
+            if str(b or "").strip()
+        })
+        bases = [b for b in bases if len(b) >= 3]
+        if not bases:
+            return []
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    """
+                    MATCH (f:DuKienNongHoc)
+                    WHERE f.regulatory_status = 'banned_or_withdrawn_vn'
+                      AND coalesce(f.source_quarantined, false) = false
+                      AND any(
+                        m IN coalesce(f.banned_materials, [])
+                        WHERE any(b IN $bases WHERE toLower(m) CONTAINS b)
+                      )
+                    OPTIONAL MATCH (f)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    OPTIONAL MATCH (f)-[:DAC_TRI_CHO]->(sb:SauBenh)
+                    RETURN f.fact_id AS fact_id,
+                           coalesce(f.fact_type, [lbl IN labels(f) WHERE lbl <> 'DuKienNongHoc'][0], 'HuongDanDacTri') AS fact_type,
+                           coalesce(f.subject_name, '') AS subject_name,
+                           coalesce(f.subject_key, '') AS subject_key,
+                           coalesce(f.summary, '') AS summary,
+                           coalesce(f.dosage_text, '') AS dosage_text,
+                           coalesce(f.timing_text, '') AS timing_text,
+                           coalesce(f.materials, []) AS materials,
+                           collect(DISTINCT sb.ten) AS target_pests,
+                           coalesce(f.regulatory_status, 'banned_or_withdrawn_vn') AS regulatory_status,
+                           coalesce(f.banned_materials, []) AS banned_materials,
+                           collect(DISTINCT {
+                             unit_id: u.unit_id,
+                             page_title: doc.title,
+                             quote: ev.quote
+                           }) AS evidence
+                    LIMIT $limit
+                    """,
+                    bases=bases,
+                    limit=max(1, min(int(limit), 20)),
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+        cleaned: list[dict[str, Any]] = []
+        for r in rows:
+            ev = [e for e in (r.get("evidence") or []) if isinstance(e, dict) and e.get("unit_id")]
+            cleaned.append({**r, "evidence": ev})
+        return cleaned

@@ -34,13 +34,16 @@ from wikicrop_kg.local_ai import (
 )
 from wikicrop_kg.local_ai.planner import build_entity_accent_map
 from wikicrop_kg.local_ai.rewriter import ShortSummaryPolisher
-from wikicrop_kg.verify.pesticide_safety_gate import format_banned_bvtv_warning
+from wikicrop_kg.verify.pesticide_safety_gate import (
+    detect_banned_bvtv_materials,
+    format_banned_bvtv_warning,
+)
 from wikicrop_kg.web.answer_formatter import (
     _TAXONOMY_ONLY_HINTS,
     detect_variety_recommendation_traits,
     filter_excerpts_by_plant_scope,
     format_web_answer,
-    split_answer_points,  # noqa: F401
+    split_answer_points,
 )
 from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer, format_fact_summary
 
@@ -169,9 +172,8 @@ def _surface_match_in_query(
         ):
             continue
         hay = q_masked if is_single else q_norm
-        if re.search(rf"(?<!\w){re.escape(sf_n)}(?!\w)", hay):
-            if len(sf_n) > len(best_surf):
-                best_surf = sf_n
+        if re.search(rf"(?<!\w){re.escape(sf_n)}(?!\w)", hay) and len(sf_n) > len(best_surf):
+            best_surf = sf_n
     return best_surf
 
 
@@ -753,7 +755,6 @@ def create_app(
         focus_var_keys = {str(e["entity_key"]) for e in focus_info["exact_vars"]}
         focus_mat_keys = {str(e["entity_key"]) for e in focus_info["exact_mats"]}
         focus_pest_keys = {str(e["entity_key"]) for e in focus_info["exact_pests"]}
-        focus_crop_keys_s = {str(e["entity_key"]) for e in focus_info["exact_crops"]}
         primary_focus_keys: set[str] = focus_info["primary_focus_keys"]
         primary_entity_key: str = focus_info["primary_entity_key"]
         is_comparison_q: bool = focus_info["is_comparison_q"]
@@ -1079,15 +1080,85 @@ def create_app(
             if rec_formatted_facts:
                 formatted_facts = rec_formatted_facts
 
-        excerpt_facts = (
-            [*mat_fact_proxies, *safe_facts]
-            if mat_fact_proxies
-            else (prioritized_rec_ev_facts if rec_mode_active and prioritized_rec_ev_facts else safe_facts)
+        # Xử lý trực tiếp hoạt chất BVTV thuộc danh mục cấm VN (vd "hoat chat paraquat co bi cam o viet nam khong")
+        query_banned = detect_banned_bvtv_materials(summary=effective_query) or detect_banned_bvtv_materials(summary=req.query)
+        banned_legal_q = bool(
+            query_banned
+            and (
+                (not plant_keys and not focus_pest_keys)
+                or re.search(r"\b(?:cấm|cam|rút\s+khỏi|rut\s+khoi|lưu\s+hành|luu\s+hanh|được\s+phép|duoc\s+phep)\b", qn)
+            )
         )
-        excerpt_units = [] if (mat_fact_proxies or (rec_mode_active and prioritized_rec_ev_facts)) else safe_units
+        direct_banned_facts: list[dict[str, Any]] = []
+        if query_banned and hasattr(exp, "get_banned_material_facts"):
+            direct_banned_facts = _call_with_neo4j_retry(lambda: exp.get_banned_material_facts(query_banned, limit=8))
+        if query_banned and direct_banned_facts:
+            existing_fids = {str(f.get("fact_id") or "") for f in safe_facts}
+            new_banned = [bf for bf in direct_banned_facts if str(bf.get("fact_id") or "") not in existing_fids]
+            if banned_legal_q:
+                query_banned_bases = {
+                    re.sub(r"\s*\(.*?\)\s*", "", b).strip().lower()
+                    for b in query_banned
+                    if b.strip()
+                }
+                already_matching = [
+                    f for f in safe_facts
+                    if f.get("regulatory_status") == "banned_or_withdrawn_vn"
+                    and any(
+                        base in " ".join(str(m).lower() for m in (f.get("banned_materials") or []))
+                        for base in query_banned_bases
+                    )
+                ]
+                safe_facts = [*already_matching, *new_banned]
+            else:
+                safe_facts = [*new_banned, *safe_facts]
+            formatted_facts = []
+            for f in safe_facts:
+                fmt = format_fact_summary(f)
+                if not fmt:
+                    continue
+                formatted_facts.append(
+                    {
+                        "fact_id": f.get("fact_id"),
+                        "fact_type": f.get("fact_type"),
+                        "subject_name": f.get("subject_name") or "",
+                        "regulatory_status": f.get("regulatory_status", "standard"),
+                        "banned_materials": f.get("banned_materials") or [],
+                        "formatted": fmt,
+                        "evidence": f.get("evidence") or [],
+                    }
+                )
+        direct_banned_warns: list[str] = []
+        if query_banned:
+            matched_labels: list[str] = list(query_banned)
+            for f in safe_facts:
+                for bm in f.get("banned_materials") or []:
+                    bm_s = str(bm or "").strip()
+                    if bm_s and bm_s not in matched_labels and any(
+                        re.sub(r"\s*\(.*?\)\s*", "", qb).strip().lower() in bm_s.lower()
+                        for qb in query_banned
+                    ):
+                        matched_labels.append(bm_s)
+            direct_warn = format_banned_bvtv_warning({
+                "regulatory_status": "banned_or_withdrawn_vn",
+                "banned_materials": matched_labels,
+            })
+            if direct_warn:
+                direct_banned_warns.append(direct_warn)
+
+        excerpt_facts = (
+            safe_facts
+            if (banned_legal_q and direct_banned_facts)
+            else (
+                [*mat_fact_proxies, *safe_facts]
+                if mat_fact_proxies
+                else (prioritized_rec_ev_facts if rec_mode_active and prioritized_rec_ev_facts else safe_facts)
+            )
+        )
+        excerpt_units = [] if ((banned_legal_q and direct_banned_facts) or mat_fact_proxies or (rec_mode_active and prioritized_rec_ev_facts)) else safe_units
         excerpts = _call_with_neo4j_retry(
             lambda: exp.enrich_source_excerpts(
-                citations=[] if (mat_fact_proxies or (rec_mode_active and prioritized_rec_ev_facts)) else (res.get("citations") or []),
+                citations=[] if ((banned_legal_q and direct_banned_facts) or mat_fact_proxies or (rec_mode_active and prioritized_rec_ev_facts)) else (res.get("citations") or []),
                 facts=excerpt_facts,
                 text_units=excerpt_units,
                 max_excerpts=max_excerpts,
@@ -1106,9 +1177,9 @@ def create_app(
             )
         excerpts = filter_excerpts_by_plant_scope(effective_query, excerpts, entities, relationships)
 
-        # Lọc bỏ dòng thông số/dữ kiện lạc đề trong bảng `key_specs` bằng AI Local (High-Recall)
+        # Lọc bỏ dòng thông số/dữ kiện lạc đề trong bảng `key_specs` bằng AI Local (chỉ chạy khi > 4 dòng để giảm độ trễ CPU)
         filtered_key_specs = list(formatted_web["key_specs"])
-        if ga_ctx is None and use_ai and len(filtered_key_specs) >= 2 and slm_rewriter.backend is not None and slm_rewriter.backend.is_available():
+        if ga_ctx is None and use_ai and len(filtered_key_specs) > 4 and slm_rewriter.backend is not None and slm_rewriter.backend.is_available():
             spec_clauses = [
                 f"{sp.get('subject', '')}: {sp.get('label', '')} {sp.get('value', '')}".strip()
                 for sp in filtered_key_specs
@@ -1119,30 +1190,118 @@ def create_app(
                 if kept_idxs:
                     filtered_key_specs = [sp for idx, sp in enumerate(filtered_key_specs) if idx in kept_idxs]
 
-        # Biên tập lại `summary_paragraphs` bằng AI Local (nếu có), bảo toàn 100% số liệu/đơn vị/cảnh báo BVTV cấm
+        # Khử ký tự `|` thô và loại câu lạc giống khác (vd ST24 khi chỉ hỏi ST25) trước khi biên tập
+        banned_warns = list(dict.fromkeys([*direct_banned_warns, *(w for f in safe_facts if (w := format_banned_bvtv_warning(f)))]))
+        det_summary: list[str] = []
+        if banned_legal_q and query_banned:
+            banned_intro = (
+                f"Có — {', '.join(query_banned)} nằm trong danh mục thuốc BVTV đã bị cấm hoặc rút khỏi lưu hành tại Việt Nam."
+            )
+            det_summary.append(banned_intro)
+            for bf in safe_facts[:4]:
+                bf_fmt = format_fact_summary(bf)
+                # Tách bỏ phần cảnh báo pháp lý lặp lại trong từng dòng (đã gắn 1 lần ở banned_warns)
+                bf_fmt = re.sub(r"\s*\[Cảnh báo pháp lý:.*?\]\s*", " ", bf_fmt).strip()
+                bf_fmt = re.sub(r"^([^:]+?)\s+phòng\s+trừ\s+\1\s+bằng\s+", r"\1: ", bf_fmt, flags=re.IGNORECASE)
+                if bf_fmt and bf_fmt not in det_summary:
+                    det_summary.append(bf_fmt)
+        else:
+            raw_sum_pts: list[str] = []
+            for p_raw in formatted_web["summary_paragraphs"]:
+                if " | " in str(p_raw or ""):
+                    raw_sum_pts.extend(split_answer_points(str(p_raw)))
+                elif str(p_raw or "").strip():
+                    raw_sum_pts.append(str(p_raw).strip())
+            if len(focus_var_keys) == 1 and not is_comparison_q:
+                target_var_ent = focus_info["exact_vars"][0]
+                target_var_codes = {
+                    c.lower()
+                    for c in re.findall(r"\b[A-Za-z]{1,6}[-.]?\d{1,5}[A-Za-z0-9]*\b", str(target_var_ent.get("ten") or ""))
+                }
+                if target_var_codes:
+                    target_prefixes = {re.sub(r"\d.*$", "", c) for c in target_var_codes if re.sub(r"\d.*$", "", c)}
+                    cleaned_pts: list[str] = []
+                    for pt in raw_sum_pts:
+                        pt_codes = {c.lower() for c in re.findall(r"\b[A-Za-z]{1,6}[-.]?\d{1,5}[A-Za-z0-9]*\b", pt)}
+                        has_target = bool(pt_codes & target_var_codes)
+                        has_sibling = any(
+                            pc not in target_var_codes and re.sub(r"\d.*$", "", pc) in target_prefixes
+                            for pc in pt_codes
+                        )
+                        if has_sibling and not has_target:
+                            continue
+                        if has_sibling and has_target:
+                            sub_sents = [
+                                s.strip()
+                                for s in re.split(r"(?<=[.!?])\s+", pt)
+                                if s.strip()
+                            ]
+                            kept_sub = [
+                                s for s in sub_sents
+                                if not any(
+                                    pc not in target_var_codes and re.sub(r"\d.*$", "", pc) in target_prefixes
+                                    for pc in (c.lower() for c in re.findall(r"\b[A-Za-z]{1,6}[-.]?\d{1,5}[A-Za-z0-9]*\b", s))
+                                )
+                                or any(tc in s.lower() for tc in target_var_codes)
+                            ]
+                            if kept_sub:
+                                cleaned_pts.append(" ".join(kept_sub))
+                            continue
+                        cleaned_pts.append(pt)
+                    det_summary = cleaned_pts or raw_sum_pts
+                else:
+                    det_summary = raw_sum_pts
+            else:
+                det_summary = raw_sum_pts
+
+        # Biên tập lại `summary_paragraphs` bằng `ShortSummaryPolisher` (Phương án B), bảo toàn 100% số liệu/đơn vị/cảnh báo BVTV cấm
         # Không cho SLM viết lại phản hồi Global Analytics (bảo toàn hợp đồng Epistemic Honesty / Rank-Certificate)
-        banned_warns = list(dict.fromkeys(w for f in safe_facts if (w := format_banned_bvtv_warning(f))))
-        det_summary = list(formatted_web["summary_paragraphs"])
-        final_summary = det_summary
+        slm_polisher: ShortSummaryPolisher = getattr(app.state, "local_polisher", ShortSummaryPolisher(None))
+        final_summary = list(det_summary)
+        if direct_banned_warns and not any(dw in " ".join(final_summary) for dw in direct_banned_warns):
+            final_summary = [*direct_banned_warns, *final_summary]
         rw_used = False
         rw_accepted = False
         rw_reason = planner_fallback_reason
-        if ga_ctx is None and use_ai and det_summary and slm_rewriter.backend is not None and slm_rewriter.backend.is_available():
-            locked_prose = " ".join(det_summary)
+        if ga_ctx is None and use_ai and det_summary and slm_polisher.backend is not None and slm_polisher.backend.is_available():
             req_ents = [str(e.get("ten") or "") for e in entities if e.get("ten")][:4]
-            rw = slm_rewriter.rewrite(
-                locked_prose,
-                query=effective_query,
+            polish_bullets: list[str] = []
+            for p_txt in det_summary:
+                for s_pt in re.split(r"(?<=[.!?])\s+|\s*\|\s*", str(p_txt or "")):
+                    sc = s_pt.strip().rstrip(".")
+                    if sc and sc not in polish_bullets:
+                        polish_bullets.append(sc)
+            pol = slm_polisher.polish(
+                effective_query,
+                polish_bullets,
+                banned_warnings=banned_warns,
                 required_entities=req_ents,
-                extra_warnings=banned_warns,
-                separator="\n",
-                select_relevant=False,
             )
-            rw_used = rw.used_slm
-            rw_accepted = rw.accepted
-            rw_reason = rw.fallback_reason or planner_fallback_reason
-            if rw.accepted and rw.text:
-                final_summary = [rw.text]
+            rw_used = pol.used_slm
+            rw_accepted = pol.accepted
+            rw_reason = pol.fallback_reason or planner_fallback_reason
+            if pol.accepted and pol.text:
+                final_summary = [pol.text]
+            elif pol.fallback_reason == "source_too_long" and slm_rewriter.backend is not None and slm_rewriter.backend.is_available():
+                rw = slm_rewriter.rewrite(
+                    " ".join(det_summary),
+                    query=effective_query,
+                    required_entities=req_ents,
+                    extra_warnings=banned_warns,
+                    separator="\n",
+                    select_relevant=False,
+                )
+                rw_used = rw.used_slm
+                rw_accepted = rw.accepted
+                rw_reason = rw.fallback_reason or planner_fallback_reason
+                if rw.accepted and rw.text:
+                    final_summary = [rw.text]
+
+        final_answer_text = answer_text
+        if banned_legal_q and final_summary:
+            final_answer_text = " ".join(final_summary)
+        elif direct_banned_warns and not any(dw in final_answer_text for dw in direct_banned_warns):
+            final_answer_text = " ".join([*direct_banned_warns, final_answer_text]).strip()
 
         return {
             "query": req.query,
@@ -1154,7 +1313,7 @@ def create_app(
             "slm_used": planner_used_slm or rw_used,
             "slm_accepted": rw_accepted,
             "slm_fallback_reason": rw_reason,
-            "answer": answer_text,
+            "answer": final_answer_text,
             "summary_paragraphs": final_summary,
             "key_specs": filtered_key_specs,
             "answer_points": formatted_web["answer_points"],

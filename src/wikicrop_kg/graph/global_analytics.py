@@ -8,7 +8,6 @@ Hỗ trợ song song 2 backend (LocalGraphRAGIndex JSONL & Neo4j 5 live Cypher) 
 from __future__ import annotations
 
 import re
-from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -335,15 +334,12 @@ def _build_pest_disease_response(
     if sub_f == "disease_only":
         filtered = [c for c in candidates if c["kind"] == "disease"]
         target_noun = "bệnh hại"
-        target_noun_cap = "Bệnh hại"
     elif sub_f == "pest_only":
         filtered = [c for c in candidates if c["kind"] == "pest"]
         target_noun = "sâu hại / côn trùng"
-        target_noun_cap = "Sâu hại / côn trùng"
     else:
         filtered = [c for c in candidates if c["kind"] in {"disease", "pest"}] or candidates
         target_noun = "sâu bệnh hại"
-        target_noun_cap = "Sâu bệnh hại"
 
     if not filtered:
         return {
@@ -493,8 +489,7 @@ def _build_pest_disease_response(
             "match_score": round(float(it["display_score"]), 3),
             "exact_match": True,
         })
-        for hr in (it.get("sample_rels") or [])[:2]:
-            rels_out.append(hr)
+        rels_out.extend((it.get("sample_rels") or [])[:2])
         for qobj in [*(it.get("severity_quotes") or []), *(it.get("evidence_quotes") or [])]:
             uid = str(qobj.get("unit_id") or "").strip()
             if not uid:

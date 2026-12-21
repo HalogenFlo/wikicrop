@@ -306,3 +306,84 @@ def test_v61_parent_scoped_er_merges_prefixes_and_unique_codes_zero_ctcr() -> No
     assert res["ctcr"] == 0.0
     assert res["pcr_facts"] == 1.0
     assert res["pcr_rels"] == 1.0
+
+
+def test_v62_hyphen_and_crop_prefix_omitted_variety_er_zero_ctcr() -> None:
+    from wikicrop_kg.canonicalize.edc_v60 import can_merge_entities_v60, canonicalize_bundle_v60
+
+    # Hyphen-normalized exact variety matches
+    assert can_merge_entities_v60(
+        {"sub_label": "GiongCay", "ten": "KPS-2", "aliases": []},
+        {"sub_label": "GiongCay", "ten": "KPS2", "aliases": []},
+    ) is True
+    assert can_merge_entities_v60(
+        {"sub_label": "GiongCay", "ten": "Điều Ab05-08", "aliases": []},
+        {"sub_label": "GiongCay", "ten": "Giống điều AB0508", "aliases": []},
+    ) is True
+
+    entities = [
+        {"entity_key": "caytrong:lua", "sub_label": "CayTrong", "ten": "Lúa", "aliases": []},
+        {"entity_key": "caytrong:ngo", "sub_label": "CayTrong", "ten": "Ngô", "aliases": []},
+        {"entity_key": "caytrong:dieu", "sub_label": "CayTrong", "ten": "Điều", "aliases": []},
+        {"entity_key": "caytrong:lac", "sub_label": "CayTrong", "ten": "Lạc", "aliases": []},
+        {"entity_key": "caytrong:bong_vai", "sub_label": "CayTrong", "ten": "Bông vải", "aliases": []},
+        # 6 duplicate pairs that should merge cleanly
+        {"entity_key": "giongcay:kps_2", "sub_label": "GiongCay", "ten": "KPS-2", "aliases": []},
+        {"entity_key": "giongcay:kps2", "sub_label": "GiongCay", "ten": "KPS2", "aliases": []},
+        {"entity_key": "giongcay:dieu_ab05_08", "sub_label": "GiongCay", "ten": "Điều Ab05-08", "aliases": []},
+        {"entity_key": "giongcay:giong_dieu_ab0508", "sub_label": "GiongCay", "ten": "Giống điều AB0508", "aliases": []},
+        {"entity_key": "giongcay:lua_japonica_ds1", "sub_label": "GiongCay", "ten": "Lúa Japonica DS1", "aliases": []},
+        {"entity_key": "giongcay:japonica_ds1", "sub_label": "GiongCay", "ten": "Japonica DS1", "aliases": []},
+        {"entity_key": "giongcay:lua_nep_ir4625", "sub_label": "GiongCay", "ten": "Lúa nếp IR4625", "aliases": []},
+        {"entity_key": "giongcay:nep_ir4625", "sub_label": "GiongCay", "ten": "Nếp IR4625", "aliases": []},
+        {"entity_key": "giongcay:nk67_bt_gt", "sub_label": "GiongCay", "ten": "NK67 BT/GT", "aliases": []},
+        {"entity_key": "giongcay:giong_ngo_nk67_bt_gt", "sub_label": "GiongCay", "ten": "Giống ngô NK67 BT/GT", "aliases": []},
+        {"entity_key": "giongcay:nk7328_bt_gt", "sub_label": "GiongCay", "ten": "NK7328 BT/GT", "aliases": []},
+        {"entity_key": "giongcay:giong_ngo_nk7328_bt_gt", "sub_label": "GiongCay", "ten": "Giống ngô NK7328 BT/GT", "aliases": []},
+        # Must remain DISTINCT
+        {"entity_key": "giongcay:lac_l18", "sub_label": "GiongCay", "ten": "Lạc L18", "aliases": []},
+        {"entity_key": "giongcay:l18", "sub_label": "GiongCay", "ten": "L18", "aliases": []},
+        {"entity_key": "giongcay:bong_vai_l18", "sub_label": "GiongCay", "ten": "Bông vải L18", "aliases": []},
+        {"entity_key": "giongcay:ir64", "sub_label": "GiongCay", "ten": "IR64", "aliases": []},
+        {"entity_key": "giongcay:ir64_saltol", "sub_label": "GiongCay", "ten": "IR64 Saltol", "aliases": []},
+        {"entity_key": "giongcay:nk66", "sub_label": "GiongCay", "ten": "NK66", "aliases": []},
+        {"entity_key": "giongcay:nk66_bt", "sub_label": "GiongCay", "ten": "NK66 Bt", "aliases": []},
+        {"entity_key": "giongcay:nk66_gt", "sub_label": "GiongCay", "ten": "NK66 GT", "aliases": []},
+    ]
+    rels = [
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:lua", "dst_key": "giongcay:lua_japonica_ds1", "unit_id": "u:1:0001", "quote": "Lúa Japonica DS1"},
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:lua", "dst_key": "giongcay:lua_nep_ir4625", "unit_id": "u:1:0002", "quote": "Lúa nếp IR4625"},
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:lua", "dst_key": "giongcay:ir64", "unit_id": "u:1:0003", "quote": "IR64"},
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:lua", "dst_key": "giongcay:ir64_saltol", "unit_id": "u:1:0004", "quote": "IR64 Saltol"},
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:ngo", "dst_key": "giongcay:giong_ngo_nk67_bt_gt", "unit_id": "u:2:0001", "quote": "Giống ngô NK67 BT/GT"},
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:ngo", "dst_key": "giongcay:giong_ngo_nk7328_bt_gt", "unit_id": "u:2:0002", "quote": "Giống ngô NK7328 BT/GT"},
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:ngo", "dst_key": "giongcay:nk66_bt", "unit_id": "u:2:0003", "quote": "NK66 Bt"},
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:ngo", "dst_key": "giongcay:nk66_gt", "unit_id": "u:2:0004", "quote": "NK66 GT"},
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:lac", "dst_key": "giongcay:lac_l18", "unit_id": "u:3:0001", "quote": "Lạc L18"},
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:bong_vai", "dst_key": "giongcay:bong_vai_l18", "unit_id": "u:4:0001", "quote": "Bông vải L18"},
+    ]
+    res = canonicalize_bundle_v60(entities=entities, observations=[], relationships=rels)
+    vars_only = [e for e in res["entities"] if e["sub_label"] == "GiongCay"]
+    def _find(sub: str) -> list[dict]:
+        return [e for e in vars_only if sub in e["ten"].lower() or any(sub in a.lower() for a in e.get("aliases") or [])]
+
+    assert len(_find("kps")) == 1
+    assert len(_find("ab05")) == 1
+    assert len(_find("ds1")) == 1
+    assert len(_find("ir4625")) == 1
+    nk67 = _find("nk67")
+    assert len(nk67) == 1
+    assert nk67[0]["ten"] == "Ngô NK67 BT/GT"
+    assert "Giống ngô NK67 BT/GT" in nk67[0]["aliases"]
+    assert "NK67 BT/GT" in nk67[0]["aliases"]
+    nk7328 = _find("nk7328")
+    assert len(nk7328) == 1
+    assert nk7328[0]["ten"] == "Ngô NK7328 BT/GT"
+    assert "Giống ngô NK7328 BT/GT" in nk7328[0]["aliases"]
+
+    # Must stay separate
+    assert len([e for e in vars_only if "l18" in e["ten"].lower()]) == 3
+    assert len([e for e in vars_only if "ir64" in e["ten"].lower()]) == 2
+    assert len([e for e in vars_only if "nk66" in e["ten"].lower()]) == 3
+    assert res["ctcr"] == 0.0
+    assert res["remaining_code_sharing_clusters"] == 3

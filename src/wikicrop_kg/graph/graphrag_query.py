@@ -264,9 +264,8 @@ def _filter_compound_noise_entities(query: str, entities: list[dict[str, Any]]) 
             continue
         is_single = len(ten_n.split()) == 1
         is_risky_lbl = any(lbl in {"DiaDanh", "TacGiaDonVi", "DieuKienMoiTruong", "CongDungSanPham", "TinhTrang"} for lbl in labels)
-        if (is_single or is_risky_lbl) and ten_n and ten_n in q_norm:
-            if not re.search(rf"(?<!\w){re.escape(ten_n)}(?!\w)", q_masked):
-                continue
+        if (is_single or is_risky_lbl) and ten_n and ten_n in q_norm and not re.search(rf"(?<!\w){re.escape(ten_n)}(?!\w)", q_masked):
+            continue
         kept.append(ent)
     return kept
 
@@ -560,10 +559,10 @@ def _expand_local_bridge_context(
         hop1_nodes: list[str] = []
         seen_hop1: set[str] = {ak}
 
-        def _register_node(dst: str, depth: int) -> None:
+        def _register_node(dst: str, depth: int, _ak: str = ak) -> None:
             if not dst or dst == "taxon:plantae" or dst in anchor_key_set:
                 return
-            reach_anchors.setdefault(dst, set()).add(ak)
+            reach_anchors.setdefault(dst, set()).add(_ak)
             prev_d = min_depth.get(dst)
             if prev_d is None or depth < prev_d:
                 min_depth[dst] = depth
@@ -663,8 +662,7 @@ def _expand_local_bridge_context(
 
     scored_bridges: list[tuple[float, str]] = []
     # Chấm điểm toàn bộ nút cầu nối trước khi cắt top (bỏ lát cắt theo bảng chữ cái trước khi chấm điểm)
-    for bk in reach_anchors:
-        rak = reach_anchors[bk]
+    for bk, rak in reach_anchors.items():
         bent = index._entity_by_key.get(bk)
         if not bent:
             continue
@@ -727,9 +725,7 @@ def _expand_local_bridge_context(
         if not ((sk in anchor_key_set or sk in top_bridge_set) and (dk in anchor_key_set or dk in top_bridge_set)):
             continue
         boost = max(bridge_score_map.get(sk, 0.0), bridge_score_map.get(dk, 0.0))
-        if sk in anchor_key_set and dk in top_bridge_set:
-            boost += 0.6
-        elif dk in anchor_key_set and sk in top_bridge_set:
+        if sk in anchor_key_set and dk in top_bridge_set or dk in anchor_key_set and sk in top_bridge_set:
             boost += 0.6
         boost = min(4.8, boost)
         sig = (sk, str(r.get("rel_type") or ""), dk)
@@ -1942,12 +1938,14 @@ class WikiCropGraphRAG:
 
             global_analytics_out: dict[str, Any] | None = None
             global_intent = classify_global_analytical_intent(query)
-            if resolved_mode == "global" or (
-                resolved_mode == "hybrid"
+            if (
+                (resolved_mode == "global" or (
+                    resolved_mode == "hybrid"
+                    and global_intent.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "author_origin_ranking", "quantitative_extrema"}
+                    and not _has_specific_plant_anchor(local_res.get("entities") or [])
+                ))
                 and global_intent.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "author_origin_ranking", "quantitative_extrema"}
-                and not _has_specific_plant_anchor(local_res.get("entities") or [])
             ):
-                if global_intent.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "author_origin_ranking", "quantitative_extrema"}:
                     global_analytics_out = execute_global_analytics_local(
                         self.local_index, global_intent, query, limit=max(10, min(top_k, 15))
                     )
@@ -2197,9 +2195,8 @@ class WikiCropGraphRAG:
                         else:
                             for nm in surfaces:
                                 nm_n = norm_vi_key(nm)
-                                if nm_n and re.search(rf"(?<!\w){re.escape(nm_n)}(?!\w)", q_masked_neo if len(nm_n.split()) == 1 else q_norm_neo):
-                                    if len(nm_n) > len(best_surf):
-                                        best_surf = nm_n
+                                if nm_n and re.search(rf"(?<!\w){re.escape(nm_n)}(?!\w)", q_masked_neo if len(nm_n.split()) == 1 else q_norm_neo) and len(nm_n) > len(best_surf):
+                                    best_surf = nm_n
                         best_f1 = 0.0
                         for nm in surfaces:
                             nm_toks = set(_content_tokens(nm))
@@ -2810,12 +2807,14 @@ class WikiCropGraphRAG:
                 relationships = score_and_sort_relationships(query, dedup_rels, entities, top_k_rels=25)
             global_analytics_neo: dict[str, Any] | None = None
             global_intent_neo = classify_global_analytical_intent(query)
-            if resolved_mode == "global" or (
-                resolved_mode == "hybrid"
+            if (
+                (resolved_mode == "global" or (
+                    resolved_mode == "hybrid"
+                    and global_intent_neo.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "author_origin_ranking", "quantitative_extrema"}
+                    and not _has_specific_plant_anchor(entities)
+                ))
                 and global_intent_neo.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "author_origin_ranking", "quantitative_extrema"}
-                and not _has_specific_plant_anchor(entities)
             ):
-                if global_intent_neo.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "author_origin_ranking", "quantitative_extrema"}:
                     global_analytics_neo = execute_global_analytics_neo4j(
                         self.neo4j_driver,
                         self.neo4j_database,

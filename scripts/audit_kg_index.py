@@ -623,14 +623,15 @@ def audit_index_dir(
                         aliases_norm = {norm_vi_key(a) for a in (e.get("cach_goi") or [])}
                         if aliases_norm & forbid:
                             return False
-        if pid == 382 and any(
-            r.get("rel_type") == "CO_XUAT_XU_TU"
-            and r.get("src_key") == "variety:oi:oi_ruot_do"
-            and r.get("dst_key") == "diadanh:dai_loan"
-            for r in rels
-        ):
-            return False
-        return True
+        return not (
+            pid == 382
+            and any(
+                r.get("rel_type") == "CO_XUAT_XU_TU"
+                and r.get("src_key") == "variety:oi:oi_ruot_do"
+                and r.get("dst_key") == "diadanh:dai_loan"
+                for r in rels
+            )
+        )
 
     unwaived_tier3 = 0
     tier3_total = 0
@@ -701,11 +702,11 @@ def audit_index_dir(
                     a_g = next((g for g in ("sphaerotheca", "alternaria", "cercospora", "ralstonia", "bacillus") if g in a_n), "")
                     if t_g and a_g and t_g != a_g:
                         saubenh_cross_pathogen_aliases.append(f"{e.get('ten')}<-{a_n}")
-        elif lbl == "HoatChatDuongChat":
-            if (ten_n in {"kali", "k2o"} and any(x in aliases_n for x in ("k2o", "kali")) and "k2o" != ten_n) or (
-                ten_n in {"lan", "p2o5"} and any(x in aliases_n for x in ("p2o5", "lan")) and "p2o5" != ten_n
-            ):
-                element_oxide_cross_aliases.append(f"{e.get('ten')}:{aliases_n[:4]}")
+        elif lbl == "HoatChatDuongChat" and (
+            (ten_n in {"kali", "k2o"} and any(x in aliases_n for x in ("k2o", "kali")) and "k2o" != ten_n)
+            or (ten_n in {"lan", "p2o5"} and any(x in aliases_n for x in ("p2o5", "lan")) and "p2o5" != ten_n)
+        ):
+            element_oxide_cross_aliases.append(f"{e.get('ten')}:{aliases_n[:4]}")
     rainfall_cm_errors = sum(
         1
         for f in facts

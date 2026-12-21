@@ -20,6 +20,7 @@ SYSTEM_POLISH_SHORT_SUMMARY = (
     "TUYỆT ĐỐI KHÔNG được sửa đổi, thêm, bớt hay suy diễn bất kỳ nội dung nào:\n"
     "- Giữ nguyên 100% mọi con số, khoảng số, số thập phân (vd 6,5 - 7,0), mã giống/mã thuốc và đơn vị (tấn/ha, kg/ha, ‰, %, °C, sào, công...).\n"
     "- Giữ nguyên nghĩa phủ định và phân cực (không, chưa, tránh, nhiễm, kháng, nhạy cảm, chịu được).\n"
+    "- Nối ý tự nhiên, tránh lặp mở đầu câu bằng 'Ngoài ra,' (ưu tiên nối trực tiếp hoặc luân phiên 'Đồng thời,', 'Bên cạnh đó,').\n"
     "- KHÔNG thêm lời mở đầu, KHÔNG đếm số ý (không viết 'có 3 ý chính'), KHÔNG bịa cảnh báo hay nội dung ngoài bằng chứng."
 )
 

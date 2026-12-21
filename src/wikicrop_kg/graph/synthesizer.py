@@ -9,7 +9,13 @@ from typing import Any
 
 from wikicrop_kg.core.json_utils import norm_vi_key, strip_json_fences
 from wikicrop_kg.extract.agy_transport import ExtractorPort
-from wikicrop_kg.graph.graphrag_index import _PHASE_KEYWORDS, _content_tokens, _detect_phase_intents, _plain_vi_tokens, has_taxonomy_query_intent
+from wikicrop_kg.graph.graphrag_index import (
+    _PHASE_KEYWORDS,
+    _content_tokens,
+    _detect_phase_intents,
+    _plain_vi_tokens,
+    has_taxonomy_query_intent,
+)
 from wikicrop_kg.graph.graphrag_query import (
     GraphRAGAnswer,
     _has_global_synthesis_intent,
@@ -983,9 +989,7 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
             ]
             def _is_compound_crop_conflict(txt_c: str) -> bool:
                 tn_c = norm_vi_key(txt_c)
-                if "lúa" in quoted_targets_syn and ("lúa miến" in tn_c or "lúa mì" in tn_c):
-                    return True
-                return False
+                return "lúa" in quoted_targets_syn and ("lúa miến" in tn_c or "lúa mì" in tn_c)
             matching_comms = [
                 it for it in comm_items_sorted
                 if not _is_compound_crop_conflict(it[1])
@@ -1001,9 +1005,7 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                     continue
                 dk_tax = str(r_tax.get("dst_key") or "")
                 b_src_tax = _bucket_for_name(str(r_tax.get("src_name") or ""))
-                if b_src_tax in ordered_entity_buckets and (
-                    dk_tax.startswith("taxon:loai:") or dk_tax.startswith("taxon:ho:")
-                ):
+                if b_src_tax in ordered_entity_buckets and dk_tax.startswith(("taxon:loai:", "taxon:ho:")):
                     r_tax_txt = f"{r_tax.get('src_name', '')} THUOC_PHAN_LOAI {r_tax.get('dst_name', '')}".strip()
                     if _try_append(r_tax_txt, None, cap_limit=MAX_OFFLINE_ANSWER_CHARS):
                         tax_added += 1

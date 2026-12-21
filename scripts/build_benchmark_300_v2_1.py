@@ -375,19 +375,26 @@ def _extract_page_profile(page: dict[str, Any], units: list[dict[str, Any]]) -> 
         lg = str(ib.get("LoaiGiong") or "").strip()
         lg_line = _ib_line("LoaiGiong", lg)
         first_x = re.split(r"[,;/]", xx)[0].strip()
-        if len(first_x) >= 4 and not _is_bad_value(first_x) and first_x.lower() != "việt nam":
-            if lg and len(lg) >= 4 and lg_line and not _is_bad_value(lg):
-                lg_unit = f"{lg}|{re.sub(r'\s*/\s*', ' ', lg)}" if "/" in lg else lg
-                origin_facts.append({
-                    "uid": ib_unit["unit_id"],
-                    "quote": xx_line,
-                    "extra_quote": lg_line,
-                    "units": [first_x, lg_unit],
-                    "inst": "",
-                    "year": "",
-                    "cross": "",
-                    "subtype": "infobox_origin_group",
-                })
+        if (
+            len(first_x) >= 4
+            and not _is_bad_value(first_x)
+            and first_x.lower() != "việt nam"
+            and lg
+            and len(lg) >= 4
+            and lg_line
+            and not _is_bad_value(lg)
+        ):
+            lg_unit = f"{lg}|{re.sub(r'\s*/\s*', ' ', lg)}" if "/" in lg else lg
+            origin_facts.append({
+                "uid": ib_unit["unit_id"],
+                "quote": xx_line,
+                "extra_quote": lg_line,
+                "units": [first_x, lg_unit],
+                "inst": "",
+                "year": "",
+                "cross": "",
+                "subtype": "infobox_origin_group",
+            })
 
     # 2) Taxonomy (Ho, Bo, TenLoai / CacLoai / Chi)
     bo = str(ib.get("Bo") or "").strip()
@@ -1306,16 +1313,24 @@ def build_benchmark_v2_1(
             'Hồ sơ giống "{v}" cho biết {d1} nào, loài cây gốc mang {d2} gì, và tài liệu kỹ thuật canh tác loài cây đó lưu ý {d3} nào?',
         ]
 
-        def _fill_3hop_hb(cat_name: str, cands: list[tuple[int, int, int, tuple[str, str, str, str], tuple[str, str, str, str], tuple[str, str, str, str], str]], eco_tmpls: list[str], target_hb: int) -> None:
+        def _fill_3hop_hb(
+            cat_name: str,
+            cands: list[tuple[int, int, int, tuple[str, str, str, str], tuple[str, str, str, str], tuple[str, str, str, str], str]],
+            eco_tmpls: list[str],
+            target_hb: int,
+            *,
+            _split: str = split,
+            _inst_tmpls: list[str] = hb_tmpls_inst,
+        ) -> None:
             for idx_c, (p1, p2, p3, r1, r2, r3, kind) in enumerate(cands):
-                if len(items_by_split_cat[(split, cat_name)]) >= target_hb:
+                if len(items_by_split_cat[(_split, cat_name)]) >= target_hb:
                     break
-                tmpls = hb_tmpls_inst if kind == "inst" else eco_tmpls
+                tmpls = _inst_tmpls if kind == "inst" else eco_tmpls
                 for shift in range(len(tmpls)):
                     q = tmpls[(idx_c + shift) % len(tmpls)].format(v=_disp_title(p1), d1=r1[3], d2=r2[3], d3=r3[3])
                     gt = f"{profiles[p1]['title']}: {r1[1]} | {profiles[p2]['title']}: {r2[1]} | {profiles[p3]['title']}: {r3[1]}"
                     if _try_register(
-                        split=split, cat=cat_name, hop="3-hop",
+                        split=_split, cat=cat_name, hop="3-hop",
                         query=q, gt=gt,
                         req_units=[r1[2], r2[2], r3[2]],
                         quotes_spec=[(p1, r1[0], r1[1]), (p2, r2[0], r2[1]), (p3, r3[0], r3[1])],
@@ -1327,8 +1342,8 @@ def build_benchmark_v2_1(
         target_3a = _SPLIT_CATEGORY_TARGETS[split]["3-hop_vat_tu_hoat_chat_cay_canh_tac"]
         target_3b = _SPLIT_CATEGORY_TARGETS[split]["3-hop_xuat_xu_loai_sau_benh_khang"]
         # Mục tiêu ~75-80% hidden-bridge trên mỗi nhánh 3-hop (tối thiểu >= 60%)
-        _fill_3hop_hb("3-hop_vat_tu_hoat_chat_cay_canh_tac", hb_candidates_3a, hb_tmpls_eco_3a, int(round(target_3a * 0.80)))
-        _fill_3hop_hb("3-hop_xuat_xu_loai_sau_benh_khang", hb_candidates_3b, hb_tmpls_eco_3b, int(round(target_3b * 0.80)))
+        _fill_3hop_hb("3-hop_vat_tu_hoat_chat_cay_canh_tac", hb_candidates_3a, hb_tmpls_eco_3a, round(target_3a * 0.80))
+        _fill_3hop_hb("3-hop_xuat_xu_loai_sau_benh_khang", hb_candidates_3b, hb_tmpls_eco_3b, round(target_3b * 0.80))
 
         # Bổ sung phần còn lại của 3-hop bằng câu tổng hợp đa hồ sơ với nhãn vai trò khớp 100% (0 lệch slot!)
         clusters_3hop: list[tuple[str, list[int]]] = []

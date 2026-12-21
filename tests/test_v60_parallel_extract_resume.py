@@ -93,8 +93,7 @@ def test_parallel_runner_8_workers_wal_thread_safety(tmp_path: Path) -> None:
             nonlocal active, peak
             with lock:
                 active += 1
-                if active > peak:
-                    peak = active
+                peak = max(peak, active)
             try:
                 time.sleep(0.03)
                 blk = _block_from_prompt(prompt, blocks_by_id)
@@ -326,8 +325,7 @@ def test_parallel_runner_12_workers_step_down_and_critique_round_resume(tmp_path
             nonlocal active, peak, seen_ok
             with lock:
                 active += 1
-                if active > peak:
-                    peak = active
+                peak = max(peak, active)
             try:
                 time.sleep(0.02)
                 blk = _block_from_prompt(prompt, blocks_by_id)

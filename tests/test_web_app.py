@@ -1813,5 +1813,144 @@ def test_dual_superlative_rice_ai_normalization_yield_units_and_chip_filtering()
     assert all("Tưới ngập nông" not in f["formatted"] for f in body["facts"])
 
 
+def test_web_v62_paraquat_banned_lookup_and_st25_short_summary_polisher() -> None:
+    import json as _json
+
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    def _pq_runner(query: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        q = " ".join(query.split())
+        if "regulatory_status = 'banned_or_withdrawn_vn'" in q:
+            return [
+                {
+                    "fact_id": "pg:blk:80:004:2",
+                    "fact_type": "HuongDanDacTri",
+                    "subject_name": "Cỏ dại",
+                    "subject_key": "saubenh:co_dai",
+                    "summary": "Gramoxone 20 SL 2-2,5 lít/ha",
+                    "dosage_text": "2-2,5 lít/ha",
+                    "timing_text": "",
+                    "materials": ["Gramoxone 20 SL"],
+                    "target_pests": ["Cỏ dại"],
+                    "regulatory_status": "banned_or_withdrawn_vn",
+                    "banned_materials": ["Paraquat (Gramoxone)"],
+                    "evidence": [{"unit_id": "u:80:0004", "page_title": "Thuốc cỏ", "quote": "Gramoxone 20 SL 2-2,5 lít/ha"}],
+                }
+            ]
+        if "u.unit_id IN $unit_ids" in q:
+            return [
+                {
+                    "unit_id": "u:80:0004",
+                    "page_id": 80,
+                    "page_title": "Thuốc cỏ",
+                    "section_path": "Phòng trừ cỏ",
+                    "unit_index": 4,
+                    "clean_text": "Gramoxone 20 SL (Paraquat) 2-2,5 lít/ha.",
+                }
+            ]
+        return []
+
+    class _PolisherSLM:
+        def __init__(self) -> None:
+            self.saw_polish_prompt = False
+
+        def is_available(self) -> bool:
+            return True
+
+        def status(self) -> dict[str, Any]:
+            return {"available": True, "model_name": "mock-qwen3-v60"}
+
+        def generate(self, system_prompt: str, user_prompt: str, **_kw: Any) -> tuple[str | None, str, float]:
+            if "NORMALIZE_AND_ROUTE" in system_prompt:
+                return (
+                    _json.dumps({"normalized_query": "Hoạt chất Paraquat có bị cấm ở Việt Nam không?", "mode": "hybrid", "scope_tier": "balanced"}, ensure_ascii=False),
+                    "ok",
+                    10.0,
+                )
+            if "POLISH_SHORT_SUMMARY" in system_prompt:
+                self.saw_polish_prompt = True
+                if "Paraquat" in user_prompt:
+                    return (
+                        "Có — Paraquat nằm trong danh mục thuốc BVTV đã bị cấm hoặc rút khỏi lưu hành tại Việt Nam, trong đó Cỏ dại từng dùng Gramoxone 20 SL liều 2-2,5 lít/ha.",
+                        "ok",
+                        15.0,
+                    )
+                return (
+                    "Lúa ST25 kháng bệnh bạc lá và cần chú ý sâu bệnh hại lá.",
+                    "ok",
+                    15.0,
+                )
+            return None, "skip", 0.0
+
+    # 1. Paraquat direct banned lookup replaces unrelated fungicide fact
+    mock_slm = _PolisherSLM()
+    eng_pq = _FakeEngine(
+        {
+            "mode_used": "hybrid",
+            "answer": "Thuốc trừ nấm dùng cho cây điều.",
+            "citations": [],
+            "entities_used": ["Việt Nam"],
+            "communities_used": [],
+            "refused": False,
+            "context": {
+                "entities": [{"entity_key": "diadanh:viet_nam", "label": "DiaDanh", "ten": "Việt Nam", "cach_goi": []}],
+                "facts": [{"fact_id": "f_noise", "fact_type": "HuongDanDacTri", "subject_name": "Điều", "materials": ["Azoxystrobin"], "target_pests": ["Thán thư"]}],
+                "relationships": [],
+                "text_units": [],
+                "communities": [],
+            },
+        }
+    )
+    app_pq = create_app(engine=eng_pq, explorer=Neo4jExplorer(_FakeDriver(_pq_runner), "99ccf254"), local_ai_backend=mock_slm)
+    resp_pq = TestClient(app_pq).post("/api/ask", json={"query": "hoat chat paraquat co bi cam o viet nam khong"})
+    assert resp_pq.status_code == 200
+    body_pq = resp_pq.json()
+    assert mock_slm.saw_polish_prompt is True
+    assert body_pq["slm_accepted"] is True
+    assert "Paraquat" in body_pq["answer"]
+    assert "cấm" in body_pq["answer"].lower()
+    assert "Điều" not in " ".join(body_pq["summary_paragraphs"])
+
+    # 2. Single-variety ST25 uses ShortSummaryPolisher, strips raw '|', and drops stray ST24 sentence
+    class _St25SLM(_PolisherSLM):
+        def generate(self, system_prompt: str, user_prompt: str, **_kw: Any) -> tuple[str | None, str, float]:
+            if "NORMALIZE_AND_ROUTE" in system_prompt:
+                return (
+                    _json.dumps({"normalized_query": "Các loại bệnh của ST25 cần lưu ý?", "mode": "hybrid", "scope_tier": "balanced"}, ensure_ascii=False),
+                    "ok",
+                    10.0,
+                )
+            return super().generate(system_prompt, user_prompt, **_kw)
+
+    st25_slm = _St25SLM()
+    eng_st25 = _FakeEngine(
+        {
+            "mode_used": "hybrid",
+            "answer": "Lúa ST25 kháng bệnh bạc lá | Lúa ST24 nhiễm bệnh đạo ôn | Lúa ST25 cần chú ý sâu bệnh hại lá",
+            "citations": [],
+            "entities_used": ["Lúa ST25"],
+            "communities_used": [],
+            "refused": False,
+            "context": {
+                "entities": [{"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25", "cach_goi": ["ST25"]}],
+                "facts": [],
+                "relationships": [],
+                "text_units": [],
+                "communities": [],
+            },
+        }
+    )
+    app_st25 = create_app(engine=eng_st25, explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"), local_ai_backend=st25_slm)
+    resp_st25 = TestClient(app_st25).post("/api/ask", json={"query": "các loại bệnh của st25 cần lưu ý"})
+    assert resp_st25.status_code == 200
+    body_st25 = resp_st25.json()
+    joined_st25 = " ".join(body_st25["summary_paragraphs"])
+    assert st25_slm.saw_polish_prompt is True
+    assert "|" not in joined_st25
+    assert "ST24" not in joined_st25
+    assert "ST25" in joined_st25
+
+
 
 

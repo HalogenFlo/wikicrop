@@ -126,7 +126,6 @@ def test_kc1_draft_honesty_guard_alias_matching_and_kappa(tmp_path: Path):
 
 def test_kc1_export_human_review_excel(tmp_path: Path):
     from openpyxl import load_workbook
-
     from scripts.eval_extraction_kc1 import export_kc1_human_review_excel
 
     draft_p = tmp_path / "draft.jsonl"

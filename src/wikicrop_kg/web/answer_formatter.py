@@ -1822,9 +1822,7 @@ def _build_direct_graph_answers(
             is_crop_f = fsubj_n in c_surfs_p
             if not (is_var_f or is_crop_f):
                 continue
-            if is_var_f and not primary_disp:
-                primary_disp = fsubj
-            elif is_crop_f and not v_surfs_p and not primary_disp:
+            if is_var_f and not primary_disp or is_crop_f and not v_surfs_p and not primary_disp:
                 primary_disp = fsubj
             ftype = str(f.get("fact_type") or "")
             if ftype == "QuanSatTinhTrang":
@@ -1852,9 +1850,14 @@ def _build_direct_graph_answers(
             elif ftype == "BuocCanhTac":
                 summ = str(f.get("summary") or "").strip()
                 ph = str(f.get("phase") or "").strip().lower()
-                if summ and (ph in {"phong_tru", "cham_soc"} or any(k in norm_vi_key(summ) for k in ("sâu bệnh", "bệnh hại", "phòng trừ", "phát hiện sâu"))):
-                    if len(monitor_notes) < 2 and summ not in monitor_notes and (is_var_f or not v_surfs_p):
-                        monitor_notes.append(_trim_at_word_boundary(summ, 220))
+                if (
+                    summ
+                    and (ph in {"phong_tru", "cham_soc"} or any(k in norm_vi_key(summ) for k in ("sâu bệnh", "bệnh hại", "phòng trừ", "phát hiện sâu")))
+                    and len(monitor_notes) < 2
+                    and summ not in monitor_notes
+                    and (is_var_f or not v_surfs_p)
+                ):
+                    monitor_notes.append(_trim_at_word_boundary(summ, 220))
 
         # Sắp xếp bệnh lên trước nếu câu hỏi chỉ nhắc "bệnh"
         if "bệnh" in qn and "sâu" not in qn:

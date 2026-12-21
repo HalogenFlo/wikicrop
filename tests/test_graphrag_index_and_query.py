@@ -1944,7 +1944,7 @@ def test_v54_offline_synthesizer_fair_slots_complete_sentences_and_caps():
     huge_text = json.loads(raw_huge)["answer"]
     assert len(huge_text) <= MAX_OFFLINE_ANSWER_CHARS
     assert "không nên chiếm chỗ" not in huge_text
-    assert huge_text.endswith(".") or huge_text.endswith("Long")
+    assert huge_text.endswith((".", "Long"))
 
 
 def test_v54_codex_judge_flags_balanced_blind_audit_and_eval_matrix(tmp_path: Path):
@@ -2024,6 +2024,7 @@ def test_v54_codex_judge_flags_balanced_blind_audit_and_eval_matrix(tmp_path: Pa
 
     # 3) Kiểm tra prepare_codex_judge_batches gắn đúng judge_prompt_truncated & at_offline_char_cap
     from scripts.eval_independent_judge_codex import prepare_codex_judge_batches
+
     from wikicrop_kg.graph.graphrag_index import export_graphrag_index
     from wikicrop_kg.graph.neo4j_loader import GraphBundle
 
@@ -2162,6 +2163,7 @@ def test_v54_bug_a_anchor_noise_filter_and_no_alpha_slice_bridge_pollution(tmp_p
 
 def test_v54_bug_b_taxonomy_4hop_fallback_and_synthesizer_priority(tmp_path: Path):
     from scripts.eval_thesis_benchmark import OfflineEvidenceSynthesizer
+
     from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, export_graphrag_index
     from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
     from wikicrop_kg.graph.neo4j_loader import GraphBundle
@@ -2242,6 +2244,7 @@ def test_v54_bug_b_taxonomy_4hop_fallback_and_synthesizer_priority(tmp_path: Pat
 
 def test_v54_bug_c_guide_pages_cache_and_global_kg_traversal(tmp_path: Path):
     from scripts.eval_thesis_benchmark import OfflineEvidenceSynthesizer
+
     from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, export_graphrag_index
     from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
     from wikicrop_kg.graph.neo4j_loader import GraphBundle
@@ -2429,6 +2432,7 @@ def test_v54_bug_d_grounding_and_botanical_false_premise_rules(tmp_path: Path):
 
 def test_v54_regression_quoted_cultivar_1b_guard_and_synthesizer_intents():
     from scripts.eval_thesis_benchmark import MAX_OFFLINE_ANSWER_CHARS, OfflineEvidenceSynthesizer
+
     from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
 
     cat = {
