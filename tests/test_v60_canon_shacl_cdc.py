@@ -387,3 +387,208 @@ def test_v62_hyphen_and_crop_prefix_omitted_variety_er_zero_ctcr() -> None:
     assert len([e for e in vars_only if "nk66" in e["ten"].lower()]) == 3
     assert res["ctcr"] == 0.0
     assert res["remaining_code_sharing_clusters"] == 3
+
+
+def test_v63_strict_edge_normalization_reanchor_and_shacl_zero_orphan() -> None:
+    from wikicrop_kg.graph.projection_v60 import materialize_binary_edges_v60
+    from wikicrop_kg.verify.shacl_gate import validate_graph_shacl_v60
+
+    entities = [
+        {"entity_key": "crop:buoi", "sub_label": "CayTrong", "ten": "Bưởi", "aliases": []},
+        {"entity_key": "crop:dua_hau", "sub_label": "CayTrong", "ten": "Dưa hấu", "aliases": []},
+        {"entity_key": "pest:rep_sap", "sub_label": "SauBenh", "ten": "Rệp sáp", "aliases": []},
+        {"entity_key": "pest:sau_ha", "sub_label": "SauBenh", "ten": "Sâu hà khoai tây", "aliases": []},
+        {"entity_key": "sym:heo_vang", "sub_label": "TrieuChung", "ten": "Lá héo vàng", "aliases": []},
+        {"entity_key": "sym:nut_trai", "sub_label": "TrieuChung", "ten": "Nứt trái", "aliases": []},
+        {"entity_key": "loc:da_lat", "sub_label": "DiaDanh", "ten": "Đà Lạt", "aliases": []},
+        {"entity_key": "env:khi_hau_nong", "sub_label": "DieuKienMoiTruong", "ten": "khí hậu nóng", "aliases": []},
+    ]
+    existing_edges = [
+        {
+            "rel_type": "THICH_NGHI_TAI",
+            "src_key": "pest:sau_ha",
+            "dst_key": "loc:da_lat",
+            "src_label": "SauBenh",
+            "dst_label": "DiaDanh",
+            "quote": "Sâu hà khoai tây đã có ở Đà Lạt.",
+            "char_start": 0,
+            "char_end": 31,
+            "unit_id": "u:1:0001",
+        },
+        {
+            "rel_type": "CO_NGUON_GOC_TU",
+            "src_key": "crop:dua_hau",
+            "dst_key": "env:khi_hau_nong",
+            "src_label": "CayTrong",
+            "dst_label": "DieuKienMoiTruong",
+            "quote": "Dưa hấu có nguồn gốc vùng khí hậu nóng",
+            "char_start": 0,
+            "char_end": 38,
+            "unit_id": "u:2:0001",
+        },
+        {
+            "rel_type": "CO_TRIEU_CHUNG",
+            "src_key": "crop:buoi",
+            "dst_key": "sym:heo_vang",
+            "src_label": "CayTrong",
+            "dst_label": "TrieuChung",
+            "quote": "Rệp sáp sống và hút nhựa làm lá héo vàng.",
+            "char_start": 0,
+            "char_end": 41,
+            "unit_id": "u:3:0001",
+        },
+        {
+            "rel_type": "CO_TRIEU_CHUNG",
+            "src_key": "crop:buoi",
+            "dst_key": "sym:nut_trai",
+            "src_label": "CayTrong",
+            "dst_label": "TrieuChung",
+            "quote": "Mưa dầm kéo dài gây hiện tượng nứt trái do thiếu canxi.",
+            "char_start": 0,
+            "char_end": 55,
+            "unit_id": "u:3:0002",
+        },
+    ]
+
+    norm_rels = materialize_binary_edges_v60(facts=[], existing_edges=existing_edges, entities=entities)
+    sigs = {(r["rel_type"], r["src_key"], r["dst_key"]) for r in norm_rels}
+    assert ("PHAT_SINH_TAI", "pest:sau_ha", "loc:da_lat") in sigs
+    assert ("THICH_HOP_VOI", "crop:dua_hau", "env:khi_hau_nong") in sigs
+    assert ("CO_TRIEU_CHUNG", "pest:rep_sap", "sym:heo_vang") in sigs
+    # Abiotic disorder with no SauBenh in quote must be dropped (never fabricate a pest!)
+    assert all(r["dst_key"] != "sym:nut_trai" for r in norm_rels)
+    assert not any(r["rel_type"] == "THICH_NGHI_TAI" and r["src_label"] == "SauBenh" for r in norm_rels)
+
+    # SHACL must catch orphan entities (crop:buoi and sym:nut_trai now have zero references)
+    shacl = validate_graph_shacl_v60(entities=entities, facts=[], relationships=norm_rels, communities=[])
+    assert shacl["passed"] is False
+    orphan_targets = {v["target"] for v in shacl["violations"] if v["code"] == "ORPHAN_ENTITY"}
+    assert "crop:buoi" in orphan_targets
+    assert "sym:nut_trai" in orphan_targets
+
+    # Passing only referenced entities passes SHACL cleanly with 0 violations
+    referenced = {r["src_key"] for r in norm_rels} | {r["dst_key"] for r in norm_rels}
+    clean_ents = [e for e in entities if e["entity_key"] in referenced]
+    shacl_ok = validate_graph_shacl_v60(entities=clean_ents, facts=[], relationships=norm_rels, communities=[])
+    assert shacl_ok["passed"] is True
+    assert shacl_ok["violations"] == []
+
+
+def test_v63_root_causes_baseline_fertilizer_cross_label_and_synonyms() -> None:
+    from wikicrop_kg.canonicalize.edc_v60 import canonicalize_bundle_v60
+    from wikicrop_kg.graph.build_v60 import _extract_bundle_from_blocks
+
+    blocks = [
+        {
+            "block_id": "blk:test:0",
+            "page_id": 100,
+            "result": {
+                "entities": [
+                    {"local_id": "e1", "sub_label": "CayTrong", "ten": "Đậu tương", "aliases": []},
+                    {"local_id": "e2", "sub_label": "GiongCay", "ten": "Lúa ST25", "aliases": []},
+                    {"local_id": "e3", "sub_label": "GiongCay", "ten": "Lúa OM5451", "aliases": []},
+                    {"local_id": "e4", "sub_label": "CayTrong", "ten": "Chuối", "aliases": []},
+                    {"local_id": "e5", "sub_label": "GiongCay", "ten": "chuối", "aliases": []},
+                    {"local_id": "e6", "sub_label": "SanPhamVatTu", "ten": "chuối", "aliases": []},
+                    {"local_id": "e7", "sub_label": "HoatChatDuongChat", "ten": "Mancozeb", "aliases": []},
+                    {"local_id": "e8", "sub_label": "SanPhamVatTu", "ten": "Mancozeb", "aliases": []},
+                    {"local_id": "e9", "sub_label": "HoatChatDuongChat", "ten": "NPK", "aliases": []},
+                    {"local_id": "e10", "sub_label": "SanPhamVatTu", "ten": "NPK", "aliases": []},
+                    {"local_id": "e11", "sub_label": "CayTrong", "ten": "đậu phộng", "aliases": []},
+                    {"local_id": "e12", "sub_label": "CayTrong", "ten": "Lạc", "aliases": []},
+                    {"local_id": "e13", "sub_label": "NhomCay", "ten": "Cây ăn trái", "aliases": []},
+                    {"local_id": "e14", "sub_label": "NhomCay", "ten": "Cây ăn quả", "aliases": []},
+                    {"local_id": "e15", "sub_label": "HoatChatDuongChat", "ten": "Kali", "aliases": []},
+                    {"local_id": "e16", "sub_label": "HoatChatDuongChat", "ten": "K2O", "aliases": []},
+                ],
+                "trait_observations": [
+                    {
+                        "subject_local_id": "e1",
+                        "attribute_canonical": "Hàm lượng đạm",
+                        "raw_value": "cao hơn",
+                        "baseline_subject_name": "thịt",
+                        "comparison_type": "relative_delta",
+                        "evidence": [{"unit_id": "u:100:0001", "quote": "Đậu nành có nhiều đạm hơn thịt"}],
+                    },
+                    {
+                        "subject_local_id": "e2",
+                        "attribute_canonical": "Năng suất",
+                        "raw_value": "cao hơn",
+                        "baseline_subject_name": "Lúa OM5451",
+                        "comparison_type": "relative_delta",
+                        "evidence": [{"unit_id": "u:100:0002", "quote": "ST25 năng suất cao hơn OM5451"}],
+                    },
+                ],
+                "pesticide_guidances": [
+                    {
+                        "subject_local_id": "e1",
+                        "target_pest_names": [],
+                        "product_names": ["phân DAP", "NPK"],
+                        "dosage_text": "100 kg/ha",
+                        "evidence": [{"unit_id": "u:100:0003", "quote": "Bón phân DAP 100 kg/ha"}],
+                    },
+                ],
+                "cultivation_steps": [
+                    {
+                        "subject_local_id": "e2",
+                        "phase": "chon_giong",
+                        "summary": "Dùng giống Lúa OM5451 làm đối chứng",
+                        "input_names": ["Lúa OM5451"],
+                        "evidence": [{"unit_id": "u:100:0004", "quote": "Dùng giống Lúa OM5451 làm đối chứng"}],
+                    },
+                ],
+                "direct_relations": [],
+            },
+        }
+    ]
+
+    raw_ents, raw_facts, raw_rels = _extract_bundle_from_blocks(blocks)
+    # 1. Baseline "thịt" must NOT invent a fake CayTrong entity
+    assert not any(e["ten"].lower() == "thịt" for e in raw_ents)
+    # Real plant baseline "Lúa OM5451" keeps its key
+    obs_om = next(f for f in raw_facts if f.get("baseline_subject_name") == "Lúa OM5451")
+    assert obs_om["baseline_subject_key"] != ""
+    obs_meat = next(f for f in raw_facts if f.get("baseline_subject_name") == "thịt")
+    assert obs_meat["baseline_subject_key"] == ""
+    # 2. Pest-less fertilizer guidance reclassified as BuocCanhTac (phase=bon_phan)
+    assert not any(f["fact_type"] == "HuongDanDacTri" for f in raw_facts)
+    fert_step = next(f for f in raw_facts if f["fact_type"] == "BuocCanhTac" and f["phase"] == "bon_phan")
+    assert "phân DAP" in fert_step["materials"]
+    # 3. Cultivar name in input_names must NOT become a fake SanPhamVatTu
+    assert not any(e["sub_label"] == "SanPhamVatTu" and "om5451" in e["ten"].lower() for e in raw_ents)
+
+    # 4. Cross-label collision resolution + crop/group synonyms + F-78 chemical guard preserved
+    canon = canonicalize_bundle_v60(raw_ents, raw_facts, raw_rels)
+    ents = canon["entities"]
+    chuoi_nodes = [e for e in ents if e["ten"].lower() == "chuối"]
+    assert len(chuoi_nodes) == 1 and chuoi_nodes[0]["sub_label"] == "CayTrong"
+    manc_nodes = [e for e in ents if e["ten"].lower() == "mancozeb"]
+    assert len(manc_nodes) == 1 and manc_nodes[0]["sub_label"] == "HoatChatDuongChat"
+    npk_nodes = [e for e in ents if e["ten"].lower() == "npk"]
+    assert len(npk_nodes) == 1 and npk_nodes[0]["sub_label"] == "SanPhamVatTu"
+    lac_nodes = [e for e in ents if e["sub_label"] == "CayTrong" and e["ten"].lower() in {"lạc", "đậu phộng"}]
+    assert len(lac_nodes) == 1 and lac_nodes[0]["ten"] == "Lạc" and "đậu phộng" in lac_nodes[0]["aliases"]
+    fruit_groups = [e for e in ents if e["sub_label"] == "NhomCay" and "ăn" in e["ten"].lower()]
+    assert len(fruit_groups) == 1 and fruit_groups[0]["ten"] == "Cây ăn quả"
+    # F-78 preserved: Kali and K2O stay distinct
+    assert len([e for e in ents if e["ten"].lower() in {"kali", "k2o"}]) == 2
+
+
+def test_v63_cross_label_preserves_vietnamese_diacritics_no_false_merge() -> None:
+    from wikicrop_kg.canonicalize.edc_v60 import canonicalize_bundle_v60
+
+    entities = [
+        {"entity_key": "caytrong:dau_dua", "sub_label": "CayTrong", "ten": "đậu đũa", "aliases": []},
+        {"entity_key": "sanphamvattu:dau_dua", "sub_label": "SanPhamVatTu", "ten": "Dầu dừa", "aliases": []},
+        {"entity_key": "caytrong:cam", "sub_label": "CayTrong", "ten": "cam", "aliases": []},
+        {"entity_key": "sanphamvattu:cam", "sub_label": "SanPhamVatTu", "ten": "cám", "aliases": []},
+        {"entity_key": "caytrong:lan", "sub_label": "CayTrong", "ten": "Lan", "aliases": []},
+        {"entity_key": "hoatchat:lan", "sub_label": "HoatChatDuongChat", "ten": "Lân", "aliases": []},
+        {"entity_key": "caytrong:ca", "sub_label": "CayTrong", "ten": "Cà", "aliases": []},
+        {"entity_key": "hoatchat:ca", "sub_label": "HoatChatDuongChat", "ten": "Ca", "aliases": []},
+        {"entity_key": "caytrong:man", "sub_label": "CayTrong", "ten": "mận", "aliases": []},
+        {"entity_key": "env:man", "sub_label": "DieuKienMoiTruong", "ten": "Mặn", "aliases": []},
+    ]
+    res = canonicalize_bundle_v60(entities=entities, observations=[], relationships=[])
+    assert res["cross_label_merged_count"] == 0
+    assert len(res["entities"]) == len(entities)

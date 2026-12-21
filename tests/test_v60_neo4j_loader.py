@@ -156,3 +156,46 @@ def test_load_v60_mock_driver_never_resets_by_default_and_persists_cdc(tmp_path:
     assert any("MERGE (a)-[rel:CO_DOAN_VAN]->(b)" in q for q in queries)
     assert any("MERGE (a)-[rel:CO_QUAN_SAT]->(b)" in q for q in queries)
     assert any("vector.dimensions`: 4" in q for q in queries)
+
+
+def test_v63_loader_wires_nary_context_edges_and_skips_empty_pages(tmp_path: Path) -> None:
+    idx, s1 = _make_sample_index(tmp_path)
+    # Add an empty copy-paste page (page_id=245, 0 units, 0 facts) -> must NOT emit orphan TaiLieuNguon
+    with (s1 / "pages.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"page_id": 245, "title": "Trang trùng rỗng", "title_db": "Trang trùng rỗng"}) + "\n")
+    with (idx / "entities.jsonl").open("a", encoding="utf-8") as fh:
+        for row in [
+            {"entity_key": "giaidoansinhtruong:de_nhanh", "sub_label": "GiaiDoanSinhTruong", "ten": "đẻ nhánh"},
+            {"entity_key": "bophancay:la", "sub_label": "BoPhanCay", "ten": "lá"},
+            {"entity_key": "dieukienmoitruong:dat_phu_sa", "sub_label": "DieuKienMoiTruong", "ten": "đất phù sa"},
+            {"entity_key": "diadanh:soc_trang", "sub_label": "DiaDanh", "ten": "Sóc Trăng"},
+            {"entity_key": "sanphamvattu:paraquat", "sub_label": "SanPhamVatTu", "ten": "Paraquat"},
+        ]:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    with (idx / "facts.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({
+            "fact_id": "step:ctx",
+            "fact_type": "BuocCanhTac",
+            "page_id": 10,
+            "subject_key": "caytrong:lua",
+            "stage_key": "giaidoansinhtruong:de_nhanh",
+            "part_key": "bophancay:la",
+            "condition_keys": ["dieukienmoitruong:dat_phu_sa"],
+            "location_keys": ["diadanh:soc_trang"],
+            "product_keys": ["sanphamvattu:regent"],
+            "avoid_material_keys": ["sanphamvattu:paraquat"],
+            "unit_id": "u:10:0001",
+            "summary": "Bón thúc đẻ nhánh trên đất phù sa tại Sóc Trăng",
+        }, ensure_ascii=False) + "\n")
+
+    plan = build_neo4j_load_plan_v60(idx, stage1_dir=s1)
+    assert [p["page_id"] for p in plan["pages"]] == [10]
+    rel_types = {sig[0] for sig in plan["grouped_edges"]}
+    assert {
+        "O_GIAI_DOAN",
+        "TREN_BO_PHAN",
+        "TRONG_DIEU_KIEN",
+        "AP_DUNG_TAI",
+        "SU_DUNG_VAT_TU",
+        "TRANH_VAT_TU",
+    }.issubset(rel_types)

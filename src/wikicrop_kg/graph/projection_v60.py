@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import copy
+import re
 from typing import Any
 
+from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.verify.pesticide_safety_gate import detect_banned_bvtv_materials
 
 
@@ -136,10 +138,31 @@ def _make_edge(
 def materialize_binary_edges_v60(
     facts: list[dict[str, Any]],
     existing_edges: list[dict[str, Any]],
+    *,
+    entities: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Project binary edges with provenance from N-ary facts, deduplicating against existing_edges."""
     result: list[dict[str, Any]] = []
     seen: set[tuple[str, str, str]] = set()
+
+    # Build SauBenh surface lookup & canonical label map for safe re-anchoring / label sync
+    label_by_key: dict[str, str] = {}
+    pest_surfaces: list[tuple[str, str]] = []
+    if entities:
+        seen_ps: set[tuple[str, str]] = set()
+        for ent in entities:
+            ek = str(ent.get("entity_key") or "").strip()
+            elbl = str(ent.get("sub_label") or ent.get("label") or "").strip()
+            if ek and elbl:
+                label_by_key[ek] = elbl
+            if elbl != "SauBenh" or not ek:
+                continue
+            for raw_nm in [ent.get("ten"), *list(ent.get("aliases") or []), *list(ent.get("cach_goi") or [])]:
+                nm_n = norm_vi_key(str(raw_nm or ""))
+                if len(nm_n) >= 3 and (ek, nm_n) not in seen_ps:
+                    seen_ps.add((ek, nm_n))
+                    pest_surfaces.append((ek, nm_n))
+        pest_surfaces.sort(key=lambda x: len(x[1]), reverse=True)
 
     for edge in existing_edges:
         if not isinstance(edge, dict):
@@ -151,8 +174,8 @@ def materialize_binary_edges_v60(
             continue
         src = str(edge.get("src_key") or "")
         dst = str(edge.get("dst_key") or "")
-        src_lbl = str(edge.get("src_label") or _infer_label_from_key(src))
-        dst_lbl = str(edge.get("dst_label") or _infer_label_from_key(dst))
+        src_lbl = label_by_key.get(src) or str(edge.get("src_label") or _infer_label_from_key(src))
+        dst_lbl = label_by_key.get(dst) or str(edge.get("dst_label") or _infer_label_from_key(dst))
         rtype = str(edge.get("rel_type") or "")
         if not src or not dst or src == dst:
             continue
@@ -160,8 +183,27 @@ def materialize_binary_edges_v60(
         if rtype == "THUOC_PHAN_LOAI" and dst_lbl in {"NhomCay", "CayTrong", "PhanNhomGiong"} and src_lbl in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
             if not (src_lbl == "CayTrong" and dst_lbl == "CayTrong"):
                 rtype, src, dst, src_lbl, dst_lbl = "BAO_GOM", dst, src, dst_lbl, src_lbl
+        elif rtype == "BAO_GOM" and src_lbl == "CayTrong" and dst_lbl == "CayTrong":
+            continue
         elif rtype == "THICH_NGHI_TAI" and dst_lbl == "DieuKienMoiTruong":
             rtype = "THICH_HOP_VOI"
+        elif rtype == "THICH_NGHI_TAI" and src_lbl == "SauBenh" and dst_lbl == "DiaDanh":
+            rtype = "PHAT_SINH_TAI"
+        elif rtype == "CO_NGUON_GOC_TU" and dst_lbl == "DieuKienMoiTruong" and src_lbl in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
+            rtype = "THICH_HOP_VOI"
+        elif rtype == "CO_TRIEU_CHUNG" and src_lbl in {"CayTrong", "GiongCay", "PhanNhomGiong"} and dst_lbl == "TrieuChung":
+            # Re-anchor ONLY to a single unambiguous SauBenh verbatim in quote; drop abiotic/ambiguous without fabricating
+            q_norm = norm_vi_key(quote)
+            matched_pests: list[str] = []
+            for p_key, p_nm in pest_surfaces:
+                if p_key in matched_pests:
+                    continue
+                if re.search(rf"(?<!\w){re.escape(p_nm)}(?!\w)", q_norm):
+                    matched_pests.append(p_key)
+            if len(matched_pests) == 1:
+                src, src_lbl = matched_pests[0], "SauBenh"
+            else:
+                continue
         elif rtype == "CO_NGUON_GOC_TU" and dst_lbl == "DiaDanh" and src_lbl in {"CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong", "PhanLoaiSinhHoc"}:
             rtype = "CO_XUAT_XU_TU"
         elif rtype in {"CO_NGUON_GOC_TU", "CO_XUAT_XU_TU"} and dst_lbl == "TacGiaDonVi" and src_lbl in {"CayTrong", "GiongCay", "PhanNhomGiong", "TaiNguyenGen"}:
@@ -170,15 +212,21 @@ def materialize_binary_edges_v60(
             rtype = "DAC_TRI_CHO"
         elif rtype == "NHAY_CAM_VOI" and src_lbl in {"CayTrong", "GiongCay", "PhanNhomGiong"} and dst_lbl == "SauBenh":
             rtype = "BI_HAI_BOI"
-        elif rtype == "CUNG_CAP_DUONG_CHAT" and src_lbl == "SanPhamVatTu" and dst_lbl == "HoatChatDuongChat":
+        elif (
+            (rtype == "CUNG_CAP_DUONG_CHAT" and src_lbl in {"SanPhamVatTu", "HoatChatDuongChat"} and dst_lbl == "HoatChatDuongChat")
+            or (rtype == "CHUA_HOAT_CHAT" and src_lbl == "HoatChatDuongChat" and dst_lbl == "HoatChatDuongChat")
+        ):
             pass
         elif rtype == "BAO_GOM" and src_lbl == "CayTrong" and dst_lbl == "PhanLoaiSinhHoc":
             rtype = "THUOC_PHAN_LOAI"
-        elif rtype == "BAO_GOM" and src_lbl == "PhanLoaiSinhHoc" and dst_lbl == "NhomCay":
+        elif rtype == "BAO_GOM" and src_lbl == "PhanLoaiSinhHoc" and dst_lbl in {"NhomCay", "CayTrong"}:
             rtype, src, dst, src_lbl, dst_lbl = "THUOC_PHAN_LOAI", dst, src, dst_lbl, src_lbl
         # Drop strictly non-canonical / noisy domain edge signatures that don't belong in binary LPG
         elif (
-            (rtype == "CO_NGUON_GOC_TU" and src_lbl in {"SanPhamVatTu", "BoPhanCay"})
+            (rtype == "DOI_CHUNG_VOI" and (src_lbl == "SanPhamVatTu" or dst_lbl == "SanPhamVatTu"))
+            or (rtype == "DAC_TRI_CHO" and src_lbl not in {"HoatChatDuongChat", "SanPhamVatTu"})
+            or (rtype == "SU_DUNG_VAT_TU" and dst_lbl not in {"HoatChatDuongChat", "SanPhamVatTu"})
+            or (rtype == "CO_NGUON_GOC_TU" and src_lbl in {"SanPhamVatTu", "BoPhanCay"})
             or (rtype == "CO_XUAT_XU_TU" and src_lbl in {"SanPhamVatTu", "TacGiaDonVi"})
             or (rtype == "BAO_GOM" and src_lbl == "TaiNguyenGen")
             or (rtype == "BI_HAI_BOI" and dst_lbl == "TinhTrang")
@@ -191,6 +239,7 @@ def materialize_binary_edges_v60(
             or (rtype == "CUNG_CAP_DUONG_CHAT" and src_lbl == "PhanLoaiSinhHoc")
             or (rtype == "CO_TAI_NGUYEN_GEN" and src_lbl == "PhanLoaiSinhHoc" and dst_lbl == "PhanLoaiSinhHoc")
             or (rtype == "CO_NGUON_GOC_TU" and src_lbl == "CayTrong" and dst_lbl == "GiongCay")
+            or (rtype == "CHUA_HOAT_CHAT" and src_lbl == "HoatChatDuongChat" and dst_lbl == "SanPhamVatTu")
         ):
             continue
         sig = (rtype, src, dst)
@@ -240,7 +289,7 @@ def materialize_binary_edges_v60(
         ftype = str(fact.get("fact_type") or "")
         fact_id = str(fact.get("fact_id") or "")
         subject_key = str(fact.get("subject_key") or "")
-        subject_label = str(fact.get("subject_label") or _infer_label_from_key(subject_key))
+        subject_label = label_by_key.get(subject_key) or str(fact.get("subject_label") or _infer_label_from_key(subject_key))
         prov = _extract_provenance(fact)
         if prov is None:
             continue
@@ -250,17 +299,25 @@ def materialize_binary_edges_v60(
             prods = [str(k) for k in (fact.get("product_keys") or []) if k]
             acts = [str(k) for k in (fact.get("active_ingredient_keys") or []) if k]
             for act in acts:
+                a_lbl = label_by_key.get(act, "HoatChatDuongChat")
                 for pest in pests:
-                    _emit("DAC_TRI_CHO", act, pest, "HoatChatDuongChat", "SauBenh", prov, fact_id, "nary_projection_v60")
-                if subject_key:
-                    _emit("SU_DUNG_VAT_TU", subject_key, act, subject_label, "HoatChatDuongChat", prov, fact_id, "nary_projection_v60")
+                    p_lbl = label_by_key.get(pest, "SauBenh")
+                    if a_lbl in {"HoatChatDuongChat", "SanPhamVatTu"} and p_lbl == "SauBenh":
+                        _emit("DAC_TRI_CHO", act, pest, a_lbl, p_lbl, prov, fact_id, "nary_projection_v60")
+                if subject_key and a_lbl in {"HoatChatDuongChat", "SanPhamVatTu"}:
+                    _emit("SU_DUNG_VAT_TU", subject_key, act, subject_label, a_lbl, prov, fact_id, "nary_projection_v60")
             for prod in prods:
+                pr_lbl = label_by_key.get(prod, "SanPhamVatTu")
                 for pest in pests:
-                    _emit("DAC_TRI_CHO", prod, pest, "SanPhamVatTu", "SauBenh", prov, fact_id, "nary_projection_v60")
+                    p_lbl = label_by_key.get(pest, "SauBenh")
+                    if pr_lbl in {"HoatChatDuongChat", "SanPhamVatTu"} and p_lbl == "SauBenh":
+                        _emit("DAC_TRI_CHO", prod, pest, pr_lbl, p_lbl, prov, fact_id, "nary_projection_v60")
                 for act in acts:
-                    _emit("CHUA_HOAT_CHAT", prod, act, "SanPhamVatTu", "HoatChatDuongChat", prov, fact_id, "nary_projection_v60")
-                if subject_key:
-                    _emit("SU_DUNG_VAT_TU", subject_key, prod, subject_label, "SanPhamVatTu", prov, fact_id, "nary_projection_v60")
+                    a_lbl = label_by_key.get(act, "HoatChatDuongChat")
+                    if pr_lbl == "SanPhamVatTu" and a_lbl == "HoatChatDuongChat":
+                        _emit("CHUA_HOAT_CHAT", prod, act, pr_lbl, a_lbl, prov, fact_id, "nary_projection_v60")
+                if subject_key and pr_lbl in {"HoatChatDuongChat", "SanPhamVatTu"}:
+                    _emit("SU_DUNG_VAT_TU", subject_key, prod, subject_label, pr_lbl, prov, fact_id, "nary_projection_v60")
 
         elif ftype == "BuocCanhTac":
             prods = [str(k) for k in (fact.get("product_keys") or []) if k]
@@ -268,16 +325,23 @@ def materialize_binary_edges_v60(
             mats = [str(k) for k in (fact.get("material_keys") or []) if k]
             if subject_key:
                 for act in acts:
-                    _emit("SU_DUNG_VAT_TU", subject_key, act, subject_label, "HoatChatDuongChat", prov, fact_id, "nary_projection_v60")
+                    a_lbl = label_by_key.get(act, "HoatChatDuongChat")
+                    if a_lbl in {"HoatChatDuongChat", "SanPhamVatTu"}:
+                        _emit("SU_DUNG_VAT_TU", subject_key, act, subject_label, a_lbl, prov, fact_id, "nary_projection_v60")
                 for prod in prods:
-                    _emit("SU_DUNG_VAT_TU", subject_key, prod, subject_label, "SanPhamVatTu", prov, fact_id, "nary_projection_v60")
+                    pr_lbl = label_by_key.get(prod, "SanPhamVatTu")
+                    if pr_lbl in {"HoatChatDuongChat", "SanPhamVatTu"}:
+                        _emit("SU_DUNG_VAT_TU", subject_key, prod, subject_label, pr_lbl, prov, fact_id, "nary_projection_v60")
                 for mat in mats:
-                    _emit("SU_DUNG_VAT_TU", subject_key, mat, subject_label, _infer_label_from_key(mat, "SanPhamVatTu"), prov, fact_id, "nary_projection_v60")
+                    m_lbl = label_by_key.get(mat) or _infer_label_from_key(mat, "SanPhamVatTu")
+                    if m_lbl in {"HoatChatDuongChat", "SanPhamVatTu"}:
+                        _emit("SU_DUNG_VAT_TU", subject_key, mat, subject_label, m_lbl, prov, fact_id, "nary_projection_v60")
 
         elif ftype == "QuanSatTinhTrang":
             baseline_key = str(fact.get("baseline_subject_key") or "")
             if subject_key and baseline_key and baseline_key != subject_key:
-                dst_label = str(fact.get("baseline_subject_label") or _infer_label_from_key(baseline_key, subject_label))
-                _emit("DOI_CHUNG_VOI", subject_key, baseline_key, subject_label, dst_label, prov, fact_id, "nary_projection_v60")
+                dst_label = label_by_key.get(baseline_key) or str(fact.get("baseline_subject_label") or _infer_label_from_key(baseline_key, subject_label))
+                if subject_label in {"CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc"} and dst_label in {"CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc"}:
+                    _emit("DOI_CHUNG_VOI", subject_key, baseline_key, subject_label, dst_label, prov, fact_id, "nary_projection_v60")
 
     return result

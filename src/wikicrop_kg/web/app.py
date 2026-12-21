@@ -1191,7 +1191,33 @@ def create_app(
                     filtered_key_specs = [sp for idx, sp in enumerate(filtered_key_specs) if idx in kept_idxs]
 
         # Khử ký tự `|` thô và loại câu lạc giống khác (vd ST24 khi chỉ hỏi ST25) trước khi biên tập
-        banned_warns = list(dict.fromkeys([*direct_banned_warns, *(w for f in safe_facts if (w := format_banned_bvtv_warning(f)))]))
+        # Hợp nhất mọi hoạt chất/sản phẩm BVTV bị cấm thành 1 cảnh báo duy nhất (bỏ tên gốc nếu đã có dạng kèm tên thương phẩm)
+        all_banned_mats: list[str] = []
+        for src_m in [
+            *(query_banned or []),
+            *(bm for f in safe_facts for bm in (f.get("banned_materials") or [])),
+        ]:
+            ms = str(src_m or "").strip()
+            if ms and ms not in all_banned_mats:
+                all_banned_mats.append(ms)
+        richer_bases = {
+            re.sub(r"\s*\(.*?\)\s*", "", m).strip().lower()
+            for m in all_banned_mats
+            if "(" in m
+        }
+        consolidated_banned = [
+            m for m in all_banned_mats
+            if "(" in m or m.strip().lower() not in richer_bases
+        ]
+        banned_warns: list[str] = []
+        if consolidated_banned:
+            one_warn = format_banned_bvtv_warning({
+                "regulatory_status": "banned_or_withdrawn_vn",
+                "banned_materials": consolidated_banned,
+            })
+            if one_warn:
+                banned_warns.append(one_warn)
+        direct_banned_warns = list(banned_warns) if query_banned else []
         det_summary: list[str] = []
         if banned_legal_q and query_banned:
             banned_intro = (

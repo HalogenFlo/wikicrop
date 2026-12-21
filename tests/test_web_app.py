@@ -1911,6 +1911,7 @@ def test_web_v62_paraquat_banned_lookup_and_st25_short_summary_polisher() -> Non
     assert "Paraquat" in body_pq["answer"]
     assert "cấm" in body_pq["answer"].lower()
     assert "Điều" not in " ".join(body_pq["summary_paragraphs"])
+    assert " ".join(body_pq["summary_paragraphs"]).count("[Cảnh báo pháp lý:") == 1
 
     # 2. Single-variety ST25 uses ShortSummaryPolisher, strips raw '|', and drops stray ST24 sentence
     class _St25SLM(_PolisherSLM):

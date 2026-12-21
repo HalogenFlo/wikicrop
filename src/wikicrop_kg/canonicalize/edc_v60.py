@@ -69,6 +69,31 @@ _UREA_SYNONYMS: frozenset[str] = frozenset({
     "phan ure", "phan dam ure", "dam ure", "ure", "urea",
 })
 
+_CROP_SYNONYM_MAP: dict[str, str] = {
+    "dau phong": "Lạc",
+    "dau phung": "Lạc",
+    "bap": "Ngô",
+    "bong vai": "Bông",
+    "lua nuoc": "Lúa",
+    "lua trong": "Lúa",
+    "dau nanh": "Đậu tương",
+    "b. rapa": "Brassica rapa",
+    "b. juncea": "Cải mù tạt Ấn Độ",
+    "mu tat an do": "Cải mù tạt Ấn Độ",
+}
+
+_NHOM_CAY_SYNONYM_MAP: dict[str, str] = {
+    "cay an trai": "Cây ăn quả",
+    "cay cu": "Cây lấy củ",
+    "cay ngu coc": "Ngũ cốc",
+    "ho bau bi": "Họ bầu, bí, dưa",
+    "nhom cai dau": "Cải dầu",
+    "ngu coc nho hat": "Cây ngũ cốc nhỏ",
+    "dau do": "Cây họ đậu",
+}
+
+_FORMULATION_SUFFIX_RE = re.compile(r"\d\s*(?:ec|sc|wp|wg|sl|sg|wdg|sp|od|ew|fs|gr)\b", re.IGNORECASE)
+
 _NON_PLANT_TAXON_TOKENS: frozenset[str] = frozenset({
     "fungi", "animalia", "insecta", "bacteria", "oomycota", "oomycetes",
     "ascomycota", "basidiomycota", "arthropoda", "nematoda", "viruses", "virus",
@@ -279,13 +304,27 @@ def can_merge_entities_v60(ent_a: dict[str, Any], ent_b: dict[str, Any]) -> bool
         core_b = _norm_ascii(_canonical_trait_head(name_b))
         return bool(core_a and core_a == core_b)
 
-    # Other labels: allow exact case/whitespace/orthographic/diacritic variants (with optional prefix strip)
+    # Other labels: allow exact case/whitespace/orthographic/diacritic variants (with optional prefix/synonym map)
     prefix_re = _GENERIC_PREFIX_RE.get(label_a)
     clean_a = prefix_re.sub("", name_a).strip() if prefix_re else name_a
     clean_b = prefix_re.sub("", name_b).strip() if prefix_re else name_b
     norm_a = _norm_ascii(_norm_ortho(clean_a))
     norm_b = _norm_ascii(_norm_ortho(clean_b))
-    if label_a == "GiongCay":
+    if label_a == "CayTrong":
+        syn_a = _CROP_SYNONYM_MAP.get(norm_a)
+        syn_b = _CROP_SYNONYM_MAP.get(norm_b)
+        if syn_a:
+            norm_a = _norm_ascii(_norm_ortho(syn_a))
+        if syn_b:
+            norm_b = _norm_ascii(_norm_ortho(syn_b))
+    elif label_a == "NhomCay":
+        syn_a = _NHOM_CAY_SYNONYM_MAP.get(norm_a)
+        syn_b = _NHOM_CAY_SYNONYM_MAP.get(norm_b)
+        if syn_a:
+            norm_a = _norm_ascii(_norm_ortho(syn_a))
+        if syn_b:
+            norm_b = _norm_ascii(_norm_ortho(syn_b))
+    elif label_a == "GiongCay":
         norm_a = _CODE_HYPHEN_RE.sub("", norm_a)
         norm_b = _CODE_HYPHEN_RE.sub("", norm_b)
     return bool(norm_a and norm_a == norm_b)
@@ -313,9 +352,36 @@ def _canonical_entity_name(label: str, members: list[dict[str, Any]]) -> str:
         # Prefer shortest core name with Vietnamese diacritics/capitalization
         cores.sort(key=lambda s: (len(s), not any(ord(c) > 127 for c in s), not s[0].isupper(), s))
         return cores[0]
-    if label in {"CayTrong", "GiongCay"}:
+    if label == "CayTrong":
         prefix_re = _GENERIC_PREFIX_RE[label]
-        # Prefer form without leading "Cây "/"Giống ", with diacritics, capitalized, then shortest
+        for n in names:
+            stripped = prefix_re.sub("", n).strip()
+            syn = _CROP_SYNONYM_MAP.get(_norm_ascii(_norm_ortho(stripped)))
+            if syn:
+                return syn
+        cleaned_names = [
+            (prefix_re.sub("", n).strip()[:1].upper() + prefix_re.sub("", n).strip()[1:])
+            if prefix_re.match(n) and prefix_re.sub("", n).strip()
+            else n
+            for n in names
+        ]
+        cleaned_names.sort(
+            key=lambda s: (
+                not any(ord(c) > 127 for c in s),
+                not s[0].isupper(),
+                len(s),
+                s,
+            )
+        )
+        return cleaned_names[0]
+    if label == "NhomCay":
+        for n in names:
+            syn = _NHOM_CAY_SYNONYM_MAP.get(_norm_ascii(_norm_ortho(n)))
+            if syn:
+                return syn
+    if label == "GiongCay":
+        prefix_re = _GENERIC_PREFIX_RE[label]
+        # Prefer form without leading "Giống ", with diacritics, capitalized, then shortest
         names.sort(
             key=lambda s: (
                 bool(prefix_re.match(s)),
@@ -504,6 +570,106 @@ def _parent_scoped_orphan_code_merge(
     return kept, len(orphan_remap)
 
 
+def _resolve_cross_label_collisions(
+    entities: list[dict[str, Any]],
+    key_remap: dict[str, str],
+) -> tuple[list[dict[str, Any]], int]:
+    """Resolve EXACT same accented Vietnamese name colliding across conflicting labels.
+
+    CRITICAL: Uses accent-preserving `_norm_ortho(ten)` (NEVER `_norm_ascii`) so Vietnamese
+    homographs with different tones/diacritics stay strictly separate:
+      - 'dầu dừa' != 'đậu đũa'
+      - 'cam' != 'cám'
+      - 'Lan' != 'Lân'
+      - 'Cà' != 'Ca'
+      - 'mận' != 'Mặn'
+      - 'củ' != 'Cu'
+    """
+    by_norm: dict[str, list[dict[str, Any]]] = {}
+    for e in entities:
+        ten = str(e.get("ten") or "").strip()
+        na = _norm_ortho(ten)
+        if na:
+            by_norm.setdefault(na, []).append(e)
+
+    drop_keys: dict[str, str] = {}
+    for group in by_norm.values():
+        if len(group) < 2:
+            continue
+        lbls = {str(e.get("sub_label") or e.get("label") or "") for e in group}
+        if len(lbls) < 2:
+            continue
+        by_lbl: dict[str, dict[str, Any]] = {}
+        for e in group:
+            lbl_e = str(e.get("sub_label") or e.get("label") or "")
+            by_lbl.setdefault(lbl_e, e)
+
+        def _merge_into(winner: dict[str, Any], loser: dict[str, Any]) -> None:
+            wk = str(winner.get("entity_key") or "")
+            lk = str(loser.get("entity_key") or "")
+            if not wk or not lk or wk == lk or lk in drop_keys:
+                return
+            w_aliases = list(winner.get("aliases") or [])
+            seen_a = {norm_vi_key(str(winner.get("ten") or ""))} | {norm_vi_key(a) for a in w_aliases}
+            for cand in [loser.get("ten"), *list(loser.get("aliases") or []), *list(loser.get("cach_goi") or [])]:
+                s = str(cand or "").strip()
+                nk = norm_vi_key(s)
+                if s and nk and nk not in seen_a:
+                    seen_a.add(nk)
+                    w_aliases.append(s)
+            winner["aliases"] = w_aliases
+            winner["cach_goi"] = list(w_aliases)
+            drop_keys[lk] = wk
+
+        # 1. CayTrong beats GiongCay / SanPhamVatTu / Vietnamese (diacritic) PhanLoaiSinhHoc
+        if "CayTrong" in by_lbl:
+            crop_w = by_lbl["CayTrong"]
+            for other_lbl in ("GiongCay", "SanPhamVatTu"):
+                if other_lbl in by_lbl:
+                    _merge_into(crop_w, by_lbl[other_lbl])
+            if "PhanLoaiSinhHoc" in by_lbl:
+                tax_e = by_lbl["PhanLoaiSinhHoc"]
+                if any(ord(ch) > 127 for ch in str(tax_e.get("ten") or "")):
+                    _merge_into(crop_w, tax_e)
+
+        # 2. GiongCay beats SanPhamVatTu (exact same cultivar name)
+        if "GiongCay" in by_lbl and "SanPhamVatTu" in by_lbl and str(by_lbl["GiongCay"].get("entity_key") or "") not in drop_keys:
+            _merge_into(by_lbl["GiongCay"], by_lbl["SanPhamVatTu"])
+
+        # 3. HoatChatDuongChat vs SanPhamVatTu (exact same name -> route by chemical category / formulation suffix)
+        if "HoatChatDuongChat" in by_lbl and "SanPhamVatTu" in by_lbl:
+            act_e = by_lbl["HoatChatDuongChat"]
+            prod_e = by_lbl["SanPhamVatTu"]
+            if str(act_e.get("entity_key") or "") not in drop_keys and str(prod_e.get("entity_key") or "") not in drop_keys:
+                nm = str(act_e.get("ten") or "")
+                cat = _chemical_category(nm, "HoatChatDuongChat")
+                if cat == "fertilizer" or _FORMULATION_SUFFIX_RE.search(nm):
+                    _merge_into(prod_e, act_e)
+                else:
+                    _merge_into(act_e, prod_e)
+
+    if not drop_keys:
+        return entities, 0
+
+    for old_k, mapped_k in list(key_remap.items()):
+        cur = mapped_k
+        visited: set[str] = set()
+        while cur in drop_keys and cur not in visited:
+            visited.add(cur)
+            cur = drop_keys[cur]
+        key_remap[old_k] = cur
+    for lk, wk in drop_keys.items():
+        cur = wk
+        visited = set()
+        while cur in drop_keys and cur not in visited:
+            visited.add(cur)
+            cur = drop_keys[cur]
+        key_remap[lk] = cur
+
+    kept = [e for e in entities if str(e.get("entity_key") or "") not in drop_keys]
+    return kept, len(drop_keys)
+
+
 def _compute_reliability_metrics(
     entities: list[dict[str, Any]],
     observations: list[dict[str, Any]],
@@ -638,8 +804,18 @@ def canonicalize_bundle_v60(
         rel_copies,
         key_remap,
     )
+    # Phase 3: Exact-name cross-label collision resolution (keeps F-78 bio/chem guard intact)
+    merged_entities, cross_label_merged_count = _resolve_cross_label_collisions(
+        merged_entities,
+        key_remap,
+    )
     canonical_name_by_key = {
         str(e.get("entity_key") or ""): str(e.get("ten") or "")
+        for e in merged_entities
+        if e.get("entity_key")
+    }
+    canonical_label_by_key = {
+        str(e.get("entity_key") or ""): str(e.get("sub_label") or e.get("label") or "")
         for e in merged_entities
         if e.get("entity_key")
     }
@@ -650,16 +826,26 @@ def canonicalize_bundle_v60(
         return k
 
     for obs in obs_copies:
-        for field in ("subject_key", "baseline_subject_key", "trait_key"):
+        for field in ("subject_key", "baseline_subject_key", "trait_key", "stage_key", "part_key"):
             if obs.get(field):
                 obs[field] = _rk(obs[field])
         sk = str(obs.get("subject_key") or "")
         if sk and sk in canonical_name_by_key and canonical_name_by_key[sk]:
             obs["subject_name"] = canonical_name_by_key[sk]
+        if sk and sk in canonical_label_by_key and canonical_label_by_key[sk]:
+            obs["subject_label"] = canonical_label_by_key[sk]
         bk = str(obs.get("baseline_subject_key") or "")
         if bk and bk in canonical_name_by_key and canonical_name_by_key[bk]:
             obs["baseline_subject_name"] = canonical_name_by_key[bk]
-        for list_field in ("target_pest_keys", "product_keys", "active_ingredient_keys", "concept_keys"):
+        for list_field in (
+            "target_pest_keys",
+            "product_keys",
+            "active_ingredient_keys",
+            "avoid_material_keys",
+            "condition_keys",
+            "location_keys",
+            "concept_keys",
+        ):
             if isinstance(obs.get(list_field), list):
                 obs[list_field] = list(dict.fromkeys(_rk(x) for x in obs[list_field] if x))
 
@@ -677,7 +863,26 @@ def canonicalize_bundle_v60(
         seen_rels.add(sig)
         rel["src_key"] = src
         rel["dst_key"] = dst
+        if src in canonical_label_by_key:
+            rel["src_label"] = canonical_label_by_key[src]
+        if dst in canonical_label_by_key:
+            rel["dst_label"] = canonical_label_by_key[dst]
         dedup_rels.append(rel)
+
+    # Mark non-plant taxa linked from SauBenh (e.g., Pyralidae, Gracillariidae) so they stay out of plant taxonomy
+    ent_by_final_key = {str(e.get("entity_key") or ""): e for e in merged_entities if e.get("entity_key")}
+    for rel in dedup_rels:
+        if str(rel.get("rel_type") or "") != "THUOC_PHAN_LOAI":
+            continue
+        s_ent = ent_by_final_key.get(str(rel.get("src_key") or ""))
+        d_ent = ent_by_final_key.get(str(rel.get("dst_key") or ""))
+        if s_ent and d_ent and s_ent.get("sub_label") == "SauBenh" and d_ent.get("sub_label") == "PhanLoaiSinhHoc":
+            d_ent["kingdom"] = "Animalia"
+            d_ent["is_plant"] = False
+            d_ent["vai_tro"] = "phi_thuc_vat"
+            dk = str(d_ent.get("entity_key") or "")
+            if dk and dk not in non_plant_taxa:
+                non_plant_taxa.append(dk)
 
     conflict_count = mark_conflicts_v60(obs_copies)
     rel_metrics = _compute_reliability_metrics(merged_entities, obs_copies, dedup_rels)
@@ -689,5 +894,6 @@ def canonicalize_bundle_v60(
         "conflict_count": conflict_count,
         "non_plant_taxa": non_plant_taxa,
         "orphan_merged_count": orphan_merged_count,
+        "cross_label_merged_count": cross_label_merged_count,
         **rel_metrics,
     }

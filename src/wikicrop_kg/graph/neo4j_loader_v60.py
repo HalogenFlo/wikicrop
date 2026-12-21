@@ -209,7 +209,9 @@ def build_neo4j_load_plan_v60(
             pages_meta_by_id.get(pid) or {"page_id": pid, "title": "", "schema_version": schema_version}
         )
         for pid in sorted(page_ids_seen)
+        if units_by_page.get(pid) or fact_pages.get(pid)
     ]
+    active_page_ids = {int(p["page_id"]) for p in page_rows}
 
     comm_rows: list[dict[str, Any]] = []
     for row in raw_comms:
@@ -287,7 +289,7 @@ def build_neo4j_load_plan_v60(
         }
         _queue_edge(rtype, s_spec, sk, d_spec, dk, props)
         r_pid = _unit_page_id(str(rel.get("unit_id") or ""))
-        if r_pid is not None and r_pid in page_ids_seen and sk in key_to_spec:
+        if r_pid is not None and r_pid in active_page_ids and sk in key_to_spec:
             _queue_edge("MO_TA_TRONG", s_spec, sk, ("TaiLieuNguon", "page_id"), r_pid)
 
     # 2. TaiLieuNguon -[:CO_DOAN_VAN]-> DoanVanBan & DOAN_TIEP_THEO chain
@@ -318,12 +320,38 @@ def build_neo4j_load_plan_v60(
                 _queue_edge("CO_HUONG_DAN_DAC_TRI", s_spec, subj_key, f_spec, fid)
             elif ftype == "BuocCanhTac":
                 _queue_edge("CO_BUOC_CANH_TAC", s_spec, subj_key, f_spec, fid)
-            if pid is not None and int(pid) in page_ids_seen:
+            if pid is not None and int(pid) in active_page_ids:
                 _queue_edge("MO_TA_TRONG", s_spec, subj_key, ("TaiLieuNguon", "page_id"), int(pid))
 
         trait_key = str(row.get("trait_key") or "").strip()
         if ftype == "QuanSatTinhTrang" and trait_key and trait_key in key_to_spec:
             _queue_edge("DO_TINH_TRANG", f_spec, fid, key_to_spec[trait_key], trait_key)
+
+        if ftype in {"QuanSatTinhTrang", "BuocCanhTac"}:
+            stage_key = str(row.get("stage_key") or "").strip()
+            if stage_key and stage_key in key_to_spec:
+                _queue_edge("O_GIAI_DOAN", f_spec, fid, key_to_spec[stage_key], stage_key)
+            part_key = str(row.get("part_key") or "").strip()
+            if part_key and part_key in key_to_spec:
+                _queue_edge("TREN_BO_PHAN", f_spec, fid, key_to_spec[part_key], part_key)
+            for ck in row.get("condition_keys") or []:
+                cks = str(ck).strip()
+                if cks in key_to_spec:
+                    _queue_edge("TRONG_DIEU_KIEN", f_spec, fid, key_to_spec[cks], cks)
+            for lk in row.get("location_keys") or []:
+                lks = str(lk).strip()
+                if lks in key_to_spec:
+                    _queue_edge("AP_DUNG_TAI", f_spec, fid, key_to_spec[lks], lks)
+
+        if ftype == "BuocCanhTac":
+            for mk in list(row.get("product_keys") or []) + list(row.get("active_ingredient_keys") or []):
+                mks = str(mk).strip()
+                if mks in key_to_spec:
+                    _queue_edge("SU_DUNG_VAT_TU", f_spec, fid, key_to_spec[mks], mks)
+            for amk in row.get("avoid_material_keys") or []:
+                amks = str(amk).strip()
+                if amks in key_to_spec:
+                    _queue_edge("TRANH_VAT_TU", f_spec, fid, key_to_spec[amks], amks)
 
         if ftype == "HuongDanDacTri":
             for pk in row.get("target_pest_keys") or []:

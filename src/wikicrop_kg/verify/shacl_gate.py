@@ -34,6 +34,7 @@ def validate_graph_shacl_v60(
     require_offsets = bool(rules.get("require_char_offsets", True))
     require_min_le_max = bool(rules.get("require_min_le_max", True))
     require_banned_annot = bool(rules.get("require_banned_bvtv_annotation", True))
+    disallow_orphans = bool(rules.get("disallow_orphan_entities", False))
     ocr_pat_raw = str(rules.get("ocr_leak_pattern") or "")
     ocr_pat = re.compile(ocr_pat_raw) if ocr_pat_raw else None
 
@@ -151,6 +152,43 @@ def validate_graph_shacl_v60(
                     "code": "OCR_LEAK_IN_COMMUNITY",
                     "target": ck,
                     "message": f"Community {ck} contains OCR degree artifact in title/summary",
+                })
+
+    if disallow_orphans and (facts or relationships):
+        referenced_keys: set[str] = set()
+        for rel in relationships:
+            if isinstance(rel, dict):
+                if rel.get("src_key"):
+                    referenced_keys.add(str(rel["src_key"]))
+                if rel.get("dst_key"):
+                    referenced_keys.add(str(rel["dst_key"]))
+        for fact in facts:
+            if not isinstance(fact, dict):
+                continue
+            for sk_field in ("subject_key", "baseline_subject_key", "trait_key", "stage_key", "part_key"):
+                if fact.get(sk_field):
+                    referenced_keys.add(str(fact[sk_field]))
+            for lk_field in (
+                "target_pest_keys",
+                "product_keys",
+                "active_ingredient_keys",
+                "avoid_material_keys",
+                "condition_keys",
+                "location_keys",
+                "concept_keys",
+            ):
+                for k in fact.get(lk_field) or []:
+                    if k:
+                        referenced_keys.add(str(k))
+        for ent in entities:
+            if not isinstance(ent, dict):
+                continue
+            ek = str(ent.get("entity_key") or "")
+            if ek and ek not in referenced_keys:
+                violations.append({
+                    "code": "ORPHAN_ENTITY",
+                    "target": ek,
+                    "message": f"Entity {ek} ({ent.get('sub_label') or ent.get('label') or ''}) has degree 0",
                 })
 
     return {

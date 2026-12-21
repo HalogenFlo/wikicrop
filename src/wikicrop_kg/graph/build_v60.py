@@ -21,6 +21,10 @@ from wikicrop_kg.verify.shacl_gate import validate_graph_shacl_v60
 from wikicrop_kg.verify.unit_norm_v60 import normalize_observation_unit_v60
 
 _GENERIC_HUB_LABELS = frozenset({"BoPhanCay", "TinhTrang", "DieuKienMoiTruong", "CongDungSanPham"})
+_FERTILIZER_CUE_RE = re.compile(
+    r"\b(?:phân|npk|đạm|lân|kali|vôi|urê|ure|hữu\s+cơ|chuồng|vi\s+sinh|dap|kcl|k2so4|vi\s+lượng|te\b)\b",
+    re.IGNORECASE,
+)
 _OCR_SCRUB_RE = re.compile(
     r"(?:(?<!\d)0\s*[°ºoO]?\s*C\b|\b(?:1[4-9]0|[2-4]\d0)\s*[°ºoO]?\s*C\b|\b\d+\s*[0oO]\s*C\b)"
 )
@@ -82,6 +86,7 @@ def _extract_bundle_from_blocks(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     entities_by_key: dict[str, dict[str, Any]] = {}
     name_to_key: dict[tuple[str, str], str] = {}
+    alias_to_key: dict[tuple[str, str], str] = {}
     facts: list[dict[str, Any]] = []
     relationships: list[dict[str, Any]] = []
     ut_map = unit_text_by_id or {}
@@ -109,6 +114,10 @@ def _extract_bundle_from_blocks(
                 "vai_tro": str(raw.get("vai_tro") or attrs.get("vai_tro") or ""),
                 "kingdom": str(raw.get("kingdom") or raw.get("gioi") or attrs.get("gioi") or attrs.get("kingdom") or ""),
             }
+            for al in aliases:
+                an = norm_vi_key(al)
+                if an:
+                    alias_to_key.setdefault((sub_label, an), ek)
         name_to_key[(sub_label, nk)] = ek
         return ek
 
@@ -119,6 +128,33 @@ def _extract_bundle_from_blocks(
         if (sub_label, nk) in name_to_key:
             return name_to_key[(sub_label, nk)]
         return _register_entity(sub_label, name)
+
+    def _lookup_existing_plant(name: str, preferred_label: str) -> str:
+        nk = norm_vi_key(name)
+        if not nk:
+            return ""
+        for lbl in dict.fromkeys((preferred_label, "GiongCay", "CayTrong", "PhanNhomGiong")):
+            if lbl not in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
+                continue
+            if (lbl, nk) in name_to_key:
+                return name_to_key[(lbl, nk)]
+            if (lbl, nk) in alias_to_key:
+                return alias_to_key[(lbl, nk)]
+        return ""
+
+    def _resolve_material_key(name: str) -> tuple[str, str] | None:
+        clean = str(name or "").strip()
+        nk = norm_vi_key(clean)
+        if not nk:
+            return None
+        if ("HoatChatDuongChat", nk) in name_to_key:
+            return ("HoatChatDuongChat", name_to_key[("HoatChatDuongChat", nk)])
+        if ("HoatChatDuongChat", nk) in alias_to_key:
+            return ("HoatChatDuongChat", alias_to_key[("HoatChatDuongChat", nk)])
+        # Never turn an already-known crop/variety into a fake SanPhamVatTu node (e.g. seed/rootstock/intercrop)
+        if any((lbl, nk) in name_to_key for lbl in ("CayTrong", "GiongCay", "PhanNhomGiong")):
+            return None
+        return ("SanPhamVatTu", _resolve_key("SanPhamVatTu", clean))
 
     def _resolve_ev_offsets(ev_list: list[Any], fallback_quote: str = "") -> tuple[str, int, int, str]:
         ev0 = ev_list[0] if ev_list and isinstance(ev_list[0], dict) else {}
@@ -135,12 +171,13 @@ def _extract_bundle_from_blocks(
                 return quote, pos, pos + len(quote), uid
         return quote, 0, len(quote), uid
 
+    # Pass 1: Inventory all explicitly extracted entities across every block
+    block_local_id_maps: dict[str, dict[str, tuple[str, str, str]]] = {}
     for blk in blocks:
         block_id = blk["block_id"]
         res = blk["result"]
         if not isinstance(res, dict):
             continue
-
         local_id_map: dict[str, tuple[str, str, str]] = {}
         for ent in res.get("entities") or []:
             if not isinstance(ent, dict):
@@ -152,6 +189,15 @@ def _extract_bundle_from_blocks(
                 lid = str(ent.get("local_id") or "").strip()
                 if lid:
                     local_id_map[lid] = (ek, sl, ten)
+        block_local_id_maps[block_id] = local_id_map
+
+    # Pass 2: Extract facts & relations using strict reference resolution (zero blind entity invention!)
+    for blk in blocks:
+        block_id = blk["block_id"]
+        res = blk["result"]
+        if not isinstance(res, dict):
+            continue
+        local_id_map = block_local_id_maps.get(block_id, {})
 
         for idx, obs in enumerate(res.get("trait_observations") or []):
             if not isinstance(obs, dict):
@@ -170,7 +216,22 @@ def _extract_bundle_from_blocks(
             baseline_name = str(obs.get("baseline_subject_name") or "").strip()
             baseline_key = str(obs.get("baseline_subject_key") or "")
             if baseline_name and not baseline_key:
-                baseline_key = _resolve_key(subj_label, baseline_name)
+                # Only link baseline_subject_key to an EXISTING plant entity; never invent fake CayTrong (e.g. thịt/sữa bò)
+                baseline_key = _lookup_existing_plant(baseline_name, subj_label)
+            obs_stage_name = str(obs.get("stage_name") or "").strip()
+            obs_stage_key = _resolve_key("GiaiDoanSinhTruong", obs_stage_name) if obs_stage_name else ""
+            obs_part_name = str(obs.get("qualifier_part") or "").strip()
+            obs_part_key = _resolve_key("BoPhanCay", obs_part_name) if obs_part_name else ""
+            obs_cond_keys = list(dict.fromkeys(
+                _resolve_key("DieuKienMoiTruong", str(c).strip())
+                for c in (obs.get("condition_names") or [])
+                if str(c or "").strip()
+            ))
+            obs_loc_keys = list(dict.fromkeys(
+                _resolve_key("DiaDanh", str(loc).strip())
+                for loc in (obs.get("location_names") or [])
+                if str(loc or "").strip()
+            ))
             fact = {
                 "fact_id": str(obs.get("fact_id") or f"obs:{block_id}:{idx}"),
                 "fact_type": "QuanSatTinhTrang",
@@ -184,10 +245,14 @@ def _extract_bundle_from_blocks(
                 "comparison_type": str(obs.get("comparison_type") or "absolute"),
                 "attribute_canonical": attr_canon,
                 "trait_name": attr_canon,
-                "qualifier_part": str(obs.get("qualifier_part") or ""),
+                "qualifier_part": obs_part_name,
+                "part_key": obs_part_key,
                 "qualifier_context": str(obs.get("qualifier_context") or ""),
-                "stage_name": str(obs.get("stage_name") or ""),
+                "stage_name": obs_stage_name,
+                "stage_key": obs_stage_key,
                 "season": str(obs.get("season") or ""),
+                "condition_keys": obs_cond_keys,
+                "location_keys": obs_loc_keys,
                 "raw_value": str(obs.get("raw_value") or ""),
                 "unit_raw": str(obs.get("unit_raw") or ""),
                 "gia_tri_min": obs.get("gia_tri_min"),
@@ -216,28 +281,76 @@ def _extract_bundle_from_blocks(
             act_names = [str(x).strip() for x in (pg.get("active_ingredient_names") or []) if str(x or "").strip()]
             ev_list = list(pg.get("evidence") or [])
             quote, c_start, c_end, uid = _resolve_ev_offsets(ev_list, str(pg.get("quote") or ""))
-            facts.append({
-                "fact_id": str(pg.get("fact_id") or f"pg:{block_id}:{idx}"),
-                "fact_type": "HuongDanDacTri",
-                "page_id": blk["page_id"],
-                "subject_key": subj_key,
-                "subject_label": subj_label,
-                "subject_name": subj_name,
-                "target_pest_keys": [_resolve_key("SauBenh", n) for n in pest_names],
-                "product_keys": [_resolve_key("SanPhamVatTu", n) for n in prod_names],
-                "active_ingredient_keys": [_resolve_key("HoatChatDuongChat", n) for n in act_names],
-                "materials": list(dict.fromkeys(prod_names + act_names + list(pg.get("materials") or []))),
-                "avoid_materials": list(pg.get("avoid_materials") or pg.get("avoid_input_names") or []),
-                "summary": str(pg.get("summary") or pg.get("dosage_text") or ""),
-                "dosage_text": str(pg.get("dosage_text") or ""),
-                "timing_text": str(pg.get("timing_text") or ""),
-                "contraindication_text": str(pg.get("contraindication_text") or ""),
-                "quote": quote,
-                "char_start": c_start,
-                "char_end": c_end,
-                "unit_id": uid,
-                "evidence": [{"unit_id": uid, "quote": quote, "char_start": c_start, "char_end": c_end}] if quote else [],
-            })
+            pg_prod_keys: list[str] = []
+            pg_act_keys: list[str] = [_resolve_key("HoatChatDuongChat", n) for n in act_names]
+            for pn in prod_names:
+                resolved_m = _resolve_material_key(pn)
+                if resolved_m is None:
+                    continue
+                m_lbl, m_key = resolved_m
+                if m_lbl == "HoatChatDuongChat":
+                    pg_act_keys.append(m_key)
+                else:
+                    pg_prod_keys.append(m_key)
+            pg_prod_keys = list(dict.fromkeys(pg_prod_keys))
+            pg_act_keys = list(dict.fromkeys(pg_act_keys))
+            all_mats = list(dict.fromkeys(prod_names + act_names + list(pg.get("materials") or [])))
+            dosage_txt = str(pg.get("dosage_text") or "")
+            timing_txt = str(pg.get("timing_text") or "")
+            summary_txt = str(pg.get("summary") or dosage_txt or "")
+            if not pest_names:
+                # Reclassify pest-less guidance honestly as BuocCanhTac (never pollute HuongDanDacTri with fertilizers)
+                is_fert = bool(_FERTILIZER_CUE_RE.search(" ".join([*all_mats, summary_txt, quote])))
+                facts.append({
+                    "fact_id": str(pg.get("fact_id") or f"pg:{block_id}:{idx}"),
+                    "fact_type": "BuocCanhTac",
+                    "page_id": blk["page_id"],
+                    "subject_key": subj_key,
+                    "subject_label": subj_label,
+                    "subject_name": subj_name,
+                    "phase": "bon_phan" if is_fert else "phong_tru",
+                    "generic_untargeted": not is_fert,
+                    "stage_name": timing_txt,
+                    "stage_key": _resolve_key("GiaiDoanSinhTruong", timing_txt) if timing_txt and len(timing_txt) <= 40 else "",
+                    "condition_keys": [],
+                    "location_keys": [],
+                    "product_keys": pg_prod_keys,
+                    "active_ingredient_keys": pg_act_keys,
+                    "materials": all_mats,
+                    "avoid_materials": list(pg.get("avoid_materials") or pg.get("avoid_input_names") or []),
+                    "avoid_material_keys": [],
+                    "summary": summary_txt or quote,
+                    "dosage_text": dosage_txt,
+                    "timing_text": timing_txt,
+                    "quote": quote,
+                    "char_start": c_start,
+                    "char_end": c_end,
+                    "unit_id": uid,
+                    "evidence": [{"unit_id": uid, "quote": quote, "char_start": c_start, "char_end": c_end}] if quote else [],
+                })
+            else:
+                facts.append({
+                    "fact_id": str(pg.get("fact_id") or f"pg:{block_id}:{idx}"),
+                    "fact_type": "HuongDanDacTri",
+                    "page_id": blk["page_id"],
+                    "subject_key": subj_key,
+                    "subject_label": subj_label,
+                    "subject_name": subj_name,
+                    "target_pest_keys": [_resolve_key("SauBenh", n) for n in pest_names],
+                    "product_keys": pg_prod_keys,
+                    "active_ingredient_keys": pg_act_keys,
+                    "materials": all_mats,
+                    "avoid_materials": list(pg.get("avoid_materials") or pg.get("avoid_input_names") or []),
+                    "summary": summary_txt,
+                    "dosage_text": dosage_txt,
+                    "timing_text": timing_txt,
+                    "contraindication_text": str(pg.get("contraindication_text") or ""),
+                    "quote": quote,
+                    "char_start": c_start,
+                    "char_end": c_end,
+                    "unit_id": uid,
+                    "evidence": [{"unit_id": uid, "quote": quote, "char_start": c_start, "char_end": c_end}] if quote else [],
+                })
 
         for idx, step in enumerate(res.get("cultivation_steps") or []):
             if not isinstance(step, dict):
@@ -253,6 +366,39 @@ def _extract_bundle_from_blocks(
             act_names = [str(x).strip() for x in (step.get("active_ingredient_names") or []) if str(x or "").strip()]
             ev_list = list(step.get("evidence") or [])
             quote, c_start, c_end, uid = _resolve_ev_offsets(ev_list, str(step.get("quote") or ""))
+            step_stage_name = str(step.get("stage_name") or "").strip()
+            step_stage_key = _resolve_key("GiaiDoanSinhTruong", step_stage_name) if step_stage_name else ""
+            step_cond_keys = list(dict.fromkeys(
+                _resolve_key("DieuKienMoiTruong", str(c).strip())
+                for c in (step.get("condition_names") or [])
+                if str(c or "").strip()
+            ))
+            step_loc_keys = list(dict.fromkeys(
+                _resolve_key("DiaDanh", str(loc).strip())
+                for loc in (step.get("location_names") or [])
+                if str(loc or "").strip()
+            ))
+            st_prod_keys: list[str] = []
+            st_act_keys: list[str] = [_resolve_key("HoatChatDuongChat", n) for n in act_names]
+            for pn in prod_names:
+                resolved_m = _resolve_material_key(pn)
+                if resolved_m is None:
+                    continue
+                m_lbl, m_key = resolved_m
+                if m_lbl == "HoatChatDuongChat":
+                    st_act_keys.append(m_key)
+                else:
+                    st_prod_keys.append(m_key)
+            avoid_names = [
+                str(am).strip()
+                for am in (step.get("avoid_materials") or step.get("avoid_input_names") or [])
+                if str(am or "").strip()
+            ]
+            avoid_mat_keys: list[str] = []
+            for am in avoid_names:
+                resolved_am = _resolve_material_key(am)
+                if resolved_am is not None:
+                    avoid_mat_keys.append(resolved_am[1])
             facts.append({
                 "fact_id": str(step.get("fact_id") or f"step:{block_id}:{idx}"),
                 "fact_type": "BuocCanhTac",
@@ -261,11 +407,15 @@ def _extract_bundle_from_blocks(
                 "subject_label": subj_label,
                 "subject_name": subj_name,
                 "phase": str(step.get("phase") or ""),
-                "stage_name": str(step.get("stage_name") or ""),
-                "product_keys": [_resolve_key("SanPhamVatTu", n) for n in prod_names],
-                "active_ingredient_keys": [_resolve_key("HoatChatDuongChat", n) for n in act_names],
+                "stage_name": step_stage_name,
+                "stage_key": step_stage_key,
+                "condition_keys": step_cond_keys,
+                "location_keys": step_loc_keys,
+                "product_keys": list(dict.fromkeys(st_prod_keys)),
+                "active_ingredient_keys": list(dict.fromkeys(st_act_keys)),
                 "materials": list(dict.fromkeys(prod_names + act_names)),
-                "avoid_materials": list(step.get("avoid_materials") or step.get("avoid_input_names") or []),
+                "avoid_materials": avoid_names,
+                "avoid_material_keys": list(dict.fromkeys(avoid_mat_keys)),
                 "summary": str(step.get("summary") or step.get("action") or ""),
                 "quote": quote,
                 "char_start": c_start,
@@ -412,7 +562,35 @@ def build_v60_index(
     canon = canonicalize_bundle_v60(raw_entities, raw_facts, raw_rels)
     entities = canon["entities"]
     facts = annotate_banned_bvtv_v60(canon["observations"])
-    relationships = materialize_binary_edges_v60(facts, canon["relationships"])
+    relationships = materialize_binary_edges_v60(facts, canon["relationships"], entities=entities)
+
+    # Prune only truly unreferenced degree-0 entities (never fabricate edges for standalone mentions)
+    referenced_keys: set[str] = set()
+    for rel in relationships:
+        if rel.get("src_key"):
+            referenced_keys.add(str(rel["src_key"]))
+        if rel.get("dst_key"):
+            referenced_keys.add(str(rel["dst_key"]))
+    for fact in facts:
+        for sk_field in ("subject_key", "baseline_subject_key", "trait_key", "stage_key", "part_key"):
+            if fact.get(sk_field):
+                referenced_keys.add(str(fact[sk_field]))
+        for lk_field in (
+            "target_pest_keys",
+            "product_keys",
+            "active_ingredient_keys",
+            "avoid_material_keys",
+            "condition_keys",
+            "location_keys",
+            "concept_keys",
+        ):
+            for k in fact.get(lk_field) or []:
+                if k:
+                    referenced_keys.add(str(k))
+    pre_prune_count = len(entities)
+    entities = [e for e in entities if str(e.get("entity_key") or "") in referenced_keys]
+    pruned_orphan_entities = pre_prune_count - len(entities)
+
     communities = build_communities_v60(entities, relationships)
     shacl = validate_graph_shacl_v60(entities, facts, relationships, communities)
 
@@ -451,6 +629,8 @@ def build_v60_index(
             "pcr_facts": canon.get("pcr_facts", 1.0),
             "pcr_rels": canon.get("pcr_rels", 1.0),
             "orphan_merged_count": canon.get("orphan_merged_count", 0),
+            "cross_label_merged_count": canon.get("cross_label_merged_count", 0),
+            "pruned_orphan_entities": pruned_orphan_entities,
             "duplicate_crop_prefix_clusters": canon.get("duplicate_crop_prefix_clusters", 0),
             "duplicate_variety_prefix_clusters": canon.get("duplicate_variety_prefix_clusters", 0),
             "remaining_code_sharing_clusters": canon.get("remaining_code_sharing_clusters", 0),
