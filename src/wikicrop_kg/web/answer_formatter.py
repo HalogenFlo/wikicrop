@@ -3002,20 +3002,29 @@ def _format_crop_varieties_overview(
 
     para1_parts = [f"Trong WikiCrop hiện ghi nhận {total} giống thuộc cây {crop_name}"]
     if with_data > 0:
-        para1_parts.append(f" (trong đó {with_data} giống có thông số nông học chi tiết)")
+        if total > with_data:
+            para1_parts.append(
+                f" (trong đó {with_data} giống có thông số nông học chi tiết, {total - with_data} giống mới ghi nhận tên trong danh mục)"
+            )
+        else:
+            para1_parts.append(f" (trong đó {with_data} giống có thông số nông học chi tiết)")
     para1_parts.append(".")
     if subgroups:
-        sg_bits = [f"{sg['name']} ({sg['count']} giống)" for sg in subgroups[:6] if sg.get("name")]
+        sg_bits = [f"{sg['name']} ({sg['count']} giống)" for sg in subgroups if sg.get("name")]
         if sg_bits:
             para1_parts.append(f" Các phân nhóm chính gồm: {', '.join(sg_bits)}.")
     summary_parts = ["".join(para1_parts)]
 
     specs: list[dict[str, str]] = []
     prose_items: list[str] = []
-    for idx, v in enumerate(varieties[:20]):
+    detailed_names_seen: set[str] = set()
+    no_spec_names: list[str] = []
+    no_spec_seen: set[str] = set()
+    for v in varieties:
         vn = str(v.get("variety_name") or "").strip()
         if not vn:
             continue
+        vn_key = norm_vi_key(vn)
         bits: list[str] = []
         if v.get("duration"):
             bits.append(f"TGST: {_trim_at_word_boundary(str(v['duration']), 60)}")
@@ -3032,20 +3041,49 @@ def _format_crop_varieties_overview(
         if bits:
             val_str = " · ".join(bits)
             specs.append({"subject": vn, "label": "Thông số so sánh", "value": val_str})
-            if idx < 10:
-                prose_items.append(f"{vn} ({val_str})")
-        else:
-            specs.append({"subject": vn, "label": "Thông số so sánh", "value": "Chưa ghi nhận thông số định lượng chi tiết"})
+            prose_items.append(f"{vn} ({val_str})")
+            detailed_names_seen.add(vn_key)
+        elif vn_key not in no_spec_seen:
+            no_spec_seen.add(vn_key)
+            no_spec_names.append(vn)
+
+    for nm in all_samples:
+        nm_key = norm_vi_key(nm)
+        if nm_key and nm_key not in detailed_names_seen and nm_key not in no_spec_seen:
+            no_spec_seen.add(nm_key)
+            no_spec_names.append(nm)
 
     if prose_items:
+        total_detailed = len(prose_items)
+        if total_detailed <= 15:
+            summary_parts.append(
+                f"So sánh chi tiết toàn bộ {total_detailed} giống {crop_name} có thông số nông học: "
+                + "; ".join(prose_items)
+                + "."
+            )
+        else:
+            chunk_size = 15
+            for start_idx in range(0, total_detailed, chunk_size):
+                chunk = prose_items[start_idx:start_idx + chunk_size]
+                end_idx = start_idx + len(chunk)
+                summary_parts.append(
+                    f"So sánh chi tiết giống {crop_name} ({start_idx + 1}–{end_idx}/{total_detailed}): "
+                    + "; ".join(chunk)
+                    + "."
+                )
+
+    if no_spec_names:
         summary_parts.append(
-            f"So sánh {len(prose_items)} giống {crop_name} có dữ liệu đầy đủ nhất: "
-            + "; ".join(prose_items)
-            + "."
+            f"Các giống {crop_name} khác đã ghi nhận trong WikiCrop ({len(no_spec_names)} giống, chưa có bảng thông số định lượng chi tiết trong tài liệu gốc): {', '.join(no_spec_names)}."
         )
-    elif all_samples:
+        specs.append({
+            "subject": f"Các giống {crop_name} khác ({len(no_spec_names)} giống)",
+            "label": "Chưa có thông số định lượng",
+            "value": ", ".join(no_spec_names),
+        })
+    elif not prose_items and all_samples:
         summary_parts.append(
-            f"Các giống {crop_name} ghi nhận trong kho gồm: {', '.join(all_samples[:25])}."
+            f"Các giống {crop_name} ghi nhận trong kho gồm: {', '.join(all_samples)}."
         )
     return summary_parts, specs
 

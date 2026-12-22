@@ -1819,7 +1819,7 @@ def create_app(
         crop_varieties_overview: dict[str, Any] | None = None
         if is_crop_variety_catalog_q and hasattr(exp, "get_crop_varieties_overview"):
             crop_varieties_overview = _call_with_neo4j_retry(
-                lambda: exp.get_crop_varieties_overview(crop_only_keys[0], limit=20)
+                lambda: exp.get_crop_varieties_overview(crop_only_keys[0])
             )
             if crop_varieties_overview and crop_varieties_overview.get("varieties"):
                 cv_ck = str(crop_varieties_overview.get("crop_key") or crop_only_keys[0])

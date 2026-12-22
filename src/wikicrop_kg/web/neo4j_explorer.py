@@ -1940,12 +1940,12 @@ class Neo4jExplorer:
                     lst3.append(cn)
         return out
 
-    def get_crop_varieties_overview(self, crop_key: str, *, limit: int = 20) -> dict[str, Any] | None:
+    def get_crop_varieties_overview(self, crop_key: str, *, limit: int | None = None) -> dict[str, Any] | None:
         """Tổng hợp toàn bộ giống (:GiongCay) của một loài cây (:CayTrong) kèm bảng thông số so sánh đa tiêu chí."""
         ck = str(crop_key or "").strip()
         if self.driver is None or not ck:
             return None
-        cap = max(1, min(int(limit), 40))
+        cap = 500 if (limit is None or int(limit) <= 0) else max(1, min(int(limit), 500))
         try:
             with self.driver.session(database=self.database) as sess:
                 tot_row = sess.run(
@@ -1956,7 +1956,7 @@ class Neo4jExplorer:
                     RETURN coalesce(c.crop_key, c.key) AS crop_key,
                            coalesce(c.ten, '') AS crop_name,
                            count(DISTINCT v) AS total_varieties,
-                           collect(DISTINCT v.ten)[..40] AS all_sample_names
+                           collect(DISTINCT v.ten) AS all_sample_names
                     LIMIT 1
                     """,
                     ck=ck,
@@ -1975,7 +1975,7 @@ class Neo4jExplorer:
                     WHERE coalesce(c.crop_key, c.key) = $ck
                     RETURN pg.ten AS name, count(DISTINCT v) AS cnt
                     ORDER BY cnt DESC, pg.ten ASC
-                    LIMIT 8
+                    LIMIT 30
                     """,
                     ck=ck,
                 ).data()
@@ -2010,7 +2010,11 @@ class Neo4jExplorer:
                     cap=cap,
                 ).data()
 
-                vkeys = [str(r["variety_key"]) for r in top_vars if r.get("variety_key")]
+                vkeys = [
+                    str(r["variety_key"])
+                    for r in top_vars
+                    if r.get("variety_key") and int(r.get("obs_cnt") or 0) > 0
+                ]
                 obs_rows: list[dict[str, Any]] = []
                 if vkeys:
                     obs_rows = sess.run(

@@ -329,7 +329,7 @@ def test_v6512_crop_varieties_overview_formatter_and_api() -> None:
         {
             "variety_key": f"giongcay:lua_v{i}",
             "variety_name": f"Lúa V{i}",
-            "fact_count": 20 - i,
+            "fact_count": 30 - i,
             "duration": f"{90 + i}-{100 + i} ngày",
             "yield_val": f"{6 + i * 0.1:.1f}-{7 + i * 0.1:.1f} tấn/ha",
             "height": f"{95 + i} cm",
@@ -338,13 +338,27 @@ def test_v6512_crop_varieties_overview_formatter_and_api() -> None:
             "other_traits": [],
             "evidence": [{"unit_id": f"u:{i}:0001", "page_title": f"Lúa V{i}", "quote": "Thông số khảo nghiệm."}],
         }
-        for i in range(12)
+        for i in range(25)
+    ] + [
+        {
+            "variety_key": f"giongcay:lua_n{i}",
+            "variety_name": f"Lúa N{i}",
+            "fact_count": 0,
+            "duration": "",
+            "yield_val": "",
+            "height": "",
+            "resistance": "",
+            "quality": "",
+            "other_traits": [],
+            "evidence": [],
+        }
+        for i in range(5)
     ]
     overview = {
         "crop_key": "caytrong:lua",
         "crop_name": "Lúa",
-        "total_varieties": 145,
-        "varieties_with_data": 93,
+        "total_varieties": 30,
+        "varieties_with_data": 25,
         "subgroups": [{"name": "Lúa nếp", "count": 12}, {"name": "Lúa thơm", "count": 8}],
         "varieties": sample_vars,
         "all_sample_names": [v["variety_name"] for v in sample_vars],
@@ -352,11 +366,17 @@ def test_v6512_crop_varieties_overview_formatter_and_api() -> None:
     res = _format_crop_varieties_overview("so sánh các loại lúa trong hệ thống", overview)
     assert res is not None
     paras, specs = res
-    assert "145 giống thuộc cây Lúa" in paras[0]
-    assert "93 giống" in paras[0]
+    assert "30 giống thuộc cây Lúa" in paras[0]
+    assert "25 giống có thông số nông học chi tiết" in paras[0]
+    assert "5 giống mới ghi nhận tên" in paras[0]
     assert "Lúa nếp" in paras[0]
-    assert len(specs) == 12
-    assert "Lúa V0" in paras[1] and "Lúa V9" in paras[1]
+    assert len(specs) == 26
+    joined_paras = "\n".join(paras)
+    for token in ("Lúa V0", "Lúa V14", "Lúa V15", "Lúa V24"):
+        assert token in joined_paras
+    for i in range(5):
+        assert f"Lúa N{i}" in paras[-1]
+        assert f"Lúa N{i}" in specs[-1]["value"]
 
     called = {"count": 0}
 
@@ -403,7 +423,7 @@ def test_v6512_crop_varieties_overview_formatter_and_api() -> None:
         def enrich_source_excerpts(self, **kw) -> list[dict]:
             return []
 
-        def get_crop_varieties_overview(self, crop_key: str, *, limit: int = 20) -> dict:
+        def get_crop_varieties_overview(self, crop_key: str, *, limit: int | None = None) -> dict:
             called["count"] += 1
             assert crop_key == "caytrong:lua"
             return overview
@@ -418,9 +438,9 @@ def test_v6512_crop_varieties_overview_formatter_and_api() -> None:
         assert r1.status_code == 200
         d1 = r1.json()
         assert called["count"] == 1
-        assert len(d1["key_specs"]) == 12
+        assert len(d1["key_specs"]) == 26
         assert any(rel["rel_type"] == "BAO_GOM" for rel in d1["relationships"])
-        assert "145 giống" in d1["summary_paragraphs"][0]
+        assert "30 giống" in d1["summary_paragraphs"][0]
 
         # Must NOT trigger catalog overview when specific varieties are compared
         r2 = client.post("/api/ask", json={"query": "so sánh lúa ST25 và lúa OM5451", "use_local_ai": False})
