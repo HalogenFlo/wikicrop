@@ -181,8 +181,11 @@ def main() -> None:
             parent_links = [
                 ("caytrong:cam", "giongcay:cam_mat_khong_hat"),
                 ("caytrong:cam", "giongcay:cam_mat_co_hat"),
+                ("caytrong:cam", "giongcay:cam_sanh_ld6"),
+                ("caytrong:cam", "giongcay:v2"),
                 ("caytrong:sau_rieng", "giongcay:sau_rieng_monthong_thai"),
                 ("caytrong:sau_rieng", "giongcay:la_queo"),
+                ("caytrong:sau_rieng", "giongcay:dona"),
             ]
             bao_gom_added = 0
             for ck, vk in parent_links:
@@ -255,6 +258,32 @@ def main() -> None:
                 )
             print(f"6. Taxon links ensured for {len(tax_links)} crops")
 
+            # 6b. Nối loài Durio graveolens lên chi Durio và gắn nhóm NhomCay cho Chanh Tàu, cải xanh
+            sess.run(
+                """
+                MATCH (g:PhanLoaiSinhHoc {taxon_key: 'phanloaisinhhoc:durio'}),
+                      (s:PhanLoaiSinhHoc {taxon_key: 'phanloaisinhhoc:durio_graveolens'})
+                MERGE (g)-[r:BAO_GOM]->(s)
+                ON CREATE SET r.provenance = 'hygiene_v656'
+                """
+            )
+            group_links = [
+                ("nhomcay:cay_co_mui", "caytrong:chanh_tau"),
+                ("nhomcay:cay_an_qua", "caytrong:chanh_tau"),
+                ("nhomcay:cay_rau", "caytrong:cai_xanh"),
+            ]
+            for gk, ck in group_links:
+                sess.run(
+                    """
+                    MATCH (g:NhomCay {key: $gk}), (c:CayTrong {crop_key: $ck})
+                    MERGE (g)-[r:BAO_GOM]->(c)
+                    ON CREATE SET r.provenance = 'hygiene_v656'
+                    """,
+                    gk=gk,
+                    ck=ck,
+                )
+            print(f"6b. Linked Durio->Durio graveolens and {len(group_links)} NhomCay->CayTrong links")
+
             # 7. Xác minh toàn vẹn
             ver = sess.run(
                 """
@@ -292,11 +321,36 @@ def main() -> None:
                 RETURN collect(DISTINCT s.variety_key) AS srcs, collect(DISTINCT d.crop_key) AS dsts
                 """
             ).single()
+            dg_root = sess.run(
+                """
+                MATCH p = (r:PhanLoaiSinhHoc {ten: 'Plantae'})-[:BAO_GOM*1..6]->(t:PhanLoaiSinhHoc {taxon_key: 'phanloaisinhhoc:durio_graveolens'})
+                RETURN count(p) > 0 AS ok
+                """
+            ).single()
+            new_vars_no_parent = sess.run(
+                """
+                MATCH (v:GiongCay)-[:MO_TA_TRONG]->(p:TaiLieuNguon)
+                WHERE p.page_id IN [888,889,896,897,898,901,902,903,905,906,907,908,909]
+                  AND NOT (:CayTrong)-[:BAO_GOM]->(v)
+                RETURN count(v) AS cnt
+                """
+            ).single()
+            grp_chk = sess.run(
+                """
+                MATCH (g:NhomCay)-[:BAO_GOM]->(c:CayTrong)
+                WHERE c.crop_key IN ['caytrong:chanh_tau', 'caytrong:cai_xanh']
+                RETURN c.crop_key AS ck, collect(DISTINCT g.ten) AS groups
+                """
+            ).data()
+            grp_map = {x["ck"]: set(x["groups"]) for x in grp_chk}
 
             summary = dict(ver)
             summary["lac_l27_l29_parents"] = lac_parents
             summary["cam_mat_khong_hat_parents"] = cm_parents["parents"] if cm_parents else []
             summary["xen_u896_check"] = dict(xen_check) if xen_check else {}
+            summary["durio_graveolens_has_root"] = bool(dg_root and dg_root["ok"])
+            summary["new_vars_no_parent"] = int(new_vars_no_parent["cnt"] or 0) if new_vars_no_parent else 0
+            summary["group_map"] = {k: sorted(v) for k, v in grp_map.items()}
             print("7. VERIFY:", summary)
 
             assert summary["orphans"] == 0, f"Orphan nodes found: {summary['orphans']}"
@@ -311,6 +365,10 @@ def main() -> None:
             }, f"Missing lac_l18 parent: {lac_parents}"
             assert "cam" in summary["cam_mat_khong_hat_parents"], "Missing cam parent for cam_mat_khong_hat"
             assert summary["xen_u896_check"].get("srcs") == ["giongcay:cam_mat_khong_hat"], "Bad XEN_CANH_VOI src"
+            assert summary["durio_graveolens_has_root"], "Durio graveolens missing path from Plantae"
+            assert summary["new_vars_no_parent"] == 0, f"New vars without parent: {summary['new_vars_no_parent']}"
+            assert "Cây có múi" in grp_map.get("caytrong:chanh_tau", set()), "Chanh Tàu missing Cây có múi"
+            assert "Cây rau" in grp_map.get("caytrong:cai_xanh", set()), "cải xanh missing Cây rau"
             print("ALL_V656_HYGIENE_ASSERTIONS_PASSED")
     finally:
         drv.close()
