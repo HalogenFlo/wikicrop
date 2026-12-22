@@ -286,6 +286,34 @@ def test_edc_nhomcay_beats_sanphamvattu_and_infer_taxon_rank() -> None:
     assert infer_taxon_rank("Oryza sativa") == "loai"
     assert infer_taxon_rank("Citrus maxima") == "loai"
     assert infer_taxon_rank("Brassica napus subsp. napus") == "duoi_loai"
+    # New edge-case taxon ranks (hybrids, hyphenated epithets, abbreviations, Vietnamese prefixes)
+    assert infer_taxon_rank("Citrus × sinensis") == "loai"
+    assert infer_taxon_rank("Musa × paradisiaca") == "loai"
+    assert infer_taxon_rank("× Triticosecale") == "chi"
+    assert infer_taxon_rank("× Triticosecale semisecale") == "loai"
+    assert infer_taxon_rank("Coix lacryma-jobi") == "loai"
+    assert infer_taxon_rank("Echinochloa crus-galli") == "loai"
+    assert infer_taxon_rank("S.ajanhuiri") == "loai"
+    assert infer_taxon_rank("A. h. fastigiata") == "duoi_loai"
+    assert infer_taxon_rank("Zea Mays L.") == "loai"
+    assert infer_taxon_rank("lớp 2 lá mầm") == "lop"
+    assert infer_taxon_rank("chi Chuối") == "chi"
+
+    # PhanLoaiSinhHoc prefix/suffix & Vietnamese family alias normalization
+    taxon_bundle = canonicalize_bundle_v60(
+        [
+            {"entity_key": "phanloaisinhhoc:poaceae", "sub_label": "PhanLoaiSinhHoc", "label": "KhaiNiemMien", "ten": "Poaceae", "aliases": []},
+            {"entity_key": "phanloaisinhhoc:ho_poaceae", "sub_label": "PhanLoaiSinhHoc", "label": "KhaiNiemMien", "ten": "Họ Poaceae", "aliases": []},
+            {"entity_key": "phanloaisinhhoc:poaceae_bo", "sub_label": "PhanLoaiSinhHoc", "label": "KhaiNiemMien", "ten": "Poaceae (Bộ)", "aliases": []},
+            {"entity_key": "phanloaisinhhoc:fabaceae", "sub_label": "PhanLoaiSinhHoc", "label": "KhaiNiemMien", "ten": "Fabaceae", "aliases": []},
+            {"entity_key": "phanloaisinhhoc:ho_dau", "sub_label": "PhanLoaiSinhHoc", "label": "KhaiNiemMien", "ten": "họ Đậu", "aliases": []},
+        ],
+        [],
+        [],
+    )
+    by_tk = {e["entity_key"]: e for e in taxon_bundle["entities"]}
+    assert set(by_tk.keys()) == {"phanloaisinhhoc:poaceae", "phanloaisinhhoc:fabaceae"}
+    assert "họ Đậu" in by_tk["phanloaisinhhoc:fabaceae"]["aliases"]
 
 
 def test_v61_parent_scoped_er_merges_prefixes_and_unique_codes_zero_ctcr() -> None:

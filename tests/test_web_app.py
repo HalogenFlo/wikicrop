@@ -2589,6 +2589,111 @@ def test_taxonomy_prefers_direct_variety_hop_over_parent_species() -> None:
     assert any(sp["label"] == "Tên khoa học (Loài)" and sp["value"] == "Oryza sativa" for sp in fmt["key_specs"])
 
 
+def test_taxon_family_overview_no_intercrop_leak() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    taxon_members = [
+        {
+            "taxon_key": "phanloaisinhhoc:fabaceae",
+            "taxon_name": "Fabaceae",
+            "taxon_rank": "ho",
+            "taxon_aliases": ["họ Đậu"],
+            "crop_key": "caytrong:dau_tuong",
+            "crop_name": "Đậu tương",
+            "variety_count": 12,
+            "sample_varieties": ["ĐT12", "ĐT26"],
+        },
+        {
+            "taxon_key": "phanloaisinhhoc:fabaceae",
+            "taxon_name": "Fabaceae",
+            "taxon_rank": "ho",
+            "taxon_aliases": ["họ Đậu"],
+            "crop_key": "caytrong:lac",
+            "crop_name": "Lạc",
+            "variety_count": 8,
+            "sample_varieties": ["L14", "L23"],
+        },
+    ]
+    fmt = format_web_answer(
+        "Tổng hợp các cây họ Đậu nổi bật trong WikiCrop?",
+        "Một số nguồn có nhắc xen canh Dưa hấu và Lúa VNR-20.",
+        mode_used="hybrid",
+        entities=[
+            {"entity_key": "phanloaisinhhoc:fabaceae", "label": "PhanLoaiSinhHoc", "ten": "Fabaceae", "cach_goi": ["họ Đậu"]},
+        ],
+        facts=[{"subject_name": "Dưa hấu", "fact_type": "QuanSatTinhTrang", "trait_name": "Năng suất", "value_text": "30 tấn/ha"}],
+        taxon_members=taxon_members,
+    )
+    prose = " ".join(fmt["summary_paragraphs"])
+    assert "Fabaceae (họ Đậu)" in prose
+    assert "Đậu tương" in prose and "Lạc" in prose
+    assert "Dưa hấu" not in prose and "Lúa VNR-20" not in prose
+    subjects = [sp["subject"] for sp in fmt["key_specs"]]
+    assert subjects == ["Đậu tương", "Lạc"]
+
+
+def test_global_mode_uncaps_excerpts_above_24_when_auto() -> None:
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    units_40 = [
+        {
+            "unit_id": f"page:{i}:0000",
+            "page_id": i,
+            "page_title": f"Cây trồng số {i}",
+            "section_path": "Tổng quan",
+            "unit_index": 0,
+            "clean_text": f"Tài liệu nông học số {i} mô tả đầy đủ nhóm cây trồng và kỹ thuật canh tác.",
+        }
+        for i in range(1, 41)
+    ]
+
+    def _runner_40(query: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        q = " ".join(query.split())
+        lim = int(params.get("limit") or 10)
+        if "MATCH (g:NhomCay)" in q and "OPTIONAL MATCH" in q:
+            return [{"key": "group:luong_thuc", "ten": "Cây lương thực", "crop_count": 5, "variety_count": 30, "sample_crops": ["Lúa"]}]
+        if "MATCH (g:NhomCay)-[:BAO_GOM]->(c:CayTrong)-[:MO_TA_TRONG]->" in q:
+            return units_40[:lim]
+        return []
+
+    global_eng = _FakeEngine(
+        {
+            "mode_used": "global",
+            "answer": "Tổng quan toàn kho.",
+            "citations": [],
+            "communities_used": ["comm:1"],
+            "entities_used": [],
+            "refused": False,
+            "context": {
+                "mode_used": "global",
+                "source": "neo4j",
+                "entities": [],
+                "facts": [],
+                "relationships": [],
+                "text_units": [],
+                "communities": [{"community_key": "comm:1", "tieu_de": "Cụm tổng quan", "tom_tat": "Tóm tắt."}],
+            },
+        }
+    )
+    app_g = create_app(engine=global_eng, explorer=Neo4jExplorer(_FakeDriver(_runner_40), "99ccf254"), local_ai_backend=_OfflineSLMBackend())
+    client = TestClient(app_g)
+    r_auto = client.post(
+        "/api/ask",
+        json={"query": "Các nhóm cây trồng chính trong WikiCrop gồm những nhóm nào?", "mode": "global", "top_k": 0},
+    )
+    assert r_auto.status_code == 200
+    assert len(r_auto.json()["source_excerpts"]) > 24
+    assert len(r_auto.json()["source_excerpts"]) == 40
+    # Explicit top_k > 0 is still respected
+    r_cap = client.post(
+        "/api/ask",
+        json={"query": "Các nhóm cây trồng chính trong WikiCrop gồm những nhóm nào?", "mode": "global", "top_k": 5},
+    )
+    assert r_cap.status_code == 200
+    assert len(r_cap.json()["source_excerpts"]) == 5
+
+
 
 
 

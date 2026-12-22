@@ -35,6 +35,14 @@ _GENERIC_PREFIX_RE = {
     "SauBenh": re.compile(r"^(?:bệnh|con|loài|sâu hại)\s+", re.IGNORECASE),
     "DiaDanh": re.compile(r"^(?:tỉnh|thành phố|vùng|huyện)\s+", re.IGNORECASE),
     "GiaiDoanSinhTruong": re.compile(r"^(?:giai đoạn|thời kỳ|thời điểm|lúc|khi)\s+", re.IGNORECASE),
+    "PhanLoaiSinhHoc": re.compile(r"^(?:giới|ngành|lớp|bộ|họ|chi|loài)\s+", re.IGNORECASE),
+}
+_TAXON_SUFFIX_RE = re.compile(r"\s*\((?:giới|ngành|lớp|bộ|họ|chi|loài)\)\s*$", re.IGNORECASE)
+_TAXON_SYNONYM_MAP: dict[str, str] = {
+    "ho dau": "Fabaceae",
+    "ho chuoi": "Musaceae",
+    "ho bim bim": "Convolvulaceae",
+    "chi chuoi": "Musa",
 }
 _VARIETY_CODE_RE = re.compile(r"\b([A-Za-z]{1,6}[-.]?\d{1,5}[A-Za-z0-9-]*)\b")
 _CODE_HYPHEN_RE = re.compile(r"(?<=[a-z])-(?=\d)|(?<=\d)-(?=[a-z0-9])")
@@ -330,6 +338,19 @@ def can_merge_entities_v60(ent_a: dict[str, Any], ent_b: dict[str, Any]) -> bool
     elif label_a == "GiongCay":
         norm_a = _CODE_HYPHEN_RE.sub("", norm_a)
         norm_b = _CODE_HYPHEN_RE.sub("", norm_b)
+    elif label_a == "PhanLoaiSinhHoc":
+        raw_a = _TAXON_SUFFIX_RE.sub("", name_a).strip()
+        raw_b = _TAXON_SUFFIX_RE.sub("", name_b).strip()
+        syn_a = _TAXON_SYNONYM_MAP.get(_norm_ascii(_norm_ortho(raw_a)))
+        syn_b = _TAXON_SYNONYM_MAP.get(_norm_ascii(_norm_ortho(raw_b)))
+        if syn_a:
+            norm_a = _norm_ascii(_norm_ortho(syn_a))
+        else:
+            norm_a = _norm_ascii(_norm_ortho(prefix_re.sub("", raw_a).strip() if prefix_re else raw_a))
+        if syn_b:
+            norm_b = _norm_ascii(_norm_ortho(syn_b))
+        else:
+            norm_b = _norm_ascii(_norm_ortho(prefix_re.sub("", raw_b).strip() if prefix_re else raw_b))
     return bool(norm_a and norm_a == norm_b)
 
 
@@ -382,6 +403,27 @@ def _canonical_entity_name(label: str, members: list[dict[str, Any]]) -> str:
             syn = _NHOM_CAY_SYNONYM_MAP.get(_norm_ascii(_norm_ortho(n)))
             if syn:
                 return syn
+    if label == "PhanLoaiSinhHoc":
+        prefix_re = _GENERIC_PREFIX_RE[label]
+        cleaned_taxa: list[str] = []
+        for n in names:
+            no_suf = _TAXON_SUFFIX_RE.sub("", n).strip()
+            syn = _TAXON_SYNONYM_MAP.get(_norm_ascii(_norm_ortho(no_suf)))
+            if syn:
+                return syn
+            stripped = prefix_re.sub("", no_suf).strip()
+            if stripped:
+                cleaned_taxa.append(stripped)
+        if cleaned_taxa:
+            cleaned_taxa.sort(
+                key=lambda s: (
+                    not s[0].isupper(),
+                    any(ord(c) > 127 for c in s),
+                    len(s),
+                    s,
+                )
+            )
+            return cleaned_taxa[0]
     if label == "GiongCay":
         prefix_re = _GENERIC_PREFIX_RE[label]
         # Prefer form without leading "Giống ", with diacritics, capitalized, then shortest

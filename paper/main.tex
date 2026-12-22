@@ -435,9 +435,11 @@ Trên đợt kiểm thử sống \textbf{45 câu hỏi thực tế sinh từ Gem
 \begin{figure}[H]
   \centering
   \includegraphics[width=0.96\textwidth]{fig_ui_wikicrop_v65.png}
-  \caption{Ảnh chụp thực tế giao diện Web 2 cột WikiCrop-KG v6.5 kết nối trực tiếp Neo4j AuraDB và Qwen3-1.7B v6.5 cho truy vấn giống \textit{Lúa ST25} (kèm sơ đồ SVG tỏa tròn tô màu ngữ nghĩa và bảng thông số nông học).}
+  \caption{Ảnh chụp thực tế giao diện Web 2 cột WikiCrop-KG v6.5 (bố cục sau vệ sinh đồ thị và UI) kết nối trực tiếp Neo4j AuraDB và Qwen3-1.7B v6.5 cho truy vấn so sánh đa đối tượng \textit{Lúa ST25} và \textit{Lúa OM5451} (tóm tắt có thứ tự, bảng thông số gộp \texttt{rowspan} và sơ đồ SVG so sánh sạch).}
   \label{fig:ui_v65}
 \end{figure}
+
+Bên cạnh đó, sau kiểm toán trực tiếp trên Neo4j AuraDB, toàn bộ 13 nút \texttt{:PhanLoaiSinhHoc} trùng lặp do tiền tố/hậu tố hoặc tên tiếng Việt (\textit{Bộ/Họ Poaceae, họ Đậu, họ Chuối, họ bìm bìm, chi Chuối, Giới Plantae\ldots}) đã được hợp nhất về node Latin chuẩn (317 $\rightarrow$ \textbf{304} nút phân loại, bảo toàn alias tiếng Việt, 0 tự vòng, 0 nút cô đơn) và mở rộng \texttt{infer\_taxon\_rank()} để điền kín 100\% cấp bậc (\texttt{empty\_rank}: 25 $\rightarrow$ \textbf{0}). Tầng truy xuất Web bổ sung \texttt{get\_taxon\_member\_crops()} giúp câu hỏi họ thực vật (như \textit{Fabaceae}) trả đúng 16 cây trồng thành viên với 0 rò rỉ cây xen canh, nâng trần dẫn chứng \texttt{global} mặc định từ 24 lên tối đa 150 đoạn (phân trang 6 đoạn/trang), và gộp bảng đa đối tượng theo \texttt{rowspan}.
 
 \subsection{Thử nghiệm Tham khảo Đầu cuối và Các Giới hạn Hiện tại}
 
@@ -446,7 +448,7 @@ Trên đợt kiểm thử sống \textbf{45 câu hỏi thực tế sinh từ Gem
 Nhóm cũng ghi nhận thẳng thắn các giới hạn hiện tại:
 \begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
   \item \textbf{Chưa có kết quả chấm tay của chuyên gia nông học:} Nhóm đã chuẩn bị sẵn 3 tệp kiểm định (108 đoạn trích kèm 43 đoạn đo đồng thuận giữa hai người chấm, 45 câu hỏi rà soát và 50 cặp câu trả lời trộn mù), nhưng hiện vẫn ở trạng thái chờ chuyên gia chấm thực tế.
-  \item \textbf{Mất cân bằng lớp hiếm ở tác vụ thẩm định tiền đề:} Trong kiểm thử sống 45 câu CDP, câu hỏi hợp lệ \textit{cạo mủ cao su} (\texttt{Q06}) còn bị từ chối nhầm do tỷ lệ mẫu \textit{cạo mủ} trong tập SFT v6.5 nghiêng mạnh về nhãn \texttt{FALSE\_PREMISE}. Một thử nghiệm tinh chỉnh nhanh cục bộ (\texttt{v6.5.1}, 920 mẫu, 1 epoch) đã bị loại bỏ vì kéo giảm độ nhạy bắt bẫy từ 62/67 xuống 54/67; hướng xử lý đúng là cân bằng lại toàn bộ tập dữ liệu huấn luyện ở phiên bản kế tiếp.
+  \item \textbf{Mất cân bằng lớp hiếm và đối chứng ablation v6.6:} Trong kiểm thử sống 45 câu CDP, câu hỏi hợp lệ \textit{cạo mủ cao su} (\texttt{Q06}) còn bị từ chối nhầm do tỷ lệ mẫu \textit{cạo mủ} trong tập SFT v6.5 nghiêng mạnh về nhãn \texttt{FALSE\_PREMISE}. Sau thử nghiệm tinh chỉnh cục bộ \texttt{v6.5.1} (54/67), nhóm tiếp tục huấn luyện lại từ đầu bản ứng viên \textbf{v6.6} (5.623 mẫu cân bằng 50/50, 0\% rò rỉ; \texttt{train\_loss = 0,0546}, \texttt{eval\_loss = 0,0191}). Bản \texttt{v6.6} đã sửa dứt điểm câu \textit{cạo mủ cao su (D3)} không có hồ sơ cây (\texttt{VALID}) và câu không dấu nặng \textit{sau duc cu} ($\rightarrow$ \textit{Sâu đục củ}), đồng thời giữ vững \texttt{planner 12/12}, \texttt{polish 8/8} và \texttt{valid\_controls 12/12 (FRR = 0,0\%)}. Tuy nhiên, tổng tỷ lệ bắt bẫy tiền đề sai giảm từ \textbf{62/67 (92,54\%)} xuống \textbf{56/67 (83,58\%)} (do dịch chuyển ngưỡng quyết định sang \texttt{VALID} ở một số bẫy \textit{ốc bươu vàng, bao trái, ghép mắt}). Theo cổng nghiệm thu nghiêm ngặt, nhóm \textbf{từ chối kích hoạt v6.6 và giữ nguyên v6.5} làm mô hình vận hành chính.
   \item \textbf{Độ trễ trên CPU và tiếng lóng không dấu nặng:} Mỗi tác vụ của Qwen3-1.7B trên CPU 6 luồng mất khoảng 2,3--2,6\,s trung vị; một số câu tiếng lóng không dấu dày đặc lỗi gõ (như \texttt{duc cu nhiu qua}) vẫn có nguy cơ bị bước chuẩn hóa đổi lệch từ khóa trước khi thẩm định.
 \end{enumerate}
 

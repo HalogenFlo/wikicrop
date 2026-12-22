@@ -2427,6 +2427,71 @@ def _build_direct_graph_answers(
     }
 
 
+def _format_taxon_overview(
+    query: str,
+    taxon_members: list[dict[str, Any]],
+) -> tuple[list[str], list[dict[str, str]]] | None:
+    """Tổng hợp cây trồng thuộc một đơn vị phân loại sinh học (vd Họ Đậu / Fabaceae) không lẫn cây xen canh."""
+    if not taxon_members:
+        return None
+    taxon_name = str(taxon_members[0].get("taxon_name") or "").strip()
+    taxon_rank = str(taxon_members[0].get("taxon_rank") or "").strip()
+    taxon_aliases = [str(a).strip() for a in (taxon_members[0].get("taxon_aliases") or []) if str(a or "").strip()]
+    vi_alias = next(
+        (a for a in taxon_aliases if any(ord(ch) > 127 for ch in a)),
+        "",
+    )
+    rank_label = {"ho": "họ", "bo": "bộ", "chi": "chi", "loai": "loài", "lop": "lớp"}.get(taxon_rank, "nhóm phân loại")
+    display_taxon = f"{taxon_name} ({vi_alias})" if vi_alias and norm_vi_key(vi_alias) != norm_vi_key(taxon_name) else taxon_name
+
+    crops: list[dict[str, Any]] = []
+    seen_ck: set[str] = set()
+    for m in taxon_members:
+        ck = str(m.get("crop_key") or "").strip()
+        cn = str(m.get("crop_name") or "").strip()
+        if not ck or not cn or ck in seen_ck:
+            continue
+        seen_ck.add(ck)
+        crops.append(m)
+    if not crops:
+        return None
+
+    total_vars = sum(int(m.get("variety_count") or 0) for m in crops)
+    crop_names = [str(m.get("crop_name") or "").strip() for m in crops if str(m.get("crop_name") or "").strip()]
+    top_names = ", ".join(crop_names[:10])
+    extra = f" và {len(crop_names) - 10} cây trồng khác" if len(crop_names) > 10 else ""
+    summary_parts = [
+        f"Trong WikiCrop-KG, {rank_label} {display_taxon} ghi nhận {len(crops)} cây trồng"
+        + (f" với tổng cộng {total_vars} giống trực thuộc" if total_vars > 0 else "")
+        + f", gồm: {top_names}{extra}."
+    ]
+    top_with_vars = [m for m in crops if int(m.get("variety_count") or 0) > 0][:4]
+    if top_with_vars:
+        var_bits = [
+            f"{m['crop_name']} ({m['variety_count']} giống)"
+            for m in top_with_vars
+        ]
+        summary_parts.append(f"Các cây có dữ liệu giống phong phú nhất gồm: {', '.join(var_bits)}.")
+
+    specs: list[dict[str, str]] = []
+    for m in crops:
+        cn = str(m.get("crop_name") or "").strip()
+        vc = int(m.get("variety_count") or 0)
+        samples = [str(v).strip() for v in (m.get("sample_varieties") or []) if str(v or "").strip()][:5]
+        if vc > 0 and samples:
+            val = f"Thuộc {display_taxon} · {vc} giống (tiêu biểu: {', '.join(samples)})"
+        elif vc > 0:
+            val = f"Thuộc {display_taxon} · {vc} giống"
+        else:
+            val = f"Thuộc {display_taxon}"
+        specs.append({
+            "subject": cn,
+            "label": "Phân loại & Giống tiêu biểu",
+            "value": val,
+        })
+    return summary_parts, specs
+
+
 def format_web_answer(
     query: str,
     raw_answer: str,
@@ -2444,6 +2509,7 @@ def format_web_answer(
     variety_trait_facts: list[dict[str, Any]] | None = None,
     wanted_rec_traits: list[str] | None = None,
     global_analytics: dict[str, Any] | None = None,
+    taxon_members: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Tạo câu trả lời tự nhiên (summary_paragraphs) và bảng thông số gọn (key_specs) cho Web UI."""
     raw_clean = (raw_answer or "").strip()
@@ -2469,6 +2535,16 @@ def format_web_answer(
     parent_crop_noise = scope["parent_crop_noise"]
     target_subjects = _extract_ordered_target_subjects(query, ents, scope)
     is_multi_subject = len(target_subjects) >= 2
+
+    if taxon_members and not variety_surfaces and not scope["crop_surfaces"]:
+        tax_overview = _format_taxon_overview(query, taxon_members)
+        if tax_overview is not None:
+            t_paras, t_specs = tax_overview
+            return {
+                "summary_paragraphs": t_paras,
+                "key_specs": t_specs,
+                "answer_points": t_paras,
+            }
 
     if mode_used == "global":
         if isinstance(global_analytics, dict) and global_analytics.get("summary_paragraphs"):

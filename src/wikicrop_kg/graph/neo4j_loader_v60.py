@@ -52,30 +52,46 @@ def infer_taxon_rank(
     if not raw:
         return ""
     low = raw.lower()
-    if low in _KINGDOM_NAMES:
+    if low in _KINGDOM_NAMES or low.startswith("giới "):
         return "gioi"
     if low.startswith("bộ ") or low in _INSECT_ORDERS or low.endswith("ales"):
         return "bo"
     if low.startswith("họ ") or low in _CLASSIC_FAMILIES or low.endswith(("aceae", "idae")):
         return "ho"
-    if low.endswith("phyta"):
+    if low.endswith("phyta") or low.startswith("ngành "):
         return "nganh"
-    if low in _CLASS_NAMES or low.endswith(("opsida", "phyceae")):
+    if low in _CLASS_NAMES or low.startswith("lớp ") or low.endswith(("opsida", "phyceae")):
         return "lop"
+    if low.startswith("chi "):
+        return "chi"
     if low.endswith("oideae"):
         return "phan_ho"
     if low.endswith("inae"):
         return "phan_tong"
     if low.endswith("eae") and len(low) >= 6:
         return "tong"
-    if any(tok in low for tok in (" subsp.", " var.", " f.")) or low.startswith(("var. ", "subsp. ")):
+    if (
+        any(tok in low for tok in (" subsp.", " var.", " f."))
+        or low.startswith(("var. ", "subsp. "))
+        or re.fullmatch(r"[A-Z]\.\s*[a-z]\.\s*[a-z-]+", raw)
+    ):
         return "duoi_loai"
+    # Abbreviated genus without space (e.g., S.ajanhuiri, S.chaucha)
+    if re.fullmatch(r"[A-Z]\.[a-z]{3,}", raw):
+        return "loai"
+    # Hybrid names with × (e.g., Citrus × sinensis, × Triticosecale, × Triticosecale semisecale)
+    if raw.startswith(("× ", "x ")) or " × " in raw:
+        core_toks = [t for t in raw.split() if t not in {"×", "x"}]
+        if len(core_toks) >= 2 and core_toks[1][:1].islower():
+            return "loai"
+        if core_toks and core_toks[0][:1].isupper():
+            return "chi"
     toks = raw.split()
     if (
         len(toks) >= 2
         and (toks[0][:1].isupper() or (len(toks[0]) == 2 and toks[0].endswith(".")))
-        and toks[1][:1].islower()
-        and toks[1].isalpha()
+        and re.fullmatch(r"[a-z][a-z-]*", toks[1].lower())
+        and (toks[1][:1].islower() or (len(toks) >= 3 and toks[2].rstrip(".").isalpha()))
     ):
         return "loai"
     if len(toks) == 1 and toks[0][:1].isupper() and toks[0].isalpha():

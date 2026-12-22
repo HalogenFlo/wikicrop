@@ -697,7 +697,7 @@ class Neo4jExplorer:
         }
         allowed_labels = {
             "CayTrong", "GiongCay", "PhanNhomGiong", "SauBenh",
-            "HoatChatDuongChat", "SanPhamVatTu",
+            "HoatChatDuongChat", "SanPhamVatTu", "PhanLoaiSinhHoc",
         }
         # Trích 1-gram và 2-gram đã che đồng âm để khớp thẳng CayTrong/GiongCay không bị TinhTrang lấn chỗ
         raw_words = [w for w in re.findall(r"[^\W_]+(?:-[^\W_]+)*", q_masked, re.UNICODE) if len(w) >= 2]
@@ -725,8 +725,8 @@ class Neo4jExplorer:
                             MATCH (n)
                             SEARCH n IN (FULLTEXT INDEX wikicrop_vietnamese_ft FOR $search_text LIMIT $limit)
                             SCORE AS score
-                            WHERE (n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:HoatChatDuongChat OR n:SanPhamVatTu)
-                              AND coalesce(n.taxon_key, '') <> 'taxon:plantae'
+                            WHERE (n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:HoatChatDuongChat OR n:SanPhamVatTu OR n:PhanLoaiSinhHoc)
+                              AND NOT coalesce(n.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                             RETURN labels(n) AS nhan,
                                    coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
                                    n.ten AS ten_chinh,
@@ -751,8 +751,8 @@ class Neo4jExplorer:
                         exact_rows = sess.run(
                             """
                             MATCH (n)
-                            WHERE (n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:HoatChatDuongChat OR n:SanPhamVatTu)
-                              AND coalesce(n.taxon_key, '') <> 'taxon:plantae'
+                            WHERE (n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:HoatChatDuongChat OR n:SanPhamVatTu OR n:PhanLoaiSinhHoc)
+                              AND NOT coalesce(n.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                               AND (
                                 toLower(coalesce(n.ten, '')) IN $terms
                                 OR any(a IN coalesce(n.cach_goi, []) WHERE toLower(a) IN $terms)
@@ -811,7 +811,7 @@ class Neo4jExplorer:
             if best_len > 0:
                 seen_keys.add(ek)
                 # Ưu tiên GiongCay/CayTrong trước SauBenh/SanPham khi cùng độ dài khớp
-                lbl_prio = 2 if lbl in {"GiongCay", "PhanNhomGiong"} else (1 if lbl == "CayTrong" else 0)
+                lbl_prio = 2 if lbl in {"GiongCay", "PhanNhomGiong"} else (1 if lbl == "CayTrong" else (0 if lbl != "PhanLoaiSinhHoc" else -1))
                 matched.append((best_len, lbl_prio, float(item.get("score") or 0.0), item))
         matched.sort(key=lambda tup: (-tup[0], -tup[1], -tup[2], str(tup[3].get("entity_key") or "")))
         return [tup[3] for tup in matched[:limit]]
@@ -1481,4 +1481,65 @@ class Neo4jExplorer:
                     out.append(b[idx])
                     if len(out) >= cap:
                         return out
+        return out
+
+    def get_taxon_member_crops(
+        self,
+        taxon_keys: list[str],
+        *,
+        limit: int = 40,
+    ) -> list[dict[str, Any]]:
+        """Lấy danh sách cây trồng và số giống thực sự thuộc một họ/chi/bộ phân loại sinh học."""
+        keys = [str(k).strip() for k in taxon_keys if str(k or "").strip()]
+        if self.driver is None or not keys:
+            return []
+        cap = max(1, min(int(limit), 100))
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    """
+                    MATCH (t:PhanLoaiSinhHoc)
+                    WHERE t.taxon_key IN $keys
+                    OPTIONAL MATCH (t)-[:BAO_GOM*0..4]->(leaf:PhanLoaiSinhHoc)<-[:THUOC_PHAN_LOAI]-(c:CayTrong)
+                    WHERE c IS NOT NULL
+                    WITH t, c
+                    WHERE c IS NOT NULL
+                    OPTIONAL MATCH (c)-[:BAO_GOM]->(v:GiongCay)
+                    RETURN t.taxon_key AS taxon_key,
+                           t.ten AS taxon_name,
+                           coalesce(t.rank, '') AS taxon_rank,
+                           coalesce(t.cach_goi, []) AS taxon_aliases,
+                           c.crop_key AS crop_key,
+                           c.ten AS crop_name,
+                           count(DISTINCT v) AS variety_count,
+                           collect(DISTINCT v.ten)[0..6] AS sample_varieties
+                    ORDER BY variety_count DESC, c.ten ASC
+                    LIMIT $limit
+                    """,
+                    keys=keys,
+                    limit=cap,
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+        out: list[dict[str, Any]] = []
+        seen: set[tuple[str, str]] = set()
+        for r in rows:
+            tk = str(r.get("taxon_key") or "").strip()
+            ck = str(r.get("crop_key") or "").strip()
+            cn = str(r.get("crop_name") or "").strip()
+            if not tk or not ck or not cn or (tk, ck) in seen:
+                continue
+            seen.add((tk, ck))
+            aliases = [str(a).strip() for a in (r.get("taxon_aliases") or []) if str(a or "").strip()]
+            samples = [str(v).strip() for v in (r.get("sample_varieties") or []) if str(v or "").strip()]
+            out.append({
+                "taxon_key": tk,
+                "taxon_name": str(r.get("taxon_name") or tk).strip(),
+                "taxon_rank": str(r.get("taxon_rank") or "").strip(),
+                "taxon_aliases": aliases,
+                "crop_key": ck,
+                "crop_name": cn,
+                "variety_count": int(r.get("variety_count") or 0),
+                "sample_varieties": samples,
+            })
         return out

@@ -1015,6 +1015,59 @@ def create_app(
         if mat_keys and not plant_keys:
             material_rows = _call_with_neo4j_retry(lambda: exp.get_material_usage(mat_keys))
 
+        taxon_focus_keys = (
+            [
+                str(e.get("entity_key") or "")
+                for e in focus_info["exact_others"]
+                if str(e.get("label") or "") == "PhanLoaiSinhHoc" and e.get("entity_key")
+            ]
+            if not plant_keys and not focus_pest_keys and not focus_mat_keys
+            else []
+        )
+        taxon_members: list[dict[str, Any]] = []
+        if taxon_focus_keys:
+            taxon_members = _call_with_neo4j_retry(
+                lambda: exp.get_taxon_member_crops(taxon_focus_keys, limit=40)
+            )
+            if taxon_members:
+                t_key = str(taxon_members[0].get("taxon_key") or taxon_focus_keys[0])
+                t_name = str(taxon_members[0].get("taxon_name") or t_key)
+                t_aliases = list(taxon_members[0].get("taxon_aliases") or [])
+                tax_entities: list[dict[str, Any]] = [{
+                    "entity_key": t_key,
+                    "label": "PhanLoaiSinhHoc",
+                    "ten": t_name,
+                    "cach_goi": t_aliases,
+                }]
+                tax_edges: list[dict[str, Any]] = []
+                seen_tm_ck: set[str] = set()
+                for tm in taxon_members:
+                    ck = str(tm.get("crop_key") or "").strip()
+                    cn = str(tm.get("crop_name") or "").strip()
+                    if not ck or not cn or ck in seen_tm_ck:
+                        continue
+                    seen_tm_ck.add(ck)
+                    tax_entities.append({
+                        "entity_key": ck,
+                        "label": "CayTrong",
+                        "ten": cn,
+                        "cach_goi": [],
+                    })
+                    tax_edges.append({
+                        "src_key": ck,
+                        "src_name": cn,
+                        "src_labels": ["CayTrong"],
+                        "rel_type": "THUOC_PHAN_LOAI",
+                        "dst_key": t_key,
+                        "dst_name": t_name,
+                        "dst_labels": ["PhanLoaiSinhHoc"],
+                    })
+                if tax_edges:
+                    entities = tax_entities
+                    relationships = tax_edges[:25]
+                    primary_entity_key = t_key
+                    graph_mode = "entity_focus"
+
         if ga_ctx is None and focus_mat_keys and primary_entity_key in focus_mat_keys and not is_relational_cross_q:
             direct_mat_rels = [
                 r for r in relationships
@@ -1116,6 +1169,7 @@ def create_app(
             variety_trait_facts=variety_trait_facts,
             wanted_rec_traits=wanted_rec_traits,
             global_analytics=ga_ctx,
+            taxon_members=taxon_members,
         )
 
         rec_subject_norms = {norm_vi_key(sp["subject"]) for sp in formatted_web["key_specs"] if sp.get("subject")}
@@ -1284,7 +1338,7 @@ def create_app(
         )
         if resolved_mode == "global" and not excerpts:
             focus_keys = [str(e.get("entity_key") or "") for e in entities if e.get("entity_key")]
-            global_limit = req.top_k if req.top_k > 0 else min(max_excerpts, 24)
+            global_limit = req.top_k if req.top_k > 0 else min(max(max_excerpts, 100), 150)
             excerpts = _call_with_neo4j_retry(
                 lambda: exp.get_global_source_excerpts(
                     communities,

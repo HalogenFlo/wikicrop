@@ -15,6 +15,7 @@ data/*.sqlite*
 data/slm_sft/
 data/slm_sft_v60/
 data/slm_sft_v65/
+data/slm_sft_v66/
 data/runs/
 data/stage1/
 data/stage1_v60/
