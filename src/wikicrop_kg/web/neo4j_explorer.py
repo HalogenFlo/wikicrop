@@ -701,7 +701,7 @@ class Neo4jExplorer:
             "cây", "giống", "cây trồng", "nhóm cây", "sâu bệnh", "bệnh hại", "sâu hại",
             "bệnh", "sâu", "nấm", "vi rút", "virus", "bệnh cây", "bệnh cây trồng",
             "thường gặp", "phổ biến", "sâu bệnh thường gặp",
-            "thuốc", "thuốc bvtv", "thuốc bảo vệ thực vật", "phân bón", "hoạt chất",
+            "thuốc", "thuốc bvtv", "thuốc bảo vệ thực vật", "phân", "phân bón", "nước", "hoạt chất",
             "dưỡng chất", "vật tư", "nấm bệnh", "chất lượng", "năng suất", "thời gian",
             "biện pháp sinh học", "biện pháp hóa học", "biện pháp canh tác",
         }

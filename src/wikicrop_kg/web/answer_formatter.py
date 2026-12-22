@@ -16,7 +16,10 @@ from wikicrop_kg.graph.synthesizer import (
     _split_complete_sentences,
     _trim_at_word_boundary,
 )
-from wikicrop_kg.verify.pesticide_safety_gate import format_banned_bvtv_warning
+from wikicrop_kg.verify.pesticide_safety_gate import (
+    detect_banned_bvtv_materials,
+    format_banned_bvtv_warning,
+)
 
 _DANGLING_ANAPHORA_RE = re.compile(
     r"^(?:kỹ thuật này|phương pháp này|cách này|cách làm này|biện pháp này|quy trình này|điều này)\b",
@@ -2325,12 +2328,24 @@ def _build_direct_graph_answers(
             for u in text_units[:8]:
                 if u.get("source_quarantined"):
                     continue
+                u_title_n = norm_vi_key(str(u.get("page_title") or u.get("trang_nguon") or ""))
+                if u_title_n and (v_surfs or scope["crop_surfaces"]):
+                    pt_bare = re.sub(r"^(?:cây|giống|kỹ thuật trồng và chăm sóc|danh sách giống|các giống)\s+", "", u_title_n).strip()
+                    is_own_page = (
+                        (bool(v_surfs) and any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", u_title_n) for vs in v_surfs))
+                        or pt_bare in scope["crop_surfaces"]
+                        or slugify_vi(pt_bare) in scope["allowed_crop_slugs"]
+                    )
+                    if not is_own_page:
+                        continue
                 txt = str(u.get("clean_text") or u.get("noi_dung") or "")
                 for s in _split_complete_sentences(txt, max_sent_chars=320):
                     cleaned = _clean_prose_sentence(s)
                     if not cleaned or _sentence_has_foreign_plant(cleaned, scope, foreign_surfaces):
                         continue
                     sn_txt = norm_vi_key(cleaned)
+                    if re.match(r"^(?:giới\s+plantae|cacloai|bộ\s+[a-z]+;\s*họ\s+)", sn_txt):
+                        continue
                     if v_surfs and not any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", sn_txt) for vs in v_surfs):
                         continue
                     if any(kw in sn_txt for kw in origin_kw) and not any(
@@ -3311,7 +3326,30 @@ def format_web_answer(
         if multi_paras:
             selected_prose = multi_paras
 
-    banned_warnings = list(dict.fromkeys(w for f in f_list if (w := format_banned_bvtv_warning(f))))
+    q_mentions_banned = bool(detect_banned_bvtv_materials(summary=query or ""))
+    rendered_check_low = (
+        " ".join(selected_prose)
+        + " "
+        + " ".join(f"{sp.get('label', '')} {sp.get('value', '')}" for sp in key_specs)
+    ).lower()
+    banned_warnings: list[str] = []
+    for f in f_list:
+        bw = format_banned_bvtv_warning(f)
+        if not bw or bw in banned_warnings:
+            continue
+        bms = [str(m or "").strip() for m in (f.get("banned_materials") or []) if str(m or "").strip()]
+        hit_rendered = False
+        for ms in bms:
+            base_m = re.sub(r"\s*\(.*?\)\s*", "", ms).strip().lower()
+            prods_m = [p.strip().lower() for p in re.findall(r"\(([^)]+)\)", ms) if p.strip()]
+            if (
+                (len(base_m) >= 3 and re.search(rf"(?<!\w){re.escape(base_m)}(?!\w)", rendered_check_low))
+                or any(len(pm) >= 3 and re.search(rf"(?<!\w){re.escape(pm)}(?!\w)", rendered_check_low) for pm in prods_m)
+            ):
+                hit_rendered = True
+                break
+        if q_mentions_banned or hit_rendered:
+            banned_warnings.append(bw)
     for bw in banned_warnings:
         if "cấm hoặc rút khỏi danh mục" not in " ".join(selected_prose).lower():
             selected_prose.append(bw)

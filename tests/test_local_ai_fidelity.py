@@ -936,3 +936,69 @@ def test_v657_tgst_accented_entity_protection_and_prompt_echo_guards() -> None:
     )
     assert res_dirty.accepted is False
     assert "Bằng chứng:" not in res_dirty.text
+
+
+def test_v658_latin_telex_guard_luan_canh_dona_and_wikicrop() -> None:
+    from wikicrop_kg.local_ai.planner import LocalQueryPlanner, build_entity_accent_map
+    from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+
+    # 1. Không giải mã Telex nhầm lên tên khoa học Latin trong câu tiếng Việt có dấu
+    q_lat = "Quá trình hình thành lúa mì thông thường liên quan đến sự lai ghép giữa Aegilops tauschii và loài nào?"
+    out_lat = normalize_vietnamese_input(q_lat)
+    assert "Aegilops" in out_lat
+    assert "aegilóp" not in out_lat.lower()
+
+    # 2. Mở rộng viết tắt ns -> năng suất & sửa typo wikipcrop -> WikiCrop
+    out_ns = normalize_vietnamese_input("mia ROC10 vs dua xiem lun, tgst va ns khac nhau sao bn?")
+    assert "năng suất" in out_ns.lower()
+    assert "thời gian sinh trưởng" in out_ns.lower()
+    out_wc = normalize_vietnamese_input("trong wikipcrop co lien ket toi bac ha Au ko?")
+    assert "WikiCrop" in out_wc
+
+    # 3. Không đưa cụm phương pháp chung "lai tạo" vào từ điển bảo vệ tên thực thể
+    emap = build_entity_accent_map()
+    assert "lai tao" not in emap
+
+    # 4. Sửa lại khi SLM làm méo "luân canh" -> "lúa nước"/"lùn canh", "DONA" -> "Monthrong Thái", "wikipcrop" -> "Wikipedia"
+    class _MutateSLM:
+        def __init__(self, norm_q: str) -> None:
+            self._nq = norm_q
+
+        def is_available(self) -> bool:
+            return True
+
+        def status(self) -> dict[str, Any]:
+            return {"enabled": True, "available": True, "model_name": "mock"}
+
+        def generate(self, system_prompt: str, user_prompt: str, **kwargs: Any):
+            return (
+                json.dumps({"normalized_query": self._nq, "mode": "hybrid", "scope_tier": "balanced"}, ensure_ascii=False),
+                "ok",
+                4.0,
+            )
+
+    r_rot1 = LocalQueryPlanner(
+        _MutateSLM("Vì sao nên trồng lúa nước với ngô hoặc cây họ đậu?"),
+        entity_accent_map={},
+    ).plan("Vì sao nên trồng luân canh dưa hấu với ngô hoặc cây họ đậu?")
+    assert "luân canh" in r_rot1.normalized_query.lower()
+
+    r_rot2 = LocalQueryPlanner(
+        _MutateSLM("Tại sao trong canh tác mía người ta khuyến khích lùn canh mía với cây họ đậu?"),
+        entity_accent_map={},
+    ).plan("Tại sao trong canh tác mía người ta khuyến khích luân canh mía với cây họ đậu?")
+    assert "luân canh" in r_rot2.normalized_query.lower()
+    assert "lùn canh" not in r_rot2.normalized_query.lower()
+
+    r_dona = LocalQueryPlanner(
+        _MutateSLM("So sánh sự khác nhau giữa giống Sầu riêng Monthrong Thái và Sầu riêng Monthong Thái."),
+        entity_accent_map={},
+    ).plan("So sánh sự khác nhau giữa giống sầu riêng DONA và sầu riêng Monthong Thái.")
+    assert "DONA" in r_dona.normalized_query
+
+    r_wc = LocalQueryPlanner(
+        _MutateSLM("Giống Khoai tây KT4 thuộc họ nào, trong Wikipedia có liên kết tới Bạc hà Âu không?"),
+        entity_accent_map={},
+    ).plan("giong khoai tay KT4 thuoc ho nao, trong wikipcrop co lien ket toi bac ha Au ko?")
+    assert "WikiCrop" in r_wc.normalized_query
+    assert "Wikipedia" not in r_wc.normalized_query

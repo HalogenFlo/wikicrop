@@ -284,7 +284,7 @@ def _decode_telex_token(tok: str) -> str:
         return tok
     if not _TELEX_CUE_RE.search(low):
         return tok
-    # Avoid touching words with consonants typical of English/Latin/pesticide names
+    # Avoid touching words with consonants/digraphs typical of Latin/English/pesticide names
     if any(ch in low for ch in ("z", "w")) and not re.search(r"[aou]w", low):
         return tok
     if "f" in low and not low.endswith("f"):
@@ -292,6 +292,11 @@ def _decode_telex_token(tok: str) -> str:
     if "j" in low and not low.endswith("j"):
         return tok
     if "s" in low and not low.endswith("s") and not low.startswith("s"):
+        return tok
+    if re.search(
+        r"(?:ae|oe|ps|cs|st|ct|pt|rt|nt|lt|sp|sc|pr|br|cr|dr|fr|gr|pl|bl|cl|fl|gl|kl|sl|sm|sn|sw|tw|wr|rh|sh|ck|tz|zz|ll|ss|tt|rr|nn|mm|pp|cc|dd$)",
+        low,
+    ):
         return tok
 
     work = low
@@ -320,6 +325,7 @@ def normalize_vietnamese_input(
         return ""
 
     # Preserve codes/punctuation by splitting on whitespace while keeping trailing punctuation attached cleanly
+    has_vi_accents = any(ord(c) > 127 for c in raw)
     tokens = raw.split(" ")
     decoded_tokens: list[str] = []
     for tok in tokens:
@@ -332,8 +338,12 @@ def normalize_vietnamese_input(
         if any(ch.isdigit() for ch in core) or "-" in core:
             decoded_tokens.append(tok)
             continue
-        # Protect ALL-CAPS acronyms (NPK, BVTV, KG) and capitalized proper/Latin names when ASCII without Telex cues
+        # Protect ALL-CAPS acronyms (NPK, BVTV, KG, DONA)
         if core.isupper():
+            decoded_tokens.append(tok)
+            continue
+        # Protect TitleCase scientific/Latin/proper names inside already-accented Vietnamese sentences (e.g. Aegilops, Marabel)
+        if has_vi_accents and core[0].isupper() and any(ch.islower() for ch in core[1:]):
             decoded_tokens.append(tok)
             continue
         dec = _decode_telex_token(core)
@@ -423,6 +433,13 @@ def normalize_vietnamese_input(
     result = re.sub(r"\bnhu\s+nao\b", "như thế nào", result, flags=re.IGNORECASE)
     result = re.sub(r"\bnhư\s+nào\b", "như thế nào", result, flags=re.IGNORECASE)
     result = re.sub(r"(?<!\w)tgst(?!\w)", "thời gian sinh trưởng", result, flags=re.IGNORECASE)
+    result = re.sub(r"(?<!\w)wikipcrop(?!\w)", "WikiCrop", result, flags=re.IGNORECASE)
+    if (not has_vi_accents) or re.search(
+        r"(?<!\w)(?:tgst|thời gian sinh trưởng|bn|bao nhiêu|tấn|tạ|ha|khac nhau|khác nhau)(?!\w)",
+        raw,
+        re.IGNORECASE,
+    ):
+        result = re.sub(r"(?<!\w)ns(?!\w)", "năng suất", result, flags=re.IGNORECASE)
     if not any(ord(c) > 127 for c in raw):
         result = re.sub(r"\bvs\b", "và", result, flags=re.IGNORECASE)
     return result

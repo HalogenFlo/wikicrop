@@ -294,6 +294,41 @@ def main() -> None:
             ).single()
             print(f"6c. Deleted invalid cross-crop BAO_GOM day->chuoi_su: {del_day_chuoi['deleted']}")
 
+            # 6d. Sửa nhầm phân loại Dừa (Arecaceae) bị gắn nhầm vào Bromeliaceae/Ananas comosus;
+            # đảm bảo Khóm nối Ananas comosus và bổ sung alias 'Sầu riêng DONA' / 'Sầu riêng Dona' cho giongcay:dona
+            del_dua_brom = sess.run(
+                """
+                MATCH (:CayTrong {crop_key: 'caytrong:dua'})-[r:THUOC_PHAN_LOAI]->(t:PhanLoaiSinhHoc)
+                WHERE t.taxon_key IN ['phanloaisinhhoc:bromeliaceae', 'phanloaisinhhoc:ananas_comosus']
+                DELETE r
+                RETURN count(r) AS deleted
+                """
+            ).single()
+            sess.run(
+                """
+                MATCH (c:CayTrong {crop_key: 'caytrong:dua'}), (t:PhanLoaiSinhHoc {taxon_key: 'phanloaisinhhoc:arecaceae'})
+                MERGE (c)-[r:THUOC_PHAN_LOAI]->(t)
+                ON CREATE SET r.provenance = 'hygiene_v657'
+                """
+            )
+            sess.run(
+                """
+                MATCH (c:CayTrong {crop_key: 'caytrong:khom'}), (t:PhanLoaiSinhHoc {taxon_key: 'phanloaisinhhoc:ananas_comosus'})
+                MERGE (c)-[r:THUOC_PHAN_LOAI]->(t)
+                ON CREATE SET r.provenance = 'hygiene_v657'
+                """
+            )
+            sess.run(
+                """
+                MATCH (v:GiongCay {variety_key: 'giongcay:dona'})
+                SET v.aliases = reduce(acc = [], x IN (coalesce(v.aliases, []) + ['Sầu riêng DONA', 'Sầu riêng Dona']) |
+                    CASE WHEN x IN acc THEN acc ELSE acc + x END),
+                    v.cach_goi = reduce(acc = [], x IN (coalesce(v.cach_goi, []) + ['Sầu riêng DONA', 'Sầu riêng Dona']) |
+                    CASE WHEN x IN acc THEN acc ELSE acc + x END)
+                """
+            )
+            print(f"6d. Deleted bad Dừa->Bromeliaceae/Ananas links: {del_dua_brom['deleted']}, ensured Dừa->Arecaceae, Khóm->Ananas, DONA aliases")
+
             # 7. Xác minh toàn vẹn
             ver = sess.run(
                 """
@@ -310,7 +345,10 @@ def main() -> None:
                   WHERE bt.rank = 'ho' AND any(a IN coalesce(bt.aliases, []) WHERE toLower(a) STARTS WITH 'bộ ')
                 WITH total_nodes, total_edges, orphans, unflagged_refs, dup_left, count(bt) AS bad_rank_ho
                 OPTIONAL MATCH (:CayTrong {crop_key: 'caytrong:day'})-[dc:BAO_GOM]->(:GiongCay {variety_key: 'giongcay:chuoi_su'})
-                RETURN total_nodes, total_edges, orphans, unflagged_refs, dup_left, bad_rank_ho, count(dc) AS day_chuoi_cnt
+                WITH total_nodes, total_edges, orphans, unflagged_refs, dup_left, bad_rank_ho, count(dc) AS day_chuoi_cnt
+                OPTIONAL MATCH (:CayTrong {crop_key: 'caytrong:dua'})-[db:THUOC_PHAN_LOAI]->(bt2:PhanLoaiSinhHoc)
+                  WHERE bt2.taxon_key IN ['phanloaisinhhoc:bromeliaceae', 'phanloaisinhhoc:ananas_comosus']
+                RETURN total_nodes, total_edges, orphans, unflagged_refs, dup_left, bad_rank_ho, day_chuoi_cnt, count(db) AS dua_brom_cnt
                 """
             ).single()
             lac_parents = sess.run(
@@ -363,6 +401,11 @@ def main() -> None:
             summary["durio_graveolens_has_root"] = bool(dg_root and dg_root["ok"])
             summary["new_vars_no_parent"] = int(new_vars_no_parent["cnt"] or 0) if new_vars_no_parent else 0
             summary["group_map"] = {k: sorted(v) for k, v in grp_map.items()}
+            dona_row = sess.run(
+                "MATCH (v:GiongCay {variety_key: 'giongcay:dona'}) RETURN coalesce(v.aliases, []) AS aliases"
+            ).single()
+            dona_aliases = list(dona_row["aliases"]) if dona_row else []
+            summary["dona_aliases"] = dona_aliases
             print("7. VERIFY:", summary)
 
             assert summary["orphans"] == 0, f"Orphan nodes found: {summary['orphans']}"
@@ -370,6 +413,8 @@ def main() -> None:
             assert summary["dup_left"] == 0, f"Duplicate nodes left: {summary['dup_left']}"
             assert summary["bad_rank_ho"] == 0, f"Bad rank ho found: {summary['bad_rank_ho']}"
             assert summary["day_chuoi_cnt"] == 0, f"Invalid day->chuoi_su BAO_GOM left: {summary['day_chuoi_cnt']}"
+            assert summary["dua_brom_cnt"] == 0, f"Invalid dua->bromeliaceae/ananas left: {summary['dua_brom_cnt']}"
+            assert "Sầu riêng DONA" in dona_aliases, f"Missing 'Sầu riêng DONA' alias: {dona_aliases}"
             assert not any(
                 x["pk"] in {"giongcay:l18", "giongcay:bong_vai_l18"} for x in lac_parents
             ), f"Cross-crop peanut parent found: {lac_parents}"

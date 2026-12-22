@@ -33,6 +33,12 @@ def _strip_vi_accents_plain(text: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFD", s) if unicodedata.category(ch) != "Mn")
 
 
+_GENERIC_BREEDING_GUARD_SKIP = frozenset({
+    "lai tao", "chon loc", "nhap noi", "giong lai", "lai f1", "giong lai f1",
+    "giong moi", "giong thuan", "thuan", "giong dia phuong", "giong ban dia",
+})
+
+
 def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
     """Tạo từ điển ánh xạ không-dấu -> tên chuẩn có dấu (chỉ giữ ánh xạ duy nhất không mơ hồ)."""
     candidates: list[Path] = []
@@ -59,7 +65,7 @@ def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
         if len(toks) < 2 and not has_code:
             return
         key = re.sub(r"\s+", " ", _strip_vi_accents_plain(s).lower()).strip()
-        if len(key) < 4:
+        if len(key) < 4 or key in _GENERIC_BREEDING_GUARD_SKIP:
             return
         buckets.setdefault(key, set()).add(canon)
 
@@ -739,13 +745,53 @@ class LocalQueryPlanner:
         taxon_kept_q = _protect_taxon_phrases(orig, sci_kept_q)
         restored_q = restore_kg_entities_from_raw(pre_norm or orig, taxon_kept_q, self._entity_accent_map)
         safe_norm_q = preserve_query_anchors(orig, restored_q)
+        # Bảo vệ thương hiệu WikiCrop không bị SLM đổi nhầm sang Wikipedia
+        if re.search(r"\bwikip?crop\b", orig, re.IGNORECASE) and not re.search(r"\bwikipedia\b", orig, re.IGNORECASE):
+            safe_norm_q = re.sub(r"\bwikipedia\b", "WikiCrop", safe_norm_q, flags=re.IGNORECASE)
+        # Bảo vệ các cụm nông học dễ bị SLM 1.7B biến âm tại chỗ trước khi kiểm tra must_term
+        orig_and_pre_low = f"{orig} || {pre_norm or ''}".lower()
+        if "luân canh" in orig_and_pre_low and "luân canh" not in safe_norm_q.lower():
+            if re.search(r"\blùn\s+canh\b", safe_norm_q, re.IGNORECASE):
+                safe_norm_q = re.sub(r"\blùn\s+canh\b", "luân canh", safe_norm_q, flags=re.IGNORECASE)
+            elif "lúa nước" not in orig_and_pre_low and re.search(r"\blúa\s+nước\b", safe_norm_q, re.IGNORECASE):
+                safe_norm_q = re.sub(r"\blúa\s+nước\b", "luân canh", safe_norm_q, flags=re.IGNORECASE)
+        if "xen canh" in orig_and_pre_low and "xen canh" not in safe_norm_q.lower():
+            safe_norm_q = re.sub(r"\bx[eé]m?\s+canh\b", "xen canh", safe_norm_q, flags=re.IGNORECASE)
+        # Bảo toàn mã giống viết hoa toàn bộ (vd DONA, RI6, NPK loại trừ) nếu SLM đánh rơi hoặc làm méo thành tên khác
+        for cap_code in re.findall(r"(?<![A-Za-zÀ-ỹĐđ0-9])[A-Z]{3,10}(?![A-Za-zÀ-ỹĐđ0-9])", orig):
+            if cap_code in {"NPK", "BVTV", "GPS", "DNA", "RNA", "ATP", "WHO", "FAO", "ĐBSCL", "TNHH"}:
+                continue
+            if not re.search(rf"(?<![A-Za-zÀ-ỹĐđ0-9]){re.escape(cap_code)}(?![A-Za-zÀ-ỹĐđ0-9])", safe_norm_q, re.IGNORECASE):
+                # Nếu SLM ghi đè cụm "<cây> DONA" thành "<cây> Monthrong Thái" -> khôi phục trực tiếp mã gốc
+                m_pair = re.search(
+                    rf"([A-Za-zÀ-ỹĐđ]+(?:\s+[A-Za-zÀ-ỹĐđ]+)?\s+){re.escape(cap_code)}\b",
+                    orig,
+                )
+                if m_pair:
+                    prefix_p = m_pair.group(1).strip()
+                    m_corrupt = re.search(
+                        rf"({re.escape(prefix_p)}\s+)([A-Za-zÀ-ỹĐđ]+(?:\s+[A-Za-zÀ-ỹĐđ]+)?)",
+                        safe_norm_q,
+                        re.IGNORECASE,
+                    )
+                    if m_corrupt and _strip_vi_accents_plain(m_corrupt.group(2)).lower() not in _strip_vi_accents_plain(orig).lower():
+                        safe_norm_q = (
+                            safe_norm_q[: m_corrupt.start(2)]
+                            + cap_code
+                            + safe_norm_q[m_corrupt.end(2) :]
+                        )
+                    else:
+                        safe_norm_q = f"{safe_norm_q} ({cap_code})"
+                else:
+                    safe_norm_q = f"{safe_norm_q} ({cap_code})"
         # Bảo toàn cụm tiếng Việt đã giải mã chắc chắn nếu SLM làm rơi hoặc đổi nghĩa sai
         for must_term in (
             "đạo ôn", "bị cấm", "bạc lá", "hoạt chất",
             "vàng lá thối rễ", "đốm lá vi khuẩn", "Mít Thái", "mít thái",
             "đu đủ", "đậu xanh", "trung bình", "thời gian sinh trưởng",
+            "luân canh", "xen canh", "gốc ghép",
         ):
-            if must_term.lower() in (pre_norm or "").lower() and must_term.lower() not in safe_norm_q.lower():
+            if must_term.lower() in orig_and_pre_low and must_term.lower() not in safe_norm_q.lower():
                 safe_norm_q = f"{safe_norm_q} ({must_term})"
         # Nếu pre_norm đã giải mã "bn" -> "bao nhiêu" mà SLM đổi nhầm thành "bông ..." hoặc "ở đâu" -> khôi phục tại chỗ
         if "bao nhiêu" in (pre_norm or "").lower() and "bao nhiêu" not in safe_norm_q.lower():

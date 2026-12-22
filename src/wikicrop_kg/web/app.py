@@ -121,6 +121,9 @@ _GENERIC_UMBRELLA_PEST = frozenset({
     "sâu bệnh", "sâu bệnh hại", "sâu hại", "bệnh hại",
     "dịch hại", "các loại bệnh", "các loài sâu hại",
 })
+_GENERIC_UMBRELLA_MAT = frozenset({
+    "phân", "phân bón", "thuốc", "thuốc bvtv", "vật tư", "nước",
+})
 
 
 def _call_with_neo4j_retry[T](fn: Callable[[], T]) -> T:
@@ -261,10 +264,24 @@ def _resolve_query_focus_entities(
             for ls in covering:
                 residual = re.sub(rf"(?<!\w){re.escape(ls)}(?!\w)", " ", residual)
             if not re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", residual):
-                continue
+                canon_raw_e = str(e.get("ten") or e.get("ten_chinh") or "").strip()
+                canon_norm_e = norm_vi_key(canon_raw_e)
+                if (
+                    canon_norm_e
+                    and canon_norm_e != surf
+                    and len(canon_norm_e) >= 2
+                    and re.search(rf"(?<!\w){re.escape(canon_norm_e)}(?!\w)", residual)
+                    and (
+                        not _CASE_SENSITIVE_ABBREV_RE.fullmatch(canon_raw_e)
+                        or re.search(rf"(?<![A-Za-z0-9_]){re.escape(canon_raw_e)}(?![A-Za-z0-9_])", query or "")
+                    )
+                ):
+                    surf = canon_norm_e
+                else:
+                    continue
         filtered_hits.append((e, surf))
 
-    # Loại bỏ nút phân nhóm phương pháp chọn tạo chung chung & nút sâu bệnh bao quát để tránh cướp tiêu điểm
+    # Loại bỏ nút phân nhóm phương pháp chọn tạo chung chung, sâu bệnh bao quát & vật tư quá chung
     generic_dropped: set[str] = set()
     has_specific_plant = any(str(e.get("label") or "") in {"GiongCay", "CayTrong"} for e, _ in filtered_hits)
     has_breeding_verb_ctx = bool(
@@ -276,6 +293,10 @@ def _resolve_query_focus_entities(
         ten_h = norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or ""))
         ek_h = str(e.get("entity_key") or "")
         if lbl_h == "SauBenh" and ten_h in _GENERIC_UMBRELLA_PEST:
+            if ek_h:
+                generic_dropped.add(ek_h)
+            continue
+        if lbl_h in {"SanPhamVatTu", "HoatChatDuongChat"} and ten_h in _GENERIC_UMBRELLA_MAT:
             if ek_h:
                 generic_dropped.add(ek_h)
             continue
@@ -657,7 +678,11 @@ def create_app(
 
         # Chuẩn hóa & định tuyến tự động qua AI local (tự fallback tất định nếu thiếu/lỗi hoặc khi người dùng tắt AI)
         if req.mode == "auto" and req.top_k == 0:
-            pre_route = slm_planner.plan(req.query) if use_ai else LocalQueryPlanner(None).plan(req.query)
+            pre_route = (
+                slm_planner.plan(req.query)
+                if use_ai
+                else LocalQueryPlanner(None, entity_accent_map=slm_planner._entity_accent_map).plan(req.query)
+            )
         else:
             pre_route = None
         if pre_route is not None:
@@ -1658,15 +1683,32 @@ def create_app(
             filtered_key_specs = list(formatted_web["key_specs"])
 
         # Khử ký tự `|` thô và loại câu lạc giống khác (vd ST24 khi chỉ hỏi ST25) trước khi biên tập
-        # Hợp nhất mọi hoạt chất/sản phẩm BVTV bị cấm thành 1 cảnh báo duy nhất (bỏ tên gốc nếu đã có dạng kèm tên thương phẩm)
+        # Hợp nhất cảnh báo pháp lý BVTV bị cấm CHỈ cho hoạt chất xuất hiện trong câu hỏi
+        # hoặc thực sự nằm trong nội dung đã hiển thị (`summary_paragraphs` / `key_specs`),
+        # tránh gắn nhầm cảnh báo Fipronil/Cartap cho câu hỏi thuốc hợp lệ như Bactocide/Hexaconazole.
+        rendered_blob_low = (
+            " ".join(str(p or "") for p in (formatted_web.get("summary_paragraphs") or []))
+            + " "
+            + " ".join(f"{sp.get('label', '')} {sp.get('value', '')}" for sp in (formatted_web.get("key_specs") or []))
+        ).lower()
+        rendered_blob_nosc = re.sub(r"\s*\[cảnh báo pháp lý:[^\]]+\]\s*", " ", rendered_blob_low)
         all_banned_mats: list[str] = []
-        for src_m in [
-            *(query_banned or []),
-            *(bm for f in safe_facts for bm in (f.get("banned_materials") or [])),
-        ]:
+        for src_m in (query_banned or []):
             ms = str(src_m or "").strip()
             if ms and ms not in all_banned_mats:
                 all_banned_mats.append(ms)
+        for f_b in safe_facts:
+            for bm in (f_b.get("banned_materials") or []):
+                ms = str(bm or "").strip()
+                if not ms or ms in all_banned_mats:
+                    continue
+                base_m = re.sub(r"\s*\(.*?\)\s*", "", ms).strip().lower()
+                prod_m_list = [p.strip().lower() for p in re.findall(r"\(([^)]+)\)", ms) if p.strip()]
+                if (
+                    (len(base_m) >= 3 and re.search(rf"(?<!\w){re.escape(base_m)}(?!\w)", rendered_blob_nosc))
+                    or any(len(pm) >= 3 and re.search(rf"(?<!\w){re.escape(pm)}(?!\w)", rendered_blob_nosc) for pm in prod_m_list)
+                ):
+                    all_banned_mats.append(ms)
         richer_bases = {
             re.sub(r"\s*\(.*?\)\s*", "", m).strip().lower()
             for m in all_banned_mats

@@ -672,6 +672,9 @@ _VI_COMPOUND_MASK_RE = re.compile(
     r"|(?:liệt|thống)\s+kê|kê\s+khai"
     r"|(?:đầy|dư|vừa)\s+đủ|hồ\s+sơ|địa\s+(?:danh|lý|phương)"
     r"|nổi\s+tiếng|quốc\s+gia"
+    r"|phân\s+(?:loại|tích|biệt|bố|nhánh|hóa|chia|tách|đoạn|cấp|vùng|họ|chi|loài|bộ)"
+    r"|thành\s+phần"
+    r"|mối\s+(?:liên\s+hệ|quan\s+hệ|tương\s+quan|liên\s+kết)"
     r")\b"
 )
 

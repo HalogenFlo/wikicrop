@@ -862,3 +862,72 @@ def test_v657_systemic_root_cause_fixes() -> None:
     u09_txt = " ".join(fmt_u09["summary_paragraphs"])
     assert "Bệnh phấn trắng" in u09_txt and "Rệp sáp" in u09_txt
     assert "cắt tỉa" in u09_txt.lower()
+
+
+def test_v658_homonym_masking_dona_covering_and_banned_warning_scope() -> None:
+    from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
+    from wikicrop_kg.web.app import _resolve_query_focus_entities
+
+    # 1. Che từ ghép "phân loại", "mối liên hệ" để không kích hoạt nhầm vật tư "phân" / sâu bệnh "mối"
+    masked_q19 = mask_vi_compound_homonyms(
+        "trong đồ thị wikicrop, những cây trồng nào thuộc họ bromeliaceae và đặc điểm phân loại nổi bật là gì?"
+    )
+    assert "phân" not in masked_q19
+    masked_q20 = mask_vi_compound_homonyms("so sánh mối liên hệ nhóm phân loại giữa khoai lang kb1 và khoai tây kt4")
+    assert "mối" not in masked_q20 and "phân" not in masked_q20
+
+    # 2. _resolve_query_focus_entities loại bỏ vật tư quá chung "phân", giữ Bromeliaceae và giữ DONA dù alias 'Monthong' bị che
+    focus_q19 = _resolve_query_focus_entities(
+        "Trong đồ thị WikiCrop, những cây trồng nào thuộc họ Bromeliaceae và đặc điểm phân loại nổi bật của họ này là gì?",
+        [
+            {"entity_key": "phanloaisinhhoc:bromeliaceae", "label": "PhanLoaiSinhHoc", "ten": "Bromeliaceae", "cach_goi": ["họ Dứa"]},
+            {"entity_key": "sanphamvattu:phan", "label": "SanPhamVatTu", "ten": "phân"},
+        ],
+    )
+    assert "phanloaisinhhoc:bromeliaceae" in focus_q19["primary_focus_keys"]
+    assert "sanphamvattu:phan" not in focus_q19["primary_focus_keys"]
+    assert focus_q19["exact_mats"] == []
+    focus_bare_phan = _resolve_query_focus_entities(
+        "Cây trồng thuộc họ Bromeliaceae cần bón phân như thế nào?",
+        [
+            {"entity_key": "phanloaisinhhoc:bromeliaceae", "label": "PhanLoaiSinhHoc", "ten": "Bromeliaceae", "cach_goi": ["họ Dứa"]},
+            {"entity_key": "sanphamvattu:phan", "label": "SanPhamVatTu", "ten": "phân"},
+        ],
+    )
+    assert "sanphamvattu:phan" in focus_bare_phan["dropped_keys"]
+
+    focus_q07 = _resolve_query_focus_entities(
+        "So sánh sự khác nhau giữa giống sầu riêng DONA và sầu riêng Monthong Thái.",
+        [
+            {"entity_key": "giongcay:sau_rieng_monthong_thai", "label": "GiongCay", "ten": "Sầu riêng Monthong Thái"},
+            {"entity_key": "giongcay:dona", "label": "GiongCay", "ten": "DONA", "cach_goi": ["Monthong", "Sầu riêng DONA"]},
+        ],
+    )
+    assert "giongcay:dona" in focus_q07["primary_focus_keys"]
+    assert "giongcay:sau_rieng_monthong_thai" in focus_q07["primary_focus_keys"]
+
+    # 3. Không gắn cảnh báo thuốc cấm thừa khi câu trả lời chỉ nêu thuốc hợp lệ
+    fmt_clean_pest = format_web_answer(
+        "Khi cây lúa bị bệnh bạch lá, dùng Bactocide 12WP như thế nào?",
+        "Phòng trừ bệnh bạch lá trên lúa bằng Bactocide 12WP phun sáng sớm.",
+        mode_used="hybrid",
+        entities=[{"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"}],
+        facts=[
+            {
+                "fact_id": "f_std",
+                "fact_type": "HuongDanDacTri",
+                "subject_name": "Lúa",
+                "target_pests": ["Bệnh bạch lá"],
+                "materials": ["Bactocide 12WP"],
+            },
+            {
+                "fact_id": "f_other_banned",
+                "fact_type": "HuongDanDacTri",
+                "subject_name": "Lúa",
+                "target_pests": ["Sâu năn"],
+                "regulatory_status": "banned_or_withdrawn_vn",
+                "banned_materials": ["Fipronil (Regent)"],
+            },
+        ],
+    )
+    assert "cấm hoặc rút khỏi danh mục" not in " ".join(fmt_clean_pest["summary_paragraphs"]).lower()
