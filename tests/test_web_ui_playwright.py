@@ -51,8 +51,8 @@ class _FakeDriver:
 def _mock_neo4j_runner(cypher: str, params: dict[str, Any]) -> list[dict[str, Any]]:
     if "RETURN 1 AS ok" in cypher:
         return [{"ok": 1}]
-    if "count(doc) AS pages" in cypher or "TaiLieuNguon" in cypher and "count(" in cypher:
-        return [{"pages": 422, "units": 4932, "entities": 9455, "facts": 12660, "communities": 39}]
+    if "AS pages" in cypher or ("TaiLieuNguon" in cypher and "count" in cypher):
+        return [{"pages": 422, "text_units": 4932, "crops": 164, "varieties": 737, "facts": 13816, "communities": 147, "relationships": 101373}]
     if "{unit_id: $unit_id}" in cypher:
         return [{
             "unit_id": params.get("unit_id", "u:10:0001"),
@@ -198,7 +198,15 @@ def test_playwright_web_ui_two_column_graph_modal_and_refusal(live_test_url: str
         page.goto(live_test_url, wait_until="networkidle")
         assert page.locator(".brand-title").inner_text().strip() == "WikiCrop-KG"
         assert page.locator("#health-pill").is_visible()
-        assert "Neo4j Online" in page.locator("#health-text").inner_text()
+        health_txt = page.locator("#health-text").inner_text()
+        assert "422 trang" in health_txt
+        assert "dữ kiện" in health_txt
+        assert "Neo4j" not in health_txt
+        assert "Online" not in health_txt
+        assert page.locator("#health-pill .dot").count() == 0
+        graph_heading = page.locator(".graph-panel h2").inner_text()
+        assert graph_heading.strip() == "Sơ đồ quan hệ"
+        assert "Neo4j" not in graph_heading
 
         # Submit valid query
         page.fill("#query-input", "Giống lúa ST25 có năng suất, thời gian sinh trưởng và đặc tính kháng bệnh như thế nào?")
@@ -209,9 +217,15 @@ def test_playwright_web_ui_two_column_graph_modal_and_refusal(live_test_url: str
         assert page.locator(".qa-grid").is_visible()
         assert page.locator(".qa-col-left").is_visible()
         assert page.locator(".qa-col-right").is_visible()
+        assert page.locator(".subtab").count() == 2
+        assert page.locator('.subtab[data-subtab="entities"]').count() == 0
         assert page.locator(".specs-table").is_visible()
         assert page.locator(".cite-sup").count() >= 1
         assert page.locator(".excerpt-card mark").count() >= 1
+        badge_txt = page.locator("#answer-mode-badge").inner_text()
+        assert "Kết hợp" not in badge_txt
+        assert "AI Local" not in badge_txt
+        assert "u:" not in page.locator("#excerpts-list").inner_text()
 
         # SVG radial graph + legend + zoom control changes transform
         assert page.locator("#qa-graph-canvas svg .svg-node").count() >= 4

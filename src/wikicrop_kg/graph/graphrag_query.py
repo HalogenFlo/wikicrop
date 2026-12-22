@@ -28,6 +28,7 @@ from wikicrop_kg.graph.graphrag_index import (
     LocalGraphRAGIndex,
     _content_tokens,
     _detect_phase_intents,
+    _distinct_matched_crop_subjects,
     _norm_surface_compact,
     _plain_vi_tokens,
     has_taxonomy_query_intent,
@@ -2426,7 +2427,7 @@ class WikiCropGraphRAG:
                                gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
                                season, conflict_flag, generic_untargeted, comparison_type, trait_family,
                                ocr_temp_suspect, evidence, evidence_quotes
-                        LIMIT 50
+                        LIMIT 250
                         """,
                         entity_keys=entity_keys,
                         names=entity_names,
@@ -2491,7 +2492,7 @@ class WikiCropGraphRAG:
                                season, conflict_flag, generic_untargeted, regulatory_status, banned_materials,
                                comparison_type, trait_family,
                                ocr_temp_suspect, evidence, evidence_quotes
-                        LIMIT 40
+                        LIMIT 120
                         """,
                         entity_keys=entity_keys,
                         names=entity_names,
@@ -2558,7 +2559,7 @@ class WikiCropGraphRAG:
                                season, conflict_flag, generic_untargeted, regulatory_status, banned_materials,
                                comparison_type, trait_family,
                                ocr_temp_suspect, evidence, evidence_quotes
-                        LIMIT 40
+                        LIMIT 120
                         """,
                         entity_keys=entity_keys,
                         names=entity_names,
@@ -2787,7 +2788,7 @@ class WikiCropGraphRAG:
                             if "HuongDanDacTri" in f_labels or str(lfid).startswith("pest:"):
                                 continue
                             seen_neo_fids.add(lfid)
-                            q_str = str(linked.get("quote") or "")
+                            q_str = re.sub(r"\s+", " ", re.sub(r"\*{1,2}", " ", str(linked.get("quote") or ""))).strip()
                             facts.append({
                                 "fact_id": lfid,
                                 "fact_type": "BuocCanhTac" if str(lfid).startswith("step:") else "QuanSatTinhTrang",
@@ -2798,7 +2799,9 @@ class WikiCropGraphRAG:
                             })
             facts = _filter_quarantined_facts(facts)
             if facts:
-                facts = score_and_filter_facts(query, facts, entities, text_units, top_k_facts=20)
+                multi_subj_cnt = len(_distinct_matched_crop_subjects(query, entities))
+                top_k_eff = max(30, multi_subj_cnt * 15) if multi_subj_cnt >= 2 else 30
+                facts = score_and_filter_facts(query, facts, entities, text_units, top_k_facts=top_k_eff)
                 facts = _filter_quarantined_facts(facts)
             if relationships:
                 dedup_rels: list[dict[str, Any]] = []

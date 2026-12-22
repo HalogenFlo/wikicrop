@@ -218,6 +218,10 @@ def _resolve_query_focus_entities(
     exact_pests = by_lbl({"SauBenh"})
     exact_crops = by_lbl({"CayTrong"})
     exact_others = by_lbl({"TacGiaDonVi", "DiaDanh", "PhanLoaiSinhHoc"})
+    has_explicit_mat_intent = (
+        any(str(e.get("label") or "") == "HoatChatDuongChat" for e in exact_mats)
+        or any(k in qn for k in ("thuốc", "hoạt chất", "phân bón", "vật tư", "phun", "đặc trị", "cấm", "diệt", "phòng trừ"))
+    )
 
     is_comparison_q = any(k in qn for k in _COMPARISON_CUES)
     is_relational_cross_q = any(k in qn for k in _RELATIONAL_CROSS_CROP_CUES)
@@ -234,7 +238,7 @@ def _resolve_query_focus_entities(
                 if str(e["entity_key"]) not in {str(x["entity_key"]) for x in primary_focus_ents}:
                     primary_focus_ents.append(e)
         primary_entity_key = str(exact_vars[0]["entity_key"])
-    elif exact_mats:
+    elif exact_mats and (has_explicit_mat_intent or not (exact_crops or exact_pests)):
         primary_focus_ents = [*exact_mats, *exact_pests, *exact_crops] if is_comparison_q else [*exact_mats]
         primary_entity_key = str(exact_mats[0]["entity_key"])
     elif exact_pests and exact_crops:
@@ -829,17 +833,48 @@ def create_app(
             graph_mode = "analytical_ranking"
             primary_entity_key = ""
             relationships = relationships[:25]
-        elif is_comparison_q and len(primary_focus_keys) >= 2:
+        elif len(primary_focus_keys) >= 2:
             graph_mode = "comparison"
-            # Chỉ giữ cạnh chạm ít nhất một thực thể đang so sánh (bỏ Lúa mì & giống ngoài)
-            relationships = [
+            # Giữ cạnh chạm ít nhất một thực thể đích (bỏ giống ngoài) và xen kẽ round-robin để không sót thực thể nào
+            raw_cmp_rels = [
                 r for r in relationships
                 if (
                     str(r.get("src_key") or "") in primary_focus_keys
                     or str(r.get("dst_key") or "") in primary_focus_keys
                 )
                 and (wants_pedigree_q or r.get("rel_type") != "CO_NGUON_GOC_TU" or str(r.get("src_key") or "") in focus_var_keys)
-            ][:25]
+            ]
+            ordered_focus_keys = [
+                *([primary_entity_key] if primary_entity_key in primary_focus_keys else []),
+                *sorted(k for k in primary_focus_keys if k != primary_entity_key),
+            ]
+            buckets: dict[str, list[dict[str, Any]]] = {fk: [] for fk in ordered_focus_keys}
+            for r in raw_cmp_rels:
+                sk_r = str(r.get("src_key") or "")
+                dk_r = str(r.get("dst_key") or "")
+                for fk in ordered_focus_keys:
+                    if sk_r == fk or dk_r == fk:
+                        buckets[fk].append(r)
+                        break
+            interleaved_cmp: list[dict[str, Any]] = []
+            seen_cmp_sig: set[tuple[str, str, str]] = set()
+            max_bucket_len = max((len(b) for b in buckets.values()), default=0)
+            for idx_b in range(max_bucket_len):
+                for fk in ordered_focus_keys:
+                    b = buckets[fk]
+                    if idx_b >= len(b):
+                        continue
+                    rel_item = b[idx_b]
+                    sig = (str(rel_item.get("src_key") or ""), str(rel_item.get("rel_type") or ""), str(rel_item.get("dst_key") or ""))
+                    if sig in seen_cmp_sig:
+                        continue
+                    seen_cmp_sig.add(sig)
+                    interleaved_cmp.append(rel_item)
+                    if len(interleaved_cmp) >= 25:
+                        break
+                if len(interleaved_cmp) >= 25:
+                    break
+            relationships = interleaved_cmp
             connected_cmp: set[str] = set(primary_focus_keys)
             for r in relationships:
                 connected_cmp.add(str(r.get("src_key") or ""))
@@ -867,7 +902,7 @@ def create_app(
                 for r in relationships:
                     if r.get("rel_type") == "BAO_GOM" and str(r.get("dst_key") or "") in focus_var_keys:
                         sk_p = str(r.get("src_key") or "")
-                        if sk_p.startswith("crop:"):
+                        if sk_p.startswith(("crop:", "caytrong:")):
                             parent_crop_keys_ui.add(sk_p)
             allowed_parent_rel_types = {"BI_HAI_BOI", "THUOC_PHAN_LOAI", "KHANG", "CHONG_CHIU", "BAO_GOM"}
             filtered_rels: list[dict[str, Any]] = []
@@ -882,7 +917,7 @@ def create_app(
                 is_parent_safe = (
                     sk_r in parent_crop_keys_ui
                     and rt_r in allowed_parent_rel_types
-                    and (not dk_r.startswith("variety:") or dk_r in focus_var_keys)
+                    and (not dk_r.startswith(("variety:", "giongcay:")) or dk_r in focus_var_keys)
                 )
                 if touches_primary:
                     # Khi hỏi danh sách giống của một cây (chưa có rec_mode_active), bỏ cạnh nguồn gốc giống khác
@@ -947,22 +982,24 @@ def create_app(
             for e in entities
             if (
                 str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"}
-                or str(e.get("entity_key") or "").startswith(("crop:", "variety:"))
+                or str(e.get("entity_key") or "").startswith(("crop:", "variety:", "caytrong:", "giongcay:"))
             )
             and str(e.get("entity_key") or "") not in dropped_focus_keys
             and _surface_match_in_query(effective_query or req.query, qn, q_masked, e)
         ]
-        # Ưu tiên variety:* trước crop:*, và bỏ crop:<slug> nếu đã có variety:<slug>:* cùng cây
+        # Ưu tiên variety/giongcay trước crop/caytrong, và bỏ cây cha nếu đã có giống cùng cây
         variety_slugs = {
-            k.split(":")[1] for k in raw_plant_keys if k.startswith("variety:") and len(k.split(":")) >= 2
+            k.split(":")[1]
+            for k in raw_plant_keys
+            if k.startswith(("variety:", "giongcay:")) and len(k.split(":")) >= 2
         }
         plant_keys = [
             k for k in raw_plant_keys
-            if k.startswith("variety:")
+            if k.startswith(("variety:", "giongcay:"))
         ] + [
             k for k in raw_plant_keys
-            if not k.startswith("variety:")
-            and not (k.startswith("crop:") and len(k.split(":")) >= 2 and k.split(":")[1] in variety_slugs)
+            if not k.startswith(("variety:", "giongcay:"))
+            and not (k.startswith(("crop:", "caytrong:")) and len(k.split(":")) >= 2 and k.split(":")[1] in variety_slugs)
         ]
         mat_keys = [
             str(e.get("entity_key") or "")
@@ -978,7 +1015,7 @@ def create_app(
         if mat_keys and not plant_keys:
             material_rows = _call_with_neo4j_retry(lambda: exp.get_material_usage(mat_keys))
 
-        if ga_ctx is None and focus_mat_keys and not is_relational_cross_q:
+        if ga_ctx is None and focus_mat_keys and primary_entity_key in focus_mat_keys and not is_relational_cross_q:
             direct_mat_rels = [
                 r for r in relationships
                 if str(r.get("src_key") or "") in focus_mat_keys or str(r.get("dst_key") or "") in focus_mat_keys
@@ -994,8 +1031,8 @@ def create_app(
             else:
                 relationships = direct_mat_rels[:16]
 
-        crop_only_keys = [k for k in plant_keys if k.startswith("crop:")]
-        has_var_key = any(k.startswith("variety:") for k in plant_keys)
+        crop_only_keys = [k for k in plant_keys if k.startswith(("crop:", "caytrong:"))]
+        has_var_key = any(k.startswith(("variety:", "giongcay:")) for k in plant_keys)
         wanted_rec_traits = (
             detect_variety_recommendation_traits(effective_query)
             if (crop_only_keys and not has_var_key)
@@ -1043,10 +1080,24 @@ def create_app(
             and global_intent_ui.kind == "crop_groups_overview"
         ):
             crop_groups = _call_with_neo4j_retry(lambda: exp.get_crop_groups_overview(limit=max(retrieval_top_k, 16)))
+        if resolved_mode == "global" and not relationships and (crop_groups or communities):
+            global_rel_focus = [str(e.get("entity_key") or "") for e in entities if e.get("entity_key")]
+            global_rels = _call_with_neo4j_retry(
+                lambda: exp.get_global_graph_relationships(
+                    communities,
+                    crop_groups,
+                    focus_entity_keys=global_rel_focus or None,
+                    limit=12,
+                )
+            )
+            if global_rels:
+                relationships = global_rels
+                graph_mode = "analytical_ranking"
+                primary_entity_key = ""
 
         scoped_units = (
             filter_excerpts_by_plant_scope(effective_query or req.query, safe_units, entities, relationships)
-            if (safe_units and plant_keys and not is_comparison_q and not is_relational_cross_q and ga_ctx is None)
+            if (safe_units and plant_keys and not is_comparison_q and len(primary_focus_keys) < 2 and not is_relational_cross_q and ga_ctx is None)
             else safe_units
         )
         formatted_web = format_web_answer(
@@ -1244,18 +1295,8 @@ def create_app(
             )
         excerpts = filter_excerpts_by_plant_scope(effective_query, excerpts, entities, relationships)
 
-        # Lọc bỏ dòng thông số/dữ kiện lạc đề trong bảng `key_specs` bằng AI Local (chỉ chạy khi > 8 dòng để giảm độ trễ CPU)
+        # Giữ đầy đủ các dòng thông số đã gom nhóm & khử trùng (không cắt bỏ ngẫu nhiên bằng AI Local)
         filtered_key_specs = list(formatted_web["key_specs"])
-        if ga_ctx is None and use_ai and len(filtered_key_specs) > 8 and slm_rewriter.backend is not None and slm_rewriter.backend.is_available():
-            spec_clauses = [
-                f"{sp.get('subject', '')}: {sp.get('label', '')} {sp.get('value', '')}".strip()
-                for sp in filtered_key_specs
-            ]
-            _, kept_spec_ids, dropped_specs, _, _ = slm_rewriter.filter_relevant(effective_query, spec_clauses)
-            if dropped_specs > 0 and kept_spec_ids:
-                kept_idxs = {int(fid[1:]) - 1 for fid in kept_spec_ids if fid.startswith("F") and fid[1:].isdigit()}
-                if kept_idxs:
-                    filtered_key_specs = [sp for idx, sp in enumerate(filtered_key_specs) if idx in kept_idxs]
 
         # Khử ký tự `|` thô và loại câu lạc giống khác (vd ST24 khi chỉ hỏi ST25) trước khi biên tập
         # Hợp nhất mọi hoạt chất/sản phẩm BVTV bị cấm thành 1 cảnh báo duy nhất (bỏ tên gốc nếu đã có dạng kèm tên thương phẩm)
@@ -1371,7 +1412,8 @@ def create_app(
         rw_used = False
         rw_accepted = False
         rw_reason = planner_fallback_reason
-        if ga_ctx is None and use_ai and det_summary and slm_polisher.backend is not None and slm_polisher.backend.is_available():
+        is_multi_entity_summary = len(primary_focus_keys) >= 2 and len(det_summary) >= 2
+        if ga_ctx is None and not is_multi_entity_summary and use_ai and det_summary and slm_polisher.backend is not None and slm_polisher.backend.is_available():
             req_ents = [str(e.get("ten") or "") for e in entities if e.get("ten")][:4]
             polish_bullets: list[str] = []
             for p_txt in det_summary:

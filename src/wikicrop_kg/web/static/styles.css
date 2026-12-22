@@ -595,6 +595,36 @@ body {
   border-bottom: 0;
 }
 
+.specs-table.is-single-subject th:first-child,
+.specs-table.is-single-subject td:first-child {
+  width: 30%;
+  min-width: 140px;
+  font-weight: 500;
+  color: #1f2d28;
+}
+
+.specs-table.is-multi-subject .specs-subj-cell {
+  width: 22%;
+  min-width: 120px;
+  background: #f4faf7;
+  font-weight: 700;
+  color: #134e4a;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.specs-table.is-multi-subject th:nth-child(2),
+.specs-table.is-multi-subject td:not(.specs-subj-cell):nth-last-child(2) {
+  width: 24%;
+  min-width: 125px;
+  font-weight: 500;
+  color: #1f2d28;
+}
+
+.specs-table tr.specs-group-start td {
+  border-top: 2px solid #d5e5de;
+}
+
 .refusal-box {
   padding: 13px 15px;
   border-radius: 10px;

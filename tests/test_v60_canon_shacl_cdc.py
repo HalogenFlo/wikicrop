@@ -245,6 +245,49 @@ def test_cdc_sync_skips_unchanged_supersedes_modified_and_merges_new(tmp_path: P
     assert "f3" in r2["active_fact_ids"]
 
 
+def test_edc_env_beats_sanphamvattu_collision() -> None:
+    from wikicrop_kg.canonicalize.edc_v60 import canonicalize_bundle_v60
+
+    entities_in = [
+        {"entity_key": "dieukienmoitruong:dat", "sub_label": "DieuKienMoiTruong", "label": "KhaiNiemMien", "ten": "đất", "aliases": []},
+        {"entity_key": "sanphamvattu:dat", "sub_label": "SanPhamVatTu", "label": "KhaiNiemMien", "ten": "đất", "aliases": []},
+    ]
+    res = canonicalize_bundle_v60(entities_in, [], [])
+    ents = res["entities"]
+    assert len(ents) == 1
+    assert ents[0]["entity_key"] == "dieukienmoitruong:dat"
+    assert ents[0]["sub_label"] == "DieuKienMoiTruong"
+
+
+def test_edc_nhomcay_beats_sanphamvattu_and_infer_taxon_rank() -> None:
+    from wikicrop_kg.canonicalize.edc_v60 import canonicalize_bundle_v60
+    from wikicrop_kg.graph.neo4j_loader_v60 import infer_taxon_rank
+
+    entities_in = [
+        {"entity_key": "nhomcay:cay_ho_dau", "sub_label": "NhomCay", "label": "ThucTheCayTrong", "ten": "Cây họ đậu", "aliases": []},
+        {"entity_key": "sanphamvattu:cay_ho_dau", "sub_label": "SanPhamVatTu", "label": "KhaiNiemMien", "ten": "cây họ đậu", "aliases": []},
+    ]
+    res = canonicalize_bundle_v60(entities_in, [], [])
+    assert len(res["entities"]) == 1
+    assert res["entities"][0]["entity_key"] == "nhomcay:cay_ho_dau"
+    assert res["entities"][0]["sub_label"] == "NhomCay"
+
+    assert infer_taxon_rank("Plantae") == "gioi"
+    assert infer_taxon_rank("Magnoliophyta") == "nganh"
+    assert infer_taxon_rank("Poales") == "bo"
+    assert infer_taxon_rank("Lepidoptera") == "bo"
+    assert infer_taxon_rank("Poaceae") == "ho"
+    assert infer_taxon_rank("Rutaceae") == "ho"
+    assert infer_taxon_rank("Fabaceae") == "ho"
+    assert infer_taxon_rank("Faboideae") == "phan_ho"
+    assert infer_taxon_rank("Andropogoneae") == "tong"
+    assert infer_taxon_rank("Oryza", parents=["Poaceae"]) == "chi"
+    assert infer_taxon_rank("Citrus", parents=["Rutaceae"]) == "chi"
+    assert infer_taxon_rank("Oryza sativa") == "loai"
+    assert infer_taxon_rank("Citrus maxima") == "loai"
+    assert infer_taxon_rank("Brassica napus subsp. napus") == "duoi_loai"
+
+
 def test_v61_parent_scoped_er_merges_prefixes_and_unique_codes_zero_ctcr() -> None:
     from wikicrop_kg.canonicalize.edc_v60 import can_merge_entities_v60, canonicalize_bundle_v60
 

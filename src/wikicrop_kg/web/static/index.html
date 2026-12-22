@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>WikiCrop-KG — GraphRAG Nông học &amp; Dẫn chứng Tài liệu Gốc</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Ccircle cx='18' cy='18' r='16' fill='%230f6b58'/%3E%3Ccircle cx='18' cy='18' r='4.5' fill='%23fff'/%3E%3Ccircle cx='11' cy='11' r='2.5' fill='%23d1fae5'/%3E%3Ccircle cx='25' cy='12' r='2.5' fill='%23d1fae5'/%3E%3Ccircle cx='18' cy='27' r='2.5' fill='%23d1fae5'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/styles.css?v=5">
+  <link rel="stylesheet" href="/static/styles.css?v=7">
 </head>
 <body>
   <header class="topbar">
@@ -35,12 +35,11 @@
 
       <nav class="nav-tabs" aria-label="Chế độ làm việc">
         <button type="button" class="nav-tab is-active" data-view="qa">Hỏi đáp &amp; Dẫn chứng</button>
-        <button type="button" class="nav-tab" data-view="explore">Tra cứu Neo4j</button>
+        <button type="button" class="nav-tab" data-view="explore">Tra cứu đồ thị</button>
       </nav>
 
-      <div id="health-pill" class="health-pill is-loading" title="Trạng thái kết nối cơ sở dữ liệu Neo4j">
-        <span class="dot"></span>
-        <span id="health-text">Đang kiểm tra Neo4j...</span>
+      <div id="health-pill" class="health-pill is-loading" title="Quy mô kho tri thức WikiCrop-KG">
+        <span id="health-text">Đang tải kho tri thức...</span>
       </div>
     </div>
   </header>
@@ -102,17 +101,16 @@
           </article>
         </div>
 
-        <!-- CỘT PHẢI: SƠ ĐỒ QUAN HỆ NEO4J -->
+        <!-- CỘT PHẢI: SƠ ĐỒ QUAN HỆ -->
         <div class="qa-col-right">
           <article class="panel graph-panel">
             <div class="panel-header graph-panel-header">
               <div class="panel-title-row">
-                <h2>Sơ đồ quan hệ Neo4j</h2>
+                <h2>Sơ đồ quan hệ</h2>
               </div>
               <div class="subtabs" role="tablist">
                 <button type="button" class="subtab is-active" data-subtab="graph">Sơ đồ quan hệ</button>
-                <button type="button" class="subtab" data-subtab="facts">Dữ kiện đa ngôi</button>
-                <button type="button" class="subtab" data-subtab="entities">Cộng đồng</button>
+                <button type="button" class="subtab" data-subtab="facts">Dữ liệu trích xuất</button>
               </div>
             </div>
 
@@ -131,16 +129,12 @@
             <div id="subtab-facts" class="subtab-body">
               <div id="qa-facts-list" class="facts-list"></div>
             </div>
-
-            <div id="subtab-entities" class="subtab-body">
-              <div id="qa-entities-detail" class="entities-detail"></div>
-            </div>
           </article>
         </div>
       </div>
     </section>
 
-    <!-- VIEW 2: TRA CỨU NEO4J -->
+    <!-- VIEW 2: TRA CỨU ĐỒ THỊ -->
     <section id="view-explore" class="view">
       <div class="ask-card">
         <form id="explore-form" class="explore-form">
@@ -150,7 +144,7 @@
             placeholder="Tìm cây trồng, giống cây, sâu bệnh, hoạt chất hoặc họ thực vật (vd: ST25, Bưởi da xanh, Đạo ôn)..."
             required
           >
-          <button type="submit" class="btn-primary">Tìm trong Neo4j</button>
+          <button type="submit" class="btn-primary">Tìm trong đồ thị</button>
         </form>
         <div id="explore-results" class="explore-results"></div>
       </div>
@@ -174,6 +168,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=7"></script>
+  <script src="/static/app.js?v=13"></script>
 </body>
 </html>

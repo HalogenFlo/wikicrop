@@ -750,22 +750,41 @@ def _distinct_matched_crop_subjects(query: str, top_entities: list[dict[str, Any
     if len(candidates) < 2:
         return candidates
 
-    # Sắp xếp tên dài trước; nếu tên ngắn chỉ xuất hiện bên trong tên dài đã khớp thì không tính là 2 đối tượng so sánh
-    def _ent_name(e: dict[str, Any]) -> str:
-        return norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or ""))
+    # Sắp xếp bề mặt khớp dài nhất trước (gồm cả tên chính và alias); nếu bề mặt ngắn nằm trong bề mặt dài thì không tính tách biệt
+    def _ent_surfaces(e: dict[str, Any]) -> list[str]:
+        raw = [
+            str(e.get("ten") or e.get("ten_chinh") or ""),
+            str(e.get("ten_chinh") or ""),
+            *(str(a) for a in (e.get("cach_goi") or [])),
+        ]
+        out_s: list[str] = []
+        seen_s: set[str] = set()
+        for r in raw:
+            rn = norm_vi_key(r)
+            if len(rn) >= 2 and rn not in seen_s:
+                seen_s.add(rn)
+                out_s.append(rn)
+        out_s.sort(key=lambda s: (-len(s), s))
+        return out_s
 
-    ordered = sorted(candidates, key=lambda e: (-len(_ent_name(e)), str(e.get("entity_key") or "")))
+    def _best_surface_in_q(e: dict[str, Any], text: str) -> str:
+        for s in _ent_surfaces(e):
+            if re.search(rf"(?<!\w){re.escape(s)}(?!\w)", text):
+                return s
+        return ""
+
+    ordered = sorted(
+        candidates,
+        key=lambda e: (-len(_best_surface_in_q(e, q_norm)), str(e.get("entity_key") or "")),
+    )
     residual_q = q_norm
     kept: list[dict[str, Any]] = []
     for ent in ordered:
-        nm = _ent_name(ent)
-        if not nm:
+        surf = _best_surface_in_q(ent, residual_q)
+        if not surf:
             continue
-        if re.search(rf"(?<!\w){re.escape(nm)}(?!\w)", residual_q):
-            kept.append(ent)
-            residual_q = re.sub(rf"(?<!\w){re.escape(nm)}(?!\w)", " ", residual_q)
-        elif not any(nm != _ent_name(k) and nm in _ent_name(k) for k in kept):
-            kept.append(ent)
+        kept.append(ent)
+        residual_q = re.sub(rf"(?<!\w){re.escape(surf)}(?!\w)", " ", residual_q)
     return kept
 
 
@@ -965,7 +984,10 @@ def score_and_filter_facts(
                 type_boost += 1.8 if has_exact_variety else 1.2
             elif subj_key in focus_keys:
                 type_boost += 1.0 if not has_exact_variety else 0.75
-            elif subj_key.startswith("variety:") and any(subj_key.startswith(f"variety:{sl}:") for sl in exact_crop_slugs):
+            elif subj_key.startswith(("variety:", "giongcay:")) and any(
+                subj_key.startswith((f"variety:{sl}:", f"giongcay:{sl}_"))
+                for sl in exact_crop_slugs
+            ):
                 type_boost += 0.8 if not has_exact_variety else -1.5
             elif has_exact_variety and subj_key:
                 type_boost -= 1.8

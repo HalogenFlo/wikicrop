@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from wikicrop_kg.core.json_utils import norm_vi_key
+from wikicrop_kg.core.json_utils import norm_vi_key, slugify_vi
 from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
+from wikicrop_kg.graph.neo4j_loader_v60 import infer_taxon_rank
 from wikicrop_kg.verify.pesticide_safety_gate import format_banned_bvtv_warning
 
 _LUCENE_ESCAPE_RE = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
@@ -471,7 +472,7 @@ class Neo4jExplorer:
                 WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
                   AND coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
                 OPTIONAL MATCH (n)<-[:BAO_GOM*0..1]-(:ThucTheCayTrong)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
-                WHERE t.taxon_key <> 'taxon:plantae'
+                WHERE NOT coalesce(t.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                 RETURN DISTINCT t.taxon_key AS taxon_key, t.ten AS ten, coalesce(t.rank, '') AS rank
                 LIMIT 10
                 """,
@@ -637,7 +638,8 @@ class Neo4jExplorer:
                            g.ten AS ten,
                            count(DISTINCT c) AS crop_count,
                            count(DISTINCT v) AS variety_count,
-                           collect(DISTINCT c.ten)[..6] AS sample_crops
+                           collect(DISTINCT c.ten)[..6] AS sample_crops,
+                           collect(DISTINCT {key: coalesce(c.crop_key, c.key, ''), ten: c.ten})[..6] AS sample_crop_nodes
                     ORDER BY variety_count DESC, crop_count DESC, g.ten ASC
                     LIMIT $raw_limit
                     """,
@@ -655,12 +657,18 @@ class Neo4jExplorer:
             crop_cnt = int(r.get("crop_count") or 0)
             var_cnt = int(r.get("variety_count") or 0)
             samples = [str(s).strip() for s in (r.get("sample_crops") or []) if str(s or "").strip()]
+            sample_nodes = [
+                {"key": str(nd.get("key") or "").strip(), "ten": str(nd.get("ten") or "").strip()}
+                for nd in (r.get("sample_crop_nodes") or [])
+                if isinstance(nd, dict) and str(nd.get("ten") or "").strip()
+            ]
             item = {
                 "key": str(r.get("key") or ""),
                 "ten": ten,
                 "crop_count": crop_cnt,
                 "variety_count": var_cnt,
                 "sample_crops": samples[:5],
+                "sample_crop_nodes": sample_nodes[:5],
             }
             prev = deduped.get(nk)
             if prev is None or (var_cnt * 100 + crop_cnt) > (prev["variety_count"] * 100 + prev["crop_count"]):
@@ -891,12 +899,12 @@ class Neo4jExplorer:
                     MATCH (n:ThucTheCayTrong)
                     WHERE coalesce(n.crop_key, n.variety_key, n.key) IN $keys
                     OPTIONAL MATCH (n)<-[:BAO_GOM*0..1]-(root:CayTrong|GiongCay)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
-                    WHERE t.taxon_key <> 'taxon:plantae'
+                    WHERE NOT coalesce(t.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                     OPTIONAL MATCH (n)<-[:BAO_GOM*0..1]-(c_grp:CayTrong)<-[:BAO_GOM]-(g:NhomCay)
                     RETURN coalesce(n.crop_key, n.variety_key, n.key) AS entity_key,
                            n.ten AS subject_name,
                            coalesce(root.ten, c_grp.ten, n.ten) AS crop_name,
-                           collect(DISTINCT {taxon_key: t.taxon_key, ten: t.ten, rank: coalesce(t.rank, '')}) AS taxa,
+                           collect(DISTINCT {taxon_key: t.taxon_key, ten: t.ten, rank: coalesce(t.rank, ''), hop: CASE WHEN root = n THEN 0 ELSE 1 END}) AS taxa,
                            collect(DISTINCT g.ten) AS crop_groups
                     LIMIT 10
                     """,
@@ -904,15 +912,58 @@ class Neo4jExplorer:
                 ).data()
         except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
             return []
-        out: list[dict[str, Any]] = []
+        merged_by_ek: dict[str, dict[str, Any]] = {}
         for r in rows:
-            taxa = [t for t in (r.get("taxa") or []) if isinstance(t, dict) and t.get("taxon_key")]
-            groups = [str(g).strip() for g in (r.get("crop_groups") or []) if str(g or "").strip()]
+            ek_r = str(r.get("entity_key") or "").strip()
+            if not ek_r:
+                continue
+            subj_r = str(r.get("subject_name") or "").strip()
+            crop_r = str(r.get("crop_name") or "").strip()
+            entry = merged_by_ek.get(ek_r)
+            if entry is None:
+                entry = {
+                    "entity_key": ek_r,
+                    "subject_name": subj_r,
+                    "crop_name": crop_r,
+                    "taxa_by_tk": {},
+                    "groups_set": [],
+                }
+                merged_by_ek[ek_r] = entry
+            elif crop_r and subj_r and crop_r != subj_r:
+                entry["crop_name"] = crop_r
+            for g in (r.get("crop_groups") or []):
+                gs = str(g or "").strip()
+                if gs and gs not in entry["groups_set"]:
+                    entry["groups_set"].append(gs)
+            for t in (r.get("taxa") or []):
+                if not isinstance(t, dict) or not t.get("taxon_key"):
+                    continue
+                tk = str(t["taxon_key"])
+                ten_t = str(t.get("ten") or "").strip()
+                hop = int(t.get("hop") if t.get("hop") is not None else 1)
+                rank = str(t.get("rank") or "").strip() or infer_taxon_rank(ten_t)
+                prev = entry["taxa_by_tk"].get(tk)
+                if prev is None or hop < int(prev["hop"]):
+                    entry["taxa_by_tk"][tk] = {**t, "ten": ten_t, "rank": rank, "hop": hop}
+
+        def _is_noisy_taxon_name(nm: str) -> int:
+            low_n = (nm or "").strip().lower()
+            if low_n.startswith(("họ ", "bộ ", "chi ", "loài ")) or low_n.endswith((" (họ)", " (bộ)", " (chi)", " (loài)")):
+                return 1
+            return 0
+
+        out: list[dict[str, Any]] = []
+        for entry in merged_by_ek.values():
+            taxa = sorted(
+                entry["taxa_by_tk"].values(),
+                key=lambda x: (int(x["hop"]), _is_noisy_taxon_name(str(x.get("ten") or "")), str(x.get("ten") or "")),
+            )
+            groups = entry["groups_set"]
             if taxa or groups:
                 out.append({
-                    "entity_key": str(r.get("entity_key") or ""),
-                    "subject_name": str(r.get("subject_name") or ""),
-                    "crop_name": str(r.get("crop_name") or ""),
+                    "entity_key": entry["entity_key"],
+                    "subject_name": entry["subject_name"],
+                    "crop_name": entry["crop_name"],
                     "taxa": taxa,
                     "crop_groups": groups,
                 })
@@ -1330,3 +1381,104 @@ class Neo4jExplorer:
             ev = [e for e in (r.get("evidence") or []) if isinstance(e, dict) and e.get("unit_id")]
             cleaned.append({**r, "evidence": ev})
         return cleaned
+
+    def get_global_graph_relationships(
+        self,
+        communities: list[dict[str, Any]],
+        crop_groups: list[dict[str, Any]],
+        *,
+        focus_entity_keys: list[str] | None = None,
+        limit: int = 12,
+    ) -> list[dict[str, Any]]:
+        """Tạo cạnh đồ thị thật cho mọi truy vấn global (nhóm cây hoặc cộng đồng chủ đề)."""
+        cap = max(1, min(int(limit), 24))
+        if crop_groups:
+            cg_edges: list[dict[str, Any]] = []
+            seen_cg: set[tuple[str, str, str]] = set()
+            for grp in crop_groups[:6]:
+                g_name = str(grp.get("ten") or "").strip()
+                g_key = str(grp.get("key") or "").strip() or f"nhomcay:{slugify_vi(g_name)}"
+                if not g_name:
+                    continue
+                nodes_raw = grp.get("sample_crop_nodes") or [
+                    {"key": f"caytrong:{slugify_vi(str(cn))}", "ten": str(cn)}
+                    for cn in (grp.get("sample_crops") or [])
+                    if str(cn or "").strip()
+                ]
+                for nd in nodes_raw[:2]:
+                    c_name = str(nd.get("ten") or "").strip()
+                    c_key = str(nd.get("key") or "").strip() or f"caytrong:{slugify_vi(c_name)}"
+                    if not c_name:
+                        continue
+                    sig = (g_key, "BAO_GOM", c_key)
+                    if sig in seen_cg or len(cg_edges) >= cap:
+                        continue
+                    seen_cg.add(sig)
+                    cg_edges.append({
+                        "src_key": g_key,
+                        "src_name": g_name,
+                        "src_labels": ["NhomCay"],
+                        "rel_type": "BAO_GOM",
+                        "dst_key": c_key,
+                        "dst_name": c_name,
+                        "dst_labels": ["CayTrong"],
+                    })
+            if cg_edges:
+                return cg_edges
+
+        comm_keys = [str(c.get("community_key") or "").strip() for c in (communities or []) if str(c.get("community_key") or "").strip()]
+        if self.driver is None or not comm_keys:
+            return []
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    """
+                    MATCH (c:CongDong)-[:TOM_TAT]->(a:ThucTheCayTrong)-[r]->(b:ThucTheCayTrong|KhaiNiemMien)
+                    WHERE c.community_key IN $comm_keys
+                      AND NOT type(r) IN $internal_rels
+                      AND coalesce(r.source_quarantined, false) = false
+                      AND coalesce(b.taxon_key, '') <> 'taxon:plantae'
+                      AND a.ten IS NOT NULL AND b.ten IS NOT NULL
+                    RETURN DISTINCT coalesce(a.crop_key, a.variety_key, a.concept_key, a.key, a.taxon_key) AS src_key,
+                           a.ten AS src_name,
+                           labels(a) AS src_labels,
+                           type(r) AS rel_type,
+                           coalesce(b.crop_key, b.variety_key, b.concept_key, b.key, b.taxon_key) AS dst_key,
+                           b.ten AS dst_name,
+                           labels(b) AS dst_labels
+                    LIMIT 40
+                    """,
+                    comm_keys=comm_keys[:6],
+                    internal_rels=sorted(_INTERNAL_REL_TYPES),
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+
+        if not rows:
+            return []
+        focus_set = {str(k).strip() for k in (focus_entity_keys or []) if str(k or "").strip()}
+        buckets: dict[str, list[dict[str, Any]]] = {}
+        seen_sig: set[tuple[str, str, str]] = set()
+        for r in rows:
+            sk = str(r.get("src_key") or "").strip()
+            dk = str(r.get("dst_key") or "").strip()
+            rt = str(r.get("rel_type") or "").strip()
+            if not sk or not dk or not rt or sk == dk:
+                continue
+            sig = (sk, rt, dk)
+            if sig in seen_sig:
+                continue
+            seen_sig.add(sig)
+            buckets.setdefault(sk, []).append(r)
+
+        ordered_srcs = sorted(buckets.keys(), key=lambda k: (0 if k in focus_set else 1, k))
+        out: list[dict[str, Any]] = []
+        max_len = max((len(v) for v in buckets.values()), default=0)
+        for idx in range(max_len):
+            for sk in ordered_srcs:
+                b = buckets[sk]
+                if idx < len(b):
+                    out.append(b[idx])
+                    if len(out) >= cap:
+                        return out
+        return out

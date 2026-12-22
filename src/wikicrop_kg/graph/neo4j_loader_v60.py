@@ -35,6 +35,58 @@ _ENTITY_LABEL_MAP: dict[str, tuple[str, str]] = {
 }
 
 
+_KINGDOM_NAMES = frozenset({"plantae", "animalia", "fungi", "bacteria", "chromista"})
+_INSECT_ORDERS = frozenset({"lepidoptera", "hemiptera", "coleoptera", "diptera", "thysanoptera", "orthoptera", "hymenoptera", "homoptera"})
+_CLASSIC_FAMILIES = frozenset({"gramineae", "leguminosae", "compositae", "palmae", "umbelliferae", "cruciferae", "labiatae", "guttiferae"})
+_CLASS_NAMES = frozenset({"monocots", "eudicots", "dicotyledonae", "monocotyledonae", "magnoliopsida", "liliopsida"})
+
+
+def infer_taxon_rank(
+    ten: str,
+    *,
+    parents: list[str] | None = None,
+    children: list[str] | None = None,
+) -> str:
+    """Suy luận cấp bậc phân loại học (ICN/ICZN) chuẩn từ tên khoa học và ngữ cảnh cây cha/con."""
+    raw = (ten or "").strip()
+    if not raw:
+        return ""
+    low = raw.lower()
+    if low in _KINGDOM_NAMES:
+        return "gioi"
+    if low.startswith("bộ ") or low in _INSECT_ORDERS or low.endswith("ales"):
+        return "bo"
+    if low.startswith("họ ") or low in _CLASSIC_FAMILIES or low.endswith(("aceae", "idae")):
+        return "ho"
+    if low.endswith("phyta"):
+        return "nganh"
+    if low in _CLASS_NAMES or low.endswith(("opsida", "phyceae")):
+        return "lop"
+    if low.endswith("oideae"):
+        return "phan_ho"
+    if low.endswith("inae"):
+        return "phan_tong"
+    if low.endswith("eae") and len(low) >= 6:
+        return "tong"
+    if any(tok in low for tok in (" subsp.", " var.", " f.")) or low.startswith(("var. ", "subsp. ")):
+        return "duoi_loai"
+    toks = raw.split()
+    if (
+        len(toks) >= 2
+        and (toks[0][:1].isupper() or (len(toks[0]) == 2 and toks[0].endswith(".")))
+        and toks[1][:1].islower()
+        and toks[1].isalpha()
+    ):
+        return "loai"
+    if len(toks) == 1 and toks[0][:1].isupper() and toks[0].isalpha():
+        if parents and any(p.lower().endswith(("aceae", "oideae", "eae", "inae")) or p.lower() in _CLASSIC_FAMILIES for p in parents):
+            return "chi"
+        if children and any(len(c.split()) >= 2 and c.split()[1][:1].islower() for c in children):
+            return "chi"
+        return "chi"
+    return ""
+
+
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
@@ -152,8 +204,14 @@ def build_neo4j_load_plan_v60(
             continue
         sub_lbl = str(row.get("sub_label") or row.get("label") or "").strip()
         label_expr, key_field = resolve_node_spec(sub_lbl)
+        extra_props: dict[str, Any] = {}
+        if sub_lbl == "PhanLoaiSinhHoc" and not str(row.get("rank") or "").strip():
+            inferred_r = infer_taxon_rank(str(row.get("ten") or ekey))
+            if inferred_r:
+                extra_props["rank"] = inferred_r
         props = _sanitize_neo4j_props({
             **row,
+            **extra_props,
             key_field: ekey,
             "entity_key": ekey,
             "ten": str(row.get("ten") or ekey),

@@ -859,6 +859,9 @@ def test_global_overview_uses_crop_groups_and_drops_fragments() -> None:
     assert "Cây ăn quả" in joined_prose
     assert len(body["key_specs"]) == 2
     assert {s["subject"] for s in body["key_specs"]} == {"Cây lương thực", "Cây ăn quả"}
+    assert body["graph_mode"] == "analytical_ranking"
+    assert len(body["relationships"]) >= 2
+    assert all(rel["rel_type"] == "BAO_GOM" for rel in body["relationships"])
     assert len(body["source_excerpts"]) >= 1
     assert body["source_excerpts"][0]["page_title"] == "Cây Lúa"
 
@@ -2118,6 +2121,478 @@ def test_web_global_common_diseases_routing_and_single_inline_warning() -> None:
         r_wx = TestClient(app_pv).post("/api/ask", json={"query": wx_q, "use_local_ai": True})
         assert r_wx.status_code == 200
         assert r_wx.json()["refused"] is True
+
+
+def test_buoi_da_xanh_generic_dat_does_not_wipe_relationships() -> None:
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    q = "Bưởi da xanh thuộc họ thực vật nào và cần điều kiện đất, kỹ thuật trồng ra sao?"
+    eng = _FakeEngine(
+        response={
+            "mode_used": "hybrid",
+            "answer": "Bưởi da xanh thuộc họ Rutaceae, thích hợp đất phù sa ngọt.",
+            "citations": [{"source_id": "u:5:0001", "page_title": "Bưởi da xanh", "quote": "đất phù sa ngọt"}],
+            "refused": False,
+            "context": {
+                "source": "neo4j",
+                "entities": [
+                    {"entity_key": "giongcay:buoi_da_xanh", "nhan": ["GiongCay", "ThucTheCayTrong"], "ten": "Bưởi da xanh", "cach_goi": []},
+                    {"entity_key": "sanphamvattu:dat", "nhan": ["SanPhamVatTu", "KhaiNiemMien"], "ten": "đất", "cach_goi": []},
+                    {"entity_key": "caytrong:buoi", "nhan": ["CayTrong", "ThucTheCayTrong"], "ten": "Bưởi", "cach_goi": []},
+                ],
+                "facts": [],
+                "relationships": [
+                    {
+                        "src_key": "giongcay:buoi_da_xanh",
+                        "src_name": "Bưởi da xanh",
+                        "src_labels": ["GiongCay"],
+                        "rel_type": "THUOC_PHAN_LOAI",
+                        "dst_key": "phanloaisinhhoc:citrus_maxima",
+                        "dst_name": "Citrus maxima",
+                        "dst_labels": ["PhanLoaiSinhHoc"],
+                    },
+                    {
+                        "src_key": "giongcay:buoi_da_xanh",
+                        "src_name": "Bưởi da xanh",
+                        "src_labels": ["GiongCay"],
+                        "rel_type": "CO_XUAT_XU_TU",
+                        "dst_key": "diadanh:ben_tre",
+                        "dst_name": "Bến Tre",
+                        "dst_labels": ["DiaDanh"],
+                    },
+                ],
+                "text_units": [{"unit_id": "u:5:0001", "page_title": "Bưởi da xanh", "clean_text": "Bưởi da xanh thích hợp đất phù sa ngọt."}],
+                "communities": [],
+            },
+        }
+    )
+
+    def _buoi_runner(cypher: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        if "FULLTEXT" in cypher or "SEARCH n IN" in cypher or "CONTAINS" in cypher:
+            return [
+                {"entity_key": "giongcay:buoi_da_xanh", "nhan": ["GiongCay", "ThucTheCayTrong"], "ten_chinh": "Bưởi da xanh", "cach_goi": [], "mo_ta": "", "match_score": 10.0},
+                {"entity_key": "sanphamvattu:dat", "nhan": ["SanPhamVatTu", "KhaiNiemMien"], "ten_chinh": "đất", "cach_goi": [], "mo_ta": "", "match_score": 5.0},
+            ]
+        return []
+
+    app = create_app(
+        engine=eng,
+        explorer=Neo4jExplorer(_FakeDriver(_buoi_runner), "99ccf254"),
+        local_ai_backend=_OfflineSLMBackend(),
+    )
+    resp = TestClient(app).post("/api/ask", json={"query": q, "use_local_ai": False})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["primary_entity_key"] == "giongcay:buoi_da_xanh"
+    assert len(data["relationships"]) == 2
+    assert all(r["src_key"] == "giongcay:buoi_da_xanh" for r in data["relationships"])
+
+
+def test_multi_entity_query_without_comparison_word_interleaves_graph() -> None:
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    q = "Lúa ST25 và lúa OM5451 có năng suất và khả năng kháng bệnh như thế nào?"
+    eng = _FakeEngine(
+        response={
+            "mode_used": "hybrid",
+            "answer": "Lúa ST25 và lúa OM5451 đều kháng đạo ôn tốt.",
+            "citations": [],
+            "refused": False,
+            "context": {
+                "source": "neo4j",
+                "entities": [
+                    {"entity_key": "giongcay:lua_st25", "nhan": ["GiongCay", "ThucTheCayTrong"], "ten": "Lúa ST25", "cach_goi": ["ST25"]},
+                    {"entity_key": "giongcay:lua_om5451", "nhan": ["GiongCay", "ThucTheCayTrong"], "ten": "Lúa OM5451", "cach_goi": ["OM5451"]},
+                ],
+                "facts": [],
+                "relationships": [
+                    {"src_key": "giongcay:lua_st25", "src_name": "Lúa ST25", "src_labels": ["GiongCay"], "rel_type": "KHANG", "dst_key": "saubenh:dao_on", "dst_name": "Bệnh đạo ôn", "dst_labels": ["SauBenh"]},
+                    {"src_key": "giongcay:lua_st25", "src_name": "Lúa ST25", "src_labels": ["GiongCay"], "rel_type": "CO_XUAT_XU_TU", "dst_key": "diadanh:soc_trang", "dst_name": "Sóc Trăng", "dst_labels": ["DiaDanh"]},
+                    {"src_key": "giongcay:lua_om5451", "src_name": "Lúa OM5451", "src_labels": ["GiongCay"], "rel_type": "KHANG", "dst_key": "saubenh:bac_la", "dst_name": "Bệnh bạc lá", "dst_labels": ["SauBenh"]},
+                    {"src_key": "giongcay:lua_om5451", "src_name": "Lúa OM5451", "src_labels": ["GiongCay"], "rel_type": "CO_XUAT_XU_TU", "dst_key": "diadanh:dbscl", "dst_name": "ĐBSCL", "dst_labels": ["DiaDanh"]},
+                ],
+                "text_units": [],
+                "communities": [],
+            },
+        }
+    )
+
+    def _multi_runner(cypher: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        if "FULLTEXT" in cypher or "SEARCH n IN" in cypher or "CONTAINS" in cypher:
+            return [
+                {"entity_key": "giongcay:lua_st25", "nhan": ["GiongCay", "ThucTheCayTrong"], "ten_chinh": "Lúa ST25", "cach_goi": ["ST25"], "mo_ta": "", "match_score": 10.0},
+                {"entity_key": "giongcay:lua_om5451", "nhan": ["GiongCay", "ThucTheCayTrong"], "ten_chinh": "Lúa OM5451", "cach_goi": ["OM5451"], "mo_ta": "", "match_score": 10.0},
+            ]
+        return []
+
+    app = create_app(
+        engine=eng,
+        explorer=Neo4jExplorer(_FakeDriver(_multi_runner), "99ccf254"),
+        local_ai_backend=_OfflineSLMBackend(),
+    )
+    resp = TestClient(app).post("/api/ask", json={"query": q, "use_local_ai": False})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["graph_mode"] == "comparison"
+    rels = data["relationships"]
+    assert len(rels) == 4
+    assert rels[0]["src_key"] != rels[1]["src_key"]
+    assert {rels[0]["src_key"], rels[1]["src_key"]} == {"giongcay:lua_st25", "giongcay:lua_om5451"}
+    assert rels[2]["src_key"] != rels[3]["src_key"]
+    assert {rels[2]["src_key"], rels[3]["src_key"]} == {"giongcay:lua_st25", "giongcay:lua_om5451"}
+
+
+def test_format_web_answer_multi_subject_2_and_3_varieties() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    # 1) 2 giống: raw_answer chỉ nhắc OM5451 + có biến thể "Lúa OM 5451"
+    res2 = format_web_answer(
+        "Lúa ST25 và lúa OM5451 có năng suất, thời gian sinh trưởng và khả năng kháng bệnh như thế nào?",
+        "Lúa OM5451 có thời gian sinh trưởng 90-105 ngày, năng suất 6-8 tấn/ha.",
+        mode_used="local",
+        entities=[
+            {"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25", "cach_goi": ["ST25"]},
+            {"entity_key": "giongcay:lua_om5451", "label": "GiongCay", "ten": "Lúa OM5451", "cach_goi": ["OM5451"]},
+            {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": []},
+        ],
+        facts=[
+            {"fact_id": "f1", "fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:lua_om5451", "subject_name": "Lúa OM 5451", "trait_name": "Thời gian sinh trưởng", "raw_value": "90-105", "unit_raw": "ngày"},
+            {"fact_id": "f2", "fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:lua_om5451", "subject_name": "Lúa OM5451", "trait_name": "Năng suất", "raw_value": "6-8", "unit_raw": "tấn/ha"},
+            {"fact_id": "f3", "fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:lua_st25", "subject_name": "Lúa ST25", "trait_name": "Thời gian sinh trưởng", "raw_value": "95-115", "unit_raw": "ngày"},
+            {"fact_id": "f4", "fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:lua_st25", "subject_name": "Lúa ST25", "trait_name": "Kháng sâu bệnh", "raw_value": "Kháng bệnh đạo ôn", "unit_raw": ""},
+        ],
+        relationships=[
+            {"src_key": "giongcay:lua_st25", "src_name": "Lúa ST25", "rel_type": "KHANG", "dst_key": "saubenh:dao_on", "dst_name": "Bệnh đạo ôn"},
+            {"src_key": "giongcay:lua_om5451", "src_name": "Lúa OM5451", "rel_type": "KHANG", "dst_key": "saubenh:bac_la", "dst_name": "Bệnh bạc lá"},
+        ],
+    )
+    paras2 = res2["summary_paragraphs"]
+    assert len(paras2) == 2
+    assert paras2[0].startswith("Lúa ST25:")
+    assert paras2[1].startswith("Lúa OM5451:")
+    assert "95-115 ngày" in paras2[0]
+    assert "6-8 tấn/ha" in paras2[1]
+    assert "Lúa OM 5451" not in {sp["subject"] for sp in res2["key_specs"]}
+    assert {"Lúa ST25", "Lúa OM5451"} <= {sp["subject"] for sp in res2["key_specs"]}
+
+    # 2) 3 giống: giống thứ 3 thiếu dữ kiện vẫn phải hiện trung thực, không bị nuốt mất
+    res3 = format_web_answer(
+        "Lúa ST25, lúa OM5451 và lúa Đài Thơm 8 có năng suất thế nào?",
+        "Lúa OM5451 có năng suất 6-8 tấn/ha.",
+        mode_used="local",
+        entities=[
+            {"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25", "cach_goi": ["ST25"]},
+            {"entity_key": "giongcay:lua_om5451", "label": "GiongCay", "ten": "Lúa OM5451", "cach_goi": ["OM5451"]},
+            {"entity_key": "giongcay:lua_dai_thom_8", "label": "GiongCay", "ten": "Lúa Đài Thơm 8", "cach_goi": ["Đài Thơm 8"]},
+        ],
+        facts=[
+            {"fact_id": "f1", "fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:lua_st25", "subject_name": "Lúa ST25", "trait_name": "Năng suất", "raw_value": "6,5-7,5", "unit_raw": "tấn/ha"},
+            {"fact_id": "f2", "fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:lua_om5451", "subject_name": "Lúa OM5451", "trait_name": "Năng suất", "raw_value": "6-8", "unit_raw": "tấn/ha"},
+        ],
+        relationships=[],
+    )
+    paras3 = res3["summary_paragraphs"]
+    assert len(paras3) == 3
+    assert paras3[0].startswith("Lúa ST25:")
+    assert paras3[1].startswith("Lúa OM5451:")
+    assert paras3[2].startswith("Lúa Đài Thơm 8:")
+    assert "chưa ghi nhận" in paras3[2].lower()
+
+
+def test_web_ask_multi_entity_preserves_paragraphs_with_local_ai() -> None:
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    class _CollapsingPolisherSLM:
+        def is_available(self) -> bool:
+            return True
+
+        def status(self) -> dict[str, Any]:
+            return {"enabled": True, "available": True, "model_name": "mock-v65"}
+
+        def generate(self, system_prompt: str, user_prompt: str, **kwargs: Any):
+            if "[VERIFY_PREMISE]" in user_prompt:
+                return '{"verdict":"VALID"}', "ok", 5.0
+            if "[POLISH_SHORT_SUMMARY]" in user_prompt:
+                return "Chỉ còn một câu rút gọn làm mất giống thứ hai.", "ok", 5.0
+            return '{"normalized_query":"Lúa ST25 và lúa OM5451 có năng suất thế nào?","mode":"hybrid"}', "ok", 5.0
+
+    eng = _FakeEngine(
+        response={
+            "mode_used": "local",
+            "answer": "Lúa OM5451 có năng suất 6-8 tấn/ha.",
+            "citations": [],
+            "refused": False,
+            "context": {
+                "source": "neo4j",
+                "entities": [
+                    {"entity_key": "giongcay:lua_st25", "nhan": ["GiongCay", "ThucTheCayTrong"], "ten": "Lúa ST25", "cach_goi": ["ST25"]},
+                    {"entity_key": "giongcay:lua_om5451", "nhan": ["GiongCay", "ThucTheCayTrong"], "ten": "Lúa OM5451", "cach_goi": ["OM5451"]},
+                ],
+                "facts": [
+                    {"fact_id": "f1", "fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:lua_st25", "subject_name": "Lúa ST25", "trait_name": "Năng suất", "raw_value": "6,5-7,5", "unit_raw": "tấn/ha"},
+                    {"fact_id": "f2", "fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:lua_om5451", "subject_name": "Lúa OM5451", "trait_name": "Năng suất", "raw_value": "6-8", "unit_raw": "tấn/ha"},
+                ],
+                "relationships": [
+                    {"src_key": "giongcay:lua_st25", "src_name": "Lúa ST25", "src_labels": ["GiongCay"], "rel_type": "KHANG", "dst_key": "saubenh:dao_on", "dst_name": "Bệnh đạo ôn", "dst_labels": ["SauBenh"]},
+                    {"src_key": "giongcay:lua_om5451", "src_name": "Lúa OM5451", "src_labels": ["GiongCay"], "rel_type": "KHANG", "dst_key": "saubenh:bac_la", "dst_name": "Bệnh bạc lá", "dst_labels": ["SauBenh"]},
+                ],
+                "text_units": [],
+                "communities": [],
+            },
+        }
+    )
+
+    def _runner(cypher: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        if "FULLTEXT" in cypher or "SEARCH n IN" in cypher or "CONTAINS" in cypher:
+            return [
+                {"entity_key": "giongcay:lua_st25", "nhan": ["GiongCay", "ThucTheCayTrong"], "ten_chinh": "Lúa ST25", "cach_goi": ["ST25"], "mo_ta": "", "match_score": 10.0},
+                {"entity_key": "giongcay:lua_om5451", "nhan": ["GiongCay", "ThucTheCayTrong"], "ten_chinh": "Lúa OM5451", "cach_goi": ["OM5451"], "mo_ta": "", "match_score": 10.0},
+            ]
+        return []
+
+    app = create_app(
+        engine=eng,
+        explorer=Neo4jExplorer(_FakeDriver(_runner), "99ccf254"),
+        local_ai_backend=_CollapsingPolisherSLM(),
+    )
+    resp = TestClient(app).post(
+        "/api/ask",
+        json={"query": "Lúa ST25 và lúa OM5451 có năng suất thế nào?", "use_local_ai": True},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["summary_paragraphs"]) == 2
+    assert data["summary_paragraphs"][0].startswith("Lúa ST25:")
+    assert data["summary_paragraphs"][1].startswith("Lúa OM5451:")
+    assert "mất giống thứ hai" not in data["answer"]
+
+
+def test_format_web_answer_specs_uncapped_grouped_and_markdown_clean() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    facts = []
+    for i in range(1, 10):
+        facts.append({
+            "fact_id": f"st_{i}",
+            "fact_type": "QuanSatTinhTrang",
+            "subject_key": "giongcay:lua_st25",
+            "subject_name": "Lúa ST25",
+            "trait_name": f"Chỉ tiêu ST {i}",
+            "raw_value": f"giá trị {i}",
+            "unit_raw": "",
+        })
+        facts.append({
+            "fact_id": f"om_{i}",
+            "fact_type": "QuanSatTinhTrang",
+            "subject_key": "giongcay:lua_om5451",
+            "subject_name": "Lúa OM 5451",
+            "trait_name": f"Chỉ tiêu OM {i}",
+            "raw_value": f"mức {i}",
+            "unit_raw": "",
+        })
+    facts.append({
+        "fact_id": "om_md",
+        "fact_type": "BuocCanhTac",
+        "subject_key": "giongcay:lua_om5451",
+        "subject_name": "Lúa OM 5451",
+        "phase": "bon_phan",
+        "summary": "Biện pháp phòng trừ: * Biện pháp canh tác: ** Chọn giống kháng sâu bệnh.",
+    })
+    res = format_web_answer(
+        "Lúa ST25 và lúa OM5451 có đặc điểm gì?",
+        "Lúa ST25 và lúa OM5451.",
+        mode_used="local",
+        entities=[
+            {"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25", "cach_goi": ["ST25"]},
+            {"entity_key": "giongcay:lua_om5451", "label": "GiongCay", "ten": "Lúa OM5451", "cach_goi": ["OM5451"]},
+        ],
+        facts=facts,
+        relationships=[],
+    )
+    specs = res["key_specs"]
+    # Không bị cắt ở 16 dòng: đủ 9 + 9 + 1 = 19 dòng
+    assert len(specs) == 19
+    subjects = [sp["subject"] for sp in specs]
+    assert "Lúa OM 5451" not in subjects
+    # Gom liên tiếp thành 2 nhóm theo đúng thứ tự người dùng hỏi (ST25 rồi OM5451)
+    assert subjects[:9] == ["Lúa ST25"] * 9
+    assert subjects[9:] == ["Lúa OM5451"] * 10
+    # Đã làm sạch dấu Markdown thô * / **
+    md_rows = [sp for sp in specs if sp["label"] == "Bón phân"]
+    assert md_rows and "*" not in md_rows[0]["value"]
+
+
+def test_multi_subject_origin_and_taxonomy_no_cross_contamination() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    # 1) Bưởi da xanh & Bưởi Năm Roi: nguồn gốc/tác giả tách riêng, gom liên tiếp cho rowspan
+    res_orig = format_web_answer(
+        "Bưởi da xanh và Bưởi Năm Roi có xuất xứ, sâu bệnh và kỹ thuật trồng ra sao?",
+        "",
+        mode_used="local",
+        entities=[
+            {"entity_key": "giongcay:buoi_da_xanh", "label": "GiongCay", "ten": "Bưởi da xanh", "cach_goi": []},
+            {"entity_key": "giongcay:buoi_nam_roi", "label": "GiongCay", "ten": "Bưởi Năm Roi", "cach_goi": []},
+        ],
+        facts=[],
+        relationships=[
+            {"src_key": "giongcay:buoi_da_xanh", "src_name": "Bưởi da xanh", "rel_type": "CO_XUAT_XU_TU", "dst_key": "diadanh:ben_tre", "dst_name": "Bến Tre"},
+            {"src_key": "giongcay:buoi_nam_roi", "src_name": "Bưởi Năm Roi", "rel_type": "DUOC_CHON_TAO_BOI", "dst_key": "tacgia:tran_van_buoi", "dst_name": "Trần Văn Bưởi"},
+            {"src_key": "giongcay:buoi_nam_roi", "src_name": "Bưởi Năm Roi", "rel_type": "CO_XUAT_XU_TU", "dst_key": "diadanh:hau_giang", "dst_name": "Hậu Giang"},
+        ],
+    )
+    dx_rows = [sp for sp in res_orig["key_specs"] if sp["subject"] == "Bưởi da xanh"]
+    nr_rows = [sp for sp in res_orig["key_specs"] if sp["subject"] == "Bưởi Năm Roi"]
+    assert dx_rows and nr_rows
+    assert any(r["label"] == "Xuất xứ" and "Bến Tre" in r["value"] and "Hậu Giang" not in r["value"] for r in dx_rows)
+    assert any(r["label"] == "Xuất xứ" and "Hậu Giang" in r["value"] for r in nr_rows)
+    # Bưởi da xanh nằm gọn trước Bưởi Năm Roi
+    subjs = [sp["subject"] for sp in res_orig["key_specs"]]
+    assert subjs[: len(dx_rows)] == ["Bưởi da xanh"] * len(dx_rows)
+    assert subjs[len(dx_rows) :] == ["Bưởi Năm Roi"] * len(nr_rows)
+
+    # 2) Phân loại đa đối tượng: Lúa ST25 -> Poaceae, Bưởi da xanh -> Rutaceae
+    res_tax = format_web_answer(
+        "Lúa ST25 và Bưởi da xanh thuộc họ thực vật nào?",
+        "",
+        mode_used="local",
+        entities=[
+            {"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25", "cach_goi": ["ST25"]},
+            {"entity_key": "giongcay:buoi_da_xanh", "label": "GiongCay", "ten": "Bưởi da xanh", "cach_goi": []},
+        ],
+        taxonomy=[
+            {"entity_key": "giongcay:lua_st25", "subject_name": "Lúa ST25", "taxa": [{"rank": "ho", "ten": "Poaceae"}]},
+            {"entity_key": "giongcay:buoi_da_xanh", "subject_name": "Bưởi da xanh", "taxa": [{"rank": "ho", "ten": "Rutaceae"}]},
+        ],
+        relationships=[],
+    )
+    assert any(sp["subject"] == "Lúa ST25" and sp["value"] == "Poaceae" for sp in res_tax["key_specs"])
+    assert any(sp["subject"] == "Bưởi da xanh" and sp["value"] == "Rutaceae" for sp in res_tax["key_specs"])
+    assert len(res_tax["summary_paragraphs"]) == 2
+    assert "Poaceae" in res_tax["summary_paragraphs"][0]
+    assert "Rutaceae" in res_tax["summary_paragraphs"][1]
+
+
+def test_global_community_query_populates_real_graph_relationships() -> None:
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    eng = _FakeEngine(
+        response={
+            "mode_used": "global",
+            "answer": "Tổng hợp cộng đồng cây họ Đậu.",
+            "citations": [],
+            "refused": False,
+            "context": {
+                "mode_used": "global",
+                "source": "neo4j",
+                "entities": [],
+                "facts": [],
+                "relationships": [],
+                "text_units": [],
+                "communities": [{"community_key": "comm:dau:1", "tieu_de": "Cụm họ Đậu", "tom_tat": "Lạc, Đậu tương."}],
+            },
+        }
+    )
+
+    def _comm_runner(cypher: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        if "MATCH (c:CongDong)-[:TOM_TAT]->(a:ThucTheCayTrong)-[r]->" in cypher:
+            return [
+                {"src_key": "caytrong:lac", "src_name": "Lạc", "src_labels": ["CayTrong"], "rel_type": "THUOC_PHAN_LOAI", "dst_key": "taxon:ho:fabaceae", "dst_name": "Fabaceae", "dst_labels": ["PhanLoaiSinhHoc"]},
+                {"src_key": "caytrong:dau_tuong", "src_name": "Đậu tương", "src_labels": ["CayTrong"], "rel_type": "THUOC_PHAN_LOAI", "dst_key": "taxon:ho:fabaceae", "dst_name": "Fabaceae", "dst_labels": ["PhanLoaiSinhHoc"]},
+            ]
+        return []
+
+    app = create_app(
+        engine=eng,
+        explorer=Neo4jExplorer(_FakeDriver(_comm_runner), "99ccf254"),
+        local_ai_backend=_OfflineSLMBackend(),
+    )
+    resp = TestClient(app).post(
+        "/api/ask",
+        json={"query": "Các cây họ Đậu có đặc điểm nổi bật nào trong WikiCrop?", "mode": "global", "use_local_ai": False},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["graph_mode"] == "analytical_ranking"
+    assert len(data["relationships"]) == 2
+    assert {r["src_name"] for r in data["relationships"]} == {"Lạc", "Đậu tương"}
+
+
+def test_taxonomy_prefers_direct_variety_hop_over_parent_species() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    def _tax_runner(cypher: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        if "THUOC_PHAN_LOAI" in cypher:
+            # Simulate Neo4j returning 2 separate rows grouped by crop_name (hop=1 first, hop=0 second)
+            return [
+                {
+                    "entity_key": "giongcay:lua_st25",
+                    "subject_name": "Lúa ST25",
+                    "crop_name": "Lúa",
+                    "taxa": [
+                        {"taxon_key": "phanloaisinhhoc:oryza_glaberrima", "ten": "Oryza glaberrima", "rank": "loai", "hop": 1},
+                        {"taxon_key": "phanloaisinhhoc:ho_poaceae", "ten": "Họ Poaceae", "rank": "ho", "hop": 1},
+                        {"taxon_key": "phanloaisinhhoc:bo_poaceae", "ten": "Bộ Poaceae", "rank": "bo", "hop": 1},
+                        {"taxon_key": "phanloaisinhhoc:poaceae", "ten": "Poaceae", "rank": "ho", "hop": 1},
+                        {"taxon_key": "phanloaisinhhoc:poales", "ten": "Poales", "rank": "bo", "hop": 1},
+                    ],
+                    "crop_groups": ["Cây lương thực"],
+                },
+                {
+                    "entity_key": "giongcay:lua_st25",
+                    "subject_name": "Lúa ST25",
+                    "crop_name": "Lúa ST25",
+                    "taxa": [
+                        {"taxon_key": "phanloaisinhhoc:oryza_sativa", "ten": "Oryza sativa", "rank": "loai", "hop": 0},
+                        {"taxon_key": "phanloaisinhhoc:poaceae", "ten": "Poaceae", "rank": "ho", "hop": 0},
+                        {"taxon_key": "phanloaisinhhoc:poales", "ten": "Poales", "rank": "bo", "hop": 0},
+                    ],
+                    "crop_groups": [],
+                },
+            ]
+        return []
+
+    tax_rows = Neo4jExplorer(_FakeDriver(_tax_runner), "99ccf254").get_taxonomy_for_entities(["giongcay:lua_st25"])
+    assert len(tax_rows) == 1
+    assert tax_rows[0]["crop_name"] == "Lúa"
+    assert tax_rows[0]["taxa"][0]["ten"] == "Oryza sativa"
+    assert tax_rows[0]["taxa"][0]["hop"] == 0
+
+    fmt = format_web_answer(
+        "Lúa ST25 thuộc họ và loài nào?",
+        "",
+        mode_used="local",
+        entities=[{"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25", "cach_goi": ["ST25"]}],
+        taxonomy=tax_rows,
+        relationships=[],
+    )
+    prose = " ".join(fmt["summary_paragraphs"])
+    assert "Oryza sativa" in prose
+    assert "Oryza glaberrima" not in prose
+    assert "Họ Poaceae" not in prose
+    assert "Bộ Poaceae" not in prose
+    assert any(sp["label"] == "Họ thực vật" and sp["value"] == "Poaceae" for sp in fmt["key_specs"])
+    assert any(sp["label"] == "Bộ" and sp["value"] == "Poales" for sp in fmt["key_specs"])
+    assert any(sp["label"] == "Tên khoa học (Loài)" and sp["value"] == "Oryza sativa" for sp in fmt["key_specs"])
+
+
+
+
+
+
 
 
 

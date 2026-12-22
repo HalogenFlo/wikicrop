@@ -147,7 +147,6 @@
               <div class="excerpt-title">${escapeHtml(displayTitle)}</div>
               <div class="excerpt-meta">
                 <span class="badge ${originMeta.cls}">${escapeHtml(originMeta.text)}</span>
-                <code>${escapeHtml(ex.unit_id)}</code>
                 ${scorePart}
               </div>
             </div>
@@ -234,7 +233,7 @@
 
     const drawSvgFrame = (width, height, edgesSvg, nodesSvg, hint = "") => {
       const inner = `
-        <svg viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img" aria-label="Sơ đồ quan hệ đồ thị tri thức Neo4j">
+        <svg viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img" aria-label="Sơ đồ quan hệ đồ thị tri thức">
           <defs>
             <marker id="kg-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#8fa19a" />
@@ -267,9 +266,9 @@
       `;
     };
 
-    // Comparison / global analytical bipartite layout
+    // Comparison / multi-entity / global analytical bipartite layout
     if (graphMode === "analytical_ranking" || graphMode === "comparison") {
-      const edges = relationships.filter((r) => r.src_key && r.dst_key).slice(0, 10);
+      const edges = relationships.filter((r) => r.src_key && r.dst_key).slice(0, 12);
       if (!edges.length) {
         container.innerHTML = '<p class="panel-hint" style="padding:20px;text-align:center">Chưa có cạnh quan hệ đồ thị trực tiếp.</p>';
         if (legendEl) legendEl.innerHTML = "";
@@ -306,13 +305,30 @@
           const s = posMap.get(r.src_key);
           const d = posMap.get(r.dst_key);
           if (!s || !d || s.key === d.key) return "";
+          const relTxt = humanizeRelLabel(r.rel_type);
+          const lblW = Math.max(46, relTxt.length * 6.0 + 14);
+          if (Math.abs(s.x - d.x) < 10) {
+            const onLeft = s.x < width / 2;
+            const side = onLeft ? -1 : 1;
+            const sx = s.x + (side * boxWidthFor(s.name, s.isFocus)) / 2;
+            const dx = d.x + (side * (boxWidthFor(d.name, d.isFocus) / 2 + 5));
+            const cpx = sx + side * (56 + Math.min(48, Math.abs(d.y - s.y) * 0.25));
+            const cpy = (s.y + d.y) / 2;
+            const mx = 0.25 * sx + 0.5 * cpx + 0.25 * dx;
+            const my = cpy;
+            return `
+              <path d="M ${sx.toFixed(1)} ${s.y.toFixed(1)} Q ${cpx.toFixed(1)} ${cpy.toFixed(1)}, ${dx.toFixed(1)} ${d.y.toFixed(1)}"
+                    fill="none" stroke="#9aaea6" stroke-width="1.5" marker-end="url(#kg-arrow)" />
+              <rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5"
+                    fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
+              <text x="${mx.toFixed(1)}" y="${(my + 3.5).toFixed(1)}" font-size="10.2" fill="#475569" text-anchor="middle">${escapeHtml(relTxt)}</text>
+            `;
+          }
           const x1 = s.x + boxWidthFor(s.name, s.isFocus) / 2;
           const x2 = d.x - boxWidthFor(d.name, d.isFocus) / 2 - 5;
           const cpx = (x1 + x2) / 2;
           const mx = cpx;
           const my = (s.y + d.y) / 2;
-          const relTxt = humanizeRelLabel(r.rel_type);
-          const lblW = Math.max(46, relTxt.length * 6.0 + 14);
           return `
             <path d="M ${x1.toFixed(1)} ${s.y.toFixed(1)} C ${cpx.toFixed(1)} ${s.y.toFixed(1)}, ${cpx.toFixed(1)} ${d.y.toFixed(1)}, ${x2.toFixed(1)} ${d.y.toFixed(1)}"
                   fill="none" stroke="#9aaea6" stroke-width="1.5" marker-end="url(#kg-arrow)" />
@@ -341,14 +357,14 @@
       }
     }
     if (!centerKey) {
-      container.innerHTML = '<p class="panel-hint" style="padding:20px;text-align:center">Thực thể này chưa có cạnh quan hệ nhị phân trực tiếp (xem tab Dữ kiện đa ngôi).</p>';
+      container.innerHTML = '<p class="panel-hint" style="padding:20px;text-align:center">Thực thể này chưa có cạnh quan hệ trực tiếp (xem tab Dữ liệu trích xuất).</p>';
       if (legendEl) legendEl.innerHTML = "";
       return;
     }
 
     const directEdges = relationships.filter((r) => r.src_key === centerKey || r.dst_key === centerKey).slice(0, 8);
     if (!directEdges.length) {
-      container.innerHTML = '<p class="panel-hint" style="padding:20px;text-align:center">Thực thể này chưa có cạnh quan hệ nhị phân trực tiếp (xem tab Dữ kiện đa ngôi).</p>';
+      container.innerHTML = '<p class="panel-hint" style="padding:20px;text-align:center">Thực thể này chưa có cạnh quan hệ trực tiếp (xem tab Dữ liệu trích xuất).</p>';
       if (legendEl) legendEl.innerHTML = "";
       return;
     }
@@ -438,7 +454,6 @@
   const qaGraphCanvas = document.getElementById("qa-graph-canvas");
   const qaGraphLegend = document.getElementById("qa-graph-legend");
   const qaFactsList = document.getElementById("qa-facts-list");
-  const qaEntitiesDetail = document.getElementById("qa-entities-detail");
   const exploreForm = document.getElementById("explore-form");
   const exploreInput = document.getElementById("explore-input");
   const exploreResults = document.getElementById("explore-results");
@@ -479,7 +494,7 @@
       useAiToggle.checked = false;
       useAiToggle.disabled = true;
       if (aiToggleLabel) aiToggleLabel.textContent = "AI Cục bộ: Tắt";
-      if (askModeHint) askModeHint.textContent = "Máy chủ chưa nạp mô hình AI cục bộ; đang tra cứu trực tiếp trên đồ thị Neo4j.";
+      if (askModeHint) askModeHint.textContent = "Máy chủ chưa nạp mô hình AI cục bộ; đang tra cứu trực tiếp trên đồ thị tri thức.";
       return;
     }
     useAiToggle.disabled = false;
@@ -594,10 +609,10 @@
       if (data.neo4j_connected) {
         healthPill.classList.add("is-ok");
         const st = data.stats || {};
-        healthText.textContent = `Neo4j Online · ${fmtIntVi(st.pages)} trang · ${fmtIntVi(st.facts)} dữ kiện`;
+        healthText.textContent = `${fmtIntVi(st.pages)} trang · ${fmtIntVi(st.facts)} dữ kiện`;
       } else {
         healthPill.classList.add("is-degraded");
-        healthText.textContent = `Neo4j chưa sẵn sàng${data.error ? `: ${data.error}` : ""}`;
+        healthText.textContent = `Kho tri thức chưa sẵn sàng${data.error ? `: ${data.error}` : ""}`;
       }
       const aiAvail = !(data.local_ai && data.local_ai.available === false);
       if (useAiToggle) useAiToggle.checked = aiAvail ? loadAiPref() : false;
@@ -607,6 +622,58 @@
       healthPill.classList.add("is-degraded");
       healthText.textContent = "Không gọi được /api/health";
     }
+  }
+
+  function renderSpecsSection(specs) {
+    if (!specs || !specs.length) return "";
+    const groupOrder = [];
+    const groupMap = new Map();
+    for (const s of specs) {
+      const subj = String(s.subject || "Thông số chung").trim() || "Thông số chung";
+      if (!groupMap.has(subj)) {
+        groupMap.set(subj, []);
+        groupOrder.push(subj);
+      }
+      groupMap.get(subj).push(s);
+    }
+    if (groupOrder.length <= 1) {
+      const onlyRows = groupMap.get(groupOrder[0]) || [];
+      const bodyRows = onlyRows
+        .map((s) => `<tr><td>${escapeHtml(s.label)}</td><td>${escapeHtml(s.value)}</td></tr>`)
+        .join("");
+      return `
+        <div class="specs-section-title">Bảng Thông số Nông học</div>
+        <div class="specs-box">
+          <table class="specs-table is-single-subject">
+            <thead><tr><th>Chỉ tiêu chính</th><th>Thông tin ghi nhận</th></tr></thead>
+            <tbody>${bodyRows}</tbody>
+          </table>
+        </div>
+      `;
+    }
+    const bodyRows = groupOrder
+      .map((subj, gIdx) => {
+        const rows = groupMap.get(subj) || [];
+        return rows
+          .map((s, rIdx) => {
+            const trCls = gIdx > 0 && rIdx === 0 ? ' class="specs-group-start"' : "";
+            const subjCell = rIdx === 0
+              ? `<td rowspan="${rows.length}" class="specs-subj-cell"><strong>${escapeHtml(subj)}</strong></td>`
+              : "";
+            return `<tr${trCls}>${subjCell}<td>${escapeHtml(s.label)}</td><td>${escapeHtml(s.value)}</td></tr>`;
+          })
+          .join("");
+      })
+      .join("");
+    return `
+      <div class="specs-section-title">Bảng Thông số Nông học</div>
+      <div class="specs-box">
+        <table class="specs-table is-multi-subject">
+          <thead><tr><th>Đối tượng</th><th>Chỉ tiêu</th><th>Thông tin ghi nhận</th></tr></thead>
+          <tbody>${bodyRows}</tbody>
+        </table>
+      </div>
+    `;
   }
 
   async function loadSuggestions() {
@@ -630,8 +697,8 @@
 
   async function openPassageModal(unitId) {
     modalTitle.textContent = "Đang tải đoạn tài liệu gốc...";
-    modalSubtitle.textContent = unitId;
-    modalBody.innerHTML = '<p class="panel-hint">Đang đọc dữ liệu từ Neo4j...</p>';
+    modalSubtitle.textContent = "";
+    modalBody.innerHTML = '<p class="panel-hint">Đang đọc dữ liệu tài liệu gốc...</p>';
     passageModal.classList.remove("hidden");
     try {
       const res = await fetch(`/api/document/passage/${encodeURIComponent(unitId)}`);
@@ -641,26 +708,26 @@
       }
       const doc = await res.json();
       modalTitle.textContent = doc.page_title || "Tài liệu gốc WikiCrop";
-      modalSubtitle.textContent = `${doc.unit_id}${doc.section_path ? ` · Mục: ${doc.section_path}` : ""}`;
+      modalSubtitle.textContent = doc.section_path ? `Mục: ${doc.section_path}` : "";
       const blocks = [];
       if (doc.prev_unit) {
         blocks.push(`
           <div class="passage-block">
-            <div class="passage-label">Đoạn liền trước (${escapeHtml(doc.prev_unit.unit_id)})</div>
+            <div class="passage-label">Đoạn liền trước</div>
             <div class="excerpt-full-text">${escapeHtml(doc.prev_unit.clean_text || "")}</div>
           </div>
         `);
       }
       blocks.push(`
         <div class="passage-block is-current">
-          <div class="passage-label">Đoạn đang trích xuất (${escapeHtml(doc.unit_id)})</div>
+          <div class="passage-label">Đoạn đang trích xuất</div>
           <div class="excerpt-full-text">${escapeHtml(doc.clean_text || "")}</div>
         </div>
       `);
       if (doc.next_unit) {
         blocks.push(`
           <div class="passage-block">
-            <div class="passage-label">Đoạn liền sau (${escapeHtml(doc.next_unit.unit_id)})</div>
+            <div class="passage-label">Đoạn liền sau</div>
             <div class="excerpt-full-text">${escapeHtml(doc.next_unit.clean_text || "")}</div>
           </div>
         `);
@@ -730,8 +797,8 @@
     qaResults.style.opacity = "0.5";
     qaStatus.className = "status-banner";
     qaStatus.textContent = useLocalAi
-      ? "Đang chuẩn hóa, thẩm định tiền đề bằng AI và truy vấn Neo4j..."
-      : "Đang truy vấn Neo4j và đối chiếu trích xuất tài liệu gốc...";
+      ? "Đang chuẩn hóa, thẩm định tiền đề bằng AI và truy vấn đồ thị tri thức..."
+      : "Đang truy vấn đồ thị tri thức và đối chiếu trích xuất tài liệu gốc...";
     qaStatus.classList.remove("hidden");
 
     try {
@@ -746,11 +813,14 @@
       qaStatus.classList.add("hidden");
       qaResults.classList.remove("hidden");
 
-      const modeLabel = MODE_LABELS[data.mode_used] || data.mode_used || "Kết hợp";
-      const aiTag = data.slm_used ? " · AI Local" : (!useLocalAi ? " · Tắt AI" : "");
       const srcCount = (data.source_excerpts || []).length;
-      const srcTag = srcCount ? ` · ${srcCount} nguồn` : "";
-      answerModeBadge.textContent = `${modeLabel}${aiTag}${srcTag}`;
+      if (srcCount > 0) {
+        answerModeBadge.textContent = `${srcCount} nguồn`;
+        answerModeBadge.classList.remove("hidden");
+      } else {
+        answerModeBadge.textContent = "";
+        answerModeBadge.classList.add("hidden");
+      }
 
       answerEntities.innerHTML = (data.entities || [])
         .map((e) => `<button type="button" class="chip chip-clickable" data-entity-key="${escapeHtml(e.entity_key || "")}">${escapeHtml(e.ten || e.entity_key)}</button>`)
@@ -764,30 +834,7 @@
           .map((p, idx) => `<p class="answer-para">${renderParagraphWithCites(p, idx, srcCount)}</p>`)
           .join("");
 
-        const specs = data.key_specs || [];
-        let specsHtml = "";
-        if (specs.length) {
-          const subjects = new Set(specs.map((s) => s.subject || "").filter(Boolean));
-          const multiSubject = subjects.size > 1;
-          const headCols = multiSubject
-            ? "<th>Đối tượng</th><th>Chỉ tiêu</th><th>Thông tin ghi nhận</th>"
-            : "<th>Chỉ tiêu chính</th><th>Thông tin ghi nhận</th>";
-          const rowsHtml = specs
-            .map((s) => {
-              const subjCell = multiSubject ? `<td><strong>${escapeHtml(s.subject)}</strong></td>` : "";
-              return `<tr>${subjCell}<td>${escapeHtml(s.label)}</td><td>${escapeHtml(s.value)}</td></tr>`;
-            })
-            .join("");
-          specsHtml = `
-            <div class="specs-section-title">Bảng Thông số Nông học</div>
-            <div class="specs-box">
-              <table class="specs-table">
-                <thead><tr>${headCols}</tr></thead>
-                <tbody>${rowsHtml}</tbody>
-              </table>
-            </div>
-          `;
-        }
+        const specsHtml = renderSpecsSection(data.key_specs || []);
         const cleanCmp = (s) => String(s || "").trim().toLowerCase().replace(/[?!.,;]+$/g, "").replace(/\s+/g, " ");
         const normNotice =
           data.normalized_query &&
@@ -816,14 +863,9 @@
       const facts = data.facts || [];
       qaFactsList.innerHTML = facts.length
         ? facts.map((f) => `<div class="fact-row">${escapeHtml(f.formatted || f.fact_id)}</div>`).join("")
-        : '<p class="panel-hint">Không có dữ kiện đa ngôi trực tiếp trong kết quả này.</p>';
+        : '<p class="panel-hint">Không có dữ liệu trích xuất trực tiếp trong kết quả này.</p>';
 
-      const comms = data.communities || [];
-      qaEntitiesDetail.innerHTML = comms.length
-        ? comms.map((c) => `<div class="fact-row"><strong>${escapeHtml(c.tieu_de || c.community_key)}</strong><br>${escapeHtml(c.tom_tat || "")}</div>`).join("")
-        : '<p class="panel-hint">Không có cụm cộng đồng nào liên quan trực tiếp.</p>';
-
-      const autoSubtab = rels.length ? "graph" : facts.length ? "facts" : comms.length ? "entities" : "graph";
+      const autoSubtab = rels.length ? "graph" : facts.length ? "facts" : "graph";
       document.querySelectorAll(".subtab").forEach((b) => {
         b.classList.toggle("is-active", b.dataset.subtab === autoSubtab);
       });
@@ -846,7 +888,7 @@
     ev.preventDefault();
     const q = exploreInput.value.trim();
     if (!q) return;
-    exploreResults.innerHTML = '<p class="panel-hint">Đang tìm trong Neo4j...</p>';
+    exploreResults.innerHTML = '<p class="panel-hint">Đang tìm trong đồ thị tri thức...</p>';
     try {
       const res = await fetch(`/api/explore/search?q=${encodeURIComponent(q)}&limit=12`);
       const data = await res.json();
@@ -873,7 +915,7 @@
 
   async function loadEntityDetail(entityKey) {
     exploreDetail.classList.remove("hidden");
-    exploreDetail.innerHTML = '<p class="panel-hint">Đang tải hồ sơ thực thể từ Neo4j...</p>';
+    exploreDetail.innerHTML = '<p class="panel-hint">Đang tải hồ sơ thực thể...</p>';
     try {
       const res = await fetch(`/api/explore/entity/${encodeURIComponent(entityKey)}`);
       const data = await res.json();
@@ -897,14 +939,14 @@
           ${taxHtml ? `<div class="chip-row">${taxHtml}</div>` : ""}
         </div>
 
-        <h3 style="margin:14px 0 8px">Quan hệ 1 bước trên Neo4j</h3>
+        <h3 style="margin:14px 0 8px">Quan hệ 1 bước trên đồ thị</h3>
         <div class="graph-stage" style="margin-bottom:16px">
           <div id="explore-graph-canvas" class="graph-canvas"></div>
           <div id="explore-graph-legend" class="graph-legend"></div>
         </div>
 
-        <h3 style="margin:14px 0 8px">Dữ kiện đa ngôi (${(data.facts || []).length})</h3>
-        <div class="facts-list" style="margin-bottom:16px">${factsHtml || '<p class="panel-hint">Không có dữ kiện đa ngôi.</p>'}</div>
+        <h3 style="margin:14px 0 8px">Dữ liệu trích xuất (${(data.facts || []).length})</h3>
+        <div class="facts-list" style="margin-bottom:16px">${factsHtml || '<p class="panel-hint">Không có dữ liệu trích xuất.</p>'}</div>
 
         <h3 style="margin:14px 0 8px">Trích xuất từ tài liệu gốc</h3>
         <div class="excerpts-list">${renderExcerptsHtml(data.source_excerpts || [])}</div>

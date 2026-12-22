@@ -644,6 +644,20 @@ def _resolve_cross_label_collisions(
         if "GiongCay" in by_lbl and "SanPhamVatTu" in by_lbl and str(by_lbl["GiongCay"].get("entity_key") or "") not in drop_keys:
             _merge_into(by_lbl["GiongCay"], by_lbl["SanPhamVatTu"])
 
+        # 2b. DieuKienMoiTruong beats SanPhamVatTu (e.g. "đất", "nước", "cát", "bùn")
+        if "DieuKienMoiTruong" in by_lbl and "SanPhamVatTu" in by_lbl:
+            env_e = by_lbl["DieuKienMoiTruong"]
+            prod_e = by_lbl["SanPhamVatTu"]
+            if str(env_e.get("entity_key") or "") not in drop_keys and str(prod_e.get("entity_key") or "") not in drop_keys:
+                _merge_into(env_e, prod_e)
+
+        # 2c. NhomCay beats SanPhamVatTu (e.g. "Cây họ đậu", "Cây phân xanh", "cây ngắn ngày")
+        if "NhomCay" in by_lbl and "SanPhamVatTu" in by_lbl:
+            grp_e = by_lbl["NhomCay"]
+            prod_e = by_lbl["SanPhamVatTu"]
+            if str(grp_e.get("entity_key") or "") not in drop_keys and str(prod_e.get("entity_key") or "") not in drop_keys:
+                _merge_into(grp_e, prod_e)
+
         # 3. HoatChatDuongChat vs SanPhamVatTu (exact same name -> route by chemical category / formulation suffix)
         if "HoatChatDuongChat" in by_lbl and "SanPhamVatTu" in by_lbl:
             act_e = by_lbl["HoatChatDuongChat"]
