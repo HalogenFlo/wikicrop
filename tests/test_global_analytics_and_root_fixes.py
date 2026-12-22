@@ -484,3 +484,158 @@ def test_v652_group_hint_and_homonym_masking() -> None:
     assert "lan" not in masked.split()
     assert "khoang" not in masked.split()
     assert "trai" not in masked.split()
+
+
+def test_v655_single_variety_blocks_sibling_pages_and_keeps_requested_specs() -> None:
+    fmt = format_web_answer(
+        "Lúa ST25 năng suất bao nhiêu tấn/ha và thời gian sinh trưởng bao nhiêu ngày?",
+        "ST25 là giống lúa ngắn ngày.",
+        mode_used="local",
+        entities=[
+            {"entity_key": "variety:lua:lua_st25", "label": "GiongCay", "ten": "Lúa ST25"},
+            {"entity_key": "crop:lua:oryza_sativa", "label": "CayTrong", "ten": "Lúa"},
+        ],
+        facts=[
+            {
+                "fact_id": "f_st25_yield",
+                "fact_type": "QuanSatTinhTrang",
+                "subject_name": "Lúa ST25",
+                "subject_key": "variety:lua:lua_st25",
+                "trait_name": "Năng suất",
+                "raw_value": "6,5 – 7,0 tấn/ha",
+            },
+            {
+                "fact_id": "f_st25_dur",
+                "fact_type": "QuanSatTinhTrang",
+                "subject_name": "Lúa ST25",
+                "subject_key": "variety:lua:lua_st25",
+                "trait_name": "Thời gian sinh trưởng",
+                "raw_value": "105 – 115 ngày (Vụ Xuân)",
+            },
+        ],
+        text_units=[
+            {
+                "unit_id": "u:221:0002",
+                "page_title": "Lúa Siêu Hầm Trâu",
+                "clean_text": (
+                    "Đây là giống lúa lai có khả năng chịu hạn tốt. "
+                    "Năng suất của giống này cao, với các tổ hợp như TC16 × SHT cho thấy tiềm năng vượt trội."
+                ),
+            },
+            {
+                "unit_id": "u:66:0001",
+                "page_title": "Lúa ST25",
+                "clean_text": "Giống lúa ST25 cho cơm dẻo, thơm nhẹ mùi lá dứa và chống chịu sâu bệnh tốt.",
+            },
+        ],
+    )
+    joined = " ".join(fmt["summary_paragraphs"])
+    assert "TC16" not in joined
+    assert "SHT" not in joined
+    assert "Siêu Hầm Trâu" not in joined
+    assert "6,5" in joined
+    assert "105" in joined
+
+
+def test_v655_anaphora_penalty_prefers_self_contained_cultivation_prose() -> None:
+    fmt = format_web_answer(
+        "Bưởi da xanh thuộc họ thực vật nào và kỹ thuật trồng ra sao?",
+        "Bưởi da xanh thuộc họ Rutaceae.",
+        mode_used="hybrid",
+        entities=[
+            {"entity_key": "variety:buoi:buoi_da_xanh", "label": "GiongCay", "ten": "Bưởi da xanh"},
+            {"entity_key": "crop:buoi:citrus_maxima", "label": "CayTrong", "ten": "Bưởi"},
+        ],
+        text_units=[
+            {
+                "unit_id": "u:5:0010",
+                "page_title": "Bưởi da xanh",
+                "clean_text": "Kỹ thuật này đơn giản dễ làm, không tốn hóa chất để xử lý ra hoa.",
+            },
+            {
+                "unit_id": "u:5:0011",
+                "page_title": "Bưởi da xanh",
+                "clean_text": "Bưởi da xanh cần trồng cây chiết trên đất giàu hữu cơ và giữ ẩm thường xuyên.",
+            },
+        ],
+    )
+    joined = " ".join(fmt["summary_paragraphs"])
+    assert "trồng cây chiết" in joined
+    assert "Kỹ thuật này đơn giản dễ làm" not in joined
+
+
+def test_v655_banned_legal_query_filters_unrelated_key_specs_and_facts() -> None:
+    class _BannedStubEngine:
+        def answer(self, query: str, **_kwargs: Any) -> dict[str, Any]:
+            return {
+                "query": query,
+                "mode_used": "local",
+                "refused": False,
+                "answer": "Không sử dụng Chlorpyrifos.",
+                "citations": [],
+                "entities": [
+                    {"entity_key": "vattu:thuoc_tru_sau", "label": "VatTu", "ten": "Thuốc trừ sâu"},
+                ],
+                "facts": [
+                    {
+                        "fact_id": "f_unrelated_melons",
+                        "fact_type": "management_recommendation",
+                        "subject_name": "Dưa hấu",
+                        "target_pests": ["Bọ dưa"],
+                        "materials": ["Thuốc trừ sâu"],
+                        "regulatory_status": "standard",
+                    },
+                    {
+                        "fact_id": "f_unrelated_sht",
+                        "fact_type": "management_recommendation",
+                        "subject_name": "Lúa Siêu Hầm Trâu",
+                        "target_pests": ["Rầy nâu"],
+                        "materials": ["Hoạt chất khác"],
+                        "regulatory_status": "standard",
+                    },
+                ],
+                "relationships": [],
+                "communities": [],
+                "text_units": [],
+            }
+
+    class _BannedStubExplorer(_EmptyDriver):
+        def get_banned_material_facts(self, _mats: list[str], limit: int = 8) -> list[dict[str, Any]]:
+            return [
+                {
+                    "fact_id": "f_chlor",
+                    "fact_type": "management_recommendation",
+                    "subject_name": "Lúa",
+                    "target_pests": ["Sâu cuốn lá"],
+                    "materials": ["Chlorpyrifos"],
+                    "banned_materials": ["Chlorpyrifos"],
+                    "regulatory_status": "banned_or_withdrawn_vn",
+                }
+            ]
+
+        def enrich_source_excerpts(self, **_kwargs: Any) -> list[dict[str, Any]]:
+            return []
+
+    explorer = Neo4jExplorer(_EmptyDriver(), "test")
+    stub_exp = _BannedStubExplorer()
+    explorer.get_banned_material_facts = stub_exp.get_banned_material_facts  # type: ignore[method-assign]
+    explorer.enrich_source_excerpts = stub_exp.enrich_source_excerpts  # type: ignore[method-assign]
+
+    app = create_app(
+        engine=_BannedStubEngine(),  # type: ignore[arg-type]
+        explorer=explorer,
+        local_ai_backend=_OfflineSLM(),
+    )
+    client = TestClient(app)
+    res = client.post(
+        "/api/ask",
+        json={"query": "Có được dùng thuốc trừ sâu chứa Chlorpyrifos cho cây trồng không?", "use_local_ai": False},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    joined_sum = " ".join(body["summary_paragraphs"])
+    assert "Không — Chlorpyrifos" in joined_sum
+    assert "Lúa Siêu Hầm Trâu" not in joined_sum
+    spec_subjects = [sp["subject"] for sp in body["key_specs"]]
+    assert "Dưa hấu" not in spec_subjects
+    assert "Lúa ST24" not in spec_subjects

@@ -1570,7 +1570,32 @@ def create_app(
         excerpts = filter_excerpts_by_plant_scope(effective_query, excerpts, entities, relationships)
 
         # Giữ đầy đủ các dòng thông số đã gom nhóm & khử trùng (không cắt bỏ ngẫu nhiên bằng AI Local)
-        filtered_key_specs = list(formatted_web["key_specs"])
+        # Riêng câu hỏi pháp lý thuốc BVTV bị cấm: chỉ giữ dòng liên quan trực tiếp hoạt chất đang hỏi
+        query_banned_bases = {
+            re.sub(r"\s*\(.*?\)\s*", "", b).strip().lower()
+            for b in (query_banned or [])
+            if b.strip()
+        }
+        if banned_legal_q and query_banned_bases:
+            q_crop_surfs_sp = {norm_vi_key(str(e.get("ten") or "")) for e in focus_info["exact_crops"] if e.get("ten")}
+            q_pest_surfs_sp = {norm_vi_key(str(e.get("ten") or "")) for e in focus_info["exact_pests"] if e.get("ten")}
+            filtered_key_specs = [
+                sp for sp in formatted_web["key_specs"]
+                if any(
+                    base in f"{sp.get('subject', '')} {sp.get('label', '')} {sp.get('value', '')}".lower()
+                    for base in query_banned_bases
+                )
+                and (
+                    not q_crop_surfs_sp
+                    or any(cs in norm_vi_key(str(sp.get("subject") or "")) for cs in q_crop_surfs_sp if cs)
+                )
+                and (
+                    not q_pest_surfs_sp
+                    or any(ps in norm_vi_key(f"{sp.get('label', '')} {sp.get('value', '')}") for ps in q_pest_surfs_sp if ps)
+                )
+            ]
+        else:
+            filtered_key_specs = list(formatted_web["key_specs"])
 
         # Khử ký tự `|` thô và loại câu lạc giống khác (vd ST24 khi chỉ hỏi ST25) trước khi biên tập
         # Hợp nhất mọi hoạt chất/sản phẩm BVTV bị cấm thành 1 cảnh báo duy nhất (bỏ tên gốc nếu đã có dạng kèm tên thương phẩm)
@@ -1617,13 +1642,16 @@ def create_app(
             q_crop_surfs = {norm_vi_key(str(e.get("ten") or "")) for e in focus_info["exact_crops"] if e.get("ten")}
             q_pest_surfs = {norm_vi_key(str(e.get("ten") or "")) for e in focus_info["exact_pests"] if e.get("ten")}
             for bf in safe_facts:
+                bf_fmt = format_fact_summary(bf)
+                bf_match_blob = (" ".join(str(m) for m in (bf.get("banned_materials") or [])) + " " + bf_fmt).lower()
+                if query_banned_bases and not any(base in bf_match_blob for base in query_banned_bases):
+                    continue
                 bf_subj_n = norm_vi_key(str(bf.get("subject_name") or ""))
                 bf_pests_n = norm_vi_key(" ".join(str(x) for x in (bf.get("target_pests") or [])))
                 if q_crop_surfs and not any(cs in bf_subj_n or bf_subj_n in cs for cs in q_crop_surfs if cs):
                     continue
                 if q_pest_surfs and bf_pests_n and not any(ps in bf_pests_n for ps in q_pest_surfs if ps):
                     continue
-                bf_fmt = format_fact_summary(bf)
                 # Tách bỏ phần cảnh báo pháp lý lặp lại trong từng dòng (đã gắn 1 lần ở banned_warns)
                 bf_fmt = re.sub(r"\s*\[Cảnh báo pháp lý:.*?\]\s*", " ", bf_fmt).strip()
                 bf_fmt = re.sub(r"^([^:]+?)\s+phòng\s+trừ\s+\1\s+bằng\s+", r"\1: ", bf_fmt, flags=re.IGNORECASE)
@@ -1646,54 +1674,28 @@ def create_app(
                     c.lower()
                     for c in re.findall(r"\b[A-Za-z]{1,6}[-.]?\d{1,5}[A-Za-z0-9]*\b", target_var_name)
                 }
-                if target_var_codes:
-                    target_prefixes = {re.sub(r"\d.*$", "", c) for c in target_var_codes if re.sub(r"\d.*$", "", c)}
-                    cleaned_pts: list[str] = []
-                    for pt in raw_sum_pts:
-                        pt_codes = {c.lower() for c in re.findall(r"\b[A-Za-z]{1,6}[-.]?\d{1,5}[A-Za-z0-9]*\b", pt)}
-                        has_target = bool(pt_codes & target_var_codes)
-                        has_sibling = any(
-                            pc not in target_var_codes and re.sub(r"\d.*$", "", pc) in target_prefixes
-                            for pc in pt_codes
+                foreign_cultivar_re = re.compile(
+                    r"\b(?:OM|ST|DT|ĐT|HP|TBR|VNR|KL|KT|LD|ROC|IR|LH|CK|TC|HD|VT|ĐS|DS|AGPPS|HT|VD|VN|BC|Q|N|R)[-.]?\d{1,5}[A-Za-z0-9]*\b|\bSHT\b",
+                    re.IGNORECASE,
+                )
+                cleaned_pts = []
+                for pt in raw_sum_pts:
+                    sub_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", pt) if s.strip()]
+                    kept_sub: list[str] = []
+                    for s in sub_sents:
+                        sn = norm_vi_key(s)
+                        has_target = (
+                            (bool(target_var_codes) and any(tc in s.lower() for tc in target_var_codes))
+                            or (bool(target_var_norm) and target_var_norm in sn)
                         )
-                        if has_sibling and not has_target:
+                        found_codes = [m.group(0).lower() for m in foreign_cultivar_re.finditer(s)]
+                        has_foreign_code = any(fc not in target_var_codes for fc in found_codes)
+                        if has_foreign_code and not has_target:
                             continue
-                        if has_sibling and has_target:
-                            sub_sents = [
-                                s.strip()
-                                for s in re.split(r"(?<=[.!?])\s+", pt)
-                                if s.strip()
-                            ]
-                            kept_sub = [
-                                s for s in sub_sents
-                                if not any(
-                                    pc not in target_var_codes and re.sub(r"\d.*$", "", pc) in target_prefixes
-                                    for pc in (c.lower() for c in re.findall(r"\b[A-Za-z]{1,6}[-.]?\d{1,5}[A-Za-z0-9]*\b", s))
-                                )
-                                or any(tc in s.lower() for tc in target_var_codes)
-                            ]
-                            if kept_sub:
-                                cleaned_pts.append(" ".join(kept_sub))
-                            continue
-                        cleaned_pts.append(pt)
-                    det_summary = cleaned_pts or raw_sum_pts
-                else:
-                    # Giống có tên chữ số cách khoảng trắng (vd "Nàng Hoa 9", "Sầu riêng Chín Hóa"): chặn câu lạc sang mã giống khác (HP1, OM9582, TBR225, VNR-20...)
-                    cleaned_pts = []
-                    foreign_code_re = re.compile(r"\b(?:OM|ST|DT|ĐT|HP|TBR|VNR|KL|KT|LD|ROC|IR|R|LH|CK)[-.]?\d{1,5}[A-Za-z0-9]*\b", re.IGNORECASE)
-                    for pt in raw_sum_pts:
-                        sub_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", pt) if s.strip()]
-                        kept_sub: list[str] = []
-                        for s in sub_sents:
-                            sn = norm_vi_key(s)
-                            has_target_name = bool(target_var_norm and target_var_norm in sn)
-                            has_other_code = bool(foreign_code_re.search(s))
-                            if has_other_code and not has_target_name:
-                                continue
-                            kept_sub.append(s)
-                        if kept_sub:
-                            cleaned_pts.append(" ".join(kept_sub))
-                    det_summary = cleaned_pts or raw_sum_pts
+                        kept_sub.append(s)
+                    if kept_sub:
+                        cleaned_pts.append(" ".join(kept_sub))
+                det_summary = cleaned_pts or raw_sum_pts
             else:
                 det_summary = raw_sum_pts
 

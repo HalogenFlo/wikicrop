@@ -18,6 +18,11 @@ from wikicrop_kg.graph.synthesizer import (
 )
 from wikicrop_kg.verify.pesticide_safety_gate import format_banned_bvtv_warning
 
+_DANGLING_ANAPHORA_RE = re.compile(
+    r"^(?:kỹ thuật này|phương pháp này|cách này|cách làm này|biện pháp này|quy trình này|điều này)\b",
+    re.IGNORECASE,
+)
+
 _REL_LABELS_VI: dict[str, str] = {
     "CO_NGUON_GOC_TU": "có nguồn gốc từ",
     "CO_XUAT_XU_TU": "có xuất xứ từ",
@@ -2908,6 +2913,7 @@ def format_web_answer(
     )
     if need_extra:
         extra_pool: list[tuple[float, str]] = []
+        extra_fallback_pool: list[tuple[float, str]] = []
         if mode_used == "global":
             for c in comms[:4]:
                 for s in _split_complete_sentences(str(c.get("tom_tat") or ""), max_sent_chars=420):
@@ -2919,12 +2925,29 @@ def format_web_answer(
             if u.get("source_quarantined"):
                 continue
             # Với câu hỏi 1 cây/giống cụ thể, bỏ qua đoạn văn từ trang bài viết của cây/giống khác
+            is_general_list_page = False
             if (variety_surfaces or scope["crop_surfaces"]) and not is_multi_subject and not intent_flags["wants_cross_rel"]:
                 u_title_n = norm_vi_key(str(u.get("page_title") or u.get("trang_nguon") or ""))
-                if u_title_n and (
+                pt_bare = re.sub(r"^(?:cây|giống|kỹ thuật trồng và chăm sóc|danh sách giống|các giống)\s+", "", u_title_n).strip()
+                is_exact_crop_page = bool(pt_bare) and (
+                    pt_bare in scope["crop_surfaces"]
+                    or slugify_vi(pt_bare) in scope["allowed_crop_slugs"]
+                )
+                if variety_surfaces:
+                    is_target_var_page = any(
+                        re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", u_title_n) for vs in variety_surfaces
+                    )
+                    if u_title_n and not is_target_var_page and not is_exact_crop_page:
+                        continue
+                    is_general_list_page = (
+                        is_exact_crop_page
+                        and not is_target_var_page
+                        and bool(re.match(r"^(?:danh sách|các giống)\b", u_title_n))
+                    )
+                elif u_title_n and (
                     u_title_n in foreign_surfaces
                     or (
-                        not any(vs in u_title_n for vs in variety_surfaces)
+                        not is_exact_crop_page
                         and not any(cs in u_title_n for cs in scope["crop_surfaces"])
                         and any(fs in u_title_n for fs in foreign_surfaces if len(fs) >= 4)
                     )
@@ -2934,6 +2957,11 @@ def format_web_answer(
             for s in _split_complete_sentences(txt, max_sent_chars=420):
                 cleaned_s = _clean_prose_sentence(s)
                 if not cleaned_s:
+                    continue
+                if is_general_list_page and not any(
+                    re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", norm_vi_key(cleaned_s))
+                    for vs in variety_surfaces
+                ):
                     continue
                 if _is_parent_noise_line(cleaned_s, variety_surfaces, parent_crop_noise):
                     continue
@@ -2947,8 +2975,15 @@ def format_web_answer(
                 s_toks = set(_content_tokens(cleaned_s))
                 ov = len(q_toks & s_toks)
                 var_bonus = 2.5 if any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", sn) for vs in variety_surfaces) else 0.0
-                if ov > 0 or var_bonus > 0:
-                    extra_pool.append((ov + var_bonus, cleaned_s))
+                score_s = ov + var_bonus
+                if score_s <= 0:
+                    continue
+                if _DANGLING_ANAPHORA_RE.match(cleaned_s):
+                    extra_fallback_pool.append((score_s, cleaned_s))
+                else:
+                    extra_pool.append((score_s, cleaned_s))
+        if not extra_pool and extra_fallback_pool:
+            extra_pool = extra_fallback_pool
         extra_pool.sort(key=lambda item: (-item[0], len(item[1])))
         for _sc, cand in extra_pool:
             if not any(_token_overlap_ratio(cand, prev) >= 0.65 for prev in [*lead_sentences, *prose_candidates]):
@@ -3088,11 +3123,24 @@ def format_web_answer(
     ):
         # Khi hỏi 1 giống cụ thể, ưu tiên tổng hợp có chủ ngữ từ chính key_specs/facts của giống đó để tránh dính câu vô chủ lạc cây
         single_name_n = norm_vi_key(str(target_subjects[0].get("ten") or ""))
+        prose_joined_n = norm_vi_key(" ".join(selected_prose))
         has_grounded_prose = any(
             single_name_n and single_name_n in norm_vi_key(p)
             for p in selected_prose
         )
-        if not has_grounded_prose or len(selected_prose) < 2:
+        qn_low = norm_vi_key(query or "")
+        missing_requested_spec = False
+        for metric_kw in ("năng suất", "thời gian sinh trưởng", "chiều cao"):
+            if metric_kw in qn_low:
+                has_metric_spec = any(
+                    metric_kw in norm_vi_key(str(sp.get("label") or ""))
+                    and _subject_matches_target(sp.get("subject", ""), "", target_subjects[0])
+                    for sp in key_specs
+                )
+                if has_metric_spec and metric_kw not in prose_joined_n:
+                    missing_requested_spec = True
+                    break
+        if not has_grounded_prose or len(selected_prose) < 2 or missing_requested_spec:
             single_paras = _build_multi_subject_summary_paragraphs(
                 query,
                 [target_subjects[0]],
