@@ -1939,3 +1939,205 @@ class Neo4jExplorer:
                 if cn not in lst3:
                     lst3.append(cn)
         return out
+
+    def get_crop_varieties_overview(self, crop_key: str, *, limit: int = 20) -> dict[str, Any] | None:
+        """Tổng hợp toàn bộ giống (:GiongCay) của một loài cây (:CayTrong) kèm bảng thông số so sánh đa tiêu chí."""
+        ck = str(crop_key or "").strip()
+        if self.driver is None or not ck:
+            return None
+        cap = max(1, min(int(limit), 40))
+        try:
+            with self.driver.session(database=self.database) as sess:
+                tot_row = sess.run(
+                    """
+                    MATCH (c:CayTrong)
+                    WHERE coalesce(c.crop_key, c.key) = $ck
+                    OPTIONAL MATCH (c)-[:BAO_GOM*1..3]->(v:GiongCay)
+                    RETURN coalesce(c.crop_key, c.key) AS crop_key,
+                           coalesce(c.ten, '') AS crop_name,
+                           count(DISTINCT v) AS total_varieties,
+                           collect(DISTINCT v.ten)[..40] AS all_sample_names
+                    LIMIT 1
+                    """,
+                    ck=ck,
+                ).single()
+                if not tot_row:
+                    return None
+                crop_name = str(tot_row["crop_name"] or ck).strip()
+                total_varieties = int(tot_row["total_varieties"] or 0)
+                all_sample_names = [str(x).strip() for x in (tot_row["all_sample_names"] or []) if str(x or "").strip()]
+                if total_varieties == 0:
+                    return None
+
+                sub_rows = sess.run(
+                    """
+                    MATCH (c:CayTrong)-[:BAO_GOM]->(pg:PhanNhomGiong)-[:BAO_GOM]->(v:GiongCay)
+                    WHERE coalesce(c.crop_key, c.key) = $ck
+                    RETURN pg.ten AS name, count(DISTINCT v) AS cnt
+                    ORDER BY cnt DESC, pg.ten ASC
+                    LIMIT 8
+                    """,
+                    ck=ck,
+                ).data()
+
+                with_data_row = sess.run(
+                    """
+                    MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)
+                    WHERE coalesce(c.crop_key, c.key) = $ck
+                      AND coalesce(q.source_quarantined, false) = false
+                      AND coalesce(q.ocr_temp_suspect, false) = false
+                    RETURN count(DISTINCT v) AS cnt
+                    """,
+                    ck=ck,
+                ).single()
+                varieties_with_data = int(with_data_row["cnt"] or 0) if with_data_row else 0
+
+                top_vars = sess.run(
+                    """
+                    MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)
+                    WHERE coalesce(c.crop_key, c.key) = $ck
+                    OPTIONAL MATCH (v)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)
+                    WHERE coalesce(q.source_quarantined, false) = false
+                      AND coalesce(q.ocr_temp_suspect, false) = false
+                    WITH v, count(DISTINCT q) AS obs_cnt
+                    ORDER BY obs_cnt DESC, v.ten ASC
+                    LIMIT $cap
+                    RETURN coalesce(v.variety_key, v.key, v.entity_key) AS variety_key,
+                           coalesce(v.ten, '') AS variety_name,
+                           obs_cnt
+                    """,
+                    ck=ck,
+                    cap=cap,
+                ).data()
+
+                vkeys = [str(r["variety_key"]) for r in top_vars if r.get("variety_key")]
+                obs_rows: list[dict[str, Any]] = []
+                if vkeys:
+                    obs_rows = sess.run(
+                        """
+                        MATCH (v:GiongCay)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)
+                        WHERE coalesce(v.variety_key, v.key, v.entity_key) IN $vkeys
+                          AND coalesce(q.source_quarantined, false) = false
+                          AND coalesce(q.ocr_temp_suspect, false) = false
+                        OPTIONAL MATCH (q)-[:DO_TINH_TRANG]->(t:TinhTrang)
+                        OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                        WHERE coalesce(doc.source_quarantined, false) = false
+                          AND coalesce(u.source_quarantined, false) = false
+                        RETURN coalesce(v.variety_key, v.key, v.entity_key) AS variety_key,
+                               coalesce(t.ten, q.trait_name, '') AS trait_name,
+                               coalesce(q.raw_value, '') AS raw_value,
+                               coalesce(q.unit_raw, '') AS unit_raw,
+                               coalesce(q.season, '') AS season,
+                               u.unit_id AS unit_id,
+                               doc.title AS page_title,
+                               ev.quote AS quote
+                        """,
+                        vkeys=vkeys,
+                    ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return None
+
+        buckets: dict[str, dict[str, Any]] = {}
+        for vr in top_vars:
+            vk = str(vr.get("variety_key") or "").strip()
+            vn = str(vr.get("variety_name") or vk).strip()
+            if not vk:
+                continue
+            buckets[vk] = {
+                "variety_key": vk,
+                "variety_name": vn,
+                "fact_count": int(vr.get("obs_cnt") or 0),
+                "duration": [],
+                "yield_val": [],
+                "height": [],
+                "resistance": [],
+                "quality": [],
+                "other_traits": [],
+                "evidence": [],
+                "_seen": set(),
+            }
+
+        for r in obs_rows:
+            vk = str(r.get("variety_key") or "").strip()
+            b = buckets.get(vk)
+            if not b:
+                continue
+            tn = str(r.get("trait_name") or "").strip()
+            rv = str(r.get("raw_value") or "").strip()
+            ur = str(r.get("unit_raw") or "").strip()
+            ssn = str(r.get("season") or "").strip()
+            if tn and rv:
+                val = f"{rv} {ur}".strip() if (ur and ur.lower() not in rv.lower()) else rv
+                if ssn and ssn.lower() not in val.lower():
+                    val = f"{val} ({ssn})"
+                tn_low = norm_vi_key(tn)
+                val_low = norm_vi_key(val)
+                # Bổ sung nhãn tính trạng cho giá trị quá cụt thiếu ngữ cảnh (vd "tốt", "trung bình", "cấp 1 đến 3")
+                is_bare_adj = len(val_low.split()) <= 2 and val_low in {
+                    "tốt", "khá", "khá tốt", "giỏi", "rất tốt", "đẹp", "ngon", "cao", "khá cao",
+                    "thấp", "mạnh", "rất mạnh", "kém", "rất kém", "yếu", "ổn định", "bình thường",
+                    "trung bình", "nhẹ", "nặng",
+                }
+                if any(k in tn_low for k in ("thời gian sinh trưởng", "tgst", "ngày thu hoạch", "chu kỳ")):
+                    slot = "duration"
+                elif "năng suất" in tn_low:
+                    slot = "yield_val"
+                    if is_bare_adj and tn_low != "năng suất":
+                        val = f"{tn}: {val}"
+                elif "chiều cao" in tn_low:
+                    slot = "height"
+                elif any(k in tn_low for k in ("kháng", "chống chịu", "sâu bệnh", "nhiễm", "chịu mặn", "chịu phèn", "chịu hạn")):
+                    slot = "resistance"
+                    needs_res_label = is_bare_adj or (
+                        bool(re.match(r"^(?:cấp\s+)?\d", val_low))
+                        and not any(w in val_low for w in ("kháng", "chịu", "nhiễm", "rầy", "đạo ôn", "bạc lá", "sâu", "bệnh"))
+                    )
+                    if needs_res_label:
+                        val = f"{tn}: {val}"
+                elif any(k in tn_low for k in ("chất lượng", "đặc tính", "hương thơm", "cơm", "gạo", "độ ngọt", "brix", "hương vị", "khối lượng quả", "trọng lượng quả")):
+                    slot = "quality"
+                    if is_bare_adj:
+                        val = f"{tn}: {val}"
+                else:
+                    slot = "other_traits"
+                    val = f"{tn}: {val}"
+                sig = (slot, norm_vi_key(val))
+                if sig not in b["_seen"]:
+                    b["_seen"].add(sig)
+                    b[slot].append(val)
+            uid = str(r.get("unit_id") or "").strip()
+            if uid and not b["evidence"]:
+                b["evidence"].append({
+                    "unit_id": uid,
+                    "page_title": str(r.get("page_title") or crop_name).strip(),
+                    "quote": str(r.get("quote") or "").strip(),
+                })
+
+        varieties_out: list[dict[str, Any]] = []
+        for vr in top_vars:
+            vk = str(vr.get("variety_key") or "").strip()
+            b = buckets.get(vk)
+            if not b:
+                continue
+            varieties_out.append({
+                "variety_key": b["variety_key"],
+                "variety_name": b["variety_name"],
+                "fact_count": b["fact_count"],
+                "duration": "; ".join(b["duration"][:2]),
+                "yield_val": "; ".join(b["yield_val"][:2]),
+                "height": "; ".join(b["height"][:1]),
+                "resistance": "; ".join(b["resistance"][:2]),
+                "quality": "; ".join(b["quality"][:2]),
+                "other_traits": b["other_traits"][:2],
+                "evidence": b["evidence"],
+            })
+
+        return {
+            "crop_key": str(tot_row["crop_key"] or ck).strip(),
+            "crop_name": crop_name,
+            "total_varieties": total_varieties,
+            "varieties_with_data": varieties_with_data,
+            "subgroups": [{"name": str(s["name"]).strip(), "count": int(s["cnt"] or 0)} for s in sub_rows if s.get("name")],
+            "varieties": varieties_out,
+            "all_sample_names": all_sample_names,
+        }

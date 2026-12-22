@@ -450,7 +450,12 @@ _RELATIONAL_CROSS_CROP_CUES = (
     "cùng họ", "cùng chi", "cùng nhóm", "cùng xuất xứ", "cùng nguồn gốc",
 )
 _COMPARISON_CUES = ("so sánh", "đối chiếu", "khác nhau", "giống nhau")
-_VARIETY_LIST_CUES = ("giống nào", "những giống", "các giống")
+_VARIETY_LIST_CUES = (
+    "giống nào", "những giống", "các giống",
+    "các loại", "những loại", "loại nào",
+    "tất cả giống", "tất cả các giống", "toàn bộ giống",
+    "danh sách giống", "danh sách các loại",
+)
 _PEDIGREE_CUES = ("nguồn gốc", "xuất xứ", "lai tạo", "phả hệ", "cùng nguồn gốc", "cùng xuất xứ")
 
 
@@ -1799,6 +1804,47 @@ def create_app(
             variety_trait_facts = _call_with_neo4j_retry(
                 lambda: exp.get_crop_varieties_by_traits(crop_only_keys, wanted_rec_traits, limit=200)
             )
+        is_crop_variety_catalog_q = bool(
+            ga_ctx is None
+            and len(crop_only_keys) == 1
+            and not has_var_key
+            and not wanted_rec_traits
+            and not focus_pest_keys
+            and not focus_mat_keys
+            and not taxon_members
+            and not group_members
+            and not is_relational_cross_q
+            and is_variety_list_q
+        )
+        crop_varieties_overview: dict[str, Any] | None = None
+        if is_crop_variety_catalog_q and hasattr(exp, "get_crop_varieties_overview"):
+            crop_varieties_overview = _call_with_neo4j_retry(
+                lambda: exp.get_crop_varieties_overview(crop_only_keys[0], limit=20)
+            )
+            if crop_varieties_overview and crop_varieties_overview.get("varieties"):
+                cv_ck = str(crop_varieties_overview.get("crop_key") or crop_only_keys[0])
+                cv_cn = str(crop_varieties_overview.get("crop_name") or cv_ck)
+                cv_ents: list[dict[str, Any]] = [{"entity_key": cv_ck, "label": "CayTrong", "ten": cv_cn, "cach_goi": []}]
+                cv_edges: list[dict[str, Any]] = []
+                for v_item in list(crop_varieties_overview["varieties"])[:20]:
+                    vk = str(v_item.get("variety_key") or "").strip()
+                    vn = str(v_item.get("variety_name") or "").strip()
+                    if not vk or not vn:
+                        continue
+                    cv_ents.append({"entity_key": vk, "label": "GiongCay", "ten": vn, "cach_goi": []})
+                    cv_edges.append({
+                        "src_key": cv_ck,
+                        "src_name": cv_cn,
+                        "src_labels": ["CayTrong"],
+                        "rel_type": "BAO_GOM",
+                        "dst_key": vk,
+                        "dst_name": vn,
+                        "dst_labels": ["GiongCay"],
+                    })
+                entities = cv_ents[:19]
+                relationships = cv_edges[:20]
+                primary_entity_key = cv_ck
+                graph_mode = "entity_focus"
 
         mat_fact_proxies = [
             {
@@ -1875,6 +1921,7 @@ def create_app(
             taxon_members=taxon_members,
             taxon_pests=taxon_pests,
             group_members=group_members,
+            crop_varieties_overview=crop_varieties_overview,
         )
 
         rec_subject_norms = {norm_vi_key(sp["subject"]) for sp in formatted_web["key_specs"] if sp.get("subject")}
@@ -2061,16 +2108,32 @@ def create_app(
         if should_scope_facts:
             formatted_facts = filter_facts_by_plant_scope(effective_query, formatted_facts, entities, relationships)
 
+        cv_ev_proxies = [
+            {
+                "fact_id": f"cv:{v.get('variety_key')}",
+                "fact_type": "QuanSatTinhTrang",
+                "subject_name": v.get("variety_name") or "",
+                "trait_name": "Thông số giống",
+                "raw_value": v.get("yield_val") or v.get("duration") or "",
+                "evidence": v.get("evidence") or [],
+            }
+            for v in ((crop_varieties_overview or {}).get("varieties") or [])
+            if v.get("evidence")
+        ]
         excerpt_facts = (
             safe_facts
             if (banned_legal_q and direct_banned_facts)
             else (
                 [*mat_fact_proxies, *safe_facts]
                 if mat_fact_proxies
-                else (prioritized_rec_ev_facts if rec_mode_active and prioritized_rec_ev_facts else scoped_safe_facts)
+                else (
+                    cv_ev_proxies
+                    if cv_ev_proxies
+                    else (prioritized_rec_ev_facts if rec_mode_active and prioritized_rec_ev_facts else scoped_safe_facts)
+                )
             )
         )
-        excerpt_units = [] if ((banned_legal_q and direct_banned_facts) or mat_fact_proxies or (rec_mode_active and prioritized_rec_ev_facts)) else safe_units
+        excerpt_units = [] if ((banned_legal_q and direct_banned_facts) or mat_fact_proxies or cv_ev_proxies or (rec_mode_active and prioritized_rec_ev_facts)) else safe_units
         overview_crop_keys = [
             str(m.get("crop_key") or "")
             for m in (group_members or taxon_members)
@@ -2083,7 +2146,7 @@ def create_app(
         else:
             excerpts = _call_with_neo4j_retry(
                 lambda: exp.enrich_source_excerpts(
-                    citations=[] if ((banned_legal_q and direct_banned_facts) or mat_fact_proxies or (rec_mode_active and prioritized_rec_ev_facts)) else (res.get("citations") or []),
+                    citations=[] if ((banned_legal_q and direct_banned_facts) or mat_fact_proxies or cv_ev_proxies or (rec_mode_active and prioritized_rec_ev_facts)) else (res.get("citations") or []),
                     facts=excerpt_facts,
                     text_units=excerpt_units,
                     max_excerpts=max_excerpts,
@@ -2273,6 +2336,7 @@ def create_app(
         skip_polish_for_length = (
             bool(taxon_members)
             or bool(group_members)
+            or bool(crop_varieties_overview)
             or len(det_summary) >= 3
             or len(" ".join(det_summary)) > 750
         )

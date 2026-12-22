@@ -2986,6 +2986,70 @@ def _format_taxon_overview(
     return summary_parts, specs
 
 
+def _format_crop_varieties_overview(
+    query: str,
+    overview: dict[str, Any],
+) -> tuple[list[str], list[dict[str, str]]] | None:
+    """Định dạng tổng hợp & so sánh đa giống cho câu hỏi 'so sánh/liệt kê các loại/các giống <cây>'."""
+    crop_name = str(overview.get("crop_name") or "").strip()
+    total = int(overview.get("total_varieties") or 0)
+    with_data = int(overview.get("varieties_with_data") or 0)
+    subgroups = list(overview.get("subgroups") or [])
+    varieties = list(overview.get("varieties") or [])
+    all_samples = [str(x).strip() for x in (overview.get("all_sample_names") or []) if str(x or "").strip()]
+    if not crop_name or total <= 0:
+        return None
+
+    para1_parts = [f"Trong WikiCrop hiện ghi nhận {total} giống thuộc cây {crop_name}"]
+    if with_data > 0:
+        para1_parts.append(f" (trong đó {with_data} giống có thông số nông học chi tiết)")
+    para1_parts.append(".")
+    if subgroups:
+        sg_bits = [f"{sg['name']} ({sg['count']} giống)" for sg in subgroups[:6] if sg.get("name")]
+        if sg_bits:
+            para1_parts.append(f" Các phân nhóm chính gồm: {', '.join(sg_bits)}.")
+    summary_parts = ["".join(para1_parts)]
+
+    specs: list[dict[str, str]] = []
+    prose_items: list[str] = []
+    for idx, v in enumerate(varieties[:20]):
+        vn = str(v.get("variety_name") or "").strip()
+        if not vn:
+            continue
+        bits: list[str] = []
+        if v.get("duration"):
+            bits.append(f"TGST: {_trim_at_word_boundary(str(v['duration']), 60)}")
+        if v.get("yield_val"):
+            bits.append(f"Năng suất: {_trim_at_word_boundary(str(v['yield_val']), 60)}")
+        if v.get("height"):
+            bits.append(f"Cao: {_trim_at_word_boundary(str(v['height']), 40)}")
+        if v.get("resistance"):
+            bits.append(f"Kháng/chịu: {_trim_at_word_boundary(str(v['resistance']), 85)}")
+        if v.get("quality"):
+            bits.append(f"Đặc tính: {_trim_at_word_boundary(str(v['quality']), 85)}")
+        if not bits and v.get("other_traits"):
+            bits.extend(_trim_at_word_boundary(str(x), 75) for x in list(v["other_traits"])[:2])
+        if bits:
+            val_str = " · ".join(bits)
+            specs.append({"subject": vn, "label": "Thông số so sánh", "value": val_str})
+            if idx < 10:
+                prose_items.append(f"{vn} ({val_str})")
+        else:
+            specs.append({"subject": vn, "label": "Thông số so sánh", "value": "Chưa ghi nhận thông số định lượng chi tiết"})
+
+    if prose_items:
+        summary_parts.append(
+            f"So sánh {len(prose_items)} giống {crop_name} có dữ liệu đầy đủ nhất: "
+            + "; ".join(prose_items)
+            + "."
+        )
+    elif all_samples:
+        summary_parts.append(
+            f"Các giống {crop_name} ghi nhận trong kho gồm: {', '.join(all_samples[:25])}."
+        )
+    return summary_parts, specs
+
+
 def format_web_answer(
     query: str,
     raw_answer: str,
@@ -3006,6 +3070,7 @@ def format_web_answer(
     taxon_members: list[dict[str, Any]] | None = None,
     taxon_pests: list[dict[str, Any]] | None = None,
     group_members: list[dict[str, Any]] | None = None,
+    crop_varieties_overview: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Tạo câu trả lời tự nhiên (summary_paragraphs) và bảng thông số gọn (key_specs) cho Web UI."""
     raw_clean = _clean_display_text((raw_answer or "").strip())
@@ -3058,6 +3123,16 @@ def format_web_answer(
                 "summary_paragraphs": t_paras,
                 "key_specs": t_specs,
                 "answer_points": t_paras,
+            }
+
+    if crop_varieties_overview:
+        cv_overview = _format_crop_varieties_overview(query, crop_varieties_overview)
+        if cv_overview is not None:
+            cv_paras, cv_specs = cv_overview
+            return {
+                "summary_paragraphs": cv_paras,
+                "key_specs": cv_specs,
+                "answer_points": cv_paras,
             }
 
     if mode_used == "global":

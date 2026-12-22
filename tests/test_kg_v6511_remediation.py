@@ -317,3 +317,112 @@ def test_p02_trade_name_active_escalates_to_banned_api() -> None:
     joined = " ".join(r.json()["summary_paragraphs"])
     assert "Carbofuran" in joined
     assert "Cảnh báo pháp lý" in joined
+
+
+def test_v6512_crop_varieties_overview_formatter_and_api() -> None:
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.web.answer_formatter import _format_crop_varieties_overview
+    from wikicrop_kg.web.app import create_app
+
+    sample_vars = [
+        {
+            "variety_key": f"giongcay:lua_v{i}",
+            "variety_name": f"Lúa V{i}",
+            "fact_count": 20 - i,
+            "duration": f"{90 + i}-{100 + i} ngày",
+            "yield_val": f"{6 + i * 0.1:.1f}-{7 + i * 0.1:.1f} tấn/ha",
+            "height": f"{95 + i} cm",
+            "resistance": "Kháng đạo ôn, rầy nâu",
+            "quality": "Hạt dài, cơm dẻo",
+            "other_traits": [],
+            "evidence": [{"unit_id": f"u:{i}:0001", "page_title": f"Lúa V{i}", "quote": "Thông số khảo nghiệm."}],
+        }
+        for i in range(12)
+    ]
+    overview = {
+        "crop_key": "caytrong:lua",
+        "crop_name": "Lúa",
+        "total_varieties": 145,
+        "varieties_with_data": 93,
+        "subgroups": [{"name": "Lúa nếp", "count": 12}, {"name": "Lúa thơm", "count": 8}],
+        "varieties": sample_vars,
+        "all_sample_names": [v["variety_name"] for v in sample_vars],
+    }
+    res = _format_crop_varieties_overview("so sánh các loại lúa trong hệ thống", overview)
+    assert res is not None
+    paras, specs = res
+    assert "145 giống thuộc cây Lúa" in paras[0]
+    assert "93 giống" in paras[0]
+    assert "Lúa nếp" in paras[0]
+    assert len(specs) == 12
+    assert "Lúa V0" in paras[1] and "Lúa V9" in paras[1]
+
+    called = {"count": 0}
+
+    class _MockEngine:
+        def answer(self, query: str, *, mode: str = "auto", top_k: int = 6, include_context: bool = True, **kw) -> dict:
+            if "ST25" in query:
+                return {
+                    "mode_used": "hybrid",
+                    "answer": "Lúa ST25 và Lúa OM5451.",
+                    "citations": [],
+                    "refused": False,
+                    "context": {
+                        "entities": [
+                            {"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25"},
+                            {"entity_key": "giongcay:lua_om5451", "label": "GiongCay", "ten": "Lúa OM5451"},
+                        ],
+                        "facts": [],
+                        "relationships": [],
+                        "text_units": [],
+                        "communities": [],
+                    },
+                }
+            return {
+                "mode_used": "hybrid",
+                "answer": "Lúa là cây lương thực.",
+                "citations": [],
+                "refused": False,
+                "context": {
+                    "entities": [{"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"}],
+                    "facts": [],
+                    "relationships": [],
+                    "text_units": [],
+                    "communities": [],
+                },
+            }
+
+    class _MockExplorer:
+        driver = object()
+        database = "test"
+
+        def find_query_entities(self, q: str, limit: int = 10) -> list[dict]:
+            return []
+
+        def enrich_source_excerpts(self, **kw) -> list[dict]:
+            return []
+
+        def get_crop_varieties_overview(self, crop_key: str, *, limit: int = 20) -> dict:
+            called["count"] += 1
+            assert crop_key == "caytrong:lua"
+            return overview
+
+    class _OffSLM:
+        def is_available(self) -> bool:
+            return False
+
+    app = create_app(engine=_MockEngine(), explorer=_MockExplorer(), local_ai_backend=_OffSLM())
+    with TestClient(app) as client:
+        r1 = client.post("/api/ask", json={"query": "so sánh các loại lúa trong hệ thống", "use_local_ai": False})
+        assert r1.status_code == 200
+        d1 = r1.json()
+        assert called["count"] == 1
+        assert len(d1["key_specs"]) == 12
+        assert any(rel["rel_type"] == "BAO_GOM" for rel in d1["relationships"])
+        assert "145 giống" in d1["summary_paragraphs"][0]
+
+        # Must NOT trigger catalog overview when specific varieties are compared
+        r2 = client.post("/api/ask", json={"query": "so sánh lúa ST25 và lúa OM5451", "use_local_ai": False})
+        assert r2.status_code == 200
+        assert called["count"] == 1
