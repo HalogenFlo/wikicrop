@@ -480,17 +480,28 @@ def test_p0_unaccented_adversarial_false_premise_and_ood_guards() -> None:
     }
     ret = {"_kg_catalog": catalog, "entities": []}
 
+    from wikicrop_kg.local_ai.premise_verifier import PremiseCheckResult
+
+    class _MockPremiseVerifier:
+        def is_available(self) -> bool:
+            return True
+
+        def verify(self, query: str, *, plant_profile: str = "không xác định") -> PremiseCheckResult:
+            bad = any(k in query.lower() for k in ("cu ngam duoi dat cua cay buoi", "khoanh vo than go chinh", "giam hom canh hoa go", "thuoc tru co luu dan"))
+            return PremiseCheckResult(bad, "FALSE_PREMISE" if bad else "VALID", "mock" if bad else "", used_slm=True)
+
+    mpv = _MockPremiseVerifier()
     assert WikiCropGraphRAG._has_agronomic_false_premise(
-        "ky thuat thu hoach cu ngam duoi dat cua cay buoi sau nam thu tu", ret
+        "ky thuat thu hoach cu ngam duoi dat cua cay buoi sau nam thu tu", ret, verifier=mpv
     ) is True
     assert WikiCropGraphRAG._has_agronomic_false_premise(
-        "xu ly phan hoa mam hoa tren cay lua bang cach khoanh vo than go chinh", ret
+        "xu ly phan hoa mam hoa tren cay lua bang cach khoanh vo than go chinh", ret, verifier=mpv
     ) is True
     assert WikiCropGraphRAG._has_agronomic_false_premise(
-        "giam hom canh hoa go de nhan giong cay ngo bap vu xuan", ret
+        "giam hom canh hoa go de nhan giong cay ngo bap vu xuan", ret, verifier=mpv
     ) is True
     assert WikiCropGraphRAG._has_agronomic_false_premise(
-        "phun thuoc tru co luu dan len toan bo tan la non de diet nam phan trang tren ruong dau tuong", ret
+        "phun thuoc tru co luu dan len toan bo tan la non de diet nam phan trang tren ruong dau tuong", ret, verifier=mpv
     ) is True
     assert WikiCropGraphRAG._has_unaccented_ood_plant(
         "mat do trong va ky thuat thu phan nhan tao cho cay cha la trung dong duoc mo ta ra sao", ret

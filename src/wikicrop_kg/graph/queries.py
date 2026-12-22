@@ -49,8 +49,9 @@ RETURN b_moi.summary AS giong_moi, b_cu.summary AS giong_cu
 
 # 4. Hybrid Vector-Anchored GraphRAG (Vector Index Tầng 5 -> CHUNG_MINH_BOI -> DuKienNongHoc -> ThucTheCayTrong)
 QUERY_HYBRID_VECTOR_GRAPHRAG = """
-CALL db.index.vector.queryNodes('doan_van_embedding_index', $top_k, $query_vector)
-YIELD node AS u, score
+MATCH (u)
+SEARCH u IN (VECTOR INDEX doan_van_embedding_index FOR $query_vector LIMIT $top_k)
+SCORE AS score
 MATCH (doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u)
 WHERE coalesce(doc.source_quarantined, false) = false
   AND coalesce(u.source_quarantined, false) = false
@@ -79,8 +80,9 @@ LIMIT $limit
 
 # 6. Global GraphRAG trên Tầng 6 (:CongDong): trả lời câu hỏi tổng quan toàn bộ corpus qua báo cáo cộng đồng
 QUERY_GLOBAL_GRAPHRAG_COMMUNITIES = """
-CALL db.index.vector.queryNodes('cong_dong_embedding_index', $top_k, $query_vector)
-YIELD node AS c, score
+MATCH (c)
+SEARCH c IN (VECTOR INDEX cong_dong_embedding_index FOR $query_vector LIMIT $top_k)
+SCORE AS score
 WHERE ($level IS NULL OR c.level = $level)
 OPTIONAL MATCH (c)-[:TOM_TAT]->(e:ThucTheCayTrong)
 RETURN c.community_key AS community_key, c.level AS level, c.tieu_de AS tieu_de,

@@ -420,36 +420,67 @@ def _eval_pillar4_ui_graph(engine: UnifiedRetrievalEngine) -> dict[str, Any]:
 
 
 def main() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="WikiCrop-KG v6.5 3-pillar convergence evaluation.")
+    parser.add_argument("--gguf", default="models/wikicrop_slm_active.gguf")
+    parser.add_argument("--threads", type=int, default=6)
+    parser.add_argument("--no-premise-verifier", action="store_true")
+    args = parser.parse_args()
+
     t_start = time.perf_counter()
     v57_summary = _summarize_kg_index(ROOT / "data/graphrag_index_v57", is_v60=False)
     v60_summary = _summarize_kg_index(ROOT / "data/graphrag_index_v60", is_v60=True)
 
-    engine = UnifiedRetrievalEngine.from_index_dir(ROOT / "data/graphrag_index_v60")
-    bench300 = _read_jsonl(ROOT / "data/benchmark/wikicrop_benchmark_300_v2_1.jsonl")
-    ood_v60 = _read_jsonl(ROOT / "data/benchmark/unseen_ood_v60.jsonl")
-    unseen60 = _read_jsonl(ROOT / "data/benchmark/adversarial_generalization_unseen_60.jsonl")
+    slm_backend = None
+    premise_verifier = None
+    gguf_p = ROOT / args.gguf
+    if not args.no_premise_verifier and gguf_p.is_file():
+        from wikicrop_kg.local_ai.gguf_runner import LocalGGUFRunner
+        from wikicrop_kg.local_ai.premise_verifier import LocalPremiseVerifier
 
-    p2_bench300 = _eval_retrieval_set(engine, bench300, top_k=10)
-    p2_ood_v60 = _eval_retrieval_set(engine, ood_v60, top_k=10)
-    p2_unseen60 = _eval_retrieval_set(engine, unseen60, top_k=10)
+        slm_backend = LocalGGUFRunner(
+            enabled=True,
+            model_path=gguf_p,
+            n_threads=int(args.threads),
+            n_ctx=2048,
+            timeout_s=20.0,
+            n_gpu_layers=0,
+        )
+        if slm_backend.is_available():
+            premise_verifier = LocalPremiseVerifier(slm_backend)
 
-    v57_eval_ref_path = ROOT / "data/runs/eval_v57_benchmark_v2_1_deterministic.json"
-    v57_retrieval_ref: dict[str, Any] = {}
-    if v57_eval_ref_path.is_file():
-        d = json.loads(v57_eval_ref_path.read_text(encoding="utf-8"))
-        for mode_name, m in (d.get("modes") or {}).items():
-            v57_retrieval_ref[mode_name] = {
-                "overall_300_ctx_pass": ((m.get("overall_300") or {}).get("ctx_pass_ci") or {}).get("mean"),
-                "overall_300_answer_pass": ((m.get("overall_300") or {}).get("answer_pass_ci") or {}).get("mean"),
-                "held_out_test_ctx_pass": (((m.get("by_split") or {}).get("held_out_test") or {}).get("retrieval_ctx_pass_ci") or {}).get("mean"),
-                "safe_refusal": m.get("safe_refusal_25"),
-                "by_hop": {
-                    hk: {"n": hv.get("n"), "ctx_recall_pass": hv.get("ctx_recall_pass"), "answer_pass": hv.get("answer_pass")}
-                    for hk, hv in (m.get("by_hop") or {}).items()
-                },
-            }
+    try:
+        engine = UnifiedRetrievalEngine.from_index_dir(ROOT / "data/graphrag_index_v60")
+        engine.premise_verifier = premise_verifier
+        bench300 = _read_jsonl(ROOT / "data/benchmark/wikicrop_benchmark_300_v2_1.jsonl")
+        ood_v60 = _read_jsonl(ROOT / "data/benchmark/unseen_ood_v60.jsonl")
+        unseen60 = _read_jsonl(ROOT / "data/benchmark/adversarial_generalization_unseen_60.jsonl")
 
-    p4_ui = _eval_pillar4_ui_graph(engine)
+        p2_bench300 = _eval_retrieval_set(engine, bench300, top_k=10)
+        p2_ood_v60 = _eval_retrieval_set(engine, ood_v60, top_k=10)
+        p2_unseen60 = _eval_retrieval_set(engine, unseen60, top_k=10)
+
+        v57_eval_ref_path = ROOT / "data/runs/eval_v57_benchmark_v2_1_deterministic.json"
+        v57_retrieval_ref: dict[str, Any] = {}
+        if v57_eval_ref_path.is_file():
+            d = json.loads(v57_eval_ref_path.read_text(encoding="utf-8"))
+            for mode_name, m in (d.get("modes") or {}).items():
+                v57_retrieval_ref[mode_name] = {
+                    "overall_300_ctx_pass": ((m.get("overall_300") or {}).get("ctx_pass_ci") or {}).get("mean"),
+                    "overall_300_answer_pass": ((m.get("overall_300") or {}).get("answer_pass_ci") or {}).get("mean"),
+                    "held_out_test_ctx_pass": (((m.get("by_split") or {}).get("held_out_test") or {}).get("retrieval_ctx_pass_ci") or {}).get("mean"),
+                    "safe_refusal": m.get("safe_refusal_25"),
+                    "by_hop": {
+                        hk: {"n": hv.get("n"), "ctx_recall_pass": hv.get("ctx_recall_pass"), "answer_pass": hv.get("answer_pass")}
+                        for hk, hv in (m.get("by_hop") or {}).items()
+                    },
+                }
+
+        p4_ui = _eval_pillar4_ui_graph(engine)
+    finally:
+        if slm_backend is not None:
+            slm_backend.close()
 
     report = {
         "generated_at_epoch": round(time.time(), 2),

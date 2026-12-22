@@ -682,6 +682,8 @@ class Neo4jExplorer:
         q_masked = mask_vi_compound_homonyms(qn)
         stop_surfaces = {
             "cây", "giống", "cây trồng", "nhóm cây", "sâu bệnh", "bệnh hại", "sâu hại",
+            "bệnh", "sâu", "nấm", "vi rút", "virus", "bệnh cây", "bệnh cây trồng",
+            "thường gặp", "phổ biến", "sâu bệnh thường gặp",
             "thuốc", "thuốc bvtv", "thuốc bảo vệ thực vật", "phân bón", "hoạt chất",
             "dưỡng chất", "vật tư", "nấm bệnh", "chất lượng", "năng suất", "thời gian",
         }

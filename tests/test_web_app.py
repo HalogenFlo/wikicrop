@@ -1971,5 +1971,154 @@ def test_web_v64_full_endpoint_contract() -> None:
     assert client.get("/api/document/passage/page:10:0001").status_code == 200
 
 
+def test_web_global_common_diseases_routing_and_single_inline_warning() -> None:
+    import json as _json
+
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.graph.graphrag_query import classify_query_mode
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    # 1. classify_query_mode routes whole-corpus common diseases directly to global
+    assert classify_query_mode("các bệnh cây trồng thường gặp") == "global"
+
+    # 2. /api/ask promotes global even when SLM planner picks hybrid (when no specific crop entity is mentioned)
+    class _HybridPlannerSLM:
+        model_name = "mock"
+        def is_available(self) -> bool:
+            return True
+        def status(self) -> dict[str, Any]:
+            return {"available": True}
+        def generate(self, system_prompt: str, user_prompt: str, **_kw: Any) -> tuple[str | None, str, float]:
+            if "NORMALIZE_AND_ROUTE" in system_prompt:
+                return _json.dumps({"normalized_query": "Các bệnh cây trồng thường gặp?", "mode": "hybrid", "scope_tier": "balanced", "top_k": 12}, ensure_ascii=False), "ok", 5.0
+            return "Bệnh phấn trắng thường gặp trên nhiều cây trồng.", "ok", 5.0
+
+    def _empty_ent_runner(q: str, p: dict[str, Any]) -> list[dict[str, Any]]:
+        if "wikicrop_vietnamese_ft" in q or "toLower(coalesce(n.ten, '')) IN $terms" in q:
+            return []
+        return _sample_driver_runner(q, p)
+
+    eng_gl = _FakeEngine(
+        {
+            "mode_used": "global",
+            "answer": "Các bệnh hại phổ biến gồm Bệnh phấn trắng, Bệnh thán thư và Bệnh đạo ôn.",
+            "citations": [],
+            "entities_used": ["Bệnh phấn trắng"],
+            "communities_used": [],
+            "refused": False,
+            "context": {
+                "global_analytics": {"kind": "pest_disease_ranking"},
+                "entities": [{"entity_key": "saubenh:phan_trang", "label": "SauBenh", "ten": "Bệnh phấn trắng", "cach_goi": []}],
+                "facts": [],
+                "relationships": [],
+                "text_units": [],
+                "communities": [],
+            },
+        }
+    )
+    app_gl = create_app(
+        engine=eng_gl,
+        explorer=Neo4jExplorer(_FakeDriver(_empty_ent_runner), "99ccf254"),
+        local_ai_backend=_HybridPlannerSLM(),
+    )
+    resp_gl = TestClient(app_gl).post("/api/ask", json={"query": "các bệnh cây trồng thường gặp"})
+    assert resp_gl.status_code == 200
+    assert resp_gl.json()["mode_used"] == "global"
+    assert resp_gl.json()["planned_mode"] == "global"
+
+    # 3. General query with inline [Cảnh báo pháp lý: ...] never duplicates the warning badge
+    eng_warn = _FakeEngine(
+        {
+            "mode_used": "hybrid",
+            "answer": (
+                "Đậu tương ĐT12 dùng Trichlorfon (Ofatox) 0,1-0,2% — "
+                "[Cảnh báo pháp lý: Trichlorfon (Ofatox) là thuốc BVTV đã bị cấm hoặc rút khỏi danh mục được phép sử dụng tại Việt Nam — chỉ mang tính tham khảo tư liệu]"
+            ),
+            "citations": [],
+            "entities_used": [],
+            "communities_used": [],
+            "refused": False,
+            "context": {
+                "entities": [],
+                "facts": [
+                    {
+                        "fact_id": "f_ofatox",
+                        "fact_type": "HuongDanDacTri",
+                        "subject_name": "Đậu tương ĐT12",
+                        "materials": ["Trichlorfon (Ofatox)"],
+                        "target_pests": ["Sâu đục quả"],
+                        "regulatory_status": "banned_or_withdrawn_vn",
+                        "banned_materials": ["Trichlorfon (Ofatox)"],
+                    }
+                ],
+                "relationships": [],
+                "text_units": [],
+                "communities": [],
+            },
+        }
+    )
+    app_warn = create_app(
+        engine=eng_warn,
+        explorer=Neo4jExplorer(_FakeDriver(_empty_ent_runner), "99ccf254"),
+        local_ai_backend=None,
+    )
+    resp_warn = TestClient(app_warn).post("/api/ask", json={"query": "Đậu tương ĐT12 phòng trừ sâu đục quả thế nào", "use_local_ai": False})
+    assert resp_warn.status_code == 200
+    joined_warn = " ".join(resp_warn.json()["summary_paragraphs"])
+    assert joined_warn.count("[Cảnh báo pháp lý:") == 1
+
+    # 4. Non-regex LocalPremiseVerifier catches false premises on live Web and blocks cleanly with reason
+    import wikicrop_kg.retrieval.engine as eng_mod
+
+    assert not hasattr(eng_mod, "has_morphological_false_premise")
+    assert not hasattr(eng_mod, "_MORPH_FALSE_PREMISE_RULES")
+
+    class _MockPremiseBackend:
+        model_name = "mock-v65"
+
+        def is_available(self) -> bool:
+            return True
+
+        def status(self) -> dict[str, Any]:
+            return {"enabled": True, "available": True, "model_name": "mock-v65"}
+
+        def generate(self, system_prompt: str, user_prompt: str, **kwargs: Any):
+            if "cạo mủ" in user_prompt.lower() and "đậu hà lan" in user_prompt.lower():
+                return '{"verdict":"FALSE_PREMISE","reason":"Đậu Hà Lan là cây thân thảo họ đậu, không lấy mủ."}', "ok", 10.0
+            if "cạo mủ" in user_prompt.lower() and "bưởi da xanh" in user_prompt.lower():
+                return '{"verdict":"FALSE_PREMISE","reason":"Bưởi da xanh là cây ăn quả có múi, không cạo mủ."}', "ok", 10.0
+            return '{"verdict":"VALID"}', "ok", 8.0
+
+    app_pv = create_app(
+        engine=eng_gl,
+        explorer=Neo4jExplorer(_FakeDriver(_empty_ent_runner), "99ccf254"),
+        local_ai_backend=_MockPremiseBackend(),
+    )
+    for fp_q in (
+        "Kỹ thuật rạch vỏ cạo mủ trên cây Đậu Hà Lan thực hiện vào tháng mấy?",
+        "Kỹ thuật cạo mủ trên cây bưởi da xanh",
+    ):
+        r_fp = TestClient(app_pv).post("/api/ask", json={"query": fp_q, "use_local_ai": True})
+        assert r_fp.status_code == 200
+        assert r_fp.json()["refused"] is True
+        assert r_fp.json()["entities"] == []
+        assert r_fp.json()["facts"] == []
+        assert "không" in r_fp.json()["answer"].lower()
+    r_ok = TestClient(app_pv).post("/api/ask", json={"query": "Kỹ thuật rạch hàng gieo hạt đậu Hà Lan", "use_local_ai": True})
+    assert r_ok.status_code == 200
+    assert r_ok.json()["refused"] is False
+
+    # 5. Weather forecast out-of-scope check catches tomorrow/week variants too
+    for wx_q in (
+        "Dự báo thời tiết ngày mai tại Đồng bằng sông Cửu Long có mưa lớn không?",
+        "Dự báo thời tiết hôm nay ở Sóc Trăng?",
+    ):
+        r_wx = TestClient(app_pv).post("/api/ask", json={"query": wx_q, "use_local_ai": True})
+        assert r_wx.status_code == 200
+        assert r_wx.json()["refused"] is True
+
+
 
 

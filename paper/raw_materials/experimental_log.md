@@ -143,3 +143,24 @@ Nguồn: `data/runs/eval_slm_arena_v57_v6_agy_judge.json`, `data/runs/eval_slm_a
 - **Đối chứng ablation chế độ lọc trong đoạn văn (`qwen3-1.7b-nothink-v6-filter`, cùng trọng số `16f2a3f2...dec`)**:
   - `Det Pass = 0.4000`, `Degraded Pass = 0.4250`, `Route Acc = 0.9667`, `Budget Acc = 0.9667`, `Fidelity Accept = 1.0000`, `CPU Rewrite p50 = 15467.6 ms`, `AGY Pass = 0.3750`, `Corr = 2.925`, `Coh = 2.650`, `Fid = 4.300`, `Norm = 4.517`, `Route (LLM) = 4.533`.
   - Kết luận kỹ thuật: lọc trực tiếp trên đoạn văn đã xếp hạng giúp tăng độ mạch lạc (`2,392 -> 2,650`) nhưng làm mất một số dữ kiện trả lời khi câu trích không lặp lại tên cây (`AGY Pass 0,4333 -> 0,3750`) và tăng gấp đôi độ trễ CPU (`6,84s -> 15,47s`). Vì vậy, cấu hình vận hành chính chỉ áp dụng bộ lọc cho bảng thông số phụ trên giao diện web và loại bỏ tiêu đề đường dẫn rác, còn đoạn văn trả lời dùng biên tập theo cụm ngắn giữ đủ dữ kiện.
+
+
+## 8. Kết quả WikiCrop-KG v6.5 (Zero-Regex AI 3 Tác vụ, Đồ thị 0-Orphan & Audit 45 Câu CDP)
+
+- **Neo4j AuraDB `5.27-aura` (db `99ccf254`):** `422` trang tài liệu, `4.932` đoạn văn, `9.445` thực thể / `28.763` nút tổng, `12.424` cạnh nhị phân / `101.373` cạnh tổng, `13.816` dữ kiện đa ngôi (`0` nút cô đơn, `0` `HuongDanDacTri` thiếu sâu bệnh, `99,93%` chuẩn hóa đơn vị đo, `ocr_temp_suspect = 8`, `SHACL PASS 0 violations`, `0` cảnh báo deprecation trên cả vector `SEARCH`, fulltext `SEARCH` và `CALL () {`).
+- **Huấn luyện Qwen3-1.7B v6.5 3 tác vụ (`data/slm_sft_v65`, 5.539 mẫu, 0% rò rỉ):**
+  - Phân bố: `normalize_and_route = 2.279`, `polish_short_summary = 1.260`, `verify_premise = 2.000` (1.000 `FALSE_PREMISE`, 1.000 `VALID`).
+  - LoRA native bf16 trên RTX 3060 (2 epoch, 624 steps, `lr = 1e-4`, `peak_vram = 7.843,8 MB`): `train_loss = 0,0574`, `eval_loss = 0,0091`.
+  - GGUF Q4_K_M: `models/qwen3-1.7b-nothink-v65-wikicrop-q4_k_m.gguf` (`1.056,11 MB`, SHA-256 `79d7c75f52366a8a85ba455f68148ca41cae306b9711f46c61b71b2787ce5022`).
+- **Đánh giá CPU 6 luồng (`data/runs/eval_v65_local_ai_cpu.json`):**
+  - Task 1 (`planner`, n=12): `used_slm = 100%`, `anchor_preserved = 100%`, `p50 = 2.575,0 ms`, `p95 = 7.855,0 ms`.
+  - Task 2 (`polish`, n=8): `used_slm = 100%`, `fidelity_accepted = 100%`, `banned_warning = 1/1`, `0/8` `"Ngoài ra,"`, `p50 = 2.463,2 ms`, `p95 = 6.205,0 ms`.
+  - Task 3 (`verify_premise`, không regex): `valid_controls_12 = 12/12 (FRR = 0,0%)`, `bench300_fp = 15/15 (100%)`, `unseen_ood_v60_fp = 20/20 (100%)`, `unseen_60_fp = 17/20 (85,0%)`, `unseen_traps_12 = 10/12 (83,3%)`, tổng `62/67 (92,54%)`, `p50 = 2.328,6 ms`, `p95 = 2.872,1 ms`.
+- **Đối chứng thử nghiệm v6.5.1 (continued LoRA, 920 mẫu, 1 epoch, `lr = 3e-5`):** `train_loss = 0,0456`, `eval_loss = 0,0099`, nhưng `false_premise_trr` giảm từ `62/67 (92,54%)` xuống `54/67 (80,60%)` (`bench300_fp = 13/15`, `unseen_60_fp = 13/20`, `unseen_traps_12 = 8/12`) do replay lệch về lớp `VALID`; quyết định **không kích hoạt** v6.5.1 và giữ nguyên v6.5.
+- **Benchmark hội tụ 3 trụ cột (`data/runs/eval_v60_convergence.json`):**
+  - `bench300` (n=300): `ctx_recall_pass = 90,00%` (`1-hop 89,47%`, `2-hop 90,36%`, `3-hop 90,28%`, `global 75,00%` tăng +30,0 điểm % so với 45,00%, `adversarial 100,00%`), `unit_pass = 63,00%`, `TRR = 100,00% (30/30)`, `FRR = 0,00% (0/270)`, `F1 = 1,0000`, `p50 = 2.130,27 ms`.
+  - `unseen_ood_v60` (n=38): `TRR = 100,00% (38/38)` (`false_premise 20/20`, `true_ood 18/18`).
+  - `unseen_60` (n=60): `TRR = 92,50% (37/40)` (`false_premise 17/20 = 85,0%`, `true_ood 20/20 = 100,0%`), `FRR = 0,00% (0/20)`, `F1 = 0,9610` (sau khi sửa lỗi shortcut `plant_profile` chỉ trả `"không xác định"` khi thiếu họ/nhóm cây, tăng từ 85,0% lên 92,5% không cần train lại).
+  - `p4_ui` (18 probes): `primary_hub_accuracy = 16/16 (100,0%)`, `dangling = 0`, `orphan = 0`, `banned_warning = 3/3`.
+- **Audit sống 45 câu Gemini Web CDP (`http://127.0.0.1:8000`):** 45/45 `200 OK`, `0` cảnh báo deprecation Neo4j; `6/6` bẫy tiền đề sai mới (`Q36..Q41`) bị từ chối chính xác không regex; `3/3` hoạt chất cấm (`Q29..Q31`: Paraquat, Fipronil, Trichlorfon) kèm đúng 1 cảnh báo pháp lý; `Q43` (dự báo thời tiết ngày mai) đã được vá tổng quát trong `web/app.py` và kiểm chứng trả `refuse`; `Q04` (`Sắn KM94`) từ chối trung thực do vắng mặt trong 422 trang. Hạn chế thực tế còn ghi nhận: `Q06` (`cạo mủ cao su`) bị từ chối nhầm do mất cân bằng lớp `"cạo mủ"` trong tập v6.5; `Q32`/`Q35` (tiếng lóng không dấu nặng) còn dễ lệch nghĩa ở bước chuẩn hóa đầu vào.
+- **Playwright E2E (`tests/test_web_ui_playwright.py`):** 1/1 pass (0 console errors, 0 page errors) trên bố cục Web 2 cột mới + SVG radial màu ngữ nghĩa + zoom/pan + modal đoạn liền kề + hộp từ chối an toàn; ảnh chụp sống tại `paper/figures/fig_ui_wikicrop_v65.png`.

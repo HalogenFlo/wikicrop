@@ -234,7 +234,18 @@ def test_tabular_row_scoping_and_synthesizer() -> None:
 
 
 def test_global_lua_does_not_leak_lua_mien_and_ood_refusal() -> None:
+    from wikicrop_kg.local_ai.premise_verifier import PremiseCheckResult
+
+    class _StubVer:
+        def is_available(self) -> bool:
+            return True
+
+        def verify(self, query: str, *, plant_profile: str = "không xác định") -> PremiseCheckResult:
+            bad = "cưa đốn toàn bộ thân gỗ" in query.lower() or "ngập nước liên tục trên ruộng khoai lang" in query.lower()
+            return PremiseCheckResult(bad, "FALSE_PREMISE" if bad else "VALID", "stub" if bad else "", used_slm=True)
+
     eng = _load_v57_engine()
+    eng.premise_verifier = _StubVer()
     ans_lua = eng.answer(
         'Tổng hợp bức tranh đa trang về cây "lúa": các giống tiêu biểu, chỉ tiêu sinh trưởng và năng suất, sâu bệnh chính và khuyến cáo canh tác nổi bật là gì?',
         mode="global",

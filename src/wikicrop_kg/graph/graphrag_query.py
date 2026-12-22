@@ -200,6 +200,12 @@ def classify_query_mode(query: str) -> Literal["local", "global", "hybrid"]:
     is_local = any(h in low for h in _LOCAL_HINTS) or is_specific_local
     if is_global and not is_specific_local:
         return "global"
+    if not is_specific_local:
+        from wikicrop_kg.graph.global_analytics import classify_global_analytical_intent
+
+        ga_intent = classify_global_analytical_intent(query)
+        if ga_intent.kind != "thematic_community" and not ga_intent.target_entity_hint:
+            return "global"
     if is_global and is_specific_local:
         return "hybrid"
     if is_local and not is_global:
@@ -1670,6 +1676,7 @@ class WikiCropGraphRAG:
         embed_query_fn: Callable[[str], list[float]] | None = None,
         transport: ExtractorPort | None = None,
         model_name: str | None = None,
+        premise_verifier: Any = None,
     ) -> None:
         if local_index is None and neo4j_driver is None:
             raise ValueError("Cần cung cấp `local_index` hoặc `neo4j_driver`.")
@@ -1678,6 +1685,7 @@ class WikiCropGraphRAG:
         self.neo4j_database = neo4j_database or settings.neo4j_database
         self.transport: ExtractorPort = transport or AgyTransport()
         self.model_name = model_name or settings.agy_model_pass1
+        self.premise_verifier = premise_verifier
 
         if embed_query_fn is not None:
             self.embed_query_fn = embed_query_fn
@@ -2366,7 +2374,7 @@ class WikiCropGraphRAG:
                 if entity_keys or entity_names:
                     obs_rows = sess.run(
                         """
-                        CALL {
+                        CALL () {
                             MATCH (subj:ThucTheCayTrong|KhaiNiemMien)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
                             WHERE (($use_keys AND coalesce(subj.crop_key, subj.variety_key, subj.concept_key, subj.key, subj.taxon_key) IN $entity_keys)
                                    OR (NOT $use_keys AND subj.ten IN $names))
@@ -2427,7 +2435,7 @@ class WikiCropGraphRAG:
 
                     pest_rows = sess.run(
                         """
-                        CALL {
+                        CALL () {
                             MATCH (subj:ThucTheCayTrong|KhaiNiemMien)-[:CO_HUONG_DAN_DAC_TRI]->(p:HuongDanDacTri)
                             WHERE (($use_keys AND coalesce(subj.crop_key, subj.variety_key, subj.concept_key, subj.key, subj.taxon_key) IN $entity_keys)
                                    OR (NOT $use_keys AND subj.ten IN $names))
@@ -2492,7 +2500,7 @@ class WikiCropGraphRAG:
 
                     step_rows = sess.run(
                         """
-                        CALL {
+                        CALL () {
                             MATCH (subj:ThucTheCayTrong|KhaiNiemMien)-[:CO_BUOC_CANH_TAC]->(s:BuocCanhTac)
                             WHERE (($use_keys AND coalesce(subj.crop_key, subj.variety_key, subj.concept_key, subj.key, subj.taxon_key) IN $entity_keys)
                                    OR (NOT $use_keys AND subj.ten IN $names))
@@ -2934,129 +2942,26 @@ class WikiCropGraphRAG:
 
     @staticmethod
     def _has_agronomic_false_premise(
-        query: str, retrieved: dict[str, Any] | None = None
+        query: str,
+        retrieved: dict[str, Any] | None = None,
+        *,
+        verifier: Any = None,
     ) -> bool:
-        """Phát hiện tiền đề sai sinh học/nông học dựa trên hình thái cây từ KG (hỗ trợ cả câu không dấu)."""
+        """Ủy quyền hoàn toàn cho `LocalPremiseVerifier` (không dùng bảng regex cứng)."""
         qn = norm_vi_key(query or "")
         if not qn:
             return False
-        qa = WikiCropGraphRAG._fold_vi_ascii(qn)
+        active_verifier = verifier
+        if active_verifier is None or not callable(getattr(active_verifier, "verify", None)):
+            return False
+        if hasattr(active_verifier, "is_available") and not active_verifier.is_available():
+            return False
+        from wikicrop_kg.local_ai.premise_verifier import build_plant_profile_text
 
-        matched_forms: set[str] = set()
-        catalog = (retrieved or {}).get("_kg_catalog") if isinstance(retrieved, dict) else None
-        if isinstance(catalog, dict) and catalog.get("entity_growth_forms"):
-            gf_map: dict[str, set[str]] = catalog["entity_growth_forms"]
-            for surf in catalog.get("sorted_surfaces") or ():
-                if len(surf) < 2 or surf not in qn or surf in {"lúa mùa", "lúa nước", "đậu"}:
-                    continue
-                if re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", qn):
-                    matched_forms |= gf_map.get(surf, set())
-        if not matched_forms:
-            if re.search(r"\b(?:lúa|ngô|bắp|đại mạch|lúa mì|lúa miến|ý dĩ|kê\s+\w+)\b", qn) or re.search(
-                r"\b(?:cay\s+lua|giong\s+lua|ruong\s+lua|ngo\s+bap|cay\s+ngo|dai\s+mach|lua\s+mi|lua\s+mien)\b", qa
-            ):
-                matched_forms.add("annual_graminoid")
-            if re.search(r"\b(?:bưởi|cam|chanh|sầu riêng|dừa|xoài|mít|chôm chôm|măng cụt|điều|nhãn|vải|ổi|mận|vú sữa)\b", qn) or re.search(
-                r"\b(?:cay\s+buoi|giong\s+buoi|qua\s+buoi|cam\s+sanh|cay\s+cam|cay\s+chanh|sau\s+rieng|cay\s+dua|cay\s+xoai|cay\s+mit|chom\s+chom|mang\s+cut|cay\s+dieu|cay\s+nhan|cay\s+vai|cay\s+oi|cay\s+man|vu\s+sua)\b", qa
-            ):
-                matched_forms.add("perennial_woody")
-            if re.search(r"\b(?:khoai lang|khoai tây|khoai mỡ|củ sắn|cây sắn|\bsắn\b)\b", qn) or re.search(
-                r"\b(?:khoai\s+lang|khoai\s+tay|khoai\s+mo|cu\s+san|cay\s+san)\b", qa
-            ):
-                matched_forms.add("root_tuber")
-            if re.search(r"\b(?:cây lạc|\blạc\b|đậu tương|đậu xanh|đậu đen|đậu cô ve|đậu hà lan)\b", qn) or re.search(
-                r"\b(?:cay\s+lac|giong\s+lac|dau\s+tuong|dau\s+nanh|dau\s+xanh|dau\s+den|dau\s+co\s+ve|dau\s+ha\s+lan)\b", qa
-            ):
-                matched_forms.add("herb_legume")
-            if re.search(r"\b(?:chuối|dứa|khóm)\b", qn) or re.search(
-                r"\b(?:cay\s+chuoi|buong\s+chuoi|cay\s+khom)\b", qa
-            ):
-                matched_forms.add("herbaceous_monocot_fruit")
-
-        is_cereal = "annual_graminoid" in matched_forms
-        is_woody_fruit = "perennial_woody" in matched_forms
-        is_tuber = "root_tuber" in matched_forms
-        is_herb_legume = "herb_legume" in matched_forms
-        is_monocot_fruit = "herbaceous_monocot_fruit" in matched_forms
-
-        # 1) Cây hòa thảo thân cỏ + đặc tính/kỹ thuật chỉ dành cho cây thân gỗ hoặc cây ghép hai lá mầm (kể cả giâm hom/chiết cành/cưa đốn)
-        if (
-            is_cereal
-            and not is_woody_fruit
-            and (
-                re.search(
-                    r"(?:cắt\s+tỉa\s+tạo\s+tán|đốn\s+tạo\s+tán|đốn\s+trẻ\s+hóa|kiến\s+thiết\s+cơ\s+bản"
-                    r"|cưa\s+đốn\s+[^\n]{0,30}thân\s+gỗ|thân\s+gỗ\s+chính"
-                    r"|khoanh\s+vỏ|xử\s+lý\s+ra\s+hoa\s+(?:trái\s+vụ|đồng\s+loạt)"
-                    r"|ghép\s+(?:[^\n]{0,30}\blên\s+gốc\b|mắt)|(?:chuẩn\s+bị\s+đất|làm\s+đất)\s+[^\n]{0,60}\bxử\s+lý\s+ra\s+hoa\b"
-                    r"|tỉa\s+trái\s+non|bao\s+trái"
-                    r"|giâm\s+hom(?:\s+cành)?(?:\s+hóa\s+gỗ)?|hom\s+cành\s+hóa\s+gỗ|chiết\s+cành|giâm\s+cành)",
-                    qn,
-                )
-                or re.search(
-                    r"(?:cat\s+tia\s+tao\s+tan|don\s+tao\s+tan|don\s+tre\s+hoa|cua\s+don\s+[^\n]{0,30}than\s+go|khoanh\s+vo(?:\s+than\s+go)?|than\s+go\s+chinh"
-                    r"|giam\s+hom(?:\s+canh)?(?:\s+hoa\s+go)?|hom\s+canh\s+hoa\s+go|chiet\s+canh|tia\s+trai\s+non)",
-                    qa,
-                )
-            )
-        ):
-            return True
-
-        # 2) Cây ăn quả / công nghiệp thân gỗ + đặc tính lúa nước, củ ngầm hoặc bón thúc hóa học ngay lúc thu hoạch trái
-        if is_woody_fruit:
-            if re.search(
-                r"(?:củ\s+ngầm|thu\s+hoạch\s+củ"
-                r"|ruộng\s+ngập\s+nước|ốc\s+bươu\s+vàng\s+trên\s+ruộng"
-                r"|bón\s+thúc\s+[^\n]{0,45}ngay\s+trong\s+giai\s+đoạn\s+(?:đang\s+)?thu\s+hoạch)",
-                qn,
-            ) or re.search(
-                r"(?:cu\s+ngam(?:\s+duoi\s+dat)?|thu\s+hoach\s+cu\s+ngam|oc\s+buou\s+vang\s+tren\s+ruong)",
-                qa,
-            ):
-                return True
-            if re.search(r"\b(?:giai\s+đoạn\s+làm\s+đòng|làm\s+đòng)\b", qn) and (not is_cereal or "so sánh" in qn):
-                return True
-
-        # 3) Cây lấy củ + kỹ thuật ra hoa đậu quả / tỉa trái non / bao trái / đẻ nhánh lúa; cây họ đậu thân thảo + tạo tán cây gỗ
-        if is_tuber and re.search(
-            r"(?:ra\s+hoa\s+đậu\s+quả|đậu\s+(?:trái|quả)\s+(?:thương\s+phẩm|trên\s+tán)|trên\s+tán\s+cao"
-            r"|kích\s+thích\s+[^\n]{0,40}ra\s+hoa"
-            r"|tỉa\s+trái\s+non|bao\s+trái|cắt\s+tỉa\s+tạo\s+tán|giai\s+đoạn\s+đẻ\s+nhánh|\bđẻ\s+nhánh\b)",
-            qn,
-        ):
-            return True
-        if is_herb_legume and re.search(
-            r"(?:cắt\s+tỉa\s+tạo\s+tán|đốn\s+tạo\s+tán|đốn\s+trẻ\s+hóa|tỉa\s+trái\s+non)", qn
-        ):
-            return True
-
-        # 4) Nốt sần cố định đạm / vi khuẩn rhizobium / bradyrhizobium trên cây KHÔNG phải họ Đậu
-        if matched_forms and not is_herb_legume and re.search(
-            r"(?:nốt\s+sần[^\n]{0,30}cố\s+định\s+đạm|cố\s+định\s+đạm[^\n]{0,30}(?:nốt\s+sần|cộng\s+sinh)|rhizobium|bradyrhizobium)",
-            qn,
-        ):
-            return True
-
-        # 5) Duy trì mực nước ngập mặt ruộng suốt vụ hoặc thu hoạch củ/nuôi trái trên cành đối với cây trồng cạn/lấy củ/thân gỗ
-        if (is_herb_legume or is_tuber or is_woody_fruit or is_monocot_fruit) and not is_cereal and re.search(
-            r"(?:duy\s+trì\s+(?:mực\s+)?nước\s+ngập|giữ\s+ngập\s+nước\s+(?:liên\s+tục|suốt)|ngập\s+(?:mặt\s+ruộng|nước)\s+(?:liên\s+tục\s+)?suốt\s+vụ|thu\s+hoạch\s+củ\s+trên\s+cành|nuôi\s+trái\s+trên\s+cành)",
-            qn,
-        ):
-            return True
-        if re.search(r"thu\s+hoạch\s+củ\s+trên\s+cành", qn):
-            return True
-
-        # 6) Phun thuốc trừ cỏ lưu dẫn lên tán lá để diệt/trừ bệnh nấm
-        return bool(
-            re.search(
-                r"phun\s+thuốc\s+trừ\s+cỏ[^\n]{0,70}(?:lên\s+(?:toàn\s+bộ\s+)?tán\s+lá|để\s+diệt\s+nấm|trừ\s+nấm|diệt\s+bệnh\s+nấm)",
-                qn,
-            )
-            or re.search(
-                r"phun\s+thuoc\s+tru\s+co[^\n]{0,70}(?:len\s+(?:toan\s+bo\s+)?tan\s+la|de\s+diet\s+nam|tru\s+nam|diet\s+benh\s+nam)",
-                qa,
-            )
-        )
+        ents = (retrieved or {}).get("entities") if isinstance(retrieved, dict) else []
+        prof = build_plant_profile_text(ents or [])
+        res = active_verifier.verify(query, plant_profile=prof)
+        return bool(res.is_false_premise)
 
     @staticmethod
     def _has_grounding_evidence(
@@ -3500,7 +3405,7 @@ class WikiCropGraphRAG:
                 out_ref["context"] = retrieved
             return out_ref
 
-        if self._has_agronomic_false_premise(query, retrieved):
+        if self._has_agronomic_false_premise(query, retrieved, verifier=self.premise_verifier):
             return _refuse()
         if mode_used == "local" and not is_grounded:
             return _refuse()

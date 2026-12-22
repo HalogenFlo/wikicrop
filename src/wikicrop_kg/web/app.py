@@ -28,8 +28,10 @@ from wikicrop_kg.graph.neo4j_loader import Neo4jV51Loader
 from wikicrop_kg.graph.synthesizer import build_web_synthesizer
 from wikicrop_kg.local_ai import (
     LocalGGUFRunner,
+    LocalPremiseVerifier,
     LocalQueryPlanner,
     LockedFactRewriter,
+    build_plant_profile_text,
     run_planned_ask,
 )
 from wikicrop_kg.local_ai.planner import build_entity_accent_map
@@ -94,7 +96,7 @@ _OUT_OF_SCOPE_MARKET_RE = re.compile(
     r"\b(?:"
     r"giá\s+(?:bán|mua|thu\s+mua|hôm\s+nay|hiện\s+nay|thị\s+trường|cả|tại\s+vườn|tại\s+chợ)"
     r"|bao\s+nhiêu\s+tiền|tiền\s+1\s*kg|vnđ|đồng/kg|mua\s+ở\s+đâu|bán\s+ở\s+đâu"
-    r"|dự\s+báo\s+thời\s+tiết\s+hôm\s+nay"
+    r"|dự\s+báo\s+thời\s+tiết(?:\s+(?:hôm\s+nay|ngày\s+mai|ngày\s+kia|tuần\s+tới|cuối\s+tuần))?"
     r")\b"
 )
 
@@ -111,7 +113,7 @@ def _call_with_neo4j_retry[T](fn: Callable[[], T]) -> T:
 
 
 def _check_out_of_scope_query(query: str) -> str | None:
-    """Từ chối an toàn các câu hỏi giá cả thị trường, mua bán hoặc thời tiết thời gian thực."""
+    """Từ chối an toàn các câu hỏi ngoài miền (giá cả thị trường, thời tiết thời gian thực)."""
     qn = norm_vi_key(query or "")
     if not qn:
         return None
@@ -385,19 +387,26 @@ def create_app(
 ) -> FastAPI:
     """Khởi tạo ứng dụng FastAPI gắn WikiCropGraphRAG, Neo4jExplorer và AI Local GGUF tùy chọn."""
 
-    def _init_local_ai_components() -> tuple[Any, LocalQueryPlanner, LockedFactRewriter, ShortSummaryPolisher]:
+    def _init_local_ai_components() -> tuple[Any, LocalQueryPlanner, LockedFactRewriter, ShortSummaryPolisher, LocalPremiseVerifier]:
         backend = local_ai_backend if local_ai_backend is not None else LocalGGUFRunner()
         accent_map = build_entity_accent_map()
-        return backend, LocalQueryPlanner(backend, entity_accent_map=accent_map), LockedFactRewriter(backend), ShortSummaryPolisher(backend)
+        return (
+            backend,
+            LocalQueryPlanner(backend, entity_accent_map=accent_map),
+            LockedFactRewriter(backend),
+            ShortSummaryPolisher(backend),
+            LocalPremiseVerifier(backend),
+        )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         owned_loader: Neo4jV51Loader | None = None
-        slm_backend, slm_planner, slm_rewriter, slm_polisher = _init_local_ai_components()
+        slm_backend, slm_planner, slm_rewriter, slm_polisher, slm_verifier = _init_local_ai_components()
         app.state.local_ai_backend = slm_backend
         app.state.local_planner = slm_planner
         app.state.local_rewriter = slm_rewriter
         app.state.local_polisher = slm_polisher
+        app.state.premise_verifier = slm_verifier
         # Khởi động ấm llama-server ở nền khi chạy server thật để tránh Cold Start 7.2s ở request đầu
         if local_ai_backend is None and hasattr(slm_backend, "warmup") and slm_backend.is_available():
             threading.Thread(target=slm_backend.warmup, name="wikicrop-slm-warmup", daemon=True).start()
@@ -434,6 +443,7 @@ def create_app(
                     neo4j_driver=active_driver,
                     neo4j_database=active_db,
                     transport=build_web_synthesizer(),
+                    premise_verifier=slm_verifier,
                 )
             except (OSError, RuntimeError, ValueError) as exc:
                 init_error = str(exc)
@@ -462,11 +472,12 @@ def create_app(
     if explorer is not None:
         app.state.explorer = explorer
     app.state.init_error = None
-    _slm_b, _slm_p, _slm_r, _slm_pol = _init_local_ai_components()
+    _slm_b, _slm_p, _slm_r, _slm_pol, _slm_ver = _init_local_ai_components()
     app.state.local_ai_backend = _slm_b
     app.state.local_planner = _slm_p
     app.state.local_rewriter = _slm_r
     app.state.local_polisher = _slm_pol
+    app.state.premise_verifier = _slm_ver
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     @app.get("/", include_in_schema=False)
@@ -594,11 +605,82 @@ def create_app(
         else:
             mentioned_entities = mentioned_raw
 
-        engine_mode = (
-            "hybrid"
-            if (planned_mode in {"auto", "global"} and mentioned_entities and req.mode in {"auto", "global"})
-            else (req.mode if req.mode != "auto" else planned_mode)
+        # Promote whole-corpus analytical queries (e.g. "các bệnh cây trồng thường gặp") to global even if SLM planner picked hybrid
+        ga_pre = (
+            classify_global_analytical_intent(effective_query)
+            if (req.mode == "auto" and not mentioned_entities)
+            else None
         )
+        if ga_pre is not None and ga_pre.kind != "thematic_community" and not ga_pre.target_entity_hint:
+            planned_mode = "global"
+            engine_mode = "global"
+            retrieval_top_k = max(retrieval_top_k, 20)
+            max_excerpts = max(max_excerpts, 24)
+        else:
+            engine_mode = (
+                "hybrid"
+                if (planned_mode in {"auto", "global"} and mentioned_entities and req.mode in {"auto", "global"})
+                else (req.mode if req.mode != "auto" else planned_mode)
+            )
+        # Cổng thẩm định tiền đề sinh học/nông học bằng AI cục bộ (không dùng bảng regex cứng)
+        slm_verifier: LocalPremiseVerifier = getattr(app.state, "premise_verifier", LocalPremiseVerifier(None))
+        is_whole_corpus_global = bool(
+            ga_pre is not None and ga_pre.kind != "thematic_community" and not ga_pre.target_entity_hint
+        )
+        if use_ai and not is_whole_corpus_global and slm_verifier.is_available():
+            plant_keys_pre = [
+                str(e.get("entity_key") or "")
+                for e in mentioned_entities
+                if str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"} and e.get("entity_key")
+            ]
+            tax_pre: list[dict[str, Any]] = []
+            if plant_keys_pre and hasattr(exp, "get_taxonomy_for_entities"):
+                try:
+                    tax_pre = _call_with_neo4j_retry(lambda: exp.get_taxonomy_for_entities(plant_keys_pre[:3]))
+                except (OSError, RuntimeError, ValueError):
+                    tax_pre = []
+            plant_profile_pre = build_plant_profile_text(mentioned_entities, taxonomy_rows=tax_pre)
+            premise_res = slm_verifier.verify(effective_query, plant_profile=plant_profile_pre)
+            if premise_res.is_false_premise and effective_query != req.query:
+                # Cross-check câu gốc phòng trường hợp planner làm méo từ không dấu (vd "duc cu" -> "đủ quả")
+                raw_check = slm_verifier.verify(req.query, plant_profile=plant_profile_pre)
+                if not raw_check.is_false_premise:
+                    premise_res = raw_check
+                    effective_query = req.query
+            if premise_res.is_false_premise:
+                reason_txt = premise_res.reason.strip()
+                ref_msg = (
+                    f"Câu hỏi chứa tiền đề sinh học/kỹ thuật chưa phù hợp: {reason_txt}"
+                    if reason_txt
+                    else "Câu hỏi chứa tiền đề kỹ thuật không phù hợp với đặc điểm sinh học của cây trồng được hỏi trong WikiCrop-KG."
+                )
+                return {
+                    "query": req.query,
+                    "normalized_query": effective_query,
+                    "mode_used": planned_mode,
+                    "planned_mode": planned_mode,
+                    "scope_tier": scope_tier,
+                    "use_local_ai": use_ai,
+                    "slm_used": True,
+                    "slm_accepted": False,
+                    "slm_fallback_reason": "false_premise",
+                    "answer": ref_msg,
+                    "summary_paragraphs": [ref_msg],
+                    "key_specs": [],
+                    "answer_points": [ref_msg],
+                    "refused": True,
+                    "citations": [],
+                    "source_excerpts": [],
+                    "total_excerpts": 0,
+                    "effective_top_k": retrieval_top_k,
+                    "entities": [],
+                    "facts": [],
+                    "relationships": [],
+                    "communities": [],
+                    "entities_used": [],
+                    "communities_used": [],
+                }
+
         try:
             pipe = _call_with_neo4j_retry(
                 lambda: run_planned_ask(
@@ -613,26 +695,6 @@ def create_app(
                 )
             )
             res = pipe.raw_response
-            # Kiểm tra thêm bẫy sai tiền đề/OOD trên cả câu gốc không dấu lẫn câu chuẩn hóa
-            if not res.get("refused") and effective_query != req.query:
-                ctx_chk = res.get("context") or {}
-                bad_norm = bool(
-                    hasattr(eng, "_has_agronomic_false_premise")
-                    and eng._has_agronomic_false_premise(effective_query, ctx_chk)
-                )
-                bad_raw = bool(
-                    (hasattr(eng, "_has_agronomic_false_premise") and eng._has_agronomic_false_premise(req.query, ctx_chk))
-                    or (hasattr(eng, "_has_unaccented_ood_plant") and eng._has_unaccented_ood_plant(req.query, ctx_chk))
-                )
-                if bad_norm or bad_raw:
-                    res = {
-                        **res,
-                        "answer": "Không tìm thấy dữ kiện có căn cứ trong WikiCrop-KG để trả lời câu hỏi này.",
-                        "refused": True,
-                        "citations": [],
-                        "entities_used": [],
-                        "communities_used": [],
-                    }
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"Lỗi truy vấn Neo4j/GraphRAG: {exc}") from exc
 
@@ -982,6 +1044,11 @@ def create_app(
         ):
             crop_groups = _call_with_neo4j_retry(lambda: exp.get_crop_groups_overview(limit=max(retrieval_top_k, 16)))
 
+        scoped_units = (
+            filter_excerpts_by_plant_scope(effective_query or req.query, safe_units, entities, relationships)
+            if (safe_units and plant_keys and not is_comparison_q and not is_relational_cross_q and ga_ctx is None)
+            else safe_units
+        )
         formatted_web = format_web_answer(
             effective_query,
             answer_text,
@@ -990,7 +1057,7 @@ def create_app(
             entities=entities,
             facts=safe_facts,
             relationships=relationships,
-            text_units=safe_units,
+            text_units=scoped_units,
             communities=communities,
             crop_groups=crop_groups,
             taxonomy=taxonomy_rows,
@@ -1280,12 +1347,27 @@ def create_app(
             else:
                 det_summary = raw_sum_pts
 
+        # Strip inline [Cảnh báo pháp lý: ...] from EVERY summary item so it appears ONCE via consolidated banned_warns
+        cleaned_det_summary: list[str] = []
+        for s_item in det_summary:
+            s_clean = re.sub(r"\s*(?:—\s*)?\[Cảnh báo pháp lý:[^\]]+\]\s*", " ", str(s_item or "")).strip()
+            s_clean = re.sub(r"\s+([;,.)\]])", r"\1", s_clean)
+            s_clean = re.sub(r"—\s*([;.)\]])", r"\1", s_clean)
+            s_clean = re.sub(r"\s{2,}", " ", s_clean).strip()
+            if s_clean:
+                cleaned_det_summary.append(s_clean)
+        det_summary = cleaned_det_summary
+
         # Biên tập lại `summary_paragraphs` bằng `ShortSummaryPolisher` (Phương án B), bảo toàn 100% số liệu/đơn vị/cảnh báo BVTV cấm
         # Không cho SLM viết lại phản hồi Global Analytics (bảo toàn hợp đồng Epistemic Honesty / Rank-Certificate)
         slm_polisher: ShortSummaryPolisher = getattr(app.state, "local_polisher", ShortSummaryPolisher(None))
         final_summary = list(det_summary)
         if direct_banned_warns and not any(dw in " ".join(final_summary) for dw in direct_banned_warns):
             final_summary = [*direct_banned_warns, *final_summary]
+        elif banned_warns and not (ga_ctx is None and use_ai and det_summary and slm_polisher.backend is not None and slm_polisher.backend.is_available()):
+            for bw in banned_warns:
+                if bw not in " ".join(final_summary):
+                    final_summary.append(bw)
         rw_used = False
         rw_accepted = False
         rw_reason = planner_fallback_reason

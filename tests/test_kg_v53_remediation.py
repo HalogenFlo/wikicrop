@@ -306,16 +306,24 @@ def test_curation_config_exists_for_v53():
 
 def test_c3_general_agronomic_false_premise_guard():
     from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+    from wikicrop_kg.local_ai.premise_verifier import PremiseCheckResult
 
-    # Phát hiện tiền đề sai sinh học tổng quát
-    assert WikiCropGraphRAG._has_agronomic_false_premise("Kỹ thuật cắt tỉa tạo tán cho cây Lúa là gì?") is True
-    assert WikiCropGraphRAG._has_agronomic_false_premise("Chu kỳ thu hoạch củ ngầm dưới đất của cây Dừa?") is True
-    assert WikiCropGraphRAG._has_agronomic_false_premise("Kích thích Khoai lang ra hoa đậu quả đồng loạt vào tháng mấy?") is True
-    # Không chặn các câu hỏi nông học hợp lệ
-    assert WikiCropGraphRAG._has_agronomic_false_premise("Kỹ thuật ghép dưa hấu lên gốc bầu chống bệnh héo vàng?") is False
-    assert WikiCropGraphRAG._has_agronomic_false_premise("Kỹ thuật cắt tỉa tạo tán cho cây Bưởi sau thu hoạch?") is False
-    assert WikiCropGraphRAG._has_agronomic_false_premise("Nhu cầu phân bón của cây Lúa trong giai đoạn làm đòng?") is False
-    assert WikiCropGraphRAG._has_agronomic_false_premise("Thời gian thu hoạch củ Khoai lang là bao nhiêu ngày?") is False
+    class _FakeVerifier:
+        def is_available(self) -> bool:
+            return True
+
+        def verify(self, query: str, *, plant_profile: str = "không xác định") -> PremiseCheckResult:
+            bad = "cắt tỉa tạo tán cho cây lúa" in query.lower() or "củ ngầm dưới đất của cây dừa" in query.lower()
+            return PremiseCheckResult(bad, "FALSE_PREMISE" if bad else "VALID", "fake reason" if bad else "", used_slm=True)
+
+    # Không có verifier -> không dùng regex cứng
+    assert WikiCropGraphRAG._has_agronomic_false_premise("Kỹ thuật cắt tỉa tạo tán cho cây Lúa là gì?") is False
+    # Có verifier -> ủy quyền đúng sang verifier ngữ nghĩa
+    fv = _FakeVerifier()
+    assert WikiCropGraphRAG._has_agronomic_false_premise("Kỹ thuật cắt tỉa tạo tán cho cây Lúa là gì?", verifier=fv) is True
+    assert WikiCropGraphRAG._has_agronomic_false_premise("Chu kỳ thu hoạch củ ngầm dưới đất của cây Dừa?", verifier=fv) is True
+    assert WikiCropGraphRAG._has_agronomic_false_premise("Kỹ thuật cắt tỉa tạo tán cho cây Bưởi sau thu hoạch?", verifier=fv) is False
+    assert WikiCropGraphRAG._has_agronomic_false_premise("Nhu cầu phân bón của cây Lúa trong giai đoạn làm đòng?", verifier=fv) is False
 
 
 def test_unit_gate_clears_unconverted_canonical_unit_and_filters_stat_confidence():
@@ -380,6 +388,15 @@ def test_kg_driven_false_premise_and_cultivar_specificity_ood_guard():
 
     from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex
     from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+    from wikicrop_kg.local_ai.premise_verifier import PremiseCheckResult
+
+    class _StubVer:
+        def is_available(self) -> bool:
+            return True
+
+        def verify(self, query: str, *, plant_profile: str = "không xác định") -> PremiseCheckResult:
+            bad = "khoai tây" in query.lower() and "đẻ nhánh" in query.lower()
+            return PremiseCheckResult(bad, "FALSE_PREMISE" if bad else "VALID", "stub" if bad else "", used_slm=True)
 
     idx = LocalGraphRAGIndex(Path("data/graphrag_index_v53"))
     dim = int(idx.manifest.get("embedding_dim", 1024))
@@ -387,6 +404,7 @@ def test_kg_driven_false_premise_and_cultivar_specificity_ood_guard():
         local_index=idx,
         embed_query_fn=lambda _q: [0.0] * dim,
         transport=OfflineEvidenceSynthesizer(),
+        premise_verifier=_StubVer(),
     )
     rag._backend_name = "lexical-fallback"
 

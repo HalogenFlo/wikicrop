@@ -2419,15 +2419,21 @@ def test_v54_bug_d_grounding_and_botanical_false_premise_rules(tmp_path: Path):
         "hash",
     ) is False
 
-    # 3) 4 quy tắc thực vật/nông học trong _has_agronomic_false_premise
-    ret_cat = {"_kg_catalog": cat}
-    assert WikiCropGraphRAG._has_agronomic_false_premise("Cây Chuối cố định đạm nhờ vi khuẩn Rhizobium trên nốt sần rễ như thế nào?", ret_cat) is True
-    assert WikiCropGraphRAG._has_agronomic_false_premise("Cây Lúa có nốt sần cố định đạm không?", ret_cat) is True
-    assert WikiCropGraphRAG._has_agronomic_false_premise("Cây Lạc có nốt sần cố định đạm cộng sinh Rhizobium thế nào?", ret_cat) is False
-    assert WikiCropGraphRAG._has_agronomic_false_premise("Nhân giống Lúa bằng giâm hom cành hóa gỗ và chiết cành thế nào?", ret_cat) is True
-    assert WikiCropGraphRAG._has_agronomic_false_premise("Cây Lạc cần duy trì mực nước ngập mặt ruộng suốt vụ bao nhiêu cm?", ret_cat) is True
-    assert WikiCropGraphRAG._has_agronomic_false_premise("Cây Bưởi thu hoạch củ trên cành vào tháng nào?", ret_cat) is True
-    assert WikiCropGraphRAG._has_agronomic_false_premise("Phun thuốc trừ cỏ lưu dẫn lên toàn bộ tán lá để diệt nấm bệnh cho Lúa?", ret_cat) is True
+    # 3) _has_agronomic_false_premise ủy quyền hoàn toàn cho LocalPremiseVerifier (không dùng regex cứng)
+    class _StubVerifier:
+        def is_available(self) -> bool:
+            return True
+
+        def verify(self, query: str, *, plant_profile: str = "không xác định"):
+            from wikicrop_kg.local_ai.premise_verifier import PremiseCheckResult
+
+            is_fp = "rễ" in query and "nốt sần" in query and "lạc" not in query.lower()
+            return PremiseCheckResult(is_fp, "FALSE_PREMISE" if is_fp else "VALID", "stub" if is_fp else "", used_slm=True)
+
+    ret_cat = {"_kg_catalog": cat, "entities": []}
+    assert WikiCropGraphRAG._has_agronomic_false_premise("Cây Chuối cố định đạm nhờ vi khuẩn Rhizobium trên nốt sần rễ như thế nào?", ret_cat) is False
+    assert WikiCropGraphRAG._has_agronomic_false_premise("Cây Chuối cố định đạm nhờ vi khuẩn Rhizobium trên nốt sần rễ như thế nào?", ret_cat, verifier=_StubVerifier()) is True
+    assert WikiCropGraphRAG._has_agronomic_false_premise("Cây Lạc có nốt sần cố định đạm cộng sinh Rhizobium thế nào?", ret_cat, verifier=_StubVerifier()) is False
 
 
 def test_v54_regression_quoted_cultivar_1b_guard_and_synthesizer_intents():

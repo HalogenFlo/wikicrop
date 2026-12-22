@@ -262,6 +262,16 @@ def test_unified_retrieval_engine_ood_and_hub_regressions() -> None:
     text_units = [
         {"unit_id": "u:10:0001", "page_id": 10, "clean_text": "Thời vụ gieo trồng lúa vào vụ Đông Xuân và Hè Thu, năng suất ST25 đạt 7-8 tấn/ha."},
     ]
+    from wikicrop_kg.local_ai.premise_verifier import PremiseCheckResult
+
+    class _StubVer:
+        def is_available(self) -> bool:
+            return True
+
+        def verify(self, query: str, *, plant_profile: str = "không xác định") -> PremiseCheckResult:
+            bad = "tạo tán" in query.lower() and "st25" in query.lower()
+            return PremiseCheckResult(bad, "FALSE_PREMISE" if bad else "VALID", "stub" if bad else "", used_slm=True)
+
     engine = UnifiedRetrievalEngine(
         entities=entities,
         relationships=relationships,
@@ -269,6 +279,7 @@ def test_unified_retrieval_engine_ood_and_hub_regressions() -> None:
         text_units=text_units,
         communities=[],
         use_dense=False,
+        premise_verifier=_StubVer(),
     )
 
     # (a) Accented prose with 'trong' / 'cây lúa' must NOT be falsely refused
@@ -453,6 +464,16 @@ def test_v62_paraquat_direct_hub_priority_ood_and_title_anchoring() -> None:
         {"unit_id": "u:99:0001", "page_id": 99, "heading_path": "Tổng quan", "clean_text": "Bưởi phổ biến tại Việt Nam."},
         {"unit_id": "u:234:0002", "page_id": 234, "heading_path": "Giống ngô lai HQ2000", "clean_text": "HQ2000 do Viện Nghiên cứu Ngô phát triển."},
     ]
+    from wikicrop_kg.local_ai.premise_verifier import PremiseCheckResult
+
+    class _StubVerV62:
+        def is_available(self) -> bool:
+            return True
+
+        def verify(self, query: str, *, plant_profile: str = "không xác định") -> PremiseCheckResult:
+            bad = "trái non" in query.lower() and "sắn" in query.lower()
+            return PremiseCheckResult(bad, "FALSE_PREMISE" if bad else "VALID", "stub" if bad else "", used_slm=True)
+
     eng = UnifiedRetrievalEngine(
         entities=entities,
         relationships=[],
@@ -460,6 +481,7 @@ def test_v62_paraquat_direct_hub_priority_ood_and_title_anchoring() -> None:
         text_units=text_units,
         communities=[],
         use_dense=False,
+        premise_verifier=_StubVerV62(),
     )
 
     # 1. Direct Paraquat query pins banned fact & warning instead of unrelated Việt Nam fact

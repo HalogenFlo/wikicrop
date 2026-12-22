@@ -394,6 +394,51 @@ Từ bảng trên, có thể rút ra ba nhận xét rõ ràng:
   \item \textbf{Giữ nguyên độ an toàn từ chối:} Cả 6 hệ thống đều từ chối đúng 40/40 câu đối kháng mới, cho thấy bước chuẩn hóa câu hỏi bằng AI không làm suy yếu cổng chặn an toàn của lõi đồ thị.
 \end{enumerate}
 
+\subsection{Nâng cấp WikiCrop-KG v6.5: AI Cục bộ 3 Tác vụ Không Regex, Đồ thị 0-Orphan và Giao diện Web 2 Cột}
+
+Phiên bản vận hành hiện tại (\textbf{v6.5}) chạy trực tiếp trên Neo4j AuraDB \texttt{5.27-aura} (db \texttt{99ccf254}) với \textbf{422 trang, 4.932 đoạn văn, 9.445 thực thể (28.763 nút tổng), 12.424 cạnh nhị phân (101.373 cạnh tổng), 13.816 dữ kiện đa ngôi và 147 cộng đồng}. So với các mốc trước, bản v6.5 đạt \textbf{0 nút cô đơn}, \textbf{0 hướng dẫn đặc trị thiếu sâu bệnh}, nâng tỷ lệ chuẩn hóa đơn vị đo từ 78,25\% lên \textbf{99,93\%}, giảm số bản ghi nghi lỗi nhiệt độ OCR từ 63 xuống \textbf{8}, vượt qua kiểm định \texttt{SHACL} với \textbf{0 vi phạm}, đồng thời loại bỏ hoàn toàn 5 cảnh báo deprecation của Neo4j~5.27 (chuyển toàn bộ vector index sang cú pháp gốc \texttt{SEARCH ... IN (VECTOR INDEX ...)} và subquery sang \texttt{CALL () \{...\}}).
+
+Đặc biệt, để chấm dứt cách vá bảng regex cứng khi kiểm tra câu hỏi vô lý sinh học, toàn bộ các quy tắc regex tiền đề sai cũ (\texttt{\_MORPH\_GROUP\_PATTERNS}, \texttt{\_MORPH\_FALSE\_PREMISE\_RULES}, khối regex trong \texttt{graphrag\_query.py}) đã bị xóa sạch và thay bằng bộ thẩm định ngữ nghĩa \texttt{LocalPremiseVerifier} tích hợp trực tiếp trong mô hình AI cục bộ \textbf{Qwen3-1.7B v6.5} (3 tác vụ: \texttt{[NORMALIZE\_AND\_ROUTE]} 2.279 mẫu, \texttt{[POLISH\_SHORT\_SUMMARY]} 1.260 mẫu, \texttt{[VERIFY\_PREMISE]} 2.000 mẫu cân bằng 1.000 \texttt{FALSE\_PREMISE} / 1.000 \texttt{VALID}; 0\% rò rỉ dữ liệu kiểm tra). Mô hình được huấn luyện bằng LoRA native \texttt{bf16} (2 epoch, 624 bước, $\text{lr}=10^{-4}$, đỉnh VRAM 7.843,8 MB) đạt \texttt{train\_loss = 0,0574}, \texttt{eval\_loss = 0,0091}, và xuất sang GGUF \texttt{Q4\_K\_M} (1.056,11 MB). Bảng~\ref{tab:v65_summary} và Hình~\ref{fig:v65_convergence} tóm tắt kết quả đo thực tế.
+
+\begin{table}[H]
+  \centering
+  \caption{Tổng hợp kết quả WikiCrop-KG v6.5 (không regex tiền đề sai, CPU 6 luồng, Neo4j AuraDB 5.27).}
+  \label{tab:v65_summary}
+  \footnotesize\setlength{\tabcolsep}{3.6pt}
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{6.2cm} >{\centering\arraybackslash}p{2.9cm} X}
+    \toprule
+    \textbf{Hạng mục đánh giá} & \textbf{Kết quả v6.5} & \textbf{Ghi chú / Đối chứng} \\
+    \midrule
+    Task 1: Chuẩn hóa \& định tuyến (\texttt{planner}, $n=12$) & \textbf{12/12 (100,0\%)} & $p_{50}=2{,}58$\,s; giữ đúng \textit{xì mủ}, \textit{trong} \\
+    Task 2: Biên tập tóm tắt (\texttt{polish}, $n=8$) & \textbf{8/8 (100,0\%)} & $p_{50}=2{,}46$\,s; 0/8 ``Ngoài ra,''; 1/1 thuốc cấm \\
+    Task 3: Câu hợp lệ khó (\texttt{valid\_controls\_12}) & \textbf{12/12 (FRR=0,0\%)} & Cho qua đúng \textit{rạch hàng}, \textit{xì mủ sầu riêng} \\
+    Task 3: Bẫy tiền đề sai (\texttt{bench300\_fp} / \texttt{ood\_v60}) & \textbf{15/15 / 20/20} & $p_{50}=2{,}33$\,s, $p_{95}=2{,}87$\,s \\
+    Task 3: Bẫy (\texttt{unseen\_60\_fp} / 12 bẫy mới) & \textbf{17/20 / 10/12} & Tổng 62/67 (92,54\%); v6.5.1 giảm còn 54/67 \\
+    \midrule
+    Bench-300: Phủ ngữ cảnh / Toàn cục ($n=20$) & \textbf{90,00\% / 75,00\%} & Toàn cục tăng \textbf{+30,0 điểm \%} (từ 45,00\%) \\
+    Bench-300: TRR / FRR / $F_1$ an toàn & \textbf{100,0\% / 0,0\% / 1,000} & 30/30 chặn đúng; 0/270 từ chối nhầm \\
+    \texttt{unseen\_ood\_v60} ($n=38$) / \texttt{unseen\_60} ($n=60$) & \textbf{100,0\% / 92,5\% TRR} & \texttt{unseen\_60}: FRR = 0,0\%, $F_1 = 0{,}9610$ \\
+    \texttt{p4\_ui} (18 probes) \& Playwright E2E & \textbf{16/16 (100\%) / Pass} & 0 cạnh treo, 0 nút cô đơn, 3/3 thuốc cấm \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth]{fig4_v65_convergence.pdf}
+  \caption{Kết quả WikiCrop-KG v6.5: (a) Cải thiện chuẩn hóa đơn vị đo, phủ ngữ cảnh toàn cục và tỷ lệ chặn bẫy không regex; (b) Độ chính xác trên cả 3 tác vụ của Qwen3-1.7B v6.5 chạy CPU 6 luồng.}
+  \label{fig:v65_convergence}
+\end{figure}
+
+Trên đợt kiểm thử sống \textbf{45 câu hỏi thực tế sinh từ Gemini Web CDP} (45/45 HTTP 200 OK, 0 cảnh báo deprecation Neo4j), toàn bộ \textbf{6/6 (100\%)} bẫy tiền đề sai sinh học hoàn toàn mới (\textit{sầu riêng cạo mủ, lá mía nuôi tằm, ngô tạo tán thân gỗ, đào củ bông vải, thuốc trừ cỏ phun lá dưa hấu trị nấm, Rhizobium tạo nốt sần rễ lúa}) đều bị từ chối chính xác kèm lý do tiếng Việt tự nhiên; \textbf{3/3} hoạt chất BVTV cấm (\textit{Paraquat, Fipronil, Trichlorfon}) đều gắn đúng một cảnh báo pháp lý duy nhất. Giao diện Web cũng được thiết kế lại theo bố cục 2 cột song song (Hình~\ref{fig:ui_v65}), tích hợp thanh hỏi một hàng với công tắc AI cục bộ, chỉ số trích dẫn mũ \texttt{[1]} bấm được, \textit{Bảng Thông số Nông học}, đoạn dẫn chứng tô vàng và sơ đồ SVG tỏa tròn tô màu ngữ nghĩa kèm zoom/pan.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.96\textwidth]{fig_ui_wikicrop_v65.png}
+  \caption{Ảnh chụp thực tế giao diện Web 2 cột WikiCrop-KG v6.5 kết nối trực tiếp Neo4j AuraDB và Qwen3-1.7B v6.5 cho truy vấn giống \textit{Lúa ST25} (kèm sơ đồ SVG tỏa tròn tô màu ngữ nghĩa và bảng thông số nông học).}
+  \label{fig:ui_v65}
+\end{figure}
+
 \subsection{Thử nghiệm Tham khảo Đầu cuối và Các Giới hạn Hiện tại}
 
 Ở một thử nghiệm tham khảo riêng trên tập 300 câu định hướng cấu trúc đồ thị (chưa tách tập kiểm tra), khi dùng mô hình ngôn ngữ lớn tổng hợp câu trả lời đầu cuối từ cụm cộng đồng \citep{zheng2023llmjudge,es2024ragas}, kiến trúc đồ thị đạt 274/300 (91,33\%) so với 144/300 (48,00\%) của tìm kiếm vector sống; kiểm tra chéo giữa hai họ mô hình giám khảo trên 100 mẫu đạt độ đồng thuận 92,0\% (Cohen's $\kappa = 0,8025$, Gwet's AC1 $= 0,8660$). Vì tập câu hỏi này có lộ đường đi đồ thị nên số liệu chỉ dùng để tham khảo khả năng tổng hợp văn bản dài, không thay thế bộ 120 câu kiểm tra độc lập ở trên.
@@ -401,15 +446,15 @@ Từ bảng trên, có thể rút ra ba nhận xét rõ ràng:
 Nhóm cũng ghi nhận thẳng thắn các giới hạn hiện tại:
 \begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
   \item \textbf{Chưa có kết quả chấm tay của chuyên gia nông học:} Nhóm đã chuẩn bị sẵn 3 tệp kiểm định (108 đoạn trích kèm 43 đoạn đo đồng thuận giữa hai người chấm, 45 câu hỏi rà soát và 50 cặp câu trả lời trộn mù), nhưng hiện vẫn ở trạng thái chờ chuyên gia chấm thực tế.
-  \item \textbf{Độ trễ trên CPU và giới hạn nén ý câu toàn cục:} Thời gian chạy AI cục bộ trên CPU 4 luồng khoảng 5,1 s để chuẩn hóa và 6,8 s để biên tập; nhóm câu hỏi toàn cục vẫn cần một bước tóm tắt đa bài viết tốt hơn khi chạy trên tập độc lập.
-  \item \textbf{Lỗi nhỏ còn sót khi trộn lỗi phức tạp:} Trong kiểm thử thực tế, một số câu vừa có tên giống dài vừa lẫn nhiều lỗi gõ gần nhau vẫn có thể bị đổi chữ nhẹ ở tên giống (ví dụ một trường hợp \textit{bưởi da xanh} bị viết lệch khi câu xung quanh có nhiều lỗi dính chữ), dù câu sạch vẫn giữ nguyên chính xác.
+  \item \textbf{Mất cân bằng lớp hiếm ở tác vụ thẩm định tiền đề:} Trong kiểm thử sống 45 câu CDP, câu hỏi hợp lệ \textit{cạo mủ cao su} (\texttt{Q06}) còn bị từ chối nhầm do tỷ lệ mẫu \textit{cạo mủ} trong tập SFT v6.5 nghiêng mạnh về nhãn \texttt{FALSE\_PREMISE}. Một thử nghiệm tinh chỉnh nhanh cục bộ (\texttt{v6.5.1}, 920 mẫu, 1 epoch) đã bị loại bỏ vì kéo giảm độ nhạy bắt bẫy từ 62/67 xuống 54/67; hướng xử lý đúng là cân bằng lại toàn bộ tập dữ liệu huấn luyện ở phiên bản kế tiếp.
+  \item \textbf{Độ trễ trên CPU và tiếng lóng không dấu nặng:} Mỗi tác vụ của Qwen3-1.7B trên CPU 6 luồng mất khoảng 2,3--2,6\,s trung vị; một số câu tiếng lóng không dấu dày đặc lỗi gõ (như \texttt{duc cu nhiu qua}) vẫn có nguy cơ bị bước chuẩn hóa đổi lệch từ khóa trước khi thẩm định.
 \end{enumerate}
 
 \section{Kết luận và Hướng phát triển}
 
-Báo cáo đã trình bày hệ thống đồ thị tri thức nông học WikiCrop-KG, bộ chuẩn kiểm định không rò rỉ WikiCrop-Benchmark-300 và mô hình AI cục bộ chạy CPU cho bài toán hỏi đáp cây trồng tiếng Việt. Sau quy trình kiểm toán hậu trích xuất, bản đồ thị mới nhất có 422 bài viết, 4.932 đoạn văn, 9.455 thực thể, 14.142 dữ kiện đa ngôi, 11.117 quan hệ thuộc 28 loại và 39 cụm cộng đồng, không còn lỗi cấu trúc hay phân loại thực vật, phủ 98,99\% họ đặc tính định lượng và liên thông 100,0\%.
+Báo cáo đã trình bày hệ thống đồ thị tri thức nông học WikiCrop-KG, bộ chuẩn kiểm định không rò rỉ WikiCrop-Benchmark-300 và mô hình AI cục bộ 3 tác vụ chạy CPU cho bài toán hỏi đáp cây trồng tiếng Việt. Ở phiên bản vận hành \textbf{v6.5} trên Neo4j AuraDB \texttt{5.27-aura}, đồ thị gồm 422 bài viết, 4.932 đoạn văn, 9.445 thực thể (28.763 nút tổng), 13.816 dữ kiện đa ngôi, 12.424 cạnh nhị phân (101.373 cạnh tổng) và 147 cộng đồng, đạt 0 nút cô đơn, 99,93\% chuẩn hóa đơn vị đo, \texttt{SHACL PASS (0 violations)} và 0 cảnh báo deprecation.
 
-Trên bộ 300 câu hỏi độc lập từ văn bản gốc, truy xuất lai vượt tìm kiếm vector +15,00 điểm phần trăm trong đánh giá tất định ($p < 10^{-6}$, phủ ngữ cảnh 82,33\%) và +23,33 điểm phần trăm dưới chấm mù trên 120 câu kiểm tra ($p = 0,000008$), giải đúng 36,67\% câu hỏi 3 bước (so với 0,00\%) và đưa tỷ lệ từ chối nhầm về 0,00\%. Mô hình AI cục bộ Qwen3-1.7B chạy trên CPU 4 luồng giúp nâng điểm chuẩn hóa câu hỏi từ 2,817 lên 4,508/5,0, chọn đúng chế độ truy xuất 96,67\%, chọn đúng số tài liệu 96,67\%, qua hậu kiểm số liệu 100,00\% và tăng độ mạch lạc từ 1,800 lên 2,392/5,0 trong khi vẫn giữ 40/40 câu đối kháng từ chối đúng. Trong thời gian tới, nhóm sẽ phối hợp chuyên gia nông học hoàn tất chấm tay 3 bộ phiếu thẩm định, tiếp tục cải thiện độ trễ CPU và kiểm thử triển khai ổn định trên máy chủ thực tế.
+Trên bộ 300 câu hỏi độc lập từ văn bản gốc, truy xuất lai v6.5 nâng phủ ngữ cảnh lên \textbf{90,00\%} (nhóm toàn cục tăng từ 45,00\% lên \textbf{75,00\%}), đạt \textbf{TRR = 100,00\%, FRR = 0,00\%} ($F_1 = 1{,}0000$), chặn đúng 38/38 câu trên \texttt{unseen\_ood\_v60} và 92,50\% trên \texttt{unseen\_60} ($F_1 = 0{,}9610$) hoàn toàn không dùng bảng regex tiền đề sai. Kiểm thử sống 45 câu từ Gemini Web CDP chặn đúng 6/6 bẫy sinh học mới và giữ đúng một cảnh báo pháp lý trên 3/3 hoạt chất BVTV cấm; giao diện Web 2 cột mới vượt qua kiểm thử Playwright E2E với 0 lỗi console. Trong thời gian tới, nhóm sẽ hoàn tất chấm tay 3 bộ phiếu chuyên gia, cân bằng lại toàn bộ tập dữ liệu SFT cho các lớp hiếm như \textit{cạo mủ cao su} và tiếp tục tối ưu độ trễ suy luận trên CPU.
 
 \bibliographystyle{unsrtnat}
 \bibliography{references}

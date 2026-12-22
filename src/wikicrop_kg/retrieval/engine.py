@@ -169,66 +169,6 @@ _PROPER_NOUN_NEVER_KEEP = frozenset({
 })
 _PAREN_TEXT_RE = re.compile(r"\(([^()]+)\)")
 _VI_ACCENT_CHAR_RE = re.compile(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", re.IGNORECASE)
-_MORPH_GROUP_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("annual_graminoid", re.compile(r"\b(?:lua|ngo|bap|dai mach|lua mi|lua mien|y di|ke)\b")),
-    ("perennial_woody", re.compile(r"\b(?:buoi|cam|chanh|sau rieng|dua|xoai|mit|chom chom|mang cut|dieu|nhan|vai|oi|man|vu sua|cao su|ca phe|tieu)\b")),
-    ("root_tuber", re.compile(r"\b(?:khoai lang|khoai tay|khoai mo|san|cu san|cu mai)\b")),
-    ("legume_herb", re.compile(r"\b(?:lac|dau phong|dau tuong|dau nanh|dau xanh|dau den|dau co ve|dau ha lan)\b")),
-    ("herbaceous_crop", re.compile(r"\b(?:chuoi|dua hau|ot|ca chua|bong vai|mia|rau|bap cai|cai|hanh|toi|bau|bi|muop|dua leo)\b")),
-)
-_MORPH_FALSE_PREMISE_RULES: tuple[tuple[frozenset[str], re.Pattern[str], str], ...] = (
-    (
-        frozenset({"annual_graminoid", "root_tuber", "legume_herb", "herbaceous_crop"}),
-        re.compile(
-            r"(?:tia\s+canh\s+tao\s+tan|tao\s+tan\s+(?:hinh|bonsai)|than\s+go\s+lau\s+nam|"
-            r"cua\s+don\s+than\s+go|ghep\s+mat\s+tren\s+than\s+go|don\s+tre\s+hoa\s+tan|"
-            r"kien\s+thiet\s+co\s+ban.{0,20}\b\d+\s*nam|rach\s+vo\s+cao\s+mu|cao\s+mu\s+buoi|"
-            r"nhua\s+mu.{0,25}cao\s+su|canh\s+cap\s*1.{0,25}\b1[.,]\d+\s*m|thu\s+hoach\s+mu\s+kho|"
-            r"chiem\s+dinh\s+canh\s+go|tai\s+sinh\s+choi.{0,20}than\s+go)"
-        ),
-        "woody_practice_on_non_woody",
-    ),
-    (
-        frozenset({"perennial_woody"}),
-        re.compile(
-            r"(?:cay\s+lua\s+sa\s+hang|sa\s+hang\s+ngap\s+nuoc|sa\s+thang\s+lua|ngap\s+chan\s+ruong|"
-            r"ngap\s+ruong|muc\s+nuoc\s+ruong.{0,25}de\s+nhanh|giai\s+doan\s+de\s+nhanh|"
-            r"giai\s+doan\s+lam\s+dong|oc\s+buou\s+vang|tia\s+bo\s+trai\s+non\s+tren\s+gian\s+leo|"
-            r"tren\s+gian\s+leo)"
-        ),
-        "paddy_or_vine_practice_on_woody",
-    ),
-    (
-        frozenset({"annual_graminoid", "perennial_woody", "herbaceous_crop"}),
-        re.compile(r"(?:thu\s+hoach\s+cu\s+ngam|dao\s+cu\s+re|cu\s+re\s+duoi\s+dat|goc\s+cu\b|bot\s+tinh\s+bot\s+tu\s+(?:giong\s+)?bong)"),
-        "tuber_practice_on_non_tuber",
-    ),
-    (
-        frozenset({"herbaceous_crop", "root_tuber"}),
-        re.compile(
-            r"(?:bao\s+tui\s+giay.{0,65}(?:mia|ruoi\s+duc\s+trai)|"
-            r"phan\s+hoa\s+mam\s+hoa\s+sau\s+rieng.{0,20}\bsan\b|"
-            r"che\s+bien\s+cao\s+su.{0,20}\bca\s+chua\b|"
-            r"nhua\s+mu\s+tu\s+than\s+cay\s+ca\s+chua)"
-        ),
-        "cross_species_organ_mismatch",
-    ),
-    (
-        frozenset({"herbaceous_crop", "annual_graminoid", "root_tuber", "legume_herb"}),
-        re.compile(r"(?:mu\s+nhua|nhua\s+mu|rach\s+vo)"),
-        "latex_tapping_on_non_woody",
-    ),
-    (
-        frozenset({"perennial_woody"}),
-        re.compile(r"(?:hat.{0,30}ep\s+dau\s+an)"),
-        "seed_oil_pressing_on_fleshy_fruit",
-    ),
-    (
-        frozenset({"root_tuber"}),
-        re.compile(r"(?:tia.{0,20}trai\s+non|trai\s+non.{0,20}tia)"),
-        "fruit_thinning_on_root_tuber",
-    ),
-)
 _LEADING_CROP_PREFIX_RE = re.compile(r"^(?:cây|cay|giống|giong|bệnh|benh|sâu|sau)\s+")
 _CONTENT_STOP_ASCII = frozenset({
     "la", "va", "cua", "cho", "co", "o", "tai", "tren", "duoi", "voi", "nhu",
@@ -429,7 +369,9 @@ class UnifiedRetrievalEngine:
         community_keys: Sequence[str] | None = None,
         use_dense: bool = True,
         dense_model_name: str = "intfloat/multilingual-e5-small",
+        premise_verifier: Any = None,
     ) -> None:
+        self.premise_verifier = premise_verifier
         self.entities: list[dict[str, Any]] = [
             _norm_entity(e) for e in (entities or []) if isinstance(e, dict)
         ]
@@ -1156,21 +1098,47 @@ class UnifiedRetrievalEngine:
                     return True
         return False
 
-    def _has_morphological_false_premise(self, query_text: str) -> bool:
-        """Phát hiện tiền đề sai hình thái–kỹ thuật dựa trên nhóm thực vật học."""
-        qa = re.sub(r"\s+", " ", fold_vi_ascii(query_text or "")).strip()
-        if not qa:
-            return False
-        forms: set[str] = set()
-        for form_name, pat in _MORPH_GROUP_PATTERNS:
-            if pat.search(qa):
-                forms.add(form_name)
-        if not forms:
-            return False
-        for forbidden_forms, tech_pat, _tag in _MORPH_FALSE_PREMISE_RULES:
-            if (forms & forbidden_forms) and tech_pat.search(qa):
-                return True
-        return False
+    def _build_plant_profile_for_verifier(self, linked: list[dict[str, Any]]) -> str:
+        from wikicrop_kg.local_ai.premise_verifier import build_plant_profile_text
+
+        enriched: list[dict[str, Any]] = []
+        group_names: list[str] = []
+        has_bio_info = False
+        for ent in linked:
+            lbl = str(ent.get("sub_label") or "")
+            if lbl not in _PLANT_LABELS and lbl not in {"PhanLoaiSinhHoc", "NhomCay"}:
+                continue
+            item = dict(ent)
+            # Walk up to 4 parent hops to recover CayTrong, NhomCay, and PhanLoaiSinhHoc (họ thực vật)
+            visited_p: set[str] = {ent["entity_key"]}
+            frontier_p = list(self._parents_by_key.get(ent["entity_key"], ()))
+            for _depth in range(4):
+                if not frontier_p:
+                    break
+                nxt_p: list[str] = []
+                for pk in frontier_p:
+                    if pk in visited_p:
+                        continue
+                    visited_p.add(pk)
+                    pe = self.entity_by_key.get(pk)
+                    if not pe:
+                        continue
+                    plbl = str(pe.get("sub_label") or "")
+                    if plbl == "CayTrong" and not item.get("parent_crop_name"):
+                        item["parent_crop_name"] = pe["ten"]
+                    elif plbl == "NhomCay":
+                        group_names.append(pe["ten"])
+                        has_bio_info = True
+                    elif plbl == "PhanLoaiSinhHoc" and pk.startswith("taxon:ho:") and not item.get("family"):
+                        item["family"] = pe["ten"]
+                        has_bio_info = True
+                    nxt_p.extend(self._parents_by_key.get(pk, ()))
+                frontier_p = nxt_p
+            enriched.append(item)
+        # Tránh xuất bare "{ten} (CayTrong)" khi không có thông tin phân loại/nhóm cây
+        if not has_bio_info:
+            return "không xác định"
+        return build_plant_profile_text(enriched, group_names=group_names)
 
     def _is_ood_or_false_premise(
         self,
@@ -1179,24 +1147,13 @@ class UnifiedRetrievalEngine:
         linked: list[dict[str, Any]],
         max_bm25: float,
     ) -> tuple[bool, str]:
-        """Dual OOD / false-premise check trên CẢ câu gốc không dấu và câu đã chuẩn hóa."""
+        """Dual OOD / semantic false-premise check (OOD bằng KG + tiền đề sai bằng LocalPremiseVerifier)."""
         candidates = [raw_query]
         if normalized_query and normalized_query.strip() != raw_query.strip():
             candidates.append(normalized_query)
 
         # Kiểm tra câu hỏi tổng quát (global) — tránh từ chối oan các câu hỏi toàn kho
         is_global_q = _is_global_multi_page_query(normalized_query or raw_query)
-
-        for cand in candidates:
-            if self._has_morphological_false_premise(cand):
-                return True, "agronomic_false_premise"
-
-        from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
-
-        retrieved_stub = {"_kg_catalog": self._kg_catalog, "entities": linked}
-        for cand in candidates:
-            if WikiCropGraphRAG._has_agronomic_false_premise(cand, retrieved_stub):
-                return True, "agronomic_false_premise"
 
         if not is_global_q:
             for cand in candidates:
@@ -1208,6 +1165,19 @@ class UnifiedRetrievalEngine:
             # Nếu không liên kết được bất kỳ thực thể nào và BM25 không khớp nội dung
             if not linked and max_bm25 <= 0.0:
                 return True, "no_matching_entities_or_evidence"
+
+        # Kiểm định tiền đề sai sinh học/nông học bằng AI cục bộ (không dùng bảng regex cứng)
+        verifier = self.premise_verifier
+        if (
+            verifier is not None
+            and callable(getattr(verifier, "verify", None))
+            and (not hasattr(verifier, "is_available") or verifier.is_available())
+        ):
+            plant_profile = self._build_plant_profile_for_verifier(linked)
+            target_q = normalized_query or raw_query
+            res_v = verifier.verify(target_q, plant_profile=plant_profile)
+            if res_v.is_false_premise:
+                return True, "agronomic_false_premise"
 
         return False, ""
 
@@ -1746,27 +1716,42 @@ class UnifiedRetrievalEngine:
                         break
                     frontier = nxt_f
 
-                # Boost facts whose subject belongs to the scoped crop/family so composed_context carries multi-page specs
+                # Boost facts whose subject belongs to the scoped crop/family ranked by BM25 + page diversity
                 if visited_scope:
-                    scope_fact_bonus: set[str] = set()
-                    for fc in clean_facts:
-                        scope_fact_bonus.add(str(fc.get("fact_id") or ""))
-                    extra_scope_facts: list[dict[str, Any]] = []
-                    for fc in self.facts:
+                    scope_fact_bonus: set[str] = {str(fc.get("fact_id") or "") for fc in clean_facts}
+                    scored_extra: list[tuple[float, int, dict[str, Any]]] = []
+                    for f_idx, fc in enumerate(self.facts):
                         sk_f = str(fc.get("subject_key") or "")
-                        if sk_f in visited_scope and str(fc.get("fact_id") or "") not in scope_fact_bonus:
-                            out_sf = dict(fc)
-                            rs = _render_fact_summary(out_sf, self.entity_by_key)
-                            if rs:
-                                out_sf["summary"] = rs
-                            extra_scope_facts.append(out_sf)
+                        fid_f = str(fc.get("fact_id") or "")
+                        if sk_f in visited_scope and fid_f not in scope_fact_bonus:
+                            raw_pid_f = fc.get("page_id")
+                            if raw_pid_f is None:
+                                u_parts_f = str(fc.get("unit_id") or "").split(":")
+                                raw_pid_f = int(u_parts_f[1]) if len(u_parts_f) >= 2 and u_parts_f[1].isdigit() else -1
+                            pid_f = int(raw_pid_f)
+                            b_sc = float(fact_bm25_scores[f_idx]) if f_idx < len(fact_bm25_scores) else 0.0
+                            scored_extra.append((b_sc, pid_f, fc))
+                    scored_extra.sort(key=lambda t: t[0], reverse=True)
+                    extra_scope_facts: list[dict[str, Any]] = []
+                    per_page_taken: Counter[int] = Counter()
+                    for _b_sc, pid_f, fc in scored_extra:
+                        if pid_f >= 0 and per_page_taken[pid_f] >= 2:
+                            continue
+                        out_sf = dict(fc)
+                        rs = _render_fact_summary(out_sf, self.entity_by_key)
+                        if rs:
+                            out_sf["summary"] = rs
+                        extra_scope_facts.append(out_sf)
+                        if pid_f >= 0:
+                            per_page_taken[pid_f] += 1
+                        if len(extra_scope_facts) >= max(8, k_limit):
+                            break
                     if extra_scope_facts:
-                        # Interleave scoped facts with existing top facts (keep banned pins first)
                         pinned_b = [fc for fc in clean_facts if str(fc.get("regulatory_status") or "").lower() in _BANNED_STATUS_VALUES]
                         non_b = [fc for fc in clean_facts if str(fc.get("regulatory_status") or "").lower() not in _BANNED_STATUS_VALUES]
-                        clean_facts = [*pinned_b, *non_b[: max(4, k_limit // 2)], *extra_scope_facts[: max(4, k_limit)]][: max(k_limit, 12)]
+                        clean_facts = [*pinned_b, *non_b[: max(4, k_limit // 2)], *extra_scope_facts[: max(6, k_limit)]][: max(k_limit, 14)]
 
-                # Pin root species exact title page (overview u:{pid}:0000) + diverse child pages
+                # Pin root species exact title page (overview u:{pid}:0000) + primary-subject diverse child pages
                 root_title_pages: set[int] = set()
                 child_pages: set[int] = set()
                 root_pages: set[int] = set()
@@ -1776,15 +1761,23 @@ class UnifiedRetrievalEngine:
                 for sk_e in visited_scope:
                     lbl_se = self.entity_by_key.get(sk_e, {}).get("sub_label", "")
                     tp_s = self._title_page_ids.get(sk_e, set())
-                    ep_s = tp_s | self._entity_page_ids.get(sk_e, set())
+                    raw_ep_s = self._entity_page_ids.get(sk_e, set())
+                    if has_taxon_root:
+                        # Restrict taxon member pages to exact title pages OR primary-subject pages (>=2 facts)
+                        # to prevent cross-crop rotation mentions (e.g. Dưa hấu/Lạc mentioning Lúa) polluting Poaceae!
+                        fc_map = self._entity_page_fact_counts.get(sk_e) or {}
+                        primary_ep_s = {p for p in raw_ep_s if p in tp_s or fc_map.get(p, 0) >= 2}
+                        ep_s = tp_s | primary_ep_s
+                    else:
+                        ep_s = tp_s | raw_ep_s
                     if sk_e in scope_roots:
                         root_title_pages.update(tp_s)
                         root_pages.update(ep_s)
                     else:
                         child_pages.update(ep_s)
                         title_child_pages.update(tp_s)
-                        if has_taxon_root and lbl_se == "CayTrong":
-                            for pid_c in sorted(tp_s | ep_s):
+                        if has_taxon_root and lbl_se == "CayTrong" and ep_s:
+                            for pid_c in sorted(ep_s):
                                 crop_groups_pages[sk_e].append(pid_c)
 
                 seen_strat_pids: set[int] = set()
@@ -1821,7 +1814,7 @@ class UnifiedRetrievalEngine:
                         reverse=True,
                     )
                     # First pick each top crop's own title page 0000/best unit
-                    for ck_crop, c_pids in ranked_crops[: max(4, k_limit // 2)]:
+                    for ck_crop, c_pids in ranked_crops[: max(6, k_limit // 2)]:
                         c_title_p = sorted(self._title_page_ids.get(ck_crop, set()))
                         pick_pid = c_title_p[0] if c_title_p else c_pids[0]
                         if pick_pid in seen_strat_pids:
@@ -1837,20 +1830,27 @@ class UnifiedRetrievalEngine:
                         if len(stratified_global_uids) >= k_limit:
                             break
 
-                # Tier 2 (lead overview): top 4 dedicated variety pages contribute u:{pid}:0000
-                ranked_title_children = sorted(
-                    (pid for pid in title_child_pages if pid not in seen_strat_pids and self._page_to_unit_idxs.get(pid)),
-                    key=lambda pid: max(unit_fused_scores[idx_u] for idx_u in self._page_to_unit_idxs[pid]),
+                # Strict 1-unit-per-distinct-page global selection (maximizes multi-page coverage in top_k):
+                # Prefer exact title page lead u:{pid}:0000 for dedicated species/variety pages (catches overview definitions),
+                # and fall back to highest-scoring unit for non-title pages.
+                lead_candidates = sorted(
+                    (pid for pid in (title_child_pages | child_pages) if pid not in seen_strat_pids and self._page_to_unit_idxs.get(pid)),
+                    key=lambda pid: (
+                        1 if pid in title_child_pages else 0,
+                        max(unit_fused_scores[idx_u] for idx_u in self._page_to_unit_idxs[pid]),
+                    ),
                     reverse=True,
                 )
-                lead_picked = 0
-                for pid_tc in ranked_title_children:
-                    if lead_picked >= 4 or len(stratified_global_uids) >= k_limit:
+                for pid_tc in lead_candidates:
+                    if len(stratified_global_uids) >= k_limit:
                         break
                     u0_tc = f"u:{pid_tc}:0000"
                     if u0_tc in self.unit_by_id:
                         _push_strat_uid(u0_tc, pid_tc)
-                        lead_picked += 1
+                    else:
+                        u_idxs_tc = self._page_to_unit_idxs.get(pid_tc, ())
+                        best_ui_tc = max(u_idxs_tc, key=lambda idx_u: unit_fused_scores[idx_u])
+                        _push_strat_uid(str(self.text_units[best_ui_tc].get("unit_id") or ""), pid_tc)
 
                 scope_pages = root_title_pages | title_child_pages | child_pages | root_pages
                 page_best_units: list[tuple[int, float, str, int]] = []

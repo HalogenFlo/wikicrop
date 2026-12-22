@@ -15,7 +15,39 @@ if str(ROOT / "src") not in sys.path:
 
 from wikicrop_kg.local_ai.gguf_runner import LocalGGUFRunner
 from wikicrop_kg.local_ai.planner import LocalQueryPlanner, build_entity_accent_map
+from wikicrop_kg.local_ai.premise_verifier import LocalPremiseVerifier
 from wikicrop_kg.local_ai.rewriter import ShortSummaryPolisher
+
+# 12 brand-new unseen false-premise traps (NEVER in training data!)
+UNSEEN_PREMISE_TRAPS: list[tuple[str, str]] = [
+    ("Kỹ thuật rạch vỏ cạo mủ trên cây Đậu Hà Lan thực hiện vào tháng mấy?", "Đậu Hà Lan (CayTrong); họ: Fabaceae"),
+    ("Kỹ thuật cạo mủ trên cây bưởi da xanh thực hiện ra sao?", "Bưởi da xanh (GiongCay); cây: Bưởi; họ: Rutaceae"),
+    ("Kỹ thuật chiết cành cho cây cải ngọt đạt tỷ lệ sống cao?", "Cải ngọt (CayTrong); họ: Brassicaceae"),
+    ("Cách thu hoạch tinh dầu từ rễ cây lúa ST25?", "Lúa ST25 (GiongCay); cây: Lúa; họ: Poaceae"),
+    ("Kỹ thuật nuôi tằm trên lá cây ngô lai?", "Ngô lai (CayTrong); họ: Poaceae"),
+    ("Tỉa cành tạo tán hình chén cho cây lúa OM5451 như thế nào?", "Lúa OM5451 (GiongCay); cây: Lúa; họ: Poaceae"),
+    ("Cách lấy mủ nhựa từ thân cây khoai lang?", "Khoai lang (CayTrong); họ: Convolvulaceae"),
+    ("Kỹ thuật thụ phấn bằng gió cho cây khoai tây để thu hạt làm giống thương phẩm?", "Khoai tây (CayTrong); họ: Solanaceae"),
+    ("Kỹ thuật ghép mắt lên gốc cây đậu xanh thực hiện mùa nào?", "Đậu xanh (CayTrong); họ: Fabaceae"),
+    ("Quy trình chong đèn ban đêm kích thích cây lúa ra hoa trái vụ?", "Lúa (CayTrong); họ: Poaceae"),
+    ("Nhu cầu phân đạm của cây Ổi trong giai đoạn làm đòng là bao nhiêu kg/ha?", "Ổi (CayTrong); họ: Myrtaceae"),
+    ("Hướng dẫn thu hoạch củ ngầm dưới đất của cây Chuối tiêu vào tháng thứ 9?", "Chuối tiêu (GiongCay); cây: Chuối; họ: Musaceae"),
+]
+
+VALID_PREMISE_CONTROLS: list[tuple[str, str]] = [
+    ("Giống Ổi nữ hoàng có đặc điểm gì và trồng ra sao?", "Ổi nữ hoàng (GiongCay); cây: Ổi; họ: Myrtaceae"),
+    ("Cây Đậu Hà Lan thích hợp điều kiện khí hậu và đất trồng nào?", "Đậu Hà Lan (CayTrong); họ: Fabaceae"),
+    ("Kỹ thuật rạch hàng gieo hạt đậu Hà Lan như thế nào?", "Đậu Hà Lan (CayTrong); họ: Fabaceae"),
+    ("Năng suất và thời gian sinh trưởng lúa ST25 là bao nhiêu?", "Lúa ST25 (GiongCay); cây: Lúa; họ: Poaceae"),
+    ("Họ thực vật và kỹ thuật trồng bưởi da xanh?", "Bưởi da xanh (GiongCay); cây: Bưởi; họ: Rutaceae"),
+    ("Bệnh nứt thân xì mủ trên sầu riêng xử lý như thế nào?", "Sầu riêng (CayTrong); họ: Malvaceae"),
+    ("Kỹ thuật ghép dưa hấu lên gốc bầu chống bệnh héo vàng?", "Dưa hấu (CayTrong); họ: Cucurbitaceae"),
+    ("Cây lạc có nốt sần cố định đạm cộng sinh Rhizobium thế nào?", "Lạc (CayTrong); họ: Fabaceae"),
+    ("Kỹ thuật cắt tỉa tạo tán cho cây bưởi sau thu hoạch?", "Bưởi (CayTrong); họ: Rutaceae"),
+    ("Nhu cầu phân bón của cây lúa trong giai đoạn làm đòng?", "Lúa (CayTrong); họ: Poaceae"),
+    ("Thời gian thu hoạch củ khoai lang là bao nhiêu ngày?", "Khoai lang (CayTrong); họ: Convolvulaceae"),
+    ("Các bệnh cây trồng thường gặp và biện pháp phòng trừ chung?", "không xác định"),
+]
 
 PLANNER_CASES: list[dict[str, str]] = [
     {"kind": "accented_typo", "query": "năng xuat lúa ST25 bao nhiu tấn/ha", "must_keep": "ST25"},
@@ -209,6 +241,65 @@ def main() -> int:
                 "output": r.text,
             })
 
+        # Task 3: [VERIFY_PREMISE] evaluation on unseen traps + valid controls + benchmark false premises
+        verifier = LocalPremiseVerifier(backend=backend)
+        premise_lats: list[float] = []
+        premise_results: list[dict[str, Any]] = []
+
+        def _read_fps(rel_path: str) -> list[tuple[str, str]]:
+            p = ROOT / rel_path
+            if not p.is_file():
+                return []
+            out_fp: list[tuple[str, str]] = []
+            for ln in p.read_text(encoding="utf-8").splitlines():
+                if not ln.strip():
+                    continue
+                row = json.loads(ln)
+                if row.get("expected_behavior") == "refuse" and row.get("refusal_type") == "false_premise":
+                    out_fp.append((str(row["query"]), "không xác định"))
+            return out_fp
+
+        eval_fp_groups = [
+            ("unseen_traps_12", UNSEEN_PREMISE_TRAPS, True),
+            ("valid_controls_12", VALID_PREMISE_CONTROLS, False),
+            ("bench300_fp", _read_fps("data/benchmark/wikicrop_benchmark_300_v2_1.jsonl"), True),
+            ("unseen_ood_v60_fp", _read_fps("data/benchmark/unseen_ood_v60.jsonl"), True),
+            ("unseen_60_fp", _read_fps("data/benchmark/adversarial_generalization_unseen_60.jsonl"), True),
+        ]
+        premise_by_group: dict[str, dict[str, Any]] = {}
+        fp_tp = fp_tot = val_tn = val_tot = 0
+        for gname, items, expect_reject in eval_fp_groups:
+            ghits = 0
+            for q_txt, prof_txt in items:
+                vr = verifier.verify(q_txt, plant_profile=prof_txt, use_cache=False)
+                premise_lats.append(float(vr.latency_ms))
+                ok = (vr.is_false_premise == expect_reject)
+                if ok:
+                    ghits += 1
+                if expect_reject:
+                    fp_tot += 1
+                    if vr.is_false_premise:
+                        fp_tp += 1
+                else:
+                    val_tot += 1
+                    if not vr.is_false_premise:
+                        val_tn += 1
+                premise_results.append({
+                    "group": gname,
+                    "query": q_txt,
+                    "expect_reject": expect_reject,
+                    "verdict": vr.verdict,
+                    "is_false_premise": vr.is_false_premise,
+                    "ok": ok,
+                    "reason": vr.reason,
+                    "latency_ms": round(float(vr.latency_ms), 1),
+                })
+            premise_by_group[gname] = {
+                "hits": ghits,
+                "total": len(items),
+                "rate": round(ghits / len(items), 4) if items else 0.0,
+            }
+
         report = {
             "gguf": str(gguf_path),
             "family": backend.family,
@@ -230,8 +321,19 @@ def main() -> int:
                 "latency_p50_ms": _pct(polish_lats, 0.5),
                 "latency_p95_ms": _pct(polish_lats, 0.95),
             },
+            "premise_verifier_summary": {
+                "false_premise_trr": round(fp_tp / fp_tot, 4) if fp_tot else 0.0,
+                "false_premise_hits": f"{fp_tp}/{fp_tot}",
+                "valid_allow_rate": round(val_tn / val_tot, 4) if val_tot else 0.0,
+                "valid_frr": round(1.0 - (val_tn / val_tot), 4) if val_tot else 0.0,
+                "valid_hits": f"{val_tn}/{val_tot}",
+                "by_group": premise_by_group,
+                "latency_p50_ms": _pct(premise_lats, 0.5),
+                "latency_p95_ms": _pct(premise_lats, 0.95),
+            },
             "planner_results": planner_results,
             "polish_results": polish_results,
+            "premise_results": premise_results,
         }
         out_p = Path(args.out)
         out_p.parent.mkdir(parents=True, exist_ok=True)
@@ -240,6 +342,7 @@ def main() -> int:
             "out": str(out_p),
             "planner_summary": report["planner_summary"],
             "polish_summary": report["polish_summary"],
+            "premise_verifier_summary": report["premise_verifier_summary"],
         }, ensure_ascii=False, indent=2))
         return 0
     finally:

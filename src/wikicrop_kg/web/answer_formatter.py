@@ -490,7 +490,21 @@ def _collect_foreign_plant_surfaces(
     for u in text_units:
         pt = str(u.get("page_title") or u.get("trang_nguon") or "").strip()
         ptn = norm_vi_key(pt)
-        if ptn and not ptn.startswith("kỹ thuật") and not ptn.startswith("danh sách"):
+        if not ptn:
+            continue
+        if ptn.startswith("danh sách"):
+            continue
+        ptn_clean = re.sub(
+            r"^(?:kỹ\s+thuật\s+(?:trồng\s+và\s+chăm\s+sóc|trồng|canh\s+tác|chăm\s+sóc)\s+(?:cây\s+|giống\s+)?|"
+            r"giống\s+|cây\s+|bài\s+viết\s+)",
+            "",
+            ptn,
+        ).strip()
+        if ptn_clean and not ptn_clean.startswith("kỹ thuật"):
+            if slugify_vi(ptn_clean) in scope["allowed_crop_slugs"]:
+                continue
+            _maybe_add(ptn_clean)
+        elif not ptn.startswith("kỹ thuật"):
             _maybe_add(pt)
     return foreign
 
