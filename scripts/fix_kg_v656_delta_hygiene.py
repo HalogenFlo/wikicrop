@@ -86,6 +86,74 @@ def _merge_variety_full(sess, src_vk: str, tgt_vk: str, add_alias: str) -> bool:
     return True
 
 
+def _merge_concept_full(
+    sess, label: str, key_prop: str, src_key: str, tgt_key: str, add_alias: str
+) -> bool:
+    exists = sess.run(
+        f"""
+        OPTIONAL MATCH (z:{label} {{{key_prop}: $src}})
+        OPTIONAL MATCH (t:{label} {{{key_prop}: $tgt}})
+        RETURN count(z) AS zc, count(t) AS tc
+        """,
+        src=src_key,
+        tgt=tgt_key,
+    ).single()
+    if not (exists and exists["zc"] == 1 and exists["tc"] == 1):
+        return False
+
+    in_edges = sess.run(
+        f"""
+        MATCH (s)-[r]->(z:{label} {{{key_prop}: $src}})
+        WHERE coalesce(s.{key_prop}, '') <> $tgt
+        RETURN elementId(s) AS sid, type(r) AS rtype, properties(r) AS props
+        """,
+        src=src_key,
+        tgt=tgt_key,
+    ).data()
+    out_edges = sess.run(
+        f"""
+        MATCH (z:{label} {{{key_prop}: $src}})-[r]->(d)
+        WHERE coalesce(d.{key_prop}, '') <> $tgt
+        RETURN elementId(d) AS did, type(r) AS rtype, properties(r) AS props
+        """,
+        src=src_key,
+        tgt=tgt_key,
+    ).data()
+
+    for e in in_edges:
+        _copy_edge(
+            sess,
+            "(s) WHERE elementId(s) = $sid",
+            f"(d:{label} {{{key_prop}: $tgt}})",
+            str(e["rtype"]),
+            {"sid": e["sid"], "tgt": tgt_key},
+            e["props"] or {},
+        )
+    for e in out_edges:
+        _copy_edge(
+            sess,
+            f"(s:{label} {{{key_prop}: $tgt}})",
+            "(d) WHERE elementId(d) = $did",
+            str(e["rtype"]),
+            {"tgt": tgt_key, "did": e["did"]},
+            e["props"] or {},
+        )
+
+    sess.run(
+        f"""
+        MATCH (t:{label} {{{key_prop}: $tgt}})
+        SET t.aliases = reduce(acc = [], x IN (coalesce(t.aliases, []) + [$alias]) |
+            CASE WHEN x IN acc THEN acc ELSE acc + x END),
+            t.cach_goi = reduce(acc = [], x IN (coalesce(t.cach_goi, []) + [$alias]) |
+            CASE WHEN x IN acc THEN acc ELSE acc + x END)
+        """,
+        tgt=tgt_key,
+        alias=add_alias,
+    )
+    sess.run(f"MATCH (z:{label} {{{key_prop}: $src}}) DETACH DELETE z", src=src_key)
+    return True
+
+
 def _resolve_l18_homonym(sess) -> dict[str, int]:
     """Tách bạch đồng âm `giongcay:l18`: cạnh họ Lạc -> `lac_l18`, cạnh họ Bông -> `bong_vai_l18`."""
     chk = sess.run(
@@ -329,26 +397,61 @@ def main() -> None:
             )
             print(f"6d. Deleted bad Dừa->Bromeliaceae/Ananas links: {del_dua_brom['deleted']}, ensured Dừa->Arecaceae, Khóm->Ananas, DONA aliases")
 
+            # 6e. Gộp nút tác giả trùng (Viện Lúa ĐBSCL, Viện Lúa ĐBCL -> Viện Lúa Đồng Bằng Sông Cửu Long)
+            # và bỏ alias 'Monthong' khỏi giongcay:dona để tách bạch DONA vs Monthong Thái khi so sánh
+            m_dbscl = _merge_concept_full(
+                sess,
+                "TacGiaDonVi",
+                "concept_key",
+                "tacgiadonvi:vien_lua_dbscl",
+                "tacgiadonvi:vien_lua_dong_bang_song_cuu_long",
+                "Viện Lúa ĐBSCL",
+            )
+            m_dbcl = _merge_concept_full(
+                sess,
+                "TacGiaDonVi",
+                "concept_key",
+                "tacgiadonvi:vien_lua_dbcl",
+                "tacgiadonvi:vien_lua_dong_bang_song_cuu_long",
+                "Viện Lúa ĐBCL",
+            )
+            sess.run(
+                """
+                MATCH (v:GiongCay {variety_key: 'giongcay:dona'})
+                SET v.aliases = [x IN coalesce(v.aliases, []) WHERE toLower(x) <> 'monthong'],
+                    v.cach_goi = [x IN coalesce(v.cach_goi, []) WHERE toLower(x) <> 'monthong']
+                """
+            )
+            print(f"6e. Merged Vien Lua ĐBSCL={m_dbscl}, ĐBCL={m_dbcl}; cleaned 'Monthong' alias from DONA")
+
             # 7. Xác minh toàn vẹn
             ver = sess.run(
                 """
-                WITH count { (n) } AS total_nodes, count { ()-[r]->() } AS total_edges
+                WITH count { (n) } AS total_nodes, count { ()-[r]->() } AS total_edges,
+                     count { (:TaiLieuNguon) } AS pages, count { (:DoanVanBan) } AS text_units,
+                     count { (:CayTrong) } AS crops, count { (:GiongCay) } AS varieties,
+                     count { (:DuKienNongHoc) } AS facts, count { (:CongDong) } AS communities
                 OPTIONAL MATCH (o) WHERE NOT (o)--()
-                WITH total_nodes, total_edges, count(o) AS orphans
+                WITH total_nodes, total_edges, pages, text_units, crops, varieties, facts, communities, count(o) AS orphans
                 OPTIONAL MATCH (ur:DoanVanBan)
                   WHERE ur.chunk_kind = 'reference_section' AND NOT coalesce(ur.is_reference_section, false)
-                WITH total_nodes, total_edges, orphans, count(ur) AS unflagged_refs
+                WITH total_nodes, total_edges, pages, text_units, crops, varieties, facts, communities, orphans, count(ur) AS unflagged_refs
                 OPTIONAL MATCH (dup:GiongCay)
                   WHERE dup.variety_key IN ['giongcay:l18', 'giongcay:chanee', 'giongcay:monthong']
-                WITH total_nodes, total_edges, orphans, unflagged_refs, count(dup) AS dup_left
+                WITH total_nodes, total_edges, pages, text_units, crops, varieties, facts, communities, orphans, unflagged_refs, count(dup) AS dup_left
                 OPTIONAL MATCH (bt:PhanLoaiSinhHoc)
                   WHERE bt.rank = 'ho' AND any(a IN coalesce(bt.aliases, []) WHERE toLower(a) STARTS WITH 'bộ ')
-                WITH total_nodes, total_edges, orphans, unflagged_refs, dup_left, count(bt) AS bad_rank_ho
+                WITH total_nodes, total_edges, pages, text_units, crops, varieties, facts, communities, orphans, unflagged_refs, dup_left, count(bt) AS bad_rank_ho
                 OPTIONAL MATCH (:CayTrong {crop_key: 'caytrong:day'})-[dc:BAO_GOM]->(:GiongCay {variety_key: 'giongcay:chuoi_su'})
-                WITH total_nodes, total_edges, orphans, unflagged_refs, dup_left, bad_rank_ho, count(dc) AS day_chuoi_cnt
+                WITH total_nodes, total_edges, pages, text_units, crops, varieties, facts, communities, orphans, unflagged_refs, dup_left, bad_rank_ho, count(dc) AS day_chuoi_cnt
                 OPTIONAL MATCH (:CayTrong {crop_key: 'caytrong:dua'})-[db:THUOC_PHAN_LOAI]->(bt2:PhanLoaiSinhHoc)
                   WHERE bt2.taxon_key IN ['phanloaisinhhoc:bromeliaceae', 'phanloaisinhhoc:ananas_comosus']
-                RETURN total_nodes, total_edges, orphans, unflagged_refs, dup_left, bad_rank_ho, day_chuoi_cnt, count(db) AS dua_brom_cnt
+                WITH total_nodes, total_edges, pages, text_units, crops, varieties, facts, communities, orphans, unflagged_refs, dup_left, bad_rank_ho, day_chuoi_cnt, count(db) AS dua_brom_cnt
+                OPTIONAL MATCH (va:TacGiaDonVi)
+                  WHERE va.concept_key IN ['tacgiadonvi:vien_lua_dbscl', 'tacgiadonvi:vien_lua_dbcl']
+                RETURN total_nodes, total_edges, pages, text_units, crops, varieties, facts, communities,
+                       orphans, unflagged_refs, dup_left, bad_rank_ho, day_chuoi_cnt, dua_brom_cnt,
+                       count(va) AS vien_lua_dup_cnt
                 """
             ).single()
             lac_parents = sess.run(
@@ -405,7 +508,11 @@ def main() -> None:
                 "MATCH (v:GiongCay {variety_key: 'giongcay:dona'}) RETURN coalesce(v.aliases, []) AS aliases"
             ).single()
             dona_aliases = list(dona_row["aliases"]) if dona_row else []
+            vl_deg_row = sess.run(
+                "MATCH (x)-[:DUOC_CHON_TAO_BOI]->(a:TacGiaDonVi {concept_key: 'tacgiadonvi:vien_lua_dong_bang_song_cuu_long'}) RETURN count(DISTINCT x) AS deg"
+            ).single()
             summary["dona_aliases"] = dona_aliases
+            summary["vien_lua_deg"] = int(vl_deg_row["deg"] or 0) if vl_deg_row else 0
             print("7. VERIFY:", summary)
 
             assert summary["orphans"] == 0, f"Orphan nodes found: {summary['orphans']}"
@@ -414,7 +521,9 @@ def main() -> None:
             assert summary["bad_rank_ho"] == 0, f"Bad rank ho found: {summary['bad_rank_ho']}"
             assert summary["day_chuoi_cnt"] == 0, f"Invalid day->chuoi_su BAO_GOM left: {summary['day_chuoi_cnt']}"
             assert summary["dua_brom_cnt"] == 0, f"Invalid dua->bromeliaceae/ananas left: {summary['dua_brom_cnt']}"
+            assert summary["vien_lua_dup_cnt"] == 0, f"Duplicate Vien Lua authors left: {summary['vien_lua_dup_cnt']}"
             assert "Sầu riêng DONA" in dona_aliases, f"Missing 'Sầu riêng DONA' alias: {dona_aliases}"
+            assert not any(a.lower() == "monthong" for a in dona_aliases), f"Stale 'Monthong' alias left on DONA: {dona_aliases}"
             assert not any(
                 x["pk"] in {"giongcay:l18", "giongcay:bong_vai_l18"} for x in lac_parents
             ), f"Cross-crop peanut parent found: {lac_parents}"
