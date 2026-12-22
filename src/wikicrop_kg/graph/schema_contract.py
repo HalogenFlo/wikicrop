@@ -25,10 +25,17 @@ ALLOWED_DOMAIN_REL_SIGNATURES: frozenset[tuple[str, str, str]] = frozenset(
         ("BAO_GOM", "PhanLoaiSinhHoc", "GiongCay"),
         ("BAO_GOM", "BoPhanCay", "BoPhanCay"),
         ("BAO_GOM", "DiaDanh", "DiaDanh"),
+        ("BAO_GOM", "DieuKienMoiTruong", "DieuKienMoiTruong"),
         ("BAO_GOM", "GiaiDoanSinhTruong", "GiaiDoanSinhTruong"),
         ("BAO_GOM", "HoatChatDuongChat", "HoatChatDuongChat"),
         ("BAO_GOM", "SauBenh", "SauBenh"),
         ("BAO_GOM", "TacGiaDonVi", "TacGiaDonVi"),
+        ("CO_BO_PHAN", "CayTrong", "BoPhanCay"),
+        ("CO_BO_PHAN", "GiongCay", "BoPhanCay"),
+        ("CO_BO_PHAN", "NhomCay", "BoPhanCay"),
+        ("CO_BO_PHAN", "PhanNhomGiong", "BoPhanCay"),
+        ("DAC_TRI_CHO", "SanPhamVatTu", "SauBenh"),
+        ("DAC_TRI_CHO", "HoatChatDuongChat", "SauBenh"),
         ("THUOC_PHAN_LOAI", "CayTrong", "PhanLoaiSinhHoc"),
         ("THUOC_PHAN_LOAI", "GiongCay", "PhanLoaiSinhHoc"),
         ("THUOC_PHAN_LOAI", "NhomCay", "PhanLoaiSinhHoc"),
@@ -51,6 +58,9 @@ ALLOWED_DOMAIN_REL_SIGNATURES: frozenset[tuple[str, str, str]] = frozenset(
         ("CUNG_CAP_DUONG_CHAT", "HoatChatDuongChat", "HoatChatDuongChat"),
         ("CUNG_CAP_DUONG_CHAT", "CayTrong", "HoatChatDuongChat"),
         ("CUNG_CAP_DUONG_CHAT", "GiongCay", "HoatChatDuongChat"),
+        ("CUNG_CAP_DUONG_CHAT", "PhanNhomGiong", "HoatChatDuongChat"),
+        ("CUNG_CAP_DUONG_CHAT", "BoPhanCay", "HoatChatDuongChat"),
+        ("CO_NGUON_GOC_TU", "HoatChatDuongChat", "HoatChatDuongChat"),
         ("TRUC_THUOC", "TacGiaDonVi", "TacGiaDonVi"),
         ("TRUC_THUOC", "DiaDanh", "DiaDanh"),
         ("KE_NHIEM", "GiongCay", "GiongCay"),
@@ -59,6 +69,7 @@ ALLOWED_DOMAIN_REL_SIGNATURES: frozenset[tuple[str, str, str]] = frozenset(
         ("LAM_GOC_GHEP_CHO", "CayTrong", "GiongCay"),
         ("LAM_GOC_GHEP_CHO", "GiongCay", "CayTrong"),
         ("LAM_GOC_GHEP_CHO", "GiongCay", "GiongCay"),
+        ("LAM_GOC_GHEP_CHO", "GiongCay", "PhanNhomGiong"),
         ("HO_TRO_CHAN_GIO", "CayTrong", "CayTrong"),
         ("HO_TRO_CHAN_GIO", "GiongCay", "CayTrong"),
         ("HO_TRO_CHAN_GIO", "CayTrong", "GiongCay"),
@@ -71,14 +82,15 @@ ALLOWED_DOMAIN_REL_SIGNATURES: frozenset[tuple[str, str, str]] = frozenset(
     | {("CO_TAI_NGUYEN_GEN", s, "TaiNguyenGen") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc")}
     | {("CO_TAI_NGUYEN_GEN", "CayTrong", "PhanLoaiSinhHoc")}
     | {("DUNG_DE", s, "CongDungSanPham") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc", "BoPhanCay", "HoatChatDuongChat", "SanPhamVatTu")}
-    | {("KHANG", s, "SauBenh") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc")}
+    | {("KHANG", s, "SauBenh") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc", "TaiNguyenGen")}
+    | {("SU_DUNG_VAT_TU", s, d) for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong") for d in ("SanPhamVatTu", "HoatChatDuongChat")}
     | {("NHIEM", s, "SauBenh") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc")}
     | {("CHONG_CHIU", s, "SauBenh") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc")}
     | {("BI_HAI_BOI", s, "SauBenh") for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong", "PhanLoaiSinhHoc")}
     | {("THICH_HOP_VOI", s, "DieuKienMoiTruong") for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong", "PhanLoaiSinhHoc", "SauBenh")}
     | {("THICH_HOP_VOI", "SauBenh", "GiaiDoanSinhTruong")}
     | {("CHIU_DUOC", s, "DieuKienMoiTruong") for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong")}
-    | {("NHAY_CAM_VOI", s, "DieuKienMoiTruong") for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong")}
+    | {("NHAY_CAM_VOI", s, "DieuKienMoiTruong") for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong", "SauBenh")}
     | {("CO_NGUON_GOC_TU", s, d) for s in _CROP_SUBJ for d in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc", "TaiNguyenGen")}
     | {("CO_NGUON_GOC_TU", "SauBenh", d) for d in ("SauBenh", "PhanLoaiSinhHoc")}
     | {("TIEN_HOA_TU", s, d) for s in _CROP_SUBJ for d in _CROP_SUBJ}
@@ -86,7 +98,8 @@ ALLOWED_DOMAIN_REL_SIGNATURES: frozenset[tuple[str, str, str]] = frozenset(
     | {("CHON_LOC_TU", s, d) for s in ("GiongCay", "CayTrong") for d in ("GiongCay", "CayTrong", "PhanNhomGiong", "TaiNguyenGen")}
     | {("LUAN_CANH_VOI", s, d) for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong") for d in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong")}
     | {("XEN_CANH_VOI", s, d) for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong") for d in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong")}
-    | {("DOI_CHUNG_VOI", s, d) for s in ("GiongCay", "CayTrong") for d in ("GiongCay", "CayTrong")}
+    | {("DOI_CHUNG_VOI", s, d) for s in ("GiongCay", "CayTrong", "PhanNhomGiong") for d in ("GiongCay", "CayTrong", "PhanNhomGiong")}
+    | {("DOI_CHUNG_VOI", "PhanLoaiSinhHoc", "PhanLoaiSinhHoc")}
     | {("CO_GIAI_DOAN", s, "GiaiDoanSinhTruong") for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong")}
     | {("LIEN_QUAN_DEN", "HoatChatDuongChat", "HoatChatDuongChat")}
 )

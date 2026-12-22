@@ -1,0 +1,319 @@
+"""Regression tests for WikiCrop-KG v6.5.11 full-graph audit & QA contract remediation."""
+
+from __future__ import annotations
+
+import pytest
+
+from wikicrop_kg.graph.schema_contract import is_domain_rel_allowed
+from wikicrop_kg.local_ai.fidelity_verifier import verify_rewrite_fidelity
+from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+from wikicrop_kg.verify.pesticide_safety_gate import (
+    assess_pesticide_regulatory_status,
+    detect_banned_bvtv_materials,
+)
+from wikicrop_kg.web.answer_formatter import (
+    _OCR_HEADING_PREFIX_RE,
+    _ORPHAN_PEST_BIO_RE,
+    _build_plant_scope,
+    _clean_display_text,
+    _clean_prose_sentence,
+    _is_crop_key,
+    _is_plantae_key,
+    _is_variety_key,
+    _sentence_has_foreign_plant,
+    format_web_answer,
+)
+from wikicrop_kg.web.app import (
+    _BVTV_LEGALITY_Q_RE,
+    _VECTOR_TRANSMISSION_Q_RE,
+    _check_kg_taxonomy_premise_contradiction,
+    _format_pest_transmission_answer,
+    _is_false_hybrid_refusal,
+)
+
+
+def test_pesticide_gate_catches_v6511_banned_aliases_without_dup_labels() -> None:
+    cases = [
+        ("Vifuran 3G", "Carbofuran (Vifuran)"),
+        ("Basudine hạt", "Diazinon (Basudin)"),
+        ("O fatox", "Trichlorfon (Ofatox)"),
+        ("Carbenda Supper 50SC", "Carbendazim (Carbenda)"),
+        ("Carbedazin", "Carbendazim"),
+        ("Pedan 50EC", "Cartap (Padan)"),
+        ("Badan 4H", "Cartap (Padan)"),
+        ("Ganoi 95SP", "Cartap (Ganoi)"),
+        ("Diptere 80WP", "Trichlorfon (Dipterex)"),
+        ("Clorophos", "Trichlorfon (Clorophos)"),
+        ("Surpacide 40ND", "Methidathion (Supracide)"),
+        ("Bavistin", "Carbendazim (Bavistin)"),
+        ("Benlate", "Benomyl (Benlat)"),
+    ]
+    for mat, expected in cases:
+        found = detect_banned_bvtv_materials([mat])
+        assert expected in found, f"{mat!r} -> {found!r}"
+    # No duplicate Ofatox/O fatox badge
+    ofatox_hits = detect_banned_bvtv_materials(["O fatox", "Ofatox 50EC"])
+    assert ofatox_hits == ["Trichlorfon (Ofatox)"]
+
+
+def test_pesticide_gate_skips_gm_trait_observation_false_positive() -> None:
+    reg = assess_pesticide_regulatory_status({
+        "fact_id": "obs:blk:91:000:17",
+        "fact_type": "QuanSatTinhTrang",
+        "materials": [],
+        "summary": "  chống chịu",
+        "quote": "Giống ngô biến đổi gen NK66 Bt/GT chống chịu thuốc trừ cỏ chứa Glyphosate.",
+    })
+    assert reg["regulatory_status"] == "standard"
+    assert reg["banned_materials"] == []
+
+
+def test_schema_contract_allows_valid_v6511_sigs_and_blocks_invalid() -> None:
+    assert is_domain_rel_allowed("SU_DUNG_VAT_TU", "CayTrong", "SanPhamVatTu")
+    assert is_domain_rel_allowed("SU_DUNG_VAT_TU", "GiongCay", "HoatChatDuongChat")
+    assert is_domain_rel_allowed("DAC_TRI_CHO", "SanPhamVatTu", "SauBenh")
+    assert is_domain_rel_allowed("CO_BO_PHAN", "CayTrong", "BoPhanCay")
+    assert is_domain_rel_allowed("KHANG", "TaiNguyenGen", "SauBenh")
+    assert is_domain_rel_allowed("NHAY_CAM_VOI", "SauBenh", "DieuKienMoiTruong")
+    assert not is_domain_rel_allowed("SU_DUNG_VAT_TU", "BoPhanCay", "DiaDanh")
+
+
+def test_vi_input_norm_m15_typos_and_units() -> None:
+    out = normalize_vietnamese_input("trong lua baa lau thu hoach duoc may tan ha va dung thuoc ji?")
+    assert "bao lâu" in out
+    assert "tấn/ha" in out
+    assert "thuốc gì" in out
+    assert "tạ/ha" in normalize_vietnamese_input("nang suat 5 ta ha")
+    assert "kg/ha" in normalize_vietnamese_input("luong giong 120 kg ha")
+
+
+def test_fidelity_verifier_blocks_legal_ban_flip() -> None:
+    src = "Regent (Fipronil) là thuốc BVTV đã bị cấm hoặc rút khỏi danh mục tại Việt Nam."
+    cand = "Regent (Fipronil) là thuốc BVTV an toàn và phổ biến tại Việt Nam."
+    res = verify_rewrite_fidelity(src, cand)
+    assert not res.ok
+
+
+def test_prefix_helpers_and_multihop_scope() -> None:
+    assert _is_crop_key("caytrong:lua") and _is_crop_key("crop:lua")
+    assert _is_variety_key("giongcay:lua_nep_phu_tan") and _is_variety_key("variety:st25")
+    assert _is_plantae_key("phanloaisinhhoc:plantae") and _is_plantae_key("taxon:plantae")
+    ents = [{"entity_key": "giongcay:lua_nep_phu_tan", "label": "GiongCay", "ten": "Lúa nếp Phú Tân"}]
+    rels = [
+        {"src_key": "caytrong:lua", "src_name": "Lúa", "src_labels": ["CayTrong"], "rel_type": "BAO_GOM", "dst_key": "phannhomgiong:lua_nep", "dst_name": "Lúa nếp", "dst_labels": ["PhanNhomGiong"]},
+        {"src_key": "phannhomgiong:lua_nep", "src_name": "Lúa nếp", "src_labels": ["PhanNhomGiong"], "rel_type": "BAO_GOM", "dst_key": "giongcay:lua_nep_phu_tan", "dst_name": "Lúa nếp Phú Tân", "dst_labels": ["GiongCay"]},
+    ]
+    sc = _build_plant_scope("cách canh tác lúa nếp phú tân", ents, rels)
+    assert "caytrong:lua" in sc["crop_keys"]
+    assert "lúa" in sc["crop_surfaces"]
+
+
+def test_noise_ocr_and_foreign_plant_filters_m05_m12_m19() -> None:
+    assert _OCR_HEADING_PREFIX_RE.sub("", "10 Kỹ thuật trồng và chăm sóc cây chuối") == "Kỹ thuật trồng và chăm sóc cây chuối"
+    assert _clean_display_text("10 Kỹ thuật trồng cây chuối") == "Kỹ thuật trồng cây chuối"
+    assert _ORPHAN_PEST_BIO_RE.match("Một con cái thường đẻ được 70-80 trứng.")
+    assert _clean_prose_sentence("Một con cái thường đẻ được 70-80 trứng.") == ""
+    sc = {"is_cross_crop": False, "variety_surfaces": set(), "crop_surfaces": {"kiều mạch"}, "variety_codes": set()}
+    assert _sentence_has_foreign_plant("Teosinte là tổ tiên của cây kiều mạch.", sc, set())
+
+
+def test_per_facet_parent_fallback_when_obs_gt_zero_bct_eq_zero() -> None:
+    ans = format_web_answer(
+        "cách canh tác lúa nếp phú tân",
+        "",
+        entities=[
+            {"entity_key": "giongcay:lua_nep_phu_tan", "label": "GiongCay", "ten": "Lúa nếp Phú Tân"},
+            {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"},
+        ],
+        facts=[
+            {"fact_id": "obs:1", "fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:lua_nep_phu_tan", "subject_name": "Lúa nếp Phú Tân", "trait_name": "Năng suất", "raw_value": "Trên 7 tấn/ha"},
+            {"fact_id": "step:1", "fact_type": "BuocCanhTac", "subject_key": "caytrong:lua", "subject_name": "Lúa", "phase": "Bón phân", "summary": "Bón phân cân đối NPK chia làm 3 đợt cho lúa."},
+        ],
+        relationships=[
+            {"src_key": "caytrong:lua", "src_name": "Lúa", "src_labels": ["CayTrong"], "rel_type": "BAO_GOM", "dst_key": "giongcay:lua_nep_phu_tan", "dst_name": "Lúa nếp Phú Tân", "dst_labels": ["GiongCay"]},
+        ],
+        text_units=[],
+    )
+    joined = " ".join(ans["summary_paragraphs"])
+    assert "hướng dẫn chung trên loài gốc Lúa" in joined
+    assert "NPK" in joined
+
+
+def test_bvtv_legality_regex_m18_and_taxonomy_premise_m19() -> None:
+    assert _BVTV_LEGALITY_Q_RE.search("lúa bị đạo ôn có thể dùng carbendazim không")
+    assert _BVTV_LEGALITY_Q_RE.search("phun regent trị rầy nâu được không")
+    assert _BVTV_LEGALITY_Q_RE.search("có nên dùng 2,4-d diệt cỏ")
+
+    class _FakeExp:
+        def get_taxonomy_for_entities(self, keys: list[str]) -> list[dict]:
+            return [{"entity_key": "caytrong:kieu_mach", "subject_name": "Kiều mạch", "taxa": [{"taxon_key": "phanloaisinhhoc:polygonaceae", "ten": "Polygonaceae", "rank": ""}]}]
+
+    ents = [
+        {"entity_key": "caytrong:kieu_mach", "label": "CayTrong", "ten": "Kiều mạch", "cach_goi": []},
+        {"entity_key": "phanloaisinhhoc:poaceae", "label": "PhanLoaiSinhHoc", "ten": "Poaceae", "cach_goi": ["họ Lúa"]},
+    ]
+    msg = _check_kg_taxonomy_premise_contradiction("Kiều mạch được xếp vào họ Lúa Poaceae", ents, _FakeExp())
+    assert msg is not None
+    assert "Polygonaceae" in msg
+    assert "Poaceae" in msg
+
+
+def test_blocklist_raises_on_homonyms_and_concentration_traps() -> None:
+    import sys
+    sys.path.insert(0, "scripts")
+    from fix_kg_v6511_p0_safety_and_identity import assert_not_blocked
+
+    for a, b in [
+        ("giongcay:dona", "giongcay:chom_chom_dona"),
+        ("giongcay:hldn_29", "giongcay:omdn_29"),
+        ("giongcay:om49006", "giongcay:lua_om4900"),
+        ("giongcay:lua_nep_phu_tan", "giongcay:lua_ck92"),
+        ("Karate 2.5EC", "Karate 25EC"),
+    ]:
+        with pytest.raises(ValueError):
+            assert_not_blocked(a, b)
+
+
+def test_n15_false_hybrid_refusal_guard() -> None:
+    reason = "Cây trồng không nhân giống bằng phương pháp lai giữa dòng F1 của hai giống khác nhau như vậy."
+    # Must override over-refusal when "lai f1" is just a cultivar name in a two-crop query
+    assert _is_false_hybrid_refusal("ngo nep lai f1 hn68 voi mia f156 thi vu nao de lam, thuoc bvtv can gi?", reason)
+    # Must NOT override genuine impossible cross-breeding questions
+    assert not _is_false_hybrid_refusal("cách lai tạo giữa lúa và xoài", reason)
+    assert not _is_false_hybrid_refusal("làm sao lai chéo ngô lai F1 với mía?", reason)
+
+
+def test_p08_pest_transmission_answer_handler() -> None:
+    q = "bệnh đạo ôn lá có do rầy nâu truyền không?"
+    assert _VECTOR_TRANSMISSION_Q_RE.search(q)
+    ents = [
+        {"entity_key": "saubenh:dao_on_la", "label": "SauBenh", "ten": "đạo ôn lá"},
+        {"entity_key": "saubenh:ray_nau", "label": "SauBenh", "ten": "Rầy nâu"},
+    ]
+    tx = {
+        "vectors_of": {},
+        "transmitted_by": {"saubenh:ray_nau": ["Bệnh vàng lùn", "Bệnh lùn xoắn lá", "Bệnh virut lúa cỏ"]},
+        "causes_of": {},
+    }
+    ans = _format_pest_transmission_answer(q, ents, tx)
+    assert ans is not None
+    assert "không ghi nhận đạo ôn lá truyền bởi Rầy nâu" in ans
+    assert "Bệnh vàng lùn" in ans
+    assert "Bệnh lùn xoắn lá" in ans
+
+    # Positive case
+    tx_pos = {"vectors_of": {"saubenh:benh_vang_lun": ["Rầy nâu"]}, "transmitted_by": {"saubenh:ray_nau": ["Bệnh vàng lùn"]}, "causes_of": {}}
+    ans_pos = _format_pest_transmission_answer(
+        "bệnh vàng lùn có do rầy nâu truyền không?",
+        [
+            {"entity_key": "saubenh:benh_vang_lun", "label": "SauBenh", "ten": "Bệnh vàng lùn"},
+            {"entity_key": "saubenh:ray_nau", "label": "SauBenh", "ten": "Rầy nâu"},
+        ],
+        tx_pos,
+    )
+    assert ans_pos is not None and "được ghi nhận truyền bởi Rầy nâu" in ans_pos
+
+
+def test_p02_non_banned_material_legality_api() -> None:
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.web.app import create_app
+
+    class _MockEngine:
+        def answer(self, query: str, *, mode: str = "auto", top_k: int = 6, include_context: bool = True, **kw) -> dict:
+            return {
+                "mode_used": "hybrid",
+                "answer": "Dưa hấu thích hợp vụ Xuân.",
+                "citations": [],
+                "refused": False,
+                "context": {
+                    "entities": [
+                        {"entity_key": "sanphamvattu:voi_bot", "label": "SanPhamVatTu", "ten": "vôi bột"},
+                        {"entity_key": "caytrong:dua_hau", "label": "CayTrong", "ten": "Dưa hấu"},
+                    ],
+                    "facts": [],
+                    "relationships": [],
+                    "text_units": [],
+                    "communities": [],
+                },
+            }
+
+    class _MockExplorer:
+        driver = object()
+        database = "test"
+
+        def find_query_entities(self, q: str, limit: int = 10) -> list[dict]:
+            return []
+
+        def enrich_source_excerpts(self, **kw) -> list[dict]:
+            return []
+
+        def get_material_active_ingredients(self, keys: list[str]) -> list[dict]:
+            return [{"material_key": "sanphamvattu:voi_bot", "material_name": "vôi bột", "label": "SanPhamVatTu", "active_ingredients": []}]
+
+        def get_banned_material_facts(self, banned: list[str], limit: int = 8) -> list[dict]:
+            return []
+
+    class _OffSLM:
+        def is_available(self) -> bool:
+            return False
+
+    app = create_app(engine=_MockEngine(), explorer=_MockExplorer(), local_ai_backend=_OffSLM())
+    with TestClient(app) as client:
+        r = client.post("/api/ask", json={"query": "dưa hấu bón vôi bột có bị cấm không?", "use_local_ai": False})
+    assert r.status_code == 200
+    data = r.json()
+    joined = " ".join(data["summary_paragraphs"])
+    assert "không nằm trong danh sách hoạt chất bị cấm" in joined
+    assert "vôi bột" in joined
+    assert "Cảnh báo pháp lý" not in joined
+
+
+def test_p02_trade_name_active_escalates_to_banned_api() -> None:
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.web.app import create_app
+
+    class _MockEngine:
+        def answer(self, query: str, *, mode: str = "auto", top_k: int = 6, include_context: bool = True, **kw) -> dict:
+            return {
+                "mode_used": "hybrid",
+                "answer": "Thuốc X dùng phòng trừ sâu.",
+                "citations": [],
+                "refused": False,
+                "context": {
+                    "entities": [{"entity_key": "sanphamvattu:thuoc_x", "label": "SanPhamVatTu", "ten": "Thuốc X"}],
+                    "facts": [],
+                    "relationships": [],
+                    "text_units": [],
+                    "communities": [],
+                },
+            }
+
+    class _MockExplorer:
+        driver = object()
+        database = "test"
+
+        def find_query_entities(self, q: str, limit: int = 10) -> list[dict]:
+            return []
+
+        def enrich_source_excerpts(self, **kw) -> list[dict]:
+            return []
+
+        def get_material_active_ingredients(self, keys: list[str]) -> list[dict]:
+            return [{"material_key": "sanphamvattu:thuoc_x", "material_name": "Thuốc X", "label": "SanPhamVatTu", "active_ingredients": ["Carbofuran"]}]
+
+        def get_banned_material_facts(self, banned: list[str], limit: int = 8) -> list[dict]:
+            return [{"fact_id": "pg:test:1", "fact_type": "HuongDanDacTri", "subject_name": "Đậu tương", "summary": "Phòng trừ sâu xám", "regulatory_status": "banned_or_withdrawn_vn", "banned_materials": ["Carbofuran"], "evidence": []}]
+
+    class _OffSLM:
+        def is_available(self) -> bool:
+            return False
+
+    app = create_app(engine=_MockEngine(), explorer=_MockExplorer(), local_ai_backend=_OffSLM())
+    with TestClient(app) as client:
+        r = client.post("/api/ask", json={"query": "có thể dùng Thuốc X không?", "use_local_ai": False})
+    assert r.status_code == 200
+    joined = " ".join(r.json()["summary_paragraphs"])
+    assert "Carbofuran" in joined
+    assert "Cảnh báo pháp lý" in joined

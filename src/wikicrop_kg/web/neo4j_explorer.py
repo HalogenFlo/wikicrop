@@ -365,7 +365,7 @@ class Neo4jExplorer:
                         SEARCH n IN (FULLTEXT INDEX wikicrop_vietnamese_ft FOR $search_text LIMIT $limit)
                         SCORE AS score
                         WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
-                          AND coalesce(n.taxon_key, '') <> 'taxon:plantae'
+                          AND NOT coalesce(n.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                         RETURN labels(n) AS nhan,
                                coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
                                n.ten AS ten_chinh,
@@ -391,7 +391,7 @@ class Neo4jExplorer:
                         """
                         MATCH (n)
                         WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
-                          AND coalesce(n.taxon_key, '') <> 'taxon:plantae'
+                          AND NOT coalesce(n.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                           AND (
                             toLower(coalesce(n.ten, '')) CONTAINS toLower($q)
                             OR any(a IN coalesce(n.cach_goi, []) WHERE toLower(a) CONTAINS toLower($q))
@@ -480,7 +480,7 @@ class Neo4jExplorer:
                 MATCH (n)
                 WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
                   AND coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
-                OPTIONAL MATCH (n)<-[:BAO_GOM*0..1]-(:ThucTheCayTrong)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
+                OPTIONAL MATCH (n)<-[:BAO_GOM*0..3]-(:ThucTheCayTrong)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
                 WHERE NOT coalesce(t.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                 RETURN DISTINCT t.taxon_key AS taxon_key, t.ten AS ten, coalesce(t.rank, '') AS rank
                 LIMIT 10
@@ -494,7 +494,7 @@ class Neo4jExplorer:
                 WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
                   AND NOT type(r) IN $internal_rels
                   AND coalesce(r.source_quarantined, false) = false
-                  AND coalesce(m.taxon_key, '') <> 'taxon:plantae'
+                  AND NOT coalesce(m.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                 RETURN coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS src_key,
                        n.ten AS src_name,
                        labels(n) AS src_labels,
@@ -508,7 +508,7 @@ class Neo4jExplorer:
                 WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
                   AND NOT type(r) IN $internal_rels
                   AND coalesce(r.source_quarantined, false) = false
-                  AND coalesce(m.taxon_key, '') <> 'taxon:plantae'
+                  AND NOT coalesce(m.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                 RETURN coalesce(m.crop_key, m.variety_key, m.concept_key, m.key, m.taxon_key) AS src_key,
                        m.ten AS src_name,
                        labels(m) AS src_labels,
@@ -642,13 +642,17 @@ class Neo4jExplorer:
                     """
                     MATCH (g:NhomCay)
                     OPTIONAL MATCH (g)-[:BAO_GOM]->(c:CayTrong)
-                    OPTIONAL MATCH (c)-[:BAO_GOM]->(v:GiongCay)
+                    OPTIONAL MATCH (c)-[:BAO_GOM*1..3]->(v_sub:GiongCay)
+                    OPTIONAL MATCH (g)-[:BAO_GOM]->(v_dir:GiongCay)
+                    WITH g, collect(DISTINCT c) AS crops, collect(DISTINCT v_sub) + collect(DISTINCT v_dir) AS vars_all
+                    UNWIND CASE WHEN size(vars_all) = 0 THEN [null] ELSE vars_all END AS v
+                    WITH g, crops, collect(DISTINCT v) AS vars_uniq
                     RETURN g.key AS key,
                            g.ten AS ten,
-                           count(DISTINCT c) AS crop_count,
-                           count(DISTINCT v) AS variety_count,
-                           collect(DISTINCT c.ten)[..6] AS sample_crops,
-                           collect(DISTINCT {key: coalesce(c.crop_key, c.key, ''), ten: c.ten})[..6] AS sample_crop_nodes
+                           size(crops) AS crop_count,
+                           size([x IN vars_uniq WHERE x IS NOT NULL]) AS variety_count,
+                           [c IN crops | c.ten][..6] AS sample_crops,
+                           [c IN crops | {key: coalesce(c.crop_key, c.key, ''), ten: c.ten}][..6] AS sample_crop_nodes
                     ORDER BY variety_count DESC, crop_count DESC, g.ten ASC
                     LIMIT $raw_limit
                     """,
@@ -870,7 +874,7 @@ class Neo4jExplorer:
             with self.driver.session(database=self.database) as sess:
                 rows = sess.run(
                     """
-                    MATCH (c:CayTrong)-[:BAO_GOM*1..2]->(v:GiongCay)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
+                    MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
                     WHERE coalesce(c.crop_key, c.key) IN $crop_keys
                       AND coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
@@ -936,14 +940,15 @@ class Neo4jExplorer:
                     """
                     MATCH (n:ThucTheCayTrong)
                     WHERE coalesce(n.crop_key, n.variety_key, n.key) IN $keys
-                    OPTIONAL MATCH (n)<-[:BAO_GOM*0..1]-(root:CayTrong|GiongCay)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
+                    OPTIONAL MATCH p_root = (n)<-[:BAO_GOM*0..3]-(root:CayTrong|GiongCay)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
                     WHERE NOT coalesce(t.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
-                    OPTIONAL MATCH (n)<-[:BAO_GOM*0..1]-(c_grp:CayTrong)<-[:BAO_GOM]-(g:NhomCay)
+                    OPTIONAL MATCH (n)<-[:BAO_GOM*0..3]-(c_grp:CayTrong)<-[:BAO_GOM]-(g:NhomCay)
+                    OPTIONAL MATCH (n)<-[:BAO_GOM]-(g_dir:NhomCay)
                     RETURN coalesce(n.crop_key, n.variety_key, n.key) AS entity_key,
                            n.ten AS subject_name,
                            coalesce(root.ten, c_grp.ten, n.ten) AS crop_name,
-                           collect(DISTINCT {taxon_key: t.taxon_key, ten: t.ten, rank: coalesce(t.rank, ''), hop: CASE WHEN root = n THEN 0 ELSE 1 END}) AS taxa,
-                           collect(DISTINCT g.ten) AS crop_groups
+                           collect(DISTINCT {taxon_key: t.taxon_key, ten: t.ten, rank: coalesce(t.rank, ''), hop: CASE WHEN root = n THEN 0 ELSE coalesce(length(p_root), 1) END}) AS taxa,
+                           [x IN (collect(DISTINCT g.ten) + collect(DISTINCT g_dir.ten)) WHERE x IS NOT NULL] AS crop_groups
                     LIMIT 10
                     """,
                     keys=keys[:10],
@@ -1191,7 +1196,7 @@ class Neo4jExplorer:
                         rows.extend(
                             sess.run(
                                 """
-                                MATCH (root:ThucTheCayTrong)-[:BAO_GOM]->(v:GiongCay)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
+                                MATCH (root:ThucTheCayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
                                 WHERE coalesce(root.crop_key, root.key) IN $focus_keys
                                   AND coalesce(doc.source_quarantined, false) = false
                                   AND coalesce(u.source_quarantined, false) = false
@@ -1215,7 +1220,7 @@ class Neo4jExplorer:
                         rows.extend(
                             sess.run(
                                 """
-                                MATCH (root:ThucTheCayTrong)-[:BAO_GOM]->(v:GiongCay)-[:CO_QUAN_SAT|CO_BUOC_CANH_TAC|CO_HUONG_DAN_DAC_TRI]->(f:DuKienNongHoc)-[:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                                MATCH (root:ThucTheCayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)-[:CO_QUAN_SAT|CO_BUOC_CANH_TAC|CO_HUONG_DAN_DAC_TRI]->(f:DuKienNongHoc)-[:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
                                 WHERE coalesce(root.crop_key, root.key) IN $focus_keys
                                   AND coalesce(f.source_quarantined, false) = false
                                   AND coalesce(doc.source_quarantined, false) = false
@@ -1392,22 +1397,28 @@ class Neo4jExplorer:
                       )
                     OPTIONAL MATCH (f)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
                     OPTIONAL MATCH (f)-[:DAC_TRI_CHO]->(sb:SauBenh)
+                    OPTIONAL MATCH (subj_n:ThucTheCayTrong)-[:CO_QUAN_SAT|CO_BUOC_CANH_TAC|CO_HUONG_DAN_DAC_TRI]->(f)
+                    OPTIONAL MATCH (f)-[:SU_DUNG_VAT_TU]->(m_n)
+                    WITH f, subj_n,
+                         collect(DISTINCT m_n.ten) AS edge_mats,
+                         collect(DISTINCT sb.ten) AS target_pests,
+                         collect(DISTINCT {
+                           unit_id: u.unit_id,
+                           page_title: doc.title,
+                           quote: ev.quote
+                         }) AS evidence
                     RETURN f.fact_id AS fact_id,
                            coalesce(f.fact_type, [lbl IN labels(f) WHERE lbl <> 'DuKienNongHoc'][0], 'HuongDanDacTri') AS fact_type,
-                           coalesce(f.subject_name, '') AS subject_name,
-                           coalesce(f.subject_key, '') AS subject_key,
+                           coalesce(nullif(f.subject_name, ''), subj_n.ten, '') AS subject_name,
+                           coalesce(nullif(f.subject_key, ''), subj_n.variety_key, subj_n.crop_key, subj_n.key, '') AS subject_key,
                            coalesce(f.summary, '') AS summary,
                            coalesce(f.dosage_text, '') AS dosage_text,
                            coalesce(f.timing_text, '') AS timing_text,
-                           coalesce(f.materials, []) AS materials,
-                           collect(DISTINCT sb.ten) AS target_pests,
+                           CASE WHEN size(coalesce(f.materials, [])) > 0 THEN f.materials ELSE edge_mats END AS materials,
+                           target_pests,
                            coalesce(f.regulatory_status, 'banned_or_withdrawn_vn') AS regulatory_status,
                            coalesce(f.banned_materials, []) AS banned_materials,
-                           collect(DISTINCT {
-                             unit_id: u.unit_id,
-                             page_title: doc.title,
-                             quote: ev.quote
-                           }) AS evidence
+                           evidence
                     LIMIT $limit
                     """,
                     bases=bases,
@@ -1476,7 +1487,7 @@ class Neo4jExplorer:
                     WHERE c.community_key IN $comm_keys
                       AND NOT type(r) IN $internal_rels
                       AND coalesce(r.source_quarantined, false) = false
-                      AND coalesce(b.taxon_key, '') <> 'taxon:plantae'
+                      AND NOT coalesce(b.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                       AND a.ten IS NOT NULL AND b.ten IS NOT NULL
                     RETURN DISTINCT coalesce(a.crop_key, a.variety_key, a.concept_key, a.key, a.taxon_key) AS src_key,
                            a.ten AS src_name,
@@ -1543,7 +1554,7 @@ class Neo4jExplorer:
                     WHERE c IS NOT NULL
                     WITH t, c
                     WHERE c IS NOT NULL
-                    OPTIONAL MATCH (c)-[:BAO_GOM]->(v:GiongCay)
+                    OPTIONAL MATCH (c)-[:BAO_GOM*1..3]->(v:GiongCay)
                     RETURN t.taxon_key AS taxon_key,
                            t.ten AS taxon_name,
                            coalesce(t.rank, '') AS taxon_rank,
@@ -1600,7 +1611,7 @@ class Neo4jExplorer:
                     """
                     MATCH (g:NhomCay)-[:BAO_GOM]->(c:CayTrong)
                     WHERE g.key IN $keys
-                    OPTIONAL MATCH (c)-[:BAO_GOM]->(v:GiongCay)
+                    OPTIONAL MATCH (c)-[:BAO_GOM*1..3]->(v:GiongCay)
                     RETURN g.key AS group_key,
                            g.ten AS group_name,
                            c.crop_key AS crop_key,
@@ -1733,6 +1744,13 @@ class Neo4jExplorer:
                          collect(DISTINCT p.ten) AS target_pests,
                          collect(DISTINCT m.ten) AS materials,
                          collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote} END) AS evidence
+                    WITH s, f, t, target_pests, materials, evidence,
+                         CASE
+                           WHEN f:HuongDanDacTri THEN 0
+                           WHEN f:BuocCanhTac THEN 1
+                           ELSE 2
+                         END AS ft_prio
+                    ORDER BY ft_prio ASC, f.fact_id ASC
                     RETURN f.fact_id AS fact_id,
                            CASE
                              WHEN f:QuanSatTinhTrang THEN 'QuanSatTinhTrang'
@@ -1811,8 +1829,8 @@ class Neo4jExplorer:
                     """
                     MATCH (c:CayTrong)
                     WHERE c.crop_key IN $keys
-                    OPTIONAL MATCH (c)-[:BAO_GOM*0..1]->(s:ThucTheCayTrong)-[:BI_HAI_BOI]->(p1:SauBenh)
-                    OPTIONAL MATCH (c)-[:BAO_GOM*0..1]->(s2:ThucTheCayTrong)-[:CO_HUONG_DAN_DAC_TRI]->(f:HuongDanDacTri)-[:DAC_TRI_CHO]->(p2:SauBenh)
+                    OPTIONAL MATCH (c)-[:BAO_GOM*0..3]->(s:ThucTheCayTrong)-[:BI_HAI_BOI]->(p1:SauBenh)
+                    OPTIONAL MATCH (c)-[:BAO_GOM*0..3]->(s2:ThucTheCayTrong)-[:CO_HUONG_DAN_DAC_TRI]->(f:HuongDanDacTri)-[:DAC_TRI_CHO]->(p2:SauBenh)
                     WHERE f IS NULL OR coalesce(f.source_quarantined, false) = false
                     WITH c, collect(DISTINCT p1) + collect(DISTINCT p2) AS ps
                     UNWIND ps AS p
@@ -1838,3 +1856,86 @@ class Neo4jExplorer:
             for r in rows
             if str(r.get("pest_name") or "").strip()
         ]
+
+    def get_material_active_ingredients(self, material_keys: list[str]) -> list[dict[str, Any]]:
+        """Tra cứu danh sách hoạt chất (:HoatChatDuongChat) liên kết qua CHUA_HOAT_CHAT cho các vật tư chỉ định."""
+        keys = [str(k).strip() for k in (material_keys or []) if str(k or "").strip()]
+        if self.driver is None or not keys:
+            return []
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    """
+                    MATCH (m)
+                    WHERE (m:SanPhamVatTu OR m:HoatChatDuongChat)
+                      AND coalesce(m.concept_key, m.key, m.entity_key) IN $keys
+                    OPTIONAL MATCH (m)-[:CHUA_HOAT_CHAT]->(ai:HoatChatDuongChat)
+                    RETURN coalesce(m.concept_key, m.key, m.entity_key) AS material_key,
+                           coalesce(m.ten, '') AS material_name,
+                           [lbl IN labels(m) WHERE NOT lbl IN ['KhaiNiemMien']][0] AS label,
+                           collect(DISTINCT ai.ten) AS active_ingredients
+                    """,
+                    keys=keys[:12],
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+        return [
+            {
+                "material_key": str(r.get("material_key") or "").strip(),
+                "material_name": str(r.get("material_name") or "").strip(),
+                "label": str(r.get("label") or "").strip(),
+                "active_ingredients": [str(x).strip() for x in (r.get("active_ingredients") or []) if str(x or "").strip()],
+            }
+            for r in rows
+            if str(r.get("material_name") or "").strip()
+        ]
+
+    def get_pest_transmission_info(self, pest_keys: list[str]) -> dict[str, Any]:
+        """Tra cứu quan hệ môi giới truyền bệnh (TRUYEN_BOI) và tác nhân gây bệnh (CO_NGUON_GOC_TU) trên :SauBenh."""
+        keys = [str(k).strip() for k in (pest_keys or []) if str(k or "").strip()]
+        out: dict[str, Any] = {"vectors_of": {}, "transmitted_by": {}, "causes_of": {}}
+        if self.driver is None or not keys:
+            return out
+        try:
+            with self.driver.session(database=self.database) as sess:
+                tb_rows = sess.run(
+                    """
+                    MATCH (d:SauBenh)-[:TRUYEN_BOI]->(v:SauBenh)
+                    WHERE coalesce(d.concept_key, d.key, d.entity_key) IN $keys
+                       OR coalesce(v.concept_key, v.key, v.entity_key) IN $keys
+                    RETURN coalesce(d.concept_key, d.key, d.entity_key) AS d_key,
+                           coalesce(d.ten, '') AS d_name,
+                           coalesce(v.concept_key, v.key, v.entity_key) AS v_key,
+                           coalesce(v.ten, '') AS v_name
+                    """,
+                    keys=keys[:12],
+                ).data()
+                cause_rows = sess.run(
+                    """
+                    MATCH (d:SauBenh)-[:CO_NGUON_GOC_TU]->(c:SauBenh)
+                    WHERE coalesce(d.concept_key, d.key, d.entity_key) IN $keys
+                    RETURN coalesce(d.concept_key, d.key, d.entity_key) AS d_key,
+                           coalesce(c.ten, '') AS c_name
+                    """,
+                    keys=keys[:12],
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return out
+        for r in tb_rows:
+            dk, dn = str(r.get("d_key") or "").strip(), str(r.get("d_name") or "").strip()
+            vk, vn = str(r.get("v_key") or "").strip(), str(r.get("v_name") or "").strip()
+            if dk and vn:
+                lst = out["vectors_of"].setdefault(dk, [])
+                if vn not in lst:
+                    lst.append(vn)
+            if vk and dn:
+                lst2 = out["transmitted_by"].setdefault(vk, [])
+                if dn not in lst2:
+                    lst2.append(dn)
+        for r in cause_rows:
+            dk, cn = str(r.get("d_key") or "").strip(), str(r.get("c_name") or "").strip()
+            if dk and cn:
+                lst3 = out["causes_of"].setdefault(dk, [])
+                if cn not in lst3:
+                    lst3.append(cn)
+        return out

@@ -46,6 +46,7 @@ _CORE_DOMAIN_PHRASES: dict[str, str] = {
     "khoang cach trong": "khoảng cách trồng",
     "khoang cach": "khoảng cách",
     "bao lau": "bao lâu",
+    "baa lau": "bao lâu",
     "co trai": "có trái",
     "ra trai": "ra trái",
     "canh tac": "canh tác",
@@ -498,6 +499,17 @@ def normalize_vietnamese_input(
     result = re.sub(r"\b(?:xịt|xit)\s+thuốc\s+j\b", "xịt thuốc gì", result, flags=re.IGNORECASE)
     result = re.sub(r"\bthuoc\s+j\b", "thuốc gì", result, flags=re.IGNORECASE)
     result = re.sub(r"\bthuốc\s+j\b", "thuốc gì", result, flags=re.IGNORECASE)
+    result = re.sub(r"\b(?:baa|bâ)\s+lau\b", "bao lâu", result, flags=re.IGNORECASE)
+    result = re.sub(r"\b(?:tan|tấn)\s+ha\b", "tấn/ha", result, flags=re.IGNORECASE)
+    result = re.sub(r"\b(?:ta|tạ)\s+ha\b", "tạ/ha", result, flags=re.IGNORECASE)
+    result = re.sub(r"\bkg\s+ha\b", "kg/ha", result, flags=re.IGNORECASE)
+    result = re.sub(
+        r"\b(thuoc|thuốc|bị|bi|là|la|làm|lam|trị|tri|phun|xịt|xit)\s+ji\b",
+        r"\1 gì",
+        result,
+        flags=re.IGNORECASE,
+    )
+    result = re.sub(r"\bji(?=\s*[?!.,]|$)", "gì", result, flags=re.IGNORECASE)
     result = re.sub(r"\bnhu\s+nao\b", "như thế nào", result, flags=re.IGNORECASE)
     result = re.sub(r"\bnhư\s+nào\b", "như thế nào", result, flags=re.IGNORECASE)
     result = re.sub(r"(?<!\w)tgst(?!\w)", "thời gian sinh trưởng", result, flags=re.IGNORECASE)

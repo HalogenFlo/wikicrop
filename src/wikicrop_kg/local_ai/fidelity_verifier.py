@@ -47,6 +47,7 @@ _POLARITY_GROUPS: dict[str, tuple[str, ...]] = {
     "resistant_pest": ("kháng ", "chống chịu", "miễn nhiễm"),
     "sensitive_env": ("nhạy cảm", "kém chịu", "sợ úng", "sợ lạnh", "dễ đổ"),
     "tolerant_env": ("chịu được", "chịu mặn", "chịu hạn", "chịu úng", "chịu lạnh", "chịu phèn"),
+    "legal_ban": ("bị cấm", "rút khỏi danh mục", "không được phép", "loại khỏi danh mục"),
 }
 
 

@@ -26,7 +26,9 @@ SYSTEM_VERIFY_PREMISE = (
     "dùng thuốc trừ cỏ để trị nấm bệnh).\n"
     "- Trả `VALID` cho mọi câu hỏi nông học hợp lý (kể cả câu hỏi về bệnh lý như bệnh xì mủ sầu riêng/cam bưởi, "
     "kỹ thuật rạch hàng gieo hạt đậu, ghép dưa hấu lên gốc bầu, năng suất, thời gian sinh trưởng, phân loại, "
-    "so sánh, nguồn gốc, hoạt chất phòng trừ hoặc câu hỏi tổng quan toàn kho).\n"
+    "so sánh, nguồn gốc, hoạt chất phòng trừ, câu hỏi tổng quan toàn kho, và câu hỏi so sánh/hỏi chung 2 cây trồng "
+    "hoặc giống khác nhau kể cả khi tên giống có chữ 'lai F1' đi kèm 'với'/'và' như ngô lai F1 với mía — "
+    "đó KHÔNG phải tiền đề lai chéo giữa hai loài).\n"
     'Chỉ xuất DUY NHẤT 1 JSON ngắn:\n'
     '- Hợp lý: {"verdict":"VALID"}\n'
     '- Sai tiền đề: {"verdict":"FALSE_PREMISE","reason":"<lý do 1 câu ngắn>"}'

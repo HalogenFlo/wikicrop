@@ -37,6 +37,7 @@ from wikicrop_kg.graph.graphrag_index import (
     score_and_filter_facts,
     score_and_sort_relationships,
 )
+from wikicrop_kg.graph.neo4j_loader_v60 import infer_taxon_rank
 
 _LUCENE_ESC_RE = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
 _VARIETY_CODE_RE = re.compile(
@@ -2133,7 +2134,7 @@ class WikiCropGraphRAG:
                         exact_surface_rows = sess.run(
                             """
                             MATCH (n:ThucTheCayTrong|KhaiNiemMien)
-                            WHERE coalesce(n.taxon_key, '') <> 'taxon:plantae'
+                            WHERE NOT coalesce(n.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                               AND (
                                 toLower(coalesce(n.ten, '')) IN $terms
                                 OR any(a IN coalesce(n.cach_goi, []) WHERE toLower(a) IN $terms)
@@ -2347,11 +2348,11 @@ class WikiCropGraphRAG:
                 use_keys = bool(entity_keys)
                 # Tìm CayTrong cha cho các GiongCay đích (phục vụ mở rộng an toàn sâu bệnh & phân loại cây cha)
                 parent_crop_keys_neo: list[str] = []
-                primary_var_keys_neo = [k for k in entity_keys if str(k).startswith("variety:")]
+                primary_var_keys_neo = [k for k in entity_keys if str(k).startswith(("variety:", "giongcay:"))]
                 if primary_var_keys_neo:
                     p_rows = sess.run(
                         """
-                        MATCH (c:CayTrong)-[:BAO_GOM]->(v:GiongCay)
+                        MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)
                         WHERE v.variety_key IN $vkeys
                         RETURN DISTINCT c.crop_key AS crop_key, c.ten AS ten
                         """,
@@ -2601,8 +2602,8 @@ class WikiCropGraphRAG:
                         WHERE (($use_keys AND coalesce(a.crop_key, a.variety_key, a.concept_key, a.key, a.taxon_key) IN $entity_keys)
                                OR (NOT $use_keys AND a.ten IN $names))
                           AND b.ten IS NOT NULL
-                          AND coalesce(a.taxon_key, '') <> 'taxon:plantae'
-                          AND coalesce(b.taxon_key, '') <> 'taxon:plantae'
+                          AND NOT coalesce(a.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
+                          AND NOT coalesce(b.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                           AND coalesce(r.source_quarantined, false) = false
                           AND NOT type(r) IN ['MO_TA_TRONG', 'TOM_TAT', 'CO_QUAN_SAT', 'CO_HUONG_DAN_DAC_TRI', 'CO_BUOC_CANH_TAC', 'CHUNG_MINH_BOI', 'CO_DOAN_VAN', 'TAO_BOI']
                         RETURN labels(a) AS src_labels,
@@ -2615,8 +2616,8 @@ class WikiCropGraphRAG:
                         WHERE (($use_keys AND coalesce(a.crop_key, a.variety_key, a.concept_key, a.key, a.taxon_key) IN $entity_keys)
                                OR (NOT $use_keys AND a.ten IN $names))
                           AND b.ten IS NOT NULL
-                          AND coalesce(a.taxon_key, '') <> 'taxon:plantae'
-                          AND coalesce(b.taxon_key, '') <> 'taxon:plantae'
+                          AND NOT coalesce(a.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
+                          AND NOT coalesce(b.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                           AND coalesce(r.source_quarantined, false) = false
                           AND NOT type(r) IN ['MO_TA_TRONG', 'TOM_TAT', 'CO_QUAN_SAT', 'CO_HUONG_DAN_DAC_TRI', 'CO_BUOC_CANH_TAC', 'CHUNG_MINH_BOI', 'CO_DOAN_VAN', 'TAO_BOI']
                         RETURN labels(b) AS src_labels,
@@ -2657,13 +2658,13 @@ class WikiCropGraphRAG:
                             use_keys=use_keys,
                         ).data()
                         relationships.extend(sub_rels)
-                    has_tax = any("PhanLoaiSinhHoc" in (e.get("nhan") or []) and e.get("entity_key") != "taxon:plantae" for e in entities)
+                    has_tax = any("PhanLoaiSinhHoc" in (e.get("nhan") or []) and str(e.get("entity_key") or "") not in {"taxon:plantae", "phanloaisinhhoc:plantae"} for e in entities)
                     tax_flags_neo = has_taxonomy_query_intent(query)
                     if has_tax or tax_flags_neo["is_tax"]:
                         tax_rels = sess.run(
                             """
-                            MATCH (c:CayTrong|GiongCay)<-[:BAO_GOM*0..1]-(root:CayTrong|GiongCay)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..3]-(t:PhanLoaiSinhHoc)
-                            WHERE t.taxon_key <> 'taxon:plantae'
+                            MATCH (c:CayTrong|GiongCay)<-[:BAO_GOM*0..3]-(root:CayTrong|GiongCay)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
+                            WHERE NOT coalesce(t.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                               AND (
                                 ($use_keys AND (t.taxon_key IN $entity_keys OR leaf.taxon_key IN $entity_keys OR coalesce(root.crop_key, root.variety_key) IN $entity_keys OR coalesce(c.crop_key, c.variety_key) IN $entity_keys))
                                 OR (NOT $use_keys AND (t.ten IN $names OR leaf.ten IN $names OR root.ten IN $names OR c.ten IN $names))
@@ -2672,7 +2673,7 @@ class WikiCropGraphRAG:
                                    coalesce(root.crop_key, root.variety_key) AS src_key,
                                    root.ten AS src_name, 'THUOC_PHAN_LOAI' AS rel_type,
                                    labels(t) AS dst_labels, t.taxon_key AS dst_key,
-                                   t.ten AS dst_name, {} AS props
+                                   t.ten AS dst_name, coalesce(t.rank, '') AS dst_rank, {} AS props
                             LIMIT 30
                             """,
                             entity_keys=entity_keys,
@@ -2689,7 +2690,9 @@ class WikiCropGraphRAG:
                         for tr in tax_rels:
                             dk = str(tr.get("dst_key") or "")
                             parts_tr = dk.split(":", 2)
-                            t_rank = parts_tr[1] if len(parts_tr) >= 3 else ""
+                            t_rank = str(tr.get("dst_rank") or "").strip().lower()
+                            if not t_rank:
+                                t_rank = parts_tr[1] if len(parts_tr) >= 3 else infer_taxon_rank(str(tr.get("dst_name") or ""))
                             boost_val = 4.8 if (t_rank in wanted_ranks_neo) else (4.4 if has_tax or len(wanted_ranks_neo) > 0 else 2.0)
                             relationships.append({**tr, "_hop_boost": boost_val})
                     if tax_flags_neo["ask_nhom"]:
@@ -2726,10 +2729,10 @@ class WikiCropGraphRAG:
                         # Chỉ kéo bệnh hại / hướng dẫn / phân loại từ cây cha (không bung giống anh em)
                         p_rel_rows = sess.run(
                             """
-                            MATCH (c:CayTrong)-[r:BI_HAI_BOI|THUOC_PHAN_LOAI|KHANG|CHONG_CHIU]->(b)
+                            MATCH (c:CayTrong)-[r:BI_HAI_BOI|THUOC_PHAN_LOAI|KHANG]->(b)
                             WHERE c.crop_key IN $pkeys
                               AND b.ten IS NOT NULL
-                              AND coalesce(b.taxon_key, '') <> 'taxon:plantae'
+                              AND NOT coalesce(b.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                               AND coalesce(r.source_quarantined, false) = false
                             RETURN labels(c) AS src_labels, c.crop_key AS src_key, c.ten AS src_name,
                                    type(r) AS rel_type, labels(b) AS dst_labels,
@@ -2744,15 +2747,15 @@ class WikiCropGraphRAG:
                     if (non_parent_focus_neo or entity_names) and allow_2hop_neo:
                         bridge_rows = sess.run(
                             """
-                            MATCH (a:ThucTheCayTrong|KhaiNiemMien)-[r:BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|NHIEM|CHONG_CHIU|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI|THICH_NGHI_TAI|PHAT_SINH_TAI|CHIU_DUOC|NHAY_CAM_VOI|CO_NGUON_GOC_TU|CUNG_CAP_DUONG_CHAT|CO_GIAI_DOAN|CO_TRIEU_CHUNG|DOI_CHUNG_VOI|XEN_CANH_VOI|LAM_GOC_GHEP_CHO|KE_NHIEM|TRUYEN_BOI]-(b:ThucTheCayTrong|KhaiNiemMien)
+                            MATCH (a:ThucTheCayTrong|KhaiNiemMien)-[r:BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI|THICH_NGHI_TAI|PHAT_SINH_TAI|NHAY_CAM_VOI|CO_NGUON_GOC_TU|CUNG_CAP_DUONG_CHAT|CO_GIAI_DOAN|CO_BO_PHAN|O_GIAI_DOAN|CO_TRIEU_CHUNG|DOI_CHUNG_VOI|XEN_CANH_VOI|LAM_GOC_GHEP_CHO|HO_TRO_CHAN_GIO|KE_NHIEM|TRUYEN_BOI]-(b:ThucTheCayTrong|KhaiNiemMien)
                             WHERE (($use_keys AND coalesce(a.crop_key, a.variety_key, a.concept_key, a.key, a.taxon_key) IN $entity_keys)
                                    OR (NOT $use_keys AND a.ten IN $names))
                               AND b.ten IS NOT NULL
-                              AND coalesce(b.taxon_key, '') <> 'taxon:plantae'
+                              AND NOT coalesce(b.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                               AND coalesce(r.source_quarantined, false) = false
                             WITH b, r, a
-                            MATCH (b)-[r2:BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|NHIEM|CHONG_CHIU|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI|THICH_NGHI_TAI|PHAT_SINH_TAI|CHIU_DUOC|NHAY_CAM_VOI|CO_NGUON_GOC_TU|CUNG_CAP_DUONG_CHAT|CO_GIAI_DOAN|CO_TRIEU_CHUNG|DOI_CHUNG_VOI|XEN_CANH_VOI|LAM_GOC_GHEP_CHO|KE_NHIEM|TRUYEN_BOI]-(c:ThucTheCayTrong|KhaiNiemMien)
-                            WHERE c <> a AND c.ten IS NOT NULL AND coalesce(c.taxon_key, '') <> 'taxon:plantae'
+                            MATCH (b)-[r2:BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI|THICH_NGHI_TAI|PHAT_SINH_TAI|NHAY_CAM_VOI|CO_NGUON_GOC_TU|CUNG_CAP_DUONG_CHAT|CO_GIAI_DOAN|CO_BO_PHAN|O_GIAI_DOAN|CO_TRIEU_CHUNG|DOI_CHUNG_VOI|XEN_CANH_VOI|LAM_GOC_GHEP_CHO|HO_TRO_CHAN_GIO|KE_NHIEM|TRUYEN_BOI]-(c:ThucTheCayTrong|KhaiNiemMien)
+                            WHERE c <> a AND c.ten IS NOT NULL AND NOT coalesce(c.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                               AND coalesce(r2.source_quarantined, false) = false
                               AND ($wants_pedigree OR NOT (type(r) = 'BAO_GOM' AND 'GiongCay' IN labels(b) AND type(r2) = 'CO_NGUON_GOC_TU'))
                             RETURN labels(startNode(r2)) AS src_labels,

@@ -11,6 +11,7 @@ from wikicrop_kg.graph.graphrag_index import (
     _detect_phase_intents,
     mask_vi_compound_homonyms,
 )
+from wikicrop_kg.graph.neo4j_loader_v60 import infer_taxon_rank
 from wikicrop_kg.graph.synthesizer import (
     _extract_query_pest_phrases,
     _split_complete_sentences,
@@ -137,6 +138,27 @@ _ORPHAN_DISEASE_SENT_RE = re.compile(
     r"^(?:Bệnh|Sâu|Rầy|Rệp)\s+(?:do\s+(?:vi\s+khuẩn|nấm|vi\s*rút|virus)|gây\s+hại\s+(?:trên|mạnh|nặng)|này|đó)\b",
     re.IGNORECASE,
 )
+_ORPHAN_PEST_BIO_RE = re.compile(
+    r"^(?:một\s+con\s+(?:cái|đực|trưởng\s+thành)|con\s+(?:cái|đực|trưởng\s+thành|non)|ấu\s+trùng|sâu\s+non|nhộng|bướm\s+(?:cái|đực)|rầy\s+(?:non|cám|trưởng\s+thành)|trứng\s+(?:của\s+chúng|nở))\b",
+    re.IGNORECASE,
+)
+_OCR_HEADING_PREFIX_RE = re.compile(
+    r"^\s*\d{1,3}\s+(?=(?:Kỹ\s+thuật\s+trồng|Quy\s+trình|Đặc\s+điểm|Chăm\s+sóc|Phòng\s+trừ|Hướng\s+dẫn|Chương\s+|Mục\s+))",
+    re.IGNORECASE,
+)
+_LEGAL_WARN_ANY_RE = re.compile(r"\s*(?:—\s*)?(\[Cảnh báo pháp lý:[^\]]*(?:\]|$))")
+
+
+def _is_crop_key(key: str) -> bool:
+    return str(key or "").startswith(("crop:", "caytrong:"))
+
+
+def _is_variety_key(key: str) -> bool:
+    return str(key or "").startswith(("variety:", "giongcay:"))
+
+
+def _is_plantae_key(key: str) -> bool:
+    return str(key or "").strip().lower() in {"taxon:plantae", "phanloaisinhhoc:plantae"}
 _VARIETY_REC_CUE_RE = re.compile(
     r"\b(?:giống(?:\s+[^\W_]+){0,3}\s+nào|giống(?:\s+[^\W_]+){0,3}\s+gì|những\s+giống|các\s+giống|"
     r"(?:lúa|cây|loại)(?:\s+[^\W_]+){0,3}\s+nào|liệt\s+kê|nên\s+trồng|"
@@ -342,6 +364,9 @@ def _clean_prose_sentence(text: str) -> str:
     s = _RAW_INFOBOX_TAIL_RE.sub("", s).strip()
     if _ORPHAN_DISEASE_SENT_RE.match(s):
         return ""
+    if _ORPHAN_PEST_BIO_RE.match(s):
+        return ""
+    s = _OCR_HEADING_PREFIX_RE.sub("", s).strip()
     if not s or _is_broken_fragment(s):
         return ""
     if s.endswith("?") or len(s.split()) < 5:
@@ -387,7 +412,7 @@ def _build_plant_scope(
                 matched_names.append(nmn)
         if not matched_names:
             continue
-        if lbl in {"GiongCay", "PhanNhomGiong"} or ek.startswith("variety:"):
+        if lbl in {"GiongCay", "PhanNhomGiong"} or _is_variety_key(ek):
             if ek:
                 matched_keys.add(ek)
                 variety_keys.add(ek)
@@ -395,7 +420,7 @@ def _build_plant_scope(
                 nmn = norm_vi_key(nm)
                 if len(nmn) >= 2 and nmn not in generic_stops:
                     variety_surfaces.add(nmn)
-        elif lbl == "CayTrong" or ek.startswith("crop:"):
+        elif lbl == "CayTrong" or _is_crop_key(ek):
             if ek:
                 matched_keys.add(ek)
                 crop_keys.add(ek)
@@ -404,22 +429,37 @@ def _build_plant_scope(
                 if len(nmn) >= 2 and nmn not in generic_stops:
                     crop_surfaces.add(nmn)
 
-    # Suy ra cây trồng cha nếu câu hỏi nêu đích danh giống (vd "Bưởi da xanh" -> cha "Bưởi")
-    for r in relationships:
-        if str(r.get("rel_type") or "") == "BAO_GOM":
+    # Suy ra cây trồng cha đa bước (tối đa 3 hop qua BAO_GOM, bỏ qua PhanNhomGiong khi lấy tên cây cha)
+    seen_child_keys = set(variety_keys)
+    seen_child_surfs = set(variety_surfaces)
+    for _ in range(3):
+        progressed = False
+        for r in relationships:
+            if str(r.get("rel_type") or "") != "BAO_GOM":
+                continue
             sk = str(r.get("src_key") or "")
             sn = norm_vi_key(str(r.get("src_name") or ""))
             dk = str(r.get("dst_key") or "")
             dn = norm_vi_key(str(r.get("dst_name") or ""))
-            if (dn in variety_surfaces or (dk and dk in variety_keys)) and sn and sn not in generic_stops:
-                crop_surfaces.add(sn)
-                if sk:
+            slbls = r.get("src_labels") or []
+            if (dn in seen_child_surfs or (dk and dk in seen_child_keys)) and sk and sk not in seen_child_keys:
+                if "PhanNhomGiong" in slbls or sk.startswith("phannhomgiong:"):
+                    seen_child_keys.add(sk)
+                    if sn:
+                        seen_child_surfs.add(sn)
+                    progressed = True
+                elif ("CayTrong" in slbls or _is_crop_key(sk)) and sn and sn not in generic_stops:
+                    crop_surfaces.add(sn)
                     crop_keys.add(sk)
+                    seen_child_keys.add(sk)
+                    progressed = True
+        if not progressed:
+            break
 
     allowed_crop_slugs = {
         ek.split(":")[1]
         for ek in (*matched_keys, *crop_keys)
-        if ":" in ek and ek.startswith(("crop:", "variety:"))
+        if ":" in ek and (_is_crop_key(ek) or _is_variety_key(ek))
     }
 
     parent_crop_noise: set[str] = set()
@@ -489,14 +529,23 @@ def _is_subject_in_scope(
         return True
     if any(sn.startswith(f"{cs} ") or f" {cs} " in f" {sn} " for cs in c_surfs):
         return True
-    if subj_key and ":" in subj_key and subj_key.startswith(("crop:", "variety:")) and subj_key.split(":")[1] in scope["allowed_crop_slugs"]:
+    if subj_key and ":" in subj_key and (_is_crop_key(subj_key) or _is_variety_key(subj_key)) and subj_key.split(":")[1] in scope["allowed_crop_slugs"]:
         return True
-    for r in relationships or []:
-        if str(r.get("rel_type") or "") == "BAO_GOM":
-            rsn = norm_vi_key(str(r.get("src_name") or ""))
-            rdn = norm_vi_key(str(r.get("dst_name") or ""))
-            if rsn in c_surfs and rdn == sn:
-                return True
+    # BFS tối đa 3 hop từ c_surfs xuống sn qua BAO_GOM
+    frontier_names = set(c_surfs)
+    for _ in range(3):
+        next_names: set[str] = set()
+        for r in relationships or []:
+            if str(r.get("rel_type") or "") == "BAO_GOM":
+                rsn = norm_vi_key(str(r.get("src_name") or ""))
+                rdn = norm_vi_key(str(r.get("dst_name") or ""))
+                if rsn in frontier_names and rdn:
+                    if rdn == sn:
+                        return True
+                    next_names.add(rdn)
+        if not next_names - frontier_names:
+            break
+        frontier_names |= next_names
     return False
 
 
@@ -521,7 +570,7 @@ def _collect_foreign_plant_surfaces(
     for e in entities:
         lbl = str(e.get("label") or "")
         ek = str(e.get("entity_key") or "")
-        if lbl in {"CayTrong", "GiongCay", "PhanNhomGiong"} or ek.startswith(("crop:", "variety:")):
+        if lbl in {"CayTrong", "GiongCay", "PhanNhomGiong"} or _is_crop_key(ek) or _is_variety_key(ek):
             _maybe_add(str(e.get("ten") or e.get("ten_chinh") or ""), ek)
     for f in facts:
         _maybe_add(str(f.get("subject_name") or ""), str(f.get("subject_key") or ""))
@@ -530,9 +579,9 @@ def _collect_foreign_plant_surfaces(
         dlbls = r.get("dst_labels") or []
         sk = str(r.get("src_key") or "")
         dk = str(r.get("dst_key") or "")
-        if any(lbl in {"CayTrong", "GiongCay"} for lbl in slbls) or sk.startswith(("crop:", "variety:")):
+        if any(lbl in {"CayTrong", "GiongCay"} for lbl in slbls) or _is_crop_key(sk) or _is_variety_key(sk):
             _maybe_add(str(r.get("src_name") or ""), sk)
-        if any(lbl in {"CayTrong", "GiongCay"} for lbl in dlbls) or dk.startswith(("crop:", "variety:")):
+        if any(lbl in {"CayTrong", "GiongCay"} for lbl in dlbls) or _is_crop_key(dk) or _is_variety_key(dk):
             _maybe_add(str(r.get("dst_name") or ""), dk)
     for u in text_units:
         pt = str(u.get("page_title") or u.get("trang_nguon") or "").strip()
@@ -581,8 +630,13 @@ def _sentence_has_foreign_plant(
             earliest_target = min(target_positions, default=len(tn) + 1)
             for fs in foreign_surfaces:
                 m_f = re.search(rf"(?<!\w){re.escape(fs)}(?!\w)", tn)
-                if m_f and m_f.start() < 45 and m_f.start() < earliest_target:
+                if m_f and m_f.start() < earliest_target and (m_f.start() < 60 or not mentions_target_crop):
                     return True
+    # Chặn câu tổ tiên/loài ngoại lai phổ biến rõ rệt (vd Teosinte/ngô lọt vào Kiều mạch)
+    if not mentions_target_var and len(v_surfs | c_surfs) == 1:
+        _only_target = next(iter(v_surfs | c_surfs))
+        if _only_target not in {"ngô", "bắp", "teosinte"} and re.search(r"\bteosinte\b", tn):
+            return True
     if v_surfs and scope["variety_codes"] and not mentions_target_var:
         for m in _VARIETY_CODE_TOKEN_RE.finditer(tn):
             tok = m.group(0)
@@ -611,6 +665,7 @@ def _clean_display_text(text: str) -> str:
     s = _ACCESS_DATE_REF_RE.sub("", s)
     s = _URL_RE.sub("", s)
     s = _OCR_TEMP_ZERO_RE.sub(r"\1°C", s)
+    s = _OCR_HEADING_PREFIX_RE.sub("", s)
     s = re.sub(r"\s{2,}", " ", s).strip()
     return s
 
@@ -904,7 +959,7 @@ def _extract_ordered_target_subjects(
             if norm_vi_key(c["ten"]) not in parent_noise
             and not any(
                 norm_vi_key(v["ten"]).startswith(norm_vi_key(c["ten"]) + " ")
-                or (":" in v["entity_key"] and c["entity_key"].startswith("crop:") and v["entity_key"].split(":")[1] == c["entity_key"].split(":")[1])
+                or (":" in v["entity_key"] and _is_crop_key(c["entity_key"]) and v["entity_key"].split(":")[1] == c["entity_key"].split(":")[1])
                 for v in kept_vars
             )
         ]
@@ -1002,8 +1057,16 @@ def _build_multi_subject_summary_paragraphs(
                 continue
             val_low = norm_vi_key(val)
             lbl_low = norm_vi_key(lbl)
+            # Tách cảnh báo pháp lý trước khi cắt 180 ký tự để không bao giờ chém đứt giữa ngoặc vuông (M16)
+            inline_warns = _LEGAL_WARN_ANY_RE.findall(val)
+            if inline_warns:
+                val = _LEGAL_WARN_ANY_RE.sub("", val).strip(" .;")
             if len(val) > 180:
                 val = _trim_at_word_boundary(val, 180).rstrip(" .;")
+            if inline_warns:
+                closed_w = [w if w.endswith("]") else f"{w}]" for w in inline_warns if "cấm" in w.lower() or "rút khỏi" in w.lower()]
+                if closed_w:
+                    val = f"{val} {' '.join(closed_w)}".strip()
             if ("kháng" in lbl_low or "chống chịu" in lbl_low) and val_low.startswith(("kháng ", "chống chịu ")):
                 _push_clause(val)
             else:
@@ -1211,6 +1274,26 @@ def _collect_key_specs(
         if not f.get("source_quarantined")
     )
 
+    has_var_bct = bool(variety_surfaces) and any(
+        str(f.get("fact_type") or "") == "BuocCanhTac"
+        and any(
+            re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", norm_vi_key(str(f.get("subject_name") or "")))
+            or _compact_alnum_vi(vs) == _compact_alnum_vi(str(f.get("subject_name") or ""))
+            for vs in variety_surfaces
+        )
+        for f in facts
+        if not f.get("source_quarantined")
+    )
+    has_var_dt = bool(variety_surfaces) and any(
+        str(f.get("fact_type") or "") == "HuongDanDacTri"
+        and any(
+            re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", norm_vi_key(str(f.get("subject_name") or "")))
+            or _compact_alnum_vi(vs) == _compact_alnum_vi(str(f.get("subject_name") or ""))
+            for vs in variety_surfaces
+        )
+        for f in facts
+        if not f.get("source_quarantined")
+    )
     allow_parent_fallback = bool(variety_surfaces and not has_focused_variety_facts)
     for f in facts:
         if f.get("source_quarantined"):
@@ -1225,7 +1308,12 @@ def _collect_key_specs(
             is_pest_obs = ftype_chk == "QuanSatTinhTrang" and any(
                 kw in trait_chk for kw in ("kháng", "chống chịu", "sâu", "bệnh", "nhiễm", "dịch hại")
             )
-            if allow_parent_fallback and (ftype_chk in {"BuocCanhTac", "HuongDanDacTri"} or is_pest_obs):
+            missing_this_facet = (
+                (ftype_chk == "BuocCanhTac" and not has_var_bct)
+                or (ftype_chk == "HuongDanDacTri" and not has_var_dt)
+                or (is_pest_obs and not has_focused_variety_facts)
+            )
+            if (allow_parent_fallback or missing_this_facet) and (ftype_chk in {"BuocCanhTac", "HuongDanDacTri"} or is_pest_obs):
                 is_parent_fallback_fact = True
                 subj = f"{subj} (hướng dẫn chung loài gốc)"
             elif _is_parent_noise_line(subj, variety_surfaces, parent_crop_noise):
@@ -1444,7 +1532,9 @@ def _format_global_overview(
         ek = str(e.get("entity_key") or "")
         if not (
             lbl in {"CayTrong", "GiongCay", "PhanNhomGiong", "SauBenh"}
-            or ek.startswith(("crop:", "variety:", "saubenh:"))
+            or _is_crop_key(ek)
+            or _is_variety_key(ek)
+            or ek.startswith("saubenh:")
         ):
             continue
         names = [
@@ -2069,12 +2159,12 @@ def _build_direct_graph_answers(
                             continue
                         dk = str(r.get("dst_key") or "")
                         dn = str(r.get("dst_name") or "").strip()
-                        if dk == "taxon:plantae" or not dn:
+                        if _is_plantae_key(dk) or not dn:
                             continue
                         if not _subject_matches_target(str(r.get("src_name") or ""), str(r.get("src_key") or ""), ts_item):
                             continue
                         parts_dk = dk.split(":", 2)
-                        rk = norm_vi_key(parts_dk[1]) if len(parts_dk) >= 3 else ""
+                        rk = norm_vi_key(parts_dk[1]) if len(parts_dk) >= 3 else infer_taxon_rank(dn)
                         if rk and rk not in rank_map_i:
                             rank_map_i[rk] = dn
                 spec_subj_i = str(ts_item["ten"])
@@ -2164,12 +2254,12 @@ def _build_direct_graph_answers(
                     dk = str(r.get("dst_key") or "")
                     dn = str(r.get("dst_name") or "").strip()
                     sn = str(r.get("src_name") or "").strip()
-                    if dk == "taxon:plantae" or not dn:
+                    if _is_plantae_key(dk) or not dn:
                         continue
                     if not _is_subject_in_scope(sn, scope, subj_key=str(r.get("src_key") or ""), relationships=relationships):
                         continue
                     parts_dk = dk.split(":", 2)
-                    rk = norm_vi_key(parts_dk[1]) if len(parts_dk) >= 3 else ""
+                    rk = norm_vi_key(parts_dk[1]) if len(parts_dk) >= 3 else infer_taxon_rank(dn)
                     if rk and rk not in rank_map:
                         rank_map[rk] = dn
                     if not subj_display:
@@ -2992,7 +3082,7 @@ def format_web_answer(
     crop_subjects = {
         norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or ""))
         for e in ents
-        if (str(e.get("label") or "") == "CayTrong" or str(e.get("entity_key") or "").startswith("crop:"))
+        if (str(e.get("label") or "") == "CayTrong" or _is_crop_key(str(e.get("entity_key") or "")))
         and str(e.get("ten") or e.get("ten_chinh") or "").strip()
     }
     foreign_surfaces = _collect_foreign_plant_surfaces(ents, f_list, rels, units, scope)
@@ -3335,7 +3425,13 @@ def format_web_answer(
         )
         qn_low = norm_vi_key(query or "")
         missing_requested_spec = False
-        for metric_kw in ("năng suất", "thời gian sinh trưởng", "chiều cao"):
+        absent_metric_notes: list[str] = []
+        for metric_kw in (
+            "năng suất", "thời gian sinh trưởng", "chiều cao",
+            "khối lượng quả", "trọng lượng quả", "khối lượng hạt",
+            "khoảng cách trồng", "mật độ trồng", "độ ph",
+            "lượng giống", "brix", "tỷ lệ gạo nguyên",
+        ):
             if metric_kw in qn_low:
                 has_metric_spec = any(
                     metric_kw in norm_vi_key(str(sp.get("label") or ""))
@@ -3345,6 +3441,11 @@ def format_web_answer(
                 if has_metric_spec and metric_kw not in prose_joined_n:
                     missing_requested_spec = True
                     break
+                if not has_metric_spec and metric_kw not in prose_joined_n and metric_kw not in ("độ ph",):
+                    subj_lbl_m = str(target_subjects[0].get("ten") or "đối tượng này").strip()
+                    absent_metric_notes.append(f"Trong WikiCrop hiện chưa ghi nhận số liệu về {metric_kw} cho {subj_lbl_m}.")
+        if absent_metric_notes and len(selected_prose) <= 2 and not lead_sentences:
+            selected_prose = [*absent_metric_notes[:1], *selected_prose]
         if not has_grounded_prose or len(selected_prose) < 2 or missing_requested_spec:
             single_paras = _build_multi_subject_summary_paragraphs(
                 query,
@@ -3397,7 +3498,6 @@ def format_web_answer(
     if (
         len(target_subjects) == 1
         and not is_multi_subject
-        and intent_flags["wants_taxonomy"]
         and (intent_flags["wants_cultivation_or_trait"] or intent_flags["wants_any_pest"])
         and not intent_flags["taxonomy_only"]
     ):
@@ -3444,9 +3544,9 @@ def format_web_answer(
         if q_mentions_banned or hit_rendered:
             banned_warnings.append(bw)
     for bw in banned_warnings:
-        if "cấm hoặc rút khỏi danh mục" not in " ".join(selected_prose).lower():
+        if bw not in " ".join(selected_prose):
             selected_prose.append(bw)
-        if not any("cấm" in pt.lower() for pt in points):
+        if not any(bw in pt for pt in points):
             points.append(bw)
 
     # Giữ answer_points sạch sẽ cho client/test
