@@ -3077,6 +3077,100 @@ def test_v654_chem_symbol_case_sensitive_blocks_cao_homonym() -> None:
     assert focus["primary_entity_key"] == "nhomcay:cay_lay_cu"
 
 
+def test_v6510_multi_family_taxonomy_premise_gate_parent_fallback_and_material_scope() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+    from wikicrop_kg.web.app import _check_kg_taxonomy_premise_contradiction
+
+    # 1) Multi-family overview renders both Myrtaceae and Sapindaceae
+    multi_res = format_web_answer(
+        "Những cây trồng nào trong cơ sở dữ liệu thuộc họ Myrtaceae và Sapindaceae?",
+        "",
+        mode_used="hybrid",
+        entities=[
+            {"entity_key": "phanloaisinhhoc:myrtaceae", "label": "PhanLoaiSinhHoc", "ten": "Myrtaceae", "cach_goi": ["họ Sim", "họ Ổi"]},
+            {"entity_key": "phanloaisinhhoc:sapindaceae", "label": "PhanLoaiSinhHoc", "ten": "Sapindaceae", "cach_goi": ["họ Bồ hòn"]},
+        ],
+        taxon_members=[
+            {"taxon_key": "phanloaisinhhoc:myrtaceae", "taxon_name": "Myrtaceae", "taxon_rank": "ho", "taxon_aliases": ["họ Sim"], "crop_key": "caytrong:oi", "crop_name": "Ổi", "variety_count": 4, "sample_varieties": ["Ổi ruột đỏ"]},
+            {"taxon_key": "phanloaisinhhoc:sapindaceae", "taxon_name": "Sapindaceae", "taxon_rank": "ho", "taxon_aliases": ["họ Bồ hòn"], "crop_key": "caytrong:chom_chom", "crop_name": "Chôm chôm", "variety_count": 4, "sample_varieties": ["Chôm chôm Dona"]},
+        ],
+    )
+    joined_multi = " ".join(multi_res["summary_paragraphs"])
+    assert "Myrtaceae" in joined_multi and "Sapindaceae" in joined_multi
+    assert "Ổi" in joined_multi and "Chôm chôm" in joined_multi
+
+    # 2) Deterministic KG taxonomy premise contradiction gate (N19)
+    class _FakeTaxExplorer:
+        def get_taxonomy_for_entities(self, keys: list[str]) -> list[dict[str, Any]]:
+            out = []
+            for k in keys:
+                if k == "caytrong:ke_y":
+                    out.append({"entity_key": k, "subject_name": "Kê Ý", "crop_name": "Kê Ý", "taxa": [{"taxon_key": "phanloaisinhhoc:poaceae", "ten": "Poaceae", "rank": "ho"}]})
+                elif k == "giongcay:ngo_nep_lai_f1_hn68":
+                    out.append({"entity_key": k, "subject_name": "Ngô nếp lai F1 HN68", "crop_name": "Ngô", "taxa": [{"taxon_key": "phanloaisinhhoc:poaceae", "ten": "Poaceae", "rank": "ho"}]})
+            return out
+
+    ents_n19 = [
+        {"entity_key": "giongcay:ngo_nep_lai_f1_hn68", "label": "GiongCay", "ten": "Ngô nếp lai F1 HN68", "cach_goi": ["HN68"]},
+        {"entity_key": "caytrong:ke_y", "label": "CayTrong", "ten": "Kê Ý", "cach_goi": []},
+        {"entity_key": "caytrong:dau", "label": "CayTrong", "ten": "Đậu", "cach_goi": []},
+        {"entity_key": "phanloaisinhhoc:fabaceae", "label": "PhanLoaiSinhHoc", "ten": "Fabaceae", "cach_goi": ["họ Đậu"]},
+    ]
+    exp_tax = _FakeTaxExplorer()
+    contra = _check_kg_taxonomy_premise_contradiction(
+        "Vì sao kê Ý và ngô nếp lai F1 HN68 đều thuộc họ Đậu (Fabaceae) nên cố định đạm tốt?",
+        ents_n19,
+        exp_tax,
+    )
+    assert contra is not None and "Poaceae" in contra and "Fabaceae" in contra
+    # Open questions MUST remain allowed
+    assert _check_kg_taxonomy_premise_contradiction("Ngô nếp lai F1 HN68 thuộc họ nào?", ents_n19, exp_tax) is None
+    assert _check_kg_taxonomy_premise_contradiction("Ngô nếp lai F1 HN68 có thuộc họ Đậu không?", ents_n19, exp_tax) is None
+
+    # 3) N04 parent fallback preserves species-level cultivation/pest specs with explicit attribution
+    oi_res = format_web_answer(
+        "Giống ổi ruột đỏ thuộc họ thực vật nào và có đặc điểm kỹ thuật trồng, phòng sâu bệnh ra sao?",
+        "",
+        mode_used="hybrid",
+        entities=[
+            {"entity_key": "giongcay:oi_ruot_do", "label": "GiongCay", "ten": "Ổi ruột đỏ", "cach_goi": []},
+            {"entity_key": "caytrong:oi", "label": "CayTrong", "ten": "Ổi", "cach_goi": []},
+        ],
+        taxonomy=[{
+            "entity_key": "giongcay:oi_ruot_do",
+            "subject_name": "Ổi ruột đỏ",
+            "crop_name": "Ổi",
+            "taxa": [{"taxon_key": "phanloaisinhhoc:myrtaceae", "ten": "Myrtaceae", "rank": "ho"}],
+            "crop_groups": ["Cây ăn quả"],
+        }],
+        facts=[
+            {"fact_id": "oi1", "fact_type": "BuocCanhTac", "subject_key": "caytrong:oi", "subject_name": "Ổi", "phase": "mat_do", "summary": "Trồng khoảng cách 3m x 3m, đào hố rộng 60cm"},
+            {"fact_id": "oi2", "fact_type": "HuongDanDacTri", "subject_key": "caytrong:oi", "subject_name": "Ổi", "target_pests": ["Ruồi đục quả"], "materials": ["Bẫy bả"], "dosage_text": "", "timing_text": ""},
+        ],
+    )
+    oi_sum = " ".join(oi_res["summary_paragraphs"])
+    assert "Myrtaceae" in oi_sum
+    assert "loài gốc Ổi" in oi_sum
+    assert any("(hướng dẫn chung loài gốc)" in sp["subject"] for sp in oi_res["key_specs"])
+
+    # 4) N17 scoped material_usage specs stay on Đậu tương ĐT12 (no Mía/Chuối ngự leak)
+    tri_res = format_web_answer(
+        "Dùng Trichlorfon (Dipterex/Ofatox) phun cho đậu tương ĐT12 có hiệu quả không và liều lượng ra sao?",
+        "",
+        mode_used="local",
+        entities=[
+            {"entity_key": "giongcay:dau_tuong_dt12", "label": "GiongCay", "ten": "Đậu tương ĐT12", "cach_goi": ["ĐT12"]},
+            {"entity_key": "hoatchatduongchat:trichlorfon", "label": "HoatChatDuongChat", "ten": "Trichlorfon", "cach_goi": ["Dipterex", "Ofatox"]},
+        ],
+        material_usage=[
+            {"material_name": "Trichlorfon", "linked_products": ["Ofatox 400EC", "Dipterex"], "subject_name": "Mía", "target_pests": ["sâu đục thân"], "dosage_text": "Padan 95 SP 0,8kg/ha", "timing_text": ""},
+            {"material_name": "Trichlorfon", "linked_products": ["Ofatox 400EC", "Dipterex"], "subject_name": "Đậu tương ĐT12", "target_pests": ["sâu đục quả"], "dosage_text": "theo khuyến cáo", "timing_text": ""},
+        ],
+    )
+    spec_subjs = {sp["subject"] for sp in tri_res["key_specs"] if sp["label"].startswith("Phòng trừ")}
+    assert spec_subjs == {"Đậu tương ĐT12"}
+
+
 
 
 

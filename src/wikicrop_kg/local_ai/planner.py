@@ -452,11 +452,19 @@ def preserve_query_anchors(original_query: str, normalized_query: str) -> str:
     if not norm_q:
         return orig
 
-    # Khôi phục chữ hoa đầu cho tên riêng/tên giống bị SLM chuyển sang chữ thường (bảo vệ OOD proper_spans regex)
+    # Khôi phục chữ hoa đầu cho tên riêng/tên giống và giữ nguyên chữ hoa cho mã giống (PN1, KT7, ĐX14, VN35...)
     orig_words = re.findall(r"[A-Za-zÀ-ỹĐđ0-9.-]+", orig)
     for w in orig_words[1:]:
         if len(w) >= 2 and w[0].isupper() and w.lower() != w:
             norm_q = re.sub(rf"(?<!\w){re.escape(w.lower())}(?!\w)", w, norm_q)
+    for code_m in re.finditer(r"(?<![A-Za-zÀ-ỹĐđ0-9])([A-ZĐ]{1,5}[-.]?\d+[A-Za-z0-9.-]*)(?![A-Za-zÀ-ỹĐđ0-9])", orig):
+        exact_code = code_m.group(1)
+        norm_q = re.sub(
+            rf"(?<![A-Za-zÀ-ỹĐđ0-9]){re.escape(exact_code)}(?![A-Za-zÀ-ỹĐđ0-9])",
+            exact_code,
+            norm_q,
+            flags=re.IGNORECASE,
+        )
 
     norm_low = norm_vi_key(norm_q)
     norm_ascii = _strip_vi_accents_plain(norm_low).lower()
@@ -671,6 +679,71 @@ def _restore_dropped_accents(source_text: str, slm_text: str) -> str:
     return re.sub(r"[A-Za-zÀ-ỹĐđ]+", _fix_tok, out)
 
 
+_PROTECTED_DOMAIN_PHRASES: tuple[str, ...] = (
+    "luân canh",
+    "xen canh",
+    "gốc ghép",
+    "thời gian sinh trưởng",
+    "năng suất",
+    "bảo vệ thực vật",
+    "sâu bệnh",
+    "hoạt chất",
+    "bị cấm",
+    "đạo ôn",
+    "bạc lá",
+    "vàng lá thối rễ",
+    "đốm lá vi khuẩn",
+)
+
+
+def _restore_corrupted_domain_phrases(orig_and_pre_low: str, candidate: str) -> str:
+    """Sửa tại chỗ các cụm thuật ngữ nông học bị SLM biến âm (vd 'Lúa canh' -> 'Luân canh', 'lùn cành' -> 'luân canh')."""
+    if not orig_and_pre_low or not candidate:
+        return candidate
+    out = candidate
+    for phrase in _PROTECTED_DOMAIN_PHRASES:
+        if phrase not in orig_and_pre_low or phrase in out.lower():
+            continue
+        p_words = [_strip_vi_accents_plain(w).lower() for w in phrase.split()]
+        w_len = len(p_words)
+        if w_len < 2:
+            continue
+        spans = [
+            (m.start(), m.end(), m.group(0), _strip_vi_accents_plain(m.group(0)).lower())
+            for m in re.finditer(r"[A-Za-zÀ-ỹĐđ]+", out)
+        ]
+        replaced = False
+        for j in range(len(spans) - w_len + 1):
+            win = spans[j : j + w_len]
+            win_plain = [x[3] for x in win]
+            exact_hits = sum(1 for a, b in zip(win_plain, p_words) if a == b)
+            if exact_hits < 1:
+                continue
+            if w_len == 2 and exact_hits == 1 and win_plain[1] != p_words[1] and not _levenshtein_le(win_plain[1], p_words[1], limit=2):
+                continue
+            all_close = True
+            for a, b in zip(win_plain, p_words):
+                if a == b:
+                    continue
+                if not (_levenshtein_le(a, b, limit=2) or (a and b and a[0] == b[0] and abs(len(a) - len(b)) <= 2)):
+                    all_close = False
+                    break
+            if not all_close:
+                continue
+            rep = phrase[:1].upper() + phrase[1:] if win[0][2][:1].isupper() else phrase
+            out = out[: win[0][0]] + rep + out[win[-1][1] :]
+            replaced = True
+            break
+        if (
+            not replaced
+            and phrase == "luân canh"
+            and "lúa nước" not in orig_and_pre_low
+            and re.search(r"\blúa\s+nước\b", out, re.IGNORECASE)
+        ):
+            out = re.sub(r"\blúa\s+nước\b", "luân canh", out, count=1, flags=re.IGNORECASE)
+    return out
+
+
 class LocalQueryPlanner:
     """Điều phối chuẩn hóa câu hỏi & tự chọn chế độ/phạm vi qua SLM GGUF hoặc fallback tất định."""
 
@@ -796,13 +869,7 @@ class LocalQueryPlanner:
             safe_norm_q = re.sub(r"\bwikipedia\b", "WikiCrop", safe_norm_q, flags=re.IGNORECASE)
         # Bảo vệ các cụm nông học dễ bị SLM 1.7B biến âm tại chỗ trước khi kiểm tra must_term
         orig_and_pre_low = f"{orig} || {pre_norm or ''}".lower()
-        if "luân canh" in orig_and_pre_low and "luân canh" not in safe_norm_q.lower():
-            if re.search(r"\blùn\s+c[aàáảãạ]nh\b", safe_norm_q, re.IGNORECASE):
-                safe_norm_q = re.sub(r"\blùn\s+c[aàáảãạ]nh\b", "luân canh", safe_norm_q, flags=re.IGNORECASE)
-            elif "lúa nước" not in orig_and_pre_low and re.search(r"\blúa\s+nước\b", safe_norm_q, re.IGNORECASE):
-                safe_norm_q = re.sub(r"\blúa\s+nước\b", "luân canh", safe_norm_q, flags=re.IGNORECASE)
-        if "xen canh" in orig_and_pre_low and "xen canh" not in safe_norm_q.lower():
-            safe_norm_q = re.sub(r"\bx[eé]m?\s+canh\b", "xen canh", safe_norm_q, flags=re.IGNORECASE)
+        safe_norm_q = _restore_corrupted_domain_phrases(orig_and_pre_low, safe_norm_q)
         # Bảo toàn mã giống viết hoa toàn bộ (vd DONA, RI6, NPK loại trừ) nếu SLM đánh rơi hoặc làm méo thành tên khác
         for cap_code in re.findall(r"(?<![A-Za-zÀ-ỹĐđ0-9])[A-Z]{3,10}(?![A-Za-zÀ-ỹĐđ0-9])", orig):
             if cap_code in {"NPK", "BVTV", "GPS", "DNA", "RNA", "ATP", "WHO", "FAO", "ĐBSCL", "TNHH"}:

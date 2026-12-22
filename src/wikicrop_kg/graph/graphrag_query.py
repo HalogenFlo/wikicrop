@@ -3354,6 +3354,7 @@ class WikiCropGraphRAG:
         top_k: int = 6,
         retrieval_only: bool = False,
         include_context: bool = False,
+        use_premise_verifier: bool = True,
     ) -> dict[str, Any]:
         """Truy xuất + tổng hợp câu trả lời GraphRAG (hỗ trợ Map-Reduce cho Global Search & Safe Refusal)."""
         retrieved = self.retrieve(query, mode=mode, top_k=top_k)
@@ -3408,7 +3409,7 @@ class WikiCropGraphRAG:
                 out_ref["context"] = retrieved
             return out_ref
 
-        if self._has_agronomic_false_premise(query, retrieved, verifier=self.premise_verifier):
+        if use_premise_verifier and self._has_agronomic_false_premise(query, retrieved, verifier=self.premise_verifier):
             return _refuse()
         if mode_used == "local" and not is_grounded:
             return _refuse()

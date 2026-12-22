@@ -852,14 +852,30 @@ class ShortSummaryPolisher:
                 latency_ms=lat_ms,
             )
 
-        # Cắt bỏ tiền tố lặp lại prompt (`Câu hỏi: ...`, câu hỏi gốc, `Bằng chứng:`) nếu SLM lỡ echo
+        # Cắt bỏ tiền tố/hậu tố lặp lại prompt (`Câu hỏi: ...`, câu hỏi gốc kể cả mất dấu `?`, `Bằng chứng:`) nếu SLM lỡ echo
         cand = re.sub(r"^\s*câu\s+hỏi\s*:\s*", "", cand, flags=re.IGNORECASE).strip()
         q_norm_ws = re.sub(r"\s+", " ", (query or "").strip())
-        if q_norm_ws and cand.lower().startswith(q_norm_ws.lower()):
-            after_q = cand[len(q_norm_ws) :]
+        q_stripped = q_norm_ws.rstrip(" ?.!").strip()
+        is_full_echo_query = len(q_stripped) >= 12 and len(q_stripped.split()) >= 3
+        if is_full_echo_query and cand.lower().startswith(q_stripped.lower()):
+            after_q = cand[len(q_stripped) :]
             if not after_q or after_q[0] in " ?.:;!-–—\n":
                 cand = re.sub(r"^[ ?.:;!-–—\s]+", "", after_q).strip()
+        elif q_norm_ws.endswith("?") and cand.lower().startswith(q_norm_ws.lower()):
+            after_q = cand[len(q_norm_ws) :]
+            cand = re.sub(r"^[ .:;-–—\s]+", "", after_q).strip()
         cand = re.sub(r"^\s*(?:bằng\s+chứng|trả\s+lời|kết\s+quả)\s*:\s*", "", cand, flags=re.IGNORECASE).strip()
+        if q_stripped and len(q_stripped) >= 12:
+            q_toks_ec = _content_token_set(q_stripped)
+            src_sents_ec = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", deterministic_body) if s.strip()]
+            src_has_q_ec = len(q_toks_ec) >= 3 and any(
+                len(q_toks_ec & _content_token_set(s)) / len(q_toks_ec) >= 0.85 for s in src_sents_ec
+            )
+            if len(q_toks_ec) >= 3 and not src_has_q_ec:
+                cand_sents_ec = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", cand) if s.strip()]
+                while cand_sents_ec and len(q_toks_ec & _content_token_set(cand_sents_ec[-1])) / len(q_toks_ec) >= 0.85:
+                    cand_sents_ec.pop()
+                cand = " ".join(cand_sents_ec).strip()
         if not cand:
             return RewriteResult(
                 text=fallback_text,
@@ -879,6 +895,7 @@ class ShortSummaryPolisher:
             deterministic_body,
             cand,
             required_entities=required_entities,
+            query=query,
             max_length_ratio=1.75,
             min_length_ratio=0.45,
         )

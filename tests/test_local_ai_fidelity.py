@@ -1048,3 +1048,80 @@ def test_v659_heavy_telex_ho_cam_guard_and_lun_canh_repair() -> None:
     ).plan("Giống đậu tương ĐT12 thích hợp luân canh với những cây trồng nào?")
     assert "luân canh" in r_d14.normalized_query.lower()
     assert "lùn cành" not in r_d14.normalized_query.lower()
+
+
+def test_v6510_latin_epithet_telex_guard_domain_phrase_repair_and_echo_no_qmark() -> None:
+    from wikicrop_kg.local_ai.fidelity_verifier import verify_rewrite_fidelity
+    from wikicrop_kg.local_ai.planner import LocalQueryPlanner, preserve_query_anchors
+    from wikicrop_kg.local_ai.rewriter import ShortSummaryPolisher
+    from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+
+    # 1. Binomial Latin species epithet stays intact (not decoded as Telex)
+    out_bin = normalize_vietnamese_input("Cải dầu (Brassica napus) xếp vào nhóm cây nào?")
+    assert "Brassica napus" in out_bin
+    assert "nápu" not in out_bin.lower()
+
+    # 2. Farmer unaccented phrases decode cleanly
+    out_n15 = normalize_vietnamese_input("ngo nep lai f1 hn68 voi mia f156 thi vu nao de lam, thuoc bvtv can gi?")
+    low_n15 = out_n15.lower()
+    assert "vụ nào" in low_n15
+    assert "dễ làm" in low_n15
+    assert "thuốc bvtv" in low_n15
+    assert "cần gì" in low_n15
+
+    # 3. In-place repair for "Lúa canh" -> "Luân canh" & preserve uppercase cultivar codes like PN1
+    class _LuaCanhSLM:
+        def is_available(self) -> bool:
+            return True
+
+        def status(self) -> dict[str, Any]:
+            return {"enabled": True, "available": True, "model_name": "mock"}
+
+        def generate(self, system_prompt: str, user_prompt: str, **kwargs: Any):
+            return (
+                json.dumps(
+                    {
+                        "normalized_query": "Lúa canh cải dầu với Đậu Hà Lan hoặc ngũ cốc mang lại lợi ích gì?",
+                        "mode": "hybrid",
+                        "scope_tier": "balanced",
+                    },
+                    ensure_ascii=False,
+                ),
+                "ok",
+                4.0,
+            )
+
+    r_n09 = LocalQueryPlanner(_LuaCanhSLM(), entity_accent_map={}).plan(
+        "Luân canh cải dầu với đậu Hà Lan hoặc ngũ cốc mang lại lợi ích gì?"
+    )
+    assert "luân canh" in r_n09.normalized_query.lower()
+    assert "lúa canh" not in r_n09.normalized_query.lower()
+    assert "PN1" in preserve_query_anchors("So sánh điều PN1 và Ab05-08", "So sánh điều Pn1 và Ab05-08")
+
+    # 4. Reject echoed interrogative sentence even without '?'
+    q_n19 = "Vì sao kê Ý và ngô nếp lai F1 HN68 đều thuộc họ Đậu (Fabaceae) nên cố định đạm tốt?"
+    src_n19 = "Về phân loại thực vật, Ngô nếp lai F1 HN68 thuộc họ Poaceae, chi Zea."
+    chk_no_qm = verify_rewrite_fidelity(
+        src_n19,
+        f"{src_n19} Vì sao kê Ý và Ngô nếp lai F1 HN68 đều thuộc họ Đậu (Fabaceae) nên cố định đạm tốt.",
+        query=q_n19,
+    )
+    assert chk_no_qm.ok is False
+    assert "prompt_echo_question" in chk_no_qm.reasons or "prompt_echo_query" in chk_no_qm.reasons
+
+    class _EchoTrailSLM:
+        def is_available(self) -> bool:
+            return True
+
+        def status(self) -> dict[str, Any]:
+            return {"enabled": True, "available": True, "model_name": "mock"}
+
+        def generate(self, system_prompt: str, user_prompt: str, **kwargs: Any):
+            return (
+                f"{src_n19} Vì sao kê Ý và Ngô nếp lai F1 HN68 đều thuộc họ Đậu (Fabaceae) nên cố định đạm tốt.",
+                "ok",
+                5.0,
+            )
+
+    res_pol = ShortSummaryPolisher(_EchoTrailSLM()).polish(q_n19, [src_n19])
+    assert "vì sao kê ý" not in res_pol.text.lower()

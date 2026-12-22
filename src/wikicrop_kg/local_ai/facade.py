@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -36,6 +37,7 @@ def run_planned_ask(
     rewrite_answer: bool = True,
     banned_warnings: list[str] | None = None,
     required_entities: list[str] | None = None,
+    use_premise_verifier: bool = True,
 ) -> AskPipelineResult:
     """Điều phối thống nhất: Out-of-Scope -> Planner -> GraphRAG -> LockedFactRewriter -> Fidelity Check."""
     raw_q = (query or "").strip()
@@ -120,13 +122,21 @@ def run_planned_ask(
             )
 
     query_for_engine = route.normalized_query or raw_q
-    res = engine.answer(
-        query_for_engine,
-        mode=route.mode,
-        top_k=route.top_k,
-        retrieval_only=retrieval_only,
-        include_context=include_context,
-    )
+    answer_kwargs: dict[str, Any] = {
+        "mode": route.mode,
+        "top_k": route.top_k,
+        "retrieval_only": retrieval_only,
+        "include_context": include_context,
+    }
+    try:
+        ans_params = inspect.signature(engine.answer).parameters
+    except (TypeError, ValueError):
+        ans_params = {}
+    if "use_premise_verifier" in ans_params or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in ans_params.values()
+    ):
+        answer_kwargs["use_premise_verifier"] = use_premise_verifier
+    res = engine.answer(query_for_engine, **answer_kwargs)
 
     # Cổng 2.5: chặn tiền đề sai sinh học/nông học hoặc cây ngoại lai ngay trên câu gốc KHÔNG DẤU trước khi cho SLM biến âm lách cổng
     if (

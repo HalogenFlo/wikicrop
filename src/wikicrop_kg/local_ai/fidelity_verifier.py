@@ -124,12 +124,23 @@ def _has_polarity(norm_text: str, phrases: tuple[str, ...]) -> bool:
     return any(ph in padded for ph in phrases)
 
 
+def _query_content_tokens(text: str) -> set[str]:
+    stops = {
+        "la", "va", "cua", "cho", "co", "o", "tai", "tren", "duoi", "voi", "nhu",
+        "cac", "nhung", "mot", "duoc", "bi", "trong", "den", "tu", "hay", "hoac",
+        "thi", "ma", "do", "nay", "kia", "nao", "gi", "sao", "nhieu", "bao",
+    }
+    toks = re.findall(r"[A-Za-zÀ-ỹĐđ0-9]+", norm_vi_key(text or ""))
+    return {t for t in toks if len(t) >= 2 and t not in stops}
+
+
 def verify_rewrite_fidelity(
     source_text: str,
     candidate_text: str,
     *,
     required_entities: list[str] | None = None,
     banned_materials: list[str] | None = None,
+    query: str = "",
     max_length_ratio: float = 1.65,
     min_length_ratio: float = 0.45,
 ) -> FidelityCheckResult:
@@ -155,6 +166,26 @@ def verify_rewrite_fidelity(
         reasons.append("prompt_echo_header")
     if "?" in cand and "?" not in src:
         reasons.append("prompt_echo_question")
+    _interrogative_echo_re = re.compile(r"^(?:vì\s+sao|tại\s+sao|làm\s+sao)\s+", re.IGNORECASE)
+    cand_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", cand) if s.strip()]
+    src_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", src) if s.strip()]
+    if any(_interrogative_echo_re.match(s) for s in cand_sents) and not any(
+        _interrogative_echo_re.match(s) for s in src_sents
+    ):
+        reasons.append("prompt_echo_question")
+    q_clean = (query or "").strip()
+    if len(q_clean) >= 12:
+        q_toks = _query_content_tokens(q_clean)
+        if len(q_toks) >= 3:
+            src_has_q = any(
+                len(q_toks & _query_content_tokens(s)) / len(q_toks) >= 0.80
+                for s in src_sents
+            )
+            if not src_has_q and any(
+                len(q_toks & _query_content_tokens(s)) / len(q_toks) >= 0.80
+                for s in cand_sents
+            ):
+                reasons.append("prompt_echo_query")
 
     # Kiểm soát độ dài hợp lý (chặn cắt xén dữ kiện hoặc bịa thêm đoạn dài)
     src_len = max(1, len(src))

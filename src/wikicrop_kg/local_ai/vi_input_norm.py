@@ -108,6 +108,19 @@ _CORE_DOMAIN_PHRASES: dict[str, str] = {
     "nang suat tb": "năng suất trung bình",
     "trong bn m": "trồng bao nhiêu m",
     "bn m": "bao nhiêu mét",
+    "vu nao": "vụ nào",
+    "de lam": "dễ làm",
+    "can gi": "cần gì",
+    "de ban": "dễ bán",
+    "co cao": "có cao",
+    "may ngay": "mấy ngày",
+    "giong nao": "giống nào",
+    "thuoc bvtv": "thuốc BVTV",
+    "luan canh": "luân canh",
+    "xen canh": "xen canh",
+    "goc ghep": "gốc ghép",
+    "nguon goc": "nguồn gốc",
+    "xuat xu": "xuất xứ",
 }
 
 # Unambiguous single-syllable Telex -> Vietnamese tone/vowel restoration (only fired when Telex cue exists)
@@ -342,26 +355,61 @@ def normalize_vietnamese_input(
     has_vi_accents = any(ord(c) > 127 for c in raw)
     tokens = raw.split(" ")
     decoded_tokens: list[str] = []
+    prev_was_title_ascii = False
     for tok in tokens:
         m = re.match(r"^([^\wÀ-ỹĐđ]*)([\wÀ-ỹĐđ-]+)([^\wÀ-ỹĐđ]*)$", tok)
         if not m:
             decoded_tokens.append(tok)
+            prev_was_title_ascii = False
             continue
         lead, core, trail = m.groups()
+        core_low = core.lower()
+        cur_is_title_ascii = bool(
+            core.isascii() and core.isalpha() and core[0].isupper() and any(ch.islower() for ch in core[1:])
+        )
         # Protect alphanumeric cultivar/dosage codes (ST25, OM5451, 50EC, VND95-20)
         if any(ch.isdigit() for ch in core) or "-" in core:
             decoded_tokens.append(tok)
+            prev_was_title_ascii = False
             continue
         # Protect ALL-CAPS acronyms (NPK, BVTV, KG, DONA)
         if core.isupper():
             decoded_tokens.append(tok)
+            prev_was_title_ascii = False
             continue
         # Protect TitleCase scientific/Latin/proper names inside already-accented Vietnamese sentences (e.g. Aegilops, Marabel)
-        if has_vi_accents and core[0].isupper() and any(ch.islower() for ch in core[1:]):
+        if has_vi_accents and cur_is_title_ascii:
             decoded_tokens.append(tok)
+            prev_was_title_ascii = not any(ch in ",;.?!)" for ch in trail)
+            continue
+        # Protect lowercase Latin species epithets following a genus name (e.g. napus in Brassica napus)
+        if prev_was_title_ascii and core.isascii() and core.isalpha():
+            decoded_tokens.append(tok)
+            prev_was_title_ascii = False
+            continue
+        # Protect common Latin/scientific suffixes even when standalone (e.g. napus, sativa, comosus, indicum)
+        if (
+            core.isascii()
+            and core.isalpha()
+            and len(core) >= 4
+            and core_low not in _TELEX_COMMON_WORDS
+            and re.search(r"(?:us|is|es|os|as|um|ae|ii)$", core_low)
+        ):
+            decoded_tokens.append(tok)
+            prev_was_title_ascii = cur_is_title_ascii and not any(ch in ",;.?!)" for ch in trail)
+            continue
+        # Inside an already-accented Vietnamese sentence, never blindly decode a single trailing tone key (s/f/r/x/j)
+        if (
+            has_vi_accents
+            and core_low not in _TELEX_COMMON_WORDS
+            and not re.search(r"(?:^dd|aa|ee|oo|aw|ow|uw)", core_low)
+        ):
+            decoded_tokens.append(tok)
+            prev_was_title_ascii = cur_is_title_ascii and not any(ch in ",;.?!)" for ch in trail)
             continue
         dec = _decode_telex_token(core)
         decoded_tokens.append(f"{lead}{dec}{trail}")
+        prev_was_title_ascii = cur_is_title_ascii and not any(ch in ",;.?!)" for ch in trail)
 
     text = " ".join(decoded_tokens)
     # Build merged phrase map (dynamic KG entity map + core agronomic/safety phrases, longest match first)
