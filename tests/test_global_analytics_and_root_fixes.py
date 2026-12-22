@@ -639,3 +639,68 @@ def test_v655_banned_legal_query_filters_unrelated_key_specs_and_facts() -> None
     spec_subjects = [sp["subject"] for sp in body["key_specs"]]
     assert "Dưa hấu" not in spec_subjects
     assert "Lúa ST24" not in spec_subjects
+
+
+def test_v656_synthesizer_blocks_sibling_variety_prose_and_formatter_drops_raw_anaphora() -> None:
+    synth = OfflineEvidenceSynthesizer()
+    prompt = json.dumps(
+        {
+            "query": "Lúa ST25 năng suất bao nhiêu tấn/ha và thời gian sinh trưởng bao nhiêu ngày?",
+            "mode_used": "local",
+            "entities": [
+                {"entity_key": "variety:lua:lua_st25", "label": "GiongCay", "ten": "Lúa ST25"},
+                {"entity_key": "crop:lua:oryza_sativa", "label": "CayTrong", "ten": "Lúa"},
+            ],
+            "facts": [
+                {
+                    "fact_id": "f_st25_y",
+                    "fact_type": "QuanSatTinhTrang",
+                    "subject_name": "Lúa ST25",
+                    "trait_name": "Năng suất",
+                    "raw_value": "6,5 – 7,0 tấn/ha",
+                }
+            ],
+            "relationships": [],
+            "text_units": [
+                {
+                    "unit_id": "u:221:0002",
+                    "page_title": "Lúa Siêu Hầm Trâu",
+                    "clean_text": (
+                        "Đây là giống lúa lai có khả năng chịu hạn tốt và chịu mặn từ 3 đến 5‰. "
+                        "Năng suất của giống này cao, với các tổ hợp như TC16 × SHT cho thấy tiềm năng vượt trội."
+                    ),
+                },
+                {
+                    "unit_id": "u:66:0001",
+                    "page_title": "Lúa ST25",
+                    "clean_text": "Lúa ST25 có thời gian sinh trưởng vụ Xuân 105 – 115 ngày.",
+                },
+            ],
+            "communities": [],
+        },
+        ensure_ascii=False,
+    )
+    raw, *_ = synth.extract_raw(prompt, "", {})
+    ans = json.loads(raw)["answer"]
+    assert "lúa lai" not in ans.lower()
+    assert "TC16" not in ans
+    assert "SHT" not in ans
+    assert "6,5" in ans
+
+    fmt = format_web_answer(
+        "Bưởi da xanh thuộc họ thực vật nào và kỹ thuật trồng ra sao?",
+        (
+            "Bưởi da xanh thuộc họ Rutaceae. | "
+            "Kỹ thuật này đơn giản dễ làm, không tốn hóa chất để xử lý ra hoa. | "
+            "Bưởi da xanh thích hợp đất phù sa giàu hữu cơ."
+        ),
+        mode_used="hybrid",
+        entities=[
+            {"entity_key": "variety:buoi:buoi_da_xanh", "label": "GiongCay", "ten": "Bưởi da xanh"},
+            {"entity_key": "crop:buoi:citrus_maxima", "label": "CayTrong", "ten": "Bưởi"},
+        ],
+    )
+    joined = " ".join(fmt["summary_paragraphs"])
+    assert "Kỹ thuật này đơn giản dễ làm" not in joined
+    assert "Rutaceae" in joined
+    assert "đất phù sa giàu hữu cơ" in joined

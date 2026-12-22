@@ -167,6 +167,10 @@ def _extract_query_pest_phrases(query: str) -> list[str]:
     return phrases
 
 
+_SYNTH_DANGLING_ANAPHORA_RE = re.compile(
+    r"^(?:kỹ thuật này|phương pháp này|cách này|cách làm này|biện pháp này|quy trình này|điều này)\b",
+    re.IGNORECASE,
+)
 _RAW_META_INFOBOX_RE = re.compile(
     r"^(?:TenGiong|TenCayTrong|TenLoai|CacLoai|XuatXu|NguonGoc|TacGia|Ho|Bo|Chi|MaGiong)\s*:",
     re.IGNORECASE,
@@ -282,6 +286,8 @@ def _score_evidence_text(
         k in t_norm for k in ("theo khuyến cáo", "đúng kỹ thuật", "tùy điều kiện")
     ):
         intent_bonus -= 2.2
+    if _SYNTH_DANGLING_ANAPHORA_RE.match(text.strip()):
+        intent_bonus -= 2.4
 
     return round(
         ov * 3.5 + clause_hits * 0.9 + quant_bonus + anchor_bonus + intent_bonus + kind_bonus - 0.01 * orig_idx,
@@ -579,6 +585,25 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 continue
             ptitle = str(u.get("page_title") or u.get("trang_nguon") or "")
             uid = str(u.get("unit_id") or u.get("chunk_id") or "")
+            if strict_row_filter and ptitle:
+                ptn_u = norm_vi_key(ptitle)
+                pt_bare_u = re.sub(
+                    r"^(?:cây|giống|kỹ thuật trồng và chăm sóc|danh sách giống|các giống)\s+",
+                    "",
+                    ptn_u,
+                ).strip()
+                is_list_or_guide_page = bool(re.match(r"^(?:danh sách|các giống|kỹ thuật trồng)\b", ptn_u))
+                is_exact_parent_crop = bool(pt_bare_u) and (
+                    pt_bare_u in anchor_crop_surfaces
+                    or pt_bare_u in parent_crop_buckets
+                )
+                matches_queried_var = any(
+                    va and (va in ptn_u or ptn_u in va) for va in variety_anchor_norms
+                ) or any(
+                    re.search(rf"(?<!\w){re.escape(vc)}(?!\w)", ptn_u) for vc in queried_variety_codes
+                )
+                if ptn_u and not matches_queried_var and not is_exact_parent_crop and not is_list_or_guide_page:
+                    continue
             bkey = _bucket_for_name(ptitle or uid)
             table_units = _split_table_aware_units(txt)
             if not table_units:

@@ -1,0 +1,239 @@
+"""Bổ sung tăng trưởng 13 bài viết mới từ `wikicrop.lab.io.vn` api.php vào `data/stage1_v60/` (idempotent)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import urllib.parse
+import urllib.request
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+
+from wikicrop_kg.ingest.block_builder import build_stage1_artifacts
+from wikicrop_kg.ingest.sql_mcr_reader import RawWikiPage, WikiCorpus
+from wikicrop_kg.ingest.stage1_v60 import (
+    _render_block_prompt,
+    build_stage1_v60_unit_text,
+)
+
+LIVE_API_BASE = "https://wikicrop.lab.io.vn/wikicrop/api.php"
+NEW_TITLES = [
+    "Bông vải L18",
+    "Bông vải VN01-2",
+    "Bông vải VN02-2",
+    "Bông vải VN15",
+    "Bông vải VN20",
+    "Bông vải VN35",
+    "Mù tạt đen",
+    "Mù tạt nâu",
+    "Cam mật không hạt",
+    "Danh sách giống cam",
+    "Kỹ thuật trồng và chăm sóc cam",
+    "Danh sách giống sầu riêng",
+    "Kỹ thuật trồng và chăm sóc sầu riêng",
+]
+
+
+def fetch_delta(out_path: Path) -> int:
+    """Tải đúng 13 bài viết mới qua HTTPS api.php chính thức của WikiCrop."""
+    records: list[dict[str, Any]] = []
+    # Chia batch 5 tiêu đề để response gọn và ổn định
+    for start in range(0, len(NEW_TITLES), 5):
+        batch = NEW_TITLES[start : start + 5]
+        params = urllib.parse.urlencode(
+            {
+                "action": "query",
+                "titles": "|".join(batch),
+                "prop": "revisions|categories|links",
+                "rvprop": "ids|timestamp|content",
+                "rvslots": "main",
+                "plnamespace": "0",
+                "pllimit": "max",
+                "cllimit": "max",
+                "format": "json",
+                "formatversion": "2",
+            }
+        )
+        url = f"{LIVE_API_BASE}?{params}"
+        req = urllib.request.Request(url, headers={"User-Agent": "WikiCrop-DeltaSync/1.0"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        for page in payload.get("query", {}).get("pages", []):
+            if page.get("missing"):
+                print(f"[WARN] Missing on live wiki: {page.get('title')}", file=sys.stderr)
+                continue
+            revs = page.get("revisions") or []
+            if not revs:
+                print(f"[WARN] No revisions: {page.get('title')}", file=sys.stderr)
+                continue
+            rev = revs[0]
+            slot_main = (rev.get("slots") or {}).get("main") or {}
+            wikitext = str(slot_main.get("content") or "")
+            cats = [
+                str(c.get("title") or "").replace("Thể loại:", "").replace("Category:", "").strip()
+                for c in (page.get("categories") or [])
+                if c.get("title")
+            ]
+            links = [str(lk.get("title") or "").strip() for lk in (page.get("links") or []) if lk.get("title")]
+            records.append(
+                {
+                    "page_id": int(page["pageid"]),
+                    "title": str(page["title"]),
+                    "title_db": str(page["title"]).replace(" ", "_"),
+                    "page_latest": int(rev.get("revid") or 0),
+                    "timestamp": str(rev.get("timestamp") or ""),
+                    "wikitext": wikitext,
+                    "categories": cats,
+                    "links": links,
+                }
+            )
+    records.sort(key=lambda r: r["page_id"])
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"FETCHED {len(records)}/{len(NEW_TITLES)} pages -> {out_path}")
+    for r in records:
+        print(f"  + pid={r['page_id']} title={r['title']!r} rev={r['page_latest']} chars={len(r['wikitext'])}")
+    return 0 if len(records) == len(NEW_TITLES) else 2
+
+
+def apply_stage1(delta_path: Path, stage1_dir: Path) -> int:
+    """Chạy Stage 1 + làm sạch v6.0 cho các trang chưa có trong `data/stage1_v60/` (không sửa trang cũ)."""
+    records = json.loads(delta_path.read_text(encoding="utf-8"))
+    pages_p = stage1_dir / "pages.jsonl"
+    units_p = stage1_dir / "text_units.jsonl"
+    blocks_p = stage1_dir / "extraction_blocks.jsonl"
+    uid_map_p = stage1_dir / "unit_id_map.json"
+
+    existing_pages = [json.loads(ln) for ln in pages_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    existing_pids = {int(p["page_id"]) for p in existing_pages}
+    existing_titles = {str(p["title"]).strip().lower() for p in existing_pages}
+
+    new_raw_pages: list[RawWikiPage] = []
+    for r in records:
+        pid = int(r["page_id"])
+        title = str(r["title"]).strip()
+        if pid in existing_pids or title.lower() in existing_titles:
+            print(f"[SKIP] Already in stage1_v60: pid={pid} {title!r}")
+            continue
+        resolved = [lk for lk in (r.get("links") or []) if lk.strip().lower() in existing_titles]
+        unresolved = [lk for lk in (r.get("links") or []) if lk.strip().lower() not in existing_titles]
+        new_raw_pages.append(
+            RawWikiPage(
+                page_id=pid,
+                title_db=str(r["title_db"]),
+                title=title,
+                is_redirect_flag=False,
+                page_latest=int(r.get("page_latest") or 0),
+                wikitext=str(r.get("wikitext") or ""),
+                wiki_approval_status="pending",
+                resolved_links=resolved,
+                unresolved_redlinks=unresolved,
+                categories=list(r.get("categories") or []),
+                plantdb_id=None,
+            )
+        )
+
+    if not new_raw_pages:
+        print("NO_NEW_PAGES: stage1_v60 already up to date.")
+        return 0
+
+    corpus = WikiCorpus(
+        pages=new_raw_pages,
+        plantdb_map={},
+        non_empty_categories={},
+        stats={"delta_source": str(delta_path), "delta_pages": len(new_raw_pages)},
+    )
+    out = build_stage1_artifacts(corpus, output_dir=None)
+
+    infobox_by_pid = {int(p["page_id"]): dict(p.get("infobox") or {}) for p in out.pages_meta}
+    new_units_v60: list[dict[str, Any]] = []
+    units_by_id: dict[str, dict[str, Any]] = {}
+    for u in out.text_units:
+        ud = asdict(u)
+        pid = int(ud["page_id"])
+        uv60 = build_stage1_v60_unit_text(ud, infobox=infobox_by_pid.get(pid))
+        new_units_v60.append(uv60)
+        units_by_id[str(uv60["unit_id"])] = uv60
+
+    new_blocks_v60: list[dict[str, Any]] = []
+    for b in out.extraction_blocks:
+        bd = asdict(b)
+        chunks_out: list[dict[str, Any]] = []
+        has_zero = False
+        has_temp = False
+        for ch in bd.get("chunks") or []:
+            cid = str(ch["chunk_id"])
+            u_src = units_by_id.get(cid)
+            if u_src is not None:
+                c_out = {
+                    **ch,
+                    "clean_text": u_src["clean_text"],
+                    "chunk_kind": u_src["chunk_kind"],
+                    "heading_path": u_src["heading_path"],
+                }
+                has_zero = has_zero or bool(u_src.get("ocr_zero_c_flag"))
+                has_temp = has_temp or bool(u_src.get("ocr_temp_suspect_flag"))
+            else:
+                c_out = dict(ch)
+            chunks_out.append(c_out)
+        bd["chunks"] = chunks_out
+        bd["rendered_prompt_text"] = _render_block_prompt(chunks_out)
+        bd["total_chars"] = len(bd["rendered_prompt_text"])
+        bd["ocr_zero_c_flag"] = has_zero
+        bd["ocr_temp_suspect_flag"] = has_temp
+        new_blocks_v60.append(bd)
+
+    with pages_p.open("a", encoding="utf-8") as fh:
+        for p in out.pages_meta:
+            fh.write(json.dumps(p, ensure_ascii=False) + "\n")
+    with units_p.open("a", encoding="utf-8") as fh:
+        for u in new_units_v60:
+            fh.write(json.dumps(u, ensure_ascii=False) + "\n")
+    with blocks_p.open("a", encoding="utf-8") as fh:
+        for b in new_blocks_v60:
+            fh.write(json.dumps(b, ensure_ascii=False) + "\n")
+
+    if uid_map_p.is_file():
+        uid_map = json.loads(uid_map_p.read_text(encoding="utf-8"))
+        for u in new_units_v60:
+            uid_map[str(u["unit_id"])] = {
+                "page_id": int(u["page_id"]),
+                "content_hash": u["content_hash"],
+                "ocr_zero_c_flag": bool(u.get("ocr_zero_c_flag")),
+                "ocr_temp_suspect_flag": bool(u.get("ocr_temp_suspect_flag")),
+                "source_fixed_flag": bool(u.get("source_fixed_flag", False)),
+                "reanchor_to_page_id": u.get("reanchor_to_page_id"),
+                "reanchor_to_title": u.get("reanchor_to_title"),
+            }
+        uid_map_p.write_text(json.dumps(uid_map, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    print(
+        f"APPENDED_STAGE1_V60: new_pages={len(out.pages_meta)} "
+        f"new_units={len(new_units_v60)} new_blocks={len(new_blocks_v60)}"
+    )
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Fetch and append new live WikiCrop articles into stage1_v60.")
+    parser.add_argument("--delta-file", default="data/live_wiki_delta_20261123.json")
+    parser.add_argument("--stage1-dir", default="data/stage1_v60")
+    parser.add_argument("--fetch-only", action="store_true")
+    parser.add_argument("--apply-stage1", action="store_true")
+    args = parser.parse_args()
+    if args.fetch_only:
+        return fetch_delta(Path(args.delta_file))
+    if args.apply_stage1:
+        return apply_stage1(Path(args.delta_file), Path(args.stage1_dir))
+    parser.error("Specify --fetch-only or --apply-stage1")
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

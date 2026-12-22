@@ -2809,6 +2809,7 @@ def format_web_answer(
     intent_flags_pre_check = any(h in norm_vi_key(query or "") for h in _CROSS_CROP_REL_HINTS)
 
     prose_candidates: list[str] = []
+    anaphora_prose: list[str] = []
     table_points: list[str] = []
     structured_fallbacks: list[str] = []
 
@@ -2860,7 +2861,10 @@ def format_web_answer(
         else:
             cleaned_pt = _clean_prose_sentence(pt)
             if cleaned_pt:
-                prose_candidates.append(cleaned_pt)
+                if _DANGLING_ANAPHORA_RE.match(cleaned_pt):
+                    anaphora_prose.append(cleaned_pt)
+                else:
+                    prose_candidates.append(cleaned_pt)
 
     lead_sentences, lead_specs, intent_flags = _build_direct_graph_answers(
         query,
@@ -2993,6 +2997,8 @@ def format_web_answer(
 
     if (intent_flags["taxonomy_only"] or intent_flags["cross_rel_only"] or intent_flags["variety_recommendation_only"] or intent_flags.get("pest_profile_only")) and lead_sentences:
         prose_candidates = []
+    if not lead_sentences and not prose_candidates and anaphora_prose:
+        prose_candidates = list(anaphora_prose)
 
     selected_prose: list[str] = []
     lead_set = {_clean_display_text(_trim_at_word_boundary(ls, 1400)) for ls in lead_sentences if ls and ls.strip()}
