@@ -1002,3 +1002,49 @@ def test_v658_latin_telex_guard_luan_canh_dona_and_wikicrop() -> None:
     ).plan("giong khoai tay KT4 thuoc ho nao, trong wikipcrop co lien ket toi bac ha Au ko?")
     assert "WikiCrop" in r_wc.normalized_query
     assert "Wikipedia" not in r_wc.normalized_query
+
+
+def test_v659_heavy_telex_ho_cam_guard_and_lun_canh_repair() -> None:
+    from wikicrop_kg.local_ai.planner import LocalQueryPlanner, build_entity_accent_map
+    from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+
+    # 1. Heavy Telex S12
+    out_s12 = normalize_vietnamese_input("caay daau tuong dt26 bi benhj gi sat thif xu li sao")
+    low_s12 = out_s12.lower()
+    assert "cây" in low_s12 and "đậu" in low_s12 and "bị bệnh gỉ sắt" in low_s12 and "thì xử lý sao" in low_s12
+
+    # 2. Không ánh xạ alias họ tiếng Việt ("ho cam") -> tên Latin ("Rutaceae")
+    emap = build_entity_accent_map()
+    assert emap.get("ho cam") != "Rutaceae"
+    assert emap.get("ho dua") != "Bromeliaceae"
+
+    # 3. Planner ưu tiên pre_norm có dấu khi SLM trả nguyên câu ASCII Telex & sửa "lùn cành" -> "luân canh"
+    class _RawEchoSLM:
+        def __init__(self, norm_q: str) -> None:
+            self._nq = norm_q
+
+        def is_available(self) -> bool:
+            return True
+
+        def status(self) -> dict[str, Any]:
+            return {"enabled": True, "available": True, "model_name": "mock"}
+
+        def generate(self, system_prompt: str, user_prompt: str, **kwargs: Any):
+            return (
+                json.dumps({"normalized_query": self._nq, "mode": "hybrid", "scope_tier": "balanced"}, ensure_ascii=False),
+                "ok",
+                4.0,
+            )
+
+    r_s12 = LocalQueryPlanner(
+        _RawEchoSLM("caay daau tuong dt26 bi benhj gi sat thif xu li sao"),
+        entity_accent_map={},
+    ).plan("caay daau tuong dt26 bi benhj gi sat thif xu li sao")
+    assert "đậu" in r_s12.normalized_query.lower() and "xử lý sao" in r_s12.normalized_query.lower()
+
+    r_d14 = LocalQueryPlanner(
+        _RawEchoSLM("Giống đậu tương ĐT12 thích hợp lùn cành với những cây trồng nào?"),
+        entity_accent_map={},
+    ).plan("Giống đậu tương ĐT12 thích hợp luân canh với những cây trồng nào?")
+    assert "luân canh" in r_d14.normalized_query.lower()
+    assert "lùn cành" not in r_d14.normalized_query.lower()

@@ -931,3 +931,59 @@ def test_v658_homonym_masking_dona_covering_and_banned_warning_scope() -> None:
         ],
     )
     assert "cấm hoặc rút khỏi danh mục" not in " ".join(fmt_clean_pest["summary_paragraphs"]).lower()
+
+
+def test_v659_ood_weather_cooking_global_author_multipest_and_xen_canh() -> None:
+    from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
+    from wikicrop_kg.web.answer_formatter import _extract_pest_focus
+    from wikicrop_kg.web.app import _check_out_of_scope_query
+
+    # 1. OOD weather (S05) & cooking (S07)
+    assert _check_out_of_scope_query("Chiều nay ở Bến Tre có mưa lớn không để tôi ra vườn bón phân cho dừa xiêm?") is not None
+    assert _check_out_of_scope_query("Chỉ tôi cách nấu chè đậu xanh đánh ngon và bí quyết chọn dừa nạo ngoài chợ.") is not None
+    assert _check_out_of_scope_query("Lượng mưa thích hợp cho cây cà phê là bao nhiêu mm/năm?") is None
+    assert _check_out_of_scope_query("Giống lúa nào ăn cơm ngon nhất?") is None
+
+    # 2. Compound masking cho "xử lý sao" & "đất lúa"
+    assert "sao" not in mask_vi_compound_homonyms("cây đậu tương đt26 bị gỉ sắt thì xử lý sao")
+    assert "lúa" not in mask_vi_compound_homonyms("kỹ thuật trồng cây cam trên đất lúa")
+
+    # 3. Global Analytics D22 -> author_origin_ranking
+    ga_d22 = classify_global_analytical_intent(
+        "Trong toàn bộ kho WikiCrop, những viện hoặc đơn vị nghiên cứu nào chọn tạo ra nhiều giống cây trồng nhất?"
+    )
+    assert ga_d22.kind == "author_origin_ranking"
+    assert ga_d22.sub_filter == "author"
+
+    # 4. Multi-pest D17 trích đủ cả khô vằn và đạo ôn cổ bông
+    pf_d17 = _extract_pest_focus(
+        "Trên giống lúa HDR7, khi xuất hiện bệnh khô vằn và đạo ôn cổ bông thì nên dùng thuốc nào?",
+        [{"entity_key": "giongcay:lua_hdr7", "label": "GiongCay", "ten": "Lúa HDR7"}],
+    )
+    assert "khô vằn" in pf_d17 and "đạo ôn cổ bông" in pf_d17
+
+    # 5. Multi-subject XEN_CANH_VOI D24 ("trồng xen ... với sầu riêng và cam mật không hạt")
+    fmt_d24 = format_web_answer(
+        "Nên trồng xen hoặc luân canh cây gì với sầu riêng và cam mật không hạt để cải thiện hiệu quả vườn cây, và vì sao?",
+        "",
+        mode_used="hybrid",
+        entities=[
+            {"entity_key": "caytrong:sau_rieng", "label": "CayTrong", "ten": "Sầu riêng"},
+            {"entity_key": "giongcay:cam_mat_khong_hat", "label": "GiongCay", "ten": "Cam mật không hạt"},
+        ],
+        relationships=[
+            {
+                "src_key": "caytrong:sau_rieng", "src_name": "Sầu riêng",
+                "rel_type": "XEN_CANH_VOI",
+                "dst_key": "caytrong:chuoi", "dst_name": "Chuối",
+            },
+            {
+                "src_key": "giongcay:cam_mat_khong_hat", "src_name": "Cam mật không hạt",
+                "rel_type": "XEN_CANH_VOI",
+                "dst_key": "caytrong:quyt", "dst_name": "quýt",
+            },
+        ],
+    )
+    d24_txt = " ".join(fmt_d24["summary_paragraphs"])
+    assert "Sầu riêng" in d24_txt and "Chuối" in d24_txt
+    assert "Cam mật không hạt" in d24_txt and "quýt" in d24_txt

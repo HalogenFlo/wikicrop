@@ -30,6 +30,10 @@ _CORE_DOMAIN_PHRASES: dict[str, str] = {
     "benh vang la thoi re": "bệnh vàng lá thối rễ",
     "dom la vi khuan": "đốm lá vi khuẩn",
     "benh dom la vi khuan": "bệnh đốm lá vi khuẩn",
+    "bi gi sat": "bị gỉ sắt",
+    "bi benh gi sat": "bị bệnh gỉ sắt",
+    "gi sat": "gỉ sắt",
+    "xu li": "xử lý",
     "sau duc than": "sâu đục thân",
     "sau duc qua": "sâu đục quả",
     "ray nau": "rầy nâu",
@@ -148,6 +152,16 @@ _TELEX_COMMON_WORDS: dict[str, str] = {
     "truowngs": "trướng",
     "ddatj": "đạt",
     "ngayf": "ngày",
+    "daau": "đậu",
+    "daauj": "đậu",
+    "ddaauj": "đậu",
+    "thif": "thì",
+    "bij": "bị",
+    "gir": "gỉ",
+    "sats": "sắt",
+    "xur": "xử",
+    "lis": "lý",
+    "lys": "lý",
 }
 
 _TELEX_CUE_RE = re.compile(
@@ -392,6 +406,12 @@ def normalize_vietnamese_input(
     # Final safety pass: ensure `"bi cam"` -> `"bị cấm"` even if preceded by already-accented `"có"`
     result = re.sub(r"(?<!\w)bi cam(?!\w)", "bị cấm", result, flags=re.IGNORECASE)
     result = re.sub(r"(?<!\w)có bi cấm(?!\w)", "có bị cấm", result, flags=re.IGNORECASE)
+    result = re.sub(
+        r"(?<!\w)bi\s+(bệnh|gỉ\s+sắt|rỉ\s+sắt|đạo\s+ôn|khô\s+vằn|bạc\s+lá|thán\s+thư|phấn\s+trắng|xì\s+mủ|sâu|rầy)",
+        r"bị \1",
+        result,
+        flags=re.IGNORECASE,
+    )
     result = re.sub(r"(?<!\w)bao nhiu(?!\w)", "bao nhiêu", result, flags=re.IGNORECASE)
     # Chuẩn hóa tổng quát viết tắt 'bn' kèm phục hồi dấu chuẩn cho đơn vị / danh từ đếm được
     _bn_unit_accents = {

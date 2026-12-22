@@ -652,7 +652,7 @@ _VI_COMPOUND_MASK_RE = re.compile(
     r"|(?:tiến|thực|lưu|ban|vận)\s+hành"
     r"|tiêu\s+(?:chuẩn|diệt|thụ|hóa|hoá|thoát|nước)|(?:mục|chỉ)\s+tiêu|tưới\s+tiêu"
     r"|(?:biện|phương|giải)\s+pháp|pháp\s+(?:lý|luật)"
-    r"|(?:tại|làm|như|vì|ra|cớ|ngôi)\s+sao"
+    r"|(?:tại|làm|như|vì|ra|cớ|ngôi|xử\s+l[ýí]|xu\s+l[iy])\s+sao"
     r"|cam\s+(?:kết|đoan)|màu\s+cam"
     r"|bầu\s+(?:dục|trời|không\s+khí|cử|đất|ươm)"
     r"|đậu\s+(?:trái|quả|hoa|hạt)|tỷ\s+lệ\s+đậu"
@@ -675,6 +675,7 @@ _VI_COMPOUND_MASK_RE = re.compile(
     r"|phân\s+(?:loại|tích|biệt|bố|nhánh|hóa|chia|tách|đoạn|cấp|vùng|họ|chi|loài|bộ)"
     r"|thành\s+phần"
     r"|mối\s+(?:liên\s+hệ|quan\s+hệ|tương\s+quan|liên\s+kết)"
+    r"|(?:trên\s+|nền\s+|chân\s+)?đất\s+(?:trồng\s+)?lúa"
     r")\b"
 )
 

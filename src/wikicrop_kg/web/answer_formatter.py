@@ -101,7 +101,7 @@ _ORIGIN_AUTHOR_HINTS = (
     "cơ quan", "đơn vị", "xuất xứ", "nguồn gốc",
 )
 _CROSS_CROP_REL_HINTS = (
-    "luân canh", "xen canh", "gốc ghép", "kế nhiệm", "thay thế",
+    "luân canh", "xen canh", "trồng xen", "xen với", "gốc ghép", "kế nhiệm", "thay thế",
     "cùng họ", "cùng chi", "cùng nhóm", "cây nào khác", "giống nào khác",
 )
 _CULTIVATION_OR_TRAIT_HINTS = (
@@ -203,6 +203,14 @@ _GENERIC_PEST_FOCUS_TERMS = frozenset({
 })
 
 
+_CANON_BARE_DISEASE_TERMS = (
+    "đạo ôn cổ bông", "đạo ôn lá", "đạo ôn", "khô vằn", "bạc lá", "bạch lá",
+    "gỉ sắt", "rỉ sắt", "phấn trắng", "thán thư", "xì mủ thân", "xì mủ",
+    "héo xanh", "héo rũ", "lở cổ rễ", "vàng lá thối rễ", "sương mai",
+    "đốm lá vi khuẩn", "đốm lá", "đốm nâu", "cháy lá", "rầy nâu", "sâu đục thân",
+)
+
+
 def _extract_pest_focus(query: str, entities: list[dict[str, Any]]) -> set[str]:
     """Trích xuất tên sâu bệnh trọng tâm từ câu hỏi và thực thể :SauBenh đã khớp."""
     qn = norm_vi_key(query or "")
@@ -210,6 +218,10 @@ def _extract_pest_focus(query: str, entities: list[dict[str, Any]]) -> set[str]:
         p for p in _extract_query_pest_phrases(query)
         if len(p) >= 2 and p not in _GENERIC_PEST_FOCUS_TERMS
     }
+    if any(k in qn for k in ("bệnh", "sâu", "rầy", "phòng trừ", "thuốc", "phun")):
+        for term in _CANON_BARE_DISEASE_TERMS:
+            if re.search(rf"(?<!\w){re.escape(term)}(?!\w)", qn):
+                focus.add(term)
     for e in entities:
         lbl = str(e.get("label") or "")
         if lbl != "SauBenh" and not str(e.get("entity_key") or "").startswith("saubenh:"):
@@ -2415,7 +2427,7 @@ def _build_direct_graph_answers(
             mentioned_cross_rels.add("LAM_GOC_GHEP_CHO")
         if "luân canh" in qn:
             mentioned_cross_rels.add("LUAN_CANH_VOI")
-        if "xen canh" in qn:
+        if any(k in qn for k in ("xen canh", "trồng xen", "xen với")):
             mentioned_cross_rels.add("XEN_CANH_VOI")
         if "kế nhiệm" in qn:
             mentioned_cross_rels.add("KE_NHIEM")
@@ -2425,9 +2437,9 @@ def _build_direct_graph_answers(
 
         explicit_vars = [s for s in scope["variety_surfaces"] if re.search(rf"(?<!\w){re.escape(s)}(?!\w)", qn)]
         explicit_crops = [s for s in scope["crop_surfaces"] if re.search(rf"(?<!\w){re.escape(s)}(?!\w)", qn)]
-        query_explicit_surfs = set(explicit_vars) if explicit_vars else (
-            set(explicit_crops) if explicit_crops else set(scope["variety_surfaces"] or scope["crop_surfaces"])
-        )
+        query_explicit_surfs = (
+            set(explicit_vars) | {c for c in explicit_crops if not any(c in v for v in explicit_vars)}
+        ) or set(scope["variety_surfaces"] or scope["crop_surfaces"])
 
         grouped_partners: dict[tuple[str, str], list[str]] = {}
         incoming_rootstocks: dict[str, list[str]] = {}
@@ -2503,6 +2515,8 @@ def _build_direct_graph_answers(
                 or any(re.search(rf"(?<!\w){re.escape(ts)}(?!\w)", fsubj_n) for ts in query_explicit_surfs)
             )
             if not is_target_subj and not _is_subject_in_scope(fsubj, scope, subj_key=str(f.get("subject_key") or ""), relationships=relationships):
+                continue
+            if query_explicit_surfs and not is_target_subj:
                 continue
             if cross_rel_only and has_any_cross_lead and not is_target_subj:
                 continue
@@ -3218,8 +3232,16 @@ def format_web_answer(
         and any("Phòng trừ" in sp["label"] or "Hướng dẫn đặc trị" in sp["label"] for sp in key_specs)
     ):
         pest_sentences: list[str] = []
-        general_rows = [sp for sp in key_specs if "(hướng dẫn chung)" in sp["subject"] or norm_vi_key(sp["subject"]) in crop_subjects]
-        variety_rows = [sp for sp in key_specs if sp not in general_rows]
+        general_rows = [
+            sp for sp in key_specs
+            if ("Phòng trừ" in sp["label"] or "Hướng dẫn đặc trị" in sp["label"])
+            and ("(hướng dẫn chung)" in sp["subject"] or norm_vi_key(sp["subject"]) in crop_subjects)
+        ]
+        variety_rows = [
+            sp for sp in key_specs
+            if ("Phòng trừ" in sp["label"] or "Hướng dẫn đặc trị" in sp["label"])
+            and sp not in general_rows
+        ]
         if general_rows:
             g0 = general_rows[0]
             base_crop = g0["subject"].replace(" (hướng dẫn chung)", "").strip()
@@ -3227,7 +3249,7 @@ def format_web_answer(
                 f"Theo hướng dẫn chung trên cây {base_crop}, {g0['label'].lower()} sử dụng {g0['value']}."
             )
         if variety_rows:
-            v_parts = [f"{vr['subject']} ({vr['value']})" for vr in variety_rows[:3]]
+            v_parts = [f"{vr['subject']} — {vr['label']}: {vr['value']}" for vr in variety_rows[:5]]
             pest_sentences.append(
                 f"Ở mức giống cụ thể có ghi nhận hướng dẫn riêng cho: {'; '.join(v_parts)}."
             )

@@ -67,6 +67,10 @@ def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
         key = re.sub(r"\s+", " ", _strip_vi_accents_plain(s).lower()).strip()
         if len(key) < 4 or key in _GENERIC_BREEDING_GUARD_SKIP:
             return
+        # Không ánh xạ tên họ/bộ/chi tiếng Việt ("ho cam") sang danh pháp Latin ("Rutaceae")
+        # để tránh ghi đè cụm giải thích tiếng Việt như "họ Cam chanh" -> "(Rutaceae chanh)".
+        if re.match(r"^(?:ho|bo|chi|loai)\s+", key) and re.fullmatch(r"[A-Za-z\s×.-]+", canon):
+            return
         buckets.setdefault(key, set()).add(canon)
 
     for ln in ent_path.read_text(encoding="utf-8").splitlines():
@@ -86,6 +90,48 @@ def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
             if isinstance(alias, str):
                 _register(alias, ten)
     # Chỉ giữ ánh xạ 1-1 không mơ hồ để tránh ép sai tên giống trùng nhau
+    return {k: next(iter(v)) for k, v in buckets.items() if len(v) == 1}
+
+
+def build_entity_accent_map_from_neo4j(explorer: object) -> dict[str, str]:
+    """Xây dựng bản đồ khôi phục dấu thực thể KG trực tiếp từ Neo4j (dùng khi máy chủ không có entities.jsonl cục bộ)."""
+    drv = getattr(explorer, "driver", None)
+    db = getattr(explorer, "database", None)
+    if drv is None:
+        return {}
+    buckets: dict[str, set[str]] = {}
+
+    def _reg(surface: str, canon: str) -> None:
+        s = (surface or "").strip()
+        if not s:
+            return
+        toks = s.split()
+        has_code = bool(re.search(r"\d", s))
+        if len(toks) < 2 and not has_code:
+            return
+        key = re.sub(r"\s+", " ", _strip_vi_accents_plain(s).lower()).strip()
+        if len(key) < 4 or key in _GENERIC_BREEDING_GUARD_SKIP:
+            return
+        if re.match(r"^(?:ho|bo|chi|loai)\s+", key) and re.fullmatch(r"[A-Za-z\s×.-]+", canon):
+            return
+        buckets.setdefault(key, set()).add(canon)
+
+    with drv.session(database=db) as sess:
+        rows = sess.run(
+            """
+            MATCH (n)
+            WHERE n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:PhanLoaiSinhHoc OR n:SanPhamVatTu OR n:HoatChatDuongChat
+            RETURN n.ten AS ten, coalesce(n.aliases, []) + coalesce(n.cach_goi, []) AS aliases
+            """
+        ).data()
+    for r in rows:
+        ten = str(r.get("ten") or "").strip()
+        if not ten:
+            continue
+        _reg(ten, ten)
+        for alias in r.get("aliases") or []:
+            if isinstance(alias, str):
+                _reg(alias, ten)
     return {k: next(iter(v)) for k, v in buckets.items() if len(v) == 1}
 
 
@@ -729,11 +775,11 @@ class LocalQueryPlanner:
                 latency_ms=latency_ms,
             )
 
-        # Nếu pre_norm đã khôi phục dấu tiếng Việt mà SLM lại trả về câu gốc không dấu -> ưu tiên pre_norm
+        # Nếu pre_norm đã khôi phục dấu tiếng Việt mà SLM lại trả về câu không dấu (kể cả giữ nguyên chuỗi Telex) -> ưu tiên pre_norm
         if (
             pre_norm
             and pre_norm != orig
-            and _strip_vi_accents_plain(norm_q_raw).lower().strip(" ?!.") == _strip_vi_accents_plain(orig).lower().strip(" ?!.")
+            and any(ord(ch) > 127 for ch in pre_norm)
             and not any(ord(ch) > 127 for ch in norm_q_raw)
         ):
             norm_q_raw = pre_norm
@@ -751,8 +797,8 @@ class LocalQueryPlanner:
         # Bảo vệ các cụm nông học dễ bị SLM 1.7B biến âm tại chỗ trước khi kiểm tra must_term
         orig_and_pre_low = f"{orig} || {pre_norm or ''}".lower()
         if "luân canh" in orig_and_pre_low and "luân canh" not in safe_norm_q.lower():
-            if re.search(r"\blùn\s+canh\b", safe_norm_q, re.IGNORECASE):
-                safe_norm_q = re.sub(r"\blùn\s+canh\b", "luân canh", safe_norm_q, flags=re.IGNORECASE)
+            if re.search(r"\blùn\s+c[aàáảãạ]nh\b", safe_norm_q, re.IGNORECASE):
+                safe_norm_q = re.sub(r"\blùn\s+c[aàáảãạ]nh\b", "luân canh", safe_norm_q, flags=re.IGNORECASE)
             elif "lúa nước" not in orig_and_pre_low and re.search(r"\blúa\s+nước\b", safe_norm_q, re.IGNORECASE):
                 safe_norm_q = re.sub(r"\blúa\s+nước\b", "luân canh", safe_norm_q, flags=re.IGNORECASE)
         if "xen canh" in orig_and_pre_low and "xen canh" not in safe_norm_q.lower():

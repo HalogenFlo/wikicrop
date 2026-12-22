@@ -103,7 +103,7 @@ _TAXONOMY_RANK_RE = re.compile(
     re.IGNORECASE | re.UNICODE,
 )
 _AUTHOR_RANK_RE = re.compile(
-    r"\b(?:tác\s+giả|viện\s+nào|đơn\s+vị\s+nào|cơ\s+quan\s+nào|tổ\s+chức\s+nào|ai\s+chọn\s+tạo|nhà\s+khoa\s+học)\b",
+    r"\b(?:tác\s+giả|(?:những\s+|các\s+)?(?:viện|đơn\s+vị|cơ\s+quan|tổ\s+chức|trung\s+tâm)(?:\s+[^\W\d_]+){0,4}\s+nào|ai\s+chọn\s+tạo|nhà\s+khoa\s+học)\b",
     re.IGNORECASE | re.UNICODE,
 )
 _LOCATION_RANK_RE = re.compile(

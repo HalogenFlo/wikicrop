@@ -102,12 +102,27 @@ _OUT_OF_SCOPE_MARKET_RE = re.compile(
     r")\b"
 )
 _WEATHER_METEO_RE = re.compile(
-    r"\b(?:thời\s+tiết|lượng\s+mưa|nhiệt\s+độ|bão|áp\s+thấp|mưa\s+bão|trời\s+mưa|trời\s+nắng|"
+    r"\b(?:thời\s+tiết|lượng\s+mưa|nhiệt\s+độ|bão|áp\s+thấp|mưa\s+bão|trời\s+(?:mưa|nắng|lạnh|nóng)|"
+    r"(?:có\s+)?mưa\s+(?:lớn|to|nhỏ|rào|dông)|có\s+mưa|nắng\s+nóng|"
     r"độ\s+ẩm\s+không\s+khí|sức\s+gió|khí\s+tượng|triều\s+cường)\b"
 )
 _WEATHER_REALTIME_RE = re.compile(
-    r"\b(?:hôm\s+nay|ngày\s+mai|ngày\s+kia|đêm\s+nay|sáng\s+mai|tuần\s+này|tuần\s+tới|"
-    r"tuần\s+sau|cuối\s+tuần|tháng\s+này|tháng\s+tới|bây\s+giờ|hiện\s+tại|mấy\s+ngày\s+tới)\b"
+    r"\b(?:hôm\s+nay|sáng\s+nay|trưa\s+nay|chiều\s+nay|tối\s+nay|đêm\s+nay|"
+    r"ngày\s+mai|sáng\s+mai|chiều\s+mai|tối\s+mai|ngày\s+kia|"
+    r"tuần\s+này|tuần\s+tới|tuần\s+sau|cuối\s+tuần|tháng\s+này|tháng\s+tới|"
+    r"bây\s+giờ|hiện\s+tại|mấy\s+ngày\s+tới)\b"
+)
+_OUT_OF_SCOPE_COOKING_RE = re.compile(
+    r"\b(?:"
+    r"cách\s+nấu|nấu\s+(?:chè|canh|súp|cháo|cơm|món|ăn)"
+    r"|công\s+thức\s+(?:nấu|làm\s+(?:chè|bánh|mứt|sinh\s+tố|nước\s+ép))"
+    r"|bí\s+quyết\s+chọn\s+[^\n]{1,35}ngoài\s+chợ"
+    r"|chọn\s+mua\s+[^\n]{1,35}ngoài\s+chợ"
+    r"|cách\s+chế\s+biến\s+món"
+    r")\b"
+)
+_AGRONOMIC_DOMAIN_KEEP_CUES = (
+    "kỹ thuật trồng", "bón phân", "sâu bệnh", "thu hoạch", "phân loại", "năng suất", "giống", "canh tác",
 )
 _AGRONOMIC_CLIMATE_CUES = (
     "thích hợp", "phù hợp", "yêu cầu", "tối ưu", "sinh trưởng", "canh tác", "khả năng chịu",
@@ -155,6 +170,11 @@ def _check_out_of_scope_query(query: str) -> str | None:
         return (
             "Kho tri thức nông học WikiCrop chỉ lưu trữ dữ liệu kỹ thuật canh tác, giống cây, "
             "phân loại và sâu bệnh; không chứa dữ liệu dự báo thời tiết hoặc khí tượng theo thời gian thực."
+        )
+    if _OUT_OF_SCOPE_COOKING_RE.search(masked) and not any(c in masked for c in _AGRONOMIC_DOMAIN_KEEP_CUES):
+        return (
+            "Kho tri thức nông học WikiCrop chỉ lưu trữ dữ liệu kỹ thuật canh tác, giống cây, "
+            "phân loại và sâu bệnh; không chứa công thức nấu ăn hoặc hướng dẫn chế biến ẩm thực gia đình."
         )
     has_price_phrase = bool(_OUT_OF_SCOPE_MARKET_RE.search(masked))
     has_price_with_unit = bool(
@@ -568,6 +588,15 @@ def create_app(
                 active_driver = None
 
         app.state.explorer = explorer or Neo4jExplorer(active_driver, active_db)
+        if not slm_planner._entity_accent_map and app.state.explorer.driver is not None:
+            try:
+                from wikicrop_kg.local_ai.planner import build_entity_accent_map_from_neo4j
+
+                neo_map = _call_with_neo4j_retry(lambda: build_entity_accent_map_from_neo4j(app.state.explorer))
+                if neo_map:
+                    slm_planner._entity_accent_map = neo_map
+            except (OSError, RuntimeError, ValueError, TypeError):
+                pass
         if engine is not None:
             app.state.engine = engine
         elif active_driver is not None:
@@ -1867,10 +1896,16 @@ def create_app(
                     final_summary = [rw.text]
 
         final_answer_text = answer_text
-        if banned_legal_q and final_summary:
+        if (banned_legal_q or (not banned_warns and re.search(r"cảnh\s+báo\s+pháp\s+lý", answer_text or "", re.IGNORECASE))) and final_summary:
             final_answer_text = " ".join(final_summary)
         elif direct_banned_warns and not any(dw in final_answer_text for dw in direct_banned_warns):
             final_answer_text = " ".join([*direct_banned_warns, final_answer_text]).strip()
+        final_answer_points = list(formatted_web["answer_points"])
+        if not banned_warns:
+            final_answer_points = [
+                pt for pt in final_answer_points
+                if not re.search(r"cảnh\s+báo\s+pháp\s+lý", str(pt or ""), re.IGNORECASE)
+            ]
 
         return {
             "query": req.query,
@@ -1885,7 +1920,7 @@ def create_app(
             "answer": final_answer_text,
             "summary_paragraphs": final_summary,
             "key_specs": filtered_key_specs,
-            "answer_points": formatted_web["answer_points"],
+            "answer_points": final_answer_points,
             "refused": False,
             "citations": res.get("citations") or [],
             "source_excerpts": excerpts,
