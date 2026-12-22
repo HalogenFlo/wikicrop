@@ -55,6 +55,9 @@ SCORE AS score
 MATCH (doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u)
 WHERE coalesce(doc.source_quarantined, false) = false
   AND coalesce(u.source_quarantined, false) = false
+  AND coalesce(u.is_reference_section, false) = false
+  AND NOT toLower(coalesce(u.heading_path, u.section_path, '')) CONTAINS 'tham khảo'
+  AND NOT coalesce(u.clean_text, '') CONTAINS 'Truy cập ngày'
 OPTIONAL MATCH (f:DuKienNongHoc)-[ev:CHUNG_MINH_BOI]->(u)
 WHERE coalesce(f.generic_untargeted, false) = false
   AND coalesce(f.ocr_temp_suspect, false) = false

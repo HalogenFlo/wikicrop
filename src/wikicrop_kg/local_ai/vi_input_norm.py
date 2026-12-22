@@ -26,6 +26,10 @@ _CORE_DOMAIN_PHRASES: dict[str, str] = {
     "benh heo xanh": "bệnh héo xanh",
     "benh than thu": "bệnh thán thư",
     "benh suong mai": "bệnh sương mai",
+    "vang la thoi re": "vàng lá thối rễ",
+    "benh vang la thoi re": "bệnh vàng lá thối rễ",
+    "dom la vi khuan": "đốm lá vi khuẩn",
+    "benh dom la vi khuan": "bệnh đốm lá vi khuẩn",
     "sau duc than": "sâu đục thân",
     "sau duc qua": "sâu đục quả",
     "ray nau": "rầy nâu",
@@ -35,6 +39,11 @@ _CORE_DOMAIN_PHRASES: dict[str, str] = {
     "chieu cao cay con": "chiều cao cây con",
     "chieu cao cay": "chiều cao cây",
     "ky thuat trong": "kỹ thuật trồng",
+    "khoang cach trong": "khoảng cách trồng",
+    "khoang cach": "khoảng cách",
+    "bao lau": "bao lâu",
+    "co trai": "có trái",
+    "ra trai": "ra trái",
     "canh tac": "canh tác",
     "bon phan": "bón phân",
     "thu hoach": "thu hoạch",
@@ -51,10 +60,16 @@ _CORE_DOMAIN_PHRASES: dict[str, str] = {
     "can luu y": "cần lưu ý",
     "bao nhieu ngay": "bao nhiêu ngày",
     "bao nhieu": "bao nhiêu",
+    "bao nhiu": "bao nhiêu",
+    "dc ko": "được không",
+    "dc k": "được không",
+    "het k": "hết không",
+    "co k": "có không",
     "xu ly sao": "xử lý sao",
     "xu li sao": "xử lý sao",
     "phun thuoc gi": "phun thuốc gì",
     "phong thuoc gi": "phòng thuốc gì",
+    "tri bang thuoc gi": "trị bằng thuốc gì",
     "thuoc gi": "thuốc gì",
     "dung thuoc": "dùng thuốc",
     "tri benh": "trị bệnh",
@@ -67,12 +82,28 @@ _CORE_DOMAIN_PHRASES: dict[str, str] = {
     "soc trang": "Sóc Trăng",
     "buoi da xanh": "bưởi da xanh",
     "sau rieng": "sầu riêng",
+    "mit thai": "Mít Thái",
+    "du du": "đu đủ",
+    "dau xanh": "đậu xanh",
     "man tam hoa": "Mận Tam Hoa",
     "khoai tay": "khoai tây",
     "khoai lang": "khoai lang",
     "dua hau": "dưa hấu",
     "dau tuong": "đậu tương",
     "nong nghiep": "nông nghiệp",
+    "ngu coc": "ngũ cốc",
+    "luong thuc": "lương thực",
+    "cay an qua": "cây ăn quả",
+    "cay lay cu": "cây lấy củ",
+    "cay ho dau": "cây họ đậu",
+    "cay co mui": "cây có múi",
+    "cay cong nghiep ngan ngay": "cây công nghiệp ngắn ngày",
+    "cay cong nghiep dai ngay": "cây công nghiệp dài ngày",
+    "tb bao nhiu": "trung bình bao nhiêu",
+    "tb bao nhieu": "trung bình bao nhiêu",
+    "nang suat tb": "năng suất trung bình",
+    "trong bn m": "trồng bao nhiêu m",
+    "bn m": "bao nhiêu mét",
 }
 
 # Unambiguous single-syllable Telex -> Vietnamese tone/vowel restoration (only fired when Telex cue exists)
@@ -352,4 +383,45 @@ def normalize_vietnamese_input(
     result = re.sub(r"(?<!\w)bi cam(?!\w)", "bị cấm", result, flags=re.IGNORECASE)
     result = re.sub(r"(?<!\w)có bi cấm(?!\w)", "có bị cấm", result, flags=re.IGNORECASE)
     result = re.sub(r"(?<!\w)bao nhiu(?!\w)", "bao nhiêu", result, flags=re.IGNORECASE)
+    # Chuẩn hóa tổng quát viết tắt 'bn' kèm phục hồi dấu chuẩn cho đơn vị / danh từ đếm được
+    _bn_unit_accents = {
+        "ngay": "ngày",
+        "thang": "tháng",
+        "nam": "năm",
+        "tan": "tấn",
+        "ta": "tạ",
+        "cay": "cây",
+        "hat": "hạt",
+        "qua": "quả",
+        "trai": "trái",
+        "lit": "lít",
+        "lan": "lần",
+        "vu": "vụ",
+        "tuan": "tuần",
+        "do": "độ",
+        "tien": "tiền",
+        "la": "lá",
+        "doi": "đời",
+        "dot": "đốt",
+    }
+
+    def _replace_bn_unit(match: re.Match[str]) -> str:
+        raw_u = match.group(1)
+        u_low = raw_u.lower()
+        return f"bao nhiêu {_bn_unit_accents.get(u_low, raw_u)}"
+
+    result = re.sub(
+        r"\bbn\s+(ngày|ngay|tháng|thang|năm|nam|tấn|tan|tạ|ta|kg|g|m2|m|cm|mm|cây|cay|hạt|hat|quả|qua|trái|trai|lít|lit|lần|lan|vụ|vu|tuần|tuan|độ|do|ph|tiền|tien|ha|đời|doi|đốt|dot|lá|la)(?![A-Za-zÀ-ỹĐđ])",
+        _replace_bn_unit,
+        result,
+        flags=re.IGNORECASE,
+    )
+    result = re.sub(r"\bbn(?=\s*[?,.!]|$)", "bao nhiêu", result, flags=re.IGNORECASE)
+    result = re.sub(r"\b(?:xịt|xit)\s+thuốc\s+j\b", "xịt thuốc gì", result, flags=re.IGNORECASE)
+    result = re.sub(r"\bthuoc\s+j\b", "thuốc gì", result, flags=re.IGNORECASE)
+    result = re.sub(r"\bthuốc\s+j\b", "thuốc gì", result, flags=re.IGNORECASE)
+    result = re.sub(r"\bnhu\s+nao\b", "như thế nào", result, flags=re.IGNORECASE)
+    result = re.sub(r"\bnhư\s+nào\b", "như thế nào", result, flags=re.IGNORECASE)
+    if not any(ord(c) > 127 for c in raw):
+        result = re.sub(r"\bvs\b", "và", result, flags=re.IGNORECASE)
     return result

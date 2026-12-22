@@ -814,7 +814,7 @@ class ShortSummaryPolisher:
 
         bullet_block = "\n".join(f"- {b}" for b in verbalized_bullets)
         user_prompt = f"Câu hỏi: {(query or '').strip()}\nBằng chứng:\n{bullet_block}"
-        est_tokens = max(72, min(220, int(len(deterministic_body) * 0.65) + 32))
+        est_tokens = max(72, min(380, int(len(deterministic_body) * 0.72) + 48))
 
         try:
             raw_ret = self.backend.generate(

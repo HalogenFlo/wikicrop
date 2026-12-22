@@ -1,4 +1,4 @@
-"""Lớp phân tích & tổng hợp toàn kho (Global Analytical & Faceted Aggregation) cho WikiCrop-KG.
+"""Lớp phân tích & tổng hợp toàn kho (Global Analytical & Faceted Aggregation) cho WikiCrop.
 
 Hỗ trợ song song 2 backend (LocalGraphRAGIndex JSONL & Neo4j 5 live Cypher) với cùng hợp đồng
 đầu ra, kết hợp Pareto Skyline, Rank-Certificate và diễn giải trung thực nhận thức
@@ -35,6 +35,28 @@ class GlobalAnalyticalIntent:
     is_subjective_superlative: bool = False
     metric_focus: str = ""
     target_entity_hint: str = ""
+    crop_group_hint: str = ""
+
+
+_CROP_GROUP_HINTS: tuple[tuple[str, str], ...] = (
+    ("nhomcay:cay_an_qua", "cây ăn quả"),
+    ("nhomcay:cay_an_qua", "cây ăn trái"),
+    ("nhomcay:cay_ho_dau", "cây họ đậu"),
+    ("nhomcay:ngu_coc", "ngũ cốc"),
+    ("nhomcay:cay_luong_thuc", "cây lương thực"),
+    ("nhomcay:cay_cu", "cây lấy củ"),
+    ("nhomcay:cay_co_mui", "cây có múi"),
+    ("nhomcay:cay_cong_nghiep_ngan_ngay", "cây công nghiệp ngắn ngày"),
+    ("nhomcay:cay_cong_nghiep_dai_ngay", "cây công nghiệp dài ngày"),
+    ("nhomcay:cay_rau", "cây rau"),
+)
+
+
+def _detect_crop_group_hint(qn: str) -> str:
+    for gk, phrase in _CROP_GROUP_HINTS:
+        if re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", qn):
+            return gk
+    return ""
 
 
 _SUBJECTIVE_SUPERLATIVE_RE = re.compile(
@@ -215,6 +237,7 @@ def classify_global_analytical_intent(query: str) -> GlobalAnalyticalIntent:
             sub_filter=sub_f,
             is_subjective_superlative=is_subj_sup,
             metric_focus="danger_severity" if is_subj_sup else "prevalence",
+            crop_group_hint=_detect_crop_group_hint(qn),
         )
 
     # 3) Hoạt chất / thuốc BVTV / vật tư dùng nhiều nhất
@@ -348,7 +371,7 @@ def _build_pest_disease_response(
             "is_subjective_superlative": intent.is_subjective_superlative,
             "methodology_note": "Không có dữ liệu phù hợp trong kho tri thức.",
             "rank_certificate": {"epistemic_verdict": "underdetermined", "pareto_leaders": []},
-            "summary_paragraphs": [f"Không tìm thấy dữ liệu {target_noun} hợp lệ trong WikiCrop-KG."],
+            "summary_paragraphs": [f"Không tìm thấy dữ liệu {target_noun} hợp lệ trong WikiCrop."],
             "key_specs": [],
             "ranked_items": [],
             "entities": [],
@@ -411,12 +434,14 @@ def _build_pest_disease_response(
         for it in top_items[:5]
     )
 
+    group_label_map = {gk: ph for gk, ph in _CROP_GROUP_HINTS}
+    scope_phrase = f" trên nhóm {group_label_map[intent.crop_group_hint]}" if intent.crop_group_hint in group_label_map else ""
     paras: list[str] = []
     if intent.is_subjective_superlative:
         paras.append(
-            f"Trong kho tri thức WikiCrop-KG không có một thang điểm định lượng duy nhất để kết luận tuyệt đối 1 {target_noun} \"nguy hiểm nhất\" cho mọi cây trồng. "
+            f"Trong kho tri thức WikiCrop không có một thang điểm định lượng duy nhất để kết luận tuyệt đối 1 {target_noun} \"nguy hiểm nhất\"{scope_phrase or ' cho mọi cây trồng'}. "
             f"Xét theo các chỉ tiêu đo được trực tiếp từ đồ thị — (1) phạm vi ký chủ (số loài cây và giống bị hại) và (2) số trích dẫn tài liệu gốc mô tả trực tiếp mức độ nghiêm trọng/thiệt hại nặng — "
-            f"các {target_noun} nổi bật nhất gồm: {top_names_summary}."
+            f"các {target_noun} nổi bật nhất{scope_phrase} gồm: {top_names_summary}."
         )
         if verdict == "conditional_superlative":
             axis_bits = [
@@ -435,7 +460,7 @@ def _build_pest_disease_response(
             )
     else:
         paras.append(
-            f"Theo thống kê toàn đồ thị WikiCrop-KG (loại trừ dữ liệu cách ly), các {target_noun} phổ biến nhất xét theo số loài cây trồng và giống bị hại gồm: {top_names_summary}."
+            f"Theo thống kê toàn đồ thị WikiCrop (loại trừ dữ liệu cách ly), các {target_noun} phổ biến nhất{scope_phrase} xét theo số loài cây trồng và giống bị hại gồm: {top_names_summary}."
         )
 
     # Thêm trích dẫn mức độ nghiêm trọng thực tế từ nguồn cho top items
@@ -479,7 +504,7 @@ def _build_pest_disease_response(
         specs.append({
             "subject": f"#{rank_idx} {it['display_name']}",
             "label": "Phạm vi gây hại & Dẫn chứng",
-            "value": " · ".join(parts_val[:4]) + (" — " + " | ".join(parts_val[4:]) if len(parts_val) > 4 else ""),
+            "value": " · ".join(parts_val[:4]) + (" — " + " · ".join(parts_val[4:]) if len(parts_val) > 4 else ""),
         })
         entities_out.append({
             "entity_key": it["entity_key"],
@@ -570,7 +595,7 @@ def _build_simple_ranking_response(
             "is_subjective_superlative": intent.is_subjective_superlative,
             "methodology_note": f"Không tìm thấy dữ liệu cho nhóm {heading_plural}.",
             "rank_certificate": {"epistemic_verdict": "underdetermined", "pareto_leaders": []},
-            "summary_paragraphs": [f"Không tìm thấy dữ liệu {heading_plural} hợp lệ trong WikiCrop-KG."],
+            "summary_paragraphs": [f"Không tìm thấy dữ liệu {heading_plural} hợp lệ trong WikiCrop."],
             "key_specs": [],
             "ranked_items": [],
             "entities": [],
@@ -581,7 +606,7 @@ def _build_simple_ranking_response(
         }
 
     top_str = "; ".join(f"{r['ten']} ({r['count']} {r['unit_label']})" for r in top[:5])
-    paras = [f"Theo thống kê toàn đồ thị WikiCrop-KG (loại trừ dữ liệu cách ly), các {heading_plural} nổi bật nhất gồm: {top_str}."]
+    paras = [f"Theo thống kê toàn đồ thị WikiCrop (loại trừ dữ liệu cách ly), các {heading_plural} nổi bật nhất gồm: {top_str}."]
     if any(r.get("warning") for r in top):
         warn_names = ", ".join(r["ten"] for r in top if r.get("warning"))
         paras.append(f"Lưu ý an toàn pháp lý: một số mục ({warn_names}) có gắn cờ hoạt chất/sản phẩm đã bị cấm hoặc rút khỏi danh mục sử dụng tại Việt Nam trong tài liệu nguồn — tuyệt đối không khuyến cáo sử dụng.")
@@ -876,7 +901,7 @@ def execute_global_analytics_local(
             metric_label="Phạm vi sử dụng",
             rows=rows,
             limit=limit,
-            extra_note="Số liệu tính từ các hướng dẫn đặc trị hợp lệ (:HuongDanDacTri) đã xác minh trong WikiCrop-KG.",
+            extra_note="Số liệu tính từ các hướng dẫn đặc trị hợp lệ (:HuongDanDacTri) đã xác minh trong WikiCrop.",
         )
 
     if intent.kind == "taxonomy_ranking":
@@ -1092,34 +1117,71 @@ def execute_global_analytics_neo4j(
     try:
         with driver.session(database=database) as sess:
             if intent.kind == "pest_disease_ranking":
-                rows = sess.run(
-                    """
-                    MATCH (h:ThucTheCayTrong)-[r:BI_HAI_BOI]->(sb:SauBenh)
-                    WHERE coalesce(r.source_quarantined, false) = false
-                    OPTIONAL MATCH (p:CayTrong)-[:BAO_GOM]->(h)
-                    WHERE h:GiongCay
-                    WITH sb,
-                         collect(DISTINCT CASE WHEN h:CayTrong THEN h.crop_key WHEN p IS NOT NULL THEN p.crop_key ELSE null END) AS crops,
-                         collect(DISTINCT CASE WHEN h:GiongCay THEN h.variety_key ELSE null END) AS vars,
-                         collect(DISTINCT CASE WHEN h:CayTrong THEN h.ten WHEN p IS NOT NULL THEN p.ten ELSE null END)[..6] AS host_names,
-                         collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(h.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..6] AS evs,
-                         collect(DISTINCT {src_key: coalesce(h.crop_key, h.variety_key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']})[..3] AS srels
-                    OPTIONAL MATCH (gd:HuongDanDacTri)-[:DAC_TRI_CHO]->(sb)
-                    WHERE coalesce(gd.source_quarantined, false) = false
-                      AND coalesce(gd.generic_untargeted, false) = false
-                    WITH sb, crops, vars, host_names, evs, srels, count(DISTINCT gd) AS guidance_cnt
-                    RETURN sb.concept_key AS entity_key,
-                           sb.ten AS ten,
-                           size([x IN crops WHERE x IS NOT NULL]) AS host_crop_count,
-                           size([x IN vars WHERE x IS NOT NULL]) AS host_variety_count,
-                           guidance_cnt,
-                           [x IN host_names WHERE x IS NOT NULL] AS sample_hosts,
-                           [x IN evs WHERE x IS NOT NULL] AS evidence_quotes,
-                           srels AS sample_rels
-                    ORDER BY host_crop_count DESC, host_variety_count DESC, guidance_cnt DESC
-                    LIMIT 120
-                    """
-                ).data()
+                if intent.crop_group_hint:
+                    rows = sess.run(
+                        """
+                        MATCH (g:NhomCay {key: $group_key})-[:BAO_GOM]->(mc:CayTrong)
+                        OPTIONAL MATCH (mc)-[:BAO_GOM]->(mv:GiongCay)
+                        WITH collect(DISTINCT mc) + collect(DISTINCT mv) AS host_pool
+                        UNWIND host_pool AS h
+                        WITH DISTINCT h
+                        WHERE h IS NOT NULL
+                        MATCH (h)-[r:BI_HAI_BOI]->(sb:SauBenh)
+                        WHERE coalesce(r.source_quarantined, false) = false
+                        OPTIONAL MATCH (p:CayTrong)-[:BAO_GOM]->(h)
+                        WHERE h:GiongCay
+                        WITH sb,
+                             collect(DISTINCT CASE WHEN h:CayTrong THEN h.crop_key WHEN p IS NOT NULL THEN p.crop_key ELSE null END) AS crops,
+                             collect(DISTINCT CASE WHEN h:GiongCay THEN h.variety_key ELSE null END) AS vars,
+                             collect(DISTINCT CASE WHEN h:CayTrong THEN h.ten WHEN p IS NOT NULL THEN p.ten ELSE null END)[..8] AS host_names,
+                             collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(h.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..6] AS evs,
+                             collect(DISTINCT {src_key: coalesce(h.crop_key, h.variety_key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']})[..3] AS srels
+                        OPTIONAL MATCH (gd:HuongDanDacTri)-[:DAC_TRI_CHO]->(sb)
+                        WHERE coalesce(gd.source_quarantined, false) = false
+                          AND coalesce(gd.generic_untargeted, false) = false
+                        WITH sb, crops, vars, host_names, evs, srels, count(DISTINCT gd) AS guidance_cnt
+                        RETURN sb.concept_key AS entity_key,
+                               sb.ten AS ten,
+                               size([x IN crops WHERE x IS NOT NULL]) AS host_crop_count,
+                               size([x IN vars WHERE x IS NOT NULL]) AS host_variety_count,
+                               guidance_cnt,
+                               [x IN host_names WHERE x IS NOT NULL] AS sample_hosts,
+                               [x IN evs WHERE x IS NOT NULL] AS evidence_quotes,
+                               srels AS sample_rels
+                        ORDER BY host_crop_count DESC, host_variety_count DESC, guidance_cnt DESC
+                        LIMIT 120
+                        """,
+                        group_key=intent.crop_group_hint,
+                    ).data()
+                else:
+                    rows = sess.run(
+                        """
+                        MATCH (h:ThucTheCayTrong)-[r:BI_HAI_BOI]->(sb:SauBenh)
+                        WHERE coalesce(r.source_quarantined, false) = false
+                        OPTIONAL MATCH (p:CayTrong)-[:BAO_GOM]->(h)
+                        WHERE h:GiongCay
+                        WITH sb,
+                             collect(DISTINCT CASE WHEN h:CayTrong THEN h.crop_key WHEN p IS NOT NULL THEN p.crop_key ELSE null END) AS crops,
+                             collect(DISTINCT CASE WHEN h:GiongCay THEN h.variety_key ELSE null END) AS vars,
+                             collect(DISTINCT CASE WHEN h:CayTrong THEN h.ten WHEN p IS NOT NULL THEN p.ten ELSE null END)[..6] AS host_names,
+                             collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(h.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..6] AS evs,
+                             collect(DISTINCT {src_key: coalesce(h.crop_key, h.variety_key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']})[..3] AS srels
+                        OPTIONAL MATCH (gd:HuongDanDacTri)-[:DAC_TRI_CHO]->(sb)
+                        WHERE coalesce(gd.source_quarantined, false) = false
+                          AND coalesce(gd.generic_untargeted, false) = false
+                        WITH sb, crops, vars, host_names, evs, srels, count(DISTINCT gd) AS guidance_cnt
+                        RETURN sb.concept_key AS entity_key,
+                               sb.ten AS ten,
+                               size([x IN crops WHERE x IS NOT NULL]) AS host_crop_count,
+                               size([x IN vars WHERE x IS NOT NULL]) AS host_variety_count,
+                               guidance_cnt,
+                               [x IN host_names WHERE x IS NOT NULL] AS sample_hosts,
+                               [x IN evs WHERE x IS NOT NULL] AS evidence_quotes,
+                               srels AS sample_rels
+                        ORDER BY host_crop_count DESC, host_variety_count DESC, guidance_cnt DESC
+                        LIMIT 120
+                        """
+                    ).data()
                 sev_rows = sess.run(
                     """
                     MATCH (doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)

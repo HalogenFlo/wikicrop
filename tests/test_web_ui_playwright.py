@@ -196,7 +196,7 @@ def test_playwright_web_ui_two_column_graph_modal_and_refusal(live_test_url: str
         page.on("pageerror", lambda err: page_errors.append(str(err)))
 
         page.goto(live_test_url, wait_until="networkidle")
-        assert page.locator(".brand-title").inner_text().strip() == "WikiCrop-KG"
+        assert page.locator(".brand-title").inner_text().strip() == "WikiCrop"
         assert page.locator("#health-pill").is_visible()
         health_txt = page.locator("#health-text").inner_text()
         assert "422 trang" in health_txt

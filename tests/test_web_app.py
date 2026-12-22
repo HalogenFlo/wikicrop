@@ -2694,6 +2694,389 @@ def test_global_mode_uncaps_excerpts_above_24_when_auto() -> None:
     assert len(r_cap.json()["source_excerpts"]) == 5
 
 
+def test_filter_excerpts_and_facts_narrow_stt_table_for_single_and_multi_variety() -> None:
+    from wikicrop_kg.web.answer_formatter import (
+        filter_excerpts_by_plant_scope,
+        filter_facts_by_plant_scope,
+    )
+
+    table_text = (
+        "STT: 1 | Tên giống lúa: Lúa OM5451 | Thời gian sinh trưởng: 90-105 ngày\n"
+        "STT: 2 | Tên giống lúa: Lúa OM18 | Thời gian sinh trưởng: 95-100 ngày (sạ)\n"
+        "STT: 3 | Tên giống lúa: Lúa ST24 | Thời gian sinh trưởng: 95-105 ngày | Năng suất: 6,5-7,5 tấn/ha\n"
+        "STT: 4 | Tên giống lúa: Lúa ST25 | Thời gian sinh trưởng: 95-115 ngày tùy vụ | Năng suất: 6,5-7,0 tấn/ha"
+    )
+    excerpts = [
+        {
+            "unit_id": "u:62:0019",
+            "page_title": "Lúa",
+            "full_text": table_text,
+            "quotes": [
+                "Thời gian sinh trưởng: 95-105 ngày",
+                "Thời gian sinh trưởng: 95-115 ngày tùy vụ",
+            ],
+        }
+    ]
+    ents_st25 = [
+        {"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25", "cach_goi": ["ST25"]},
+        {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": []},
+    ]
+    rels_st25 = [
+        {"src_key": "caytrong:lua", "rel_type": "BAO_GOM", "dst_key": "giongcay:lua_st25"},
+    ]
+
+    # Single-variety query keeps only ST25 row and drops ST24 quote
+    out_single = filter_excerpts_by_plant_scope(
+        "Giống lúa ST25 có năng suất và thời gian sinh trưởng bao nhiêu?",
+        excerpts,
+        ents_st25,
+        rels_st25,
+    )
+    assert len(out_single) == 1
+    assert "Lúa ST25" in out_single[0]["full_text"]
+    assert "ST24" not in out_single[0]["full_text"]
+    assert "OM5451" not in out_single[0]["full_text"]
+    assert "OM18" not in out_single[0]["full_text"]
+    assert out_single[0]["quotes"] == ["Thời gian sinh trưởng: 95-115 ngày tùy vụ"]
+
+    # Two-variety comparison keeps BOTH ST24 and ST25 rows while dropping OM5451/OM18
+    ents_cmp = [
+        *ents_st25,
+        {"entity_key": "giongcay:lua_st24", "label": "GiongCay", "ten": "Lúa ST24", "cach_goi": ["ST24"]},
+    ]
+    rels_cmp = [
+        *rels_st25,
+        {"src_key": "caytrong:lua", "rel_type": "BAO_GOM", "dst_key": "giongcay:lua_st24"},
+    ]
+    out_cmp = filter_excerpts_by_plant_scope(
+        "So sánh lúa ST24 và lúa ST25",
+        excerpts,
+        ents_cmp,
+        rels_cmp,
+    )
+    assert len(out_cmp) == 1
+    assert "Lúa ST24" in out_cmp[0]["full_text"]
+    assert "Lúa ST25" in out_cmp[0]["full_text"]
+    assert "OM5451" not in out_cmp[0]["full_text"]
+    assert "OM18" not in out_cmp[0]["full_text"]
+    assert len(out_cmp[0]["quotes"]) == 2
+
+    # Facts filter removes ST24 when querying ST25, preserves both when comparing
+    facts = [
+        {"fact_id": "f1", "subject_name": "Lúa ST24", "raw_value": "95-105 ngày"},
+        {"fact_id": "f2", "subject_name": "Lúa ST25", "raw_value": "95-115 ngày"},
+    ]
+    f_single = filter_facts_by_plant_scope(
+        "Giống lúa ST25 có năng suất và thời gian sinh trưởng bao nhiêu?",
+        facts,
+        ents_st25,
+        rels_st25,
+    )
+    assert [f["subject_name"] for f in f_single] == ["Lúa ST25"]
+    f_cmp = filter_facts_by_plant_scope(
+        "So sánh lúa ST24 và lúa ST25",
+        facts,
+        ents_cmp,
+        rels_cmp,
+    )
+    assert [f["subject_name"] for f in f_cmp] == ["Lúa ST24", "Lúa ST25"]
+
+
+def test_v652_crop_group_ocr_clean_self_product_dedup_and_uncapped_prose() -> None:
+    from wikicrop_kg.web.answer_formatter import (
+        _clean_display_text,
+        _count_query_aspects,
+        _format_crop_group_overview,
+        format_web_answer,
+    )
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    # 1. OCR temperature + Truy cập ngày stripping
+    assert "28 - 33°C" in _clean_display_text("Nhiệt độ 28 - 330C phù hợp. Truy cập ngày 3 tháng 11 năm 2025.")
+    assert "Truy cập ngày" not in _clean_display_text("Truy cập ngày 3 tháng 11 năm 2025. Giống tốt https://example.com/a")
+
+    # 2. Crop group overview lists ALL crops (no [:10] cutoff)
+    members = [
+        {"group_key": "nhomcay:ngu_coc", "group_name": "Ngũ cốc", "crop_key": f"caytrong:c{i}", "crop_name": f"Cây ngũ cốc {i}", "variety_count": 2 if i < 3 else 0, "sample_varieties": ["G1"]}
+        for i in range(15)
+    ]
+    g_res = _format_crop_group_overview("cây ngũ cốc có các loại nào", members)
+    assert g_res is not None
+    g_paras, g_specs = g_res
+    assert "15 cây trồng" in g_paras[0]
+    assert "Cây ngũ cốc 14" in g_paras[0]
+    assert len(g_specs) == 15
+
+    # 3. Self-product dedup + honest scope note for material+crop mismatch
+    mat_res = format_web_answer(
+        "bệnh đốm lá vi khuẩn trên đu đủ phun Mancozeb có hết không?",
+        "",
+        mode_used="hybrid",
+        entities=[
+            {"entity_key": "hoatchatduongchat:mancozeb", "label": "HoatChatDuongChat", "ten": "Mancozeb"},
+            {"entity_key": "caytrong:du_du", "label": "CayTrong", "ten": "Đu đủ"},
+            {"entity_key": "saubenh:dom_la_vi_khuan", "label": "SauBenh", "ten": "đốm lá vi khuẩn"},
+        ],
+        material_usage=[
+            {
+                "material_name": "Mancozeb",
+                "linked_products": ["Mancozeb", "Dithane M-45"],
+                "target_pests": ["Bệnh mốc sương"],
+                "subject_name": "Khoai tây",
+            }
+        ],
+    )
+    joined_mat = " ".join(mat_res["summary_paragraphs"])
+    assert "chưa ghi nhận hướng dẫn trực tiếp" in joined_mat.lower()
+    assert "sản phẩm mancozeb," not in joined_mat.lower()
+    assert "dithane m-45" in joined_mat.lower()
+
+    # 4. Multi-aspect query keeps > 5 sentences and > 360 chars without cutting mid-sentence
+    long_q = "Lúa ST25 thuộc họ thực vật nào, cần điều kiện đất, kỹ thuật trồng, bón phân, phòng trừ sâu bệnh, năng suất và chất lượng gạo ra sao?"
+    assert _count_query_aspects(long_q) >= 5
+    long_text = (
+        "Lúa ST25 thuộc họ Poaceae và là giống lúa thơm đặc sản Sóc Trăng có thời gian sinh trưởng 95-115 ngày. "
+        "Đất trồng lúa ST25 cần chủ động tưới tiêu, độ pH thích hợp 5,5-6,5 và thoát nước tốt khi vào vụ mưa. "
+        "Kỹ thuật trồng lúa ST25 khuyến cáo sạ thưa hoặc cấy 30-35 khóm/m2 để cây đẻ nhánh khỏe và ít đổ ngã. "
+        "Bón phân cho lúa ST25 chia thành bón lót trước sạ, bón thúc đẻ nhánh và bón đón đòng cân đối NPK. "
+        "Quản lý sâu bệnh trên lúa ST25 cần thăm đồng thường xuyên phòng bệnh đạo ôn, bạc lá và rầy nâu. "
+        "Năng suất lúa ST25 ổn định 6,5-7,5 tấn/ha với hạt gạo thon dài trắng trong và cơm mềm dẻo. "
+        "Chất lượng gạo ST25 có hương thơm lá dứa tự nhiên và giữ độ dẻo thơm ngay cả khi để nguội."
+    )
+    multi_res = format_web_answer(
+        long_q,
+        long_text,
+        mode_used="hybrid",
+        entities=[{"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25", "cach_goi": ["ST25"]}],
+        text_units=[{"unit_id": "u:1:1", "page_title": "Lúa ST25", "clean_text": long_text}],
+    )
+    joined_multi = " ".join(multi_res["summary_paragraphs"])
+    assert len(joined_multi) > 450
+    assert "hương thơm lá dứa" in joined_multi.lower()
+    assert "bón phân" in joined_multi.lower()
+
+    # 5. Reference section excerpts are dropped when non-reference excerpts exist
+    def _ref_runner(cypher: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        return [
+            {"unit_id": "u:1:ref", "page_id": 1, "page_title": "Cây A", "section_path": "Tham khảo", "unit_index": 9, "is_ref": True, "clean_text": "Truy cập ngày 3 tháng 11 năm 2025."},
+            {"unit_id": "u:1:ok", "page_id": 1, "page_title": "Cây A", "section_path": "Đặc điểm", "unit_index": 1, "is_ref": False, "clean_text": "Cây A sinh trưởng tốt trên đất phù sa."},
+        ]
+
+    exp = Neo4jExplorer(_FakeDriver(_ref_runner), "99ccf254")
+    ex = exp.enrich_source_excerpts(
+        citations=[{"source_id": "u:1:ref", "quote": "Truy cập ngày"}, {"source_id": "u:1:ok", "quote": "đất phù sa"}],
+        facts=[],
+        text_units=[],
+    )
+    assert [e["unit_id"] for e in ex] == ["u:1:ok"]
+
+
+def test_v653_taxon_focus_and_pests_scope_note_weather_and_banned_polarity() -> None:
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+    from wikicrop_kg.web.app import _check_out_of_scope_query, _resolve_query_focus_entities, create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    # 1. "họ Poaceae (họ Lúa)" drops crop Lúa so taxon overview fires
+    focus = _resolve_query_focus_entities(
+        "Trong kho dữ liệu WikiCrop-KG hiện có những cây trồng nào thuộc họ Poaceae (họ Lúa)?",
+        [
+            {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": ["lúa"]},
+            {"entity_key": "phanloaisinhhoc:poaceae", "label": "PhanLoaiSinhHoc", "ten": "Poaceae", "cach_goi": ["họ Lúa"]},
+        ],
+    )
+    assert not focus["exact_crops"]
+    assert focus["primary_entity_key"] == "phanloaisinhhoc:poaceae"
+
+    # 2. Scope note uses canonical crop name without repeating aliases
+    mat_res = format_web_answer(
+        "Có thể sử dụng hoạt chất Validamycin để phòng trị những bệnh hại nào trên lúa?",
+        "",
+        mode_used="hybrid",
+        entities=[
+            {"entity_key": "hoatchatduongchat:validamycin", "label": "HoatChatDuongChat", "ten": "Validamycin", "cach_goi": []},
+            {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": ["lúa nước", "lúa trồng", "cây lúa"]},
+        ],
+        material_usage=[
+            {
+                "material_key": "hoatchatduongchat:validamycin",
+                "material_name": "Validamycin",
+                "subject_name": "Lạc",
+                "target_pests": ["Bệnh chết rạp cây con"],
+                "linked_products": [],
+            }
+        ],
+    )
+    joined_mat = " ".join(mat_res["summary_paragraphs"])
+    assert "trên Lúa." in joined_mat
+    assert "lúa nước" not in joined_mat
+
+    # 3. Taxon overview includes taxon_pests when provided
+    tax_res = format_web_answer(
+        "Liệt kê cây trồng họ Solanaceae (họ Cà) và sâu bệnh thường gặp",
+        "",
+        mode_used="hybrid",
+        entities=[
+            {"entity_key": "phanloaisinhhoc:solanaceae", "label": "PhanLoaiSinhHoc", "ten": "Solanaceae", "cach_goi": ["họ Cà"]},
+            {"entity_key": "caytrong:ca_chua", "label": "CayTrong", "ten": "cà chua", "cach_goi": []},
+        ],
+        taxon_members=[
+            {"taxon_key": "phanloaisinhhoc:solanaceae", "taxon_name": "Solanaceae", "taxon_rank": "ho", "taxon_aliases": ["họ Cà"], "crop_key": "caytrong:khoai_tay", "crop_name": "Khoai tây", "variety_count": 9, "sample_varieties": ["Khoai tây Jelly"]},
+            {"taxon_key": "phanloaisinhhoc:solanaceae", "taxon_name": "Solanaceae", "taxon_rank": "ho", "taxon_aliases": ["họ Cà"], "crop_key": "caytrong:ca_chua", "crop_name": "cà chua", "variety_count": 0, "sample_varieties": []},
+        ],
+        taxon_pests=[{"pest_name": "Bệnh mốc sương", "crop_count": 2, "sample_crops": ["Khoai tây", "cà chua"]}],
+    )
+    assert "Bệnh mốc sương (2 loài)" in " ".join(tax_res["summary_paragraphs"])
+
+    # 3b. "họ Poaceae (họ Lúa)" still triggers taxon overview even when Lúa is in entities
+    poa_res = format_web_answer(
+        "Trong kho dữ liệu WikiCrop-KG hiện có những cây trồng nào thuộc họ Poaceae (họ Lúa)?",
+        "Giới Plantae; Bộ Poaceae; Họ Poaceae",
+        mode_used="hybrid",
+        entities=[
+            {"entity_key": "phanloaisinhhoc:poaceae", "label": "PhanLoaiSinhHoc", "ten": "Poaceae", "cach_goi": ["họ Lúa"]},
+            {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": ["lúa"]},
+            {"entity_key": "caytrong:ngo", "label": "CayTrong", "ten": "Ngô", "cach_goi": ["ngô"]},
+        ],
+        taxon_members=[
+            {"taxon_key": "phanloaisinhhoc:poaceae", "taxon_name": "Poaceae", "taxon_rank": "ho", "taxon_aliases": ["họ Lúa"], "crop_key": "caytrong:lua", "crop_name": "Lúa", "variety_count": 50, "sample_varieties": ["Lúa ST25"]},
+            {"taxon_key": "phanloaisinhhoc:poaceae", "taxon_name": "Poaceae", "taxon_rank": "ho", "taxon_aliases": ["họ Lúa"], "crop_key": "caytrong:ngo", "crop_name": "Ngô", "variety_count": 10, "sample_varieties": ["Ngô ngọt"]},
+        ],
+    )
+    assert "2 cây trồng" in poa_res["summary_paragraphs"][0]
+    assert "Lúa, Ngô" in poa_res["summary_paragraphs"][0]
+
+    # 4. Weather out-of-scope returns weather-specific message (not market prices)
+    w_msg = _check_out_of_scope_query("Dự báo thời tiết tuần tới tại Cần Thơ có mưa không?")
+    assert w_msg is not None and "thời tiết" in w_msg.lower() and "giá cả" not in w_msg.lower()
+
+    # 5. Banned BVTV legality polarity ("có hợp lệ không?" -> "Không — ...", skips false-premise verifier)
+    class _PoisonVerifier:
+        def is_available(self) -> bool:
+            return True
+
+        def status(self) -> dict[str, Any]:
+            return {"enabled": True, "available": True, "model_name": "mock"}
+
+        def generate(self, system_prompt: str, user_prompt: str, **kwargs: Any):
+            if "[VERIFY_PREMISE]" in user_prompt:
+                return '{"verdict":"FALSE_PREMISE","reason":"Bịa độc động vật ăn trái"}', "ok", 5.0
+            return '{"normalized_query":"Mía ROC10 bị sâu đục thân, dùng Chlorpyrifos có hợp lệ không?","mode":"hybrid"}', "ok", 5.0
+
+    eng_ref = _FakeEngine(
+        response={"mode_used": "hybrid", "answer": "Không tìm thấy.", "citations": [], "refused": True, "context": {}}
+    )
+    app_chl = create_app(
+        engine=eng_ref,
+        explorer=Neo4jExplorer(_FakeDriver(lambda _c, _p: []), "99ccf254"),
+        local_ai_backend=_PoisonVerifier(),
+    )
+    r_chl = TestClient(app_chl).post(
+        "/api/ask",
+        json={"query": "Mía ROC10 bị sâu đục thân, tôi dùng Chlorpyrifos để diệt trừ có hợp lệ không?", "use_local_ai": True},
+    )
+    assert r_chl.status_code == 200
+    d_chl = r_chl.json()
+    assert d_chl["refused"] is False
+    assert d_chl["summary_paragraphs"][0].startswith("Không — Chlorpyrifos không được phép sử dụng tại Việt Nam")
+    assert "động vật ăn trái" not in d_chl["answer"]
+
+    # 6. find_query_entities keeps single-digit tokens ("9" in "Nàng Hoa 9") and reads aliases
+    seen_terms: list[str] = []
+
+    def _ft_runner(cypher: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        if "terms" in params:
+            seen_terms.extend(params["terms"])
+            return [
+                {
+                    "entity_key": "giongcay:nang_hoa_9",
+                    "nhan": ["GiongCay", "ThucTheCayTrong"],
+                    "ten_chinh": "Nàng Hoa 9",
+                    "cach_goi": ["Lúa Nàng Hoa 9"],
+                    "mo_ta": "",
+                    "match_score": 10.0,
+                }
+            ]
+        return []
+
+    exp_nh = Neo4jExplorer(_FakeDriver(_ft_runner), "99ccf254")
+    hits_nh = exp_nh.find_query_entities("Hãy so sánh giữa lúa Nàng Hoa 9 và lúa OM6976.", limit=10)
+    assert "nàng hoa 9" in seen_terms
+    assert any(h["entity_key"] == "giongcay:nang_hoa_9" for h in hits_nh)
+
+
+def test_v654_single_variety_blocks_foreign_prefix_and_taxon_prefers_rank_alias() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    # 1) Sầu riêng Chín Hóa must NOT leak "Lúa HATRI 200: ... hạt gạo"
+    sr_res = format_web_answer(
+        "Cho tôi biết đặc điểm trái, thời gian cho thu hoạch của sầu riêng sữa hạt lép Chín Hóa.",
+        "Lúa HATRI 200: Thời điểm thu hoạch cần được xác định chính xác để đảm bảo chất lượng hạt gạo.",
+        mode_used="local",
+        entities=[
+            {"entity_key": "giongcay:sau_rieng_chin_hoa", "label": "GiongCay", "ten": "Sầu riêng Chín Hóa", "cach_goi": ["Sầu riêng sữa hạt lép Chín Hóa"]},
+            {"entity_key": "caytrong:sau_rieng", "label": "CayTrong", "ten": "Sầu riêng", "cach_goi": []},
+        ],
+        facts=[
+            {"fact_id": "sr1", "fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:sau_rieng_chin_hoa", "subject_name": "Sầu riêng Chín Hóa", "trait_name": "Thời gian thu hoạch", "raw_value": "tháng 5 đến tháng 6", "unit_raw": ""},
+            {"fact_id": "sr2", "fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:sau_rieng_chin_hoa", "subject_name": "Sầu riêng Chín Hóa", "trait_name": "Hương vị", "raw_value": "ngọt thanh và béo đặc trưng", "unit_raw": ""},
+        ],
+    )
+    sr_text = " ".join(sr_res["summary_paragraphs"])
+    assert "hạt gạo" not in sr_text.lower()
+    assert "hatri" not in sr_text.lower()
+    assert "Sầu riêng Chín Hóa" in sr_text
+    assert "tháng 5 đến tháng 6" in sr_text
+
+    # 2) Poaceae prefers 'họ Lúa' over stale '(Bộ Poaceae)'
+    poa_res = format_web_answer(
+        "Trong kho dữ liệu có những cây trồng nào thuộc họ Poaceae (họ Lúa)?",
+        "",
+        mode_used="hybrid",
+        entities=[{"entity_key": "phanloaisinhhoc:poaceae", "label": "PhanLoaiSinhHoc", "ten": "Poaceae", "cach_goi": ["Bộ Poaceae", "họ Lúa"]}],
+        taxon_members=[
+            {"taxon_key": "phanloaisinhhoc:poaceae", "taxon_name": "Poaceae", "taxon_rank": "ho", "taxon_aliases": ["Bộ Poaceae", "họ Lúa"], "crop_key": "caytrong:lua", "crop_name": "Lúa", "variety_count": 12, "sample_varieties": ["Lúa ST25"]},
+        ],
+    )
+    assert "họ Poaceae (họ Lúa)" in poa_res["summary_paragraphs"][0]
+    assert "Bộ Poaceae" not in poa_res["summary_paragraphs"][0]
+
+
+def test_v654_chem_symbol_case_sensitive_blocks_cao_homonym() -> None:
+    from wikicrop_kg.web.app import _resolve_query_focus_entities
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    def _runner(cypher: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        if "terms" in params or "search_text" in params:
+            return [
+                {"entity_key": "hoatchatduongchat:cao", "nhan": ["HoatChatDuongChat", "KhaiNiemMien"], "ten_chinh": "CaO", "cach_goi": [], "mo_ta": "", "match_score": 10.0},
+                {"entity_key": "nhomcay:cay_lay_cu", "nhan": ["NhomCay", "ThucTheCayTrong"], "ten_chinh": "Cây lấy củ", "cach_goi": [], "mo_ta": "", "match_score": 10.0},
+            ]
+        return []
+
+    exp = Neo4jExplorer(_FakeDriver(_runner), "99ccf254")
+    q_group = "Toàn kho dữ liệu hiện có bao nhiêu giống thuộc nhóm Cây lấy củ, và giống nào đạt năng suất cao nhất?"
+    hits = exp.find_query_entities(q_group, limit=10)
+    assert all(h["entity_key"] != "hoatchatduongchat:cao" for h in hits)
+    assert any(h["entity_key"] == "nhomcay:cay_lay_cu" for h in hits)
+
+    # Real uppercase CaO in query DOES still match
+    hits_cao = exp.find_query_entities("Bón vôi CaO phòng bệnh xì mủ thân", limit=10)
+    assert any(h["entity_key"] == "hoatchatduongchat:cao" for h in hits_cao)
+
+    # _resolve_query_focus_entities also enforces case-sensitive chemical symbols
+    focus = _resolve_query_focus_entities(
+        q_group,
+        [
+            {"entity_key": "hoatchatduongchat:cao", "label": "HoatChatDuongChat", "ten": "CaO", "cach_goi": []},
+            {"entity_key": "nhomcay:cay_lay_cu", "label": "NhomCay", "ten": "Cây lấy củ", "cach_goi": []},
+        ],
+    )
+    assert not focus["exact_mats"]
+    assert focus["primary_entity_key"] == "nhomcay:cay_lay_cu"
+
+
 
 
 

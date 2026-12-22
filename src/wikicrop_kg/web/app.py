@@ -1,4 +1,4 @@
-"""Ứng dụng FastAPI cho Web Hỏi đáp & Dẫn chứng Tài liệu gốc WikiCrop-KG trên Neo4j."""
+"""Ứng dụng FastAPI cho Web Hỏi đáp & Dẫn chứng Tài liệu gốc WikiCrop trên Neo4j."""
 
 from __future__ import annotations
 
@@ -42,8 +42,10 @@ from wikicrop_kg.verify.pesticide_safety_gate import (
 )
 from wikicrop_kg.web.answer_formatter import (
     _TAXONOMY_ONLY_HINTS,
+    _count_query_aspects,
     detect_variety_recommendation_traits,
     filter_excerpts_by_plant_scope,
+    filter_facts_by_plant_scope,
     format_web_answer,
     split_answer_points,
 )
@@ -124,8 +126,13 @@ def _check_out_of_scope_query(query: str) -> str | None:
         and re.search(r"\b(?:bao\s+nhiêu|hôm\s+nay|thị\s+trường|bán|mua|kg|tấn|tạ)\b", masked)
     )
     if has_price_phrase or has_price_with_unit:
+        if "thời tiết" in masked or "dự báo" in masked:
+            return (
+                "Kho tri thức nông học WikiCrop chỉ lưu trữ dữ liệu kỹ thuật canh tác, giống cây, "
+                "phân loại và sâu bệnh; không chứa dữ liệu dự báo thời tiết hoặc khí tượng theo thời gian thực."
+            )
         return (
-            "Kho tri thức nông học WikiCrop-KG chỉ lưu trữ dữ liệu kỹ thuật canh tác, giống cây, "
+            "Kho tri thức nông học WikiCrop chỉ lưu trữ dữ liệu kỹ thuật canh tác, giống cây, "
             "phân loại và sâu bệnh; không chứa dữ liệu giá cả thị trường hoặc giao dịch theo thời gian thực."
         )
     return None
@@ -134,7 +141,7 @@ def _check_out_of_scope_query(query: str) -> str | None:
 _FOCUS_ENTITY_LABELS = frozenset({
     "GiongCay", "PhanNhomGiong", "CayTrong",
     "SauBenh", "HoatChatDuongChat", "SanPhamVatTu",
-    "TacGiaDonVi", "DiaDanh", "PhanLoaiSinhHoc",
+    "TacGiaDonVi", "DiaDanh", "PhanLoaiSinhHoc", "NhomCay",
 })
 _RELATIONAL_CROSS_CROP_CUES = (
     "luân canh", "xen canh", "gốc ghép", "kế nhiệm", "thay thế",
@@ -161,6 +168,18 @@ def _surface_match_in_query(
         if len(sf_n) < 2:
             continue
         if _CASE_SENSITIVE_ABBREV_RE.fullmatch(raw_sf) and not re.search(
+            rf"(?<![A-Za-z0-9_]){re.escape(raw_sf)}(?![A-Za-z0-9_])",
+            query or "",
+        ):
+            continue
+        is_chem_symbol = bool(
+            lbl in {"HoatChatDuongChat", "SanPhamVatTu"}
+            and len(raw_sf) <= 6
+            and " " not in raw_sf
+            and re.fullmatch(r"[A-Za-z0-9]+", raw_sf)
+            and sum(1 for ch in raw_sf if ch.isupper()) >= 2
+        )
+        if is_chem_symbol and not re.search(
             rf"(?<![A-Za-z0-9_]){re.escape(raw_sf)}(?![A-Za-z0-9_])",
             query or "",
         ):
@@ -217,7 +236,29 @@ def _resolve_query_focus_entities(
     exact_mats = by_lbl({"HoatChatDuongChat", "SanPhamVatTu"})
     exact_pests = by_lbl({"SauBenh"})
     exact_crops = by_lbl({"CayTrong"})
+    exact_groups = by_lbl({"NhomCay"})
     exact_others = by_lbl({"TacGiaDonVi", "DiaDanh", "PhanLoaiSinhHoc"})
+    taxon_list_intent = any(k in qn for k in ("thuộc họ", "thuộc bộ", "thuộc chi", "họ nào", "chi nào", "các loài thuộc"))
+    taxon_label_dropped: set[str] = set()
+    if any(str(e.get("label") or "") == "PhanLoaiSinhHoc" for e in exact_others) and (
+        taxon_list_intent or re.search(r"\b(?:họ|bộ|chi)\s+\w+", qn)
+    ):
+        kept_crops: list[dict[str, Any]] = []
+        for ce in exact_crops:
+            c_surf = _surface_match_in_query(query, qn, q_masked, ce)
+            if not c_surf:
+                kept_crops.append(ce)
+                continue
+            occs = list(re.finditer(rf"(?<!\w){re.escape(c_surf)}(?!\w)", qn))
+            all_after_rank = bool(occs) and all(
+                bool(re.search(r"(?<!\w)(?:họ|bộ|chi)\s+$", qn[: m.start()]))
+                for m in occs
+            )
+            if all_after_rank:
+                taxon_label_dropped.add(str(ce.get("entity_key") or ""))
+            else:
+                kept_crops.append(ce)
+        exact_crops = kept_crops
     has_explicit_mat_intent = (
         any(str(e.get("label") or "") == "HoatChatDuongChat" for e in exact_mats)
         or any(k in qn for k in ("thuốc", "hoạt chất", "phân bón", "vật tư", "phun", "đặc trị", "cấm", "diệt", "phòng trừ"))
@@ -239,7 +280,7 @@ def _resolve_query_focus_entities(
                     primary_focus_ents.append(e)
         primary_entity_key = str(exact_vars[0]["entity_key"])
     elif exact_mats and (has_explicit_mat_intent or not (exact_crops or exact_pests)):
-        primary_focus_ents = [*exact_mats, *exact_pests, *exact_crops] if is_comparison_q else [*exact_mats]
+        primary_focus_ents = [*exact_mats, *exact_crops, *exact_pests] if (is_comparison_q or exact_crops or exact_pests) else [*exact_mats]
         primary_entity_key = str(exact_mats[0]["entity_key"])
     elif exact_pests and exact_crops:
         # Câu "bệnh đạo ôn trên lúa" -> cả 2 là focus; nếu câu bắt đầu bằng "bệnh ..." hoặc hỏi về bệnh thì ưu tiên pest hoặc crop
@@ -255,6 +296,9 @@ def _resolve_query_focus_entities(
     elif exact_others:
         primary_focus_ents = [*exact_others]
         primary_entity_key = str(exact_others[0]["entity_key"])
+    elif exact_groups:
+        primary_focus_ents = [*exact_groups]
+        primary_entity_key = str(exact_groups[0]["entity_key"])
 
     primary_focus_keys = {str(e["entity_key"]) for e in primary_focus_ents if e.get("entity_key")}
     return {
@@ -262,6 +306,7 @@ def _resolve_query_focus_entities(
         "exact_mats": exact_mats,
         "exact_pests": exact_pests,
         "exact_crops": exact_crops,
+        "exact_groups": exact_groups,
         "exact_others": exact_others,
         "primary_focus_keys": primary_focus_keys,
         "primary_entity_key": primary_entity_key,
@@ -269,11 +314,14 @@ def _resolve_query_focus_entities(
         "is_relational_cross_q": is_relational_cross_q,
         "is_variety_list_q": is_variety_list_q,
         "wants_pedigree_q": wants_pedigree_q,
-        "dropped_keys": {
-            str(e.get("entity_key") or "")
-            for e, _s in hits
-            if (e, _s) not in filtered_hits and e.get("entity_key")
-        },
+        "dropped_keys": (
+            {
+                str(e.get("entity_key") or "")
+                for e, _s in hits
+                if (e, _s) not in filtered_hits and e.get("entity_key")
+            }
+            | taxon_label_dropped
+        ),
     }
 
 
@@ -466,7 +514,7 @@ def create_app(
                 close_fn()
 
     app = FastAPI(
-        title="WikiCrop-KG Web Q&A",
+        title="WikiCrop Web Q&A",
         description="Hệ thống hỏi đáp nông học tiếng Việt nối trực tiếp Neo4j kèm dẫn chứng tài liệu gốc.",
         version="0.1.0",
         lifespan=lifespan,
@@ -598,21 +646,22 @@ def create_app(
             planner_fallback_reason = "explicit_override"
 
         # Union thực thể giữa câu gốc & câu chuẩn hóa (F-53)
-        mentioned_raw = _call_with_neo4j_retry(lambda: exp.find_query_entities(req.query, limit=6))
+        mentioned_raw = _call_with_neo4j_retry(lambda: exp.find_query_entities(req.query, limit=10))
         if effective_query != req.query:
-            mentioned_norm = _call_with_neo4j_retry(lambda: exp.find_query_entities(effective_query, limit=6))
+            mentioned_norm = _call_with_neo4j_retry(lambda: exp.find_query_entities(effective_query, limit=10))
             seen_m = {str(e.get("entity_key") or "") for e in mentioned_raw if e.get("entity_key")}
             mentioned_entities = [
                 *mentioned_raw,
                 *(e for e in mentioned_norm if str(e.get("entity_key") or "") not in seen_m),
-            ][:8]
+            ][:12]
         else:
             mentioned_entities = mentioned_raw
 
-        # Promote whole-corpus analytical queries (e.g. "các bệnh cây trồng thường gặp") to global even if SLM planner picked hybrid
+        # Promote whole-corpus analytical queries (including group-scoped pest ranking like "sâu bệnh trên cây ăn quả")
+        non_group_entities = [e for e in mentioned_entities if str(e.get("label") or "") != "NhomCay"]
         ga_pre = (
             classify_global_analytical_intent(effective_query)
-            if (req.mode == "auto" and not mentioned_entities)
+            if (req.mode == "auto" and not non_group_entities)
             else None
         )
         if ga_pre is not None and ga_pre.kind != "thematic_community" and not ga_pre.target_entity_hint:
@@ -621,17 +670,34 @@ def create_app(
             retrieval_top_k = max(retrieval_top_k, 20)
             max_excerpts = max(max_excerpts, 24)
         else:
+            has_group_or_taxon = any(str(e.get("label") or "") in {"NhomCay", "PhanLoaiSinhHoc"} for e in mentioned_entities)
+            if has_group_or_taxon or _count_query_aspects(effective_query) >= 2:
+                retrieval_top_k = max(retrieval_top_k, 12)
+                max_excerpts = max(max_excerpts, 24)
             engine_mode = (
                 "hybrid"
-                if (planned_mode in {"auto", "global"} and mentioned_entities and req.mode in {"auto", "global"})
+                if (
+                    (planned_mode in {"auto", "global"} and non_group_entities and req.mode in {"auto", "global"})
+                    or (has_group_or_taxon and planned_mode == "local" and req.mode == "auto")
+                )
                 else (req.mode if req.mode != "auto" else planned_mode)
             )
+        # Kiểm tra trước câu hỏi pháp lý BVTV cấm để không bị AI 1.7B bịa lý do tiền đề sai (vd Chlorpyrifos)
+        pre_query_banned = detect_banned_bvtv_materials(summary=effective_query) or detect_banned_bvtv_materials(summary=req.query)
+        pre_qn_eff = norm_vi_key(effective_query)
+        is_explicit_legality_q = bool(
+            pre_query_banned
+            and re.search(
+                r"\b(?:hợp\s+lệ|được\s+phép|bị\s+cấm|cấm\s+sử\s+dụng|rút\s+khỏi|loại\s+khỏi|lưu\s+hành|dùng\s+được|phun\s+được)\b",
+                pre_qn_eff,
+            )
+        )
         # Cổng thẩm định tiền đề sinh học/nông học bằng AI cục bộ (không dùng bảng regex cứng)
         slm_verifier: LocalPremiseVerifier = getattr(app.state, "premise_verifier", LocalPremiseVerifier(None))
         is_whole_corpus_global = bool(
             ga_pre is not None and ga_pre.kind != "thematic_community" and not ga_pre.target_entity_hint
         )
-        if use_ai and not is_whole_corpus_global and slm_verifier.is_available():
+        if use_ai and not is_whole_corpus_global and not is_explicit_legality_q and slm_verifier.is_available():
             plant_keys_pre = [
                 str(e.get("entity_key") or "")
                 for e in mentioned_entities
@@ -656,7 +722,7 @@ def create_app(
                 ref_msg = (
                     f"Câu hỏi chứa tiền đề sinh học/kỹ thuật chưa phù hợp: {reason_txt}"
                     if reason_txt
-                    else "Câu hỏi chứa tiền đề kỹ thuật không phù hợp với đặc điểm sinh học của cây trồng được hỏi trong WikiCrop-KG."
+                    else "Câu hỏi chứa tiền đề kỹ thuật không phù hợp với đặc điểm sinh học của cây trồng được hỏi trong WikiCrop."
                 )
                 return {
                     "query": req.query,
@@ -706,6 +772,44 @@ def create_app(
         answer_text = str(res.get("answer") or "").strip()
         ctx = res.get("context") or {}
         if refused:
+            if is_explicit_legality_q and pre_query_banned:
+                asks_if_banned_pre = bool(re.search(r"\b(?:bị\s+cấm|cấm\s+sử\s+dụng|rút\s+khỏi|loại\s+khỏi)\b", pre_qn_eff))
+                banned_str_pre = ", ".join(pre_query_banned)
+                if asks_if_banned_pre:
+                    legal_msg = f"Có — {banned_str_pre} nằm trong danh mục thuốc BVTV đã bị cấm hoặc rút khỏi lưu hành tại Việt Nam."
+                else:
+                    legal_msg = f"Không — {banned_str_pre} không được phép sử dụng tại Việt Nam vì đã bị cấm hoặc rút khỏi danh mục thuốc BVTV được phép lưu hành."
+                warn_txt = format_banned_bvtv_warning({
+                    "regulatory_status": "banned_or_withdrawn_vn",
+                    "banned_materials": pre_query_banned,
+                })
+                sum_legal = [legal_msg] + ([warn_txt] if warn_txt else [])
+                return {
+                    "query": req.query,
+                    "normalized_query": effective_query,
+                    "mode_used": res.get("mode_used", planned_mode),
+                    "planned_mode": planned_mode,
+                    "scope_tier": scope_tier,
+                    "use_local_ai": use_ai,
+                    "slm_used": planner_used_slm,
+                    "slm_accepted": False,
+                    "slm_fallback_reason": "banned_bvtv_legal",
+                    "answer": " ".join(sum_legal),
+                    "summary_paragraphs": sum_legal,
+                    "key_specs": [],
+                    "answer_points": sum_legal,
+                    "refused": False,
+                    "citations": [],
+                    "source_excerpts": [],
+                    "total_excerpts": 0,
+                    "effective_top_k": retrieval_top_k,
+                    "entities": [],
+                    "facts": [],
+                    "relationships": [],
+                    "communities": [],
+                    "entities_used": [],
+                    "communities_used": [],
+                }
             return {
                 "query": req.query,
                 "normalized_query": effective_query,
@@ -734,6 +838,31 @@ def create_app(
             }
 
         safe_facts = [f for f in (ctx.get("facts") or []) if not f.get("source_quarantined")]
+        # Bảo đảm mọi giống cây được hỏi trực tiếp đều có đủ dữ kiện từ Neo4j
+        pre_focus_check = _resolve_query_focus_entities(effective_query or req.query, [
+            {
+                "entity_key": e.get("entity_key"),
+                "label": e.get("label") or "",
+                "ten": e.get("ten") or e.get("ten_chinh") or "",
+                "cach_goi": list(e.get("cach_goi") or e.get("aliases") or []),
+            }
+            for e in (ctx.get("entities") or []) + (mentioned_entities or [])
+        ])
+        pre_var_keys = [str(e.get("entity_key") or "") for e in pre_focus_check["exact_vars"] if e.get("entity_key")]
+        if pre_var_keys and hasattr(exp, "get_facts_for_entities"):
+            missing_vks: list[str] = []
+            for vk in pre_var_keys[:4]:
+                hit_cnt = sum(1 for sf in safe_facts if str(sf.get("subject_key") or "") == vk)
+                if hit_cnt < 3:
+                    missing_vks.append(vk)
+            if missing_vks:
+                direct_v_facts = _call_with_neo4j_retry(lambda: exp.get_facts_for_entities(missing_vks, limit=30 * len(missing_vks)))
+                seen_vfids = {str(sf.get("fact_id") or "") for sf in safe_facts}
+                for df in direct_v_facts:
+                    dfid = str(df.get("fact_id") or "")
+                    if dfid and dfid not in seen_vfids:
+                        seen_vfids.add(dfid)
+                        safe_facts.append(df)
         formatted_facts = []
         for f in safe_facts:
             fmt = format_fact_summary(f)
@@ -773,6 +902,7 @@ def create_app(
             for e in (ctx.get("entities") or [])
         ]
         seen_ekeys: set[str] = set()
+        seen_name_lbl: set[tuple[str, str]] = set()
         entities: list[dict[str, Any]] = []
         for e in [*mentioned_entities, *entities_raw]:
             ek = str(e.get("entity_key") or "").strip()
@@ -781,6 +911,9 @@ def create_app(
             lbl_e = str(e.get("label") or ((e.get("nhan") or [""])[0]))
             ten_e = str(e.get("ten") or e.get("ten_chinh") or "")
             aliases_e = list(e.get("cach_goi") or [])
+            name_lbl_sig = (norm_vi_key(ten_e), lbl_e)
+            if name_lbl_sig[0] and name_lbl_sig in seen_name_lbl:
+                continue
             if lbl_e in noisy_chip_labels:
                 matched_in_q = any(
                     len(norm_vi_key(nm)) >= 2
@@ -794,6 +927,8 @@ def create_app(
                     continue
             if ek:
                 seen_ekeys.add(ek)
+            if name_lbl_sig[0]:
+                seen_name_lbl.add(name_lbl_sig)
             entities.append({
                 "entity_key": e.get("entity_key"),
                 "label": lbl_e,
@@ -1012,7 +1147,8 @@ def create_app(
             taxonomy_rows = _call_with_neo4j_retry(lambda: exp.get_taxonomy_for_entities(plant_keys))
 
         material_rows: list[dict[str, Any]] = []
-        if mat_keys and not plant_keys:
+        has_active_mat = any(str(e.get("label") or "") == "HoatChatDuongChat" for e in mentioned_entities)
+        if mat_keys and (not plant_keys or has_active_mat):
             material_rows = _call_with_neo4j_retry(lambda: exp.get_material_usage(mat_keys))
 
         taxon_focus_keys = (
@@ -1025,10 +1161,15 @@ def create_app(
             else []
         )
         taxon_members: list[dict[str, Any]] = []
+        taxon_pests: list[dict[str, Any]] = []
         if taxon_focus_keys:
             taxon_members = _call_with_neo4j_retry(
-                lambda: exp.get_taxon_member_crops(taxon_focus_keys, limit=40)
+                lambda: exp.get_taxon_member_crops(taxon_focus_keys[:1], limit=40)
             )
+            if taxon_members and any(k in qn for k in ("sâu bệnh", "bệnh hại", "dịch hại", "sâu hại")):
+                t_ckeys = [str(m.get("crop_key") or "") for m in taxon_members if m.get("crop_key")]
+                if t_ckeys and hasattr(exp, "get_top_pests_for_crops"):
+                    taxon_pests = _call_with_neo4j_retry(lambda: exp.get_top_pests_for_crops(t_ckeys, limit=8))
             if taxon_members:
                 t_key = str(taxon_members[0].get("taxon_key") or taxon_focus_keys[0])
                 t_name = str(taxon_members[0].get("taxon_name") or t_key)
@@ -1066,6 +1207,58 @@ def create_app(
                     entities = tax_entities
                     relationships = tax_edges[:25]
                     primary_entity_key = t_key
+                    graph_mode = "entity_focus"
+
+        group_focus_keys = (
+            [
+                str(e.get("entity_key") or "")
+                for e in focus_info["exact_groups"]
+                if e.get("entity_key")
+            ]
+            if (ga_ctx is None and not plant_keys and not focus_pest_keys and not focus_mat_keys and not taxon_members)
+            else []
+        )
+        group_members: list[dict[str, Any]] = []
+        if group_focus_keys:
+            group_members = _call_with_neo4j_retry(
+                lambda: exp.get_crop_group_members(group_focus_keys, limit=60)
+            )
+            if group_members:
+                g_key = str(group_members[0].get("group_key") or group_focus_keys[0])
+                g_name = str(group_members[0].get("group_name") or g_key)
+                grp_entities: list[dict[str, Any]] = [{
+                    "entity_key": g_key,
+                    "label": "NhomCay",
+                    "ten": g_name,
+                    "cach_goi": [],
+                }]
+                grp_edges: list[dict[str, Any]] = []
+                seen_gm_ck: set[str] = set()
+                for gm in group_members:
+                    ck = str(gm.get("crop_key") or "").strip()
+                    cn = str(gm.get("crop_name") or "").strip()
+                    if not ck or not cn or ck in seen_gm_ck:
+                        continue
+                    seen_gm_ck.add(ck)
+                    grp_entities.append({
+                        "entity_key": ck,
+                        "label": "CayTrong",
+                        "ten": cn,
+                        "cach_goi": [],
+                    })
+                    grp_edges.append({
+                        "src_key": g_key,
+                        "src_name": g_name,
+                        "src_labels": ["NhomCay"],
+                        "rel_type": "BAO_GOM",
+                        "dst_key": ck,
+                        "dst_name": cn,
+                        "dst_labels": ["CayTrong"],
+                    })
+                if grp_edges:
+                    entities = grp_entities
+                    relationships = grp_edges[:25]
+                    primary_entity_key = g_key
                     graph_mode = "entity_focus"
 
         if ga_ctx is None and focus_mat_keys and primary_entity_key in focus_mat_keys and not is_relational_cross_q:
@@ -1170,6 +1363,8 @@ def create_app(
             wanted_rec_traits=wanted_rec_traits,
             global_analytics=ga_ctx,
             taxon_members=taxon_members,
+            taxon_pests=taxon_pests,
+            group_members=group_members,
         )
 
         rec_subject_norms = {norm_vi_key(sp["subject"]) for sp in formatted_web["key_specs"] if sp.get("subject")}
@@ -1318,24 +1513,49 @@ def create_app(
             if direct_warn:
                 direct_banned_warns.append(direct_warn)
 
+        should_scope_facts = (
+            ga_ctx is None
+            and not is_relational_cross_q
+            and not (banned_legal_q and direct_banned_facts)
+            and not mat_fact_proxies
+            and not rec_mode_active
+        )
+        scoped_safe_facts = (
+            filter_facts_by_plant_scope(effective_query, safe_facts, entities, relationships)
+            if should_scope_facts
+            else safe_facts
+        )
+        if should_scope_facts:
+            formatted_facts = filter_facts_by_plant_scope(effective_query, formatted_facts, entities, relationships)
+
         excerpt_facts = (
             safe_facts
             if (banned_legal_q and direct_banned_facts)
             else (
                 [*mat_fact_proxies, *safe_facts]
                 if mat_fact_proxies
-                else (prioritized_rec_ev_facts if rec_mode_active and prioritized_rec_ev_facts else safe_facts)
+                else (prioritized_rec_ev_facts if rec_mode_active and prioritized_rec_ev_facts else scoped_safe_facts)
             )
         )
         excerpt_units = [] if ((banned_legal_q and direct_banned_facts) or mat_fact_proxies or (rec_mode_active and prioritized_rec_ev_facts)) else safe_units
-        excerpts = _call_with_neo4j_retry(
-            lambda: exp.enrich_source_excerpts(
-                citations=[] if ((banned_legal_q and direct_banned_facts) or mat_fact_proxies or (rec_mode_active and prioritized_rec_ev_facts)) else (res.get("citations") or []),
-                facts=excerpt_facts,
-                text_units=excerpt_units,
-                max_excerpts=max_excerpts,
+        overview_crop_keys = [
+            str(m.get("crop_key") or "")
+            for m in (group_members or taxon_members)
+            if m.get("crop_key")
+        ]
+        if overview_crop_keys:
+            excerpts = _call_with_neo4j_retry(
+                lambda: exp.get_excerpts_for_crops(overview_crop_keys, limit=max(12, min(len(overview_crop_keys), 24)))
             )
-        )
+        else:
+            excerpts = _call_with_neo4j_retry(
+                lambda: exp.enrich_source_excerpts(
+                    citations=[] if ((banned_legal_q and direct_banned_facts) or mat_fact_proxies or (rec_mode_active and prioritized_rec_ev_facts)) else (res.get("citations") or []),
+                    facts=excerpt_facts,
+                    text_units=excerpt_units,
+                    max_excerpts=max_excerpts,
+                )
+            )
         if resolved_mode == "global" and not excerpts:
             focus_keys = [str(e.get("entity_key") or "") for e in entities if e.get("entity_key")]
             global_limit = req.top_k if req.top_k > 0 else min(max(max_excerpts, 100), 150)
@@ -1382,17 +1602,35 @@ def create_app(
         direct_banned_warns = list(banned_warns) if query_banned else []
         det_summary: list[str] = []
         if banned_legal_q and query_banned:
-            banned_intro = (
-                f"Có — {', '.join(query_banned)} nằm trong danh mục thuốc BVTV đã bị cấm hoặc rút khỏi lưu hành tại Việt Nam."
-            )
+            asks_if_banned = bool(re.search(r"\b(?:bị\s+cấm|cấm\s+sử\s+dụng|rút\s+khỏi|loại\s+khỏi)\b", qn))
+            banned_str = ", ".join(query_banned)
+            if asks_if_banned:
+                banned_intro = (
+                    f"Có — {banned_str} nằm trong danh mục thuốc BVTV đã bị cấm hoặc rút khỏi lưu hành tại Việt Nam."
+                )
+            else:
+                banned_intro = (
+                    f"Không — {banned_str} không được phép sử dụng tại Việt Nam vì đã bị cấm hoặc rút khỏi danh mục thuốc BVTV được phép lưu hành."
+                )
             det_summary.append(banned_intro)
-            for bf in safe_facts[:4]:
+            # Chỉ kèm các hướng dẫn cùng cây/cùng sâu bệnh đang hỏi (không kéo Dưa hấu sang câu hỏi Lúa!)
+            q_crop_surfs = {norm_vi_key(str(e.get("ten") or "")) for e in focus_info["exact_crops"] if e.get("ten")}
+            q_pest_surfs = {norm_vi_key(str(e.get("ten") or "")) for e in focus_info["exact_pests"] if e.get("ten")}
+            for bf in safe_facts:
+                bf_subj_n = norm_vi_key(str(bf.get("subject_name") or ""))
+                bf_pests_n = norm_vi_key(" ".join(str(x) for x in (bf.get("target_pests") or [])))
+                if q_crop_surfs and not any(cs in bf_subj_n or bf_subj_n in cs for cs in q_crop_surfs if cs):
+                    continue
+                if q_pest_surfs and bf_pests_n and not any(ps in bf_pests_n for ps in q_pest_surfs if ps):
+                    continue
                 bf_fmt = format_fact_summary(bf)
                 # Tách bỏ phần cảnh báo pháp lý lặp lại trong từng dòng (đã gắn 1 lần ở banned_warns)
                 bf_fmt = re.sub(r"\s*\[Cảnh báo pháp lý:.*?\]\s*", " ", bf_fmt).strip()
                 bf_fmt = re.sub(r"^([^:]+?)\s+phòng\s+trừ\s+\1\s+bằng\s+", r"\1: ", bf_fmt, flags=re.IGNORECASE)
                 if bf_fmt and bf_fmt not in det_summary:
                     det_summary.append(bf_fmt)
+                if len(det_summary) >= 4:
+                    break
         else:
             raw_sum_pts: list[str] = []
             for p_raw in formatted_web["summary_paragraphs"]:
@@ -1402,9 +1640,11 @@ def create_app(
                     raw_sum_pts.append(str(p_raw).strip())
             if len(focus_var_keys) == 1 and not is_comparison_q:
                 target_var_ent = focus_info["exact_vars"][0]
+                target_var_name = str(target_var_ent.get("ten") or "")
+                target_var_norm = norm_vi_key(target_var_name)
                 target_var_codes = {
                     c.lower()
-                    for c in re.findall(r"\b[A-Za-z]{1,6}[-.]?\d{1,5}[A-Za-z0-9]*\b", str(target_var_ent.get("ten") or ""))
+                    for c in re.findall(r"\b[A-Za-z]{1,6}[-.]?\d{1,5}[A-Za-z0-9]*\b", target_var_name)
                 }
                 if target_var_codes:
                     target_prefixes = {re.sub(r"\d.*$", "", c) for c in target_var_codes if re.sub(r"\d.*$", "", c)}
@@ -1438,7 +1678,22 @@ def create_app(
                         cleaned_pts.append(pt)
                     det_summary = cleaned_pts or raw_sum_pts
                 else:
-                    det_summary = raw_sum_pts
+                    # Giống có tên chữ số cách khoảng trắng (vd "Nàng Hoa 9", "Sầu riêng Chín Hóa"): chặn câu lạc sang mã giống khác (HP1, OM9582, TBR225, VNR-20...)
+                    cleaned_pts = []
+                    foreign_code_re = re.compile(r"\b(?:OM|ST|DT|ĐT|HP|TBR|VNR|KL|KT|LD|ROC|IR|R|LH|CK)[-.]?\d{1,5}[A-Za-z0-9]*\b", re.IGNORECASE)
+                    for pt in raw_sum_pts:
+                        sub_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", pt) if s.strip()]
+                        kept_sub: list[str] = []
+                        for s in sub_sents:
+                            sn = norm_vi_key(s)
+                            has_target_name = bool(target_var_norm and target_var_norm in sn)
+                            has_other_code = bool(foreign_code_re.search(s))
+                            if has_other_code and not has_target_name:
+                                continue
+                            kept_sub.append(s)
+                        if kept_sub:
+                            cleaned_pts.append(" ".join(kept_sub))
+                    det_summary = cleaned_pts or raw_sum_pts
             else:
                 det_summary = raw_sum_pts
 
@@ -1467,7 +1722,13 @@ def create_app(
         rw_accepted = False
         rw_reason = planner_fallback_reason
         is_multi_entity_summary = len(primary_focus_keys) >= 2 and len(det_summary) >= 2
-        if ga_ctx is None and not is_multi_entity_summary and use_ai and det_summary and slm_polisher.backend is not None and slm_polisher.backend.is_available():
+        skip_polish_for_length = (
+            bool(taxon_members)
+            or bool(group_members)
+            or len(det_summary) >= 3
+            or len(" ".join(det_summary)) > 750
+        )
+        if ga_ctx is None and not is_multi_entity_summary and not skip_polish_for_length and use_ai and det_summary and slm_polisher.backend is not None and slm_polisher.backend.is_available():
             req_ents = [str(e.get("ten") or "") for e in entities if e.get("ten")][:4]
             polish_bullets: list[str] = []
             for p_txt in det_summary:

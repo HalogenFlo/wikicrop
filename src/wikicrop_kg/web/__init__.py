@@ -1,4 +1,4 @@
-"""Giao diện Web Hỏi đáp & Tra cứu Tài liệu gốc Neo4j cho WikiCrop-KG."""
+"""Giao diện Web Hỏi đáp & Tra cứu Tài liệu gốc Neo4j cho WikiCrop."""
 
 from wikicrop_kg.web.app import create_app
 

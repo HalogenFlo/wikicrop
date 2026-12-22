@@ -1,4 +1,4 @@
-"""GraphRAG Query Engine cho WikiCrop-KG: Local Search, Global Map-Reduce Search, Hybrid & Safe Refusal."""
+"""GraphRAG Query Engine cho WikiCrop: Local Search, Global Map-Reduce Search, Hybrid & Safe Refusal."""
 
 from __future__ import annotations
 
@@ -135,11 +135,11 @@ _GENERIC_DOMAIN_NOISE_NAMES = frozenset({
     "phân bón", "nước tưới", "sinh vật gây hại", "dịch hại", "nông dân", "nhà nông",
 })
 
-_SYSTEM_GLOBAL_MAP = """Bạn là Chuyên gia Tổng hợp Map cho WikiCrop-KG Global GraphRAG.
+_SYSTEM_GLOBAL_MAP = """Bạn là Chuyên gia Tổng hợp Map cho WikiCrop Global GraphRAG.
 Từ danh sách các báo cáo cộng đồng (:CongDong) được cung cấp, hãy lọc và rút trích các ý chính liên quan trực tiếp đến câu hỏi của người dùng.
 QUY TẮC: Chỉ dùng thông tin có thật trong dữ liệu cộng đồng được cung cấp, nêu rõ `community_keys[]` liên quan. Nếu không có ý liên quan đặt `relevant=false`. Chỉ trả về JSON hợp lệ theo schema."""
 
-_SYSTEM_GRAPHRAG_ANSWER = """Bạn là Trợ lý Nông học WikiCrop-KG GraphRAG (100% tiếng Việt).
+_SYSTEM_GRAPHRAG_ANSWER = """Bạn là Trợ lý Nông học WikiCrop GraphRAG (100% tiếng Việt).
 Nhiệm vụ: Tổng hợp câu trả lời chính xác, dễ hiểu từ `evidence_context` (dữ kiện đồ thị, trích dẫn :DoanVanBan và báo cáo :CongDong).
 QUY TẮC BẮT BUỘC:
 1. CHỈ sử dụng thông tin có trong `evidence_context`. Tuyệt đối KHÔNG bịa đặt liều lượng thuốc BVTV, tên hoạt chất hoặc số liệu ngoài ngữ cảnh.
@@ -186,7 +186,7 @@ def _has_specific_entity_cue(query: str) -> bool:
         if i == 0:
             continue
         clean_w = w.strip(".,;:?!\"'()-")
-        if not clean_w or clean_w in {"WikiCrop", "WikiCrop-KG", "KG", "GraphRAG", "Neo4j"}:
+        if not clean_w or clean_w in {"WikiCrop", "KG", "GraphRAG", "Neo4j"}:
             continue
         if clean_w[0].isupper() and any(ch.isalpha() for ch in clean_w):
             return True
@@ -3331,7 +3331,7 @@ class WikiCropGraphRAG:
                 )
             )
             ctx_blob = f"{ent_blob} {unit_blob} {fact_blob}"
-            whitelist_cues = {"WikiCrop", "WikiCrop-KG", "GraphRAG", "Neo4j", "NPK", "KCl", "DAP", "BVTV"}
+            whitelist_cues = {"WikiCrop", "GraphRAG", "Neo4j", "NPK", "KCl", "DAP", "BVTV"}
             words_raw = re.findall(r"[^\s,;?!()\[\]\"']+", query or "")
             for idx_w, w in enumerate(words_raw):
                 if w in whitelist_cues:
@@ -3386,7 +3386,7 @@ class WikiCropGraphRAG:
                 ga_ans["context"] = retrieved
             return ga_ans
 
-        refusal_msg = "Không tìm thấy dữ kiện có căn cứ trong WikiCrop-KG để trả lời câu hỏi này."
+        refusal_msg = "Không tìm thấy dữ kiện có căn cứ trong WikiCrop để trả lời câu hỏi này."
         backend = str(
             (self.local_index.manifest if self.local_index is not None else {}).get("embedding_backend", "")
             or getattr(self, "_backend_name", settings.embedding_backend)

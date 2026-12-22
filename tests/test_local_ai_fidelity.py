@@ -756,3 +756,74 @@ def test_web_app_ai_toggle_disables_and_enables_slm() -> None:
     assert d_on["use_local_ai"] is True
     assert d_on["slm_used"] is True
     assert len(mock_slm.calls) >= 1
+
+
+def test_v652_vi_input_norm_slang_and_diseases() -> None:
+    from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+
+    s1 = normalize_vietnamese_input("cay sau rieng bi vang la thoi re thi tri bang thuoc gi")
+    assert "vàng lá thối rễ" in s1.lower()
+    s2 = normalize_vietnamese_input("trong mit thai bao lau co trai, khoang cach trong bn m la dep")
+    assert "mít thái" in s2.lower()
+    assert "bao nhiêu" in s2.lower()
+    assert "khoảng cách" in s2.lower()
+    s3 = normalize_vietnamese_input("dau xanh t135 co chiu han dc ko, nang suat tb bao nhiu")
+    assert "được không" in s3.lower()
+    assert "trung bình" in s3.lower()
+    assert "bao nhiêu" in s3.lower()
+    s4 = normalize_vietnamese_input("benh dom la vi khuan tren du du phun mancozeb co het k")
+    assert "đốm lá vi khuẩn" in s4.lower()
+    assert "đu đủ" in s4.lower()
+    assert "hết không" in s4.lower()
+
+
+def test_v653_planner_protects_taxon_phrases_and_scientific_tokens() -> None:
+    from wikicrop_kg.local_ai.planner import (
+        LocalQueryPlanner,
+        _protect_scientific_and_accented_tokens,
+        _protect_taxon_phrases,
+    )
+
+    class _CorruptingSLM:
+        def is_available(self) -> bool:
+            return True
+
+        def status(self) -> dict[str, Any]:
+            return {"enabled": True, "available": True, "model_name": "mock"}
+
+        def generate(self, system_prompt: str, user_prompt: str, **kwargs: Any):
+            return (
+                '{"normalized_query":"Liệt kê các loại cây trồng thuộc họ Solanaceae (họ Cải) có trong hệ thống và cho biết nhóm sâu bệnh thường gặp trên họ cây này.","mode":"hybrid","scope_tier":"balanced"}',
+                "ok",
+                4.0,
+            )
+
+    clean_q = "Liệt kê các loại cây trồng thuộc họ Solanaceae (họ Cà) có trong hệ thống và cho biết nhóm sâu bệnh thường gặp trên họ cây này."
+    assert "họ Cà" in _protect_taxon_phrases(
+        clean_q,
+        "Liệt kê các loại cây trồng thuộc họ Solanaceae (họ Cải) có trong hệ thống và cho biết nhóm sâu bệnh thường gặp trên họ cây này.",
+    )
+
+    planner = LocalQueryPlanner(_CorruptingSLM(), entity_accent_map={})
+    planned = planner.plan(clean_q)
+    assert "họ Cà" in planned.normalized_query
+    assert "họ Cải" not in planned.normalized_query
+
+    restored = _protect_scientific_and_accented_tokens(
+        "Có thể sử dụng hoạt chất Validamycin hoặc Copper oxychloride không?",
+        "Có thể sử dụng hoạt chất Validamycin hoặc cỏppe oxychloride không?",
+    )
+    assert "Copper" in restored
+    assert "cỏppe" not in restored
+
+
+def test_v654_bn_general_abbreviation_and_slang() -> None:
+    from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+
+    assert "bao nhiêu ngày" in normalize_vietnamese_input("lua nang hoa 9 bn ngay thu hoach").lower()
+    assert "bao nhiêu tháng" in normalize_vietnamese_input("oi dai loan bn thang co trai").lower()
+    assert "bao nhiêu cây/m2" in normalize_vietnamese_input("lac l14 trong mat do bn cay/m2").lower()
+    out_slang = normalize_vietnamese_input("oi dai loan vs mia roc10 xit thuoc j nhu nao")
+    assert " và " in out_slang.lower()
+    assert "thuốc gì" in out_slang.lower()
+    assert "như thế nào" in out_slang.lower()

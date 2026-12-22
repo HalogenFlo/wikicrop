@@ -144,7 +144,7 @@ def run_planned_ask(
             and engine._has_unaccented_ood_plant(raw_q, ctx_check)
         )
         if raw_false_premise or raw_ood_plant:
-            ref_msg = "Không tìm thấy dữ kiện có căn cứ trong WikiCrop-KG để trả lời câu hỏi này."
+            ref_msg = "Không tìm thấy dữ kiện có căn cứ trong WikiCrop để trả lời câu hỏi này."
             res = {
                 **res,
                 "answer": ref_msg,

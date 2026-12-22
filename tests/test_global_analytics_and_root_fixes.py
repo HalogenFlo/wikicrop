@@ -468,3 +468,19 @@ def test_neo4j_backend_rescue_homonym_mask_and_no_sibling_explosion() -> None:
     # Ensure 1-hop relationship query excluded parent_crop_keys_neo so sibling BAO_GOM edges can't starve LIMIT 60
     rel_calls = [kw for cy, kw in recorded_queries if "NOT type(r) IN ['MO_TA_TRONG'" in cy]
     assert rel_calls and "crop:lua:oryza_sativa" not in rel_calls[0]["entity_keys"]
+
+
+def test_v652_group_hint_and_homonym_masking() -> None:
+    from wikicrop_kg.graph.global_analytics import classify_global_analytical_intent
+    from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
+
+    intent = classify_global_analytical_intent(
+        "Thống kê các loại sâu bệnh hại phổ biến nhất xuất hiện trên nhiều loài cây ăn quả nhất trong toàn bộ kho tri thức."
+    )
+    assert intent.kind == "pest_disease_ranking"
+    assert intent.crop_group_hint == "nhomcay:cay_an_qua"
+
+    masked = mask_vi_compound_homonyms("bệnh héo xanh lây lan khoảng cách trồng có trái")
+    assert "lan" not in masked.split()
+    assert "khoang" not in masked.split()
+    assert "trai" not in masked.split()

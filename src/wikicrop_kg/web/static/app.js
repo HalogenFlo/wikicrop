@@ -1,4 +1,4 @@
-/* Giao diện WikiCrop-KG v6.5: Bố cục 2 cột, trích dẫn bấm được, đồ thị radial semantic + zoom/pan */
+/* Giao diện WikiCrop v6.5: Bố cục 2 cột, trích dẫn bấm được, đồ thị radial semantic + zoom/pan */
 
 (function () {
   "use strict";

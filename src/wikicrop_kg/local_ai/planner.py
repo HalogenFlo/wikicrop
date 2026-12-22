@@ -423,6 +423,85 @@ def _parse_planner_json(raw_text: str) -> tuple[str, str, str, int | None] | Non
 
 
 _VI_DIACRITIC_RE = re.compile(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", re.IGNORECASE)
+_SCI_CHEM_SUFFIX_RE = re.compile(r"(?:aceae|ales|mycin|ide|ate|azole|fos|zim|ine|one|rin|ron|nil|ate)$", re.IGNORECASE)
+
+
+_TAXON_PHRASE_RE = re.compile(
+    r"\b(họ|bộ|chi)\s+([A-Za-zÀ-ỹĐđ]+(?:\s+[A-Za-zÀ-ỹĐđ]+)?)",
+    re.IGNORECASE,
+)
+
+
+def _protect_taxon_phrases(orig: str, candidate: str) -> str:
+    """Bảo vệ cụm phân loại 'họ Cà', 'họ Đậu', 'họ Lúa'... trong câu gốc không bị SLM đổi nhầm ('họ Cà' -> 'họ Cải')."""
+    if not orig or not candidate:
+        return candidate
+    out = candidate
+    for m in _TAXON_PHRASE_RE.finditer(orig):
+        rank_tok = m.group(1)
+        head_word = m.group(2).split()[0]
+        if not _VI_DIACRITIC_RE.search(head_word) and not head_word[:1].isupper():
+            continue
+        exact_pair = f"{rank_tok} {head_word}"
+        if re.search(rf"(?<!\w){re.escape(exact_pair)}(?!\w)", out, re.IGNORECASE):
+            continue
+        head_plain = _strip_vi_accents_plain(head_word).lower()
+        # Tìm cụm "<rank> <word>" tương ứng trong out mà <word> bị đổi dấu/sửa sai (cùng prefix >= 2 ký tự hoặc cùng độ dài ±1)
+        for om in list(re.finditer(rf"(?<!\w){re.escape(rank_tok)}\s+([A-Za-zÀ-ỹĐđ]+)(?!\w)", out, re.IGNORECASE)):
+            ow = om.group(1)
+            ow_plain = _strip_vi_accents_plain(ow).lower()
+            if (
+                ow_plain == head_plain
+                or (len(head_plain) >= 2 and len(ow_plain) >= 2 and ow_plain[:2] == head_plain[:2] and abs(len(ow_plain) - len(head_plain)) <= 2)
+            ):
+                out = out[: om.start()] + exact_pair + out[om.end() :]
+                break
+    return out
+
+
+def _protect_scientific_and_accented_tokens(orig: str, candidate: str) -> str:
+    """Khôi phục các từ Latin/hóa chất (vd Copper, Validamycin, Solanaceae) bị SLM biến dạng sang tiếng Việt sai."""
+    src_tokens = re.findall(r"[A-Za-zÀ-ỹĐđ]+", orig or "")
+    out = (candidate or "").strip()
+    if not src_tokens or not out:
+        return out
+    protected: list[str] = []
+    seen_p: set[str] = set()
+    for tok in src_tokens:
+        if len(tok) < 4 or _VI_DIACRITIC_RE.search(tok):
+            continue
+        is_sci = tok[0].isupper() or bool(_SCI_CHEM_SUFFIX_RE.search(tok))
+        if is_sci and tok.lower() not in seen_p:
+            seen_p.add(tok.lower())
+            protected.append(tok)
+    if not protected:
+        return out
+    out_words = list(re.finditer(r"[A-Za-zÀ-ỹĐđ]+", out))
+    out_low_set = {_strip_vi_accents_plain(m.group(0)).lower() for m in out_words}
+    replacements: list[tuple[int, int, str]] = []
+    for ptok in protected:
+        p_low = ptok.lower()
+        if p_low in out_low_set:
+            continue
+        # Tìm token gần nhất cùng độ dài (±2) và chia sẻ prefix >= 3 ký tự không dấu (vd 'Copper' -> 'cỏppe')
+        for m in out_words:
+            w = m.group(0)
+            w_plain = _strip_vi_accents_plain(w).lower()
+            if abs(len(w_plain) - len(p_low)) > 2:
+                continue
+            if (
+                len(w_plain) >= 3
+                and len(p_low) >= 3
+                and w_plain[:3] == p_low[:3]
+                and (w_plain[:4] == p_low[:4] or len(w_plain) <= 6)
+            ):
+                replacements.append((m.start(), m.end(), ptok))
+                break
+    if not replacements:
+        return out
+    for st, en, rep in sorted(replacements, key=lambda x: -x[0]):
+        out = out[:st] + rep + out[en:]
+    return out
 
 
 def _restore_dropped_accents(source_text: str, slm_text: str) -> str:
@@ -587,14 +666,50 @@ class LocalQueryPlanner:
                 latency_ms=latency_ms,
             )
 
-        # Khôi phục tên thực thể KG động (từ catalog entities.jsonl) tại chỗ trước, rồi giữ dấu gốc & Anchor-Union cho số/mã/ngoặc kép
+        # Nếu pre_norm đã khôi phục dấu tiếng Việt mà SLM lại trả về câu gốc không dấu -> ưu tiên pre_norm
+        if (
+            pre_norm
+            and pre_norm != orig
+            and _strip_vi_accents_plain(norm_q_raw).lower().strip(" ?!.") == _strip_vi_accents_plain(orig).lower().strip(" ?!.")
+            and not any(ord(ch) > 127 for ch in norm_q_raw)
+        ):
+            norm_q_raw = pre_norm
+
+        # Giữ nguyên cơ chế AI Local sửa chính tả tiếng Việt có dấu ("đau"->"đâu", "năng xuất"->"năng suất"),
+        # đồng thời bảo vệ tại chỗ tên khoa học/hóa chất ("Copper", "Solanaceae") và cụm phân loại ("họ Cà", "họ Lúa").
         accent_kept_q = _restore_dropped_accents(pre_norm or orig, norm_q_raw)
-        restored_q = restore_kg_entities_from_raw(pre_norm or orig, accent_kept_q, self._entity_accent_map)
+        sci_kept_q = _protect_scientific_and_accented_tokens(orig, accent_kept_q)
+        taxon_kept_q = _protect_taxon_phrases(orig, sci_kept_q)
+        restored_q = restore_kg_entities_from_raw(pre_norm or orig, taxon_kept_q, self._entity_accent_map)
         safe_norm_q = preserve_query_anchors(orig, restored_q)
-        # Bảo toàn cụm tiếng Việt đã giải mã chắc chắn (vd 'đạo ôn', 'bị cấm') nếu SLM làm rơi
-        for must_term in ("đạo ôn", "bị cấm", "bạc lá", "hoạt chất"):
-            if must_term in (pre_norm or "").lower() and must_term not in safe_norm_q.lower():
+        # Bảo toàn cụm tiếng Việt đã giải mã chắc chắn nếu SLM làm rơi hoặc đổi nghĩa sai
+        for must_term in (
+            "đạo ôn", "bị cấm", "bạc lá", "hoạt chất",
+            "vàng lá thối rễ", "đốm lá vi khuẩn", "Mít Thái", "mít thái",
+            "đu đủ", "đậu xanh", "trung bình",
+        ):
+            if must_term.lower() in (pre_norm or "").lower() and must_term.lower() not in safe_norm_q.lower():
                 safe_norm_q = f"{safe_norm_q} ({must_term})"
+        # Nếu pre_norm đã giải mã "bn" -> "bao nhiêu" mà SLM đổi nhầm thành "bông ..." hoặc "ở đâu" -> khôi phục tại chỗ
+        if "bao nhiêu" in (pre_norm or "").lower() and "bao nhiêu" not in safe_norm_q.lower():
+            if re.search(r"\bbông\s+(?:ở\s+đâu|nào|mấy|ngày|tháng|tấn|cây|m|lít|kg)\b", safe_norm_q, re.IGNORECASE):
+                safe_norm_q = re.sub(
+                    r"\bbông\s+(?:ở\s+đâu|nào|mấy)\b",
+                    "bao nhiêu",
+                    safe_norm_q,
+                    flags=re.IGNORECASE,
+                )
+            elif "ở đâu" in safe_norm_q.lower() and "ở đâu" not in (pre_norm or "").lower():
+                safe_norm_q = re.sub(r"\bở\s+đâu\b", "bao nhiêu", safe_norm_q, count=1, flags=re.IGNORECASE)
+            elif "bông" in safe_norm_q.lower() and "bông" not in (pre_norm or "").lower():
+                safe_norm_q = re.sub(r"\bbông\b", "bao nhiêu", safe_norm_q, count=1, flags=re.IGNORECASE)
+        # Khử lặp cụm liền kề do khôi phục tên giống dài (vd "Ngô lai đơn F1 biến đổi gen Ngô lai đơn F1 biến đổi gen NK66")
+        safe_norm_q = re.sub(
+            r"(\b[A-Za-zÀ-ỹĐđ0-9/]+(?:\s+[A-Za-zÀ-ỹĐđ0-9/]+){1,6})\s+\1\b",
+            r"\1",
+            safe_norm_q,
+            flags=re.IGNORECASE,
+        )
         # Tin tưởng quyết định ngữ nghĩa mode, scope_tier & top_k của AI local; chỉ giữ bất biến ngân sách cấu trúc cho global
         eff_tier: Literal["narrow", "balanced", "broad"] = tier_str  # type: ignore[assignment]
         eff_mode: Literal["local", "global", "hybrid"] = mode_str  # type: ignore[assignment]
