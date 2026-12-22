@@ -422,6 +422,7 @@ def normalize_vietnamese_input(
     result = re.sub(r"\bthuốc\s+j\b", "thuốc gì", result, flags=re.IGNORECASE)
     result = re.sub(r"\bnhu\s+nao\b", "như thế nào", result, flags=re.IGNORECASE)
     result = re.sub(r"\bnhư\s+nào\b", "như thế nào", result, flags=re.IGNORECASE)
+    result = re.sub(r"(?<!\w)tgst(?!\w)", "thời gian sinh trưởng", result, flags=re.IGNORECASE)
     if not any(ord(c) > 127 for c in raw):
         result = re.sub(r"\bvs\b", "và", result, flags=re.IGNORECASE)
     return result

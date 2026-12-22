@@ -101,6 +101,26 @@ _OUT_OF_SCOPE_MARKET_RE = re.compile(
     r"|dự\s+báo\s+thời\s+tiết(?:\s+(?:hôm\s+nay|ngày\s+mai|ngày\s+kia|tuần\s+tới|cuối\s+tuần))?"
     r")\b"
 )
+_WEATHER_METEO_RE = re.compile(
+    r"\b(?:thời\s+tiết|lượng\s+mưa|nhiệt\s+độ|bão|áp\s+thấp|mưa\s+bão|trời\s+mưa|trời\s+nắng|"
+    r"độ\s+ẩm\s+không\s+khí|sức\s+gió|khí\s+tượng|triều\s+cường)\b"
+)
+_WEATHER_REALTIME_RE = re.compile(
+    r"\b(?:hôm\s+nay|ngày\s+mai|ngày\s+kia|đêm\s+nay|sáng\s+mai|tuần\s+này|tuần\s+tới|"
+    r"tuần\s+sau|cuối\s+tuần|tháng\s+này|tháng\s+tới|bây\s+giờ|hiện\s+tại|mấy\s+ngày\s+tới)\b"
+)
+_AGRONOMIC_CLIMATE_CUES = (
+    "thích hợp", "phù hợp", "yêu cầu", "tối ưu", "sinh trưởng", "canh tác", "khả năng chịu",
+)
+_GENERIC_BREEDING_PHAN_NHOM = frozenset({
+    "lai tạo", "chọn lọc", "nhập nội", "thuần", "giống thuần",
+    "giống lai", "lai f1", "giống lai f1", "giống mới",
+    "giống địa phương", "giống bản địa",
+})
+_GENERIC_UMBRELLA_PEST = frozenset({
+    "sâu bệnh", "sâu bệnh hại", "sâu hại", "bệnh hại",
+    "dịch hại", "các loại bệnh", "các loài sâu hại",
+})
 
 
 def _call_with_neo4j_retry[T](fn: Callable[[], T]) -> T:
@@ -120,6 +140,19 @@ def _check_out_of_scope_query(query: str) -> str | None:
     if not qn:
         return None
     masked = _SAFE_GIA_MASK_RE.sub(" ", qn)
+    has_weather_ood = bool(
+        (re.search(r"\bdự\s+báo\b", masked) and _WEATHER_METEO_RE.search(masked))
+        or (
+            _WEATHER_METEO_RE.search(masked)
+            and _WEATHER_REALTIME_RE.search(masked)
+            and not any(c in masked for c in _AGRONOMIC_CLIMATE_CUES)
+        )
+    )
+    if has_weather_ood:
+        return (
+            "Kho tri thức nông học WikiCrop chỉ lưu trữ dữ liệu kỹ thuật canh tác, giống cây, "
+            "phân loại và sâu bệnh; không chứa dữ liệu dự báo thời tiết hoặc khí tượng theo thời gian thực."
+        )
     has_price_phrase = bool(_OUT_OF_SCOPE_MARKET_RE.search(masked))
     has_price_with_unit = bool(
         re.search(r"\bgiá\b", masked)
@@ -231,6 +264,32 @@ def _resolve_query_focus_entities(
                 continue
         filtered_hits.append((e, surf))
 
+    # Loại bỏ nút phân nhóm phương pháp chọn tạo chung chung & nút sâu bệnh bao quát để tránh cướp tiêu điểm
+    generic_dropped: set[str] = set()
+    has_specific_plant = any(str(e.get("label") or "") in {"GiongCay", "CayTrong"} for e, _ in filtered_hits)
+    has_breeding_verb_ctx = bool(
+        re.search(r"\b(?:được|từ|bằng|theo|phương\s+pháp)\s+(?:lai\s+tạo|chọn\s+lọc|nhập\s+nội)\b", qn)
+    )
+    cleaned_hits: list[tuple[dict[str, Any], str]] = []
+    for e, surf in filtered_hits:
+        lbl_h = str(e.get("label") or "")
+        ten_h = norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or ""))
+        ek_h = str(e.get("entity_key") or "")
+        if lbl_h == "SauBenh" and ten_h in _GENERIC_UMBRELLA_PEST:
+            if ek_h:
+                generic_dropped.add(ek_h)
+            continue
+        if (
+            lbl_h == "PhanNhomGiong"
+            and ten_h in _GENERIC_BREEDING_PHAN_NHOM
+            and (has_specific_plant or has_breeding_verb_ctx)
+        ):
+            if ek_h:
+                generic_dropped.add(ek_h)
+            continue
+        cleaned_hits.append((e, surf))
+    filtered_hits = cleaned_hits
+
     by_lbl = lambda lbls: [e for e, _s in filtered_hits if str(e.get("label") or "") in lbls]
     exact_vars = by_lbl({"GiongCay", "PhanNhomGiong"})
     exact_mats = by_lbl({"HoatChatDuongChat", "SanPhamVatTu"})
@@ -321,6 +380,7 @@ def _resolve_query_focus_entities(
                 if (e, _s) not in filtered_hits and e.get("entity_key")
             }
             | taxon_label_dropped
+            | generic_dropped
         ),
     }
 

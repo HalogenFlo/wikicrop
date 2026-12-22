@@ -704,3 +704,161 @@ def test_v656_synthesizer_blocks_sibling_variety_prose_and_formatter_drops_raw_a
     assert "Kỹ thuật này đơn giản dễ làm" not in joined
     assert "Rutaceae" in joined
     assert "đất phù sa giàu hữu cơ" in joined
+
+
+def test_v657_systemic_root_cause_fixes() -> None:
+    from wikicrop_kg.web.app import _check_out_of_scope_query, _resolve_query_focus_entities
+
+    # 1. Lọc bỏ nút PhanNhomGiong chung chung ("Lai tạo") và SauBenh bao quát ("sâu bệnh hại")
+    focus_cotton = _resolve_query_focus_entities(
+        "Giống bông vải VN01-2 được lai tạo từ tổ hợp nào và có đặc điểm gì nổi bật?",
+        [
+            {"entity_key": "giongcay:bong_vai_vn01_2", "label": "GiongCay", "ten": "Bông vải VN01-2"},
+            {"entity_key": "phannhomgiong:lai_tao", "label": "PhanNhomGiong", "ten": "Lai tạo"},
+        ],
+    )
+    assert "giongcay:bong_vai_vn01_2" in focus_cotton["primary_focus_keys"]
+    assert "phannhomgiong:lai_tao" not in focus_cotton["primary_focus_keys"]
+    assert "phannhomgiong:lai_tao" in focus_cotton["dropped_keys"]
+
+    focus_rambutan = _resolve_query_focus_entities(
+        "Cây chôm chôm thường bị những sâu bệnh hại nào và kỹ thuật chăm sóc ra sao?",
+        [
+            {"entity_key": "caytrong:chom_chom", "label": "CayTrong", "ten": "Chôm chôm"},
+            {"entity_key": "saubenh:sau_benh_hai", "label": "SauBenh", "ten": "sâu bệnh hại"},
+        ],
+    )
+    assert "caytrong:chom_chom" in focus_rambutan["primary_focus_keys"]
+    assert focus_rambutan["exact_pests"] == []
+    assert "saubenh:sau_benh_hai" in focus_rambutan["dropped_keys"]
+
+    # 2. Chặn dự báo thời tiết / khí tượng thời gian thực, giữ nguyên câu hỏi khí hậu nông học tĩnh
+    assert _check_out_of_scope_query("Dự báo lượng mưa tuần tới ở Cần Thơ là bao nhiêu mm?") is not None
+    assert _check_out_of_scope_query("Nhiệt độ hôm nay ở Hà Nội bao nhiêu?") is not None
+    assert _check_out_of_scope_query("Lượng mưa thích hợp cho cây cà phê là bao nhiêu mm/năm?") is None
+
+    # 3. Multi-aspect taxonomy + causal không được cắt mất vế "vì sao hạt có vị cay nồng"
+    fmt_u01 = format_web_answer(
+        "Mù tạt đen thuộc họ thực vật nào và vì sao hạt có vị cay nồng?",
+        "Mù tạt đen thuộc họ Brassicaceae.",
+        mode_used="hybrid",
+        entities=[{"entity_key": "caytrong:mu_tat_den", "label": "CayTrong", "ten": "Mù tạt đen"}],
+        taxonomy=[{"entity_name": "Mù tạt đen", "ho": "Brassicaceae", "chi": "Brassica", "loai": "Brassica nigra", "bo": "Brassicales"}],
+        text_units=[{
+            "unit_id": "u:900:0001",
+            "page_title": "Mù tạt đen",
+            "clean_text": "Hạt mù tạt đen có vị cay nồng do chứa hợp chất sinigrin khi nghiền sẽ tạo allyl isothiocyanate.",
+        }],
+    )
+    u01_txt = " ".join(fmt_u01["summary_paragraphs"]).lower()
+    assert "brassicaceae" in u01_txt
+    assert "sinigrin" in u01_txt or "allyl isothiocyanate" in u01_txt
+
+    # 4. Lineage & DUNG_DE xuất hiện trực tiếp trong summary_paragraphs
+    fmt_u02 = format_web_answer(
+        "Mù tạt nâu có nguồn gốc lai tự nhiên từ loài nào và được dùng làm gì?",
+        "",
+        mode_used="hybrid",
+        entities=[{"entity_key": "caytrong:mu_tat_nau", "label": "CayTrong", "ten": "Mù tạt nâu"}],
+        relationships=[
+            {
+                "src_key": "caytrong:mu_tat_nau", "src_name": "Mù tạt nâu",
+                "rel_type": "CO_NGUON_GOC_TU",
+                "dst_key": "taxon:b_nigra", "dst_name": "Brassica nigra",
+            },
+            {
+                "src_key": "caytrong:mu_tat_nau", "src_name": "Mù tạt nâu",
+                "rel_type": "CO_NGUON_GOC_TU",
+                "dst_key": "taxon:b_rapa", "dst_name": "Brassica rapa",
+            },
+            {
+                "src_key": "caytrong:mu_tat_nau", "src_name": "Mù tạt nâu",
+                "rel_type": "DUNG_DE",
+                "dst_key": "use:gia_vi", "dst_name": "làm gia vị",
+            },
+        ],
+    )
+    u02_txt = " ".join(fmt_u02["summary_paragraphs"])
+    assert "Brassica nigra" in u02_txt and "Brassica rapa" in u02_txt
+    assert "làm gia vị" in u02_txt
+
+    # 5. LAM_GOC_GHEP_CHO đúng chiều (rootstock -> crop), không tự ghép chính nó, giữ vế "vì sao"
+    fmt_u05 = format_web_answer(
+        "Giống nào thường được dùng làm gốc ghép cho cây sầu riêng và vì sao?",
+        "",
+        mode_used="hybrid",
+        entities=[
+            {"entity_key": "caytrong:sau_rieng", "label": "CayTrong", "ten": "Sầu riêng"},
+            {"entity_key": "giongcay:sau_rieng_chanee", "label": "GiongCay", "ten": "Sầu riêng chanee"},
+            {"entity_key": "giongcay:la_queo", "label": "GiongCay", "ten": "Lá quéo"},
+        ],
+        relationships=[
+            {
+                "src_key": "giongcay:sau_rieng_chanee", "src_name": "Sầu riêng chanee",
+                "rel_type": "LAM_GOC_GHEP_CHO",
+                "dst_key": "caytrong:sau_rieng", "dst_name": "Sầu riêng",
+            },
+            {
+                "src_key": "giongcay:la_queo", "src_name": "Lá quéo",
+                "rel_type": "LAM_GOC_GHEP_CHO",
+                "dst_key": "caytrong:sau_rieng", "dst_name": "Sầu riêng",
+            },
+            {
+                "src_key": "giongcay:sau_rieng_chanee", "src_name": "Sầu riêng chanee",
+                "rel_type": "LAM_GOC_GHEP_CHO",
+                "dst_key": "giongcay:sau_rieng_chanee", "dst_name": "Sầu riêng chanee",
+            },
+            {
+                "src_key": "giongcay:sau_rieng_chanee", "src_name": "Sầu riêng chanee",
+                "rel_type": "XEN_CANH_VOI",
+                "dst_key": "caytrong:chuoi", "dst_name": "Chuối",
+            },
+            {
+                "src_key": "caytrong:sau_rieng", "src_name": "Sầu riêng",
+                "rel_type": "DUNG_DE",
+                "dst_key": "use:chat_dot", "dst_name": "làm chất đốt",
+            },
+        ],
+        facts=[
+            {
+                "fact_id": "f_rs", "fact_type": "BuocCanhTac", "subject_name": "Sầu riêng",
+                "summary": "Nên dùng gốc ghép Chanee hoặc Lá quéo vì kháng bệnh xì mủ và thối rễ tốt.",
+            }
+        ],
+    )
+    u05_txt = " ".join(fmt_u05["summary_paragraphs"])
+    assert "được dùng làm gốc ghép cho Sầu riêng" in u05_txt
+    assert "Sầu riêng chanee" in u05_txt and "Lá quéo" in u05_txt
+    assert "Chuối" not in u05_txt
+    assert "làm chất đốt" not in u05_txt
+    assert "kháng bệnh xì mủ" in u05_txt
+
+    # 6. Câu kết hợp sâu bệnh hại + kỹ thuật chăm sóc hiển thị cả danh sách BI_HAI_BOI lẫn hướng dẫn chăm sóc
+    fmt_u09 = format_web_answer(
+        "Cây chôm chôm thường bị những sâu bệnh hại nào và kỹ thuật chăm sóc ra sao?",
+        "Vệ sinh vườn thường xuyên và cắt tỉa cành sau thu hoạch giúp cây thông thoáng.",
+        mode_used="hybrid",
+        entities=[{"entity_key": "caytrong:chom_chom", "label": "CayTrong", "ten": "Chôm chôm"}],
+        relationships=[
+            {
+                "src_key": "caytrong:chom_chom", "src_name": "Chôm chôm",
+                "rel_type": "BI_HAI_BOI",
+                "dst_key": "saubenh:phan_trang", "dst_name": "Bệnh phấn trắng",
+            },
+            {
+                "src_key": "caytrong:chom_chom", "src_name": "Chôm chôm",
+                "rel_type": "BI_HAI_BOI",
+                "dst_key": "saubenh:ray_mem", "dst_name": "Rệp sáp",
+            },
+        ],
+        facts=[
+            {
+                "fact_id": "f_cc_care", "fact_type": "BuocCanhTac", "subject_name": "Chôm chôm",
+                "phase": "cham_soc",
+                "summary": "Cắt tỉa cành già cỗi sau thu hoạch và bón phân cân đối giúp cây ra đọt khỏe.",
+            }
+        ],
+    )
+    u09_txt = " ".join(fmt_u09["summary_paragraphs"])
+    assert "Bệnh phấn trắng" in u09_txt and "Rệp sáp" in u09_txt
+    assert "cắt tỉa" in u09_txt.lower()

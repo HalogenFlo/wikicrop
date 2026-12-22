@@ -284,6 +284,16 @@ def main() -> None:
                 )
             print(f"6b. Linked Durio->Durio graveolens and {len(group_links)} NhomCay->CayTrong links")
 
+            # 6c. Xóa cạnh BAO_GOM sai xuyên cây trồng: Đay -> Chuối Sứ
+            del_day_chuoi = sess.run(
+                """
+                MATCH (:CayTrong {crop_key: 'caytrong:day'})-[r:BAO_GOM]->(:GiongCay {variety_key: 'giongcay:chuoi_su'})
+                DELETE r
+                RETURN count(r) AS deleted
+                """
+            ).single()
+            print(f"6c. Deleted invalid cross-crop BAO_GOM day->chuoi_su: {del_day_chuoi['deleted']}")
+
             # 7. Xác minh toàn vẹn
             ver = sess.run(
                 """
@@ -298,7 +308,9 @@ def main() -> None:
                 WITH total_nodes, total_edges, orphans, unflagged_refs, count(dup) AS dup_left
                 OPTIONAL MATCH (bt:PhanLoaiSinhHoc)
                   WHERE bt.rank = 'ho' AND any(a IN coalesce(bt.aliases, []) WHERE toLower(a) STARTS WITH 'bộ ')
-                RETURN total_nodes, total_edges, orphans, unflagged_refs, dup_left, count(bt) AS bad_rank_ho
+                WITH total_nodes, total_edges, orphans, unflagged_refs, dup_left, count(bt) AS bad_rank_ho
+                OPTIONAL MATCH (:CayTrong {crop_key: 'caytrong:day'})-[dc:BAO_GOM]->(:GiongCay {variety_key: 'giongcay:chuoi_su'})
+                RETURN total_nodes, total_edges, orphans, unflagged_refs, dup_left, bad_rank_ho, count(dc) AS day_chuoi_cnt
                 """
             ).single()
             lac_parents = sess.run(
@@ -357,6 +369,7 @@ def main() -> None:
             assert summary["unflagged_refs"] == 0, f"Unflagged refs found: {summary['unflagged_refs']}"
             assert summary["dup_left"] == 0, f"Duplicate nodes left: {summary['dup_left']}"
             assert summary["bad_rank_ho"] == 0, f"Bad rank ho found: {summary['bad_rank_ho']}"
+            assert summary["day_chuoi_cnt"] == 0, f"Invalid day->chuoi_su BAO_GOM left: {summary['day_chuoi_cnt']}"
             assert not any(
                 x["pk"] in {"giongcay:l18", "giongcay:bong_vai_l18"} for x in lac_parents
             ), f"Cross-crop peanut parent found: {lac_parents}"

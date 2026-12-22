@@ -143,12 +143,18 @@ def verify_rewrite_fidelity(
     if not cand:
         return FidelityCheckResult(ok=False, reasons=["empty_candidate"])
 
-    # Chặn rò rỉ thẻ suy nghĩ hoặc prompt meta
+    # Chặn rò rỉ thẻ suy nghĩ hoặc prompt meta / prompt echo
     low_cand = cand.lower()
+    low_src = src.lower()
     if "<think>" in low_cand or "</think>" in low_cand:
         reasons.append("leaked_thinking_tag")
     if re.search(r"^\s*(?:dưới đây là|sau đây là|tôi xin|dựa trên dữ kiện|bản viết lại)", low_cand):
         reasons.append("meta_preamble_detected")
+    _echo_hdr_re = re.compile(r"(?:^|\s)(?:bằng\s+chứng|câu\s+hỏi|dữ\s+kiện)\s*:")
+    if _echo_hdr_re.search(low_cand) and not _echo_hdr_re.search(low_src):
+        reasons.append("prompt_echo_header")
+    if "?" in cand and "?" not in src:
+        reasons.append("prompt_echo_question")
 
     # Kiểm soát độ dài hợp lý (chặn cắt xén dữ kiện hoặc bịa thêm đoạn dài)
     src_len = max(1, len(src))

@@ -852,6 +852,23 @@ class ShortSummaryPolisher:
                 latency_ms=lat_ms,
             )
 
+        # Cắt bỏ tiền tố lặp lại prompt (`Câu hỏi: ...`, câu hỏi gốc, `Bằng chứng:`) nếu SLM lỡ echo
+        cand = re.sub(r"^\s*câu\s+hỏi\s*:\s*", "", cand, flags=re.IGNORECASE).strip()
+        q_norm_ws = re.sub(r"\s+", " ", (query or "").strip())
+        if q_norm_ws and cand.lower().startswith(q_norm_ws.lower()):
+            after_q = cand[len(q_norm_ws) :]
+            if not after_q or after_q[0] in " ?.:;!-–—\n":
+                cand = re.sub(r"^[ ?.:;!-–—\s]+", "", after_q).strip()
+        cand = re.sub(r"^\s*(?:bằng\s+chứng|trả\s+lời|kết\s+quả)\s*:\s*", "", cand, flags=re.IGNORECASE).strip()
+        if not cand:
+            return RewriteResult(
+                text=fallback_text,
+                used_slm=True,
+                accepted=False,
+                fallback_reason="empty_candidate_after_echo_strip",
+                latency_ms=lat_ms,
+            )
+
         cand = _polish_vn_punctuation_and_connectors(
             cand,
             required_entities=required_entities,

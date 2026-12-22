@@ -827,3 +827,112 @@ def test_v654_bn_general_abbreviation_and_slang() -> None:
     assert " và " in out_slang.lower()
     assert "thuốc gì" in out_slang.lower()
     assert "như thế nào" in out_slang.lower()
+
+
+def test_v657_tgst_accented_entity_protection_and_prompt_echo_guards() -> None:
+    from wikicrop_kg.local_ai.fidelity_verifier import verify_rewrite_fidelity
+    from wikicrop_kg.local_ai.planner import LocalQueryPlanner, restore_kg_entities_from_raw
+    from wikicrop_kg.local_ai.rewriter import ShortSummaryPolisher
+    from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+
+    # 1. Mở rộng viết tắt tgst
+    assert "thời gian sinh trưởng" in normalize_vietnamese_input("dau xanh dx208 nang suat bn tan/ha va tgst bn ngay").lower()
+
+    class _TgstCorruptSLM:
+        def is_available(self) -> bool:
+            return True
+
+        def status(self) -> dict[str, Any]:
+            return {"enabled": True, "available": True, "model_name": "mock"}
+
+        def generate(self, system_prompt: str, user_prompt: str, **kwargs: Any):
+            return (
+                '{"normalized_query":"Đậu xanh ĐX208 năng suất bao nhiêu tấn/ha và thời gian bắt sớm bao nhiêu ngày?","mode":"local","scope_tier":"narrow"}',
+                "ok",
+                4.0,
+            )
+
+    tgst_route = LocalQueryPlanner(_TgstCorruptSLM(), entity_accent_map={"dau xanh dx208": "Đậu xanh ĐX208"}).plan(
+        "dau xanh dx208 nang suat bn tan/ha va tgst bn ngay"
+    )
+    assert "thời gian sinh trưởng" in tgst_route.normalized_query.lower()
+
+    # 2. Bảo vệ thực thể KG nhiều từ đã có dấu khỏi biến âm của SLM
+    emap = {"cam mat khong hat": "Cam mật không hạt", "lua co": "Lúa cỏ"}
+    restored = restore_kg_entities_from_raw(
+        "Vì sao khi trồng cam mật không hạt cần trồng xen với giống cam, quýt khác?",
+        "Vì sao khi trồng Cam mận không hạt cần trồng xen với giống cam, quýt khác?",
+        emap,
+    )
+    assert "Cam mật không hạt" in restored
+    assert "Cam mận không hạt" not in restored
+
+    # Không ghi đè tiếng Việt có dấu ngoài từ điển KG ("lúa có")
+    kept = restore_kg_entities_from_raw(
+        "Giống lúa có năng suất cao",
+        "Giống lúa có năng suất cao",
+        emap,
+    )
+    assert "Lúa cỏ" not in kept
+
+    # 3. Từ chối prompt echo trong verify_rewrite_fidelity
+    src_txt = "Về phân loại thực vật, Mù tạt đen thuộc họ Brassicaceae, chi Brassica."
+    chk_hdr = verify_rewrite_fidelity(
+        src_txt,
+        "Mù tạt đen thuộc họ nào? Bằng chứng: Về phân loại thực vật, Mù tạt đen thuộc họ Brassicaceae, chi Brassica.",
+    )
+    assert chk_hdr.ok is False
+    assert "prompt_echo_header" in chk_hdr.reasons
+    assert "prompt_echo_question" in chk_hdr.reasons
+
+    chk_q = verify_rewrite_fidelity(
+        src_txt,
+        "Mù tạt đen thuộc họ thực vật nào? Về phân loại thực vật, Mù tạt đen thuộc họ Brassicaceae, chi Brassica.",
+    )
+    assert chk_q.ok is False
+    assert "prompt_echo_question" in chk_q.reasons
+
+    # 4. ShortSummaryPolisher cắt sạch prefix echo `Câu hỏi` / câu hỏi gốc / `Bằng chứng:`
+    class _EchoSLM:
+        def is_available(self) -> bool:
+            return True
+
+        def status(self) -> dict[str, Any]:
+            return {"enabled": True, "available": True, "model_name": "mock"}
+
+        def generate(self, system_prompt: str, user_prompt: str, **kwargs: Any):
+            return (
+                "Mù tạt đen thuộc họ thực vật nào? Bằng chứng: Về phân loại thực vật, Mù tạt đen thuộc họ Brassicaceae, chi Brassica.",
+                "ok",
+                5.0,
+            )
+
+    res_echo = ShortSummaryPolisher(_EchoSLM()).polish(
+        "Mù tạt đen thuộc họ thực vật nào?",
+        ["Về phân loại thực vật, Mù tạt đen thuộc họ Brassicaceae, chi Brassica."],
+    )
+    assert "Bằng chứng:" not in res_echo.text
+    assert "?" not in res_echo.text
+    assert "Brassicaceae" in res_echo.text
+
+    # Echo dạng khác vẫn bị từ chối sạch về fallback tất định
+    class _DirtyEchoSLM:
+        def is_available(self) -> bool:
+            return True
+
+        def status(self) -> dict[str, Any]:
+            return {"enabled": True, "available": True, "model_name": "mock"}
+
+        def generate(self, system_prompt: str, user_prompt: str, **kwargs: Any):
+            return (
+                "Về phân loại thực vật, Mù tạt đen thuộc họ Brassicaceae. Bằng chứng: chi Brassica.",
+                "ok",
+                5.0,
+            )
+
+    res_dirty = ShortSummaryPolisher(_DirtyEchoSLM()).polish(
+        "Mù tạt đen thuộc họ thực vật nào?",
+        ["Về phân loại thực vật, Mù tạt đen thuộc họ Brassicaceae, chi Brassica."],
+    )
+    assert res_dirty.accepted is False
+    assert "Bằng chứng:" not in res_dirty.text

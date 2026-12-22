@@ -155,17 +155,45 @@ def _replace_quoted_span_inplace(
     return text, False
 
 
+def _levenshtein_le(a: str, b: str, limit: int = 2) -> bool:
+    """Kiểm tra khoảng cách Levenshtein giữa hai token ngắn có <= limit không."""
+    if a == b:
+        return True
+    la, lb = len(a), len(b)
+    if abs(la - lb) > limit:
+        return False
+    prev = list(range(lb + 1))
+    for i, ca in enumerate(a, start=1):
+        curr = [i] + [0] * lb
+        row_min = i
+        for j, cb in enumerate(b, start=1):
+            cost = 0 if ca == cb else 1
+            val = min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+            curr[j] = val
+            row_min = min(row_min, val)
+        if row_min > limit:
+            return False
+        prev = curr
+    return prev[lb] <= limit
+
+
 def restore_kg_entities_from_raw(
     original_query: str,
     normalized_query: str,
     entity_map: dict[str, str] | None = None,
 ) -> str:
-    """Khôi phục tên thực thể KG chính xác có dấu tại chỗ khi câu gốc gõ không dấu (chặn SLM bịa tên như `Bụi Lúa Vạn`)."""
+    """Khôi phục tên thực thể KG chính xác có dấu tại chỗ khi câu gốc gõ không dấu hoặc khi SLM làm méo thực thể đã có dấu."""
     orig = (original_query or "").strip()
     norm_q = (normalized_query or "").strip()
     emap = _get_default_entity_guard() if entity_map is None else entity_map
     if not orig or not norm_q or not emap:
         return norm_q
+
+    exact_canon_map: dict[str, str] = {}
+    for canon_val in emap.values():
+        c_clean = str(canon_val or "").strip()
+        if len(c_clean.split()) >= 2:
+            exact_canon_map.setdefault(c_clean.lower(), c_clean)
 
     out = norm_q
     restored_canons: set[str] = set()
@@ -189,10 +217,12 @@ def restore_kg_entities_from_raw(
             out = out_new
             restored_canons.add(canon.lower())
 
-    # Bước 2: quét các thực thể KG trong toàn câu gốc (chỉ khôi phục cụm KHÔNG DẤU hoặc chứa mã số — tuyệt đối không ghi đè tiếng Việt có dấu như `lúa có` -> `Lúa cỏ`!)
+    # Bước 2: quét các thực thể KG trong toàn câu gốc:
+    # - Bảo vệ thực thể KG nhiều từ ĐÃ CÓ DẤU khớp chính xác (vd "cam mật không hạt") để chặn SLM biến âm ("Cam mận không hạt").
+    # - Khôi phục cụm KHÔNG DẤU hoặc chứa mã số (tuyệt đối không ghi đè cụm tiếng Việt có dấu ngoài từ điển KG như `lúa có` -> `Lúa cỏ`!).
     orig_tokens = re.findall(r"[A-Za-zÀ-ỹĐđ0-9.-]+", orig)
     orig_ascii = [_strip_vi_accents_plain(t).lower() for t in orig_tokens]
-    n = len(orig_ascii)
+    n = len(orig_tokens)
     matched: list[str] = []
     i = 0
     while i < n:
@@ -200,6 +230,10 @@ def restore_kg_entities_from_raw(
         hit_len = 0
         for span_len in range(min(5, n - i), 0, -1):
             raw_span = " ".join(orig_tokens[i : i + span_len])
+            if span_len >= 2 and raw_span.lower() in exact_canon_map:
+                hit_canon = exact_canon_map[raw_span.lower()]
+                hit_len = span_len
+                break
             if re.search(r"[à-ỹÀ-ỸđĐ]", raw_span) and not re.search(r"\d", raw_span):
                 continue
             cand_k = " ".join(orig_ascii[i : i + span_len])
@@ -217,7 +251,7 @@ def restore_kg_entities_from_raw(
         return out
 
     out_ascii = _strip_vi_accents_plain(out).lower()
-    # Nếu SLM làm méo tên thực thể (ví dụ `buoi luan van` -> `Bụi Lúa Vạn`), thay tại chỗ bằng tên chuẩn KG
+    # Nếu SLM làm méo tên thực thể (ví dụ `buoi luan van` -> `Bụi Lúa Vạn`, `cam mật không hạt` -> `Cam mận không hạt`), thay tại chỗ bằng tên chuẩn KG
     for canon in matched:
         if canon.lower() in restored_canons or canon.lower() in out.lower():
             continue
@@ -245,11 +279,34 @@ def restore_kg_entities_from_raw(
             if did:
                 out = out_new
             else:
+                canon_parts = canon.split()
+                replaced_fuzzy = False
+                if len(canon_parts) >= 2:
+                    c_words = c_ascii.split()
+                    w_len = len(c_words)
+                    spans = [
+                        (m.start(), m.end(), _strip_vi_accents_plain(m.group(0)).lower())
+                        for m in re.finditer(r"[A-Za-zÀ-ỹĐđ0-9.-]+", out)
+                    ]
+                    best_span: tuple[int, int] | None = None
+                    for j in range(len(spans) - w_len + 1):
+                        win_words = [sp[2] for sp in spans[j : j + w_len]]
+                        diffs = [k for k in range(w_len) if win_words[k] != c_words[k]]
+                        exact_matches = w_len - len(diffs)
+                        if (
+                            len(diffs) == 1
+                            and exact_matches >= w_len / 2
+                            and _levenshtein_le(win_words[diffs[0]], c_words[diffs[0]], limit=2)
+                        ):
+                            best_span = (spans[j][0], spans[j + w_len - 1][1])
+                            break
+                    if best_span is not None:
+                        out = out[: best_span[0]] + canon + out[best_span[1] :]
+                        replaced_fuzzy = True
                 # Nếu mã giống/tên ngắn đặc trưng (vd "ST25" trong "Lúa ST25") đã nằm trong câu,
                 # mở rộng tại chỗ thành tên chuẩn KG thay vì nối đuôi rác "(Lúa ST25)"
-                canon_parts = canon.split()
                 replaced_short = False
-                if len(canon_parts) >= 2:
+                if not replaced_fuzzy and len(canon_parts) >= 2:
                     tail_tok = canon_parts[-1]
                     if re.search(r"\d", tail_tok) or len(tail_tok) >= 4:
                         pat_short = re.compile(rf"(?<!\w){re.escape(tail_tok)}(?!\w)", re.IGNORECASE)
@@ -262,7 +319,7 @@ def restore_kg_entities_from_raw(
                             if not pat_already_full.search(out):
                                 out = pat_short.sub(canon, out, count=1)
                             replaced_short = True
-                if not replaced_short:
+                if not replaced_fuzzy and not replaced_short:
                     out = f"{out} ({canon})".strip()
         out_ascii = _strip_vi_accents_plain(out).lower()
     return out
@@ -686,7 +743,7 @@ class LocalQueryPlanner:
         for must_term in (
             "đạo ôn", "bị cấm", "bạc lá", "hoạt chất",
             "vàng lá thối rễ", "đốm lá vi khuẩn", "Mít Thái", "mít thái",
-            "đu đủ", "đậu xanh", "trung bình",
+            "đu đủ", "đậu xanh", "trung bình", "thời gian sinh trưởng",
         ):
             if must_term.lower() in (pre_norm or "").lower() and must_term.lower() not in safe_norm_q.lower():
                 safe_norm_q = f"{safe_norm_q} ({must_term})"

@@ -108,11 +108,18 @@ _CULTIVATION_OR_TRAIT_HINTS = (
     "chất lượng", "phẩm chất", "ngon", "thơm", "dẻo", "ngọt", "cơm", "gạo",
     "nhiều", "giống nào", "lúa nào", "cây nào", "loại nào",
 )
+_NON_TAXONOMY_ASPECT_HINTS = (
+    "vì sao", "tại sao", "do đâu", "cơ chế", "vị cay", "hương vị",
+    "thành phần", "dinh dưỡng", "công dụng", "dùng làm", "sử dụng",
+    "nguồn gốc", "xuất xứ", "lai tạo", "chọn tạo", "tác giả",
+    "lai tự nhiên", "gốc ghép", "luân canh", "xen canh",
+)
 _NON_PEST_TRAIT_HINTS = (
     "đất", "ph ", "độ ph", "bón phân", "tưới", "mật độ", "khoảng cách",
     "năng suất", "sinh trưởng", "chiều cao", "dạng lá", "thời vụ",
     "thu hoạch", "chất lượng", "phẩm chất", "ngon", "thơm", "dẻo", "ngọt",
     "cơm", "gạo", "xuất xứ", "nguồn gốc", "chọn tạo", "tác giả",
+    "kỹ thuật", "chăm sóc", "canh tác",
 )
 _RAW_INFOBOX_META_RE = re.compile(
     r"^(?:TenGiong|TenCayTrong|TenLoai|CacLoai|XuatXu|NguonGoc|TacGia|Ho|Bo|Chi|STT|MaGiong)\s*:",
@@ -186,20 +193,30 @@ _PHASE_LABELS_VI: dict[str, str] = {
 }
 
 
+_GENERIC_PEST_FOCUS_TERMS = frozenset({
+    "bệnh", "sâu", "sâu bệnh", "sâu bệnh hại", "sâu hại", "bệnh hại",
+    "dịch hại", "các loại bệnh", "các loài sâu hại", "những sâu bệnh",
+    "những bệnh", "bệnh cây", "sâu rầy", "nấm bệnh", "hại", "bệnh nào",
+})
+
+
 def _extract_pest_focus(query: str, entities: list[dict[str, Any]]) -> set[str]:
     """Trích xuất tên sâu bệnh trọng tâm từ câu hỏi và thực thể :SauBenh đã khớp."""
     qn = norm_vi_key(query or "")
-    focus: set[str] = {p for p in _extract_query_pest_phrases(query) if len(p) >= 2}
+    focus: set[str] = {
+        p for p in _extract_query_pest_phrases(query)
+        if len(p) >= 2 and p not in _GENERIC_PEST_FOCUS_TERMS
+    }
     for e in entities:
         lbl = str(e.get("label") or "")
         if lbl != "SauBenh" and not str(e.get("entity_key") or "").startswith("saubenh:"):
             continue
         for nm in [str(e.get("ten") or e.get("ten_chinh") or ""), *(e.get("cach_goi") or [])]:
             nmn = norm_vi_key(str(nm or ""))
-            if len(nmn) >= 3 and re.search(rf"(?<!\w){re.escape(nmn)}(?!\w)", qn):
+            if len(nmn) >= 3 and nmn not in _GENERIC_PEST_FOCUS_TERMS and re.search(rf"(?<!\w){re.escape(nmn)}(?!\w)", qn):
                 focus.add(nmn)
                 stripped = re.sub(r"^(?:bệnh|sâu|rầy|rệp|bọ|nhện|nấm)\s+", "", nmn).strip()
-                if len(stripped) >= 3:
+                if len(stripped) >= 3 and stripped not in _GENERIC_PEST_FOCUS_TERMS:
                     focus.add(stripped)
     return focus
 
@@ -1818,14 +1835,25 @@ def _build_direct_graph_answers(
     qn = norm_vi_key(query or "")
     wants_taxonomy = any(h in qn for h in _TAXONOMY_ONLY_HINTS)
     wants_cultivation_or_trait = any(h in qn for h in _CULTIVATION_OR_TRAIT_HINTS)
-    taxonomy_only = wants_taxonomy and not wants_cultivation_or_trait
+    taxonomy_only = (
+        wants_taxonomy
+        and not wants_cultivation_or_trait
+        and not any(h in qn for h in _NON_TAXONOMY_ASPECT_HINTS)
+    )
     wants_soil_env = any(
         w in qn for w in ("đất", "ph", "môi trường", "khí hậu", "nhiệt độ", "độ ẩm", "mặn", "phèn", "thủy cấp", "điều kiện")
     )
     wants_origin = any(h in qn for h in _ORIGIN_AUTHOR_HINTS)
+    wants_uses = any(h in qn for h in ("công dụng", "tác dụng", "sử dụng để")) or bool(
+        re.search(r"\bdùng\s+làm\b(?!\s+(?:gốc\s+ghép|cây\s+chắn\s+gió|cây\s+che\s+bóng|phân\s+xanh))", qn)
+    )
     wants_cross_rel = any(h in qn for h in _CROSS_CROP_REL_HINTS)
     cross_rel_only = wants_cross_rel and not any(
-        h in qn for h in ("sâu", "bệnh", "năng suất", "bón phân", "đất", "ph", "thời vụ", "thuốc")
+        h in qn
+        for h in (
+            "sâu", "bệnh", "năng suất", "bón phân", "đất", "ph", "thời vụ", "thuốc",
+            "vì sao", "tại sao", "ưu điểm", "nhược điểm", "lợi ích", "mục đích", "kỹ thuật", "chăm sóc",
+        )
     )
     wants_pest_treatment = (
         any(w in qn for w in ("phòng trừ", "đặc trị", "thuốc", "hoạt chất", "phun", "liều lượng", "trị bệnh", "diệt", "bảo vệ thực vật", "bvtv"))
@@ -2327,6 +2355,36 @@ def _build_direct_graph_answers(
                 lead_specs.append({"subject": spec_subj, "label": "Vùng thích nghi", "value": ", ".join(regions)})
             if lineage:
                 lead_specs.append({"subject": spec_subj, "label": "Nguồn gốc lai tạo", "value": ", ".join(lineage)})
+                origin_text_join = " ".join(origin_text_sents).lower()
+                if not all(li.lower() in origin_text_join for li in lineage):
+                    lead_sentences.append(f"{spec_subj} có nguồn gốc lai tạo từ {', '.join(lineage)}.")
+
+    # 3b) Công dụng / mục đích sử dụng (DUNG_DE)
+    if wants_uses and has_plant_focus:
+        use_items: list[str] = []
+        use_subj = ""
+        v_surfs_u = scope["variety_surfaces"]
+        for r in relationships:
+            if str(r.get("rel_type") or "") != "DUNG_DE":
+                continue
+            sn = str(r.get("src_name") or "").strip()
+            sk = str(r.get("src_key") or "")
+            dn = str(r.get("dst_name") or "").strip()
+            if not sn or not dn:
+                continue
+            if not _is_subject_in_scope(sn, scope, subj_key=sk, relationships=relationships):
+                continue
+            if v_surfs_u and not any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", norm_vi_key(sn)) for vs in v_surfs_u):
+                continue
+            if not use_subj:
+                use_subj = sn
+            if dn not in use_items:
+                use_items.append(dn)
+        if use_items:
+            u_subj_disp = use_subj or "Cây trồng"
+            u_txt = ", ".join(use_items[:8])
+            lead_sentences.append(f"{u_subj_disp} được dùng để: {u_txt}.")
+            lead_specs.append({"subject": u_subj_disp, "label": "Công dụng", "value": u_txt})
 
     # 4) Luân canh / Xen canh / Gốc ghép / Kế nhiệm
     if wants_cross_rel:
@@ -2337,12 +2395,31 @@ def _build_direct_graph_answers(
             "KE_NHIEM": ("kế nhiệm", "Giống kế nhiệm"),
             "THAY_THE_CHO": ("thay thế cho", "Thay thế"),
         }
-        grouped_partners: dict[str, list[str]] = {}
-        target_name_disp = ""
-        target_surfs = scope["variety_surfaces"] or scope["crop_surfaces"]
+        mentioned_cross_rels: set[str] = set()
+        if "gốc ghép" in qn:
+            mentioned_cross_rels.add("LAM_GOC_GHEP_CHO")
+        if "luân canh" in qn:
+            mentioned_cross_rels.add("LUAN_CANH_VOI")
+        if "xen canh" in qn:
+            mentioned_cross_rels.add("XEN_CANH_VOI")
+        if "kế nhiệm" in qn:
+            mentioned_cross_rels.add("KE_NHIEM")
+        if "thay thế" in qn:
+            mentioned_cross_rels.add("THAY_THE_CHO")
+        allowed_cross_rels = mentioned_cross_rels or set(rel_labels_group.keys())
+
+        explicit_vars = [s for s in scope["variety_surfaces"] if re.search(rf"(?<!\w){re.escape(s)}(?!\w)", qn)]
+        explicit_crops = [s for s in scope["crop_surfaces"] if re.search(rf"(?<!\w){re.escape(s)}(?!\w)", qn)]
+        query_explicit_surfs = set(explicit_vars) if explicit_vars else (
+            set(explicit_crops) if explicit_crops else set(scope["variety_surfaces"] or scope["crop_surfaces"])
+        )
+
+        grouped_partners: dict[tuple[str, str], list[str]] = {}
+        incoming_rootstocks: dict[str, list[str]] = {}
+        outgoing_grafted: dict[str, list[str]] = {}
         for r in relationships:
             rt = str(r.get("rel_type") or "")
-            if rt not in rel_labels_group:
+            if rt not in allowed_cross_rels:
                 continue
             sn = str(r.get("src_name") or "").strip()
             dn = str(r.get("dst_name") or "").strip()
@@ -2350,41 +2427,81 @@ def _build_direct_graph_answers(
                 continue
             sn_norm = norm_vi_key(sn)
             dn_norm = norm_vi_key(dn)
-            src_hit = any(re.search(rf"(?<!\w){re.escape(ts)}(?!\w)", sn_norm) for ts in target_surfs)
-            dst_hit = any(re.search(rf"(?<!\w){re.escape(ts)}(?!\w)", dn_norm) for ts in target_surfs)
+            if sn_norm == dn_norm:
+                continue
+            src_exact = sn_norm in query_explicit_surfs
+            dst_exact = dn_norm in query_explicit_surfs
+            if src_exact or dst_exact:
+                src_hit, dst_hit = src_exact, dst_exact
+            else:
+                src_hit = any(re.search(rf"(?<!\w){re.escape(ts)}(?!\w)", sn_norm) for ts in query_explicit_surfs)
+                dst_hit = any(re.search(rf"(?<!\w){re.escape(ts)}(?!\w)", dn_norm) for ts in query_explicit_surfs)
             if not (src_hit or dst_hit):
                 continue
+            if rt == "LAM_GOC_GHEP_CHO":
+                # Chiều cạnh chuẩn trong KG luôn là (gốc ghép)-[:LAM_GOC_GHEP_CHO]->(cây/giống được ghép)
+                if dst_hit and not src_hit:
+                    lst_in = incoming_rootstocks.setdefault(dn, [])
+                    if sn not in lst_in:
+                        lst_in.append(sn)
+                elif src_hit and not dst_hit:
+                    lst_out = outgoing_grafted.setdefault(sn, [])
+                    if dn not in lst_out:
+                        lst_out.append(dn)
+                continue
+            subj_disp_r = sn if src_hit else dn
             partner = dn if src_hit and not dst_hit else sn
-            if not target_name_disp:
-                target_name_disp = sn if src_hit else dn
-            if partner and norm_vi_key(partner) not in target_surfs:
-                lst = grouped_partners.setdefault(rt, [])
+            if partner and norm_vi_key(partner) != norm_vi_key(subj_disp_r) and norm_vi_key(partner) not in query_explicit_surfs:
+                lst = grouped_partners.setdefault((rt, subj_disp_r), [])
                 if partner not in lst:
                     lst.append(partner)
 
-        for rt, partners in grouped_partners.items():
+        for dst_disp, srcs in incoming_rootstocks.items():
+            s_str = ", ".join(srcs[:10])
+            lead_sentences.append(f"Các giống/cây được dùng làm gốc ghép cho {dst_disp} gồm: {s_str}.")
+            lead_specs.append({"subject": dst_disp, "label": "Giống / cây làm gốc ghép", "value": s_str})
+        for src_disp, dsts in outgoing_grafted.items():
+            d_str = ", ".join(dsts[:10])
+            lead_sentences.append(f"{src_disp} được dùng làm gốc ghép cho: {d_str}.")
+            lead_specs.append({"subject": src_disp, "label": "Làm gốc ghép cho", "value": d_str})
+        for (rt, subj_disp), partners in grouped_partners.items():
             verb_vi, col_lbl = rel_labels_group[rt]
-            subj_disp = target_name_disp or "Cây trồng"
             p_str = ", ".join(partners[:10])
             lead_sentences.append(f"Theo đồ thị tri thức, {subj_disp} có quan hệ {verb_vi}: {p_str}.")
             lead_specs.append({"subject": subj_disp, "label": col_lbl, "value": p_str})
 
-        # Kiểm tra thêm từ BuocCanhTac nếu có câu nhắc luân canh cho chính đối tượng đích
+        has_any_cross_lead = bool(incoming_rootstocks or outgoing_grafted or grouped_partners)
+        cross_fact_kws = (
+            ("gốc ghép", "ghép")
+            if mentioned_cross_rels == {"LAM_GOC_GHEP_CHO"}
+            else ("luân canh", "xen canh", "gốc ghép")
+        )
+        # Kiểm tra thêm từ BuocCanhTac / QuanSatTinhTrang nếu có câu nhắc luân canh/xen canh/gốc ghép & lý do
+        cross_fact_added = 0
         for f in facts:
             if f.get("source_quarantined"):
                 continue
             fsubj = str(f.get("subject_name") or "").strip()
-            if not _is_subject_in_scope(fsubj, scope, subj_key=str(f.get("subject_key") or ""), relationships=relationships):
-                continue
             fsubj_n = norm_vi_key(fsubj)
-            is_target_subj = bool(target_surfs) and any(
-                re.search(rf"(?<!\w){re.escape(ts)}(?!\w)", fsubj_n) for ts in target_surfs
+            is_target_subj = bool(query_explicit_surfs) and (
+                fsubj_n in query_explicit_surfs
+                or any(re.search(rf"(?<!\w){re.escape(ts)}(?!\w)", fsubj_n) for ts in query_explicit_surfs)
             )
-            if cross_rel_only and grouped_partners and not is_target_subj:
+            if not is_target_subj and not _is_subject_in_scope(fsubj, scope, subj_key=str(f.get("subject_key") or ""), relationships=relationships):
                 continue
-            fsumm = str(f.get("summary") or "").strip()
-            if fsumm and any(w in norm_vi_key(fsumm) for w in ("luân canh", "xen canh")):
-                lead_sentences.append(f"{fsubj}: {_trim_at_word_boundary(fsumm, 240)}")
+            if cross_rel_only and has_any_cross_lead and not is_target_subj:
+                continue
+            fsumm = str(f.get("summary") or f.get("raw_value") or "").strip()
+            if fsumm and any(w in norm_vi_key(fsumm) for w in cross_fact_kws):
+                cand_cf = f"{fsubj}: {_trim_at_word_boundary(fsumm, 260)}"
+                cf_norm = norm_vi_key(fsumm)
+                has_rationale = any(k in cf_norm for k in ("vì ", "do ", "giúp ", "nhờ ", "kháng ", "chống chịu", "ưu điểm", "hạn chế"))
+                dup_thr = 0.9 if (has_rationale and not cross_rel_only) else 0.7
+                if not any(_token_overlap_ratio(cand_cf, prev) >= dup_thr for prev in lead_sentences):
+                    lead_sentences.append(cand_cf)
+                    cross_fact_added += 1
+                    if cross_fact_added >= 2:
+                        break
 
     # 5) Liệt kê giống kháng sâu bệnh (tách biệt với hướng dẫn phun thuốc)
     if wants_resistant_varieties:
@@ -2473,6 +2590,8 @@ def _build_direct_graph_answers(
             )
 
     # 6) Hồ sơ bệnh / sâu hại trọng tâm cho 1 giống hoặc cây cụ thể (vd "các loại bệnh của st25 cần lưu ý")
+    # Vẫn trích xuất danh sách sâu bệnh hại cho câu kết hợp (vd "sâu bệnh hại nào và kỹ thuật chăm sóc"),
+    # nhưng chỉ bật pest_profile_only (chặn nội dung khác) khi câu hỏi chỉ hỏi thuần về sâu bệnh.
     wants_non_pest_trait = any(h in qn for h in _NON_PEST_TRAIT_HINTS)
     pest_profile_only = False
     if (
@@ -2481,11 +2600,8 @@ def _build_direct_graph_answers(
         and not pest_focus
         and not wants_pest_treatment
         and not wants_resistant_varieties
-        and not wants_non_pest_trait
-        and not wants_taxonomy
-        and not wants_cross_rel
     ):
-        pest_profile_only = True
+        pest_profile_only = (not wants_non_pest_trait and not wants_taxonomy and not wants_cross_rel)
         v_surfs_p = scope["variety_surfaces"]
         c_surfs_p = scope["crop_surfaces"]
         primary_disp = ""
@@ -3159,7 +3275,13 @@ def format_web_answer(
                 foreign_surfaces=foreign_surfaces,
             )
             if single_paras:
-                if has_grounded_prose:
+                if lead_sentences:
+                    merged_single = list(selected_prose)
+                    for sp_gen in single_paras:
+                        if not any(_token_overlap_ratio(sp_gen, m) >= 0.65 for m in merged_single):
+                            merged_single.append(sp_gen)
+                    selected_prose = merged_single[:max_prose]
+                elif has_grounded_prose:
                     merged_single = list(single_paras)
                     for sp in selected_prose:
                         if single_name_n in norm_vi_key(sp) and not any(_token_overlap_ratio(sp, m) >= 0.65 for m in merged_single):
