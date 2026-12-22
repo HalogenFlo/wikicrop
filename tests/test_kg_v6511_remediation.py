@@ -446,3 +446,118 @@ def test_v6512_crop_varieties_overview_formatter_and_api() -> None:
         r2 = client.post("/api/ask", json={"query": "so sánh lúa ST25 và lúa OM5451", "use_local_ai": False})
         assert r2.status_code == 200
         assert called["count"] == 1
+
+
+def test_v6514_uncapped_group_taxon_global_and_trait_overviews() -> None:
+    from wikicrop_kg.web.answer_formatter import (
+        _build_plant_scope,
+        _build_variety_recommendation_answer,
+        _format_crop_group_overview,
+        _format_global_overview,
+        _format_taxon_overview,
+    )
+
+    # 1. Crop group overview: 35 crops, 12 with varieties, first crop has 20 varieties
+    grp_members = [
+        {
+            "group_key": "nhomcay:luong_thuc",
+            "group_name": "Cây lương thực",
+            "crop_key": f"caytrong:lt_{i}",
+            "crop_name": f"CâyLT-{i}",
+            "family_name": "Poaceae" if i == 0 else "",
+            "variety_count": 20 if i == 0 else (2 if i < 12 else 0),
+            "sample_varieties": [f"GiốngLT-{j}" for j in range(20)] if i == 0 else ([f"GL-{i}-A", f"GL-{i}-B"] if i < 12 else []),
+        }
+        for i in range(35)
+    ]
+    g_res = _format_crop_group_overview("cây lương thực có trong hệ thống", grp_members)
+    assert g_res is not None
+    g_paras, g_specs = g_res
+    assert len(g_specs) == 35
+    for i in range(35):
+        assert f"CâyLT-{i}" in g_paras[0]
+    for i in range(12):
+        assert f"CâyLT-{i}" in g_paras[1]
+    assert "Họ Poaceae" in g_specs[0]["value"]
+    for j in range(20):
+        assert f"GiốngLT-{j}" in g_specs[0]["value"]
+
+    # 2. Taxon overview: 35 crops, 15 varieties on first crop, 12 pests
+    tax_members = [
+        {
+            "taxon_key": "phanloaisinhhoc:poaceae",
+            "taxon_name": "Poaceae",
+            "taxon_rank": "ho",
+            "taxon_aliases": ["họ Lúa"],
+            "crop_key": f"caytrong:p_{i}",
+            "crop_name": f"CâyPoa-{i}",
+            "variety_count": 15 if i == 0 else 0,
+            "sample_varieties": [f"GP-{j}" for j in range(15)] if i == 0 else [],
+        }
+        for i in range(35)
+    ]
+    tax_pests = [{"pest_name": f"Bệnh-{i}", "crop_count": 12 - i} for i in range(12)]
+    t_res = _format_taxon_overview("các cây thuộc họ Poaceae", tax_members, taxon_pests=tax_pests)
+    assert t_res is not None
+    t_paras, t_specs = t_res
+    assert len(t_specs) == 35
+    assert "cây trồng khác" not in t_paras[0]
+    for i in range(35):
+        assert f"CâyPoa-{i}" in t_paras[0]
+    for j in range(15):
+        assert f"GP-{j}" in t_specs[0]["value"]
+    for i in range(12):
+        assert f"Bệnh-{i}" in t_paras[-1]
+
+    # 3. Global overview: 15 crop groups, each with 10 crops
+    all_groups = [
+        {
+            "key": f"nhomcay:g_{i}",
+            "ten": f"Nhóm-{i}",
+            "crop_count": 10,
+            "variety_count": 30 - i,
+            "sample_crops": [f"G{i}C{j}" for j in range(10)],
+        }
+        for i in range(15)
+    ]
+    gl_res = _format_global_overview("các nhóm cây trồng chính trong WikiCrop", [], all_groups, set(), [])
+    assert gl_res is not None
+    gl_paras, gl_specs = gl_res
+    assert "nhóm khác" not in gl_paras[0]
+    assert len(gl_specs) == 15
+    for i in range(15):
+        assert f"Nhóm-{i}" in gl_paras[0]
+    for j in range(10):
+        assert f"G0C{j}" in gl_specs[0]["value"]
+
+    # 4. Trait recommendation: 22 matching varieties (no [:6] / [:16] cap)
+    trait_facts = [
+        {
+            "subject_key": f"giongcay:r_{i}",
+            "subject_name": f"LúaNS-{i}",
+            "crop_name": "Lúa",
+            "trait_family": "nang_suat",
+            "trait_name": "Năng suất",
+            "raw_value": f"{7.0 + i * 0.1:.1f} tấn/ha",
+            "unit_raw": "",
+            "season": "",
+            "evidence_count": 1,
+        }
+        for i in range(22)
+    ]
+    scope = _build_plant_scope(
+        "giống lúa nào năng suất cao?",
+        [{"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"}],
+        [],
+    )
+    r_paras, r_specs = _build_variety_recommendation_answer(
+        trait_facts,
+        ["nang_suat"],
+        scope,
+        [],
+        query="giống lúa nào năng suất cao?",
+    )
+    joined_r = "\n".join(r_paras)
+    assert len(r_specs) == 22
+    for i in range(22):
+        assert f"LúaNS-{i}" in joined_r

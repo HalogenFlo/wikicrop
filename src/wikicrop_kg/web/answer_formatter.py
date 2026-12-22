@@ -709,29 +709,32 @@ def _format_crop_group_overview(
         return None
     total_vars = sum(int(m.get("variety_count") or 0) for m in crops)
     crop_names = [str(m.get("crop_name") or "").strip() for m in crops if str(m.get("crop_name") or "").strip()]
-    shown = ", ".join(crop_names[:30])
-    extra = f" (và {len(crop_names) - 30} cây trồng khác)" if len(crop_names) > 30 else ""
+    shown = ", ".join(crop_names)
     summary_parts = [
         f"Trong WikiCrop, nhóm {gname} ghi nhận {len(crops)} cây trồng"
         + (f" với tổng cộng {total_vars} giống trực thuộc" if total_vars > 0 else "")
-        + f", gồm: {shown}{extra}."
+        + f", gồm: {shown}."
     ]
-    top_with_vars = [m for m in crops if int(m.get("variety_count") or 0) > 0][:6]
+    top_with_vars = [m for m in crops if int(m.get("variety_count") or 0) > 0]
     if top_with_vars:
         var_bits = [f"{m['crop_name']} ({m['variety_count']} giống)" for m in top_with_vars]
-        summary_parts.append(f"Các cây có dữ liệu giống phong phú nhất gồm: {', '.join(var_bits)}.")
+        summary_parts.append(
+            f"Các cây trồng có dữ liệu giống trực thuộc ({len(top_with_vars)}/{len(crops)} cây) gồm: {', '.join(var_bits)}."
+        )
     specs: list[dict[str, str]] = []
     for m in crops:
         cn = str(m.get("crop_name") or "").strip()
+        fam = str(m.get("family_name") or "").strip()
+        fam_bit = f" · Họ {fam}" if fam else ""
         vc = int(m.get("variety_count") or 0)
-        samples = [str(v).strip() for v in (m.get("sample_varieties") or []) if str(v or "").strip()][:6]
+        samples = [str(v).strip() for v in (m.get("sample_varieties") or []) if str(v or "").strip()]
         if vc > 0 and samples:
-            val = f"Thuộc nhóm {gname} · {vc} giống (tiêu biểu: {', '.join(samples)})"
+            val = f"Thuộc nhóm {gname}{fam_bit} · {vc} giống: {', '.join(samples)}"
         elif vc > 0:
-            val = f"Thuộc nhóm {gname} · {vc} giống"
+            val = f"Thuộc nhóm {gname}{fam_bit} · {vc} giống"
         else:
-            val = f"Thuộc nhóm {gname}"
-        specs.append({"subject": cn, "label": "Nhóm cây & Giống tiêu biểu", "value": val})
+            val = f"Thuộc nhóm {gname}{fam_bit} · Chưa ghi nhận giống riêng"
+        specs.append({"subject": cn, "label": "Nhóm cây & Giống trực thuộc", "value": val})
     return summary_parts, specs
 
 
@@ -1570,8 +1573,7 @@ def _format_global_overview(
     if not has_specific_topic and crop_groups:
         display_groups = matched_groups or crop_groups
         group_names = [g["ten"] for g in display_groups if g.get("ten")]
-        top_names_str = ", ".join(group_names[:8])
-        more_note = f" (và {len(group_names) - 8} nhóm khác)" if len(group_names) > 8 else ""
+        top_names_str = ", ".join(group_names)
         total_crops = sum(int(g.get("crop_count") or 0) for g in display_groups)
         total_vars = sum(int(g.get("variety_count") or 0) for g in display_groups)
         if matched_groups:
@@ -1582,16 +1584,24 @@ def _format_global_overview(
         else:
             p1 = (
                 f"Kho tri thức WikiCrop phân loại hệ thống cây trồng thành {len(group_names)} nhóm canh tác chính"
-                f" ({total_crops} lượt cây trồng và {total_vars} lượt giống cây liên kết): {top_names_str}{more_note}."
+                f" ({total_crops} lượt cây trồng và {total_vars} lượt giống cây liên kết): {top_names_str}."
             )
         highlights: list[str] = []
-        for g in display_groups[:4]:
+        for g in display_groups:
             samples = ", ".join(g.get("sample_crops") or [])
             if samples:
                 highlights.append(f"nhóm {g['ten']} ({samples})")
         paras = [p1]
         if highlights:
-            paras.append(f"Các đại diện tiêu biểu gồm: {'; '.join(highlights)}.")
+            if len(highlights) <= 5:
+                paras.append(f"Các cây trồng trực thuộc theo từng nhóm gồm: {'; '.join(highlights)}.")
+            else:
+                for start_i in range(0, len(highlights), 5):
+                    chunk = highlights[start_i:start_i + 5]
+                    end_i = start_i + len(chunk)
+                    paras.append(
+                        f"Chi tiết cây trồng theo từng nhóm ({start_i + 1}–{end_i}/{len(highlights)}): {'; '.join(chunk)}."
+                    )
 
         comm_titles = [
             str(c.get("tieu_de") or "").strip()
@@ -1602,14 +1612,14 @@ def _format_global_overview(
             paras.append(f"Các cụm chủ đề nổi bật trong đồ thị bao gồm: {', '.join(comm_titles)}.")
 
         specs: list[dict[str, str]] = []
-        for g in display_groups[:10]:
-            samples = ", ".join((g.get("sample_crops") or [])[:5])
+        for g in display_groups:
+            samples = ", ".join(g.get("sample_crops") or [])
             val = f"{g.get('crop_count', 0)} cây trồng · {g.get('variety_count', 0)} giống"
             if samples:
-                val = f"{val} — Tiêu biểu: {samples}"
+                val = f"{val} — Gồm: {samples}"
             specs.append({
                 "subject": str(g["ten"]),
-                "label": "Quy mô & Cây tiêu biểu",
+                "label": "Quy mô & Cây trực thuộc",
                 "value": val,
             })
         return paras, specs
@@ -1743,7 +1753,9 @@ def _build_variety_recommendation_answer(
         subj = str(f.get("subject_name") or "").strip()
         if not subj:
             continue
-        if not _is_subject_in_scope(subj, scope, subj_key=str(f.get("subject_key") or ""), relationships=relationships):
+        f_crop_n = norm_vi_key(str(f.get("crop_name") or ""))
+        crop_match_ok = bool(f_crop_n and f_crop_n in scope["crop_surfaces"] and not scope["variety_surfaces"])
+        if not crop_match_ok and not _is_subject_in_scope(subj, scope, subj_key=str(f.get("subject_key") or ""), relationships=relationships):
             continue
         if not crop_disp and f.get("crop_name"):
             crop_disp = str(f.get("crop_name")).strip()
@@ -1822,11 +1834,11 @@ def _build_variety_recommendation_answer(
                 -float(item[1]["yield_score"]),
                 item[0],
             ),
-        )[:3]
+        )[:5]
         top_yield = sorted(
             [(vname, info) for vname, info in by_var.items() if info["yield_vals"] and float(info["yield_score"]) > 0],
             key=lambda item: (-float(item[1]["yield_score"]), -len(item[1]["eating_vals"]), item[0]),
-        )[:3]
+        )[:5]
         if top_quality or top_yield:
             sentences_out: list[str] = []
             specs_out: list[dict[str, str]] = []
@@ -1868,7 +1880,7 @@ def _build_variety_recommendation_answer(
                 sentences_out.append(
                     f"Về năng suất cao nhất ghi nhận trong kho tri thức, các giống {crop_label} dẫn đầu gồm: {'; '.join(y_items)}."
                 )
-            return sentences_out, specs_out[:16]
+            return sentences_out, specs_out
 
     ranked: list[tuple[int, int, float, str, dict[str, Any]]] = []
     for vname, info in by_var.items():
@@ -1883,7 +1895,7 @@ def _build_variety_recommendation_answer(
         return [], []
 
     full_matches = [item for item in ranked if item[0] == len(wanted_set)]
-    picked = (full_matches if len(full_matches) >= 2 else ranked)[:6]
+    picked = full_matches if len(full_matches) >= 2 else ranked
 
     trait_desc_bits: list[str] = []
     if "nang_suat" in wanted_set:
@@ -1919,18 +1931,19 @@ def _build_variety_recommendation_answer(
         summary_items.append(f"{vname} ({'; '.join(highlights)})" if highlights else vname)
 
     sentences_out = []
-    if len(summary_items) > 3:
+    if len(summary_items) <= 15:
         sentences_out.append(
-            f"Theo dữ liệu WikiCrop, các giống {crop_label} tiêu biểu đáp ứng {trait_phrase} gồm: {'; '.join(summary_items[:3])}."
-        )
-        sentences_out.append(
-            f"Ngoài ra còn có các giống nổi bật khác như: {'; '.join(summary_items[3:6])}."
+            f"Theo dữ liệu WikiCrop, các giống {crop_label} đáp ứng {trait_phrase} ({len(summary_items)} giống) gồm: {'; '.join(summary_items)}."
         )
     else:
-        sentences_out.append(
-            f"Theo dữ liệu WikiCrop, các giống {crop_label} tiêu biểu đáp ứng {trait_phrase} gồm: {'; '.join(summary_items)}."
-        )
-    return sentences_out, specs_out[:16]
+        total_si = len(summary_items)
+        for start_i in range(0, total_si, 15):
+            chunk = summary_items[start_i:start_i + 15]
+            end_i = start_i + len(chunk)
+            sentences_out.append(
+                f"Các giống {crop_label} đáp ứng {trait_phrase} ({start_i + 1}–{end_i}/{total_si}): {'; '.join(chunk)}."
+            )
+    return sentences_out, specs_out
 
 
 def _build_direct_graph_answers(
@@ -2043,9 +2056,9 @@ def _build_direct_graph_answers(
         for mname, info in by_mat.items():
             mn_norm = norm_vi_key(mname)
             dedup_prods = [p for p in info["products"] if norm_vi_key(p) != mn_norm]
-            prods_txt = ", ".join(dedup_prods[:10])
-            pests_txt = ", ".join(info["pests"][:10])
-            crops_txt = ", ".join(info["crops"][:10])
+            prods_txt = ", ".join(dedup_prods)
+            pests_txt = ", ".join(info["pests"])
+            crops_txt = ", ".join(info["crops"])
             # Kiểm tra nếu câu hỏi nêu rõ cây/bệnh cụ thể mà hoạt chất chưa có hướng dẫn khớp
             crop_surfs_chk = scope.get("crop_surfaces") or set()
             pest_surfs_chk = {norm_vi_key(x) for x in (pest_focus or set()) if x}
@@ -2114,7 +2127,7 @@ def _build_direct_graph_answers(
                 )
             ] if (var_surfs_chk or crop_surfs_chk) else []
             guides_for_specs = scoped_guides or info["guides"]
-            for g in guides_for_specs[:10]:
+            for g in guides_for_specs:
                 subj_g = str(g.get("subject_name") or mname).strip()
                 pests_g = ", ".join(str(x) for x in (g.get("target_pests") or []) if x)
                 prods_g = ", ".join(str(x) for x in (g.get("linked_products") or []) if x)
@@ -2526,7 +2539,7 @@ def _build_direct_graph_answers(
                 use_items.append(dn)
         if use_items:
             u_subj_disp = use_subj or "Cây trồng"
-            u_txt = ", ".join(use_items[:8])
+            u_txt = ", ".join(use_items)
             lead_sentences.append(f"{u_subj_disp} được dùng để: {u_txt}.")
             lead_specs.append({"subject": u_subj_disp, "label": "Công dụng", "value": u_txt})
 
@@ -2601,16 +2614,16 @@ def _build_direct_graph_answers(
                     lst.append(partner)
 
         for dst_disp, srcs in incoming_rootstocks.items():
-            s_str = ", ".join(srcs[:10])
+            s_str = ", ".join(srcs)
             lead_sentences.append(f"Các giống/cây được dùng làm gốc ghép cho {dst_disp} gồm: {s_str}.")
             lead_specs.append({"subject": dst_disp, "label": "Giống / cây làm gốc ghép", "value": s_str})
         for src_disp, dsts in outgoing_grafted.items():
-            d_str = ", ".join(dsts[:10])
+            d_str = ", ".join(dsts)
             lead_sentences.append(f"{src_disp} được dùng làm gốc ghép cho: {d_str}.")
             lead_specs.append({"subject": src_disp, "label": "Làm gốc ghép cho", "value": d_str})
         for (rt, subj_disp), partners in grouped_partners.items():
             verb_vi, col_lbl = rel_labels_group[rt]
-            p_str = ", ".join(partners[:10])
+            p_str = ", ".join(partners)
             lead_sentences.append(f"Theo đồ thị tri thức, {subj_disp} có quan hệ {verb_vi}: {p_str}.")
             lead_specs.append({"subject": subj_disp, "label": col_lbl, "value": p_str})
 
@@ -2724,16 +2737,24 @@ def _build_direct_graph_answers(
 
         if resistant_names:
             desc_items: list[str] = []
-            for vname in resistant_names[:8]:
+            for vname in resistant_names:
                 prof = variety_profiles.get(vname, {})
                 highlights = [f"{k}: {v}" for k, v in prof.items() if k in {"Kháng sâu bệnh", "Năng suất", "Thời gian sinh trưởng"} or _matches_pest_focus(k, pest_focus)]
                 desc_items.append(f"{vname} ({'; '.join(highlights[:3])})" if highlights else vname)
                 for k, v in prof.items():
                     lead_specs.append({"subject": vname, "label": k, "value": v})
             pest_disp = ", ".join(sorted(pest_focus))
-            lead_sentences.append(
-                f"Các giống ghi nhận khả năng kháng / chống chịu ({pest_disp}) gồm: {'; '.join(desc_items)}."
-            )
+            if len(desc_items) <= 15:
+                lead_sentences.append(
+                    f"Các giống ghi nhận khả năng kháng / chống chịu ({pest_disp}) gồm: {'; '.join(desc_items)}."
+                )
+            else:
+                for start_i in range(0, len(desc_items), 15):
+                    chunk = desc_items[start_i:start_i + 15]
+                    end_i = start_i + len(chunk)
+                    lead_sentences.append(
+                        f"Các giống ghi nhận khả năng kháng / chống chịu ({pest_disp}, {start_i + 1}–{end_i}/{len(desc_items)}): {'; '.join(chunk)}."
+                    )
 
     # 6) Hồ sơ bệnh / sâu hại trọng tâm cho 1 giống hoặc cây cụ thể (vd "các loại bệnh của st25 cần lưu ý")
     # Vẫn trích xuất danh sách sâu bệnh hại cho câu kết hợp (vd "sâu bệnh hại nào và kỹ thuật chăm sóc"),
@@ -2845,11 +2866,11 @@ def _build_direct_graph_answers(
         subj_label = primary_disp or (next(iter(v_surfs_p), "") or next(iter(c_surfs_p), "") or "Giống/Cây trồng").title()
         if resists or direct_pests or resist_notes or control_items or parent_pests:
             if resists:
-                lead_sentences.append(f"Về khả năng kháng bệnh, {subj_label} ghi nhận kháng / chống chịu: {', '.join(resists[:12])}.")
-                lead_specs.append({"subject": subj_label, "label": "Kháng / chống chịu sâu bệnh", "value": ", ".join(resists[:12])})
+                lead_sentences.append(f"Về khả năng kháng bệnh, {subj_label} ghi nhận kháng / chống chịu: {', '.join(resists)}.")
+                lead_specs.append({"subject": subj_label, "label": "Kháng / chống chịu sâu bệnh", "value": ", ".join(resists)})
             if direct_pests:
-                lead_sentences.append(f"Các sâu bệnh gây hại trực tiếp ghi nhận trên {subj_label}: {', '.join(direct_pests[:12])}.")
-                lead_specs.append({"subject": subj_label, "label": "Sâu bệnh hại trực tiếp", "value": ", ".join(direct_pests[:12])})
+                lead_sentences.append(f"Các sâu bệnh gây hại trực tiếp ghi nhận trên {subj_label}: {', '.join(direct_pests)}.")
+                lead_specs.append({"subject": subj_label, "label": "Sâu bệnh hại trực tiếp", "value": ", ".join(direct_pests)})
             if resist_notes:
                 best_rn = resist_notes[0]
                 if not resists:
@@ -2859,7 +2880,7 @@ def _build_direct_graph_answers(
                 lead_sentences.append(f"Khuyến cáo phòng trừ ghi nhận trên {subj_label}: {'; '.join(control_items[:2])}.")
                 lead_specs.append({"subject": subj_label, "label": "Khuyến cáo thuốc / phòng trừ", "value": "; ".join(control_items[:3])})
             if parent_pests and parent_disp:
-                p_str = ", ".join(parent_pests[:8])
+                p_str = ", ".join(parent_pests)
                 lead_sentences.append(f"Trên cây {parent_disp} nói chung, các bệnh hại chính cần lưu ý theo dõi thêm gồm: {p_str} (đặc tính cấp loài, không phải điểm yếu riêng của {subj_label}).")
                 lead_specs.append({"subject": f"{parent_disp} (lưu ý chung)", "label": "Bệnh hại cần theo dõi trên loài gốc", "value": p_str})
             if monitor_notes:
@@ -2939,30 +2960,31 @@ def _format_taxon_overview(
         all_display_taxa.append(display_taxon)
         total_vars = sum(int(m.get("variety_count") or 0) for m in crops)
         crop_names = [str(m.get("crop_name") or "").strip() for m in crops if str(m.get("crop_name") or "").strip()]
-        top_names = ", ".join(crop_names[:30])
-        extra = f" và {len(crop_names) - 30} cây trồng khác" if len(crop_names) > 30 else ""
+        top_names = ", ".join(crop_names)
         summary_parts.append(
             f"Trong WikiCrop, {rank_label} {display_taxon} ghi nhận {len(crops)} cây trồng"
             + (f" với tổng cộng {total_vars} giống trực thuộc" if total_vars > 0 else "")
-            + f", gồm: {top_names}{extra}."
+            + f", gồm: {top_names}."
         )
-        top_with_vars = [m for m in crops if int(m.get("variety_count") or 0) > 0][: (4 if is_multi else 8)]
-        if top_with_vars and not is_multi:
+        top_with_vars = [m for m in crops if int(m.get("variety_count") or 0) > 0]
+        if top_with_vars:
             var_bits = [f"{m['crop_name']} ({m['variety_count']} giống)" for m in top_with_vars]
-            summary_parts.append(f"Các cây có dữ liệu giống phong phú nhất gồm: {', '.join(var_bits)}.")
+            summary_parts.append(
+                f"Các cây có dữ liệu giống trực thuộc thuộc {rank_label} {display_taxon} ({len(top_with_vars)}/{len(crops)} cây): {', '.join(var_bits)}."
+            )
         for m in crops:
             cn = str(m.get("crop_name") or "").strip()
             vc = int(m.get("variety_count") or 0)
-            samples = [str(v).strip() for v in (m.get("sample_varieties") or []) if str(v or "").strip()][:5]
+            samples = [str(v).strip() for v in (m.get("sample_varieties") or []) if str(v or "").strip()]
             if vc > 0 and samples:
-                val = f"Thuộc {display_taxon} · {vc} giống (tiêu biểu: {', '.join(samples)})"
+                val = f"Thuộc {display_taxon} · {vc} giống: {', '.join(samples)}"
             elif vc > 0:
                 val = f"Thuộc {display_taxon} · {vc} giống"
             else:
                 val = f"Thuộc {display_taxon}"
             specs.append({
                 "subject": cn,
-                "label": "Phân loại & Giống tiêu biểu",
+                "label": "Phân loại & Giống trực thuộc",
                 "value": val,
             })
 
@@ -2971,7 +2993,7 @@ def _format_taxon_overview(
     if taxon_pests:
         pest_bits = [
             f"{p['pest_name']} ({p['crop_count']} loài)"
-            for p in taxon_pests[:8]
+            for p in taxon_pests
             if p.get("pest_name")
         ]
         if pest_bits:
@@ -3276,6 +3298,13 @@ def format_web_answer(
         wanted_rec_traits=wanted_rec_traits,
         target_subjects=target_subjects if is_multi_subject else None,
     )
+
+    if intent_flags.get("variety_recommendation_only") and lead_sentences and lead_specs:
+        return {
+            "summary_paragraphs": list(lead_sentences),
+            "key_specs": list(lead_specs),
+            "answer_points": list(lead_sentences),
+        }
 
     if (
         intent_flags["has_material_focus"]

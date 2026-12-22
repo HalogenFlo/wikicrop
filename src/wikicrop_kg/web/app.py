@@ -1658,7 +1658,7 @@ def create_app(
         taxon_pests: list[dict[str, Any]] = []
         if taxon_focus_keys:
             raw_taxon_members = _call_with_neo4j_retry(
-                lambda: exp.get_taxon_member_crops(taxon_focus_keys, limit=80)
+                lambda: exp.get_taxon_member_crops(taxon_focus_keys)
             )
             tk_order = {tk: i for i, tk in enumerate(taxon_focus_keys)}
             taxon_members = sorted(
@@ -1668,7 +1668,7 @@ def create_app(
             if taxon_members and any(k in qn for k in ("sâu bệnh", "bệnh hại", "dịch hại", "sâu hại")):
                 t_ckeys = [str(m.get("crop_key") or "") for m in taxon_members if m.get("crop_key")]
                 if t_ckeys and hasattr(exp, "get_top_pests_for_crops"):
-                    taxon_pests = _call_with_neo4j_retry(lambda: exp.get_top_pests_for_crops(t_ckeys, limit=8))
+                    taxon_pests = _call_with_neo4j_retry(lambda: exp.get_top_pests_for_crops(t_ckeys, limit=30))
             if taxon_members:
                 tax_entities: list[dict[str, Any]] = []
                 tax_edges: list[dict[str, Any]] = []
@@ -1736,7 +1736,7 @@ def create_app(
         group_members: list[dict[str, Any]] = []
         if group_focus_keys:
             group_members = _call_with_neo4j_retry(
-                lambda: exp.get_crop_group_members(group_focus_keys, limit=60)
+                lambda: exp.get_crop_group_members(group_focus_keys)
             )
             if group_members:
                 g_key = str(group_members[0].get("group_key") or group_focus_keys[0])
@@ -1802,7 +1802,7 @@ def create_app(
         variety_trait_facts: list[dict[str, Any]] = []
         if wanted_rec_traits:
             variety_trait_facts = _call_with_neo4j_retry(
-                lambda: exp.get_crop_varieties_by_traits(crop_only_keys, wanted_rec_traits, limit=200)
+                lambda: exp.get_crop_varieties_by_traits(crop_only_keys, wanted_rec_traits, limit=500)
             )
         is_crop_variety_catalog_q = bool(
             ga_ctx is None
@@ -1881,7 +1881,7 @@ def create_app(
             and global_intent_ui is not None
             and global_intent_ui.kind == "crop_groups_overview"
         ):
-            crop_groups = _call_with_neo4j_retry(lambda: exp.get_crop_groups_overview(limit=max(retrieval_top_k, 16)))
+            crop_groups = _call_with_neo4j_retry(lambda: exp.get_crop_groups_overview())
         if resolved_mode == "global" and not relationships and (crop_groups or communities):
             global_rel_focus = [str(e.get("entity_key") or "") for e in entities if e.get("entity_key")]
             global_rels = _call_with_neo4j_retry(
@@ -2336,7 +2336,9 @@ def create_app(
         skip_polish_for_length = (
             bool(taxon_members)
             or bool(group_members)
+            or bool(crop_groups)
             or bool(crop_varieties_overview)
+            or bool(rec_mode_active)
             or len(det_summary) >= 3
             or len(" ".join(det_summary)) > 750
         )

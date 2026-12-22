@@ -632,10 +632,11 @@ class Neo4jExplorer:
             "source_excerpts": excerpts,
         }
 
-    def get_crop_groups_overview(self, *, limit: int = 12) -> list[dict[str, Any]]:
-        """Tổng hợp các nhóm cây trồng chính (:NhomCay) kèm số cây trồng, giống và ví dụ tiêu biểu."""
+    def get_crop_groups_overview(self, *, limit: int | None = None) -> list[dict[str, Any]]:
+        """Tổng hợp toàn bộ các nhóm cây trồng chính (:NhomCay) kèm số cây trồng, giống và đầy đủ tên cây."""
         if self.driver is None:
             return []
+        cap = 200 if (limit is None or int(limit) <= 0) else max(1, min(int(limit), 200))
         try:
             with self.driver.session(database=self.database) as sess:
                 rows = sess.run(
@@ -651,12 +652,12 @@ class Neo4jExplorer:
                            g.ten AS ten,
                            size(crops) AS crop_count,
                            size([x IN vars_uniq WHERE x IS NOT NULL]) AS variety_count,
-                           [c IN crops | c.ten][..6] AS sample_crops,
+                           [c IN crops | c.ten] AS sample_crops,
                            [c IN crops | {key: coalesce(c.crop_key, c.key, ''), ten: c.ten}][..6] AS sample_crop_nodes
                     ORDER BY variety_count DESC, crop_count DESC, g.ten ASC
                     LIMIT $raw_limit
                     """,
-                    raw_limit=max(limit * 2, 24),
+                    raw_limit=max(cap * 2, 100),
                 ).data()
         except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
             return []
@@ -669,7 +670,14 @@ class Neo4jExplorer:
             nk = norm_vi_key(ten)
             crop_cnt = int(r.get("crop_count") or 0)
             var_cnt = int(r.get("variety_count") or 0)
-            samples = [str(s).strip() for s in (r.get("sample_crops") or []) if str(s or "").strip()]
+            raw_samples = [str(s).strip() for s in (r.get("sample_crops") or []) if str(s or "").strip()]
+            samples: list[str] = []
+            seen_s: set[str] = set()
+            for s in raw_samples:
+                sn = norm_vi_key(s)
+                if sn not in seen_s:
+                    seen_s.add(sn)
+                    samples.append(s)
             sample_nodes = [
                 {"key": str(nd.get("key") or "").strip(), "ten": str(nd.get("ten") or "").strip()}
                 for nd in (r.get("sample_crop_nodes") or [])
@@ -680,7 +688,7 @@ class Neo4jExplorer:
                 "ten": ten,
                 "crop_count": crop_cnt,
                 "variety_count": var_cnt,
-                "sample_crops": samples[:5],
+                "sample_crops": samples,
                 "sample_crop_nodes": sample_nodes[:5],
             }
             prev = deduped.get(nk)
@@ -691,7 +699,7 @@ class Neo4jExplorer:
         non_empty = [it for it in all_items if it["crop_count"] > 0 or it["variety_count"] > 0]
         selected = non_empty or all_items
         selected.sort(key=lambda it: (-it["variety_count"], -it["crop_count"], it["ten"]))
-        return selected[:limit]
+        return selected[:cap]
 
     def find_query_entities(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
         """Tìm động các thực thể cây/giống/sâu bệnh/hoạt chất được nêu trực tiếp trong câu hỏi."""
@@ -863,13 +871,16 @@ class Neo4jExplorer:
         crop_keys: list[str],
         trait_families: list[str],
         *,
-        limit: int = 200,
+        limit: int = 500,
     ) -> list[dict[str, Any]]:
         """Truy xuất trực tiếp các giống thuộc cây trồng theo nhóm tính trạng yêu cầu (năng suất, phẩm chất, ...)."""
         keys = [str(k).strip() for k in (crop_keys or []) if str(k or "").strip()]
         families = [str(tf).strip() for tf in (trait_families or []) if str(tf or "").strip()]
         if self.driver is None or not keys or not families:
             return []
+        wanted = set(families)
+        fetch_cap = 5000
+        out_cap = max(1, min(max(int(limit), 500), 2000))
         try:
             with self.driver.session(database=self.database) as sess:
                 rows = sess.run(
@@ -878,7 +889,6 @@ class Neo4jExplorer:
                     WHERE coalesce(c.crop_key, c.key) IN $crop_keys
                       AND coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
-                      AND q.trait_family IN $trait_families
                     OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
                     WHERE coalesce(doc.source_quarantined, false) = false
                       AND coalesce(u.source_quarantined, false) = false
@@ -899,14 +909,26 @@ class Neo4jExplorer:
                     LIMIT $limit
                     """,
                     crop_keys=keys[:6],
-                    trait_families=families[:8],
-                    limit=max(1, min(int(limit), 400)),
+                    limit=fetch_cap,
                 ).data()
         except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
             return []
 
         out: list[dict[str, Any]] = []
         for r in rows:
+            tn_low = norm_vi_key(str(r.get("trait_name") or ""))
+            tf = str(r.get("trait_family") or "").strip()
+            if not tf:
+                if any(k in tn_low for k in ("năng suất", "sản lượng")):
+                    tf = "nang_suat"
+                elif any(k in tn_low for k in ("chất lượng", "phẩm chất", "hương thơm", "mùi thơm", "hương vị", "vị ngọt", "độ ngọt", "brix", "cơm", "gạo", "dẻo", "đặc tính")):
+                    tf = "pham_chat_cam_quan"
+                elif any(k in tn_low for k in ("thời gian sinh trưởng", "tgst", "ngày thu hoạch", "chu kỳ", "ngắn ngày")):
+                    tf = "thoi_gian_sinh_truong"
+                elif any(k in tn_low for k in ("kháng", "chống chịu", "chịu mặn", "chịu phèn", "chịu hạn", "chịu lạnh", "sâu bệnh", "nhiễm")):
+                    tf = "khang_sau_benh"
+            if tf not in wanted:
+                continue
             evs = [
                 ev for ev in (r.get("evidence") or [])
                 if isinstance(ev, dict) and str(ev.get("unit_id") or "").strip()
@@ -918,7 +940,7 @@ class Neo4jExplorer:
                 "subject_name": str(r.get("subject_name") or ""),
                 "crop_name": str(r.get("crop_name") or ""),
                 "trait_name": str(r.get("trait_name") or ""),
-                "trait_family": str(r.get("trait_family") or ""),
+                "trait_family": tf,
                 "raw_value": str(r.get("raw_value") or ""),
                 "unit_raw": str(r.get("unit_raw") or ""),
                 "gia_tri_min": r.get("gia_tri_min"),
@@ -927,6 +949,8 @@ class Neo4jExplorer:
                 "season": str(r.get("season") or ""),
                 "evidence": evs,
             })
+            if len(out) >= out_cap:
+                break
         return out
 
     def get_taxonomy_for_entities(self, entity_keys: list[str]) -> list[dict[str, Any]]:
@@ -1537,13 +1561,13 @@ class Neo4jExplorer:
         self,
         taxon_keys: list[str],
         *,
-        limit: int = 40,
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
-        """Lấy danh sách cây trồng và số giống thực sự thuộc một họ/chi/bộ phân loại sinh học."""
+        """Lấy toàn bộ danh sách cây trồng và số giống thực sự thuộc một họ/chi/bộ phân loại sinh học."""
         keys = [str(k).strip() for k in taxon_keys if str(k or "").strip()]
         if self.driver is None or not keys:
             return []
-        cap = max(1, min(int(limit), 100))
+        cap = 500 if (limit is None or int(limit) <= 0) else max(1, min(int(limit), 500))
         try:
             with self.driver.session(database=self.database) as sess:
                 rows = sess.run(
@@ -1562,7 +1586,7 @@ class Neo4jExplorer:
                            c.crop_key AS crop_key,
                            c.ten AS crop_name,
                            count(DISTINCT v) AS variety_count,
-                           collect(DISTINCT v.ten)[0..6] AS sample_varieties
+                           collect(DISTINCT v.ten) AS sample_varieties
                     ORDER BY variety_count DESC, c.ten ASC
                     LIMIT $limit
                     """,
@@ -1581,7 +1605,8 @@ class Neo4jExplorer:
                 continue
             seen.add((tk, ck))
             aliases = [str(a).strip() for a in (r.get("taxon_aliases") or []) if str(a or "").strip()]
-            samples = [str(v).strip() for v in (r.get("sample_varieties") or []) if str(v or "").strip()]
+            raw_samples = [str(v).strip() for v in (r.get("sample_varieties") or []) if str(v or "").strip()]
+            samples = sorted(dict.fromkeys(raw_samples), key=lambda x: norm_vi_key(x))
             out.append({
                 "taxon_key": tk,
                 "taxon_name": str(r.get("taxon_name") or tk).strip(),
@@ -1598,13 +1623,13 @@ class Neo4jExplorer:
         self,
         group_keys: list[str],
         *,
-        limit: int = 60,
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
-        """Lấy danh sách cây trồng và số giống thuộc một hoặc nhiều :NhomCay chuẩn."""
+        """Lấy toàn bộ danh sách cây trồng và số giống thuộc một hoặc nhiều :NhomCay chuẩn."""
         keys = [str(k).strip() for k in group_keys if str(k or "").strip()]
         if self.driver is None or not keys:
             return []
-        cap = max(1, min(int(limit), 100))
+        cap = 500 if (limit is None or int(limit) <= 0) else max(1, min(int(limit), 500))
         try:
             with self.driver.session(database=self.database) as sess:
                 rows = sess.run(
@@ -1612,12 +1637,15 @@ class Neo4jExplorer:
                     MATCH (g:NhomCay)-[:BAO_GOM]->(c:CayTrong)
                     WHERE g.key IN $keys
                     OPTIONAL MATCH (c)-[:BAO_GOM*1..3]->(v:GiongCay)
+                    OPTIONAL MATCH (c)-[:THUOC_PHAN_LOAI]->(t_ho:PhanLoaiSinhHoc)
+                    WHERE t_ho.rank = 'ho'
                     RETURN g.key AS group_key,
                            g.ten AS group_name,
                            c.crop_key AS crop_key,
                            c.ten AS crop_name,
+                           head([x IN collect(DISTINCT t_ho.ten) WHERE x IS NOT NULL]) AS family_name,
                            count(DISTINCT v) AS variety_count,
-                           collect(DISTINCT v.ten)[0..6] AS sample_varieties
+                           collect(DISTINCT v.ten) AS sample_varieties
                     ORDER BY variety_count DESC, c.ten ASC
                     LIMIT $limit
                     """,
@@ -1635,12 +1663,14 @@ class Neo4jExplorer:
             if not gk or not ck or not cn or (gk, ck) in seen:
                 continue
             seen.add((gk, ck))
-            samples = [str(v).strip() for v in (r.get("sample_varieties") or []) if str(v or "").strip()]
+            raw_samples = [str(v).strip() for v in (r.get("sample_varieties") or []) if str(v or "").strip()]
+            samples = sorted(dict.fromkeys(raw_samples), key=lambda x: norm_vi_key(x))
             out.append({
                 "group_key": gk,
                 "group_name": str(r.get("group_name") or gk).strip(),
                 "crop_key": ck,
                 "crop_name": cn,
+                "family_name": str(r.get("family_name") or "").strip(),
                 "variety_count": int(r.get("variety_count") or 0),
                 "sample_varieties": samples,
             })
