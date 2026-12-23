@@ -129,6 +129,15 @@ _CORE_DOMAIN_PHRASES: dict[str, str] = {
     "goc ghep": "gốc ghép",
     "nguon goc": "nguồn gốc",
     "xuat xu": "xuất xứ",
+    "tren lua": "trên lúa",
+    "cay lua": "cây lúa",
+    "trong lua": "trồng lúa",
+    "hieu qua nhat": "hiệu quả nhất",
+    "may nam": "mấy năm",
+    "benh xi mu": "bệnh xì mủ",
+    "xi mu": "xì mủ",
+    "sau rien": "sầu riêng",
+    "va nang suat": "và năng suất",
 }
 
 # Unambiguous single-syllable Telex -> Vietnamese tone/vowel restoration (only fired when Telex cue exists)

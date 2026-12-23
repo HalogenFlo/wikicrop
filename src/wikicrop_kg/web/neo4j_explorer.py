@@ -925,8 +925,28 @@ class Neo4jExplorer:
                     tf = "pham_chat_cam_quan"
                 elif any(k in tn_low for k in ("thời gian sinh trưởng", "tgst", "ngày thu hoạch", "chu kỳ", "ngắn ngày")):
                     tf = "thoi_gian_sinh_truong"
-                elif any(k in tn_low for k in ("kháng", "chống chịu", "chịu mặn", "chịu phèn", "chịu hạn", "chịu lạnh", "sâu bệnh", "nhiễm")):
-                    tf = "khang_sau_benh"
+                else:
+                    has_abiotic = any(
+                        k in tn_low
+                        for k in (
+                            "chịu mặn", "chịu phèn", "phèn mặn", "chịu hạn", "chịu lạnh",
+                            "chịu úng", "chịu ngập", "chịu chua", "đổ ngã", "chống đổ",
+                            "chịu rét", "chịu nóng",
+                        )
+                    )
+                    has_biotic = any(
+                        k in tn_low
+                        for k in (
+                            "kháng", "sâu bệnh", "đạo ôn", "rầy", "bạc lá", "khô vằn",
+                            "nhiễm", "sâu hại", "bệnh hại",
+                        )
+                    )
+                    if has_biotic and has_abiotic:
+                        tf = "khang_sau_benh" if "khang_sau_benh" in wanted else ("chong_chiu_moi_truong" if "chong_chiu_moi_truong" in wanted else "khang_sau_benh")
+                    elif has_abiotic:
+                        tf = "chong_chiu_moi_truong"
+                    elif has_biotic or "chống chịu" in tn_low:
+                        tf = "khang_sau_benh"
             if tf not in wanted:
                 continue
             evs = [
@@ -1616,6 +1636,58 @@ class Neo4jExplorer:
                 "crop_name": cn,
                 "variety_count": int(r.get("variety_count") or 0),
                 "sample_varieties": samples,
+            })
+        return out
+
+    def get_rootstock_relations_for_group_keys(
+        self,
+        group_keys: list[str],
+        *,
+        limit: int = 30,
+    ) -> list[dict[str, Any]]:
+        """Lấy các cạnh LAM_GOC_GHEP_CHO trỏ tới cây trồng hoặc giống trực thuộc :NhomCay."""
+        keys = [str(k).strip() for k in (group_keys or []) if str(k or "").strip()]
+        if self.driver is None or not keys:
+            return []
+        cap = max(1, min(int(limit), 100))
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    """
+                    MATCH (g:NhomCay)-[:BAO_GOM]->(c:CayTrong)
+                    WHERE coalesce(g.group_key, g.key) IN $gkeys
+                    OPTIONAL MATCH (c)-[:BAO_GOM*0..2]->(t:ThucTheCayTrong)
+                    WITH DISTINCT t
+                    WHERE t IS NOT NULL
+                    MATCH (src:ThucTheCayTrong)-[r:LAM_GOC_GHEP_CHO]->(t)
+                    WHERE coalesce(r.source_quarantined, false) = false
+                    RETURN DISTINCT coalesce(src.crop_key, src.variety_key, src.key, '') AS src_key,
+                           coalesce(src.ten, '') AS src_name,
+                           labels(src) AS src_labels,
+                           coalesce(t.crop_key, t.variety_key, t.key, '') AS dst_key,
+                           coalesce(t.ten, '') AS dst_name,
+                           labels(t) AS dst_labels
+                    LIMIT $lim
+                    """,
+                    gkeys=keys[:6],
+                    lim=cap,
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            sn = str(r.get("src_name") or "").strip()
+            dn = str(r.get("dst_name") or "").strip()
+            if not sn or not dn:
+                continue
+            out.append({
+                "src_key": str(r.get("src_key") or ""),
+                "src_name": sn,
+                "src_labels": list(r.get("src_labels") or []),
+                "rel_type": "LAM_GOC_GHEP_CHO",
+                "dst_key": str(r.get("dst_key") or ""),
+                "dst_name": dn,
+                "dst_labels": list(r.get("dst_labels") or []),
             })
         return out
 

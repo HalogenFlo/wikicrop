@@ -17,7 +17,10 @@ from pydantic import BaseModel, Field, field_validator
 
 from wikicrop_kg.config import settings
 from wikicrop_kg.core.json_utils import norm_vi_key
-from wikicrop_kg.graph.global_analytics import classify_global_analytical_intent
+from wikicrop_kg.graph.global_analytics import (
+    classify_global_analytical_intent,
+    classify_saubenh_kind,
+)
 from wikicrop_kg.graph.graphrag_index import (
     _CASE_SENSITIVE_ABBREV_RE,
     GENERIC_SINGLE_WORD_ALIAS_NOISE,
@@ -167,7 +170,7 @@ _PREMISE_OPEN_TAX_Q_RE = re.compile(
 )
 _PREMISE_RANK_MAP = {"họ": "ho", "bộ": "bo", "chi": "chi", "loài": "loai"}
 _BVTV_LEGALITY_Q_RE = re.compile(
-    r"\b(?:hợp\s+lệ|được\s+phép|bị\s+cấm|cấm\s+(?:sử\s+dụng|dùng|lưu\s+hành)|rút\s+khỏi|loại\s+khỏi|lưu\s+hành"
+    r"\b(?:hợp\s+pháp|hợp\s+lệ|được\s+phép|bị\s+cấm|cấm\s+(?:sử\s+dụng|dùng|lưu\s+hành)|rút\s+khỏi|loại\s+khỏi|lưu\s+hành"
     r"|còn\s+(?:được\s+)?(?:dùng|bán|phép)"
     r"|có\s+(?:thể|nên|được)\s+(?:dùng|phun|xịt|rải|tưới|sử\s+dụng)"
     r"|(?:dùng|phun|xịt|rải|tưới|sử\s+dụng)\s+(?:được\s+không|được\s+k|dc\s+ko)"
@@ -231,7 +234,18 @@ def _format_pest_transmission_answer(
     if not unique_pests:
         return None
 
-    if len(unique_pests) >= 2:
+    is_open_wh = bool(
+        re.search(
+            r"\b(?:con\s+gì|loài\s+nào|sâu\s+nào|côn\s+trùng\s+nào|tác\s+nhân\s+nào|môi\s+giới\s+nào|do\s+gì|bởi\s+gì)\b",
+            qn,
+        )
+    )
+    all_diseases = all(
+        classify_saubenh_kind(str(p.get("ten") or "")) == "disease"
+        for p in unique_pests
+    )
+
+    if len(unique_pests) >= 2 and not is_open_wh and not all_diseases:
         a_ent, b_ent = unique_pests[0], unique_pests[1]
         a_key, a_name = str(a_ent["entity_key"]), str(a_ent.get("ten") or a_ent["entity_key"]).strip()
         b_key, b_name = str(b_ent["entity_key"]), str(b_ent.get("ten") or b_ent["entity_key"]).strip()
@@ -255,19 +269,24 @@ def _format_pest_transmission_answer(
             parts.append(f"{b_name} trong WikiCrop được ghi nhận là môi giới truyền các bệnh: {', '.join(b_diseases)}.")
         return " ".join(parts)
 
-    only = unique_pests[0]
-    ok, oname = str(only["entity_key"]), str(only.get("ten") or only["entity_key"]).strip()
-    o_vecs = [str(x) for x in (vectors_of.get(ok) or []) if x]
-    o_dis = [str(x) for x in (transmitted_by.get(ok) or []) if x]
-    o_causes = [str(x) for x in (causes_of.get(ok) or []) if x]
-    parts_one: list[str] = []
-    if o_vecs:
-        parts_one.append(f"Theo WikiCrop, {oname} được ghi nhận truyền bởi: {', '.join(o_vecs)}.")
-    if o_dis:
-        parts_one.append(f"Theo WikiCrop, {oname} được ghi nhận là môi giới truyền các bệnh: {', '.join(o_dis)}.")
-    if o_causes:
-        parts_one.append(f"Tác nhân gây {oname} được ghi nhận là: {', '.join(o_causes)}.")
-    return " ".join(parts_one) if parts_one else f"Trong WikiCrop hiện chưa ghi nhận thông tin môi giới truyền bệnh cho {oname}."
+    parts_all: list[str] = []
+    for item in unique_pests:
+        ik, iname = str(item["entity_key"]), str(item.get("ten") or item["entity_key"]).strip()
+        o_vecs = [str(x) for x in (vectors_of.get(ik) or []) if x]
+        o_dis = [str(x) for x in (transmitted_by.get(ik) or []) if x]
+        o_causes = [str(x) for x in (causes_of.get(ik) or []) if x]
+        if o_vecs:
+            parts_all.append(f"Theo WikiCrop, {iname} được ghi nhận truyền bởi: {', '.join(o_vecs)}.")
+        if o_dis:
+            parts_all.append(f"Theo WikiCrop, {iname} được ghi nhận là môi giới truyền các bệnh: {', '.join(o_dis)}.")
+        if o_causes:
+            parts_all.append(f"Tác nhân gây {iname} được ghi nhận là: {', '.join(o_causes)}.")
+        if not (o_vecs or o_dis or o_causes) and len(unique_pests) == 1:
+            parts_all.append(f"Trong WikiCrop hiện chưa ghi nhận thông tin môi giới truyền bệnh cho {iname}.")
+    if not parts_all:
+        names = ", ".join(str(p.get("ten") or p["entity_key"]).strip() for p in unique_pests)
+        return f"Trong WikiCrop hiện chưa ghi nhận thông tin môi giới truyền bệnh cho {names}."
+    return " ".join(parts_all)
 
 
 def _check_kg_taxonomy_premise_contradiction(
@@ -1065,7 +1084,17 @@ def create_app(
             mentioned_entities = mentioned_raw
 
         # Promote whole-corpus analytical queries (including group-scoped pest ranking like "sâu bệnh trên cây ăn quả")
-        non_group_entities = [e for e in mentioned_entities if str(e.get("label") or "") != "NhomCay"]
+        _generic_noise_ek = {"sanphamvattu:giong", "sanphamvattu:dat"}
+        _generic_noise_lbls = {"SanPhamVatTu", "BoPhanCay", "GiaiDoanSinhTruong", "TinhTrang"}
+        non_group_entities = [
+            e for e in mentioned_entities
+            if str(e.get("label") or "") != "NhomCay"
+            and str(e.get("entity_key") or "") not in _generic_noise_ek
+            and not (
+                str(e.get("label") or "") in _generic_noise_lbls
+                and norm_vi_key(str(e.get("ten") or "")) in GENERIC_SINGLE_WORD_ALIAS_NOISE
+            )
+        ]
         ga_pre = (
             classify_global_analytical_intent(effective_query)
             if (req.mode == "auto" and not non_group_entities)
@@ -1834,6 +1863,32 @@ def create_app(
             else:
                 relationships = direct_mat_rels[:16]
 
+        if (
+            ga_ctx is None
+            and is_relational_cross_q
+            and "gốc ghép" in qn
+            and focus_info["exact_groups"]
+            and hasattr(exp, "get_rootstock_relations_for_group_keys")
+        ):
+            grp_keys_rt = [
+                str(e.get("entity_key") or "")
+                for e in focus_info["exact_groups"]
+                if e.get("entity_key")
+            ]
+            grp_rt_rels = _call_with_neo4j_retry(
+                lambda: exp.get_rootstock_relations_for_group_keys(grp_keys_rt, limit=30)
+            )
+            if grp_rt_rels:
+                seen_rel_sig = {
+                    (str(r.get("src_key") or ""), str(r.get("rel_type") or ""), str(r.get("dst_key") or ""))
+                    for r in relationships
+                }
+                for gr in grp_rt_rels:
+                    sig_g = (str(gr.get("src_key") or ""), str(gr.get("rel_type") or ""), str(gr.get("dst_key") or ""))
+                    if sig_g not in seen_rel_sig:
+                        seen_rel_sig.add(sig_g)
+                        relationships.append(gr)
+
         crop_only_keys = [k for k in plant_keys if k.startswith(("crop:", "caytrong:"))]
         has_var_key = any(k.startswith(("variety:", "giongcay:")) for k in plant_keys)
         wanted_rec_traits = (
@@ -1961,6 +2016,14 @@ def create_app(
             if (safe_units and plant_keys and not is_comparison_q and len(primary_focus_keys) < 2 and not is_relational_cross_q and ga_ctx is None)
             else safe_units
         )
+        scoped_unit_keys = {
+            str(u.get("unit_id") or u.get("chunk_id") or id(u))
+            for u in scoped_units
+        }
+        rejected_units = [
+            u for u in safe_units
+            if str(u.get("unit_id") or u.get("chunk_id") or id(u)) not in scoped_unit_keys
+        ]
         formatted_web = format_web_answer(
             effective_query,
             answer_text,
@@ -1970,6 +2033,7 @@ def create_app(
             facts=safe_facts,
             relationships=relationships,
             text_units=scoped_units,
+            rejected_units=rejected_units,
             communities=communities,
             crop_groups=crop_groups,
             taxonomy=taxonomy_rows,
@@ -2448,16 +2512,55 @@ def create_app(
         final_answer_text = answer_text
         if non_banned_legality_lead and not query_banned:
             mat_surfs = [norm_vi_key(str(e.get("ten") or "")) for e in entities if str(e.get("entity_key") or "") in focus_mat_keys and str(e.get("ten") or "").strip()]
-            mat_facts_matched = [
-                format_fact_summary(f)
-                for f in safe_facts
-                if mat_surfs and any(ms in norm_vi_key(" ".join(str(x) for x in (f.get("materials") or [])) + " " + str(f.get("summary") or "")) for ms in mat_surfs)
+            q_crop_surfs_nb = {
+                norm_vi_key(str(e.get("ten") or ""))
+                for e in focus_info["exact_crops"]
+                if e.get("ten")
+            }
+            for ek_p in crop_only_keys:
+                for e_p in entities:
+                    if str(e_p.get("entity_key") or "") == ek_p and e_p.get("ten"):
+                        q_crop_surfs_nb.add(norm_vi_key(str(e_p.get("ten") or "")))
+            for e_m in mentioned_entities:
+                if str(e_m.get("label") or "") == "CayTrong" and e_m.get("ten"):
+                    q_crop_surfs_nb.add(norm_vi_key(str(e_m.get("ten") or "")))
+            mat_match_terms = [
+                mt for ms in mat_surfs for mt in ([ms, "vôi"] if "vôi" in ms else [ms])
             ]
+            mat_facts_all = [
+                f
+                for f in safe_facts
+                if mat_match_terms and any(
+                    re.search(rf"(?<!\w){re.escape(mt)}(?!\w)", norm_vi_key(" ".join(str(x) for x in (f.get("materials") or [])) + " " + str(f.get("summary") or "")))
+                    for mt in mat_match_terms
+                )
+            ]
+            if q_crop_surfs_nb:
+                mat_facts_crop = [
+                    f for f in mat_facts_all
+                    if any(
+                        re.search(rf"(?<!\w){re.escape(cs)}(?!\w)", norm_vi_key(str(f.get("subject_name") or "")))
+                        for cs in q_crop_surfs_nb if cs
+                    )
+                ]
+                mat_facts_matched_objs = mat_facts_crop
+                crop_specs_nb = [
+                    sp for sp in filtered_key_specs
+                    if any(
+                        re.search(rf"(?<!\w){re.escape(cs)}(?!\w)", norm_vi_key(str(sp.get("subject") or "")))
+                        for cs in q_crop_surfs_nb if cs
+                    )
+                ]
+                if crop_specs_nb:
+                    filtered_key_specs = crop_specs_nb
+            else:
+                mat_facts_matched_objs = mat_facts_all
+            mat_facts_matched = [format_fact_summary(f) for f in mat_facts_matched_objs]
             mat_facts_matched = [x for x in mat_facts_matched if x][:2]
             if mat_facts_matched:
                 final_summary = [non_banned_legality_lead, *mat_facts_matched]
-            elif non_banned_legality_lead not in " ".join(final_summary):
-                final_summary = [non_banned_legality_lead, *final_summary[:1]]
+            else:
+                final_summary = [non_banned_legality_lead]
             final_answer_text = " ".join(final_summary)
 
         # Xử lý câu hỏi môi giới truyền bệnh dựa trực tiếp trên TRUYEN_BOI / CO_NGUON_GOC_TU (tránh kéo hướng dẫn thuốc lạc đề)
@@ -2478,6 +2581,28 @@ def create_app(
                 final_answer_text = tx_ans
                 formatted_web["answer_points"] = [tx_ans]
                 banned_warns = []
+                tx_specs: list[dict[str, str]] = []
+                seen_tx_subj: set[str] = set()
+                vectors_of_tx = (tx_info or {}).get("vectors_of") or {}
+                transmitted_by_tx = (tx_info or {}).get("transmitted_by") or {}
+                causes_of_tx = (tx_info or {}).get("causes_of") or {}
+                for pe in pest_ents_tx:
+                    pk_t = str(pe.get("entity_key") or "")
+                    pn_t = str(pe.get("ten") or pk_t).strip()
+                    if not pk_t or pn_t in seen_tx_subj:
+                        continue
+                    seen_tx_subj.add(pn_t)
+                    vs_t = [str(x) for x in (vectors_of_tx.get(pk_t) or []) if x]
+                    ds_t = [str(x) for x in (transmitted_by_tx.get(pk_t) or []) if x]
+                    cs_t = [str(x) for x in (causes_of_tx.get(pk_t) or []) if x]
+                    if vs_t:
+                        tx_specs.append({"subject": pn_t, "label": "Môi giới truyền bệnh", "value": ", ".join(vs_t)})
+                    if ds_t:
+                        tx_specs.append({"subject": pn_t, "label": "Truyền các bệnh", "value": ", ".join(ds_t)})
+                    if cs_t:
+                        tx_specs.append({"subject": pn_t, "label": "Tác nhân gây bệnh", "value": ", ".join(cs_t)})
+                if tx_specs:
+                    filtered_key_specs = tx_specs
 
         # Cảnh báo hóa chất tẩy rửa gia dụng (W06)
         household_warn = ""
@@ -2612,6 +2737,10 @@ def create_app(
                 if not re.search(r"cảnh\s+báo\s+pháp\s+lý", str(pt or ""), re.IGNORECASE)
             ]
 
+        final_summary = [
+            str(p).strip() for p in final_summary
+            if str(p or "").strip() and re.search(r"[A-Za-zÀ-ỹĐđ0-9]", str(p))
+        ]
         return {
             "query": req.query,
             "normalized_query": effective_query,

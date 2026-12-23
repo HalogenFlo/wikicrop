@@ -12,12 +12,16 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from wikicrop_kg.core.json_utils import norm_vi_key
-from wikicrop_kg.verify.pesticide_safety_gate import format_banned_bvtv_warning
+from wikicrop_kg.verify.pesticide_safety_gate import (
+    detect_banned_bvtv_materials,
+    format_banned_bvtv_warning,
+)
 
 GlobalIntentKind = Literal[
     "pest_disease_ranking",
     "material_ranking",
     "taxonomy_ranking",
+    "crop_variety_ranking",
     "author_origin_ranking",
     "quantitative_extrema",
     "crop_groups_overview",
@@ -104,6 +108,13 @@ _TAXONOMY_RANK_RE = re.compile(
 )
 _AUTHOR_RANK_RE = re.compile(
     r"\b(?:tác\s+giả|(?:những\s+|các\s+)?(?:viện|đơn\s+vị|cơ\s+quan|tổ\s+chức|trung\s+tâm)(?:\s+[^\W\d_]+){0,4}\s+nào|ai\s+chọn\s+tạo|nhà\s+khoa\s+học)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_CROP_VARIETY_RANK_RE = re.compile(
+    r"(?:(?:cây(?:\s+trồng)?|loài(?:\s+cây)?)\s+nào(?:\s+có)?\s+nhiều\s+giống\s+nhất|"
+    r"nhiều\s+giống\s+nhất|"
+    r"xếp\s+hạng\s+(?:các\s+)?cây(?:\s+trồng)?\s+theo\s+số(?:\s+lượng)?\s+giống|"
+    r"cây(?:\s+trồng)?\s+(?:có\s+)?số(?:\s+lượng)?\s+giống\s+(?:lớn|nhiều)\s+nhất)",
     re.IGNORECASE | re.UNICODE,
 )
 _LOCATION_RANK_RE = re.compile(
@@ -257,6 +268,10 @@ def classify_global_analytical_intent(query: str) -> GlobalAnalyticalIntent:
         elif "loài nào" in qn:
             rank_filter = "loai"
         return GlobalAnalyticalIntent(kind="taxonomy_ranking", sub_filter=rank_filter)
+
+    # 4b) Cây trồng nào có nhiều giống nhất toàn kho
+    if _CROP_VARIETY_RANK_RE.search(qn) and not specific_hint and not _TAXONOMY_RANK_RE.search(qn) and not _AUTHOR_RANK_RE.search(qn):
+        return GlobalAnalyticalIntent(kind="crop_variety_ranking")
 
     # 5) Tác giả / đơn vị chọn tạo hoặc vùng/địa danh có nhiều giống nhất
     if _AUTHOR_RANK_RE.search(qn) and _GLOBAL_RANK_OR_LIST_RE.search(qn):
@@ -842,7 +857,6 @@ def execute_global_analytics_local(
                 continue
             sk = str(f.get("subject_key") or "")
             sname = str(f.get("subject_name") or "")
-            warn = format_banned_bvtv_warning(f)
             for m in f.get("materials") or []:
                 mname = str(m or "").strip()
                 if not mname:
@@ -870,8 +884,13 @@ def execute_global_analytics_local(
                     if ps and ps not in rec["pest_seen"]:
                         rec["pest_seen"].add(ps)
                         rec["pests"].append(ps)
-                if warn and not rec["warning"]:
-                    rec["warning"] = warn
+                if not rec["warning"]:
+                    self_banned = detect_banned_bvtv_materials([mname])
+                    if self_banned:
+                        rec["warning"] = format_banned_bvtv_warning({
+                            "regulatory_status": "banned_or_withdrawn_vn",
+                            "banned_materials": self_banned,
+                        })
                 for ev in f.get("evidence") or []:
                     if isinstance(ev, dict) and ev.get("unit_id") and len(rec["evidence"]) < 2:
                         rec["evidence"].append({
@@ -915,9 +934,12 @@ def execute_global_analytics_local(
         def _ancestor_of_rank(tk: str) -> str:
             cur = tk
             visited: set[str] = set()
-            while cur and cur not in visited and cur != "taxon:plantae":
+            while cur and cur not in visited and cur not in {"taxon:plantae", "phanloaisinhhoc:plantae"}:
                 visited.add(cur)
-                if cur.startswith(f"taxon:{target_rank}:"):
+                ent_cur = ent_by_key.get(cur) or {}
+                if ent_cur.get("is_plant") is False:
+                    return ""
+                if str(ent_cur.get("rank") or "") == target_rank or cur.startswith(f"taxon:{target_rank}:"):
                     return cur
                 cur = tax_parent.get(cur, "")
             return ""
@@ -980,6 +1002,64 @@ def execute_global_analytics_local(
             heading_plural=rank_vi,
             metric_label="Số cây / giống trực thuộc",
             rows=rows,
+            limit=limit,
+        )
+
+    if intent.kind == "crop_variety_ranking":
+        bao_gom_children: dict[str, set[str]] = {}
+        for r in rels:
+            if r.get("rel_type") == "BAO_GOM":
+                sk_b = str(r.get("src_key") or "")
+                dk_b = str(r.get("dst_key") or "")
+                if sk_b and dk_b:
+                    bao_gom_children.setdefault(sk_b, set()).add(dk_b)
+        crop_rows_cv: list[dict[str, Any]] = []
+        for ek_c, e_obj in ent_by_key.items():
+            if e_obj.get("source_quarantined"):
+                continue
+            is_crop = str(e_obj.get("label") or "") == "CayTrong" or ek_c.startswith(("crop:", "caytrong:"))
+            if not is_crop:
+                continue
+            seen_nodes: set[str] = {ek_c}
+            frontier: set[str] = {ek_c}
+            var_keys_found: set[str] = set()
+            for _ in range(3):
+                nxt: set[str] = set()
+                for node_k in frontier:
+                    for ch_k in bao_gom_children.get(node_k, ()):
+                        if ch_k in seen_nodes:
+                            continue
+                        seen_nodes.add(ch_k)
+                        ch_obj = ent_by_key.get(ch_k) or {}
+                        if ch_obj.get("source_quarantined"):
+                            continue
+                        if str(ch_obj.get("label") or "") == "GiongCay" or ch_k.startswith(("variety:", "giongcay:")):
+                            var_keys_found.add(ch_k)
+                        nxt.add(ch_k)
+                if not nxt:
+                    break
+                frontier = nxt
+            if not var_keys_found:
+                continue
+            samples_v = sorted(
+                str((ent_by_key.get(vk) or {}).get("ten") or vk)
+                for vk in var_keys_found
+            )[:5]
+            crop_rows_cv.append({
+                "entity_key": ek_c,
+                "label": "CayTrong",
+                "ten": str(e_obj.get("ten") or ek_c),
+                "count": len(var_keys_found),
+                "unit_label": "giống cây",
+                "samples": samples_v,
+                "evidence": [],
+            })
+        crop_rows_cv.sort(key=lambda x: (-x["count"], x["ten"]))
+        return _build_simple_ranking_response(
+            intent=intent,
+            heading_plural="cây trồng theo số lượng giống",
+            metric_label="Số giống trực thuộc",
+            rows=crop_rows_cv,
             limit=limit,
         )
 
@@ -1239,14 +1319,12 @@ def execute_global_analytics_neo4j(
                     WITH m,
                          collect(DISTINCT coalesce(subj.crop_key, subj.variety_key, subj.ten)) AS subjs,
                          collect(DISTINCT subj.ten)[..5] AS samples,
-                         collect(DISTINCT CASE WHEN gd.regulatory_status = 'banned_or_withdrawn_vn' THEN coalesce(gd.banned_materials, []) ELSE [] END) AS banned_lists,
                          collect(DISTINCT CASE WHEN u IS NOT NULL THEN {unit_id: u.unit_id, page_title: coalesce(doc.title, ''), quote: coalesce(ev.quote, '')} ELSE null END)[..2] AS evs
                     RETURN m.concept_key AS entity_key,
                            labels(m)[0] AS label,
                            m.ten AS ten,
                            size(subjs) AS cnt,
                            samples,
-                           banned_lists,
                            [x IN evs WHERE x IS NOT NULL] AS evidence
                     ORDER BY cnt DESC, ten ASC
                     LIMIT $lim
@@ -1255,12 +1333,17 @@ def execute_global_analytics_neo4j(
                 ).data()
                 out_rows = []
                 for r in rows:
-                    flat_banned = [b for sub in (r.get("banned_lists") or []) for b in (sub or []) if b]
-                    warn = f"⚠️ Cảnh báo: {', '.join(dict.fromkeys(flat_banned))} đã bị cấm hoặc rút khỏi danh mục tại Việt Nam." if flat_banned else ""
+                    m_ten = str(r.get("ten") or "")
+                    self_banned = detect_banned_bvtv_materials([m_ten]) if m_ten else []
+                    warn = (
+                        f"⚠️ Cảnh báo: {', '.join(self_banned)} đã bị cấm hoặc rút khỏi danh mục tại Việt Nam."
+                        if self_banned
+                        else ""
+                    )
                     out_rows.append({
                         "entity_key": str(r.get("entity_key") or ""),
                         "label": str(r.get("label") or "SanPhamVatTu"),
-                        "ten": str(r.get("ten") or ""),
+                        "ten": m_ten,
                         "count": int(r.get("cnt") or 0),
                         "unit_label": "đối tượng cây/giống",
                         "samples": list(r.get("samples") or []),
@@ -1280,14 +1363,20 @@ def execute_global_analytics_neo4j(
                 prefix = f"taxon:{target_rank}:"
                 rows = sess.run(
                     """
-                    MATCH (s:CayTrong)-[:THUOC_PHAN_LOAI]->(:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
-                    WHERE t.taxon_key STARTS WITH $prefix
-                    WITH t, collect(DISTINCT s.crop_key) AS crops, collect(DISTINCT s.ten)[..5] AS samples
+                    MATCH (s:CayTrong)-[r:THUOC_PHAN_LOAI]->(:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
+                    WHERE (coalesce(t.rank, '') = $rank OR coalesce(t.taxon_key, '') STARTS WITH $prefix)
+                      AND coalesce(t.is_plant, true) = true
+                    WITH t,
+                         collect(DISTINCT s.crop_key) AS crops,
+                         collect(DISTINCT s.ten)[..5] AS samples,
+                         collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(s.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..2] AS evs
                     RETURN t.taxon_key AS entity_key, 'PhanLoaiSinhHoc' AS label, t.ten AS ten,
-                           size(crops) AS cnt, samples
+                           size(crops) AS cnt, samples,
+                           [x IN evs WHERE x IS NOT NULL] AS evidence
                     ORDER BY cnt DESC, ten ASC
                     LIMIT $lim
                     """,
+                    rank=target_rank,
                     prefix=prefix,
                     lim=limit,
                 ).data()
@@ -1300,7 +1389,7 @@ def execute_global_analytics_neo4j(
                         "count": int(r.get("cnt") or 0),
                         "unit_label": "cây trồng",
                         "samples": list(r.get("samples") or []),
-                        "evidence": [],
+                        "evidence": list(r.get("evidence") or []),
                     }
                     for r in rows
                 ]
@@ -1308,6 +1397,41 @@ def execute_global_analytics_neo4j(
                     intent=intent,
                     heading_plural=rank_vi,
                     metric_label="Số cây trồng trực thuộc",
+                    rows=out_rows,
+                    limit=limit,
+                )
+
+            if intent.kind == "crop_variety_ranking":
+                rows = sess.run(
+                    """
+                    MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)
+                    WHERE coalesce(c.source_quarantined, false) = false
+                      AND coalesce(v.source_quarantined, false) = false
+                    WITH c, collect(DISTINCT coalesce(v.variety_key, v.key, v.ten)) AS vars,
+                         collect(DISTINCT v.ten)[..5] AS samples
+                    RETURN coalesce(c.crop_key, c.key, '') AS entity_key, 'CayTrong' AS label, c.ten AS ten,
+                           size(vars) AS cnt, samples
+                    ORDER BY cnt DESC, ten ASC
+                    LIMIT $lim
+                    """,
+                    lim=limit,
+                ).data()
+                out_rows = [
+                    {
+                        "entity_key": str(r.get("entity_key") or ""),
+                        "label": "CayTrong",
+                        "ten": str(r.get("ten") or ""),
+                        "count": int(r.get("cnt") or 0),
+                        "unit_label": "giống cây",
+                        "samples": list(r.get("samples") or []),
+                        "evidence": [],
+                    }
+                    for r in rows
+                ]
+                return _build_simple_ranking_response(
+                    intent=intent,
+                    heading_plural="cây trồng theo số lượng giống",
+                    metric_label="Số giống trực thuộc",
                     rows=out_rows,
                     limit=limit,
                 )

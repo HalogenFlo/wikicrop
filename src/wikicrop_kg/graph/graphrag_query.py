@@ -1951,10 +1951,10 @@ class WikiCropGraphRAG:
             if (
                 (resolved_mode == "global" or (
                     resolved_mode == "hybrid"
-                    and global_intent.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "author_origin_ranking", "quantitative_extrema"}
+                    and global_intent.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
                     and not _has_specific_plant_anchor(local_res.get("entities") or [])
                 ))
-                and global_intent.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "author_origin_ranking", "quantitative_extrema"}
+                and global_intent.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
             ):
                     global_analytics_out = execute_global_analytics_local(
                         self.local_index, global_intent, query, limit=max(10, min(top_k, 15))
@@ -2824,10 +2824,10 @@ class WikiCropGraphRAG:
             if (
                 (resolved_mode == "global" or (
                     resolved_mode == "hybrid"
-                    and global_intent_neo.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "author_origin_ranking", "quantitative_extrema"}
+                    and global_intent_neo.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
                     and not _has_specific_plant_anchor(entities)
                 ))
-                and global_intent_neo.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "author_origin_ranking", "quantitative_extrema"}
+                and global_intent_neo.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
             ):
                     global_analytics_neo = execute_global_analytics_neo4j(
                         self.neo4j_driver,

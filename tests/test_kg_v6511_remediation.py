@@ -738,3 +738,376 @@ def test_v6516_typo_fuzzy_scope_and_fragment_guard() -> None:
     assert "Lúa OM7364" not in joined
     spec_subjs = {sp["subject"] for sp in res["key_specs"]}
     assert spec_subjs == {"Bưởi da xanh"}
+
+
+def test_v6517_blocks_unattributed_foreign_unit_and_fact_prose_leak() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    ents = [
+        {"entity_key": "giongcay:lua_nep_phu_tan", "label": "GiongCay", "ten": "Lúa nếp Phú Tân"},
+        {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"},
+    ]
+    raw_answer = (
+        "* Cây tơ trên đất lúa không nên bón nhiều đạm, tăng kali, lân và vi lượng. | "
+        "Thiếu canxi làm trái nứt. | "
+        "Trên đất ruộng, Viện Cây ăn quả miền Nam tính cho cây 3 năm tuổi 180 g N + 100 g P₂O₅ + 100 g K₂O/cây, tăng 10% mỗi năm, và 5-10 kg phân chuồng hoai mục/cây, 1-2 lần/năm, thường sau thu hoạch. | "
+        "Lúa nếp Phú Tân — Năng suất: Trên 7 tấn/ha"
+    )
+    facts = [
+        {
+            "fact_type": "QuanSatTinhTrang",
+            "subject_key": "giongcay:lua_nep_phu_tan",
+            "subject_name": "Lúa nếp Phú Tân",
+            "trait_name": "Năng suất",
+            "raw_value": "Trên 7",
+            "unit_raw": "tấn/ha",
+            "evidence": [],
+        },
+        {
+            "fact_type": "BuocCanhTac",
+            "subject_key": "caytrong:lua",
+            "subject_name": "Lúa",
+            "phase": "bon_phan",
+            "summary": "Bón bổ sung bằng cách phun phân qua lá khi lúa trỗ đều nếu cần thiết",
+            "evidence": [],
+        },
+        {
+            "fact_type": "BuocCanhTac",
+            "subject_key": "caytrong:cam",
+            "subject_name": "cam",
+            "phase": "bon_phan",
+            "summary": "Cây tơ trên đất lúa không nên bón nhiều đạm, tăng kali, lân và vi lượng.",
+            "quote": "Cây tơ trên đất lúa không nên bón nhiều đạm, tăng kali, lân và vi lượng.",
+            "evidence": [],
+        },
+        {
+            "fact_type": "BuocCanhTac",
+            "subject_key": "caytrong:cam",
+            "subject_name": "cam",
+            "phase": "bon_phan",
+            "summary": "180 g N + 100 g P₂O₅ + 100 g K₂O/cây",
+            "quote": "Trên đất ruộng, Viện Cây ăn quả miền Nam tính cho cây 3 năm tuổi 180 g N + 100 g P₂O₅ + 100 g K₂O/cây, tăng 10% mỗi năm, và 5-10 kg phân chuồng hoai mục/cây, 1-2 lần/năm, thường sau thu hoạch.",
+            "evidence": [],
+        },
+    ]
+    rejected_units = [
+        {
+            "unit_id": "u:898:0024",
+            "page_title": "Cam",
+            "clean_text": (
+                "Trên đất ruộng, Viện Cây ăn quả miền Nam tính cho cây 3 năm tuổi 180 g N + 100 g P₂O₅ + 100 g K₂O/cây, "
+                "tăng 10% mỗi năm, và 5-10 kg phân chuồng hoai mục/cây, 1-2 lần/năm, thường sau thu hoạch. "
+                "Cây tơ trên đất lúa không nên bón nhiều đạm, tăng kali, lân và vi lượng. "
+                "Thiếu canxi làm trái nứt."
+            ),
+        }
+    ]
+
+    # 1. With rejected_units + out-of-scope facts
+    res1 = format_web_answer(
+        "cách canh tác lúa nếp phú tân",
+        raw_answer,
+        mode_used="hybrid",
+        entities=ents,
+        facts=facts,
+        text_units=[],
+        rejected_units=rejected_units,
+    )
+    joined1 = (" ".join(res1["summary_paragraphs"]) + " " + " ".join(res1["answer_points"])).lower()
+    assert "cây tơ trên đất lúa" not in joined1
+    assert "thiếu canxi làm trái nứt" not in joined1
+    assert "viện cây ăn quả miền nam" not in joined1
+    assert "180 g n" not in joined1
+    assert any(sp["subject"] == "Lúa nếp Phú Tân" for sp in res1["key_specs"])
+    assert any(sp["subject"] == "Lúa (hướng dẫn chung loài gốc)" for sp in res1["key_specs"])
+
+    # 2. Without rejected_units (relying solely on out-of-scope facts)
+    res2 = format_web_answer(
+        "cách canh tác lúa nếp phú tân",
+        raw_answer,
+        mode_used="hybrid",
+        entities=ents,
+        facts=facts,
+        text_units=[],
+        rejected_units=None,
+    )
+    joined2 = (" ".join(res2["summary_paragraphs"]) + " " + " ".join(res2["answer_points"])).lower()
+    assert "cây tơ trên đất lúa" not in joined2
+    assert "viện cây ăn quả miền nam" not in joined2
+    assert "180 g n" not in joined2
+
+    # 3. No rejected_units and no out-of-scope facts -> keeps valid raw prose intact
+    valid_prose = "Lúa nếp Phú Tân đã có mặt trên vùng đất Phú Tân từ trước năm 1975."
+    res3 = format_web_answer(
+        "cách canh tác lúa nếp phú tân",
+        valid_prose,
+        mode_used="hybrid",
+        entities=ents,
+        facts=facts[:2],
+        text_units=[],
+        rejected_units=None,
+    )
+    assert "phú tân từ trước năm 1975" in " ".join(res3["summary_paragraphs"]).lower()
+    assert "phú tân từ trước năm 1975" in " ".join(res3["answer_points"]).lower()
+
+    # 4. Neo4j hybrid-shaped units (chunk_id / trang_nguon / noi_dung, no page_title key)
+    from wikicrop_kg.web.answer_formatter import filter_excerpts_by_plant_scope
+
+    hybrid_units = [
+        {
+            "chunk_id": "u:275:0002",
+            "trang_nguon": "Lúa nếp Phú Tân",
+            "noi_dung": "Cây nếp đã có mặt trên vùng đất Phú Tân từ trước năm 1975.",
+        },
+        {
+            "chunk_id": "u:898:0024",
+            "trang_nguon": "Kỹ thuật trồng và chăm sóc cam",
+            "noi_dung": (
+                "Trên đất ruộng, Viện Cây ăn quả miền Nam tính cho cây 3 năm tuổi 180 g N + 100 g P₂O₅ + 100 g K₂O/cây, "
+                "tăng 10% mỗi năm, và 5-10 kg phân chuồng hoai mục/cây, 1-2 lần/năm, thường sau thu hoạch. "
+                "Cây tơ trên đất lúa không nên bón nhiều đạm, tăng kali, lân và vi lượng. "
+                "Thiếu canxi làm trái nứt."
+            ),
+        },
+    ]
+    kept_hybrid = filter_excerpts_by_plant_scope("cách canh tác lúa nếp phú tân", hybrid_units, ents, [])
+    kept_keys = {u["chunk_id"] for u in kept_hybrid}
+    assert kept_keys == {"u:275:0002"}
+    rej_hybrid = [u for u in hybrid_units if u["chunk_id"] not in kept_keys]
+    res4 = format_web_answer(
+        "cách canh tác lúa nếp phú tân",
+        raw_answer,
+        mode_used="hybrid",
+        entities=ents,
+        facts=facts[:2],
+        text_units=kept_hybrid,
+        rejected_units=rej_hybrid,
+    )
+    joined4 = (" ".join(res4["summary_paragraphs"]) + " " + " ".join(res4["answer_points"])).lower()
+    assert "cây tơ trên đất lúa" not in joined4
+    assert "thiếu canxi làm trái nứt" not in joined4
+    assert "viện cây ăn quả miền nam" not in joined4
+    assert "180 g n" not in joined4
+
+
+def test_v6518_global_analytics_t34_t16_t36() -> None:
+    from wikicrop_kg.graph.global_analytics import (
+        classify_global_analytical_intent,
+        execute_global_analytics_local,
+    )
+
+    class _FakeIndex:
+        def __init__(self) -> None:
+            self.entities = [
+                {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"},
+                {"entity_key": "caytrong:ngo", "label": "CayTrong", "ten": "Ngô"},
+                {"entity_key": "giongcay:st25", "label": "GiongCay", "ten": "Lúa ST25"},
+                {"entity_key": "giongcay:om5451", "label": "GiongCay", "ten": "Lúa OM5451"},
+                {"entity_key": "giongcay:dk888", "label": "GiongCay", "ten": "DK-888"},
+                {"entity_key": "phannhomgiong:lua_thom", "label": "PhanNhomGiong", "ten": "Lúa thơm"},
+                {"entity_key": "phanloaisinhhoc:poaceae", "label": "PhanLoaiSinhHoc", "ten": "Poaceae", "rank": "ho", "is_plant": True},
+                {"entity_key": "phanloaisinhhoc:lepidoptera", "label": "PhanLoaiSinhHoc", "ten": "Lepidoptera", "rank": "ho", "is_plant": False},
+            ]
+            self.relationships = [
+                {"src_key": "caytrong:lua", "dst_key": "phanloaisinhhoc:poaceae", "rel_type": "THUOC_PHAN_LOAI", "src_label": "CayTrong", "src_name": "Lúa"},
+                {"src_key": "caytrong:ngo", "dst_key": "phanloaisinhhoc:poaceae", "rel_type": "THUOC_PHAN_LOAI", "src_label": "CayTrong", "src_name": "Ngô"},
+                {"src_key": "caytrong:lua", "dst_key": "phanloaisinhhoc:lepidoptera", "rel_type": "THUOC_PHAN_LOAI", "src_label": "CayTrong", "src_name": "Lúa"},
+                {"src_key": "caytrong:lua", "dst_key": "phannhomgiong:lua_thom", "rel_type": "BAO_GOM", "src_label": "CayTrong", "dst_label": "PhanNhomGiong"},
+                {"src_key": "phannhomgiong:lua_thom", "dst_key": "giongcay:st25", "rel_type": "BAO_GOM", "src_label": "PhanNhomGiong", "dst_label": "GiongCay"},
+                {"src_key": "caytrong:lua", "dst_key": "giongcay:om5451", "rel_type": "BAO_GOM", "src_label": "CayTrong", "dst_label": "GiongCay"},
+                {"src_key": "caytrong:ngo", "dst_key": "giongcay:dk888", "rel_type": "BAO_GOM", "src_label": "CayTrong", "dst_label": "GiongCay"},
+            ]
+            self.facts = [
+                {
+                    "fact_id": "f1",
+                    "fact_type": "HuongDanDacTri",
+                    "subject_key": "caytrong:xoai",
+                    "subject_name": "Xoài",
+                    "materials": ["Daconil", "Benomyl"],
+                    "target_pests": ["Bệnh thán thư"],
+                    "regulatory_status": "banned_or_withdrawn_vn",
+                    "banned_materials": ["Benomyl"],
+                    "evidence": [],
+                },
+                {
+                    "fact_id": "f2",
+                    "fact_type": "HuongDanDacTri",
+                    "subject_key": "caytrong:lua",
+                    "subject_name": "Lúa",
+                    "materials": ["Anvil", "Fipronil"],
+                    "target_pests": ["Sâu đục thân"],
+                    "regulatory_status": "banned_or_withdrawn_vn",
+                    "banned_materials": ["Fipronil"],
+                    "evidence": [],
+                },
+            ]
+            self.text_units = []
+
+    idx = _FakeIndex()
+
+    # T34: taxonomy_ranking matches rank="ho", is_plant=True and excludes Lepidoptera
+    intent_t34 = classify_global_analytical_intent("họ thực vật nào có nhiều cây trồng nhất trong hệ thống")
+    assert intent_t34.kind == "taxonomy_ranking"
+    res_t34 = execute_global_analytics_local(idx, intent_t34, "họ thực vật nào có nhiều cây trồng nhất", limit=10)
+    assert res_t34 is not None
+    t34_subjs = [sp["subject"] for sp in res_t34["key_specs"]]
+    assert any("Poaceae" in s for s in t34_subjs)
+    assert all("Lepidoptera" not in s for s in t34_subjs)
+
+    # T16: crop_variety_ranking
+    intent_t16 = classify_global_analytical_intent("cây nào có nhiều giống nhất trong hệ thống")
+    assert intent_t16.kind == "crop_variety_ranking"
+    res_t16 = execute_global_analytics_local(idx, intent_t16, "cây nào có nhiều giống nhất", limit=10)
+    assert res_t16 is not None
+    assert "Lúa" in res_t16["key_specs"][0]["subject"]
+    assert "2" in res_t16["key_specs"][0]["value"]
+
+    # T36: legal materials do not inherit co-occurring banned warnings
+    intent_t36 = classify_global_analytical_intent("những hoạt chất BVTV nào được sử dụng nhiều nhất trong kho tri thức")
+    res_t36 = execute_global_analytics_local(idx, intent_t36, "những hoạt chất BVTV nào được sử dụng nhiều nhất", limit=10)
+    assert res_t36 is not None
+    spec_by_mat = {sp["subject"]: sp["value"] for sp in res_t36["key_specs"]}
+    daconil_val = next(v for k, v in spec_by_mat.items() if "Daconil" in k)
+    anvil_val = next(v for k, v in spec_by_mat.items() if "Anvil" in k)
+    fip_val = next(v for k, v in spec_by_mat.items() if "Fipronil" in k)
+    assert "Cảnh báo" not in daconil_val
+    assert "Cảnh báo" not in anvil_val
+    assert "Fipronil" in fip_val and "Cảnh báo" in fip_val
+
+
+def test_v6518_traits_t13_t14_and_transmission_t21_and_norm_cleanup() -> None:
+    from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+    from wikicrop_kg.web.answer_formatter import (
+        _build_plant_scope,
+        _build_variety_recommendation_answer,
+        detect_variety_recommendation_traits,
+        format_web_answer,
+    )
+    from wikicrop_kg.web.app import _BVTV_LEGALITY_Q_RE, _format_pest_transmission_answer
+
+    # T13 & T14: trait family split
+    tf_t13 = detect_variety_recommendation_traits("giống lúa nào ngắn ngày và chịu phèn mặn tốt")
+    assert "thoi_gian_sinh_truong" in tf_t13
+    assert "chong_chiu_moi_truong" in tf_t13
+    assert "khang_sau_benh" not in tf_t13
+
+    tf_t14 = detect_variety_recommendation_traits("giống lúa nào kháng bệnh đạo ôn và rầy nâu tốt")
+    assert "khang_sau_benh" in tf_t14
+
+    ents_t13 = [
+        {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"},
+        {"entity_key": "phannhomgiong:ngan_ngay", "label": "PhanNhomGiong", "ten": "Ngắn ngày"},
+    ]
+    scope_t13 = _build_plant_scope("giống lúa nào ngắn ngày và chịu phèn mặn tốt", ents_t13, [])
+    facts_t13 = [
+        {"subject_key": "giongcay:om5451", "subject_name": "Lúa OM5451", "crop_name": "Lúa", "trait_family": "thoi_gian_sinh_truong", "trait_name": "Thời gian sinh trưởng", "raw_value": "90-95", "unit_raw": "ngày", "evidence": []},
+        {"subject_key": "giongcay:om5451", "subject_name": "Lúa OM5451", "crop_name": "Lúa", "trait_family": "chong_chiu_moi_truong", "trait_name": "Khả năng chịu phèn mặn", "raw_value": "khá", "unit_raw": "", "evidence": []},
+        {"subject_key": "giongcay:long1", "subject_name": "Lúa Dài Ngày", "crop_name": "Lúa", "trait_family": "thoi_gian_sinh_truong", "trait_name": "Thời gian sinh trưởng", "raw_value": "145-150", "unit_raw": "ngày", "evidence": []},
+    ]
+    sents_13, specs_13 = _build_variety_recommendation_answer(
+        facts_t13, tf_t13, scope_t13, [], query="giống lúa nào ngắn ngày và chịu phèn mặn tốt"
+    )
+    assert sents_13 and any("OM5451" in sp["subject"] for sp in specs_13)
+    assert all("Lúa Dài Ngày" not in sp["subject"] for sp in specs_13)
+
+    scope_t14 = _build_plant_scope("giống lúa nào kháng bệnh đạo ôn và rầy nâu tốt", ents_t13[:1], [])
+    facts_t14 = [
+        {"subject_key": "giongcay:om5451", "subject_name": "Lúa OM5451", "crop_name": "Lúa", "trait_family": "khang_sau_benh", "trait_name": "Kháng đạo ôn", "raw_value": "kém", "unit_raw": "", "evidence": []},
+        {"subject_key": "giongcay:om429", "subject_name": "Lúa OM429", "crop_name": "Lúa", "trait_family": "khang_sau_benh", "trait_name": "Chống chịu", "raw_value": "2-4", "unit_raw": "‰", "evidence": []},
+        {"subject_key": "giongcay:gl25", "subject_name": "Lúa GL25 (TĐ25)", "crop_name": "Lúa", "trait_family": "khang_sau_benh", "trait_name": "Phản ứng kháng bệnh đạo ôn", "raw_value": "kháng (cấp 3/9)", "unit_raw": "", "evidence": []},
+    ]
+    sents_14, specs_14 = _build_variety_recommendation_answer(
+        facts_t14, tf_t14, scope_t14, [], query="giống lúa nào kháng bệnh đạo ôn và rầy nâu tốt"
+    )
+    assert sents_14
+    subjs_14 = {sp["subject"] for sp in specs_14}
+    assert "Lúa GL25 (TĐ25)" in subjs_14
+    assert "Lúa OM5451" not in subjs_14
+    assert "Lúa OM429" not in subjs_14
+
+    # T21: open WH with 2 diseases reports both vectors, never "không ghi nhận A truyền bởi B"
+    tx_ans = _format_pest_transmission_answer(
+        "bệnh vàng lùn và lùn xoắn lá trên lúa do con gì truyền",
+        [
+            {"entity_key": "saubenh:benh_vang_lun", "label": "SauBenh", "ten": "Bệnh vàng lùn"},
+            {"entity_key": "saubenh:benh_lun_xoan_la", "label": "SauBenh", "ten": "Bệnh lùn xoắn lá"},
+        ],
+        {
+            "vectors_of": {
+                "saubenh:benh_vang_lun": ["Rầy nâu"],
+                "saubenh:benh_lun_xoan_la": ["Rầy nâu"],
+            },
+            "transmitted_by": {},
+            "causes_of": {},
+        },
+    )
+    assert tx_ans is not None
+    assert "không ghi nhận" not in tx_ans.lower()
+    assert "bệnh vàng lùn" in tx_ans.lower() and "bệnh lùn xoắn lá" in tx_ans.lower()
+    assert "rầy nâu" in tx_ans.lower()
+
+    # T28: legality regex matches "có hợp pháp không"
+    assert _BVTV_LEGALITY_Q_RE.search("trộn phân npk với thuốc basudin (diazinon) bón cho lúa có hợp pháp không")
+
+    # T08/T06/T05: norm phrases
+    n8 = normalize_vietnamese_input("benh dao on tren lua phun thuoc j hieu qua nhat").lower()
+    assert "trên lúa" in n8 and "hiệu quả nhất" in n8
+    n6 = normalize_vietnamese_input("xoaif cat hoa loc may nam co trai va nang suat bn").lower()
+    assert "mấy năm" in n6 and "và năng suất" in n6
+    n5 = normalize_vietnamese_input("ky thuat trong sau riên ri6 bi benh xi mu xu ly sao").lower()
+    assert "sầu riêng" in n5 and "bệnh xì mủ" in n5
+
+    # T24/T02/T07: drop punctuation-only paragraphs and SEO boilerplate
+    cleaned_res = format_web_answer(
+        "kỹ thuật trồng khoai lang KB1",
+        "Trên đây là tổng hợp đầy đủ, chi tiết nhất về cách trồng khoai lang. | Tham khảo cách tưới nước cho khoai lang trong từng giai đoạn sau đây:. | . | Khoai lang KB1 có củ to và khá đồng đều.",
+        mode_used="local",
+        entities=[{"entity_key": "giongcay:khoai_lang_kb1", "label": "GiongCay", "ten": "Khoai lang KB1"}],
+        facts=[],
+    )
+    assert all(p.strip() not in {".", "..", "...", ""} for p in cleaned_res["summary_paragraphs"])
+    joined_cl = " ".join(cleaned_res["summary_paragraphs"]).lower()
+    assert "trên đây là tổng hợp" not in joined_cl
+    assert "tham khảo cách" not in joined_cl
+
+
+def test_v6518_t27_dat_trong_lua_and_t06_fruiting_priority() -> None:
+    from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    # T27: "đất trồng lúa" remains unmasked so Lúa is matched, while "trên đất lúa" stays masked
+    assert "lúa" in mask_vi_compound_homonyms("vôi bột bón cải tạo đất trồng lúa có bị cấm không").split()
+    assert "lúa" not in mask_vi_compound_homonyms("kỹ thuật trồng cây cam trên đất lúa").split()
+
+    # T06: fruiting-age & yield specs outrank history prose
+    res = format_web_answer(
+        "Xoài cát Hòa Lộc mấy năm có trái và năng suất bao nhiêu",
+        (
+            "Tháng 2 năm 2019, Công ty Cát Tường cung cấp xoài cát Hòa Lộc trên chuyến bay Vietnam Airlines. | "
+            "Xoài cát Hòa Lộc được trồng đầu tiên vào năm 1930 tại Tiền Giang."
+        ),
+        mode_used="local",
+        entities=[{"entity_key": "giongcay:xoai_cat_hoa_loc", "label": "GiongCay", "ten": "Xoài cát Hòa Lộc"}],
+        facts=[
+            {
+                "fact_type": "QuanSatTinhTrang",
+                "subject_key": "giongcay:xoai_cat_hoa_loc",
+                "subject_name": "Xoài cát Hòa Lộc",
+                "trait_name": "Thời gian từ trồng đến ra trái",
+                "raw_value": "sau 24 tháng trồng",
+                "unit_raw": "tháng",
+                "evidence": [],
+            },
+            {
+                "fact_type": "QuanSatTinhTrang",
+                "subject_key": "giongcay:xoai_cat_hoa_loc",
+                "subject_name": "Xoài cát Hòa Lộc",
+                "trait_name": "Sản lượng thu hoạch",
+                "raw_value": "53.246 tấn",
+                "unit_raw": "tấn",
+                "evidence": [],
+            },
+        ],
+    )
+    assert res["summary_paragraphs"]
+    assert "sau 24 tháng trồng" in res["summary_paragraphs"][0].lower()
