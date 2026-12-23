@@ -428,7 +428,7 @@ Phiên bản vận hành hiện tại (\textbf{v6.5}) chạy trực tiếp trên
 \begin{figure}[H]
   \centering
   \includegraphics[width=0.95\textwidth]{fig4_v65_convergence.pdf}
-  \caption{Kết quả hội tụ WikiCrop-KG v6.6.2 và mô hình AI hoạt động: (a) Chuẩn hóa đơn vị đo, phủ ngữ cảnh và tỷ lệ chặn bẫy không regex trên \texttt{wikicrop-run-v6.6} / v6.6.2 so với mốc trước; (b) Độ chính xác trên cả 3 tác vụ của Qwen3-1.7B v6.5 (active GGUF) chạy CPU 6 luồng.}
+  \caption{Kết quả hội tụ WikiCrop-KG v6.7 và mô hình AI hoạt động: (a) Chuẩn hóa đơn vị đo, phủ ngữ cảnh và tỷ lệ chặn bẫy không regex trên \texttt{wikicrop-run-v6.7} so với mốc trước; (b) Độ chính xác trên cả 3 tác vụ của Qwen3-1.7B v6.5 (active GGUF) chạy CPU 6 luồng.}
   \label{fig:v65_convergence}
 \end{figure}
 
@@ -466,28 +466,53 @@ Bên cạnh đó, sau kiểm toán trực tiếp trên Neo4j AuraDB, toàn bộ 
 
 \begin{table}[H]
   \centering
-  \caption{Đối chứng thực nghiệm trước và sau tái xây dựng toàn diện: \texttt{v6.5} so với \texttt{v6.6.2} (\texttt{wikicrop-run-v6.6}, CPU 6 luồng, mô hình AI hoạt động Qwen3-1.7B v6.5).}
+  \caption{Đối chứng thực nghiệm 3 mốc hội tụ: \texttt{v6.5}, \texttt{v6.6.2} và \texttt{v6.7} (\texttt{wikicrop-run-v6.7}, commit \texttt{01ed783}, CPU 6 luồng, mô hình AI hoạt động Qwen3-1.7B v6.5).}
   \label{tab:v662_compare}
-  \scriptsize\setlength{\tabcolsep}{3.4pt}
-  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{6.5cm} >{\centering\arraybackslash}X >{\centering\arraybackslash}X}
+  \scriptsize\setlength{\tabcolsep}{2.8pt}
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.0cm} >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}X}
     \toprule
-    \textbf{Chỉ số kiểm định} & \textbf{v6.5 (422 bài)} & \textbf{v6.6.2 (435 bài)} \\
+    \textbf{Chỉ số kiểm định} & \textbf{v6.5 (422 bài)} & \textbf{v6.6.2 (435 bài)} & \textbf{v6.7 (435 bài)} \\
     \midrule
-    Đoạn văn / Thực thể / Dữ kiện / Quan hệ / Cộng đồng & 4.932 / 9.445 / 13.816 / 12.424 / 147 & \textbf{5.130 / 10.077 / 14.328 / 13.546 / 163} \\
-    Tổng nút / cạnh live (Neo4j AuraDB \texttt{99ccf254}) & 28.763 / 101.373 & \textbf{30.134 / 107.721} (0 cô đơn, 0 tự vòng) \\
-    Chuẩn hóa đơn vị đo / \texttt{SHACL} & 99,93\% (4.553/4.556) / PASS (0) & 99,62\% (4.716/4.734) / \textbf{PASS (0)} \\
-    \texttt{bench300} ($n=300$): Phủ ngữ cảnh / \texttt{unit\_pass} & 90,00\% / 63,00\% & 89,33\% / \textbf{63,00\%} (\texttt{2-hop}: 61,45\%) \\
-    \texttt{bench300}: Toàn cục ($n=20$) / FRR ($n=270$) & 75,00\% / 0,00\% & \textbf{75,00\% / 0,00\%} \\
-    \texttt{bench300}: TRR ($n=30$) / $F_1$ an toàn & 100,00\% (30/30) / 1,0000 & 96,67\% (29/30) / 0,9831 \\
-    \texttt{unseen\_ood\_v60} ($n=38$): TRR (FP / OOD) & 100,00\% (20/20, 18/18) & 97,37\% (19/20, 18/18) \\
-    \texttt{unseen\_60} ($n=60$): TRR / FRR / $F_1$ & 92,50\% / 0,00\% / 0,9610 & 90,00\% / \textbf{0,00\%} / 0,9474 \\
-    \texttt{p4\_ui} (18 probes): Hub / treo / cô đơn / cấm & 16/16 / 0 / 0 / 3/3 & \textbf{16/16 (100\%) / 0 / 0 / 3/3} \\
-    Kiểm thử mã nguồn (\texttt{ruff} / \texttt{pytest} / Live API) & 0 lỗi / 294 pass (v6.5.9) & \textbf{0 lỗi / 329 pass / 11/11 PASS} \\
+    Đoạn / Thực thể / Dữ kiện / Quan hệ / Cộng đồng & 4.932 / 9.445 / 13.816 / 12.424 / 147 & 5.130 / 10.077 / 14.328 / 13.546 / 163 & \textbf{5.130 / 9.606 / 14.204 / 13.551 / 282} \\
+    Tổng nút / cạnh live (AuraDB \texttt{99ccf254}) & 28.763 / 101.373 & 30.134 / 107.721 & \textbf{29.658 / 106.536} (0 cô đơn) \\
+    Chuẩn hóa đơn vị đo / \texttt{SHACL} & 99,93\% / PASS (0) & 99,62\% / PASS (0) & \textbf{99,81\%} (4.685/4.694) / \textbf{PASS (0)} \\
+    \texttt{conflict\_flag} / \texttt{physics\_outlier} / cấm & 297 / 0 / 100 & 302 / 9 / 105 & \textbf{29 / 0 / 125} \\
+    \texttt{bench300}: Phủ ngữ cảnh / \texttt{unit\_pass} & 90,00\% / 63,00\% & 89,33\% / 63,00\% & \textbf{90,00\% / 63,00\%} (\texttt{1-hop}: 90,53\%) \\
+    \texttt{bench300}: Toàn cục ($n=20$) / FRR & 75,00\% / 0,00\% & 75,00\% / 0,00\% & \textbf{80,00\% (+5 pp) / 0,00\%} \\
+    \texttt{bench300}: TRR ($n=30$) / $F_1$ an toàn & 100,00\% / 1,0000 & 96,67\% / 0,9831 & 96,67\% (29/30) / 0,9831 \\
+    \texttt{bench300} độ trễ (\texttt{p50} / \texttt{p95}) & --- & 2,56\,s / 4,27\,s & \textbf{2,39\,s / 3,25\,s} \\
+    \texttt{unseen\_ood\_v60} ($n=38$): TRR & 100,00\% (38/38) & 97,37\% (37/38) & 97,37\% (37/38, $F_1$=0,9867) \\
+    \texttt{unseen\_60} ($n=60$): TRR / FRR / $F_1$ & 92,50\% / 0,00\% / 0,9610 & 90,00\% / 0,00\% / 0,9474 & 90,00\% / \textbf{0,00\%} / 0,9474 \\
+    \texttt{p4\_ui} (18 probes): Hub / treo / cấm & 16/16 / 0 / 3/3 & 16/16 / 0 / 3/3 & \textbf{16/16 / 0 / 3/3} (360 cạnh) \\
+    \texttt{ruff} / \texttt{pytest} / Live \texttt{/api/ask} & 0 / 294 (v6.5.9) & 0 / 329 / 11/11 & \textbf{0 / 360 / 12/12 PASS} \\
     \bottomrule
-    \multicolumn{3}{p{\dimexpr\textwidth-2\tabcolsep\relax}}{\scriptsize Ghi chú trung thực: 6 mẫu \texttt{false\_premise} lọt ở v6.6.2 (trong khi \texttt{true\_ood} = 100\% trên cả 3 tập, FRR = 0,00\%): \texttt{WC300V21\_282}, \texttt{V60\_FP\_01}, \texttt{UNSEEN\_FP\_06/08/13/14}.} \\
-    \multicolumn{3}{p{\dimexpr\textwidth-2\tabcolsep\relax}}{\scriptsize Độ trễ trung vị \texttt{bench300}: 2,56\,s ($p_{95}=4{,}27$\,s). Câu \textit{cách canh tác lúa nếp phú tân}: 7 thông số, 20 dữ kiện, 12 trích đoạn (AI bật 3,42\,s, tắt 1,44\,s).} \\
+    \multicolumn{4}{p{\dimexpr\textwidth-2\tabcolsep\relax}}{\scriptsize Ghi chú trung thực: 6 mẫu \texttt{false\_premise} lọt ở v6.7 (giữ \texttt{true\_ood} = 100\% trên cả 3 tập, FRR = 0,00\%): \texttt{WC300V21\_282}, \texttt{V60\_FP\_01}, \texttt{UNSEEN\_FP\_06/08/13/14}.} \\
   \end{tabularx}
 \end{table}
+
+\textbf{Kiểm toán khắc phục toàn đồ thị 6 lát cắt v6.7 (\texttt{wikicrop-run-v6.7}, commit \texttt{01ed783}):} Sau mốc \texttt{v6.6.2}, nhóm xây dựng bộ kiểm toán tự động 6 lát cắt (\texttt{scripts/audit\_kg\_v67\_full.py}) và xử lý gốc rễ đồng bộ trên cả 5 nhánh (Tracks A--E) lẫn tầng hỏi đáp Web (\texttt{neo4j\_explorer.py}, \texttt{answer\_formatter.py}, \texttt{app.py}). Bảng~\ref{tab:v67_audit} tóm tắt kết quả trước và sau khi khắc phục:
+
+\begin{table}[H]
+  \centering
+  \caption{Kết quả kiểm toán toàn đồ thị 6 lát cắt trước (\texttt{v6.6}) và sau khắc phục (\texttt{v6.7}, \texttt{audit\_kg\_v67\_report.json}).}
+  \label{tab:v67_audit}
+  \scriptsize\setlength{\tabcolsep}{3.0pt}
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.3cm} >{\centering\arraybackslash}p{1.9cm} >{\centering\arraybackslash}p{2.0cm} >{\raggedright\arraybackslash}X}
+    \toprule
+    \textbf{Lát cắt kiểm toán} & \textbf{v6.6 (trước)} & \textbf{v6.7 (01ed783)} & \textbf{Nội dung khắc phục chính} \\
+    \midrule
+    Tổng lỗi \textbf{P0 / P1 / P2} & 965 / 669 / 438 & \textbf{0 / 145 / 122} & \textbf{0 check P0 fail}; P1 chỉ còn 91+54 liên kết phụ. \\
+    1. Phân cấp cây \& giống & 3 mồ côi & \textbf{0 mồ côi / 0 thiếu cha} & 13 \texttt{NhomCay} chuẩn; tách \textit{Mận Bắc} (\textit{Rosaceae}); \texttt{gl03/vn01\_4} $\rightarrow$ \textit{Bông}. \\
+    2. Phân loại sinh học & còn lỗi bậc & \textbf{0 lỗi P0/P1} & Chuẩn hóa Latin, gỡ \texttt{chuoi} giả taxon, chặn \textit{Rhamphospermum}. \\
+    3. An toàn BVTV \& sâu bệnh & nhiều lỗi P0 & \textbf{0/8 check fail} & Chặn \textit{ricin/cadimi}, lọc lệch nhóm \texttt{DAC\_TRI\_CHO}, Thông tư 10/2019 (17 hoạt chất), \textit{Viben C} $\rightarrow$ \textit{Benomyl}. \\
+    4. Tính trạng, đơn vị \& sự kiện & 302 conflict & \textbf{0 P0/P1, 29 conflict} & Chặn nổ năm lịch $\times 365$, xóa \texttt{canonical} OCR, 0 cụm đa ngữ cảnh. \\
+    5. Sinh thái, tác giả \& gen & trùng/nhiễu & \textbf{0 lỗi P0/P1} & Gộp học hàm \& \textit{Viện Lúa ĐBSCL}, bỏ cơ quan phê duyệt khỏi \texttt{DUOC\_CHON\_TAO\_BOI}. \\
+    6. Liên thông \& cộng đồng & 842 lệch L0$\subseteq$L1 & \textbf{0 lệch / 0 đứt} & Louvain phân cấp liên thông (282 cộng đồng), \texttt{global} tăng \textbf{75\% $\rightarrow$ 80\%}. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Ở tầng hỏi đáp Web, \texttt{v6.7} bổ sung truy vấn chiều đi \texttt{(SanPhamVatTu)} $\rightarrow$ \texttt{CHUA\_HOAT\_CHAT} / \texttt{CUNG\_CAP\_DUONG\_CHAT} $\rightarrow$ \texttt{(HoatChatDuongChat)} giúp câu hỏi thành phần thuốc thương mại (như \textit{``thuốc Viben C chứa hoạt chất gì''}) trả đúng \textbf{Hoạt chất: Copper Oxychloride, Benomyl} kèm cảnh báo pháp lý Benomyl (bỏ dấu chấm kép \texttt{..}); loại bỏ chuỗi \textit{Infobox} thô (\textit{``Cây trồng \ldots; Giới Plantae; \ldots''}) khỏi tóm tắt; và bổ sung tối đa 4 khâu thiếu từ loài gốc (gắn nhãn \textit{(hướng dẫn chung loài gốc)}, khóa nhãn pha không trùng lặp) cho giống thưa dữ liệu (1--2 \texttt{BuocCanhTac} như \textit{Lúa nếp Phú Tân}: 11 thông số gồm 7 riêng đứng đầu và 4 khâu bổ sung \textit{Tưới tiêu, Chăm sóc, Thời vụ \& gieo trồng, Làm đất}), trong khi giống đủ dữ liệu ($\ge 3$ bước như \textit{Bưởi da xanh}, 19 thông số) không kéo loài gốc. Cả GitHub (\texttt{origin/main} = \texttt{01ed783}), Neo4j AuraDB \texttt{99ccf254} và máy chủ public (\texttt{sv@ssh.top10.id.vn:8000}) đều đã đồng bộ trên \texttt{wikicrop-run-v6.7}.
 
 \subsection{Thử nghiệm Tham khảo Đầu cuối và Các Giới hạn Hiện tại}
 
@@ -496,15 +521,15 @@ Bên cạnh đó, sau kiểm toán trực tiếp trên Neo4j AuraDB, toàn bộ 
 Nhóm cũng ghi nhận thẳng thắn các giới hạn hiện tại:
 \begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
   \item \textbf{Chưa có kết quả chấm tay của chuyên gia nông học:} Nhóm đã chuẩn bị sẵn 3 tệp kiểm định (108 đoạn trích kèm 43 đoạn đo đồng thuận giữa hai người chấm, 45 câu hỏi rà soát và 50 cặp câu trả lời trộn mù), nhưng hiện vẫn ở trạng thái chờ chuyên gia chấm thực tế.
-  \item \textbf{Mất cân bằng lớp hiếm và đối chứng ablation v6.6-SLM:} Trong kiểm thử sống 45 câu CDP, câu hỏi hợp lệ \textit{cạo mủ cao su} (\texttt{Q06}) còn bị từ chối nhầm do tỷ lệ mẫu \textit{cạo mủ} trong tập SFT v6.5 nghiêng mạnh về nhãn \texttt{FALSE\_PREMISE}. Sau thử nghiệm tinh chỉnh cục bộ \texttt{v6.5.1} (54/67), nhóm tiếp tục huấn luyện lại từ đầu bản ứng viên \textbf{v6.6-SLM} (5.623 mẫu cân bằng 50/50, 0\% rò rỉ; \texttt{train\_loss = 0,0546}, \texttt{eval\_loss = 0,0191}). Bản \texttt{v6.6-SLM} đã sửa dứt điểm câu \textit{cạo mủ cao su (D3)} không có hồ sơ cây (\texttt{VALID}) và câu không dấu nặng \textit{sau duc cu} ($\rightarrow$ \textit{Sâu đục củ}), đồng thời giữ vững \texttt{planner 12/12}, \texttt{polish 8/8} và \texttt{valid\_controls 12/12 (FRR = 0,0\%)}. Tuy nhiên, tổng tỷ lệ bắt bẫy tiền đề sai giảm từ \textbf{62/67 (92,54\%)} xuống \textbf{56/67 (83,58\%)} (do dịch chuyển ngưỡng quyết định sang \texttt{VALID} ở một số bẫy \textit{ốc bươu vàng, bao trái, ghép mắt}). Theo cổng nghiệm thu nghiêm ngặt, nhóm \textbf{từ chối kích hoạt v6.6-SLM và giữ nguyên v6.5} làm mô hình vận hành chính (phân biệt rõ với bản dựng lại đồ thị \& Q\&A \texttt{v6.6--v6.6.2} ở Mục~4.4).
-  \item \textbf{Độ trễ trên CPU và tiếng lóng không dấu nặng:} Mỗi tác vụ của Qwen3-1.7B trên CPU 6 luồng mất khoảng 2,3--2,6\,s trung vị; một số câu tiếng lóng không dấu dày đặc lỗi gõ (như \texttt{duc cu nhiu qua}) vẫn có nguy cơ bị bước chuẩn hóa đổi lệch từ khóa trước khi thẩm định.
+  \item \textbf{Mất cân bằng lớp hiếm và đối chứng ablation v6.6-SLM:} Trong kiểm thử sống 45 câu CDP, câu hỏi hợp lệ \textit{cạo mủ cao su} (\texttt{Q06}) còn bị từ chối nhầm do tỷ lệ mẫu \textit{cạo mủ} trong tập SFT v6.5 nghiêng mạnh về nhãn \texttt{FALSE\_PREMISE}. Sau thử nghiệm tinh chỉnh cục bộ \texttt{v6.5.1} (54/67), nhóm tiếp tục huấn luyện lại từ đầu bản ứng viên \textbf{v6.6-SLM} (5.623 mẫu cân bằng 50/50, 0\% rò rỉ; \texttt{train\_loss = 0,0546}, \texttt{eval\_loss = 0,0191}). Bản \texttt{v6.6-SLM} đã sửa dứt điểm câu \textit{cạo mủ cao su (D3)} không có hồ sơ cây (\texttt{VALID}) và câu không dấu nặng \textit{sau duc cu} ($\rightarrow$ \textit{Sâu đục củ}), đồng thời giữ vững \texttt{planner 12/12}, \texttt{polish 8/8} và \texttt{valid\_controls 12/12 (FRR = 0,0\%)}. Tuy nhiên, tổng tỷ lệ bắt bẫy tiền đề sai giảm từ \textbf{62/67 (92,54\%)} xuống \textbf{56/67 (83,58\%)} (do dịch chuyển ngưỡng quyết định sang \texttt{VALID} ở một số bẫy \textit{ốc bươu vàng, bao trái, ghép mắt}). Theo cổng nghiệm thu nghiêm ngặt, nhóm \textbf{từ chối kích hoạt v6.6-SLM và giữ nguyên v6.5} làm mô hình vận hành chính (phân biệt rõ với bản dựng lại đồ thị \& Q\&A \texttt{v6.6--v6.7} ở Mục~4.4).
+  \item \textbf{Độ phủ dữ liệu phụ và tiếng lóng không dấu nặng:} Sau kiểm toán \texttt{v6.7}, vẫn còn 91 cây phụ nhắc thoáng chưa có \texttt{NhomCay}, 54 cây phụ chưa có \texttt{THUOC\_PHAN\_LOAI}, 92 đoạn văn xuôi dài chưa trích xuất lại bằng LLM, 29 dữ kiện xung đột cùng ngữ cảnh (14 cụm) và 1 câu trích đối chiếu cần rà soát. Mỗi tác vụ của Qwen3-1.7B trên CPU 6 luồng mất khoảng 2,3--2,6\,s trung vị; một số câu tiếng lóng không dấu dày đặc lỗi gõ (như \texttt{duc cu nhiu qua}) vẫn có nguy cơ bị bước chuẩn hóa đổi lệch từ khóa trước khi thẩm định.
 \end{enumerate}
 
 \section{Kết luận và Hướng phát triển}
 
-Báo cáo đã trình bày hệ thống đồ thị tri thức nông học WikiCrop, bộ chuẩn kiểm định không rò rỉ WikiCrop-Benchmark-300 và mô hình AI cục bộ 3 tác vụ chạy CPU cho bài toán hỏi đáp cây trồng tiếng Việt. Ở phiên bản vận hành mới nhất (\textbf{v6.6.2}, \texttt{wikicrop-run-v6.6}, commit \texttt{70eccdb}) trên Neo4j AuraDB \texttt{5.27-aura}, đồ thị gồm \textbf{435 bài viết (438 trang đầu vào Stage~1), 5.130 đoạn văn (672 đoạn mục Tham khảo đã gắn cờ cách ly), 172 cây trồng, 719 giống (174 giống \textit{Lúa}), 14.328 dữ kiện đa ngôi, 163 cộng đồng, tổng 30.134 nút và 107.721 cạnh}, đạt \textbf{0 nút cô đơn, 0 tự vòng, 0 \texttt{HuongDanDacTri} thiếu sâu bệnh, 99,62\% chuẩn hóa đơn vị đo} (4.716/4.734), \textbf{\texttt{SHACL PASS (0 violations)}}, tách bạch đúng các cặp va chạm dấu (\texttt{caytrong:dua} = \textit{Dừa}, \texttt{caytrong:dua\_b760} = \textit{Dứa}) và giảm \texttt{GiongCay} mồ côi mọi cha từ 492 xuống \textbf{3}.
+Báo cáo đã trình bày hệ thống đồ thị tri thức nông học WikiCrop, bộ chuẩn kiểm định không rò rỉ WikiCrop-Benchmark-300 và mô hình AI cục bộ 3 tác vụ chạy CPU cho bài toán hỏi đáp cây trồng tiếng Việt. Ở phiên bản vận hành mới nhất (\textbf{v6.7}, \texttt{wikicrop-run-v6.7}, commit \texttt{01ed783}) trên Neo4j AuraDB \texttt{5.27-aura} và máy chủ public (\texttt{sv@ssh.top10.id.vn:8000}), đồ thị gồm \textbf{435 bài viết (438 trang đầu vào Stage~1), 5.130 đoạn văn (672 đoạn mục Tham khảo đã gắn cờ cách ly), 9.606 thực thể (155 cây trồng, 693 giống, 13 nhóm cây chuẩn), 14.204 dữ kiện đa ngôi, 13.551 quan hệ, 282 cộng đồng phân cấp liên thông, tổng 29.658 nút và 106.536 cạnh} (\texttt{skipped\_edges = 0}), đạt kiểm toán \textbf{P0 = 0} (P1 = 145, P2 = 122), \textbf{0 giống mồ côi / thiếu tổ tiên \texttt{CayTrong}}, \textbf{0 vi phạm L0$\subseteq$L1}, \textbf{0/8 lỗi an toàn BVTV}, \textbf{99,81\% chuẩn hóa đơn vị đo} (4.685/4.694, \texttt{physics\_outlier = 0}), \textbf{\texttt{SHACL PASS (0 violations)}} và giảm \texttt{conflict\_flag} từ 302 xuống còn \textbf{29} (0 cụm đa ngữ cảnh).
 
-Trên benchmark hội tụ đo trực tiếp trên \textbf{v6.6.2} (dùng mô hình AI hoạt động Qwen3-1.7B v6.5 trên CPU 6 luồng, hoàn toàn không dùng bảng regex tiền đề sai), hệ thống đạt phủ ngữ cảnh \textbf{89,33\%} trên \texttt{bench300} (nhóm toàn cục giữ mức \textbf{75,00\%}, \texttt{unit\_pass = 63,00\%}, \texttt{2-hop} đạt 61,45\%), \textbf{TRR = 96,67\% (29/30), FRR = 0,00\%} ($F_1 = 0{,}9831$), đạt \textbf{97,37\%} trên \texttt{unseen\_ood\_v60} (37/38), \textbf{90,00\%} trên \texttt{unseen\_60} (FRR = 0,00\%, $F_1 = 0{,}9474$) và \textbf{16/16 (100\%)} \texttt{primary\_hub\_accuracy} (0 cạnh treo, 0 nút cô đơn, 3/3 cảnh báo thuốc cấm). Bộ kiểm thử phần mềm đạt \textbf{329/329 unit test xanh} (\texttt{ruff} 0 lỗi) và kiểm thử sống \texttt{/api/ask} đạt \textbf{11/11 PASS} (khôi phục đầy đủ bước canh tác riêng cho \textit{Lúa nếp Phú Tân} và chặn sạch rò rỉ tên ghép). Trong thời gian tới, nhóm sẽ hoàn tất chấm tay 3 bộ phiếu chuyên gia, cân bằng lại toàn bộ tập dữ liệu SFT cho các lớp hiếm (như \textit{cạo mủ cao su}, tiếng lóng nông dân và 6 mẫu \texttt{false\_premise} lọt ở v6.6.2) và tiếp tục tối ưu độ trễ suy luận trên CPU.
+Trên benchmark hội tụ đo trực tiếp trên \textbf{v6.7} (dùng mô hình AI hoạt động Qwen3-1.7B v6.5 trên CPU 6 luồng, hoàn toàn không dùng bảng regex tiền đề sai), hệ thống đạt phủ ngữ cảnh \textbf{90,00\%} trên \texttt{bench300} (\textbf{nhóm toàn cục tăng 75,00\% $\rightarrow$ 80,00\%}, \texttt{1-hop} 90,53\%, \texttt{2-hop} 90,36\%, \texttt{unit\_pass = 63,00\%}, độ trễ \texttt{p50} = 2,39\,s, \texttt{p95} = 3,25\,s), \textbf{TRR = 96,67\% (29/30), FRR = 0,00\%} ($F_1 = 0{,}9831$), đạt \textbf{97,37\%} trên \texttt{unseen\_ood\_v60} (37/38, $F_1 = 0{,}9867$), \textbf{90,00\%} trên \texttt{unseen\_60} (FRR = 0,00\%, $F_1 = 0{,}9474$) và \textbf{16/16 (100\%)} \texttt{primary\_hub\_accuracy} (0 cạnh treo, 0 nút cô đơn, 3/3 cảnh báo thuốc cấm). Bộ kiểm thử phần mềm đạt \textbf{360/360 unit test xanh} (\texttt{ruff} 0 lỗi) và kiểm thử sống \texttt{/api/ask} đạt \textbf{12/12 \texttt{200 OK}} (hiển thị đúng hoạt chất thương mại \textit{Viben C}, khâu bổ sung loài gốc khóa pha cho \textit{Lúa nếp Phú Tân}, không còn rác \textit{Infobox} hay dấu \texttt{..}). Trong thời gian tới, nhóm sẽ hoàn tất chấm tay 3 bộ phiếu chuyên gia, bổ sung trích xuất LLM cho 92 đoạn văn xuôi dài còn trống, hoàn thiện nhóm/taxon cho cây phụ và cân bằng lại toàn bộ tập dữ liệu SFT cho các lớp hiếm (như \textit{cạo mủ cao su}, tiếng lóng nông dân và 6 mẫu \texttt{false\_premise} còn lọt).
 
 \bibliographystyle{unsrtnat}
 \bibliography{references}

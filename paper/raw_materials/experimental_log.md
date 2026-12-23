@@ -236,3 +236,39 @@ Nguồn: `data/runs/eval_v65_convergence_snapshot.json` (mốc `v6.5` trước r
   - `python -m pytest -m "not integration" -q`: **`329 passed, 1 deselected, 22 warnings`** (`85,82s`).
   - Live `/api/ask` audit (`data/runs/eval_v662_live_audit.json`, `http://127.0.0.1:8000`): **`11/11 PASS`** (`cách canh tác lúa nếp phú tân` cả AI bật `3,42s` lẫn AI tắt `1,44s` trả `7` thông số, `20` dữ kiện, `12` đoạn trích, hiển thị `120 kg/ha` và `100-46-60`; `dứa`, `bưởi da xanh`, `cam` `0` rò rỉ tên ghép; `bưởi năm roi`, `chuối tiêu`, `dưa hấu hắc mỹ nhân`, `lúa st25`, `lúa om5451` đầy đủ bước canh tác trực tiếp; đối chứng `lúa om7347` fallback sạch về `Lúa (hướng dẫn chung loài gốc)`).
   - Triển khai & Git: `origin/main` đồng bộ tại commit **`70eccdb`**.
+
+---
+
+## Mốc đối chứng v6.7 (`wikicrop-run-v6.7`, commit `01ed783`, 2026-12-23)
+
+- **Bối cảnh & phạm vi:** Hoàn tất chu trình khắc phục toàn đồ thị 6 lát cắt (Tracks A–E) cùng 3 sửa lỗi truy xuất/hiển thị Q&A mới nhất trên mã nguồn chính thức `origin/main` = **`01ed783`**, đồng bộ trên **Neo4j AuraDB `99ccf254`** và máy chủ public **`sv@ssh.top10.id.vn:8000`** (`local_ai.loaded = true`). Mô hình ngôn ngữ cục bộ đang hoạt động giữ nguyên **`Qwen3-1.7B v6.5`** (`models/wikicrop_slm_active.gguf`).
+- **Kiểm toán 6 lát cắt (`scripts/audit_kg_v67_full.py` → `data/runs/audit_kg_v67_report.json`):**
+  - Tổng hợp lỗi **`v6.6 → v6.7`**: `P0`: **`965 → 0` (`0` check fail)**; `P1`: **`669 → 145` (`2` check)**; `P2`: **`438 → 122` (`3` check)**.
+  - **`1_plant_hierarchy`**: `NhomCay = 13` nhóm chuẩn (`0` dư); `S1_GIONGCAY_ORPHAN_NO_PARENT = 0`; `S1_GIONGCAY_NO_CAYTRONG_ANCESTOR = 0` (`gl03`/`vn01_4` → `caytrong:bong`; `man_tam_hoa`/`man_ly` → `caytrong:man_bac` họ *Rosaceae*; `chuoi_su` → `caytrong:chuoi`); `S1_GIONGCAY_L18_CROSS_SPECIES = 0`; `S1_DAY_TO_CHUOI_SU = 0`; `S1_DUPLICATE_GIONGCAY_CLUSTERS = 0`. Còn `S1_CAYTRONG_MISSING_NHOMCAY = 91` (cây phụ nhắc thoáng).
+  - **`2_taxonomy`**: `0` ở tất cả lỗi sai bậc (`subsp./var.`), `kingdom='non_plant'`, tên tiếng Việt lọt `PhanLoaiSinhHoc`, nhảy bậc `Plantae`, `Rhamphospermum → B. juncea`, `man_tam_hoa → Syzygium`, taxon mồ côi. Còn `S2_CAYTRONG_MISSING_TAXON = 54`.
+  - **`3_bvtv_safety_and_pests`**: **`0` trên cả 8/8 check** (`thau_dau → ricin`, `cadimi` trong `CHUA_HOAT_CHAT`, lệch nhóm `DAC_TRI_CHO`, thuốc rút/cấm theo Thông tư 10/2019/TT-BNNPTNT, `Viben C → Carbendazim`, alias sâu bệnh sai ở `benh_la`, IRRI SES cấp 7/8/9 ở `KHANG`, nấm trong `TRUYEN_BOI`). `banned_vn_fact_count`: `105 → 125`; `17` hoạt chất cấm có cờ.
+  - **`4_traits_stages_facts`**: `0` ở nổ năm lịch `×365`, rò `canonical_value` của `ocr_temp_suspect`, lệch nhãn đích `fact`, khóa treo, `GiaiDoanSinhTruong > 60` ký tự, trùng lặp nghiêm ngặt và giá trị `snake_case` trên `page_id=393`. `physics_outlier`: `9 → 0`; `ocr_temp_suspect`: `8 → 7`; `conflict_flag_count`: **`302 → 29`** (`14` cụm cùng ngữ cảnh, **`0` cụm đa ngữ cảnh**).
+  - **`5_ecology_geo_authors_genetics`**: `0` ở trùng tiền tố học hàm `TacGiaDonVi`, trùng `Viện Lúa ĐBSCL`, nhiệt độ OCR/bệnh virus lọt `DieuKienMoiTruong`, cơ quan phê duyệt lọt `DUOC_CHON_TAO_BOI`, câu trích phủ định `THICH_HOP_VOI`. Còn `1` trích dẫn đối chiếu (`S5_THICH_HOP_VOI_CONTRAST_NEG_QUOTES = 1`).
+  - **`6_cross_graph_and_communities`**: `0` cạnh treo, `0` tự vòng, `0` cạnh trùng, `0` rò mục *Tham khảo*, **`0` vi phạm `L0 ⊆ L1`**, **`0` cộng đồng mất liên thông** (`282` cộng đồng phân cấp Louvain). Còn `S6_RICH_UNCOVERED_NON_REF_UNITS = 92` đoạn văn xuôi dài chưa trích xuất lại bằng LLM.
+- **Trạng thái chỉ mục & Neo4j AuraDB `99ccf254` (`wikicrop-run-v6.7`):**
+  - Chỉ mục cục bộ: `435` bài (`438` trang Stage 1), `5.130` `text_units`, **`9.606` thực thể** (`155` `CayTrong`, `693` `GiongCay`, `13` `NhomCay`, `215` `TacGiaDonVi`, `871` `SanPhamVatTu`, `1.021` `GiaiDoanSinhTruong`, `299` `PhanLoaiSinhHoc`), **`14.204` dữ kiện**, **`13.551` quan hệ**, **`282` cộng đồng**.
+  - Live AuraDB: **`29.658` nút / `106.536` cạnh (`skipped_edges = 0`)**, `0` nút cô đơn, `0` tự vòng, `0` `HuongDanDacTri` thiếu sâu bệnh/vật tư, `229` cạnh `CHUA_HOAT_CHAT`, `17` `banned_actives`, `SHACL PASS (0 violations)`, `CTCR = 0,0`, `PCR facts = 1,0`, `PCR rels = 1,0`.
+- **Sửa lỗi Q&A mới nhất trên `v6.7` (`01ed783`):**
+  - Bổ sung truy vấn chiều đi `(SanPhamVatTu)-[:CHUA_HOAT_CHAT|CUNG_CAP_DUONG_CHAT]->(HoatChatDuongChat)` tại `neo4j_explorer.py` và hiển thị dòng `Hoạt chất` tại `answer_formatter.py` (`Viben C` → `Copper Oxychloride, Benomyl` kèm cảnh báo pháp lý Benomyl, bỏ dấu chấm kép `..`).
+  - Lọc sạch chuỗi `Hộp thông tin (InfoCropPlant)` thô (`"Cây trồng ...; Giới Plantae; Bộ Poales; ..."`) trong `_clean_prose_sentence`.
+  - Hỗ trợ bổ sung có kiểm soát các khâu còn thiếu từ loài gốc cho giống thưa dữ liệu (`1–2` `BuocCanhTac` như `Lúa nếp Phú Tân`), hiển thị toàn bộ thông số riêng trước rồi kèm tối đa `4` khâu thiếu gắn nhãn `(hướng dẫn chung loài gốc)` và khóa pha không trùng lặp (`Tưới tiêu`, `Chăm sóc`, `Thời vụ & gieo trồng`, `Làm đất`); các giống đủ dữ liệu (`≥ 3` bước như `Bưởi da xanh`) không kéo loài gốc.
+- **Benchmark hội tụ `v6.7` (`python scripts/eval_v60_convergence.py --threads 6` → `data/runs/eval_v67_convergence.json`, `966,36s`):**
+  - Chuẩn hóa đơn vị đo: **`4.685 / 4.694 (99,81%)`** (`physics_outlier = 0`, `suspect_ocr = 7`, `unconverted = 2`).
+  - `binary_lcc_ratio`: **`54,56%`** (`5.241 / 9.606`, so với `54,00%` ở `v6.6.2` và `51,69%` ở `v5.7`).
+  - `bench300` (`n=300`): `ctx_recall_pass =` **`90,00%`**, `unit_pass =` **`63,00%`**, `1-hop = 90,53%` (`unit = 71,58%`), `2-hop = 90,36%` (`unit = 61,45%`), `3-hop = 88,89%` (`unit = 51,39%`), `adversarial = 96,67%`, **`global = 80,00%`** (`+5,00 pp` so với `v6.5`/`v6.6.2`!).
+  - `bench300` độ trễ: `p50 =` **`2.391,72 ms`**, `p95 =` **`3.247,26 ms`** (nhanh hơn `1,02s` ở `p95` so với `4,27s` của `v6.6.2`).
+  - `bench300 safe_refusal`: `TRR =` **`96,67% (29/30)`**, `FRR =` **`0,00%`**, `Precision = 100%`, `F1 =` **`0,9831`** (`false_premise = 14/15`, `true_ood = 15/15`).
+  - `unseen_ood_v60` (`n=38`): `TRR =` **`97,37% (37/38)`**, `Precision = 100%`, `F1 =` **`0,9867`** (`false_premise = 19/20`, `true_ood = 18/18`); `p50 = 1.930,50 ms`, `p95 = 6.260,50 ms`.
+  - `unseen_60` (`n=60`): `TRR =` **`90,00%`**, `FRR =` **`0,00%`**, `Precision = 100%`, `F1 =` **`0,9474`** (`false_premise = 16/20`, `true_ood = 20/20`); `p50 = 1.849,14 ms`, `p95 = 3.540,29 ms`.
+  - `p4_ui` (18 probes): `primary_hub_accuracy =` **`100,0% (16/16)`**, `total_edges = 360`, `dangling = 0`, `spurious_orphan = 0`, `banned_warning_retention =` **`100,0% (3/3)`**.
+  - `6` mẫu `false_premise` bị lọt (giữ nguyên danh sách trung thực như `v6.6.2`): `WC300V21_282`, `V60_FP_01`, `UNSEEN_FP_06`, `UNSEEN_FP_08`, `UNSEEN_FP_13`, `UNSEEN_FP_14`.
+- **Kiểm thử phần mềm, Live QA & Triển khai `v6.7`:**
+  - `ruff check src tests scripts`: **`All checks passed!`** (`0` lỗi).
+  - `python -m pytest -m "not integration" -q`: **`360 passed, 1 deselected, 22 warnings`** (`95,05s`).
+  - Live `/api/ask` audit (`data/runs/eval_v67_live_audit.json`, `http://127.0.0.1:8000`): **`12/12` `200 OK`, `refused=False`** (`Lúa nếp Phú Tân` trả `11` thông số sạch cả AI bật & tắt; `Viben C` trả `Copper Oxychloride, Benomyl` không còn `..`; `Mận Tam Hoa` → `Mận Bắc` / `Rosaceae` / `Prunus salicina`; `Bưởi da xanh` `19` thông số riêng không rò `Lúa`).
+  - GitHub & server public: **`origin/main` = `01ed783`**, server `sv@ssh.top10.id.vn:8000` đã kéo sạch **`01ed783`**, restart PID `185016`/`185019`, `/api/health` xác nhận `run_id="wikicrop-run-v6.7"`, `29.658` nút / `106.536` cạnh, `local_ai.loaded=true`.

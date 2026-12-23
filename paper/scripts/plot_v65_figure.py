@@ -1,4 +1,4 @@
-"""Generate paper/figures/fig4_v65_convergence.pdf/.png from verified v6.6.2 + v6.5 JSON outputs."""
+"""Generate paper/figures/fig4_v65_convergence.pdf/.png from verified v6.7 + v6.5 JSON outputs."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 ROOT = Path(r"c:\Users\Admin\Desktop\wikicrop")
-CONV_PATH = ROOT / "data/runs/eval_v662_convergence.json"
+CONV_PATH = ROOT / "data/runs/eval_v67_convergence.json"
+if not CONV_PATH.is_file():
+    CONV_PATH = ROOT / "data/runs/eval_v662_convergence.json"
 if not CONV_PATH.is_file():
     CONV_PATH = ROOT / "data/runs/eval_v60_convergence.json"
 CONV = json.loads(CONV_PATH.read_text(encoding="utf-8"))
@@ -31,7 +33,7 @@ p2_ood = CONV["pillar_2_retrieval_and_ood"]["v6_0_unseen_ood_v60"]
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.6, 4.55), gridspec_kw={"width_ratios": [1.08, 1.05]})
 fig.patch.set_facecolor("#FFFFFF")
 
-# Panel (a): Retrieval & KG Quality v5.7/v6.4 -> v6.6.2
+# Panel (a): Retrieval & KG Quality v5.7/v6.4 -> v6.7
 labels_a = [
     "Chuẩn hóa\nđơn vị",
     "Phủ ngữ cảnh\nBench300",
@@ -59,13 +61,13 @@ x_a = np.arange(len(labels_a))
 w = 0.36
 b_prev = ax1.bar(x_a[:4] - w / 2 - 0.015, v_ref, width=w, color="#94A3B8", label="Mốc trước (v5.7 / v6.4)", zorder=3)
 curr_x = np.concatenate([x_a[:4] + w / 2 + 0.015, x_a[4:]])
-b_curr = ax1.bar(curr_x, v_curr, width=w, color="#0F6B58", label="WikiCrop-KG v6.6.2 (không regex)", zorder=3)
+b_curr = ax1.bar(curr_x, v_curr, width=w, color="#0F6B58", label="WikiCrop-KG v6.7 (không regex)", zorder=3)
 
 ax1.set_ylim(0, 118)
 ax1.set_xticks(x_a)
 ax1.set_xticklabels(labels_a, fontsize=7.6, color="#0F172A")
 ax1.set_ylabel("Tỷ lệ (%)", fontsize=9.2, fontweight="bold", color="#1E293B")
-ax1.set_title("(a) Chất lượng KG, Truy xuất & Chặn bẫy (v6.6.2)", fontsize=9.8, fontweight="bold", pad=24, color="#0F172A")
+ax1.set_title("(a) Chất lượng KG, Truy xuất & Chặn bẫy (v6.7)", fontsize=9.8, fontweight="bold", pad=24, color="#0F172A")
 ax1.grid(axis="y", linestyle="--", alpha=0.45, color="#CBD5E1", zorder=0)
 ax1.spines["top"].set_visible(False)
 ax1.spines["right"].set_visible(False)
