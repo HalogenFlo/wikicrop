@@ -353,7 +353,7 @@ def _get_parent_crops_for_variety(index: Any, var_key: str) -> list[str]:
     for r in (getattr(index, "rels_by_key", None) or {}).get(var_key, []):
         if r.get("rel_type") == "BAO_GOM" and str(r.get("dst_key") or "") == var_key:
             sk = str(r.get("src_key") or "")
-            if sk.startswith("crop:") and sk not in seen:
+            if sk.startswith(("crop:", "caytrong:")) and sk not in seen:
                 seen.add(sk)
                 parents.append(sk)
     return parents
@@ -550,7 +550,7 @@ def _expand_local_bridge_context(
             "giống nào khác", "cây nào khác", "cây trồng nào", "thay thế", "tương đương",
         )
     )
-    is_single_plant_anchor = len(anchor_keys) == 1 and anchor_keys[0].startswith(("crop:", "variety:"))
+    is_single_plant_anchor = len(anchor_keys) == 1 and anchor_keys[0].startswith(("crop:", "variety:", "caytrong:", "giongcay:"))
 
     # Theo dõi tập hợp anchor vươn tới từng nút cầu nối trong 1-2 hop
     reach_anchors: dict[str, set[str]] = {}
@@ -576,7 +576,7 @@ def _expand_local_bridge_context(
                 min_depth[dst] = depth
 
         # Khám phá cây cha (CayTrong) của variety:* từ cả _parent_crops_by_variety lẫn cạnh BAO_GOM
-        if ak.startswith("variety:"):
+        if ak.startswith(("variety:", "giongcay:")):
             for pck in _get_parent_crops_for_variety(index, ak):
                 if pck and pck not in anchor_key_set:
                     parent_crops_of_anchors.add(pck)
@@ -595,7 +595,7 @@ def _expand_local_bridge_context(
             nb = dk if sk == ak else sk
             if not nb or nb == "taxon:plantae" or nb == ak:
                 continue
-            if ak.startswith("crop:") and nb.startswith("variety:") and not ask_list_varieties and not has_non_crop_anchor:
+            if ak.startswith(("crop:", "caytrong:")) and nb.startswith(("variety:", "giongcay:")) and not ask_list_varieties and not has_non_crop_anchor:
                 continue
             if rt in {"LUAN_CANH_VOI", "XEN_CANH_VOI"}:
                 direct_luan_canh_nodes.add(nb)
@@ -618,7 +618,7 @@ def _expand_local_bridge_context(
                     if isinstance(ev, dict) and ev.get("unit_id"):
                         bridge_unit_ids.add(str(ev["unit_id"]))
 
-        if ak.startswith(("crop:", "variety:")) and ask_mat_or_pest:
+        if ak.startswith(("crop:", "variety:", "caytrong:", "giongcay:")) and ask_mat_or_pest:
             for f in _filter_quarantined_facts(index.facts_by_subject.get(ak, [])):
                 if f.get("ocr_temp_suspect") or (f.get("fact_type") == "HuongDanDacTri" and f.get("generic_untargeted")):
                     continue
@@ -652,7 +652,7 @@ def _expand_local_bridge_context(
                 if not nb2 or nb2 == "taxon:plantae" or nb2 == mid or nb2 == ak:
                     continue
                 # Không bung ngược từ cây gốc sang hàng loạt giống anh em nếu không hỏi danh sách giống
-                if mid.startswith("crop:") and rt2 == "BAO_GOM" and nb2.startswith("variety:") and not ask_list_varieties:
+                if mid.startswith(("crop:", "caytrong:")) and rt2 == "BAO_GOM" and nb2.startswith(("variety:", "giongcay:")) and not ask_list_varieties:
                     continue
                 if is_super_hub and len(anchors) < 2:
                     continue
@@ -677,12 +677,12 @@ def _expand_local_bridge_context(
         blabel = str(bent.get("label") or "")
         if blabel in _GENERIC_ANCHOR_LABELS:
             continue
-        if (is_single_plant_anchor or ask_parent_crop_or_guide or ask_tax_or_sci) and bk.startswith(("crop:", "variety:")):
+        if (is_single_plant_anchor or ask_parent_crop_or_guide or ask_tax_or_sci) and bk.startswith(("crop:", "variety:", "caytrong:", "giongcay:")):
             is_parent_of_anchor = bk in parent_crops_of_anchors or bk in forced_parent_crops
             is_luan_canh_bridge = bk in direct_luan_canh_nodes and ("luân canh" in q_norm or "xen canh" in q_norm)
             is_child_variety_listed = (
                 ask_list_varieties
-                and bk.startswith("variety:")
+                and bk.startswith(("variety:", "giongcay:"))
                 and any(ak in _get_parent_crops_for_variety(index, bk) for ak in anchor_keys)
             )
             is_multi_anchor_bridge = len(anchors) >= 2 and len(rak) >= 2 and not ask_parent_crop_or_guide
@@ -745,13 +745,13 @@ def _expand_local_bridge_context(
     if ask_tax_or_sci:
         tax_crop_roots = list(dict.fromkeys([*anchor_keys, *forced_parent_crops, *parent_crops_of_anchors, *top_bridge_keys]))
         for crop_root in tax_crop_roots:
-            if not crop_root.startswith(("crop:", "variety:")):
+            if not crop_root.startswith(("crop:", "variety:", "caytrong:", "giongcay:")):
                 continue
-            if crop_root.startswith("variety:"):
+            if crop_root.startswith(("variety:", "giongcay:")):
                 for r_par in index.rels_by_key.get(crop_root, []):
                     if r_par.get("rel_type") == "BAO_GOM" and str(r_par.get("dst_key") or "") == crop_root:
                         pk_c = str(r_par.get("src_key") or "")
-                        if pk_c.startswith("crop:"):
+                        if pk_c.startswith(("crop:", "caytrong:")):
                             merged_rels_by_sig[(pk_c, "BAO_GOM", crop_root)] = {**r_par, "_hop_boost": 4.9}
             taxa_queue: list[str] = []
             for r in index.rels_by_key.get(crop_root, []):
@@ -817,13 +817,13 @@ def _expand_local_bridge_context(
         *top_bridge_keys,
         *forced_parent_crops,
         *parent_crops_of_anchors,
-        *(k for k in anchor_keys if k.startswith("crop:")),
+        *(k for k in anchor_keys if k.startswith(("crop:", "caytrong:"))),
     ]))
     for bk in guide_seed_keys:
         bent = index._entity_by_key.get(bk)
         if not bent:
             continue
-        is_crop_node = str(bent.get("label") or "") == "CayTrong" or bk.startswith("crop:")
+        is_crop_node = str(bent.get("label") or "") == "CayTrong" or bk.startswith(("crop:", "caytrong:"))
         is_parent_crop = bk in parent_crops_of_anchors or bk in forced_parent_crops
         for nm in [bent.get("ten", ""), *(bent.get("cach_goi") or [])]:
             nn = norm_vi_key(str(nm or ""))
@@ -1165,7 +1165,7 @@ def _get_subject_to_crop_groups(index: LocalGraphRAGIndex) -> dict[str, str]:
         sl = str(r.get("src_label") or "")
         if sl == "NhomCay" or sk.startswith("group:"):
             crop_to_group.setdefault(dk, str(r.get("src_name") or sk))
-        elif sk.startswith("crop:") and dk.startswith("variety:"):
+        elif sk.startswith(("crop:", "caytrong:")) and dk.startswith(("variety:", "giongcay:")):
             var_to_crop.setdefault(dk, sk)
     subj_to_group: dict[str, str] = dict(crop_to_group)
     for vk, ck in var_to_crop.items():
@@ -1210,7 +1210,7 @@ def _gather_global_representative_facts(
             sn = norm_vi_key(str(s or ""))
             if len(sn) >= 2 and sn not in _GENERIC_DOMAIN_NOISE_NAMES:
                 surf_candidates.append((len(sn), sn, ek, lbl))
-    surf_candidates.sort(key=lambda x: (-x[0], 0 if x[2].startswith(("crop:", "taxon:")) else 1, x[2]))
+    surf_candidates.sort(key=lambda x: (-x[0], 0 if x[2].startswith(("crop:", "caytrong:", "taxon:")) else 1, x[2]))
     if quoted_targets_raw:
         # Khớp chính xác theo tên trong ngoặc kép (vd "lúa" -> chỉ crop:lua:oryza_sativa, KHÔNG kéo lúa miến/lúa mì)
         for qt in quoted_targets_raw:
@@ -1254,9 +1254,9 @@ def _gather_global_representative_facts(
                 if rt == "BAO_GOM" and (sl == "PhanLoaiSinhHoc" or sk.startswith("taxon:")) and (dl == "PhanLoaiSinhHoc" or dk.startswith("taxon:")):
                     tax_children.setdefault(sk, []).append(dk)
                 elif rt == "THUOC_PHAN_LOAI" and (dl == "PhanLoaiSinhHoc" or dk.startswith("taxon:")):
-                    if sk.startswith(("crop:", "variety:")) or sl in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
+                    if sk.startswith(("crop:", "variety:", "caytrong:", "giongcay:")) or sl in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
                         taxon_to_subjects.setdefault(dk, set()).add(sk)
-                elif rt == "BAO_GOM" and (sk.startswith("crop:") or sl == "CayTrong") and (dk.startswith("variety:") or dl == "GiongCay"):
+                elif rt == "BAO_GOM" and (sk.startswith(("crop:", "caytrong:")) or sl == "CayTrong") and (dk.startswith(("variety:", "giongcay:")) or dl == "GiongCay"):
                     crop_to_varieties.setdefault(sk, set()).add(dk)
             kg_adj = {
                 "tax_children": tax_children,
@@ -1283,7 +1283,7 @@ def _gather_global_representative_facts(
         for tk in subtree_taxa:
             reached_subjects.update(kg_adj["taxon_to_subjects"].get(tk, set()))
         for ck in list(reached_subjects):
-            if ck.startswith("crop:") or (
+            if ck.startswith(("crop:", "caytrong:")) or (
                 hasattr(index, "_entity_by_key")
                 and str((index._entity_by_key.get(ck) or {}).get("label") or "") == "CayTrong"
             ):
@@ -1391,7 +1391,7 @@ def _gather_global_representative_facts(
                 subj_order = sorted(
                     cands_by_subj.keys(),
                     key=lambda sk: (
-                        0 if sk.startswith("variety:") else 1,
+                        0 if sk.startswith(("variety:", "giongcay:")) else 1,
                         -cands_by_subj[sk][0][0],
                         -len({it[1] for it in cands_by_subj[sk]}),
                         sk,
@@ -1407,7 +1407,7 @@ def _gather_global_representative_facts(
                         break
                     # Ưu tiên lấy tax_sci/pest_tech từ chính nút CayTrong nếu có, sau đó mới tới giống
                     order_for_facet = (
-                        sorted(subj_order, key=lambda s: (0 if s.startswith("crop:") else 1, subj_order.index(s)))
+                        sorted(subj_order, key=lambda s: (0 if s.startswith(("crop:", "caytrong:")) else 1, subj_order.index(s)))
                         if req_kd in {"tax_sci", "pest_tech"}
                         else subj_order
                     )
@@ -1842,8 +1842,8 @@ class WikiCropGraphRAG:
                 focus_crop_keys = {
                     str(a.get("entity_key") or "")
                     for a in distinct_anchors
-                    if a.get("entity_key") and str(a.get("entity_key")).startswith(("crop:", "variety:", "sanphamvattu:", "hoatchatduongchat:"))
-                } | {bk for bk in bridge_keys if bk.startswith(("crop:", "variety:"))}
+                    if a.get("entity_key") and str(a.get("entity_key")).startswith(("crop:", "variety:", "caytrong:", "giongcay:", "sanphamvattu:", "hoatchatduongchat:"))
+                } | {bk for bk in bridge_keys if bk.startswith(("crop:", "variety:", "caytrong:", "giongcay:"))}
                 ranked_facts = score_and_filter_facts(
                     query,
                     safe_facts,
@@ -1860,7 +1860,7 @@ class WikiCropGraphRAG:
                 anchor_parent_crops: set[str] = set()
                 for a in distinct_anchors:
                     ak = str(a.get("entity_key") or "")
-                    if ak.startswith("variety:"):
+                    if ak.startswith(("variety:", "giongcay:")):
                         anchor_parent_crops.update(_get_parent_crops_for_variety(self.local_index, ak))
                     alabels = _entity_labels(a)
                     if ak and ak not in seen_bkeys and any(
@@ -2353,8 +2353,8 @@ class WikiCropGraphRAG:
                     p_rows = sess.run(
                         """
                         MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)
-                        WHERE v.variety_key IN $vkeys
-                        RETURN DISTINCT c.crop_key AS crop_key, c.ten AS ten
+                        WHERE coalesce(v.variety_key, v.key) IN $vkeys
+                        RETURN DISTINCT coalesce(c.crop_key, c.key) AS crop_key, c.ten AS ten
                         """,
                         vkeys=primary_var_keys_neo,
                     ).data()
@@ -2397,7 +2397,8 @@ class WikiCropGraphRAG:
                                    coalesce(q.trait_family, '') AS trait_family,
                                    coalesce(q.ocr_temp_suspect, false) AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
-                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes
+                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                             UNION ALL
                             MATCH (q:QuanSatTinhTrang)-[:DO_TINH_TRANG|AP_DUNG_TAI|TRONG_DIEU_KIEN|O_GIAI_DOAN]->(c:KhaiNiemMien)
                             WHERE (($use_keys AND c.concept_key IN $entity_keys)
@@ -2421,9 +2422,16 @@ class WikiCropGraphRAG:
                                    coalesce(q.trait_family, '') AS trait_family,
                                    coalesce(q.ocr_temp_suspect, false) AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
-                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes
+                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                         }
-                        RETURN DISTINCT fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
+                        WITH DISTINCT fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
+                               materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
+                               gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
+                               season, conflict_flag, generic_untargeted, comparison_type, trait_family,
+                               ocr_temp_suspect, evidence, evidence_quotes, _subj_prio
+                        ORDER BY _subj_prio ASC, fact_id ASC
+                        RETURN fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
                                materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
                                gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
                                season, conflict_flag, generic_untargeted, comparison_type, trait_family,
@@ -2460,7 +2468,8 @@ class WikiCropGraphRAG:
                                    'absolute' AS comparison_type, '' AS trait_family,
                                    false AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
-                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes
+                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                             UNION ALL
                             MATCH (p:HuongDanDacTri)-[:DAC_TRI_CHO|SU_DUNG_VAT_TU|TRONG_DIEU_KIEN|AP_DUNG_TAI]->(c:KhaiNiemMien)
                             WHERE (($use_keys AND c.concept_key IN $entity_keys)
@@ -2485,9 +2494,17 @@ class WikiCropGraphRAG:
                                    'absolute' AS comparison_type, '' AS trait_family,
                                    false AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
-                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes
+                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                         }
-                        RETURN DISTINCT fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
+                        WITH DISTINCT fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
+                               materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
+                               gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
+                               season, conflict_flag, generic_untargeted, regulatory_status, banned_materials,
+                               comparison_type, trait_family,
+                               ocr_temp_suspect, evidence, evidence_quotes, _subj_prio
+                        ORDER BY _subj_prio ASC, fact_id ASC
+                        RETURN fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
                                materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
                                gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
                                season, conflict_flag, generic_untargeted, regulatory_status, banned_materials,
@@ -2526,7 +2543,8 @@ class WikiCropGraphRAG:
                                    'absolute' AS comparison_type, '' AS trait_family,
                                    coalesce(s.ocr_temp_suspect, false) AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
-                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes
+                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                             UNION ALL
                             MATCH (s:BuocCanhTac)-[:SU_DUNG_VAT_TU|TRANH_VAT_TU|AP_DUNG_TAI|TRONG_DIEU_KIEN|O_GIAI_DOAN]->(c:KhaiNiemMien)
                             WHERE (($use_keys AND c.concept_key IN $entity_keys)
@@ -2552,9 +2570,17 @@ class WikiCropGraphRAG:
                                    'absolute' AS comparison_type, '' AS trait_family,
                                    coalesce(s.ocr_temp_suspect, false) AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
-                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes
+                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                         }
-                        RETURN DISTINCT fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
+                        WITH DISTINCT fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
+                               materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
+                               gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
+                               season, conflict_flag, generic_untargeted, regulatory_status, banned_materials,
+                               comparison_type, trait_family,
+                               ocr_temp_suspect, evidence, evidence_quotes, _subj_prio
+                        ORDER BY _subj_prio ASC, fact_id ASC
+                        RETURN fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
                                materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
                                gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
                                season, conflict_flag, generic_untargeted, regulatory_status, banned_materials,

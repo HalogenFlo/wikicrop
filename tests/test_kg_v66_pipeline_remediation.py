@@ -407,3 +407,188 @@ def test_v661_head_anchored_accent_safe_plant_scope() -> None:
     assert _is_subject_in_scope("Cam mật không hạt", sc_cam) is True
     assert _is_subject_in_scope("Bưởi đường lá cam", sc_cam) is False
 
+
+def test_v662_score_and_filter_facts_prioritizes_v66_giongcay_over_caytrong() -> None:
+    from wikicrop_kg.graph.graphrag_index import score_and_filter_facts
+
+    entities = [
+        {
+            "entity_key": "giongcay:lua_nep_phu_tan",
+            "label": "GiongCay",
+            "nhan": ["ThucTheCayTrong", "GiongCay"],
+            "ten": "Lúa nếp Phú Tân",
+            "exact_match": True,
+            "match_score": 1.0,
+        },
+        {
+            "entity_key": "caytrong:lua",
+            "label": "CayTrong",
+            "nhan": ["ThucTheCayTrong", "CayTrong"],
+            "ten": "Lúa",
+            "exact_match": True,
+            "match_score": 0.9,
+        },
+    ]
+    facts = [
+        {
+            "fact_id": "step:parent:1",
+            "fact_type": "BuocCanhTac",
+            "subject_key": "caytrong:lua",
+            "subject_name": "Lúa",
+            "phase": "bon_phan",
+            "summary": "Bón phân chung cho cây lúa theo 3 đợt.",
+            "evidence": [],
+        },
+        {
+            "fact_id": "step:var:1",
+            "fact_type": "BuocCanhTac",
+            "subject_key": "giongcay:lua_nep_phu_tan",
+            "subject_name": "Lúa nếp Phú Tân",
+            "phase": "bon_phan",
+            "summary": "Áp dụng công thức phân bón 100-46-60 cho giống Nếp AG.",
+            "evidence": [],
+        },
+    ]
+    ranked = score_and_filter_facts("cách canh tác lúa nếp phú tân", facts, entities, [], top_k_facts=10)
+    assert ranked[0]["fact_id"] == "step:var:1"
+
+
+def test_v662_api_fetches_direct_variety_steps_even_with_three_plus_obs() -> None:
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.web.app import create_app
+
+    class _FakeEngine:
+        def answer(self, query: str, mode: str = "auto", top_k: int = 8, **_kw):
+            return {
+                "query": query,
+                "mode_used": "local",
+                "answer": "stub",
+                "citations": [],
+                "context": {
+                    "entities": [
+                        {
+                            "entity_key": "giongcay:lua_nep_phu_tan",
+                            "label": "GiongCay",
+                            "ten": "Lúa nếp Phú Tân",
+                            "cach_goi": ["Nếp Phú Tân"],
+                        },
+                        {
+                            "entity_key": "caytrong:lua",
+                            "label": "CayTrong",
+                            "ten": "Lúa",
+                            "cach_goi": [],
+                        },
+                    ],
+                    "facts": [
+                        {
+                            "fact_id": f"obs:blk:62:012:{i}",
+                            "fact_type": "QuanSatTinhTrang",
+                            "subject_key": "giongcay:lua_nep_phu_tan",
+                            "subject_name": "Lúa nếp Phú Tân",
+                            "trait_name": trait,
+                            "raw_value": val,
+                            "unit_raw": "",
+                            "evidence": [{"unit_id": "u:62:0025", "page_title": "Lúa", "quote": f"{trait}: {val}"}],
+                        }
+                        for i, (trait, val) in enumerate([
+                            ("Thời gian sinh trưởng", "Ngắn"),
+                            ("Năng suất", "Trên 7 tấn/ha"),
+                            ("Chất lượng hạt", "dẻo và thơm đặc trưng"),
+                            ("Độ thuần", "98–99 %"),
+                        ])
+                    ],
+                    "relationships": [
+                        {
+                            "src_key": "caytrong:lua",
+                            "src_name": "Lúa",
+                            "src_labels": ["CayTrong", "ThucTheCayTrong"],
+                            "rel_type": "BAO_GOM",
+                            "dst_key": "giongcay:lua_nep_phu_tan",
+                            "dst_name": "Lúa nếp Phú Tân",
+                            "dst_labels": ["GiongCay", "ThucTheCayTrong"],
+                        }
+                    ],
+                    "text_units": [],
+                    "communities": [],
+                },
+            }
+
+    class _FakeExplorer:
+        driver = None
+        database = ""
+
+        def __init__(self) -> None:
+            self.fetched_keys: list[list[str]] = []
+
+        def find_query_entities(self, _query: str, limit: int = 10):
+            return [
+                {
+                    "entity_key": "giongcay:lua_nep_phu_tan",
+                    "label": "GiongCay",
+                    "ten": "Lúa nếp Phú Tân",
+                    "cach_goi": ["Nếp Phú Tân"],
+                }
+            ]
+
+        def get_facts_for_entities(self, entity_keys: list[str], *, limit: int = 40):
+            self.fetched_keys.append(list(entity_keys))
+            if "giongcay:lua_nep_phu_tan" in entity_keys:
+                return [
+                    {
+                        "fact_id": "step:blk:275:000:0",
+                        "fact_type": "BuocCanhTac",
+                        "subject_key": "giongcay:lua_nep_phu_tan",
+                        "subject_name": "Lúa nếp Phú Tân",
+                        "phase": "mat_do",
+                        "summary": "Sạ với lượng giống 120 kg/ha (giống Nếp AG).",
+                        "materials": ["Giống Nếp AG"],
+                        "avoid_materials": [],
+                        "evidence": [{"unit_id": "u:275:0008", "page_title": "Lúa nếp Phú Tân", "quote": "lượng giống sạ 120 kg/ha"}],
+                    },
+                    {
+                        "fact_id": "step:blk:275:000:1",
+                        "fact_type": "BuocCanhTac",
+                        "subject_key": "giongcay:lua_nep_phu_tan",
+                        "subject_name": "Lúa nếp Phú Tân",
+                        "phase": "bon_phan",
+                        "summary": "Áp dụng công thức phân bón 100-46-60, chia làm 3 đợt bón.",
+                        "materials": ["Phân bón công thức 100-46-60"],
+                        "avoid_materials": [],
+                        "evidence": [{"unit_id": "u:275:0009", "page_title": "Lúa nếp Phú Tân", "quote": "công thức phân bón 100-46-60"}],
+                    },
+                ]
+            if "caytrong:lua" in entity_keys:
+                return [
+                    {
+                        "fact_id": "step:parent:lua:0",
+                        "fact_type": "BuocCanhTac",
+                        "subject_key": "caytrong:lua",
+                        "subject_name": "Lúa",
+                        "phase": "bon_phan",
+                        "summary": "Bón phân chung cho lúa.",
+                        "evidence": [],
+                    }
+                ]
+            return []
+
+        def enrich_source_excerpts(self, citations, facts, text_units, max_excerpts=8):
+            return []
+
+        def get_taxonomy_for_entities(self, _keys):
+            return []
+
+    fake_exp = _FakeExplorer()
+    app = create_app(engine=_FakeEngine(), explorer=fake_exp, local_ai_backend=False)
+    with TestClient(app) as client:
+        resp = client.post("/api/ask", json={"query": "cách canh tác lúa nếp phú tân", "use_local_ai": False})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert ["giongcay:lua_nep_phu_tan"] in fake_exp.fetched_keys
+    assert ["caytrong:lua"] not in fake_exp.fetched_keys
+    fids = {f["fact_id"] for f in data["facts"]}
+    assert {"step:blk:275:000:0", "step:blk:275:000:1"} <= fids
+    summary_txt = " ".join(data.get("summary_paragraphs") or [])
+    assert "chưa ghi nhận quy trình riêng" not in summary_txt.lower()
+    assert "120 kg/ha" in summary_txt or "100-46-60" in summary_txt
+

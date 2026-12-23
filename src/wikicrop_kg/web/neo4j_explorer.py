@@ -1841,6 +1841,7 @@ class Neo4jExplorer:
                     OPTIONAL MATCH (f)-[:DO_TINH_TRANG]->(t:TinhTrang)
                     OPTIONAL MATCH (f)-[:DAC_TRI_CHO]->(p:SauBenh)
                     OPTIONAL MATCH (f)-[:SU_DUNG_VAT_TU]->(m)
+                    OPTIONAL MATCH (f)-[:TRANH_VAT_TU]->(am:SanPhamVatTu|HoatChatDuongChat)
                     OPTIONAL MATCH (f)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
                     WHERE coalesce(doc.source_quarantined, false) = false
                       AND coalesce(u.source_quarantined, false) = false
@@ -1848,8 +1849,9 @@ class Neo4jExplorer:
                     WITH s, f, t,
                          collect(DISTINCT p.ten) AS target_pests,
                          collect(DISTINCT m.ten) AS materials,
+                         collect(DISTINCT am.ten) AS avoid_materials,
                          collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote} END) AS evidence
-                    WITH s, f, t, target_pests, materials, evidence,
+                    WITH s, f, t, target_pests, materials, avoid_materials, evidence,
                          CASE
                            WHEN f:HuongDanDacTri THEN 0
                            WHEN f:BuocCanhTac THEN 1
@@ -1881,6 +1883,7 @@ class Neo4jExplorer:
                            coalesce(f.banned_materials, []) AS banned_materials,
                            target_pests,
                            materials,
+                           avoid_materials,
                            evidence
                     LIMIT $limit
                     """,
@@ -1913,6 +1916,7 @@ class Neo4jExplorer:
                 "banned_materials": list(r.get("banned_materials") or []),
                 "target_pests": [str(x) for x in (r.get("target_pests") or []) if str(x or "").strip()],
                 "materials": [str(x) for x in (r.get("materials") or []) if str(x or "").strip()],
+                "avoid_materials": [str(x) for x in (r.get("avoid_materials") or []) if str(x or "").strip()],
                 "evidence": evs,
             })
         return out

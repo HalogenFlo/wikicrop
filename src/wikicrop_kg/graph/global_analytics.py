@@ -728,7 +728,7 @@ def execute_global_analytics_local(
     # Bản đồ giống -> cây cha (BAO_GOM)
     var_to_crop: dict[str, str] = {}
     for r in rels:
-        if r.get("rel_type") == "BAO_GOM" and str(r.get("src_key") or "").startswith("crop:") and str(r.get("dst_key") or "").startswith("variety:"):
+        if r.get("rel_type") == "BAO_GOM" and str(r.get("src_key") or "").startswith(("crop:", "caytrong:")) and str(r.get("dst_key") or "").startswith(("variety:", "giongcay:")):
             var_to_crop.setdefault(str(r["dst_key"]), str(r["src_key"]))
 
     if intent.kind == "pest_disease_ranking":
@@ -768,12 +768,12 @@ def execute_global_analytics_local(
             sk = str(r.get("src_key") or "")
             sl = str(r.get("src_label") or "")
             sname = str(r.get("src_name") or (ent_by_key.get(sk) or {}).get("ten") or "")
-            if sl == "CayTrong" or sk.startswith("crop:"):
+            if sl == "CayTrong" or sk.startswith(("crop:", "caytrong:")):
                 rec["crops"].add(sk)
                 if sname and sname not in rec["host_names_seen"]:
                     rec["host_names_seen"].add(sname)
                     rec["host_names"].append(sname)
-            elif sl == "GiongCay" or sk.startswith("variety:"):
+            elif sl == "GiongCay" or sk.startswith(("variety:", "giongcay:")):
                 rec["varieties"].add(sk)
                 parent_ck = var_to_crop.get(sk)
                 if parent_ck:
@@ -813,9 +813,9 @@ def execute_global_analytics_local(
                 rec = by_sb[sb_k]
                 if fid:
                     rec["guidance_ids"].add(fid)
-                if sk.startswith("crop:"):
+                if sk.startswith(("crop:", "caytrong:")):
                     rec["crops"].add(sk)
-                elif sk.startswith("variety:"):
+                elif sk.startswith(("variety:", "giongcay:")):
                     rec["varieties"].add(sk)
                     if sk in var_to_crop:
                         rec["crops"].add(var_to_crop[sk])

@@ -3950,7 +3950,17 @@ def format_web_answer(
                 r"\b\d+\s*(?:[-–]|đến)\s*\d+\s*(?:ngày|tháng)|\b\d+\s*(?:ngày|tháng)\b",
             ),
             ("chiều cao", ("chiều cao",), ("chiều cao",), r"\b\d+\s*(?:cm|m)\b"),
-            ("kỹ thuật canh tác", ("kỹ thuật canh tác",), ("kỹ thuật canh tác", "canh tác", "cách trồng", "kỹ thuật trồng"), r"(?:bón phân|mật độ|đào hố|lên líp|đắp mô|tưới|làm đất)"),
+            (
+                "kỹ thuật canh tác",
+                (
+                    "kỹ thuật canh tác", "bón phân", "mật độ", "khoảng cách",
+                    "làm đất", "thời vụ", "gieo trồng", "chăm sóc", "tưới",
+                    "thu hoạch", "cắt tỉa", "tạo tán", "nhân giống",
+                    "xử lý giống", "lên líp", "đào hố", "bảo quản",
+                ),
+                ("kỹ thuật canh tác", "canh tác", "cách trồng", "kỹ thuật trồng"),
+                r"(?:bón phân|mật độ|đào hố|lên líp|đắp mô|tưới|làm đất)",
+            ),
             ("khối lượng quả", ("khối lượng quả",), ("khối lượng quả",), ""),
             ("trọng lượng quả", ("trọng lượng quả",), ("trọng lượng quả",), ""),
             ("khối lượng hạt", ("khối lượng hạt",), ("khối lượng hạt",), ""),

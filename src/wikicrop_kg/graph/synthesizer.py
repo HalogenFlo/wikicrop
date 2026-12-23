@@ -433,14 +433,14 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
         for e in obj.get("entities") or []:
             canon = norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or ""))
             elabel = str(e.get("label") or "")
-            if canon and (elabel == "CayTrong" or str(e.get("entity_key") or "").startswith("crop:")):
+            if canon and (elabel == "CayTrong" or str(e.get("entity_key") or "").startswith(("crop:", "caytrong:"))):
                 crop_entities_by_canon[canon] = e
         for r in obj.get("relationships") or []:
             if str(r.get("rel_type") or "") == "BAO_GOM":
                 b_src_r = _bucket_for_name(str(r.get("src_name") or ""))
                 b_dst_r = _bucket_for_name(str(r.get("dst_name") or ""))
                 sk_r = str(r.get("src_key") or "")
-                if (sk_r.startswith("crop:") or b_src_r in crop_entities_by_canon) and b_dst_r in ordered_entity_buckets:
+                if (sk_r.startswith(("crop:", "caytrong:")) or b_src_r in crop_entities_by_canon) and b_dst_r in ordered_entity_buckets:
                     parent_crop_buckets.add(b_src_r)
         for c_canon, ce in crop_entities_by_canon.items():
             if c_canon in ordered_entity_buckets or c_canon in parent_crop_buckets or any(

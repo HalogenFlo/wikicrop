@@ -1325,12 +1325,30 @@ def create_app(
             }
             for e in (ctx.get("entities") or []) + (mentioned_entities or [])
         ])
-        pre_var_keys = [str(e.get("entity_key") or "") for e in pre_focus_check["exact_vars"] if e.get("entity_key")]
+        pre_var_keys = list(dict.fromkeys(str(e.get("entity_key") or "") for e in pre_focus_check["exact_vars"] if e.get("entity_key")))
+        qn_fb = norm_vi_key(effective_query or req.query)
+        wants_cult_fb = any(
+            kw in qn_fb for kw in ("kỹ thuật", "trồng", "chăm sóc", "bón phân", "canh tác", "tưới", "mật độ", "khoảng cách")
+        )
+        wants_pest_fb = any(kw in qn_fb for kw in ("sâu", "bệnh", "phòng trừ", "thuốc"))
         if pre_var_keys and hasattr(exp, "get_facts_for_entities"):
             missing_vks: list[str] = []
             for vk in pre_var_keys[:4]:
                 hit_cnt = sum(1 for sf in safe_facts if str(sf.get("subject_key") or "") == vk)
-                if hit_cnt < 3:
+                has_vk_bct = any(
+                    str(sf.get("subject_key") or "") == vk and str(sf.get("fact_type") or "") == "BuocCanhTac"
+                    for sf in safe_facts
+                )
+                has_vk_dt = any(
+                    str(sf.get("subject_key") or "") == vk and str(sf.get("fact_type") or "") == "HuongDanDacTri"
+                    for sf in safe_facts
+                )
+                if (
+                    hit_cnt < 3
+                    or (wants_cult_fb and not has_vk_bct)
+                    or (wants_pest_fb and not has_vk_dt)
+                    or not (has_vk_bct or has_vk_dt)
+                ):
                     missing_vks.append(vk)
             if missing_vks:
                 direct_v_facts = _call_with_neo4j_retry(lambda: exp.get_facts_for_entities(missing_vks, limit=30 * len(missing_vks)))
@@ -1340,12 +1358,7 @@ def create_app(
                     if dfid and dfid not in seen_vfids:
                         seen_vfids.add(dfid)
                         safe_facts.append(df)
-            # Khi giống được hỏi thiếu fact tổng HOẶC thiếu facet đang hỏi (obs>0 nhưng bct==0 / dt==0) -> nạp facts loài gốc
-            qn_fb = norm_vi_key(effective_query or req.query)
-            wants_cult_fb = any(
-                kw in qn_fb for kw in ("kỹ thuật", "trồng", "chăm sóc", "bón phân", "canh tác", "tưới", "mật độ", "khoảng cách")
-            )
-            wants_pest_fb = any(kw in qn_fb for kw in ("sâu", "bệnh", "phòng trừ", "thuốc"))
+            # Khi giống được hỏi vẫn thiếu fact tổng HOẶC thiếu facet đang hỏi (obs>0 nhưng bct==0 / dt==0) sau khi đã nạp trực tiếp -> nạp facts loài gốc
             if wants_cult_fb or wants_pest_fb:
                 missing_vks = [
                     vk for vk in pre_var_keys[:4]
@@ -1378,7 +1391,7 @@ def create_app(
                         try:
                             with exp.driver.session(database=exp.database) as sess_p:
                                 p_rows = sess_p.run(
-                                    "MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay) WHERE v.variety_key IN $vks RETURN DISTINCT c.crop_key AS ck",
+                                    "MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay) WHERE coalesce(v.variety_key, v.key) IN $vks RETURN DISTINCT coalesce(c.crop_key, c.key) AS ck",
                                     vks=missing_vks,
                                 ).data()
                                 for pr in p_rows:
@@ -1395,6 +1408,35 @@ def create_app(
                             if pfid and pfid not in seen_vfids:
                                 seen_vfids.add(pfid)
                                 safe_facts.append(pf)
+        elif (wants_cult_fb or wants_pest_fb) and hasattr(exp, "get_facts_for_entities"):
+            pre_crop_keys = list(dict.fromkeys(str(e.get("entity_key") or "") for e in pre_focus_check["exact_crops"] if e.get("entity_key")))
+            missing_cks = [
+                ck for ck in pre_crop_keys[:2]
+                if (
+                    (
+                        wants_cult_fb
+                        and not any(
+                            str(sf.get("subject_key") or "") == ck and str(sf.get("fact_type") or "") == "BuocCanhTac"
+                            for sf in safe_facts
+                        )
+                    )
+                    or (
+                        wants_pest_fb
+                        and not any(
+                            str(sf.get("subject_key") or "") == ck and str(sf.get("fact_type") or "") == "HuongDanDacTri"
+                            for sf in safe_facts
+                        )
+                    )
+                )
+            ]
+            if missing_cks:
+                direct_c_facts = _call_with_neo4j_retry(lambda: exp.get_facts_for_entities(missing_cks, limit=40 * len(missing_cks)))
+                seen_cfids = {str(sf.get("fact_id") or "") for sf in safe_facts}
+                for cf in direct_c_facts:
+                    cfid = str(cf.get("fact_id") or "")
+                    if cfid and cfid not in seen_cfids:
+                        seen_cfids.add(cfid)
+                        safe_facts.append(cf)
         formatted_facts = []
         for f in safe_facts:
             fmt = format_fact_summary(f)

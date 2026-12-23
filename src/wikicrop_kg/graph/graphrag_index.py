@@ -852,11 +852,11 @@ def score_and_filter_facts(
         and (e.get("label") or (e.get("nhan") or [""])[0]) in {"CayTrong", "GiongCay", "PhanNhomGiong"}
         and e.get("entity_key")
     }
-    has_exact_variety = any(k.startswith("variety:") for k in exact_subj_keys)
+    has_exact_variety = any(k.startswith(("variety:", "giongcay:")) for k in exact_subj_keys)
     exact_crop_slugs = {
         k.split(":", 2)[1]
         for k in exact_subj_keys
-        if k.startswith("crop:") and len(k.split(":", 2)) >= 2
+        if k.startswith(("crop:", "caytrong:")) and len(k.split(":", 2)) >= 2
     }
     entity_score_by_key = {
         str(e.get("entity_key") or ""): float(e.get("match_score", 0.0) or 0.0)
@@ -1113,7 +1113,7 @@ def score_and_sort_relationships(
     for r in rels:
         if r.get("rel_type") == "BAO_GOM" and str(r.get("src_key") or "") in anchor_all_keys:
             dk_c = str(r.get("dst_key") or "")
-            if dk_c.startswith("variety:"):
+            if dk_c.startswith(("variety:", "giongcay:")):
                 anchor_crop_children.add(dk_c)
     for vk, pcks in parent_map.items():
         if any(p in anchor_all_keys for p in pcks):
@@ -1169,8 +1169,8 @@ def score_and_sort_relationships(
         rt = str(rel.get("rel_type") or "")
         if rt == "BAO_GOM" and sk.startswith("taxon:"):
             return ("TAX_BAO_GOM", sk)
-        if rt in {"BI_HAI_BOI", "KHANG", "CHONG_CHIU", "NHIEM", "THICH_NGHI_TAI", "PHAT_SINH_TAI", "DUOC_CHON_TAO_BOI", "THUOC_PHAN_LOAI"} and sk.startswith(("crop:", "variety:")):
-            pck = parent_map[sk][0] if (sk.startswith("variety:") and parent_map.get(sk)) else sk
+        if rt in {"BI_HAI_BOI", "KHANG", "CHONG_CHIU", "NHIEM", "THICH_NGHI_TAI", "PHAT_SINH_TAI", "DUOC_CHON_TAO_BOI", "THUOC_PHAN_LOAI"} and sk.startswith(("crop:", "variety:", "caytrong:", "giongcay:")):
+            pck = parent_map[sk][0] if (sk.startswith(("variety:", "giongcay:")) and parent_map.get(sk)) else sk
             return (rt, pck)
         return (rt, sk)
 
@@ -1268,7 +1268,7 @@ class LocalGraphRAGIndex:
                     self._pests_by_subject.setdefault(sk, set()).add(pn)
                     if pn.startswith("bệnh "):
                         self._pests_by_subject[sk].add(pn[5:])
-            elif rt == "BAO_GOM" and sk.startswith("crop:") and dk.startswith("variety:"):
+            elif rt == "BAO_GOM" and sk.startswith(("crop:", "caytrong:")) and dk.startswith(("variety:", "giongcay:")):
                 self._parent_crops_by_variety.setdefault(dk, []).append(sk)
 
         for f in self.facts:
@@ -1522,7 +1522,7 @@ class LocalGraphRAGIndex:
                     r for r in expanded_rels
                     if not (
                         r.get("rel_type") == "CO_NGUON_GOC_TU"
-                        and str(r.get("src_key") or "").startswith("variety:")
+                        and str(r.get("src_key") or "").startswith(("variety:", "giongcay:"))
                         and str(r.get("src_key") or "") not in exact_var_keys_local
                     )
                 ]
@@ -1536,13 +1536,13 @@ class LocalGraphRAGIndex:
                 and not (q_tok_set & {"sâu", "bệnh", "gây", "hại", "kháng", "thuốc"})
             ) else 0.0
             for ak in list(anchor_keys):
-                if not ak.startswith("crop:"):
+                if not ak.startswith(("crop:", "caytrong:")):
                     continue
                 added_vars = 0
                 for r in self.rels_by_key.get(ak, []):
                     if r.get("rel_type") == "BAO_GOM" and r.get("src_key") == ak:
                         dk = str(r.get("dst_key") or "")
-                        if dk.startswith("variety:"):
+                        if dk.startswith(("variety:", "giongcay:")):
                             expanded_anchor_keys.add(dk)
                             _add_rel(r, hop_boost=pure_list_boost)
                             if (q_tok_set & {"giống", "liệt", "kê"} or has_concept_bridge_anchor) and added_vars < 25:
@@ -1561,13 +1561,13 @@ class LocalGraphRAGIndex:
                 for r in self.rels_by_key.get(ek_tg, []):
                     if r.get("rel_type") == "DUOC_CHON_TAO_BOI" and r.get("dst_key") == ek_tg:
                         sk_v = str(r.get("src_key") or "")
-                        if sk_v.startswith(("variety:", "crop:")):
+                        if sk_v.startswith(("variety:", "crop:", "giongcay:", "caytrong:")):
                             _add_rel(r, hop_boost=3.2)
                             if sk_v not in expanded_anchor_keys:
                                 extra_2hop.append(sk_v)
 
         for ak in list(anchor_keys):
-            if ak.startswith("variety:"):
+            if ak.startswith(("variety:", "giongcay:")):
                 for pck in self._parent_crops_by_variety.get(ak, []):
                     expanded_anchor_keys.add(pck)
                     focus_subj_keys.add(pck)
@@ -1647,7 +1647,7 @@ class LocalGraphRAGIndex:
                                         extra_2hop.append(dk)
                         elif rt == "THUOC_PHAN_LOAI" and r.get("dst_key") == cur:
                             sk = str(r.get("src_key") or "")
-                            if sk.startswith(("crop:", "variety:")):
+                            if sk.startswith(("crop:", "variety:", "caytrong:", "giongcay:")):
                                 tax_crop_keys.add(sk)
                                 for pck in self._parent_crops_by_variety.get(sk, []):
                                     tax_crop_keys.add(pck)
@@ -1678,7 +1678,7 @@ class LocalGraphRAGIndex:
                 ):
                     seen_up.add(ek)
                     up_roots.append(ek)
-                    if ek.startswith("variety:"):
+                    if ek.startswith(("variety:", "giongcay:")):
                         for pck in self._parent_crops_by_variety.get(ek, []):
                             if pck not in seen_up:
                                 seen_up.add(pck)
@@ -1779,7 +1779,7 @@ class LocalGraphRAGIndex:
                     for lk in loc_keys:
                         for lr in self._origin_links_by_loc.get(lk, []):
                             v2 = str(lr.get("src_key") or "")
-                            if not v2 or v2 == g1_key or not v2.startswith(("variety:", "crop:")):
+                            if not v2 or v2 == g1_key or not v2.startswith(("variety:", "crop:", "giongcay:", "caytrong:")):
                                 continue
                             if self._pests_by_subject.get(v2, set()) & target_pest_norms:
                                 pest_rels = [
