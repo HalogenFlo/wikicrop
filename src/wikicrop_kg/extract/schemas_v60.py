@@ -140,13 +140,15 @@ _NEG_SUITABILITY_RE = re.compile(
     r"\b(?:không\s+áp\s+dụng|không\s+chịu\s+được|không\s+thích\s+hợp|kém\s+chịu|tránh\s+nơi)\b",
     re.IGNORECASE,
 )
+_CONTRAST_CLAUSE_RE = re.compile(r"\b(?:nhưng|tuy\s+nhiên|song|mặc\s+dù|ngoại\s+trừ|trừ\s+khi)\b", re.IGNORECASE)
 _SUSCEPTIBLE_RE = re.compile(
     r"\b(?:nhiễm|mẫn\s+cảm|dễ\s+nhiễm|bị\s+hại\s+nặng|cấp\s*[5-9])\b",
     re.IGNORECASE,
 )
 _RESISTANCE_POS_RE = re.compile(r"\b(?:kháng|chống\s+chịu|miễn\s+nhiễm)\b", re.IGNORECASE)
+_NEG_RESISTANCE_RE = re.compile(r"\b(?:không|kém|chưa|mất|ít)\s+kháng\b", re.IGNORECASE)
 _NEG_CONTAINS_RE = re.compile(r"\b(?:không\s+chứa|không\s+có|thiếu)\b", re.IGNORECASE)
-_PEST_INHIBIT_RE = re.compile(r"\b(?:ức\s+chế|tiêu\s+diệt|phòng\s+trừ|diệt\s+trừ|kháng)\b", re.IGNORECASE)
+_PEST_INHIBIT_RE = re.compile(r"\b(?:ức\s+chế|tiêu\s+diệt|kháng)\b", re.IGNORECASE)
 _AVOID_CUE_RE = re.compile(
     r"\b(?:tránh|cấm|không\s+phun|không\s+dùng|không\s+bón|ngưng\s+phun|tuyệt\s+đối\s+không)\b",
     re.IGNORECASE,
@@ -443,12 +445,30 @@ def validate_block_extraction_v60(
 ) -> list[ValidationIssueV60]:
     """Kiểm tra hướng cạnh, bậc phân loại, tự lặp, cực tính, vật tư tránh, BoPhanCay và dẫn chứng nguyên văn."""
     issues: list[ValidationIssueV60] = []
-    entities_by_id = {e.local_id: e for e in extraction.entities}
+    entities_by_id: dict[str, ExtractedEntityV60] = {}
+    for e in extraction.entities:
+        if e.local_id in entities_by_id:
+            issues.append(
+                ValidationIssueV60(
+                    code="DUPLICATE_LOCAL_ID",
+                    message=f"Duplicate entity local_id {e.local_id!r}",
+                    local_id=e.local_id,
+                )
+            )
+        entities_by_id[e.local_id] = e
     chunks_by_id = {c["chunk_id"]: str(c.get("clean_text", "")) for c in block.get("chunks", [])}
 
     for obs in extraction.trait_observations:
         subj = entities_by_id.get(obs.subject_local_id)
-        if subj is not None and subj.sub_label == "BoPhanCay":
+        if subj is None:
+            issues.append(
+                ValidationIssueV60(
+                    code="UNKNOWN_SUBJECT",
+                    message=f"Trait observation {obs.local_id} references unknown subject {obs.subject_local_id!r}",
+                    local_id=obs.local_id,
+                )
+            )
+        elif subj.sub_label == "BoPhanCay":
             issues.append(
                 ValidationIssueV60(
                     code="GENERIC_PART_AS_TRAIT_SUBJECT",
@@ -457,31 +477,67 @@ def validate_block_extraction_v60(
                 )
             )
 
+    for pg in extraction.pesticide_guidances:
+        if pg.subject_local_id not in entities_by_id:
+            issues.append(
+                ValidationIssueV60(
+                    code="UNKNOWN_SUBJECT",
+                    message=f"Pesticide guidance {pg.local_id} references unknown subject {pg.subject_local_id!r}",
+                    local_id=pg.local_id,
+                )
+            )
+        has_mat = bool(pg.product_names or pg.active_ingredient_names)
+        if not pg.generic_untargeted and (not pg.target_pest_names or not has_mat):
+            issues.append(
+                ValidationIssueV60(
+                    code="UNTARGETED_PESTICIDE_FLAG_FALSE",
+                    message=f"Pesticide guidance {pg.local_id} lacks target pests or materials while generic_untargeted=False",
+                    local_id=pg.local_id,
+                )
+            )
+
     for step in extraction.cultivation_steps:
-        step_text = " ".join([step.summary, *(ev.quote for ev in step.evidence)])
-        if step.input_names and _AVOID_CUE_RE.search(step_text):
-            low_text = step_text.lower()
-            for mat in step.input_names:
-                mat_clean = _norm_ws(mat).lower()
-                if not mat_clean or mat_clean not in low_text:
+        if step.subject_local_id not in entities_by_id:
+            issues.append(
+                ValidationIssueV60(
+                    code="UNKNOWN_SUBJECT",
+                    message=f"Cultivation step {step.local_id} references unknown subject {step.subject_local_id!r}",
+                    local_id=step.local_id,
+                )
+            )
+        # Check summary and each evidence quote SEPARATELY so a trailing "để tránh..." in summary
+        # never bleeds across into the next quote sentence.
+        step_segments = [step.summary, *(ev.quote for ev in step.evidence)]
+        if step.input_names:
+            flagged = False
+            bad_mat = ""
+            for seg in step_segments:
+                low_seg = (seg or "").lower()
+                if not low_seg or not _AVOID_CUE_RE.search(low_seg):
                     continue
-                # Chỉ báo lỗi khi từ khóa cấm/tránh đứng TRƯỚC vật tư trong cùng mệnh đề (~45 ký tự)
-                flagged = False
-                for m_cue in _AVOID_CUE_RE.finditer(low_text):
-                    tail = low_text[m_cue.end() : m_cue.end() + 45 + len(mat_clean)]
-                    clause = re.split(r"[.;!?]|(?:\bnhằm\b|\bđể\b)", tail, maxsplit=1)[0]
-                    if re.search(rf"(?<!\w){re.escape(mat_clean)}(?!\w)", clause):
-                        flagged = True
+                for mat in step.input_names:
+                    mat_clean = _norm_ws(mat).lower()
+                    if not mat_clean or mat_clean not in low_seg:
+                        continue
+                    for m_cue in _AVOID_CUE_RE.finditer(low_seg):
+                        tail = low_seg[m_cue.end() : m_cue.end() + 45 + len(mat_clean)]
+                        clause = re.split(r"[.;!?]|(?:\bnhằm\b|\bđể\b)", tail, maxsplit=1)[0]
+                        if re.search(rf"(?<!\w){re.escape(mat_clean)}(?!\w)", clause):
+                            flagged = True
+                            bad_mat = mat
+                            break
+                    if flagged:
                         break
                 if flagged:
-                    issues.append(
-                        ValidationIssueV60(
-                            code="AVOIDED_MATERIAL_IN_INPUTS",
-                            message=f"Avoided material {mat!r} appears inside input_names of {step.local_id}",
-                            local_id=step.local_id,
-                        )
-                    )
                     break
+            if flagged:
+                issues.append(
+                    ValidationIssueV60(
+                        code="AVOIDED_MATERIAL_IN_INPUTS",
+                        message=f"Avoided material {bad_mat!r} appears inside input_names of {step.local_id}",
+                        local_id=step.local_id,
+                    )
+                )
 
     for rel in extraction.direct_relations:
         if rel.source_local_id == rel.target_local_id:
@@ -496,6 +552,22 @@ def validate_block_extraction_v60(
 
         src = entities_by_id.get(rel.source_local_id)
         dst = entities_by_id.get(rel.target_local_id)
+        if src is None:
+            issues.append(
+                ValidationIssueV60(
+                    code="UNKNOWN_REL_SOURCE",
+                    message=f"Relation {rel.local_id} references unknown source {rel.source_local_id!r}",
+                    local_id=rel.local_id,
+                )
+            )
+        if dst is None:
+            issues.append(
+                ValidationIssueV60(
+                    code="UNKNOWN_REL_TARGET",
+                    message=f"Relation {rel.local_id} references unknown target {rel.target_local_id!r}",
+                    local_id=rel.local_id,
+                )
+            )
         if src is not None and dst is not None:
             bad_pairs = _REVERSED_SIGNATURES.get(rel.rel_type)
             if bad_pairs and (src.sub_label, dst.sub_label) in bad_pairs:
@@ -503,6 +575,22 @@ def validate_block_extraction_v60(
                     ValidationIssueV60(
                         code="REVERSED_EDGE_DIRECTION",
                         message=f"{src.sub_label} -[{rel.rel_type}]-> {dst.sub_label} is reversed",
+                        local_id=rel.local_id,
+                    )
+                )
+            if rel.rel_type == "THUOC_PHAN_LOAI" and dst.sub_label != "PhanLoaiSinhHoc":
+                issues.append(
+                    ValidationIssueV60(
+                        code="INVALID_TAXONOMY_TARGET",
+                        message=f"THUOC_PHAN_LOAI target {dst.ten} must be PhanLoaiSinhHoc, got {dst.sub_label}",
+                        local_id=rel.local_id,
+                    )
+                )
+            if rel.rel_type == "CO_XUAT_XU_TU" and dst.sub_label != "DiaDanh":
+                issues.append(
+                    ValidationIssueV60(
+                        code="INVALID_ORIGIN_TARGET",
+                        message=f"CO_XUAT_XU_TU target {dst.ten} must be DiaDanh, got {dst.sub_label}",
                         local_id=rel.local_id,
                     )
                 )
@@ -519,7 +607,7 @@ def validate_block_extraction_v60(
                     )
 
         rel_text = _norm_ws(" ".join([rel.qualifier_text or "", *(ev.quote for ev in rel.evidence)]))
-        if rel.rel_type == "THICH_HOP_VOI" and _NEG_SUITABILITY_RE.search(rel_text):
+        if rel.rel_type == "THICH_HOP_VOI" and _NEG_SUITABILITY_RE.search(rel_text) and not _CONTRAST_CLAUSE_RE.search(rel_text):
             issues.append(
                 ValidationIssueV60(
                     code="POLARITY_INVERSION",
@@ -543,7 +631,12 @@ def validate_block_extraction_v60(
                     local_id=rel.local_id,
                 )
             )
-        elif rel.rel_type == "BI_HAI_BOI" and _PEST_INHIBIT_RE.search(rel_text):
+        elif (
+            rel.rel_type == "BI_HAI_BOI"
+            and _PEST_INHIBIT_RE.search(rel_text)
+            and not _NEG_RESISTANCE_RE.search(rel_text)
+            and not _SUSCEPTIBLE_RE.search(rel_text)
+        ):
             issues.append(
                 ValidationIssueV60(
                     code="POLARITY_INVERSION",
@@ -551,6 +644,28 @@ def validate_block_extraction_v60(
                     local_id=rel.local_id,
                 )
             )
+
+    if chunks_by_id and extraction.coverage:
+        seen_cov: set[str] = set()
+        for cov in extraction.coverage:
+            if cov.chunk_id in seen_cov:
+                issues.append(
+                    ValidationIssueV60(
+                        code="DUPLICATE_COVERAGE_CHUNKS",
+                        message=f"Duplicate coverage entry for chunk {cov.chunk_id}",
+                        local_id=cov.chunk_id,
+                    )
+                )
+            seen_cov.add(cov.chunk_id)
+        for cid in chunks_by_id:
+            if cid not in seen_cov:
+                issues.append(
+                    ValidationIssueV60(
+                        code="MISSING_COVERAGE_CHUNKS",
+                        message=f"Missing coverage entry for chunk {cid}",
+                        local_id=cid,
+                    )
+                )
 
     if chunks_by_id:
         for coll in (

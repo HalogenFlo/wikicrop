@@ -33,9 +33,6 @@ COPY_PASTE_PAGE_REANCHOR: dict[int, dict[str, Any]] = {
 }
 
 _DROPPED_INFOBOX_KEYS = frozenset({
-    "tencaytrong",
-    "tengiong",
-    "magiong",
     "hinh",
     "motahinh",
     "image",
@@ -44,6 +41,9 @@ _DROPPED_INFOBOX_KEYS = frozenset({
 })
 
 _INFOBOX_KEY_LABELS: dict[str, str] = {
+    "tencaytrong": "Cây trồng",
+    "tengiong": "Giống",
+    "magiong": "Mã giống",
     "gioi": "Giới",
     "nganh": "Ngành",
     "lop": "Lớp",
@@ -60,6 +60,62 @@ _INFOBOX_KEY_LABELS: dict[str, str] = {
     "tenkhac": "Tên khác",
     "vungtrong": "Vùng trồng",
 }
+
+_FAMILY_TO_ORDER: dict[str, str] = {
+    "poaceae": "Poales",
+    "gramineae": "Poales",
+    "fabaceae": "Fabales",
+    "leguminosae": "Fabales",
+    "rutaceae": "Sapindales",
+    "musaceae": "Zingiberales",
+    "cucurbitaceae": "Cucurbitales",
+    "solanaceae": "Solanales",
+    "brassicaceae": "Brassicales",
+    "cruciferae": "Brassicales",
+    "anacardiaceae": "Sapindales",
+    "malvaceae": "Malvales",
+    "arecaceae": "Arecales",
+    "palmae": "Arecales",
+    "myrtaceae": "Myrtales",
+    "sapindaceae": "Sapindales",
+    "convolvulaceae": "Solanales",
+    "pedaliaceae": "Lamiales",
+    "asteraceae": "Asterales",
+    "compositae": "Asterales",
+    "lamiaceae": "Lamiales",
+    "labiatae": "Lamiales",
+    "rosaceae": "Rosales",
+    "moraceae": "Rosales",
+    "euphorbiaceae": "Malpighiales",
+    "polygonaceae": "Caryophyllales",
+    "bromeliaceae": "Poales",
+    "clusiaceae": "Malpighiales",
+    "guttiferae": "Malpighiales",
+    "dioscoreaceae": "Dioscoreales",
+    "annonaceae": "Magnoliales",
+    "apiaceae": "Apiales",
+    "umbelliferae": "Apiales",
+    "amaryllidaceae": "Asparagales",
+    "commelinaceae": "Commelinales",
+    "araceae": "Alismatales",
+}
+
+
+def fix_broken_order_from_family(infobox: dict[str, Any] | None) -> tuple[dict[str, Any], bool]:
+    """Tự động sửa lỗi infobox `Bo` bị điền nhầm tên Họ thực vật (*aceae) sang Bộ chuẩn ICN."""
+    if not isinstance(infobox, dict):
+        return {}, False
+    out = dict(infobox)
+    bo_val = str(out.get("Bo") or "").strip()
+    ho_val = str(out.get("Ho") or "").strip()
+    bo_low = bo_val.lower()
+    ho_low = ho_val.lower()
+    if bo_low.endswith("aceae") or bo_low in _FAMILY_TO_ORDER:
+        correct_order = _FAMILY_TO_ORDER.get(bo_low) or _FAMILY_TO_ORDER.get(ho_low)
+        if correct_order:
+            out["Bo"] = correct_order
+            return out, True
+    return out, False
 
 _IMAGE_FILENAME_RE = re.compile(
     r"\S+\.(?:png|jpe?g|gif|webp|svg|bmp)\b",
@@ -202,6 +258,15 @@ def build_stage1_v60_unit_text(
 
     if fixed.get("chunk_kind") == "infobox_summary":
         eff_infobox = fixed.get("infobox_override") if "infobox_override" in fixed else infobox
+        eff_infobox_fixed, bo_fixed = fix_broken_order_from_family(eff_infobox)
+        if bo_fixed:
+            fixed["source_fixed_flag"] = True
+            clean_text = re.sub(
+                r"(?im)^(Bo\s*:\s*)([A-Za-z]+aceae)\s*$",
+                lambda m: f"{m.group(1)}{eff_infobox_fixed.get('Bo', m.group(2))}",
+                clean_text,
+            )
+            eff_infobox = eff_infobox_fixed
         cleaned_box = clean_infobox_summary_v60(eff_infobox, clean_text)
         if cleaned_box:
             clean_text = cleaned_box
@@ -258,6 +323,12 @@ def export_stage1_v60(src_dir: Path, dst_dir: Path) -> dict[str, Any]:
             p["infobox"] = ibox
             p["source_fixed_flag"] = True
             p["source_quarantined"] = False
+        ibox, bo_fixed = fix_broken_order_from_family(ibox)
+        if bo_fixed:
+            p["infobox"] = ibox
+            p["source_fixed_flag"] = True
+            if isinstance(p.get("flags"), list):
+                p["flags"] = [fl for fl in p["flags"] if not str(fl).endswith("_taxonomy_bug")]
         if pid in COPY_PASTE_PAGE_REANCHOR:
             reanchor = COPY_PASTE_PAGE_REANCHOR[pid]
             p["reanchor_to_page_id"] = reanchor["canonical_page_id"]

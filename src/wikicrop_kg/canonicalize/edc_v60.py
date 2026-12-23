@@ -110,6 +110,157 @@ _NON_PLANT_TAXON_TOKENS: frozenset[str] = frozenset({
     "nấm", "vi khuẩn", "côn trùng", "động vật", "tuyến trùng", "nhện",
 })
 
+# Hard blocklist ported from v6.5.11 P0/P1/P2 audits (unordered pairs by lowercase stripped text or key suffix)
+_RAW_DO_NOT_MERGE_PAIRS: tuple[tuple[str, str], ...] = (
+    ("dona", "chom_chom_dona"),
+    ("bong_vai_l18", "lac_l18"),
+    ("dau_tuong_dt2008", "dau_tuong_dt2008db"),
+    ("dua_xiem_luc", "dua_xiem_lun"),
+    ("bac_ha_a", "bac_ha_au"),
+    ("cam_ba_la", "cam"),
+    ("cam_chum", "cam"),
+    ("dua_nuoc", "dua"),
+    ("barnyard_millet", "japanese_barnyard_millet"),
+    ("day", "day_qua_dai"),
+    ("lua_nep_phu_tan", "lua_ck92"),
+    ("nep_phu_tan", "nep_ag"),
+    ("nep_phu_tan", "lua_ck92"),
+    ("hldn_29", "omdn_29"),
+    ("om49006", "lua_om4900"),
+    ("mit_thai", "mit_thai_sieu_som"),
+    ("lua_mi_compact", "lua_mi_cung"),
+    ("lua_mi_compact", "lua_mi_spelt"),
+    ("lua_mi_compact", "lua_mi_thong_thuong"),
+    ("lua_mi_cung", "lua_mi_spelt"),
+    ("lua_mi_cung", "lua_mi_thong_thuong"),
+    ("lua_mi_spelt", "lua_mi_thong_thuong"),
+    ("einkorn", "emmer"),
+    ("einkorn", "khorasan"),
+    ("mtd178", "mtd_176"),
+    ("lua_om8928", "om8927"),
+    ("vn01_2", "vn02_2"),
+    ("vn01_2", "vn01_4"),
+    ("vn02_2", "vn01_4"),
+    ("rht1", "rht2"),
+    ("karate 2.5ec", "karate 25ec"),
+    ("dipel 3.2wp", "dipel 32 wp"),
+    ("bulldock 2,5ec", "bulldock 25 ec"),
+    ("than ho", "thanh go"),
+    ("thần hổ", "thanh gỗ"),
+    ("axit linoleic", "axit linolenic"),
+    ("linoleic", "linolenic"),
+    ("pufa", "mufa"),
+    ("vĩnh phúc", "vĩnh phú"),
+    ("tiền giang", "tiền giang cũ"),
+    ("đơn dương", "đông dương"),
+    ("hậu giang", "hà giang"),
+    ("trung á", "trung âu"),
+    ("phú thọ", "phúc thọ"),
+    ("bình thuận", "ninh thuận"),
+    ("yên quang", "tuyên quang"),
+    ("tiền giang", "kiên giang"),
+    ("tây nguyên", "thái nguyên"),
+    ("thái lan", "hà lan"),
+    ("đông nam á", "đông nam bộ"),
+    ("đồng bằng sông cửu long", "đồng bằng sông hồng"),
+    ("an giang", "hà giang"),
+    ("sâu đục trái", "sâu đục vỏ trái"),
+    ("vi rút y", "vi rút"),
+    ("vi rút x", "vi rút"),
+    ("vi rút s", "vi rút"),
+    ("vi rút m", "vi rút"),
+    ("brassicaceae", "brassiceae"),
+    ("crotalaria", "crotalarieae"),
+    ("brassica", "brassiceae"),
+    ("eleusine coracana subsp. africana", "eleusine coracana subsp. coracana"),
+    ("dừa", "dứa"),
+    ("tràm", "trâm"),
+    ("bọ dưa", "bọ dừa"),
+    ("bọ ve", "bọ vẽ"),
+    ("dừa dứa", "dừa dừa"),
+)
+
+
+def _strip_key_prefix(key: str) -> str:
+    k = str(key or "").strip().lower()
+    return k.split(":", 1)[1] if ":" in k else k
+
+
+DO_NOT_MERGE_BLOCKLIST: frozenset[frozenset[str]] = frozenset(
+    frozenset((_strip_key_prefix(a), _strip_key_prefix(b))) for a, b in _RAW_DO_NOT_MERGE_PAIRS
+)
+
+
+def _is_blocked_pair(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    ka = _strip_key_prefix(str(a.get("entity_key") or ""))
+    kb = _strip_key_prefix(str(b.get("entity_key") or ""))
+    ta = str(a.get("ten") or "").strip().lower()
+    tb = str(b.get("ten") or "").strip().lower()
+    for pa, pb in ((ka, kb), (ta, tb)):
+        if pa and pb and frozenset((pa, pb)) in DO_NOT_MERGE_BLOCKLIST:
+            return True
+    return False
+
+
+_SAFE_SPELLING_REPLACEMENTS: tuple[tuple[str, str], ...] = (
+    ("ròi đục", "giòi đục"),
+    ("dòi đục", "giòi đục"),
+    ("rỉ sắt", "gỉ sắt"),
+    ("vi rút", "virus"),
+    ("prôtein", "protein"),
+)
+
+_GENERIC_SINGLE_ALIASES: frozenset[str] = frozenset({
+    "lúa", "lua", "cây", "cay", "bệnh", "benh", "sâu", "sau", "giống", "giong",
+    "hạt", "hat", "quả", "qua", "lá", "la", "trắng", "trang", "đen", "den",
+    "đỏ", "do", "xanh", "vàng", "vang", "thơm", "thom", "cao", "thấp", "thap",
+    "lùn", "lun", "nếp", "nep", "tẻ", "te", "nấm", "nam", "rầy", "ray",
+})
+
+_CULTIVAR_WRONG_TYPE_ALIAS_RE = re.compile(
+    r"^(?:gạo|trà|bột|nước|bánh|kẹo|mứt|dầu|rượu|tinh bột)\s+",
+    re.IGNORECASE,
+)
+
+_KNOWN_CORRUPT_ALIAS_SUBSTRS: tuple[str, ...] = (
+    "trà thơm sóc trăng",
+    "bình st25",
+)
+
+_PHYSIO_SYMPTOMS_AS_PEST: frozenset[str] = frozenset({
+    "nứt trái", "rụng trái non", "rụng quả non",
+})
+
+
+def _clean_entity_aliases(label: str, canonical_ten: str, raw_aliases: list[str]) -> list[str]:
+    """Lọc bỏ alias rác, trùng tên chuẩn, từ đơn chung, câu dài và cụm sai loại/dịch lỗi."""
+    ten_n = norm_vi_key(canonical_ten)
+    out: list[str] = []
+    seen: set[str] = {ten_n}
+    for raw in raw_aliases:
+        s = re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(raw or ""))).strip()
+        if not s:
+            continue
+        nk = norm_vi_key(s)
+        if not nk or nk in seen:
+            continue
+        s_low = s.lower()
+        if any(bad in s_low for bad in _KNOWN_CORRUPT_ALIAS_SUBSTRS):
+            continue
+        if label != "TacGiaDonVi" and (len(s) > 65 or len(s.split()) > 10):
+            continue
+        is_code = any(ch.isdigit() for ch in s) and len(s) >= 2
+        if len(s) <= 2 and not is_code and label not in {"HoatChatDuongChat", "PhanNhomGiong"}:
+            continue
+        if label in {"CayTrong", "GiongCay", "SauBenh"} and " " not in nk and nk in _GENERIC_SINGLE_ALIASES:
+            continue
+        if label == "GiongCay" and _CULTIVAR_WRONG_TYPE_ALIAS_RE.match(s):
+            continue
+        seen.add(nk)
+        out.append(s)
+    return out
+
+
 # Distinct SauBenh heads that must never be conflated even via noisy aliases (F-78).
 _DISTINCT_PEST_HEAD_PAIRS: frozenset[frozenset[str]] = frozenset({
     frozenset({"than thu", "dom la"}),
@@ -137,8 +288,10 @@ def _norm_ortho(text: str) -> str:
     s = norm_vi_key(text).translate(_SUBSCRIPT_MAP)
     for src, dst in _ORTHO_REPLACEMENTS:
         s = s.replace(src, dst)
-    s = re.sub(r"\bP205\b", "P2O5", s, flags=re.IGNORECASE)
-    s = re.sub(r"\bK20\b", "K2O", s, flags=re.IGNORECASE)
+    for src, dst in _SAFE_SPELLING_REPLACEMENTS:
+        s = s.replace(src, dst)
+    s = re.sub(r"\bp205\b", "p2o5", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bk20\b", "k2o", s, flags=re.IGNORECASE)
     return re.sub(r"\s+", " ", s).strip()
 
 
@@ -154,6 +307,13 @@ def _canonical_trait_head(text: str) -> str:
     return cleaned
 
 
+_CHEM_PAREN_SYM_RE = re.compile(r"\s*\(\s*(?:n|p|k|ca|mg|s|fe|zn|cu|b|mn|si|mo|naa)\s*\)\s*$", re.IGNORECASE)
+_CHEM_ALIAS_CANON: dict[str, str] = {
+    "napthalen acetic acid (naa)": "naa",
+    "naphthalene acetic acid (naa)": "naa",
+}
+
+
 def _chemical_category(name: str, sub_label: str) -> str:
     low = _norm_ascii(name)
     if not low:
@@ -164,21 +324,33 @@ def _chemical_category(name: str, sub_label: str) -> str:
         return "fertilizer"
     if low.startswith(("phan ", "super ", "supe ", "che pham ", "thuoc ", "voi ")):
         return "fertilizer"
-    if low in _CHEM_ELEMENTS or (sub_label == "HoatChatDuongChat" and low == "manga"):
+    low_base = _CHEM_PAREN_SYM_RE.sub("", low).strip()
+    if low in _CHEM_ELEMENTS or low_base in _CHEM_ELEMENTS or (sub_label == "HoatChatDuongChat" and low == "manga"):
         return "element"
     return "other"
 
 
 def _chemical_canonical_key(name: str, sub_label: str) -> str:
     low = _norm_ascii(name)
+    if low in _CHEM_ALIAS_CANON:
+        return _CHEM_ALIAS_CANON[low]
     low = re.sub(r"(?<=\d)\s+(?=(?:ec|wp|wg|sc|sl|wsg|ew|gr|sp|od|fs|wdg)\b)", "", low)
     low = re.sub(r"\bnpk\s*\(\s*(\d{1,2}[-:]\d{1,2}[-:]\d{1,2}(?:[-+][a-z0-9]+)?)\s*\)", r"npk \1", low)
+    low_base = _CHEM_PAREN_SYM_RE.sub("", low).strip()
+    if sub_label == "HoatChatDuongChat" and low_base in _CHEM_ELEMENTS:
+        low = low_base
     if low in _UREA_SYNONYMS:
         return "phan_ure"
     # Fix known source OCR typo under HoatChatDuongChat ("manga" -> "mangan") without touching GiongCay: Manga
     if sub_label == "HoatChatDuongChat" and low == "manga":
         return "mangan"
     return slugify_vi(low)
+
+
+def _pest_head_ortho(name: str) -> str:
+    cleaned = re.sub(r"\s+", " ", unicodedata.normalize("NFC", name or "")).strip()
+    cleaned = _GENERIC_PREFIX_RE["SauBenh"].sub("", cleaned).strip()
+    return _norm_ortho(cleaned)
 
 
 def _pest_head_ascii(name: str) -> str:
@@ -287,17 +459,18 @@ def can_merge_entities_v60(ent_a: dict[str, Any], ent_b: dict[str, Any]) -> bool
     name_b = str(ent_b.get("ten") or "").strip()
     if not name_a or not name_b:
         return False
+    if _is_blocked_pair(ent_a, ent_b):
+        return False
 
-    # SauBenh: never allow alias hijacking across distinct canonical disease/pest heads
+    # SauBenh: never allow alias hijacking or diacritic collisions (Bọ dưa != Bọ dừa, Bọ ve != Bọ vẽ)
     if label_a == "SauBenh":
-        head_a = _pest_head_ascii(name_a)
-        head_b = _pest_head_ascii(name_b)
-        if not head_a or not head_b:
+        head_a_asc = _pest_head_ascii(name_a)
+        head_b_asc = _pest_head_ascii(name_b)
+        if not head_a_asc or not head_b_asc:
             return False
-        if frozenset({head_a, head_b}) in _DISTINCT_PEST_HEAD_PAIRS:
+        if frozenset({head_a_asc, head_b_asc}) in _DISTINCT_PEST_HEAD_PAIRS:
             return False
-        # Require matching canonical names (ignoring prefix/diacritics/orthography), never alias bridge
-        return head_a == head_b
+        return _pest_head_ortho(name_a) == _pest_head_ortho(name_b)
 
     # HoatChatDuongChat & SanPhamVatTu: block element <-> oxide <-> fertilizer cross-merging
     if label_a in {"HoatChatDuongChat", "SanPhamVatTu"}:
@@ -307,34 +480,59 @@ def can_merge_entities_v60(ent_a: dict[str, Any], ent_b: dict[str, Any]) -> bool
             return False
         key_a = _chemical_canonical_key(name_a, label_a)
         key_b = _chemical_canonical_key(name_b, label_b)
-        return key_a == key_b
+        if key_a == key_b:
+            if _norm_ortho(re.sub(r"\s+", " ", name_a.lower())) == _norm_ortho(re.sub(r"\s+", " ", name_b.lower())):
+                return True
+            if _norm_ascii(name_a) in _UREA_SYNONYMS and _norm_ascii(name_b) in _UREA_SYNONYMS:
+                return True
+            if _norm_ascii(name_a) in {"p2o5", "k2o", "manga", "mangan"} and _norm_ascii(name_b) in {"p2o5", "k2o", "manga", "mangan"}:
+                return True
+            base_a = _norm_ortho(_CHEM_PAREN_SYM_RE.sub("", name_a.lower()).strip())
+            base_b = _norm_ortho(_CHEM_PAREN_SYM_RE.sub("", name_b.lower()).strip())
+            if base_a and base_a == base_b:
+                return True
+            if _norm_ascii(name_a) in _CHEM_ALIAS_CANON or _norm_ascii(name_b) in _CHEM_ALIAS_CANON:
+                return True
+        return False
 
-    # TinhTrang: strip trailing stage/part modifiers so "Chiều cao cây" & "Chiều cao cây con" merge
+    # TinhTrang: strip trailing stage/part modifiers while PRESERVING Vietnamese tones (Hình dạng != Hình dáng)
     if label_a == "TinhTrang":
-        core_a = _norm_ascii(_canonical_trait_head(name_a))
-        core_b = _norm_ascii(_canonical_trait_head(name_b))
+        core_a = _norm_ortho(_canonical_trait_head(name_a))
+        core_b = _norm_ortho(_canonical_trait_head(name_b))
         return bool(core_a and core_a == core_b)
 
-    # Other labels: allow exact case/whitespace/orthographic/diacritic variants (with optional prefix/synonym map)
+    # Other labels: accent-preserving _norm_ortho (NEVER raw _norm_ascii) so Dứa != Dừa, Tràm != Trâm, Chín sữa != Chín sửa
     prefix_re = _GENERIC_PREFIX_RE.get(label_a)
     clean_a = prefix_re.sub("", name_a).strip() if prefix_re else name_a
     clean_b = prefix_re.sub("", name_b).strip() if prefix_re else name_b
-    norm_a = _norm_ascii(_norm_ortho(clean_a))
-    norm_b = _norm_ascii(_norm_ortho(clean_b))
+    norm_a = _norm_ortho(clean_a)
+    norm_b = _norm_ortho(clean_b)
     if label_a == "CayTrong":
-        syn_a = _CROP_SYNONYM_MAP.get(norm_a)
-        syn_b = _CROP_SYNONYM_MAP.get(norm_b)
+        syn_a = _CROP_SYNONYM_MAP.get(_norm_ascii(norm_a))
+        syn_b = _CROP_SYNONYM_MAP.get(_norm_ascii(norm_b))
         if syn_a:
-            norm_a = _norm_ascii(_norm_ortho(syn_a))
+            norm_a = _norm_ortho(syn_a)
         if syn_b:
-            norm_b = _norm_ascii(_norm_ortho(syn_b))
+            norm_b = _norm_ortho(syn_b)
     elif label_a == "NhomCay":
-        syn_a = _NHOM_CAY_SYNONYM_MAP.get(norm_a)
-        syn_b = _NHOM_CAY_SYNONYM_MAP.get(norm_b)
+        syn_a = _NHOM_CAY_SYNONYM_MAP.get(_norm_ascii(norm_a))
+        syn_b = _NHOM_CAY_SYNONYM_MAP.get(_norm_ascii(norm_b))
         if syn_a:
-            norm_a = _norm_ascii(_norm_ortho(syn_a))
+            norm_a = _norm_ortho(syn_a)
         if syn_b:
-            norm_b = _norm_ascii(_norm_ortho(syn_b))
+            norm_b = _norm_ortho(syn_b)
+    elif label_a == "PhanNhomGiong":
+        norm_a = re.sub(r"^nhóm\s+", "", norm_a).strip()
+        norm_b = re.sub(r"^nhóm\s+", "", norm_b).strip()
+    elif label_a == "GiaiDoanSinhTruong":
+        norm_a = re.sub(r"^cây\s+", "", norm_a).strip()
+        norm_b = re.sub(r"^cây\s+", "", norm_b).strip()
+    elif label_a == "DieuKienMoiTruong":
+        norm_a = re.sub(r"^vùng\s+", "", norm_a).strip()
+        norm_b = re.sub(r"^vùng\s+", "", norm_b).strip()
+    elif label_a == "DiaDanh":
+        norm_a = re.sub(r",\s*việt\s+nam$", "", norm_a).strip()
+        norm_b = re.sub(r",\s*việt\s+nam$", "", norm_b).strip()
     elif label_a == "GiongCay":
         norm_a = _CODE_HYPHEN_RE.sub("", norm_a)
         norm_b = _CODE_HYPHEN_RE.sub("", norm_b)
@@ -344,13 +542,13 @@ def can_merge_entities_v60(ent_a: dict[str, Any], ent_b: dict[str, Any]) -> bool
         syn_a = _TAXON_SYNONYM_MAP.get(_norm_ascii(_norm_ortho(raw_a)))
         syn_b = _TAXON_SYNONYM_MAP.get(_norm_ascii(_norm_ortho(raw_b)))
         if syn_a:
-            norm_a = _norm_ascii(_norm_ortho(syn_a))
+            norm_a = _norm_ortho(syn_a)
         else:
-            norm_a = _norm_ascii(_norm_ortho(prefix_re.sub("", raw_a).strip() if prefix_re else raw_a))
+            norm_a = _norm_ortho(prefix_re.sub("", raw_a).strip() if prefix_re else raw_a)
         if syn_b:
-            norm_b = _norm_ascii(_norm_ortho(syn_b))
+            norm_b = _norm_ortho(syn_b)
         else:
-            norm_b = _norm_ascii(_norm_ortho(prefix_re.sub("", raw_b).strip() if prefix_re else raw_b))
+            norm_b = _norm_ortho(prefix_re.sub("", raw_b).strip() if prefix_re else raw_b)
     return bool(norm_a and norm_a == norm_b)
 
 
@@ -442,8 +640,11 @@ def _canonical_entity_name(label: str, members: list[dict[str, Any]]) -> str:
             return "mangan"
         if all(_norm_ascii(n) == "manga" for n in names):
             return "mangan"
-    # Prefer capitalized diacritic form, then shortest clean surface
-    names.sort(key=lambda s: (not s[0].isupper(), not any(ord(c) > 127 for c in s), len(s), s))
+        names = [re.sub(r"\bP205\b", "P2O5", re.sub(r"\bK20\b", "K2O", n, flags=re.IGNORECASE), flags=re.IGNORECASE) for n in names]
+    if label == "DiaDanh":
+        names = [re.sub(r",\s*Việt\s+Nam$", "", n, flags=re.IGNORECASE).strip() or n for n in names]
+    # Prefer non-OCR-typo, capitalized diacritic form, then shortest clean surface
+    names.sort(key=lambda s: (bool(re.search(r"\b(?:P205|K20)\b", s, re.IGNORECASE)), not s[0].isupper(), not any(ord(c) > 127 for c in s), len(s), s))
     return names[0]
 
 
@@ -550,13 +751,15 @@ def _parent_scoped_orphan_code_merge(
             # Guard: do not fold a base code (e.g. IR64) into a distinct modified line (e.g. IR64 Saltol)
             p_ten_ascii = _norm_ascii(str(ent_by_key[target_crop].get("ten") or ""))
             cand_norm = candidates[0][1]
-            if cand_norm.startswith(f"{p_ten_ascii} "):
+            expected_exact = f"{p_ten_ascii} {code}"
+            cand_compact = re.sub(r"[-_.\s]+", " ", cand_norm).strip()
+            if cand_compact == expected_exact or re.sub(r"\s+", "", cand_compact) == re.sub(r"\s+", "", expected_exact):
                 target_key = candidates[0][2]
             else:
                 continue
         else:
             continue
-        if target_key != orphan_key:
+        if target_key != orphan_key and not _is_blocked_pair(ent_by_key[orphan_key], ent_by_key[target_key]):
             orphan_remap[orphan_key] = target_key
 
     # Merge crop-prefix-omitted varieties (e.g. "Japonica DS1" -> "Lúa Japonica DS1", "NK67 BT/GT" -> "Ngô NK67 BT/GT")
@@ -578,8 +781,56 @@ def _parent_scoped_orphan_code_merge(
         ]
         if len(matched_targets) == 1:
             target_key = matched_targets[0]
+            if not _is_blocked_pair(ent_by_key[orphan_key], ent_by_key[target_key]):
+                orphan_remap[orphan_key] = target_key
+                strip_giong_prefix_targets.add(target_key)
+
+    # Also merge safe non-code orphan GiongCay names (e.g. "An Phước" -> "Mận An Phước",
+    # "Monthong" -> "Sầu riêng Monthong", "Musang King" -> "Sầu riêng Musang King")
+    # ONLY when matching uniquely 1 "<Crop> <OrphanName>" entity with zero trailing modifiers.
+    prefixed_var_entries: list[tuple[str, str, str]] = []  # (suffix_ortho, parent_crop_key, var_key)
+    orphan_noncode_items: list[tuple[str, str]] = []  # (name_ortho, var_key)
+    for e in merged_entities:
+        if str(e.get("sub_label") or e.get("label") or "") != "GiongCay":
+            continue
+        ek = str(e.get("entity_key") or "")
+        if ek in orphan_remap:
+            continue
+        ten = str(e.get("ten") or "").strip()
+        if _extract_single_variety_code(ten):
+            continue
+        clean_ten = _GENERIC_PREFIX_RE["GiongCay"].sub("", ten).strip()
+        clean_ortho = _norm_ortho(clean_ten)
+        if not clean_ortho or len(clean_ortho) < 4:
+            continue
+        p_crop = _infer_prefix_crop(ten)
+        if p_crop:
+            p_ten_ortho = _norm_ortho(str(ent_by_key[p_crop].get("ten") or ""))
+            if clean_ortho.startswith(f"{p_ten_ortho} "):
+                suffix = clean_ortho[len(p_ten_ortho) + 1 :].strip()
+                if suffix and len(suffix) >= 4:
+                    prefixed_var_entries.append((suffix, p_crop, ek))
+        else:
+            orphan_noncode_items.append((clean_ortho, ek))
+
+    suffix_to_targets: dict[str, list[tuple[str, str]]] = {}
+    for suf, p_crop, vk in prefixed_var_entries:
+        suffix_to_targets.setdefault(suf, []).append((p_crop, vk))
+
+    for oname, orphan_key in orphan_noncode_items:
+        if orphan_key in orphan_remap:
+            continue
+        cands = [(pc, vk) for pc, vk in suffix_to_targets.get(oname, []) if vk != orphan_key and vk not in orphan_remap]
+        if len(cands) != 1:
+            continue
+        target_crop, target_key = cands[0]
+        ep_orphan = explicit_parents.get(orphan_key, set())
+        if ep_orphan and target_crop not in ep_orphan:
+            continue
+        if len(ep_orphan) > 1:
+            continue
+        if not _is_blocked_pair(ent_by_key[orphan_key], ent_by_key[target_key]):
             orphan_remap[orphan_key] = target_key
-            strip_giong_prefix_targets.add(target_key)
 
     if not orphan_remap:
         return merged_entities, 0
@@ -623,6 +874,7 @@ def _parent_scoped_orphan_code_merge(
 def _resolve_cross_label_collisions(
     entities: list[dict[str, Any]],
     key_remap: dict[str, str],
+    relationships: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """Resolve EXACT same accented Vietnamese name colliding across conflicting labels.
 
@@ -635,6 +887,20 @@ def _resolve_cross_label_collisions(
       - 'mận' != 'Mặn'
       - 'củ' != 'Cu'
     """
+    ent_lbl_by_key: dict[str, str] = {
+        str(e.get("entity_key") or ""): str(e.get("sub_label") or e.get("label") or "")
+        for e in entities
+        if e.get("entity_key")
+    }
+    subgroup_with_var_children: set[str] = set()
+    for rel in relationships or []:
+        if str(rel.get("rel_type") or "") != "BAO_GOM":
+            continue
+        sk = key_remap.get(str(rel.get("src_key") or ""), str(rel.get("src_key") or ""))
+        dk = key_remap.get(str(rel.get("dst_key") or ""), str(rel.get("dst_key") or ""))
+        if ent_lbl_by_key.get(sk) == "PhanNhomGiong" and ent_lbl_by_key.get(dk) == "GiongCay":
+            subgroup_with_var_children.add(sk)
+
     by_norm: dict[str, list[dict[str, Any]]] = {}
     for e in entities:
         ten = str(e.get("ten") or "").strip()
@@ -711,6 +977,41 @@ def _resolve_cross_label_collisions(
                     _merge_into(prod_e, act_e)
                 else:
                     _merge_into(act_e, prod_e)
+
+        # 4. DiaDanh vs DieuKienMoiTruong for climate/terrain zones (keep DieuKienMoiTruong)
+        if "DieuKienMoiTruong" in by_lbl and "DiaDanh" in by_lbl:
+            env_e = by_lbl["DieuKienMoiTruong"]
+            loc_e = by_lbl["DiaDanh"]
+            nm_low = _norm_ortho(str(env_e.get("ten") or ""))
+            if (
+                any(k in nm_low for k in ("nhiệt đới", "ôn đới", "cận nhiệt", "khí hậu", "miền núi", "trung du"))
+                and str(env_e.get("entity_key") or "") not in drop_keys
+                and str(loc_e.get("entity_key") or "") not in drop_keys
+            ):
+                _merge_into(env_e, loc_e)
+
+        # 5. NhomCay beats generic CayTrong ("Rau", "Cây rau")
+        if "NhomCay" in by_lbl and "CayTrong" in by_lbl:
+            grp_e = by_lbl["NhomCay"]
+            crop_e = by_lbl["CayTrong"]
+            if (
+                _norm_ortho(str(crop_e.get("ten") or "")) in {"rau", "cây rau"}
+                and str(grp_e.get("entity_key") or "") not in drop_keys
+                and str(crop_e.get("entity_key") or "") not in drop_keys
+            ):
+                _merge_into(grp_e, crop_e)
+
+        # 6. GiongCay vs PhanNhomGiong exact-name collision: keep PhanNhomGiong if it groups child GiongCay, else keep GiongCay
+        if "GiongCay" in by_lbl and "PhanNhomGiong" in by_lbl:
+            var_e = by_lbl["GiongCay"]
+            sub_e = by_lbl["PhanNhomGiong"]
+            vk = str(var_e.get("entity_key") or "")
+            sk = str(sub_e.get("entity_key") or "")
+            if vk not in drop_keys and sk not in drop_keys and not _is_blocked_pair(var_e, sub_e):
+                if sk in subgroup_with_var_children:
+                    _merge_into(sub_e, var_e)
+                else:
+                    _merge_into(var_e, sub_e)
 
     if not drop_keys:
         return entities, 0
@@ -799,6 +1100,46 @@ def _compute_reliability_metrics(
     }
 
 
+def _entity_merge_bucket_key(ent: dict[str, Any]) -> tuple[str, str]:
+    """Fast exact hash bucket matching every branch of `can_merge_entities_v60` (eliminates O(N²) scans)."""
+    label = str(ent.get("sub_label") or ent.get("label") or "").strip()
+    name = str(ent.get("ten") or "").strip()
+    if not label or not name:
+        return (label, "")
+    if label == "SauBenh":
+        return (label, _pest_head_ortho(name))
+    if label in {"HoatChatDuongChat", "SanPhamVatTu"}:
+        return (label, f"{_chemical_category(name, label)}::{_chemical_canonical_key(name, label)}")
+    if label == "TinhTrang":
+        return (label, _norm_ortho(_canonical_trait_head(name)))
+    prefix_re = _GENERIC_PREFIX_RE.get(label)
+    if label == "PhanLoaiSinhHoc":
+        raw = _TAXON_SUFFIX_RE.sub("", name).strip()
+        syn = _TAXON_SYNONYM_MAP.get(_norm_ascii(_norm_ortho(raw)))
+        return (label, _norm_ortho(syn) if syn else _norm_ortho(prefix_re.sub("", raw).strip() if prefix_re else raw))
+    clean = prefix_re.sub("", name).strip() if prefix_re else name
+    norm = _norm_ortho(clean)
+    if label == "CayTrong":
+        syn = _CROP_SYNONYM_MAP.get(_norm_ascii(norm))
+        if syn:
+            norm = _norm_ortho(syn)
+    elif label == "NhomCay":
+        syn = _NHOM_CAY_SYNONYM_MAP.get(_norm_ascii(norm))
+        if syn:
+            norm = _norm_ortho(syn)
+    elif label == "PhanNhomGiong":
+        norm = re.sub(r"^nhóm\s+", "", norm).strip()
+    elif label == "GiaiDoanSinhTruong":
+        norm = re.sub(r"^cây\s+", "", norm).strip()
+    elif label == "DieuKienMoiTruong":
+        norm = re.sub(r"^vùng\s+", "", norm).strip()
+    elif label == "DiaDanh":
+        norm = re.sub(r",\s*việt\s+nam$", "", norm).strip()
+    elif label == "GiongCay":
+        norm = _CODE_HYPHEN_RE.sub("", norm)
+    return (label, norm)
+
+
 def canonicalize_bundle_v60(
     entities: list[dict[str, Any]],
     observations: list[dict[str, Any]],
@@ -811,6 +1152,7 @@ def canonicalize_bundle_v60(
 
     non_plant_taxa: list[str] = []
     clusters: list[list[dict[str, Any]]] = []
+    clusters_by_bucket: dict[tuple[str, str], list[list[dict[str, Any]]]] = {}
     for ent in ent_copies:
         sub_label = str(ent.get("sub_label") or ent.get("label") or "")
         if _is_non_plant_taxon(ent):
@@ -825,14 +1167,18 @@ def canonicalize_bundle_v60(
             ent["kingdom"] = "Plantae"
             ent["is_plant"] = True
 
+        bkey = _entity_merge_bucket_key(ent)
+        bucket_clusters = clusters_by_bucket.setdefault(bkey, [])
         placed = False
-        for cluster in clusters:
+        for cluster in bucket_clusters:
             if can_merge_entities_v60(cluster[0], ent):
                 cluster.append(ent)
                 placed = True
                 break
         if not placed:
-            clusters.append([ent])
+            new_cluster = [ent]
+            clusters.append(new_cluster)
+            bucket_clusters.append(new_cluster)
 
     merged_entities: list[dict[str, Any]] = []
     key_remap: dict[str, str] = {}
@@ -842,22 +1188,22 @@ def canonicalize_bundle_v60(
         canonical_key = str(rep.get("entity_key") or "")
         canonical_ten = _canonical_entity_name(sub_label, cluster)
         rep["ten"] = canonical_ten
-        alias_pool: list[str] = []
-        seen_alias: set[str] = {norm_vi_key(canonical_ten)}
+        raw_alias_pool: list[str] = []
         for m in cluster:
             mk = str(m.get("entity_key") or "")
             if mk and canonical_key:
                 key_remap[mk] = canonical_key
-            for candidate in (
+            for attr_k in ("vai_tro", "kingdom", "rank", "bac", "bac_phan_loai", "loai_giong", "nam_cong_nhan", "ten_khoa_hoc", "plantdb_id"):
+                if not rep.get(attr_k) and m.get(attr_k):
+                    rep[attr_k] = m[attr_k]
+            if isinstance(m.get("is_plant"), bool) and not isinstance(rep.get("is_plant"), bool):
+                rep["is_plant"] = m["is_plant"]
+            raw_alias_pool.extend(
                 [m.get("ten")]
                 + list(m.get("aliases") or [])
                 + list(m.get("cach_goi") or [])
-            ):
-                s = str(candidate or "").strip()
-                nk = norm_vi_key(s)
-                if s and nk and nk not in seen_alias:
-                    seen_alias.add(nk)
-                    alias_pool.append(s)
+            )
+        alias_pool = _clean_entity_aliases(sub_label, canonical_ten, raw_alias_pool)
         rep["aliases"] = alias_pool
         rep["cach_goi"] = list(alias_pool)
         merged_entities.append(rep)
@@ -872,7 +1218,32 @@ def canonicalize_bundle_v60(
     merged_entities, cross_label_merged_count = _resolve_cross_label_collisions(
         merged_entities,
         key_remap,
+        rel_copies,
     )
+    # Phase 3b: Final alias hygiene pass + strip hijacked aliases matching another entity's canonical ten
+    canon_tens_by_lbl: dict[str, set[str]] = {}
+    for e in merged_entities:
+        elbl = str(e.get("sub_label") or e.get("label") or "")
+        tn = norm_vi_key(str(e.get("ten") or ""))
+        if tn:
+            canon_tens_by_lbl.setdefault(elbl, set()).add(tn)
+    for e in merged_entities:
+        elbl = str(e.get("sub_label") or e.get("label") or "")
+        eten = str(e.get("ten") or "")
+        cleaned_a = _clean_entity_aliases(elbl, eten, list(e.get("aliases") or []) + list(e.get("cach_goi") or []))
+        other_tens = canon_tens_by_lbl.get(elbl, set())
+        cleaned_a = [a for a in cleaned_a if norm_vi_key(a) not in other_tens or norm_vi_key(a) == norm_vi_key(eten)]
+        e["aliases"] = cleaned_a
+        e["cach_goi"] = list(cleaned_a)
+
+    # Phase 4: Reclassify pure physiological symptoms mistakenly tagged as SauBenh -> TrieuChung
+    for e in merged_entities:
+        if str(e.get("sub_label") or e.get("label") or "") == "SauBenh":
+            tn_o = _norm_ortho(str(e.get("ten") or ""))
+            if tn_o in _PHYSIO_SYMPTOMS_AS_PEST:
+                e["sub_label"] = "TrieuChung"
+                e["label"] = "TrieuChung"
+
     canonical_name_by_key = {
         str(e.get("entity_key") or ""): str(e.get("ten") or "")
         for e in merged_entities
@@ -893,6 +1264,16 @@ def canonicalize_bundle_v60(
         for field in ("subject_key", "baseline_subject_key", "trait_key", "stage_key", "part_key"):
             if obs.get(field):
                 obs[field] = _rk(obs[field])
+        tk = str(obs.get("trait_key") or "")
+        if tk and tk in canonical_name_by_key and canonical_name_by_key[tk]:
+            old_attr = str(obs.get("attribute_canonical") or obs.get("trait_name") or "").strip()
+            new_attr = canonical_name_by_key[tk]
+            if old_attr and new_attr and old_attr.lower() != new_attr.lower() and old_attr.lower().startswith(new_attr.lower()):
+                mod = old_attr[len(new_attr):].strip()
+                if mod and not obs.get("stage_name") and not obs.get("qualifier_context"):
+                    obs["qualifier_context"] = mod
+            obs["attribute_canonical"] = new_attr
+            obs["trait_name"] = new_attr
         sk = str(obs.get("subject_key") or "")
         if sk and sk in canonical_name_by_key and canonical_name_by_key[sk]:
             obs["subject_name"] = canonical_name_by_key[sk]
@@ -911,7 +1292,13 @@ def canonicalize_bundle_v60(
             "concept_keys",
         ):
             if isinstance(obs.get(list_field), list):
-                obs[list_field] = list(dict.fromkeys(_rk(x) for x in obs[list_field] if x))
+                remapped = list(dict.fromkeys(_rk(x) for x in obs[list_field] if x))
+                if list_field in ("product_keys", "active_ingredient_keys", "avoid_material_keys"):
+                    remapped = [
+                        x for x in remapped
+                        if canonical_label_by_key.get(str(x), "") in {"SanPhamVatTu", "HoatChatDuongChat"}
+                    ]
+                obs[list_field] = remapped
 
     dedup_rels: list[dict[str, Any]] = []
     seen_rels: set[tuple[str, str, str]] = set()

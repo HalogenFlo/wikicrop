@@ -19,9 +19,9 @@ _NCBI_TXID_RE = re.compile(
 )
 _BR_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
 _COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
-_REF_FULL_RE = re.compile(r"<ref\b[^>]*>.*?</ref>", re.DOTALL | re.IGNORECASE)
+_REF_FULL_RE = re.compile(r"<ref\b(?![^>]*/>)[^>]*>.*?</ref>", re.DOTALL | re.IGNORECASE)
 _REF_SELF_RE = re.compile(r"<ref\b[^>]*/>", re.IGNORECASE)
-_REFERENCES_FULL_RE = re.compile(r"<references\b[^>]*>.*?</references>", re.DOTALL | re.IGNORECASE)
+_REFERENCES_FULL_RE = re.compile(r"<references\b(?![^>]*/>)[^>]*>.*?</references>", re.DOTALL | re.IGNORECASE)
 _REFERENCES_SELF_RE = re.compile(r"<references\b[^>]*/?>", re.IGNORECASE)
 _SUP_RE = re.compile(r"<sup>(.*?)</sup>", re.IGNORECASE | re.DOTALL)
 _SUB_RE = re.compile(r"<sub>(.*?)</sub>", re.IGNORECASE | re.DOTALL)
@@ -33,6 +33,14 @@ _WIKILINK_PIPE_RE = re.compile(r"\[\[[^\]|]+\|([^\]]+)\]\]")
 _WIKILINK_PLAIN_RE = re.compile(r"\[\[([^\]]+)\]\]")
 _EXTERNAL_LINK_LABEL_RE = re.compile(r"\[https?://[^\s\]]+\s+([^\]]+)\]")
 _EXTERNAL_LINK_BARE_RE = re.compile(r"\[(https?://[^\s\]]+)\]")
+_HTML_BLOCK_TAG_RE = re.compile(
+    r"</?(?:div|center|p|blockquote|ul|ol|li|hr|h[1-6])\b[^>]*>",
+    re.IGNORECASE,
+)
+_HTML_INLINE_TAG_RE = re.compile(
+    r"</?(?:span|small|big|u|b|i|strong|em|nowiki|font|references|ref)\b[^>]*>",
+    re.IGNORECASE,
+)
 _HTML_TAG_RE = re.compile(
     r"</?(?:span|div|small|big|center|p|u|b|i|strong|em|nowiki|blockquote|font|ul|ol|li|hr|h[1-6]|references|ref)\b[^>]*>",
     re.IGNORECASE,
@@ -177,10 +185,10 @@ def clean_wikitext_fragment(raw: str) -> str:
     text = unicodedata.normalize("NFC", raw or "")
     text = _ZERO_WIDTH_RE.sub("", text).replace("\u00a0", " ")
     text = _COMMENT_RE.sub("", text)
-    text = _REF_FULL_RE.sub("", text)
     text = _REF_SELF_RE.sub("", text)
-    text = _REFERENCES_FULL_RE.sub("", text)
+    text = _REF_FULL_RE.sub("", text)
     text = _REFERENCES_SELF_RE.sub("", text)
+    text = _REFERENCES_FULL_RE.sub("", text)
     text = _BR_RE.sub("\n", text)
     text = _SUP_RE.sub(lambda m: "^" + m.group(1).strip(), text)
     text = _SUB_RE.sub(lambda m: "_" + m.group(1).strip(), text)
@@ -191,7 +199,8 @@ def clean_wikitext_fragment(raw: str) -> str:
     text = _WIKILINK_PLAIN_RE.sub(r"\1", text)
     text = _EXTERNAL_LINK_LABEL_RE.sub(r"\1", text)
     text = _EXTERNAL_LINK_BARE_RE.sub(r"\1", text)
-    text = _HTML_TAG_RE.sub("", text)
+    text = _HTML_BLOCK_TAG_RE.sub("\n", text)
+    text = _HTML_INLINE_TAG_RE.sub("", text)
     text = html.unescape(text)
     text = _LATEX_DEGREE_C_RE.sub(r"\1°C", text)
     text = _LATEX_DEGREE_RAW_RE.sub("°C", text)

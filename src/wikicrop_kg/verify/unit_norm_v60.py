@@ -10,6 +10,7 @@ from wikicrop_kg.canonicalize.edc_canonicalizer import (
     is_regional_unconverted_unit,
     normalize_chemical_ocr_text,
 )
+from wikicrop_kg.verify.physics_unit_gate import _PHYSICS_BOUNDS
 
 _CALENDAR_MONTH_RAW_RE = re.compile(r"\btháng\s*\d{1,2}", re.IGNORECASE)
 _SEASON_ATTR_RE = re.compile(r"(?:thời\s*vụ|mùa\s*vụ|tháng\s*thu\s*hoạch|lịch\s*gieo)", re.IGNORECASE)
@@ -255,8 +256,23 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         out["canonical_unit"] = canon_u
         out["canonical_value_min"] = _scale_val(vmin, factor)
         out["canonical_value_max"] = _scale_val(vmax, factor)
-        out["unit_conversion_status"] = "canonical"
         out["ocr_temp_suspect"] = _detect_temp_ocr_suspect(attr, raw_value, unit_low, canon_u, vmin, vmax)
+        if out["ocr_temp_suspect"]:
+            out["unit_conversion_status"] = "suspect_ocr"
+            out["unit_anomaly"] = True
+        else:
+            bounds = _PHYSICS_BOUNDS.get(canon_u) or _PHYSICS_BOUNDS.get(canon_u.lower())
+            if bounds is not None and not _NON_BIO_HEAT_ATTR_RE.search(attr):
+                b_lo, b_hi = bounds
+                cmin = out["canonical_value_min"]
+                cmax = out["canonical_value_max"]
+                if (cmin is not None and (cmin < b_lo or cmin > b_hi)) or (cmax is not None and (cmax < b_lo or cmax > b_hi)):
+                    out["unit_anomaly"] = True
+                    out["unit_conversion_status"] = "physics_outlier"
+                else:
+                    out["unit_conversion_status"] = "canonical"
+            else:
+                out["unit_conversion_status"] = "canonical"
         return out
 
     # 10. OCR temperature unit literal ('0c' / '0 c')

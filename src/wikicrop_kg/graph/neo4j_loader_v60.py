@@ -229,6 +229,7 @@ def build_neo4j_load_plan_v60(
             **row,
             **extra_props,
             key_field: ekey,
+            "key": ekey,
             "entity_key": ekey,
             "ten": str(row.get("ten") or ekey),
             "aliases": list(row.get("aliases") or []),
@@ -268,6 +269,9 @@ def build_neo4j_load_plan_v60(
             page_ids_seen.add(pid_int)
             units_by_page[pid_int].append((int(row.get("order_index") or 0), uid))
         clean_row = {k: v for k, v in row.items() if k != "raw_wikitext"}
+        clean_row["is_reference_section"] = bool(
+            clean_row.get("is_reference_section") or clean_row.get("chunk_kind") == "reference_section"
+        )
         # Compatibility alias for Neo4jExplorer queries using `section_path` / `unit_index`
         if "heading_path" in clean_row and "section_path" not in clean_row:
             clean_row["section_path"] = clean_row["heading_path"]
@@ -363,8 +367,11 @@ def build_neo4j_load_plan_v60(
         }
         _queue_edge(rtype, s_spec, sk, d_spec, dk, props)
         r_pid = _unit_page_id(str(rel.get("unit_id") or ""))
-        if r_pid is not None and r_pid in active_page_ids and sk in key_to_spec:
-            _queue_edge("MO_TA_TRONG", s_spec, sk, ("TaiLieuNguon", "page_id"), r_pid)
+        if r_pid is not None and r_pid in active_page_ids:
+            if sk in key_to_spec:
+                _queue_edge("MO_TA_TRONG", s_spec, sk, ("TaiLieuNguon", "page_id"), r_pid)
+            if dk in key_to_spec and d_spec[0].startswith("ThucTheCayTrong"):
+                _queue_edge("MO_TA_TRONG", d_spec, dk, ("TaiLieuNguon", "page_id"), r_pid)
 
     # 2. TaiLieuNguon -[:CO_DOAN_VAN]-> DoanVanBan & DOAN_TIEP_THEO chain
     for pid_int, u_list in units_by_page.items():
@@ -401,7 +408,7 @@ def build_neo4j_load_plan_v60(
         if ftype == "QuanSatTinhTrang" and trait_key and trait_key in key_to_spec:
             _queue_edge("DO_TINH_TRANG", f_spec, fid, key_to_spec[trait_key], trait_key)
 
-        if ftype in {"QuanSatTinhTrang", "BuocCanhTac"}:
+        if ftype in {"QuanSatTinhTrang", "BuocCanhTac", "HuongDanDacTri"}:
             stage_key = str(row.get("stage_key") or "").strip()
             if stage_key and stage_key in key_to_spec:
                 _queue_edge("O_GIAI_DOAN", f_spec, fid, key_to_spec[stage_key], stage_key)
@@ -417,14 +424,15 @@ def build_neo4j_load_plan_v60(
                 if lks in key_to_spec:
                     _queue_edge("AP_DUNG_TAI", f_spec, fid, key_to_spec[lks], lks)
 
+        _VALID_MATERIAL_SPECS = {"KhaiNiemMien:SanPhamVatTu", "KhaiNiemMien:HoatChatDuongChat"}
         if ftype == "BuocCanhTac":
             for mk in list(row.get("product_keys") or []) + list(row.get("active_ingredient_keys") or []):
                 mks = str(mk).strip()
-                if mks in key_to_spec:
+                if mks in key_to_spec and key_to_spec[mks][0] in _VALID_MATERIAL_SPECS:
                     _queue_edge("SU_DUNG_VAT_TU", f_spec, fid, key_to_spec[mks], mks)
             for amk in row.get("avoid_material_keys") or []:
                 amks = str(amk).strip()
-                if amks in key_to_spec:
+                if amks in key_to_spec and key_to_spec[amks][0] in _VALID_MATERIAL_SPECS:
                     _queue_edge("TRANH_VAT_TU", f_spec, fid, key_to_spec[amks], amks)
 
         if ftype == "HuongDanDacTri":
@@ -434,9 +442,15 @@ def build_neo4j_load_plan_v60(
                     _queue_edge("DAC_TRI_CHO", f_spec, fid, key_to_spec[pks], pks)
             for mk in list(row.get("product_keys") or []) + list(row.get("active_ingredient_keys") or []):
                 mks = str(mk).strip()
-                if mks in key_to_spec:
+                if mks in key_to_spec and key_to_spec[mks][0] in _VALID_MATERIAL_SPECS:
                     _queue_edge("SU_DUNG_VAT_TU", f_spec, fid, key_to_spec[mks], mks)
+            for amk in row.get("avoid_material_keys") or []:
+                amks = str(amk).strip()
+                if amks in key_to_spec and key_to_spec[amks][0] in _VALID_MATERIAL_SPECS:
+                    _queue_edge("TRANH_VAT_TU", f_spec, fid, key_to_spec[amks], amks)
 
+        # Emit CHUNG_MINH_BOI for ALL evidence unit_ids (not only primary row["unit_id"])
+        emitted_ev_uids: set[str] = set()
         uid = str(row.get("unit_id") or "").strip()
         if uid and uid in key_to_spec:
             ev_props = {
@@ -445,6 +459,19 @@ def build_neo4j_load_plan_v60(
                 if row.get(k) not in ("", None)
             }
             _queue_edge("CHUNG_MINH_BOI", f_spec, fid, ("DoanVanBan", "unit_id"), uid, ev_props)
+            emitted_ev_uids.add(uid)
+        for ev in row.get("evidence") or []:
+            if not isinstance(ev, dict):
+                continue
+            ev_uid = str(ev.get("unit_id") or "").strip()
+            if ev_uid and ev_uid not in emitted_ev_uids and ev_uid in key_to_spec:
+                ev_props = {
+                    k: ev[k]
+                    for k in ("quote", "char_start", "char_end")
+                    if ev.get(k) not in ("", None)
+                }
+                _queue_edge("CHUNG_MINH_BOI", f_spec, fid, ("DoanVanBan", "unit_id"), ev_uid, ev_props)
+                emitted_ev_uids.add(ev_uid)
 
         _queue_edge("TAO_BOI", f_spec, fid, ("PhienChay", "run_id"), eff_run_id)
 
@@ -636,7 +663,7 @@ def load_v60_index_to_neo4j(
             if cdc_summary["superseded_fact_ids"]:
                 with eff_driver.session(database=eff_db) as sess:
                     sess.run(
-                        "UNWIND $fids AS fid MATCH (f:DuKienNongHoc {fact_id: fid}) SET f.superseded = true",
+                        "UNWIND $fids AS fid MATCH (f:DuKienNongHoc {fact_id: fid}) DETACH DELETE f",
                         fids=cdc_summary["superseded_fact_ids"],
                     )
 

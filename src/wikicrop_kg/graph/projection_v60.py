@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 from wikicrop_kg.core.json_utils import norm_vi_key
-from wikicrop_kg.verify.pesticide_safety_gate import detect_banned_bvtv_materials
+from wikicrop_kg.verify.pesticide_safety_gate import assess_pesticide_regulatory_status
 
 
 def _infer_label_from_key(key: str, default: str = "CayTrong") -> str:
@@ -73,31 +73,13 @@ def _extract_provenance(fact: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def annotate_banned_bvtv_v60(facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Tag banned/withdrawn VN BVTV materials on facts without ever hiding or quarantining them."""
+    """Tag banned/withdrawn VN BVTV materials using `assess_pesticide_regulatory_status` (exempting QuanSatTinhTrang traits)."""
     for fact in facts:
         if not isinstance(fact, dict):
             continue
-        mats: list[str] = []
-        for k in ("materials", "product_names", "active_ingredient_names"):
-            val = fact.get(k) or []
-            if isinstance(val, list):
-                mats.extend(str(x) for x in val if str(x or "").strip())
-        ev_quotes = " ".join(
-            str(ev.get("quote") or "")
-            for ev in (fact.get("evidence") or [])
-            if isinstance(ev, dict)
-        )
-        banned = detect_banned_bvtv_materials(
-            mats,
-            summary=str(fact.get("summary") or fact.get("raw_value") or ""),
-            quote=str(fact.get("quote") or ev_quotes),
-        )
-        if banned:
-            fact["regulatory_status"] = "banned_or_withdrawn_vn"
-            fact["banned_materials"] = banned
-        else:
-            fact["regulatory_status"] = fact.get("regulatory_status") or "standard"
-            fact["banned_materials"] = []
+        status = assess_pesticide_regulatory_status(fact)
+        fact["regulatory_status"] = status.get("regulatory_status") or "standard"
+        fact["banned_materials"] = list(status.get("banned_materials") or [])
     return facts
 
 
@@ -183,6 +165,8 @@ def materialize_binary_edges_v60(
         if rtype == "THUOC_PHAN_LOAI" and dst_lbl in {"NhomCay", "CayTrong", "PhanNhomGiong"} and src_lbl in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
             if not (src_lbl == "CayTrong" and dst_lbl == "CayTrong"):
                 rtype, src, dst, src_lbl, dst_lbl = "BAO_GOM", dst, src, dst_lbl, src_lbl
+        elif rtype == "THUOC_PHAN_LOAI" and src_lbl == "GiongCay" and dst_lbl == "GiongCay":
+            rtype, src, dst, src_lbl, dst_lbl = "BAO_GOM", dst, src, dst_lbl, src_lbl
         elif rtype == "BAO_GOM" and src_lbl == "CayTrong" and dst_lbl == "CayTrong":
             continue
         elif rtype == "THICH_NGHI_TAI" and dst_lbl == "DieuKienMoiTruong":
@@ -212,6 +196,8 @@ def materialize_binary_edges_v60(
             rtype = "DAC_TRI_CHO"
         elif rtype == "NHAY_CAM_VOI" and src_lbl in {"CayTrong", "GiongCay", "PhanNhomGiong"} and dst_lbl == "SauBenh":
             rtype = "BI_HAI_BOI"
+        elif rtype == "KHANG" and src_lbl in {"CayTrong", "GiongCay", "PhanNhomGiong"} and dst_lbl == "DieuKienMoiTruong":
+            rtype = "THICH_HOP_VOI"
         elif (
             (rtype == "CUNG_CAP_DUONG_CHAT" and src_lbl in {"SanPhamVatTu", "HoatChatDuongChat"} and dst_lbl == "HoatChatDuongChat")
             or (rtype == "CHUA_HOAT_CHAT" and src_lbl == "HoatChatDuongChat" and dst_lbl == "HoatChatDuongChat")
@@ -298,6 +284,11 @@ def materialize_binary_edges_v60(
             pests = [str(k) for k in (fact.get("target_pest_keys") or []) if k]
             prods = [str(k) for k in (fact.get("product_keys") or []) if k]
             acts = [str(k) for k in (fact.get("active_ingredient_keys") or []) if k]
+            if subject_key and subject_label in {"CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc", "NhomCay"}:
+                for pest in pests:
+                    p_lbl = label_by_key.get(pest, "SauBenh")
+                    if p_lbl == "SauBenh":
+                        _emit("BI_HAI_BOI", subject_key, pest, subject_label, p_lbl, prov, fact_id, "nary_projection_v60")
             for act in acts:
                 a_lbl = label_by_key.get(act, "HoatChatDuongChat")
                 for pest in pests:
@@ -306,8 +297,10 @@ def materialize_binary_edges_v60(
                         _emit("DAC_TRI_CHO", act, pest, a_lbl, p_lbl, prov, fact_id, "nary_projection_v60")
                 if subject_key and a_lbl in {"HoatChatDuongChat", "SanPhamVatTu"}:
                     _emit("SU_DUNG_VAT_TU", subject_key, act, subject_label, a_lbl, prov, fact_id, "nary_projection_v60")
-            # Only project CHUA_HOAT_CHAT when unambiguous (1 product x 1 active); never Cartesian-multiply multi-product alternatives!
-            single_pair = len(prods) == 1 and len(acts) == 1
+            # Only project CHUA_HOAT_CHAT when unambiguous (1 product x 1 active) AND NOT a disjunctive alternative ("hoặc", "hay", "luân phiên", "kết hợp với")
+            q_low = (prov.get("quote") or "").lower()
+            is_disjunctive = bool(re.search(r"\b(?:hoặc|hay\s+là|hay|kết\s+hợp\s+với|luân\s+phiên)\b", q_low))
+            single_pair = len(prods) == 1 and len(acts) == 1 and not is_disjunctive
             for prod in prods:
                 pr_lbl = label_by_key.get(prod, "SanPhamVatTu")
                 for pest in pests:

@@ -161,6 +161,7 @@
     ["CO_NGUON_GOC_TU", "CayTrong", "PhanLoaiSinhHoc"],
     ["CO_NGUON_GOC_TU", "CayTrong", "TaiNguyenGen"],
     ["CO_NGUON_GOC_TU", "PhanNhomGiong", "PhanNhomGiong"],
+    ["CO_NGUON_GOC_TU", "PhanNhomGiong", "CayTrong"],
     ["CO_NGUON_GOC_TU", "PhanLoaiSinhHoc", "PhanLoaiSinhHoc"],
     ["CO_NGUON_GOC_TU", "SauBenh", "SauBenh"],
     ["CO_NGUON_GOC_TU", "SauBenh", "PhanLoaiSinhHoc"],
@@ -193,6 +194,8 @@
     ["XEN_CANH_VOI", "NhomCay", "CayTrong"],
     ["CO_TAI_NGUYEN_GEN", "CayTrong", "TaiNguyenGen"],
     ["CO_TAI_NGUYEN_GEN", "GiongCay", "TaiNguyenGen"],
+    ["CO_TAI_NGUYEN_GEN", "PhanNhomGiong", "TaiNguyenGen"],
+    ["CO_TAI_NGUYEN_GEN", "PhanLoaiSinhHoc", "TaiNguyenGen"],
     ["LIEN_QUAN_DEN", "HoatChatDuongChat", "HoatChatDuongChat"]
   ]
 }

@@ -21,6 +21,7 @@ from wikicrop_kg.extract.prompts_v60 import (
     KNOWLEDGE_PROMPT_VERSION_V60,
     SYSTEM_CRITIQUE_V60,
     SYSTEM_EXTRACT_V60,
+    SYSTEM_GLEAN_REVISE_V60,
     SYSTEM_REPAIR_V60,
 )
 from wikicrop_kg.extract.schemas_v60 import (
@@ -48,6 +49,25 @@ def _is_auth_error(exc: Exception) -> bool:
 def _is_transient_error(exc: Exception) -> bool:
     msg = str(exc).upper()
     return msg.startswith(("AGY_TIMEOUT", "AGY_UNAVAILABLE"))
+
+
+def _extraction_item_count(ext: BlockExtractionV60) -> int:
+    return (
+        len(ext.entities)
+        + len(ext.trait_observations)
+        + len(ext.cultivation_steps)
+        + len(ext.pesticide_guidances)
+        + len(ext.direct_relations)
+    )
+
+
+def _is_substantive_content_block(block: dict[str, Any]) -> bool:
+    chunks = block.get("chunks") or []
+    total_chars = sum(len(str(c.get("clean_text") or "").strip()) for c in chunks)
+    if total_chars < 200:
+        return False
+    combined = " ".join(str(c.get("clean_text") or "").lower() for c in chunks)
+    return not ("chưa xác định, cần bổ sung nguồn" in combined and total_chars < 300)
 
 
 def _build_payload_v60(block: dict[str, Any]) -> dict[str, Any]:
@@ -183,11 +203,14 @@ class BlockExtractorV60:
                 last_errors = [f"VALUE_ERROR:{exc}"]
 
             trace["validation_errors"].extend(last_errors)
-            repair_context = canonical_json({
+            repair_payload: dict[str, Any] = {
                 "previous_output_excerpt": raw[:120000],
                 "validation_issues": last_errors[:25],
-            })
-            sys_prompt = SYSTEM_REPAIR_V60
+            }
+            if initial_repair_context:
+                repair_payload["prior_glean_context"] = initial_repair_context[:40000]
+            repair_context = canonical_json(repair_payload)
+            sys_prompt = initial_system_prompt or SYSTEM_REPAIR_V60
 
         return None, last_errors
 
@@ -266,11 +289,20 @@ class BlockExtractorV60:
                 payload_str,
                 trace,
                 model_override=self.pass2_model,
-                initial_system_prompt=SYSTEM_EXTRACT_V60 + "\n\n" + SYSTEM_REPAIR_V60,
+                initial_system_prompt=SYSTEM_GLEAN_REVISE_V60,
                 initial_repair_context=revise_ctx,
             )
             if revised is not None:
-                best = revised
+                best_total = _extraction_item_count(best)
+                rev_total = _extraction_item_count(revised)
+                allowed_drop = 0 if len(verdict.issues) == 0 else (len(verdict.issues) + 2)
+                max_drop = max(allowed_drop, int(best_total * 0.10)) if len(verdict.issues) > 0 else int(best_total * 0.10)
+                if best_total > 0 and rev_total < best_total - max_drop:
+                    trace["critique_rounds"][-1]["monotonicity_rejected"] = True
+                    trace["critique_rounds"][-1]["kept_count"] = best_total
+                    trace["critique_rounds"][-1]["dropped_rev_count"] = rev_total
+                else:
+                    best = revised
             trace["completed_critique_rounds"] = round_idx
             if self.checkpoint_store is not None:
                 self.checkpoint_store.save_record(
@@ -409,6 +441,22 @@ class BlockExtractorV60:
                     errs = []
                 else:
                     errs = errs2
+            elif (
+                result is not None
+                and self.pass2_model != self.pass1_model
+                and _extraction_item_count(result) == 0
+                and _is_substantive_content_block(block)
+            ):
+                pass_used = "pass2_zero_yield"
+                actual_model = self.pass2_model
+                res2, _errs2 = self._run_extract_with_repair(
+                    block,
+                    payload_str,
+                    trace,
+                    model_override=self.pass2_model,
+                )
+                if res2 is not None and _extraction_item_count(res2) > 0:
+                    result = res2
 
             if result is not None and self.checkpoint_store is not None and self.max_critique_rounds > 0:
                 draft_model = trace["calls"][-1]["model"] if trace["calls"] else actual_model
@@ -597,6 +645,8 @@ class ParallelExtractionRunner:
                     if should_stop:
                         return "stopped", str(exc)
                     self._stop_event.wait(delay)
+                    if attempt < self.max_transient_retries:
+                        continue
                     return "fail", str(exc)
                 if _is_transient_error(exc) and attempt < self.max_transient_retries:
                     delay = self.transient_backoff_s * (2 ** attempt) * random.uniform(0.85, 1.15)

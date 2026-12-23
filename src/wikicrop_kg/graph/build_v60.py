@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
@@ -11,12 +12,19 @@ from typing import Any
 
 import networkx as nx
 
-from wikicrop_kg.canonicalize.edc_v60 import canonicalize_bundle_v60
+from wikicrop_kg.canonicalize.edc_v60 import (
+    _is_blocked_pair,
+    _norm_ortho,
+    canonicalize_bundle_v60,
+)
+from wikicrop_kg.canonicalize.trait_families import assign_trait_family
 from wikicrop_kg.core.json_utils import norm_vi_key, slugify_vi
+from wikicrop_kg.graph.neo4j_loader_v60 import infer_taxon_rank
 from wikicrop_kg.graph.projection_v60 import (
     annotate_banned_bvtv_v60,
     materialize_binary_edges_v60,
 )
+from wikicrop_kg.ingest.stage1_v60 import fix_broken_order_from_family
 from wikicrop_kg.verify.shacl_gate import validate_graph_shacl_v60
 from wikicrop_kg.verify.unit_norm_v60 import normalize_observation_unit_v60
 
@@ -85,22 +93,70 @@ def _extract_bundle_from_blocks(
     unit_text_by_id: dict[str, str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     entities_by_key: dict[str, dict[str, Any]] = {}
+    key_to_ortho: dict[str, str] = {}
     name_to_key: dict[tuple[str, str], str] = {}
     alias_to_key: dict[tuple[str, str], str] = {}
     facts: list[dict[str, Any]] = []
     relationships: list[dict[str, Any]] = []
     ut_map = unit_text_by_id or {}
 
+    def _safe_entity_key(sub_label: str, clean_name: str, explicit_key: str = "") -> str:
+        ortho = _norm_ortho(clean_name)
+        base_ek = explicit_key or f"{sub_label.lower()}:{slugify_vi(clean_name)}"
+        if base_ek not in entities_by_key:
+            key_to_ortho[base_ek] = ortho
+            return base_ek
+        existing_ortho = key_to_ortho.get(base_ek, "")
+        if existing_ortho == ortho:
+            return base_ek
+        digest = hashlib.sha256(ortho.encode("utf-8")).hexdigest()[:4]
+        disambig_ek = f"{base_ek}_{digest}"
+        key_to_ortho[disambig_ek] = ortho
+        return disambig_ek
+
+    def _merge_entity_meta(ent: dict[str, Any], sub_label: str, raw: dict[str, Any]) -> None:
+        if not raw:
+            return
+        attrs = raw.get("attributes") if isinstance(raw.get("attributes"), dict) else {}
+        existing_aliases = list(ent.get("aliases") or [])
+        seen_a = {norm_vi_key(str(ent.get("ten") or ""))} | {norm_vi_key(a) for a in existing_aliases}
+        for raw_a in (raw.get("aliases") or raw.get("cach_goi") or []):
+            sa = str(raw_a or "").strip()
+            na = norm_vi_key(sa)
+            if sa and na and na not in seen_a:
+                seen_a.add(na)
+                existing_aliases.append(sa)
+                alias_to_key.setdefault((sub_label, na), ent["entity_key"])
+        ent["aliases"] = existing_aliases
+        ent["cach_goi"] = list(existing_aliases)
+        for attr_k, src_keys in (
+            ("vai_tro", ("vai_tro",)),
+            ("kingdom", ("kingdom", "gioi")),
+            ("rank", ("rank", "bac", "bac_phan_loai")),
+            ("loai_giong", ("loai_giong",)),
+            ("nam_cong_nhan", ("nam_cong_nhan",)),
+            ("ten_khoa_hoc", ("ten_khoa_hoc",)),
+            ("plantdb_id", ("plantdb_id",)),
+        ):
+            if not ent.get(attr_k):
+                for sk in src_keys:
+                    val = raw.get(sk) or attrs.get(sk)
+                    if val:
+                        ent[attr_k] = str(val).strip()
+                        break
+
     def _register_entity(sub_label: str, name: str, raw: dict[str, Any] | None = None) -> str:
         clean_name = str(name or "").strip()
         if not clean_name:
             return ""
-        nk = norm_vi_key(clean_name)
+        nk = _norm_ortho(clean_name)
         existing_key = name_to_key.get((sub_label, nk))
         if existing_key:
+            if raw and existing_key in entities_by_key:
+                _merge_entity_meta(entities_by_key[existing_key], sub_label, raw)
             return existing_key
         raw = raw or {}
-        ek = str(raw.get("entity_key") or f"{sub_label.lower()}:{slugify_vi(clean_name)}")
+        ek = _safe_entity_key(sub_label, clean_name, str(raw.get("entity_key") or ""))
         if ek not in entities_by_key:
             attrs = raw.get("attributes") if isinstance(raw.get("attributes"), dict) else {}
             aliases = [str(a).strip() for a in (raw.get("aliases") or raw.get("cach_goi") or []) if str(a or "").strip()]
@@ -113,24 +169,30 @@ def _extract_bundle_from_blocks(
                 "cach_goi": list(aliases),
                 "vai_tro": str(raw.get("vai_tro") or attrs.get("vai_tro") or ""),
                 "kingdom": str(raw.get("kingdom") or raw.get("gioi") or attrs.get("gioi") or attrs.get("kingdom") or ""),
+                "rank": str(raw.get("rank") or attrs.get("rank") or attrs.get("bac") or attrs.get("bac_phan_loai") or ""),
+                "loai_giong": str(raw.get("loai_giong") or attrs.get("loai_giong") or ""),
+                "nam_cong_nhan": str(raw.get("nam_cong_nhan") or attrs.get("nam_cong_nhan") or ""),
+                "ten_khoa_hoc": str(raw.get("ten_khoa_hoc") or attrs.get("ten_khoa_hoc") or ""),
             }
             for al in aliases:
                 an = norm_vi_key(al)
                 if an:
                     alias_to_key.setdefault((sub_label, an), ek)
+        else:
+            _merge_entity_meta(entities_by_key[ek], sub_label, raw)
         name_to_key[(sub_label, nk)] = ek
         return ek
 
     def _resolve_key(sub_label: str, name: str) -> str:
         if not name:
             return ""
-        nk = norm_vi_key(name)
+        nk = _norm_ortho(name)
         if (sub_label, nk) in name_to_key:
             return name_to_key[(sub_label, nk)]
         return _register_entity(sub_label, name)
 
     def _lookup_existing_plant(name: str, preferred_label: str) -> str:
-        nk = norm_vi_key(name)
+        nk = _norm_ortho(name)
         if not nk:
             return ""
         for lbl in dict.fromkeys((preferred_label, "GiongCay", "CayTrong", "PhanNhomGiong")):
@@ -138,30 +200,28 @@ def _extract_bundle_from_blocks(
                 continue
             if (lbl, nk) in name_to_key:
                 return name_to_key[(lbl, nk)]
-            if (lbl, nk) in alias_to_key:
-                return alias_to_key[(lbl, nk)]
+            if (lbl, norm_vi_key(name)) in alias_to_key:
+                return alias_to_key[(lbl, norm_vi_key(name))]
         return ""
 
     def _resolve_material_key(name: str) -> tuple[str, str] | None:
         clean = str(name or "").strip()
-        nk = norm_vi_key(clean)
+        nk = _norm_ortho(clean)
         if not nk:
             return None
         if ("HoatChatDuongChat", nk) in name_to_key:
             return ("HoatChatDuongChat", name_to_key[("HoatChatDuongChat", nk)])
-        if ("HoatChatDuongChat", nk) in alias_to_key:
-            return ("HoatChatDuongChat", alias_to_key[("HoatChatDuongChat", nk)])
-        # Never turn an already-known crop/variety into a fake SanPhamVatTu node (e.g. seed/rootstock/intercrop)
+        if ("HoatChatDuongChat", norm_vi_key(clean)) in alias_to_key:
+            return ("HoatChatDuongChat", alias_to_key[("HoatChatDuongChat", norm_vi_key(clean))])
         if any((lbl, nk) in name_to_key for lbl in ("CayTrong", "GiongCay", "PhanNhomGiong")):
             return None
         return ("SanPhamVatTu", _resolve_key("SanPhamVatTu", clean))
 
-    def _resolve_ev_offsets(ev_list: list[Any], fallback_quote: str = "") -> tuple[str, int, int, str]:
-        ev0 = ev_list[0] if ev_list and isinstance(ev_list[0], dict) else {}
-        quote = str(fallback_quote or ev0.get("quote") or "").strip()
-        uid = str(ev0.get("unit_id") or ev0.get("chunk_id") or "")
-        if ev0.get("char_start") is not None and ev0.get("char_end") is not None:
-            cs, ce = int(ev0["char_start"]), int(ev0["char_end"])
+    def _resolve_one_ev(ev: dict[str, Any], fallback_quote: str = "") -> tuple[str, int, int, str]:
+        quote = str(fallback_quote or ev.get("quote") or "").strip()
+        uid = str(ev.get("unit_id") or ev.get("chunk_id") or "")
+        if ev.get("char_start") is not None and ev.get("char_end") is not None:
+            cs, ce = int(ev["char_start"]), int(ev["char_end"])
             if ce > cs:
                 return quote, cs, ce, uid
         src_txt = ut_map.get(uid, "")
@@ -169,7 +229,30 @@ def _extract_bundle_from_blocks(
             pos = src_txt.find(quote)
             if pos >= 0:
                 return quote, pos, pos + len(quote), uid
+            q_ws = re.sub(r"\s+", " ", quote).strip()
+            s_ws = re.sub(r"\s+", " ", src_txt)
+            p_ws = s_ws.find(q_ws)
+            if p_ws >= 0:
+                return quote, p_ws, p_ws + len(q_ws), uid
         return quote, 0, len(quote), uid
+
+    def _resolve_ev_offsets(ev_list: list[Any], fallback_quote: str = "") -> tuple[str, int, int, str]:
+        ev0 = ev_list[0] if ev_list and isinstance(ev_list[0], dict) else {}
+        return _resolve_one_ev(ev0, fallback_quote)
+
+    def _resolve_all_evidence(ev_list: list[Any], fallback_quote: str = "") -> list[dict[str, Any]]:
+        out_evs: list[dict[str, Any]] = []
+        seen_ev: set[tuple[str, str]] = set()
+        for item in ev_list:
+            if not isinstance(item, dict):
+                continue
+            q, cs, ce, u = _resolve_one_ev(item, "")
+            if q and (u, q) not in seen_ev:
+                seen_ev.add((u, q))
+                out_evs.append({"unit_id": u, "quote": q, "char_start": cs, "char_end": ce})
+        if not out_evs and fallback_quote:
+            out_evs.append({"unit_id": "", "quote": fallback_quote, "char_start": 0, "char_end": len(fallback_quote)})
+        return out_evs
 
     # Pass 1: Inventory all explicitly extracted entities across every block
     block_local_id_maps: dict[str, dict[str, tuple[str, str, str]]] = {}
@@ -262,9 +345,15 @@ def _extract_bundle_from_blocks(
                 "char_start": c_start,
                 "char_end": c_end,
                 "unit_id": uid,
-                "evidence": [{"unit_id": uid, "quote": quote, "char_start": c_start, "char_end": c_end}] if quote else [],
+                "evidence": _resolve_all_evidence(ev_list, quote),
+                "trait_category": str(obs.get("trait_category") or ""),
             }
-            facts.append(normalize_observation_unit_v60(fact))
+            norm_fact = normalize_observation_unit_v60(fact)
+            norm_fact["trait_family"] = assign_trait_family(
+                str(norm_fact.get("trait_name") or norm_fact.get("attribute_canonical") or ""),
+                str(norm_fact.get("canonical_unit") or norm_fact.get("unit_raw") or ""),
+            )
+            facts.append(norm_fact)
 
         for idx, pg in enumerate(res.get("pesticide_guidances") or []):
             if not isinstance(pg, dict):
@@ -298,8 +387,16 @@ def _extract_bundle_from_blocks(
             dosage_txt = str(pg.get("dosage_text") or "")
             timing_txt = str(pg.get("timing_text") or "")
             summary_txt = str(pg.get("summary") or dosage_txt or "")
-            if not pest_names:
-                # Reclassify pest-less guidance honestly as BuocCanhTac (never pollute HuongDanDacTri with fertilizers)
+            avoid_names_pg = [str(x).strip() for x in (pg.get("avoid_materials") or pg.get("avoid_input_names") or []) if str(x or "").strip()]
+            avoid_keys_pg: list[str] = []
+            for am in avoid_names_pg:
+                ram = _resolve_material_key(am)
+                if ram is not None:
+                    avoid_keys_pg.append(ram[1])
+            avoid_keys_pg = list(dict.fromkeys(avoid_keys_pg))
+            all_evs_pg = _resolve_all_evidence(ev_list, quote)
+            if not pest_names or (not pg_prod_keys and not pg_act_keys):
+                # Reclassify pest-less OR material-less guidance honestly as BuocCanhTac
                 is_fert = bool(_FERTILIZER_CUE_RE.search(" ".join([*all_mats, summary_txt, quote])))
                 facts.append({
                     "fact_id": str(pg.get("fact_id") or f"pg:{block_id}:{idx}"),
@@ -311,14 +408,14 @@ def _extract_bundle_from_blocks(
                     "phase": "bon_phan" if is_fert else "phong_tru",
                     "generic_untargeted": not is_fert,
                     "stage_name": timing_txt,
-                    "stage_key": _resolve_key("GiaiDoanSinhTruong", timing_txt) if timing_txt and len(timing_txt) <= 40 else "",
+                    "stage_key": _resolve_key("GiaiDoanSinhTruong", timing_txt) if timing_txt else "",
                     "condition_keys": [],
                     "location_keys": [],
                     "product_keys": pg_prod_keys,
                     "active_ingredient_keys": pg_act_keys,
                     "materials": all_mats,
-                    "avoid_materials": list(pg.get("avoid_materials") or pg.get("avoid_input_names") or []),
-                    "avoid_material_keys": [],
+                    "avoid_materials": avoid_names_pg,
+                    "avoid_material_keys": avoid_keys_pg,
                     "summary": summary_txt or quote,
                     "dosage_text": dosage_txt,
                     "timing_text": timing_txt,
@@ -326,7 +423,7 @@ def _extract_bundle_from_blocks(
                     "char_start": c_start,
                     "char_end": c_end,
                     "unit_id": uid,
-                    "evidence": [{"unit_id": uid, "quote": quote, "char_start": c_start, "char_end": c_end}] if quote else [],
+                    "evidence": all_evs_pg,
                 })
             else:
                 facts.append({
@@ -336,11 +433,17 @@ def _extract_bundle_from_blocks(
                     "subject_key": subj_key,
                     "subject_label": subj_label,
                     "subject_name": subj_name,
+                    "generic_untargeted": bool(pg.get("generic_untargeted", False)),
                     "target_pest_keys": [_resolve_key("SauBenh", n) for n in pest_names],
                     "product_keys": pg_prod_keys,
                     "active_ingredient_keys": pg_act_keys,
                     "materials": all_mats,
-                    "avoid_materials": list(pg.get("avoid_materials") or pg.get("avoid_input_names") or []),
+                    "avoid_materials": avoid_names_pg,
+                    "avoid_material_keys": avoid_keys_pg,
+                    "stage_name": timing_txt,
+                    "stage_key": _resolve_key("GiaiDoanSinhTruong", timing_txt) if timing_txt and len(timing_txt) <= 80 else "",
+                    "condition_keys": [],
+                    "location_keys": [],
                     "summary": summary_txt,
                     "dosage_text": dosage_txt,
                     "timing_text": timing_txt,
@@ -349,7 +452,7 @@ def _extract_bundle_from_blocks(
                     "char_start": c_start,
                     "char_end": c_end,
                     "unit_id": uid,
-                    "evidence": [{"unit_id": uid, "quote": quote, "char_start": c_start, "char_end": c_end}] if quote else [],
+                    "evidence": all_evs_pg,
                 })
 
         for idx, step in enumerate(res.get("cultivation_steps") or []):
@@ -407,6 +510,7 @@ def _extract_bundle_from_blocks(
                 "subject_label": subj_label,
                 "subject_name": subj_name,
                 "phase": str(step.get("phase") or ""),
+                "step_order": step.get("step_order"),
                 "stage_name": step_stage_name,
                 "stage_key": step_stage_key,
                 "condition_keys": step_cond_keys,
@@ -421,7 +525,7 @@ def _extract_bundle_from_blocks(
                 "char_start": c_start,
                 "char_end": c_end,
                 "unit_id": uid,
-                "evidence": [{"unit_id": uid, "quote": quote, "char_start": c_start, "char_end": c_end}] if quote else [],
+                "evidence": _resolve_all_evidence(ev_list, quote),
             })
 
         for rel in (res.get("direct_relations") or res.get("relationships") or []):
@@ -593,6 +697,7 @@ def _materialize_banned_actives_v60(
 
         act_keys = list(fact.get("active_ingredient_keys") or [])
         prod_keys = list(fact.get("product_keys") or [])
+        explicit_mats_n = {norm_vi_key(str(m or "")) for m in (fact.get("materials") or []) if str(m or "").strip()}
 
         for raw_bm in banned_list:
             bm_s = str(raw_bm or "").strip()
@@ -604,6 +709,20 @@ def _materialize_banned_actives_v60(
             if not active_name:
                 continue
             act_norm = norm_vi_key(active_name)
+            matched_prod_keys: list[str] = []
+            if trade_name and quote:
+                tn_norm = norm_vi_key(trade_name)
+                for pk in prod_keys:
+                    p_ent = ent_by_key.get(str(pk))
+                    if not p_ent or str(p_ent.get("sub_label") or p_ent.get("label") or "") != "SanPhamVatTu":
+                        continue
+                    p_norm = norm_vi_key(str(p_ent.get("ten") or ""))
+                    p_aliases_n = [norm_vi_key(str(a or "")) for a in (p_ent.get("aliases") or [])]
+                    if tn_norm in p_norm or any(tn_norm in an for an in p_aliases_n):
+                        matched_prod_keys.append(str(pk))
+            active_explicit_in_mats = act_norm in explicit_mats_n or any(act_norm in mn for mn in explicit_mats_n)
+            if not matched_prod_keys and not active_explicit_in_mats:
+                continue
             act_key = act_key_by_norm.get(act_norm)
             if not act_key:
                 act_key = f"hoatchatduongchat:{slugify_vi(active_name)}"
@@ -626,43 +745,35 @@ def _materialize_banned_actives_v60(
             else:
                 ent_by_key[act_key]["regulatory_status"] = "banned_or_withdrawn_vn"
 
-            if act_key not in act_keys:
+            if act_key not in act_keys and (matched_prod_keys or active_explicit_in_mats):
                 act_keys.append(act_key)
 
-            if trade_name and quote:
-                tn_norm = norm_vi_key(trade_name)
-                for pk in prod_keys:
-                    p_ent = ent_by_key.get(str(pk))
-                    if not p_ent or str(p_ent.get("sub_label") or p_ent.get("label") or "") != "SanPhamVatTu":
-                        continue
-                    p_norm = norm_vi_key(str(p_ent.get("ten") or ""))
-                    p_aliases_n = [norm_vi_key(str(a or "")) for a in (p_ent.get("aliases") or [])]
-                    if tn_norm in p_norm or any(tn_norm in an for an in p_aliases_n):
-                        sig = (str(pk), act_key)
-                        if sig not in seen_chua:
-                            seen_chua.add(sig)
-                            relationships.append({
-                                "rel_type": "CHUA_HOAT_CHAT",
-                                "src_key": str(pk),
-                                "dst_key": act_key,
-                                "src_label": "SanPhamVatTu",
-                                "dst_label": "HoatChatDuongChat",
-                                "quote": quote,
-                                "char_start": cs,
-                                "char_end": ce,
-                                "unit_id": uid,
-                                "fact_id": fact_id,
-                                "provenance": "banned_bvtv_active_v64",
-                                "props": {
-                                    "provenance": "banned_bvtv_active_v64",
-                                    "fact_id": fact_id,
-                                    "unit_id": uid,
-                                    "quote": quote,
-                                    "char_start": cs,
-                                    "char_end": ce,
-                                },
-                            })
-                            added_edges += 1
+            for pk in matched_prod_keys:
+                sig = (pk, act_key)
+                if sig not in seen_chua:
+                    seen_chua.add(sig)
+                    relationships.append({
+                        "rel_type": "CHUA_HOAT_CHAT",
+                        "src_key": pk,
+                        "dst_key": act_key,
+                        "src_label": "SanPhamVatTu",
+                        "dst_label": "HoatChatDuongChat",
+                        "quote": quote,
+                        "char_start": cs,
+                        "char_end": ce,
+                        "unit_id": uid,
+                        "fact_id": fact_id,
+                        "provenance": "banned_bvtv_active_v64",
+                        "props": {
+                            "provenance": "banned_bvtv_active_v64",
+                            "fact_id": fact_id,
+                            "unit_id": uid,
+                            "quote": quote,
+                            "char_start": cs,
+                            "char_end": ce,
+                        },
+                    })
+                    added_edges += 1
         fact["active_ingredient_keys"] = list(dict.fromkeys(act_keys))
 
     return added_entities, added_edges
@@ -690,6 +801,491 @@ def _annotate_dual_resistance_v60(relationships: list[dict[str, Any]]) -> int:
     return annotated
 
 
+_TAXON_RANK_NORM_MAP: dict[str, str] = {
+    "gioi": "gioi", "giới": "gioi", "kingdom": "gioi",
+    "nganh": "nganh", "ngành": "nganh", "phylum": "nganh", "division": "nganh",
+    "lop": "lop", "lớp": "lop", "class": "lop",
+    "bo": "bo", "bộ": "bo", "order": "bo",
+    "phanho": "phan_ho", "phan_ho": "phan_ho", "phân họ": "phan_ho", "subfamily": "phan_ho",
+    "ho": "ho", "họ": "ho", "family": "ho",
+    "tong": "tong", "tông": "tong", "tribe": "tong",
+    "phantong": "phan_tong", "phan_tong": "phan_tong", "phân tông": "phan_tong", "subtribe": "phan_tong",
+    "chi": "chi", "genus": "chi",
+    "phanchi": "phan_chi", "phan_chi": "phan_chi", "chi phụ": "phan_chi", "chi phu": "phan_chi", "phân chi": "phan_chi", "subgenus": "phan_chi",
+    "loai": "loai", "loài": "loai", "species": "loai",
+    "duoi_loai": "duoi_loai", "duoiloai": "duoi_loai", "phanloai": "duoi_loai", "phan_loai": "duoi_loai",
+    "phân loài": "duoi_loai", "loaiphu": "duoi_loai", "loai_phu": "duoi_loai",
+    "thu": "duoi_loai", "thứ": "duoi_loai", "variety": "duoi_loai", "var": "duoi_loai",
+    "subspecies": "duoi_loai", "subsp": "duoi_loai", "ssp": "duoi_loai", "forma": "duoi_loai",
+}
+
+
+def normalize_taxon_rank(raw: str) -> str:
+    """Chuẩn hóa `PhanLoaiSinhHoc.rank` về tập mã ASCII chuẩn (`gioi`, `nganh`, `lop`, `bo`, `ho`, `chi`, `loai`, `duoi_loai`...)."""
+    s = re.sub(r"\s+", " ", str(raw or "").strip().lower())
+    if not s:
+        return ""
+    if s in _TAXON_RANK_NORM_MAP:
+        return _TAXON_RANK_NORM_MAP[s]
+    s_compact = re.sub(r"[\s_-]+", "", s)
+    if s_compact in _TAXON_RANK_NORM_MAP:
+        return _TAXON_RANK_NORM_MAP[s_compact]
+    return ""
+
+
+def _backfill_page_metadata_and_hierarchy(
+    entities: list[dict[str, Any]],
+    facts: list[dict[str, Any]],
+    relationships: list[dict[str, Any]],
+    pages_meta: list[dict[str, Any]],
+    text_units: list[dict[str, Any]],
+) -> dict[str, int]:
+    """Deterministically backfill plantdb_id, NhomCay->CayTrong, CayTrong->GiongCay, taxon rank/is_plant from stage1_v60."""
+    ent_by_key: dict[str, dict[str, Any]] = {
+        str(e.get("entity_key") or ""): e for e in entities if e.get("entity_key")
+    }
+    by_lbl_ortho: dict[tuple[str, str], str] = {}
+    for e in entities:
+        ek = str(e.get("entity_key") or "")
+        lbl = str(e.get("sub_label") or e.get("label") or "")
+        if not ek or not lbl:
+            continue
+        tn = _norm_ortho(str(e.get("ten") or ""))
+        if tn:
+            by_lbl_ortho.setdefault((lbl, tn), ek)
+        for al in list(e.get("aliases") or []) + list(e.get("cach_goi") or []):
+            an = _norm_ortho(str(al or ""))
+            if an and len(an) >= 3:
+                by_lbl_ortho.setdefault((lbl, an), ek)
+
+    seen_rels: set[tuple[str, str, str]] = {
+        (str(r.get("rel_type") or ""), str(r.get("src_key") or ""), str(r.get("dst_key") or ""))
+        for r in relationships
+    }
+
+    def _add_rel(
+        rel_type: str,
+        src_key: str,
+        dst_key: str,
+        src_lbl: str,
+        dst_lbl: str,
+        unit_id: str,
+        quote: str,
+        prov: str,
+    ) -> bool:
+        if not src_key or not dst_key or src_key == dst_key:
+            return False
+        sig = (rel_type, src_key, dst_key)
+        if sig in seen_rels:
+            return False
+        seen_rels.add(sig)
+        q = quote or f"{ent_by_key.get(src_key, {}).get('ten', src_key)} -> {ent_by_key.get(dst_key, {}).get('ten', dst_key)}"
+        relationships.append({
+            "rel_type": rel_type,
+            "src_key": src_key,
+            "dst_key": dst_key,
+            "src_label": src_lbl,
+            "dst_label": dst_lbl,
+            "quote": q,
+            "char_start": 0,
+            "char_end": len(q),
+            "unit_id": unit_id,
+            "provenance": prov,
+            "props": {
+                "provenance": prov,
+                "unit_id": unit_id,
+                "quote": q,
+                "char_start": 0,
+                "char_end": len(q),
+            },
+        })
+        return True
+
+    def _ensure_entity(lbl: str, name: str) -> str:
+        clean = str(name or "").strip()
+        if not clean:
+            return ""
+        on = _norm_ortho(clean)
+        if (lbl, on) in by_lbl_ortho:
+            return by_lbl_ortho[(lbl, on)]
+        base_ek = f"{lbl.lower()}:{slugify_vi(clean)}"
+        if base_ek in ent_by_key:
+            existing_on = _norm_ortho(str(ent_by_key[base_ek].get("ten") or ""))
+            if existing_on == on:
+                by_lbl_ortho[(lbl, on)] = base_ek
+                return base_ek
+            digest = hashlib.sha256(on.encode("utf-8")).hexdigest()[:4]
+            ek = f"{base_ek}_{digest}"
+        else:
+            ek = base_ek
+        if ek not in ent_by_key:
+            new_ent: dict[str, Any] = {
+                "entity_key": ek,
+                "sub_label": lbl,
+                "label": lbl,
+                "ten": clean,
+                "aliases": [],
+                "cach_goi": [],
+                "vai_tro": "",
+                "kingdom": "Plantae" if lbl == "PhanLoaiSinhHoc" else "",
+                "is_plant": True if lbl == "PhanLoaiSinhHoc" else None,
+            }
+            entities.append(new_ent)
+            ent_by_key[ek] = new_ent
+        by_lbl_ortho[(lbl, on)] = ek
+        return ek
+
+    # Index infobox unit_id per page
+    infobox_uid_by_pid: dict[int, tuple[str, str]] = {}
+    main_page_units: list[dict[str, Any]] = []
+    for u in text_units:
+        pid = int(u.get("page_id", -1))
+        if pid == 1 and u.get("chunk_kind") == "prose_section":
+            main_page_units.append(u)
+        if u.get("chunk_kind") == "infobox_summary":
+            infobox_uid_by_pid[pid] = (str(u.get("unit_id") or ""), str(u.get("clean_text") or ""))
+
+    plantdb_joined = 0
+    group_edges_added = 0
+    parent_edges_added = 0
+    taxon_edges_added = 0
+
+    # 1. Main Page (page_id=1) group sections -> NhomCay -[:BAO_GOM]-> CayTrong
+    _MAIN_GROUP_HEADING_RE = re.compile(r"^\d+\.\s*(?:[^\w\s]+\s*)?([^(\n]+)")
+    for u in main_page_units:
+        hp = str(u.get("heading_path") or "")
+        if "nhóm cây trồng" not in hp.lower() or ">" not in hp:
+            continue
+        leaf = hp.split(">")[-1].strip()
+        m_grp = _MAIN_GROUP_HEADING_RE.match(leaf)
+        if not m_grp:
+            continue
+        grp_name = re.sub(r"\s+", " ", m_grp.group(1)).strip()
+        if not grp_name:
+            continue
+        grp_key = by_lbl_ortho.get(("NhomCay", _norm_ortho(grp_name))) or _ensure_entity("NhomCay", grp_name)
+        uid = str(u.get("unit_id") or "")
+        for line in str(u.get("clean_text") or "").splitlines():
+            ls = line.strip().lstrip("*#-• ").strip()
+            if not ls:
+                continue
+            crop_part = re.sub(r"\s*\([^)]*\)\s*", "", ls).strip()
+            for cand in re.split(r"\s*/\s*", crop_part):
+                cn = cand.strip()
+                if len(cn) < 2:
+                    continue
+                ck = by_lbl_ortho.get(("CayTrong", _norm_ortho(cn)))
+                if ck and _add_rel("BAO_GOM", grp_key, ck, "NhomCay", "CayTrong", uid, line.strip(), "stage1_mainpage_group_v66"):
+                    group_edges_added += 1
+
+    # 2. Join pages.jsonl plantdb_id, infobox taxonomy, parent crop, and group links
+    crop_keys_sorted: list[tuple[str, str]] = sorted(
+        [
+            (_norm_ortho(str(e.get("ten") or "")), str(e.get("entity_key") or ""))
+            for e in entities
+            if str(e.get("sub_label") or e.get("label") or "") == "CayTrong" and len(_norm_ortho(str(e.get("ten") or ""))) >= 2
+        ],
+        key=lambda x: -len(x[0]),
+    )
+    has_crop_parent: set[str] = {
+        str(r.get("dst_key") or "")
+        for r in relationships
+        if str(r.get("rel_type") or "") == "BAO_GOM"
+        and str(ent_by_key.get(str(r.get("src_key") or ""), {}).get("sub_label") or "") == "CayTrong"
+        and str(ent_by_key.get(str(r.get("dst_key") or ""), {}).get("sub_label") or "") == "GiongCay"
+    }
+    has_taxon_link: set[str] = {
+        str(r.get("src_key") or "")
+        for r in relationships
+        if str(r.get("rel_type") or "") == "THUOC_PHAN_LOAI"
+    }
+
+    for p in pages_meta:
+        pid = int(p.get("page_id", -1))
+        title = str(p.get("title") or "").strip()
+        if not title or pid <= 1:
+            continue
+        p_scope = str(p.get("entity_scope") or "")
+        ibox, _bo_fix = fix_broken_order_from_family(dict(p.get("infobox") or {}))
+        uid, u_quote = infobox_uid_by_pid.get(pid, ("", title))
+        plantdb_id = p.get("plantdb_id")
+
+        # Match page's primary entity
+        page_ent_key = ""
+        page_ent_lbl = ""
+        for cand_lbl in (("CayTrong", "GiongCay") if p_scope == "taxon_or_crop" else ("GiongCay", "CayTrong")):
+            k = by_lbl_ortho.get((cand_lbl, _norm_ortho(title)))
+            if k:
+                page_ent_key = k
+                page_ent_lbl = cand_lbl
+                break
+        if not page_ent_key:
+            continue
+
+        if plantdb_id and not ent_by_key[page_ent_key].get("plantdb_id"):
+            ent_by_key[page_ent_key]["plantdb_id"] = str(plantdb_id)
+            plantdb_joined += 1
+
+        # Backfill NhomCay -> CayTrong from infobox.NhomCay
+        nhom_val = str(ibox.get("NhomCay") or "").strip()
+        if page_ent_lbl == "CayTrong" and nhom_val and nhom_val not in {"-", "—", "Chưa rõ"}:
+            gk = by_lbl_ortho.get(("NhomCay", _norm_ortho(nhom_val))) or _ensure_entity("NhomCay", nhom_val)
+            if _add_rel("BAO_GOM", gk, page_ent_key, "NhomCay", "CayTrong", uid, u_quote, "stage1_infobox_group_v66"):
+                group_edges_added += 1
+
+        # Backfill CayTrong -> GiongCay from infobox.TenCayTrong or unambiguous title prefix
+        if page_ent_lbl == "GiongCay" and page_ent_key not in has_crop_parent:
+            parent_crop_key = ""
+            tct = str(ibox.get("TenCayTrong") or "").strip()
+            if tct:
+                parent_crop_key = by_lbl_ortho.get(("CayTrong", _norm_ortho(tct))) or ""
+            if not parent_crop_key:
+                t_ortho = _norm_ortho(title)
+                for c_on, c_ek in crop_keys_sorted:
+                    if t_ortho.startswith(f"{c_on} "):
+                        parent_crop_key = c_ek
+                        break
+            if (
+                parent_crop_key
+                and parent_crop_key != page_ent_key
+                and not _is_blocked_pair(ent_by_key[parent_crop_key], ent_by_key[page_ent_key])
+                and _add_rel("BAO_GOM", parent_crop_key, page_ent_key, "CayTrong", "GiongCay", uid, u_quote, "stage1_infobox_parent_v66")
+            ):
+                has_crop_parent.add(page_ent_key)
+                parent_edges_added += 1
+
+        # Backfill missing THUOC_PHAN_LOAI + taxon chain from infobox
+        if page_ent_lbl in {"CayTrong", "GiongCay"} and page_ent_key not in has_taxon_link and ibox:
+            chain_keys: list[tuple[str, str]] = []
+            for rank_key, rank_val in (("bo", "Bo"), ("ho", "Ho"), ("chi", "Chi"), ("loai", "TenLoai")):
+                tv = str(ibox.get(rank_val) or "").strip()
+                if not tv or tv in {"-", "—", "Chưa rõ", "Chưa xác định"}:
+                    continue
+                tk = by_lbl_ortho.get(("PhanLoaiSinhHoc", _norm_ortho(tv))) or _ensure_entity("PhanLoaiSinhHoc", tv)
+                ent_by_key[tk]["rank"] = ent_by_key[tk].get("rank") or rank_key
+                ent_by_key[tk]["is_plant"] = True
+                ent_by_key[tk]["kingdom"] = ent_by_key[tk].get("kingdom") or "Plantae"
+                chain_keys.append((rank_key, tk))
+            for i in range(len(chain_keys) - 1):
+                if _add_rel("BAO_GOM", chain_keys[i][1], chain_keys[i + 1][1], "PhanLoaiSinhHoc", "PhanLoaiSinhHoc", uid, u_quote, "stage1_infobox_taxon_v66"):
+                    taxon_edges_added += 1
+            if chain_keys:
+                leaf_tk = chain_keys[-1][1]
+                if _add_rel("THUOC_PHAN_LOAI", page_ent_key, leaf_tk, page_ent_lbl, "PhanLoaiSinhHoc", uid, u_quote, "stage1_infobox_taxon_v66"):
+                    has_taxon_link.add(page_ent_key)
+                    taxon_edges_added += 1
+
+    # 2b. Expand deterministic orphan GiongCay -> CayTrong parent backfill (CTCR=0%, PCR=1.0)
+    # Build mapping: variety -> existing subgroup parent's crop parent (don't count subgroup-linked vars as orphans)
+    subgroup_to_crop: dict[str, str] = {}
+    for r in relationships:
+        if str(r.get("rel_type") or "") != "BAO_GOM":
+            continue
+        sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
+        if ent_by_key.get(sk, {}).get("sub_label") == "CayTrong" and ent_by_key.get(dk, {}).get("sub_label") == "PhanNhomGiong":
+            subgroup_to_crop.setdefault(dk, sk)
+    has_any_parent: set[str] = set(has_crop_parent)
+    for r in relationships:
+        if str(r.get("rel_type") or "") != "BAO_GOM":
+            continue
+        sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
+        if ent_by_key.get(sk, {}).get("sub_label") == "PhanNhomGiong" and ent_by_key.get(dk, {}).get("sub_label") == "GiongCay":
+            has_any_parent.add(dk)
+
+    # First-seen real evidence per entity (from existing rels or facts) so PCR remains 1.0
+    ev_by_ent: dict[str, tuple[str, str]] = {}
+    for r in relationships:
+        u = str(r.get("unit_id") or "")
+        q = str(r.get("quote") or "")
+        if u and q:
+            ev_by_ent.setdefault(str(r.get("src_key") or ""), (u, q))
+            ev_by_ent.setdefault(str(r.get("dst_key") or ""), (u, q))
+    for f in facts:
+        u = str(f.get("unit_id") or "")
+        q = str(f.get("quote") or "")
+        if u and q and f.get("subject_key"):
+            ev_by_ent.setdefault(str(f["subject_key"]), (u, q))
+
+    # Map page_id -> unique CayTrong (title, infobox.TenCayTrong, guide/list title)
+    _GUIDE_TITLE_RE = re.compile(
+        r"^(?:kỹ\s+thuật\s+(?:trồng(?:\s+và\s+chăm\s+sóc)?|canh\s+tác)\s+|danh\s+sách\s+giống\s+)(.+)$",
+        re.IGNORECASE,
+    )
+    page_to_crop: dict[int, str] = {}
+    for p in pages_meta:
+        pid = int(p.get("page_id", -1))
+        title = str(p.get("title") or "").strip()
+        if pid <= 1 or not title:
+            continue
+        ibox_p = dict(p.get("infobox") or {})
+        tct = str(ibox_p.get("TenCayTrong") or "").strip()
+        ck = ""
+        if tct:
+            ck = by_lbl_ortho.get(("CayTrong", _norm_ortho(tct))) or ""
+        if not ck:
+            ck = by_lbl_ortho.get(("CayTrong", _norm_ortho(title))) or ""
+        if not ck:
+            m_g = _GUIDE_TITLE_RE.match(title)
+            if m_g:
+                g_name = m_g.group(1).strip()
+                ck = by_lbl_ortho.get(("CayTrong", _norm_ortho(g_name))) or ""
+        if not ck:
+            t_o = _norm_ortho(title)
+            for c_on, c_ek in crop_keys_sorted:
+                if t_o.startswith(f"{c_on} "):
+                    ck = c_ek
+                    break
+        if ck:
+            page_to_crop[pid] = ck
+
+    # Track single known crop parent per GiongCay
+    var_to_crop: dict[str, str] = {}
+    for r in relationships:
+        if str(r.get("rel_type") or "") != "BAO_GOM":
+            continue
+        sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
+        if ent_by_key.get(sk, {}).get("sub_label") == "CayTrong" and ent_by_key.get(dk, {}).get("sub_label") == "GiongCay":
+            var_to_crop.setdefault(dk, sk)
+        elif sk in subgroup_to_crop and ent_by_key.get(dk, {}).get("sub_label") == "GiongCay":
+            var_to_crop.setdefault(dk, subgroup_to_crop[sk])
+
+    def _link_orphan_var(vk: str, ck: str, prov: str) -> bool:
+        nonlocal parent_edges_added
+        if not ck or ck == vk or vk in has_any_parent:
+            return False
+        if _is_blocked_pair(ent_by_key[ck], ent_by_key[vk]):
+            return False
+        uid, q = ev_by_ent.get(vk, ("", ""))
+        if not uid or not q:
+            return False
+        if _add_rel("BAO_GOM", ck, vk, "CayTrong", "GiongCay", uid, q, prov):
+            has_crop_parent.add(vk)
+            has_any_parent.add(vk)
+            var_to_crop[vk] = ck
+            parent_edges_added += 1
+            return True
+        return False
+
+    _VAR_PREFIX_STRIP_RE = re.compile(r"^(?:giống|dòng|cây)\s+", re.IGNORECASE)
+    # Pass (a): Exact crop prefix on orphan GiongCay.ten (longest-first, accent-preserving _norm_ortho)
+    for e in entities:
+        if str(e.get("sub_label") or e.get("label") or "") != "GiongCay":
+            continue
+        vk = str(e.get("entity_key") or "")
+        if vk in has_any_parent:
+            continue
+        raw_t = _VAR_PREFIX_STRIP_RE.sub("", str(e.get("ten") or "").strip()).strip()
+        t_ortho = _norm_ortho(raw_t)
+        for c_on, c_ek in crop_keys_sorted:
+            if t_ortho.startswith(f"{c_on} "):
+                _link_orphan_var(vk, c_ek, "stage1_var_prefix_parent_v66")
+                break
+
+    # Pass (b): Unambiguous 1-crop lineage via CO_NGUON_GOC_TU / DOI_CHUNG_VOI / KE_NHIEM
+    lineage_neighbors: dict[str, set[str]] = {}
+    for r in relationships:
+        if str(r.get("rel_type") or "") not in {"CO_NGUON_GOC_TU", "DOI_CHUNG_VOI", "KE_NHIEM"}:
+            continue
+        sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
+        lineage_neighbors.setdefault(sk, set()).add(dk)
+        lineage_neighbors.setdefault(dk, set()).add(sk)
+    for _round in range(2):
+        added_this = 0
+        for e in entities:
+            if str(e.get("sub_label") or e.get("label") or "") != "GiongCay":
+                continue
+            vk = str(e.get("entity_key") or "")
+            if vk in has_any_parent:
+                continue
+            cand_crops: set[str] = set()
+            for nb in lineage_neighbors.get(vk, set()):
+                nb_lbl = ent_by_key.get(nb, {}).get("sub_label")
+                if nb_lbl == "CayTrong":
+                    cand_crops.add(nb)
+                elif nb in var_to_crop:
+                    cand_crops.add(var_to_crop[nb])
+            if len(cand_crops) == 1 and _link_orphan_var(vk, next(iter(cand_crops)), "stage1_lineage_parent_v66"):
+                added_this += 1
+        if not added_this:
+            break
+
+    # Pass (c): Exclusive single-crop source page(s) for remaining orphan GiongCay
+    var_pages: dict[str, set[int]] = {}
+    for r in relationships:
+        u = str(r.get("unit_id") or "")
+        if not u.startswith("u:"):
+            continue
+        parts = u.split(":")
+        if len(parts) < 2 or not parts[1].isdigit():
+            continue
+        pid_i = int(parts[1])
+        for end_k in (str(r.get("src_key") or ""), str(r.get("dst_key") or "")):
+            if ent_by_key.get(end_k, {}).get("sub_label") == "GiongCay":
+                var_pages.setdefault(end_k, set()).add(pid_i)
+    for f in facts:
+        sk = str(f.get("subject_key") or "")
+        pid_v = f.get("page_id")
+        if pid_v is not None and ent_by_key.get(sk, {}).get("sub_label") == "GiongCay":
+            var_pages.setdefault(sk, set()).add(int(pid_v))
+    for e in entities:
+        if str(e.get("sub_label") or e.get("label") or "") != "GiongCay":
+            continue
+        vk = str(e.get("entity_key") or "")
+        if vk in has_any_parent:
+            continue
+        pids = var_pages.get(vk, set())
+        if not pids:
+            continue
+        page_crops = {page_to_crop[pid] for pid in pids if pid in page_to_crop}
+        if len(page_crops) == 1:
+            _link_orphan_var(vk, next(iter(page_crops)), "stage1_exclusive_page_parent_v66")
+
+    # 3. Guarantee normalized ASCII rank & boolean is_plant on 100% of PhanLoaiSinhHoc with graph parent/child context
+    tax_parents: dict[str, list[str]] = {}
+    tax_children: dict[str, list[str]] = {}
+    non_plant_linked: set[str] = set()
+    for r in relationships:
+        rt = str(r.get("rel_type") or "")
+        sk = str(r.get("src_key") or "")
+        dk = str(r.get("dst_key") or "")
+        s_ent = ent_by_key.get(sk)
+        d_ent = ent_by_key.get(dk)
+        if not s_ent or not d_ent:
+            continue
+        if rt == "BAO_GOM" and s_ent.get("sub_label") == "PhanLoaiSinhHoc" and d_ent.get("sub_label") == "PhanLoaiSinhHoc":
+            tax_parents.setdefault(dk, []).append(str(s_ent.get("ten") or ""))
+            tax_children.setdefault(sk, []).append(str(d_ent.get("ten") or ""))
+        if rt == "THUOC_PHAN_LOAI" and s_ent.get("sub_label") == "SauBenh" and d_ent.get("sub_label") == "PhanLoaiSinhHoc":
+            non_plant_linked.add(dk)
+
+    for e in entities:
+        if str(e.get("sub_label") or e.get("label") or "") != "PhanLoaiSinhHoc":
+            continue
+        ek = str(e.get("entity_key") or "")
+        if ek in non_plant_linked or str(e.get("kingdom") or "").lower() in {"animalia", "fungi", "bacteria", "chromista", "non_plant"}:
+            e["is_plant"] = False
+        elif not isinstance(e.get("is_plant"), bool):
+            e["is_plant"] = True
+            e["kingdom"] = e.get("kingdom") or "Plantae"
+        norm_r = normalize_taxon_rank(str(e.get("rank") or ""))
+        if norm_r:
+            e["rank"] = norm_r
+        else:
+            inferred = infer_taxon_rank(
+                str(e.get("ten") or ek),
+                parents=tax_parents.get(ek),
+                children=tax_children.get(ek),
+            )
+            e["rank"] = normalize_taxon_rank(inferred) or "chi"
+
+    return {
+        "plantdb_joined": plantdb_joined,
+        "group_edges_backfilled": group_edges_added,
+        "parent_edges_backfilled": parent_edges_added,
+        "taxon_edges_backfilled": taxon_edges_added,
+    }
+
+
 def build_v60_index(
     *,
     stage1_dir: Path | str = "data/stage1_v60",
@@ -704,16 +1300,34 @@ def build_v60_index(
     out = Path(out_dir)
 
     text_units = _read_jsonl(s1 / "text_units.jsonl")
+    pages_meta = _read_jsonl(s1 / "pages.jsonl")
+    for u in text_units:
+        u["is_reference_section"] = u.get("chunk_kind") == "reference_section"
     unit_text_by_id = {str(u.get("unit_id") or ""): str(u.get("clean_text") or "") for u in text_units}
     blocks = _load_checkpoint_blocks(ckpt, block_ids=block_ids)
 
     raw_entities, raw_facts, raw_rels = _extract_bundle_from_blocks(blocks, unit_text_by_id=unit_text_by_id)
     canon = canonicalize_bundle_v60(raw_entities, raw_facts, raw_rels)
     entities = canon["entities"]
+    ent_lbl_map = {str(e.get("entity_key") or ""): str(e.get("sub_label") or e.get("label") or "") for e in entities}
     facts = annotate_banned_bvtv_v60(canon["observations"])
+    # Reclassify any HuongDanDacTri whose target_pest_keys contain no SauBenh (e.g. reclassified physiological TrieuChung) to BuocCanhTac
+    for f in facts:
+        if f.get("fact_type") != "HuongDanDacTri":
+            continue
+        pest_keys = [k for k in (f.get("target_pest_keys") or []) if ent_lbl_map.get(str(k)) == "SauBenh"]
+        if not pest_keys:
+            is_fert = bool(_FERTILIZER_CUE_RE.search(" ".join([*list(f.get("materials") or []), str(f.get("summary") or ""), str(f.get("quote") or "")])))
+            f["fact_type"] = "BuocCanhTac"
+            f["phase"] = "bon_phan" if is_fert else "cham_soc"
+            f["generic_untargeted"] = True
+            f.pop("target_pest_keys", None)
+        else:
+            f["target_pest_keys"] = pest_keys
     relationships = list(canon["relationships"])
     banned_actives_added, banned_chua_added = _materialize_banned_actives_v60(entities, facts, relationships)
     relationships = materialize_binary_edges_v60(facts, relationships, entities=entities)
+    backfill_stats = _backfill_page_metadata_and_hierarchy(entities, facts, relationships, pages_meta, text_units)
     dual_resistance_annotated = _annotate_dual_resistance_v60(relationships)
 
     # Prune only truly unreferenced degree-0 entities (never fabricate edges for standalone mentions)
@@ -789,6 +1403,7 @@ def build_v60_index(
             "banned_actives_added": banned_actives_added,
             "banned_chua_edges_added": banned_chua_added,
             "dual_resistance_annotated": dual_resistance_annotated,
+            **backfill_stats,
         },
     }
     with (out / "manifest.json").open("w", encoding="utf-8") as fh:

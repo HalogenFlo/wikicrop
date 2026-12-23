@@ -918,12 +918,12 @@ class Neo4jExplorer:
         for r in rows:
             tn_low = norm_vi_key(str(r.get("trait_name") or ""))
             tf = str(r.get("trait_family") or "").strip()
-            if not tf:
-                if any(k in tn_low for k in ("năng suất", "sản lượng")):
+            if not tf or tf in {"khang_sau_benh_stress", "dat_ph_do_man"}:
+                if not tf and any(k in tn_low for k in ("năng suất", "sản lượng")):
                     tf = "nang_suat"
-                elif any(k in tn_low for k in ("chất lượng", "phẩm chất", "hương thơm", "mùi thơm", "hương vị", "vị ngọt", "độ ngọt", "brix", "cơm", "gạo", "dẻo", "đặc tính")):
+                elif not tf and any(k in tn_low for k in ("chất lượng", "phẩm chất", "hương thơm", "mùi thơm", "hương vị", "vị ngọt", "độ ngọt", "brix", "cơm", "gạo", "dẻo", "đặc tính")):
                     tf = "pham_chat_cam_quan"
-                elif any(k in tn_low for k in ("thời gian sinh trưởng", "tgst", "ngày thu hoạch", "chu kỳ", "ngắn ngày")):
+                elif not tf and any(k in tn_low for k in ("thời gian sinh trưởng", "tgst", "ngày thu hoạch", "chu kỳ", "ngắn ngày")):
                     tf = "thoi_gian_sinh_truong"
                 else:
                     has_abiotic = any(
@@ -941,7 +941,10 @@ class Neo4jExplorer:
                             "nấm", "virus", "vi rút", "vi khuẩn", "nhiễm", "dịch hại", "phản ứng",
                         )
                     )
-                    if has_biotic and has_abiotic:
+                    if tf == "dat_ph_do_man":
+                        if "chong_chiu_moi_truong" in wanted and has_abiotic:
+                            tf = "chong_chiu_moi_truong"
+                    elif has_biotic and has_abiotic:
                         tf = "khang_sau_benh" if "khang_sau_benh" in wanted else ("chong_chiu_moi_truong" if "chong_chiu_moi_truong" in wanted else "khang_sau_benh")
                     elif has_abiotic:
                         tf = "chong_chiu_moi_truong"

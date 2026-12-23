@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from wikicrop_kg.verify.pesticide_safety_gate import detect_banned_bvtv_materials
+from wikicrop_kg.verify.pesticide_safety_gate import assess_pesticide_regulatory_status
 
 _DEFAULT_RULES_PATH = Path(__file__).with_name("rules_v60.json")
 
@@ -119,22 +119,9 @@ def validate_graph_shacl_v60(
                     })
 
         if require_banned_annot:
-            mats: list[str] = []
-            for mk in ("materials", "product_names", "active_ingredient_names"):
-                val = fact.get(mk) or []
-                if isinstance(val, list):
-                    mats.extend(str(x) for x in val if str(x or "").strip())
-            ev_quotes = " ".join(
-                str(ev.get("quote") or "")
-                for ev in (fact.get("evidence") or [])
-                if isinstance(ev, dict)
-            )
-            banned = detect_banned_bvtv_materials(
-                mats,
-                summary=str(fact.get("summary") or ""),
-                quote=str(fact.get("quote") or ev_quotes),
-            )
-            if banned and fact.get("regulatory_status") != "banned_or_withdrawn_vn":
+            reg = assess_pesticide_regulatory_status(fact)
+            banned = list(reg.get("banned_materials") or [])
+            if reg.get("regulatory_status") == "banned_or_withdrawn_vn" and fact.get("regulatory_status") != "banned_or_withdrawn_vn":
                 violations.append({
                     "code": "MISSING_BANNED_BVTV_ANNOTATION",
                     "target": fid,

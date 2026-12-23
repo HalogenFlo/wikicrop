@@ -29,6 +29,39 @@ def _verify_live_neo4j(driver: Any, database: str) -> dict[str, Any]:
         no_pest_hd = sess.run(
             "MATCH (f:HuongDanDacTri) WHERE NOT (f)-[:DAC_TRI_CHO]->(:SauBenh) RETURN count(f) AS cnt"
         ).single()["cnt"]
+        no_mat_hd = sess.run(
+            "MATCH (f:HuongDanDacTri) WHERE NOT (f)-[:SU_DUNG_VAT_TU]->() RETURN count(f) AS cnt"
+        ).single()["cnt"]
+        null_tf = sess.run(
+            "MATCH (q:QuanSatTinhTrang) WHERE q.trait_family IS NULL OR q.trait_family = '' RETURN count(q) AS cnt"
+        ).single()["cnt"]
+        stray_taxon = sess.run(
+            "MATCH (t:PhanLoaiSinhHoc) WHERE NOT t:ThucTheCayTrong RETURN count(t) AS cnt"
+        ).single()["cnt"]
+        null_taxon_props = sess.run(
+            "MATCH (t:PhanLoaiSinhHoc) "
+            "RETURN sum(CASE WHEN t.rank IS NULL OR t.rank = '' THEN 1 ELSE 0 END) AS null_rank, "
+            "sum(CASE WHEN t.is_plant IS NULL THEN 1 ELSE 0 END) AS null_is_plant"
+        ).single()
+        missing_concept_key = sess.run(
+            "MATCH (k:KhaiNiemMien) WHERE k.key IS NULL OR k.key = '' RETURN count(k) AS cnt"
+        ).single()["cnt"]
+        invalid_mat_targets = sess.run(
+            "MATCH ()-[r:SU_DUNG_VAT_TU|TRANH_VAT_TU]->(dst) "
+            "WHERE NOT dst:SanPhamVatTu AND NOT dst:HoatChatDuongChat "
+            "RETURN count(r) AS cnt"
+        ).single()["cnt"]
+        poisoned_chua = sess.run(
+            "MATCH (p:SanPhamVatTu)-[:CHUA_HOAT_CHAT]->(a:HoatChatDuongChat) "
+            "WHERE (toLower(p.ten) CONTAINS 'vôi bột' OR toLower(p.ten) CONTAINS 'rovral' "
+            "OR toLower(p.ten) CONTAINS 'sumicidin' OR toLower(p.ten) CONTAINS 'ridomil' "
+            "OR toLower(p.ten) CONTAINS 'newkasura' OR toLower(p.ten) CONTAINS 'thiram') "
+            "AND a.regulatory_status = 'banned_or_withdrawn_vn' "
+            "RETURN collect(p.ten + ' -> ' + a.ten) AS hits, count(*) AS cnt"
+        ).single()
+        dua_nodes = sess.run(
+            "MATCH (c:CayTrong) WHERE c.ten IN ['Dừa', 'Dứa'] RETURN collect(c.ten) AS names"
+        ).single()["names"]
         counts = sess.run(
             "RETURN count { (n) } AS nodes, count { ()-[r]->() } AS edges"
         ).single()
@@ -45,6 +78,16 @@ def _verify_live_neo4j(driver: Any, database: str) -> dict[str, Any]:
         "isolated_sample": orphans,
         "isolated_count": len(orphans),
         "no_pest_huongdan": int(no_pest_hd),
+        "no_mat_huongdan": int(no_mat_hd),
+        "null_trait_family": int(null_tf),
+        "stray_taxon_without_superlabel": int(stray_taxon),
+        "null_taxon_rank": int(null_taxon_props["null_rank"] or 0),
+        "null_taxon_is_plant": int(null_taxon_props["null_is_plant"] or 0),
+        "missing_concept_key": int(missing_concept_key),
+        "invalid_su_dung_vat_tu_target": int(invalid_mat_targets),
+        "poisoned_chua_hoat_chat_count": int(poisoned_chua["cnt"] or 0),
+        "poisoned_chua_hoat_chat_sample": list(poisoned_chua["hits"] or []),
+        "dua_and_pineapple_nodes": sorted(set(dua_nodes or [])),
         "chua_hoat_chat_edges": int(chua_edges),
         "banned_actives": [r["ten"] for r in banned_actives],
     }
@@ -110,6 +153,7 @@ def main() -> int:
             stage1_dir=args.stage1_dir,
             run_id=args.run_id,
             reset=not args.no_reset,
+            cdc_state_path=idx_dir / "cdc_state.json",
         )
         print("LOAD STATS:", json.dumps(load_stats, ensure_ascii=False, indent=2))
         driver = GraphDatabase.driver(
@@ -119,8 +163,23 @@ def main() -> int:
         try:
             verify = _verify_live_neo4j(driver, settings.neo4j_database)
             print("LIVE VERIFY:", json.dumps(verify, ensure_ascii=False, indent=2))
-            if verify["isolated_count"] > 0 or verify["no_pest_huongdan"] > 0:
-                print("LIVE VERIFY FAILED: isolated nodes or pest-less HuongDanDacTri detected!")
+            failures = []
+            for k in (
+                "isolated_count",
+                "no_pest_huongdan",
+                "no_mat_huongdan",
+                "null_trait_family",
+                "stray_taxon_without_superlabel",
+                "null_taxon_rank",
+                "null_taxon_is_plant",
+                "missing_concept_key",
+                "invalid_su_dung_vat_tu_target",
+                "poisoned_chua_hoat_chat_count",
+            ):
+                if verify.get(k, 0) > 0:
+                    failures.append(f"{k}={verify[k]}")
+            if failures:
+                print("LIVE VERIFY FAILED:", ", ".join(failures))
                 return 2
         finally:
             driver.close()

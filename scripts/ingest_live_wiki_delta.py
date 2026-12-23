@@ -113,6 +113,7 @@ def apply_stage1(delta_path: Path, stage1_dir: Path) -> int:
     existing_pages = [json.loads(ln) for ln in pages_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
     existing_pids = {int(p["page_id"]) for p in existing_pages}
     existing_titles = {str(p["title"]).strip().lower() for p in existing_pages}
+    all_titles = existing_titles | {str(r.get("title") or "").strip().lower() for r in records if r.get("title")}
 
     new_raw_pages: list[RawWikiPage] = []
     for r in records:
@@ -121,8 +122,8 @@ def apply_stage1(delta_path: Path, stage1_dir: Path) -> int:
         if pid in existing_pids or title.lower() in existing_titles:
             print(f"[SKIP] Already in stage1_v60: pid={pid} {title!r}")
             continue
-        resolved = [lk for lk in (r.get("links") or []) if lk.strip().lower() in existing_titles]
-        unresolved = [lk for lk in (r.get("links") or []) if lk.strip().lower() not in existing_titles]
+        resolved = [lk for lk in (r.get("links") or []) if lk.strip().lower() in all_titles]
+        unresolved = [lk for lk in (r.get("links") or []) if lk.strip().lower() not in all_titles]
         new_raw_pages.append(
             RawWikiPage(
                 page_id=pid,
@@ -151,6 +152,21 @@ def apply_stage1(delta_path: Path, stage1_dir: Path) -> int:
     )
     out = build_stage1_artifacts(corpus, output_dir=None)
 
+    from wikicrop_kg.ingest.stage1_v60 import fix_broken_order_from_family
+
+    # Check copy-paste similarity against ALL existing page prose snippets
+    existing_units_all = [json.loads(ln) for ln in units_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    existing_fingerprints: dict[str, int] = {}
+    for eu in existing_units_all:
+        txt = str(eu.get("clean_text") or "").strip()
+        if len(txt) >= 180 and eu.get("chunk_kind") == "prose_section":
+            existing_fingerprints.setdefault(txt[:180].lower(), int(eu["page_id"]))
+    for pm in out.pages_meta:
+        ibox, bo_fixed = fix_broken_order_from_family(pm.get("infobox") or {})
+        if bo_fixed:
+            pm["infobox"] = ibox
+            pm["source_fixed_flag"] = True
+
     infobox_by_pid = {int(p["page_id"]): dict(p.get("infobox") or {}) for p in out.pages_meta}
     new_units_v60: list[dict[str, Any]] = []
     units_by_id: dict[str, dict[str, Any]] = {}
@@ -158,6 +174,16 @@ def apply_stage1(delta_path: Path, stage1_dir: Path) -> int:
         ud = asdict(u)
         pid = int(ud["page_id"])
         uv60 = build_stage1_v60_unit_text(ud, infobox=infobox_by_pid.get(pid))
+        txt_fp = str(uv60.get("clean_text") or "").strip()[:180].lower()
+        if len(txt_fp) >= 180 and uv60.get("chunk_kind") == "prose_section":
+            match_pid = existing_fingerprints.get(txt_fp)
+            if match_pid is not None and match_pid != pid:
+                for pm in out.pages_meta:
+                    if int(pm["page_id"]) == pid:
+                        fl = list(pm.get("flags") or [])
+                        if "source_copy_paste_mismatch" not in fl:
+                            fl.append("source_copy_paste_mismatch")
+                        pm["flags"] = fl
         new_units_v60.append(uv60)
         units_by_id[str(uv60["unit_id"])] = uv60
 
@@ -212,6 +238,26 @@ def apply_stage1(delta_path: Path, stage1_dir: Path) -> int:
                 "reanchor_to_title": u.get("reanchor_to_title"),
             }
         uid_map_p.write_text(json.dumps(uid_map, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Sync stage1_v60_report.json with accurate post-delta totals
+    report_p = stage1_dir / "stage1_v60_report.json"
+    all_pages_now = [json.loads(ln) for ln in pages_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    all_units_now = [json.loads(ln) for ln in units_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    all_blocks_now = [json.loads(ln) for ln in blocks_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    report_data = json.loads(report_p.read_text(encoding="utf-8")) if report_p.is_file() else {}
+    report_data.update(
+        {
+            "schema_version": "wikicrop-v6.0-stage1",
+            "page_count": len(all_pages_now),
+            "unit_count": len(all_units_now),
+            "block_count": len(all_blocks_now),
+            "ocr_zero_c_flagged": sum(1 for u in all_units_now if u.get("ocr_zero_c_flag")),
+            "ocr_temp_suspect_flagged": sum(1 for u in all_units_now if u.get("ocr_temp_suspect_flag")),
+            "source_fixed_count": sum(1 for u in all_units_now if u.get("source_fixed_flag")),
+            "reanchored_unit_count": sum(1 for u in all_units_now if u.get("reanchor_to_page_id") is not None),
+        }
+    )
+    report_p.write_text(json.dumps(report_data, ensure_ascii=False, indent=2), encoding="utf-8")
 
     print(
         f"APPENDED_STAGE1_V60: new_pages={len(out.pages_meta)} "
