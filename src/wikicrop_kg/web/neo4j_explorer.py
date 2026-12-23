@@ -937,8 +937,8 @@ class Neo4jExplorer:
                     has_biotic = any(
                         k in tn_low
                         for k in (
-                            "kháng", "sâu bệnh", "đạo ôn", "rầy", "bạc lá", "khô vằn",
-                            "nhiễm", "sâu hại", "bệnh hại",
+                            "kháng", "sâu", "bệnh", "rầy", "rệp", "bọ", "nhện",
+                            "nấm", "virus", "vi rút", "vi khuẩn", "nhiễm", "dịch hại", "phản ứng",
                         )
                     )
                     if has_biotic and has_abiotic:

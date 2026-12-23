@@ -16,27 +16,10 @@ _CORE_DOMAIN_PHRASES: dict[str, str] = {
     "phong tru": "phòng trừ",
     "phong benh": "phòng bệnh",
     "sau benh": "sâu bệnh",
-    "benh dao on": "bệnh đạo ôn",
-    "dao on": "đạo ôn",
-    "benh bac la": "bệnh bạc lá",
-    "bac la": "bạc lá",
-    "benh phan trang": "bệnh phấn trắng",
-    "benh nut than xi mu": "bệnh nứt thân xì mủ",
-    "nut than xi mu": "nứt thân xì mủ",
-    "benh heo xanh": "bệnh héo xanh",
-    "benh than thu": "bệnh thán thư",
-    "benh suong mai": "bệnh sương mai",
-    "vang la thoi re": "vàng lá thối rễ",
-    "benh vang la thoi re": "bệnh vàng lá thối rễ",
-    "dom la vi khuan": "đốm lá vi khuẩn",
-    "benh dom la vi khuan": "bệnh đốm lá vi khuẩn",
-    "bi gi sat": "bị gỉ sắt",
-    "bi benh gi sat": "bị bệnh gỉ sắt",
-    "gi sat": "gỉ sắt",
     "xu li": "xử lý",
-    "sau duc than": "sâu đục thân",
-    "sau duc qua": "sâu đục quả",
-    "ray nau": "rầy nâu",
+    "cay": "cây",
+    "trong": "trồng",
+    "tren": "trên",
     "nang suat": "năng suất",
     "thoi gian sinh truong": "thời gian sinh trưởng",
     "sinh truong": "sinh trưởng",
@@ -66,7 +49,6 @@ _CORE_DOMAIN_PHRASES: dict[str, str] = {
     "ho thuc vat": "họ thực vật",
     "nhom cay trong": "nhóm cây trồng",
     "cay trong": "cây trồng",
-    "giong lua": "giống lúa",
     "giong cay": "giống cây",
     "cac loai benh": "các loại bệnh",
     "can luu y": "cần lưu ý",
@@ -79,6 +61,7 @@ _CORE_DOMAIN_PHRASES: dict[str, str] = {
     "co k": "có không",
     "xu ly sao": "xử lý sao",
     "xu li sao": "xử lý sao",
+    "bi benh": "bị bệnh",
     "phun thuoc gi": "phun thuốc gì",
     "phong thuoc gi": "phòng thuốc gì",
     "tri bang thuoc gi": "trị bằng thuốc gì",
@@ -89,28 +72,7 @@ _CORE_DOMAIN_PHRASES: dict[str, str] = {
     "khang benh": "kháng bệnh",
     "chiu man": "chịu mặn",
     "chiu han": "chịu hạn",
-    "viet nam": "Việt Nam",
-    "ben tre": "Bến Tre",
-    "soc trang": "Sóc Trăng",
-    "buoi da xanh": "bưởi da xanh",
-    "sau rieng": "sầu riêng",
-    "mit thai": "Mít Thái",
-    "du du": "đu đủ",
-    "dau xanh": "đậu xanh",
-    "man tam hoa": "Mận Tam Hoa",
-    "khoai tay": "khoai tây",
-    "khoai lang": "khoai lang",
-    "dua hau": "dưa hấu",
-    "dau tuong": "đậu tương",
     "nong nghiep": "nông nghiệp",
-    "ngu coc": "ngũ cốc",
-    "luong thuc": "lương thực",
-    "cay an qua": "cây ăn quả",
-    "cay lay cu": "cây lấy củ",
-    "cay ho dau": "cây họ đậu",
-    "cay co mui": "cây có múi",
-    "cay cong nghiep ngan ngay": "cây công nghiệp ngắn ngày",
-    "cay cong nghiep dai ngay": "cây công nghiệp dài ngày",
     "tb bao nhiu": "trung bình bao nhiêu",
     "tb bao nhieu": "trung bình bao nhiêu",
     "nang suat tb": "năng suất trung bình",
@@ -129,14 +91,8 @@ _CORE_DOMAIN_PHRASES: dict[str, str] = {
     "goc ghep": "gốc ghép",
     "nguon goc": "nguồn gốc",
     "xuat xu": "xuất xứ",
-    "tren lua": "trên lúa",
-    "cay lua": "cây lúa",
-    "trong lua": "trồng lúa",
     "hieu qua nhat": "hiệu quả nhất",
     "may nam": "mấy năm",
-    "benh xi mu": "bệnh xì mủ",
-    "xi mu": "xì mủ",
-    "sau rien": "sầu riêng",
     "va nang suat": "và năng suất",
 }
 
@@ -429,54 +385,160 @@ def normalize_vietnamese_input(
         prev_was_title_ascii = cur_is_title_ascii and not any(ch in ",;.?!)" for ch in trail)
 
     text = " ".join(decoded_tokens)
-    # Build merged phrase map (dynamic KG entity map + core agronomic/safety phrases, longest match first)
+    # Build merged phrase map dynamically from KG entities (+ core Vietnamese grammar/agronomic phrases)
+    from wikicrop_kg.local_ai.planner import (
+        _get_default_entity_guard,
+        _get_default_single_crop_map,
+    )
+
     merged: dict[str, str] = dict(_CORE_DOMAIN_PHRASES)
-    if entity_accent_map:
-        for k_ascii, v_canon in entity_accent_map.items():
+    eff_entity_map = entity_accent_map if entity_accent_map else _get_default_entity_guard()
+    kg_multi_keys: list[tuple[str, str]] = []
+    if eff_entity_map:
+        for k_ascii, v_canon in eff_entity_map.items():
             kn = re.sub(r"\s+", " ", _strip_accents_plain(k_ascii).lower()).strip()
             if len(kn) >= 4 and " " in kn:
-                merged.setdefault(kn, v_canon)
+                # Preserve leading Vietnamese classifier "cây " when KG alias maps "cây <X>" -> "<X>"
+                if kn.startswith("cay ") and len(kn.split()) == 2 and not v_canon.lower().startswith("cây "):
+                    merged.setdefault(kn, f"cây {v_canon.lower()}")
+                else:
+                    merged.setdefault(kn, v_canon)
+                if not re.search(r"\d", kn) and len(kn) >= 8 and 2 <= len(kn.split()) <= 4:
+                    kg_multi_keys.append((kn, v_canon))
+                # Automatically derive bare disease form ("benh dao on" -> "dao on") and prefixed form
+                if kn.startswith("benh ") and len(kn.split()) >= 3:
+                    bare_k = kn[5:].strip()
+                    bare_v = re.sub(r"^bệnh\s+", "", v_canon, flags=re.IGNORECASE).strip()
+                    if bare_k and bare_v and len(bare_k) >= 4:
+                        merged.setdefault(bare_k, bare_v)
+    merged.setdefault("benhj", "bệnh")
+    single_crop_map = _get_default_single_crop_map()
 
-    # Greedy longest-phrase accent restoration on folded positions (preserving original words when already accented differently)
+    def _lev_eq_1(a: str, b: str) -> bool:
+        la, lb = len(a), len(b)
+        if abs(la - lb) > 1 or a == b:
+            return False
+        if la == lb:
+            return sum(1 for x, y in zip(a, b) if x != y) == 1
+        short, long_ = (a, b) if la < lb else (b, a)
+        si = li = diffs = 0
+        while si < len(short) and li < len(long_):
+            if short[si] == long_[li]:
+                si += 1
+                li += 1
+            else:
+                diffs += 1
+                li += 1
+                if diffs > 1:
+                    return False
+        return True
+
+    # Greedy longest-phrase accent restoration on folded positions (exact first, then safe 1-edit KG fuzzy)
     words = text.split(" ")
     folded = [_strip_accents_plain(re.sub(r"^[^\w]+|[^\w]+$", "", w)).lower() for w in words]
     max_span = min(5, max((len(k.split()) for k in merged), default=1))
+    _plant_ctx_words = frozenset({"tren", "cay", "trong", "giong", "cho", "cua"})
     i = 0
     out_words: list[str] = []
+    restored_disease_phrases: set[str] = set()
     while i < len(words):
         replaced = False
         for span in range(min(max_span, len(words) - i), 1, -1):
-            # Only restore if at least one word in the span is currently unaccented ASCII
             span_words = words[i : i + span]
             if all(any(ord(c) > 127 for c in w) for w in span_words):
                 continue
             cand_key = " ".join(folded[i : i + span])
             canon = merged.get(cand_key)
+            if not canon and span in (2, 3, 4) and len(cand_key) >= 8 and not re.search(r"\d", cand_key):
+                cand_toks = cand_key.split()
+                for kg_k, kg_v in kg_multi_keys:
+                    if len(kg_k.split()) != span or abs(len(kg_k) - len(cand_key)) > 1:
+                        continue
+                    kg_toks = kg_k.split()
+                    # Require at least one exact token match and total folded Levenshtein distance == 1
+                    if sum(1 for a, b in zip(cand_toks, kg_toks) if a == b) < 1:
+                        continue
+                    if _lev_eq_1(cand_key, kg_k):
+                        canon = kg_v
+                        break
             if not canon:
                 continue
-            # Keep trailing punctuation from the last word in the span
             m_lead = re.match(r"^([^\wÀ-ỹĐđ]*)", span_words[0])
             m_trail = re.search(r"([^\wÀ-ỹĐđ]*)$", span_words[-1])
             lead_p = m_lead.group(1) if m_lead else ""
             trail_p = m_trail.group(1) if m_trail else ""
             out_words.append(f"{lead_p}{canon}{trail_p}")
+            if canon.lower().startswith("bệnh "):
+                restored_disease_phrases.add(canon.lower())
             i += span
             replaced = True
             break
         if not replaced:
-            out_words.append(words[i])
+            w_cur = words[i]
+            f_cur = folded[i]
+            # Dynamic 1-word crop restoration ONLY immediately after Vietnamese plant-context words
+            if (
+                i > 0
+                and folded[i - 1] in _plant_ctx_words
+                and f_cur in single_crop_map
+                and not any(ord(c) > 127 for c in w_cur)
+                and not w_cur[:1].isupper()
+            ):
+                m_lead = re.match(r"^([^\wÀ-ỹĐđ]*)", w_cur)
+                m_trail = re.search(r"([^\wÀ-ỹĐđ]*)$", w_cur)
+                lead_p = m_lead.group(1) if m_lead else ""
+                trail_p = m_trail.group(1) if m_trail else ""
+                out_words.append(f"{lead_p}{single_crop_map[f_cur]}{trail_p}")
+            else:
+                out_words.append(w_cur)
             i += 1
 
     result = re.sub(r"\s+", " ", " ".join(out_words)).strip()
-    # Final safety pass: ensure `"bi cam"` -> `"bị cấm"` even if preceded by already-accented `"có"`
+    # Final safety pass: ensure `"bi cam"` -> `"bị cấm"`, `"benh <restored>"` -> `"bệnh <restored>"`, `"bi <pest/disease>"` -> `"bị ..."`
     result = re.sub(r"(?<!\w)bi cam(?!\w)", "bị cấm", result, flags=re.IGNORECASE)
     result = re.sub(r"(?<!\w)có bi cấm(?!\w)", "có bị cấm", result, flags=re.IGNORECASE)
     result = re.sub(
-        r"(?<!\w)bi\s+(bệnh|gỉ\s+sắt|rỉ\s+sắt|đạo\s+ôn|khô\s+vằn|bạc\s+lá|thán\s+thư|phấn\s+trắng|xì\s+mủ|sâu|rầy)",
+        r"(?<!\w)bi\s+(bệnh|sâu|rầy|rệp|nấm|vi\s+khuẩn|vi\s+rút|virus)(?!\w)",
         r"bị \1",
         result,
         flags=re.IGNORECASE,
     )
+    # Restore "bi <KG_accented_disease>" dynamically using entities present in result
+    if eff_entity_map and re.search(r"(?<!\w)bi\s+", result, flags=re.IGNORECASE):
+        def _restore_bi_ent(m: re.Match[str]) -> str:
+            tail = m.group(1)
+            t_low = tail.lower()
+            t_fold = _strip_accents_plain(t_low)
+            if t_low in restored_disease_phrases or t_fold in merged:
+                return f"bị {tail}"
+            return m.group(0)
+        result = re.sub(
+            r"(?<!\w)bi\s+([a-zà-ỹđ]+(?:\s+[a-zà-ỹđ]+){1,2})(?=\s|$|[?,.;!])",
+            _restore_bi_ent,
+            result,
+            flags=re.IGNORECASE,
+        )
+    # Restore unaccented "tren"/"cay"/"trong" immediately before an accented crop/entity token
+    result = re.sub(
+        r"(?<!\w)(tren)\s+(?=[a-zà-ỹđ]*[à-ỹđ])",
+        "trên ",
+        result,
+        flags=re.IGNORECASE,
+    )
+    result = re.sub(
+        r"(?<!\w)(cay)\s+(?=[a-zà-ỹđ]*[à-ỹđ])",
+        "cây ",
+        result,
+        flags=re.IGNORECASE,
+    )
+    # Restore unaccented "benh <accented_phrase>" and normalize preceding "bi "
+    result = re.sub(
+        r"(?<!\w)benh\s+([a-zà-ỹđ]*[à-ỹđ][a-zà-ỹđ]*)",
+        r"bệnh \1",
+        result,
+        flags=re.IGNORECASE,
+    )
+    result = re.sub(r"(?<!\w)bi\s+bệnh(?!\w)", "bị bệnh", result, flags=re.IGNORECASE)
     result = re.sub(r"(?<!\w)(?:bao nhiu|bnhiu|bnh)(?!\w)", "bao nhiêu", result, flags=re.IGNORECASE)
     # Chuẩn hóa tổng quát viết tắt 'bn' kèm phục hồi dấu chuẩn cho đơn vị / danh từ đếm được
     _bn_unit_accents = {

@@ -1892,7 +1892,7 @@ def create_app(
         crop_only_keys = [k for k in plant_keys if k.startswith(("crop:", "caytrong:"))]
         has_var_key = any(k.startswith(("variety:", "giongcay:")) for k in plant_keys)
         wanted_rec_traits = (
-            detect_variety_recommendation_traits(effective_query)
+            detect_variety_recommendation_traits(effective_query, entities)
             if (crop_only_keys and not has_var_key)
             else []
         )
@@ -2131,8 +2131,12 @@ def create_app(
         # và tự động tra cứu hoạt chất cho vật tư chưa rõ trạng thái (vd "dưa hấu bón vôi bột có bị cấm không?")
         query_banned = detect_banned_bvtv_materials(summary=effective_query) or detect_banned_bvtv_materials(summary=req.query)
         non_banned_legality_lead = ""
-        if not query_banned and _BVTV_LEGALITY_Q_RE.search(qn) and focus_mat_keys and hasattr(exp, "get_material_active_ingredients"):
-            mat_ai_rows = _call_with_neo4j_retry(lambda: exp.get_material_active_ingredients(sorted(focus_mat_keys)))
+        legality_mat_keys = sorted(
+            mk for mk in focus_mat_keys
+            if mk not in {"sanphamvattu:dat"}
+        )
+        if not query_banned and _BVTV_LEGALITY_Q_RE.search(qn) and legality_mat_keys and hasattr(exp, "get_material_active_ingredients"):
+            mat_ai_rows = _call_with_neo4j_retry(lambda: exp.get_material_active_ingredients(legality_mat_keys))
             if mat_ai_rows:
                 ai_terms: list[str] = []
                 mat_names_disp: list[str] = []
@@ -2511,7 +2515,13 @@ def create_app(
 
         final_answer_text = answer_text
         if non_banned_legality_lead and not query_banned:
-            mat_surfs = [norm_vi_key(str(e.get("ten") or "")) for e in entities if str(e.get("entity_key") or "") in focus_mat_keys and str(e.get("ten") or "").strip()]
+            mat_surfs = [
+                norm_vi_key(str(e.get("ten") or ""))
+                for e in entities
+                if str(e.get("entity_key") or "") in focus_mat_keys
+                and str(e.get("entity_key") or "") != "sanphamvattu:dat"
+                and str(e.get("ten") or "").strip()
+            ]
             q_crop_surfs_nb = {
                 norm_vi_key(str(e.get("ten") or ""))
                 for e in focus_info["exact_crops"]
@@ -2671,9 +2681,7 @@ def create_app(
             return lbl in _DOMAIN_SUBJECT_LABELS
 
         has_domain_entity = any(_is_non_placeholder_domain_ent(e) for e in entities)
-        is_impossible_riddle = bool(
-            re.search(r"không\s+cần\s+đất.*không\s+cần\s+nước|không\s+cần\s+nước.*không\s+cần\s+ánh\s+sáng", qn)
-        )
+        is_impossible_riddle = len(re.findall(r"\bkhông\s+cần\b", qn)) >= 2
         only_env_placeholder_ent = bool(
             entities
             and all(not _is_non_placeholder_domain_ent(e) for e in entities)

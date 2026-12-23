@@ -24,8 +24,11 @@ _GUARD_LABELS = frozenset({
     "PhanLoaiSinhHoc",
     "SanPhamVatTu",
     "HoatChatDuongChat",
+    "NhomCay",
+    "DiaDanh",
 })
 _DEFAULT_ENTITY_GUARD_CACHE: dict[str, str] | None = None
+_DEFAULT_SINGLE_CROP_CACHE: dict[str, str] | None = None
 
 
 def _strip_vi_accents_plain(text: str) -> str:
@@ -54,7 +57,7 @@ def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
     if ent_path is None:
         return {}
 
-    buckets: dict[str, set[str]] = {}
+    buckets: dict[str, dict[str, str]] = {}
 
     def _register(surface: str, canon: str) -> None:
         s = (surface or "").strip()
@@ -71,7 +74,12 @@ def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
         # để tránh ghi đè cụm giải thích tiếng Việt như "họ Cam chanh" -> "(Rutaceae chanh)".
         if re.match(r"^(?:ho|bo|chi|loai)\s+", key) and re.fullmatch(r"[A-Za-z\s×.-]+", canon):
             return
-        buckets.setdefault(key, set()).add(canon)
+        c_key = norm_vi_key(canon)
+        sub_b = buckets.setdefault(key, {})
+        prev = sub_b.get(c_key)
+        # Prefer capitalized canonical form when collapsing case-only duplicates
+        if prev is None or (prev[:1].islower() and canon[:1].isupper()):
+            sub_b[c_key] = canon
 
     for ln in ent_path.read_text(encoding="utf-8").splitlines():
         if not ln.strip():
@@ -90,7 +98,47 @@ def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
             if isinstance(alias, str):
                 _register(alias, ten)
     # Chỉ giữ ánh xạ 1-1 không mơ hồ để tránh ép sai tên giống trùng nhau
+    return {k: next(iter(v.values())) for k, v in buckets.items() if len(v) == 1}
+
+
+def build_single_word_crop_accent_map(index_dir: Path | None = None) -> dict[str, str]:
+    """Tạo bản đồ không-dấu -> tên có dấu cho các :CayTrong 1 từ (chỉ dùng sau từ ngữ cảnh cây trồng)."""
+    candidates: list[Path] = []
+    if index_dir is not None:
+        candidates.append(index_dir / "entities.jsonl")
+    else:
+        candidates.extend([
+            settings.data_dir / "graphrag_index_v60" / "entities.jsonl",
+            settings.data_dir / "graphrag_index_v57" / "entities.jsonl",
+            settings.data_dir / "graphrag_index_v56" / "entities.jsonl",
+        ])
+    ent_path = next((p for p in candidates if p.is_file()), None)
+    if ent_path is None:
+        return {}
+    buckets: dict[str, set[str]] = {}
+    for ln in ent_path.read_text(encoding="utf-8").splitlines():
+        if not ln.strip():
+            continue
+        try:
+            obj = json.loads(ln)
+        except json.JSONDecodeError:
+            continue
+        if str(obj.get("sub_label") or obj.get("label") or "") != "CayTrong":
+            continue
+        ten = str(obj.get("ten") or "").strip()
+        if not ten or len(ten.split()) != 1 or len(ten) < 2:
+            continue
+        fold_k = _strip_vi_accents_plain(ten).lower()
+        if fold_k and fold_k != ten.lower():
+            buckets.setdefault(fold_k, set()).add(ten.lower())
     return {k: next(iter(v)) for k, v in buckets.items() if len(v) == 1}
+
+
+def _get_default_single_crop_map() -> dict[str, str]:
+    global _DEFAULT_SINGLE_CROP_CACHE
+    if _DEFAULT_SINGLE_CROP_CACHE is None:
+        _DEFAULT_SINGLE_CROP_CACHE = build_single_word_crop_accent_map()
+    return _DEFAULT_SINGLE_CROP_CACHE
 
 
 def build_entity_accent_map_from_neo4j(explorer: object) -> dict[str, str]:
@@ -99,7 +147,7 @@ def build_entity_accent_map_from_neo4j(explorer: object) -> dict[str, str]:
     db = getattr(explorer, "database", None)
     if drv is None:
         return {}
-    buckets: dict[str, set[str]] = {}
+    buckets: dict[str, dict[str, str]] = {}
 
     def _reg(surface: str, canon: str) -> None:
         s = (surface or "").strip()
@@ -114,13 +162,17 @@ def build_entity_accent_map_from_neo4j(explorer: object) -> dict[str, str]:
             return
         if re.match(r"^(?:ho|bo|chi|loai)\s+", key) and re.fullmatch(r"[A-Za-z\s×.-]+", canon):
             return
-        buckets.setdefault(key, set()).add(canon)
+        c_key = norm_vi_key(canon)
+        sub_b = buckets.setdefault(key, {})
+        prev = sub_b.get(c_key)
+        if prev is None or (prev[:1].islower() and canon[:1].isupper()):
+            sub_b[c_key] = canon
 
     with drv.session(database=db) as sess:
         rows = sess.run(
             """
             MATCH (n)
-            WHERE n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:PhanLoaiSinhHoc OR n:SanPhamVatTu OR n:HoatChatDuongChat
+            WHERE n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:PhanLoaiSinhHoc OR n:SanPhamVatTu OR n:HoatChatDuongChat OR n:NhomCay OR n:DiaDanh
             RETURN n.ten AS ten, coalesce(n.aliases, []) + coalesce(n.cach_goi, []) AS aliases
             """
         ).data()
@@ -132,7 +184,7 @@ def build_entity_accent_map_from_neo4j(explorer: object) -> dict[str, str]:
         for alias in r.get("aliases") or []:
             if isinstance(alias, str):
                 _reg(alias, ten)
-    return {k: next(iter(v)) for k, v in buckets.items() if len(v) == 1}
+    return {k: next(iter(v.values())) for k, v in buckets.items() if len(v) == 1}
 
 
 def _get_default_entity_guard() -> dict[str, str]:
@@ -897,11 +949,10 @@ class LocalQueryPlanner:
                         safe_norm_q = f"{safe_norm_q} ({cap_code})"
                 else:
                     safe_norm_q = f"{safe_norm_q} ({cap_code})"
-        # Bảo toàn cụm tiếng Việt đã giải mã chắc chắn nếu SLM làm rơi hoặc đổi nghĩa sai
+        # Bảo toàn các cụm ý định tiếng Việt tổng quát nếu SLM làm rơi hoặc đổi nghĩa sai
+        # (tên thực thể cây/giống/sâu bệnh/địa danh đã được restore_kg_entities_from_raw khôi phục động từ KG)
         for must_term in (
-            "đạo ôn", "bị cấm", "bạc lá", "hoạt chất",
-            "vàng lá thối rễ", "đốm lá vi khuẩn", "Mít Thái", "mít thái",
-            "đu đủ", "đậu xanh", "trung bình", "thời gian sinh trưởng",
+            "bị cấm", "hoạt chất", "trung bình", "thời gian sinh trưởng",
             "luân canh", "xen canh", "gốc ghép",
         ):
             if must_term.lower() in orig_and_pre_low and must_term.lower() not in safe_norm_q.lower():

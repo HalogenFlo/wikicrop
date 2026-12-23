@@ -591,7 +591,7 @@ def test_v6515_wild_adversarial_and_buoi_root_fixes() -> None:
 
     # 3. Vietnamese normalization (buoi + bnhiu / z bn)
     n1 = normalize_vietnamese_input("ky thuat canh tac buoi da xanh")
-    assert "kỹ thuật canh tác" in n1 and "bưởi da xanh" in n1
+    assert "kỹ thuật canh tác" in n1 and "bưởi da xanh" in n1.lower()
     n2 = normalize_vietnamese_input("lua st25 trong bnhiu ngay thu hoach z bn")
     assert "bao nhiêu" in n2
     assert "z bao nhiêu" not in n2
@@ -1111,3 +1111,60 @@ def test_v6518_t27_dat_trong_lua_and_t06_fruiting_priority() -> None:
     )
     assert res["summary_paragraphs"]
     assert "sau 24 tháng trồng" in res["summary_paragraphs"][0].lower()
+
+
+def test_v6519_dynamic_zero_hardcode_generalization() -> None:
+    from wikicrop_kg.local_ai.rewriter import _polish_vn_punctuation_and_connectors
+    from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+    from wikicrop_kg.web.answer_formatter import (
+        _build_plant_scope,
+        _build_variety_recommendation_answer,
+        _sentence_has_foreign_plant,
+        detect_variety_recommendation_traits,
+    )
+
+    # 1. Dynamic non-rice pest recommendation (no hardcoded 4 rice pests)
+    q_mango = "giống xoài nào kháng bệnh thán thư tốt"
+    ents_mango = [
+        {"entity_key": "caytrong:xoai", "label": "CayTrong", "ten": "Xoài"},
+        {"entity_key": "saubenh:benh_than_thu", "label": "SauBenh", "ten": "Bệnh thán thư"},
+    ]
+    tf_m = detect_variety_recommendation_traits(q_mango, ents_mango)
+    assert "khang_sau_benh" in tf_m
+    scope_m = _build_plant_scope(q_mango, ents_mango, [])
+    facts_m = [
+        {"subject_key": "giongcay:xoai_a", "subject_name": "Xoài A", "crop_name": "Xoài", "trait_family": "khang_sau_benh", "trait_name": "Kháng bệnh thán thư", "raw_value": "tốt", "unit_raw": "", "evidence": []},
+        {"subject_key": "giongcay:xoai_b", "subject_name": "Xoài B", "crop_name": "Xoài", "trait_family": "khang_sau_benh", "trait_name": "Kháng bệnh phấn trắng", "raw_value": "khá", "unit_raw": "", "evidence": []},
+        {"subject_key": "giongcay:xoai_c", "subject_name": "Xoài C", "crop_name": "Xoài", "trait_family": "khang_sau_benh", "trait_name": "Kháng bệnh thán thư", "raw_value": "kém", "unit_raw": "", "evidence": []},
+    ]
+    sents_m, specs_m = _build_variety_recommendation_answer(
+        facts_m, tf_m, scope_m, [], query=q_mango, pest_focus={"bệnh thán thư", "thán thư"}
+    )
+    assert sents_m and "thán thư" in sents_m[0].lower()
+    subjs_m = {sp["subject"] for sp in specs_m}
+    assert subjs_m == {"Xoài A"}
+
+    # 2. Generic wild-ancestor filter (no hardcoded "teosinte")
+    scope_bw = _build_plant_scope(
+        "đặc điểm cây kiều mạch",
+        [{"entity_key": "caytrong:kieu_mach", "label": "CayTrong", "ten": "Kiều mạch"}],
+        [],
+    )
+    assert _sentence_has_foreign_plant("Aegilops là tổ tiên hoang dại của lúa mì.", scope_bw, set())
+    assert not _sentence_has_foreign_plant("Kiều mạch hoang là tổ tiên hoang dại của kiều mạch.", scope_bw, set())
+
+    # 3. Dynamic proper-noun & chemical protection in rewriter (no hardcoded list)
+    pol = _polish_vn_punctuation_and_connectors(
+        "Lúa có năng suất cao. Ngoài ra, Sóc Trăng có điều kiện phù hợp. Ngoài ra, Azoxystrobin hiệu quả tốt. Ngoài ra, Liều lượng cần cân đối."
+    )
+    assert "Ngoài ra, Sóc Trăng" in pol
+    assert "Azoxystrobin" in pol
+    assert "liều lượng" in pol
+
+    # 4. Dynamic KG lexicon & context-aware 1-word crop & 1-edit multi-word fuzzy restore
+    n_dyn1 = normalize_vietnamese_input("ky thuat trong sau rien bi benh than thu").lower()
+    assert "sầu riêng" in n_dyn1 and "bệnh thán thư" in n_dyn1
+    n_dyn2 = normalize_vietnamese_input("bon phan tren mia va cay xoai").lower()
+    assert "trên mía" in n_dyn2 and "cây xoài" in n_dyn2
+    n_dyn3 = normalize_vietnamese_input("ky thuat trong buoi da xanh").lower()
+    assert "bưởi da xanh" in n_dyn3

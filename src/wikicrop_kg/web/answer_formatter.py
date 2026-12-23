@@ -181,7 +181,6 @@ _REC_ABIOTIC_HINTS = (
     "chịu rét", "chịu nóng",
 )
 _REC_RESIST_HINTS = ("kháng", "chống chịu", "ít sâu bệnh", "sâu bệnh")
-_REC_SPECIFIC_PEST_HINTS = ("đạo ôn", "rầy nâu", "bạc lá", "khô vằn", "sâu bệnh")
 _NON_EATING_SENSORY_TRAITS = ("cứng cây", "cứng thân", "chống đổ", "cứng cáp")
 _NEGATIVE_RESIST_VAL_RE = re.compile(
     r"\b(?:kém|yếu|nhiễm\s+nặng|dễ\s+nhiễm|nhạy\s+cảm|không\s+kháng|chưa\s+ghi\s+nhận|chưa\s+rõ|còn\s+một\s+số\s+hạn\s+chế)\b",
@@ -197,7 +196,10 @@ _BOILERPLATE_SENT_RE = re.compile(
 )
 
 
-def detect_variety_recommendation_traits(query: str) -> list[str]:
+def detect_variety_recommendation_traits(
+    query: str,
+    entities: list[dict[str, Any]] | None = None,
+) -> list[str]:
     """Nhận diện câu hỏi gợi ý/liệt kê giống theo cây trồng và nhóm tính trạng mong muốn."""
     qn = norm_vi_key(query or "")
     if not qn or not _VARIETY_REC_CUE_RE.search(qn):
@@ -214,11 +216,12 @@ def detect_variety_recommendation_traits(query: str) -> list[str]:
     has_abiotic = any(h in qn for h in _REC_ABIOTIC_HINTS)
     if has_abiotic:
         families.append("chong_chiu_moi_truong")
+    pest_terms = _extract_pest_focus(query, entities or [])
     has_biotic = (
         any(h in qn for h in _REC_RESIST_HINTS)
-        and (not has_abiotic or any(p in qn for p in _REC_SPECIFIC_PEST_HINTS))
-    ) or any(p in qn for p in _REC_SPECIFIC_PEST_HINTS)
-    if has_biotic and not (has_abiotic and not any(p in qn for p in ("kháng", *_REC_SPECIFIC_PEST_HINTS))):
+        and (not has_abiotic or bool(pest_terms))
+    ) or bool(pest_terms)
+    if has_biotic and not (has_abiotic and not ("kháng" in qn or bool(pest_terms))):
         families.append("khang_sau_benh")
     return families
 _URL_OR_HEADING_RE = re.compile(
@@ -279,7 +282,7 @@ def _extract_pest_focus(query: str, entities: list[dict[str, Any]]) -> set[str]:
             nmn = norm_vi_key(str(nm or ""))
             if len(nmn) >= 3 and nmn not in _GENERIC_PEST_FOCUS_TERMS and re.search(rf"(?<!\w){re.escape(nmn)}(?!\w)", qn):
                 focus.add(nmn)
-                stripped = re.sub(r"^(?:bệnh|sâu|rầy|rệp|bọ|nhện|nấm)\s+", "", nmn).strip()
+                stripped = re.sub(r"^(?:bệnh|nấm)\s+", "", nmn).strip()
                 if len(stripped) >= 3 and stripped not in _GENERIC_PEST_FOCUS_TERMS:
                     focus.add(stripped)
     return focus
@@ -746,11 +749,19 @@ def _sentence_has_foreign_plant(
                 m_f = re.search(rf"(?<!\w){re.escape(fs)}(?!\w)", tn)
                 if m_f and m_f.start() < earliest_target and (m_f.start() < 60 or not mentions_target_crop):
                     return True
-    # Chặn câu tổ tiên/loài ngoại lai phổ biến rõ rệt (vd Teosinte/ngô lọt vào Kiều mạch)
-    if not mentions_target_var and len(v_surfs | c_surfs) == 1:
-        _only_target = next(iter(v_surfs | c_surfs))
-        if _only_target not in {"ngô", "bắp", "teosinte"} and re.search(r"\bteosinte\b", tn):
-            return True
+    # Chặn câu mô tả tổ tiên của một loài cây khác (kể cả khi đối tượng đầu câu là loài ngoại lai ngoài KG)
+    m_anc = re.search(
+        r"\b(?:tổ\s+tiên(?:\s+hoang\s+dại)?|họ\s+hàng\s+hoang\s+dại)\s+của\s+(?:cây\s+)?([^\s,.;:?!]{2,25}(?:\s+[^\s,.;:?!]{1,20})?)",
+        tn,
+    )
+    if m_anc and not mentions_target_var:
+        anc_subj = tn.split(" là tổ tiên")[0].split(" là họ hàng")[0].strip()
+        anc_crop = norm_vi_key(m_anc.group(1))
+        if anc_subj and not any(t in anc_subj for t in (v_surfs | c_surfs)):
+            if anc_crop and anc_crop not in (v_surfs | c_surfs):
+                return True
+            if not mentions_target_crop or re.search(r"^[a-z]+$", anc_subj):
+                return True
     if v_surfs and scope["variety_codes"] and not mentions_target_var:
         for m in _VARIETY_CODE_TOKEN_RE.finditer(tn):
             tok = m.group(0)
@@ -1947,6 +1958,7 @@ def _build_variety_recommendation_answer(
     relationships: list[dict[str, Any]],
     *,
     query: str = "",
+    pest_focus: set[str] | None = None,
 ) -> tuple[list[str], list[dict[str, str]]]:
     """Xếp hạng và tổng hợp các giống tiêu biểu đáp ứng đồng thời các nhóm tính trạng được hỏi."""
     if not variety_trait_facts or not wanted_traits:
@@ -1954,7 +1966,26 @@ def _build_variety_recommendation_answer(
     by_var: dict[str, dict[str, Any]] = {}
     crop_disp = ""
     qn_rec = norm_vi_key(query or "")
-    asked_pests = [p for p in ("đạo ôn", "rầy nâu", "bạc lá", "khô vằn") if p in qn_rec]
+    raw_pest_focus = pest_focus if pest_focus is not None else _extract_pest_focus(query, [])
+    norm_pest_cands: list[str] = []
+    for pf in raw_pest_focus:
+        pfn = norm_vi_key(pf)
+        if not pfn or pfn in _GENERIC_PEST_FOCUS_TERMS or pfn not in qn_rec:
+            continue
+        # Strip only generic disease/pathogen prefixes ("bệnh ", "nấm "); keep insect headwords ("rầy nâu", "sâu đục thân", "bọ trĩ")
+        p_base = re.sub(r"^(?:bệnh|nấm)\s+", "", pfn).strip()
+        # Strip trailing generic adjectives accidentally captured by phrase regex (e.g. "rầy nâu tốt" -> "rầy nâu")
+        p_base = re.sub(r"\s+(?:tốt|nhất|cao|khá|nhẹ|nặng|mạnh|kém)$", "", p_base).strip()
+        if not p_base or p_base in _GENERIC_PEST_FOCUS_TERMS:
+            continue
+        norm_pest_cands.append(p_base)
+    asked_pests: list[str] = []
+    seen_p_base: set[str] = set()
+    for p_base in sorted(set(norm_pest_cands), key=lambda x: -len(x)):
+        if any(p_base in existing for existing in seen_p_base):
+            continue
+        seen_p_base.add(p_base)
+        asked_pests.append(p_base)
     asked_abiotic_kws = [
         kw for kw in ("phèn", "mặn", "hạn", "lạnh", "úng", "ngập", "chua", "đổ ngã", "rét", "nóng")
         if kw in qn_rec
@@ -2308,6 +2339,7 @@ def _build_direct_graph_answers(
             scope,
             relationships,
             query=query,
+            pest_focus=pest_focus,
         )
         if rec_sents and rec_specs:
             lead_sentences.extend(rec_sents)

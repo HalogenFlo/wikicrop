@@ -672,11 +672,14 @@ def _polish_vn_punctuation_and_connectors(
     s = (text or "").strip()
     if not s:
         return ""
-    protected_first_words: set[str] = {"Việt", "Nam", "Sóc", "Trăng", "Bến", "Tre", "Đồng", "Tháp", "Mận", "Tam", "Hoa", "ST25", "OM5451", "Regent", "Fipronil", "Paraquat", "Azoxystrobin", "Citrus", "Rutaceae"}
+    protected_first_words: set[str] = set()
     for ent in required_entities or []:
         for tok in re.findall(r"[A-Za-zÀ-ỹĐđ0-9]+", str(ent or "")):
             if tok and tok[0].isupper():
                 protected_first_words.add(tok)
+    for m_pn in re.finditer(r"\b([A-ZÀ-ỸĐ][a-zà-ỹđ]+)\s+([A-ZÀ-ỸĐ][a-zà-ỹđ]+)", s):
+        protected_first_words.add(m_pn.group(1))
+        protected_first_words.add(m_pn.group(2))
 
     # Rotate formulaic "Ngoài ra, " deterministically to natural connectors
     seen_cnt = 0
@@ -695,10 +698,17 @@ def _polish_vn_punctuation_and_connectors(
 
     s = _REPEATED_NGOAI_RA_RE.sub(_dedup_ngoai_ra, s)
 
+    _sci_chem_re = re.compile(r"(?:[fjwz]|(?:aceae|ales|us|is|um|ae|in|ol|at|id|yl|il|en|ent)$)", re.IGNORECASE)
+
     def _lower_after_connector(m: re.Match[str]) -> str:
         conn, first_ch, rest = m.group(1), m.group(2), m.group(3)
         full_word = f"{first_ch}{rest}"
-        if full_word in protected_first_words or full_word.isupper():
+        if (
+            full_word in protected_first_words
+            or full_word.isupper()
+            or any(ch.isdigit() for ch in full_word)
+            or (full_word.isascii() and len(full_word) >= 4 and _sci_chem_re.search(full_word))
+        ):
             return m.group(0)
         return f"{conn}, {first_ch.lower()}{rest}"
 
