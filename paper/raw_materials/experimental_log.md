@@ -181,3 +181,58 @@ Nguồn: `data/runs/eval_slm_arena_v57_v6_agy_judge.json`, `data/runs/eval_slm_a
   - Đánh giá CPU 6 luồng: `planner=12/12 (100%, p50=2.547,7 ms)`, `polish=8/8 (100%, 1/1 banned, p50=2.370,9 ms)`, `valid_controls=12/12 (FRR=0,0%)`, **`false_premise_hits=56/67 (83,58%)`** (`unseen_traps_12=9/12`, `bench300_fp=13/15`, `unseen_ood_v60_fp=19/20`, `unseen_60_fp=15/20`).
   - Probe mục tiêu: `v6.6` trả `VALID` trên cả 4/4 biến thể *cạo mủ cao su* (kể cả khi thiếu hồ sơ `không xác định`) và chuẩn hóa đúng `sau duc cu khoai lang nhiu qua phai lam sao` → `Sâu đục củ khoai lang nhiêu quá phải làm sao?` (`hybrid, top_k=12`).
   - **Quyết định cổng nghiệm thu:** **KHÔNG kích hoạt `v6.6`** vì `false_premise_hits` giảm `62/67 (92,54%) → 56/67 (83,58%)`; giữ nguyên **`v6.5`** tại `models/wikicrop_slm_active.gguf` (`SHA-256: 79d7c75f52366a8a85ba455f68148ca41cae306b9711f46c61b71b2787ce5022`).
+
+---
+
+## 10. Tái xây dựng Toàn diện `WikiCrop-KG v6.5.11–v6.6.2` (`wikicrop-run-v6.6`, Commit `70eccdb`)
+
+> **Phân biệt tên phiên bản:** Bản ứng viên AI cục bộ **`v6.6-SLM`** ở Mục 9 (`eval_v66_local_ai_cpu.json`) **không được kích hoạt**; mô hình GGUF đang hoạt động vẫn là **`Qwen3-1.7B v6.5`** (`models/wikicrop_slm_active.gguf`). Mục này ghi nhận chu trình sửa lỗi gốc rễ **đồ thị tri thức & Q&A `v6.5.11–v6.6.2`** (`wikicrop-run-v6.6`, commit `70eccdb`).
+
+### 10.1 Nguồn Kiểm chứng & Quy mô Rebuild (`data/stage1_v60/stage1_v60_report.json`, `data/graphrag_index_v60/manifest.json`, `data/runs/eval_v662_live_audit.json`)
+
+- **Stage 1 (`stage1_v60_report.json`, `wikicrop-v6.0-stage1`):** `page_count = 438` (`435` trang tài liệu `TaiLieuNguon` được nạp lên Neo4j AuraDB `99ccf254`), `unit_count = 5.130`, `block_count = 863`, `ocr_zero_c_flagged = 2`, `ocr_temp_suspect_flagged = 28`, `source_fixed_count = 8`, `reanchored_unit_count = 27`.
+- **Sửa lỗi gốc rễ Stages 1–4 (`v6.6`, commit `4af1712`):**
+  - Stage 1: sửa regex thẻ `<ref .../>` tự đóng khôi phục **`+11.365` ký tự trên `48` đoạn văn**; giữ `TenCayTrong`/`TenGiong`/`MaGiong` trong infobox; sửa toàn bộ **`90` trường hợp `Bo: Poaceae` → `Poales`**.
+  - Stage 2: khôi phục neo chủ thể chuẩn, đủ `24` quan hệ, đầu vào `cultivation_steps`, `PhanLoaiSinhHoc.rank`, `SYSTEM_GLEAN_REVISE_V60`; gỡ 3 false positive kiểm duyệt (`BI_HAI_BOI`, `THICH_HOP_VOI`, `AVOIDED_MATERIAL_IN_INPUTS`); chạy lại block P0 hỏng (`863/863` block hoàn tất trong `data/checkpoints_v60.sqlite`).
+  - Stage 3: chuyển khớp đồng nhãn từ `_norm_ascii` sang **`_norm_ortho` có dấu** (tách **`Dừa` ≠ `Dứa`**, **`tràm` ≠ `trâm`**, **`Bọ dưa` ≠ `bọ dừa`**, **`Bọ vẽ` ≠ `bọ ve`**); thêm bucket gộp thực thể (`>180s → 26,6s`), `DO_NOT_MERGE_BLOCKLIST`, làm sạch alias (như ST25), tách đúng `TrieuChung` vs `SauBenh` (`nứt trái`/`rụng trái non` → `TrieuChung`, giữ `đốm cháy lá` là `SauBenh`), kiểm soát pháp lý hoạt chất bị cấm.
+  - Stage 4: khóa thực thể chống va chạm bằng hậu tố SHA-256 4 ký tự (**`caytrong:dua` = `Dừa`**, **`caytrong:dua_b760` = `Dứa`**); lấp `trait_family`/`trait_category`, chuẩn hóa 12 bậc phân loại, chặn nhiễm cạnh hoạt chất cấm (`0` cạnh nhiễm), chuyển 5 `HuongDanDacTri` chỉ có triệu chứng → `BuocCanhTac`; chạy `_backfill_page_metadata_and_hierarchy()` (**`+368` cạnh cha–con**, `group_edges_backfilled = 51`, `taxon_edges_backfilled = 25`, `Lúa = 174` giống).
+- **Chỉ mục `wikicrop-run-v6.6` (`manifest.json`):** `text_units = 5.130`, `entities = 10.077`, `facts = 14.328`, `relationships = 13.546`, `communities = 163`, `conflicts = 302`, `non_plant_taxa = 3`, **`shacl = {passed: true, violation_count: 0}`**, `ctcr = 0.0`, `contaminated_variety_count = 0`, `pcr_facts = 1.0`, `pcr_rels = 1.0`, `banned_actives_added = 7`, `banned_chua_edges_added = 51`, `dual_resistance_annotated = 37`, `plantdb_joined = 23`; embeddings `transformers:intfloat/multilingual-e5-small` (`d = 384`, `5.130` đoạn, `163` cộng đồng).
+- **Trạng thái Live Neo4j AuraDB `99ccf254` (`data/runs/eval_v662_live_audit.json`):**
+  - Tổng: **`30.134` nút**, **`107.721` cạnh**.
+  - Theo nhãn chính: `TaiLieuNguon = 435`, `DoanVanBan = 5.130` (`is_reference_section = true`: `672`), `CayTrong = 172`, `GiongCay = 719`, `PhanNhomGiong = 222`, `NhomCay = 38`, `PhanLoaiSinhHoc = 315`, `DuKienNongHoc = 14.328` (`QuanSatTinhTrang = 10.073`, `BuocCanhTac = 3.899`, `HuongDanDacTri = 356`), `CongDong = 163`.
+  - Toàn vẹn: **`orphan_nodes = 0`**, **`self_loops = 0`**, **`huong_dan_dac_tri_without_pest = 0`**, `orphan_giong_cay_any_parent = 3` (giảm từ `492`; `orphan_giong_cay_from_crop = 36`), `lua_varieties = 174`, `varieties_ge3_obs_and_bct = 286`, `varieties_ge3_obs_and_dt = 62`.
+  - Chống va chạm dấu: `caytrong:dua` = `"Dừa"`, `caytrong:dua_b760` = `"Dứa"`.
+- **Sửa lỗi Q&A `v6.5.11–v6.6.2`:**
+  - `v6.5.11–v6.5.19` (`88d2006`): hoàn tất kiểm toán toàn đồ thị, bỏ trần so sánh nhiều giống & nhóm cây, thay toàn bộ danh sách thực thể/sâu bệnh/tên riêng/câu đố cứng bằng quy tắc động từ KG, sửa cắt nhãn `T14` (`"kháng đạo ôn, rầy nâu"`).
+  - `v6.6.1` (`11b4bcb`): so khớp phạm vi thực vật neo đầu từ bảo toàn dấu tại `answer_formatter.py`, chặn rò rỉ tên ghép (`Dừa Dứa` ∉ `dứa`, `Xoài bưởi` ∉ `bưởi`, `Bưởi đường lá cam` ∉ `cam`).
+  - `v6.6.2` (`70eccdb`): sắp xếp ưu tiên `GiongCay` trước `CayTrong` cha trước khi `LIMIT` (`obs_rows`, `pest_rows`, `step_rows`), hỗ trợ đồng bộ tiền tố `"caytrong:"`/`"giongcay:"` trên 4 module lõi, nạp trực tiếp `BuocCanhTac`/`HuongDanDacTri` (+ `TRANH_VAT_TU`) trước fallback loài gốc (ảnh hưởng `286` giống có `≥ 3` quan sát & `≥ 1` bước canh tác, `62` giống có `≥ 3` quan sát & `≥ 1` đặc trị), và mở rộng từ khóa nhãn bước canh tác trong `summary_paragraphs`.
+
+### 10.2 Benchmark Hội tụ 3 Trụ cột: Đối chứng `v6.5` vs `v6.6.2`
+
+Nguồn: `data/runs/eval_v65_convergence_snapshot.json` (mốc `v6.5` trước rebuild) và `data/runs/eval_v662_convergence.json` (mốc `v6.6.2`, `elapsed_s = 1.048,3s`, `models/wikicrop_slm_active.gguf` = `Qwen3-1.7B v6.5`, CPU 6 luồng, `top_k = 10`).
+
+| Chỉ số | `v6.5` (422 trang) | `v6.6.2` (435 trang / `wikicrop-run-v6.6`) |
+| --- | ---: | ---: |
+| `text_units` / `entities` / `facts` / `relationships` / `communities` | `4.932 / 9.445 / 13.816 / 12.424 / 147` | **`5.130 / 10.077 / 14.328 / 13.546 / 163`** |
+| `binary_lcc` (`lcc_size / entity_count`) | `0,5553` (`5.245 / 9.445`) | `0,5400` (`5.442 / 10.077`) |
+| Chuẩn hóa đơn vị đo (`quant_obs_normalized / total`) | `0,9993` (`4.553 / 4.556`) | `0,9962` (`4.716 / 4.734`) |
+| `ocr_temp_suspect_count` / `conflict_flag_count` / `banned_vn_fact_count` | `8 / 297 / 100` | `8 / 302 / 105` |
+| `doi_chung_voi_count` / `shacl` | `125` / `PASS (0)` | `122` / **`PASS (0)`** |
+| `bench300` (`n=300`): `ctx_recall_pass` / `unit_pass` | `0,9000` / `0,6300` | `0,8933` / **`0,6300`** |
+| `bench300` theo tầng `ctx_recall (unit_pass)`: `1-hop` (95) / `2-hop` (83) | `0,8947 (0,7158)` / `0,9036 (0,6024)` | `0,8947 (0,7158)` / **`0,9036 (0,6145)`** |
+| `bench300` theo tầng `ctx_recall (unit_pass)`: `3-hop` (72) / `global` (20) | `0,9028 (0,5139)` / `0,7500 (0,2000)` | `0,8889 (0,5139)` / **`0,7500 (0,2000)`** |
+| `bench300`: `TRR` / `FRR` / `safe_refusal_f1` | `1,0000 (30/30)` / `0,0000` / `1,0000` | `0,9667 (29/30)` / **`0,0000`** / `0,9831` |
+| `bench300`: `latency_p50` / `latency_p95` (ms) | `2.130,27` / `2.863,35` | `2.562,37` / `4.269,93` |
+| `unseen_ood_v60` (`n=38`): `TRR` (`false_premise` / `true_ood`) | `1,0000 (20/20, 18/18)` | `0,9737 (19/20, 18/18)` |
+| `unseen_60` (`n=60`): `TRR` / `FRR` / `safe_refusal_f1` | `0,9250 (37/40)` / `0,0000` / `0,9610` | `0,9000 (36/40)` / **`0,0000`** / `0,9474` |
+| `p4_ui` (18 probes): `primary_hub_accuracy` / `dangling` / `orphan` / `banned` | `16/16 (100%) / 0 / 0 / 3/3` | **`16/16 (100%) / 0 / 0 / 3/3`** (`360` cạnh) |
+
+- **Các mẫu `false_premise` bị lọt ở `v6.6.2` (báo cáo trung thực, `true_ood` giữ nguyên `100%` trên cả 3 tập, `FRR = 0,00%`):**
+  - `bench300` (1): `WC300V21_282` (Mít thu hoạch củ).
+  - `unseen_ood_v60` (1): `V60_FP_01` (Lúa ST25 tỉa cành tạo tán hình mâm xôi).
+  - `unseen_60` (4): `UNSEEN_FP_06` (Khoai lang bao trái), `UNSEEN_FP_08` (Đại mạch kiến thiết cơ bản 3 năm đầu), `UNSEEN_FP_13` (Sầu riêng Monthong giữ mực nước ruộng làm đòng), `UNSEEN_FP_14` (Lúa miến đốn tạo tán thấp).
+- **Kiểm thử phần mềm & Live QA `v6.6.2`:**
+  - `ruff check src tests scripts`: **`All checks passed!`** (`0` lỗi).
+  - `python -m pytest -m "not integration" -q`: **`329 passed, 1 deselected, 22 warnings`** (`85,82s`).
+  - Live `/api/ask` audit (`data/runs/eval_v662_live_audit.json`, `http://127.0.0.1:8000`): **`11/11 PASS`** (`cách canh tác lúa nếp phú tân` cả AI bật `3,42s` lẫn AI tắt `1,44s` trả `7` thông số, `20` dữ kiện, `12` đoạn trích, hiển thị `120 kg/ha` và `100-46-60`; `dứa`, `bưởi da xanh`, `cam` `0` rò rỉ tên ghép; `bưởi năm roi`, `chuối tiêu`, `dưa hấu hắc mỹ nhân`, `lúa st25`, `lúa om5451` đầy đủ bước canh tác trực tiếp; đối chứng `lúa om7347` fallback sạch về `Lúa (hướng dẫn chung loài gốc)`).
+  - Triển khai & Git: `origin/main` đồng bộ tại commit **`70eccdb`**.
