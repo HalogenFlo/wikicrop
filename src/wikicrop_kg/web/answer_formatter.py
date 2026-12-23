@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 from typing import Any
 
 from wikicrop_kg.core.json_utils import norm_vi_key, slugify_vi
@@ -373,9 +374,91 @@ def _clean_prose_sentence(text: str) -> str:
         return ""
     if re.match(r"^\d+\s+[^\W\d_]+\s*\+", s):
         return ""
+    if re.match(r"^(?:đối\s+với|về\s+mặt|theo\s+đó|ngoài\s+ra|bên\s+cạnh\s+đó)\s+[^,.;:]{1,40}\.?$", s, re.IGNORECASE):
+        return ""
     if " | " in s and "Tên giống" in s:
         return ""
     return s
+
+
+_FUZZY_GENERIC_PREFIX_TOKS = frozenset({"cây", "giống", "bệnh", "sâu", "thuốc"})
+
+
+def fuzzy_match_entity_in_query(
+    query: str,
+    entity: dict[str, Any],
+) -> tuple[str, int, str] | None:
+    """Khớp mờ an toàn cho tên thực thể nhiều từ khi người dùng gõ sai 1 ký tự/dấu (vd 'bước da xanh' -> 'Bưởi da xanh').
+
+    Bảo vệ tuyệt đối mã số (vd ST9999 KHÔNG BAO GIỜ khớp ST25) và không áp dụng cho từ đơn.
+    Trả về `(chuỗi_khớp_trong_câu, vị_trí_bắt_đầu, bề_mặt_chuẩn)` hoặc `None`.
+    """
+    q_norm = norm_vi_key(query or "")
+    if not q_norm:
+        return None
+    q_masked = mask_vi_compound_homonyms(q_norm)
+    q_toks = [(m.group(0), m.start(), m.end()) for m in re.finditer(r"[^\W_]+", q_masked)]
+    if len(q_toks) < 2:
+        return None
+
+    raw_surfs = [
+        str(entity.get("ten") or entity.get("ten_chinh") or "").strip(),
+        *(str(a or "").strip() for a in (entity.get("cach_goi") or [])),
+    ]
+    best: tuple[float, int, str, int, str] | None = None
+    for raw_sf in raw_surfs:
+        sf_norm = norm_vi_key(raw_sf)
+        sf_toks = re.findall(r"[^\W_]+", sf_norm)
+        n = len(sf_toks)
+        if n < 2 or n > len(q_toks):
+            continue
+        sf_digits = re.findall(r"\d+", sf_norm)
+        sf_ascii_toks = [slugify_vi(t).replace("_", "") for t in sf_toks]
+        sf_ascii = " ".join(sf_ascii_toks)
+        for i in range(len(q_toks) - n + 1):
+            win = q_toks[i:i + n]
+            win_text = q_masked[win[0][1]:win[-1][2]]
+            win_digits = re.findall(r"\d+", win_text)
+            if (sf_digits or win_digits) and sf_digits != win_digits:
+                continue
+            win_ascii_toks = [slugify_vi(w[0]).replace("_", "") for w in win]
+            win_ascii = " ".join(win_ascii_toks)
+            ratio_ascii = SequenceMatcher(None, win_ascii, sf_ascii).ratio()
+            if ratio_ascii < 0.80:
+                continue
+            ratio_raw = SequenceMatcher(None, win_text, sf_norm).ratio()
+            if ratio_raw < 0.72:
+                continue
+            exact_ascii_cnt = sum(1 for wt, st in zip(win_ascii_toks, sf_ascii_toks, strict=True) if wt == st)
+            if n >= 3:
+                if exact_ascii_cnt < n - 1:
+                    continue
+            else:
+                if exact_ascii_cnt < 1:
+                    continue
+                if sf_toks[0] in _FUZZY_GENERIC_PREFIX_TOKS:
+                    tok1_sim = SequenceMatcher(None, win_ascii_toks[1], sf_ascii_toks[1]).ratio()
+                    if tok1_sim < 0.75:
+                        continue
+                else:
+                    for wt, st in zip(win_ascii_toks, sf_ascii_toks, strict=True):
+                        if wt != st and (
+                            len(wt) < 3
+                            or len(st) < 3
+                            or SequenceMatcher(None, wt, st).ratio() < 0.65
+                        ):
+                            break
+                    else:
+                        cand = (ratio_ascii, len(sf_norm), win_text, win[0][1], sf_norm)
+                        if best is None or (cand[0], cand[1]) > (best[0], best[1]):
+                            best = cand
+                continue
+            cand = (ratio_ascii, len(sf_norm), win_text, win[0][1], sf_norm)
+            if best is None or (cand[0], cand[1]) > (best[0], best[1]):
+                best = cand
+    if best is None:
+        return None
+    return best[2], best[3], best[4]
 
 
 def _build_plant_scope(
@@ -410,6 +493,10 @@ def _build_plant_scope(
             hay = q_masked if len(nmn.split()) == 1 else qn
             if re.search(rf"(?<!\w){re.escape(nmn)}(?!\w)", hay):
                 matched_names.append(nmn)
+        if not matched_names and (lbl in {"GiongCay", "PhanNhomGiong", "CayTrong"} or _is_variety_key(ek) or _is_crop_key(ek)):
+            fz = fuzzy_match_entity_in_query(query, e)
+            if fz is not None:
+                matched_names.append(fz[2])
         if not matched_names:
             continue
         if lbl in {"GiongCay", "PhanNhomGiong"} or _is_variety_key(ek):
@@ -912,6 +999,12 @@ def _extract_ordered_target_subjects(
                         best_pos = ms.start()
                         best_len = len(sn)
                         best_surf = sn
+        if best_pos < 0:
+            fz = fuzzy_match_entity_in_query(query, e)
+            if fz is not None:
+                best_surf = fz[2]
+                best_pos = fz[1]
+                best_len = len(fz[0])
         if best_pos >= 0:
             matches.append((
                 best_pos,

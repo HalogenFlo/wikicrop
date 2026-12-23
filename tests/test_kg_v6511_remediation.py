@@ -675,3 +675,66 @@ def test_v6515_wild_adversarial_and_buoi_root_fixes() -> None:
         j15 = " ".join(r15.json()["summary_paragraphs"])
         assert "Không — Carbendazim không được phép sử dụng" in j15
         assert "Có — Carbendazim" not in j15
+
+
+def test_v6516_typo_fuzzy_scope_and_fragment_guard() -> None:
+    from wikicrop_kg.web.answer_formatter import (
+        format_web_answer,
+        fuzzy_match_entity_in_query,
+    )
+
+    # 1. Typo multi-word entity matches cleanly
+    fz_ok = fuzzy_match_entity_in_query(
+        "kỹ thuật canh tác bước da xanh",
+        {"label": "GiongCay", "ten": "Bưởi da xanh", "cach_goi": []},
+    )
+    assert fz_ok is not None
+    assert fz_ok[0] == "bước da xanh"
+    assert fz_ok[2] == "bưởi da xanh"
+
+    # 2. Strict digit guard blocks ST9999 -> ST25
+    assert fuzzy_match_entity_in_query(
+        "giống lúa ST9999 năng suất bao nhiêu",
+        {"label": "GiongCay", "ten": "Lúa ST25", "cach_goi": []},
+    ) is None
+
+    # 3. Single-word / homonym-masked entities never fuzzy match
+    assert fuzzy_match_entity_in_query(
+        "cây mít ướt với cây dừa cạn",
+        {"label": "CayTrong", "ten": "Mít", "cach_goi": []},
+    ) is None
+
+    # 4. format_web_answer scopes out Lúa OM7364 and dangling fragment on typo query
+    res = format_web_answer(
+        "kỹ thuật canh tác bước da xanh",
+        "Kỹ thuật canh tác này cũng giúp né tránh sâu rầy và ốc bươu vàng. Đối với vùng đất cao.",
+        mode_used="hybrid",
+        entities=[
+            {"entity_key": "giongcay:buoi_da_xanh", "label": "GiongCay", "ten": "Bưởi da xanh"},
+            {"entity_key": "caytrong:buoi", "label": "CayTrong", "ten": "Bưởi"},
+        ],
+        facts=[
+            {
+                "fact_type": "BuocCanhTac",
+                "subject_key": "giongcay:buoi_da_xanh",
+                "subject_name": "Bưởi da xanh",
+                "phase": "lam_dat",
+                "summary": "Cải tạo địa hình bằng phẳng, đắp mô cao 20-30 cm cho đất trũng",
+                "evidence": [],
+            },
+            {
+                "fact_type": "BuocCanhTac",
+                "subject_key": "giongcay:lua_om7364",
+                "subject_name": "Lúa OM7364",
+                "phase": "ky_thuat",
+                "summary": "Kỹ thuật canh tác này cũng giúp né tránh sâu rầy và ốc bươu vàng",
+                "evidence": [],
+            },
+        ],
+    )
+    joined = " ".join(res["summary_paragraphs"])
+    assert "ốc bươu vàng" not in joined.lower()
+    assert "đối với vùng đất cao" not in joined.lower()
+    assert "Lúa OM7364" not in joined
+    spec_subjs = {sp["subject"] for sp in res["key_specs"]}
+    assert spec_subjs == {"Bưởi da xanh"}

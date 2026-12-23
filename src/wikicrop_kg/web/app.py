@@ -47,6 +47,7 @@ from wikicrop_kg.web.answer_formatter import (
     filter_excerpts_by_plant_scope,
     filter_facts_by_plant_scope,
     format_web_answer,
+    fuzzy_match_entity_in_query,
     split_answer_points,
 )
 from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer, format_fact_summary
@@ -534,6 +535,10 @@ def _surface_match_in_query(
         hay = q_masked if is_single else q_norm
         if re.search(rf"(?<!\w){re.escape(sf_n)}(?!\w)", hay) and len(sf_n) > len(best_surf):
             best_surf = sf_n
+    if not best_surf and lbl in {"GiongCay", "PhanNhomGiong", "CayTrong"}:
+        fz = fuzzy_match_entity_in_query(query, entity)
+        if fz is not None:
+            best_surf = fz[0]
     return best_surf
 
 
