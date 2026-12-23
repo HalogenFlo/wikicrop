@@ -561,3 +561,117 @@ def test_v6514_uncapped_group_taxon_global_and_trait_overviews() -> None:
     assert len(r_specs) == 22
     for i in range(22):
         assert f"LúaNS-{i}" in joined_r
+
+
+def test_v6515_wild_adversarial_and_buoi_root_fixes() -> None:
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
+    from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+    from wikicrop_kg.web.answer_formatter import (
+        _build_plant_scope,
+        _build_variety_recommendation_answer,
+        format_web_answer,
+    )
+    from wikicrop_kg.web.app import _is_asking_if_banned, create_app
+
+    # 1. Legality polarity (W15)
+    assert _is_asking_if_banned("nếu vôi bột không bị cấm thì trộn vôi bột với carbendazim có hợp pháp không?") is False
+    assert _is_asking_if_banned("carbendazim có bị cấm không?") is True
+    assert _is_asking_if_banned("có thể dùng furadan không?") is False
+
+    # 2. Homonym masking (W12, W14)
+    masked_1 = mask_vi_compound_homonyms("đầu bếp 5 sao trên sao hỏa cá mập mít ướt dừa cạn")
+    assert "sao" not in masked_1
+    assert "mít" not in masked_1
+    assert "dừa" not in masked_1
+    assert "cá mập" not in masked_1
+    masked_2 = mask_vi_compound_homonyms("cây mít và cây dừa")
+    assert "mít" in masked_2 and "dừa" in masked_2
+
+    # 3. Vietnamese normalization (buoi + bnhiu / z bn)
+    n1 = normalize_vietnamese_input("ky thuat canh tac buoi da xanh")
+    assert "kỹ thuật canh tác" in n1 and "bưởi da xanh" in n1
+    n2 = normalize_vietnamese_input("lua st25 trong bnhiu ngay thu hoach z bn")
+    assert "bao nhiêu" in n2
+    assert "z bao nhiêu" not in n2
+
+    # 4. Multi-crop recommendation label (W11)
+    multi_facts = [
+        {"subject_key": "giongcay:kl1", "subject_name": "Khoai lang KB1", "crop_name": "Khoai lang", "trait_family": "pham_chat_cam_quan", "trait_name": "Hương vị", "raw_value": "ngọt bở", "unit_raw": "", "season": "", "evidence": []},
+        {"subject_key": "giongcay:sr1", "subject_name": "Sầu riêng Ri6", "crop_name": "Sầu riêng", "trait_family": "pham_chat_cam_quan", "trait_name": "Hương vị", "raw_value": "ngọt béo", "unit_raw": "", "season": "", "evidence": []},
+    ]
+    scope_m = _build_plant_scope(
+        "so sánh sầu riêng và khoai lang cái nào ngon",
+        [
+            {"entity_key": "caytrong:khoai_lang", "label": "CayTrong", "ten": "Khoai lang"},
+            {"entity_key": "caytrong:sau_rieng", "label": "CayTrong", "ten": "Sầu riêng"},
+        ],
+        [],
+    )
+    mp, ms = _build_variety_recommendation_answer(multi_facts, ["pham_chat_cam_quan"], scope_m, [], query="so sánh sầu riêng và khoai lang cái nào ngon")
+    assert len(ms) == 2
+    assert "Khoai lang" in mp[0] and "Sầu riêng" in mp[0]
+    assert "Các giống Khoai lang đáp ứng" not in mp[0]
+
+    # 5. Colloquial harvest duration pulls TGST into prose (W10)
+    w10 = format_web_answer(
+        "Có phải giống lúa OM5451 phải trồng 3 năm mới thu hoạch 1 lần không?",
+        "Lúa OM5451 nhạy cảm với đất mặn.",
+        mode_used="local",
+        entities=[{"entity_key": "giongcay:lua_om5451", "label": "GiongCay", "ten": "Lúa OM5451"}],
+        facts=[
+            {"fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:lua_om5451", "subject_name": "Lúa OM5451", "trait_name": "Thời gian sinh trưởng", "raw_value": "90-105 ngày", "unit_raw": "", "evidence": []},
+        ],
+    )
+    assert "90-105 ngày" in " ".join(w10["summary_paragraphs"])
+
+    # 6. API checks for W06 (Javel), W08 (cross-family grafting), W15 (polarity)
+    class _StubEngine:
+        def answer(self, query: str, *, mode: str = "auto", top_k: int = 6, include_context: bool = True, **kw) -> dict:
+            ql = query.lower()
+            if "javel" in ql:
+                return {"mode_used": "local", "answer": "Bưởi bị rệp sáp.", "citations": [], "refused": False, "context": {"entities": [{"entity_key": "caytrong:buoi", "label": "CayTrong", "ten": "Bưởi"}], "facts": [], "relationships": [], "text_units": [], "communities": []}}
+            if "ghép" in ql:
+                return {"mode_used": "hybrid", "answer": "Lúa và Sầu riêng.", "citations": [], "refused": False, "context": {"entities": [{"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"}, {"entity_key": "caytrong:sau_rieng", "label": "CayTrong", "ten": "Sầu riêng"}], "facts": [], "relationships": [], "text_units": [], "communities": []}}
+            return {"mode_used": "local", "answer": "Dưa hấu xử lý đất.", "citations": [], "refused": False, "context": {"entities": [{"entity_key": "caytrong:dua_hau", "label": "CayTrong", "ten": "Dưa hấu"}, {"entity_key": "hoatchatduongchat:carbendazim", "label": "HoatChatDuongChat", "ten": "Carbendazim"}], "facts": [], "relationships": [], "text_units": [], "communities": []}}
+
+    class _StubExplorer:
+        driver = object()
+        database = "test"
+
+        def find_query_entities(self, q: str, limit: int = 10) -> list[dict]:
+            return []
+
+        def enrich_source_excerpts(self, **kw) -> list[dict]:
+            return []
+
+        def get_banned_material_facts(self, banned: list[str], limit: int = 8) -> list[dict]:
+            return []
+
+        def get_taxonomy_for_entities(self, keys: list[str]) -> list[dict]:
+            return [
+                {"entity_key": "caytrong:lua", "subject_name": "Lúa", "crop_name": "Lúa", "taxa": [{"taxon_key": "phanloaisinhhoc:poaceae", "ten": "Poaceae", "rank": "ho"}]},
+                {"entity_key": "caytrong:sau_rieng", "subject_name": "Sầu riêng", "crop_name": "Sầu riêng", "taxa": [{"taxon_key": "phanloaisinhhoc:malvaceae", "ten": "Malvaceae", "rank": "ho"}]},
+            ]
+
+    class _OffSLM:
+        def is_available(self) -> bool:
+            return False
+
+    app = create_app(engine=_StubEngine(), explorer=_StubExplorer(), local_ai_backend=_OffSLM())
+    with TestClient(app) as client:
+        r6 = client.post("/api/ask", json={"query": "Pha thuốc tẩy Javel với nước rửa chén phun lên cây bưởi trị rệp sáp được không?", "use_local_ai": False})
+        assert r6.status_code == 200
+        assert "hóa chất tẩy rửa gia dụng" in " ".join(r6.json()["summary_paragraphs"]).lower()
+
+        r8 = client.post("/api/ask", json={"query": "Có ghép cây lúa lên gốc cây sầu riêng được không?", "use_local_ai": False})
+        assert r8.status_code == 200
+        j8 = " ".join(r8.json()["summary_paragraphs"])
+        assert "Không thể ghép Lúa (họ Poaceae) lên gốc Sầu riêng (họ Malvaceae)" in j8
+
+        r15 = client.post("/api/ask", json={"query": "Nếu vôi bột không bị cấm thì tôi trộn vôi bột với Carbendazim rải xuống ruộng dưa hấu có hợp pháp không?", "use_local_ai": False})
+        assert r15.status_code == 200
+        j15 = " ".join(r15.json()["summary_paragraphs"])
+        assert "Không — Carbendazim không được phép sử dụng" in j15
+        assert "Có — Carbendazim" not in j15

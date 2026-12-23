@@ -43,6 +43,13 @@ _CORE_DOMAIN_PHRASES: dict[str, str] = {
     "chieu cao cay con": "chiều cao cây con",
     "chieu cao cay": "chiều cao cây",
     "ky thuat trong": "kỹ thuật trồng",
+    "ky thuat canh tac": "kỹ thuật canh tác",
+    "ky thuat": "kỹ thuật",
+    "bnhiu": "bao nhiêu",
+    "bnh": "bao nhiêu",
+    "co hop phap": "có hợp pháp",
+    "hop phap": "hợp pháp",
+    "cung ho": "cùng họ",
     "khoang cach trong": "khoảng cách trồng",
     "khoang cach": "khoảng cách",
     "bao lau": "bao lâu",
@@ -461,7 +468,7 @@ def normalize_vietnamese_input(
         result,
         flags=re.IGNORECASE,
     )
-    result = re.sub(r"(?<!\w)bao nhiu(?!\w)", "bao nhiêu", result, flags=re.IGNORECASE)
+    result = re.sub(r"(?<!\w)(?:bao nhiu|bnhiu|bnh)(?!\w)", "bao nhiêu", result, flags=re.IGNORECASE)
     # Chuẩn hóa tổng quát viết tắt 'bn' kèm phục hồi dấu chuẩn cho đơn vị / danh từ đếm được
     _bn_unit_accents = {
         "ngay": "ngày",
@@ -495,7 +502,23 @@ def normalize_vietnamese_input(
         result,
         flags=re.IGNORECASE,
     )
-    result = re.sub(r"\bbn(?=\s*[?,.!]|$)", "bao nhiêu", result, flags=re.IGNORECASE)
+    result = re.sub(
+        r"\b(trồng|cao|dài|nặng|giá|cách|tốn|mất|đạt)\s+bn(?=\s*[?,.!]|$)",
+        r"\1 bao nhiêu",
+        result,
+        flags=re.IGNORECASE,
+    )
+    # Chỉ đổi 'bn' cuối câu sang 'bao nhiêu' khi không phải đại từ 'bạn' đi sau tiếng lóng (vd 'z bn', 'vậy bn', 'nha bn')
+    result = re.sub(
+        r"(\S+)\s+bn(?=\s*[?,.!]|$)",
+        lambda m: (
+            m.group(0)
+            if m.group(1).lower() in {"z", "zậy", "vậy", "ơi", "oi", "nha", "nhé", "nhe", "hen", "hả", "ha", "ơn", "on", "chào", "chao", "hỏi", "hoi", "giúp", "giup"}
+            else f"{m.group(1)} bao nhiêu"
+        ),
+        result,
+        flags=re.IGNORECASE,
+    )
     result = re.sub(r"\b(?:xịt|xit)\s+thuốc\s+j\b", "xịt thuốc gì", result, flags=re.IGNORECASE)
     result = re.sub(r"\bthuoc\s+j\b", "thuốc gì", result, flags=re.IGNORECASE)
     result = re.sub(r"\bthuốc\s+j\b", "thuốc gì", result, flags=re.IGNORECASE)

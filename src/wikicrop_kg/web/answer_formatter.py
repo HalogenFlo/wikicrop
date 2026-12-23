@@ -96,7 +96,7 @@ _ORIGIN_TAX_QUERY_HINTS = (
 _TAXONOMY_ONLY_HINTS = (
     "thuộc họ", "họ thực vật", "họ gì", "họ nào", "chi nào", "bộ nào",
     "loài nào", "tên khoa học", "danh pháp", "phân loại", "thuộc nhóm",
-    "nhóm cây", "xếp vào nhóm",
+    "nhóm cây", "xếp vào nhóm", "cùng họ", "cùng chi", "cùng bộ", "cùng loài",
 )
 _ORIGIN_AUTHOR_HINTS = (
     "do ai", "ai chọn tạo", "tác giả", "chọn tạo", "lai tạo",
@@ -107,7 +107,7 @@ _CROSS_CROP_REL_HINTS = (
     "cùng họ", "cùng chi", "cùng nhóm", "cây nào khác", "giống nào khác",
 )
 _CULTIVATION_OR_TRAIT_HINTS = (
-    "đất", "ph", "kỹ thuật", "trồng", "bón phân", "tưới", "mật độ",
+    "đất", "ph", "kỹ thuật", "canh tác", "trồng", "bón phân", "tưới", "mật độ",
     "năng suất", "sinh trưởng", "sâu", "bệnh", "thuốc", "hoạt chất",
     "thu hoạch", "chăm sóc", "đặc điểm", "thời vụ",
     "chất lượng", "phẩm chất", "ngon", "thơm", "dẻo", "ngọt", "cơm", "gạo",
@@ -992,11 +992,11 @@ def _query_trait_priority(query: str, label: str, kind: str) -> int:
     ln = norm_vi_key(label or "")
     asked_map = [
         (("năng suất", "sản lượng"), ("năng suất", "sản lượng")),
-        (("sinh trưởng", "ngắn ngày", "dài ngày"), ("sinh trưởng", "vòng đời")),
+        (("sinh trưởng", "tgst", "ngắn ngày", "dài ngày", "mới thu hoạch", "mấy năm", "mấy tháng", "mấy ngày", "bao nhiêu ngày", "bao lâu", "ngày thu hoạch"), ("sinh trưởng", "vòng đời")),
         (("chiều cao",), ("chiều cao",)),
         (("kháng", "chống chịu", "bệnh", "sâu"), ("kháng", "chống chịu", "sâu", "bệnh", "phòng trừ")),
         (("xuất xứ", "nguồn gốc", "tác giả"), ("xuất xứ", "nguồn gốc", "tác giả")),
-        (("đất", "ph", "kỹ thuật trồng", "môi trường"), ("đất", "ph", "môi trường", "kỹ thuật canh tác", "làm đất", "bón phân")),
+        (("đất", "ph", "kỹ thuật trồng", "kỹ thuật canh tác", "canh tác", "cách trồng", "môi trường"), ("đất", "ph", "môi trường", "kỹ thuật canh tác", "làm đất", "bón phân")),
     ]
     for q_hints, l_hints in asked_map:
         if any(h in qn for h in q_hints) and any(h in ln for h in l_hints):
@@ -1052,6 +1052,7 @@ def _build_multi_subject_summary_paragraphs(
 
         # 1) Thông số đã chuẩn hóa cho đối tượng này từ key_specs
         subj_specs = [sp for sp in key_specs if _subject_matches_target(sp.get("subject", ""), "", ts)]
+        subj_specs.sort(key=lambda sp: _query_trait_priority(query, sp.get("label", ""), ""))
         subj_specs.sort(key=lambda sp: _query_trait_priority(query, sp.get("label", ""), ""))
         for sp in subj_specs[:10]:
             lbl = str(sp.get("label") or "").strip()
@@ -1768,6 +1769,7 @@ def _build_variety_recommendation_answer(
             subj,
             {
                 "name": subj,
+                "crop_name": str(f.get("crop_name") or "").strip(),
                 "yield_score": -1.0,
                 "yield_vals": [],
                 "yield_pairs": [],
@@ -1896,6 +1898,16 @@ def _build_variety_recommendation_answer(
 
     full_matches = [item for item in ranked if item[0] == len(wanted_set)]
     picked = full_matches if len(full_matches) >= 2 else ranked
+
+    distinct_crops: list[str] = []
+    for _hits, _eat, _ysc, _vname, info in picked:
+        cn_p = str(info.get("crop_name") or "").strip()
+        if cn_p and norm_vi_key(cn_p) not in {norm_vi_key(x) for x in distinct_crops}:
+            distinct_crops.append(cn_p)
+    if len(distinct_crops) >= 2:
+        crop_label = f"cây ({', '.join(distinct_crops)})"
+    elif distinct_crops:
+        crop_label = distinct_crops[0]
 
     trait_desc_bits: list[str] = []
     if "nang_suat" in wanted_set:
@@ -2148,7 +2160,9 @@ def _build_direct_graph_answers(
     # 2) Phân loại sinh học (Họ / Chi / Loài / Bộ / Nhóm cây) — hỗ trợ cả 1 và nhiều đối tượng
     if wants_taxonomy:
         multi_ts = target_subjects if (target_subjects and len(target_subjects) >= 2) else None
+        asks_same_family = any(k in qn for k in ("cùng họ", "cùng chi", "cùng bộ", "cùng loài"))
         if multi_ts:
+            family_by_subj: list[tuple[str, str]] = []
             for ts_item in multi_ts:
                 rank_map_i: dict[str, str] = {}
                 groups_i: list[str] = []
@@ -2211,8 +2225,17 @@ def _build_direct_graph_answers(
                         lead_specs.append({"subject": spec_subj_i, "label": "Phân loại thực vật", "value": " · ".join(sub_ranks_i)})
                     if groups_i:
                         lead_specs.append({"subject": spec_subj_i, "label": "Nhóm cây trồng", "value": ", ".join(groups_i)})
+                if "ho" in rank_map_i:
+                    family_by_subj.append((spec_subj_i, rank_map_i["ho"]))
                 if tax_bits_i:
                     lead_sentences.append(f"{spec_subj_i}: thuộc {', '.join(tax_bits_i)}." if subj_phrase_i == spec_subj_i else f"{subj_phrase_i}: thuộc {', '.join(tax_bits_i)}.")
+            if asks_same_family and len(family_by_subj) >= 2:
+                uniq_fams = list(dict.fromkeys(f for _, f in family_by_subj if f))
+                if len(uniq_fams) == 1:
+                    lead_sentences.append(f"Kết luận: Các đối tượng trên cùng thuộc họ {uniq_fams[0]}.")
+                else:
+                    fam_pairs = ", ".join(f"{sn} ({fm})" for sn, fm in family_by_subj)
+                    lead_sentences.append(f"Kết luận: Các đối tượng trên không cùng họ thực vật ({fam_pairs}).")
         else:
             rank_map: dict[str, str] = {}
             crop_groups_found: list[str] = []
@@ -2322,6 +2345,10 @@ def _build_direct_graph_answers(
                         lead_specs.append({"subject": spec_subj, "label": "Nhóm cây trồng", "value": ", ".join(crop_groups_found)})
                 if tax_bits:
                     lead_sentences.append(f"Về phân loại thực vật, {subj_phrase} thuộc {', '.join(tax_bits)}.")
+                if asks_same_family:
+                    lead_sentences.append(
+                        "Các tên gọi còn lại trong câu hỏi không được ghi nhận là loài cây trồng cụ thể trong WikiCrop nên chưa thể so sánh cùng họ đầy đủ."
+                    )
 
     # 2b) Điều kiện đất & môi trường sinh thái từ cạnh đồ thị (THICH_HOP_VOI / CHIU_DUOC / NHAY_CAM_VOI)
     if wants_soil_env:
@@ -3568,19 +3595,40 @@ def format_web_answer(
         qn_low = norm_vi_key(query or "")
         missing_requested_spec = False
         absent_metric_notes: list[str] = []
-        for metric_kw in (
-            "năng suất", "thời gian sinh trưởng", "chiều cao",
-            "khối lượng quả", "trọng lượng quả", "khối lượng hạt",
-            "khoảng cách trồng", "mật độ trồng", "độ ph",
-            "lượng giống", "brix", "tỷ lệ gạo nguyên",
-        ):
-            if metric_kw in qn_low:
+        _metric_cue_map = (
+            ("năng suất", ("năng suất", "sản lượng"), r"(?:tấn/ha|tạ/ha|kg/ha|kg/sào)"),
+            (
+                "thời gian sinh trưởng",
+                (
+                    "thời gian sinh trưởng", "tgst", "bao nhiêu ngày", "mấy ngày",
+                    "mấy tháng", "mấy năm", "năm mới thu hoạch", "ngày thu hoạch",
+                    "bao lâu thu hoạch", "bao lâu có trái", "mới thu hoạch",
+                ),
+                r"\b\d+\s*(?:[-–]|đến)\s*\d+\s*(?:ngày|tháng)|\b\d+\s*(?:ngày|tháng)\b",
+            ),
+            ("chiều cao", ("chiều cao",), r"\b\d+\s*(?:cm|m)\b"),
+            ("kỹ thuật canh tác", ("kỹ thuật canh tác", "canh tác", "cách trồng", "kỹ thuật trồng"), r"(?:bón phân|mật độ|đào hố|lên líp|đắp mô|tưới|làm đất)"),
+            ("khối lượng quả", ("khối lượng quả",), ""),
+            ("trọng lượng quả", ("trọng lượng quả",), ""),
+            ("khối lượng hạt", ("khối lượng hạt",), ""),
+            ("khoảng cách trồng", ("khoảng cách trồng",), ""),
+            ("mật độ trồng", ("mật độ trồng",), ""),
+            ("độ ph", ("độ ph",), ""),
+            ("lượng giống", ("lượng giống",), ""),
+            ("brix", ("brix",), ""),
+            ("tỷ lệ gạo nguyên", ("tỷ lệ gạo nguyên",), ""),
+        )
+        for metric_kw, query_cues, prose_num_pat in _metric_cue_map:
+            if any(cue in qn_low for cue in query_cues):
                 has_metric_spec = any(
                     metric_kw in norm_vi_key(str(sp.get("label") or ""))
                     and _subject_matches_target(sp.get("subject", ""), "", target_subjects[0])
                     for sp in key_specs
                 )
-                if has_metric_spec and metric_kw not in prose_joined_n:
+                has_in_prose = metric_kw in prose_joined_n or (
+                    bool(prose_num_pat) and bool(re.search(prose_num_pat, prose_joined_n))
+                )
+                if has_metric_spec and not has_in_prose:
                     missing_requested_spec = True
                     break
                 if not has_metric_spec and metric_kw not in prose_joined_n and metric_kw not in ("độ ph",):
@@ -3601,7 +3649,13 @@ def format_web_answer(
                 foreign_surfaces=foreign_surfaces,
             )
             if single_paras:
-                if lead_sentences:
+                if missing_requested_spec:
+                    merged_single = list(single_paras)
+                    for sp in selected_prose:
+                        if not any(_token_overlap_ratio(sp, m) >= 0.65 for m in merged_single):
+                            merged_single.append(sp)
+                    selected_prose = merged_single[:max_prose]
+                elif lead_sentences:
                     merged_single = list(selected_prose)
                     for sp_gen in single_paras:
                         if not any(_token_overlap_ratio(sp_gen, m) >= 0.65 for m in merged_single):

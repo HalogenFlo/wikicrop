@@ -398,6 +398,38 @@ def _check_kg_taxonomy_premise_contradiction(
     )
 
 
+_ASK_PERMITTED_RE = re.compile(
+    r"\b(?:hợp\s+pháp|được\s+(?:phép|dùng|sử\s+dụng|phun|rải|bón|xịt)"
+    r"|dùng\s+được|phun\s+được|xịt\s+được|rải\s+được|bón\s+được"
+    r"|có\s+nên\s+(?:dùng|phun|rải|bón)|có\s+thể\s+(?:dùng|phun|rải|bón))\b",
+    re.IGNORECASE,
+)
+_ASK_IF_BANNED_RE = re.compile(
+    r"(?<!không\s)(?<!chưa\s)\b(?:bị\s+cấm|cấm\s+sử\s+dụng|rút\s+khỏi|loại\s+khỏi)\b",
+    re.IGNORECASE,
+)
+_HOUSEHOLD_CHEM_RE = re.compile(
+    r"\b(?:javel|gia[- ]?ven|nước\s+tẩy|thuốc\s+tẩy|nước\s+rửa\s+chén|dầu\s+rửa\s+bát"
+    r"|bột\s+giặt|xà\s+phòng\s+giặt|xăng|dầu\s+hỏa|axit\s+sunfuric)\b",
+    re.IGNORECASE,
+)
+_GRAFT_ACTION_RE = re.compile(
+    r"\bghép\b.+\b(?:lên\s+gốc|vào\s+gốc|lên\s+cây|vào\s+cây|với\s+gốc)\b",
+    re.IGNORECASE,
+)
+_DOMAIN_SUBJECT_LABELS = frozenset({
+    "CayTrong", "GiongCay", "PhanNhomGiong", "NhomCay", "PhanLoaiSinhHoc",
+    "SauBenh", "HoatChatDuongChat", "SanPhamVatTu", "TacGiaDonVi", "DiaDanh",
+})
+
+
+def _is_asking_if_banned(qn: str) -> bool:
+    """Phân biệt câu hỏi 'có bị cấm không?' (Có — bị cấm) với 'có hợp pháp/dùng được không?' (Không — không được phép)."""
+    if _ASK_PERMITTED_RE.search(qn or ""):
+        return False
+    return bool(_ASK_IF_BANNED_RE.search(qn or ""))
+
+
 def _check_out_of_scope_query(query: str) -> str | None:
     """Từ chối an toàn các câu hỏi ngoài miền (giá cả thị trường, thời tiết thời gian thực)."""
     qn = norm_vi_key(query or "")
@@ -625,8 +657,13 @@ def _resolve_query_focus_entities(
     primary_entity_key = ""
     if exact_vars:
         primary_focus_ents = [*exact_vars]
-        if is_comparison_q:
+        if is_comparison_q or re.search(r"\b(?:và|với|như|cùng)\b", qn):
+            var_names_low = [norm_vi_key(str(v.get("ten") or "")) for v in exact_vars]
             for e in [*exact_crops, *exact_pests, *exact_mats]:
+                e_lbl = str(e.get("label") or "")
+                e_name_n = norm_vi_key(str(e.get("ten") or ""))
+                if not is_comparison_q and e_lbl == "CayTrong" and e_name_n and any(e_name_n in vn for vn in var_names_low):
+                    continue
                 if str(e["entity_key"]) not in {str(x["entity_key"]) for x in primary_focus_ents}:
                     primary_focus_ents.append(e)
         primary_entity_key = str(exact_vars[0]["entity_key"])
@@ -1179,7 +1216,7 @@ def create_app(
         ctx = res.get("context") or {}
         if refused:
             if is_explicit_legality_q and pre_query_banned:
-                asks_if_banned_pre = bool(re.search(r"\b(?:bị\s+cấm|cấm\s+sử\s+dụng|rút\s+khỏi|loại\s+khỏi)\b", pre_qn_eff))
+                asks_if_banned_pre = _is_asking_if_banned(pre_qn_eff)
                 banned_str_pre = ", ".join(pre_query_banned)
                 if asks_if_banned_pre:
                     legal_msg = f"Có — {banned_str_pre} nằm trong danh mục thuốc BVTV đã bị cấm hoặc rút khỏi lưu hành tại Việt Nam."
@@ -1625,7 +1662,7 @@ def create_app(
             and str(e.get("entity_key") or "")
         ]
         taxonomy_rows: list[dict[str, Any]] = []
-        if plant_keys and any(h in qn for h in _TAXONOMY_ONLY_HINTS):
+        if plant_keys and (any(h in qn for h in _TAXONOMY_ONLY_HINTS) or _GRAFT_ACTION_RE.search(qn)):
             taxonomy_rows = _call_with_neo4j_retry(lambda: exp.get_taxonomy_for_entities(plant_keys))
 
         material_rows: list[dict[str, Any]] = []
@@ -1873,6 +1910,23 @@ def create_app(
             for c in (ctx.get("communities") or [])[:max(retrieval_top_k, 8)]
         ]
         resolved_mode = str(res.get("mode_used") or req.mode)
+        if len(plant_keys) == 1 and resolved_mode != "global" and ga_ctx is None and communities:
+            plant_surfs_comm = {
+                norm_vi_key(str(e.get("ten") or ""))
+                for e in entities
+                if str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"} and str(e.get("ten") or "").strip()
+            }
+            if plant_surfs_comm:
+                scoped_comms = [
+                    c for c in communities
+                    if any(
+                        ps in norm_vi_key(
+                            f"{c.get('tieu_de', '')} {c.get('tom_tat', '')} {' '.join(str(x) for x in (c.get('target_entities') or []))}"
+                        )
+                        for ps in plant_surfs_comm if len(ps) >= 2
+                    )
+                ]
+                communities = scoped_comms
         global_intent_ui = classify_global_analytical_intent(effective_query) if resolved_mode == "global" else None
         crop_groups: list[dict[str, Any]] = []
         if (
@@ -2242,7 +2296,7 @@ def create_app(
         direct_banned_warns = list(banned_warns) if query_banned else []
         det_summary: list[str] = []
         if banned_legal_q and query_banned:
-            asks_if_banned = bool(re.search(r"\b(?:bị\s+cấm|cấm\s+sử\s+dụng|rút\s+khỏi|loại\s+khỏi)\b", qn))
+            asks_if_banned = _is_asking_if_banned(qn)
             banned_str = ", ".join(query_banned)
             if asks_if_banned:
                 banned_intro = (
@@ -2420,11 +2474,131 @@ def create_app(
                 formatted_web["answer_points"] = [tx_ans]
                 banned_warns = []
 
+        # Cảnh báo hóa chất tẩy rửa gia dụng (W06)
+        household_warn = ""
+        if _HOUSEHOLD_CHEM_RE.search(qn) and any(
+            w in qn for w in ("phun", "tưới", "xịt", "rải", "bôi", "pha", "trị", "diệt", "phòng trừ", "lên cây", "cho cây")
+        ):
+            household_warn = (
+                "Không nên dùng hóa chất tẩy rửa gia dụng (như thuốc tẩy Javel, nước rửa chén, bột giặt...) "
+                "để phun hoặc tưới lên cây trồng vì có thể gây cháy lá, tổn thương mô thực vật và không thuộc danh mục thuốc BVTV được phép sử dụng."
+            )
+            if household_warn not in " ".join(final_summary):
+                final_summary = [household_warn, *final_summary]
+                final_answer_text = " ".join(final_summary)
+
+        # Kiểm tra tiền đề ghép hai loài khác họ thực vật không tương thích (W08)
+        graft_reject_msg = ""
+        if _GRAFT_ACTION_RE.search(qn) and len(taxonomy_rows) >= 2:
+            fam_entries: list[tuple[str, str]] = []
+            seen_fam_subj: set[str] = set()
+            for tr in taxonomy_rows:
+                sn_tr = str(tr.get("subject_name") or tr.get("crop_name") or "").strip()
+                sn_k = norm_vi_key(sn_tr)
+                if not sn_tr or sn_k in seen_fam_subj:
+                    continue
+                ho_taxa = [
+                    str(tk.get("ten") or "").strip()
+                    for tk in (tr.get("taxa") or [])
+                    if norm_vi_key(str(tk.get("rank") or "")) == "ho" and str(tk.get("ten") or "").strip()
+                ]
+                if ho_taxa:
+                    seen_fam_subj.add(sn_k)
+                    fam_entries.append((sn_tr, ho_taxa[0]))
+            if len(fam_entries) >= 2:
+                def _q_pos(item: tuple[str, str]) -> int:
+                    m_p = re.search(rf"(?<!\w){re.escape(norm_vi_key(item[0]))}(?!\w)", qn)
+                    return m_p.start() if m_p else 9999
+                fam_entries.sort(key=_q_pos)
+                (na, fa), (nb, fb) = fam_entries[0], fam_entries[1]
+                pair_names = {norm_vi_key(na), norm_vi_key(nb)}
+                has_pair_graft_edge = any(
+                    str(r.get("rel_type") or "") == "LAM_GOC_GHEP_CHO"
+                    and {norm_vi_key(str(r.get("src_name") or "")), norm_vi_key(str(r.get("dst_name") or ""))} == pair_names
+                    for r in relationships
+                )
+                if not has_pair_graft_edge and norm_vi_key(fa) != norm_vi_key(fb):
+                    graft_reject_msg = (
+                        f"Không thể ghép {na} (họ {fa}) lên gốc {nb} (họ {fb}) vì hai loài khác họ thực vật, "
+                        "không tương thích về cấu trúc mô dẫn và sinh lý ghép cây "
+                        "(trong WikiCrop cũng không ghi nhận quan hệ gốc ghép giữa hai loài này)."
+                    )
+                    final_summary = [graft_reject_msg]
+                    final_answer_text = graft_reject_msg
+                    filtered_key_specs = [
+                        {"subject": na, "label": "Họ thực vật", "value": fa},
+                        {"subject": nb, "label": "Họ thực vật", "value": fb},
+                    ]
+                    formatted_web["answer_points"] = [graft_reject_msg]
+
+        # Từ chối trung thực câu đố/câu không có bất kỳ thực thể miền nông học nào (W13)
+        def _is_non_placeholder_domain_ent(e: dict[str, Any]) -> bool:
+            lbl = str(e.get("label") or "")
+            nm = norm_vi_key(str(e.get("ten") or ""))
+            ek = str(e.get("entity_key") or "")
+            if lbl == "SanPhamVatTu" and (nm == "đất" or ek == "sanphamvattu:dat"):
+                return False
+            return lbl in _DOMAIN_SUBJECT_LABELS
+
+        has_domain_entity = any(_is_non_placeholder_domain_ent(e) for e in entities)
+        is_impossible_riddle = bool(
+            re.search(r"không\s+cần\s+đất.*không\s+cần\s+nước|không\s+cần\s+nước.*không\s+cần\s+ánh\s+sáng", qn)
+        )
+        only_env_placeholder_ent = bool(
+            entities
+            and all(not _is_non_placeholder_domain_ent(e) for e in entities)
+        )
+        if (
+            not has_domain_entity
+            and resolved_mode != "global"
+            and ga_ctx is None
+            and not group_members
+            and not taxon_members
+            and not crop_groups
+            and not crop_varieties_overview
+            and not query_banned
+            and (is_impossible_riddle or only_env_placeholder_ent)
+        ):
+            no_ent_msg = (
+                "Kho tri thức nông học WikiCrop không tìm thấy loài cây trồng, giống cây hoặc sâu bệnh cụ thể nào "
+                "khớp với câu hỏi này; vui lòng nêu rõ tên cây trồng hoặc chủ đề nông học cần tra cứu."
+            )
+            return {
+                "query": req.query,
+                "normalized_query": effective_query,
+                "mode_used": res.get("mode_used", planned_mode),
+                "planned_mode": planned_mode,
+                "scope_tier": scope_tier,
+                "use_local_ai": use_ai,
+                "slm_used": planner_used_slm,
+                "slm_accepted": False,
+                "slm_fallback_reason": "no_domain_entity",
+                "answer": no_ent_msg,
+                "summary_paragraphs": [no_ent_msg],
+                "key_specs": [],
+                "answer_points": [no_ent_msg],
+                "refused": True,
+                "citations": [],
+                "source_excerpts": [],
+                "total_excerpts": 0,
+                "effective_top_k": retrieval_top_k,
+                "entities": [],
+                "primary_entity_key": "",
+                "graph_mode": "empty",
+                "facts": [],
+                "relationships": [],
+                "communities": [],
+                "entities_used": [],
+                "communities_used": [],
+            }
+
         if (banned_legal_q or (not banned_warns and re.search(r"cảnh\s+báo\s+pháp\s+lý", answer_text or "", re.IGNORECASE))) and final_summary:
             final_answer_text = " ".join(final_summary)
         elif direct_banned_warns and not any(dw in final_answer_text for dw in direct_banned_warns):
             final_answer_text = " ".join([*direct_banned_warns, final_answer_text]).strip()
         final_answer_points = list(formatted_web["answer_points"])
+        if household_warn and household_warn not in final_answer_points:
+            final_answer_points = [household_warn, *final_answer_points]
         if non_banned_legality_lead and not query_banned and non_banned_legality_lead not in final_answer_points:
             final_answer_points = [non_banned_legality_lead, *final_answer_points]
         if not banned_warns:
