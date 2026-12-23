@@ -1076,6 +1076,16 @@ class Neo4jExplorer:
                     """,
                     keys=keys[:8],
                 ).data()
+                active_rows = sess.run(
+                    """
+                    MATCH (m:SanPhamVatTu)-[:CHUA_HOAT_CHAT|CUNG_CAP_DUONG_CHAT]->(ai:HoatChatDuongChat|SanPhamVatTu)
+                    WHERE m.concept_key IN $keys
+                    RETURN m.concept_key AS material_key,
+                           m.ten AS material_name,
+                           collect(DISTINCT ai.ten)[..12] AS active_ingredients
+                    """,
+                    keys=keys[:8],
+                ).data()
                 guide_rows = sess.run(
                     """
                     MATCH (m:HoatChatDuongChat|SanPhamVatTu)<-[:CHUA_HOAT_CHAT|CUNG_CAP_DUONG_CHAT*0..1]-(mat)<-[:SU_DUNG_VAT_TU]-(gd:HuongDanDacTri)<-[:CO_HUONG_DAN_DAC_TRI]-(subj:ThucTheCayTrong)
@@ -1110,6 +1120,15 @@ class Neo4jExplorer:
                     [str(x).strip() for x in (pr.get("linked_products") or []) if str(x or "").strip()],
                 )
 
+        active_by_key: dict[str, tuple[str, list[str]]] = {}
+        for ar in active_rows:
+            mk = str(ar.get("material_key") or "")
+            if mk:
+                active_by_key[mk] = (
+                    str(ar.get("material_name") or ""),
+                    [str(x).strip() for x in (ar.get("active_ingredients") or []) if str(x or "").strip()],
+                )
+
         out: list[dict[str, Any]] = []
         seen_fids: set[str] = set()
         seen_mkeys: set[str] = set()
@@ -1132,6 +1151,7 @@ class Neo4jExplorer:
                 "material_key": mk,
                 "material_name": mname or str(gr.get("material_name") or ""),
                 "linked_products": combined_prods,
+                "active_ingredients": active_by_key.get(mk, ("", []))[1],
                 "fact_id": fid,
                 "subject_name": str(gr.get("subject_name") or ""),
                 "subject_key": str(gr.get("subject_key") or ""),
@@ -1143,10 +1163,28 @@ class Neo4jExplorer:
 
         for mk, (mname, linked_p) in linked_by_key.items():
             if mk not in seen_mkeys and linked_p:
+                seen_mkeys.add(mk)
                 out.append({
                     "material_key": mk,
                     "material_name": mname,
                     "linked_products": linked_p,
+                    "active_ingredients": active_by_key.get(mk, ("", []))[1],
+                    "fact_id": "",
+                    "subject_name": "",
+                    "subject_key": "",
+                    "target_pests": [],
+                    "dosage_text": "",
+                    "timing_text": "",
+                    "evidence": [],
+                })
+        for mk, (mname, ais) in active_by_key.items():
+            if mk not in seen_mkeys and ais:
+                seen_mkeys.add(mk)
+                out.append({
+                    "material_key": mk,
+                    "material_name": mname,
+                    "linked_products": [],
+                    "active_ingredients": ais,
                     "fact_id": "",
                     "subject_name": "",
                     "subject_key": "",

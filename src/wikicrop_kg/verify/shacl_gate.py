@@ -4,12 +4,28 @@ from __future__ import annotations
 
 import json
 import re
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
+
+import networkx as nx
 
 from wikicrop_kg.verify.pesticide_safety_gate import assess_pesticide_regulatory_status
 
 _DEFAULT_RULES_PATH = Path(__file__).with_name("rules_v60.json")
+
+_VN_DIACRITIC_RE = re.compile(
+    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđĐ]"
+)
+_TOXIN_RE = re.compile(
+    r"\b(?:ricin|abrin|cyanide|xianua|aflatoxin|solanin|solanine|độc\s+tố|doc\s+to)\b",
+    re.IGNORECASE,
+)
+_HEAVY_METAL_RE = re.compile(
+    r"(?<!\w)(?:cadimi|cadmium|arsen|asen|thủy\s+ngân|thuy\s+ngan|mercury|lead|chì)(?!\w)",
+    re.IGNORECASE,
+)
+_LOWER_TAXON_RANKS = frozenset({"ho", "phan_ho", "tong", "phan_tong", "chi", "phan_chi", "loai", "duoi_loai"})
 
 
 def load_rules_v60(rules_path: Path | str | None = None) -> dict[str, Any]:
@@ -35,17 +51,27 @@ def validate_graph_shacl_v60(
     require_min_le_max = bool(rules.get("require_min_le_max", True))
     require_banned_annot = bool(rules.get("require_banned_bvtv_annotation", True))
     disallow_orphans = bool(rules.get("disallow_orphan_entities", False))
+    disallow_toxins = bool(rules.get("disallow_forbidden_toxin_nutrient", True))
+    require_comm_hier = bool(rules.get("require_community_hierarchy", True))
+    disallow_taxon_jump = bool(rules.get("disallow_taxon_shortcut_jump", True))
+    disallow_day_exp = bool(rules.get("disallow_calendar_year_day_explosion", True))
+    disallow_ocr_leak = bool(rules.get("disallow_ocr_canonical_numeric_leak", True))
+    require_fact_key_labels = bool(rules.get("require_fact_key_target_labels", True))
+    disallow_cross_species = bool(rules.get("disallow_cross_species_variety_contamination", True))
     ocr_pat_raw = str(rules.get("ocr_leak_pattern") or "")
     ocr_pat = re.compile(ocr_pat_raw) if ocr_pat_raw else None
 
+    ent_by_key: dict[str, dict[str, Any]] = {}
     label_by_key: dict[str, str] = {}
     for ent in entities:
         if not isinstance(ent, dict):
             continue
         ek = str(ent.get("entity_key") or "")
         lbl = str(ent.get("sub_label") or ent.get("label") or "")
-        if ek and lbl:
-            label_by_key[ek] = lbl
+        if ek:
+            ent_by_key[ek] = ent
+            if lbl:
+                label_by_key[ek] = lbl
 
     violations: list[dict[str, Any]] = []
 
@@ -103,6 +129,66 @@ def validate_graph_shacl_v60(
                 "message": f"Edge {rtype} ({src_key} -> {dst_key}) has missing/invalid char offsets",
             })
 
+        if disallow_toxins:
+            dst_ent = ent_by_key.get(dst_key, {})
+            dst_name = f"{dst_ent.get('ten') or ''} {dst_key}"
+            if rtype == "CUNG_CAP_DUONG_CHAT" and _TOXIN_RE.search(dst_name):
+                violations.append({
+                    "code": "FORBIDDEN_TOXIN_NUTRIENT",
+                    "target": f"rel[{idx}]",
+                    "message": f"Toxin linked as nutrient via CUNG_CAP_DUONG_CHAT: {src_key} -> {dst_key}",
+                })
+            elif rtype == "CHUA_HOAT_CHAT" and src_label == "SanPhamVatTu" and _HEAVY_METAL_RE.search(dst_name):
+                violations.append({
+                    "code": "FORBIDDEN_TOXIN_NUTRIENT",
+                    "target": f"rel[{idx}]",
+                    "message": f"Heavy metal linked as active ingredient via CHUA_HOAT_CHAT: {src_key} -> {dst_key}",
+                })
+
+        if disallow_taxon_jump and rtype == "BAO_GOM" and src_label == "PhanLoaiSinhHoc" and dst_label == "PhanLoaiSinhHoc":
+            src_ten = str(ent_by_key.get(src_key, {}).get("ten") or "").strip().lower()
+            dst_rank = str(ent_by_key.get(dst_key, {}).get("rank") or "").strip().lower()
+            if (src_key == "phanloaisinhhoc:plantae" or src_ten == "plantae") and dst_rank in _LOWER_TAXON_RANKS:
+                violations.append({
+                    "code": "TAXON_SHORTCUT_JUMP",
+                    "target": f"rel[{idx}]",
+                    "message": f"Direct Plantae -> {dst_rank} shortcut jump: {src_key} -> {dst_key}",
+                })
+
+    if disallow_taxon_jump:
+        for ent in entities:
+            if not isinstance(ent, dict):
+                continue
+            ek = str(ent.get("entity_key") or "")
+            lbl = str(ent.get("sub_label") or ent.get("label") or "")
+            if lbl == "PhanLoaiSinhHoc":
+                ten = str(ent.get("ten") or "").strip()
+                if ten and _VN_DIACRITIC_RE.search(ten):
+                    violations.append({
+                        "code": "TAXON_SHORTCUT_JUMP",
+                        "target": ek,
+                        "message": f"Vietnamese common name used as PhanLoaiSinhHoc: {ek} ({ten!r})",
+                    })
+
+    if disallow_cross_species:
+        var_parents: dict[str, set[str]] = defaultdict(set)
+        for rel in relationships:
+            if not isinstance(rel, dict) or str(rel.get("rel_type") or "") != "BAO_GOM":
+                continue
+            sk = str(rel.get("src_key") or "")
+            dk = str(rel.get("dst_key") or "")
+            sl = str(rel.get("src_label") or label_by_key.get(sk) or "")
+            dl = str(rel.get("dst_label") or label_by_key.get(dk) or "")
+            if sl == "CayTrong" and dl == "GiongCay" and sk and dk:
+                var_parents[dk].add(sk)
+        for vk, parents in sorted(var_parents.items()):
+            if len(parents) >= 2:
+                violations.append({
+                    "code": "CROSS_SPECIES_VARIETY_CONTAMINATION",
+                    "target": vk,
+                    "message": f"GiongCay {vk} has multiple CayTrong parents via BAO_GOM: {sorted(parents)}",
+                })
+
     for idx, fact in enumerate(facts):
         if not isinstance(fact, dict):
             continue
@@ -128,6 +214,51 @@ def validate_graph_shacl_v60(
                     "message": f"Fact {fid} mentions banned BVTV {banned} without regulatory_status='banned_or_withdrawn_vn'",
                 })
 
+        if (
+            disallow_day_exp
+            and str(fact.get("fact_type") or "") == "QuanSatTinhTrang"
+            and str(fact.get("canonical_unit") or "") == "ngày"
+        ):
+            cmin = fact.get("canonical_value_min")
+            cmax = fact.get("canonical_value_max")
+            if (isinstance(cmin, (int, float)) and cmin > 500000) or (
+                isinstance(cmax, (int, float)) and cmax > 500000
+            ):
+                violations.append({
+                    "code": "CALENDAR_YEAR_DAY_EXPLOSION",
+                    "target": fid,
+                    "message": f"Fact {fid} has exploded day value: min={cmin}, max={cmax}",
+                })
+
+        if (
+            disallow_ocr_leak
+            and fact.get("ocr_temp_suspect") is True
+            and (fact.get("canonical_value_min") is not None or fact.get("canonical_value_max") is not None)
+        ):
+            violations.append({
+                "code": "OCR_CANONICAL_NUMERIC_LEAK",
+                "target": fid,
+                "message": f"Fact {fid} has ocr_temp_suspect=True with non-null canonical numeric values",
+            })
+
+        if require_fact_key_labels:
+            for ak in fact.get("active_ingredient_keys") or []:
+                aks = str(ak or "")
+                if aks in label_by_key and label_by_key[aks] != "HoatChatDuongChat":
+                    violations.append({
+                        "code": "FACT_KEY_TARGET_LABEL_MISMATCH",
+                        "target": fid,
+                        "message": f"Fact {fid} active_ingredient_keys contains {aks} ({label_by_key[aks]})",
+                    })
+            for lk in fact.get("location_keys") or []:
+                lks = str(lk or "")
+                if lks in label_by_key and label_by_key[lks] != "DiaDanh":
+                    violations.append({
+                        "code": "FACT_KEY_TARGET_LABEL_MISMATCH",
+                        "target": fid,
+                        "message": f"Fact {fid} location_keys contains {lks} ({label_by_key[lks]})",
+                    })
+
     if ocr_pat is not None:
         for idx, comm in enumerate(communities):
             if not isinstance(comm, dict):
@@ -140,6 +271,51 @@ def validate_graph_shacl_v60(
                     "target": ck,
                     "message": f"Community {ck} contains OCR degree artifact in title/summary",
                 })
+
+    if require_comm_hier and communities:
+        comm_by_key = {
+            str(c.get("community_key") or ""): c
+            for c in communities
+            if isinstance(c, dict) and c.get("community_key")
+        }
+        rel_graph = nx.Graph()
+        for rel in relationships:
+            if not isinstance(rel, dict):
+                continue
+            sk = str(rel.get("src_key") or "")
+            dk = str(rel.get("dst_key") or "")
+            if sk and dk and sk != dk and sk != "taxon:plantae" and dk != "taxon:plantae":
+                rel_graph.add_edge(sk, dk)
+
+        for ck, comm in comm_by_key.items():
+            members = [str(m) for m in (comm.get("member_keys") or []) if m]
+            member_set = set(members)
+            if int(comm.get("level", -1)) == 0:
+                pck = str(comm.get("parent_community_key") or "")
+                parent = comm_by_key.get(pck)
+                if not parent:
+                    violations.append({
+                        "code": "COMMUNITY_HIERARCHY_VIOLATION",
+                        "target": ck,
+                        "message": f"L0 community {ck} has missing parent_community_key={pck!r}",
+                    })
+                else:
+                    parent_set = {str(m) for m in (parent.get("member_keys") or []) if m}
+                    if not member_set.issubset(parent_set):
+                        diff = len(member_set - parent_set)
+                        violations.append({
+                            "code": "COMMUNITY_HIERARCHY_VIOLATION",
+                            "target": ck,
+                            "message": f"L0 community {ck} has {diff} member(s) not in parent {pck}",
+                        })
+            if len(member_set) >= 2:
+                present = [m for m in member_set if m in rel_graph]
+                if len(present) != len(member_set) or not nx.is_connected(rel_graph.subgraph(present)):
+                    violations.append({
+                        "code": "COMMUNITY_HIERARCHY_VIOLATION",
+                        "target": ck,
+                        "message": f"Community {ck} is internally disconnected in the relationship graph",
+                    })
 
     if disallow_orphans and (facts or relationships):
         referenced_keys: set[str] = set()

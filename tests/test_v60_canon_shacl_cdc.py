@@ -640,7 +640,7 @@ def test_v63_root_causes_baseline_fertilizer_cross_label_and_synonyms() -> None:
     lac_nodes = [e for e in ents if e["sub_label"] == "CayTrong" and e["ten"].lower() in {"lạc", "đậu phộng"}]
     assert len(lac_nodes) == 1 and lac_nodes[0]["ten"] == "Lạc" and "đậu phộng" in lac_nodes[0]["aliases"]
     fruit_groups = [e for e in ents if e["sub_label"] == "NhomCay" and "ăn" in e["ten"].lower()]
-    assert len(fruit_groups) == 1 and fruit_groups[0]["ten"] == "Cây ăn quả"
+    assert len(fruit_groups) == 1 and fruit_groups[0]["ten"] == "Cây ăn quả nhiệt đới"
     # F-78 preserved: Kali and K2O stay distinct
     assert len([e for e in ents if e["ten"].lower() in {"kali", "k2o"}]) == 2
 

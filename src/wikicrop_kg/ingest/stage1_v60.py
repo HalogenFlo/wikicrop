@@ -333,6 +333,10 @@ def export_stage1_v60(src_dir: Path, dst_dir: Path) -> dict[str, Any]:
             reanchor = COPY_PASTE_PAGE_REANCHOR[pid]
             p["reanchor_to_page_id"] = reanchor["canonical_page_id"]
             p["reanchor_to_title"] = reanchor["canonical_title"]
+            flags = list(p.get("flags") or [])
+            if "source_copy_paste_mismatch" not in flags:
+                flags.append("source_copy_paste_mismatch")
+            p["flags"] = flags
         infobox_by_page[pid] = ibox
         out_pages.append(p)
 

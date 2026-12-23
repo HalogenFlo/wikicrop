@@ -1,0 +1,685 @@
+"""Regression test suite for WikiCrop-KG v6.7 Full Root-Cause Remediation (Tracks A-C contract)."""
+
+from __future__ import annotations
+
+import networkx as nx
+import pytest
+
+from wikicrop_kg.canonicalize.edc_v60 import can_merge_entities_v60, mark_conflicts_v60
+from wikicrop_kg.graph.build_v60 import build_communities_v60
+from wikicrop_kg.graph.projection_v60 import annotate_banned_bvtv_v60, materialize_binary_edges_v60
+from wikicrop_kg.verify.pesticide_safety_gate import (
+    assess_pesticide_regulatory_status,
+    detect_banned_bvtv_materials,
+)
+from wikicrop_kg.verify.shacl_gate import validate_graph_shacl_v60
+from wikicrop_kg.verify.unit_norm_v60 import normalize_observation_unit_v60
+
+
+def _edge(
+    rel_type: str,
+    src_key: str,
+    dst_key: str,
+    src_label: str,
+    dst_label: str,
+    quote: str = "Trích dẫn kiểm chứng.",
+) -> dict:
+    return {
+        "rel_type": rel_type,
+        "src_key": src_key,
+        "dst_key": dst_key,
+        "src_label": src_label,
+        "dst_label": dst_label,
+        "quote": quote,
+        "char_start": 0,
+        "char_end": len(quote),
+        "unit_id": "u:1:0000",
+        "provenance": "extract_v60",
+    }
+
+
+def _ent(key: str, label: str, ten: str, **extra) -> dict:
+    return {
+        "entity_key": key,
+        "sub_label": label,
+        "label": label,
+        "ten": ten,
+        "aliases": [],
+        "cach_goi": [],
+        **extra,
+    }
+
+
+def test_v67_toxin_and_contaminant_guard_blocks_bogus_edges() -> None:
+    entities = [
+        _ent("caytrong:thau_dau", "CayTrong", "Thầu dầu"),
+        _ent("hoatchatduongchat:ricin", "HoatChatDuongChat", "Ricin"),
+        _ent("sanphamvattu:phan_lan", "SanPhamVatTu", "Phân lân"),
+        _ent("hoatchatduongchat:cadimi", "HoatChatDuongChat", "Cadimi"),
+    ]
+    existing = [
+        _edge(
+            "CUNG_CAP_DUONG_CHAT",
+            "caytrong:thau_dau",
+            "hoatchatduongchat:ricin",
+            "CayTrong",
+            "HoatChatDuongChat",
+            "Hạt thầu dầu chứa độc tố ricin.",
+        ),
+        _edge(
+            "CHUA_HOAT_CHAT",
+            "sanphamvattu:phan_lan",
+            "hoatchatduongchat:cadimi",
+            "SanPhamVatTu",
+            "HoatChatDuongChat",
+            "Phân lân không rõ nguồn gốc có thể nhiễm cadimi.",
+        ),
+    ]
+    projected = materialize_binary_edges_v60([], existing, entities=entities)
+    sigs = {(r["rel_type"], r["src_key"], r["dst_key"]) for r in projected}
+    assert ("CUNG_CAP_DUONG_CHAT", "caytrong:thau_dau", "hoatchatduongchat:ricin") not in sigs
+    assert ("CHUA_HOAT_CHAT", "sanphamvattu:phan_lan", "hoatchatduongchat:cadimi") not in sigs
+
+
+@pytest.mark.parametrize(
+    ("prod_key", "prod_name", "pest_key", "pest_name"),
+    [
+        ("sanphamvattu:aliette", "Aliette", "saubenh:kien_vuong", "Kiến vương"),
+        ("hoatchatduongchat:carbendazim", "Carbendazim", "saubenh:co_dai", "Cỏ dại"),
+        ("sanphamvattu:confidor", "Confidor", "saubenh:benh_moc_suong", "Bệnh mốc sương"),
+        ("sanphamvattu:wellof", "Wellof", "saubenh:co_dai", "Cỏ dại"),
+        ("sanphamvattu:gorop", "Gorop", "saubenh:sau_duc_than", "Sâu đục thân"),
+    ],
+)
+def test_v67_cartesian_dac_tri_cho_mismatches_blocked(
+    prod_key: str,
+    prod_name: str,
+    pest_key: str,
+    pest_name: str,
+) -> None:
+    prod_label = "HoatChatDuongChat" if prod_key.startswith("hoatchatduongchat:") else "SanPhamVatTu"
+    entities = [
+        _ent(prod_key, prod_label, prod_name),
+        _ent(pest_key, "SauBenh", pest_name),
+    ]
+    edge = _edge("DAC_TRI_CHO", prod_key, pest_key, prod_label, "SauBenh", f"Phun {prod_name} trừ {pest_name}.")
+    out_from_edge = materialize_binary_edges_v60([], [edge], entities=entities)
+    assert not any(
+        r["rel_type"] == "DAC_TRI_CHO" and r["src_key"] == prod_key and r["dst_key"] == pest_key
+        for r in out_from_edge
+    )
+
+    fact = {
+        "fact_id": "pg:test:cart",
+        "fact_type": "HuongDanDacTri",
+        "subject_key": "caytrong:dua",
+        "subject_label": "CayTrong",
+        "target_pest_keys": [pest_key],
+        "product_keys": [prod_key] if prod_label == "SanPhamVatTu" else [],
+        "active_ingredient_keys": [prod_key] if prod_label == "HoatChatDuongChat" else [],
+        "quote": f"Phun {prod_name} trừ {pest_name}.",
+        "unit_id": "u:1:0001",
+        "char_start": 0,
+        "char_end": 25,
+    }
+    out_from_fact = materialize_binary_edges_v60([fact], [], entities=entities)
+    assert not any(
+        r["rel_type"] == "DAC_TRI_CHO" and r["src_key"] == prod_key and r["dst_key"] == pest_key
+        for r in out_from_fact
+    )
+
+
+@pytest.mark.parametrize(
+    "brand",
+    [
+        "Daconil",
+        "Malation",
+        "Topsin M",
+        "Marshal 200SC",
+        "Gramaxone",
+        "Owfatox",
+        "Viben C",
+    ],
+)
+def test_v67_circular_10_2019_banned_materials_detected(brand: str) -> None:
+    detected = detect_banned_bvtv_materials([brand])
+    assert detected, f"Expected banned/withdrawn detection for {brand}"
+
+    fact = {
+        "fact_id": f"pg:banned:{brand}",
+        "fact_type": "HuongDanDacTri",
+        "materials": [brand],
+        "summary": f"Phun {brand} theo hướng dẫn.",
+        "quote": f"Phun {brand} theo hướng dẫn.",
+    }
+    status = assess_pesticide_regulatory_status(fact)
+    assert status["regulatory_status"] == "banned_or_withdrawn_vn"
+    assert status["banned_materials"]
+
+    annotated = annotate_banned_bvtv_v60([dict(fact)])
+    assert annotated[0]["regulatory_status"] == "banned_or_withdrawn_vn"
+
+
+def test_v67_viben_c_maps_to_benomyl_not_carbendazim() -> None:
+    hits = detect_banned_bvtv_materials(["Viben C"])
+    blob = " ".join(hits).lower()
+    assert "benomyl" in blob
+    assert "carbendazim" not in blob
+
+
+def test_v67_unit_norm_calendar_year_ocr_clearing_and_relative_delta() -> None:
+    # Calendar year must never be multiplied by 365
+    cal_obs = normalize_observation_unit_v60({
+        "attribute_canonical": "Năm hoàn thiện",
+        "raw_value": "2016",
+        "unit_raw": "năm",
+        "gia_tri_min": 2016,
+        "gia_tri_max": 2016,
+    })
+    assert cal_obs["canonical_unit"] != "ngày"
+    assert cal_obs["canonical_value_min"] != 2016 * 365
+    assert cal_obs["raw_value"] == "2016"
+
+    # OCR temperature artifact must clear canonical_value_min/max while keeping raw_value
+    ocr_temp = normalize_observation_unit_v60({
+        "attribute_canonical": "Nhiệt độ thích hợp",
+        "raw_value": "150C",
+        "unit_raw": "°C",
+        "gia_tri_min": 150,
+        "gia_tri_max": 150,
+    })
+    assert ocr_temp["ocr_temp_suspect"] is True
+    assert ocr_temp["canonical_value_min"] is None
+    assert ocr_temp["canonical_value_max"] is None
+    assert ocr_temp["raw_value"] == "150C"
+
+    # OCR Brix artifact must clear canonical_value_min/max while keeping raw_value
+    ocr_brix = normalize_observation_unit_v60({
+        "attribute_canonical": "Độ Brix",
+        "raw_value": "85 °Brix",
+        "unit_raw": "°Brix",
+        "gia_tri_min": 85,
+        "gia_tri_max": 85,
+    })
+    assert ocr_brix["ocr_temp_suspect"] is True
+    assert ocr_brix["canonical_value_min"] is None
+    assert ocr_brix["canonical_value_max"] is None
+    assert ocr_brix["raw_value"] == "85 °Brix"
+
+    # Relative negative delta must not be flagged physics_outlier
+    rel_delta = normalize_observation_unit_v60({
+        "attribute_canonical": "Năng suất",
+        "comparison_type": "relative_delta",
+        "raw_value": "-15%",
+        "unit_raw": "%",
+        "gia_tri_min": -15,
+        "gia_tri_max": -15,
+        "quote": "Năng suất giảm 15% so với đối chứng.",
+    })
+    assert rel_delta["unit_conversion_status"] != "physics_outlier"
+
+
+@pytest.mark.parametrize(
+    ("label", "name_a", "name_b"),
+    [
+        ("CayTrong", "Dừa", "Dứa"),
+        ("CayTrong", "tràm", "trâm"),
+        ("SauBenh", "Bọ dưa", "bọ dừa"),
+        ("SauBenh", "Bọ vẽ", "bọ ve"),
+    ],
+)
+def test_v67_accent_distinction_invariant_preserved(label: str, name_a: str, name_b: str) -> None:
+    ent_a = _ent(f"{label.lower()}:a", label, name_a)
+    ent_b = _ent(f"{label.lower()}:b", label, name_b)
+    assert can_merge_entities_v60(ent_a, ent_b) is False
+
+
+def test_v67_tacgiadonvi_title_stripping_and_institute_merge() -> None:
+    prof_a = _ent("tacgiadonvi:gs_ts_bui_chi_buu", "TacGiaDonVi", "GS.TS. Bùi Chí Bửu")
+    prof_b = _ent("tacgiadonvi:bui_chi_buu", "TacGiaDonVi", "Bùi Chí Bửu")
+    assert can_merge_entities_v60(prof_a, prof_b) is True
+
+    inst_a = _ent("tacgiadonvi:vien_lua_dbscl", "TacGiaDonVi", "Viện Lúa ĐBSCL")
+    inst_b = _ent(
+        "tacgiadonvi:vien_lua_dong_bang_song_cuu_long",
+        "TacGiaDonVi",
+        "Viện Lúa Đồng Bằng Sông Cửu Long",
+    )
+    assert can_merge_entities_v60(inst_a, inst_b) is True
+
+
+def test_v67_build_communities_enforces_subset_and_connectivity() -> None:
+    entities = [
+        _ent(f"caytrong:c{i}", "CayTrong", f"Cây {i}") for i in range(1, 5)
+    ] + [
+        _ent(f"giongcay:va{i}", "GiongCay", f"Giống A{i}") for i in range(1, 5)
+    ] + [
+        _ent(f"giongcay:vb{i}", "GiongCay", f"Giống B{i}") for i in range(1, 5)
+    ]
+    relationships = [
+        # Component 1: dense clique + bridge
+        _edge("BAO_GOM", "caytrong:c1", "giongcay:va1", "CayTrong", "GiongCay"),
+        _edge("BAO_GOM", "caytrong:c1", "giongcay:va2", "CayTrong", "GiongCay"),
+        _edge("DOI_CHUNG_VOI", "giongcay:va1", "giongcay:va2", "GiongCay", "GiongCay"),
+        _edge("BAO_GOM", "caytrong:c2", "giongcay:va3", "CayTrong", "GiongCay"),
+        _edge("BAO_GOM", "caytrong:c2", "giongcay:va4", "CayTrong", "GiongCay"),
+        _edge("DOI_CHUNG_VOI", "giongcay:va3", "giongcay:va4", "GiongCay", "GiongCay"),
+        _edge("DOI_CHUNG_VOI", "caytrong:c1", "caytrong:c2", "CayTrong", "CayTrong"),
+        # Component 2: completely disconnected from Component 1
+        _edge("BAO_GOM", "caytrong:c3", "giongcay:vb1", "CayTrong", "GiongCay"),
+        _edge("BAO_GOM", "caytrong:c3", "giongcay:vb2", "CayTrong", "GiongCay"),
+        _edge("DOI_CHUNG_VOI", "giongcay:vb1", "giongcay:vb2", "GiongCay", "GiongCay"),
+        _edge("BAO_GOM", "caytrong:c4", "giongcay:vb3", "CayTrong", "GiongCay"),
+        _edge("BAO_GOM", "caytrong:c4", "giongcay:vb4", "CayTrong", "GiongCay"),
+        _edge("DOI_CHUNG_VOI", "giongcay:vb3", "giongcay:vb4", "GiongCay", "GiongCay"),
+        _edge("DOI_CHUNG_VOI", "caytrong:c3", "caytrong:c4", "CayTrong", "CayTrong"),
+    ]
+    comms = build_communities_v60(entities, relationships)
+    assert comms
+
+    g = nx.Graph()
+    for r in relationships:
+        g.add_edge(r["src_key"], r["dst_key"])
+
+    comm_map = {c["community_key"]: c for c in comms}
+    for c in comms:
+        members = set(c.get("member_keys") or [])
+        if c.get("level") == 0:
+            pk = c.get("parent_community_key") or ""
+            assert pk in comm_map, f"L0 community {c['community_key']} missing valid L1 parent"
+            parent_members = set(comm_map[pk].get("member_keys") or [])
+            assert members <= parent_members, f"L0 {c['community_key']} not subset of L1 {pk}"
+        if len(members) >= 2:
+            sub = g.subgraph(members)
+            assert nx.is_connected(sub), f"Community {c['community_key']} is internally disconnected"
+
+
+def test_v67_mark_conflicts_is_context_aware() -> None:
+    def _obs(**overrides) -> dict:
+        base = {
+            "subject_key": "caytrong:lua",
+            "attribute_canonical": "Năng suất",
+            "canonical_unit": "tấn/ha",
+            "canonical_value_min": 5.0,
+            "canonical_value_max": 5.5,
+            "location_keys": ["diadanh:an_giang"],
+            "condition_keys": ["dieukienmoitruong:dat_phu_sa"],
+            "qualifier_context": "canh tác thông thường",
+            "comparison_type": "absolute",
+        }
+        base.update(overrides)
+        return base
+
+    # Differing location_keys, condition_keys, qualifier_context, comparison_type -> NO conflict
+    diff_loc = [_obs(location_keys=["diadanh:an_giang"]), _obs(location_keys=["diadanh:lao_cai"], canonical_value_min=8.0, canonical_value_max=8.5)]
+    assert mark_conflicts_v60(diff_loc) == 0
+    assert all(not o["conflict_flag"] for o in diff_loc)
+
+    diff_cond = [_obs(condition_keys=["dieukienmoitruong:dat_man"]), _obs(condition_keys=["dieukienmoitruong:dat_phu_sa"], canonical_value_min=8.5, canonical_value_max=9.0)]
+    assert mark_conflicts_v60(diff_cond) == 0
+
+    diff_qual = [_obs(qualifier_context="vụ đông xuân"), _obs(qualifier_context="vụ hè thu", canonical_value_min=3.0, canonical_value_max=3.5)]
+    assert mark_conflicts_v60(diff_qual) == 0
+
+    diff_cmp = [_obs(comparison_type="absolute"), _obs(comparison_type="relative", canonical_value_min=1.0, canonical_value_max=1.2)]
+    assert mark_conflicts_v60(diff_cmp) == 0
+
+    # Genuine same-context conflict -> MUST trigger
+    same_ctx = [_obs(canonical_value_min=5.0, canonical_value_max=5.5), _obs(canonical_value_min=8.0, canonical_value_max=8.5)]
+    assert mark_conflicts_v60(same_ctx) == 2
+    assert all(o["conflict_flag"] for o in same_ctx)
+
+
+def test_v67_shacl_gate_catches_all_five_new_invariants() -> None:
+    base_ents = [
+        _ent("caytrong:lac", "CayTrong", "Lạc"),
+        _ent("caytrong:bong", "CayTrong", "Bông"),
+        _ent("giongcay:l18", "GiongCay", "L18"),
+        _ent("diadanh:ha_noi", "DiaDanh", "Hà Nội"),
+    ]
+    base_rels = [
+        _edge("BAO_GOM", "caytrong:lac", "giongcay:l18", "CayTrong", "GiongCay"),
+    ]
+
+    # 1. Calendar-year explosion
+    cal_fact = {
+        "fact_id": "f:cal",
+        "fact_type": "QuanSatTinhTrang",
+        "subject_key": "caytrong:lac",
+        "canonical_unit": "ngày",
+        "canonical_value_min": 2016 * 365,
+        "canonical_value_max": 2016 * 365,
+    }
+    res_cal = validate_graph_shacl_v60(base_ents, [cal_fact], base_rels, [])
+    assert res_cal["passed"] is False
+    assert res_cal["violations"]
+
+    # 2. OCR canonical leak
+    ocr_fact = {
+        "fact_id": "f:ocr",
+        "fact_type": "QuanSatTinhTrang",
+        "subject_key": "caytrong:lac",
+        "ocr_temp_suspect": True,
+        "canonical_value_min": 150.0,
+        "canonical_value_max": 150.0,
+    }
+    res_ocr = validate_graph_shacl_v60(base_ents, [ocr_fact], base_rels, [])
+    assert res_ocr["passed"] is False
+    assert res_ocr["violations"]
+
+    # 3. Community hierarchy violation (L0 member not in parent L1)
+    bad_comms = [
+        {"community_key": "comm:L1:000", "level": 1, "parent_community_key": "", "tieu_de": "L1", "tom_tat": "L1", "member_keys": ["caytrong:lac"]},
+        {"community_key": "comm:L0:000", "level": 0, "parent_community_key": "comm:L1:000", "tieu_de": "L0", "tom_tat": "L0", "member_keys": ["caytrong:lac", "caytrong:bong"]},
+    ]
+    res_comm = validate_graph_shacl_v60(base_ents, [], base_rels, bad_comms)
+    assert res_comm["passed"] is False
+    assert res_comm["violations"]
+
+    # 4. Fact target-label mismatch (location_keys pointing to CayTrong)
+    bad_lbl_fact = {
+        "fact_id": "f:lbl",
+        "fact_type": "QuanSatTinhTrang",
+        "subject_key": "caytrong:lac",
+        "location_keys": ["caytrong:bong"],
+        "active_ingredient_keys": ["diadanh:ha_noi"],
+    }
+    res_lbl = validate_graph_shacl_v60(base_ents, [bad_lbl_fact], base_rels, [])
+    assert res_lbl["passed"] is False
+    assert res_lbl["violations"]
+
+    # 5. Cross-species variety contamination (one GiongCay with 2 CayTrong parents)
+    cross_rels = [
+        _edge("BAO_GOM", "caytrong:lac", "giongcay:l18", "CayTrong", "GiongCay"),
+        _edge("BAO_GOM", "caytrong:bong", "giongcay:l18", "CayTrong", "GiongCay"),
+    ]
+    res_cross = validate_graph_shacl_v60(base_ents, [], cross_rels, [])
+    assert res_cross["passed"] is False
+    assert res_cross["violations"]
+
+
+def test_v67_reclassify_rewrites_entity_key_prefix_for_benomyl_brassica_and_nuna() -> None:
+    from wikicrop_kg.canonicalize.edc_v60 import canonicalize_bundle_v60
+
+    entities = [
+        {"entity_key": "sanphamvattu:benomyl", "sub_label": "SanPhamVatTu", "ten": "Benomyl", "aliases": []},
+        {"entity_key": "sanphamvattu:viben_c", "sub_label": "SanPhamVatTu", "ten": "Viben C", "aliases": []},
+        {"entity_key": "caytrong:brassica_rapa", "sub_label": "CayTrong", "ten": "Brassica rapa", "aliases": []},
+        {"entity_key": "phanloaisinhhoc:brassica_rapa", "sub_label": "PhanLoaiSinhHoc", "ten": "Brassica rapa", "aliases": [], "rank": "loai"},
+        {"entity_key": "phanloaisinhhoc:nuna", "sub_label": "PhanLoaiSinhHoc", "ten": "Nuña", "aliases": [], "rank": "loai"},
+    ]
+    rels = [
+        {
+            "rel_type": "CHUA_HOAT_CHAT",
+            "src_key": "sanphamvattu:viben_c",
+            "dst_key": "sanphamvattu:benomyl",
+            "src_label": "SanPhamVatTu",
+            "dst_label": "SanPhamVatTu",
+            "quote": "Viben C chứa Benomyl.",
+            "char_start": 0,
+            "char_end": 21,
+            "unit_id": "u:1:0001",
+        },
+        {
+            "rel_type": "DOI_CHUNG_VOI",
+            "src_key": "caytrong:brassica_rapa",
+            "dst_key": "phanloaisinhhoc:brassica_rapa",
+            "src_label": "CayTrong",
+            "dst_label": "PhanLoaiSinhHoc",
+            "quote": "So sánh Brassica rapa.",
+            "char_start": 0,
+            "char_end": 22,
+            "unit_id": "u:1:0002",
+        },
+    ]
+    out = canonicalize_bundle_v60(entities, [], rels)
+    ent_keys = {e["entity_key"]: e for e in out["entities"]}
+    assert "sanphamvattu:benomyl" not in ent_keys
+    assert "hoatchatduongchat:benomyl" in ent_keys
+    assert ent_keys["hoatchatduongchat:benomyl"]["sub_label"] == "HoatChatDuongChat"
+    assert "caytrong:brassica_rapa" not in ent_keys
+    assert "phanloaisinhhoc:brassica_rapa" in ent_keys
+    assert "phanloaisinhhoc:nuna" not in ent_keys
+    assert "phannhomgiong:nuna" in ent_keys
+    assert ent_keys["phannhomgiong:nuna"]["sub_label"] == "PhanNhomGiong"
+    assert any(
+        r["rel_type"] == "CHUA_HOAT_CHAT" and r["dst_key"] == "hoatchatduongchat:benomyl"
+        for r in out["relationships"]
+    )
+
+
+def test_v67_structured_table_u425_0013_and_lists_backfill() -> None:
+    from wikicrop_kg.graph.build_v60 import _backfill_structured_tables_and_lists_v67
+
+    entities = [
+        {"entity_key": "caytrong:dau_xanh", "sub_label": "CayTrong", "label": "ThucTheCayTrong", "ten": "Đậu xanh", "aliases": [], "cach_goi": []},
+        {"entity_key": "caytrong:chuoi", "sub_label": "CayTrong", "label": "ThucTheCayTrong", "ten": "Chuối", "aliases": [], "cach_goi": []},
+    ]
+    facts: list[dict] = []
+    rels: list[dict] = []
+    t425 = (
+        "STT: 1 | Tên giống đậu xanh: Đậu xanh ĐX14 | Thời gian sinh trưởng: 70-80 ngày | "
+        "Chiều cao cây: 55-77 cm | Năng suất: 18-21 tạ/ha | "
+        "Kháng sâu bệnh: kháng khá cao bệnh đốm nâu và phấn trắng | Đặc tính hạt: Hạt xanh mốc\n"
+        "STT: 2 | Tên giống đậu xanh: Đậu xanh ĐX21 | Thời gian sinh trưởng: Chưa rõ | "
+        "Chiều cao cây: Chưa rõ | Năng suất: Chưa rõ | Kháng sâu bệnh: Chưa rõ | Đặc tính hạt: Chưa rõ"
+    )
+    t10 = "Danh sách giống Chuối\n\n# Chuối ngự\n# Chuối xiêm\n"
+    stats = _backfill_structured_tables_and_lists_v67(
+        entities,
+        facts,
+        rels,
+        [
+            {"unit_id": "u:425:0013", "clean_text": t425},
+            {"unit_id": "u:10:0000", "clean_text": t10},
+        ],
+    )
+    assert stats["table_list_facts_added"] == 4
+    assert stats["table_list_rels_added"] >= 6
+    assert all(f["unit_id"] == "u:425:0013" and f["char_end"] > f["char_start"] for f in facts)
+    assert any(r["rel_type"] == "KHANG" and r["dst_key"] == "saubenh:benh_dom_nau" for r in rels)
+    assert any(r["rel_type"] == "BAO_GOM" and r["src_key"] == "caytrong:chuoi" and r["dst_key"] == "giongcay:chuoi_ngu" for r in rels)
+
+
+def test_v67_active_composition_query_not_hijacked_by_banned_legal_intro() -> None:
+    from wikicrop_kg.core.json_utils import norm_vi_key
+    from wikicrop_kg.web.app import _BVTV_LEGALITY_Q_RE
+
+    q = "thuốc Viben C chứa hoạt chất gì"
+    qn = norm_vi_key(q)
+    asks_active = any(
+        kw in qn
+        for kw in (
+            "chứa hoạt chất",
+            "hoạt chất gì",
+            "hoạt chất nào",
+            "thành phần hoạt chất",
+            "gồm hoạt chất",
+            "thuộc nhóm hoạt chất",
+        )
+    )
+    assert asks_active is True
+    assert _BVTV_LEGALITY_Q_RE.search(qn) is None
+    assert bool(True and (_BVTV_LEGALITY_Q_RE.search(qn) or (True and not asks_active))) is False
+
+
+def test_v67_material_usage_renders_active_ingredients_without_double_period() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    res = format_web_answer(
+        "thuốc Viben C chứa hoạt chất gì",
+        "",
+        entities=[
+            {"entity_key": "sanphamvattu:viben_c", "label": "SanPhamVatTu", "ten": "Viben C", "cach_goi": []},
+        ],
+        material_usage=[
+            {
+                "material_key": "sanphamvattu:viben_c",
+                "material_name": "Viben C",
+                "linked_products": [],
+                "active_ingredients": ["Benomyl", "Copper oxychloride"],
+                "fact_id": "guide:1",
+                "subject_name": "Dưa hấu ruột vàng",
+                "subject_key": "giongcay:dua_hau_ruot_vang",
+                "target_pests": ["nấm"],
+                "dosage_text": "",
+                "timing_text": "",
+                "evidence": [],
+            },
+        ],
+    )
+    summary_text = " ".join(res["summary_paragraphs"])
+    assert "chứa hoạt chất Benomyl, Copper oxychloride" in summary_text
+    assert ".." not in summary_text
+    assert any(
+        sp.get("subject") == "Viben C"
+        and sp.get("label") == "Hoạt chất"
+        and sp.get("value") == "Benomyl, Copper oxychloride"
+        for sp in res["key_specs"]
+    )
+
+
+def test_v67_clean_prose_drops_rendered_infobox_dump() -> None:
+    from wikicrop_kg.web.answer_formatter import _clean_prose_sentence
+
+    raw_infobox = (
+        "Cây trồng Lúa nếp Phú Tân; Giới Plantae; Bộ Poales; Họ Poaceae; "
+        "Giống Nếp Phú Tân; Chi Oryza; Loài Oryza sativa; Xuất xứ Phú Tân, An Giang, Việt Nam."
+    )
+    assert _clean_prose_sentence(raw_infobox) == ""
+    assert _clean_prose_sentence("Lúa nếp Phú Tân đạt năng suất trên 7 tấn/ha khi sạ 120 kg/ha.") != ""
+
+
+def test_v67_partial_variety_cultivation_supplements_missing_parent_phases() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    ents_rice = [
+        {"entity_key": "giongcay:lua_nep_phu_tan", "label": "GiongCay", "ten": "Lúa nếp Phú Tân", "cach_goi": []},
+        {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": []},
+    ]
+    rels_rice = [
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:lua", "src_name": "Lúa", "dst_key": "giongcay:lua_nep_phu_tan", "dst_name": "Lúa nếp Phú Tân"},
+    ]
+    facts_rice = [
+        {"fact_id": "step:275:0", "fact_type": "BuocCanhTac", "subject_key": "giongcay:lua_nep_phu_tan", "subject_name": "Lúa nếp Phú Tân", "phase": "mat_do", "summary": "Sạ với lượng giống 120 kg/ha (giống Nếp AG)."},
+        {"fact_id": "step:275:1", "fact_type": "BuocCanhTac", "subject_key": "giongcay:lua_nep_phu_tan", "subject_name": "Lúa nếp Phú Tân", "phase": "bon_phan", "summary": "Áp dụng công thức phân bón 100-46-60 chia làm 3 đợt bón."},
+        {"fact_id": "step:61:1", "fact_type": "BuocCanhTac", "subject_key": "caytrong:lua", "subject_name": "Lúa", "phase": "lam_dat", "summary": "Cày bừa kỹ, san phẳng mặt ruộng trước khi gieo sạ."},
+        {"fact_id": "step:61:2", "fact_type": "BuocCanhTac", "subject_key": "caytrong:lua", "subject_name": "Lúa", "phase": "thoi_vu", "summary": "Tại miền Bắc, trồng lúa vào 2 vụ chính là vụ Đông Xuân và vụ Mùa."},
+        {"fact_id": "step:61:3", "fact_type": "BuocCanhTac", "subject_key": "caytrong:lua", "subject_name": "Lúa", "phase": "tuoi_tieu", "summary": "Duy trì lớp nước nông từ 2 đến 10 cm trên ruộng nước."},
+        {"fact_id": "step:61:4", "fact_type": "BuocCanhTac", "subject_key": "caytrong:lua", "subject_name": "Lúa", "phase": "thu_hoach", "summary": "Thu hoạch khi lúa chín vàng khoảng 85-90% hạt trên bông."},
+        {"fact_id": "step:61:5", "fact_type": "BuocCanhTac", "subject_key": "caytrong:lua", "subject_name": "Lúa", "phase": "cham_soc", "summary": "Làm cỏ sớm và kiểm tra mực nước định kỳ trên ruộng."},
+    ]
+    res_rice = format_web_answer(
+        "cách canh tác lúa nếp phú tân",
+        "",
+        entities=ents_rice,
+        facts=facts_rice,
+        relationships=rels_rice,
+    )
+    specs_rice = res_rice["key_specs"]
+    own_idx = [i for i, sp in enumerate(specs_rice) if sp["subject"] == "Lúa nếp Phú Tân"]
+    fb_idx = [i for i, sp in enumerate(specs_rice) if sp["subject"] == "Lúa (hướng dẫn chung loài gốc)"]
+    assert len(own_idx) == 2
+    assert 1 <= len(fb_idx) <= 4
+    assert max(own_idx) < min(fb_idx)
+    prose_rice = " ".join(res_rice["summary_paragraphs"])
+    assert "Đối với các khâu khác chưa có ghi nhận riêng cho Lúa nếp Phú Tân" in prose_rice
+    assert "chưa ghi nhận quy trình riêng cho Lúa nếp Phú Tân" not in prose_rice
+
+    # Variety with >= 3 own BuocCanhTac must NOT pull parent crop steps
+    ents_pomelo = [
+        {"entity_key": "giongcay:buoi_da_xanh", "label": "GiongCay", "ten": "Bưởi da xanh", "cach_goi": []},
+        {"entity_key": "caytrong:buoi", "label": "CayTrong", "ten": "Bưởi", "cach_goi": []},
+    ]
+    rels_pomelo = [
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:buoi", "src_name": "Bưởi", "dst_key": "giongcay:buoi_da_xanh", "dst_name": "Bưởi da xanh"},
+    ]
+    facts_pomelo = [
+        {"fact_id": "step:bdx:1", "fact_type": "BuocCanhTac", "subject_key": "giongcay:buoi_da_xanh", "subject_name": "Bưởi da xanh", "phase": "lam_dat", "summary": "Đắp mô cao 20-30 cm trên đất trũng ngập úng."},
+        {"fact_id": "step:bdx:2", "fact_type": "BuocCanhTac", "subject_key": "giongcay:buoi_da_xanh", "subject_name": "Bưởi da xanh", "phase": "mat_do", "summary": "Trồng mật độ khoảng 5x5 m hoặc 6x6 m tùy địa hình."},
+        {"fact_id": "step:bdx:3", "fact_type": "BuocCanhTac", "subject_key": "giongcay:buoi_da_xanh", "subject_name": "Bưởi da xanh", "phase": "bon_phan", "summary": "Bón phân hữu cơ hoai mục kết hợp NPK cân đối."},
+        {"fact_id": "step:buoi:1", "fact_type": "BuocCanhTac", "subject_key": "caytrong:buoi", "subject_name": "Bưởi", "phase": "thu_hoach", "summary": "Thu hoạch bưởi chung khi vỏ chuyển màu."},
+    ]
+    res_pomelo = format_web_answer(
+        "kỹ thuật trồng bưởi da xanh",
+        "",
+        entities=ents_pomelo,
+        facts=facts_pomelo,
+        relationships=rels_pomelo,
+    )
+    assert not any("hướng dẫn chung loài gốc" in sp.get("subject", "") for sp in res_pomelo["key_specs"])
+
+
+def test_v67_ensure_period_and_banned_warning_no_double_period() -> None:
+    from wikicrop_kg.web.answer_formatter import _ensure_period, format_web_answer
+
+    warn = "[Cảnh báo pháp lý: Benomyl (Viben) là thuốc BVTV đã bị cấm hoặc rút khỏi danh mục được phép sử dụng tại Việt Nam — chỉ mang tính tham khảo tư liệu]"
+    assert _ensure_period(warn) == warn
+    res = format_web_answer(
+        "thuốc Viben C chứa hoạt chất gì",
+        f"Hoạt chất / vật tư Viben C, được dùng để phòng trừ: nấm (ghi nhận trên Dưa hấu ruột vàng). {warn}",
+        entities=[
+            {"entity_key": "sanphamvattu:viben_c", "label": "SanPhamVatTu", "ten": "Viben C", "cach_goi": []},
+        ],
+        facts=[
+            {
+                "fact_id": "guide:viben",
+                "fact_type": "HuongDanDacTri",
+                "subject_name": "Dưa hấu ruột vàng",
+                "target_pests": ["nấm"],
+                "materials": ["Viben C"],
+                "regulatory_status": "banned_or_withdrawn_vn",
+                "banned_materials": ["Benomyl (Viben)"],
+            },
+        ],
+        material_usage=[
+            {
+                "material_key": "sanphamvattu:viben_c",
+                "material_name": "Viben C",
+                "linked_products": [],
+                "active_ingredients": ["Copper Oxychloride", "Benomyl"],
+                "fact_id": "guide:viben",
+                "subject_name": "Dưa hấu ruột vàng",
+                "subject_key": "giongcay:dua_hau_ruot_vang",
+                "target_pests": ["nấm"],
+                "dosage_text": "",
+                "timing_text": "",
+                "evidence": [],
+            },
+        ],
+    )
+    summary_text = " ".join(res["summary_paragraphs"])
+    assert ".." not in summary_text
+    assert warn in summary_text
+    assert "chứa hoạt chất Copper Oxychloride, Benomyl" in summary_text
+
+
+def test_v67_partial_parent_fallback_skips_mixed_covered_phase_and_locks_label() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    ents = [
+        {"entity_key": "giongcay:lua_nep_phu_tan", "label": "GiongCay", "ten": "Lúa nếp Phú Tân", "cach_goi": []},
+        {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": []},
+    ]
+    rels = [
+        {"rel_type": "BAO_GOM", "src_key": "caytrong:lua", "src_name": "Lúa", "dst_key": "giongcay:lua_nep_phu_tan", "dst_name": "Lúa nếp Phú Tân"},
+    ]
+    facts = [
+        {"fact_id": "step:275:0", "fact_type": "BuocCanhTac", "subject_key": "giongcay:lua_nep_phu_tan", "subject_name": "Lúa nếp Phú Tân", "phase": "mat_do", "summary": "Sạ với lượng giống 120 kg/ha (giống Nếp AG)."},
+        {"fact_id": "step:275:1", "fact_type": "BuocCanhTac", "subject_key": "giongcay:lua_nep_phu_tan", "subject_name": "Lúa nếp Phú Tân", "phase": "bon_phan", "summary": "Áp dụng công thức phân bón 100-46-60 chia làm 3 đợt bón."},
+        # Parent step with phase='bon_phan' (matching real pg:blk:61:002:1) whose summary also mentions 'tưới' (tuoi_tieu) -> MUST be skipped
+        {"fact_id": "pg:61:mixed", "fact_type": "BuocCanhTac", "subject_key": "caytrong:lua", "subject_name": "Lúa", "phase": "bon_phan", "summary": "ngâm với nước trong 1-2 ngày, hoà loãng tưới cho mạ hoặc trộn lân với tro mục rồi rắc đều."},
+        # Clean missing-phase step (matching real step:blk:61:001:2) -> MUST be kept under its forced phase label
+        {"fact_id": "step:61:land", "fact_type": "BuocCanhTac", "subject_key": "caytrong:lua", "subject_name": "Lúa", "phase": "lam_dat", "summary": "Vụ Đông xuân: dọn sạch cỏ, trục đánh bùn và san bằng mặt ruộng bằng máy cày bánh lồng."},
+    ]
+    res = format_web_answer(
+        "cách canh tác lúa nếp phú tân",
+        "",
+        entities=ents,
+        facts=facts,
+        relationships=rels,
+    )
+    fb_specs = [sp for sp in res["key_specs"] if sp["subject"] == "Lúa (hướng dẫn chung loài gốc)"]
+    assert not any("trộn lân" in sp["value"] for sp in fb_specs)
+    assert not any(sp["label"] == "Bón phân" for sp in fb_specs)
+    assert any(sp["label"] == "Làm đất" and "trục đánh bùn" in sp["value"] for sp in fb_specs)

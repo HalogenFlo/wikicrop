@@ -923,7 +923,7 @@ def test_v6518_global_analytics_t34_t16_t36() -> None:
                     "fact_type": "HuongDanDacTri",
                     "subject_key": "caytrong:xoai",
                     "subject_name": "Xoài",
-                    "materials": ["Daconil", "Benomyl"],
+                    "materials": ["Antracol", "Benomyl"],
                     "target_pests": ["Bệnh thán thư"],
                     "regulatory_status": "banned_or_withdrawn_vn",
                     "banned_materials": ["Benomyl"],
@@ -967,10 +967,10 @@ def test_v6518_global_analytics_t34_t16_t36() -> None:
     res_t36 = execute_global_analytics_local(idx, intent_t36, "những hoạt chất BVTV nào được sử dụng nhiều nhất", limit=10)
     assert res_t36 is not None
     spec_by_mat = {sp["subject"]: sp["value"] for sp in res_t36["key_specs"]}
-    daconil_val = next(v for k, v in spec_by_mat.items() if "Daconil" in k)
+    antracol_val = next(v for k, v in spec_by_mat.items() if "Antracol" in k)
     anvil_val = next(v for k, v in spec_by_mat.items() if "Anvil" in k)
     fip_val = next(v for k, v in spec_by_mat.items() if "Fipronil" in k)
-    assert "Cảnh báo" not in daconil_val
+    assert "Cảnh báo" not in antracol_val
     assert "Cảnh báo" not in anvil_val
     assert "Fipronil" in fip_val and "Cảnh báo" in fip_val
 

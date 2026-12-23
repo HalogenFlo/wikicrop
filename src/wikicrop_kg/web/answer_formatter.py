@@ -131,6 +131,10 @@ _RAW_INFOBOX_META_RE = re.compile(
     r"^(?:TenGiong|TenCayTrong|TenLoai|CacLoai|XuatXu|NguonGoc|TacGia|Ho|Bo|Chi|STT|MaGiong)\s*:",
     re.IGNORECASE,
 )
+_RENDERED_INFOBOX_SENT_RE = re.compile(
+    r"^Cây\s+trồng\s+[^;]{1,80};\s*(?:Giới|Bộ|Họ|Chi|Loài|Giống)\s+",
+    re.IGNORECASE,
+)
 _RAW_INFOBOX_TAIL_RE = re.compile(
     r"\s*(?:TenGiong|TenCayTrong|TenLoai|CacLoai|XuatXu|NguonGoc|TacGia)\s*:\s*[^.;|]{1,60}\.?\s*$",
     re.IGNORECASE,
@@ -375,7 +379,7 @@ def _ensure_period(text: str) -> str:
     s = re.sub(r"\s+", " ", (text or "")).strip()
     if not s:
         return ""
-    if s[-1] not in ".!?":
+    if s[-1] not in ".!?]":
         return f"{s}."
     return s
 
@@ -388,7 +392,7 @@ def _clean_prose_sentence(text: str) -> str:
     if _URL_OR_HEADING_RE.search(s):
         return ""
     s = re.sub(r"^[\*\+\-•]+\s+", "", s).strip()
-    if _RAW_INFOBOX_META_RE.match(s):
+    if _RAW_INFOBOX_META_RE.match(s) or _RENDERED_INFOBOX_SENT_RE.match(s):
         return ""
     s = _RAW_INFOBOX_TAIL_RE.sub("", s).strip()
     if _ORPHAN_DISEASE_SENT_RE.match(s):
@@ -1515,16 +1519,38 @@ def _collect_key_specs(
         if not f.get("source_quarantined")
     )
 
-    has_var_bct = bool(variety_surfaces) and any(
-        str(f.get("fact_type") or "") == "BuocCanhTac"
-        and any(
-            re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", norm_vi_key(str(f.get("subject_name") or "")))
-            or _compact_alnum_vi(vs) == _compact_alnum_vi(str(f.get("subject_name") or ""))
-            for vs in variety_surfaces
-        )
-        for f in facts
-        if not f.get("source_quarantined")
+    var_bct_facts = (
+        [
+            f for f in facts
+            if not f.get("source_quarantined")
+            and str(f.get("fact_type") or "") == "BuocCanhTac"
+            and any(
+                re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", norm_vi_key(str(f.get("subject_name") or "")))
+                or _compact_alnum_vi(vs) == _compact_alnum_vi(str(f.get("subject_name") or ""))
+                for vs in variety_surfaces
+            )
+        ]
+        if variety_surfaces
+        else []
     )
+    var_bct_count = len(var_bct_facts)
+    has_var_bct = var_bct_count > 0
+    var_bct_phases = {
+        str(f.get("phase") or "").strip().lower()
+        for f in var_bct_facts
+        if str(f.get("phase") or "").strip()
+    }
+    allow_partial_parent_bct = bool(
+        variety_surfaces
+        and 0 < var_bct_count < 3
+        and prioritize_soil_cultivation
+        and not w_phases
+    )
+    parent_fallback_bct_phases_added: set[str] = set()
+    parent_fallback_spec_keys: set[tuple[str, str]] = set()
+    _PARTIAL_PARENT_ALLOWED_PHASES = {
+        "thoi_vu", "lam_dat", "chon_giong", "tuoi_tieu", "thu_hoach", "cham_soc",
+    }
     has_var_dt = bool(variety_surfaces) and any(
         str(f.get("fact_type") or "") == "HuongDanDacTri"
         and any(
@@ -1542,6 +1568,7 @@ def _collect_key_specs(
         subj = str(f.get("subject_name") or "").strip()
         subj_key = str(f.get("subject_key") or "")
         is_parent_fallback_fact = False
+        forced_phase = ""
         is_parent_crop_row = bool(parent_crop_noise and norm_vi_key(subj) in parent_crop_noise)
         if is_parent_crop_row:
             ftype_chk = str(f.get("fact_type") or "")
@@ -1554,7 +1581,32 @@ def _collect_key_specs(
                 or (ftype_chk == "HuongDanDacTri" and not has_var_dt)
                 or (is_pest_obs and not has_focused_variety_facts)
             )
-            if (allow_parent_fallback or missing_this_facet) and (ftype_chk in {"BuocCanhTac", "HuongDanDacTri"} or is_pest_obs):
+            partial_phase_allowed = False
+            if ftype_chk == "BuocCanhTac" and allow_partial_parent_bct and len(parent_fallback_bct_phases_added) < 4:
+                fb_summ = str(f.get("summary") or "").strip()
+                fb_phase_raw = str(f.get("phase") or "").strip().lower()
+                fb_inferred = ({fb_phase_raw} if fb_phase_raw else set()) | _detect_phase_intents(fb_summ)
+                fb_cand_phase = fb_phase_raw if fb_phase_raw in _PARTIAL_PARENT_ALLOWED_PHASES else ""
+                if not fb_cand_phase:
+                    for cp in ("thoi_vu", "lam_dat", "chon_giong", "tuoi_tieu", "thu_hoach", "cham_soc"):
+                        if cp in fb_inferred:
+                            fb_cand_phase = cp
+                            break
+                if (
+                    fb_summ
+                    and not _PLACEHOLDER_VAL_RE.match(fb_summ)
+                    and len(fb_summ) >= 20
+                    and fb_cand_phase
+                    and not (fb_inferred & var_bct_phases)
+                    and fb_cand_phase not in parent_fallback_bct_phases_added
+                ):
+                    parent_fallback_bct_phases_added.add(fb_cand_phase)
+                    partial_phase_allowed = True
+                    forced_phase = fb_cand_phase
+            if (
+                ((allow_parent_fallback or missing_this_facet) and (ftype_chk in {"BuocCanhTac", "HuongDanDacTri"} or is_pest_obs))
+                or partial_phase_allowed
+            ):
                 is_parent_fallback_fact = True
                 subj = f"{subj} (hướng dẫn chung loài gốc)"
             elif _is_parent_noise_line(subj, variety_surfaces, parent_crop_noise):
@@ -1635,7 +1687,9 @@ def _collect_key_specs(
             if warn_bct:
                 val = f"{val} — {warn_bct}"
             chosen_phase = ""
-            if step_phase and (not w_phases or step_phase in w_phases):
+            if forced_phase:
+                chosen_phase = forced_phase
+            elif step_phase and (not w_phases or step_phase in w_phases):
                 chosen_phase = step_phase
             elif w_phases and (inferred_phases & w_phases):
                 chosen_phase = min(inferred_phases & w_phases)
@@ -1644,7 +1698,10 @@ def _collect_key_specs(
             elif inferred_phases:
                 chosen_phase = min(inferred_phases)
             label = _PHASE_LABELS_VI.get(chosen_phase, "Kỹ thuật canh tác")
-            _add_spec(subj or "Canh tác", label, val, kind="BuocCanhTac")
+            subj_out = subj or "Canh tác"
+            if is_parent_fallback_fact:
+                parent_fallback_spec_keys.add((subj_out, label))
+            _add_spec(subj_out, label, val, kind="BuocCanhTac")
 
     for tp in table_points:
         cells = [c.strip() for c in tp.split(" — ") if ":" in c]
@@ -1704,11 +1761,13 @@ def _collect_key_specs(
         ordered_keys = grouped_keys
     elif prioritize_soil_cultivation and len(merged_order) > 1:
         def _spec_prio(pair: tuple[str, str], idx_o: int) -> tuple[int, int]:
+            if pair in parent_fallback_spec_keys or pair[0].endswith("(hướng dẫn chung loài gốc)"):
+                return (2, idx_o)
             lbl_n = norm_vi_key(pair[1])
             if spec_kind.get(pair) == "BuocCanhTac" or _SOIL_ENV_DENSITY_SPEC_RE.search(lbl_n):
                 return (0, idx_o)
             if _MORPHOLOGY_SPEC_RE.search(lbl_n):
-                return (2, idx_o)
+                return (3, idx_o)
             return (1, idx_o)
 
         ordered_keys = [
@@ -2375,7 +2434,12 @@ def _build_direct_graph_answers(
             if not mn:
                 continue
             linked_materials.add(norm_vi_key(mn))
-            bucket = by_mat.setdefault(mn, {"products": [], "pests": [], "crops": [], "guides": []})
+            bucket = by_mat.setdefault(mn, {"active_ingredients": [], "products": [], "pests": [], "crops": [], "guides": []})
+            for ai in row.get("active_ingredients") or []:
+                ais = str(ai).strip()
+                if ais and ais not in bucket["active_ingredients"]:
+                    bucket["active_ingredients"].append(ais)
+                    linked_materials.add(norm_vi_key(ais))
             for p in row.get("linked_products") or []:
                 ps = str(p).strip()
                 if ps and ps not in bucket["products"]:
@@ -2393,6 +2457,8 @@ def _build_direct_graph_answers(
 
         for mname, info in by_mat.items():
             mn_norm = norm_vi_key(mname)
+            dedup_ais = [a for a in info["active_ingredients"] if norm_vi_key(a) != mn_norm]
+            ai_txt = ", ".join(dedup_ais)
             dedup_prods = [p for p in info["products"] if norm_vi_key(p) != mn_norm]
             prods_txt = ", ".join(dedup_prods)
             pests_txt = ", ".join(info["pests"])
@@ -2444,12 +2510,16 @@ def _build_direct_graph_answers(
                         f"Trong WikiCrop chưa ghi nhận hướng dẫn trực tiếp dùng {mname} {target_desc}."
                     )
             parts_sent = [f"Hoạt chất / vật tư {mname}"]
+            if ai_txt:
+                parts_sent.append(f"chứa hoạt chất {ai_txt}")
             if prods_txt:
                 parts_sent.append(f"có trong các sản phẩm {prods_txt}")
             if pests_txt:
                 crop_note = f" (ghi nhận trên {crops_txt})" if crops_txt else ""
                 parts_sent.append(f"được dùng để phòng trừ: {pests_txt}{crop_note}")
-            lead_sentences.append(", ".join(parts_sent) + ".")
+            lead_sentences.append(", ".join(parts_sent).rstrip(".") + ".")
+            if ai_txt:
+                lead_specs.append({"subject": mname, "label": "Hoạt chất", "value": ai_txt})
             if prods_txt:
                 lead_specs.append({"subject": mname, "label": "Sản phẩm chứa hoạt chất", "value": prods_txt})
             var_surfs_chk = scope.get("variety_surfaces") or set()
@@ -4064,9 +4134,20 @@ def format_web_answer(
                 if lbl_fb and val_fb:
                     snippets_fb.append(f"{lbl_fb.lower()} {val_fb}")
             if snippets_fb:
-                selected_prose.append(
-                    f"Về kỹ thuật canh tác và sâu bệnh, WikiCrop chưa ghi nhận quy trình riêng cho {var_lbl}; theo hướng dẫn chung trên loài gốc {base_crop_lbl}: {'; '.join(snippets_fb)}."
+                has_own_var_bct = any(
+                    str(f.get("fact_type") or "") == "BuocCanhTac"
+                    and not f.get("source_quarantined")
+                    and _subject_matches_target(str(f.get("subject_name") or ""), "", target_subjects[0])
+                    for f in f_list
                 )
+                if has_own_var_bct:
+                    selected_prose.append(
+                        f"Đối với các khâu khác chưa có ghi nhận riêng cho {var_lbl}, tham khảo hướng dẫn chung trên loài gốc {base_crop_lbl}: {'; '.join(snippets_fb)}."
+                    )
+                else:
+                    selected_prose.append(
+                        f"Về kỹ thuật canh tác và sâu bệnh, WikiCrop chưa ghi nhận quy trình riêng cho {var_lbl}; theo hướng dẫn chung trên loài gốc {base_crop_lbl}: {'; '.join(snippets_fb)}."
+                    )
 
     q_mentions_banned = bool(detect_banned_bvtv_materials(summary=query or ""))
     rendered_check_low = (

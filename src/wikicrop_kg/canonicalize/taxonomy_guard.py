@@ -174,6 +174,177 @@ _CONSERVED_FAMILY_MAP: dict[str, str] = {
 }
 
 
+_CONSERVED_SUBFAMILY_MAP: dict[str, str] = {
+    "papilionoideae": "Faboideae",
+}
+
+_INFRASPECIFIC_RANK_RE = re.compile(r"\b(?:subsp|ssp|var|f)\.\s+[a-z]", re.IGNORECASE)
+_MISSING_ABBREV_SPACE_RE = re.compile(r"\b([A-Z]\.)([a-z]{2,})")
+_HYBRID_SIGN_SPACING_RE = re.compile(r"^\s*[×]\s*([A-Z])")
+_HYBRID_BINOMIAL_SPACING_RE = re.compile(r"^([A-Z][a-z]+)\s+[×x]\s*([a-z][a-z-]+)")
+_HYBRID_NO_SPACE_RIGHT_RE = re.compile(r"\s*×\s*")
+_TAXON_SPELLING_FIXES: dict[str, str] = {
+    "erianthus maxinus": "Erianthus maximus",
+    "s. juzwpczukii": "Solanum juzepczukii",
+    "s.juzwpczukii": "Solanum juzepczukii",
+    "solanum juzwpczukii": "Solanum juzepczukii",
+    "s. sinnense": "Saccharum sinense",
+    "saccharum sinnense": "Saccharum sinense",
+}
+_TAXON_EPITHET_GENUS_FALLBACK: dict[str, str] = {
+    "ajanhuiri": "Solanum",
+    "chaucha": "Solanum",
+    "curtilobum": "Solanum",
+    "goniocalyx": "Solanum",
+    "juzepczukii": "Solanum",
+    "juzwpczukii": "Solanum",
+    "phureja": "Solanum",
+    "stenotomum": "Solanum",
+    "officinarum": "Saccharum",
+    "barberi": "Saccharum",
+    "spontaneum": "Saccharum",
+    "sinense": "Saccharum",
+    "sinnense": "Saccharum",
+    "bicolor": "Sorghum",
+    "mays": "Zea",
+    "vulgaris": "Phaseolus",
+    "capsularis": "Corchorus",
+    "aquatica": "Mentha",
+    "spicata": "Mentha",
+    "tataricum": "Fagopyrum",
+    "boeoticum": "Triticum",
+    "compactum": "Triticum",
+    "durum": "Triticum",
+    "monococcum": "Triticum",
+    "spelta": "Triticum",
+    "turanicum": "Triticum",
+    "turgidum": "Triticum",
+    "urartu": "Triticum",
+    "ervoides": "Lens",
+    "lamottei": "Lens",
+    "nigricans": "Lens",
+    "odemensis": "Lens",
+    "tomentosus": "Lens",
+    "angularis": "Vigna",
+    "mungo": "Vigna",
+    "radiata": "Vigna",
+    "umbellata": "Vigna",
+    "duranensis": "Arachis",
+    "ipaensis": "Arachis",
+    "monticola": "Arachis",
+    "napus": "Brassica",
+    "rapa": "Brassica",
+}
+_TAXON_INITIAL_GENUS_FALLBACK: dict[str, str] = {
+    "Z": "Zea",
+    "T": "Triticum",
+    "L": "Lens",
+    "B": "Brassica",
+    "V": "Vigna",
+    "A": "Arachis",
+    "C": "Corchorus",
+    "M": "Mentha",
+    "P": "Phaseolus",
+    "F": "Fagopyrum",
+}
+_AUTHOR_TRAILING_RE = re.compile(
+    r"^(?P<core>(?:×\s+)?[A-Z][a-z]+(?:\s+×\s+[a-z][a-z-]+|\s+[a-zA-Z][a-z-]+)(?:\s+(?:subsp\.|ssp\.|var\.|f\.)\s+[a-z][a-z-]+)?)"
+    r"\s+(?:\([A-Z][A-Za-z.&,\s-]*\)(?:\s+[A-Za-z][A-Za-z.&,\s-]*)?|[A-Z][A-Za-z.&,\s-]*\.?|[A-Z][a-z]+(?:\s+(?:&|et|ex)\s+[A-Z][A-Za-z.\s-]*)*)$"
+)
+_SINGLE_HYBRID_AUTHOR_RE = re.compile(r"^(×\s+[A-Z][a-z]+)\s+[A-Z][A-Za-z.&,\s-]*$")
+_TAXON_SP_SUFFIX_RE = re.compile(r"\s+\bsp\.?$", re.IGNORECASE)
+
+
+def normalize_hybrid_spacing(raw_name: str) -> str:
+    """Normalize multiplication-sign spacing for botanical hybrid names (e.g. 'Citrus × sinensis')."""
+    s = re.sub(r"\s+", " ", (raw_name or "").strip())
+    if not s:
+        return ""
+    s = _HYBRID_SIGN_SPACING_RE.sub(r"× \1", s)
+    if "×" in s:
+        s = _HYBRID_NO_SPACE_RIGHT_RE.sub(" × ", s)
+        s = re.sub(r"\s+", " ", s).strip()
+    m = _HYBRID_BINOMIAL_SPACING_RE.match(s)
+    if m and "×" in s:
+        rest = s[m.end() :]
+        s = f"{m.group(1)} × {m.group(2).lower()}{rest}"
+    return s
+
+
+def is_infraspecific_taxon(raw_name: str) -> bool:
+    """Return True when a scientific name represents a subsp., ssp., var., or f. rank."""
+    return bool(_INFRASPECIFIC_RANK_RE.search(raw_name or ""))
+
+
+def strip_taxon_author(raw_name: str) -> str:
+    """Strip trailing botanical author citations (e.g. 'L.', '(L.) Merr.', 'Roxb.', 'Brandes & Jeswiet')."""
+    s = normalize_hybrid_spacing(raw_name)
+    if not s or "'" in s or "(ABB)" in s:
+        return s
+    s = _TAXON_SP_SUFFIX_RE.sub("", s).strip()
+    m_h = _SINGLE_HYBRID_AUTHOR_RE.match(s)
+    if m_h:
+        return m_h.group(1)
+    m = _AUTHOR_TRAILING_RE.match(s)
+    if m:
+        core = m.group("core").strip()
+        # Normalize capitalized species epithet like 'Zea Mays' -> 'Zea mays'
+        core = re.sub(
+            r"^((?:×\s+)?[A-Z][a-z]+(?:\s+×)?\s+)([A-Z][a-z-]+)",
+            lambda mm: mm.group(1) + mm.group(2).lower(),
+            core,
+        )
+        return re.sub(r"\bssp\.\s+", "subsp. ", core)
+    return re.sub(r"\bssp\.\s+", "subsp. ", s)
+
+
+def normalize_taxon_abbreviation(
+    raw_name: str,
+    known_genera: set[str] | list[str] = (),
+    epithet_to_genus: dict[str, str] | None = None,
+) -> str:
+    """Expand abbreviated botanical genus prefixes using graph genera and epithet disambiguation."""
+    s = strip_taxon_author(raw_name)
+    if not s:
+        return ""
+    s = _MISSING_ABBREV_SPACE_RE.sub(r"\1 \2", s)
+    low = s.lower()
+    if low in _TAXON_SPELLING_FIXES:
+        return _TAXON_SPELLING_FIXES[low]
+    if low == "o. indica":
+        return "Oryza sativa subsp. indica"
+    if low == "o. japonica":
+        return "Oryza sativa subsp. japonica"
+    m_ah = re.match(r"^A\.\s*h\.\s+([a-z][a-z-]+)$", s)
+    if m_ah:
+        return f"Arachis hypogaea subsp. {m_ah.group(1).lower()}"
+    m_ab = re.match(r"^([A-Z])\.\s+([a-z][a-z-]+)(.*)$", s)
+    if m_ab:
+        init, epithet, tail = m_ab.group(1), m_ab.group(2).lower(), m_ab.group(3)
+        genus = ""
+        if epithet_to_genus and epithet in epithet_to_genus:
+            cand = epithet_to_genus[epithet]
+            if cand.startswith(init):
+                genus = cand
+        if not genus and init == "S":
+            genus = _TAXON_EPITHET_GENUS_FALLBACK.get(epithet, "")
+        if not genus and known_genera:
+            cands = sorted({g for g in known_genera if g and g[0].upper() == init and len(g) >= 3})
+            if len(cands) == 1:
+                genus = cands[0]
+        if not genus:
+            ep_fb = _TAXON_EPITHET_GENUS_FALLBACK.get(epithet, "")
+            if ep_fb and ep_fb.startswith(init):
+                genus = ep_fb
+        if not genus:
+            genus = _TAXON_INITIAL_GENUS_FALLBACK.get(init, "")
+        if genus:
+            tail = re.sub(r"\bssp\.\s+", "subsp. ", tail)
+            expanded = f"{genus} {epithet}{tail}".strip()
+            return _TAXON_SPELLING_FIXES.get(expanded.lower(), expanded)
+    return _TAXON_SPELLING_FIXES.get(s.lower(), s)
+
+
 def normalize_taxon_rank_and_name(
     rank: str,
     raw_name: str,
@@ -181,7 +352,7 @@ def normalize_taxon_rank_and_name(
     default_genus: str = "",
 ) -> tuple[str, str] | None:
     """Chuẩn hóa cặp (rank, name) cho PhanLoaiSinhHoc theo ICNafp, lọc clade và ép hậu tố bậc."""
-    clean = re.sub(r"\s+", " ", (raw_name or "").strip())
+    clean = strip_taxon_author(raw_name)
     if not clean or _NON_ASCII_RE.search(clean.replace("×", " ")):
         return None
     low = clean.lower().strip(".,;:")
@@ -192,6 +363,8 @@ def normalize_taxon_rank_and_name(
         return None
     if low in _CONSERVED_FAMILY_MAP:
         return ("Ho", _CONSERVED_FAMILY_MAP[low])
+    if low in _CONSERVED_SUBFAMILY_MAP:
+        return ("PhanHo", _CONSERVED_SUBFAMILY_MAP[low])
 
     rk = (rank or "").strip().lower()
     if low.endswith("ales") and len(clean.split()) == 1:
@@ -201,6 +374,10 @@ def normalize_taxon_rank_and_name(
     if low.endswith("eae") and len(clean.split()) == 1:
         # Hậu tố -eae không thuộc conserved family thường là tông/bộ lạc (vd Andropogoneae), không ép làm Bo/Chi/Ho
         return None
+
+    if is_infraspecific_taxon(clean) and rk in {"loai", "species", "duoi_loai", "duoiloi", "subspecies", "variety"}:
+        expanded = normalize_taxon_abbreviation(clean, known_genera={default_genus} if default_genus else ())
+        return ("DuoiLoai", expanded)
 
     norm_bin = _normalize_binomial(clean, default_genus=default_genus)
     if rk in {"loai", "species"}:

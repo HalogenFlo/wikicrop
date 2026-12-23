@@ -1366,10 +1366,10 @@ def create_app(
                         sum(1 for sf in safe_facts if str(sf.get("subject_key") or "") == vk) == 0
                         or (
                             wants_cult_fb
-                            and not any(
-                                str(sf.get("subject_key") or "") == vk and str(sf.get("fact_type") or "") == "BuocCanhTac"
-                                for sf in safe_facts
-                            )
+                            and sum(
+                                1 for sf in safe_facts
+                                if str(sf.get("subject_key") or "") == vk and str(sf.get("fact_type") or "") == "BuocCanhTac"
+                            ) < 3
                         )
                         or (
                             wants_pest_fb
@@ -2198,11 +2198,22 @@ def create_app(
                         f"Theo kiểm tra danh mục thuốc BVTV cấm/rút khỏi lưu hành trong WikiCrop, "
                         f"{', '.join(mat_names_disp)} không nằm trong danh sách hoạt chất bị cấm tại Việt Nam."
                     )
+        _asks_active_composition = any(
+            kw in qn
+            for kw in (
+                "chứa hoạt chất",
+                "hoạt chất gì",
+                "hoạt chất nào",
+                "thành phần hoạt chất",
+                "gồm hoạt chất",
+                "thuộc nhóm hoạt chất",
+            )
+        )
         banned_legal_q = bool(
             query_banned
             and (
-                (not plant_keys and not focus_pest_keys)
-                or _BVTV_LEGALITY_Q_RE.search(qn)
+                _BVTV_LEGALITY_Q_RE.search(qn)
+                or (not plant_keys and not focus_pest_keys and not _asks_active_composition)
             )
         )
         direct_banned_facts: list[dict[str, Any]] = []
@@ -2486,9 +2497,10 @@ def create_app(
         # Strip inline [Cảnh báo pháp lý: ...] (kể cả ngoặc chưa đóng do cắt cụt) so it appears ONCE cleanly
         cleaned_det_summary: list[str] = []
         for s_item in det_summary:
-            s_clean = re.sub(r"\s*(?:—\s*)?\[Cảnh báo pháp lý:[^\]]*(?:\]|$)\s*", " ", str(s_item or "")).strip()
+            s_clean = re.sub(r"\s*(?:—\s*)?\[Cảnh báo pháp lý:[^\]]*(?:\]\.?|$)\s*", " ", str(s_item or "")).strip()
             s_clean = re.sub(r"\s+([;,.)\]])", r"\1", s_clean)
             s_clean = re.sub(r"—\s*([;.)\]])", r"\1", s_clean)
+            s_clean = re.sub(r"(?<!\.)\.\.(?!\.)", ".", s_clean)
             s_clean = re.sub(r"\s{2,}", " ", s_clean).strip()
             if s_clean:
                 cleaned_det_summary.append(s_clean)

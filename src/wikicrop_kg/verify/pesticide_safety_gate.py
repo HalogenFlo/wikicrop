@@ -198,7 +198,7 @@ BANNED_OR_WITHDRAWN_VN_BVTV: dict[str, str] = {
     "carban": "Carbendazim (Carban)",
     "derosal": "Carbendazim (Derosal)",
     "vicarben": "Carbendazim (Vicarben)",
-    "viben": "Carbendazim (Viben)",
+    "viben": "Benomyl (Viben)",
     "appencarb": "Carbendazim (Appencarb)",
     "benomyl": "Benomyl",
     "benlat": "Benomyl (Benlat)",
@@ -237,23 +237,331 @@ BANNED_OR_WITHDRAWN_VN_BVTV: dict[str, str] = {
     "padan": "Cartap (Padan)",
     "pedan": "Cartap (Padan)",
     "badan": "Cartap (Padan)",
+    "bam 5h": "Cartap (Bam 5H)",
     "ganoi": "Cartap (Ganoi)",
+    "sugadan": "Carbofuran (Sugadan)",
+    "chlorothalonil": "Chlorothalonil",
+    "daconil": "Chlorothalonil (Daconil)",
+    "malathion": "Malathion",
+    "malation": "Malathion",
+    "thiophanate-methyl": "Thiophanate-methyl",
+    "thiophanate methyl": "Thiophanate-methyl",
+    "topsin m": "Thiophanate-methyl (Topsin M)",
+    "topxin m": "Thiophanate-methyl (Topxin M)",
+    "carbosulfan": "Carbosulfan",
+    "marshal": "Carbosulfan (Marshal)",
+    "dimethoate": "Dimethoate",
+    "bian 40ec": "Dimethoate (Bian 40EC)",
+    "bian 50ec": "Dimethoate (Bian 50EC)",
+    "dimenat": "Dimethoate (Dimenat)",
 }
 
 _BANNED_KEY_REGEXES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (
         label,
         re.compile(
-            r"(?<![a-z0-9])" + re.escape(k).replace(r"\ ", r"[\s\-]*") + r"(?![a-z0-9])"
+            r"(?<![a-z0-9])" + re.escape(k).replace(r"\ ", r"[\s\-]*").replace(r"\-", r"[\s\-]*") + r"(?![a-z0-9])"
             if len(k) <= 5
             else r"(?:(?<![a-z0-9])|(?<=phun)|(?<=dung)|(?<=tuoi)|(?<=rai))"
-            + re.escape(k).replace(r"\ ", r"[\s\-]*")
+            + re.escape(k).replace(r"\ ", r"[\s\-]*").replace(r"\-", r"[\s\-]*")
             + r"(?![a-z0-9])",
             re.IGNORECASE,
         ),
     )
     for k, label in BANNED_OR_WITHDRAWN_VN_BVTV.items()
 )
+
+# ---------------------------------------------------------------------------
+# Toxin / heavy-metal contaminant guard (accent-safe matching)
+# ---------------------------------------------------------------------------
+_CONTAMINANT_KEYS: frozenset[str] = frozenset({
+    "cadimi",
+    "cadmium",
+    "chì",
+    "lead",
+    "asen",
+    "arsenic",
+    "thủy ngân",
+    "mercury",
+    "aflatoxin",
+})
+_TOXIN_OR_CONTAMINANT_KEYS: frozenset[str] = _CONTAMINANT_KEYS | frozenset({
+    "ricin",
+    "solanin",
+    "solanine",
+    "axit cyanhydric",
+    "hcn",
+    "oxalat",
+})
+_CONTAMINANT_SLUG_KEYS: frozenset[str] = frozenset({
+    "cadimi",
+    "cadmium",
+    "lead",
+    "asen",
+    "arsenic",
+    "thuy ngan",
+    "mercury",
+    "aflatoxin",
+})
+_TOXIN_SLUG_KEYS: frozenset[str] = _CONTAMINANT_SLUG_KEYS | frozenset({
+    "ricin",
+    "solanin",
+    "solanine",
+    "axit cyanhydric",
+    "hcn",
+    "oxalat",
+})
+_CHI_KEY_SLUG_RE = re.compile(r"^chi(?:_[0-9a-f]{3,6})?$", re.IGNORECASE)
+_CHEM_KEY_PREFIXES = frozenset({"hoatchatduongchat", "act", "sanphamvattu", "prod"})
+
+
+def _compile_token_pattern(terms: frozenset[str]) -> re.Pattern[str]:
+    ordered = sorted(terms, key=len, reverse=True)
+    body = "|".join(re.escape(t).replace(r"\ ", r"[\s\-]+") for t in ordered)
+    return re.compile(rf"(?<!\w)(?:{body})(?!\w)", re.IGNORECASE)
+
+
+_CONTAMINANT_ACCENTED_RE = _compile_token_pattern(_CONTAMINANT_KEYS)
+_TOXIN_ACCENTED_RE = _compile_token_pattern(_TOXIN_OR_CONTAMINANT_KEYS)
+_CONTAMINANT_SLUG_RE = _compile_token_pattern(_CONTAMINANT_SLUG_KEYS)
+_TOXIN_SLUG_RE = _compile_token_pattern(_TOXIN_SLUG_KEYS)
+
+
+def _matches_toxin_or_contaminant(
+    name_or_key: str,
+    *,
+    accented_re: re.Pattern[str],
+    slug_re: re.Pattern[str],
+) -> bool:
+    raw = str(name_or_key or "").strip()
+    if not raw:
+        return False
+    if ":" in raw:
+        prefix, rest = raw.split(":", 1)
+        p_low = prefix.strip().lower()
+        rest_clean = rest.strip().lower()
+        if _CHI_KEY_SLUG_RE.fullmatch(rest_clean) and (not p_low or p_low in _CHEM_KEY_PREFIXES):
+            return True
+        rest_spaced = re.sub(r"[_\-]+", " ", rest_clean)
+        if accented_re.search(norm_vi_key(rest_spaced)):
+            return True
+        return bool(slug_re.search(rest_spaced))
+    return bool(accented_re.search(norm_vi_key(raw)))
+
+
+def is_contaminant(name_or_key: str) -> bool:
+    """Kiểm tra chất ô nhiễm / kim loại nặng (cadimi, chì, asen, thủy ngân, aflatoxin), giữ dấu tiếng Việt."""
+    return _matches_toxin_or_contaminant(
+        name_or_key,
+        accented_re=_CONTAMINANT_ACCENTED_RE,
+        slug_re=_CONTAMINANT_SLUG_RE,
+    )
+
+
+def is_toxin_or_contaminant(name_or_key: str) -> bool:
+    """Kiểm tra độc tố tự nhiên hoặc chất ô nhiễm (ricin, solanin, HCN, oxalat, kim loại nặng), tránh khớp nhầm 'chỉ tiêu'/'chiều'."""
+    return _matches_toxin_or_contaminant(
+        name_or_key,
+        accented_re=_TOXIN_ACCENTED_RE,
+        slug_re=_TOXIN_SLUG_RE,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Pesticide-class & pest-target-class compatibility guard
+# ---------------------------------------------------------------------------
+_FUNGICIDE_TERMS: frozenset[str] = frozenset({
+    "aliette", "fosetyl", "mataxyl", "metalaxyl", "carbendazim", "carbendazym",
+    "carbedazin", "carbenda", "vicarben", "ridomil", "rhidomil", "ridomin",
+    "antracol", "anvil", "tilt", "tillsuper", "amistar", "amistatop", "amistartop",
+    "score", "rovral", "daconil", "chlorothalonil", "benomyl", "benlat", "benlate",
+    "viben", "topsin", "topxin", "thiophanate", "mancozeb", "mancozed",
+    "zineb", "zinep", "zinhep", "boocdo", "validacin", "kasumin", "tricyclazole",
+    "beam", "fuan", "fujione", "propiconazole", "azoxystrobin", "difenoconazole",
+    "difenconazole", "hexaconazole", "copper", "goc dong", "dong oxyclorua",
+    "copper oxychloride", "bavistin", "captan", "maneb", "thiram", "curzate",
+    "cruzate", "newkasura", "kasugamycin", "validamycin", "iprodione", "propineb",
+    "tebuconazole", "triadimefon", "bayleton",
+})
+_INSECTICIDE_TERMS: frozenset[str] = frozenset({
+    "confidor", "imidacloprid", "pegasus", "pegaus", "pegrasus", "pegadsus",
+    "diafenthiuron", "sherpa", "shepar", "slrespa", "cypermethrin",
+    "lamda-cypermethrin", "lambda-cypermethrin", "wellof", "fipronil", "regent",
+    "actara", "thiamethoxam", "thiamethoxan", "virtako", "virtaco", "sumicidin",
+    "sumidicin", "symi sidin", "fenvalerate", "ofatox", "o fatox", "owfatox",
+    "selecron", "profenofos", "bassa", "basa", "fenobucarb", "padan", "pedan",
+    "badan", "bam 5h", "cartap", "fastac", "fastas", "fortac", "karate",
+    "lambda-cyhalothrin", "lamda-cyhalothrin", "trebon", "treebon", "etofenprox",
+    "abamectin", "emamectin", "spinetoram", "chlorantraniliprole", "dimethoate",
+    "bian", "dimenat", "carbosulfan", "marshal", "malathion", "malation",
+    "trichlorfon", "diptere", "dipterex", "clorophos", "carbofuran", "furadan",
+    "sugadan", "basudin", "diazinon", "supracide", "surpacide", "methidathion",
+    "polytrin", "polytin", "prevathon", "sumi alpha", "sumianpha", "bulldock",
+    "cyfluthrin", "alphan", "butyl", "buprofezin", "dinotefuran", "clothianidin",
+    "clothianidine", "monocrotophos", "carbaryl", "fenitrothion", "deltamethrin",
+    "decamethirin", "chlorpyrifos",
+})
+_HERBICIDE_TERMS: frozenset[str] = frozenset({
+    "gorop", "sofit", "pretilachlor", "paraquat", "gramoxone", "gramaxone",
+    "glyphosate", "2,4-d", "2 4-d", "butachlor", "pendimethalin", "atrazine",
+    "diuron", "ametryn", "mizin",
+})
+
+
+def _compile_pesticide_re(terms: frozenset[str]) -> re.Pattern[str]:
+    ordered = sorted(terms, key=len, reverse=True)
+    parts: list[str] = []
+    for t in ordered:
+        esc = re.escape(t).replace(r"\ ", r"[\s\-]*").replace(r"\-", r"[\s\-]*").replace(r"\,", r"[\s,]*")
+        parts.append(esc)
+    body = "|".join(parts)
+    # Allow formulation suffix attached directly to brand (e.g. daconil75wp, wellof3gr) without matching unrelated codes (beam2)
+    return re.compile(
+        rf"(?<![a-z0-9])(?:{body})(?:(?![a-z0-9])|(?=\d{{1,3}}(?:wp|wg|wdg|sc|sl|ec|ew|gr|g|br|sp|nd|btn|hp|df|fs|cs)(?![a-z0-9])))",
+        re.IGNORECASE,
+    )
+
+
+_FUNGICIDE_RE = _compile_pesticide_re(_FUNGICIDE_TERMS)
+_INSECTICIDE_RE = _compile_pesticide_re(_INSECTICIDE_TERMS)
+_HERBICIDE_RE = _compile_pesticide_re(_HERBICIDE_TERMS)
+
+
+def classify_pesticide_class(material_name_or_key: str) -> str:
+    """Phân loại thuốc/hoạt chất BVTV thành 'fungicide', 'insecticide', 'herbicide', hoặc '' (chưa rõ/đa nhóm)."""
+    raw = str(material_name_or_key or "").strip()
+    if not raw:
+        return ""
+    if ":" in raw:
+        raw = raw.split(":", 1)[1]
+    raw = raw.replace("_", " ")
+    norm = _norm_term(raw)
+    if not norm:
+        return ""
+    matched: list[str] = []
+    if _FUNGICIDE_RE.search(norm):
+        matched.append("fungicide")
+    if _INSECTICIDE_RE.search(norm):
+        matched.append("insecticide")
+    if _HERBICIDE_RE.search(norm):
+        matched.append("herbicide")
+    return matched[0] if len(matched) == 1 else ""
+
+
+_UMBRELLA_SAU_BENH_SET = frozenset({
+    "sau benh",
+    "sau benh hai",
+    "sau benh gay hai",
+})
+_PEST_DISEASE_MULTI_ACCENTED_RE = re.compile(
+    r"(?<!\w)(?:mốc\s*sương|đạo\s*ôn|khô\s*vằn|thán\s*thư|gỉ\s*sắt|phấn\s*trắng|sương\s*mai|"
+    r"héo\s*xanh|lở\s*cổ\s*rễ|cháy\s*lá|cháy\s*bìa\s*lá|đốm\s*lá|đốm\s*nâu|đốm\s*đen|đốm\s*vằn|"
+    r"bạc\s*lá|xoăn\s*lùn|xoăn\s*lá|vàng\s*lùn|lùn\s*xoắn\s*lá|bồ\s*hóng|bồ\s*hống|xì\s*mủ|"
+    r"chết\s*ẻo|chết\s*cây\s*con|khô\s*hoa|khô\s*đọt|vi\s*khuẩn|vi\s*rút|bệnh\s*khảm|bệnh\s*loét|"
+    r"bệnh\s*thối|phytophthora|phytopthora|fusarium|pythium|rhizoctonia|rizoctonia|colletotrichum|"
+    r"magnaporthe|oidium|botryodiplodia|phomopsis|rhizopus|ustilaginoidea|oomycete)(?!\w)",
+    re.IGNORECASE,
+)
+_PEST_DISEASE_MULTI_ASCII_RE = re.compile(
+    r"(?<!\w)(?:moc\s*suong|dao\s*on|kho\s*van|than\s*thu|gi\s*sat|phan\s*trang|suong\s*mai|"
+    r"heo\s*xanh|lo\s*co\s*re|chay\s*la|chay\s*bia\s*la|dom\s*la|dom\s*nau|dom\s*den|dom\s*van|"
+    r"bac\s*la|xoan\s*lun|xoan\s*la|vang\s*lun|lun\s*xoan\s*la|bo\s*hong|xi\s*mu|"
+    r"chet\s*eo|chet\s*cay\s*con|kho\s*hoa|kho\s*dot|vi\s*khuan|vi\s*rut|benh\s*kham|benh\s*loet|"
+    r"benh\s*thoi|nam\s*benh|nam\s*moc|nam\s*co\s*hoi|phytophthora|phytopthora|fusarium|pythium|"
+    r"rhizoctonia|rizoctonia|colletotrichum|magnaporthe|oidium|botryodiplodia|phomopsis|rhizopus|"
+    r"ustilaginoidea|oomycete)(?!\w)",
+    re.IGNORECASE,
+)
+_PEST_INSECT_ACCENTED_RE = re.compile(
+    r"(?<!\w)(?:sâu|rầy|rệp|bọ|nhện|ruồi|kiến|đuông|mọt|muỗi|ốc|tuyến\s*trùng|nhộng|"
+    r"côn\s*trùng|sùng|châu\s*chấu|cào\s*cào|dế|thrips|aphid|scirtothrips|oryctes|"
+    r"xylotrupes|nipaecoccus|meloidogyne|agrotis|borer?)(?!\w)",
+    re.IGNORECASE,
+)
+_PEST_INSECT_ASCII_RE = re.compile(
+    r"(?<!\w)(?:sau|ray|rep|bo(?!\s+(?:hong|re|la|phan)\b)|nhen|ruoi|kien|duong|mot|muoi|oc|"
+    r"tuyen\s*trung|nhong|con\s*trung|sung|chau\s*chau|cao\s*cao|de(?:\s+(?:men|trui))?|"
+    r"thrips|aphid|scirtothrips|oryctes|xylotrupes|nipaecoccus|meloidogyne|agrotis|borer?)(?!\w)",
+    re.IGNORECASE,
+)
+_PEST_DISEASE_SINGLE_ACCENTED_RE = re.compile(
+    r"(?<!\w)(?:bệnh|nấm|thối|loét|khảm|virus|serch|sereh)(?!\w)",
+    re.IGNORECASE,
+)
+_PEST_DISEASE_SINGLE_ASCII_RE = re.compile(
+    r"(?<!\w)(?:benh|nam|thoi|loet|kham|virus|serch|sereh)(?!\w)",
+    re.IGNORECASE,
+)
+_PEST_WEED_ACCENTED_RE = re.compile(
+    r"(?<!\w)(?:cỏ\s*dại|lúa\s*cỏ|cỏ\s*(?:2|hai)\s*lá\s*mầm|cỏ)(?!\w)",
+    re.IGNORECASE,
+)
+_PEST_WEED_ASCII_RE = re.compile(
+    r"(?<!\w)(?:co\s*dai|lua\s*co|co\s*(?:2|hai)\s*la\s*mam|co(?!\s+(?:re|hoi|hai|cay)\b))(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def classify_pest_target_class(pest_name_or_key: str) -> str:
+    """Phân loại đối tượng dịch hại thành 'insect', 'disease', 'weed', hoặc '' (mơ hồ/bao trùm 'sâu bệnh')."""
+    raw = str(pest_name_or_key or "").strip()
+    if not raw:
+        return ""
+    if ":" in raw:
+        raw = raw.split(":", 1)[1]
+    raw = raw.replace("_", " ")
+    norm_ascii = _norm_term(raw)
+    if not norm_ascii or norm_ascii in _UMBRELLA_SAU_BENH_SET:
+        return ""
+    norm_acc = norm_vi_key(raw)
+    has_accents = any(ord(ch) > 127 for ch in norm_acc)
+
+    if has_accents:
+        # Check nematode first even if prefixed by "bệnh tuyến trùng"
+        if re.search(r"(?<!\w)tuyến\s*trùng(?!\w)", norm_acc):
+            return "insect"
+        if _PEST_DISEASE_MULTI_ACCENTED_RE.search(norm_acc):
+            return "disease"
+        if _PEST_INSECT_ACCENTED_RE.search(norm_acc):
+            return "insect"
+        if _PEST_DISEASE_SINGLE_ACCENTED_RE.search(norm_acc):
+            return "disease"
+        if _PEST_WEED_ACCENTED_RE.search(norm_acc):
+            return "weed"
+        return ""
+
+    if re.search(r"(?<!\w)tuyen\s*trung(?!\w)", norm_ascii):
+        return "insect"
+    if _PEST_DISEASE_MULTI_ASCII_RE.search(norm_ascii):
+        return "disease"
+    if _PEST_INSECT_ASCII_RE.search(norm_ascii):
+        return "insect"
+    if _PEST_DISEASE_SINGLE_ASCII_RE.search(norm_ascii):
+        return "disease"
+    if _PEST_WEED_ASCII_RE.search(norm_ascii):
+        return "weed"
+    return ""
+
+
+def is_pesticide_class_compatible(material_name_or_key: str, pest_name_or_key: str) -> bool:
+    """Chặn ghép chéo tích Đề-các giữa nhóm thuốc BVTV và đối tượng dịch hại không tương thích."""
+    mat_cls = classify_pesticide_class(material_name_or_key)
+    if not mat_cls:
+        return True
+    raw_pest = str(pest_name_or_key or "").strip()
+    if ":" in raw_pest:
+        raw_pest = raw_pest.split(":", 1)[1]
+    raw_pest = raw_pest.replace("_", " ")
+    if _norm_term(raw_pest) in _UMBRELLA_SAU_BENH_SET:
+        return mat_cls not in {"fungicide", "herbicide"}
+    pest_cls = classify_pest_target_class(pest_name_or_key)
+    if not pest_cls:
+        return True
+    if mat_cls == "fungicide" and pest_cls in {"insect", "weed"}:
+        return False
+    if mat_cls == "insecticide" and pest_cls in {"disease", "weed"}:
+        return False
+    return not (mat_cls == "herbicide" and pest_cls in {"insect", "disease"})
 
 
 def detect_banned_bvtv_materials(

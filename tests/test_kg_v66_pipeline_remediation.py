@@ -153,7 +153,9 @@ def test_v66_stage3_diacritic_collision_blocklist_chem_and_alias_hygiene() -> No
     assert can_merge_entities_v60({"sub_label": "CayTrong", "ten": "Tràm"}, {"sub_label": "CayTrong", "ten": "Trâm"}) is False
     assert can_merge_entities_v60({"sub_label": "SauBenh", "ten": "Bọ dưa"}, {"sub_label": "SauBenh", "ten": "Bọ dừa"}) is False
     assert can_merge_entities_v60({"sub_label": "SauBenh", "ten": "Bọ ve"}, {"sub_label": "SauBenh", "ten": "Bọ vẽ"}) is False
-    assert can_merge_entities_v60({"sub_label": "TinhTrang", "ten": "Hình dạng"}, {"sub_label": "TinhTrang", "ten": "Hình dáng"}) is False
+    assert can_merge_entities_v60({"sub_label": "TinhTrang", "ten": "Đặc điểm cành"}, {"sub_label": "TinhTrang", "ten": "Đặc điểm cánh"}) is False
+    # v6.7 lexical synonym merge: Hình dáng -> Hình dạng
+    assert can_merge_entities_v60({"sub_label": "TinhTrang", "ten": "Hình dạng"}, {"sub_label": "TinhTrang", "ten": "Hình dáng"}) is True
 
     # DO_NOT_MERGE_BLOCKLIST enforced
     assert can_merge_entities_v60(
@@ -585,7 +587,9 @@ def test_v662_api_fetches_direct_variety_steps_even_with_three_plus_obs() -> Non
     assert resp.status_code == 200
     data = resp.json()
     assert ["giongcay:lua_nep_phu_tan"] in fake_exp.fetched_keys
-    assert ["caytrong:lua"] not in fake_exp.fetched_keys
+    spec_blob = " ".join(f"{sp.get('subject', '')} {sp.get('value', '')}" for sp in (data.get("key_specs") or []))
+    assert "Bón phân chung cho lúa" not in spec_blob
+    assert "Bón phân chung cho lúa" not in " ".join(data.get("summary_paragraphs") or [])
     fids = {f["fact_id"] for f in data["facts"]}
     assert {"step:blk:275:000:0", "step:blk:275:000:1"} <= fids
     summary_txt = " ".join(data.get("summary_paragraphs") or [])

@@ -7,7 +7,14 @@ import re
 from typing import Any
 
 from wikicrop_kg.core.json_utils import norm_vi_key
-from wikicrop_kg.verify.pesticide_safety_gate import assess_pesticide_regulatory_status
+from wikicrop_kg.verify.pesticide_safety_gate import (
+    assess_pesticide_regulatory_status,
+    detect_banned_bvtv_materials,
+    format_banned_bvtv_warning,
+    is_contaminant,
+    is_pesticide_class_compatible,
+    is_toxin_or_contaminant,
+)
 
 
 def _infer_label_from_key(key: str, default: str = "CayTrong") -> str:
@@ -93,8 +100,18 @@ def _make_edge(
     prov: dict[str, Any],
     fact_id: str,
     provenance: str,
+    regulatory_status: str = "",
+    qualifier_text: str = "",
 ) -> dict[str, Any]:
-    return {
+    props: dict[str, Any] = {
+        "provenance": provenance,
+        "fact_id": fact_id,
+        "unit_id": prov["unit_id"],
+        "quote": prov["quote"],
+        "char_start": prov["char_start"],
+        "char_end": prov["char_end"],
+    }
+    edge: dict[str, Any] = {
         "rel_type": rel_type,
         "src_key": src_key,
         "dst_key": dst_key,
@@ -106,15 +123,28 @@ def _make_edge(
         "unit_id": prov["unit_id"],
         "fact_id": fact_id,
         "provenance": provenance,
-        "props": {
-            "provenance": provenance,
-            "fact_id": fact_id,
-            "unit_id": prov["unit_id"],
-            "quote": prov["quote"],
-            "char_start": prov["char_start"],
-            "char_end": prov["char_end"],
-        },
+        "props": props,
     }
+    if regulatory_status:
+        edge["regulatory_status"] = regulatory_status
+        props["regulatory_status"] = regulatory_status
+    if qualifier_text:
+        edge["qualifier_text"] = qualifier_text
+        props["qualifier_text"] = qualifier_text
+    return edge
+
+
+def _fact_unit_ids(fact: dict[str, Any]) -> set[str]:
+    uids: set[str] = set()
+    top_uid = str(fact.get("unit_id") or "").strip()
+    if top_uid:
+        uids.add(top_uid)
+    for ev in fact.get("evidence") or []:
+        if isinstance(ev, dict):
+            eu = str(ev.get("unit_id") or "").strip()
+            if eu:
+                uids.add(eu)
+    return uids
 
 
 def materialize_binary_edges_v60(
@@ -127,16 +157,20 @@ def materialize_binary_edges_v60(
     result: list[dict[str, Any]] = []
     seen: set[tuple[str, str, str]] = set()
 
-    # Build SauBenh surface lookup & canonical label map for safe re-anchoring / label sync
+    # Build SauBenh surface lookup, canonical label map, and display name map
     label_by_key: dict[str, str] = {}
+    name_by_key: dict[str, str] = {}
     pest_surfaces: list[tuple[str, str]] = []
     if entities:
         seen_ps: set[tuple[str, str]] = set()
         for ent in entities:
             ek = str(ent.get("entity_key") or "").strip()
             elbl = str(ent.get("sub_label") or ent.get("label") or "").strip()
+            eten = str(ent.get("ten") or "").strip()
             if ek and elbl:
                 label_by_key[ek] = elbl
+            if ek and eten:
+                name_by_key[ek] = eten
             if elbl != "SauBenh" or not ek:
                 continue
             for raw_nm in [ent.get("ten"), *list(ent.get("aliases") or []), *list(ent.get("cach_goi") or [])]:
@@ -145,6 +179,63 @@ def materialize_binary_edges_v60(
                     seen_ps.add((ek, nm_n))
                     pest_surfaces.append((ek, nm_n))
         pest_surfaces.sort(key=lambda x: len(x[1]), reverse=True)
+
+    def _edge_is_pesticide_compat(mat_key: str, pest_key: str) -> bool:
+        mat_name = name_by_key.get(mat_key) or ""
+        pest_name = name_by_key.get(pest_key) or ""
+        if mat_name and not is_pesticide_class_compatible(mat_name, pest_name or pest_key):
+            return False
+        if not is_pesticide_class_compatible(mat_key, pest_name or pest_key):
+            return False
+        return not (pest_name and not is_pesticide_class_compatible(mat_name or mat_key, pest_key))
+
+    def _annotate_banned_edge(rel_type: str, src_key: str, dst_key: str, existing_qualifier: str = "") -> tuple[str, str]:
+        if rel_type not in {"SU_DUNG_VAT_TU", "DAC_TRI_CHO"}:
+            return "", existing_qualifier
+        mat_key = dst_key if rel_type == "SU_DUNG_VAT_TU" else src_key
+        mat_candidates = [mat_key.split(":", 1)[-1].replace("_", " ")]
+        if name_by_key.get(mat_key):
+            mat_candidates.append(name_by_key[mat_key])
+        banned = detect_banned_bvtv_materials(mat_candidates)
+        if not banned:
+            return "", existing_qualifier
+        warning = format_banned_bvtv_warning({
+            "regulatory_status": "banned_or_withdrawn_vn",
+            "banned_materials": banned,
+        })
+        qual = existing_qualifier.strip()
+        if warning and warning not in qual:
+            qual = f"{qual} {warning}".strip() if qual else warning
+        return "banned_or_withdrawn_vn", qual
+
+    def _is_toxin_key_or_name(key: str) -> bool:
+        return is_toxin_or_contaminant(key) or is_toxin_or_contaminant(name_by_key.get(key, ""))
+
+    def _is_contaminant_key_or_name(key: str) -> bool:
+        return is_contaminant(key) or is_contaminant(name_by_key.get(key, ""))
+
+    # Collect (subject_key, unit_id, material_key) prohibitions so unconditional SU_DUNG_VAT_TU is suppressed
+    avoided_on_subject_unit: set[tuple[str, str, str]] = set()
+    for fact in facts:
+        if not isinstance(fact, dict):
+            continue
+        subj = str(fact.get("subject_key") or "").strip()
+        avoid_keys = [str(k).strip() for k in (fact.get("avoid_material_keys") or []) if k]
+        if not subj or not avoid_keys:
+            continue
+        for uid in _fact_unit_ids(fact):
+            for ak in avoid_keys:
+                avoided_on_subject_unit.add((subj, uid, ak))
+
+    # Track verified SanPhamVatTu -> HoatChatDuongChat mappings for HuongDanDacTri backfill
+    prod_to_actives: dict[str, list[str]] = {}
+
+    def _register_prod_active(prod_key: str, act_key: str) -> None:
+        if not prod_key or not act_key or _is_toxin_key_or_name(act_key):
+            return
+        cur = prod_to_actives.setdefault(prod_key, [])
+        if act_key not in cur:
+            cur.append(act_key)
 
     for edge in existing_edges:
         if not isinstance(edge, dict):
@@ -228,16 +319,41 @@ def materialize_binary_edges_v60(
             or (rtype == "CHUA_HOAT_CHAT" and src_lbl == "HoatChatDuongChat" and dst_lbl == "SanPhamVatTu")
         ):
             continue
+
+        # Domain safety guards: toxins, heavy-metal contaminants, pesticide-class mismatches, and avoided materials
+        if rtype == "CUNG_CAP_DUONG_CHAT" and _is_toxin_key_or_name(dst):
+            continue
+        if rtype == "CHUA_HOAT_CHAT" and src_lbl == "SanPhamVatTu" and _is_contaminant_key_or_name(dst):
+            continue
+        if rtype == "DAC_TRI_CHO" and not _edge_is_pesticide_compat(src, dst):
+            continue
+        edge_uid = str(edge.get("unit_id") or props.get("unit_id") or "").strip()
+        if rtype == "SU_DUNG_VAT_TU" and (src, edge_uid, dst) in avoided_on_subject_unit:
+            continue
+
         sig = (rtype, src, dst)
         if sig in seen:
             continue
         seen.add(sig)
+        if rtype == "CHUA_HOAT_CHAT" and src_lbl == "SanPhamVatTu" and dst_lbl == "HoatChatDuongChat":
+            _register_prod_active(src, dst)
         norm_edge = copy.deepcopy(edge)
         norm_edge["rel_type"] = rtype
         norm_edge["src_key"] = src
         norm_edge["dst_key"] = dst
         norm_edge["src_label"] = src_lbl
         norm_edge["dst_label"] = dst_lbl
+        existing_qual = str(norm_edge.get("qualifier_text") or props.get("qualifier_text") or "")
+        reg_status, qual_text = _annotate_banned_edge(rtype, src, dst, existing_qual)
+        if reg_status:
+            norm_edge["regulatory_status"] = reg_status
+            norm_props = norm_edge.setdefault("props", {})
+            if isinstance(norm_props, dict):
+                norm_props["regulatory_status"] = reg_status
+                if qual_text:
+                    norm_props["qualifier_text"] = qual_text
+            if qual_text:
+                norm_edge["qualifier_text"] = qual_text
         result.append(norm_edge)
 
     def _emit(
@@ -252,10 +368,19 @@ def materialize_binary_edges_v60(
     ) -> None:
         if not src_key or not dst_key or src_key == dst_key:
             return
+        if rel_type == "CUNG_CAP_DUONG_CHAT" and _is_toxin_key_or_name(dst_key):
+            return
+        if rel_type == "CHUA_HOAT_CHAT" and src_label == "SanPhamVatTu" and _is_contaminant_key_or_name(dst_key):
+            return
+        if rel_type == "DAC_TRI_CHO" and not _edge_is_pesticide_compat(src_key, dst_key):
+            return
+        if rel_type == "SU_DUNG_VAT_TU" and (src_key, prov["unit_id"], dst_key) in avoided_on_subject_unit:
+            return
         sig = (rel_type, src_key, dst_key)
         if sig in seen:
             return
         seen.add(sig)
+        reg_status, qual_text = _annotate_banned_edge(rel_type, src_key, dst_key)
         result.append(
             _make_edge(
                 rel_type=rel_type,
@@ -266,8 +391,45 @@ def materialize_binary_edges_v60(
                 prov=prov,
                 fact_id=fact_id,
                 provenance=provenance,
+                regulatory_status=reg_status,
+                qualifier_text=qual_text,
             )
         )
+
+    # Pre-scan unambiguous HuongDanDacTri (1 product x 1 active, non-disjunctive) to enrich prod_to_actives
+    disjunctive_re = re.compile(r"\b(?:hoặc|hay\s+là|hay|kết\s+hợp\s+với|luân\s+phiên)\b")
+    for fact in facts:
+        if not isinstance(fact, dict) or str(fact.get("fact_type") or "") != "HuongDanDacTri":
+            continue
+        prov = _extract_provenance(fact)
+        if prov is None:
+            continue
+        prods = [str(k) for k in (fact.get("product_keys") or []) if k]
+        acts = [str(k) for k in (fact.get("active_ingredient_keys") or []) if k]
+        q_low = (prov.get("quote") or "").lower()
+        if len(prods) == 1 and len(acts) == 1 and not disjunctive_re.search(q_low):
+            prod, act = prods[0], acts[0]
+            pr_lbl = label_by_key.get(prod, "SanPhamVatTu")
+            a_lbl = label_by_key.get(act, "HoatChatDuongChat")
+            if pr_lbl == "SanPhamVatTu" and a_lbl == "HoatChatDuongChat" and not _is_contaminant_key_or_name(act):
+                _register_prod_active(prod, act)
+
+    # Backfill active_ingredient_keys on HuongDanDacTri facts from verified CHUA_HOAT_CHAT edges (excluding toxins/contaminants)
+    for fact in facts:
+        if not isinstance(fact, dict) or str(fact.get("fact_type") or "") != "HuongDanDacTri":
+            continue
+        prods = [str(k) for k in (fact.get("product_keys") or []) if k]
+        acts = [str(k) for k in (fact.get("active_ingredient_keys") or []) if k]
+        if not prods:
+            continue
+        changed = False
+        for prod in prods:
+            for act_k in prod_to_actives.get(prod, ()):
+                if act_k not in acts and not _is_toxin_key_or_name(act_k):
+                    acts.append(act_k)
+                    changed = True
+        if changed:
+            fact["active_ingredient_keys"] = acts
 
     for fact in facts:
         if not isinstance(fact, dict):
@@ -299,7 +461,7 @@ def materialize_binary_edges_v60(
                     _emit("SU_DUNG_VAT_TU", subject_key, act, subject_label, a_lbl, prov, fact_id, "nary_projection_v60")
             # Only project CHUA_HOAT_CHAT when unambiguous (1 product x 1 active) AND NOT a disjunctive alternative ("hoặc", "hay", "luân phiên", "kết hợp với")
             q_low = (prov.get("quote") or "").lower()
-            is_disjunctive = bool(re.search(r"\b(?:hoặc|hay\s+là|hay|kết\s+hợp\s+với|luân\s+phiên)\b", q_low))
+            is_disjunctive = bool(disjunctive_re.search(q_low))
             single_pair = len(prods) == 1 and len(acts) == 1 and not is_disjunctive
             for prod in prods:
                 pr_lbl = label_by_key.get(prod, "SanPhamVatTu")

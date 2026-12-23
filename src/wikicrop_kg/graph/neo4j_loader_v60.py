@@ -360,10 +360,11 @@ def build_neo4j_load_plan_v60(
         if s_spec is None or d_spec is None:
             skipped_edges += 1
             continue
+        nested_props = rel.get("props") if isinstance(rel.get("props"), dict) else {}
         props = {
             k: v
-            for k, v in rel.items()
-            if k not in {"rel_type", "src_key", "dst_key", "src_label", "dst_label"} and v not in ("", None)
+            for k, v in {**nested_props, **rel}.items()
+            if k not in {"rel_type", "src_key", "dst_key", "src_label", "dst_label", "props"} and v not in ("", None)
         }
         _queue_edge(rtype, s_spec, sk, d_spec, dk, props)
         r_pid = _unit_page_id(str(rel.get("unit_id") or ""))
@@ -425,11 +426,16 @@ def build_neo4j_load_plan_v60(
                     _queue_edge("AP_DUNG_TAI", f_spec, fid, key_to_spec[lks], lks)
 
         _VALID_MATERIAL_SPECS = {"KhaiNiemMien:SanPhamVatTu", "KhaiNiemMien:HoatChatDuongChat"}
+        fact_reg_props = (
+            {"regulatory_status": str(row["regulatory_status"])}
+            if row.get("regulatory_status") not in ("", None)
+            else None
+        )
         if ftype == "BuocCanhTac":
             for mk in list(row.get("product_keys") or []) + list(row.get("active_ingredient_keys") or []):
                 mks = str(mk).strip()
                 if mks in key_to_spec and key_to_spec[mks][0] in _VALID_MATERIAL_SPECS:
-                    _queue_edge("SU_DUNG_VAT_TU", f_spec, fid, key_to_spec[mks], mks)
+                    _queue_edge("SU_DUNG_VAT_TU", f_spec, fid, key_to_spec[mks], mks, fact_reg_props)
             for amk in row.get("avoid_material_keys") or []:
                 amks = str(amk).strip()
                 if amks in key_to_spec and key_to_spec[amks][0] in _VALID_MATERIAL_SPECS:
@@ -439,11 +445,11 @@ def build_neo4j_load_plan_v60(
             for pk in row.get("target_pest_keys") or []:
                 pks = str(pk).strip()
                 if pks in key_to_spec:
-                    _queue_edge("DAC_TRI_CHO", f_spec, fid, key_to_spec[pks], pks)
+                    _queue_edge("DAC_TRI_CHO", f_spec, fid, key_to_spec[pks], pks, fact_reg_props)
             for mk in list(row.get("product_keys") or []) + list(row.get("active_ingredient_keys") or []):
                 mks = str(mk).strip()
                 if mks in key_to_spec and key_to_spec[mks][0] in _VALID_MATERIAL_SPECS:
-                    _queue_edge("SU_DUNG_VAT_TU", f_spec, fid, key_to_spec[mks], mks)
+                    _queue_edge("SU_DUNG_VAT_TU", f_spec, fid, key_to_spec[mks], mks, fact_reg_props)
             for amk in row.get("avoid_material_keys") or []:
                 amks = str(amk).strip()
                 if amks in key_to_spec and key_to_spec[amks][0] in _VALID_MATERIAL_SPECS:

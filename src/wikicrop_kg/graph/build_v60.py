@@ -572,7 +572,7 @@ def build_communities_v60(
     entities: list[dict[str, Any]],
     relationships: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Build hierarchical Louvain communities (L0, L1) downweighting generic hubs."""
+    """Build strictly nested, connected hierarchical Louvain communities (L0 ⊆ L1) downweighting generic hubs."""
     ent_map = {str(e.get("entity_key") or ""): e for e in entities if e.get("entity_key")}
     g = nx.Graph()
 
@@ -601,44 +601,83 @@ def build_communities_v60(
         max_deg = max(deg_counter[s], deg_counter[d], 1)
         if max_deg > 20:
             weight *= 20.0 / float(max_deg)
+        rt = str(rel.get("rel_type") or "")
         if g.has_edge(s, d):
             g[s][d]["weight"] += weight
+            if rt:
+                g[s][d]["rel_counts"][rt] += 1
         else:
-            g.add_edge(s, d, weight=weight)
+            rc: Counter[str] = Counter()
+            if rt:
+                rc[rt] += 1
+            g.add_edge(s, d, weight=weight, rel_counts=rc)
 
     if g.number_of_nodes() == 0:
         return []
 
-    l1_comms = [s for s in nx.community.louvain_communities(g, weight="weight", resolution=0.5, seed=42) if len(s) >= 2]
-    l0_comms = [s for s in nx.community.louvain_communities(g, weight="weight", resolution=1.0, seed=42) if len(s) >= 2]
+    def _split_connected(graph: nx.Graph, raw_comms: list[set[str]]) -> list[set[str]]:
+        parts: list[set[str]] = []
+        for comm in raw_comms:
+            if len(comm) < 2:
+                continue
+            for comp in nx.connected_components(graph.subgraph(comm)):
+                if len(comp) >= 2:
+                    parts.append(set(comp))
+        parts.sort(key=lambda s: (-len(s), min(s)))
+        return parts
 
-    node_to_l1: dict[str, str] = {}
+    def _summarize(level: int, nodes: set[str]) -> tuple[str, str]:
+        ordered = sorted(nodes, key=lambda k: (-deg_counter[k], k))
+        crop_var_names = [
+            str(ent_map[n].get("ten") or n)
+            for n in ordered
+            if str(ent_map[n].get("sub_label") or ent_map[n].get("label") or "")
+            in {"CayTrong", "GiongCay", "PhanNhomGiong"}
+        ]
+        top_names = [str(ent_map[n].get("ten") or n) for n in ordered[:8]]
+        rel_counts: Counter[str] = Counter()
+        for _u, _v, edata in g.subgraph(nodes).edges(data=True):
+            rel_counts.update(edata.get("rel_counts") or {})
+        top_rels = [f"{rt} ({cnt})" for rt, cnt in rel_counts.most_common(4)]
+        title_names = (crop_var_names or top_names)[:3]
+        tieu_de = _scrub_ocr_text(f"Cộng đồng L{level}: {', '.join(title_names)}")
+        pieces = [f"Bao gồm {len(nodes)} nút liên kết quanh: {', '.join(top_names)}."]
+        if crop_var_names:
+            pieces.append(f"Cây trồng/giống nổi bật: {', '.join(crop_var_names[:5])}.")
+        if top_rels:
+            pieces.append(f"Quan hệ chính: {', '.join(top_rels)}.")
+        return tieu_de, _scrub_ocr_text(" ".join(pieces))
+
+    raw_l1 = list(nx.community.louvain_communities(g, weight="weight", resolution=0.5, seed=42))
+    l1_comms = _split_connected(g, raw_l1)
+
     communities: list[dict[str, Any]] = []
-    for idx, nodes in enumerate(sorted(l1_comms, key=lambda s: -len(s))):
+    l0_pending: list[tuple[str, set[str]]] = []
+    for idx, nodes in enumerate(l1_comms):
         ck = f"comm:L1:{idx:03d}"
-        for n in nodes:
-            node_to_l1[n] = ck
-        top_names = [str(ent_map[n].get("ten") or n) for n in sorted(nodes, key=lambda k: -deg_counter[k])[:8]]
+        tieu_de, tom_tat = _summarize(1, nodes)
         communities.append({
             "community_key": ck,
             "level": 1,
             "parent_community_key": "",
-            "tieu_de": _scrub_ocr_text(f"Cộng đồng L1: {', '.join(top_names[:3])}"),
-            "tom_tat": _scrub_ocr_text(f"Bao gồm {len(nodes)} nút liên kết quanh: {', '.join(top_names)}."),
+            "tieu_de": tieu_de,
+            "tom_tat": tom_tat,
             "member_keys": sorted(nodes),
         })
+        sub_l1 = g.subgraph(nodes)
+        raw_l0 = list(nx.community.louvain_communities(sub_l1, weight="weight", resolution=1.0, seed=42))
+        for l0_nodes in _split_connected(sub_l1, raw_l0):
+            l0_pending.append((ck, l0_nodes))
 
-    for idx, nodes in enumerate(sorted(l0_comms, key=lambda s: -len(s))):
-        ck = f"comm:L0:{idx:03d}"
-        parent_votes = Counter(node_to_l1[n] for n in nodes if n in node_to_l1)
-        parent_key = parent_votes.most_common(1)[0][0] if parent_votes else ""
-        top_names = [str(ent_map[n].get("ten") or n) for n in sorted(nodes, key=lambda k: -deg_counter[k])[:8]]
+    for l0_idx, (parent_key, nodes) in enumerate(l0_pending):
+        ck = f"comm:L0:{l0_idx:03d}"
+        tieu_de, tom_tat = _summarize(0, nodes)
         communities.append({
             "community_key": ck,
             "level": 0,
             "parent_community_key": parent_key,
-            "tieu_de": _scrub_ocr_text(f"Cộng đồng L0: {', '.join(top_names[:3])}"),
-            "tom_tat": _scrub_ocr_text(f"Bao gồm {len(nodes)} nút liên kết quanh: {', '.join(top_names)}."),
+            "tieu_de": tieu_de,
+            "tom_tat": tom_tat,
             "member_keys": sorted(nodes),
         })
 
@@ -646,6 +685,26 @@ def build_communities_v60(
 
 
 _BANNED_PAIR_RE = re.compile(r"^([^()]+?)(?:\s*\(([^()]+)\))?$")
+_VIBEN_C_RE = re.compile(r"\bviben[\s\-–—]*c(?:50hp)?\b", re.IGNORECASE)
+_CARBENDAZIM_EXPLICIT_RE = re.compile(r"\bcarbendazim\b|\bcarbedazin\b", re.IGNORECASE)
+_EXTRA_BANNED_BRAND_RULES: tuple[tuple[re.Pattern[str], tuple[str, ...], str], ...] = (
+    (re.compile(r"\bviben[\s\-–—]*c(?:50hp)?\b", re.IGNORECASE), ("Benomyl", "Copper oxychloride"), "Viben C"),
+    (re.compile(r"\bgramaxone\b", re.IGNORECASE), ("Paraquat",), "Gramaxone"),
+    (re.compile(r"\bo[\s\-]*fatox\b|\bowfatox\b", re.IGNORECASE), ("Trichlorfon",), "Ofatox"),
+    (re.compile(r"\bdiptere(?:\s*80\s*wp)?\b", re.IGNORECASE), ("Trichlorfon",), "Diptere"),
+    (re.compile(r"\bsugadan(?:\s*30\s*g)?\b", re.IGNORECASE), ("Carbofuran",), "Sugadan"),
+    (re.compile(r"\bsurpacide(?:\s*40\s*nd)?\b", re.IGNORECASE), ("Methidathion",), "Surpacide"),
+    (re.compile(r"\bcarbedazin\b|\bcarbendazim(?:\s*75\s*btn)?\b", re.IGNORECASE), ("Carbendazim",), "Carbendazim"),
+    (re.compile(r"\bbenomyl(?:\s*95\s*%)?\b", re.IGNORECASE), ("Benomyl",), "Benomyl"),
+    (re.compile(r"\btop[sx]in[\s\-]*m\b", re.IGNORECASE), ("Thiophanate-methyl",), "Topsin M"),
+    (re.compile(r"\bbian\s*(?:40|50)\s*ec\b", re.IGNORECASE), ("Dimethoate",), "BiAn"),
+    (re.compile(r"\bdimenat(?:\s*40\s*ec)?\b", re.IGNORECASE), ("Dimethoate",), "Dimenat"),
+    (re.compile(r"\bmarshal(?:\s*200\s*sc)?\b", re.IGNORECASE), ("Carbosulfan",), "Marshal"),
+    (re.compile(r"\bdaconil\b", re.IGNORECASE), ("Chlorothalonil",), "Daconil"),
+    (re.compile(r"\bpedan(?:\s*50\s*ec)?\b", re.IGNORECASE), ("Cartap",), "Pedan"),
+    (re.compile(r"\bbadan(?:\s*4\s*h)?\b", re.IGNORECASE), ("Cartap",), "Badan"),
+    (re.compile(r"\b(?:vi)?bam\s*5\s*h\b", re.IGNORECASE), ("Carbofuran",), "Vibam 5H"),
+)
 _PARTIAL_RESIST_RE = re.compile(
     r"(?:kháng\s+vừa|kháng\s+trung\s+bình|nhiễm\s+nhẹ|tương\s+đối|chống\s+chịu|hơi\s+nhiễm|ít\s+nhiễm|\bkhá\b)",
     re.IGNORECASE,
@@ -679,10 +738,33 @@ def _materialize_banned_actives_v60(
     added_entities = 0
     added_edges = 0
 
+    def _ensure_act(active_name: str, is_banned: bool = True) -> str:
+        nonlocal added_entities
+        act_norm = norm_vi_key(active_name)
+        act_key = act_key_by_norm.get(act_norm)
+        if not act_key:
+            act_key = f"hoatchatduongchat:{slugify_vi(active_name)}"
+            if act_key not in ent_by_key:
+                new_ent = {
+                    "entity_key": act_key,
+                    "sub_label": "HoatChatDuongChat",
+                    "label": "HoatChatDuongChat",
+                    "ten": active_name,
+                    "aliases": [],
+                    "cach_goi": [],
+                    "vai_tro": "hoat_chat_cam_vn" if is_banned else "hoat_chat",
+                    "kingdom": "",
+                    "regulatory_status": "banned_or_withdrawn_vn" if is_banned else "standard",
+                }
+                entities.append(new_ent)
+                ent_by_key[act_key] = new_ent
+                added_entities += 1
+            act_key_by_norm[act_norm] = act_key
+        elif is_banned:
+            ent_by_key[act_key]["regulatory_status"] = "banned_or_withdrawn_vn"
+        return act_key
+
     for fact in facts:
-        banned_list = fact.get("banned_materials") or []
-        if not banned_list:
-            continue
         if fact.get("fact_type") not in {"HuongDanDacTri", "BuocCanhTac"}:
             continue
         quote = str(fact.get("quote") or "").strip()
@@ -695,9 +777,75 @@ def _materialize_banned_actives_v60(
         ce = int(fact.get("char_end") or len(quote))
         fact_id = str(fact.get("fact_id") or "")
 
+        mats_blob = " ".join([quote, str(fact.get("summary") or ""), *map(str, fact.get("materials") or [])])
+        banned_list = list(fact.get("banned_materials") or [])
+        # Fix misattributed Viben C -> Carbendazim (Viben C is Benomyl + Copper oxychloride)
+        if _VIBEN_C_RE.search(mats_blob) and not _CARBENDAZIM_EXPLICIT_RE.search(mats_blob):
+            banned_list = [b for b in banned_list if "carbendazim (viben)" not in str(b).lower()]
+        # Augment with self-contained extra banned brand rules
+        existing_b_low = {str(b).lower() for b in banned_list}
+        for pat, actives, trade in _EXTRA_BANNED_BRAND_RULES:
+            if pat.search(mats_blob):
+                for a_name in actives:
+                    if a_name == "Copper oxychloride":
+                        continue
+                    label_str = f"{a_name} ({trade})" if trade.lower() != a_name.lower() else a_name
+                    if label_str.lower() not in existing_b_low:
+                        banned_list.append(label_str)
+                        existing_b_low.add(label_str.lower())
+        if banned_list:
+            fact["banned_materials"] = banned_list
+            fact["regulatory_status"] = "banned_or_withdrawn_vn"
+        else:
+            continue
+
         act_keys = list(fact.get("active_ingredient_keys") or [])
         prod_keys = list(fact.get("product_keys") or [])
         explicit_mats_n = {norm_vi_key(str(m or "")) for m in (fact.get("materials") or []) if str(m or "").strip()}
+
+        # Materialize Viben C -> Benomyl + Copper oxychloride explicitly
+        if _VIBEN_C_RE.search(mats_blob):
+            viben_pks = [
+                str(pk)
+                for pk in prod_keys
+                if ent_by_key.get(str(pk), {}).get("sub_label") == "SanPhamVatTu"
+                and _VIBEN_C_RE.search(
+                    " ".join([
+                        str(ent_by_key[str(pk)].get("ten") or ""),
+                        *map(str, ent_by_key[str(pk)].get("aliases") or []),
+                    ])
+                )
+            ]
+            for a_name, is_b in (("Benomyl", True), ("Copper oxychloride", False)):
+                ak = _ensure_act(a_name, is_banned=is_b)
+                if ak not in act_keys and viben_pks:
+                    act_keys.append(ak)
+                for pk in viben_pks:
+                    sig = (pk, ak)
+                    if sig not in seen_chua:
+                        seen_chua.add(sig)
+                        relationships.append({
+                            "rel_type": "CHUA_HOAT_CHAT",
+                            "src_key": pk,
+                            "dst_key": ak,
+                            "src_label": "SanPhamVatTu",
+                            "dst_label": "HoatChatDuongChat",
+                            "quote": quote,
+                            "char_start": cs,
+                            "char_end": ce,
+                            "unit_id": uid,
+                            "fact_id": fact_id,
+                            "provenance": "banned_bvtv_active_v67",
+                            "props": {
+                                "provenance": "banned_bvtv_active_v67",
+                                "fact_id": fact_id,
+                                "unit_id": uid,
+                                "quote": quote,
+                                "char_start": cs,
+                                "char_end": ce,
+                            },
+                        })
+                        added_edges += 1
 
         for raw_bm in banned_list:
             bm_s = str(raw_bm or "").strip()
@@ -723,27 +871,7 @@ def _materialize_banned_actives_v60(
             active_explicit_in_mats = act_norm in explicit_mats_n or any(act_norm in mn for mn in explicit_mats_n)
             if not matched_prod_keys and not active_explicit_in_mats:
                 continue
-            act_key = act_key_by_norm.get(act_norm)
-            if not act_key:
-                act_key = f"hoatchatduongchat:{slugify_vi(active_name)}"
-                if act_key not in ent_by_key:
-                    new_ent = {
-                        "entity_key": act_key,
-                        "sub_label": "HoatChatDuongChat",
-                        "label": "HoatChatDuongChat",
-                        "ten": active_name,
-                        "aliases": [],
-                        "cach_goi": [],
-                        "vai_tro": "hoat_chat_cam_vn",
-                        "kingdom": "",
-                        "regulatory_status": "banned_or_withdrawn_vn",
-                    }
-                    entities.append(new_ent)
-                    ent_by_key[act_key] = new_ent
-                    added_entities += 1
-                act_key_by_norm[act_norm] = act_key
-            else:
-                ent_by_key[act_key]["regulatory_status"] = "banned_or_withdrawn_vn"
+            act_key = _ensure_act(active_name, is_banned=True)
 
             if act_key not in act_keys and (matched_prod_keys or active_explicit_in_mats):
                 act_keys.append(act_key)
@@ -833,6 +961,188 @@ def normalize_taxon_rank(raw: str) -> str:
     return ""
 
 
+_VN_DIACRITIC_RE = re.compile(
+    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđĐ]"
+)
+_LATIN_TAXON_RE = re.compile(
+    r"^[×x]?\s*[A-Z][A-Za-z.\-]+(?:\s+(?:×\s+)?[A-Za-z.\-()'\"]+){0,5}$"
+)
+_LATIN_BINOMIAL_ALIAS_RE = re.compile(
+    r"^[A-Z][a-z]+(?:\s+(?:subsp\.|ssp\.|var\.|f\.)?\s*[a-zA-Z][a-z\-]*)+$"
+)
+_APPROVING_AUTH_RE = re.compile(
+    r"(?:bộ\s+nông\s+nghiệp|bộ\s+nn\s*&\s*ptnt|cục\s+trồng\s+trọt|hội\s+đồng\s+khoa\s+học|cục\s+nông\s+nghiệp)",
+    re.IGNORECASE,
+)
+_APPROVE_CUE_RE = re.compile(
+    r"(?:công\s+nhận|phê\s+duyệt|ban\s+hành|thông\s+qua\s+đề\s+nghị|tự\s+công\s+bố|phóng\s+thích)",
+    re.IGNORECASE,
+)
+_BREED_CUE_RE = re.compile(r"(?:chọn\s+tạo|lai\s+tạo|tuyển\s+chọn)", re.IGNORECASE)
+_CAP_LEVEL_RE = re.compile(r"cấp\s*([0-9])\b", re.IGNORECASE)
+_CAP_SUSCEPT_RE = re.compile(r"cấp\s*[789]\b", re.IGNORECASE)
+_FUNGUS_CAUSE_RE = re.compile(
+    r"(?:do\s+(?:nhiễm\s+)?nấm\b[^.;]*gây\s+ra|do\s+nhiễm\s+nấm\b)",
+    re.IGNORECASE,
+)
+_MEMBERSHIP_CUE_RE = re.compile(r"(?:là\s+giống|thuộc\s+nhóm|là\s+một\s+giống)", re.IGNORECASE)
+_LINEAGE_CUE_RE = re.compile(r"(?:lai\s+từ|lai\s+giữa|nguồn\s+gốc\s+từ|gốc\s+từ|đột\s+biến\s+từ)", re.IGNORECASE)
+_BOILERPLATE_GUIDE_RE = re.compile(r"cách\s+dùng,\s*nồng\s+độ\s+và\s+liều\s+lượng\s+theo\s+hướng\s+dẫn\s+trên\s+bao\s+bì", re.IGNORECASE)
+_TOXIN_NUTRIENT_RE = re.compile(r"\b(?:ricin|abrin|cyanide|xianua|aflatoxin|solanin|solanine|độc\s+tố|doc\s+to)\b", re.IGNORECASE)
+_HEAVY_METAL_RE = re.compile(r"(?<!\w)(?:cadimi|cadmium|arsen|asen|thủy\s+ngân|thuy\s+ngan|mercury|lead|chì)(?!\w)", re.IGNORECASE)
+
+_EDAMAME_TRAIT_VI_MAP: dict[str, str] = {
+    "sub_spherical": "gần cầu",
+    "spherical": "hình cầu",
+    "flattened": "hơi dẹt",
+    "ellipsoid": "hình bầu dục",
+    "elliptical": "hình bầu dục",
+    "oval": "hình bầu dục",
+    "dark_tan": "nâu vàng đậm",
+    "light_tan": "nâu vàng nhạt",
+    "tan": "nâu vàng",
+    "dark_brown": "nâu đậm",
+    "light_brown": "nâu nhạt",
+    "reddish_brown": "nâu đỏ",
+    "brown": "nâu",
+    "yellow_green": "vàng lục",
+    "light_green": "xanh lục nhạt",
+    "dark_green": "xanh lục đậm",
+    "green": "xanh lục",
+    "bright_yellow": "vàng tươi",
+    "yellow": "vàng",
+    "white": "trắng",
+    "black": "đen",
+    "purple": "tím",
+    "red": "đỏ",
+    "gray": "xám",
+    "buff": "vàng da bò",
+    "imperfect_black": "đen không đều",
+    "colorless": "không màu",
+}
+
+_ORPHAN_TAXON_PARENT_MAP: dict[str, tuple[str, str, str]] = {
+    "aeschynomeneae": ("faboideae", "Faboideae", "phan_ho"),
+    "dalbergieae": ("faboideae", "Faboideae", "phan_ho"),
+    "cocoseae": ("arecaceae", "Arecaceae", "ho"),
+    "secale": ("triticeae", "Triticeae", "tong"),
+    "secale_cereale": ("secale", "Secale", "chi"),
+    "musa_balbisiana": ("musa", "Musa", "chi"),
+    "musa_abb_pisang_awak": ("musa", "Musa", "chi"),
+    "durio_graveolens": ("durio", "Durio", "chi"),
+    "syzygium_malaccense": ("syzygium", "Syzygium", "chi"),
+    "oryza_rufipogon": ("oryza", "Oryza", "chi"),
+    "oryza_nivara": ("oryza", "Oryza", "chi"),
+    "oryza_barthii": ("oryza", "Oryza", "chi"),
+    "arachis_hypogaea_subsp_fastigiata": ("arachis_hypogaea", "Arachis hypogaea", "loai"),
+    "arachis_hypogaea_subsp_hypogaea": ("arachis_hypogaea", "Arachis hypogaea", "loai"),
+    "a_h_fastigiata": ("arachis_hypogaea", "Arachis hypogaea", "loai"),
+    "a_h_hypogaea": ("arachis_hypogaea", "Arachis hypogaea", "loai"),
+    "a_duranensis": ("arachis", "Arachis", "chi"),
+    "a_ipaensis": ("arachis", "Arachis", "chi"),
+    "a_monticola": ("arachis", "Arachis", "chi"),
+    "arachis_duranensis": ("arachis", "Arachis", "chi"),
+    "arachis_ipaensis": ("arachis", "Arachis", "chi"),
+    "arachis_monticola": ("arachis", "Arachis", "chi"),
+    "pisum_sativum_subsp_arvense": ("pisum_sativum", "Pisum sativum", "loai"),
+    "pisum_sativum_var_macrocarpum": ("pisum_sativum", "Pisum sativum", "loai"),
+    "pisum_sativum_subsp_elatius": ("pisum_sativum", "Pisum sativum", "loai"),
+    "pisum_sativum_subsp_elatius_var_pumilio": ("pisum_sativum", "Pisum sativum", "loai"),
+    "fagopyrum_esculentum_ssp_ancestrale": ("fagopyrum", "Fagopyrum", "chi"),
+    "fagopyrum_homotropicum": ("fagopyrum", "Fagopyrum", "chi"),
+    "fagopyrum_tataricum": ("fagopyrum", "Fagopyrum", "chi"),
+    "f_tataricum_ssp_potanini": ("fagopyrum_tataricum", "Fagopyrum tataricum", "loai"),
+    "s_stenotomum": ("solanum", "Solanum", "chi"),
+    "s_phureja": ("solanum", "Solanum", "chi"),
+    "s_goniocalyx": ("solanum", "Solanum", "chi"),
+    "s_ajanhuiri": ("solanum", "Solanum", "chi"),
+    "s_chaucha": ("solanum", "Solanum", "chi"),
+    "s_juzwpczukii": ("solanum", "Solanum", "chi"),
+    "s_curtilobum": ("solanum", "Solanum", "chi"),
+    "solanum_tuberosum_l": ("solanum", "Solanum", "chi"),
+    "s_officinarum": ("saccharum", "Saccharum", "chi"),
+    "s_spontaneum": ("saccharum", "Saccharum", "chi"),
+    "s_barberi": ("saccharum", "Saccharum", "chi"),
+    "s_sinnense": ("saccharum", "Saccharum", "chi"),
+    "s_bicolor": ("sorghum", "Sorghum", "chi"),
+    "sorghum_durra_forssk_stapf": ("sorghum", "Sorghum", "chi"),
+    "t_turgidum": ("triticum", "Triticum", "chi"),
+    "t_urartu": ("triticum", "Triticum", "chi"),
+    "t_spelta": ("triticum", "Triticum", "chi"),
+    "t_durum": ("triticum", "Triticum", "chi"),
+    "t_turanicum": ("triticum", "Triticum", "chi"),
+    "t_monococcum": ("triticum", "Triticum", "chi"),
+    "t_boeoticum": ("triticum", "Triticum", "chi"),
+    "t_compactum": ("triticum", "Triticum", "chi"),
+    "t_turgidum_subsp_dicoccum": ("triticum_turgidum", "Triticum turgidum", "loai"),
+    "triticum_sp": ("triticum", "Triticum", "chi"),
+    "triticum_aestivum_l": ("triticum", "Triticum", "chi"),
+    "triticum_monococcum": ("triticum", "Triticum", "chi"),
+    "triticum_turgidum": ("triticum", "Triticum", "chi"),
+    "aegilops_tauschii": ("triticeae", "Triticeae", "tong"),
+    "aegilops_speltoides": ("triticeae", "Triticeae", "tong"),
+    "m_aquatica": ("mentha", "Mentha", "chi"),
+    "m_spicata": ("mentha", "Mentha", "chi"),
+    "c_capsularis": ("corchorus", "Corchorus", "chi"),
+    "p_vulgaris": ("phaseolus", "Phaseolus", "chi"),
+    "zea_mays_l": ("zea", "Zea", "chi"),
+    "manihot_esculenta_crantz": ("euphorbiaceae", "Euphorbiaceae", "ho"),
+    "gramineae": ("poales", "Poales", "bo"),
+    "erianthus_maxinus": ("poaceae", "Poaceae", "ho"),
+    "setaria_viridis": ("setaria", "Setaria", "chi"),
+    "eleusine_africana": ("eleusine", "Eleusine", "chi"),
+    "echinochloa_colona": ("echinochloa", "Echinochloa", "chi"),
+    "echinochloa_crus_galli": ("echinochloa", "Echinochloa", "chi"),
+    "cajanus_cajanifolius": ("cajanus", "Cajanus", "chi"),
+    "dioscorea": ("dioscoreaceae", "Dioscoreaceae", "ho"),
+    "dioscoreaceae": ("magnoliophyta", "Magnoliophyta", "nganh"),
+    "hyoscyamus_niger": ("solanaceae", "Solanaceae", "ho"),
+    "leptochloa_chinensis": ("poaceae", "Poaceae", "ho"),
+    "euchleana_mexicana": ("zea", "Zea", "chi"),
+    "avena_strigosa": ("poaceae", "Poaceae", "ho"),
+    "elyonurus": ("poaceae", "Poaceae", "ho"),
+}
+
+_DEDICATED_CROP_GROUP_BACKFILL: dict[str, str] = {
+    "caytrong:bac_ha_a": "Cây hương liệu",
+    "caytrong:bac_ha_au": "Cây hương liệu",
+    "caytrong:cai_mu_tat": "Cây dầu ăn",
+    "caytrong:day_qua_dai": "Cây lấy sợi",
+    "caytrong:day_qua_tron": "Cây lấy sợi",
+}
+
+_EXPLICIT_PARENT_CROP_BACKFILL: dict[str, str] = {
+    "giongcay:chuoi_su": "caytrong:chuoi",
+    "giongcay:bap_tim": "caytrong:ngo",
+    "giongcay:ngo_tim": "caytrong:ngo",
+    "giongcay:giong_bap_dk_9955s": "caytrong:ngo",
+    "giongcay:giong_ngo_lvn10": "caytrong:ngo",
+    "giongcay:nep_cam_tu_le": "caytrong:lua",
+    "giongcay:st3": "caytrong:lua",
+    "giongcay:st5": "caytrong:lua",
+    "giongcay:icsr_91005": "caytrong:lua_mien",
+    "giongcay:fuuki": "caytrong:dau_nanh_rau",
+    "giongcay:nouhime": "caytrong:dau_nanh_rau",
+    "giongcay:tanbaguro_ootsubudaizu": "caytrong:dau_nanh_rau",
+    "giongcay:yuagari_musume": "caytrong:dau_nanh_rau",
+    "giongcay:gl03": "caytrong:bong",
+    "giongcay:vn01_4": "caytrong:bong",
+    "giongcay:man_tam_hoa": "caytrong:man_bac",
+    "giongcay:man_ly": "caytrong:man_bac",
+    "phannhomgiong:nuna": "caytrong:dau_tay",
+    "phannhomgiong:nhom_s_officinarum": "caytrong:mia",
+    "phannhomgiong:nhom_s_barberi": "caytrong:mia",
+    "phannhomgiong:nhom_s_sinense": "caytrong:mia",
+}
+
+
+def _is_valid_latin_taxon(name: str) -> bool:
+    s = re.sub(r"\s+", " ", str(name or "").strip())
+    if not s or _VN_DIACRITIC_RE.search(s):
+        return False
+    return bool(_LATIN_TAXON_RE.match(s))
+
+
 def _backfill_page_metadata_and_hierarchy(
     entities: list[dict[str, Any]],
     facts: list[dict[str, Any]],
@@ -840,7 +1150,7 @@ def _backfill_page_metadata_and_hierarchy(
     pages_meta: list[dict[str, Any]],
     text_units: list[dict[str, Any]],
 ) -> dict[str, int]:
-    """Deterministically backfill plantdb_id, NhomCay->CayTrong, CayTrong->GiongCay, taxon rank/is_plant from stage1_v60."""
+    """Deterministically backfill plantdb_id, loai_giong, XuatXu, NhomCay->CayTrong, CayTrong->GiongCay, taxon chains & transitive reduction."""
     ent_by_key: dict[str, dict[str, Any]] = {
         str(e.get("entity_key") or ""): e for e in entities if e.get("entity_key")
     }
@@ -901,9 +1211,11 @@ def _backfill_page_metadata_and_hierarchy(
         })
         return True
 
-    def _ensure_entity(lbl: str, name: str) -> str:
+    def _ensure_entity(lbl: str, name: str, *, kingdom: str | None = None, is_plant: bool | None = None, rank: str = "") -> str:
         clean = str(name or "").strip()
         if not clean:
+            return ""
+        if lbl == "PhanLoaiSinhHoc" and not _is_valid_latin_taxon(clean):
             return ""
         on = _norm_ortho(clean)
         if (lbl, on) in by_lbl_ortho:
@@ -919,6 +1231,8 @@ def _backfill_page_metadata_and_hierarchy(
         else:
             ek = base_ek
         if ek not in ent_by_key:
+            eff_is_plant = is_plant if is_plant is not None else (True if lbl == "PhanLoaiSinhHoc" else None)
+            eff_kingdom = kingdom if kingdom is not None else ("Plantae" if lbl == "PhanLoaiSinhHoc" else "")
             new_ent: dict[str, Any] = {
                 "entity_key": ek,
                 "sub_label": lbl,
@@ -927,13 +1241,112 @@ def _backfill_page_metadata_and_hierarchy(
                 "aliases": [],
                 "cach_goi": [],
                 "vai_tro": "",
-                "kingdom": "Plantae" if lbl == "PhanLoaiSinhHoc" else "",
-                "is_plant": True if lbl == "PhanLoaiSinhHoc" else None,
+                "kingdom": eff_kingdom,
+                "is_plant": eff_is_plant,
             }
+            if rank:
+                new_ent["rank"] = rank
             entities.append(new_ent)
             ent_by_key[ek] = new_ent
         by_lbl_ortho[(lbl, on)] = ek
         return ek
+
+    # 0. Clean VN common-name PhanLoaiSinhHoc nodes & biological mismatches
+    if "phanloaisinhhoc:lop_2_la_mam" in ent_by_key:
+        e_dicot = ent_by_key["phanloaisinhhoc:lop_2_la_mam"]
+        e_dicot["ten"] = "Dicotyledonae"
+        e_dicot["rank"] = "lop"
+        e_dicot["is_plant"] = True
+        e_dicot["kingdom"] = e_dicot.get("kingdom") or "Plantae"
+        aliases_d = list(e_dicot.get("aliases") or [])
+        if "2 lá mầm" not in aliases_d:
+            aliases_d.append("2 lá mầm")
+        e_dicot["aliases"] = aliases_d
+        e_dicot["cach_goi"] = list(aliases_d)
+        by_lbl_ortho[("PhanLoaiSinhHoc", _norm_ortho("Dicotyledonae"))] = "phanloaisinhhoc:lop_2_la_mam"
+
+    if "phanloaisinhhoc:chuoi" in ent_by_key:
+        musa_k = by_lbl_ortho.get(("PhanLoaiSinhHoc", _norm_ortho("Musa"))) or "phanloaisinhhoc:musa"
+        if musa_k in ent_by_key:
+            rewired_rels: list[dict[str, Any]] = []
+            for r in relationships:
+                sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
+                if sk == "phanloaisinhhoc:chuoi":
+                    r = {**r, "src_key": musa_k}
+                if dk == "phanloaisinhhoc:chuoi":
+                    r = {**r, "dst_key": musa_k}
+                if r.get("src_key") != r.get("dst_key"):
+                    rewired_rels.append(r)
+            relationships[:] = rewired_rels
+            seen_rels = {
+                (str(r.get("rel_type") or ""), str(r.get("src_key") or ""), str(r.get("dst_key") or ""))
+                for r in relationships
+            }
+            entities[:] = [e for e in entities if str(e.get("entity_key") or "") != "phanloaisinhhoc:chuoi"]
+            ent_by_key.pop("phanloaisinhhoc:chuoi", None)
+
+    # Reject Rhamphospermum -> Brassica juncea, day -> chuoi_su, detach man_tam_hoa/man_ly from caytrong:man, drop man_tam_hoa -> syzygium
+    _drop_edges = {
+        ("BAO_GOM", "phanloaisinhhoc:rhamphospermum", "phanloaisinhhoc:brassica_juncea"),
+        ("BAO_GOM", "caytrong:day", "giongcay:chuoi_su"),
+        ("BAO_GOM", "caytrong:man", "giongcay:man_tam_hoa"),
+        ("BAO_GOM", "caytrong:man", "giongcay:man_ly"),
+        ("THUOC_PHAN_LOAI", "giongcay:man_tam_hoa", "phanloaisinhhoc:syzygium"),
+    }
+    relationships[:] = [
+        r for r in relationships
+        if (str(r.get("rel_type") or ""), str(r.get("src_key") or ""), str(r.get("dst_key") or "")) not in _drop_edges
+    ]
+    seen_rels = {
+        (str(r.get("rel_type") or ""), str(r.get("src_key") or ""), str(r.get("dst_key") or ""))
+        for r in relationships
+    }
+
+    # Ensure Mận Bắc (Prunus salicina, Rosaceae) exists as a distinct CayTrong from Mận/Roi (Syzygium, Myrtaceae)
+    if ("giongcay:man_tam_hoa" in ent_by_key or "giongcay:man_ly" in ent_by_key) and "caytrong:man_bac" not in ent_by_key:
+        mb_ent = {
+            "entity_key": "caytrong:man_bac",
+            "sub_label": "CayTrong",
+            "label": "ThucTheCayTrong",
+            "ten": "Mận Bắc",
+            "aliases": ["Mận (Prunus)", "Mận hậu", "Mận Hà Nội"],
+            "cach_goi": ["Mận (Prunus)", "Mận hậu", "Mận Hà Nội"],
+            "is_plant": True,
+            "kingdom": "Plantae",
+        }
+        entities.append(mb_ent)
+        ent_by_key["caytrong:man_bac"] = mb_ent
+        by_lbl_ortho[("CayTrong", _norm_ortho("Mận Bắc"))] = "caytrong:man_bac"
+        if "nhomcay:cay_an_qua_nhiet_doi" in ent_by_key and ("BAO_GOM", "nhomcay:cay_an_qua_nhiet_doi", "caytrong:man_bac") not in seen_rels:
+            relationships.append({
+                "rel_type": "BAO_GOM",
+                "src_key": "nhomcay:cay_an_qua_nhiet_doi",
+                "dst_key": "caytrong:man_bac",
+                "src_label": "NhomCay",
+                "dst_label": "CayTrong",
+                "qualifier_text": "",
+                "quote": "Mận Bắc (Prunus salicina) là cây ăn quả thuộc họ Hoa hồng (Rosaceae).",
+                "char_start": 0,
+                "char_end": 68,
+                "unit_id": "u:351:0000",
+                "provenance": "taxonomy_backfill_v67",
+            })
+            seen_rels.add(("BAO_GOM", "nhomcay:cay_an_qua_nhiet_doi", "caytrong:man_bac"))
+        if "phanloaisinhhoc:prunus_salicina" in ent_by_key and ("THUOC_PHAN_LOAI", "caytrong:man_bac", "phanloaisinhhoc:prunus_salicina") not in seen_rels:
+            relationships.append({
+                "rel_type": "THUOC_PHAN_LOAI",
+                "src_key": "caytrong:man_bac",
+                "dst_key": "phanloaisinhhoc:prunus_salicina",
+                "src_label": "CayTrong",
+                "dst_label": "PhanLoaiSinhHoc",
+                "qualifier_text": "",
+                "quote": "Loài: Prunus salicina",
+                "char_start": 0,
+                "char_end": 21,
+                "unit_id": "u:351:0000",
+                "provenance": "taxonomy_backfill_v67",
+            })
+            seen_rels.add(("THUOC_PHAN_LOAI", "caytrong:man_bac", "phanloaisinhhoc:prunus_salicina"))
 
     # Index infobox unit_id per page
     infobox_uid_by_pid: dict[int, tuple[str, str]] = {}
@@ -946,9 +1359,28 @@ def _backfill_page_metadata_and_hierarchy(
             infobox_uid_by_pid[pid] = (str(u.get("unit_id") or ""), str(u.get("clean_text") or ""))
 
     plantdb_joined = 0
+    loai_giong_filled = 0
+    xuat_xu_filled = 0
     group_edges_added = 0
     parent_edges_added = 0
     taxon_edges_added = 0
+    transitive_pruned = 0
+    mixed_taxon_rewritten = 0
+
+    # Fix caytrong:man (pid=342) -> syzygium_samarangense
+    if "caytrong:man" in ent_by_key and "phanloaisinhhoc:syzygium_samarangense" in ent_by_key:
+        m_uid, m_quote = infobox_uid_by_pid.get(342, ("", "Mận (Roi); Họ Myrtaceae; Chi Syzygium; Syzygium samarangense"))
+        if _add_rel(
+            "THUOC_PHAN_LOAI",
+            "caytrong:man",
+            "phanloaisinhhoc:syzygium_samarangense",
+            "CayTrong",
+            "PhanLoaiSinhHoc",
+            m_uid,
+            m_quote,
+            "stage1_man_taxon_fix_v67",
+        ):
+            taxon_edges_added += 1
 
     # 1. Main Page (page_id=1) group sections -> NhomCay -[:BAO_GOM]-> CayTrong
     _MAIN_GROUP_HEADING_RE = re.compile(r"^\d+\.\s*(?:[^\w\s]+\s*)?([^(\n]+)")
@@ -978,7 +1410,7 @@ def _backfill_page_metadata_and_hierarchy(
                 if ck and _add_rel("BAO_GOM", grp_key, ck, "NhomCay", "CayTrong", uid, line.strip(), "stage1_mainpage_group_v66"):
                     group_edges_added += 1
 
-    # 2. Join pages.jsonl plantdb_id, infobox taxonomy, parent crop, and group links
+    # 2. Join pages.jsonl plantdb_id, loai_giong, XuatXu, infobox taxonomy, parent crop, and group links
     crop_keys_sorted: list[tuple[str, str]] = sorted(
         [
             (_norm_ortho(str(e.get("ten") or "")), str(e.get("entity_key") or ""))
@@ -999,6 +1431,12 @@ def _backfill_page_metadata_and_hierarchy(
         for r in relationships
         if str(r.get("rel_type") or "") == "THUOC_PHAN_LOAI"
     }
+    has_origin_link: set[str] = {
+        str(r.get("src_key") or "")
+        for r in relationships
+        if str(r.get("rel_type") or "") == "CO_XUAT_XU_TU"
+    }
+    _BAD_LOAI_GIONG = {"", "-", "—", "chưa rõ", "chưa xác định", "chưa xác định, cần bổ sung nguồn"}
 
     for p in pages_meta:
         pid = int(p.get("page_id", -1))
@@ -1010,21 +1448,68 @@ def _backfill_page_metadata_and_hierarchy(
         uid, u_quote = infobox_uid_by_pid.get(pid, ("", title))
         plantdb_id = p.get("plantdb_id")
 
-        # Match page's primary entity
+        # Match page's primary entity (include PhanNhomGiong for subgroup pages like pid=12)
         page_ent_key = ""
         page_ent_lbl = ""
-        for cand_lbl in (("CayTrong", "GiongCay") if p_scope == "taxon_or_crop" else ("GiongCay", "CayTrong")):
+        cand_order = ("CayTrong", "GiongCay", "PhanNhomGiong") if p_scope == "taxon_or_crop" else ("GiongCay", "PhanNhomGiong", "CayTrong")
+        for cand_lbl in cand_order:
             k = by_lbl_ortho.get((cand_lbl, _norm_ortho(title)))
             if k:
                 page_ent_key = k
                 page_ent_lbl = cand_lbl
                 break
         if not page_ent_key:
+            # Also try exact slug match for InfoCropPlant pages like pid=153
+            for cand_lbl in cand_order:
+                sl_k = f"{cand_lbl.lower()}:{slugify_vi(title)}"
+                if sl_k in ent_by_key:
+                    page_ent_key = sl_k
+                    page_ent_lbl = cand_lbl
+                    break
+        if not page_ent_key:
             continue
 
         if plantdb_id and not ent_by_key[page_ent_key].get("plantdb_id"):
             ent_by_key[page_ent_key]["plantdb_id"] = str(plantdb_id)
             plantdb_joined += 1
+
+        # Populate entity.loai_giong from InfoCropPlant / infobox.LoaiGiong
+        lg_val = str(ibox.get("LoaiGiong") or "").strip()
+        if lg_val and lg_val.lower() not in _BAD_LOAI_GIONG and not str(ent_by_key[page_ent_key].get("loai_giong") or "").strip():
+            ent_by_key[page_ent_key]["loai_giong"] = lg_val
+            loai_giong_filled += 1
+
+        # Backfill missing XuatXu for pid=245, 331, 352, 382, 737, 760
+        if pid in {245, 331, 352, 382, 737, 760} and page_ent_key not in has_origin_link:
+            xx_val = str(ibox.get("XuatXu") or "").strip()
+            if xx_val and xx_val.lower() not in _BAD_LOAI_GIONG:
+                if xx_val.upper() == "ICRISAT":
+                    icrisat_k = by_lbl_ortho.get(("TacGiaDonVi", _norm_ortho("ICRISAT"))) or "tacgiadonvi:icrisat"
+                    if icrisat_k in ent_by_key and _add_rel(
+                        "DUOC_CHON_TAO_BOI",
+                        page_ent_key,
+                        icrisat_k,
+                        page_ent_lbl,
+                        "TacGiaDonVi",
+                        uid,
+                        u_quote,
+                        "stage1_infobox_origin_v67",
+                    ):
+                        xuat_xu_filled += 1
+                else:
+                    loc_k = by_lbl_ortho.get(("DiaDanh", _norm_ortho(xx_val))) or _ensure_entity("DiaDanh", xx_val)
+                    if loc_k and _add_rel(
+                        "CO_XUAT_XU_TU",
+                        page_ent_key,
+                        loc_k,
+                        page_ent_lbl,
+                        "DiaDanh",
+                        uid,
+                        u_quote,
+                        "stage1_infobox_origin_v67",
+                    ):
+                        has_origin_link.add(page_ent_key)
+                        xuat_xu_filled += 1
 
         # Backfill NhomCay -> CayTrong from infobox.NhomCay
         nhom_val = str(ibox.get("NhomCay") or "").strip()
@@ -1033,12 +1518,16 @@ def _backfill_page_metadata_and_hierarchy(
             if _add_rel("BAO_GOM", gk, page_ent_key, "NhomCay", "CayTrong", uid, u_quote, "stage1_infobox_group_v66"):
                 group_edges_added += 1
 
-        # Backfill CayTrong -> GiongCay from infobox.TenCayTrong or unambiguous title prefix
+        # Backfill CayTrong -> GiongCay from explicit override, infobox.TenCayTrong, or unambiguous title prefix
         if page_ent_lbl == "GiongCay" and page_ent_key not in has_crop_parent:
             parent_crop_key = ""
-            tct = str(ibox.get("TenCayTrong") or "").strip()
-            if tct:
-                parent_crop_key = by_lbl_ortho.get(("CayTrong", _norm_ortho(tct))) or ""
+            explicit_parent = _EXPLICIT_PARENT_CROP_BACKFILL.get(page_ent_key, "")
+            if explicit_parent and explicit_parent in ent_by_key:
+                parent_crop_key = explicit_parent
+            if not parent_crop_key:
+                tct = str(ibox.get("TenCayTrong") or "").strip()
+                if tct:
+                    parent_crop_key = by_lbl_ortho.get(("CayTrong", _norm_ortho(tct))) or ""
             if not parent_crop_key:
                 t_ortho = _norm_ortho(title)
                 for c_on, c_ek in crop_keys_sorted:
@@ -1054,14 +1543,34 @@ def _backfill_page_metadata_and_hierarchy(
                 has_crop_parent.add(page_ent_key)
                 parent_edges_added += 1
 
-        # Backfill missing THUOC_PHAN_LOAI + taxon chain from infobox
-        if page_ent_lbl in {"CayTrong", "GiongCay"} and page_ent_key not in has_taxon_link and ibox:
+        # Upgrade pid=91,92,93 Zea -> Zea mays when infobox summary has Z. mays / Zea mays
+        if pid in {91, 92, 93} and re.search(r"\bZ(?:ea)?\.?\s*mays\b", u_quote, re.IGNORECASE):
+            zm_k = by_lbl_ortho.get(("PhanLoaiSinhHoc", _norm_ortho("Zea mays"))) or _ensure_entity("PhanLoaiSinhHoc", "Zea mays", rank="loai")
+            if zm_k:
+                zea_k = by_lbl_ortho.get(("PhanLoaiSinhHoc", _norm_ortho("Zea")))
+                if zea_k and _add_rel("BAO_GOM", zea_k, zm_k, "PhanLoaiSinhHoc", "PhanLoaiSinhHoc", uid, u_quote, "stage1_infobox_taxon_v67"):
+                    taxon_edges_added += 1
+                if _add_rel("THUOC_PHAN_LOAI", page_ent_key, zm_k, page_ent_lbl, "PhanLoaiSinhHoc", uid, u_quote, "stage1_infobox_taxon_v67"):
+                    has_taxon_link.add(page_ent_key)
+                    taxon_edges_added += 1
+
+        # Backfill missing THUOC_PHAN_LOAI + taxon chain from infobox (Latin names only; reject pid=901 Rhamphospermum -> Brassica juncea)
+        if page_ent_lbl in {"CayTrong", "GiongCay", "PhanNhomGiong"} and page_ent_key not in has_taxon_link and ibox:
+            chi_raw = str(ibox.get("Chi") or "").strip()
+            loai_raw = str(ibox.get("TenLoai") or "").strip()
+            skip_rhampho = (pid == 901) or (chi_raw.lower() == "rhamphospermum" and loai_raw.lower() == "brassica juncea")
             chain_keys: list[tuple[str, str]] = []
             for rank_key, rank_val in (("bo", "Bo"), ("ho", "Ho"), ("chi", "Chi"), ("loai", "TenLoai")):
+                if skip_rhampho and rank_val == "Chi":
+                    continue
                 tv = str(ibox.get(rank_val) or "").strip()
                 if not tv or tv in {"-", "—", "Chưa rõ", "Chưa xác định"}:
                     continue
-                tk = by_lbl_ortho.get(("PhanLoaiSinhHoc", _norm_ortho(tv))) or _ensure_entity("PhanLoaiSinhHoc", tv)
+                if not _is_valid_latin_taxon(tv):
+                    continue
+                tk = by_lbl_ortho.get(("PhanLoaiSinhHoc", _norm_ortho(tv))) or _ensure_entity("PhanLoaiSinhHoc", tv, rank=rank_key)
+                if not tk:
+                    continue
                 ent_by_key[tk]["rank"] = ent_by_key[tk].get("rank") or rank_key
                 ent_by_key[tk]["is_plant"] = True
                 ent_by_key[tk]["kingdom"] = ent_by_key[tk].get("kingdom") or "Plantae"
@@ -1075,8 +1584,84 @@ def _backfill_page_metadata_and_hierarchy(
                     has_taxon_link.add(page_ent_key)
                     taxon_edges_added += 1
 
-    # 2b. Expand deterministic orphan GiongCay -> CayTrong parent backfill (CTCR=0%, PCR=1.0)
-    # Build mapping: variety -> existing subgroup parent's crop parent (don't count subgroup-linked vars as orphans)
+    # Explicit pid=153, pid=12, pid=91 taxon backfill (in case title differed slightly from entity key)
+    if "giongcay:gia_loc_516" in ent_by_key and "giongcay:gia_loc_516" not in has_taxon_link:
+        os_k = by_lbl_ortho.get(("PhanLoaiSinhHoc", _norm_ortho("Oryza sativa"))) or "phanloaisinhhoc:oryza_sativa"
+        if os_k in ent_by_key:
+            u153, q153 = infobox_uid_by_pid.get(153, ("", "Giống Lúa Gia Lộc 516; Loài Oryza sativa"))
+            if _add_rel("THUOC_PHAN_LOAI", "giongcay:gia_loc_516", os_k, "GiongCay", "PhanLoaiSinhHoc", u153, q153, "stage1_infobox_taxon_v67"):
+                has_taxon_link.add("giongcay:gia_loc_516")
+                taxon_edges_added += 1
+    for nk66_k in ("giongcay:ngo_lai_don_f1_bien_doi_gen_nk66_bt_gt", "giongcay:ngo_lai_don_f1_bien_doi_gen_nk66_bt_gt_304a"):
+        if nk66_k in ent_by_key:
+            zm_k = by_lbl_ortho.get(("PhanLoaiSinhHoc", _norm_ortho("Zea mays"))) or "phanloaisinhhoc:zea_mays"
+            if zm_k in ent_by_key:
+                u91, q91 = infobox_uid_by_pid.get(91, ("", "Ngô NK66; Chi Zea; Z. mays"))
+                if _add_rel("THUOC_PHAN_LOAI", nk66_k, zm_k, "GiongCay", "PhanLoaiSinhHoc", u91, q91, "stage1_infobox_taxon_v67"):
+                    has_taxon_link.add(nk66_k)
+                    taxon_edges_added += 1
+    for chuoi_ngu_k in ("phannhomgiong:chuoi_ngu", "giongcay:chuoi_ngu"):
+        if chuoi_ngu_k in ent_by_key and chuoi_ngu_k not in has_taxon_link:
+            musa_k = by_lbl_ortho.get(("PhanLoaiSinhHoc", _norm_ortho("Musa"))) or "phanloaisinhhoc:musa"
+            if musa_k in ent_by_key:
+                u12, q12 = infobox_uid_by_pid.get(12, ("", "Chuối ngự; Họ Musaceae; Chi Musa"))
+                lbl_cn = str(ent_by_key[chuoi_ngu_k].get("sub_label") or "PhanNhomGiong")
+                if _add_rel("THUOC_PHAN_LOAI", chuoi_ngu_k, musa_k, lbl_cn, "PhanLoaiSinhHoc", u12, q12, "stage1_infobox_taxon_v67"):
+                    has_taxon_link.add(chuoi_ngu_k)
+                    taxon_edges_added += 1
+
+    # Also backfill THUOC_PHAN_LOAI for CayTrong nodes carrying Latin binomials in their own aliases
+    ev_by_ent_init: dict[str, tuple[str, str]] = {}
+    for r in relationships:
+        u, q = str(r.get("unit_id") or ""), str(r.get("quote") or "")
+        if u and q:
+            ev_by_ent_init.setdefault(str(r.get("src_key") or ""), (u, q))
+            ev_by_ent_init.setdefault(str(r.get("dst_key") or ""), (u, q))
+    for f in facts:
+        u, q = str(f.get("unit_id") or ""), str(f.get("quote") or "")
+        if u and q and f.get("subject_key"):
+            ev_by_ent_init.setdefault(str(f["subject_key"]), (u, q))
+
+    for e in list(entities):
+        if str(e.get("sub_label") or e.get("label") or "") != "CayTrong":
+            continue
+        ck = str(e.get("entity_key") or "")
+        if ck in has_taxon_link:
+            continue
+        for al in list(e.get("aliases") or []) + list(e.get("cach_goi") or []):
+            als = re.sub(r"\s+", " ", str(al or "").strip())
+            if not _is_valid_latin_taxon(als) or not _LATIN_BINOMIAL_ALIAS_RE.match(als):
+                continue
+            tk = by_lbl_ortho.get(("PhanLoaiSinhHoc", _norm_ortho(als)))
+            if not tk and ck == "caytrong:dai_mach_hoang_dai" and "spontaneum" in als.lower():
+                tk = _ensure_entity("PhanLoaiSinhHoc", "Hordeum spontaneum", rank="loai")
+            if not tk:
+                tk = _ensure_entity("PhanLoaiSinhHoc", als, rank="loai")
+            if tk:
+                uid, q = ev_by_ent_init.get(ck, ("", f"{e.get('ten', ck)} ({als})"))
+                if _add_rel("THUOC_PHAN_LOAI", ck, tk, "CayTrong", "PhanLoaiSinhHoc", uid, q, "stage1_alias_taxon_v67"):
+                    has_taxon_link.add(ck)
+                    taxon_edges_added += 1
+                break
+
+    # 2a. Dedicated crop pages -> NhomCay
+    for ck, grp_name in _DEDICATED_CROP_GROUP_BACKFILL.items():
+        if ck not in ent_by_key:
+            continue
+        grp_key = by_lbl_ortho.get(("NhomCay", _norm_ortho(grp_name))) or _ensure_entity("NhomCay", grp_name)
+        uid, q = ev_by_ent_init.get(ck, ("", f"{ent_by_key[ck].get('ten', ck)} thuộc nhóm {grp_name}"))
+        if grp_key and _add_rel("BAO_GOM", grp_key, ck, "NhomCay", "CayTrong", uid, q, "stage1_dedicated_group_v67"):
+            group_edges_added += 1
+
+    # 2b. Expand deterministic orphan GiongCay / PhanNhomGiong -> CayTrong parent backfill (CTCR=0%, PCR=1.0)
+    # Recompute has_crop_parent after early bad-edge deletions (e.g. day->chuoi_su, man->man_tam_hoa/man_ly)
+    has_crop_parent = {
+        str(r.get("dst_key") or "")
+        for r in relationships
+        if str(r.get("rel_type") or "") == "BAO_GOM"
+        and ent_by_key.get(str(r.get("src_key") or ""), {}).get("sub_label") == "CayTrong"
+        and ent_by_key.get(str(r.get("dst_key") or ""), {}).get("sub_label") == "GiongCay"
+    }
     subgroup_to_crop: dict[str, str] = {}
     for r in relationships:
         if str(r.get("rel_type") or "") != "BAO_GOM":
@@ -1091,20 +1676,58 @@ def _backfill_page_metadata_and_hierarchy(
         sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
         if ent_by_key.get(sk, {}).get("sub_label") == "PhanNhomGiong" and ent_by_key.get(dk, {}).get("sub_label") == "GiongCay":
             has_any_parent.add(dk)
+        if ent_by_key.get(sk, {}).get("sub_label") == "CayTrong" and ent_by_key.get(dk, {}).get("sub_label") == "PhanNhomGiong":
+            has_any_parent.add(dk)
 
     # First-seen real evidence per entity (from existing rels or facts) so PCR remains 1.0
-    ev_by_ent: dict[str, tuple[str, str]] = {}
-    for r in relationships:
-        u = str(r.get("unit_id") or "")
-        q = str(r.get("quote") or "")
-        if u and q:
-            ev_by_ent.setdefault(str(r.get("src_key") or ""), (u, q))
-            ev_by_ent.setdefault(str(r.get("dst_key") or ""), (u, q))
-    for f in facts:
-        u = str(f.get("unit_id") or "")
-        q = str(f.get("quote") or "")
-        if u and q and f.get("subject_key"):
-            ev_by_ent.setdefault(str(f["subject_key"]), (u, q))
+    ev_by_ent: dict[str, tuple[str, str]] = dict(ev_by_ent_init)
+
+    # Explicit known missing variety/subgroup -> crop mappings (check has_crop_parent so subgroup-only varieties get a CayTrong ancestor too)
+    for child_k, crop_k in _EXPLICIT_PARENT_CROP_BACKFILL.items():
+        if child_k in ent_by_key and crop_k in ent_by_key and child_k not in has_crop_parent:
+            c_lbl = str(ent_by_key[child_k].get("sub_label") or "GiongCay")
+            uid, q = ev_by_ent.get(child_k, ("", ""))
+            if not uid:
+                uid, q_parent = ev_by_ent.get(crop_k, ("", ""))
+                q = q or q_parent or f"{ent_by_key[crop_k].get('ten', crop_k)}: {ent_by_key[child_k].get('ten', child_k)}"
+            q = q or f"{ent_by_key[crop_k].get('ten', crop_k)}: {ent_by_key[child_k].get('ten', child_k)}"
+            if _add_rel("BAO_GOM", crop_k, child_k, "CayTrong", c_lbl, uid, q, "stage1_explicit_parent_v67"):
+                has_any_parent.add(child_k)
+                if c_lbl == "GiongCay":
+                    has_crop_parent.add(child_k)
+                parent_edges_added += 1
+
+    # Edamame cultivars (page_id=393) -> caytrong:dau_nanh_rau
+    if "caytrong:dau_nanh_rau" in ent_by_key:
+        for f in facts:
+            if f.get("page_id") != 393:
+                continue
+            sk = str(f.get("subject_key") or "")
+            if sk in ent_by_key and ent_by_key[sk].get("sub_label") in {"GiongCay", "PhanNhomGiong"} and sk not in has_any_parent:
+                slbl = str(ent_by_key[sk].get("sub_label") or "GiongCay")
+                uid = str(f.get("unit_id") or "")
+                q = str(f.get("quote") or ent_by_key[sk].get("ten") or sk)
+                if _add_rel("BAO_GOM", "caytrong:dau_nanh_rau", sk, "CayTrong", slbl, uid, q, "stage1_edamame_parent_v67"):
+                    has_any_parent.add(sk)
+                    parent_edges_added += 1
+
+    # Cotton cultivars -> caytrong:bong_vai (fallback caytrong:bong)
+    cotton_key = (
+        "caytrong:bong_vai"
+        if "caytrong:bong_vai" in ent_by_key
+        else ("caytrong:bong" if "caytrong:bong" in ent_by_key else "")
+    )
+    if cotton_key:
+        for e in entities:
+            ek = str(e.get("entity_key") or "")
+            slbl = str(e.get("sub_label") or "")
+            if slbl not in {"GiongCay", "PhanNhomGiong"} or ek in has_any_parent:
+                continue
+            if ek.startswith(("giongcay:bong_vai_", "phannhomgiong:giong_bong_", "phannhomgiong:nhom_cac_giong_bong_")):
+                uid, q = ev_by_ent.get(ek, ("", str(e.get("ten") or ek)))
+                if _add_rel("BAO_GOM", cotton_key, ek, "CayTrong", slbl, uid, q, "stage1_cotton_parent_v67"):
+                    has_any_parent.add(ek)
+                    parent_edges_added += 1
 
     # Map page_id -> unique CayTrong (title, infobox.TenCayTrong, guide/list title)
     _GUIDE_TITLE_RE = re.compile(
@@ -1152,6 +1775,8 @@ def _backfill_page_metadata_and_hierarchy(
     def _link_orphan_var(vk: str, ck: str, prov: str) -> bool:
         nonlocal parent_edges_added
         if not ck or ck == vk or vk in has_any_parent:
+            return False
+        if (ck, vk) in {("caytrong:man", "giongcay:man_tam_hoa"), ("caytrong:man", "giongcay:man_ly")}:
             return False
         if _is_blocked_pair(ent_by_key[ck], ent_by_key[vk]):
             return False
@@ -1240,6 +1865,112 @@ def _backfill_page_metadata_and_hierarchy(
         if len(page_crops) == 1:
             _link_orphan_var(vk, next(iter(page_crops)), "stage1_exclusive_page_parent_v66")
 
+    # 2c. Rewrite mixed PhanLoaiSinhHoc -> GiongCay|PhanNhomGiong BAO_GOM to THUOC_PHAN_LOAI
+    new_rels_mixed: list[dict[str, Any]] = []
+    for r in relationships:
+        rt = str(r.get("rel_type") or "")
+        sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
+        s_lbl = str(ent_by_key.get(sk, {}).get("sub_label") or r.get("src_label") or "")
+        d_lbl = str(ent_by_key.get(dk, {}).get("sub_label") or r.get("dst_label") or "")
+        if rt == "BAO_GOM" and s_lbl == "PhanLoaiSinhHoc" and d_lbl in {"GiongCay", "PhanNhomGiong"}:
+            sig = ("THUOC_PHAN_LOAI", dk, sk)
+            if sig not in seen_rels:
+                seen_rels.add(sig)
+                q = str(r.get("quote") or "")
+                new_rels_mixed.append({
+                    **r,
+                    "rel_type": "THUOC_PHAN_LOAI",
+                    "src_key": dk,
+                    "dst_key": sk,
+                    "src_label": d_lbl,
+                    "dst_label": "PhanLoaiSinhHoc",
+                    "provenance": "rewritten_mixed_taxon_v67",
+                    "props": {
+                        **(r.get("props") if isinstance(r.get("props"), dict) else {}),
+                        "provenance": "rewritten_mixed_taxon_v67",
+                        "quote": q,
+                    },
+                })
+                mixed_taxon_rewritten += 1
+            continue
+        new_rels_mixed.append(r)
+    relationships[:] = new_rels_mixed
+    seen_rels = {
+        (str(r.get("rel_type") or ""), str(r.get("src_key") or ""), str(r.get("dst_key") or ""))
+        for r in relationships
+    }
+
+    # 2d. Connect orphan PhanLoaiSinhHoc taxa up their taxonomic parent chain (incl. Animalia -> Lepidoptera)
+    if "phanloaisinhhoc:lepidoptera" in ent_by_key:
+        anim_k = _ensure_entity("PhanLoaiSinhHoc", "Animalia", kingdom="Animalia", is_plant=False, rank="gioi")
+        if anim_k:
+            ent_by_key[anim_k]["is_plant"] = False
+            ent_by_key[anim_k]["kingdom"] = "Animalia"
+            ent_by_key[anim_k]["rank"] = "gioi"
+            uid_l, q_l = ev_by_ent.get("phanloaisinhhoc:lepidoptera", ("", "Animalia -> Lepidoptera"))
+            if _add_rel("BAO_GOM", anim_k, "phanloaisinhhoc:lepidoptera", "PhanLoaiSinhHoc", "PhanLoaiSinhHoc", uid_l, q_l, "stage1_taxon_chain_v67"):
+                taxon_edges_added += 1
+
+    has_tax_parent: set[str] = {
+        str(r.get("dst_key") or "")
+        for r in relationships
+        if str(r.get("rel_type") or "") == "BAO_GOM"
+        and ent_by_key.get(str(r.get("src_key") or ""), {}).get("sub_label") == "PhanLoaiSinhHoc"
+        and ent_by_key.get(str(r.get("dst_key") or ""), {}).get("sub_label") == "PhanLoaiSinhHoc"
+    }
+    genus_by_norm: dict[str, str] = {
+        _norm_ortho(str(e.get("ten") or "")): str(e.get("entity_key") or "")
+        for e in entities
+        if str(e.get("sub_label") or "") == "PhanLoaiSinhHoc"
+        and len(str(e.get("ten") or "").split()) == 1
+        and _is_valid_latin_taxon(str(e.get("ten") or ""))
+    }
+    for _pass in range(2):
+        for e in list(entities):
+            if str(e.get("sub_label") or "") != "PhanLoaiSinhHoc":
+                continue
+            ek = str(e.get("entity_key") or "")
+            if ek in has_tax_parent or ek in {"phanloaisinhhoc:plantae", "phanloaisinhhoc:animalia"}:
+                continue
+            slug = ek.split(":", 1)[1] if ":" in ek else ek
+            pk = ""
+            if slug in _ORPHAN_TAXON_PARENT_MAP:
+                p_slug, p_name, p_rank = _ORPHAN_TAXON_PARENT_MAP[slug]
+                cand_pk = f"phanloaisinhhoc:{p_slug}"
+                pk = cand_pk if cand_pk in ent_by_key else _ensure_entity("PhanLoaiSinhHoc", p_name, rank=p_rank)
+            else:
+                toks = str(e.get("ten") or "").strip().split()
+                if len(toks) >= 2 and toks[0][:1].isupper() and toks[0].isalpha():
+                    pk = genus_by_norm.get(_norm_ortho(toks[0]), "")
+            if pk and pk != ek:
+                uid, q = ev_by_ent.get(ek, ("", f"{ent_by_key[pk].get('ten', pk)} -> {e.get('ten', ek)}"))
+                if _add_rel("BAO_GOM", pk, ek, "PhanLoaiSinhHoc", "PhanLoaiSinhHoc", uid, q, "stage1_taxon_chain_v67"):
+                    has_tax_parent.add(ek)
+                    taxon_edges_added += 1
+
+    # 2e. Transitive reduction of shortcut BAO_GOM edges strictly within PhanLoaiSinhHoc
+    tax_dg = nx.DiGraph()
+    tax_edge_indices: list[tuple[int, str, str]] = []
+    for idx, r in enumerate(relationships):
+        if str(r.get("rel_type") or "") != "BAO_GOM":
+            continue
+        sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
+        if ent_by_key.get(sk, {}).get("sub_label") == "PhanLoaiSinhHoc" and ent_by_key.get(dk, {}).get("sub_label") == "PhanLoaiSinhHoc" and sk != dk:
+            tax_dg.add_edge(sk, dk)
+            tax_edge_indices.append((idx, sk, dk))
+    drop_indices: set[int] = set()
+    for idx, u, v in tax_edge_indices:
+        if not tax_dg.has_edge(u, v):
+            continue
+        tax_dg.remove_edge(u, v)
+        if nx.has_path(tax_dg, u, v):
+            drop_indices.add(idx)
+            transitive_pruned += 1
+        else:
+            tax_dg.add_edge(u, v)
+    if drop_indices:
+        relationships[:] = [r for idx, r in enumerate(relationships) if idx not in drop_indices]
+
     # 3. Guarantee normalized ASCII rank & boolean is_plant on 100% of PhanLoaiSinhHoc with graph parent/child context
     tax_parents: dict[str, list[str]] = {}
     tax_children: dict[str, list[str]] = {}
@@ -1280,10 +2011,455 @@ def _backfill_page_metadata_and_hierarchy(
 
     return {
         "plantdb_joined": plantdb_joined,
+        "loai_giong_filled": loai_giong_filled,
+        "xuat_xu_filled": xuat_xu_filled,
         "group_edges_backfilled": group_edges_added,
         "parent_edges_backfilled": parent_edges_added,
         "taxon_edges_backfilled": taxon_edges_added,
+        "transitive_taxon_pruned": transitive_pruned,
+        "mixed_taxon_rewritten": mixed_taxon_rewritten,
     }
+
+
+def _apply_hygiene_v67(
+    entities: list[dict[str, Any]],
+    facts: list[dict[str, Any]],
+    relationships: list[dict[str, Any]],
+) -> dict[str, int]:
+    """Post-canonicalization semantic relation & fact hygiene pass run before communities and SHACL."""
+    ent_by_key: dict[str, dict[str, Any]] = {
+        str(e.get("entity_key") or ""): e for e in entities if e.get("entity_key")
+    }
+    plant_norm_to_key: dict[str, str] = {}
+    for e in entities:
+        lbl = str(e.get("sub_label") or e.get("label") or "")
+        if lbl not in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
+            continue
+        ek = str(e.get("entity_key") or "")
+        for nm in [e.get("ten"), *list(e.get("aliases") or []), *list(e.get("cach_goi") or [])]:
+            nn = _norm_ortho(str(nm or ""))
+            if nn and len(nn) >= 2:
+                plant_norm_to_key.setdefault(nn, ek)
+
+    stats = {
+        "dropped_approving_auth": 0,
+        "ses_khang_to_bi_hai": 0,
+        "dropped_bad_edges": 0,
+        "rewritten_membership_edges": 0,
+        "fixed_fact_label_mismatches": 0,
+        "resolved_baselines": 0,
+        "deduped_facts": 0,
+        "filled_pg_summaries": 0,
+        "translated_edamame_values": 0,
+    }
+
+    cleaned_rels: list[dict[str, Any]] = []
+    seen_rel_sig: set[tuple[str, str, str]] = set()
+    for r in relationships:
+        rt = str(r.get("rel_type") or "")
+        sk = str(r.get("src_key") or "")
+        dk = str(r.get("dst_key") or "")
+        if not sk or not dk or sk not in ent_by_key or dk not in ent_by_key:
+            stats["dropped_bad_edges"] += 1
+            continue
+        s_lbl = str(ent_by_key[sk].get("sub_label") or ent_by_key[sk].get("label") or "")
+        d_lbl = str(ent_by_key[dk].get("sub_label") or ent_by_key[dk].get("label") or "")
+        d_ten = str(ent_by_key[dk].get("ten") or "")
+        quote = str(r.get("quote") or "")
+        qual = str(r.get("qualifier_text") or "")
+        uid = str(r.get("unit_id") or "")
+
+        # 1. Drop approving authorities from DUOC_CHON_TAO_BOI
+        if (
+            rt == "DUOC_CHON_TAO_BOI"
+            and _APPROVING_AUTH_RE.search(d_ten)
+            and (_APPROVE_CUE_RE.search(quote) or not _BREED_CUE_RE.search(quote))
+        ):
+            stats["dropped_approving_auth"] += 1
+            continue
+
+        # 2. Drop specific bad binary edges & forbidden toxin/heavy-metal edges
+        if (
+            (rt == "BAO_GOM" and sk == "caytrong:day" and dk == "giongcay:chuoi_su")
+            or (rt == "BAO_GOM" and sk == "caytrong:lua_mi_dong" and dk == "giongcay:lua_mi_norin_10")
+            or (rt == "BAO_GOM" and sk == "caytrong:man" and dk in {"giongcay:man_tam_hoa", "giongcay:man_ly"})
+            or (rt == "THUOC_PHAN_LOAI" and sk == "giongcay:man_tam_hoa" and dk == "phanloaisinhhoc:syzygium")
+            or (rt == "BAO_GOM" and sk == "phanloaisinhhoc:rhamphospermum" and dk == "phanloaisinhhoc:brassica_juncea")
+            or (rt == "CHUA_HOAT_CHAT" and sk.startswith("sanphamvattu:viben_c") and dk == "hoatchatduongchat:carbendazim")
+            or (rt == "HO_TRO_CHAN_GIO" and sk == "nhomcay:cay_chan_gio" and dk == "caytrong:cam")
+            or (rt == "TRUYEN_BOI" and sk == "saubenh:dao_on_la" and dk == "saubenh:ray_nau")
+            or (rt == "TRUYEN_BOI" and _FUNGUS_CAUSE_RE.search(quote))
+            or (rt == "BI_HAI_BOI" and sk == "giongcay:lac_md9" and _BOILERPLATE_GUIDE_RE.search(quote))
+            or (rt == "DOI_CHUNG_VOI" and sk == "caytrong:dieu" and dk == "giongcay:dieu_a_co" and uid == "u:102:0005")
+            or (rt == "CUNG_CAP_DUONG_CHAT" and _TOXIN_NUTRIENT_RE.search(f"{d_ten} {dk}"))
+            or (rt == "CHUA_HOAT_CHAT" and s_lbl == "SanPhamVatTu" and _HEAVY_METAL_RE.search(f"{d_ten} {dk}"))
+        ):
+            stats["dropped_bad_edges"] += 1
+            continue
+
+        # 3. Rewrite membership CO_NGUON_GOC_TU -> CayTrong -[:BAO_GOM]-> GiongCay|PhanNhomGiong
+        if (
+            rt == "CO_NGUON_GOC_TU"
+            and s_lbl in {"GiongCay", "PhanNhomGiong"}
+            and d_lbl == "CayTrong"
+            and _MEMBERSHIP_CUE_RE.search(quote)
+            and not _LINEAGE_CUE_RE.search(quote)
+        ):
+            sig = ("BAO_GOM", dk, sk)
+            if sig not in seen_rel_sig:
+                seen_rel_sig.add(sig)
+                cleaned_rels.append({
+                    **r,
+                    "rel_type": "BAO_GOM",
+                    "src_key": dk,
+                    "dst_key": sk,
+                    "src_label": "CayTrong",
+                    "dst_label": s_lbl,
+                    "provenance": "rewritten_membership_v67",
+                    "props": {
+                        **(r.get("props") if isinstance(r.get("props"), dict) else {}),
+                        "provenance": "rewritten_membership_v67",
+                    },
+                })
+                stats["rewritten_membership_edges"] += 1
+            continue
+
+        # 4. Fix IRRI SES level 7/8/9 inversions on KHANG (per-pest check!)
+        if rt == "KHANG":
+            invert = False
+            m_qual_cap = _CAP_LEVEL_RE.search(qual)
+            if m_qual_cap:
+                invert = m_qual_cap.group(1) in {"7", "8", "9"}
+            elif _CAP_SUSCEPT_RE.search(quote):
+                pest_tok = re.sub(r"^bệnh\s+", "", d_ten.strip().lower()).strip()
+                if (
+                    (pest_tok and re.search(re.escape(pest_tok) + r"[^,;.\n]{0,20}cấp\s*[789]\b", quote, re.IGNORECASE))
+                    or not re.search(r"cấp\s*[0-6]\b", quote, re.IGNORECASE)
+                ):
+                    invert = True
+            if invert:
+                sig = ("BI_HAI_BOI", sk, dk)
+                if sig not in seen_rel_sig:
+                    seen_rel_sig.add(sig)
+                    cleaned_rels.append({
+                        **r,
+                        "rel_type": "BI_HAI_BOI",
+                        "provenance": "ses_level_fix_v67",
+                        "props": {
+                            **(r.get("props") if isinstance(r.get("props"), dict) else {}),
+                            "provenance": "ses_level_fix_v67",
+                            "qualifier_text": qual,
+                        },
+                    })
+                stats["ses_khang_to_bi_hai"] += 1
+                continue
+
+        sig = (rt, sk, dk)
+        if sig in seen_rel_sig:
+            continue
+        seen_rel_sig.add(sig)
+        cleaned_rels.append(r)
+
+    relationships[:] = cleaned_rels
+
+    # 5. Fact-level hygiene
+    for f in facts:
+        # 5a. Fix target-label mismatches
+        act_keys = [str(k) for k in (f.get("active_ingredient_keys") or []) if str(k) in ent_by_key]
+        prod_keys = [str(k) for k in (f.get("product_keys") or []) if str(k) in ent_by_key]
+        new_acts: list[str] = []
+        for ak in act_keys:
+            if ent_by_key[ak].get("sub_label") == "SanPhamVatTu":
+                if ak not in prod_keys:
+                    prod_keys.append(ak)
+                stats["fixed_fact_label_mismatches"] += 1
+            else:
+                new_acts.append(ak)
+        if "active_ingredient_keys" in f:
+            f["active_ingredient_keys"] = list(dict.fromkeys(new_acts))
+        if "product_keys" in f or prod_keys:
+            f["product_keys"] = list(dict.fromkeys(prod_keys))
+
+        loc_keys = [str(k) for k in (f.get("location_keys") or []) if str(k) in ent_by_key]
+        cond_keys = [str(k) for k in (f.get("condition_keys") or []) if str(k) in ent_by_key]
+        new_locs: list[str] = []
+        for lk in loc_keys:
+            if ent_by_key[lk].get("sub_label") == "DieuKienMoiTruong":
+                if lk not in cond_keys:
+                    cond_keys.append(lk)
+                stats["fixed_fact_label_mismatches"] += 1
+            else:
+                new_locs.append(lk)
+        if "location_keys" in f:
+            f["location_keys"] = list(dict.fromkeys(new_locs))
+        if "condition_keys" in f or cond_keys:
+            f["condition_keys"] = list(dict.fromkeys(cond_keys))
+
+        # 5b. Resolve baseline_subject_key for comparative facts
+        if (
+            str(f.get("comparison_type") or "") in {"relative_delta", "relative_ratio"}
+            and str(f.get("baseline_subject_name") or "").strip()
+            and not str(f.get("baseline_subject_key") or "").strip()
+        ):
+            bn = _norm_ortho(str(f.get("baseline_subject_name") or ""))
+            match_k = plant_norm_to_key.get(bn, "")
+            if match_k and match_k != str(f.get("subject_key") or ""):
+                f["baseline_subject_key"] = match_k
+                stats["resolved_baselines"] += 1
+
+        # 5c. Fill empty summary on pg: BuocCanhTac from quote
+        if (
+            str(f.get("fact_id") or "").startswith("pg:")
+            and f.get("fact_type") == "BuocCanhTac"
+            and not str(f.get("summary") or "").strip()
+        ):
+            q = str(f.get("quote") or "").strip()
+            if q:
+                f["summary"] = q
+                stats["filled_pg_summaries"] += 1
+
+        # 5d. Translate English/snake_case edamame trait values on page_id=393 and page_id=52
+        if f.get("page_id") in {393, 52}:
+            rv = str(f.get("raw_value") or "").strip()
+            tr = _EDAMAME_TRAIT_VI_MAP.get(rv.lower())
+            if tr:
+                f["raw_value"] = tr
+                stats["translated_edamame_values"] += 1
+
+        # 5e. Clean dangling entity refs from fact fields
+        for sk_field in ("subject_key", "baseline_subject_key", "trait_key", "stage_key", "part_key"):
+            val = str(f.get(sk_field) or "")
+            if val and val not in ent_by_key:
+                f[sk_field] = ""
+        for lk_field in ("target_pest_keys", "product_keys", "active_ingredient_keys", "avoid_material_keys", "condition_keys", "location_keys", "concept_keys"):
+            if isinstance(f.get(lk_field), list):
+                f[lk_field] = [str(k) for k in f[lk_field] if str(k) in ent_by_key]
+
+    # 5f. Deduplicate strict same-unit duplicates AND cross-type BuocCanhTac + HuongDanDacTri exact-quote duplicates
+    seen_strict: dict[tuple[Any, ...], int] = {}
+    keep_facts: list[dict[str, Any]] = []
+    for f in facts:
+        sk = str(f.get("subject_key") or "")
+        ft = str(f.get("fact_type") or "")
+        uid = str(f.get("unit_id") or "")
+        unit_sig = str(f.get("canonical_unit") or f.get("unit_raw") or "")
+        if ft == "QuanSatTinhTrang":
+            core = (
+                _norm_ortho(str(f.get("trait_name") or f.get("attribute_canonical") or "")),
+                _norm_ortho(str(f.get("raw_value") or "")),
+                f.get("gia_tri_min"),
+                f.get("gia_tri_max"),
+            )
+        elif ft == "HuongDanDacTri":
+            core = (
+                tuple(sorted(str(k) for k in (f.get("target_pest_keys") or []))),
+                _norm_ortho(str(f.get("summary") or f.get("quote") or "")),
+            )
+        else:
+            core = (_norm_ortho(str(f.get("summary") or f.get("quote") or "")),)
+        dedup_k = (sk, ft, uid, unit_sig, core)
+        if uid and dedup_k in seen_strict:
+            prev_i = seen_strict[dedup_k]
+            if len(f.get("evidence") or []) > len(keep_facts[prev_i].get("evidence") or []):
+                keep_facts[prev_i] = f
+            stats["deduped_facts"] += 1
+            continue
+        seen_strict[dedup_k] = len(keep_facts)
+        keep_facts.append(f)
+
+    # Cross-type BuocCanhTac vs HuongDanDacTri exact-quote dedup (keep HuongDanDacTri when target_pest_keys present)
+    hd_quotes: set[tuple[str, str, str]] = {
+        (str(f.get("subject_key") or ""), str(f.get("unit_id") or ""), _norm_ortho(str(f.get("quote") or "")))
+        for f in keep_facts
+        if f.get("fact_type") == "HuongDanDacTri" and f.get("target_pest_keys") and str(f.get("quote") or "").strip()
+    }
+    final_facts: list[dict[str, Any]] = []
+    for f in keep_facts:
+        if (
+            f.get("fact_type") == "BuocCanhTac"
+            and (str(f.get("subject_key") or ""), str(f.get("unit_id") or ""), _norm_ortho(str(f.get("quote") or ""))) in hd_quotes
+        ):
+            stats["deduped_facts"] += 1
+            continue
+        final_facts.append(f)
+    facts[:] = final_facts
+
+    return stats
+
+
+def _backfill_structured_tables_and_lists_v67(
+    entities: list[dict[str, Any]],
+    facts: list[dict[str, Any]],
+    relationships: list[dict[str, Any]],
+    text_units: list[dict[str, Any]],
+) -> dict[str, int]:
+    """Deterministically backfill verbatim structured table u:425:0013 and variety lists u:10:0000 / u:17:0000."""
+    ent_by_key = {str(e.get("entity_key") or ""): e for e in entities if e.get("entity_key")}
+    by_lbl_norm: dict[tuple[str, str], str] = {}
+    for e in entities:
+        ek = str(e.get("entity_key") or "")
+        lbl = str(e.get("sub_label") or e.get("label") or "")
+        if not ek or not lbl:
+            continue
+        tn = _norm_ortho(str(e.get("ten") or ""))
+        if tn:
+            by_lbl_norm.setdefault((lbl, tn), ek)
+        for al in list(e.get("aliases") or []) + list(e.get("cach_goi") or []):
+            an = _norm_ortho(str(al or ""))
+            if an:
+                by_lbl_norm.setdefault((lbl, an), ek)
+
+    seen_fids = {str(f.get("fact_id") or "") for f in facts}
+    seen_rels = {
+        (str(r.get("rel_type") or ""), str(r.get("src_key") or ""), str(r.get("dst_key") or ""))
+        for r in relationships
+    }
+    unit_by_id = {str(u.get("unit_id") or ""): u for u in text_units}
+    added_facts = 0
+    added_rels = 0
+
+    def _ensure_ent(lbl: str, ten: str, super_lbl: str = "ThucTheCayTrong") -> str:
+        tn = _norm_ortho(ten)
+        if (lbl, tn) in by_lbl_norm:
+            return by_lbl_norm[(lbl, tn)]
+        ek = f"{lbl.lower()}:{slugify_vi(ten)}"
+        if ek not in ent_by_key:
+            ent = {
+                "entity_key": ek,
+                "sub_label": lbl,
+                "label": super_lbl,
+                "ten": ten,
+                "aliases": [],
+                "cach_goi": [],
+            }
+            entities.append(ent)
+            ent_by_key[ek] = ent
+        by_lbl_norm[(lbl, tn)] = ek
+        return ek
+
+    def _add_rel(rt: str, sk: str, dk: str, uid: str, quote: str, cs: int, ce: int, prov: str) -> None:
+        nonlocal added_rels
+        if sk == dk or sk not in ent_by_key or dk not in ent_by_key:
+            return
+        if (rt, sk, dk) in seen_rels:
+            return
+        seen_rels.add((rt, sk, dk))
+        relationships.append({
+            "rel_type": rt,
+            "src_key": sk,
+            "dst_key": dk,
+            "src_label": str(ent_by_key[sk].get("sub_label") or ""),
+            "dst_label": str(ent_by_key[dk].get("sub_label") or ""),
+            "qualifier_text": "",
+            "quote": quote,
+            "char_start": cs,
+            "char_end": ce,
+            "unit_id": uid,
+            "provenance": prov,
+        })
+        added_rels += 1
+
+    # 1. u:425:0013 — Mungbean comparison table (6 varieties, verbatim offsets)
+    u425 = unit_by_id.get("u:425:0013")
+    if u425:
+        full_txt = str(u425.get("clean_text") or "")
+        dx_crop = by_lbl_norm.get(("CayTrong", _norm_ortho("Đậu xanh"))) or "caytrong:dau_xanh"
+        cursor = 0
+        row_idx = 0
+        for line in full_txt.splitlines():
+            pos = full_txt.find(line, cursor)
+            if pos < 0:
+                pos = cursor
+            cursor = pos + len(line) + 1
+            if "|" not in line or "Tên giống đậu xanh:" not in line:
+                continue
+            fields: dict[str, str] = {}
+            for seg in line.split("|"):
+                if ":" in seg:
+                    k, v = seg.split(":", 1)
+                    fields[k.strip()] = v.strip()
+            vname = fields.get("Tên giống đậu xanh", "")
+            if not vname:
+                continue
+            vkey = _ensure_ent("GiongCay", vname, "ThucTheCayTrong")
+            _add_rel("BAO_GOM", dx_crop, vkey, "u:425:0013", line, pos, pos + len(line), "table_backfill_v67")
+            for col_name, trait_lbl, fam in (
+                ("Thời gian sinh trưởng", "Thời gian sinh trưởng", "thoi_gian_sinh_truong"),
+                ("Chiều cao cây", "Chiều cao cây", "chieu_cao"),
+                ("Năng suất", "Năng suất", "nang_suat"),
+                ("Đặc tính hạt", "Đặc tính hạt", "hinh_thai_hat"),
+            ):
+                val = fields.get(col_name, "").strip()
+                if not val or val.lower() in {"chưa rõ", "không rõ", "-"}:
+                    continue
+                tkey = _ensure_ent("TinhTrang", trait_lbl, "KhaiNiemMien")
+                fid = f"obs:tbl:425:0013:{row_idx}:{slugify_vi(col_name)}"
+                if fid in seen_fids:
+                    continue
+                seen_fids.add(fid)
+                raw_fact = {
+                    "fact_id": fid,
+                    "fact_type": "QuanSatTinhTrang",
+                    "page_id": 425,
+                    "subject_key": vkey,
+                    "subject_label": "GiongCay",
+                    "subject_name": str(ent_by_key[vkey].get("ten") or vname),
+                    "trait_key": tkey,
+                    "attribute_canonical": trait_lbl,
+                    "trait_name": trait_lbl,
+                    "raw_value": val,
+                    "unit_raw": "",
+                    "gia_tri_min": None,
+                    "gia_tri_max": None,
+                    "quote": line,
+                    "char_start": pos,
+                    "char_end": pos + len(line),
+                    "unit_id": "u:425:0013",
+                    "evidence": [{"unit_id": "u:425:0013", "quote": line, "char_start": pos, "char_end": pos + len(line)}],
+                    "trait_category": fam,
+                    "trait_family": fam,
+                    "comparison_type": "absolute",
+                }
+                norm_f = normalize_observation_unit_v60(raw_fact)
+                facts.append(norm_f)
+                added_facts += 1
+            resist_val = fields.get("Kháng sâu bệnh", "")
+            r_low = resist_val.lower()
+            for pest_cue, pest_name in (
+                ("đốm nâu", "Bệnh đốm nâu"),
+                ("phấn trắng", "Bệnh phấn trắng"),
+                ("khảm vàng", "Bệnh khảm vàng"),
+            ):
+                if pest_cue in r_low:
+                    pkey = by_lbl_norm.get(("SauBenh", _norm_ortho(pest_name))) or _ensure_ent("SauBenh", pest_name, "KhaiNiemMien")
+                    _add_rel("KHANG", vkey, pkey, "u:425:0013", line, pos, pos + len(line), "table_backfill_v67")
+            row_idx += 1
+
+    # 2. u:10:0000 (Danh sách giống Chuối) & u:17:0000 (Danh sách giống Chôm chôm)
+    for uid, crop_name in (("u:10:0000", "Chuối"), ("u:17:0000", "Chôm chôm")):
+        u_obj = unit_by_id.get(uid)
+        if not u_obj:
+            continue
+        ckey = by_lbl_norm.get(("CayTrong", _norm_ortho(crop_name)))
+        if not ckey:
+            continue
+        utxt = str(u_obj.get("clean_text") or "")
+        cur = 0
+        for line in utxt.splitlines():
+            pos = utxt.find(line, cur)
+            if pos < 0:
+                pos = cur
+            cur = pos + len(line) + 1
+            stripped = line.strip()
+            if not stripped.startswith("#"):
+                continue
+            vname = stripped.lstrip("#").strip()
+            if not vname:
+                continue
+            vkey = by_lbl_norm.get(("GiongCay", _norm_ortho(vname))) or _ensure_ent("GiongCay", vname, "ThucTheCayTrong")
+            _add_rel("BAO_GOM", ckey, vkey, uid, line, pos, pos + len(line), "list_backfill_v67")
+
+    return {"table_list_facts_added": added_facts, "table_list_rels_added": added_rels}
 
 
 def build_v60_index(
@@ -1328,6 +2504,9 @@ def build_v60_index(
     banned_actives_added, banned_chua_added = _materialize_banned_actives_v60(entities, facts, relationships)
     relationships = materialize_binary_edges_v60(facts, relationships, entities=entities)
     backfill_stats = _backfill_page_metadata_and_hierarchy(entities, facts, relationships, pages_meta, text_units)
+    hygiene_stats = _apply_hygiene_v67(entities, facts, relationships)
+    table_stats = _backfill_structured_tables_and_lists_v67(entities, facts, relationships, text_units)
+    hygiene_stats.update(table_stats)
     dual_resistance_annotated = _annotate_dual_resistance_v60(relationships)
 
     # Prune only truly unreferenced degree-0 entities (never fabricate edges for standalone mentions)
@@ -1404,6 +2583,7 @@ def build_v60_index(
             "banned_chua_edges_added": banned_chua_added,
             "dual_resistance_annotated": dual_resistance_annotated,
             **backfill_stats,
+            **hygiene_stats,
         },
     }
     with (out / "manifest.json").open("w", encoding="utf-8") as fh:

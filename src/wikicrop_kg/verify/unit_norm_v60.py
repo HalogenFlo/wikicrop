@@ -13,6 +13,12 @@ from wikicrop_kg.canonicalize.edc_canonicalizer import (
 from wikicrop_kg.verify.physics_unit_gate import _PHYSICS_BOUNDS
 
 _CALENDAR_MONTH_RAW_RE = re.compile(r"\btháng\s*\d{1,2}", re.IGNORECASE)
+_CALENDAR_YEAR_ATTR_RE = re.compile(
+    r"(?:năm\s*hoàn\s*thiện|năm\s*lai\s*tạo|năm\s*nhập\s*nội|năm\s*công\s*nhận|"
+    r"năm\s*chọn\s*tạo|năm\s*phát\s*hiện|năm\s*giải\s*trình\s*tự|năm\s*ra\s*đời|"
+    r"năm\s*phóng\s*thích|năm\s*đăng\s*ký|năm\s*ban\s*hành|năm\s*xuất\s*bản)",
+    re.IGNORECASE,
+)
 _SEASON_ATTR_RE = re.compile(r"(?:thời\s*vụ|mùa\s*vụ|tháng\s*thu\s*hoạch|lịch\s*gieo)", re.IGNORECASE)
 _RAINFALL_ATTR_RE = re.compile(r"(?:lượng\s*mưa|vũ\s*lượng|mưa)", re.IGNORECASE)
 _SALINITY_ATTR_RE = re.compile(r"(?:chịu\s*mặn|độ\s*mặn|\bmặn\b)", re.IGNORECASE)
@@ -30,6 +36,11 @@ _NON_BIO_HEAT_ATTR_RE = re.compile(
     r"(?:làm\s*giảm\s*chất\s*độc|chế\s*biến|sấy|rang|nấu|đun|chiên|hấp|luộc|khử\s*trùng|tiệt\s*trùng|nướng|phá\s*hủy)",
     re.IGNORECASE,
 )
+_COOKING_VERB_PREFIX_RE = re.compile(
+    r"(?:đun|nấu|sôi|rang|hấp|chiên|nướng|tiệt\s*trùng|khử\s*trùng)",
+    re.IGNORECASE,
+)
+_OCR_TEMP_SCRUB_RE = re.compile(r"(?<![a-zA-Z0-9°º])(\d{1,2})0\s*[Cc]\b")
 _DIMLESS_PCT_RE = re.compile(r"(?:tỷ\s*lệ|hàm\s*lượng|phần\s*trăm)", re.IGNORECASE)
 _DIMLESS_DEG_RE = re.compile(r"(?:vĩ\s*tuyến|kinh\s*tuyến|\bgóc\b)", re.IGNORECASE)
 _DIMLESS_RATIO_RE = re.compile(r"(?:hệ\s*số|tỷ\s*số|chỉ\s*số)", re.IGNORECASE)
@@ -205,15 +216,31 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
     # 3. Brix: never collapse to '%'
     if _BRIX_ATTR_RE.search(unit_low) or (_BRIX_ATTR_RE.search(attr) and unit_low in {"", "%", "độ"}):
         out["canonical_unit"] = "°Brix"
-        out["canonical_value_min"] = vmin
-        out["canonical_value_max"] = vmax
-        out["unit_conversion_status"] = "canonical"
         out["ocr_temp_suspect"] = _detect_temp_ocr_suspect(attr, raw_value, unit_low, "°Brix", vmin, vmax)
+        if out["ocr_temp_suspect"]:
+            out["canonical_value_min"] = None
+            out["canonical_value_max"] = None
+            out["unit_conversion_status"] = "suspect_ocr"
+            out["unit_anomaly"] = True
+        else:
+            out["canonical_value_min"] = vmin
+            out["canonical_value_max"] = vmax
+            out["unit_conversion_status"] = "canonical"
         return out
 
     # 4. Calendar months ("tháng 11-12" or thời vụ + tháng)
     if _CALENDAR_MONTH_RAW_RE.search(raw_value) or (_SEASON_ATTR_RE.search(attr) and unit_low == "tháng"):
         out["canonical_unit"] = "calendar_month"
+        out["canonical_value_min"] = vmin
+        out["canonical_value_max"] = vmax
+        out["unit_conversion_status"] = "canonical"
+        return out
+
+    # 4b. Calendar years (do NOT multiply year numbers by 365 days)
+    if _CALENDAR_YEAR_ATTR_RE.search(attr) or (
+        unit_low == "năm" and vmin is not None and 1800.0 <= vmin <= 2100.0
+    ):
+        out["canonical_unit"] = "calendar_year"
         out["canonical_value_min"] = vmin
         out["canonical_value_max"] = vmax
         out["unit_conversion_status"] = "canonical"
@@ -258,11 +285,15 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         out["canonical_value_max"] = _scale_val(vmax, factor)
         out["ocr_temp_suspect"] = _detect_temp_ocr_suspect(attr, raw_value, unit_low, canon_u, vmin, vmax)
         if out["ocr_temp_suspect"]:
+            out["canonical_value_min"] = None
+            out["canonical_value_max"] = None
             out["unit_conversion_status"] = "suspect_ocr"
             out["unit_anomaly"] = True
         else:
+            comparison_type = str(out.get("comparison_type") or "").strip().lower()
+            is_relative_cmp = comparison_type in {"relative_delta", "relative_ratio"}
             bounds = _PHYSICS_BOUNDS.get(canon_u) or _PHYSICS_BOUNDS.get(canon_u.lower())
-            if bounds is not None and not _NON_BIO_HEAT_ATTR_RE.search(attr):
+            if not is_relative_cmp and bounds is not None and not _NON_BIO_HEAT_ATTR_RE.search(attr):
                 b_lo, b_hi = bounds
                 cmin = out["canonical_value_min"]
                 cmax = out["canonical_value_max"]
@@ -278,9 +309,10 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
     # 10. OCR temperature unit literal ('0c' / '0 c')
     if _OCR_LETTER_OC_UNIT_RE.match(unit_low):
         out["canonical_unit"] = "°C"
-        out["canonical_value_min"] = vmin
-        out["canonical_value_max"] = vmax
-        out["unit_conversion_status"] = "unconverted"
+        out["canonical_value_min"] = None
+        out["canonical_value_max"] = None
+        out["unit_conversion_status"] = "suspect_ocr"
+        out["unit_anomaly"] = True
         out["ocr_temp_suspect"] = True
         return out
 
@@ -304,8 +336,30 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         return out
 
     out["canonical_unit"] = unit_clean
-    out["canonical_value_min"] = vmin
-    out["canonical_value_max"] = vmax
-    out["unit_conversion_status"] = "canonical"
     out["ocr_temp_suspect"] = _detect_temp_ocr_suspect(attr, raw_value, unit_low, unit_clean, vmin, vmax)
+    if out["ocr_temp_suspect"]:
+        out["canonical_value_min"] = None
+        out["canonical_value_max"] = None
+        out["unit_conversion_status"] = "suspect_ocr"
+        out["unit_anomaly"] = True
+    else:
+        out["canonical_value_min"] = vmin
+        out["canonical_value_max"] = vmax
+        out["unit_conversion_status"] = "canonical"
     return out
+
+
+def scrub_ocr_temp_label(text: str) -> str:
+    """Repair OCR degree-as-zero temperature labels (e.g. '150C' -> '15°C') while preserving real cooking/sterilization 100 C."""
+    raw = str(text or "")
+    if not raw:
+        return ""
+
+    def _replace(match: re.Match[str]) -> str:
+        digits = match.group(1)
+        prefix = raw[max(0, match.start() - 40):match.start()]
+        if digits == "10" and _COOKING_VERB_PREFIX_RE.search(prefix):
+            return match.group(0)
+        return f"{digits}°C"
+
+    return _OCR_TEMP_SCRUB_RE.sub(_replace, raw)
