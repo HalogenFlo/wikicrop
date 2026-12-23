@@ -199,8 +199,9 @@ def test_playwright_web_ui_two_column_graph_modal_and_refusal(live_test_url: str
         assert page.locator(".brand-title").inner_text().strip() == "WikiCrop"
         assert page.locator("#health-pill").is_visible()
         health_txt = page.locator("#health-text").inner_text()
-        assert "422 trang" in health_txt
-        assert "dữ kiện" in health_txt
+        assert "422 bài viết" in health_txt
+        assert "164 cây trồng" in health_txt
+        assert "737 giống" in health_txt
         assert "Neo4j" not in health_txt
         assert "Online" not in health_txt
         assert page.locator("#health-pill .dot").count() == 0

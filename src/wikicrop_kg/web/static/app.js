@@ -609,7 +609,8 @@
       if (data.neo4j_connected) {
         healthPill.classList.add("is-ok");
         const st = data.stats || {};
-        healthText.textContent = `${fmtIntVi(st.pages)} trang · ${fmtIntVi(st.facts)} dữ kiện`;
+        healthText.textContent = `${fmtIntVi(st.pages)} bài viết · ${fmtIntVi(st.crops)} cây trồng · ${fmtIntVi(st.varieties)} giống`;
+        healthPill.title = `${fmtIntVi(st.pages)} bài viết · ${fmtIntVi(st.crops)} cây trồng · ${fmtIntVi(st.varieties)} giống · ${fmtIntVi(st.facts)} dữ kiện`;
       } else {
         healthPill.classList.add("is-degraded");
         healthText.textContent = `Kho tri thức chưa sẵn sàng${data.error ? `: ${data.error}` : ""}`;
