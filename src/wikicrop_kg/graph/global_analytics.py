@@ -252,7 +252,19 @@ def classify_global_analytical_intent(query: str) -> GlobalAnalyticalIntent:
         )
 
     # 3) Hoạt chất / thuốc BVTV / vật tư dùng nhiều nhất
-    if _MATERIAL_RANK_RE.search(qn) and (_GLOBAL_RANK_OR_LIST_RE.search(qn) or is_subj_sup) and not specific_hint:
+    # Không định tuyến câu hỏi thành phần hoạt chất của sản phẩm cụ thể sang bảng xếp hạng toàn kho
+    _asks_product_composition = bool(
+        re.search(
+            r"(?:chứa|gồm|thành\s+phần).{0,25}hoạt\s+chất|hoạt\s+chất\s+(?:gì|nào|chính\s+nào)",
+            qn,
+        )
+    )
+    if (
+        _MATERIAL_RANK_RE.search(qn)
+        and (_GLOBAL_RANK_OR_LIST_RE.search(qn) or is_subj_sup)
+        and not specific_hint
+        and not _asks_product_composition
+    ):
         return GlobalAnalyticalIntent(
             kind="material_ranking",
             is_subjective_superlative=is_subj_sup,
@@ -585,8 +597,8 @@ def _build_pest_disease_response(
             for it in top_items
         ],
         "entities": entities_out,
-        "facts": facts_out[:12],
-        "relationships": rels_out[:16],
+        "facts": facts_out,
+        "relationships": rels_out,
         "citations": cits_out,
         "source_unit_ids": src_uids[:20],
     }

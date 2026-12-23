@@ -744,14 +744,14 @@ def _synthesize_material_edges(
     material_rows: list[dict[str, Any]],
     existing_rels: list[dict[str, Any]],
     *,
-    max_edges: int = 16,
+    max_edges: int | None = None,
 ) -> list[dict[str, Any]]:
     """Tổng hợp cạnh quan hệ grounded cho câu hỏi hoạt chất/vật tư từ dữ kiện HuongDanDacTri và material_usage."""
     out = list(existing_rels)
     seen = {(str(r.get("src_key") or ""), str(r.get("rel_type") or ""), str(r.get("dst_key") or "")) for r in out}
 
     def _add(sk: str, sn: str, sl: list[str], rt: str, dk: str, dn: str, dl: list[str]) -> None:
-        if not sk or not dk or sk == dk or len(out) >= max_edges:
+        if not sk or not dk or sk == dk or (max_edges is not None and len(out) >= max_edges):
             return
         sig = (sk, rt, dk)
         if sig in seen:
@@ -778,12 +778,12 @@ def _synthesize_material_edges(
         for mr in material_rows or []:
             if str(mr.get("material_key") or "") != mk:
                 continue
-            for prod in (mr.get("linked_products") or [])[:6]:
+            for prod in (mr.get("linked_products") or []):
                 p_nm = str(prod or "").strip()
                 if p_nm and norm_vi_key(p_nm) != mn_norm:
                     p_key = f"sanphamvattu:{norm_vi_key(p_nm).replace(' ', '_')}"
                     _add(p_key, p_nm, ["SanPhamVatTu"], "CHUA_HOAT_CHAT", mk, mn, ml)
-            for pest in (mr.get("target_pests") or [])[:6]:
+            for pest in (mr.get("target_pests") or []):
                 pest_nm = str(pest or "").strip()
                 if pest_nm:
                     pest_key = f"saubenh:{norm_vi_key(pest_nm).replace(' ', '_')}"
@@ -800,7 +800,7 @@ def _synthesize_material_edges(
             ckeys_f = {str(x or "") for x in (f.get("concept_keys") or [])}
             if mk not in ckeys_f and not any(mn_norm in m_str or m_str == mn_norm for m_str in mats_f if m_str):
                 continue
-            for pest in (f.get("target_pests") or [])[:6]:
+            for pest in (f.get("target_pests") or []):
                 pest_nm = str(pest or "").strip()
                 if pest_nm:
                     pest_key = f"saubenh:{norm_vi_key(pest_nm).replace(' ', '_')}"
@@ -809,7 +809,7 @@ def _synthesize_material_edges(
             s_nm = str(f.get("subject_name") or "").strip()
             if s_key and s_nm:
                 _add(s_key, s_nm, ["CayTrong"], "SU_DUNG_VAT_TU", mk, mn, ml)
-    return out[:max_edges]
+    return out[:max_edges] if max_edges else out
 
 
 def _resolve_retrieval_budget(query: str, mode: str, requested_top_k: int) -> tuple[int, int]:
@@ -1095,12 +1095,19 @@ def create_app(
                 and norm_vi_key(str(e.get("ten") or "")) in GENERIC_SINGLE_WORD_ALIAS_NOISE
             )
         ]
-        ga_pre = (
-            classify_global_analytical_intent(effective_query)
-            if (req.mode == "auto" and not non_group_entities)
-            else None
+        ga_pre = classify_global_analytical_intent(effective_query) if req.mode == "auto" else None
+        _ga_author_rank_ok = bool(
+            ga_pre is not None
+            and ga_pre.kind == "author_origin_ranking"
+            and not any(str(e.get("label") or "") in {"GiongCay", "TacGiaDonVi"} for e in non_group_entities)
         )
-        if ga_pre is not None and ga_pre.kind != "thematic_community" and not ga_pre.target_entity_hint:
+        _ga_promote = bool(
+            ga_pre is not None
+            and ga_pre.kind != "thematic_community"
+            and not ga_pre.target_entity_hint
+            and (not non_group_entities or _ga_author_rank_ok)
+        )
+        if _ga_promote:
             planned_mode = "global"
             engine_mode = "global"
             retrieval_top_k = max(retrieval_top_k, 20)
@@ -1554,7 +1561,6 @@ def create_app(
         if ga_ctx is not None:
             graph_mode = "analytical_ranking"
             primary_entity_key = ""
-            relationships = relationships[:25]
         elif len(primary_focus_keys) >= 2:
             graph_mode = "comparison"
             # Giữ cạnh chạm ít nhất một thực thể đích (bỏ giống ngoài) và xen kẽ round-robin để không sót thực thể nào
@@ -1592,10 +1598,6 @@ def create_app(
                         continue
                     seen_cmp_sig.add(sig)
                     interleaved_cmp.append(rel_item)
-                    if len(interleaved_cmp) >= 25:
-                        break
-                if len(interleaved_cmp) >= 25:
-                    break
             relationships = interleaved_cmp
             connected_cmp: set[str] = set(primary_focus_keys)
             for r in relationships:
@@ -1668,7 +1670,7 @@ def create_app(
                     0 if r.get("rel_type") in {"KHANG", "CHONG_CHIU", "BI_HAI_BOI", "NHIEM", "DAC_TRI_CHO", "SU_DUNG_VAT_TU", "CHUA_HOAT_CHAT"} else 1,
                 )
             )
-            relationships = filtered_rels[:25]
+            relationships = filtered_rels
 
             # Lọc entity chips: chỉ giữ thực thể đích, cây cha và nút thực sự nối trực tiếp với thực thể đích
             entities = [
@@ -1705,7 +1707,6 @@ def create_app(
             )
         else:
             graph_mode = "entity_focus" if primary_entity_key else "analytical_ranking"
-            relationships = relationships[:25]
 
         raw_plant_keys = [
             str(e.get("entity_key") or "")
@@ -1829,7 +1830,7 @@ def create_app(
                         })
                 if tax_edges:
                     entities = tax_entities
-                    relationships = tax_edges[:40]
+                    relationships = tax_edges
                     if len(distinct_taxon_keys) >= 2:
                         graph_mode = "comparison"
                         primary_entity_key = ""
@@ -1885,7 +1886,7 @@ def create_app(
                     })
                 if grp_edges:
                     entities = grp_entities
-                    relationships = grp_edges[:25]
+                    relationships = grp_edges
                     primary_entity_key = g_key
                     graph_mode = "entity_focus"
 
@@ -1900,10 +1901,10 @@ def create_app(
                     safe_facts,
                     material_rows,
                     direct_mat_rels,
-                    max_edges=16,
+                    max_edges=None,
                 )
             else:
-                relationships = direct_mat_rels[:16]
+                relationships = direct_mat_rels
 
         if (
             ga_ctx is None
@@ -1941,7 +1942,7 @@ def create_app(
         variety_trait_facts: list[dict[str, Any]] = []
         if wanted_rec_traits:
             variety_trait_facts = _call_with_neo4j_retry(
-                lambda: exp.get_crop_varieties_by_traits(crop_only_keys, wanted_rec_traits, limit=500)
+                lambda: exp.get_crop_varieties_by_traits(crop_only_keys, wanted_rec_traits, limit=2000)
             )
         is_crop_variety_catalog_q = bool(
             ga_ctx is None
@@ -1965,7 +1966,7 @@ def create_app(
                 cv_cn = str(crop_varieties_overview.get("crop_name") or cv_ck)
                 cv_ents: list[dict[str, Any]] = [{"entity_key": cv_ck, "label": "CayTrong", "ten": cv_cn, "cach_goi": []}]
                 cv_edges: list[dict[str, Any]] = []
-                for v_item in list(crop_varieties_overview["varieties"])[:20]:
+                for v_item in list(crop_varieties_overview["varieties"]):
                     vk = str(v_item.get("variety_key") or "").strip()
                     vn = str(v_item.get("variety_name") or "").strip()
                     if not vk or not vn:
@@ -1980,8 +1981,8 @@ def create_app(
                         "dst_name": vn,
                         "dst_labels": ["GiongCay"],
                     })
-                entities = cv_ents[:19]
-                relationships = cv_edges[:20]
+                entities = cv_ents
+                relationships = cv_edges
                 primary_entity_key = cv_ck
                 graph_mode = "entity_focus"
 
@@ -2150,7 +2151,7 @@ def create_app(
                         and (wants_pedigree_q or r.get("rel_type") != "CO_NGUON_GOC_TU")
                     ]
                     if len(relationships) < 2 or rec_edges:
-                        relationships = [*rec_edges, *safe_existing_rels][:25]
+                        relationships = [*rec_edges, *safe_existing_rels]
                     primary_entity_key = c_key
             rec_formatted_facts = []
             for rf in prioritized_rec_facts:
@@ -2423,7 +2424,7 @@ def create_app(
         det_summary: list[str] = []
         if banned_legal_q and query_banned:
             asks_if_banned = _is_asking_if_banned(qn)
-            banned_str = ", ".join(query_banned)
+            banned_str = ", ".join(consolidated_banned or query_banned)
             if asks_if_banned:
                 banned_intro = (
                     f"Có — {banned_str} nằm trong danh mục thuốc BVTV đã bị cấm hoặc rút khỏi lưu hành tại Việt Nam."

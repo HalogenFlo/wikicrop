@@ -438,6 +438,12 @@ def normalize_vietnamese_input(
     folded = [_strip_accents_plain(re.sub(r"^[^\w]+|[^\w]+$", "", w)).lower() for w in words]
     max_span = min(5, max((len(k.split()) for k in merged), default=1))
     _plant_ctx_words = frozenset({"tren", "cay", "trong", "giong", "cho", "cua"})
+    # Generic Vietnamese classifier/head words that must NEVER serve as the sole exact anchor for a 1-edit fuzzy match.
+    # ("sau" is intentionally NOT here because "sau rieng" is a real crop name, whereas "sau" before a disease/pest phrase is checked via inner-exact overlap.)
+    _generic_classifier_toks = frozenset({
+        "giong", "cay", "benh", "thuoc", "nhom", "loai", "ho", "bo", "chi",
+        "phan", "hat", "la", "qua", "trai", "re", "than", "hoa",
+    })
     i = 0
     out_words: list[str] = []
     restored_disease_phrases: set[str] = set()
@@ -450,17 +456,34 @@ def normalize_vietnamese_input(
             cand_key = " ".join(folded[i : i + span])
             canon = merged.get(cand_key)
             if not canon and span in (2, 3, 4) and len(cand_key) >= 8 and not re.search(r"\d", cand_key):
-                cand_toks = cand_key.split()
-                for kg_k, kg_v in kg_multi_keys:
-                    if len(kg_k.split()) != span or abs(len(kg_k) - len(cand_key)) > 1:
-                        continue
-                    kg_toks = kg_k.split()
-                    # Require at least one exact token match and total folded Levenshtein distance == 1
-                    if sum(1 for a, b in zip(cand_toks, kg_toks) if a == b) < 1:
-                        continue
-                    if _lev_eq_1(cand_key, kg_k):
-                        canon = kg_v
-                        break
+                # Chặn fuzzy ăn chồng lên một cụm khớp chính xác bắt đầu ngay bên trong span (vd "giong dau" đè lên "dau xanh")
+                has_inner_exact = any(
+                    " ".join(folded[inner_s : inner_s + inner_l]) in merged
+                    for inner_s in range(i + 1, i + span)
+                    for inner_l in range(2, min(max_span, len(words) - inner_s) + 1)
+                )
+                if not has_inner_exact:
+                    cand_toks = cand_key.split()
+                    for kg_k, kg_v in kg_multi_keys:
+                        if len(kg_k.split()) != span or abs(len(kg_k) - len(cand_key)) > 1:
+                            continue
+                        kg_toks = kg_k.split()
+                        # Yêu cầu ít nhất 1 token không phải từ phân loại khớp chính xác và token khác duy nhất dài >= 4 ký tự
+                        diff_idxs = [k for k in range(span) if cand_toks[k] != kg_toks[k]]
+                        if len(diff_idxs) != 1:
+                            continue
+                        non_cls_exact = sum(
+                            1 for k in range(span)
+                            if cand_toks[k] == kg_toks[k] and cand_toks[k] not in _generic_classifier_toks
+                        )
+                        if non_cls_exact < 1:
+                            continue
+                        d_i = diff_idxs[0]
+                        if len(cand_toks[d_i]) < 4 or len(kg_toks[d_i]) < 4:
+                            continue
+                        if _lev_eq_1(cand_key, kg_k):
+                            canon = kg_v
+                            break
             if not canon:
                 continue
             m_lead = re.match(r"^([^\wÀ-ỹĐđ]*)", span_words[0])
@@ -476,8 +499,28 @@ def normalize_vietnamese_input(
         if not replaced:
             w_cur = words[i]
             f_cur = folded[i]
-            # Dynamic 1-word crop restoration ONLY immediately after Vietnamese plant-context words
+            # Khôi phục mã giống duy nhất 1 từ có chữ số (vd dx14 -> Đậu xanh ĐX14, dx21 -> Đậu xanh ĐX21)
             if (
+                any(ch.isdigit() for ch in f_cur)
+                and len(f_cur) >= 3
+                and not any(ord(c) > 127 for c in w_cur)
+                and eff_entity_map
+                and f_cur in eff_entity_map
+            ):
+                m_lead = re.match(r"^([^\wÀ-ỹĐđ]*)", w_cur)
+                m_trail = re.search(r"([^\wÀ-ỹĐđ]*)$", w_cur)
+                lead_p = m_lead.group(1) if m_lead else ""
+                trail_p = m_trail.group(1) if m_trail else ""
+                c_val = eff_entity_map[f_cur]
+                c_parts = c_val.split()
+                prev_joined = _strip_accents_plain(" ".join(out_words[-len(c_parts) + 1 :])).lower() if len(c_parts) >= 2 else ""
+                prefix_plain = _strip_accents_plain(" ".join(c_parts[:-1])).lower() if len(c_parts) >= 2 else ""
+                if prefix_plain and prev_joined == prefix_plain:
+                    out_words.append(f"{lead_p}{c_parts[-1]}{trail_p}")
+                else:
+                    out_words.append(f"{lead_p}{c_val}{trail_p}")
+            # Dynamic 1-word crop restoration ONLY immediately after Vietnamese plant-context words
+            elif (
                 i > 0
                 and folded[i - 1] in _plant_ctx_words
                 and f_cur in single_crop_map

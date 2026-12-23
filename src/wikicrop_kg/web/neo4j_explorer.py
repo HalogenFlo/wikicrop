@@ -9,6 +9,7 @@ from wikicrop_kg.core.json_utils import norm_vi_key, slugify_vi
 from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
 from wikicrop_kg.graph.neo4j_loader_v60 import infer_taxon_rank
 from wikicrop_kg.verify.pesticide_safety_gate import format_banned_bvtv_warning
+from wikicrop_kg.web.scale_explainer import annotate_agronomic_scale
 
 _LUCENE_ESCAPE_RE = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
 _INTERNAL_REL_TYPES = frozenset({
@@ -33,6 +34,8 @@ def format_fact_summary(fact: dict[str, Any]) -> str:
         rv = str(fact.get("raw_value") or "").strip()
         ur = str(fact.get("unit_raw") or "").strip()
         val = f"{rv} {ur}".strip() if (ur and ur.lower() not in rv.lower()) else rv
+        if val:
+            val = annotate_agronomic_scale(trait, val)
         season = str(fact.get("season") or "").strip()
         suffix = f" ({season})" if season else ""
         if val:
@@ -502,7 +505,7 @@ class Neo4jExplorer:
                        coalesce(m.crop_key, m.variety_key, m.concept_key, m.key, m.taxon_key) AS dst_key,
                        m.ten AS dst_name,
                        labels(m) AS dst_labels
-                LIMIT 25
+                LIMIT 500
                 UNION
                 MATCH (m:ThucTheCayTrong|KhaiNiemMien)-[r]->(n:ThucTheCayTrong|KhaiNiemMien)
                 WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
@@ -516,7 +519,7 @@ class Neo4jExplorer:
                        coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS dst_key,
                        n.ten AS dst_name,
                        labels(n) AS dst_labels
-                LIMIT 25
+                LIMIT 500
                 """,
                 entity_key=ek,
                 internal_rels=sorted(_INTERNAL_REL_TYPES),
@@ -536,7 +539,7 @@ class Neo4jExplorer:
                        coalesce(q.comparison_type, 'absolute') AS comparison_type,
                        coalesce(q.trait_family, '') AS trait_family,
                        collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}) AS evidence
-                LIMIT 20
+                LIMIT 200
                 """,
                 entity_key=ek,
             ).data()
@@ -559,7 +562,7 @@ class Neo4jExplorer:
                        coalesce(p.regulatory_status, 'standard') AS regulatory_status,
                        coalesce(p.banned_materials, []) AS banned_materials,
                        collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}) AS evidence
-                LIMIT 15
+                LIMIT 100
                 """,
                 entity_key=ek,
             ).data()
@@ -579,7 +582,7 @@ class Neo4jExplorer:
                        coalesce(s.regulatory_status, 'standard') AS regulatory_status,
                        coalesce(s.banned_materials, []) AS banned_materials,
                        collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}) AS evidence
-                LIMIT 15
+                LIMIT 100
                 """,
                 entity_key=ek,
             ).data()
@@ -2219,6 +2222,7 @@ class Neo4jExplorer:
             ssn = str(r.get("season") or "").strip()
             if tn and rv:
                 val = f"{rv} {ur}".strip() if (ur and ur.lower() not in rv.lower()) else rv
+                val = annotate_agronomic_scale(tn, val)
                 if ssn and ssn.lower() not in val.lower():
                     val = f"{val} ({ssn})"
                 tn_low = norm_vi_key(tn)

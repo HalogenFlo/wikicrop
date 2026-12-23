@@ -170,20 +170,89 @@
     return `${safe} <button type="button" class="cite-sup" data-cite-idx="${idx}" title="Xem dẫn chứng [${citeNum}]">[${citeNum}]</button>`;
   }
 
-  // Interactive pan & zoom state for QA SVG graph
-  const graphView = { scale: 1, tx: 0, ty: 0, dragging: false, startX: 0, startY: 0, origTx: 0, origTy: 0 };
+  // Per-container interactive pan & zoom state for SVG graphs
+  const graphViewStates = new WeakMap();
+
+  function getGraphView(container) {
+    let st = graphViewStates.get(container);
+    if (!st) {
+      st = { scale: 1, tx: 0, ty: 0, dragging: false, startX: 0, startY: 0, origTx: 0, origTy: 0 };
+      graphViewStates.set(container, st);
+    }
+    return st;
+  }
 
   function applyGraphTransform(container) {
+    if (!container) return;
     const vp = container.querySelector("#kg-viewport");
     if (!vp) return;
-    vp.setAttribute("transform", `translate(${graphView.tx.toFixed(1)}, ${graphView.ty.toFixed(1)}) scale(${graphView.scale.toFixed(3)})`);
+    const st = getGraphView(container);
+    vp.setAttribute("transform", `translate(${st.tx.toFixed(1)}, ${st.ty.toFixed(1)}) scale(${st.scale.toFixed(3)})`);
   }
 
   function resetGraphTransform(container) {
-    graphView.scale = 1;
-    graphView.tx = 0;
-    graphView.ty = 0;
+    if (!container) return;
+    const st = getGraphView(container);
+    st.scale = 1;
+    st.tx = 0;
+    st.ty = 0;
     applyGraphTransform(container);
+  }
+
+  function bindGraphPanZoom(container) {
+    if (!container || container.dataset.panZoomBound === "1") return;
+    container.dataset.panZoomBound = "1";
+    container.addEventListener("mousedown", (ev) => {
+      if (ev.target.closest(".svg-node")) return;
+      const st = getGraphView(container);
+      st.dragging = true;
+      st.startX = ev.clientX;
+      st.startY = ev.clientY;
+      st.origTx = st.tx;
+      st.origTy = st.ty;
+      container.classList.add("is-dragging");
+    });
+    window.addEventListener("mousemove", (ev) => {
+      const st = graphViewStates.get(container);
+      if (!st || !st.dragging) return;
+      const svg = container.querySelector("svg");
+      let factor = 1;
+      if (svg && svg.viewBox && svg.viewBox.baseVal && svg.clientWidth > 0) {
+        factor = svg.viewBox.baseVal.width / svg.clientWidth;
+      }
+      st.tx = st.origTx + (ev.clientX - st.startX) * factor;
+      st.ty = st.origTy + (ev.clientY - st.startY) * factor;
+      applyGraphTransform(container);
+    });
+    window.addEventListener("mouseup", () => {
+      const st = graphViewStates.get(container);
+      if (!st || !st.dragging) return;
+      st.dragging = false;
+      container.classList.remove("is-dragging");
+    });
+    container.addEventListener(
+      "wheel",
+      (ev) => {
+        const svg = container.querySelector("svg");
+        if (!svg) return;
+        ev.preventDefault();
+        const st = getGraphView(container);
+        const zoomFactor = ev.deltaY < 0 ? 1.18 : 1 / 1.18;
+        const nextScale = Math.max(0.35, Math.min(8.0, st.scale * zoomFactor));
+        const ratio = nextScale / st.scale;
+        const rect = svg.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0 && svg.viewBox && svg.viewBox.baseVal) {
+          const vb = svg.viewBox.baseVal;
+          const mx = vb.x + ((ev.clientX - rect.left) / rect.width) * vb.width;
+          const my = vb.y + ((ev.clientY - rect.top) / rect.height) * vb.height;
+          st.tx = mx - (mx - st.tx) * ratio;
+          st.ty = my - (my - st.ty) * ratio;
+        }
+        st.scale = nextScale;
+        applyGraphTransform(container);
+      },
+      { passive: false }
+    );
   }
 
   function buildLegendHtml(usedCategories) {
@@ -233,7 +302,7 @@
 
     const drawSvgFrame = (width, height, edgesSvg, nodesSvg, hint = "") => {
       const inner = `
-        <svg viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img" aria-label="Sơ đồ quan hệ đồ thị tri thức">
+        <svg viewBox="0 0 ${width} ${height}" width="100%" height="${Math.min(540, Math.max(410, height))}" role="img" aria-label="Sơ đồ quan hệ đồ thị tri thức">
           <defs>
             <marker id="kg-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#8fa19a" />
@@ -241,9 +310,10 @@
           </defs>
           <g id="kg-viewport">${edgesSvg}${nodesSvg}</g>
         </svg>
-        ${hint ? `<p class="panel-hint" style="margin:6px 12px 10px;text-align:center">${escapeHtml(hint)}</p>` : ""}
+        ${hint ? `<p class="graph-meta-bar">${escapeHtml(hint)}</p>` : ""}
       `;
       container.innerHTML = inner;
+      bindGraphPanZoom(container);
       resetGraphTransform(container);
       if (legendEl) legendEl.innerHTML = buildLegendHtml(usedCategories);
     };
@@ -258,6 +328,7 @@
       const rx = isCenter ? 19 : 9;
       return `
         <g class="svg-node" data-entity-key="${escapeHtml(n.key)}" style="cursor:pointer">
+          <title>${escapeHtml(n.name)}</title>
           <rect x="${(n.x - w / 2).toFixed(1)}" y="${(n.y - h / 2).toFixed(1)}" width="${w.toFixed(1)}" height="${h}" rx="${rx}"
                 fill="${st.fill}" stroke="${st.stroke}" stroke-width="${isCenter ? 2 : 1.5}" />
           <text x="${n.x.toFixed(1)}" y="${(n.y + 4.5).toFixed(1)}" font-size="${isCenter ? 13 : 12}" font-weight="${isCenter ? 700 : 600}"
@@ -266,9 +337,9 @@
       `;
     };
 
-    // Comparison / multi-entity / global analytical bipartite layout
+    // Comparison / multi-entity / global analytical bipartite layout (zero truncation)
     if (graphMode === "analytical_ranking" || graphMode === "comparison") {
-      const edges = relationships.filter((r) => r.src_key && r.dst_key).slice(0, 12);
+      const edges = relationships.filter((r) => r.src_key && r.dst_key);
       if (!edges.length) {
         container.innerHTML = '<p class="panel-hint" style="padding:20px;text-align:center">Chưa có cạnh quan hệ đồ thị trực tiếp.</p>';
         if (legendEl) legendEl.innerHTML = "";
@@ -283,9 +354,9 @@
       const leftNodes = Array.from(leftMap.values());
       const rightDiff = Array.from(rightMap.values()).filter((n) => !leftMap.has(n.key));
       const rightNodes = rightDiff.length ? rightDiff : Array.from(rightMap.values());
-      const rowGap = 54;
       const maxRows = Math.max(leftNodes.length, rightNodes.length, 1);
-      const width = 620;
+      const rowGap = maxRows > 18 ? 44 : 54;
+      const width = maxRows > 18 ? 720 : 620;
       const height = Math.max(360, maxRows * rowGap + 74);
       const cy = height / 2;
       const posMap = new Map();
@@ -300,12 +371,14 @@
       placeCol(leftNodes, 125);
       placeCol(rightNodes, width - 125);
 
+      const showInlineEdgeLabels = edges.length <= 16;
       const edgesSvg = edges
         .map((r) => {
           const s = posMap.get(r.src_key);
           const d = posMap.get(r.dst_key);
           if (!s || !d || s.key === d.key) return "";
           const relTxt = humanizeRelLabel(r.rel_type);
+          const edgeTitle = `${s.name} — ${relTxt} → ${d.name}`;
           const lblW = Math.max(46, relTxt.length * 6.0 + 14);
           if (Math.abs(s.x - d.x) < 10) {
             const onLeft = s.x < width / 2;
@@ -317,11 +390,12 @@
             const mx = 0.25 * sx + 0.5 * cpx + 0.25 * dx;
             const my = cpy;
             return `
-              <path d="M ${sx.toFixed(1)} ${s.y.toFixed(1)} Q ${cpx.toFixed(1)} ${cpy.toFixed(1)}, ${dx.toFixed(1)} ${d.y.toFixed(1)}"
-                    fill="none" stroke="#9aaea6" stroke-width="1.5" marker-end="url(#kg-arrow)" />
-              <rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5"
-                    fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
-              <text x="${mx.toFixed(1)}" y="${(my + 3.5).toFixed(1)}" font-size="10.2" fill="#475569" text-anchor="middle">${escapeHtml(relTxt)}</text>
+              <g class="svg-edge"><title>${escapeHtml(edgeTitle)}</title>
+                <path d="M ${sx.toFixed(1)} ${s.y.toFixed(1)} Q ${cpx.toFixed(1)} ${cpy.toFixed(1)}, ${dx.toFixed(1)} ${d.y.toFixed(1)}"
+                      fill="none" stroke="#9aaea6" stroke-opacity="${showInlineEdgeLabels ? "1" : "0.6"}" stroke-width="${showInlineEdgeLabels ? "1.5" : "1.3"}" marker-end="url(#kg-arrow)" />
+                ${showInlineEdgeLabels ? `<rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5" fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
+                <text x="${mx.toFixed(1)}" y="${(my + 3.5).toFixed(1)}" font-size="10.2" fill="#475569" text-anchor="middle">${escapeHtml(relTxt)}</text>` : ""}
+              </g>
             `;
           }
           const x1 = s.x + boxWidthFor(s.name, s.isFocus) / 2;
@@ -330,20 +404,23 @@
           const mx = cpx;
           const my = (s.y + d.y) / 2;
           return `
-            <path d="M ${x1.toFixed(1)} ${s.y.toFixed(1)} C ${cpx.toFixed(1)} ${s.y.toFixed(1)}, ${cpx.toFixed(1)} ${d.y.toFixed(1)}, ${x2.toFixed(1)} ${d.y.toFixed(1)}"
-                  fill="none" stroke="#9aaea6" stroke-width="1.5" marker-end="url(#kg-arrow)" />
-            <rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5"
-                  fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
-            <text x="${mx.toFixed(1)}" y="${(my + 3.5).toFixed(1)}" font-size="10.2" fill="#475569" text-anchor="middle">${escapeHtml(relTxt)}</text>
+            <g class="svg-edge"><title>${escapeHtml(edgeTitle)}</title>
+              <path d="M ${x1.toFixed(1)} ${s.y.toFixed(1)} C ${cpx.toFixed(1)} ${s.y.toFixed(1)}, ${cpx.toFixed(1)} ${d.y.toFixed(1)}, ${x2.toFixed(1)} ${d.y.toFixed(1)}"
+                    fill="none" stroke="#9aaea6" stroke-opacity="${showInlineEdgeLabels ? "1" : "0.6"}" stroke-width="${showInlineEdgeLabels ? "1.5" : "1.3"}" marker-end="url(#kg-arrow)" />
+              ${showInlineEdgeLabels ? `<rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5" fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
+              <text x="${mx.toFixed(1)}" y="${(my + 3.5).toFixed(1)}" font-size="10.2" fill="#475569" text-anchor="middle">${escapeHtml(relTxt)}</text>` : ""}
+            </g>
           `;
         })
         .join("");
       const nodesSvg = [...leftNodes, ...rightNodes].map((n) => drawNodeRect(n, n.isFocus)).join("");
-      drawSvgFrame(width, height, edgesSvg, nodesSvg);
+      const totalNodes = new Set([...leftNodes, ...rightNodes].map((n) => n.key)).size;
+      const hintTxt = `Hiển thị đủ ${totalNodes} thực thể · ${edges.length} quan hệ${edges.length > 8 ? " (cuộn chuột để phóng to, kéo để di chuyển)" : ""}`;
+      drawSvgFrame(width, height, edgesSvg, nodesSvg, hintTxt);
       return;
     }
 
-    // Single-entity radial layout matching reference mockup
+    // Single-entity radial layout (single ellipse for <= 8, multi-ring concentric for > 8; zero truncation)
     let centerKey = "";
     if (primaryEntityKey && allNodesMap.has(primaryEntityKey)) {
       centerKey = primaryEntityKey;
@@ -362,7 +439,7 @@
       return;
     }
 
-    const directEdges = relationships.filter((r) => r.src_key === centerKey || r.dst_key === centerKey).slice(0, 8);
+    const directEdges = relationships.filter((r) => r.src_key === centerKey || r.dst_key === centerKey);
     if (!directEdges.length) {
       container.innerHTML = '<p class="panel-hint" style="padding:20px;text-align:center">Thực thể này chưa có cạnh quan hệ trực tiếp (xem tab Dữ liệu trích xuất).</p>';
       if (legendEl) legendEl.innerHTML = "";
@@ -376,22 +453,56 @@
       if (r.dst_key && !nodesMap.has(r.dst_key)) nodesMap.set(r.dst_key, { ...allNodesMap.get(r.dst_key), isCenter: false });
     }
 
-    const width = 620;
-    const height = 410;
-    const cx = width / 2;
-    const cy = height / 2;
-    nodesMap.get(centerKey).x = cx;
-    nodesMap.get(centerKey).y = cy;
-
     const neighbors = Array.from(nodesMap.values()).filter((n) => !n.isCenter);
-    const rx = neighbors.length <= 5 ? 215 : 225;
-    const ry = neighbors.length <= 5 ? 142 : 154;
-    const startAngle = -Math.PI * 0.78;
-    neighbors.forEach((n, idx) => {
-      const ang = neighbors.length === 1 ? 0 : startAngle + (idx * 2 * Math.PI) / neighbors.length;
-      n.x = cx + Math.cos(ang) * rx;
-      n.y = cy + Math.sin(ang) * ry;
-    });
+    let width = 620;
+    let height = 410;
+    let cx = width / 2;
+    let cy = height / 2;
+
+    if (neighbors.length <= 8) {
+      nodesMap.get(centerKey).x = cx;
+      nodesMap.get(centerKey).y = cy;
+      const rx = neighbors.length <= 5 ? 215 : 225;
+      const ry = neighbors.length <= 5 ? 142 : 154;
+      const startAngle = -Math.PI * 0.78;
+      neighbors.forEach((n, idx) => {
+        const ang = neighbors.length === 1 ? 0 : startAngle + (idx * 2 * Math.PI) / neighbors.length;
+        n.x = cx + Math.cos(ang) * rx;
+        n.y = cy + Math.sin(ang) * ry;
+      });
+    } else {
+      // Multi-ring concentric radial layout so all neighbors remain readable with zero overlap
+      const ringPlacements = [];
+      let cursor = 0;
+      let ringIdx = 0;
+      let maxR = 215;
+      while (cursor < neighbors.length) {
+        const radius = 215 + ringIdx * 145;
+        const cap = Math.max(8, Math.floor((2 * Math.PI * radius) / 178));
+        const slice = neighbors.slice(cursor, cursor + cap);
+        ringPlacements.push({ radius, slice, ringIdx });
+        cursor += slice.length;
+        maxR = radius;
+        ringIdx += 1;
+      }
+      width = Math.max(620, Math.ceil((maxR + 130) * 2));
+      height = Math.max(410, Math.ceil((maxR + 90) * 2));
+      cx = width / 2;
+      cy = height / 2;
+      nodesMap.get(centerKey).x = cx;
+      nodesMap.get(centerKey).y = cy;
+
+      for (const ring of ringPlacements) {
+        const count = ring.slice.length;
+        const stagger = ring.ringIdx % 2 === 1 ? Math.PI / count : 0;
+        const baseStart = -Math.PI / 2 + stagger;
+        ring.slice.forEach((n, idx) => {
+          const ang = baseStart + (idx * 2 * Math.PI) / count;
+          n.x = cx + Math.cos(ang) * ring.radius;
+          n.y = cy + Math.sin(ang) * ring.radius;
+        });
+      }
+    }
 
     const clampToEdge = (from, to, halfW, halfH) => {
       const dx = to.x - from.x;
@@ -403,35 +514,50 @@
       return { x: from.x + dx * t, y: from.y + dy * t };
     };
 
+    const showInlineEdgeLabels = directEdges.length <= 16;
+    const relCounts = new Map();
     const edgesSvg = directEdges
       .map((r) => {
         const s = nodesMap.get(r.src_key);
         const d = nodesMap.get(r.dst_key);
         if (!s || !d || s.key === d.key) return "";
+        const relTxt = humanizeRelLabel(r.rel_type);
+        relCounts.set(relTxt, (relCounts.get(relTxt) || 0) + 1);
+        const edgeTitle = `${s.name} — ${relTxt} → ${d.name}`;
         const sPt = clampToEdge(s, d, boxWidthFor(s.name, s.isCenter) / 2 + 2, s.isCenter ? 21 : 19);
         const dPt = clampToEdge(d, s, boxWidthFor(d.name, d.isCenter) / 2 + 6, d.isCenter ? 23 : 21);
         const dx = dPt.x - sPt.x;
         const dy = dPt.y - sPt.y;
         const norm = Math.hypot(dx, dy) || 1;
-        const curve = 14;
+        const curve = showInlineEdgeLabels ? 14 : 6;
         const cpx = (sPt.x + dPt.x) / 2 - (dy / norm) * curve;
         const cpy = (sPt.y + dPt.y) / 2 + (dx / norm) * curve;
         const mx = 0.25 * sPt.x + 0.5 * cpx + 0.25 * dPt.x;
         const my = 0.25 * sPt.y + 0.5 * cpy + 0.25 * dPt.y;
-        const relTxt = humanizeRelLabel(r.rel_type);
         const lblW = Math.max(46, relTxt.length * 6.0 + 14);
         return `
-          <path d="M ${sPt.x.toFixed(1)} ${sPt.y.toFixed(1)} Q ${cpx.toFixed(1)} ${cpy.toFixed(1)} ${dPt.x.toFixed(1)} ${dPt.y.toFixed(1)}"
-                fill="none" stroke="#9aaea6" stroke-width="1.5" marker-end="url(#kg-arrow)" />
-          <rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5"
-                fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
-          <text x="${mx.toFixed(1)}" y="${(my + 3.5).toFixed(1)}" font-size="10.2" fill="#475569" text-anchor="middle">${escapeHtml(relTxt)}</text>
+          <g class="svg-edge"><title>${escapeHtml(edgeTitle)}</title>
+            <path d="M ${sPt.x.toFixed(1)} ${sPt.y.toFixed(1)} Q ${cpx.toFixed(1)} ${cpy.toFixed(1)} ${dPt.x.toFixed(1)} ${dPt.y.toFixed(1)}"
+                  fill="none" stroke="#9aaea6" stroke-opacity="${showInlineEdgeLabels ? "1" : "0.58"}" stroke-width="${showInlineEdgeLabels ? "1.5" : "1.35"}" marker-end="url(#kg-arrow)" />
+            ${showInlineEdgeLabels ? `<rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5"
+                  fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
+            <text x="${mx.toFixed(1)}" y="${(my + 3.5).toFixed(1)}" font-size="10.2" fill="#475569" text-anchor="middle">${escapeHtml(relTxt)}</text>` : ""}
+          </g>
         `;
       })
       .join("");
 
     const nodesSvg = Array.from(nodesMap.values()).map((n) => drawNodeRect(n, n.isCenter)).join("");
-    drawSvgFrame(width, height, edgesSvg, nodesSvg);
+    let hintTxt = `Hiển thị đủ ${nodesMap.size} thực thể · ${directEdges.length} quan hệ`;
+    if (!showInlineEdgeLabels) {
+      const relSummary = Array.from(relCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 4)
+        .map(([lbl, cnt]) => `${lbl}: ${cnt}`)
+        .join(", ");
+      hintTxt += ` (${relSummary}) — cuộn chuột để phóng to, kéo để di chuyển, rê chuột xem chi tiết`;
+    }
+    drawSvgFrame(width, height, edgesSvg, nodesSvg, hintTxt);
   }
 
   // DOM refs
@@ -516,15 +642,16 @@
     });
   }
 
-  // Graph zoom & drag controls
+  // Graph zoom & reset controls
   document.querySelectorAll(".graph-ctrl-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const action = btn.dataset.zoom;
+      const st = getGraphView(qaGraphCanvas);
       if (action === "in") {
-        graphView.scale = Math.min(2.6, graphView.scale * 1.2);
+        st.scale = Math.min(8.0, st.scale * 1.25);
         applyGraphTransform(qaGraphCanvas);
       } else if (action === "out") {
-        graphView.scale = Math.max(0.5, graphView.scale / 1.2);
+        st.scale = Math.max(0.35, st.scale / 1.25);
         applyGraphTransform(qaGraphCanvas);
       } else {
         resetGraphTransform(qaGraphCanvas);
@@ -532,28 +659,7 @@
     });
   });
 
-  if (qaGraphCanvas) {
-    qaGraphCanvas.addEventListener("mousedown", (ev) => {
-      if (ev.target.closest(".svg-node")) return;
-      graphView.dragging = true;
-      graphView.startX = ev.clientX;
-      graphView.startY = ev.clientY;
-      graphView.origTx = graphView.tx;
-      graphView.origTy = graphView.ty;
-      qaGraphCanvas.classList.add("is-dragging");
-    });
-    window.addEventListener("mousemove", (ev) => {
-      if (!graphView.dragging) return;
-      graphView.tx = graphView.origTx + (ev.clientX - graphView.startX);
-      graphView.ty = graphView.origTy + (ev.clientY - graphView.startY);
-      applyGraphTransform(qaGraphCanvas);
-    });
-    window.addEventListener("mouseup", () => {
-      if (!graphView.dragging) return;
-      graphView.dragging = false;
-      qaGraphCanvas.classList.remove("is-dragging");
-    });
-  }
+  bindGraphPanZoom(qaGraphCanvas);
 
   function renderVisibleExcerpts() {
     if (!currentExcerpts.length) {
@@ -854,7 +960,12 @@
 
       const rels = data.relationships || [];
       const primaryKey = data.primary_entity_key || (data.entities && data.entities[0] && data.entities[0].entity_key) || "";
-      const focusKeys = (data.entities || []).slice(0, 4).map((e) => e.entity_key).filter(Boolean);
+      const focusKeys = (data.graph_mode === "comparison"
+        ? (data.entities || []).filter((e) => e.exact_match || e.entity_key === primaryKey)
+        : (data.entities || []).slice(0, 1)
+      )
+        .map((e) => e.entity_key)
+        .filter(Boolean);
       renderGraphSvg(qaGraphCanvas, rels, primaryKey, {
         graphMode: data.graph_mode || "entity_focus",
         focusKeys,
@@ -862,6 +973,23 @@
       });
 
       const facts = data.facts || [];
+      const graphNodesSet = new Set();
+      for (const r of rels) {
+        if (r.src_key) graphNodesSet.add(r.src_key);
+        if (r.dst_key) graphNodesSet.add(r.dst_key);
+      }
+      const graphTabBtn = document.querySelector('.subtab[data-subtab="graph"]');
+      const factsTabBtn = document.querySelector('.subtab[data-subtab="facts"]');
+      if (graphTabBtn) {
+        graphTabBtn.textContent = rels.length
+          ? `Sơ đồ quan hệ (${graphNodesSet.size} nút · ${rels.length} cạnh)`
+          : "Sơ đồ quan hệ";
+      }
+      if (factsTabBtn) {
+        factsTabBtn.textContent = facts.length
+          ? `Dữ liệu trích xuất (${facts.length})`
+          : "Dữ liệu trích xuất";
+      }
       qaFactsList.innerHTML = facts.length
         ? facts.map((f) => `<div class="fact-row">${escapeHtml(f.formatted || f.fact_id)}</div>`).join("")
         : '<p class="panel-hint">Không có dữ liệu trích xuất trực tiếp trong kết quả này.</p>';

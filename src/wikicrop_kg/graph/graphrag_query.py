@@ -378,6 +378,44 @@ def _has_specific_plant_anchor(entities: list[dict[str, Any]]) -> bool:
     return False
 
 
+def _has_specific_material_anchor(entities: list[dict[str, Any]]) -> bool:
+    """Kiểm tra có sản phẩm thương mại / hoạt chất cụ thể trong câu hỏi để tránh hijack sang material_ranking."""
+    for ent in entities:
+        ek = str(ent.get("entity_key") or "")
+        if not ek:
+            continue
+        ten_n = norm_vi_key(str(ent.get("ten") or ent.get("ten_chinh") or ""))
+        if not ten_n or ten_n in _NOISY_GENERIC_ENTITY_NAMES or ten_n in _GENERIC_DOMAIN_NOISE_NAMES:
+            continue
+        is_exact = bool(ent.get("exact_match"))
+        msc = float(ent.get("match_score", ent.get("score", 0.0)) or 0.0)
+        if not (is_exact or msc >= 0.75):
+            continue
+        labels = _entity_labels(ent)
+        if any(lbl in {"SanPhamVatTu", "HoatChatDuongChat"} for lbl in labels):
+            return True
+    return False
+
+
+def _has_specific_author_or_variety_anchor(entities: list[dict[str, Any]]) -> bool:
+    """Kiểm tra câu hỏi có neo trực tiếp 1 giống cụ thể hay 1 viện/tác giả cụ thể (chặn promote author_origin_ranking)."""
+    for ent in entities:
+        ek = str(ent.get("entity_key") or "")
+        if not ek:
+            continue
+        ten_n = norm_vi_key(str(ent.get("ten") or ent.get("ten_chinh") or ""))
+        if not ten_n or ten_n in _NOISY_GENERIC_ENTITY_NAMES or ten_n in _GENERIC_DOMAIN_NOISE_NAMES:
+            continue
+        is_exact = bool(ent.get("exact_match"))
+        msc = float(ent.get("match_score", ent.get("score", 0.0)) or 0.0)
+        if not (is_exact or msc >= 0.75):
+            continue
+        labels = _entity_labels(ent)
+        if any(lbl in {"GiongCay", "TacGiaDonVi"} for lbl in labels):
+            return True
+    return False
+
+
 def _select_distinct_query_anchors(query: str, entities: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Chọn các thực thể neo phân biệt thực sự khớp độc lập trong câu hỏi."""
     q_norm = norm_vi_key(query)
@@ -1948,13 +1986,20 @@ class WikiCropGraphRAG:
 
             global_analytics_out: dict[str, Any] | None = None
             global_intent = classify_global_analytical_intent(query)
+            _ga_kinds = {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
+            _ga_ents = local_res.get("entities") or []
+            _ga_blocked_by_anchor = (
+                (global_intent.kind == "material_ranking" and _has_specific_material_anchor(_ga_ents))
+                or (global_intent.kind == "author_origin_ranking" and _has_specific_author_or_variety_anchor(_ga_ents))
+                or (global_intent.kind not in {"material_ranking", "author_origin_ranking"} and _has_specific_plant_anchor(_ga_ents))
+            )
             if (
-                (resolved_mode == "global" or (
-                    resolved_mode == "hybrid"
-                    and global_intent.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
-                    and not _has_specific_plant_anchor(local_res.get("entities") or [])
-                ))
-                and global_intent.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
+                global_intent.kind in _ga_kinds
+                and not (global_intent.kind == "material_ranking" and _has_specific_material_anchor(_ga_ents))
+                and (
+                    resolved_mode == "global"
+                    or (resolved_mode == "hybrid" and not _ga_blocked_by_anchor)
+                )
             ):
                     global_analytics_out = execute_global_analytics_local(
                         self.local_index, global_intent, query, limit=max(10, min(top_k, 15))
@@ -2847,13 +2892,19 @@ class WikiCropGraphRAG:
                 relationships = score_and_sort_relationships(query, dedup_rels, entities, top_k_rels=25)
             global_analytics_neo: dict[str, Any] | None = None
             global_intent_neo = classify_global_analytical_intent(query)
+            _ga_kinds_neo = {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
+            _ga_blocked_neo = (
+                (global_intent_neo.kind == "material_ranking" and _has_specific_material_anchor(entities))
+                or (global_intent_neo.kind == "author_origin_ranking" and _has_specific_author_or_variety_anchor(entities))
+                or (global_intent_neo.kind not in {"material_ranking", "author_origin_ranking"} and _has_specific_plant_anchor(entities))
+            )
             if (
-                (resolved_mode == "global" or (
-                    resolved_mode == "hybrid"
-                    and global_intent_neo.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
-                    and not _has_specific_plant_anchor(entities)
-                ))
-                and global_intent_neo.kind in {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
+                global_intent_neo.kind in _ga_kinds_neo
+                and not (global_intent_neo.kind == "material_ranking" and _has_specific_material_anchor(entities))
+                and (
+                    resolved_mode == "global"
+                    or (resolved_mode == "hybrid" and not _ga_blocked_neo)
+                )
             ):
                     global_analytics_neo = execute_global_analytics_neo4j(
                         self.neo4j_driver,

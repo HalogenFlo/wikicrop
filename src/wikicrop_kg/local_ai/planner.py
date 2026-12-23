@@ -246,8 +246,11 @@ def _replace_quoted_span_inplace(
                 return text[: qm.start()] + f'"{canon}"' + text[qm.end() :], True
 
     # Ưu tiên 3: cùng số từ và cùng chữ cái đầu (vd "Bụi long có hoa" -> "Bưởi Lông Cổ cò", "Dừa táng" -> "Đậu tương")
+    # Không ghi đè cụm chứa mã số bằng tên không mã số hoặc mã số khác
     for qm in q_matches:
         inner = (qm.group(1) or qm.group(2) or "").strip()
+        if c_digits or re.search(r"\d", inner):
+            continue
         i_ascii = _strip_vi_accents_plain(inner).lower()
         if (
             len(inner.split()) == len(c_words)
@@ -397,13 +400,16 @@ def restore_kg_entities_from_raw(
                         win_words = [sp[2] for sp in spans[j : j + w_len]]
                         diffs = [k for k in range(w_len) if win_words[k] != c_words[k]]
                         exact_matches = w_len - len(diffs)
-                        if (
-                            len(diffs) == 1
-                            and exact_matches >= w_len / 2
-                            and _levenshtein_le(win_words[diffs[0]], c_words[diffs[0]], limit=2)
-                        ):
-                            best_span = (spans[j][0], spans[j + w_len - 1][1])
-                            break
+                        if len(diffs) == 1 and exact_matches >= w_len / 2:
+                            d_idx = diffs[0]
+                            w_diff = win_words[d_idx]
+                            c_diff = c_words[d_idx]
+                            # Không cho phép fuzzy ghi đè khi mã số giống khác nhau (vd ĐX14 != ĐX21, ST24 != ST25)
+                            if (re.search(r"\d", w_diff) or re.search(r"\d", c_diff)) and re.findall(r"\d+", w_diff) != re.findall(r"\d+", c_diff):
+                                continue
+                            if _levenshtein_le(w_diff, c_diff, limit=2):
+                                best_span = (spans[j][0], spans[j + w_len - 1][1])
+                                break
                     if best_span is not None:
                         out = out[: best_span[0]] + canon + out[best_span[1] :]
                         replaced_fuzzy = True

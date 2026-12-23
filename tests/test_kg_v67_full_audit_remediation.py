@@ -683,3 +683,297 @@ def test_v67_partial_parent_fallback_skips_mixed_covered_phase_and_locks_label()
     assert not any("trộn lân" in sp["value"] for sp in fb_specs)
     assert not any(sp["label"] == "Bón phân" for sp in fb_specs)
     assert any(sp["label"] == "Làm đất" and "trục đánh bùn" in sp["value"] for sp in fb_specs)
+
+
+def test_v67_compact_alnum_vi_preserves_diacritics_for_dua_and_tram() -> None:
+    from wikicrop_kg.web.answer_formatter import (
+        _build_plant_scope,
+        _compact_alnum_vi,
+        _extract_ordered_target_subjects,
+        format_web_answer,
+    )
+
+    assert _compact_alnum_vi("Dừa") != _compact_alnum_vi("Dứa")
+    assert _compact_alnum_vi("tràm") != _compact_alnum_vi("trâm")
+    assert _compact_alnum_vi("Lúa OM 5451") == _compact_alnum_vi("Lúa OM5451")
+
+    q08 = "Về mặt phân loại thực vật học, cây dừa và cây dứa khác nhau thế nào?"
+    ents08 = [
+        {"entity_key": "caytrong:dua", "label": "CayTrong", "ten": "Dừa", "cach_goi": ["cây dừa"]},
+        {"entity_key": "caytrong:khom", "label": "CayTrong", "ten": "Dứa", "cach_goi": ["Khóm"]},
+    ]
+    sc08 = _build_plant_scope(q08, ents08, [])
+    tg08 = [t["ten"] for t in _extract_ordered_target_subjects(q08, ents08, sc08)]
+    assert "Dừa" in tg08 and "Dứa" in tg08
+
+    q09 = "Phân biệt tên khoa học giữa cây tràm và cây trâm, cũng như mận Bắc và mận (roi)?"
+    ents09 = [
+        {"entity_key": "caytrong:tram", "label": "CayTrong", "ten": "tràm", "cach_goi": []},
+        {"entity_key": "caytrong:tram_86f8", "label": "CayTrong", "ten": "trâm", "cach_goi": []},
+        {"entity_key": "caytrong:man_bac", "label": "CayTrong", "ten": "Mận Bắc", "cach_goi": []},
+        {"entity_key": "caytrong:man", "label": "CayTrong", "ten": "mận", "cach_goi": ["roi"]},
+    ]
+    res09 = format_web_answer(
+        q09,
+        "",
+        entities=ents09,
+        relationships=[
+            {"rel_type": "THUOC_PHAN_LOAI", "src_key": "caytrong:tram_86f8", "src_name": "trâm", "dst_key": "phanloaisinhhoc:syzygium", "dst_name": "Syzygium"},
+        ],
+    )
+    assert not any(sp.get("subject") == "tràm" and "Syzygium" in str(sp.get("value", "")) for sp in res09["key_specs"])
+    assert any(sp.get("subject") == "trâm" and "Syzygium" in str(sp.get("value", "")) for sp in res09["key_specs"])
+
+
+def test_v67_restore_and_vi_norm_protect_cultivar_codes_and_dau_xanh() -> None:
+    from wikicrop_kg.local_ai.planner import restore_kg_entities_from_raw
+    from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+
+    emap = {
+        "dau xanh": "đậu xanh",
+        "dau xanh dx14": "Đậu xanh ĐX14",
+        "dau xanh dx21": "Đậu xanh ĐX21",
+        "dx14": "Đậu xanh ĐX14",
+        "dx21": "Đậu xanh ĐX21",
+        "giong leo": "Giống leo",
+        "giong day": "Giống leo",
+    }
+    q_noisy = "giong dau xanh dx14 vs dx21 cai nao ns cao hon vay, tgst bao nhieu ngay"
+    norm_n = normalize_vietnamese_input(q_noisy, entity_accent_map=emap)
+    assert "Giống leo" not in norm_n
+    assert "Đậu xanh ĐX14" in norm_n
+    assert "Đậu xanh ĐX21" in norm_n
+
+    q_orig = "Giống đậu xanh ĐX14 và ĐX21 cái nào năng suất cao hơn?"
+    restored = restore_kg_entities_from_raw(q_orig, q_orig, entity_map=emap)
+    assert "ĐX14" in restored and "ĐX21" in restored
+    assert "ĐX21 và ĐX21" not in restored
+
+
+def test_v67_global_analytics_composition_vs_author_ranking_intents() -> None:
+    from wikicrop_kg.graph.global_analytics import classify_global_analytical_intent
+    from wikicrop_kg.graph.graphrag_query import (
+        _has_specific_author_or_variety_anchor,
+        _has_specific_material_anchor,
+    )
+
+    ga_comp = classify_global_analytical_intent(
+        "Thuốc bảo vệ thực vật thương mại Viben C và Topsin M chứa những hoạt chất chính nào, cơ chế tác động ra sao?"
+    )
+    assert ga_comp.kind != "material_ranking"
+
+    ga_auth = classify_global_analytical_intent(
+        "Theo dữ liệu chọn tạo giống, viện nghiên cứu hoặc nhóm tác giả nào ở Việt Nam có số lượng giống lúa và cây trồng được công nhận nhiều nhất?"
+    )
+    assert ga_auth.kind == "author_origin_ranking"
+    assert ga_auth.sub_filter == "author"
+
+    assert _has_specific_material_anchor([
+        {"entity_key": "sanphamvattu:viben_c", "label": "SanPhamVatTu", "ten": "Viben C", "exact_match": True}
+    ]) is True
+    assert _has_specific_author_or_variety_anchor([
+        {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa", "exact_match": True},
+        {"entity_key": "diadanh:viet_nam", "label": "DiaDanh", "ten": "Việt Nam", "exact_match": True},
+    ]) is False
+    assert _has_specific_author_or_variety_anchor([
+        {"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25", "exact_match": True},
+    ]) is True
+
+
+def test_v67_banned_intro_deduplicates_bare_and_brand_names() -> None:
+    from wikicrop_kg.verify.pesticide_safety_gate import detect_banned_bvtv_materials
+
+    query_banned = detect_banned_bvtv_materials(
+        summary="Theo Thông tư 10/2019, Marshal (carbosulfan) hay chlorothalonil/daconil có bị cấm không?"
+    )
+    richer_bases = {
+        m.split("(")[0].strip().lower()
+        for m in query_banned
+        if "(" in m
+    }
+    consolidated = [
+        m for m in query_banned
+        if "(" in m or m.strip().lower() not in richer_bases
+    ]
+    joined = ", ".join(consolidated)
+    assert joined.lower().count("chlorothalonil") == 1
+    assert joined.lower().count("carbosulfan") == 1
+
+
+@pytest.mark.parametrize(
+    ("trait", "raw", "expected_substr", "exact"),
+    [
+        ("Độ bền gel", "cấp 1", "gel rất mềm, cơm dẻo khi để nguội", None),
+        ("Độ bền gel", "cấp 1 (rất mềm)", None, "cấp 1 (rất mềm)"),
+        ("Độ trở hồ", "cấp 5", "nhiệt độ hóa hồ trung bình", None),
+        ("Độ trở hồ", "cấp 2 đến 4", "nhiệt độ hóa hồ cao, nấu lâu chín đến nhiệt độ hóa hồ trung bình", None),
+        ("Độ cứng", "cấp 1", "rất cứng cây", None),
+        ("Phản ứng với rầy nâu", "cấp 3", "kháng", None),
+        ("Phản ứng với đạo ôn", "Phản ứng đạo ôn cấp 5", "kháng trung bình", None),
+        ("Khả năng kháng rầy nâu", "hơi kháng (cấp 5)", None, "hơi kháng (cấp 5)"),
+        ("Độ bạc bụng", "2,6% (cấp 1)", "rất ít bạc bụng", "2,6% (cấp 1: rất ít bạc bụng, <10%)"),
+        ("Độ bạc bụng", "cấp 9", "bạc bụng nhiều", None),
+        ("Mùi thơm", "cấp 1", "thơm nhẹ", None),
+        ("Chất lượng xơ", "tiêu chuẩn cấp 1", "loại 1", None),
+    ],
+)
+def test_v67_scale_explainer_annotates_without_duplication(
+    trait: str,
+    raw: str,
+    expected_substr: str | None,
+    exact: str | None,
+) -> None:
+    from wikicrop_kg.web.scale_explainer import annotate_agronomic_scale
+
+    out = annotate_agronomic_scale(trait, raw)
+    if exact is not None:
+        assert out == exact
+    if expected_substr is not None:
+        assert expected_substr in out
+
+
+def test_v67_formatters_explain_ck92_d11_gel_grade() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+    from wikicrop_kg.web.neo4j_explorer import format_fact_summary
+
+    fact = {
+        "fact_id": "obs:blk:731:000:43",
+        "fact_type": "QuanSatTinhTrang",
+        "subject_key": "giongcay:ck92_d11",
+        "subject_name": "CK92-D11",
+        "trait_name": "Độ bền gel",
+        "raw_value": "cấp 1",
+        "unit_raw": "cấp",
+        "evidence": [{"unit_id": "u:731:0003", "quote": "dòng CK92-D11 độ bền gel cấp 1"}],
+    }
+    summ = format_fact_summary(fact)
+    assert "gel rất mềm, cơm dẻo khi để nguội" in summ
+
+    formatted = format_web_answer(
+        "so sánh chất lượng các giống lúa",
+        "",
+        entities=[
+            {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"},
+            {"entity_key": "giongcay:ck92_d11", "label": "GiongCay", "ten": "CK92-D11"},
+        ],
+        facts=[fact],
+        relationships=[
+            {
+                "src_key": "caytrong:lua",
+                "src_name": "Lúa",
+                "src_labels": ["CayTrong"],
+                "rel_type": "BAO_GOM",
+                "dst_key": "giongcay:ck92_d11",
+                "dst_name": "CK92-D11",
+                "dst_labels": ["GiongCay"],
+            }
+        ],
+    )
+    gel_specs = [s for s in formatted["key_specs"] if s.get("label") == "Độ bền gel"]
+    assert gel_specs
+    assert "gel rất mềm, cơm dẻo khi để nguội" in gel_specs[0]["value"]
+
+
+def test_v67_api_ask_no_relationship_truncation_for_varieties_and_catalog() -> None:
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.web.app import create_app
+
+    class _MockEngine:
+        def answer(self, q: str, **_kwargs):
+            return {
+                "mode_used": "local",
+                "answer": "",
+                "answer_points": [],
+                "refused": False,
+                "citations": [],
+                "retrieved": {
+                    "source": "neo4j",
+                    "entities": [{"entity_key": "caytrong:lua", "nhan": ["CayTrong", "ThucTheCayTrong"], "ten": "Lúa", "cach_goi": []}],
+                    "facts": [],
+                    "relationships": [],
+                    "text_units": [],
+                    "communities": [],
+                },
+            }
+
+    class _MockExplorer:
+        def __init__(self):
+            self.driver = None
+
+        def find_query_entities(self, _q: str, limit: int = 10):
+            return [{"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": [], "exact_match": True}]
+
+        def get_taxonomy_for_entities(self, _keys: list[str]):
+            return []
+
+        def get_material_usage(self, _keys: list[str]):
+            return []
+
+        def get_facts_for_entities(self, _keys: list[str], limit: int = 40):
+            return []
+
+        def get_crop_varieties_by_traits(self, _keys: list[str], _traits: list[str], limit: int = 2000):
+            assert limit >= 2000
+            return [
+                {
+                    "fact_id": f"obs:var:{i}",
+                    "fact_type": "QuanSatTinhTrang",
+                    "subject_key": f"giongcay:lua_v{i}",
+                    "subject_name": f"Lúa V{i}",
+                    "trait_name": "Độ bền gel",
+                    "raw_value": "cấp 1",
+                    "unit_raw": "cấp",
+                    "trait_family": "pham_chat_cam_quan",
+                    "evidence": [{"unit_id": f"u:{i}", "page_title": f"Lúa V{i}", "quote": f"Lúa V{i} độ bền gel cấp 1"}],
+                }
+                for i in range(35)
+            ]
+
+        def get_crop_varieties_overview(self, _crop_key: str):
+            return {
+                "crop_key": "caytrong:lua",
+                "crop_name": "Lúa",
+                "total_varieties": 30,
+                "varieties_with_data": 30,
+                "subgroups": [],
+                "varieties": [
+                    {
+                        "variety_key": f"giongcay:lua_c{i}",
+                        "variety_name": f"Lúa C{i}",
+                        "fact_count": 2,
+                        "duration": "95 ngày",
+                        "yield_val": "7 tấn/ha",
+                        "height": "",
+                        "resistance": "",
+                        "quality": "",
+                        "other_traits": [],
+                        "evidence": [{"unit_id": f"u:c:{i}", "page_title": f"Lúa C{i}", "quote": f"Lúa C{i}"}],
+                    }
+                    for i in range(30)
+                ],
+                "all_sample_names": [f"Lúa C{i}" for i in range(30)],
+            }
+
+        def enrich_source_excerpts(self, **_kwargs):
+            return []
+
+        def get_entity_detail(self, _ek: str):
+            return None
+
+    offline_ai = SimpleNamespace(available=False, loaded=False, model_name="")
+    client = TestClient(create_app(engine=_MockEngine(), explorer=_MockExplorer(), local_ai_backend=offline_ai))
+
+    resp_rec = client.post("/api/ask", json={"query": "so sánh chất lượng các giống lúa", "use_local_ai": False})
+    assert resp_rec.status_code == 200
+    body_rec = resp_rec.json()
+    assert len(body_rec["relationships"]) == 35
+    assert any("gel rất mềm, cơm dẻo khi để nguội" in str(sp.get("value") or "") for sp in body_rec["key_specs"])
+
+    resp_cat = client.post("/api/ask", json={"query": "các giống lúa trong hệ thống", "use_local_ai": False})
+    assert resp_cat.status_code == 200
+    body_cat = resp_cat.json()
+    assert len(body_cat["relationships"]) == 30
+    assert len(body_cat["entities"]) == 31

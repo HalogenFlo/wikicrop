@@ -22,6 +22,7 @@ from wikicrop_kg.verify.pesticide_safety_gate import (
     detect_banned_bvtv_materials,
     format_banned_bvtv_warning,
 )
+from wikicrop_kg.web.scale_explainer import annotate_agronomic_scale
 
 _DANGLING_ANAPHORA_RE = re.compile(
     r"^(?:kỹ thuật này|phương pháp này|cách này|cách làm này|biện pháp này|quy trình này|điều này)\b",
@@ -1097,7 +1098,7 @@ _MORPHOLOGY_SPEC_RE = re.compile(
 
 
 def _compact_alnum_vi(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", slugify_vi(text or ""))
+    return re.sub(r"[\W_]+", "", norm_vi_key(text or ""), flags=re.UNICODE)
 
 
 def _extract_ordered_target_subjects(
@@ -1645,6 +1646,7 @@ def _collect_key_specs(
             ):
                 continue
             if val and trait:
+                val = annotate_agronomic_scale(trait, val)
                 if season and season.lower() not in val.lower():
                     val = f"{val} ({season})"
                 _add_spec(subj, trait, val)
@@ -1992,9 +1994,8 @@ def _format_obs_val(fact: dict[str, Any]) -> str:
         return ""
     rv_low = rv.lower()
     ur_low = ur.lower()
-    if ur and ur_low not in rv_low:
-        return f"{rv} {ur}".strip()
-    return rv
+    val = f"{rv} {ur}".strip() if (ur and ur_low not in rv_low) else rv
+    return annotate_agronomic_scale(str(fact.get("trait_name") or ""), val)
 
 
 def _numeric_yield_score(fact: dict[str, Any]) -> float:
@@ -3153,6 +3154,7 @@ def _build_direct_graph_answers(
             val = f"{rv} {ur}".strip() if (ur and ur.lower() not in rv.lower()) else rv
             if not val:
                 continue
+            val = annotate_agronomic_scale(trait, val)
             if _matches_pest_focus(f"{trait} {val}", pest_focus) and (
                 "kháng" in norm_vi_key(trait) or any(w in norm_vi_key(val) for w in ("kháng", "chống chịu", "cấp 1", "cấp 2", "cấp 3"))
             ):
