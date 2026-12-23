@@ -644,9 +644,22 @@ def _is_subject_in_scope(
         return sn in c_surfs
     if sn in c_surfs:
         return True
-    if any(sn.startswith(f"{cs} ") or f" {cs} " in f" {sn} " for cs in c_surfs):
+    sn_bare = re.sub(
+        r"^(?:cây|giống(?:\s+cây)?|dòng|nhóm(?:\s+giống)?)\s+",
+        "",
+        sn,
+    ).strip()
+    if any(sn_bare == cs or sn_bare.startswith((f"{cs} ", f"{cs}-", f"{cs}(")) for cs in c_surfs):
         return True
-    if subj_key and ":" in subj_key and (_is_crop_key(subj_key) or _is_variety_key(subj_key)) and subj_key.split(":")[1] in scope["allowed_crop_slugs"]:
+    if subj_key and (subj_key in scope["crop_keys"] or subj_key in scope["variety_keys"]):
+        return True
+    if (
+        subj_key
+        and ":" in subj_key
+        and (_is_crop_key(subj_key) or _is_variety_key(subj_key))
+        and subj_key.split(":")[1] in scope["allowed_crop_slugs"]
+        and (not sn_bare or sn_bare.isascii())
+    ):
         return True
     # BFS tối đa 3 hop từ c_surfs xuống sn qua BAO_GOM
     frontier_names = set(c_surfs)
@@ -1029,8 +1042,16 @@ def filter_excerpts_by_plant_scope(
         if not ptn:
             kept.append(_narrow_stt_table_excerpt(ex, v_surfs))
             continue
-        pt_bare = re.sub(r"^(?:cây|giống|kỹ thuật trồng và chăm sóc|danh sách giống)\s+", "", ptn).strip()
-        is_exact_crop_page = pt_bare in c_surfs or (bool(pt_bare) and slugify_vi(pt_bare) in allowed_slugs)
+        pt_bare = re.sub(
+            r"^(?:cây|giống(?:\s+cây)?|kỹ thuật trồng(?:\s+và\s+chăm\s+sóc)?|kỹ thuật canh tác|danh sách giống)\s+",
+            "",
+            ptn,
+        ).strip()
+        is_exact_crop_page = pt_bare in c_surfs or (
+            bool(pt_bare)
+            and slugify_vi(pt_bare) in allowed_slugs
+            and not any(slugify_vi(cs) == slugify_vi(pt_bare) and cs != pt_bare for cs in c_surfs)
+        )
         if is_exact_crop_page:
             kept.append(_narrow_stt_table_excerpt(ex, v_surfs))
             continue
@@ -1038,7 +1059,7 @@ def filter_excerpts_by_plant_scope(
             if any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", ptn) for vs in v_surfs):
                 kept.append(_narrow_stt_table_excerpt(ex, v_surfs))
             continue
-        if any(re.search(rf"(?<!\w){re.escape(cs)}(?!\w)", ptn) for cs in c_surfs):
+        if any(pt_bare == cs or pt_bare.startswith((f"{cs} ", f"{cs}-", f"{cs}(")) for cs in c_surfs):
             kept.append(_narrow_stt_table_excerpt(ex, v_surfs))
     return kept or excerpts
 

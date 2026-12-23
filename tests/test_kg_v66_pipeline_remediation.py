@@ -366,3 +366,44 @@ def test_v66_neo4j_loader_sets_concept_key_ref_flag_and_blocks_bad_material_edge
         for r in rows
     }
     assert ev_dsts == {"u:10:0001", "u:10:0002"}
+
+
+def test_v661_head_anchored_accent_safe_plant_scope() -> None:
+    from wikicrop_kg.web.answer_formatter import (
+        _build_plant_scope,
+        _is_subject_in_scope,
+        filter_excerpts_by_plant_scope,
+    )
+
+    # 1. Pineapple (Dứa) MUST NOT match Coconut (Dừa) or coconut variety "Dừa Dứa"
+    dua_ents = [{"label": "CayTrong", "entity_key": "caytrong:dua_b760", "ten": "Dứa", "cach_goi": []}]
+    sc_dua = _build_plant_scope("kỹ thuật trồng dứa", dua_ents, [])
+    assert _is_subject_in_scope("Dứa", sc_dua, subj_key="caytrong:dua_b760") is True
+    assert _is_subject_in_scope("Dứa Queen", sc_dua) is True
+    assert _is_subject_in_scope("Dứa Victoria", sc_dua) is True
+    assert _is_subject_in_scope("Giống dứa MD2", sc_dua) is True
+    assert _is_subject_in_scope("Dừa", sc_dua, subj_key="caytrong:dua") is False
+    assert _is_subject_in_scope("Dừa Dứa", sc_dua, subj_key="giongcay:dua_dua") is False
+    assert _is_subject_in_scope("Dừa lửa", sc_dua) is False
+
+    excerpts = [
+        {"page_title": "Kỹ thuật trồng và chăm sóc dứa", "text": "Dứa Queen nhân giống bằng chồi nách."},
+        {"page_title": "Dừa dứa", "text": "Dừa Dứa trưởng thành ra trái khoảng 15 buồng/năm."},
+        {"page_title": "Dừa", "text": "Kỹ thuật trồng dừa trên đất phù sa."},
+    ]
+    kept = filter_excerpts_by_plant_scope("kỹ thuật trồng dứa", excerpts, dua_ents, [])
+    assert [e["page_title"] for e in kept] == ["Kỹ thuật trồng và chăm sóc dứa"]
+
+    # 2. Pomelo (Bưởi) MUST NOT match mango variety "Xoài bưởi"
+    buoi_ents = [{"label": "CayTrong", "entity_key": "caytrong:buoi", "ten": "Bưởi", "cach_goi": []}]
+    sc_buoi = _build_plant_scope("kỹ thuật trồng bưởi", buoi_ents, [])
+    assert _is_subject_in_scope("Bưởi da xanh", sc_buoi) is True
+    assert _is_subject_in_scope("Xoài bưởi", sc_buoi) is False
+
+    # 3. Orange (Cam) MUST NOT match pomelo variety "Bưởi đường lá cam"
+    cam_ents = [{"label": "CayTrong", "entity_key": "caytrong:cam", "ten": "Cam", "cach_goi": []}]
+    sc_cam = _build_plant_scope("kỹ thuật trồng cam", cam_ents, [])
+    assert _is_subject_in_scope("Cam sành", sc_cam) is True
+    assert _is_subject_in_scope("Cam mật không hạt", sc_cam) is True
+    assert _is_subject_in_scope("Bưởi đường lá cam", sc_cam) is False
+
