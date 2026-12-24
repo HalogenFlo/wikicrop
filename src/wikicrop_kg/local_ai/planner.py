@@ -15,6 +15,9 @@ from wikicrop_kg.config import settings
 from wikicrop_kg.core.json_utils import norm_vi_key, strip_json_fences
 from wikicrop_kg.graph.graphrag_query import classify_query_mode
 from wikicrop_kg.local_ai.gguf_runner import LocalSLMBackend, strip_thinking_tags
+from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
+
+_VI_LEXICON = load_vi_normalization_lexicon()
 
 _GUARD_LABELS = frozenset({
     "CayTrong",
@@ -36,10 +39,9 @@ def _strip_vi_accents_plain(text: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFD", s) if unicodedata.category(ch) != "Mn")
 
 
-_GENERIC_BREEDING_GUARD_SKIP = frozenset({
-    "lai tao", "chon loc", "nhap noi", "giong lai", "lai f1", "giong lai f1",
-    "giong moi", "giong thuan", "thuan", "giong dia phuong", "giong ban dia",
-})
+_GENERIC_BREEDING_GUARD_SKIP: frozenset[str] = frozenset(
+    str(x) for x in (_VI_LEXICON.get("generic_breeding_guard_skip") or ())
+)
 
 
 def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
@@ -455,10 +457,8 @@ SCOPE_TIER_BUDGET: dict[str, tuple[int, int]] = {
     "broad": (20, 50),
 }
 
-_BROAD_CUES = (
-    "tổng quan", "tổng hợp", "toàn bộ", "toàn cục", "liệt kê", "tất cả",
-    "các giống", "những giống", "những cây", "các loại", "các nhóm",
-    "so sánh", "những bệnh", "các bệnh", "phổ biến", "xu hướng", "khái quát",
+_BROAD_CUES: tuple[str, ...] = tuple(
+    str(x) for x in (_VI_LEXICON.get("broad_cues") or ())
 )
 _QUOTED_RE = re.compile(r'"([^"]{2,})"|“([^”]{2,})”')
 _CODE_ANCHOR_RE = re.compile(r"\b(?!(?:KG|V\d+)\b)(?:[A-Za-zĐđ]+\d+[A-Za-z0-9.-]*|\d+[A-Za-zĐđ]+)\b")
@@ -737,20 +737,11 @@ def _restore_dropped_accents(source_text: str, slm_text: str) -> str:
     return re.sub(r"[A-Za-zÀ-ỹĐđ]+", _fix_tok, out)
 
 
-_PROTECTED_DOMAIN_PHRASES: tuple[str, ...] = (
-    "luân canh",
-    "xen canh",
-    "gốc ghép",
-    "thời gian sinh trưởng",
-    "năng suất",
-    "bảo vệ thực vật",
-    "sâu bệnh",
-    "hoạt chất",
-    "bị cấm",
-    "đạo ôn",
-    "bạc lá",
-    "vàng lá thối rễ",
-    "đốm lá vi khuẩn",
+_PROTECTED_DOMAIN_PHRASES: tuple[str, ...] = tuple(
+    str(x) for x in (_VI_LEXICON.get("protected_domain_phrases") or ())
+)
+_MUST_PRESERVE_INTENT_TERMS: tuple[str, ...] = tuple(
+    str(x) for x in (_VI_LEXICON.get("must_preserve_intent_terms") or ())
 )
 
 
@@ -957,10 +948,7 @@ class LocalQueryPlanner:
                     safe_norm_q = f"{safe_norm_q} ({cap_code})"
         # Bảo toàn các cụm ý định tiếng Việt tổng quát nếu SLM làm rơi hoặc đổi nghĩa sai
         # (tên thực thể cây/giống/sâu bệnh/địa danh đã được restore_kg_entities_from_raw khôi phục động từ KG)
-        for must_term in (
-            "bị cấm", "hoạt chất", "trung bình", "thời gian sinh trưởng",
-            "luân canh", "xen canh", "gốc ghép",
-        ):
+        for must_term in _MUST_PRESERVE_INTENT_TERMS:
             if must_term.lower() in orig_and_pre_low and must_term.lower() not in safe_norm_q.lower():
                 safe_norm_q = f"{safe_norm_q} ({must_term})"
         # Nếu pre_norm đã giải mã "bn" -> "bao nhiêu" mà SLM đổi nhầm thành "bông ..." hoặc "ở đâu" -> khôi phục tại chỗ

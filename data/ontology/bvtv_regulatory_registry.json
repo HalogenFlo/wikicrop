@@ -1,0 +1,937 @@
+{
+  "schema_version": "wikicrop-bvtv-registry-v1",
+  "default_circular": "75/2025/TT-BNNMT",
+  "default_effective_date": "2026-02-10",
+  "supersedes": [
+    "25/2024/TT-BNNPTNT",
+    "03/2025/TT-BNNMT"
+  ],
+  "banned_or_withdrawn": [
+    {
+      "active_ingredient": "Paraquat",
+      "canonical_key": "paraquat",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "paraquat",
+          "label": "Paraquat"
+        },
+        {
+          "key": "gramoxone",
+          "label": "Paraquat (Gramoxone)"
+        },
+        {
+          "key": "gramaxone",
+          "label": "Paraquat (Gramoxone)"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "2,4-D",
+      "canonical_key": "2,4-d",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "2,4-d",
+          "label": "2,4-D"
+        },
+        {
+          "key": "2,4 d",
+          "label": "2,4-D"
+        },
+        {
+          "key": "zico",
+          "label": "2,4-D (Zico)"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Glyphosate",
+      "canonical_key": "glyphosate",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "glyphosate",
+          "label": "Glyphosate"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Monocrotophos",
+      "canonical_key": "monocrotophos",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "monocrotophos",
+          "label": "Monocrotophos"
+        },
+        {
+          "key": "nuvacron",
+          "label": "Monocrotophos (Nuvacron)"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Carbofuran",
+      "canonical_key": "carbofuran",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "carbofuran",
+          "label": "Carbofuran"
+        },
+        {
+          "key": "furadan",
+          "label": "Carbofuran (Furadan)"
+        },
+        {
+          "key": "vibam",
+          "label": "Carbofuran (Vibam)"
+        },
+        {
+          "key": "vifuran",
+          "label": "Carbofuran (Vifuran)"
+        },
+        {
+          "key": "sugadan",
+          "label": "Carbofuran (Sugadan)"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Carbendazim",
+      "canonical_key": "carbendazim",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "carbendazim",
+          "label": "Carbendazim"
+        },
+        {
+          "key": "carbedazin",
+          "label": "Carbendazim"
+        },
+        {
+          "key": "carbendazym",
+          "label": "Carbendazim"
+        },
+        {
+          "key": "carbenda",
+          "label": "Carbendazim (Carbenda)"
+        },
+        {
+          "key": "bavistin",
+          "label": "Carbendazim (Bavistin)"
+        },
+        {
+          "key": "carban",
+          "label": "Carbendazim (Carban)"
+        },
+        {
+          "key": "derosal",
+          "label": "Carbendazim (Derosal)"
+        },
+        {
+          "key": "vicarben",
+          "label": "Carbendazim (Vicarben)"
+        },
+        {
+          "key": "appencarb",
+          "label": "Carbendazim (Appencarb)"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Benomyl",
+      "canonical_key": "benomyl",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "viben",
+          "label": "Benomyl (Viben)"
+        },
+        {
+          "key": "benomyl",
+          "label": "Benomyl"
+        },
+        {
+          "key": "benlat",
+          "label": "Benomyl (Benlat)"
+        },
+        {
+          "key": "benlate",
+          "label": "Benomyl (Benlat)"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Diazinon",
+      "canonical_key": "diazinon",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "diazinon",
+          "label": "Diazinon"
+        },
+        {
+          "key": "basudin",
+          "label": "Diazinon (Basudin)"
+        },
+        {
+          "key": "basudine",
+          "label": "Diazinon (Basudin)"
+        },
+        {
+          "key": "diaphos",
+          "label": "Diazinon (Diaphos)"
+        },
+        {
+          "key": "vibasu",
+          "label": "Diazinon (Vibasu)"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Methidathion",
+      "canonical_key": "methidathion",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "methidathion",
+          "label": "Methidathion"
+        },
+        {
+          "key": "supracide",
+          "label": "Methidathion (Supracide)"
+        },
+        {
+          "key": "surpacide",
+          "label": "Methidathion (Supracide)"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Trichlorfon",
+      "canonical_key": "trichlorfon",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "trichlorfon",
+          "label": "Trichlorfon"
+        },
+        {
+          "key": "clorophos",
+          "label": "Trichlorfon (Clorophos)"
+        },
+        {
+          "key": "chlorophos",
+          "label": "Trichlorfon (Clorophos)"
+        },
+        {
+          "key": "dipterex",
+          "label": "Trichlorfon (Dipterex)"
+        },
+        {
+          "key": "diptere",
+          "label": "Trichlorfon (Dipterex)"
+        },
+        {
+          "key": "ofatox",
+          "label": "Trichlorfon (Ofatox)"
+        },
+        {
+          "key": "o fatox",
+          "label": "Trichlorfon (Ofatox)"
+        },
+        {
+          "key": "owfatox",
+          "label": "Trichlorfon (Ofatox)"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Fipronil",
+      "canonical_key": "fipronil",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "fipronil",
+          "label": "Fipronil"
+        },
+        {
+          "key": "regent",
+          "label": "Fipronil (Regent)"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Carbaryl",
+      "canonical_key": "carbaryl",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "carbaryl",
+          "label": "Carbaryl"
+        },
+        {
+          "key": "sevin",
+          "label": "Carbaryl (Sevin)"
+        },
+        {
+          "key": "forvin",
+          "label": "Carbaryl (Forvin)"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Fenitrothion",
+      "canonical_key": "fenitrothion",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "fenitrothion",
+          "label": "Fenitrothion"
+        },
+        {
+          "key": "sumithion",
+          "label": "Fenitrothion (Sumithion)"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Methyl parathion",
+      "canonical_key": "methyl_parathion",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "methyl parathion",
+          "label": "Methyl parathion"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Methamidophos",
+      "canonical_key": "methamidophos",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "methamidophos",
+          "label": "Methamidophos"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Endosulfan",
+      "canonical_key": "endosulfan",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "endosulfan",
+          "label": "Endosulfan"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Chlorpyrifos",
+      "canonical_key": "chlorpyrifos",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "chlorpyrifos",
+          "label": "Chlorpyrifos"
+        },
+        {
+          "key": "lorsban",
+          "label": "Chlorpyrifos (Lorsban)"
+        },
+        {
+          "key": "dursban",
+          "label": "Chlorpyrifos (Dursban)"
+        },
+        {
+          "key": "pyrifos",
+          "label": "Chlorpyrifos (Pyrifos)"
+        },
+        {
+          "key": "chlorpyrifos-ethyl",
+          "label": "Chlorpyrifos"
+        },
+        {
+          "key": "chlorpyrifos ethyl",
+          "label": "Chlorpyrifos"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Cartap",
+      "canonical_key": "cartap",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "cartap",
+          "label": "Cartap"
+        },
+        {
+          "key": "padan",
+          "label": "Cartap (Padan)"
+        },
+        {
+          "key": "pedan",
+          "label": "Cartap (Padan)"
+        },
+        {
+          "key": "badan",
+          "label": "Cartap (Padan)"
+        },
+        {
+          "key": "bam 5h",
+          "label": "Cartap (Bam 5H)"
+        },
+        {
+          "key": "ganoi",
+          "label": "Cartap (Ganoi)"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Chlorothalonil",
+      "canonical_key": "chlorothalonil",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "chlorothalonil",
+          "label": "Chlorothalonil"
+        },
+        {
+          "key": "daconil",
+          "label": "Chlorothalonil (Daconil)"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Malathion",
+      "canonical_key": "malathion",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "malathion",
+          "label": "Malathion"
+        },
+        {
+          "key": "malation",
+          "label": "Malathion"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Thiophanate-methyl",
+      "canonical_key": "thiophanate-methyl",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "thiophanate-methyl",
+          "label": "Thiophanate-methyl"
+        },
+        {
+          "key": "thiophanate methyl",
+          "label": "Thiophanate-methyl"
+        },
+        {
+          "key": "topsin m",
+          "label": "Thiophanate-methyl (Topsin M)"
+        },
+        {
+          "key": "topxin m",
+          "label": "Thiophanate-methyl (Topxin M)"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Carbosulfan",
+      "canonical_key": "carbosulfan",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "carbosulfan",
+          "label": "Carbosulfan"
+        },
+        {
+          "key": "marshal",
+          "label": "Carbosulfan (Marshal)"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Dimethoate",
+      "canonical_key": "dimethoate",
+      "status": "banned_or_withdrawn_vn",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "dimethoate",
+          "label": "Dimethoate"
+        },
+        {
+          "key": "bian 40ec",
+          "label": "Dimethoate (Bian 40EC)"
+        },
+        {
+          "key": "bian 50ec",
+          "label": "Dimethoate (Bian 50EC)"
+        },
+        {
+          "key": "dimenat",
+          "label": "Dimethoate (Dimenat)"
+        }
+      ]
+    }
+  ],
+  "fuzzy_typo_policy": {
+    "min_token_len": 7,
+    "max_len_diff": 2,
+    "min_ratio": 86.0,
+    "require_same_first_char": true
+  },
+  "generic_materials": [
+    "ba thuoc",
+    "chat bam dinh",
+    "chat lan trai be mat",
+    "che pham sinh hoc",
+    "dat",
+    "dat bot",
+    "dau nhot thai",
+    "hoa chat",
+    "nuoc",
+    "nuoc rua chen",
+    "phan",
+    "phan bon",
+    "phan bon la",
+    "phan bon thong thuong",
+    "phan chuong",
+    "phan dam",
+    "phan hoa hoc",
+    "phan huu co",
+    "phan huu co vi sinh",
+    "phan kali",
+    "phan lan",
+    "phan vi luong",
+    "phan vo co",
+    "son",
+    "thuoc",
+    "thuoc bao ve thuc vat",
+    "thuoc bao ve thuc vat sinh hoc",
+    "thuoc bot",
+    "thuoc bvtv",
+    "thuoc bvtv sinh hoc",
+    "thuoc chong nam",
+    "thuoc chong sau",
+    "thuoc chuyen dung",
+    "thuoc dac tri",
+    "thuoc diet co",
+    "thuoc diet con trung",
+    "thuoc diet nam",
+    "thuoc hat",
+    "thuoc hoa hoc",
+    "thuoc khong ro nguon goc",
+    "thuoc khu kien moi",
+    "thuoc loai khac",
+    "thuoc luu dan",
+    "thuoc noi hap",
+    "thuoc nuoc",
+    "thuoc phong nam",
+    "thuoc phong tru benh",
+    "thuoc phong tru sau",
+    "thuoc phong tru sau benh",
+    "thuoc sat trung",
+    "thuoc sua",
+    "thuoc tiep xuc",
+    "thuoc tri benh",
+    "thuoc tri nam",
+    "thuoc tri sau",
+    "thuoc tru benh",
+    "thuoc tru benh hoa hoc",
+    "thuoc tru benh sinh hoc",
+    "thuoc tru co",
+    "thuoc tru nam",
+    "thuoc tru nhen",
+    "thuoc tru ray",
+    "thuoc tru sau",
+    "thuoc tru sau benh",
+    "thuoc tru sau hoa hoc",
+    "thuoc tru sau sinh hoc",
+    "thuoc tru sau, benh",
+    "thuoc vi doc",
+    "thuoc xong hoi"
+  ],
+  "generic_pests": [
+    "benh",
+    "benh hai",
+    "benh hai la",
+    "benh hai la chinh",
+    "benh hai re",
+    "benh la",
+    "benh virus",
+    "bo ray",
+    "cac benh o bo la",
+    "cac benh o bo re",
+    "co",
+    "co dai",
+    "con trung",
+    "con trung chich hut",
+    "con trung co hai",
+    "con trung gay hai",
+    "cuon la",
+    "dich hai",
+    "duc qua",
+    "mam benh trong dat",
+    "moi mot",
+    "mot",
+    "nam",
+    "nam benh",
+    "nam benh hai than",
+    "nam co hoi",
+    "nam moc",
+    "nhen",
+    "nhong cua cac loai con trung khac",
+    "ray",
+    "ray rep",
+    "rep",
+    "ruoi",
+    "sau",
+    "sau an la",
+    "sau benh",
+    "sau benh gay hai",
+    "sau benh hai",
+    "sau chich hut",
+    "sau hai",
+    "sau hai chich hut nhua cay",
+    "sau hai trai",
+    "sau mieng nhai",
+    "sau mot",
+    "sau ray",
+    "sau than",
+    "vi khuan",
+    "vi rut",
+    "virus benh"
+  ],
+  "vague_agro_materials": [
+    "ba thuoc",
+    "chat bam dinh",
+    "chat lan trai be mat",
+    "che pham sinh hoc",
+    "dat bot",
+    "dau nhot thai",
+    "hoa chat",
+    "nuoc rua chen",
+    "phan bon",
+    "son",
+    "thuoc",
+    "thuoc bao ve thuc vat",
+    "thuoc bvtv",
+    "thuoc dac tri",
+    "thuoc hoa hoc",
+    "thuoc khu kien moi",
+    "thuoc sat trung",
+    "thuoc tru benh",
+    "thuoc tru co",
+    "thuoc tru sau",
+    "thuoc tru sau benh",
+    "thuoc tru sau, benh"
+  ],
+  "non_mat_bare_generic": [
+    "bao phân",
+    "che mát quả",
+    "chồi ngọn",
+    "cà chua thối",
+    "cây",
+    "cỏ",
+    "củ",
+    "dây già",
+    "dây gốc",
+    "hạt",
+    "hạt giống sau khi cấp xác nhận 1",
+    "hạt giống đã hết thời gian ngủ",
+    "lá",
+    "nước",
+    "phân",
+    "phân khác ngoài đạm",
+    "quả",
+    "tránh trời mưa",
+    "tầng sét",
+    "đất"
+  ],
+  "umbrella_sau_benh": [
+    "sau benh",
+    "sau benh gay hai",
+    "sau benh hai"
+  ],
+  "contaminant_keys": [
+    "aflatoxin",
+    "arsenic",
+    "asen",
+    "cadimi",
+    "cadmium",
+    "chì",
+    "lead",
+    "mercury",
+    "thủy ngân"
+  ],
+  "toxin_extra_keys": [
+    "axit cyanhydric",
+    "hcn",
+    "oxalat",
+    "ricin",
+    "solanin",
+    "solanine"
+  ],
+  "contaminant_slug_keys": [
+    "aflatoxin",
+    "arsenic",
+    "asen",
+    "cadimi",
+    "cadmium",
+    "lead",
+    "mercury",
+    "thuy ngan"
+  ],
+  "toxin_slug_extra_keys": [
+    "axit cyanhydric",
+    "hcn",
+    "oxalat",
+    "ricin",
+    "solanin",
+    "solanine"
+  ],
+  "pesticide_classes": {
+    "fungicide": [
+      "aliette",
+      "amistar",
+      "amistartop",
+      "amistatop",
+      "antracol",
+      "anvil",
+      "azoxystrobin",
+      "bavistin",
+      "bayleton",
+      "beam",
+      "benlat",
+      "benlate",
+      "benomyl",
+      "boocdo",
+      "captan",
+      "carbedazin",
+      "carbenda",
+      "carbendazim",
+      "carbendazym",
+      "chlorothalonil",
+      "copper",
+      "copper oxychloride",
+      "cruzate",
+      "curzate",
+      "daconil",
+      "difenconazole",
+      "difenoconazole",
+      "dong oxyclorua",
+      "fosetyl",
+      "fuan",
+      "fujione",
+      "goc dong",
+      "hexaconazole",
+      "iprodione",
+      "kasugamycin",
+      "kasumin",
+      "mancozeb",
+      "mancozed",
+      "maneb",
+      "mataxyl",
+      "metalaxyl",
+      "newkasura",
+      "propiconazole",
+      "propineb",
+      "rhidomil",
+      "ridomil",
+      "ridomin",
+      "rovral",
+      "score",
+      "tebuconazole",
+      "thiophanate",
+      "thiram",
+      "tillsuper",
+      "tilt",
+      "topsin",
+      "topxin",
+      "triadimefon",
+      "tricyclazole",
+      "validacin",
+      "validamycin",
+      "viben",
+      "vicarben",
+      "zineb",
+      "zinep",
+      "zinhep"
+    ],
+    "insecticide": [
+      "abamectin",
+      "actara",
+      "alphan",
+      "badan",
+      "bam 5h",
+      "basa",
+      "bassa",
+      "basudin",
+      "bian",
+      "bulldock",
+      "buprofezin",
+      "butyl",
+      "carbaryl",
+      "carbofuran",
+      "carbosulfan",
+      "cartap",
+      "chlorantraniliprole",
+      "chlorpyrifos",
+      "clorophos",
+      "clothianidin",
+      "clothianidine",
+      "confidor",
+      "cyfluthrin",
+      "cypermethrin",
+      "decamethirin",
+      "deltamethrin",
+      "diafenthiuron",
+      "diazinon",
+      "dimenat",
+      "dimethoate",
+      "dinotefuran",
+      "diptere",
+      "dipterex",
+      "emamectin",
+      "etofenprox",
+      "fastac",
+      "fastas",
+      "fenitrothion",
+      "fenobucarb",
+      "fenvalerate",
+      "fipronil",
+      "fortac",
+      "furadan",
+      "imidacloprid",
+      "karate",
+      "lambda-cyhalothrin",
+      "lambda-cypermethrin",
+      "lamda-cyhalothrin",
+      "lamda-cypermethrin",
+      "malathion",
+      "malation",
+      "marshal",
+      "methidathion",
+      "monocrotophos",
+      "o fatox",
+      "ofatox",
+      "owfatox",
+      "padan",
+      "pedan",
+      "pegadsus",
+      "pegasus",
+      "pegaus",
+      "pegrasus",
+      "polytin",
+      "polytrin",
+      "prevathon",
+      "profenofos",
+      "regent",
+      "selecron",
+      "shepar",
+      "sherpa",
+      "slrespa",
+      "spinetoram",
+      "sugadan",
+      "sumi alpha",
+      "sumianpha",
+      "sumicidin",
+      "sumidicin",
+      "supracide",
+      "surpacide",
+      "symi sidin",
+      "thiamethoxam",
+      "thiamethoxan",
+      "trebon",
+      "treebon",
+      "trichlorfon",
+      "virtaco",
+      "virtako",
+      "wellof"
+    ],
+    "herbicide": [
+      "2 4-d",
+      "2,4-d",
+      "ametryn",
+      "atrazine",
+      "butachlor",
+      "diuron",
+      "glyphosate",
+      "gorop",
+      "gramaxone",
+      "gramoxone",
+      "mizin",
+      "paraquat",
+      "pendimethalin",
+      "pretilachlor",
+      "sofit"
+    ]
+  },
+  "pest_target_patterns": {
+    "disease_multi_accented": "(?<!\\w)(?:mốc\\s*sương|đạo\\s*ôn|khô\\s*vằn|thán\\s*thư|gỉ\\s*sắt|phấn\\s*trắng|sương\\s*mai|héo\\s*xanh|lở\\s*cổ\\s*rễ|cháy\\s*lá|cháy\\s*bìa\\s*lá|đốm\\s*lá|đốm\\s*nâu|đốm\\s*đen|đốm\\s*vằn|bạc\\s*lá|xoăn\\s*lùn|xoăn\\s*lá|vàng\\s*lùn|lùn\\s*xoắn\\s*lá|bồ\\s*hóng|bồ\\s*hống|xì\\s*mủ|chết\\s*ẻo|chết\\s*cây\\s*con|khô\\s*hoa|khô\\s*đọt|vi\\s*khuẩn|vi\\s*rút|bệnh\\s*khảm|bệnh\\s*loét|bệnh\\s*thối|phytophthora|phytopthora|fusarium|pythium|rhizoctonia|rizoctonia|colletotrichum|magnaporthe|oidium|botryodiplodia|phomopsis|rhizopus|ustilaginoidea|oomycete)(?!\\w)",
+    "disease_multi_ascii": "(?<!\\w)(?:moc\\s*suong|dao\\s*on|kho\\s*van|than\\s*thu|gi\\s*sat|phan\\s*trang|suong\\s*mai|heo\\s*xanh|lo\\s*co\\s*re|chay\\s*la|chay\\s*bia\\s*la|dom\\s*la|dom\\s*nau|dom\\s*den|dom\\s*van|bac\\s*la|xoan\\s*lun|xoan\\s*la|vang\\s*lun|lun\\s*xoan\\s*la|bo\\s*hong|xi\\s*mu|chet\\s*eo|chet\\s*cay\\s*con|kho\\s*hoa|kho\\s*dot|vi\\s*khuan|vi\\s*rut|benh\\s*kham|benh\\s*loet|benh\\s*thoi|nam\\s*benh|nam\\s*moc|nam\\s*co\\s*hoi|phytophthora|phytopthora|fusarium|pythium|rhizoctonia|rizoctonia|colletotrichum|magnaporthe|oidium|botryodiplodia|phomopsis|rhizopus|ustilaginoidea|oomycete)(?!\\w)",
+    "insect_accented": "(?<!\\w)(?:sâu|rầy|rệp|bọ|nhện|ruồi|kiến|đuông|mọt|muỗi|ốc|tuyến\\s*trùng|nhộng|côn\\s*trùng|sùng|châu\\s*chấu|cào\\s*cào|dế|thrips|aphid|scirtothrips|oryctes|xylotrupes|nipaecoccus|meloidogyne|agrotis|borer?)(?!\\w)",
+    "insect_ascii": "(?<!\\w)(?:sau|ray|rep|bo(?!\\s+(?:hong|re|la|phan)\\b)|nhen|ruoi|kien|duong|mot|muoi|oc|tuyen\\s*trung|nhong|con\\s*trung|sung|chau\\s*chau|cao\\s*cao|de(?:\\s+(?:men|trui))?|thrips|aphid|scirtothrips|oryctes|xylotrupes|nipaecoccus|meloidogyne|agrotis|borer?)(?!\\w)",
+    "disease_single_accented": "(?<!\\w)(?:bệnh|nấm|thối|loét|khảm|virus|serch|sereh)(?!\\w)",
+    "disease_single_ascii": "(?<!\\w)(?:benh|nam|thoi|loet|kham|virus|serch|sereh)(?!\\w)",
+    "weed_accented": "(?<!\\w)(?:cỏ\\s*dại|lúa\\s*cỏ|cỏ\\s*(?:2|hai)\\s*lá\\s*mầm|cỏ)(?!\\w)",
+    "weed_ascii": "(?<!\\w)(?:co\\s*dai|lua\\s*co|co\\s*(?:2|hai)\\s*la\\s*mam|co(?!\\s+(?:re|hoi|hai|cay)\\b))(?!\\w)"
+  }
+}

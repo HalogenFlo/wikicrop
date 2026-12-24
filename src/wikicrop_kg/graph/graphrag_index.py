@@ -1075,7 +1075,7 @@ def score_and_sort_relationships(
     rels: list[dict[str, Any]],
     top_entities: list[dict[str, Any]],
     *,
-    top_k_rels: int = 25,
+    top_k_rels: int | None = None,
     parent_crops_by_variety: dict[str, list[str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Chấm điểm, ưu tiên cạnh cầu nối 2-anchor, đa dạng hóa nhóm cây và xếp hạng quan hệ nhị phân."""
@@ -1160,7 +1160,7 @@ def score_and_sort_relationships(
         return (-round(ov * 4.0 + 0.1 * anc + 0.5 * prio + intent_boost, 4), -prio, rtype, dk)
 
     ordered = sorted(non_self_rels, key=_score_rel)
-    if len(ordered) <= top_k_rels:
+    if top_k_rels is None or top_k_rels <= 0 or len(ordered) <= top_k_rels:
         return [{k: v for k, v in r.items() if k != "_hop_boost"} for r in ordered]
 
     # Đa dạng hóa nhẹ khi có nhiều cạnh cùng loại/cùng nhóm cây cha so với top_k_rels

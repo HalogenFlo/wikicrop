@@ -803,17 +803,18 @@ def test_v67_banned_intro_deduplicates_bare_and_brand_names() -> None:
 @pytest.mark.parametrize(
     ("trait", "raw", "expected_substr", "exact"),
     [
-        ("Độ bền gel", "cấp 1", "gel rất mềm, cơm dẻo khi để nguội", None),
-        ("Độ bền gel", "cấp 1 (rất mềm)", None, "cấp 1 (rất mềm)"),
-        ("Độ trở hồ", "cấp 5", "nhiệt độ hóa hồ trung bình", None),
+        ("Độ bền gel", "cấp 1", "gel rất mềm, cơm dẻo khi để nguội", "gel rất mềm, cơm dẻo khi để nguội (cấp 1; thang độ bền gel IRRI 1–5)"),
+        ("Độ bền gel", "cấp 1 (rất mềm)", "thang độ bền gel IRRI 1–5", "cấp 1 (rất mềm; thang độ bền gel IRRI 1–5)"),
+        ("Độ trở hồ", "cấp 5", "nhiệt độ hóa hồ trung bình, 70–74 °C", "nhiệt độ hóa hồ trung bình, 70–74 °C (cấp 5; thang độ trở hồ IRRI 1–9)"),
         ("Độ trở hồ", "cấp 2 đến 4", "nhiệt độ hóa hồ cao, nấu lâu chín đến nhiệt độ hóa hồ trung bình", None),
         ("Độ cứng", "cấp 1", "rất cứng cây", None),
-        ("Phản ứng với rầy nâu", "cấp 3", "kháng", None),
+        ("Phản ứng với rầy nâu", "cấp 3", "thang kháng sâu bệnh IRRI 0–9", "kháng (cấp 3; thang kháng sâu bệnh IRRI 0–9)"),
         ("Phản ứng với đạo ôn", "Phản ứng đạo ôn cấp 5", "kháng trung bình", None),
-        ("Khả năng kháng rầy nâu", "hơi kháng (cấp 5)", None, "hơi kháng (cấp 5)"),
-        ("Độ bạc bụng", "2,6% (cấp 1)", "rất ít bạc bụng", "2,6% (cấp 1: rất ít bạc bụng, <10%)"),
+        ("Khả năng kháng rầy nâu", "hơi kháng (cấp 5)", "thang kháng sâu bệnh IRRI 0–9", "hơi kháng (cấp 5; thang kháng sâu bệnh IRRI 0–9)"),
+        ("Độ bạc bụng", "2,6% (cấp 1)", "rất ít bạc bụng", "2,6% — rất ít bạc bụng, <10% (cấp 1; thang độ bạc bụng IRRI 0–9)"),
         ("Độ bạc bụng", "cấp 9", "bạc bụng nhiều", None),
         ("Mùi thơm", "cấp 1", "thơm nhẹ", None),
+        ("Chất lượng cơm", "mềm, ngon (điểm 3,1 – 3,9)", "thang thử nếm 1–5", "mềm, ngon (điểm 3,1 – 3,9; thang thử nếm 1–5)"),
         ("Chất lượng xơ", "tiêu chuẩn cấp 1", "loại 1", None),
     ],
 )
@@ -830,6 +831,73 @@ def test_v67_scale_explainer_annotates_without_duplication(
         assert out == exact
     if expected_substr is not None:
         assert expected_substr in out
+    assert annotate_agronomic_scale(trait, out) == out
+
+
+def test_v67_ontology_scales_cover_all_facts_and_zero_graph_truncation() -> None:
+    import json
+    import re
+    from pathlib import Path
+
+    from wikicrop_kg.graph.graphrag_index import score_and_sort_relationships
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+    from wikicrop_kg.web.scale_explainer import annotate_agronomic_scale
+
+    # 1. Zero unexplained bare grade observations across facts.jsonl
+    facts_path = Path("data/graphrag_index_v60/facts.jsonl")
+    if facts_path.is_file():
+        grade_pat = re.compile(r"\b(?:cấp|điểm|mức)\s*\d", re.IGNORECASE)
+        checked = 0
+        unchanged = 0
+        for line in facts_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            f = json.loads(line)
+            if f.get("fact_type") != "QuanSatTinhTrang":
+                continue
+            t = str(f.get("trait_name") or "").strip()
+            rv = str(f.get("raw_value") or "").strip()
+            ur = str(f.get("unit_raw") or "").strip()
+            val = f"{rv} {ur}".strip() if (ur and ur.lower() not in rv.lower()) else rv
+            if grade_pat.search(val):
+                checked += 1
+                out = annotate_agronomic_scale(t, val)
+                if out == val:
+                    unchanged += 1
+                assert annotate_agronomic_scale(t, out) == out
+        assert checked >= 100
+        assert unchanged == 0
+
+    # 2. score_and_sort_relationships keeps all edges by default (top_k_rels=None)
+    many_rels = [
+        {
+            "src_key": "caytrong:lua",
+            "src_name": "Lúa",
+            "dst_key": f"giongcay:lua_{i}",
+            "dst_name": f"Lúa {i}",
+            "rel_type": "BAO_GOM",
+        }
+        for i in range(45)
+    ]
+    sorted_all = score_and_sort_relationships(
+        "các giống lúa",
+        many_rels,
+        [{"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa", "exact_match": True}],
+    )
+    assert len(sorted_all) == 45
+
+    # 3. get_global_graph_relationships keeps all crop groups and sample nodes by default
+    exp = Neo4jExplorer(driver=None, database="test")
+    groups = [
+        {
+            "key": f"nhomcay:g{i}",
+            "ten": f"Nhóm {i}",
+            "sample_crop_nodes": [{"key": f"caytrong:c{i}_{j}", "ten": f"Cây {i}.{j}"} for j in range(3)],
+        }
+        for i in range(10)
+    ]
+    g_rels = exp.get_global_graph_relationships(communities=[], crop_groups=groups)
+    assert len(g_rels) == 30
 
 
 def test_v67_formatters_explain_ck92_d11_gel_grade() -> None:
@@ -977,3 +1045,260 @@ def test_v67_api_ask_no_relationship_truncation_for_varieties_and_catalog() -> N
     body_cat = resp_cat.json()
     assert len(body_cat["relationships"]) == 30
     assert len(body_cat["entities"]) == 31
+
+
+def test_v67_semantic_router_and_hub_edge_pruning() -> None:
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.graph.semantic_router import (
+        detect_query_aspects_semantic,
+        detect_recommendation_traits_semantic,
+        select_relevant_rel_types_semantic,
+    )
+    from wikicrop_kg.web.app import create_app
+
+    # 1. Paraphrased queries work without literal legacy keywords
+    rot_aspects = {a for a, _s in detect_query_aspects_semantic("trồng xoay vòng sau vụ lúa nên chọn cây gì")}
+    assert "cropping_system" in rot_aspects
+    rot_rels = select_relevant_rel_types_semantic("trồng xoay vòng sau vụ lúa nên chọn cây gì")
+    assert rot_rels is not None and "LUAN_CANH_VOI" in rot_rels
+
+    qual_traits = detect_recommendation_traits_semantic("giống lúa nào cơm dẻo mềm ngon nhất")
+    assert "pham_chat_cam_quan" in qual_traits
+    qual_rels = select_relevant_rel_types_semantic(
+        "giống lúa nào cơm dẻo mềm ngon nhất",
+        wanted_traits=qual_traits,
+        rec_mode=True,
+    )
+    assert qual_rels == {"BAO_GOM"}
+
+    pest_rels = select_relevant_rel_types_semantic(
+        "đạo ôn trên lúa phòng trừ bằng hoạt chất gì",
+        has_pest_focus=True,
+    )
+    assert pest_rels is not None and {"BI_HAI_BOI", "DAC_TRI_CHO", "SU_DUNG_VAT_TU", "CHUA_HOAT_CHAT"}.issubset(pest_rels)
+
+    # 2. Quality comparison prunes unrelated disease/country hub edges while keeping ALL 35 varieties
+    noise_hub_rels = [
+        {
+            "src_key": "caytrong:lua",
+            "src_name": "Lúa",
+            "src_labels": ["CayTrong"],
+            "rel_type": "BI_HAI_BOI",
+            "dst_key": f"saubenh:b{i}",
+            "dst_name": f"Bệnh {i}",
+            "dst_labels": ["SauBenh"],
+        }
+        for i in range(15)
+    ] + [
+        {
+            "src_key": "caytrong:lua",
+            "src_name": "Lúa",
+            "src_labels": ["CayTrong"],
+            "rel_type": "THICH_NGHI_TAI",
+            "dst_key": f"diadanh:d{i}",
+            "dst_name": f"Địa danh {i}",
+            "dst_labels": ["DiaDanh"],
+        }
+        for i in range(5)
+    ]
+
+    class _MockEngine:
+        def answer(self, _q: str, **_kwargs):
+            return {
+                "mode_used": "local",
+                "answer": "",
+                "answer_points": [],
+                "refused": False,
+                "citations": [],
+                "retrieved": {
+                    "source": "neo4j",
+                    "entities": [{"entity_key": "caytrong:lua", "nhan": ["CayTrong", "ThucTheCayTrong"], "ten": "Lúa", "cach_goi": []}],
+                    "facts": [],
+                    "relationships": noise_hub_rels,
+                    "text_units": [],
+                    "communities": [],
+                },
+            }
+
+    class _MockExplorer:
+        driver = None
+
+        def find_query_entities(self, _q: str, limit: int = 10):
+            return [{"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": [], "exact_match": True}]
+
+        def get_taxonomy_for_entities(self, _keys: list[str]):
+            return []
+
+        def get_material_usage(self, _keys: list[str]):
+            return []
+
+        def get_facts_for_entities(self, _keys: list[str], limit: int = 40):
+            return []
+
+        def get_crop_varieties_by_traits(self, _keys: list[str], _traits: list[str], limit: int = 2000):
+            return [
+                {
+                    "fact_id": f"obs:var:{i}",
+                    "fact_type": "QuanSatTinhTrang",
+                    "subject_key": f"giongcay:lua_v{i}",
+                    "subject_name": f"Lúa V{i}",
+                    "trait_name": "Độ bền gel",
+                    "raw_value": "cấp 1",
+                    "unit_raw": "cấp",
+                    "trait_family": "pham_chat_cam_quan",
+                    "evidence": [{"unit_id": f"u:{i}", "page_title": f"Lúa V{i}", "quote": f"Lúa V{i} độ bền gel cấp 1"}],
+                }
+                for i in range(35)
+            ]
+
+        def enrich_source_excerpts(self, **_kwargs):
+            return []
+
+        def get_entity_detail(self, _ek: str):
+            return None
+
+    offline_ai = SimpleNamespace(available=False, loaded=False, model_name="")
+    client = TestClient(create_app(engine=_MockEngine(), explorer=_MockExplorer(), local_ai_backend=offline_ai))
+    resp = client.post("/api/ask", json={"query": "so sánh chất lượng các giống lúa", "use_local_ai": False})
+    assert resp.status_code == 200
+    body = resp.json()
+    rels = body["relationships"]
+    assert len(rels) == 35
+    assert all(r["rel_type"] == "BAO_GOM" for r in rels)
+    assert not any(r["dst_key"].startswith(("saubenh:", "diadanh:")) for r in rels)
+
+
+def test_pha4_vi_lexicon_tone_invariance_and_code_protection() -> None:
+    from wikicrop_kg.local_ai.vi_input_norm import (
+        load_vi_normalization_lexicon,
+        normalize_vi_tone_placement,
+        normalize_vietnamese_input,
+    )
+
+    lex = load_vi_normalization_lexicon()
+    assert lex.get("schema_version") == "wikicrop-vi-lexicon-v1"
+    assert lex.get("core_domain_phrases")
+    assert lex.get("relation_labels_vi")
+    # Open-syllable tone normalization
+    assert normalize_vi_tone_placement("độ hoá hồ và thuỷ lợi") == "độ hóa hồ và thủy lợi"
+    # Closed syllables, diphthongs, 'qu' digraphs, and cultivar codes preserved
+    assert normalize_vi_tone_placement("loại ngoài xoài quý hoạt toàn") == "loại ngoài xoài quý hoạt toàn"
+    norm = normalize_vietnamese_input("độ hoá hồ giống ST24 ST25 ĐX14 CK92-D11")
+    assert "hóa hồ" in norm
+    for code in ("ST24", "ST25", "ĐX14", "CK92-D11"):
+        assert code in norm
+
+
+def test_pha4_fidelity_verifier_deterministic_invariants() -> None:
+    from wikicrop_kg.local_ai.fidelity_verifier import verify_rewrite_fidelity
+
+    src = "Giống Lúa ST24 chịu mặn 4‰ và kháng bệnh đạo ôn, không nên phun quá liều."
+    ok_res = verify_rewrite_fidelity(src, src)
+    assert ok_res.ok
+
+    bad_unit = verify_rewrite_fidelity(src, "Giống Lúa ST24 chịu mặn 4% và kháng bệnh đạo ôn, không nên phun quá liều.")
+    assert not bad_unit.ok
+
+    bad_code = verify_rewrite_fidelity(src, "Giống Lúa ST25 chịu mặn 4‰ và kháng bệnh đạo ôn, không nên phun quá liều.")
+    assert not bad_code.ok
+
+    bad_pol = verify_rewrite_fidelity(src, "Giống Lúa ST24 chịu mặn 4‰ và nhiễm bệnh đạo ôn, không nên phun quá liều.")
+    assert not bad_pol.ok
+
+    bad_neg = verify_rewrite_fidelity(src, "Giống Lúa ST24 chịu mặn 4‰ và kháng bệnh đạo ôn, nên phun quá liều.")
+    assert not bad_neg.ok
+
+
+def test_pha5_bvtv_registry_and_fuzzy_typo_detection() -> None:
+    from wikicrop_kg.verify.pesticide_safety_gate import (
+        BANNED_OR_WITHDRAWN_VN_BVTV,
+        detect_banned_bvtv_materials,
+        get_banned_bvtv_metadata,
+        load_bvtv_registry,
+    )
+
+    reg = load_bvtv_registry()
+    assert reg.get("default_circular") == "75/2025/TT-BNNMT"
+    assert len(BANNED_OR_WITHDRAWN_VN_BVTV) >= 75
+
+    meta = get_banned_bvtv_metadata("paraquat")
+    assert meta is not None
+    assert meta["circular_id"] == "75/2025/TT-BNNMT"
+    assert meta["status"] == "banned_or_withdrawn_vn"
+
+    # Misspelled banned active ingredient caught via rapidfuzz
+    assert "Chlorpyrifos" in detect_banned_bvtv_materials(["Clopyrifos 48EC"])
+    # Permitted active ingredients must NOT trigger false positives
+    for safe in ("Chlorantraniliprole", "Imidacloprid", "Azoxystrobin", "Tricyclazole", "Mancozeb", "Buprofezin"):
+        assert detect_banned_bvtv_materials([safe]) == []
+
+
+def test_pha5_unit_registry_and_physics_bounds() -> None:
+    from wikicrop_kg.verify.physics_unit_gate import _PHYSICS_BOUNDS
+    from wikicrop_kg.verify.unit_norm_v60 import normalize_observation_unit_v60
+    from wikicrop_kg.verify.unit_registry import load_unit_registry
+
+    reg = load_unit_registry()
+    assert reg.get("schema_version") == "wikicrop-qudt-units-v1"
+    assert "pH" in _PHYSICS_BOUNDS
+
+    sao_obs = normalize_observation_unit_v60(
+        {"trait_name": "Năng suất", "raw_value": "300 kg/sào", "unit_raw": "kg/sào", "gia_tri_min": 300, "gia_tri_max": 300}
+    )
+    assert sao_obs["unit_conversion_status"] == "unconverted"
+
+    bad_ph = normalize_observation_unit_v60(
+        {"trait_name": "Độ pH đất", "raw_value": "15", "unit_raw": "pH", "gia_tri_min": 15, "gia_tri_max": 15}
+    )
+    assert bad_ph["unit_anomaly"] is True
+    assert bad_ph["unit_conversion_status"] == "physics_outlier"
+
+
+def test_pha5_ontology_trait_families_seen_and_unseen() -> None:
+    from wikicrop_kg.canonicalize.trait_families import assign_trait_family, load_trait_family_ontology
+
+    assert load_trait_family_ontology().get("schema_version") == "wikicrop-trait-families-v1"
+    assert assign_trait_family("Năng suất trung bình", "tấn/ha") == "nang_suat"
+    assert assign_trait_family("Tăng năng suất", "%") == "ty_le_thanh_phan"
+    assert assign_trait_family("hương vị khi ăn chín") == "pham_chat_cam_quan"
+    assert assign_trait_family("xyz foo bar 999") == "khac"
+
+
+def test_pha5_taxonomy_guard_ontology_loaded() -> None:
+    from wikicrop_kg.canonicalize.taxonomy_guard import (
+        _CONSERVED_FAMILY_MAP,
+        load_botanical_taxonomy_rules,
+        normalize_taxon_abbreviation,
+    )
+
+    rules = load_botanical_taxonomy_rules()
+    assert rules.get("schema_version") == "wikicrop-botanical-taxonomy-v1"
+    assert _CONSERVED_FAMILY_MAP["gramineae"] == "Poaceae"
+    assert normalize_taxon_abbreviation("O. indica") == "Oryza sativa subsp. indica"
+
+
+def test_pha6_grounding_neo4j_nhan_and_unprefixed_variety_code() -> None:
+    from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+
+    retrieved = {
+        "entities": [
+            {"entity_key": "giongcay:ck92_d11", "nhan": ["GiongCay", "ThucTheCayTrong"], "ten": "CK92-D11", "cach_goi": ["dòng CK92-D11"]},
+            {"entity_key": "caytrong:lua", "nhan": ["CayTrong", "ThucTheCayTrong"], "ten": "Lúa", "cach_goi": []},
+        ],
+        "facts": [
+            {"subject_name": "CK92-D11", "trait_name": "Độ bền gel", "raw_value": "cấp 1", "evidence": []},
+            {"subject_name": "CK92-D11", "trait_name": "Độ trở hồ", "raw_value": "cấp 5", "evidence": []},
+        ],
+        "text_units": [],
+        "communities": [],
+    }
+    assert WikiCropGraphRAG._has_grounding_evidence(
+        retrieved, "độ hóa hồ và độ bền gel của giống lúa CK92-D11", "transformers"
+    ) is True
+    assert WikiCropGraphRAG._has_grounding_evidence(
+        retrieved, "độ bền gel của giống lúa XYZ99999", "transformers"
+    ) is False
+

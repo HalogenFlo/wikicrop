@@ -8,7 +8,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 ROOT = Path(r"c:\Users\Admin\Desktop\wikicrop")
-CONV_PATH = ROOT / "data/runs/eval_v67_convergence.json"
+CONV_PATH = ROOT / "data/runs/eval_v67_ontology_convergence.json"
+if not CONV_PATH.is_file():
+    CONV_PATH = ROOT / "data/runs/eval_v67_convergence.json"
 if not CONV_PATH.is_file():
     CONV_PATH = ROOT / "data/runs/eval_v662_convergence.json"
 if not CONV_PATH.is_file():

@@ -12,6 +12,10 @@ from wikicrop_kg.canonicalize.edc_canonicalizer import (
     normalize_concept_surface,
 )
 from wikicrop_kg.core.json_utils import norm_vi_key
+from wikicrop_kg.verify.unit_registry import (
+    get_non_temp_ocr_units,
+    get_physics_bounds,
+)
 
 _TEMP_OCR_ARTIFACT_RE = re.compile(r"(?<!\w)-?\d*[0O]\s*C\b", re.IGNORECASE)
 _SPACED_OCR_TEMP_UNIT_RE = re.compile(r"(?<=\d)\s+[0O]\s*C\b", re.IGNORECASE)
@@ -32,12 +36,7 @@ _OCR_AG_TEMP_HINT_RE = re.compile(
     r"(?:nhiệt\s*độ|bảo\s*quản|kho\s*(?:mát|lạnh)|chết|sinh\s*trưởng|rụng\s*hoa|ra\s*hoa|nảy\s*mầm)",
     re.IGNORECASE,
 )
-_NON_TEMP_OCR_UNITS = frozenset({
-    "tuần", "ngày", "tháng", "năm", "giờ", "phút",
-    "%", "phần trăm", "g/100g", "mg/100g", "mg/kg", "ppm",
-    "ph", "cm", "mm", "mm/năm", "dm", "m", "mét", "kg", "g",
-    "tấn/ha", "tạ/ha", "kg/ha", "tấn/ha/năm", "cây/ha",
-})
+_NON_TEMP_OCR_UNITS: frozenset[str] = get_non_temp_ocr_units()
 
 
 def has_ocr_degree_artifact(
@@ -68,23 +67,8 @@ def has_ocr_degree_artifact(
         and not any(w in txt.lower() for w in ("nấu", "luộc", "chiên", "rang", "sấy", "nước sôi"))
     )
 
-# Ngưỡng vật lý hợp lý theo canonical_unit (vượt ngưỡng -> Tier 3 blocking thay vì xóa lặng lẽ)
-_PHYSICS_BOUNDS: dict[str, tuple[float, float]] = {
-    "pH": (2.0, 10.5),
-    "%": (0.0, 100.0),
-    "ngày": (0.01, 50000.0),
-    "cm": (0.0, 400000.0),
-    "tấn/ha": (0.0001, 250.0),
-    "tấn/ha/năm": (0.001, 500.0),
-    "cây/ha": (1.0, 20_000_000.0),
-    "mm/năm": (10.0, 15_000.0),
-    "kg/cây/năm": (0.01, 5_000.0),
-    "quả/cây/năm": (0.1, 50_000.0),
-    "g/100 hạt": (0.01, 5_000.0),
-    "hạt/kg": (1.0, 50_000_000.0),
-    "°c": (-30.0, 65.0),
-    "°C": (-30.0, 65.0),
-}
+# Ngưỡng vật lý hợp lý theo canonical_unit (nạp từ data/ontology/unit_registry.json)
+_PHYSICS_BOUNDS: dict[str, tuple[float, float]] = get_physics_bounds()
 
 _LOWER_OPEN_RE = re.compile(r"(?:trở lên|tối thiểu|ít nhất|lớn hơn|>=|≥|>|\btrên\b)", re.IGNORECASE)
 _APPROX_RE = re.compile(r"\b(?:trên dưới|xấp xỉ|khoảng chừng|gần)\b", re.IGNORECASE)

@@ -11,6 +11,10 @@ from wikicrop_kg.canonicalize.edc_canonicalizer import (
     normalize_chemical_ocr_text,
 )
 from wikicrop_kg.verify.physics_unit_gate import _PHYSICS_BOUNDS
+from wikicrop_kg.verify.unit_registry import (
+    get_non_temp_units_norm,
+    get_simple_unit_map,
+)
 
 _CALENDAR_MONTH_RAW_RE = re.compile(r"\btháng\s*\d{1,2}", re.IGNORECASE)
 _CALENDAR_YEAR_ATTR_RE = re.compile(
@@ -46,76 +50,9 @@ _DIMLESS_DEG_RE = re.compile(r"(?:vĩ\s*tuyến|kinh\s*tuyến|\bgóc\b)", re.IG
 _DIMLESS_RATIO_RE = re.compile(r"(?:hệ\s*số|tỷ\s*số|chỉ\s*số)", re.IGNORECASE)
 _DIMLESS_SCORE_RE = re.compile(r"(?:điểm|cấp|mức|bậc|mẫu\s*hoa)", re.IGNORECASE)
 
-_NON_TEMP_UNIT_LOWER = frozenset({
-    "ngày", "tuần", "tháng", "năm", "giờ", "phút",
-    "%", "phần trăm", "‰", "mm", "mm/năm", "mm/tháng",
-    "cm", "dm", "m", "cm²", "tấn/ha", "tạ/ha", "kg/ha", "cây/ha", "ph",
-})
+_NON_TEMP_UNIT_LOWER: frozenset[str] = get_non_temp_units_norm()
 
-_SIMPLE_UNIT_MAP: dict[str, tuple[str, float]] = {
-    "tấn/ha": ("tấn/ha", 1.0),
-    "tấn quả/ha": ("tấn/ha", 1.0),
-    "tấn hạt/ha": ("tấn/ha", 1.0),
-    "tấn củ/ha": ("tấn/ha", 1.0),
-    "tấn/hecta": ("tấn/ha", 1.0),
-    "tấn trên ha": ("tấn/ha", 1.0),
-    "tấn trên hecta": ("tấn/ha", 1.0),
-    "tấn/ha/vụ": ("tấn/ha", 1.0),
-    "tấn/ha/năm": ("tấn/ha/năm", 1.0),
-    "tạ/ha": ("tấn/ha", 0.1),
-    "ta/ha": ("tấn/ha", 0.1),
-    "g/lít nước": ("g/lít", 1.0),
-    "g/l nước": ("g/lít", 1.0),
-    "g/lít": ("g/lít", 1.0),
-    "g/l": ("g/lít", 1.0),
-    "ml/lít nước": ("ml/lít", 1.0),
-    "ml/l nước": ("ml/lít", 1.0),
-    "ml/lít": ("ml/lít", 1.0),
-    "ml/l": ("ml/lít", 1.0),
-    "cây/ha": ("cây/ha", 1.0),
-    "vạn cây/ha": ("cây/ha", 10000.0),
-    "cây/m2": ("cây/ha", 10000.0),
-    "cây/m²": ("cây/ha", 10000.0),
-    "cm2": ("cm²", 1.0),
-    "cm²": ("cm²", 1.0),
-    "cm": ("cm", 1.0),
-    "dm": ("cm", 10.0),
-    "m": ("cm", 100.0),
-    "mét": ("cm", 100.0),
-    "mm": ("cm", 0.1),
-    "ngày": ("ngày", 1.0),
-    "tuần": ("ngày", 7.0),
-    "tháng": ("ngày", 30.0),
-    "năm": ("ngày", 365.0),
-    "kg": ("kg", 1.0),
-    "g": ("g", 1.0),
-    "gam": ("g", 1.0),
-    "gram": ("g", 1.0),
-    "mg/100g": ("mg/100g", 1.0),
-    "mg/100 g": ("mg/100g", 1.0),
-    "mg/kg": ("mg/kg", 1.0),
-    "ppm": ("mg/kg", 1.0),
-    "g/100g": ("%", 1.0),
-    "g/100 g": ("%", 1.0),
-    "%": ("%", 1.0),
-    "phần trăm": ("%", 1.0),
-    "‰": ("‰", 1.0),
-    "phần nghìn": ("‰", 1.0),
-    "ph": ("pH", 1.0),
-    "°c": ("°C", 1.0),
-    "ºc": ("°C", 1.0),
-    "º c": ("°C", 1.0),
-    "oc": ("°C", 1.0),
-    "o c": ("°C", 1.0),
-    "độ c": ("°C", 1.0),
-    "c": ("°C", 1.0),
-    "kcal/100g": ("kcal/100g", 1.0),
-    "kcal/100 g": ("kcal/100g", 1.0),
-    "calo/100g": ("kcal/100g", 1.0),
-    "kg/ha": ("kg/ha", 1.0),
-    "kg/cây": ("kg/cây", 1.0),
-    "kg/cây/năm": ("kg/cây/năm", 1.0),
-}
+_SIMPLE_UNIT_MAP: dict[str, tuple[str, float]] = get_simple_unit_map()
 
 
 def _clean_unit(unit_raw: str) -> str:

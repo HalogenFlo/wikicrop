@@ -300,8 +300,13 @@
 
     const usedCategories = new Set();
 
-    const drawSvgFrame = (width, height, edgesSvg, nodesSvg, hint = "") => {
+    const drawSvgFrame = (width, height, edgesSvg, nodesSvg, hint = "", nodeCount = 0) => {
+      const searchBarHtml =
+        nodeCount > 10
+          ? `<div class="graph-search-bar"><input type="search" class="graph-search-input" placeholder="Tìm / tô sáng nút trên sơ đồ (${nodeCount} nút)..." aria-label="Tìm nút trên sơ đồ"></div>`
+          : "";
       const inner = `
+        ${searchBarHtml}
         <svg viewBox="0 0 ${width} ${height}" width="100%" height="${Math.min(540, Math.max(410, height))}" role="img" aria-label="Sơ đồ quan hệ đồ thị tri thức">
           <defs>
             <marker id="kg-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -315,6 +320,37 @@
       container.innerHTML = inner;
       bindGraphPanZoom(container);
       resetGraphTransform(container);
+      if (nodeCount > 10) {
+        const searchEl = container.querySelector(".graph-search-input");
+        if (searchEl) {
+          searchEl.addEventListener("input", () => {
+            const q = String(searchEl.value || "").trim().toLowerCase();
+            const nodeEls = container.querySelectorAll(".svg-node");
+            const edgeEls = container.querySelectorAll(".svg-edge");
+            if (!q) {
+              nodeEls.forEach((el) => el.classList.remove("is-dimmed", "is-matched"));
+              edgeEls.forEach((el) => el.classList.remove("is-dimmed", "is-matched"));
+              return;
+            }
+            const matchedKeys = new Set();
+            nodeEls.forEach((el) => {
+              const title = (el.querySelector("title")?.textContent || "").toLowerCase();
+              const ek = el.dataset.entityKey || "";
+              const hit = title.includes(q) || ek.toLowerCase().includes(q);
+              if (hit) matchedKeys.add(ek);
+              el.classList.toggle("is-matched", hit);
+              el.classList.toggle("is-dimmed", !hit);
+            });
+            edgeEls.forEach((el) => {
+              const sk = el.dataset.srcKey || "";
+              const dk = el.dataset.dstKey || "";
+              const hit = matchedKeys.has(sk) || matchedKeys.has(dk);
+              el.classList.toggle("is-matched", hit);
+              el.classList.toggle("is-dimmed", !hit);
+            });
+          });
+        }
+      }
       if (legendEl) legendEl.innerHTML = buildLegendHtml(usedCategories);
     };
 
@@ -390,7 +426,7 @@
             const mx = 0.25 * sx + 0.5 * cpx + 0.25 * dx;
             const my = cpy;
             return `
-              <g class="svg-edge"><title>${escapeHtml(edgeTitle)}</title>
+              <g class="svg-edge" data-src-key="${escapeHtml(s.key)}" data-dst-key="${escapeHtml(d.key)}"><title>${escapeHtml(edgeTitle)}</title>
                 <path d="M ${sx.toFixed(1)} ${s.y.toFixed(1)} Q ${cpx.toFixed(1)} ${cpy.toFixed(1)}, ${dx.toFixed(1)} ${d.y.toFixed(1)}"
                       fill="none" stroke="#9aaea6" stroke-opacity="${showInlineEdgeLabels ? "1" : "0.6"}" stroke-width="${showInlineEdgeLabels ? "1.5" : "1.3"}" marker-end="url(#kg-arrow)" />
                 ${showInlineEdgeLabels ? `<rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5" fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
@@ -404,7 +440,7 @@
           const mx = cpx;
           const my = (s.y + d.y) / 2;
           return `
-            <g class="svg-edge"><title>${escapeHtml(edgeTitle)}</title>
+            <g class="svg-edge" data-src-key="${escapeHtml(s.key)}" data-dst-key="${escapeHtml(d.key)}"><title>${escapeHtml(edgeTitle)}</title>
               <path d="M ${x1.toFixed(1)} ${s.y.toFixed(1)} C ${cpx.toFixed(1)} ${s.y.toFixed(1)}, ${cpx.toFixed(1)} ${d.y.toFixed(1)}, ${x2.toFixed(1)} ${d.y.toFixed(1)}"
                     fill="none" stroke="#9aaea6" stroke-opacity="${showInlineEdgeLabels ? "1" : "0.6"}" stroke-width="${showInlineEdgeLabels ? "1.5" : "1.3"}" marker-end="url(#kg-arrow)" />
               ${showInlineEdgeLabels ? `<rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5" fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
@@ -416,11 +452,11 @@
       const nodesSvg = [...leftNodes, ...rightNodes].map((n) => drawNodeRect(n, n.isFocus)).join("");
       const totalNodes = new Set([...leftNodes, ...rightNodes].map((n) => n.key)).size;
       const hintTxt = `Hiển thị đủ ${totalNodes} thực thể · ${edges.length} quan hệ${edges.length > 8 ? " (cuộn chuột để phóng to, kéo để di chuyển)" : ""}`;
-      drawSvgFrame(width, height, edgesSvg, nodesSvg, hintTxt);
+      drawSvgFrame(width, height, edgesSvg, nodesSvg, hintTxt, totalNodes);
       return;
     }
 
-    // Single-entity radial layout (single ellipse for <= 8, multi-ring concentric for > 8; zero truncation)
+    // Multi-hop entity_focus layout: preserve 100% of edges (1-hop, 2-hop, cross-edges)
     let centerKey = "";
     if (primaryEntityKey && allNodesMap.has(primaryEntityKey)) {
       centerKey = primaryEntityKey;
@@ -439,8 +475,8 @@
       return;
     }
 
-    const directEdges = relationships.filter((r) => r.src_key === centerKey || r.dst_key === centerKey);
-    if (!directEdges.length) {
+    const allEdges = relationships.filter((r) => r.src_key && r.dst_key && r.src_key !== r.dst_key);
+    if (!allEdges.length) {
       container.innerHTML = '<p class="panel-hint" style="padding:20px;text-align:center">Thực thể này chưa có cạnh quan hệ trực tiếp (xem tab Dữ liệu trích xuất).</p>';
       if (legendEl) legendEl.innerHTML = "";
       return;
@@ -448,18 +484,50 @@
 
     const nodesMap = new Map();
     nodesMap.set(centerKey, { ...allNodesMap.get(centerKey), isCenter: true });
-    for (const r of directEdges) {
-      if (r.src_key && !nodesMap.has(r.src_key)) nodesMap.set(r.src_key, { ...allNodesMap.get(r.src_key), isCenter: false });
-      if (r.dst_key && !nodesMap.has(r.dst_key)) nodesMap.set(r.dst_key, { ...allNodesMap.get(r.dst_key), isCenter: false });
+    const adj = new Map();
+    const addAdj = (u, v) => {
+      if (!adj.has(u)) adj.set(u, new Set());
+      adj.get(u).add(v);
+    };
+    for (const r of allEdges) {
+      if (!nodesMap.has(r.src_key)) nodesMap.set(r.src_key, { ...allNodesMap.get(r.src_key), isCenter: false });
+      if (!nodesMap.has(r.dst_key)) nodesMap.set(r.dst_key, { ...allNodesMap.get(r.dst_key), isCenter: false });
+      addAdj(r.src_key, r.dst_key);
+      addAdj(r.dst_key, r.src_key);
     }
 
-    const neighbors = Array.from(nodesMap.values()).filter((n) => !n.isCenter);
+    // BFS hop distance from centerKey (disconnected nodes placed on outermost ring)
+    const hopMap = new Map([[centerKey, 0]]);
+    const queue = [centerKey];
+    let maxReachableHop = 0;
+    while (queue.length) {
+      const cur = queue.shift();
+      const d = hopMap.get(cur);
+      for (const nxt of adj.get(cur) || []) {
+        if (!hopMap.has(nxt)) {
+          hopMap.set(nxt, d + 1);
+          if (d + 1 > maxReachableHop) maxReachableHop = d + 1;
+          queue.push(nxt);
+        }
+      }
+    }
+    const disconnectedHop = maxReachableHop + 1;
+    const hopBuckets = new Map();
+    for (const n of nodesMap.values()) {
+      if (n.isCenter) continue;
+      const h = hopMap.has(n.key) ? hopMap.get(n.key) : disconnectedHop;
+      if (!hopBuckets.has(h)) hopBuckets.set(h, []);
+      hopBuckets.get(h).push(n);
+    }
+    const sortedHops = Array.from(hopBuckets.keys()).sort((a, b) => a - b);
+    const totalNeighbors = nodesMap.size - 1;
     let width = 620;
     let height = 410;
     let cx = width / 2;
     let cy = height / 2;
 
-    if (neighbors.length <= 8) {
+    if (totalNeighbors <= 8 && maxReachableHop <= 1 && sortedHops.length <= 1) {
+      const neighbors = sortedHops.length ? hopBuckets.get(sortedHops[0]) : [];
       nodesMap.get(centerKey).x = cx;
       nodesMap.get(centerKey).y = cy;
       const rx = neighbors.length <= 5 ? 215 : 225;
@@ -471,22 +539,25 @@
         n.y = cy + Math.sin(ang) * ry;
       });
     } else {
-      // Multi-ring concentric radial layout so all neighbors remain readable with zero overlap
+      // Multi-ring hop-grouped concentric radial layout so 1-hop, 2-hop, and cross-edges stay readable
       const ringPlacements = [];
-      let cursor = 0;
       let ringIdx = 0;
       let maxR = 215;
-      while (cursor < neighbors.length) {
-        const radius = 215 + ringIdx * 145;
-        const cap = Math.max(8, Math.floor((2 * Math.PI * radius) / 178));
-        const slice = neighbors.slice(cursor, cursor + cap);
-        ringPlacements.push({ radius, slice, ringIdx });
-        cursor += slice.length;
-        maxR = radius;
-        ringIdx += 1;
+      for (const h of sortedHops) {
+        const bucket = hopBuckets.get(h) || [];
+        let cursor = 0;
+        while (cursor < bucket.length) {
+          const radius = 215 + ringIdx * 148;
+          const cap = Math.max(8, Math.floor((2 * Math.PI * radius) / 182));
+          const slice = bucket.slice(cursor, cursor + cap);
+          ringPlacements.push({ radius, slice, ringIdx, hop: h });
+          cursor += slice.length;
+          maxR = radius;
+          ringIdx += 1;
+        }
       }
-      width = Math.max(620, Math.ceil((maxR + 130) * 2));
-      height = Math.max(410, Math.ceil((maxR + 90) * 2));
+      width = Math.max(620, Math.ceil((maxR + 135) * 2));
+      height = Math.max(410, Math.ceil((maxR + 95) * 2));
       cx = width / 2;
       cy = height / 2;
       nodesMap.get(centerKey).x = cx;
@@ -514,9 +585,9 @@
       return { x: from.x + dx * t, y: from.y + dy * t };
     };
 
-    const showInlineEdgeLabels = directEdges.length <= 16;
+    const showInlineEdgeLabels = allEdges.length <= 16;
     const relCounts = new Map();
-    const edgesSvg = directEdges
+    const edgesSvg = allEdges
       .map((r) => {
         const s = nodesMap.get(r.src_key);
         const d = nodesMap.get(r.dst_key);
@@ -536,9 +607,9 @@
         const my = 0.25 * sPt.y + 0.5 * cpy + 0.25 * dPt.y;
         const lblW = Math.max(46, relTxt.length * 6.0 + 14);
         return `
-          <g class="svg-edge"><title>${escapeHtml(edgeTitle)}</title>
+          <g class="svg-edge" data-src-key="${escapeHtml(s.key)}" data-dst-key="${escapeHtml(d.key)}"><title>${escapeHtml(edgeTitle)}</title>
             <path d="M ${sPt.x.toFixed(1)} ${sPt.y.toFixed(1)} Q ${cpx.toFixed(1)} ${cpy.toFixed(1)} ${dPt.x.toFixed(1)} ${dPt.y.toFixed(1)}"
-                  fill="none" stroke="#9aaea6" stroke-opacity="${showInlineEdgeLabels ? "1" : "0.58"}" stroke-width="${showInlineEdgeLabels ? "1.5" : "1.35"}" marker-end="url(#kg-arrow)" />
+                  fill="none" stroke="#9aaea6" stroke-opacity="${showInlineEdgeLabels ? "1" : "0.55"}" stroke-width="${showInlineEdgeLabels ? "1.5" : "1.25"}" marker-end="url(#kg-arrow)" />
             ${showInlineEdgeLabels ? `<rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5"
                   fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
             <text x="${mx.toFixed(1)}" y="${(my + 3.5).toFixed(1)}" font-size="10.2" fill="#475569" text-anchor="middle">${escapeHtml(relTxt)}</text>` : ""}
@@ -548,7 +619,8 @@
       .join("");
 
     const nodesSvg = Array.from(nodesMap.values()).map((n) => drawNodeRect(n, n.isCenter)).join("");
-    let hintTxt = `Hiển thị đủ ${nodesMap.size} thực thể · ${directEdges.length} quan hệ`;
+    let hintTxt = `Hiển thị đủ ${nodesMap.size} thực thể · ${allEdges.length} quan hệ`;
+    if (maxReachableHop >= 2) hintTxt += ` (${maxReachableHop} tầng)`;
     if (!showInlineEdgeLabels) {
       const relSummary = Array.from(relCounts.entries())
         .sort((a, b) => b[1] - a[1])
@@ -557,7 +629,7 @@
         .join(", ");
       hintTxt += ` (${relSummary}) — cuộn chuột để phóng to, kéo để di chuyển, rê chuột xem chi tiết`;
     }
-    drawSvgFrame(width, height, edgesSvg, nodesSvg, hintTxt);
+    drawSvgFrame(width, height, edgesSvg, nodesSvg, hintTxt, nodesMap.size);
   }
 
   // DOM refs

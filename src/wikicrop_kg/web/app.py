@@ -28,6 +28,7 @@ from wikicrop_kg.graph.graphrag_index import (
 )
 from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
 from wikicrop_kg.graph.neo4j_loader import Neo4jV51Loader
+from wikicrop_kg.graph.semantic_router import select_relevant_rel_types_semantic
 from wikicrop_kg.graph.synthesizer import build_web_synthesizer
 from wikicrop_kg.local_ai import (
     LocalGGUFRunner,
@@ -1558,6 +1559,60 @@ def create_app(
         wants_pedigree_q: bool = focus_info["wants_pedigree_q"]
         dropped_focus_keys: set[str] = focus_info["dropped_keys"]
 
+        # Intent-aligned edge pruning: keep 100% of query-relevant edges while dropping unrelated hub noise
+        embed_fn_ui = getattr(engine, "embed_query_fn", None)
+        semantic_rel_allow = (
+            select_relevant_rel_types_semantic(
+                effective_query or req.query,
+                has_pest_focus=bool(focus_pest_keys),
+                has_mat_focus=bool(focus_mat_keys),
+                has_taxon_focus=any(
+                    str(e.get("label") or "") == "PhanLoaiSinhHoc" for e in focus_info["exact_others"]
+                ),
+                embed_fn=embed_fn_ui,
+            )
+            if ga_ctx is None
+            else None
+        )
+        # In pest/disease queries on a crop, don't leak 196 generic BAO_GOM variety edges or chemical composition noise
+        if focus_pest_keys and semantic_rel_allow:
+            semantic_rel_allow = {
+                rt for rt in semantic_rel_allow
+                if rt not in {"BAO_GOM", "CHUA_HOAT_CHAT", "CUNG_CAP_DUONG_CHAT"}
+            }
+
+        def _prune_hub_noise_edges(edge_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            if not edge_list or not semantic_rel_allow:
+                return edge_list
+            pruned: list[dict[str, Any]] = []
+            for r in edge_list:
+                sk_e = str(r.get("src_key") or "")
+                dk_e = str(r.get("dst_key") or "")
+                rt_e = str(r.get("rel_type") or "")
+                sl_e = set(r.get("src_labels") or [])
+                dl_e = set(r.get("dst_labels") or [])
+                # Keep direct edges touching explicit non-crop focus anchors (pest/material)
+                touches_specific_focus = (
+                    (focus_pest_keys and (sk_e in focus_pest_keys or dk_e in focus_pest_keys))
+                    or (focus_mat_keys and (sk_e in focus_mat_keys or dk_e in focus_mat_keys))
+                )
+                if touches_specific_focus:
+                    pruned.append(r)
+                    continue
+                if rt_e not in semantic_rel_allow:
+                    continue
+                # When user asked about a specific pest/disease, drop unrelated SauBenh or SU_DUNG_VAT_TU crop hub edges
+                if focus_pest_keys:
+                    if rt_e in {"SU_DUNG_VAT_TU", "CHUA_HOAT_CHAT", "BAO_GOM"}:
+                        continue
+                    if ("SauBenh" in sl_e and sk_e not in focus_pest_keys) or (
+                        "SauBenh" in dl_e and dk_e not in focus_pest_keys
+                    ):
+                        continue
+                pruned.append(r)
+            # Only apply pruning if at least one relevant edge survives (avoid empty graph on ambiguous asks)
+            return pruned if pruned else edge_list
+
         if ga_ctx is not None:
             graph_mode = "analytical_ranking"
             primary_entity_key = ""
@@ -1572,6 +1627,7 @@ def create_app(
                 )
                 and (wants_pedigree_q or r.get("rel_type") != "CO_NGUON_GOC_TU" or str(r.get("src_key") or "") in focus_var_keys)
             ]
+            raw_cmp_rels = _prune_hub_noise_edges(raw_cmp_rels)
             ordered_focus_keys = [
                 *([primary_entity_key] if primary_entity_key in primary_focus_keys else []),
                 *sorted(k for k in primary_focus_keys if k != primary_entity_key),
@@ -1670,6 +1726,7 @@ def create_app(
                     0 if r.get("rel_type") in {"KHANG", "CHONG_CHIU", "BI_HAI_BOI", "NHIEM", "DAC_TRI_CHO", "SU_DUNG_VAT_TU", "CHUA_HOAT_CHAT"} else 1,
                 )
             )
+            filtered_rels = _prune_hub_noise_edges(filtered_rels)
             relationships = filtered_rels
 
             # Lọc entity chips: chỉ giữ thực thể đích, cây cha và nút thực sự nối trực tiếp với thực thể đích
@@ -2046,7 +2103,7 @@ def create_app(
                     communities,
                     crop_groups,
                     focus_entity_keys=global_rel_focus or None,
-                    limit=12,
+                    limit=None,
                 )
             )
             if global_rels:
@@ -2101,6 +2158,53 @@ def create_app(
         )
         prioritized_rec_ev_facts = [f for f in prioritized_rec_facts if f.get("evidence")]
         rec_mode_active = bool(wanted_rec_traits and prioritized_rec_facts and rec_subject_norms)
+        # Trong chế độ khuyến cáo/so sánh giống (rec_mode_active), chỉ giữ BAO_GOM từ cây gốc tới ĐÚNG các giống khớp (0 bệnh/địa danh/giống thừa)
+        def _align_rec_rels(c_key: str, rec_var_entities: list[dict[str, Any]], base_rels: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            rec_var_key_set = {ve["entity_key"] for ve in rec_var_entities}
+            rec_rel_allow = select_relevant_rel_types_semantic(
+                effective_query or req.query,
+                wanted_traits=wanted_rec_traits,
+                rec_mode=True,
+                has_pest_focus=bool(focus_pest_keys),
+                has_mat_focus=bool(focus_mat_keys),
+                embed_fn=embed_fn_ui,
+            ) or {"BAO_GOM"}
+            seen_sig_r: set[tuple[str, str, str]] = set()
+            merged_r: list[dict[str, Any]] = []
+            c_name_r = str(next((e.get("ten") for e in entities if str(e.get("entity_key") or "") == c_key), c_key))
+            for ve in rec_var_entities:
+                sig_e = (c_key, "BAO_GOM", ve["entity_key"])
+                if sig_e not in seen_sig_r:
+                    seen_sig_r.add(sig_e)
+                    merged_r.append({
+                        "src_key": c_key,
+                        "src_name": c_name_r,
+                        "src_labels": ["CayTrong"],
+                        "rel_type": "BAO_GOM",
+                        "dst_key": ve["entity_key"],
+                        "dst_name": ve["ten"],
+                        "dst_labels": ["GiongCay"],
+                    })
+            for r in base_rels:
+                sk_e = str(r.get("src_key") or "")
+                dk_e = str(r.get("dst_key") or "")
+                rt_e = str(r.get("rel_type") or "")
+                if rt_e not in rec_rel_allow or rt_e == "BAO_GOM":
+                    continue
+                if not wants_pedigree_q and rt_e == "CO_NGUON_GOC_TU":
+                    continue
+                if sk_e not in rec_var_key_set and dk_e not in rec_var_key_set:
+                    continue
+                if focus_pest_keys and rt_e in {"KHANG", "CHONG_CHIU", "BI_HAI_BOI", "NHIEM"} and not (
+                    sk_e in focus_pest_keys or dk_e in focus_pest_keys
+                ):
+                    continue
+                sig_r = (sk_e, rt_e, dk_e)
+                if sig_r not in seen_sig_r:
+                    seen_sig_r.add(sig_r)
+                    merged_r.append(r)
+            return merged_r
+
         if rec_mode_active:
             # Căn chỉnh chip thực thể, bảng dữ kiện đa ngôi và sơ đồ quan hệ theo đúng các giống được đề xuất
             primary_crop_ent = next(
@@ -2124,34 +2228,7 @@ def create_app(
                 entities = ([primary_crop_ent] if primary_crop_ent else []) + rec_var_entities
                 if primary_crop_ent:
                     c_key = str(primary_crop_ent.get("entity_key") or "")
-                    c_name = str(primary_crop_ent.get("ten") or "")
-                    existing_pairs = {(r.get("src_key"), r.get("dst_key")) for r in relationships}
-                    rec_edges = [
-                        {
-                            "src_key": c_key,
-                            "src_name": c_name,
-                            "src_labels": ["CayTrong"],
-                            "rel_type": "BAO_GOM",
-                            "dst_key": ve["entity_key"],
-                            "dst_name": ve["ten"],
-                            "dst_labels": ["GiongCay"],
-                        }
-                        for ve in rec_var_entities
-                        if (c_key, ve["entity_key"]) not in existing_pairs
-                    ]
-                    rec_var_key_set = {ve["entity_key"] for ve in rec_var_entities}
-                    safe_existing_rels = [
-                        r for r in relationships
-                        if (
-                            str(r.get("src_key") or "") == c_key
-                            or str(r.get("dst_key") or "") == c_key
-                            or str(r.get("src_key") or "") in rec_var_key_set
-                            or str(r.get("dst_key") or "") in rec_var_key_set
-                        )
-                        and (wants_pedigree_q or r.get("rel_type") != "CO_NGUON_GOC_TU")
-                    ]
-                    if len(relationships) < 2 or rec_edges:
-                        relationships = [*rec_edges, *safe_existing_rels]
+                    relationships = _align_rec_rels(c_key, rec_var_entities, relationships)
                     primary_entity_key = c_key
             rec_formatted_facts = []
             for rf in prioritized_rec_facts:

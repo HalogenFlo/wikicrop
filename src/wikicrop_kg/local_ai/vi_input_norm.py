@@ -2,152 +2,44 @@
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
 
-# Safe agronomic & safety phrase restoration table (multi-word & unambiguous domain bigrams/trigrams)
+_VI_LEXICON_PATH = Path(__file__).resolve().parents[3] / "data" / "ontology" / "vi_normalization_lexicon.json"
+
+
+@lru_cache(maxsize=1)
+def load_vi_normalization_lexicon() -> dict[str, Any]:
+    """Load versioned Vietnamese agronomic normalization lexicons from ontology JSON."""
+    if not _VI_LEXICON_PATH.is_file():
+        return {}
+    try:
+        payload = json.loads(_VI_LEXICON_PATH.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else {}
+    except (OSError, json.JSONDecodeError, ValueError):
+        return {}
+
+
+_LEXICON = load_vi_normalization_lexicon()
+
+# Loaded dynamically from data/ontology/vi_normalization_lexicon.json
 _CORE_DOMAIN_PHRASES: dict[str, str] = {
-    "bi cam": "bị cấm",
-    "co bi cam": "có bị cấm",
-    "da bi cam": "đã bị cấm",
-    "cam su dung": "cấm sử dụng",
-    "thuoc cam": "thuốc cấm",
-    "hoat chat": "hoạt chất",
-    "phong tru": "phòng trừ",
-    "phong benh": "phòng bệnh",
-    "sau benh": "sâu bệnh",
-    "xu li": "xử lý",
-    "cay": "cây",
-    "trong": "trồng",
-    "tren": "trên",
-    "nang suat": "năng suất",
-    "thoi gian sinh truong": "thời gian sinh trưởng",
-    "sinh truong": "sinh trưởng",
-    "chieu cao cay con": "chiều cao cây con",
-    "chieu cao cay": "chiều cao cây",
-    "ky thuat trong": "kỹ thuật trồng",
-    "ky thuat canh tac": "kỹ thuật canh tác",
-    "ky thuat": "kỹ thuật",
-    "bnhiu": "bao nhiêu",
-    "bnh": "bao nhiêu",
-    "co hop phap": "có hợp pháp",
-    "hop phap": "hợp pháp",
-    "cung ho": "cùng họ",
-    "khoang cach trong": "khoảng cách trồng",
-    "khoang cach": "khoảng cách",
-    "bao lau": "bao lâu",
-    "baa lau": "bao lâu",
-    "co trai": "có trái",
-    "ra trai": "ra trái",
-    "canh tac": "canh tác",
-    "bon phan": "bón phân",
-    "thu hoach": "thu hoạch",
-    "so sanh": "so sánh",
-    "tong quan": "tổng quan",
-    "tong hop": "tổng hợp",
-    "phan loai": "phân loại",
-    "ho thuc vat": "họ thực vật",
-    "nhom cay trong": "nhóm cây trồng",
-    "cay trong": "cây trồng",
-    "giong cay": "giống cây",
-    "cac loai benh": "các loại bệnh",
-    "can luu y": "cần lưu ý",
-    "bao nhieu ngay": "bao nhiêu ngày",
-    "bao nhieu": "bao nhiêu",
-    "bao nhiu": "bao nhiêu",
-    "dc ko": "được không",
-    "dc k": "được không",
-    "het k": "hết không",
-    "co k": "có không",
-    "xu ly sao": "xử lý sao",
-    "xu li sao": "xử lý sao",
-    "bi benh": "bị bệnh",
-    "phun thuoc gi": "phun thuốc gì",
-    "phong thuoc gi": "phòng thuốc gì",
-    "tri bang thuoc gi": "trị bằng thuốc gì",
-    "thuoc gi": "thuốc gì",
-    "dung thuoc": "dùng thuốc",
-    "tri benh": "trị bệnh",
-    "dac tri": "đặc trị",
-    "khang benh": "kháng bệnh",
-    "chiu man": "chịu mặn",
-    "chiu han": "chịu hạn",
-    "nong nghiep": "nông nghiệp",
-    "tb bao nhiu": "trung bình bao nhiêu",
-    "tb bao nhieu": "trung bình bao nhiêu",
-    "nang suat tb": "năng suất trung bình",
-    "trong bn m": "trồng bao nhiêu m",
-    "bn m": "bao nhiêu mét",
-    "vu nao": "vụ nào",
-    "de lam": "dễ làm",
-    "can gi": "cần gì",
-    "de ban": "dễ bán",
-    "co cao": "có cao",
-    "may ngay": "mấy ngày",
-    "giong nao": "giống nào",
-    "thuoc bvtv": "thuốc BVTV",
-    "luan canh": "luân canh",
-    "xen canh": "xen canh",
-    "goc ghep": "gốc ghép",
-    "nguon goc": "nguồn gốc",
-    "xuat xu": "xuất xứ",
-    "hieu qua nhat": "hiệu quả nhất",
-    "may nam": "mấy năm",
-    "va nang suat": "và năng suất",
+    str(k): str(v) for k, v in (_LEXICON.get("core_domain_phrases") or {}).items()
 }
-
-# Unambiguous single-syllable Telex -> Vietnamese tone/vowel restoration (only fired when Telex cue exists)
 _TELEX_COMMON_WORDS: dict[str, str] = {
-    "beenhj": "bệnh",
-    "beenh": "bênh",
-    "benhj": "bệnh",
-    "ddao": "đạo",
-    "ddaaoj": "đạo",
-    "daoj": "đạo",
-    "ddaoj": "đạo",
-    "oon": "ôn",
-    "treen": "trên",
-    "luua": "lúa",
-    "luas": "lúa",
-    "luass": "lúa",
-    "gi": "gì",
-    "phung": "phòng",
-    "phongs": "phóng",
-    "phongf": "phòng",
-    "truowngf": "trường",
-    "truowng": "trương",
-    "thuocs": "thuốc",
-    "thuoocs": "thuốc",
-    "naang": "năng",
-    "suats": "suất",
-    "suast": "suất",
-    "suatj": "suất",
-    "xuat": "xuất",
-    "bao nhiu": "bao nhiêu",
-    "nhiu": "nhiêu",
-    "rieg": "riêng",
-    "rieeng": "riêng",
-    "giongs": "giống",
-    "gioongs": "giống",
-    "caay": "cây",
-    "trongf": "trồng",
-    "troongf": "trồng",
-    "dduowcj": "được",
-    "khoong": "không",
-    "nhieefu": "nhiều",
-    "truowngs": "trướng",
-    "ddatj": "đạt",
-    "ngayf": "ngày",
-    "daau": "đậu",
-    "daauj": "đậu",
-    "ddaauj": "đậu",
-    "thif": "thì",
-    "bij": "bị",
-    "gir": "gỉ",
-    "sats": "sắt",
-    "xur": "xử",
-    "lis": "lý",
-    "lys": "lý",
+    str(k): str(v) for k, v in (_LEXICON.get("telex_common_words") or {}).items()
+}
+_TONE_ORTHO_PAIRS: tuple[tuple[str, str], ...] = tuple(
+    (str(pair[0]), str(pair[1]))
+    for pair in (_LEXICON.get("tone_orthography_map") or [])
+    if isinstance(pair, list) and len(pair) == 2
+)
+_BN_UNIT_ACCENTS: dict[str, str] = {
+    str(k): str(v) for k, v in (_LEXICON.get("bn_unit_accents") or {}).items()
 }
 
 _TELEX_CUE_RE = re.compile(
@@ -178,69 +70,50 @@ _TONE_TABLE: dict[str, dict[str, str]] = {
     "ư": {"s": "ứ", "f": "ừ", "r": "ử", "x": "ữ", "j": "ự"},
     "y": {"s": "ý", "f": "ỳ", "r": "ỷ", "x": "ỹ", "j": "ỵ"},
 }
-_NON_TELEX_WORDS = frozenset({
-    "paraquat", "fipronil", "azoxystrobin", "imidacloprid", "regent", "amistar",
-    "chlorpyrifos", "glyphosate", "carbendazim", "mancozeb", "tricyclazole",
-    "citrus", "maxima", "rutaceae", "oryza", "sativa", "zea", "mays", "solanum",
-    "wikicrop", "neo4j", "graphrag", "baby", "superex", "kohlrabi", "robusta", "arabica",
-    "brix", "kcal", "ph", "npk", "ec", "sc", "wp", "wg", "sl", "wdg",
-    "trai", "phai", "cay", "may", "bay", "nay", "hay", "day", "tay", "lay", "gay",
-    "cho", "nha", "sau", "rau", "dau", "mau", "lau", "cau", "bao", "cao", "dao", "sao",
-    "hao", "nao", "vao", "lao", "tao", "mao", "trao", "giao", "thao", "chao",
-    "hai", "vai", "mai", "lai", "tai", "sai", "dai", "gai", "cai", "bai", "loi",
-    "coi", "doi", "noi", "toi", "voi", "moi", "boi", "goi", "hoi", "soi", "roi",
-    "cua", "lua", "mua", "dua", "vua", "nua", "chua", "thua", "xua", "buoi", "cuoi",
-    "muoi", "nuoi", "tuoi", "duoi", "ruoi", "suoi", "quả", "hoa", "toa", "loa", "xoa",
-    "can", "ban", "man", "lan", "tan", "san", "han", "nam", "tam", "lam", "cam", "dam",
-    "ham", "sam", "tram", "khong", "trong", "bong", "cong", "dong", "hong", "long",
-    "mong", "nong", "phong", "song", "tong", "vong", "xong", "con", "bon", "don", "gon",
-    "hon", "lon", "mon", "non", "son", "ton", "von", "loai", "khoai", "ngoai", "xoai",
-    "thang", "mang", "nang", "sang", "tang", "vang", "bang", "cang", "dang", "gang",
-    "hang", "lang", "rang", "quang", "hoang", "khoang", "thoi", "khoi", "troi", "choi",
-    "tren", "nhanh", "xanh", "canh", "danh", "hanh", "lanh", "manh", "sanh", "thanh",
-    "chinh", "dinh", "hinh", "kinh", "linh", "minh", "ninh", "sinh", "tinh", "vinh",
-    "phun", "nhung", "chung", "cung", "dung", "hung", "khung", "lung", "mung", "nung",
-    "sung", "trung", "tung", "vung", "xung", "quanh", "suat", "nhiet", "hieu",
-    "tieu", "dieu", "kieu", "lieu", "mieu", "nieu", "sieu", "chieu", "nhieu", "thieu",
-    "ben", "den", "gen", "hen", "ken", "len", "men", "nen", "ren", "sen", "ten", "ven",
-    "xen", "kem", "nem", "sem", "tem", "xem", "dem", "gio", "nho", "tho",
-    "kho", "tro", "nhu", "chu", "thu", "khu", "tru", "phu", "chi", "khi", "thi", "ghi",
-    "nhi", "tri", "phi", "qua", "sua", "bia", "chia", "kia", "mia", "nia", "pia", "tia",
-    "via", "xia", "gia", "cha", "kha", "pha", "tha", "tra", "xay", "ray", "bi", "di", "ki", "li", "mi", "ni", "pi", "ri", "si", "ti", "vi", "xi", "gi",
-    "co", "do", "go", "ho", "lo", "mo", "no", "po", "ro", "so", "to", "vo", "xo", "bo",
-    "bu", "cu", "du", "gu", "hu", "lu", "mu", "nu", "pu", "ru", "su", "tu", "vu", "xu",
-    "ba", "ca", "da", "ga", "ha", "la", "ma", "na", "pa", "ra", "sa", "ta", "va", "xa",
-    "be", "ce", "de", "ge", "he", "ke", "le", "me", "ne", "pe", "re", "se", "te", "ve",
-    "xe", "an", "in", "on", "un", "at", "it", "ot", "ut", "et", "ai", "oi", "ui", "au",
-    "eu", "iu", "ou", "ao", "eo", "io", "ua", "ue", "ya", "the", "and", "for", "with", "not", "yes", "api", "sql", "csv", "pdf", "kg",
-    "ngay", "nuoc", "duoc", "truoc", "muon", "vuon",
-    "ruong", "luong", "huong", "suong", "tuong", "duong", "phuong", "thuong", "chuong",
-    "truong", "muc", "luc", "cuc", "duc", "guc", "huc", "nuc", "phuc", "ruc",
-    "suc", "thuc", "truc", "tuc", "vuc", "xuc", "goc", "boc", "coc", "doc", "hoc",
-    "loc", "moc", "noc", "poc", "roc", "soc", "toc", "voc", "xoc", "khoc", "nhoc",
-    "thoc", "troc", "chot", "dot", "got", "hot", "lot", "mot", "rot", "sot",
-    "tot", "vot", "xot", "ngot", "nhot", "thot", "trot", "bot", "cot", "hat", "bat",
-    "cat", "dat", "gat", "lat", "mat", "nat", "pat", "rat", "sat", "tat", "vat", "xat",
-    "chat", "khat", "nhat", "phat", "that", "trat", "xuat", "luat", "khau", "chay",
-    "thay", "phay", "nhay", "vui", "mui", "bui", "cui", "dui", "gui", "hui",
-    "lui", "nui", "rui", "sui", "tui", "xui", "ngo", "xao", "yeu", "ieu", "uoi", "uoc", "uon", "uot", "uop", "uom", "uan", "uat", "uay",
-    "oai", "oay", "oat", "oan", "oang", "oach", "oac", "oam", "oap",
-    "thich", "kich", "lich", "mich", "nich", "rich", "sich",
-    "tich", "vich", "xich", "bich", "dich", "gich", "hich", "phang", "trang",
-    "giua", "kham", "kiem", "tiem", "niem",
-    "diem", "chiem", "nhiem", "thiem", "xiem", "viem", "lien", "mien", "nien", "pien",
-    "rien", "sien", "tien", "vien", "xien", "bien", "dien", "gien", "hien", "kien",
-    "chien", "khien", "nhien", "phien", "thien", "trien", "xuyen", "tuyen", "duyen",
-    "huyen", "luyen", "nguyen", "quyen", "ruyen", "suyen", "truyen", "chuyen",
-    "khuyen", "thuyen", "hoat", "toan", "doan", "goan", "hoan", "loan", "moan",
-    "noan", "soan", "xoan", "chuan", "thuan", "tuan", "duan", "huan", "luan", "nuan",
-    "quan", "ruan", "suan", "xuan", "ngu",
-    "xam", "gam", "bam", "pam", "ram",
-    "vam", "cham", "nham", "pham", "tham", "nhang",
-    "chang", "khang", "giang", "phoi", "nhoi",
-    "gioi", "luoi", "xuoi", "chuoi", "khuoi", "nguoi", "bieu", "cieu", "gieu",
-    "vieu", "xieu", "khieu", "phieu", "trieu", "y", "a", "o", "u", "e", "i",
-})
+_NON_TELEX_WORDS: frozenset[str] = frozenset(
+    str(w).lower() for w in (_LEXICON.get("non_telex_words") or [])
+)
+
+
+def normalize_vi_tone_placement(text: str) -> str:
+    """Normalize old vs. new Vietnamese tone placement on open syllables (hoá->hóa, thuỷ->thủy).
+
+    Preserves cultivar codes (ST24/CK92-D11), closed/diphthong syllables (loại/ngoài/hoạt), and 'qu' digraphs (quý).
+    """
+    if not text or not _TONE_ORTHO_PAIRS:
+        return text or ""
+    tokens = unicodedata.normalize("NFC", text).split(" ")
+    out: list[str] = []
+    for tok in tokens:
+        if not tok or any(ch.isdigit() for ch in tok) or "-" in tok:
+            out.append(tok)
+            continue
+        m = re.match(r"^([^\wÀ-ỹĐđ]*)([\wÀ-ỹĐđ]+)([^\wÀ-ỹĐđ]*)$", tok)
+        if not m:
+            out.append(tok)
+            continue
+        lead, core, trail = m.groups()
+        core_low = core.lower()
+        updated = core
+        for src, dst in _TONE_ORTHO_PAIRS:
+            if not core_low.endswith(src):
+                continue
+            prefix_low = core_low[: -len(src)]
+            # Never split 'qu' consonant digraph (e.g. 'quý' must stay 'quý', never 'qúy')
+            if src.startswith("u") and prefix_low.endswith("q"):
+                continue
+            head = core[: -len(src)]
+            tail_orig = core[-len(src) :]
+            if tail_orig.isupper():
+                tail_new = dst.upper()
+            elif tail_orig[0].isupper():
+                tail_new = dst[0].upper() + dst[1:]
+            else:
+                tail_new = dst
+            updated = head + tail_new
+            break
+        out.append(f"{lead}{updated}{trail}")
+    return " ".join(out)
 
 
 def _strip_accents_plain(text: str) -> str:
@@ -320,7 +193,7 @@ def normalize_vietnamese_input(
     entity_accent_map: dict[str, str] | None = None,
 ) -> str:
     """Tiền xử lý tất định: (1) giải mã Telex từng âm tiết an toàn, (2) khôi phục dấu cụm từ từ điển KG + nông học."""
-    raw = re.sub(r"\s+", " ", (query or "").strip())
+    raw = normalize_vi_tone_placement(re.sub(r"\s+", " ", (query or "").strip()))
     if not raw:
         return ""
 
@@ -584,31 +457,10 @@ def normalize_vietnamese_input(
     result = re.sub(r"(?<!\w)bi\s+bệnh(?!\w)", "bị bệnh", result, flags=re.IGNORECASE)
     result = re.sub(r"(?<!\w)(?:bao nhiu|bnhiu|bnh)(?!\w)", "bao nhiêu", result, flags=re.IGNORECASE)
     # Chuẩn hóa tổng quát viết tắt 'bn' kèm phục hồi dấu chuẩn cho đơn vị / danh từ đếm được
-    _bn_unit_accents = {
-        "ngay": "ngày",
-        "thang": "tháng",
-        "nam": "năm",
-        "tan": "tấn",
-        "ta": "tạ",
-        "cay": "cây",
-        "hat": "hạt",
-        "qua": "quả",
-        "trai": "trái",
-        "lit": "lít",
-        "lan": "lần",
-        "vu": "vụ",
-        "tuan": "tuần",
-        "do": "độ",
-        "tien": "tiền",
-        "la": "lá",
-        "doi": "đời",
-        "dot": "đốt",
-    }
-
     def _replace_bn_unit(match: re.Match[str]) -> str:
         raw_u = match.group(1)
         u_low = raw_u.lower()
-        return f"bao nhiêu {_bn_unit_accents.get(u_low, raw_u)}"
+        return f"bao nhiêu {_BN_UNIT_ACCENTS.get(u_low, raw_u)}"
 
     result = re.sub(
         r"\bbn\s+(ngày|ngay|tháng|thang|năm|nam|tấn|tan|tạ|ta|kg|g|m2|m|cm|mm|cây|cay|hạt|hat|quả|qua|trái|trai|lít|lit|lần|lan|vụ|vu|tuần|tuan|độ|do|ph|tiền|tien|ha|đời|doi|đốt|dot|lá|la)(?![A-Za-zÀ-ỹĐđ])",

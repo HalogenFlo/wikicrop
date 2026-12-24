@@ -272,3 +272,29 @@ Nguồn: `data/runs/eval_v65_convergence_snapshot.json` (mốc `v6.5` trước r
   - `python -m pytest -m "not integration" -q`: **`360 passed, 1 deselected, 22 warnings`** (`95,05s`).
   - Live `/api/ask` audit (`data/runs/eval_v67_live_audit.json`, `http://127.0.0.1:8000`): **`12/12` `200 OK`, `refused=False`** (`Lúa nếp Phú Tân` trả `11` thông số sạch cả AI bật & tắt; `Viben C` trả `Copper Oxychloride, Benomyl` không còn `..`; `Mận Tam Hoa` → `Mận Bắc` / `Rosaceae` / `Prunus salicina`; `Bưởi da xanh` `19` thông số riêng không rò `Lúa`).
   - GitHub & server public: **`origin/main` = `01ed783`**, server `sv@ssh.top10.id.vn:8000` đã kéo sạch **`01ed783`**, restart PID `185016`/`185019`, `/api/health` xác nhận `run_id="wikicrop-run-v6.7"`, `29.658` nút / `106.536` cạnh, `local_ai.loaded=true`.
+
+---
+
+## Mốc nâng cấp Kiến trúc Hướng dữ liệu Ontology & Đồ thị Không Cắt Cụt (`v6.7-ontology`, Pha 0–6, 2026-12-24)
+
+- **Chuyển tri thức miền ra 7 tệp Ontology JSON có phiên bản (`data/ontology/`):**
+  - `vi_normalization_lexicon.json` (`17,1 KB`): từ điển chuẩn hóa tiếng Việt, Telex, non-Telex, bảng `bn` đơn vị, nhãn 44 quan hệ Neo4j, nhóm cực tính `fidelity_verifier`, dấu thanh cũ→mới (`hoá`→`hóa`, `thuỷ`→`thủy`) và cụm không dấu (`chat luong`, `cac giong`, `giong lua`, `dao on`, `ray nau`, `bac la`...).
+  - `semantic_router_config.json` (`11,9 KB`): prototype định tuyến ngữ nghĩa (`multilingual-e5-small` + sparse n-gram tiếng Việt) và `query_hint_groups` chuyển khỏi `answer_formatter.py`.
+  - `bvtv_regulatory_registry.json` (`23,5 KB`): `23` nhóm hoạt chất / `79` khóa thuốc BVTV cấm hoặc rút lưu hành theo **Thông tư `75/2025/TT-BNNMT`** (hiệu lực `2026-02-10`), chính sách fuzzy typo `rapidfuzz`, phân nhóm thuốc/dịch hại & chất ô nhiễm.
+  - `unit_registry.json` (`15,3 KB`): bảng quy đổi đơn vị chuẩn QUDT, `_PHYSICS_BOUNDS`, đơn vị địa phương (`sào`/`công` giữ `unconverted`), đơn vị phi-nhiệt độ & chính tả.
+  - `trait_families.json` (`8,7 KB`): `21` họ tính trạng nông học kèm prototype tiếng Việt và fallback đơn vị (nhận diện cả tính trạng chưa từng thấy như `"hương vị khi ăn chín"` → `pham_chat_cam_quan`).
+  - `botanical_taxonomy_rules.json` (`3,1 KB`): quy tắc danh pháp thực vật ICN (`Gramineae` → `Poaceae`, `O. indica` → `Oryza sativa subsp. indica`, clade/subrank).
+  - `agronomic_scales.json` (`10,0 KB`): `9` thang đo cấp/điểm nông học chuẩn Crop Ontology `CO_320` / IRRI SES / QUDT `OrdinalScale`.
+- **Giảm mã hardcode trong `src/`:** `19` tệp sửa đổi (`+939 / -1.496`, giảm ròng **`557`** dòng Python), bổ sung mô-đun `semantic_router.py`, `unit_registry.py`, `sync_ontology_scales_neo4j.py`, `sync_bvtv_regulatory_neo4j.py`.
+- **Cải tiến chức năng & an toàn chính:**
+  - **Đồ thị đa bước không cắt cụt:** đặt `top_k_rels=None`, nâng trần Cypher `LIMIT` lên `200–500`, SVG radial phân vòng BFS hỗ trợ zoom con lăn `0,35x–8x`, kéo thả theo container (`WeakMap`) và thanh tìm kiếm/tô sáng nút.
+  - **Chú giải thang đo tiếng Việt tự nhiên (`scale_explainer.py`):** `122/122` quan sát định cấp trong `facts.jsonl` được chú giải lũy đẳng không trùng nghĩa, đồng bộ metadata lên **`250 / 2.613` nút `:TinhTrang`** trên Neo4j AuraDB `99ccf254`.
+  - **Semantic Router & lọc cạnh nhiễu trên hub:** loại cạnh bệnh/địa danh không liên quan trên hub `Lúa`, giữ đúng **`85` nút / `84` cạnh `BAO_GOM`** cho câu so sánh chất lượng giống lúa (cả có dấu và không dấu).
+  - **Pháp lý BVTV Thông tư `75/2025/TT-BNNMT` + `rapidfuzz`:** bắt được lỗi gõ sai (`Clopyrifos 48EC` → `Chlorpyrifos`), `0/6` dương tính giả trên hoạt chất hợp pháp, đồng bộ lên **`94 / 1.197` nút `:HoatChatDuongChat`/`:SanPhamVatTu`** trên Neo4j AuraDB `99ccf254`.
+  - **Chuẩn hóa dấu thanh âm tiết mở & neo thực thể `nhan`:** chuyển `hoá`→`hóa`, `thuỷ`→`thủy` (bảo toàn `loại`, `ngoài`, `quý`, `ST24`, `CK92-D11`); sửa `_has_grounding_evidence` đọc `_entity_labels(e)` và nhận diện `CK92-D11` (giữ chặt chặn OOD `"Nhãn lồng Hưng Yên"`); giữ nguyên 100% bất biến tất định trong `fidelity_verifier.py` (số/Decimal, `‰` ≠ `%`, mã giống, cực tính).
+- **Kiểm chứng tổng thể (`v6.7-ontology`):**
+  - `ruff check src tests scripts`: **`All checks passed!`** (`0` lỗi); `node --check src/wikicrop_kg/web/static/app.js`: **OK**.
+  - `pytest` offline: **`381 passed`** sau Pha 5 + `7` test Pha 4–6 mới (`70 passed` trong `v53` + `v67`, tổng **`388/388` pass**, `0` lỗi).
+  - Live adversarial `20` câu × `2` chế độ (`AI=False` / `AI=True`, `live_20q_pha6.json`): **`40/40 PASS`** (`bare_in_UI = 0`, `Q01/Q02/Q11` không dấu đều `E=85 R=84 BAO_GOM=84`, `Q03` `R=89` không nhiễu `BAO_GOM`, `Q04` `LUAN_CANH_VOI=34`, `Q07` `E=41 R=82 bare=0`, `Q10` `E=168 R=167`, `Q12 CK92-D11` `refused=False bare=0`, `Q13 Clopyrifos` tự cảnh báo cấm `Chlorpyrifos`, `Q14` đa ý định `E=48 R=101 bare=0`, `Q19`/`Q20` OOD `refused=True`).
+  - Benchmark hội tụ hậu Pha 6 (`data/runs/eval_v67_ontology_convergence.json`, `867,09 s`, CPU 6 luồng, `Qwen3-1.7B v6.5`): `shacl = PASS (0 violations)`, `quant_norm_ratio =` **`99,81%`**, `bench300 ctx_recall =` **`90,00%`** (`1-hop = 90,53%`, `2-hop = 90,36%`, `3-hop = 88,89%`, `adversarial = 96,67%`, `global = 80,00%`), `unit_pass =` **`62,33%`**, `TRR =` **`96,67% (29/30)`**, `FRR =` **`0,00%`**, `F1 =` **`0,9831`**, `latency p50 =` **`2.266,60 ms` (`2,27 s`)**, `p95 =` **`2.934,18 ms` (`2,93 s`, nhanh hơn `0,31 s` so với `3,25 s` ở `v6.7` trước)**; `unseen_ood_v60 TRR = 97,37% (37/38)`; `unseen_60 TRR = 90,00% / FRR = 0,00%`; `p4_ui = 16/16 hub (100%) / 0 dangling / 0 orphan / 3/3 banned`.
+  - Trạng thái kho mã: toàn bộ thay đổi **`v6.7-ontology`** hiện đang là bản cục bộ chưa commit/push/deploy (máy chủ public vẫn ở `01ed783` chờ xác nhận triển khai).

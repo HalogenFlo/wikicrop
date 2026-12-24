@@ -13,6 +13,7 @@ from wikicrop_kg.config import settings
 from wikicrop_kg.core.json_utils import strip_json_fences
 from wikicrop_kg.local_ai.fidelity_verifier import verify_rewrite_fidelity
 from wikicrop_kg.local_ai.gguf_runner import LocalSLMBackend, strip_thinking_tags
+from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
 
 SYSTEM_POLISH_SHORT_SUMMARY = (
     "[TASK: POLISH_SHORT_SUMMARY]\n"
@@ -116,38 +117,9 @@ _FACET_RULES: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
 
 # Chuyển trước các nhãn cạnh IN HOA sang cụm tiếng Việt tự nhiên trước khi đưa qua SLM & hậu kiểm
 _REL_LABELS_VI: dict[str, str] = {
-    "CO_NGUON_GOC_TU": "có nguồn gốc từ",
-    "CO_XUAT_XU_TU": "có xuất xứ từ",
-    "DUOC_CHON_TAO_BOI": "được chọn tạo bởi",
-    "THICH_HOP_VOI": "thích hợp với",
-    "THICH_NGHI_TAI": "thích nghi tại",
-    "PHAT_SINH_TAI": "phát sinh gây hại tại",
-    "CHIU_DUOC": "chịu được",
-    "NHAY_CAM_VOI": "nhạy cảm với",
-    "BI_HAI_BOI": "bị hại bởi",
-    "KHANG": "kháng",
-    "NHIEM": "nhiễm",
-    "CHONG_CHIU": "chống chịu",
-    "BAO_GOM": "bao gồm",
-    "THUOC_PHAN_LOAI": "thuộc phân loại",
-    "CHUA_HOAT_CHAT": "chứa hoạt chất",
-    "CUNG_CAP_DUONG_CHAT": "cung cấp dưỡng chất",
-    "LUAN_CANH_VOI": "luân canh với",
-    "XEN_CANH_VOI": "xen canh với",
-    "DOI_CHUNG_VOI": "đối chứng với",
-    "CO_TRIEU_CHUNG": "có triệu chứng",
-    "CO_GIAI_DOAN": "ở giai đoạn",
-    "TRUYEN_BOI": "truyền bởi",
-    "CO_KY_CHU_PHU": "có ký chủ phụ",
-    "TRUC_THUOC": "trực thuộc",
-    "KE_NHIEM": "kế nhiệm",
-    "LAM_GOC_GHEP_CHO": "làm gốc ghép cho",
-    "HO_TRO_CHAN_GIO": "hỗ trợ chắn gió cho",
-    "CO_TAI_NGUYEN_GEN": "có tài nguyên gen",
-    "DUNG_DE": "dùng để",
-    "LIEN_QUAN_DEN": "liên quan đến",
+    str(k): str(v) for k, v in (load_vi_normalization_lexicon().get("relation_labels_vi") or {}).items()
 }
-_UPPER_REL_RE = re.compile(r"\b(" + "|".join(_REL_LABELS_VI) + r")\b")
+_UPPER_REL_RE = re.compile(r"\b(" + "|".join(_REL_LABELS_VI) + r")\b") if _REL_LABELS_VI else re.compile(r"(?!)")
 
 
 def verbalize_kg_relations(text: str) -> str:

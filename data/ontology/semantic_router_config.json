@@ -1,0 +1,398 @@
+{
+  "schema_version": "wikicrop-semantic-router-v1",
+  "embedding_model": "intfloat/multilingual-e5-small",
+  "mode_prototypes": {
+    "local": [
+      "năng suất thời gian sinh trưởng đặc điểm của một giống cây cụ thể",
+      "liều lượng thuốc hoạt chất phòng trừ bệnh hại trên cây trồng",
+      "kỹ thuật trồng bón phân chăm sóc giống cây cụ thể",
+      "so sánh thông số hai hoặc nhiều giống cây trồng",
+      "cây này thuộc họ chi bộ khoa học nào và có nguồn gốc từ đâu",
+      "thành phần hoạt chất của một loại thuốc bảo vệ thực vật"
+    ],
+    "global": [
+      "tổng quan các nhóm cây trồng chính trong toàn bộ kho tri thức",
+      "thống kê xếp hạng bệnh hại hoặc sâu hại phổ biến nhất trên nhiều loại cây",
+      "bức tranh toàn cục xu hướng chủ đề chính trong WikiCrop",
+      "những họ thực vật hoặc viện nghiên cứu nào có nhiều giống cây nhất",
+      "liệt kê tổng hợp các loại hoạt chất thuốc phổ biến nhất toàn hệ thống"
+    ],
+    "hybrid": [
+      "so sánh toàn diện đặc điểm và xu hướng giữa các nhóm cây trồng",
+      "liên hệ tổng quan về sâu bệnh và giống kháng trên nhiều tài liệu"
+    ]
+  },
+  "relation_groups": {
+    "variety_catalog": {
+      "rel_types": [
+        "BAO_GOM"
+      ],
+      "prototypes_vi": [
+        "liệt kê các giống của loài cây trồng",
+        "các giống thuộc cây trồng nào",
+        "danh sách giống lúa bưởi ngô sầu riêng",
+        "phân nhóm giống cây trồng gồm những giống nào"
+      ]
+    },
+    "quality_trait": {
+      "rel_types": [
+        "BAO_GOM"
+      ],
+      "prototypes_vi": [
+        "so sánh chất lượng phẩm chất hạt cơm gạo của các giống",
+        "giống nào ăn ngon cơm dẻo thơm mềm ngọt nhất",
+        "độ bền gel độ trở hồ hàm lượng amylose protein của các giống",
+        "so sánh năng suất thời gian sinh trưởng chất lượng các giống cây",
+        "phẩm chất cảm quan hương vị độ bở độ ngọt quả củ hạt"
+      ]
+    },
+    "pest_resistance": {
+      "rel_types": [
+        "BAO_GOM",
+        "KHANG",
+        "CHONG_CHIU",
+        "BI_HAI_BOI",
+        "NHIEM"
+      ],
+      "prototypes_vi": [
+        "giống nào kháng hoặc chống chịu sâu bệnh tốt",
+        "mức độ nhiễm bệnh đạo ôn rầy nâu bạc lá trên giống cây",
+        "sâu bệnh gây hại phổ biến trên cây trồng",
+        "bệnh hại và côn trùng chích hút tấn công cây trồng"
+      ]
+    },
+    "pest_treatment": {
+      "rel_types": [
+        "BI_HAI_BOI",
+        "KHANG",
+        "CHONG_CHIU",
+        "NHIEM",
+        "DAC_TRI_CHO",
+        "SU_DUNG_VAT_TU",
+        "CHUA_HOAT_CHAT",
+        "TRANH_VAT_TU",
+        "TRUYEN_BOI",
+        "CO_TRIEU_CHUNG"
+      ],
+      "prototypes_vi": [
+        "phòng trừ bệnh hại hoặc sâu hại bằng thuốc hoạt chất nào",
+        "cách chữa trị phun xịt liều lượng thuốc bảo vệ thực vật",
+        "triệu chứng gây hại và tác nhân truyền bệnh",
+        "thuốc nào đặc trị bệnh nấm vi khuẩn sâu rầy"
+      ]
+    },
+    "material_composition": {
+      "rel_types": [
+        "CHUA_HOAT_CHAT",
+        "DAC_TRI_CHO",
+        "SU_DUNG_VAT_TU",
+        "CUNG_CAP_DUONG_CHAT",
+        "TRANH_VAT_TU"
+      ],
+      "prototypes_vi": [
+        "thuốc thương mại chứa những hoạt chất nào",
+        "cơ chế tác động thành phần của sản phẩm vật tư phân bón",
+        "thuốc nào có cùng hoạt chất thay thế tương đương",
+        "loại phân bón này cung cấp dưỡng chất gì"
+      ]
+    },
+    "taxonomy": {
+      "rel_types": [
+        "THUOC_PHAN_LOAI",
+        "BAO_GOM"
+      ],
+      "prototypes_vi": [
+        "cây trồng này thuộc họ bộ chi loài thực vật nào",
+        "tên khoa học danh pháp Latin và phân loại sinh học",
+        "những loài cây nào thuộc cùng họ thực vật",
+        "liệt kê các cây nằm trong họ hòa thảo cam chanh đậu hoa hồng"
+      ]
+    },
+    "origin_author": {
+      "rel_types": [
+        "CO_XUAT_XU_TU",
+        "DUOC_CHON_TAO_BOI",
+        "CO_NGUON_GOC_TU",
+        "THICH_NGHI_TAI"
+      ],
+      "prototypes_vi": [
+        "giống cây này do viện nghiên cứu hay tác giả nào chọn tạo lai tạo",
+        "nguồn gốc xuất xứ địa phương tạo ra giống cây",
+        "tổ hợp lai tạo bố mẹ phả hệ của giống cây",
+        "cùng xuất xứ cùng nguồn gốc cùng đơn vị chọn tạo"
+      ]
+    },
+    "cropping_system": {
+      "rel_types": [
+        "LUAN_CANH_VOI",
+        "XEN_CANH_VOI",
+        "LAM_GOC_GHEP_CHO",
+        "HO_TRO_CHAN_GIO",
+        "KE_NHIEM",
+        "THAY_THE_CHO"
+      ],
+      "prototypes_vi": [
+        "trồng xoay vòng sau vụ lúa nên chọn cây gì",
+        "luân canh cây trồng xen canh với cây nào cho tốt đất",
+        "cây nào dùng làm gốc ghép cho cây ăn quả",
+        "trồng xen để chắn gió hoặc cắt đứt nguồn sâu bệnh",
+        "giống nào thay thế hoặc kế nhiệm giống cũ"
+      ]
+    },
+    "ecology_adaptation": {
+      "rel_types": [
+        "THICH_HOP_VOI",
+        "CHIU_DUOC",
+        "NHAY_CAM_VOI",
+        "THICH_NGHI_TAI"
+      ],
+      "prototypes_vi": [
+        "điều kiện đất đai độ pH khí hậu nhiệt độ phù hợp với cây trồng",
+        "giống nào chịu mặn chịu phèn chịu hạn chịu ngập úng tốt",
+        "cây trồng thích nghi tốt ở vùng sinh thái nào",
+        "nhạy cảm với điều kiện thời tiết đất chua đất phèn"
+      ]
+    }
+  },
+  "trait_groups": {
+    "pham_chat_cam_quan": [
+      "chất lượng phẩm chất hạt gạo cơm ngon thơm dẻo mềm ngọt",
+      "hương vị cảm quan độ bền gel độ trở hồ amylose protein",
+      "độ bở thịt quả dày ngọt ít xơ mẫu mã đẹp"
+    ],
+    "nang_suat": [
+      "năng suất sản lượng cao bội thu thu hoạch nhiều tấn trên ha",
+      "sai quả nhiều củ năng suất ổn định"
+    ],
+    "thoi_gian_sinh_truong": [
+      "ngắn ngày thu hoạch nhanh sớm chín mau thu hoạch",
+      "thời gian sinh trưởng bao nhiêu ngày chu kỳ sinh trưởng"
+    ],
+    "chong_chiu_moi_truong": [
+      "chịu mặn chịu phèn chịu hạn chịu lạnh chịu nóng chịu ngập úng",
+      "chịu đất chua chống đổ ngã điều kiện môi trường bất lợi"
+    ],
+    "khang_sau_benh": [
+      "kháng chống chịu ít nhiễm sâu bệnh đạo ôn rầy nâu bạc lá",
+      "khỏe ít bị bệnh hại tấn công"
+    ]
+  },
+  "calibration": {
+    "aspect_top_min_tfidf": 0.16,
+    "aspect_rel_margin_tfidf": 0.08,
+    "aspect_rel_margin_e5": 0.035,
+    "aspect_top_min_e5": 0.78,
+    "trait_min_tfidf": 0.18,
+    "trait_rel_margin_tfidf": 0.07,
+    "trait_min_e5": 0.8,
+    "trait_rel_margin_e5": 0.03
+  },
+  "query_hint_groups": {
+    "origin_tax": [
+      "xuất xứ",
+      "nguồn gốc",
+      "chọn tạo",
+      "lai tạo",
+      "tác giả",
+      "cơ quan",
+      "thuộc họ",
+      "họ thực vật",
+      "bộ ",
+      "chi ",
+      "loài ",
+      "danh pháp",
+      "tên khoa học",
+      "phân loại",
+      "thuộc nhóm",
+      "bao gồm",
+      "gồm những",
+      "so sánh",
+      "kế nhiệm",
+      "luân canh"
+    ],
+    "taxonomy_only": [
+      "thuộc họ",
+      "họ thực vật",
+      "họ gì",
+      "họ nào",
+      "chi nào",
+      "bộ nào",
+      "loài nào",
+      "tên khoa học",
+      "danh pháp",
+      "phân loại",
+      "thuộc nhóm",
+      "nhóm cây",
+      "xếp vào nhóm",
+      "cùng họ",
+      "cùng chi",
+      "cùng bộ",
+      "cùng loài"
+    ],
+    "origin_author": [
+      "do ai",
+      "ai chọn tạo",
+      "tác giả",
+      "chọn tạo",
+      "lai tạo",
+      "cơ quan",
+      "đơn vị",
+      "xuất xứ",
+      "nguồn gốc"
+    ],
+    "cross_crop_rel": [
+      "luân canh",
+      "xen canh",
+      "trồng xen",
+      "xen với",
+      "gốc ghép",
+      "kế nhiệm",
+      "thay thế",
+      "cùng họ",
+      "cùng chi",
+      "cùng nhóm",
+      "cây nào khác",
+      "giống nào khác"
+    ],
+    "cultivation_or_trait": [
+      "đất",
+      "ph",
+      "kỹ thuật",
+      "canh tác",
+      "trồng",
+      "bón phân",
+      "tưới",
+      "mật độ",
+      "năng suất",
+      "sinh trưởng",
+      "sâu",
+      "bệnh",
+      "thuốc",
+      "hoạt chất",
+      "thu hoạch",
+      "chăm sóc",
+      "đặc điểm",
+      "thời vụ",
+      "chất lượng",
+      "phẩm chất",
+      "ngon",
+      "thơm",
+      "dẻo",
+      "ngọt",
+      "cơm",
+      "gạo",
+      "nhiều",
+      "giống nào",
+      "lúa nào",
+      "cây nào",
+      "loại nào"
+    ],
+    "non_taxonomy_aspect": [
+      "vì sao",
+      "tại sao",
+      "do đâu",
+      "cơ chế",
+      "vị cay",
+      "hương vị",
+      "thành phần",
+      "dinh dưỡng",
+      "công dụng",
+      "dùng làm",
+      "sử dụng",
+      "nguồn gốc",
+      "xuất xứ",
+      "lai tạo",
+      "chọn tạo",
+      "tác giả",
+      "lai tự nhiên",
+      "gốc ghép",
+      "luân canh",
+      "xen canh"
+    ],
+    "non_pest_trait": [
+      "đất",
+      "ph ",
+      "độ ph",
+      "bón phân",
+      "tưới",
+      "mật độ",
+      "khoảng cách",
+      "năng suất",
+      "sinh trưởng",
+      "chiều cao",
+      "dạng lá",
+      "thời vụ",
+      "thu hoạch",
+      "chất lượng",
+      "phẩm chất",
+      "ngon",
+      "thơm",
+      "dẻo",
+      "ngọt",
+      "cơm",
+      "gạo",
+      "xuất xứ",
+      "nguồn gốc",
+      "chọn tạo",
+      "tác giả",
+      "kỹ thuật",
+      "chăm sóc",
+      "canh tác"
+    ],
+    "non_eating_sensory_traits": [
+      "cứng cây",
+      "cứng thân",
+      "chống đổ",
+      "cứng cáp"
+    ],
+    "rec_trait_hints": {
+      "pham_chat_cam_quan": [
+        "chất lượng",
+        "phẩm chất",
+        "ngon",
+        "thơm",
+        "dẻo",
+        "ngọt",
+        "hương vị",
+        "vị cơm",
+        "cơm",
+        "gạo",
+        "ăn ngon"
+      ],
+      "nang_suat": [
+        "năng suất",
+        "sản lượng",
+        "nhiều",
+        "sai quả",
+        "bội thu",
+        "thu hoạch cao"
+      ],
+      "thoi_gian_sinh_truong": [
+        "ngắn ngày",
+        "thời gian sinh trưởng",
+        "thu hoạch sớm",
+        "mau thu"
+      ],
+      "chong_chiu_moi_truong": [
+        "chịu mặn",
+        "chịu phèn",
+        "phèn mặn",
+        "chịu hạn",
+        "chịu lạnh",
+        "chịu úng",
+        "chịu ngập",
+        "chịu chua",
+        "chống đổ",
+        "chống ngã",
+        "chịu rét",
+        "chịu nóng"
+      ],
+      "khang_sau_benh": [
+        "kháng",
+        "chống chịu",
+        "ít sâu bệnh",
+        "sâu bệnh"
+      ]
+    }
+  }
+}

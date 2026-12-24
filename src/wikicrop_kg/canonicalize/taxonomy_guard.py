@@ -2,12 +2,34 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from wikicrop_kg.core.json_utils import content_hash, norm_vi_key, slugify_vi
+
+_TAXONOMY_RULES_PATH = (
+    Path(__file__).resolve().parents[3] / "data" / "ontology" / "botanical_taxonomy_rules.json"
+)
+
+
+@lru_cache(maxsize=1)
+def load_botanical_taxonomy_rules() -> dict[str, Any]:
+    """Load ICN botanical nomenclature & conserved family rules from ontology JSON."""
+    if not _TAXONOMY_RULES_PATH.is_file():
+        return {}
+    try:
+        payload = json.loads(_TAXONOMY_RULES_PATH.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else {}
+    except (OSError, json.JSONDecodeError, ValueError):
+        return {}
+
+
+_TAX_RULES = load_botanical_taxonomy_rules()
 
 _PAREN_ALIAS_RE = re.compile(r"^(.*?)\s*\(([^)]+)\)\s*$")
 _PAREN_SKIP_PREFIX_RE = re.compile(r"^(?:gồm|bao gồm|xem|ví dụ)\b", re.IGNORECASE)
@@ -19,31 +41,9 @@ _STRICT_BINOMIAL_RE = re.compile(
 )
 _SINGLE_LATIN_GENUS_RE = re.compile(r"^(?:×\s*|[xX]\s+)?([A-Z][a-z]{2,20})(?:\s+[A-Z][A-Za-z.-]*)*$")
 _NON_ASCII_RE = re.compile(r"[^\x00-\x7F]")
-_VI_FALSE_EPITHET_WORDS = frozenset({
-    "bao",
-    "cho",
-    "duy",
-    "trong",
-    "sinh",
-    "cua",
-    "cac",
-    "voi",
-    "nhu",
-    "khi",
-    "hay",
-    "con",
-    "cay",
-    "hat",
-    "qua",
-    "hoa",
-    "nam",
-    "mua",
-    "dat",
-    "vung",
-    "loai",
-    "nhom",
-    "giong",
-})
+_VI_FALSE_EPITHET_WORDS: frozenset[str] = frozenset(
+    str(x) for x in (_TAX_RULES.get("vi_false_epithet_words") or ())
+)
 
 
 def extract_name_variants(raw_name: str) -> list[str]:
@@ -136,46 +136,21 @@ def _normalize_binomial(raw: str, default_genus: str = "") -> str:
     return ""
 
 
-_CLADE_NAMES: frozenset[str] = frozenset({
-    "plantae",
-    "angiospermae",
-    "angiosperms",
-    "magnoliophyta",
-    "eudicots",
-    "monocots",
-    "commelinids",
-    "rosids",
-    "fabids",
-    "malvids",
-    "asterids",
-    "lamiids",
-    "campanulids",
-    "tracheophyta",
-    "spermatophyta",
-})
+_CLADE_NAMES: frozenset[str] = frozenset(
+    str(x) for x in (_TAX_RULES.get("clade_names") or ())
+)
 
-_NON_STANDARD_SUBRANK_NAMES: frozenset[str] = frozenset({
-    "cajaninae",
-    "phaseolinae",
-    "ricininae",
-    "calycinae",
-    "ceratotropis",
-})
+_NON_STANDARD_SUBRANK_NAMES: frozenset[str] = frozenset(
+    str(x) for x in (_TAX_RULES.get("non_standard_subrank_names") or ())
+)
 
 _CONSERVED_FAMILY_MAP: dict[str, str] = {
-    "gramineae": "Poaceae",
-    "leguminosae": "Fabaceae",
-    "cruciferae": "Brassicaceae",
-    "compositae": "Asteraceae",
-    "umbelliferae": "Apiaceae",
-    "labiatae": "Lamiaceae",
-    "palmae": "Arecaceae",
-    "guttiferae": "Clusiaceae",
+    str(k): str(v) for k, v in (_TAX_RULES.get("conserved_family_map") or {}).items()
 }
 
 
 _CONSERVED_SUBFAMILY_MAP: dict[str, str] = {
-    "papilionoideae": "Faboideae",
+    str(k): str(v) for k, v in (_TAX_RULES.get("conserved_subfamily_map") or {}).items()
 }
 
 _INFRASPECIFIC_RANK_RE = re.compile(r"\b(?:subsp|ssp|var|f)\.\s+[a-z]", re.IGNORECASE)
@@ -184,68 +159,13 @@ _HYBRID_SIGN_SPACING_RE = re.compile(r"^\s*[×]\s*([A-Z])")
 _HYBRID_BINOMIAL_SPACING_RE = re.compile(r"^([A-Z][a-z]+)\s+[×x]\s*([a-z][a-z-]+)")
 _HYBRID_NO_SPACE_RIGHT_RE = re.compile(r"\s*×\s*")
 _TAXON_SPELLING_FIXES: dict[str, str] = {
-    "erianthus maxinus": "Erianthus maximus",
-    "s. juzwpczukii": "Solanum juzepczukii",
-    "s.juzwpczukii": "Solanum juzepczukii",
-    "solanum juzwpczukii": "Solanum juzepczukii",
-    "s. sinnense": "Saccharum sinense",
-    "saccharum sinnense": "Saccharum sinense",
+    str(k): str(v) for k, v in (_TAX_RULES.get("taxon_spelling_fixes") or {}).items()
 }
 _TAXON_EPITHET_GENUS_FALLBACK: dict[str, str] = {
-    "ajanhuiri": "Solanum",
-    "chaucha": "Solanum",
-    "curtilobum": "Solanum",
-    "goniocalyx": "Solanum",
-    "juzepczukii": "Solanum",
-    "juzwpczukii": "Solanum",
-    "phureja": "Solanum",
-    "stenotomum": "Solanum",
-    "officinarum": "Saccharum",
-    "barberi": "Saccharum",
-    "spontaneum": "Saccharum",
-    "sinense": "Saccharum",
-    "sinnense": "Saccharum",
-    "bicolor": "Sorghum",
-    "mays": "Zea",
-    "vulgaris": "Phaseolus",
-    "capsularis": "Corchorus",
-    "aquatica": "Mentha",
-    "spicata": "Mentha",
-    "tataricum": "Fagopyrum",
-    "boeoticum": "Triticum",
-    "compactum": "Triticum",
-    "durum": "Triticum",
-    "monococcum": "Triticum",
-    "spelta": "Triticum",
-    "turanicum": "Triticum",
-    "turgidum": "Triticum",
-    "urartu": "Triticum",
-    "ervoides": "Lens",
-    "lamottei": "Lens",
-    "nigricans": "Lens",
-    "odemensis": "Lens",
-    "tomentosus": "Lens",
-    "angularis": "Vigna",
-    "mungo": "Vigna",
-    "radiata": "Vigna",
-    "umbellata": "Vigna",
-    "duranensis": "Arachis",
-    "ipaensis": "Arachis",
-    "monticola": "Arachis",
-    "napus": "Brassica",
-    "rapa": "Brassica",
+    str(k): str(v) for k, v in (_TAX_RULES.get("taxon_epithet_genus_fallback") or {}).items()
 }
 _TAXON_INITIAL_GENUS_FALLBACK: dict[str, str] = {
-    "Z": "Zea",
-    "T": "Triticum",
-    "L": "Lens",
-    "B": "Brassica",
-    "V": "Vigna",
-    "A": "Arachis",
-    "C": "Corchorus",
-    "M": "Mentha",
-    "P": "Phaseolus",
-    "F": "Fagopyrum",
+    str(k): str(v) for k, v in (_TAX_RULES.get("taxon_initial_genus_fallback") or {}).items()
 }
 _AUTHOR_TRAILING_RE = re.compile(
     r"^(?P<core>(?:×\s+)?[A-Z][a-z]+(?:\s+×\s+[a-z][a-z-]+|\s+[a-zA-Z][a-z-]+)(?:\s+(?:subsp\.|ssp\.|var\.|f\.)\s+[a-z][a-z-]+)?)"

@@ -1,0 +1,225 @@
+{
+  "schema_version": "wikicrop-ordinal-scale-v1",
+  "ontology_refs": [
+    "https://qudt.org/schema/qudt/OrdinalScale",
+    "https://cropontology.org/term/CO_320:ROOT",
+    "http://www.knowledgebank.irri.org/images/docs/rice-standard-evaluation-system.pdf"
+  ],
+  "scales": [
+    {
+      "scale_id": "IRRI_SES_GEL_CONSISTENCY",
+      "qudt_type": "http://qudt.org/schema/qudt/OrdinalScale",
+      "standard": "IRRI SES",
+      "name_vi": "Độ bền gel",
+      "range_label": "thang độ bền gel IRRI 1–5",
+      "direction": "LOWER_IS_BETTER",
+      "trait_examples": [
+        "độ bền gel",
+        "gel consistency",
+        "độ mềm dẻo của gel"
+      ],
+      "levels": [
+        {"min": 0, "max": 1, "label_vi": "Rất mềm", "plain_vi": "gel rất mềm, cơm dẻo khi để nguội"},
+        {"min": 1.01, "max": 3, "label_vi": "Mềm trung bình", "plain_vi": "gel mềm trung bình"},
+        {"min": 3.01, "max": 5, "label_vi": "Cứng", "plain_vi": "gel cứng, cơm dễ khô khi để nguội"},
+        {"min": 5.01, "max": 9, "label_vi": "Rất cứng", "plain_vi": "gel rất cứng"}
+      ]
+    },
+    {
+      "scale_id": "IRRI_SES_ALKALI_SPREADING",
+      "qudt_type": "http://qudt.org/schema/qudt/OrdinalScale",
+      "standard": "IRRI SES",
+      "name_vi": "Độ trở hồ / hóa hồ",
+      "range_label": "thang độ trở hồ IRRI 1–9",
+      "direction": "CATEGORICAL",
+      "trait_examples": [
+        "độ trở hồ",
+        "độ hóa hồ",
+        "nhiệt độ hóa hồ",
+        "alkali spreading value"
+      ],
+      "levels": [
+        {"min": 0, "max": 2, "label_vi": "Nhiệt độ hóa hồ cao", "plain_vi": "nhiệt độ hóa hồ cao, nấu lâu chín"},
+        {"min": 2.01, "max": 3, "label_vi": "Cao–trung bình", "plain_vi": "nhiệt độ hóa hồ cao–trung bình"},
+        {"min": 3.01, "max": 5, "label_vi": "Trung bình", "plain_vi": "nhiệt độ hóa hồ trung bình, 70–74 °C"},
+        {"min": 5.01, "max": 7, "label_vi": "Thấp", "plain_vi": "nhiệt độ hóa hồ thấp, <70 °C, dễ chín, cơm mềm"},
+        {"min": 7.01, "max": 9, "label_vi": "Rất thấp", "plain_vi": "nhiệt độ hóa hồ rất thấp, rất dễ chín mềm"}
+      ]
+    },
+    {
+      "scale_id": "IRRI_SES_CULM_STRENGTH",
+      "qudt_type": "http://qudt.org/schema/qudt/OrdinalScale",
+      "standard": "IRRI SES",
+      "name_vi": "Độ cứng cây",
+      "range_label": "thang độ cứng cây IRRI 1–9",
+      "direction": "LOWER_IS_BETTER",
+      "trait_examples": [
+        "độ cứng",
+        "độ cứng cây",
+        "cứng cây",
+        "culm strength"
+      ],
+      "levels": [
+        {"min": 0, "max": 1, "label_vi": "Rất cứng", "plain_vi": "rất cứng cây, chống đổ ngã tốt"},
+        {"min": 1.01, "max": 3, "label_vi": "Cứng khá", "plain_vi": "cứng cây khá"},
+        {"min": 3.01, "max": 5, "label_vi": "Trung bình", "plain_vi": "độ cứng cây trung bình"},
+        {"min": 5.01, "max": 7, "label_vi": "Yếu cây", "plain_vi": "yếu cây, dễ đổ ngã"},
+        {"min": 7.01, "max": 9, "label_vi": "Rất yếu", "plain_vi": "rất yếu cây, đổ ngã nặng"}
+      ]
+    },
+    {
+      "scale_id": "IRRI_SES_CHALKINESS",
+      "qudt_type": "http://qudt.org/schema/qudt/OrdinalScale",
+      "standard": "IRRI SES",
+      "name_vi": "Độ bạc bụng",
+      "range_label": "thang độ bạc bụng IRRI 0–9",
+      "direction": "LOWER_IS_BETTER",
+      "trait_examples": [
+        "độ bạc bụng",
+        "bạc bụng hạt",
+        "chalkiness"
+      ],
+      "levels": [
+        {"min": 0, "max": 0, "label_vi": "Không bạc bụng", "plain_vi": "không bạc bụng, 0%"},
+        {"min": 0.01, "max": 1, "label_vi": "Rất ít", "plain_vi": "rất ít bạc bụng, <10%"},
+        {"min": 1.01, "max": 5, "label_vi": "Trung bình", "plain_vi": "bạc bụng trung bình, 10–20%"},
+        {"min": 5.01, "max": 9, "label_vi": "Nhiều", "plain_vi": "bạc bụng nhiều, >20%"}
+      ]
+    },
+    {
+      "scale_id": "IRRI_SES_PEST_RESISTANCE",
+      "qudt_type": "http://qudt.org/schema/qudt/OrdinalScale",
+      "standard": "IRRI SES",
+      "name_vi": "Kháng / phản ứng sâu bệnh",
+      "range_label": "thang kháng sâu bệnh IRRI 0–9",
+      "direction": "LOWER_IS_BETTER",
+      "trait_examples": [
+        "kháng bệnh đạo ôn",
+        "kháng đạo ôn",
+        "khả năng kháng đạo ôn",
+        "khả năng kháng bệnh đạo ôn",
+        "mức độ kháng đạo ôn",
+        "mức độ kháng bệnh đạo ôn",
+        "phản ứng với đạo ôn",
+        "phản ứng với bệnh đạo ôn",
+        "phản ứng kháng đạo ôn",
+        "mức độ nhiễm đạo ôn",
+        "khả năng chống chịu đạo ôn",
+        "khả năng chống chịu bệnh đạo ôn",
+        "kháng rầy nâu",
+        "khả năng kháng rầy nâu",
+        "mức độ kháng rầy nâu",
+        "phản ứng với rầy nâu",
+        "phản ứng kháng rầy nâu",
+        "mức độ nhiễm rầy nâu",
+        "khả năng chống chịu rầy nâu",
+        "khả năng chống chịu sâu bệnh",
+        "tính kháng bệnh",
+        "mức độ kháng bệnh phấn trắng",
+        "mức độ nhiễm bệnh khảm vàng",
+        "khả năng kháng bệnh khảm vàng",
+        "mức độ nhiễm bệnh đốm nâu",
+        "bệnh gỉ sắt",
+        "bệnh bạc lá",
+        "sâu bệnh"
+      ],
+      "context_overrides": [
+        {
+          "trait_any": ["nhiễm", "mức độ nhiễm"],
+          "unit_any": ["điểm"],
+          "levels": [
+            {"min": 0, "max": 1, "label_vi": "Không nhiễm", "plain_vi": "không nhiễm hoặc rất nhẹ"}
+          ]
+        }
+      ],
+      "levels": [
+        {"min": 0, "max": 1, "label_vi": "Kháng cao", "plain_vi": "kháng cao / rất kháng"},
+        {"min": 1.01, "max": 3, "label_vi": "Kháng", "plain_vi": "kháng"},
+        {"min": 3.01, "max": 5, "label_vi": "Kháng trung bình", "plain_vi": "kháng trung bình / hơi kháng"},
+        {"min": 5.01, "max": 7, "label_vi": "Nhiễm", "plain_vi": "nhiễm"},
+        {"min": 7.01, "max": 9, "label_vi": "Nhiễm nặng", "plain_vi": "nhiễm nặng"}
+      ]
+    },
+    {
+      "scale_id": "IRRI_SES_AROMA",
+      "qudt_type": "http://qudt.org/schema/qudt/OrdinalScale",
+      "standard": "IRRI SES",
+      "name_vi": "Mùi thơm / độ thơm",
+      "range_label": "thang mùi thơm 0–5",
+      "direction": "HIGHER_IS_BETTER",
+      "trait_examples": [
+        "mùi thơm",
+        "độ thơm",
+        "hương thơm",
+        "mùi thơm cơm"
+      ],
+      "levels": [
+        {"min": 0, "max": 0, "label_vi": "Không thơm", "plain_vi": "không thơm"},
+        {"min": 0.01, "max": 1, "label_vi": "Thơm nhẹ", "plain_vi": "thơm nhẹ"},
+        {"min": 1.01, "max": 2, "label_vi": "Thơm khá", "plain_vi": "thơm đậm"},
+        {"min": 2.01, "max": 4, "label_vi": "Thơm rõ", "plain_vi": "thơm rõ đặc trưng"},
+        {"min": 4.01, "max": 9, "label_vi": "Thơm theo thang địa phương", "plain_vi": "mùi thơm theo thang đánh giá giống"}
+      ]
+    },
+    {
+      "scale_id": "SENSORY_COOKING_SCORE",
+      "qudt_type": "http://qudt.org/schema/qudt/OrdinalScale",
+      "standard": "Thang cảm quan thử nếm",
+      "name_vi": "Chất lượng cảm quan / thử nếm",
+      "range_label": "thang thử nếm 1–5",
+      "direction": "CATEGORICAL",
+      "trait_examples": [
+        "chất lượng cơm",
+        "chất lượng thử nếm",
+        "độ bở",
+        "độ ngọt",
+        "vị cơm",
+        "cảm quan sau luộc"
+      ],
+      "levels": [
+        {"min": 0, "max": 1, "label_vi": "Mức 1", "plain_vi": "mức 1 trên thang cảm quan"},
+        {"min": 1.01, "max": 2, "label_vi": "Mức 2", "plain_vi": "mức 2 trên thang cảm quan"},
+        {"min": 2.01, "max": 3, "label_vi": "Mức 3", "plain_vi": "mức 3 trên thang cảm quan"},
+        {"min": 3.01, "max": 4, "label_vi": "Khá ngon", "plain_vi": "khá ngon, đạt điểm cao"},
+        {"min": 4.01, "max": 5, "label_vi": "Rất ngon", "plain_vi": "rất ngon, điểm tối đa"}
+      ]
+    },
+    {
+      "scale_id": "AGRONOMIC_FIELD_SCORE_1_9",
+      "qudt_type": "http://qudt.org/schema/qudt/OrdinalScale",
+      "standard": "Thang khảo nghiệm đồng ruộng",
+      "name_vi": "Đánh giá chống đổ / tách quả",
+      "range_label": "thang đồng ruộng 1–9",
+      "direction": "LOWER_IS_BETTER",
+      "trait_examples": [
+        "khả năng chống đổ",
+        "khả năng tách quả",
+        "đổ ngã",
+        "chống đổ"
+      ],
+      "levels": [
+        {"min": 0, "max": 1.5, "label_vi": "Rất tốt", "plain_vi": "rất tốt, hầu như không đổ hoặc tách"},
+        {"min": 1.51, "max": 3, "label_vi": "Tốt / khá", "plain_vi": "tốt đến khá"},
+        {"min": 3.01, "max": 5, "label_vi": "Trung bình", "plain_vi": "mức trung bình"},
+        {"min": 5.01, "max": 9, "label_vi": "Kém", "plain_vi": "yếu / kém trên đồng ruộng"}
+      ]
+    },
+    {
+      "scale_id": "TCVN_COTTON_FIBER",
+      "qudt_type": "http://qudt.org/schema/qudt/OrdinalScale",
+      "standard": "TCVN xơ bông",
+      "name_vi": "Chất lượng xơ",
+      "range_label": "thang chất lượng xơ TCVN",
+      "direction": "LOWER_IS_BETTER",
+      "trait_examples": [
+        "chất lượng xơ",
+        "tiêu chuẩn xơ bông"
+      ],
+      "levels": [
+        {"min": 0, "max": 1, "label_vi": "Loại 1", "plain_vi": "loại 1 / hạng cao nhất"},
+        {"min": 1.01, "max": 2, "label_vi": "Loại 2", "plain_vi": "loại 2"},
+        {"min": 2.01, "max": 5, "label_vi": "Hạng phổ thông", "plain_vi": "hạng phổ thông"}
+      ]
+    }
+  ]
+}

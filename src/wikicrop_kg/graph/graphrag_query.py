@@ -194,12 +194,19 @@ def _has_specific_entity_cue(query: str) -> bool:
     return False
 
 
-def classify_query_mode(query: str) -> Literal["local", "global", "hybrid"]:
-    """Phân loại tự động ý định câu hỏi sang Local, Global hay Hybrid GraphRAG."""
+def classify_query_mode(
+    query: str,
+    *,
+    embed_fn: Callable[[str], list[float]] | None = None,
+) -> Literal["local", "global", "hybrid"]:
+    """Phân loại tự động ý định câu hỏi sang Local, Global hay Hybrid GraphRAG bằng Semantic Router + neo thực thể."""
+    from wikicrop_kg.graph.semantic_router import classify_mode_semantic
+
     low = norm_vi_key(query)
-    is_global = any(h in low for h in _GLOBAL_HINTS)
+    sem_mode, _sem_scores = classify_mode_semantic(query, embed_fn=embed_fn)
+    is_global = sem_mode == "global" or any(h in low for h in _GLOBAL_HINTS)
     is_specific_local = any(h in low for h in _SPECIFIC_LOCAL_HINTS) or _has_specific_entity_cue(query)
-    is_local = any(h in low for h in _LOCAL_HINTS) or is_specific_local
+    is_local = sem_mode == "local" or any(h in low for h in _LOCAL_HINTS) or is_specific_local
     if is_global and not is_specific_local:
         return "global"
     if not is_specific_local:
@@ -580,7 +587,12 @@ def _expand_local_bridge_context(
     ask_list_varieties = any(
         k in q_norm for k in ("những giống", "các giống", "giống nào", "liệt kê")
     )
-    explicit_cross_crop_cue = any(
+    from wikicrop_kg.graph.semantic_router import detect_query_aspects_semantic
+
+    sem_aspects = {a for a, _s in detect_query_aspects_semantic(query)}
+    explicit_cross_crop_cue = bool(
+        sem_aspects & {"cropping_system", "taxonomy", "origin_author"}
+    ) or any(
         k in q_norm
         for k in (
             "luân canh", "xen canh", "cùng họ", "cùng chi", "cùng nhóm",
@@ -1972,7 +1984,7 @@ class WikiCropGraphRAG:
                     query,
                     expanded_rels,
                     merged_entities,
-                    top_k_rels=25,
+                    top_k_rels=None,
                     parent_crops_by_variety=parent_map,
                 )
                 local_res = {
@@ -2646,7 +2658,14 @@ class WikiCropGraphRAG:
                     facts = list(facts_by_id.values())
 
                     q_norm_br_neo = norm_vi_key(query)
-                    is_list_or_cross_neo = any(
+                    from wikicrop_kg.graph.semantic_router import detect_query_aspects_semantic
+
+                    sem_aspects_neo = {
+                        a for a, _s in detect_query_aspects_semantic(query, embed_fn=self.embed_query_fn)
+                    }
+                    is_list_or_cross_neo = bool(
+                        sem_aspects_neo & {"cropping_system", "taxonomy", "origin_author", "variety_catalog"}
+                    ) or any(
                         k in q_norm_br_neo
                         for k in ("luân canh", "xen canh", "cùng họ", "cùng chi", "cùng nguồn gốc", "cùng xuất xứ", "kế nhiệm", "thay thế", "so sánh", "đối chiếu", "giống nào", "những giống", "các giống")
                     )
@@ -2696,7 +2715,7 @@ class WikiCropGraphRAG:
                                b.ten AS src_name, type(r) AS rel_type, labels(a) AS dst_labels,
                                coalesce(a.crop_key, a.variety_key, a.concept_key, a.key, a.taxon_key) AS dst_key,
                                a.ten AS dst_name, properties(r) AS props
-                        LIMIT 60
+                        LIMIT 500
                         """,
                         entity_keys=rel_entity_keys_neo,
                         names=entity_names,
@@ -2722,7 +2741,7 @@ class WikiCropGraphRAG:
                             RETURN labels(p2) AS src_labels, p2.concept_key AS src_key, p2.ten AS src_name,
                                    type(r2) AS rel_type, labels(hc) AS dst_labels, hc.concept_key AS dst_key,
                                    hc.ten AS dst_name, properties(r2) AS props
-                            LIMIT 25
+                            LIMIT 300
                             """,
                             entity_keys=entity_keys,
                             names=entity_names,
@@ -2745,7 +2764,7 @@ class WikiCropGraphRAG:
                                    root.ten AS src_name, 'THUOC_PHAN_LOAI' AS rel_type,
                                    labels(t) AS dst_labels, t.taxon_key AS dst_key,
                                    t.ten AS dst_name, coalesce(t.rank, '') AS dst_rank, {} AS props
-                            LIMIT 30
+                            LIMIT 300
                             """,
                             entity_keys=entity_keys,
                             names=entity_names,
@@ -2776,7 +2795,7 @@ class WikiCropGraphRAG:
                                    type(r) AS rel_type, labels(c) AS dst_labels,
                                    coalesce(c.crop_key, c.variety_key) AS dst_key,
                                    c.ten AS dst_name, properties(r) AS props
-                            LIMIT 25
+                            LIMIT 300
                             """,
                             entity_keys=entity_keys,
                             names=entity_names,
@@ -2791,7 +2810,9 @@ class WikiCropGraphRAG:
                         k for k in entity_keys
                         if k not in parent_crop_set_neo and not str(k).startswith("trait:")
                     ]
-                    explicit_bridge_intent_neo = any(
+                    explicit_bridge_intent_neo = bool(
+                        sem_aspects_neo & {"cropping_system", "taxonomy", "origin_author"}
+                    ) or any(
                         k in q_norm_br_neo
                         for k in ("luân canh", "xen canh", "cùng họ", "cùng chi", "cùng nguồn gốc", "cùng xuất xứ", "kế nhiệm", "thay thế", "so sánh", "đối chiếu")
                     )
@@ -2809,7 +2830,7 @@ class WikiCropGraphRAG:
                                    type(r) AS rel_type, labels(b) AS dst_labels,
                                    coalesce(b.concept_key, b.taxon_key, b.key, '') AS dst_key,
                                    b.ten AS dst_name, properties(r) AS props
-                            LIMIT 20
+                            LIMIT 200
                             """,
                             pkeys=parent_crop_keys_neo,
                         ).data()
@@ -2837,7 +2858,7 @@ class WikiCropGraphRAG:
                                    coalesce(endNode(r2).crop_key, endNode(r2).variety_key, endNode(r2).concept_key, endNode(r2).key, endNode(r2).taxon_key) AS dst_key,
                                    endNode(r2).ten AS dst_name,
                                    properties(r2) AS props
-                            LIMIT 25
+                            LIMIT 300
                             """,
                             entity_keys=non_parent_focus_neo or entity_keys,
                             names=entity_names,
@@ -2889,7 +2910,7 @@ class WikiCropGraphRAG:
                         idx_ex = seen_ridx[sig]
                         if float(r.get("_hop_boost", 0.0) or 0.0) > float(dedup_rels[idx_ex].get("_hop_boost", 0.0) or 0.0):
                             dedup_rels[idx_ex] = r
-                relationships = score_and_sort_relationships(query, dedup_rels, entities, top_k_rels=25)
+                relationships = score_and_sort_relationships(query, dedup_rels, entities, top_k_rels=None)
             global_analytics_neo: dict[str, Any] | None = None
             global_intent_neo = classify_global_analytical_intent(query)
             _ga_kinds_neo = {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
@@ -3190,7 +3211,7 @@ class WikiCropGraphRAG:
             " ".join(
                 f"{e.get('ten', '')} {' '.join(e.get('cach_goi') or [])}"
                 for e in entities
-                if str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"}
+                if bool(set(_entity_labels(e)) & {"CayTrong", "GiongCay", "PhanNhomGiong"})
             )
         )
         cult_match_ctx = f"{crop_var_blob} {unit_blob} {fact_blob_ood}"
@@ -3258,6 +3279,7 @@ class WikiCropGraphRAG:
                         "việt nam", "thái lan", "nhật bản", "trung quốc",
                     }
                     has_raw_in_ctx = bool(raw_n and re.search(rf"(?<!\w){re.escape(raw_n)}(?!\w)", cult_match_ctx))
+                    matched_specific_var = False
                     for sp in proper_spans:
                         sp_n = norm_vi_key(sp)
                         if sp_n in known_taxa_kg:
@@ -3281,16 +3303,19 @@ class WikiCropGraphRAG:
                             has_exact_var = any(
                                 re.search(rf"(?<!\w){re.escape(sp_n)}(?!\w)", norm_vi_key(str(e.get("ten") or "")))
                                 for e in entities
-                                if str(e.get("label") or "") in {"CayTrong", "GiongCay"}
+                                if bool(set(_entity_labels(e)) & {"CayTrong", "GiongCay"})
                             )
                             if not (has_sp_in_crop_ctx or has_in_known or has_exact_var):
                                 return False
+                            if has_exact_var and (re.search(r"\d", sp_n) or sp_n in known_vars_kg):
+                                matched_specific_var = True
 
                     toks_raw = raw_clean_n.split()
                     matched_full_cult_str = cult_phrase_m.group(0).strip()
                     is_cay_or_giong_cay_head = bool(re.match(r"^(?:Cây|Giống\s+cây)\s+", matched_full_cult_str))
                     if (
-                        len(toks_raw) >= 2
+                        not matched_specific_var
+                        and len(toks_raw) >= 2
                         and not toks_raw[0].isdigit()
                         and (is_cay_or_giong_cay_head or re.search(r"[A-ZĐ]", raw_phrase_clean))
                     ):
@@ -3546,7 +3571,7 @@ class WikiCropGraphRAG:
                 for e in retrieved.get("entities", [])
             ],
             "facts": retrieved.get("facts", []),
-            "relationships": retrieved.get("relationships", [])[:25],
+            "relationships": retrieved.get("relationships", [])[:80],
             "text_units": [
                 {
                     "unit_id": u.get("unit_id") or u.get("chunk_id"),

@@ -2,158 +2,50 @@
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
+
+from rapidfuzz import fuzz
 
 from wikicrop_kg.core.json_utils import norm_vi_key
 
-_GENERIC_MATERIALS = frozenset({
-    "thuoc",
-    "thuoc tru sau",
-    "thuoc tru benh",
-    "thuoc tru sau benh",
-    "thuoc tru sau, benh",
-    "thuoc tru co",
-    "thuoc bao ve thuc vat",
-    "thuoc bao ve thuc vat sinh hoc",
-    "thuoc bvtv",
-    "thuoc bvtv sinh hoc",
-    "thuoc dac tri",
-    "thuoc hoa hoc",
-    "thuoc sat trung",
-    "thuoc khu kien moi",
-    "thuoc hat",
-    "ba thuoc",
-    "che pham sinh hoc",
-    "hoa chat",
-    "chat bam dinh",
-    "chat lan trai be mat",
-    "nuoc rua chen",
-    "phan bon",
-    "phan chuong",
-    "phan huu co",
-    "phan huu co vi sinh",
-    "phan bon la",
-    "phan hoa hoc",
-    "phan vo co",
-    "phan dam",
-    "phan lan",
-    "phan kali",
-    "phan vi luong",
-    "phan bon thong thuong",
-    "thuoc tru benh hoa hoc",
-    "thuoc tru sau hoa hoc",
-    "thuoc tru benh sinh hoc",
-    "thuoc tru sau sinh hoc",
-    "thuoc phong nam",
-    "thuoc chong nam",
-    "thuoc tru nam",
-    "thuoc tri nam",
-    "thuoc diet nam",
-    "thuoc diet co",
-    "thuoc diet con trung",
-    "thuoc phong tru sau",
-    "thuoc phong tru benh",
-    "thuoc phong tru sau benh",
-    "thuoc chong sau",
-    "thuoc tri sau",
-    "thuoc tri benh",
-    "thuoc tru nhen",
-    "thuoc tru ray",
-    "thuoc noi hap",
-    "thuoc tiep xuc",
-    "thuoc vi doc",
-    "thuoc xong hoi",
-    "thuoc luu dan",
-    "thuoc bot",
-    "thuoc nuoc",
-    "thuoc sua",
-    "thuoc loai khac",
-    "thuoc chuyen dung",
-    "thuoc khong ro nguon goc",
-    "phan",
-    "nuoc",
-    "dat",
-    "son",
-    "dau nhot thai",
-    "dat bot",
-})
-_GENERIC_PESTS = frozenset({
-    "sau",
-    "benh",
-    "sau benh",
-    "sau benh hai",
-    "sau benh gay hai",
-    "con trung",
-    "con trung co hai",
-    "con trung gay hai",
-    "con trung chich hut",
-    "sau hai",
-    "sau hai trai",
-    "sau hai chich hut nhua cay",
-    "sau chich hut",
-    "sau mieng nhai",
-    "dich hai",
-    "benh hai",
-    "benh la",
-    "benh hai la",
-    "benh hai la chinh",
-    "benh hai re",
-    "cac benh o bo re",
-    "cac benh o bo la",
-    "nam",
-    "nam benh",
-    "nam moc",
-    "nam co hoi",
-    "nam benh hai than",
-    "mam benh trong dat",
-    "vi khuan",
-    "benh virus",
-    "vi rut",
-    "virus benh",
-    "sau ray",
-    "ray rep",
-    "bo ray",
-    "ray",
-    "rep",
-    "nhen",
-    "ruoi",
-    "sau an la",
-    "sau mot",
-    "moi mot",
-    "mot",
-    "cuon la",
-    "duc qua",
-    "sau than",
-    "nhong cua cac loai con trung khac",
-    "co",
-    "co dai",
-})
-_VAGUE_AGRO_MATERIALS = frozenset({
-    "thuoc",
-    "thuoc tru sau",
-    "thuoc tru benh",
-    "thuoc tru sau benh",
-    "thuoc tru sau, benh",
-    "thuoc tru co",
-    "thuoc bao ve thuc vat",
-    "thuoc bvtv",
-    "thuoc dac tri",
-    "thuoc hoa hoc",
-    "thuoc sat trung",
-    "thuoc khu kien moi",
-    "hoa chat",
-    "phan bon",
-    "che pham sinh hoc",
-    "ba thuoc",
-    "chat bam dinh",
-    "chat lan trai be mat",
-    "nuoc rua chen",
-    "son",
-    "dau nhot thai",
-    "dat bot",
-})
+_BVTV_REGISTRY_PATH = Path(__file__).resolve().parents[3] / "data" / "ontology" / "bvtv_regulatory_registry.json"
+
+
+@lru_cache(maxsize=1)
+def load_bvtv_registry() -> dict[str, Any]:
+    """Load versioned Vietnamese BVTV regulatory & pesticide-class ontology from JSON."""
+    if not _BVTV_REGISTRY_PATH.is_file():
+        return {}
+    try:
+        payload = json.loads(_BVTV_REGISTRY_PATH.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else {}
+    except (OSError, json.JSONDecodeError, ValueError):
+        return {}
+
+
+_REG = load_bvtv_registry()
+_DEFAULT_CIRCULAR = str(_REG.get("default_circular") or "75/2025/TT-BNNMT")
+_DEFAULT_EFFECTIVE_DATE = str(_REG.get("default_effective_date") or "2026-02-10")
+_FUZZY_POLICY = _REG.get("fuzzy_typo_policy") or {}
+_FUZZY_MIN_LEN = int(_FUZZY_POLICY.get("min_token_len", 7))
+_FUZZY_MAX_LEN_DIFF = int(_FUZZY_POLICY.get("max_len_diff", 2))
+_FUZZY_MIN_RATIO = float(_FUZZY_POLICY.get("min_ratio", 86.0))
+_FUZZY_SAME_FIRST = bool(_FUZZY_POLICY.get("require_same_first_char", True))
+
+_GENERIC_MATERIALS: frozenset[str] = frozenset(
+    str(x) for x in (_REG.get("generic_materials") or ())
+)
+_GENERIC_PESTS: frozenset[str] = frozenset(
+    str(x) for x in (_REG.get("generic_pests") or ())
+)
+_VAGUE_AGRO_MATERIALS: frozenset[str] = frozenset(
+    str(x) for x in (_REG.get("vague_agro_materials") or ())
+)
 
 
 def _norm_term(value: str) -> str:
@@ -169,92 +61,45 @@ def is_vague_agro_material(term: str) -> bool:
     return bool(norm) and norm in _VAGUE_AGRO_MATERIALS
 
 
-_NON_MAT_BARE_GENERIC = frozenset({
-    "phân", "nước", "đất", "cỏ", "lá", "cây", "hạt", "quả", "củ",
-    "dây gốc", "dây già", "chồi ngọn", "tầng sét", "bao phân",
-    "che mát quả", "tránh trời mưa", "phân khác ngoài đạm", "cà chua thối",
-    "hạt giống đã hết thời gian ngủ", "hạt giống sau khi cấp xác nhận 1",
-})
+_NON_MAT_BARE_GENERIC: frozenset[str] = frozenset(
+    str(x) for x in (_REG.get("non_mat_bare_generic") or ())
+)
 
-BANNED_OR_WITHDRAWN_VN_BVTV: dict[str, str] = {
-    "paraquat": "Paraquat",
-    "gramoxone": "Paraquat (Gramoxone)",
-    "gramaxone": "Paraquat (Gramoxone)",
-    "2,4-d": "2,4-D",
-    "2,4 d": "2,4-D",
-    "zico": "2,4-D (Zico)",
-    "glyphosate": "Glyphosate",
-    "monocrotophos": "Monocrotophos",
-    "nuvacron": "Monocrotophos (Nuvacron)",
-    "carbofuran": "Carbofuran",
-    "furadan": "Carbofuran (Furadan)",
-    "vibam": "Carbofuran (Vibam)",
-    "vifuran": "Carbofuran (Vifuran)",
-    "carbendazim": "Carbendazim",
-    "carbedazin": "Carbendazim",
-    "carbendazym": "Carbendazim",
-    "carbenda": "Carbendazim (Carbenda)",
-    "bavistin": "Carbendazim (Bavistin)",
-    "carban": "Carbendazim (Carban)",
-    "derosal": "Carbendazim (Derosal)",
-    "vicarben": "Carbendazim (Vicarben)",
-    "viben": "Benomyl (Viben)",
-    "appencarb": "Carbendazim (Appencarb)",
-    "benomyl": "Benomyl",
-    "benlat": "Benomyl (Benlat)",
-    "benlate": "Benomyl (Benlat)",
-    "diazinon": "Diazinon",
-    "basudin": "Diazinon (Basudin)",
-    "basudine": "Diazinon (Basudin)",
-    "diaphos": "Diazinon (Diaphos)",
-    "vibasu": "Diazinon (Vibasu)",
-    "methidathion": "Methidathion",
-    "supracide": "Methidathion (Supracide)",
-    "surpacide": "Methidathion (Supracide)",
-    "trichlorfon": "Trichlorfon",
-    "clorophos": "Trichlorfon (Clorophos)",
-    "chlorophos": "Trichlorfon (Clorophos)",
-    "dipterex": "Trichlorfon (Dipterex)",
-    "diptere": "Trichlorfon (Dipterex)",
-    "ofatox": "Trichlorfon (Ofatox)",
-    "o fatox": "Trichlorfon (Ofatox)",
-    "owfatox": "Trichlorfon (Ofatox)",
-    "fipronil": "Fipronil",
-    "regent": "Fipronil (Regent)",
-    "carbaryl": "Carbaryl",
-    "sevin": "Carbaryl (Sevin)",
-    "forvin": "Carbaryl (Forvin)",
-    "fenitrothion": "Fenitrothion",
-    "sumithion": "Fenitrothion (Sumithion)",
-    "methyl parathion": "Methyl parathion",
-    "methamidophos": "Methamidophos",
-    "endosulfan": "Endosulfan",
-    "chlorpyrifos": "Chlorpyrifos",
-    "lorsban": "Chlorpyrifos (Lorsban)",
-    "dursban": "Chlorpyrifos (Dursban)",
-    "pyrifos": "Chlorpyrifos (Pyrifos)",
-    "cartap": "Cartap",
-    "padan": "Cartap (Padan)",
-    "pedan": "Cartap (Padan)",
-    "badan": "Cartap (Padan)",
-    "bam 5h": "Cartap (Bam 5H)",
-    "ganoi": "Cartap (Ganoi)",
-    "sugadan": "Carbofuran (Sugadan)",
-    "chlorothalonil": "Chlorothalonil",
-    "daconil": "Chlorothalonil (Daconil)",
-    "malathion": "Malathion",
-    "malation": "Malathion",
-    "thiophanate-methyl": "Thiophanate-methyl",
-    "thiophanate methyl": "Thiophanate-methyl",
-    "topsin m": "Thiophanate-methyl (Topsin M)",
-    "topxin m": "Thiophanate-methyl (Topxin M)",
-    "carbosulfan": "Carbosulfan",
-    "marshal": "Carbosulfan (Marshal)",
-    "dimethoate": "Dimethoate",
-    "bian 40ec": "Dimethoate (Bian 40EC)",
-    "bian 50ec": "Dimethoate (Bian 50EC)",
-    "dimenat": "Dimethoate (Dimenat)",
-}
+BANNED_OR_WITHDRAWN_VN_BVTV: dict[str, str] = {}
+_BANNED_META_BY_KEY: dict[str, dict[str, str]] = {}
+_BANNED_META_BY_LABEL: dict[str, dict[str, str]] = {}
+_FUZZY_BANNED_TARGETS: list[tuple[str, str]] = []
+for _grp in _REG.get("banned_or_withdrawn") or []:
+    if not isinstance(_grp, dict):
+        continue
+    _active = str(_grp.get("active_ingredient") or "").strip()
+    _status = str(_grp.get("status") or "banned_or_withdrawn_vn")
+    _circ = str(_grp.get("circular_id") or _DEFAULT_CIRCULAR)
+    _eff = str(_grp.get("effective_date") or _DEFAULT_EFFECTIVE_DATE)
+    for _ent in _grp.get("entries") or []:
+        if not isinstance(_ent, dict):
+            continue
+        _ek = str(_ent.get("key") or "").strip().lower()
+        _el = str(_ent.get("label") or _active).strip()
+        if not _ek:
+            continue
+        BANNED_OR_WITHDRAWN_VN_BVTV[_ek] = _el
+        _meta = {
+            "active_ingredient": _active or _el,
+            "display_label": _el,
+            "status": _status,
+            "circular_id": _circ,
+            "effective_date": _eff,
+        }
+        _BANNED_META_BY_KEY[_ek] = _meta
+        _BANNED_META_BY_LABEL.setdefault(_el, _meta)
+    _canon_tok = _active.lower().strip()
+    if (
+        len(_canon_tok) >= _FUZZY_MIN_LEN
+        and re.fullmatch(r"[a-z-]+", _canon_tok)
+        and all(tk != _canon_tok for tk, _ in _FUZZY_BANNED_TARGETS)
+    ):
+        _FUZZY_BANNED_TARGETS.append((_canon_tok, _active))
 
 _BANNED_KEY_REGEXES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (
@@ -274,43 +119,18 @@ _BANNED_KEY_REGEXES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 # ---------------------------------------------------------------------------
 # Toxin / heavy-metal contaminant guard (accent-safe matching)
 # ---------------------------------------------------------------------------
-_CONTAMINANT_KEYS: frozenset[str] = frozenset({
-    "cadimi",
-    "cadmium",
-    "chì",
-    "lead",
-    "asen",
-    "arsenic",
-    "thủy ngân",
-    "mercury",
-    "aflatoxin",
-})
-_TOXIN_OR_CONTAMINANT_KEYS: frozenset[str] = _CONTAMINANT_KEYS | frozenset({
-    "ricin",
-    "solanin",
-    "solanine",
-    "axit cyanhydric",
-    "hcn",
-    "oxalat",
-})
-_CONTAMINANT_SLUG_KEYS: frozenset[str] = frozenset({
-    "cadimi",
-    "cadmium",
-    "lead",
-    "asen",
-    "arsenic",
-    "thuy ngan",
-    "mercury",
-    "aflatoxin",
-})
-_TOXIN_SLUG_KEYS: frozenset[str] = _CONTAMINANT_SLUG_KEYS | frozenset({
-    "ricin",
-    "solanin",
-    "solanine",
-    "axit cyanhydric",
-    "hcn",
-    "oxalat",
-})
+_CONTAMINANT_KEYS: frozenset[str] = frozenset(
+    str(x) for x in (_REG.get("contaminant_keys") or ())
+)
+_TOXIN_OR_CONTAMINANT_KEYS: frozenset[str] = _CONTAMINANT_KEYS | frozenset(
+    str(x) for x in (_REG.get("toxin_extra_keys") or ())
+)
+_CONTAMINANT_SLUG_KEYS: frozenset[str] = frozenset(
+    str(x) for x in (_REG.get("contaminant_slug_keys") or ())
+)
+_TOXIN_SLUG_KEYS: frozenset[str] = _CONTAMINANT_SLUG_KEYS | frozenset(
+    str(x) for x in (_REG.get("toxin_slug_extra_keys") or ())
+)
 _CHI_KEY_SLUG_RE = re.compile(r"^chi(?:_[0-9a-f]{3,6})?$", re.IGNORECASE)
 _CHEM_KEY_PREFIXES = frozenset({"hoatchatduongchat", "act", "sanphamvattu", "prod"})
 
@@ -370,42 +190,21 @@ def is_toxin_or_contaminant(name_or_key: str) -> bool:
 # ---------------------------------------------------------------------------
 # Pesticide-class & pest-target-class compatibility guard
 # ---------------------------------------------------------------------------
-_FUNGICIDE_TERMS: frozenset[str] = frozenset({
-    "aliette", "fosetyl", "mataxyl", "metalaxyl", "carbendazim", "carbendazym",
-    "carbedazin", "carbenda", "vicarben", "ridomil", "rhidomil", "ridomin",
-    "antracol", "anvil", "tilt", "tillsuper", "amistar", "amistatop", "amistartop",
-    "score", "rovral", "daconil", "chlorothalonil", "benomyl", "benlat", "benlate",
-    "viben", "topsin", "topxin", "thiophanate", "mancozeb", "mancozed",
-    "zineb", "zinep", "zinhep", "boocdo", "validacin", "kasumin", "tricyclazole",
-    "beam", "fuan", "fujione", "propiconazole", "azoxystrobin", "difenoconazole",
-    "difenconazole", "hexaconazole", "copper", "goc dong", "dong oxyclorua",
-    "copper oxychloride", "bavistin", "captan", "maneb", "thiram", "curzate",
-    "cruzate", "newkasura", "kasugamycin", "validamycin", "iprodione", "propineb",
-    "tebuconazole", "triadimefon", "bayleton",
-})
-_INSECTICIDE_TERMS: frozenset[str] = frozenset({
-    "confidor", "imidacloprid", "pegasus", "pegaus", "pegrasus", "pegadsus",
-    "diafenthiuron", "sherpa", "shepar", "slrespa", "cypermethrin",
-    "lamda-cypermethrin", "lambda-cypermethrin", "wellof", "fipronil", "regent",
-    "actara", "thiamethoxam", "thiamethoxan", "virtako", "virtaco", "sumicidin",
-    "sumidicin", "symi sidin", "fenvalerate", "ofatox", "o fatox", "owfatox",
-    "selecron", "profenofos", "bassa", "basa", "fenobucarb", "padan", "pedan",
-    "badan", "bam 5h", "cartap", "fastac", "fastas", "fortac", "karate",
-    "lambda-cyhalothrin", "lamda-cyhalothrin", "trebon", "treebon", "etofenprox",
-    "abamectin", "emamectin", "spinetoram", "chlorantraniliprole", "dimethoate",
-    "bian", "dimenat", "carbosulfan", "marshal", "malathion", "malation",
-    "trichlorfon", "diptere", "dipterex", "clorophos", "carbofuran", "furadan",
-    "sugadan", "basudin", "diazinon", "supracide", "surpacide", "methidathion",
-    "polytrin", "polytin", "prevathon", "sumi alpha", "sumianpha", "bulldock",
-    "cyfluthrin", "alphan", "butyl", "buprofezin", "dinotefuran", "clothianidin",
-    "clothianidine", "monocrotophos", "carbaryl", "fenitrothion", "deltamethrin",
-    "decamethirin", "chlorpyrifos",
-})
-_HERBICIDE_TERMS: frozenset[str] = frozenset({
-    "gorop", "sofit", "pretilachlor", "paraquat", "gramoxone", "gramaxone",
-    "glyphosate", "2,4-d", "2 4-d", "butachlor", "pendimethalin", "atrazine",
-    "diuron", "ametryn", "mizin",
-})
+_PEST_CLASSES_DATA = _REG.get("pesticide_classes") or {}
+_FUNGICIDE_TERMS: frozenset[str] = frozenset(
+    str(x) for x in (_PEST_CLASSES_DATA.get("fungicide") or ())
+)
+_INSECTICIDE_TERMS: frozenset[str] = frozenset(
+    str(x) for x in (_PEST_CLASSES_DATA.get("insecticide") or ())
+)
+_HERBICIDE_TERMS: frozenset[str] = frozenset(
+    str(x) for x in (_PEST_CLASSES_DATA.get("herbicide") or ())
+)
+# Known permitted active ingredients/brands excluded from fuzzy typo matching to prevent false positives
+_KNOWN_SAFE_CHEM_TOKENS: frozenset[str] = (
+    (_FUNGICIDE_TERMS | _INSECTICIDE_TERMS | _HERBICIDE_TERMS)
+    - set(BANNED_OR_WITHDRAWN_VN_BVTV.keys())
+)
 
 
 def _compile_pesticide_re(terms: frozenset[str]) -> re.Pattern[str]:
@@ -448,58 +247,18 @@ def classify_pesticide_class(material_name_or_key: str) -> str:
     return matched[0] if len(matched) == 1 else ""
 
 
-_UMBRELLA_SAU_BENH_SET = frozenset({
-    "sau benh",
-    "sau benh hai",
-    "sau benh gay hai",
-})
-_PEST_DISEASE_MULTI_ACCENTED_RE = re.compile(
-    r"(?<!\w)(?:mốc\s*sương|đạo\s*ôn|khô\s*vằn|thán\s*thư|gỉ\s*sắt|phấn\s*trắng|sương\s*mai|"
-    r"héo\s*xanh|lở\s*cổ\s*rễ|cháy\s*lá|cháy\s*bìa\s*lá|đốm\s*lá|đốm\s*nâu|đốm\s*đen|đốm\s*vằn|"
-    r"bạc\s*lá|xoăn\s*lùn|xoăn\s*lá|vàng\s*lùn|lùn\s*xoắn\s*lá|bồ\s*hóng|bồ\s*hống|xì\s*mủ|"
-    r"chết\s*ẻo|chết\s*cây\s*con|khô\s*hoa|khô\s*đọt|vi\s*khuẩn|vi\s*rút|bệnh\s*khảm|bệnh\s*loét|"
-    r"bệnh\s*thối|phytophthora|phytopthora|fusarium|pythium|rhizoctonia|rizoctonia|colletotrichum|"
-    r"magnaporthe|oidium|botryodiplodia|phomopsis|rhizopus|ustilaginoidea|oomycete)(?!\w)",
-    re.IGNORECASE,
+_UMBRELLA_SAU_BENH_SET: frozenset[str] = frozenset(
+    str(x) for x in (_REG.get("umbrella_sau_benh") or ())
 )
-_PEST_DISEASE_MULTI_ASCII_RE = re.compile(
-    r"(?<!\w)(?:moc\s*suong|dao\s*on|kho\s*van|than\s*thu|gi\s*sat|phan\s*trang|suong\s*mai|"
-    r"heo\s*xanh|lo\s*co\s*re|chay\s*la|chay\s*bia\s*la|dom\s*la|dom\s*nau|dom\s*den|dom\s*van|"
-    r"bac\s*la|xoan\s*lun|xoan\s*la|vang\s*lun|lun\s*xoan\s*la|bo\s*hong|xi\s*mu|"
-    r"chet\s*eo|chet\s*cay\s*con|kho\s*hoa|kho\s*dot|vi\s*khuan|vi\s*rut|benh\s*kham|benh\s*loet|"
-    r"benh\s*thoi|nam\s*benh|nam\s*moc|nam\s*co\s*hoi|phytophthora|phytopthora|fusarium|pythium|"
-    r"rhizoctonia|rizoctonia|colletotrichum|magnaporthe|oidium|botryodiplodia|phomopsis|rhizopus|"
-    r"ustilaginoidea|oomycete)(?!\w)",
-    re.IGNORECASE,
-)
-_PEST_INSECT_ACCENTED_RE = re.compile(
-    r"(?<!\w)(?:sâu|rầy|rệp|bọ|nhện|ruồi|kiến|đuông|mọt|muỗi|ốc|tuyến\s*trùng|nhộng|"
-    r"côn\s*trùng|sùng|châu\s*chấu|cào\s*cào|dế|thrips|aphid|scirtothrips|oryctes|"
-    r"xylotrupes|nipaecoccus|meloidogyne|agrotis|borer?)(?!\w)",
-    re.IGNORECASE,
-)
-_PEST_INSECT_ASCII_RE = re.compile(
-    r"(?<!\w)(?:sau|ray|rep|bo(?!\s+(?:hong|re|la|phan)\b)|nhen|ruoi|kien|duong|mot|muoi|oc|"
-    r"tuyen\s*trung|nhong|con\s*trung|sung|chau\s*chau|cao\s*cao|de(?:\s+(?:men|trui))?|"
-    r"thrips|aphid|scirtothrips|oryctes|xylotrupes|nipaecoccus|meloidogyne|agrotis|borer?)(?!\w)",
-    re.IGNORECASE,
-)
-_PEST_DISEASE_SINGLE_ACCENTED_RE = re.compile(
-    r"(?<!\w)(?:bệnh|nấm|thối|loét|khảm|virus|serch|sereh)(?!\w)",
-    re.IGNORECASE,
-)
-_PEST_DISEASE_SINGLE_ASCII_RE = re.compile(
-    r"(?<!\w)(?:benh|nam|thoi|loet|kham|virus|serch|sereh)(?!\w)",
-    re.IGNORECASE,
-)
-_PEST_WEED_ACCENTED_RE = re.compile(
-    r"(?<!\w)(?:cỏ\s*dại|lúa\s*cỏ|cỏ\s*(?:2|hai)\s*lá\s*mầm|cỏ)(?!\w)",
-    re.IGNORECASE,
-)
-_PEST_WEED_ASCII_RE = re.compile(
-    r"(?<!\w)(?:co\s*dai|lua\s*co|co\s*(?:2|hai)\s*la\s*mam|co(?!\s+(?:re|hoi|hai|cay)\b))(?!\w)",
-    re.IGNORECASE,
-)
+_PEST_PATTERNS = _REG.get("pest_target_patterns") or {}
+_PEST_DISEASE_MULTI_ACCENTED_RE = re.compile(str(_PEST_PATTERNS.get("disease_multi_accented") or r"(?!)"), re.IGNORECASE)
+_PEST_DISEASE_MULTI_ASCII_RE = re.compile(str(_PEST_PATTERNS.get("disease_multi_ascii") or r"(?!)"), re.IGNORECASE)
+_PEST_INSECT_ACCENTED_RE = re.compile(str(_PEST_PATTERNS.get("insect_accented") or r"(?!)"), re.IGNORECASE)
+_PEST_INSECT_ASCII_RE = re.compile(str(_PEST_PATTERNS.get("insect_ascii") or r"(?!)"), re.IGNORECASE)
+_PEST_DISEASE_SINGLE_ACCENTED_RE = re.compile(str(_PEST_PATTERNS.get("disease_single_accented") or r"(?!)"), re.IGNORECASE)
+_PEST_DISEASE_SINGLE_ASCII_RE = re.compile(str(_PEST_PATTERNS.get("disease_single_ascii") or r"(?!)"), re.IGNORECASE)
+_PEST_WEED_ACCENTED_RE = re.compile(str(_PEST_PATTERNS.get("weed_accented") or r"(?!)"), re.IGNORECASE)
+_PEST_WEED_ASCII_RE = re.compile(str(_PEST_PATTERNS.get("weed_ascii") or r"(?!)"), re.IGNORECASE)
 
 
 def classify_pest_target_class(pest_name_or_key: str) -> str:
@@ -564,13 +323,49 @@ def is_pesticide_class_compatible(material_name_or_key: str, pest_name_or_key: s
     return not (mat_cls == "herbicide" and pest_cls in {"insect", "disease"})
 
 
+def _fuzzy_match_banned_tokens(blob: str) -> list[str]:
+    """Detect likely misspelled banned active ingredients via rapidfuzz while skipping known permitted chemicals."""
+    if not blob or not _FUZZY_BANNED_TARGETS:
+        return []
+    hits: list[str] = []
+    seen: set[str] = set()
+    for tok in re.findall(r"[a-z][a-z-]{6,}", blob):
+        if len(tok) < _FUZZY_MIN_LEN or tok in _KNOWN_SAFE_CHEM_TOKENS or tok in BANNED_OR_WITHDRAWN_VN_BVTV:
+            continue
+        for target_key, label in _FUZZY_BANNED_TARGETS:
+            if _FUZZY_SAME_FIRST and tok[0] != target_key[0]:
+                continue
+            if abs(len(tok) - len(target_key)) > _FUZZY_MAX_LEN_DIFF:
+                continue
+            if fuzz.ratio(tok, target_key) >= _FUZZY_MIN_RATIO and label not in seen:
+                seen.add(label)
+                hits.append(label)
+    return hits
+
+
+def get_banned_bvtv_metadata(name: str) -> dict[str, str] | None:
+    """Return regulatory metadata (status, circular_id, effective_date, active_ingredient) for a banned BVTV term."""
+    raw = _norm_term(str(name or ""))
+    if not raw:
+        return None
+    if raw in _BANNED_META_BY_KEY:
+        return dict(_BANNED_META_BY_KEY[raw])
+    for label, pat in _BANNED_KEY_REGEXES:
+        if pat.search(raw) and label in _BANNED_META_BY_LABEL:
+            return dict(_BANNED_META_BY_LABEL[label])
+    fuzzy_hits = _fuzzy_match_banned_tokens(raw)
+    if fuzzy_hits and fuzzy_hits[0] in _BANNED_META_BY_LABEL:
+        return dict(_BANNED_META_BY_LABEL[fuzzy_hits[0]])
+    return None
+
+
 def detect_banned_bvtv_materials(
     materials: list[str] | None = None,
     *,
     summary: str = "",
     quote: str = "",
 ) -> list[str]:
-    """Phát hiện hoạt chất/tên thương phẩm BVTV thuộc danh mục cấm hoặc rút khỏi lưu hành tại Việt Nam."""
+    """Phát hiện hoạt chất/tên thương phẩm BVTV thuộc danh mục cấm hoặc rút khỏi lưu hành tại Việt Nam (kèm fuzzy typo)."""
     parts = [str(m or "") for m in (materials or []) if str(m or "").strip()]
     if summary:
         parts.append(str(summary))
@@ -585,6 +380,12 @@ def detect_banned_bvtv_materials(
         if pat.search(blob) and label not in seen:
             seen.add(label)
             found.append(label)
+    # Catch misspelled banned actives (e.g. Clopyrifos -> Chlorpyrifos)
+    if not found:
+        for label in _fuzzy_match_banned_tokens(blob):
+            if label not in seen:
+                seen.add(label)
+                found.append(label)
     return found
 
 

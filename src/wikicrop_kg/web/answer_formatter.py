@@ -13,11 +13,13 @@ from wikicrop_kg.graph.graphrag_index import (
     mask_vi_compound_homonyms,
 )
 from wikicrop_kg.graph.neo4j_loader_v60 import infer_taxon_rank
+from wikicrop_kg.graph.semantic_router import load_router_config
 from wikicrop_kg.graph.synthesizer import (
     _extract_query_pest_phrases,
     _split_complete_sentences,
     _trim_at_word_boundary,
 )
+from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
 from wikicrop_kg.verify.pesticide_safety_gate import (
     detect_banned_bvtv_materials,
     format_banned_bvtv_warning,
@@ -29,53 +31,18 @@ _DANGLING_ANAPHORA_RE = re.compile(
     re.IGNORECASE,
 )
 
+_VI_LEXICON = load_vi_normalization_lexicon()
+_ROUTER_HINTS = load_router_config().get("query_hint_groups") or {}
+_REC_HINTS = _ROUTER_HINTS.get("rec_trait_hints") or {}
+
 _REL_LABELS_VI: dict[str, str] = {
-    "CO_NGUON_GOC_TU": "có nguồn gốc từ",
-    "CO_XUAT_XU_TU": "có xuất xứ từ",
-    "DUOC_CHON_TAO_BOI": "được chọn tạo bởi",
-    "THICH_HOP_VOI": "thích hợp với",
-    "THICH_NGHI_TAI": "thích nghi tại",
-    "PHAT_SINH_TAI": "phát sinh gây hại tại",
-    "CHIU_DUOC": "chịu được",
-    "NHAY_CAM_VOI": "nhạy cảm với",
-    "BI_HAI_BOI": "bị hại bởi",
-    "KHANG": "kháng",
-    "NHIEM": "nhiễm",
-    "CHONG_CHIU": "chống chịu",
-    "BAO_GOM": "bao gồm",
-    "THUOC_PHAN_LOAI": "thuộc phân loại",
-    "CHUA_HOAT_CHAT": "chứa hoạt chất",
-    "CUNG_CAP_DUONG_CHAT": "cung cấp dưỡng chất",
-    "LUAN_CANH_VOI": "luân canh với",
-    "XEN_CANH_VOI": "xen canh với",
-    "DOI_CHUNG_VOI": "đối chứng với",
-    "CO_TRIEU_CHUNG": "có triệu chứng",
-    "CO_GIAI_DOAN": "ở giai đoạn",
-    "SU_DUNG_VAT_TU": "sử dụng vật tư",
-    "TRANH_VAT_TU": "tránh vật tư",
-    "DAC_TRI_CHO": "đặc trị cho",
-    "AP_DUNG_TAI": "áp dụng tại",
-    "TRONG_DIEU_KIEN": "trong điều kiện",
-    "O_GIAI_DOAN": "ở giai đoạn",
-    "DO_TINH_TRANG": "đo tính trạng",
-    "TRUYEN_BOI": "truyền bởi",
-    "CO_KY_CHU_PHU": "có ký chủ phụ",
-    "GAY_HAI_TREN": "gây hại trên",
-    "TRUC_THUOC": "trực thuộc",
-    "KE_NHIEM": "kế nhiệm",
-    "THAY_THE_CHO": "thay thế cho",
-    "LAM_GOC_GHEP_CHO": "làm gốc ghép cho",
-    "HO_TRO_CHAN_GIO": "hỗ trợ chắn gió cho",
-    "CO_TAI_NGUYEN_GEN": "có tài nguyên gen",
-    "DUNG_DE": "dùng để",
-    "TIEN_HOA_TU": "tiến hóa từ",
-    "LAI_TAO_TU": "lai tạo từ",
-    "CHON_LOC_TU": "chọn lọc từ",
-    "LIEN_QUAN_DEN": "liên quan đến",
+    str(k): str(v) for k, v in (_VI_LEXICON.get("relation_labels_vi") or {}).items()
 }
-_REL_TOKEN_RE = re.compile(r"\b(" + "|".join(_REL_LABELS_VI) + r")\b")
-_HUMANIZED_REL_RE = re.compile(
-    r"\b(?:" + "|".join(re.escape(v) for v in dict.fromkeys(_REL_LABELS_VI.values())) + r")\b"
+_REL_TOKEN_RE = re.compile(r"\b(" + "|".join(_REL_LABELS_VI) + r")\b") if _REL_LABELS_VI else re.compile(r"(?!)")
+_HUMANIZED_REL_RE = (
+    re.compile(r"\b(?:" + "|".join(re.escape(v) for v in dict.fromkeys(_REL_LABELS_VI.values())) + r")\b")
+    if _REL_LABELS_VI
+    else re.compile(r"(?!)")
 )
 _TRAILING_COLON_RE = re.compile(r"^[^:]+:\s*$")
 _PLACEHOLDER_VAL_RE = re.compile(
@@ -90,44 +57,13 @@ _VARIETY_ROW_START_RE = re.compile(
     r"^(?:[^:]{2,45}:\s*)?(Tên giống(?:\s+lúa)?\s*:.+)$",
     re.IGNORECASE,
 )
-_ORIGIN_TAX_QUERY_HINTS = (
-    "xuất xứ", "nguồn gốc", "chọn tạo", "lai tạo", "tác giả", "cơ quan",
-    "thuộc họ", "họ thực vật", "bộ ", "chi ", "loài ", "danh pháp", "tên khoa học",
-    "phân loại", "thuộc nhóm", "bao gồm", "gồm những", "so sánh", "kế nhiệm", "luân canh",
-)
-_TAXONOMY_ONLY_HINTS = (
-    "thuộc họ", "họ thực vật", "họ gì", "họ nào", "chi nào", "bộ nào",
-    "loài nào", "tên khoa học", "danh pháp", "phân loại", "thuộc nhóm",
-    "nhóm cây", "xếp vào nhóm", "cùng họ", "cùng chi", "cùng bộ", "cùng loài",
-)
-_ORIGIN_AUTHOR_HINTS = (
-    "do ai", "ai chọn tạo", "tác giả", "chọn tạo", "lai tạo",
-    "cơ quan", "đơn vị", "xuất xứ", "nguồn gốc",
-)
-_CROSS_CROP_REL_HINTS = (
-    "luân canh", "xen canh", "trồng xen", "xen với", "gốc ghép", "kế nhiệm", "thay thế",
-    "cùng họ", "cùng chi", "cùng nhóm", "cây nào khác", "giống nào khác",
-)
-_CULTIVATION_OR_TRAIT_HINTS = (
-    "đất", "ph", "kỹ thuật", "canh tác", "trồng", "bón phân", "tưới", "mật độ",
-    "năng suất", "sinh trưởng", "sâu", "bệnh", "thuốc", "hoạt chất",
-    "thu hoạch", "chăm sóc", "đặc điểm", "thời vụ",
-    "chất lượng", "phẩm chất", "ngon", "thơm", "dẻo", "ngọt", "cơm", "gạo",
-    "nhiều", "giống nào", "lúa nào", "cây nào", "loại nào",
-)
-_NON_TAXONOMY_ASPECT_HINTS = (
-    "vì sao", "tại sao", "do đâu", "cơ chế", "vị cay", "hương vị",
-    "thành phần", "dinh dưỡng", "công dụng", "dùng làm", "sử dụng",
-    "nguồn gốc", "xuất xứ", "lai tạo", "chọn tạo", "tác giả",
-    "lai tự nhiên", "gốc ghép", "luân canh", "xen canh",
-)
-_NON_PEST_TRAIT_HINTS = (
-    "đất", "ph ", "độ ph", "bón phân", "tưới", "mật độ", "khoảng cách",
-    "năng suất", "sinh trưởng", "chiều cao", "dạng lá", "thời vụ",
-    "thu hoạch", "chất lượng", "phẩm chất", "ngon", "thơm", "dẻo", "ngọt",
-    "cơm", "gạo", "xuất xứ", "nguồn gốc", "chọn tạo", "tác giả",
-    "kỹ thuật", "chăm sóc", "canh tác",
-)
+_ORIGIN_TAX_QUERY_HINTS: tuple[str, ...] = tuple(str(x) for x in (_ROUTER_HINTS.get("origin_tax") or ()))
+_TAXONOMY_ONLY_HINTS: tuple[str, ...] = tuple(str(x) for x in (_ROUTER_HINTS.get("taxonomy_only") or ()))
+_ORIGIN_AUTHOR_HINTS: tuple[str, ...] = tuple(str(x) for x in (_ROUTER_HINTS.get("origin_author") or ()))
+_CROSS_CROP_REL_HINTS: tuple[str, ...] = tuple(str(x) for x in (_ROUTER_HINTS.get("cross_crop_rel") or ()))
+_CULTIVATION_OR_TRAIT_HINTS: tuple[str, ...] = tuple(str(x) for x in (_ROUTER_HINTS.get("cultivation_or_trait") or ()))
+_NON_TAXONOMY_ASPECT_HINTS: tuple[str, ...] = tuple(str(x) for x in (_ROUTER_HINTS.get("non_taxonomy_aspect") or ()))
+_NON_PEST_TRAIT_HINTS: tuple[str, ...] = tuple(str(x) for x in (_ROUTER_HINTS.get("non_pest_trait") or ()))
 _RAW_INFOBOX_META_RE = re.compile(
     r"^(?:TenGiong|TenCayTrong|TenLoai|CacLoai|XuatXu|NguonGoc|TacGia|Ho|Bo|Chi|STT|MaGiong)\s*:",
     re.IGNORECASE,
@@ -174,19 +110,14 @@ _VARIETY_REC_CUE_RE = re.compile(
     r"nào\s+(?:ra|cho|ăn|trồng|có|ngon|thơm|dẻo|ngọt|năng\s+suất|nhiều|tốt|chất\s+lượng|ngắn\s+ngày|kháng))\b",
     re.IGNORECASE | re.UNICODE,
 )
-_REC_QUALITY_HINTS = (
-    "chất lượng", "phẩm chất", "ngon", "thơm", "dẻo", "ngọt",
-    "hương vị", "vị cơm", "cơm", "gạo", "ăn ngon",
+_REC_QUALITY_HINTS: tuple[str, ...] = tuple(str(x) for x in (_REC_HINTS.get("pham_chat_cam_quan") or ()))
+_REC_YIELD_HINTS: tuple[str, ...] = tuple(str(x) for x in (_REC_HINTS.get("nang_suat") or ()))
+_REC_DURATION_HINTS: tuple[str, ...] = tuple(str(x) for x in (_REC_HINTS.get("thoi_gian_sinh_truong") or ()))
+_REC_ABIOTIC_HINTS: tuple[str, ...] = tuple(str(x) for x in (_REC_HINTS.get("chong_chiu_moi_truong") or ()))
+_REC_RESIST_HINTS: tuple[str, ...] = tuple(str(x) for x in (_REC_HINTS.get("khang_sau_benh") or ()))
+_NON_EATING_SENSORY_TRAITS: tuple[str, ...] = tuple(
+    str(x) for x in (_ROUTER_HINTS.get("non_eating_sensory_traits") or ())
 )
-_REC_YIELD_HINTS = ("năng suất", "sản lượng", "nhiều", "sai quả", "bội thu", "thu hoạch cao")
-_REC_DURATION_HINTS = ("ngắn ngày", "thời gian sinh trưởng", "thu hoạch sớm", "mau thu")
-_REC_ABIOTIC_HINTS = (
-    "chịu mặn", "chịu phèn", "phèn mặn", "chịu hạn", "chịu lạnh",
-    "chịu úng", "chịu ngập", "chịu chua", "chống đổ", "chống ngã",
-    "chịu rét", "chịu nóng",
-)
-_REC_RESIST_HINTS = ("kháng", "chống chịu", "ít sâu bệnh", "sâu bệnh")
-_NON_EATING_SENSORY_TRAITS = ("cứng cây", "cứng thân", "chống đổ", "cứng cáp")
 _NEGATIVE_RESIST_VAL_RE = re.compile(
     r"\b(?:kém|yếu|nhiễm\s+nặng|dễ\s+nhiễm|nhạy\s+cảm|không\s+kháng|chưa\s+ghi\s+nhận|chưa\s+rõ|còn\s+một\s+số\s+hạn\s+chế)\b",
     re.IGNORECASE,
@@ -228,6 +159,10 @@ def detect_variety_recommendation_traits(
     ) or bool(pest_terms)
     if has_biotic and not (has_abiotic and not ("kháng" in qn or bool(pest_terms))):
         families.append("khang_sau_benh")
+    if not families:
+        from wikicrop_kg.graph.semantic_router import detect_recommendation_traits_semantic
+
+        families = detect_recommendation_traits_semantic(query)
     return families
 _URL_OR_HEADING_RE = re.compile(
     r"(?:https?://|www\.|^\s*#{1,6}\s|^\s*=+.*=+\s*$)",
@@ -2371,7 +2306,13 @@ def _build_direct_graph_answers(
     wants_uses = any(h in qn for h in ("công dụng", "tác dụng", "sử dụng để")) or bool(
         re.search(r"\bdùng\s+làm\b(?!\s+(?:gốc\s+ghép|cây\s+chắn\s+gió|cây\s+che\s+bóng|phân\s+xanh))", qn)
     )
-    wants_cross_rel = any(h in qn for h in _CROSS_CROP_REL_HINTS)
+    from wikicrop_kg.graph.semantic_router import (
+        detect_query_aspects_semantic,
+        select_relevant_rel_types_semantic,
+    )
+
+    sem_aspects = {a for a, _s in detect_query_aspects_semantic(query)}
+    wants_cross_rel = ("cropping_system" in sem_aspects) or any(h in qn for h in _CROSS_CROP_REL_HINTS)
     cross_rel_only = wants_cross_rel and not any(
         h in qn
         for h in (
@@ -2987,6 +2928,9 @@ def _build_direct_graph_answers(
             mentioned_cross_rels.add("KE_NHIEM")
         if "thay thế" in qn:
             mentioned_cross_rels.add("THAY_THE_CHO")
+        if not mentioned_cross_rels and "cropping_system" in sem_aspects:
+            sem_cross = select_relevant_rel_types_semantic(query) or set()
+            mentioned_cross_rels = sem_cross & set(rel_labels_group.keys())
         allowed_cross_rels = mentioned_cross_rels or set(rel_labels_group.keys())
 
         explicit_vars = [s for s in scope["variety_surfaces"] if re.search(rf"(?<!\w){re.escape(s)}(?!\w)", qn)]
@@ -3140,7 +3084,7 @@ def _build_direct_graph_answers(
                     resistant_names.append(row_subj)
                 prof = variety_profiles.setdefault(row_subj, {})
                 for k, v in row_data.items():
-                    prof.setdefault(k, v)
+                    prof.setdefault(k, annotate_agronomic_scale(k, v))
 
         for f in facts:
             if f.get("source_quarantined") or f.get("fact_type") != "QuanSatTinhTrang":
@@ -3471,6 +3415,20 @@ def _format_crop_varieties_overview(
     detailed_names_seen: set[str] = set()
     no_spec_names: list[str] = []
     no_spec_seen: set[str] = set()
+    def _safe_trim_overview_val(text: str, limit: int = 180) -> str:
+        raw_t = str(text or "").strip()
+        if len(raw_t) <= limit:
+            return raw_t
+        trimmed = _trim_at_word_boundary(raw_t, limit).rstrip(" ;,")
+        if trimmed.count("(") > trimmed.count(")"):
+            close_idx = raw_t.find(")", len(trimmed))
+            if close_idx != -1 and close_idx <= limit + 60:
+                return raw_t[: close_idx + 1].strip()
+            open_idx = trimmed.rfind("(")
+            if open_idx > 0:
+                return trimmed[:open_idx].rstrip(" ;,")
+        return trimmed
+
     for v in varieties:
         vn = str(v.get("variety_name") or "").strip()
         if not vn:
@@ -3478,17 +3436,17 @@ def _format_crop_varieties_overview(
         vn_key = norm_vi_key(vn)
         bits: list[str] = []
         if v.get("duration"):
-            bits.append(f"TGST: {_trim_at_word_boundary(str(v['duration']), 60)}")
+            bits.append(f"TGST: {_safe_trim_overview_val(str(v['duration']), 60)}")
         if v.get("yield_val"):
-            bits.append(f"Năng suất: {_trim_at_word_boundary(str(v['yield_val']), 60)}")
+            bits.append(f"Năng suất: {_safe_trim_overview_val(str(v['yield_val']), 60)}")
         if v.get("height"):
-            bits.append(f"Cao: {_trim_at_word_boundary(str(v['height']), 40)}")
+            bits.append(f"Cao: {_safe_trim_overview_val(str(v['height']), 40)}")
         if v.get("resistance"):
-            bits.append(f"Kháng/chịu: {_trim_at_word_boundary(str(v['resistance']), 85)}")
+            bits.append(f"Kháng/chịu: {_safe_trim_overview_val(str(v['resistance']), 180)}")
         if v.get("quality"):
-            bits.append(f"Đặc tính: {_trim_at_word_boundary(str(v['quality']), 85)}")
+            bits.append(f"Đặc tính: {_safe_trim_overview_val(str(v['quality']), 180)}")
         if not bits and v.get("other_traits"):
-            bits.extend(_trim_at_word_boundary(str(x), 75) for x in list(v["other_traits"])[:2])
+            bits.extend(_safe_trim_overview_val(str(x), 120) for x in list(v["other_traits"])[:2])
         if bits:
             val_str = " · ".join(bits)
             specs.append({"subject": vn, "label": "Thông số so sánh", "value": val_str})

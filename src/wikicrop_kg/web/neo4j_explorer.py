@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -35,7 +36,8 @@ def format_fact_summary(fact: dict[str, Any]) -> str:
         ur = str(fact.get("unit_raw") or "").strip()
         val = f"{rv} {ur}".strip() if (ur and ur.lower() not in rv.lower()) else rv
         if val:
-            val = annotate_agronomic_scale(trait, val)
+            s_meta = fact.get("scale_meta") if isinstance(fact.get("scale_meta"), dict) else None
+            val = annotate_agronomic_scale(trait, val, scale_meta=s_meta)
         season = str(fact.get("season") or "").strip()
         suffix = f" ({season})" if season else ""
         if val:
@@ -538,6 +540,7 @@ class Neo4jExplorer:
                        coalesce(q.season, '') AS season,
                        coalesce(q.comparison_type, 'absolute') AS comparison_type,
                        coalesce(q.trait_family, '') AS trait_family,
+                       coalesce(t.scale_json, '') AS scale_json,
                        collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}) AS evidence
                 LIMIT 200
                 """,
@@ -1526,14 +1529,14 @@ class Neo4jExplorer:
         crop_groups: list[dict[str, Any]],
         *,
         focus_entity_keys: list[str] | None = None,
-        limit: int = 12,
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
         """Tạo cạnh đồ thị thật cho mọi truy vấn global (nhóm cây hoặc cộng đồng chủ đề)."""
-        cap = max(1, min(int(limit), 24))
+        cap = int(limit) if (limit is not None and int(limit) > 0) else None
         if crop_groups:
             cg_edges: list[dict[str, Any]] = []
             seen_cg: set[tuple[str, str, str]] = set()
-            for grp in crop_groups[:6]:
+            for grp in crop_groups:
                 g_name = str(grp.get("ten") or "").strip()
                 g_key = str(grp.get("key") or "").strip() or f"nhomcay:{slugify_vi(g_name)}"
                 if not g_name:
@@ -1543,13 +1546,13 @@ class Neo4jExplorer:
                     for cn in (grp.get("sample_crops") or [])
                     if str(cn or "").strip()
                 ]
-                for nd in nodes_raw[:2]:
+                for nd in nodes_raw:
                     c_name = str(nd.get("ten") or "").strip()
                     c_key = str(nd.get("key") or "").strip() or f"caytrong:{slugify_vi(c_name)}"
                     if not c_name:
                         continue
                     sig = (g_key, "BAO_GOM", c_key)
-                    if sig in seen_cg or len(cg_edges) >= cap:
+                    if sig in seen_cg or (cap is not None and len(cg_edges) >= cap):
                         continue
                     seen_cg.add(sig)
                     cg_edges.append({
@@ -1584,9 +1587,9 @@ class Neo4jExplorer:
                            coalesce(b.crop_key, b.variety_key, b.concept_key, b.key, b.taxon_key) AS dst_key,
                            b.ten AS dst_name,
                            labels(b) AS dst_labels
-                    LIMIT 40
+                    LIMIT 500
                     """,
-                    comm_keys=comm_keys[:6],
+                    comm_keys=comm_keys,
                     internal_rels=sorted(_INTERNAL_REL_TYPES),
                 ).data()
         except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
@@ -1617,7 +1620,7 @@ class Neo4jExplorer:
                 b = buckets[sk]
                 if idx < len(b):
                     out.append(b[idx])
-                    if len(out) >= cap:
+                    if cap is not None and len(out) >= cap:
                         return out
         return out
 
@@ -2182,6 +2185,7 @@ class Neo4jExplorer:
                                coalesce(q.raw_value, '') AS raw_value,
                                coalesce(q.unit_raw, '') AS unit_raw,
                                coalesce(q.season, '') AS season,
+                               coalesce(t.scale_json, '') AS scale_json,
                                u.unit_id AS unit_id,
                                doc.title AS page_title,
                                ev.quote AS quote
@@ -2222,7 +2226,16 @@ class Neo4jExplorer:
             ssn = str(r.get("season") or "").strip()
             if tn and rv:
                 val = f"{rv} {ur}".strip() if (ur and ur.lower() not in rv.lower()) else rv
-                val = annotate_agronomic_scale(tn, val)
+                s_meta_raw = str(r.get("scale_json") or "").strip()
+                s_meta = None
+                if s_meta_raw:
+                    try:
+                        parsed_sm = json.loads(s_meta_raw)
+                        if isinstance(parsed_sm, dict):
+                            s_meta = parsed_sm
+                    except (json.JSONDecodeError, ValueError):
+                        s_meta = None
+                val = annotate_agronomic_scale(tn, val, scale_meta=s_meta)
                 if ssn and ssn.lower() not in val.lower():
                     val = f"{val} ({ssn})"
                 tn_low = norm_vi_key(tn)

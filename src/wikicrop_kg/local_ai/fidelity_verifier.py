@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
 from wikicrop_kg.core.json_utils import norm_vi_key
+from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
 
 # Nhận diện số định lượng: hàng nghìn `1.000`, thập phân `6,5` / `6.5`, số nguyên
 _NUMBER_TOKEN_RE = re.compile(
@@ -39,15 +40,11 @@ _GENERIC_IGNORE_CODES = frozenset({
     "m2", "cm2", "p2o5", "k2o", "n", "p", "k",
 })
 
-# Nhóm phân cực phủ định & phản ứng sâu bệnh/môi trường nông học (F-57)
+# Nhóm phân cực phủ định & phản ứng sâu bệnh/môi trường nông học (F-57, nạp từ ontology JSON)
 _POLARITY_GROUPS: dict[str, tuple[str, ...]] = {
-    "negation": ("không ", "chưa ", "tuyệt đối không", "không được", "không nên", "không thích hợp"),
-    "avoid": ("tránh ", "hạn chế "),
-    "susceptible_pest": ("nhiễm ", "dễ nhiễm", "bị nhiễm", "mẫn cảm", "bị hại"),
-    "resistant_pest": ("kháng ", "chống chịu", "miễn nhiễm"),
-    "sensitive_env": ("nhạy cảm", "kém chịu", "sợ úng", "sợ lạnh", "dễ đổ"),
-    "tolerant_env": ("chịu được", "chịu mặn", "chịu hạn", "chịu úng", "chịu lạnh", "chịu phèn"),
-    "legal_ban": ("bị cấm", "rút khỏi danh mục", "không được phép", "loại khỏi danh mục"),
+    str(k): tuple(str(x) for x in v)
+    for k, v in (load_vi_normalization_lexicon().get("fidelity_polarity_groups") or {}).items()
+    if isinstance(v, list)
 }
 
 
