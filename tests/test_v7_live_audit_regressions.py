@@ -484,3 +484,686 @@ def test_empty_vector_transmission_does_not_override_non_primary_intent() -> Non
     assert "chưa ghi nhận thông tin môi giới truyền bệnh" not in resp.json()["answer"]
 
 
+def test_semantic_router_canonicalizes_casing_and_nfd_and_applies_r2() -> None:
+    import math
+    import unicodedata
+
+    from wikicrop_kg.graph.semantic_router import (
+        _canonicalize_for_router,
+        _compute_unit_mean,
+        _r2_project,
+    )
+
+    nfc_q = "So sánh chất lượng của các loại lúa"
+    nfd_q = unicodedata.normalize("NFD", nfc_q.upper())
+    assert _canonicalize_for_router(nfc_q) == _canonicalize_for_router(nfc_q.lower())
+    assert _canonicalize_for_router(nfc_q) == _canonicalize_for_router(nfd_q)
+
+    # Anisotropic cone: two nearly orthogonal signals sharing a huge common axis [10, 0, 0]
+    v_a = [10.0, 1.0, 0.0]
+    v_b = [10.0, 0.0, 1.0]
+    raw_cos = sum(x * y for x, y in zip(v_a, v_b, strict=True)) / (
+        math.sqrt(sum(x * x for x in v_a)) * math.sqrt(sum(y * y for y in v_b))
+    )
+    assert raw_cos > 0.98
+    mu_hat = _compute_unit_mean([v_a, v_b])
+    pa, pb = _r2_project(v_a, mu_hat), _r2_project(v_b, mu_hat)
+    r2_cos = sum(x * y for x, y in zip(pa, pb, strict=True))
+    assert r2_cos < 0.0
+
+
+def test_mention_only_renders_accented_vietnamese_relation_label() -> None:
+    stub_ent = {
+        "entity_key": "caytrong:vu_sua",
+        "label": "CayTrong",
+        "ten": "Vú sữa",
+        "cach_goi": [],
+        "exact_match": True,
+        "coverage_status": "mention_only",
+        "has_dedicated_page": False,
+        "fact_count": 0,
+        "degree": 1,
+    }
+    rel = {
+        "src_key": "nhomcay:cay_an_qua_nhiet_doi",
+        "dst_key": "caytrong:vu_sua",
+        "src_name": "Cây ăn quả nhiệt đới",
+        "dst_name": "Vú sữa",
+        "rel_type": "BAO_GOM",
+        "src_labels": ["NhomCay"],
+        "dst_labels": ["CayTrong"],
+    }
+
+    class _FakeEngine:
+        def answer(self, query: str, **_kw: Any) -> dict[str, Any]:
+            del query
+            return {
+                "mode_used": "hybrid",
+                "answer": "fallback",
+                "citations": [],
+                "communities_used": [],
+                "entities_used": ["Vú sữa"],
+                "refused": False,
+                "response_status": "answered",
+                "context": {
+                    "mode_used": "hybrid",
+                    "entities": [stub_ent],
+                    "facts": [],
+                    "relationships": [rel],
+                    "text_units": [],
+                    "communities": [],
+                },
+            }
+
+    class _FakeExplorer:
+        driver = None
+        database = "mock"
+
+        def health_and_stats(self) -> dict[str, Any]:
+            return {"neo4j_connected": True}
+
+        def find_query_entities(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
+            del query, limit
+            return [stub_ent]
+
+        def get_facts_for_entities(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_taxonomy_for_entities(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_entity_relationships(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return [rel]
+
+        def get_crop_varieties_overview(self, *_a: Any, **_kw: Any) -> None:
+            return None
+
+        def get_crop_varieties_by_traits(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_crop_groups_overview(self, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_taxon_member_crops(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_group_member_crops(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_global_graph_relationships(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_global_graph_excerpts(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_banned_material_facts(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_material_usage(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_material_active_ingredients(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_pest_transmission_info(self, *_a: Any, **_kw: Any) -> dict[str, Any]:
+            return {"vectors_of": {}, "transmitted_by": {}, "causes_of": {}}
+
+        def enrich_source_excerpts(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+    app = create_app(engine=_FakeEngine(), explorer=_FakeExplorer())
+    with TestClient(app) as client:
+        resp = client.post("/api/ask", json={"query": "cây vú sữa", "use_local_ai": False})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "mention_only"
+    assert "(bao gồm)" in body["answer"]
+    assert "(bao gom)" not in body["answer"]
+
+
+def test_single_entity_ego_subgraph_blocks_2hop_superhub_leakage(monkeypatch: Any) -> None:
+    cotton = {
+        "entity_key": "caytrong:bong",
+        "label": "CayTrong",
+        "ten": "Bông",
+        "cach_goi": ["bông vải"],
+        "exact_match": True,
+        "coverage_status": "full",
+        "has_dedicated_page": True,
+        "fact_count": 20,
+        "degree": 62,
+    }
+    mustard = {
+        "entity_key": "caytrong:cai_mu_tat_an_do",
+        "label": "CayTrong",
+        "ten": "Cải mù tạt Ấn Độ",
+        "cach_goi": [],
+        "exact_match": False,
+    }
+    rep = {"entity_key": "saubenh:rep", "label": "SauBenh", "ten": "rệp", "cach_goi": []}
+    soy = {"entity_key": "caytrong:dau_tuong", "label": "CayTrong", "ten": "Đậu tương", "cach_goi": []}
+    rels = [
+        {
+            "src_key": "caytrong:bong",
+            "dst_key": "saubenh:rep",
+            "src_name": "Bông",
+            "dst_name": "rệp",
+            "rel_type": "BI_HAI_BOI",
+            "src_labels": ["CayTrong"],
+            "dst_labels": ["SauBenh"],
+        },
+        {
+            "src_key": "caytrong:bong",
+            "dst_key": "caytrong:dau_tuong",
+            "src_name": "Bông",
+            "dst_name": "Đậu tương",
+            "rel_type": "XEN_CANH_VOI",
+            "src_labels": ["CayTrong"],
+            "dst_labels": ["CayTrong"],
+        },
+        {
+            "src_key": "caytrong:cai_mu_tat_an_do",
+            "dst_key": "saubenh:rep",
+            "src_name": "Cải mù tạt Ấn Độ",
+            "dst_name": "rệp",
+            "rel_type": "BI_HAI_BOI",
+            "src_labels": ["CayTrong"],
+            "dst_labels": ["SauBenh"],
+        },
+    ]
+
+    # Force false-positive cross_crop_rel to prove Layer 3 structural ego-scoping still holds!
+    monkeypatch.setattr(
+        "wikicrop_kg.web.app.classify_query_intents_semantic",
+        lambda *_a, **_kw: {"cross_crop_rel"},
+    )
+
+    class _FakeEngine:
+        def answer(self, query: str, **_kw: Any) -> dict[str, Any]:
+            del query
+            return {
+                "mode_used": "hybrid",
+                "answer": "Cây bông là cây lấy sợi.",
+                "citations": [],
+                "communities_used": [],
+                "entities_used": ["Bông"],
+                "refused": False,
+                "response_status": "answered",
+                "context": {
+                    "mode_used": "hybrid",
+                    "entities": [cotton, mustard, rep, soy],
+                    "facts": [
+                        {
+                            "fact_id": "f_b",
+                            "fact_type": "QuanSatTinhTrang",
+                            "subject_key": "caytrong:bong",
+                            "subject_name": "Bông",
+                            "trait_name": "Năng suất",
+                            "raw_value": "2 tấn/ha",
+                            "evidence": [{"unit_id": "u_b", "page_title": "Bông", "quote": "Bông đạt 2 tấn/ha."}],
+                        }
+                    ],
+                    "relationships": rels,
+                    "text_units": [{"unit_id": "u_b", "page_title": "Bông", "text": "Bông là cây lấy sợi."}],
+                    "communities": [],
+                },
+            }
+
+    class _FakeExplorer:
+        driver = None
+        database = "mock"
+
+        def health_and_stats(self) -> dict[str, Any]:
+            return {"neo4j_connected": True}
+
+        def find_query_entities(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return [cotton]
+
+        def get_facts_for_entities(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_taxonomy_for_entities(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_entity_relationships(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return rels
+
+        def get_crop_varieties_overview(self, *_a: Any, **_kw: Any) -> None:
+            return None
+
+        def get_crop_varieties_by_traits(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_crop_groups_overview(self, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_taxon_member_crops(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_group_member_crops(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_global_graph_relationships(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_global_graph_excerpts(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_banned_material_facts(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_material_usage(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_material_active_ingredients(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_pest_transmission_info(self, *_a: Any, **_kw: Any) -> dict[str, Any]:
+            return {"vectors_of": {}, "transmitted_by": {}, "causes_of": {}}
+
+        def enrich_source_excerpts(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+    app = create_app(engine=_FakeEngine(), explorer=_FakeExplorer())
+    with TestClient(app) as client:
+        resp = client.post("/api/ask", json={"query": "cây bông", "use_local_ai": False})
+    assert resp.status_code == 200
+    body = resp.json()
+    out_rels = body["relationships"]
+    assert out_rels
+    for r in out_rels:
+        assert "caytrong:bong" in {r["src_key"], r["dst_key"]}
+    out_keys = {e["entity_key"] for e in body["entities"]}
+    assert "caytrong:cai_mu_tat_an_do" not in out_keys
+
+
+def test_taxonomy_formatter_never_mixes_family_and_species_across_crops() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    res = format_web_answer(
+        "tên các loại cây trồng trong hệ thống",
+        "",
+        mode_used="hybrid",
+        entities=[],
+        facts=[],
+        relationships=[
+            {
+                "src_key": "caytrong:chuoi_hot",
+                "src_name": "Chuối hột",
+                "rel_type": "THUOC_PHAN_LOAI",
+                "dst_key": "phanloaisinhhoc:musa_balbisiana",
+                "dst_name": "Musa balbisiana",
+            },
+            {
+                "src_key": "caytrong:bac_ha",
+                "src_name": "Bạc hà",
+                "rel_type": "THUOC_PHAN_LOAI",
+                "dst_key": "phanloaisinhhoc:lamiaceae",
+                "dst_name": "Lamiaceae",
+            },
+        ],
+    )
+    joined = " ".join(res["summary_paragraphs"])
+    assert "Chuối hột thuộc họ Lamiaceae" not in joined
+
+
+def test_global_crop_catalog_routes_to_crop_groups_overview() -> None:
+    from wikicrop_kg.graph.global_analytics import classify_global_analytical_intent
+    from wikicrop_kg.graph.semantic_router import clear_proto_cache, register_default_embed_fn
+
+    def _catalog_embed(text: str) -> list[float]:
+        # Deterministic dense stub mapping catalog queries to broad_overview (orthogonal to variety_list/pest_damage)
+        t = text.casefold()
+        if any(k in t for k in ("tên các loại cây trồng", "có những cây trồng", "liệt kê các loại cây trồng", "tổng quan các nhóm cây", "thống kê chung")):
+            return [1.0, 0.0, 0.0]
+        if any(k in t for k in ("đạo ôn", "sâu bệnh", "nấm bệnh")):
+            return [0.0, 1.0, 0.0]
+        return [0.0, 0.0, 1.0]
+
+    register_default_embed_fn(_catalog_embed)
+    clear_proto_cache()
+    try:
+        for q in (
+            "tên các loại cây trồng trong hệ thống",
+            "hệ thống có những cây trồng nào",
+            "liệt kê các loại cây trồng trong hệ thống",
+        ):
+            assert classify_global_analytical_intent(q).kind == "crop_groups_overview"
+    finally:
+        register_default_embed_fn(None)
+        clear_proto_cache()
+
+
+def test_build_plant_profile_text_supports_nested_taxonomy_rows() -> None:
+    from wikicrop_kg.local_ai.premise_verifier import build_plant_profile_text
+
+    ents = [{"entity_key": "caytrong:xoai", "label": "CayTrong", "ten": "Xoài"}]
+    tax_rows = [
+        {
+            "entity_key": "caytrong:xoai",
+            "subject_name": "Xoài",
+            "crop_name": "Xoài",
+            "taxa": [
+                {"hop": 0, "rank": "ho", "ten": "Anacardiaceae"},
+                {"hop": 0, "rank": "chi", "ten": "Mangifera"},
+                {"hop": 0, "rank": "loai", "ten": "Mangifera indica"},
+                {"hop": 0, "rank": "bo", "ten": "Sapindales"},
+                {"hop": 0, "rank": "gioi", "ten": "Plantae"},
+            ],
+            "crop_groups": ["Cây ăn quả nhiệt đới"],
+        }
+    ]
+    profile = build_plant_profile_text(ents, taxonomy_rows=tax_rows)
+    assert "Hồ sơ tối giản" not in profile
+    assert "nhóm: Cây ăn quả nhiệt đới" in profile
+    assert "họ: Anacardiaceae" in profile
+    assert "chi: Mangifera" in profile
+    assert "loai: Mangifera indica" in profile
+    assert "Plantae" not in profile
+
+
+def test_neo4j_explorer_taxonomy_depth_at_least_8() -> None:
+    from pathlib import Path
+
+    src = Path("src/wikicrop_kg/web/neo4j_explorer.py").read_text(encoding="utf-8")
+    assert "[:BAO_GOM*0..4]" not in src
+    assert "[:BAO_GOM*0..8]" in src
+    gq = Path("src/wikicrop_kg/graph/graphrag_query.py").read_text(encoding="utf-8")
+    assert "[:BAO_GOM*0..4]" not in gq
+    assert "[:BAO_GOM*0..8]" in gq
+
+
+def test_answer_synced_without_raw_stt_pipe_table_dump() -> None:
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.web.app import create_app
+
+    crop_ent = {
+        "entity_key": "caytrong:lua",
+        "label": "CayTrong",
+        "ten": "Lúa",
+        "exact_match": True,
+        "coverage_status": "full",
+        "has_dedicated_page": True,
+        "fact_count": 10,
+    }
+
+    class _FakeEngine:
+        def answer(self, query: str, **_kw: Any) -> dict[str, Any]:
+            del query
+            return {
+                "mode_used": "hybrid",
+                "answer": "STT: 33 | Tên giống lúa: Lúa OM29 | Năng suất: 6,5 đến 9 tấn/ha",
+                "citations": [],
+                "communities_used": [],
+                "entities_used": ["Lúa"],
+                "refused": False,
+                "response_status": "answered",
+                "context": {
+                    "mode_used": "hybrid",
+                    "entities": [crop_ent],
+                    "facts": [],
+                    "relationships": [],
+                    "text_units": [],
+                    "communities": [],
+                },
+            }
+
+    class _FakeExplorer:
+        driver = None
+        database = "mock"
+
+        def health_and_stats(self) -> dict[str, Any]:
+            return {"neo4j_connected": True}
+
+        def find_query_entities(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
+            del query, limit
+            return [crop_ent]
+
+        def get_facts_for_entities(self, keys: list[str], limit: int = 40) -> list[dict[str, Any]]:
+            del keys, limit
+            return []
+
+        def get_taxonomy_for_entities(self, keys: list[str]) -> list[dict[str, Any]]:
+            del keys
+            return []
+
+        def get_entity_relationships(self, keys: list[str], **_kw: Any) -> list[dict[str, Any]]:
+            del keys
+            return []
+
+        def get_crop_varieties_overview(self, key: str) -> None:
+            del key
+
+        def get_crop_varieties_by_traits(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return [
+                {
+                    "entity_key": "giongcay:lua_st25",
+                    "subject_name": "Lúa ST25",
+                    "trait_family": "pham_chat_cam_quan",
+                    "trait_name": "Chất lượng cơm",
+                    "raw_value": "dẻo thơm ngon",
+                },
+                {
+                    "entity_key": "giongcay:lua_om5451",
+                    "subject_name": "Lúa OM5451",
+                    "trait_family": "pham_chat_cam_quan",
+                    "trait_name": "Chất lượng cơm",
+                    "raw_value": "mềm dẻo",
+                },
+            ]
+
+        def get_crop_groups_overview(self, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_taxon_member_crops(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_group_member_crops(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_global_graph_relationships(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_global_graph_excerpts(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_banned_material_facts(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_material_usage(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_material_active_ingredients(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_pest_transmission_info(self, *_a: Any, **_kw: Any) -> dict[str, Any]:
+            return {"vectors_of": {}, "transmitted_by": {}, "causes": {}}
+
+        def enrich_source_excerpts(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+    app = create_app(engine=_FakeEngine(), explorer=_FakeExplorer())
+    with TestClient(app) as client:
+        resp = client.post("/api/ask", json={"query": "so sánh chất lượng các giống lúa", "use_local_ai": False})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "STT:" not in body["answer"]
+    assert " | " not in body["answer"]
+    assert body["summary_paragraphs"]
+    assert body["answer"] == " ".join(body["summary_paragraphs"])
+
+
+def test_kg_index_step5_hierarchy_and_active_invariants() -> None:
+    import json
+    from pathlib import Path
+
+    idx = Path("data/graphrag_index_v60")
+    if not (idx / "entities.jsonl").is_file():
+        return
+    ents = {
+        e["entity_key"]: e
+        for e in (json.loads(ln) for ln in (idx / "entities.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip())
+    }
+    rels = [json.loads(ln) for ln in (idx / "relationships.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+
+    def _lbl(k: str) -> str:
+        e = ents.get(k) or {}
+        return str(e.get("sub_label") or e.get("label") or "")
+
+    assert not [
+        r for r in rels
+        if r.get("rel_type") == "BAO_GOM"
+        and _lbl(str(r.get("src_key") or "")) == "NhomCay"
+        and _lbl(str(r.get("dst_key") or "")) in {"GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc"}
+    ]
+    assert not [
+        r for r in rels
+        if r.get("rel_type") == "CHUA_HOAT_CHAT"
+        and r.get("src_key") == "hoatchatduongchat:benomyl"
+        and r.get("dst_key") in {"hoatchatduongchat:carbendazim", "hoatchatduongchat:carbendazym"}
+    ]
+    assert not [
+        r for r in rels
+        if r.get("rel_type") == "CUNG_CAP_DUONG_CHAT"
+        and r.get("src_key") == "hoatchatduongchat:kali"
+        and r.get("dst_key") == "hoatchatduongchat:kali_k2o"
+    ]
+    nhom_dst = {
+        str(r.get("dst_key") or "")
+        for r in rels
+        if r.get("rel_type") == "BAO_GOM" and _lbl(str(r.get("src_key") or "")) == "NhomCay"
+    }
+    missing_full = [
+        k for k, e in ents.items()
+        if _lbl(k) == "CayTrong" and e.get("coverage_status") == "full" and k not in nhom_dst
+    ]
+    assert missing_full == []
+
+
+def test_tier2_tier3_6tier_audit_invariants() -> None:
+    import json
+    from collections import defaultdict
+    from pathlib import Path
+
+    idx = Path("data/graphrag_index_v60")
+    if not (idx / "entities.jsonl").is_file():
+        return
+    ents = {
+        e["entity_key"]: e
+        for e in (json.loads(ln) for ln in (idx / "entities.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip())
+    }
+    rels = [json.loads(ln) for ln in (idx / "relationships.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+
+    def _lbl(k: str) -> str:
+        e = ents.get(k) or {}
+        return str(e.get("sub_label") or e.get("label") or "")
+
+    # 1. Zero disallowed CayTrong -> CayTrong BAO_GOM edges
+    assert not [
+        r for r in rels
+        if r.get("rel_type") == "BAO_GOM"
+        and _lbl(str(r.get("src_key") or "")) == "CayTrong"
+        and _lbl(str(r.get("dst_key") or "")) == "CayTrong"
+    ]
+
+    # 2. PhanLoaiSinhHoc tree: no orphan non-gioi, no multi-parent
+    tax_parents: dict[str, list[str]] = defaultdict(list)
+    for r in rels:
+        if r.get("rel_type") == "BAO_GOM" and _lbl(r["src_key"]) == "PhanLoaiSinhHoc" and _lbl(r["dst_key"]) == "PhanLoaiSinhHoc":
+            tax_parents[r["dst_key"]].append(r["src_key"])
+    for k, e in ents.items():
+        if _lbl(k) == "PhanLoaiSinhHoc" and e.get("rank") != "gioi":
+            assert len(tax_parents[k]) == 1, f"{k} parents={tax_parents[k]}"
+
+    # 3. All 13 NhomCay populated (including nhomcay:rau_mau)
+    group_kids: dict[str, int] = defaultdict(int)
+    for r in rels:
+        if r.get("rel_type") == "BAO_GOM" and _lbl(r["src_key"]) == "NhomCay" and _lbl(r["dst_key"]) == "CayTrong":
+            group_kids[r["src_key"]] += 1
+    assert len([k for k in ents if _lbl(k) == "NhomCay"]) == 13
+    assert group_kids["nhomcay:rau_mau"] >= 10
+
+    # 4. Ghost merges & Corchorus capsularis split
+    for ghost in (
+        "giongcay:sau_rieng_sua_hat_lep_chin_hoa",
+        "giongcay:hoa_huong_duong_khong_lo",
+        "giongcay:hoa_huong_duong_voi_ma_mut_nga",
+        "giongcay:mu_tat_nau",
+        "giongcay:chuoi_ngu",
+        "giongcay:day_qua_tron",
+    ):
+        assert ghost not in ents
+    assert "caytrong:day_qua_tron" in ents
+    assert int(ents["caytrong:day_qua_tron"].get("fact_count") or 0) >= 10
+    assert any(
+        r["rel_type"] == "THUOC_PHAN_LOAI"
+        and r["src_key"] == "caytrong:day_qua_tron"
+        and r["dst_key"] == "phanloaisinhhoc:corchorus_capsularis"
+        for r in rels
+    )
+
+    # 5. Zero orphan PhanNhomGiong and 100% PCR grounding on relationships
+    sg_parents = {
+        r["dst_key"]
+        for r in rels
+        if r["rel_type"] == "BAO_GOM" and _lbl(r["src_key"]) in {"CayTrong", "PhanNhomGiong"} and _lbl(r["dst_key"]) == "PhanNhomGiong"
+    }
+    orphan_sg = [k for k in ents if _lbl(k) == "PhanNhomGiong" and k not in sg_parents]
+    assert orphan_sg == []
+    ungrounded = [r for r in rels if not str(r.get("unit_id") or "").strip() or not str(r.get("quote") or "").strip()]
+    assert ungrounded == []
+
+
+def test_bvtv_3tier_registry_and_sft_plant_profile() -> None:
+    from collections import Counter
+
+    from wikicrop_kg.local_ai.premise_verifier import build_plant_profile_text
+    from wikicrop_kg.verify.pesticide_safety_gate import (
+        assess_pesticide_regulatory_status,
+        format_banned_bvtv_warning,
+        format_bvtv_legality_lead,
+        load_bvtv_registry,
+    )
+
+    reg = load_bvtv_registry()
+    tc = Counter(g.get("legal_tier") for g in (reg.get("banned_or_withdrawn") or []))
+    assert tc["prohibited_annex2"] == 31
+    assert tc["transitional_phase_out"] == 2
+    assert tc["withdrawn_not_permitted"] == 16
+
+    cap = assess_pesticide_regulatory_status({"fact_type": "HuongDanDacTri", "materials": ["Captan"]})
+    assert cap["regulatory_status"] == "banned_or_withdrawn_vn"
+    assert cap["legal_tier"] == "prohibited_annex2"
+    assert "Phụ lục II" in format_banned_bvtv_warning(cap)
+    assert "Phụ lục II" in format_bvtv_legality_lead(["Captan"], asks_if_banned=False)
+
+    cb = assess_pesticide_regulatory_status({"fact_type": "HuongDanDacTri", "materials": ["Carbosulfan"]})
+    assert cb["legal_tier"] == "transitional_phase_out"
+    assert cb["phase_out_deadlines"].get("Carbosulfan") == "2028-02-10"
+    assert "2028-02-10" in format_banned_bvtv_warning(cb)
+    assert "lộ trình loại bỏ" in format_bvtv_legality_lead(["Carbosulfan"], asks_if_banned=True)
+    assert "2028-02-10" in format_bvtv_legality_lead(["Carbosulfan"], asks_if_banned=True)
+    assert "đã bị cấm hoặc rút" not in format_bvtv_legality_lead(["Carbosulfan"], asks_if_banned=True)
+
+    # Zero false positives on soil/nutrient facts mentioning heavy metals in isolation
+    soil_fact = {"fact_type": "QuanSatTinhTrang", "raw_value": "chứa selen và chì tự nhiên thấp", "materials": []}
+    assert assess_pesticide_regulatory_status(soil_fact)["regulatory_status"] == "standard"
+
+    # SFT-aligned single-line plant profile header
+    prof = build_plant_profile_text(
+        [{"entity_key": "caytrong:dua", "label": "CayTrong", "ten": "Dừa"}],
+        taxonomy_rows=[
+            {
+                "subject_name": "Dừa",
+                "crop_groups": ["Cây ăn quả nhiệt đới"],
+                "taxa": [{"rank": "ho", "ten": "Arecaceae", "hop": 0}, {"rank": "loai", "ten": "Cocos nucifera", "hop": 0}],
+            }
+        ],
+    )
+    first_line = prof.splitlines()[0]
+    assert first_line == "Dừa (CayTrong); họ: Arecaceae; nhóm: Cây ăn quả nhiệt đới"
+
+
+
+

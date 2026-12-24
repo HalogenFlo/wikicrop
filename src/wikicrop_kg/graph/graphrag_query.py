@@ -2914,7 +2914,7 @@ class WikiCropGraphRAG:
                     if has_tax or tax_flags_neo["is_tax"]:
                         tax_rels = sess.run(
                             """
-                            MATCH (c:CayTrong|GiongCay)<-[:BAO_GOM*0..3]-(root:CayTrong|GiongCay)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
+                            MATCH (c:CayTrong|GiongCay)<-[:BAO_GOM*0..3]-(root:CayTrong|GiongCay)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..8]-(t:PhanLoaiSinhHoc)
                             WHERE NOT coalesce(t.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                               AND (
                                 ($use_keys AND (t.taxon_key IN $entity_keys OR leaf.taxon_key IN $entity_keys OR coalesce(root.crop_key, root.variety_key) IN $entity_keys OR coalesce(c.crop_key, c.variety_key) IN $entity_keys))
@@ -3006,11 +3006,27 @@ class WikiCropGraphRAG:
                               AND b.ten IS NOT NULL
                               AND NOT coalesce(b.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                               AND coalesce(r.source_quarantined, false) = false
+                              // Block generic high-degree hub bridging (matches local index invariant, Cypher 5 COUNT {})
+                              AND (
+                                $multi_focus
+                                OR NOT any(hl IN labels(b) WHERE hl IN ['SauBenh', 'DiaDanh', 'DieuKienMoiTruong', 'SanPhamVatTu', 'TinhTrang', 'GiaiDoanSinhTruong', 'CongDungSanPham', 'BoPhanCay', 'TrieuChung', 'CayTrong'])
+                              )
+                              AND (b:PhanLoaiSinhHoc OR COUNT { (b)--() } <= 35)
                             WITH b, r, a
                             MATCH (b)-[r2:BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI|THICH_NGHI_TAI|PHAT_SINH_TAI|NHAY_CAM_VOI|CO_NGUON_GOC_TU|CUNG_CAP_DUONG_CHAT|CO_GIAI_DOAN|CO_BO_PHAN|O_GIAI_DOAN|CO_TRIEU_CHUNG|DOI_CHUNG_VOI|XEN_CANH_VOI|LAM_GOC_GHEP_CHO|HO_TRO_CHAN_GIO|KE_NHIEM|TRUYEN_BOI]-(c:ThucTheCayTrong|KhaiNiemMien)
                             WHERE c <> a AND c.ten IS NOT NULL AND NOT coalesce(c.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                               AND coalesce(r2.source_quarantined, false) = false
                               AND ($wants_pedigree OR NOT (type(r) = 'BAO_GOM' AND 'GiongCay' IN labels(b) AND type(r2) = 'CO_NGUON_GOC_TU'))
+                              AND (
+                                $multi_focus
+                                OR NOT (type(r) = 'BAO_GOM' AND 'CayTrong' IN labels(b) AND 'GiongCay' IN labels(c))
+                              )
+                              AND (
+                                NOT $multi_focus
+                                OR ($use_keys AND coalesce(c.crop_key, c.variety_key, c.concept_key, c.key, c.taxon_key) IN $entity_keys)
+                                OR (NOT $use_keys AND c.ten IN $names)
+                                OR COUNT { (b)--() } <= 20
+                              )
                             RETURN labels(startNode(r2)) AS src_labels,
                                    coalesce(startNode(r2).crop_key, startNode(r2).variety_key, startNode(r2).concept_key, startNode(r2).key, startNode(r2).taxon_key) AS src_key,
                                    startNode(r2).ten AS src_name,
@@ -3025,6 +3041,7 @@ class WikiCropGraphRAG:
                             names=entity_names,
                             use_keys=use_keys,
                             wants_pedigree=wants_pedigree_neo,
+                            multi_focus=len(non_parent_focus_neo) >= 2,
                         ).data()
                         bridge_boost = 2.0 if explicit_bridge_intent_neo else 0.6
                         for br in bridge_rows:
@@ -3881,18 +3898,22 @@ class WikiCropGraphRAG:
             target_key = str(target_ent.get("entity_key") or "")
             target_name = str(target_ent.get("ten") or target_key or "thực thể này").strip()
             if has_direct_rel:
+                from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
+
+                rel_vi_map = load_vi_normalization_lexicon().get("relation_labels_vi") or {}
                 rel_parts: list[str] = []
                 seen_rp: set[str] = set()
                 for r_mo in retrieved.get("relationships") or []:
                     if r_mo.get("inferred_page_context") or r_mo.get("source_quarantined"):
                         continue
                     rt_mo = str(r_mo.get("rel_type") or "")
+                    rt_label_vi = str(rel_vi_map.get(rt_mo) or "").strip() or rt_mo.lower().replace("_", " ")
                     if str(r_mo.get("src_key") or "") == target_key:
                         other_nm = str(r_mo.get("dst_name") or "").strip()
-                        phrase = f"thuộc nhóm {other_nm}" if rt_mo == "THUOC_NHOM" else f"{rt_mo.lower().replace('_', ' ')} {other_nm}"
+                        phrase = f"thuộc nhóm {other_nm}" if rt_mo == "THUOC_NHOM" else f"{rt_label_vi} {other_nm}"
                     elif str(r_mo.get("dst_key") or "") == target_key:
                         other_nm = str(r_mo.get("src_name") or "").strip()
-                        phrase = f"liên kết từ {other_nm} ({rt_mo.lower().replace('_', ' ')})"
+                        phrase = f"liên kết từ {other_nm} ({rt_label_vi})"
                     else:
                         continue
                     if other_nm and phrase not in seen_rp:

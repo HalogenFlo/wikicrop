@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.graph.semantic_router import (
+    _score_groups,
     classify_query_intents_semantic,
     detect_query_aspects_semantic,
 )
@@ -346,6 +347,24 @@ def classify_global_analytical_intent(query: str) -> GlobalAnalyticalIntent:
         elif "chiều cao" in qn:
             metric = "chieu_cao_cay"
         return GlobalAnalyticalIntent(kind="quantitative_extrema", metric_focus=metric)
+
+    # 7) Định tuyến ngữ nghĩa cho câu hỏi liệt kê / tổng quan toàn bộ cây trồng trong hệ thống (không whitelist)
+    if (
+        "broad_overview" in sem_intents
+        and not specific_hint
+        and not has_explicit_pest
+        and not has_explicit_mat
+        and not has_explicit_tax
+        and not has_explicit_author
+        and not _CROP_VARIETY_RANK_RE.search(qn)
+        and not _QUANT_EXTREMA_RE.search(qn)
+        and "global_multi_page" not in sem_intents
+    ):
+        intent_scores, _used_d = _score_groups(raw, "query_intents", top_k=2, use_r2=True)
+        sc_broad = float(intent_scores.get("broad_overview", 0.0))
+        sc_max = max((float(v) for v in intent_scores.values()), default=0.0)
+        if intent_scores and sc_broad >= sc_max - 0.05:
+            return GlobalAnalyticalIntent(kind="crop_groups_overview")
 
     return GlobalAnalyticalIntent(kind="thematic_community", target_entity_hint=specific_hint)
 

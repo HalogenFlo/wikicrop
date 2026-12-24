@@ -86,6 +86,8 @@ def annotate_banned_bvtv_v60(facts: list[dict[str, Any]]) -> list[dict[str, Any]
             continue
         status = assess_pesticide_regulatory_status(fact)
         fact["regulatory_status"] = status.get("regulatory_status") or "standard"
+        fact["legal_tier"] = status.get("legal_tier") or "allowed_or_unflagged"
+        fact["phase_out_deadlines"] = dict(status.get("phase_out_deadlines") or {})
         fact["banned_materials"] = list(status.get("banned_materials") or [])
     return facts
 

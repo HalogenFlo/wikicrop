@@ -2498,7 +2498,7 @@ def _build_direct_graph_answers(
         and (not scope["variety_surfaces"] or not has_concrete_var_ent)
         and not wants_pest_treatment
         and not wants_taxonomy
-        and not wants_cross_rel
+        and (not wants_cross_rel or "quality_trait" in sem_aspects or "comparison" in sem_intents)
     ):
         rec_sents, rec_specs = _build_variety_recommendation_answer(
             variety_trait_facts,
@@ -2641,7 +2641,7 @@ def _build_direct_graph_answers(
                 })
 
     # 2) Phân loại sinh học (Họ / Chi / Loài / Bộ / Nhóm cây) — hỗ trợ cả 1 và nhiều đối tượng
-    if wants_taxonomy:
+    if wants_taxonomy and has_plant_focus:
         multi_ts = target_subjects if (target_subjects and len(target_subjects) >= 2) else None
         asks_same_family = any(k in qn for k in ("cùng họ", "cùng chi", "cùng bộ", "cùng loài"))
         if multi_ts:
@@ -2765,17 +2765,26 @@ def _build_direct_graph_answers(
                     val = str(tk.get("ten") or "").strip()
                     if rk and val and rk not in rank_map:
                         rank_map[rk] = val
-            # Fallback từ edges THUOC_PHAN_LOAI trong relationships (lọc đúng đối tượng chính)
+            # Fallback từ edges THUOC_PHAN_LOAI trong relationships (khóa chặt 1 đối tượng, không trộn họ cây B vào loài cây A)
             if not rank_map:
+                locked_tax_src_key = ""
+                locked_tax_src_norm = ""
                 for r in relationships:
                     if str(r.get("rel_type") or "") != "THUOC_PHAN_LOAI":
                         continue
                     dk = str(r.get("dst_key") or "")
                     dn = str(r.get("dst_name") or "").strip()
                     sn = str(r.get("src_name") or "").strip()
-                    if _is_plantae_key(dk) or not dn:
+                    sk = str(r.get("src_key") or "").strip()
+                    if _is_plantae_key(dk) or not dn or not sn:
                         continue
-                    if not _is_subject_in_scope(sn, scope, subj_key=str(r.get("src_key") or ""), relationships=relationships):
+                    if not _is_subject_in_scope(sn, scope, subj_key=sk, relationships=relationships):
+                        continue
+                    sn_n = norm_vi_key(sn)
+                    if not locked_tax_src_key and not locked_tax_src_norm:
+                        locked_tax_src_key = sk
+                        locked_tax_src_norm = sn_n
+                    elif (locked_tax_src_key and sk and sk != locked_tax_src_key) or (locked_tax_src_norm and sn_n != locked_tax_src_norm):
                         continue
                     parts_dk = dk.split(":", 2)
                     rk = norm_vi_key(parts_dk[1]) if len(parts_dk) >= 3 else infer_taxon_rank(dn)
@@ -2834,7 +2843,7 @@ def _build_direct_graph_answers(
                     )
 
     # 2b) Điều kiện đất & môi trường sinh thái từ cạnh đồ thị (THICH_HOP_VOI / CHIU_DUOC / NHAY_CAM_VOI)
-    if wants_soil_env:
+    if wants_soil_env and has_plant_focus:
         multi_ts_env = target_subjects if (target_subjects and len(target_subjects) >= 2) else None
         if multi_ts_env:
             for ts_e in multi_ts_env:
@@ -2881,10 +2890,16 @@ def _build_direct_graph_answers(
                 r for r in cand_env_rels
                 if not c_surfs_e or norm_vi_key(str(r.get("src_name") or "")) in c_surfs_e or not v_surfs_e
             ]
+            locked_env_norm = ""
             for r in picked_env_rels:
                 rt = str(r.get("rel_type") or "")
                 dn = str(r.get("dst_name") or "").strip()
                 sn = str(r.get("src_name") or "").strip()
+                sn_n = norm_vi_key(sn)
+                if not locked_env_norm and sn_n:
+                    locked_env_norm = sn_n
+                elif locked_env_norm and sn_n != locked_env_norm:
+                    continue
                 if not env_subj:
                     env_subj = sn
                 if dn and dn not in env_by_rel[rt]:
@@ -2909,7 +2924,7 @@ def _build_direct_graph_answers(
                 lead_specs.append({"subject": env_subj, "label": "Điều kiện đất & môi trường", "value": " — ".join(env_spec_parts)})
 
     # 3) Tác giả chọn tạo / Xuất xứ / Nguồn gốc — tách riêng theo từng đối tượng
-    if wants_origin:
+    if wants_origin and has_plant_focus:
         multi_ts_orig = target_subjects if (target_subjects and len(target_subjects) >= 2) else None
         if multi_ts_orig:
             for ts_o in multi_ts_orig:

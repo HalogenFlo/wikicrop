@@ -120,8 +120,13 @@ for _grp in _REG.get("banned_or_withdrawn") or []:
         continue
     _active = str(_grp.get("active_ingredient") or "").strip()
     _status = str(_grp.get("status") or "banned_or_withdrawn_vn")
+    _legal_tier = str(_grp.get("legal_tier") or "withdrawn_not_permitted")
+    _annex_ref = str(_grp.get("annex_ref") or "")
+    _phase_out_deadline = str(_grp.get("phase_out_deadline") or "")
+    _phase_out_prod_deadline = str(_grp.get("phase_out_production_deadline") or "")
     _circ = str(_grp.get("circular_id") or _DEFAULT_CIRCULAR)
     _eff = str(_grp.get("effective_date") or _DEFAULT_EFFECTIVE_DATE)
+    _skip_fuzzy = bool(_grp.get("skip_fuzzy_match", False))
     for _ent in _grp.get("entries") or []:
         if not isinstance(_ent, dict):
             continue
@@ -134,6 +139,10 @@ for _grp in _REG.get("banned_or_withdrawn") or []:
             "active_ingredient": _active or _el,
             "display_label": _el,
             "status": _status,
+            "legal_tier": _legal_tier,
+            "annex_ref": _annex_ref,
+            "phase_out_deadline": _phase_out_deadline,
+            "phase_out_production_deadline": _phase_out_prod_deadline,
             "circular_id": _circ,
             "effective_date": _eff,
         }
@@ -141,7 +150,8 @@ for _grp in _REG.get("banned_or_withdrawn") or []:
         _BANNED_META_BY_LABEL.setdefault(_el, _meta)
     _canon_tok = _active.lower().strip()
     if (
-        len(_canon_tok) >= _FUZZY_MIN_LEN
+        not _skip_fuzzy
+        and len(_canon_tok) >= _FUZZY_MIN_LEN
         and re.fullmatch(r"[a-z-]+", _canon_tok)
         and all(tk != _canon_tok for tk, _ in _FUZZY_BANNED_TARGETS)
     ):
@@ -471,28 +481,121 @@ def assess_pesticide_regulatory_status(fact: dict[str, Any]) -> dict[str, Any]:
         pos_banned = set(detect_banned_bvtv_materials(mats))
         avoid_only_banned = set(detect_banned_bvtv_materials(avoid_mats)) - pos_banned
         banned = [b for b in banned if b not in avoid_only_banned]
+    _tier_rank = {"prohibited_annex2": 3, "transitional_phase_out": 2, "withdrawn_not_permitted": 1}
+    top_tier = ""
+    deadlines: dict[str, str] = {}
+    for bname in banned:
+        meta = _BANNED_META_BY_LABEL.get(bname) or get_banned_bvtv_metadata(bname) or {}
+        lt = str(meta.get("legal_tier") or "withdrawn_not_permitted")
+        if _tier_rank.get(lt, 0) > _tier_rank.get(top_tier, 0):
+            top_tier = lt
+        dl = str(meta.get("phase_out_deadline") or "").strip()
+        if dl:
+            deadlines[bname] = dl
     return {
         "regulatory_status": "banned_or_withdrawn_vn" if banned else "standard",
+        "legal_tier": top_tier if banned else "allowed_or_unflagged",
+        "phase_out_deadlines": deadlines,
         "banned_materials": banned,
         "source_quarantined": bool(fact.get("source_quarantined", False)),
     }
 
 
+def format_bvtv_legality_lead(
+    banned_materials: list[str],
+    *,
+    asks_if_banned: bool,
+) -> str:
+    """Trả về câu kết luận pháp lý nhất quán theo 3 trạng thái Thông tư 75/2025/TT-BNNMT."""
+    names = [str(x).strip() for x in (banned_materials or []) if str(x).strip()]
+    if not names:
+        return ""
+    _tier_rank = {"prohibited_annex2": 3, "transitional_phase_out": 2, "withdrawn_not_permitted": 1}
+    top_tier = ""
+    deadlines: dict[str, str] = {}
+    for nm in names:
+        meta = _BANNED_META_BY_LABEL.get(nm) or get_banned_bvtv_metadata(nm) or {}
+        lt = str(meta.get("legal_tier") or "withdrawn_not_permitted")
+        if _tier_rank.get(lt, 0) > _tier_rank.get(top_tier, 0):
+            top_tier = lt
+        dl = str(meta.get("phase_out_deadline") or "").strip()
+        if dl and nm not in deadlines:
+            deadlines[nm] = dl
+    mat_label = ", ".join(names)
+    if top_tier == "prohibited_annex2":
+        if asks_if_banned:
+            return (
+                f"Có — {mat_label} thuộc Danh mục thuốc BVTV cấm sử dụng tại Việt Nam "
+                f"(Phụ lục II, Thông tư {_DEFAULT_CIRCULAR})."
+            )
+        return (
+            f"Không — {mat_label} không được phép sử dụng tại Việt Nam "
+            f"(cấm tuyệt đối theo Phụ lục II, Thông tư {_DEFAULT_CIRCULAR})."
+        )
+    if top_tier == "transitional_phase_out":
+        dl_txt = ", ".join(f"{k} đến {v}" for k, v in deadlines.items())
+        dl_clause = f" (hạn buôn bán, sử dụng: {dl_txt})" if dl_txt else ""
+        if asks_if_banned:
+            return (
+                f"Đang trong lộ trình loại bỏ — {mat_label} chịu quy định chuyển tiếp "
+                f"theo Điều 2 Thông tư {_DEFAULT_CIRCULAR}{dl_clause}."
+            )
+        return (
+            f"Hạn chế — {mat_label} đang trong lộ trình loại bỏ "
+            f"theo Điều 2 Thông tư {_DEFAULT_CIRCULAR}{dl_clause}."
+        )
+    if asks_if_banned:
+        return (
+            f"Có — {mat_label} đã bị cấm hoặc rút khỏi Danh mục thuốc BVTV "
+            "được phép sử dụng tại Việt Nam."
+        )
+    return (
+        f"Không — {mat_label} không được phép sử dụng tại Việt Nam vì đã bị cấm "
+        "hoặc rút khỏi danh mục thuốc BVTV được phép lưu hành."
+    )
+
+
 def format_banned_bvtv_warning(fact: dict[str, Any]) -> str:
-    """Trả về chuỗi cảnh báo pháp lý BVTV cấm tại VN (không chèn thêm con số ngoài ngữ cảnh)."""
+    """Trả về chuỗi cảnh báo pháp lý BVTV cấm/chuyển tiếp/rút đăng ký tại VN (Thông tư 75/2025/TT-BNNMT)."""
     if not isinstance(fact, dict):
         return ""
     status = str(fact.get("regulatory_status") or "")
     names = [str(x).strip() for x in (fact.get("banned_materials") or []) if str(x).strip()]
+    legal_tier = str(fact.get("legal_tier") or "")
+    deadlines: dict[str, str] = dict(fact.get("phase_out_deadlines") or {}) if isinstance(fact.get("phase_out_deadlines"), dict) else {}
     if status != "banned_or_withdrawn_vn" and not names:
         if fact.get("fact_type") in {"HuongDanDacTri", "BuocCanhTac"} or fact.get("materials") or fact.get("target_pests"):
             reg = assess_pesticide_regulatory_status(fact)
             if reg["regulatory_status"] != "banned_or_withdrawn_vn":
                 return ""
             names = reg["banned_materials"]
+            legal_tier = str(reg.get("legal_tier") or "")
+            deadlines = dict(reg.get("phase_out_deadlines") or {})
         else:
             return ""
+    if not legal_tier and names:
+        _tier_rank = {"prohibited_annex2": 3, "transitional_phase_out": 2, "withdrawn_not_permitted": 1}
+        for nm in names:
+            meta = _BANNED_META_BY_LABEL.get(nm) or get_banned_bvtv_metadata(nm) or {}
+            lt = str(meta.get("legal_tier") or "withdrawn_not_permitted")
+            if _tier_rank.get(lt, 0) > _tier_rank.get(legal_tier, 0):
+                legal_tier = lt
+            dl = str(meta.get("phase_out_deadline") or "").strip()
+            if dl and nm not in deadlines:
+                deadlines[nm] = dl
     mat_label = ", ".join(names) if names else "hoạt chất/thuốc BVTV nêu trên"
+    if legal_tier == "prohibited_annex2":
+        return (
+            f"[Cảnh báo pháp lý: {mat_label} thuộc Danh mục thuốc BVTV cấm sử dụng tại Việt Nam "
+            f"(Phụ lục II, Thông tư {_DEFAULT_CIRCULAR}) — chỉ mang tính tham khảo tư liệu]"
+        )
+    if legal_tier == "transitional_phase_out":
+        dl_txt = ", ".join(f"{k} đến {v}" for k, v in deadlines.items())
+        suffix = f" (hạn buôn bán/sử dụng: {dl_txt})" if dl_txt else ""
+        return (
+            f"[Cảnh báo pháp lý: {mat_label} đang trong lộ trình loại bỏ theo Điều 2 Thông tư {_DEFAULT_CIRCULAR}"
+            f"{suffix} — hạn chế và chỉ tham khảo tư liệu]"
+        )
     return (
         f"[Cảnh báo pháp lý: {mat_label} là thuốc BVTV đã bị cấm hoặc rút khỏi danh mục "
         "được phép sử dụng tại Việt Nam — chỉ mang tính tham khảo tư liệu]"

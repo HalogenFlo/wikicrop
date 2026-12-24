@@ -2045,6 +2045,10 @@ def _apply_hygiene_v67(
             or (rt == "THUOC_PHAN_LOAI" and sk == "giongcay:man_tam_hoa" and dk == "phanloaisinhhoc:syzygium")
             or (rt == "BAO_GOM" and sk == "phanloaisinhhoc:rhamphospermum" and dk == "phanloaisinhhoc:brassica_juncea")
             or (rt == "CHUA_HOAT_CHAT" and sk.startswith("sanphamvattu:viben_c") and dk == "hoatchatduongchat:carbendazim")
+            or (rt == "CHUA_HOAT_CHAT" and sk == "hoatchatduongchat:benomyl" and dk in {"hoatchatduongchat:carbendazim", "hoatchatduongchat:carbendazym"})
+            or (rt == "CUNG_CAP_DUONG_CHAT" and sk == "hoatchatduongchat:kali" and dk == "hoatchatduongchat:kali_k2o")
+            or (rt == "BAO_GOM" and s_lbl == "NhomCay" and d_lbl == "PhanLoaiSinhHoc")
+            or (rt == "BAO_GOM" and s_lbl == "CayTrong" and d_lbl == "CayTrong")
             or (rt == "HO_TRO_CHAN_GIO" and sk == "nhomcay:cay_chan_gio" and dk == "caytrong:cam")
             or (rt == "TRUYEN_BOI" and sk == "saubenh:dao_on_la" and dk == "saubenh:ray_nau")
             or (rt == "TRUYEN_BOI" and _FUNGUS_CAUSE_RE.search(quote))
@@ -2119,7 +2123,29 @@ def _apply_hygiene_v67(
         seen_rel_sig.add(sig)
         cleaned_rels.append(r)
 
-    relationships[:] = cleaned_rels
+    # 4b. Drop tier-skipping NhomCay -> GiongCay/PhanNhomGiong edges only when a CayTrong/PhanNhomGiong parent exists
+    has_proper_parent = {
+        str(r.get("dst_key") or "")
+        for r in cleaned_rels
+        if str(r.get("rel_type") or "") == "BAO_GOM"
+        and str(ent_by_key.get(str(r.get("src_key") or ""), {}).get("sub_label") or "") in {"CayTrong", "PhanNhomGiong"}
+        and str(ent_by_key.get(str(r.get("dst_key") or ""), {}).get("sub_label") or "") in {"GiongCay", "PhanNhomGiong"}
+    }
+    pruned_rels: list[dict[str, Any]] = []
+    for r in cleaned_rels:
+        sk_r = str(r.get("src_key") or "")
+        dk_r = str(r.get("dst_key") or "")
+        if (
+            str(r.get("rel_type") or "") == "BAO_GOM"
+            and str(ent_by_key.get(sk_r, {}).get("sub_label") or "") == "NhomCay"
+            and str(ent_by_key.get(dk_r, {}).get("sub_label") or "") in {"GiongCay", "PhanNhomGiong"}
+            and dk_r in has_proper_parent
+        ):
+            stats["dropped_bad_edges"] += 1
+            continue
+        pruned_rels.append(r)
+
+    relationships[:] = pruned_rels
 
     # 5. Fact-level hygiene
     for f in facts:

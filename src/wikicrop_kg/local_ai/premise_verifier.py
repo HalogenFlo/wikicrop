@@ -86,12 +86,52 @@ def build_plant_profile_text(
             break
 
     groups = [str(g).strip() for g in (group_names or ()) if str(g).strip()]
-    taxa = []
+    taxa: list[str] = []
+    _rank_order = {"bo": 1, "ho": 2, "phan_ho": 3, "tong": 4, "chi": 5, "loai": 6, "duoi_loai": 7}
+    nested_taxa: list[tuple[int, int, str]] = []
+    extra_parent_notes: dict[str, str] = {}
     for row in taxonomy_rows or ():
-        t_name = str(row.get("ten") or row.get("taxon_name") or "").strip()
-        rank = str(row.get("rank") or "").strip()
-        if t_name:
-            taxa.append(f"{rank}: {t_name}" if rank else t_name)
+        if not isinstance(row, dict):
+            continue
+        subj_n = str(row.get("subject_name") or "").strip()
+        crop_n = str(row.get("crop_name") or "").strip()
+        if subj_n and crop_n and norm_vi_key(crop_n) != norm_vi_key(subj_n):
+            extra_parent_notes.setdefault(norm_vi_key(subj_n), crop_n)
+        row_groups = row.get("crop_groups")
+        if isinstance(row_groups, (list, tuple)):
+            for g in row_groups:
+                gs = str(g or "").strip()
+                if gs:
+                    groups.append(gs)
+        row_taxa = row.get("taxa")
+        if isinstance(row_taxa, (list, tuple)):
+            for tk in row_taxa:
+                if not isinstance(tk, dict):
+                    continue
+                t_name = str(tk.get("ten") or tk.get("taxon_name") or "").strip()
+                if not t_name or norm_vi_key(t_name) == "plantae":
+                    continue
+                rank = str(tk.get("rank") or "").strip()
+                hop_val = int(tk.get("hop") if tk.get("hop") is not None else 1)
+                lbl_txt = f"{rank}: {t_name}" if rank else t_name
+                nested_taxa.append((0 if hop_val == 0 else 1, _rank_order.get(norm_vi_key(rank), 99), lbl_txt))
+        else:
+            t_name = str(row.get("ten") or row.get("taxon_name") or "").strip()
+            if t_name and norm_vi_key(t_name) != "plantae":
+                rank = str(row.get("rank") or "").strip()
+                taxa.append(f"{rank}: {t_name}" if rank else t_name)
+    if nested_taxa:
+        nested_taxa.sort(key=lambda item: (item[0], item[1], item[2]))
+        taxa.extend(item[2] for item in nested_taxa)
+    if extra_parent_notes:
+        enriched_lines: list[str] = []
+        for ln in lines:
+            head_k = norm_vi_key(ln.split(" (", 1)[0].split(";", 1)[0])
+            p_crop = extra_parent_notes.get(head_k)
+            if p_crop and "; cây:" not in ln:
+                ln = f"{ln}; cây: {p_crop}"
+            enriched_lines.append(ln)
+        lines = enriched_lines
     snips = [str(s).strip() for s in (trait_snippets or ()) if str(s).strip()]
 
     # Gắn dấu hiệu rõ khi node là thực thể tối giản (chưa có dữ liệu phân loại/nhóm/đặc điểm trong KG)
@@ -102,14 +142,35 @@ def build_plant_profile_text(
             return "Hồ sơ tối giản (chưa có dữ liệu phân loại/đặc điểm chi tiết trong KG): " + "; ".join(lines)
         return "không xác định"
 
-    if groups:
-        lines.append("Nhóm cây: " + ", ".join(dict.fromkeys(groups[:4])))
-    if taxa:
-        lines.append("Phân loại: " + ", ".join(dict.fromkeys(taxa[:5])))
+    # Định dạng một dòng khớp schema SFT (`build_slm_sft_v65.py`): "<Tên> (<Nhãn>); họ: ...; nhóm: ..."
+    family_name = ""
+    extra_taxa: list[str] = []
+    for tx in dict.fromkeys(taxa[:6]):
+        if tx.lower().startswith("ho:") and not family_name:
+            family_name = tx.split(":", 1)[1].strip()
+        else:
+            extra_taxa.append(tx)
+    if lines:
+        head_parts = [lines[0]]
+        if family_name and "; họ:" not in head_parts[0]:
+            head_parts.append(f"họ: {family_name}")
+        if groups and "; nhóm:" not in head_parts[0]:
+            head_parts.append("nhóm: " + ", ".join(dict.fromkeys(groups[:3])))
+        lines[0] = "; ".join(head_parts)
+    else:
+        header_bits: list[str] = []
+        if family_name:
+            header_bits.append(f"họ: {family_name}")
+        if groups:
+            header_bits.append("nhóm: " + ", ".join(dict.fromkeys(groups[:3])))
+        if header_bits:
+            lines.append("; ".join(header_bits))
+    if extra_taxa:
+        lines.append("Phân loại: " + ", ".join(extra_taxa[:5]))
     if snips:
         lines.append("Đặc điểm KG: " + " | ".join(dict.fromkeys(snips[:3])))
 
-    return "\n".join(lines) if lines else "không xác định"
+    return "; ".join(lines) if len(lines) == 1 else "\n".join(lines)
 
 
 def parse_premise_verdict_json(raw: str | None) -> tuple[str, str, bool]:

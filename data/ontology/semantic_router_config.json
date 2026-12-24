@@ -12,16 +12,24 @@
     "aspect_rel_margin_tfidf": 0.08,
     "aspect_rel_margin_e5": 0.035,
     "aspect_top_min_e5": 0.78,
+    "aspect_top_min_e5_r2": 0.28,
+    "aspect_rel_margin_e5_r2": 0.11,
     "trait_min_tfidf": 0.14,
     "trait_rel_margin_tfidf": 0.14,
     "trait_min_e5": 0.8,
     "trait_rel_margin_e5": 0.03,
-    "ood_min_e5": 0.84,
+    "trait_min_e5_r2": 0.18,
+    "trait_secondary_min_e5_r2": 0.13,
+    "trait_rel_margin_e5_r2": 0.13,
+    "ood_min_e5": 0.86,
     "ood_min_tfidf": 0.25,
-    "ood_contrast_margin_e5": 0.02,
+    "ood_contrast_margin_e5": 0.005,
     "ood_contrast_margin_tfidf": 0.05,
     "intent_min_e5": 0.8,
     "intent_rel_margin_e5": 0.025,
+    "intent_min_e5_r2": 0.33,
+    "intent_rel_margin_e5_r2": 0.17,
+    "r2_normalization": "refined_renormalization_ren2026",
     "intent_min_tfidf": 0.175,
     "clause_sim_min_e5": 0.77,
     "clause_sim_min_tfidf": 0.14,
@@ -69,7 +77,10 @@
       "bệnh nào nguy hiểm nhất đối với cây trồng nói chung",
       "cây trồng nào có nhiều giống nhất trong kho dữ liệu",
       "đơn vị tác giả nào chọn tạo ra nhiều giống cây nhất",
-      "tổng hợp đa trang về toàn bộ hệ thống nông nghiệp"
+      "tổng hợp đa trang về toàn bộ hệ thống nông nghiệp",
+      "tên các loại cây trồng trong hệ thống",
+      "hệ thống có những cây trồng nào",
+      "liệt kê các loại cây trồng trong hệ thống"
     ],
     "hybrid": [
       "so sánh toàn diện đặc điểm và xu hướng giữa các nhóm cây trồng",
@@ -188,7 +199,18 @@
         "cay thuoc ho bo chi loai thuc vat nao",
         "botanical taxonomy family genus species latin name",
         "Poaceae Rutaceae Fabaceae Solanaceae Brassicaceae",
-        "vị trí phân loại học của loài cây trồng"
+        "vị trí phân loại học của loài cây trồng",
+        "giống cây này thuộc họ gì",
+        "giống lúa thuộc họ chi loài nào",
+        "giống này thuộc họ và loài nào",
+        "cây này thuộc họ gì",
+        "thuộc họ chi loài nào",
+        "thuộc họ và loài nào",
+        "thuoc ho chi loai nao",
+        "thuoc ho gi",
+        "họ thực vật của cây trồng",
+        "họ thực vật là gì",
+        "họ thực vật của giống cây"
       ]
     },
     "origin_author": {
@@ -502,7 +524,11 @@
       "overview of botanical categories and collections",
       "broad synthesis across multiple wiki pages",
       "tổng hợp toàn diện đa cây",
-      "tổng hợp thông số các giống"
+      "tổng hợp thông số các giống",
+      "tên các loại cây trồng trong hệ thống",
+      "hệ thống có những cây trồng nào",
+      "liệt kê các loại cây trồng trong hệ thống",
+      "danh mục tất cả các cây trồng hiện có trong hệ thống"
     ],
     "comparison": [
       "so sánh hai giống cây trồng",
@@ -727,7 +753,18 @@
       "which crops belong to Poaceae Fabaceae Rutaceae",
       "plant taxonomy lineage and rank",
       "same genus or botanical family members",
-      "classify this species in plant kingdom"
+      "classify this species in plant kingdom",
+      "giống cây này thuộc họ gì",
+      "giống lúa thuộc họ chi loài nào",
+      "giống này thuộc họ và loài nào",
+      "cây này thuộc họ gì",
+      "thuộc họ chi loài nào",
+      "thuộc họ và loài nào",
+      "thuoc ho chi loai nao",
+      "thuoc ho gi",
+      "họ thực vật của cây trồng",
+      "họ thực vật là gì",
+      "họ thực vật của giống cây"
     ],
     "pesticide_treatment": [
       "bệnh đạo ôn trên cây dùng thuốc gì phòng trừ",
@@ -807,7 +844,11 @@
       "aggregate facts across all pages for this species",
       "holistic synthesis combining many reference pages",
       "tổng hợp đa trang toàn kho wiki",
-      "tổng hợp đa trang về cây trồng và các giống tiêu biểu"
+      "tổng hợp đa trang về cây trồng và các giống tiêu biểu",
+      "khái quát toàn diện hệ thống giống và kỹ thuật trồng cây",
+      "khái quát toàn diện các giống tiêu biểu sâu bệnh và canh tác của cây",
+      "điểm lại thông tin đa hồ sơ về nhóm cây họ thực vật",
+      "điểm lại danh sách loài giống và thông số tổng hợp theo họ thực vật"
     ],
     "household_chem_misuse": [
       "dùng nước tẩy javel phun lên cây lúa",

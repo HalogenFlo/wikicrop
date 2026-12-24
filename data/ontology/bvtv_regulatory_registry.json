@@ -1,5 +1,5 @@
 {
-  "schema_version": "wikicrop-bvtv-registry-v1",
+  "schema_version": "wikicrop-bvtv-registry-v2",
   "default_circular": "75/2025/TT-BNNMT",
   "default_effective_date": "2026-02-10",
   "supersedes": [
@@ -26,7 +26,9 @@
           "key": "gramaxone",
           "label": "Paraquat (Gramoxone)"
         }
-      ]
+      ],
+      "legal_tier": "withdrawn_not_permitted",
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
     },
     {
       "active_ingredient": "2,4-D",
@@ -47,7 +49,9 @@
           "key": "zico",
           "label": "2,4-D (Zico)"
         }
-      ]
+      ],
+      "legal_tier": "withdrawn_not_permitted",
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
     },
     {
       "active_ingredient": "Glyphosate",
@@ -60,7 +64,9 @@
           "key": "glyphosate",
           "label": "Glyphosate"
         }
-      ]
+      ],
+      "legal_tier": "withdrawn_not_permitted",
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
     },
     {
       "active_ingredient": "Monocrotophos",
@@ -77,7 +83,10 @@
           "key": "nuvacron",
           "label": "Monocrotophos (Nuvacron)"
         }
-      ]
+      ],
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide"
     },
     {
       "active_ingredient": "Carbofuran",
@@ -106,7 +115,10 @@
           "key": "sugadan",
           "label": "Carbofuran (Sugadan)"
         }
-      ]
+      ],
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide"
     },
     {
       "active_ingredient": "Carbendazim",
@@ -151,7 +163,9 @@
           "key": "appencarb",
           "label": "Carbendazim (Appencarb)"
         }
-      ]
+      ],
+      "legal_tier": "withdrawn_not_permitted",
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
     },
     {
       "active_ingredient": "Benomyl",
@@ -176,7 +190,9 @@
           "key": "benlate",
           "label": "Benomyl (Benlat)"
         }
-      ]
+      ],
+      "legal_tier": "withdrawn_not_permitted",
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
     },
     {
       "active_ingredient": "Diazinon",
@@ -205,7 +221,9 @@
           "key": "vibasu",
           "label": "Diazinon (Vibasu)"
         }
-      ]
+      ],
+      "legal_tier": "withdrawn_not_permitted",
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
     },
     {
       "active_ingredient": "Methidathion",
@@ -226,7 +244,9 @@
           "key": "surpacide",
           "label": "Methidathion (Supracide)"
         }
-      ]
+      ],
+      "legal_tier": "withdrawn_not_permitted",
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
     },
     {
       "active_ingredient": "Trichlorfon",
@@ -267,7 +287,10 @@
           "key": "owfatox",
           "label": "Trichlorfon (Ofatox)"
         }
-      ]
+      ],
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide"
     },
     {
       "active_ingredient": "Fipronil",
@@ -284,7 +307,9 @@
           "key": "regent",
           "label": "Fipronil (Regent)"
         }
-      ]
+      ],
+      "legal_tier": "withdrawn_not_permitted",
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
     },
     {
       "active_ingredient": "Carbaryl",
@@ -305,7 +330,9 @@
           "key": "forvin",
           "label": "Carbaryl (Forvin)"
         }
-      ]
+      ],
+      "legal_tier": "withdrawn_not_permitted",
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
     },
     {
       "active_ingredient": "Fenitrothion",
@@ -322,7 +349,9 @@
           "key": "sumithion",
           "label": "Fenitrothion (Sumithion)"
         }
-      ]
+      ],
+      "legal_tier": "withdrawn_not_permitted",
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
     },
     {
       "active_ingredient": "Methyl parathion",
@@ -335,7 +364,10 @@
           "key": "methyl parathion",
           "label": "Methyl parathion"
         }
-      ]
+      ],
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide"
     },
     {
       "active_ingredient": "Methamidophos",
@@ -348,7 +380,10 @@
           "key": "methamidophos",
           "label": "Methamidophos"
         }
-      ]
+      ],
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide"
     },
     {
       "active_ingredient": "Endosulfan",
@@ -361,7 +396,10 @@
           "key": "endosulfan",
           "label": "Endosulfan"
         }
-      ]
+      ],
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide"
     },
     {
       "active_ingredient": "Chlorpyrifos",
@@ -394,7 +432,9 @@
           "key": "chlorpyrifos ethyl",
           "label": "Chlorpyrifos"
         }
-      ]
+      ],
+      "legal_tier": "withdrawn_not_permitted",
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
     },
     {
       "active_ingredient": "Cartap",
@@ -427,7 +467,9 @@
           "key": "ganoi",
           "label": "Cartap (Ganoi)"
         }
-      ]
+      ],
+      "legal_tier": "withdrawn_not_permitted",
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
     },
     {
       "active_ingredient": "Chlorothalonil",
@@ -444,7 +486,9 @@
           "key": "daconil",
           "label": "Chlorothalonil (Daconil)"
         }
-      ]
+      ],
+      "legal_tier": "withdrawn_not_permitted",
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
     },
     {
       "active_ingredient": "Malathion",
@@ -461,7 +505,9 @@
           "key": "malation",
           "label": "Malathion"
         }
-      ]
+      ],
+      "legal_tier": "withdrawn_not_permitted",
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
     },
     {
       "active_ingredient": "Thiophanate-methyl",
@@ -486,7 +532,9 @@
           "key": "topxin m",
           "label": "Thiophanate-methyl (Topxin M)"
         }
-      ]
+      ],
+      "legal_tier": "withdrawn_not_permitted",
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
     },
     {
       "active_ingredient": "Carbosulfan",
@@ -503,7 +551,12 @@
           "key": "marshal",
           "label": "Carbosulfan (Marshal)"
         }
-      ]
+      ],
+      "legal_tier": "transitional_phase_out",
+      "annex_ref": "Điều 2 Khoản 1, Phụ lục I (lộ trình loại bỏ)",
+      "phase_out_production_deadline": "2026-05-10",
+      "phase_out_deadline": "2028-02-10",
+      "basis": "Công ước Rotterdam (Phụ lục III, Thông báo số 61)"
     },
     {
       "active_ingredient": "Dimethoate",
@@ -527,6 +580,482 @@
         {
           "key": "dimenat",
           "label": "Dimethoate (Dimenat)"
+        }
+      ],
+      "legal_tier": "withdrawn_not_permitted",
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
+    },
+    {
+      "active_ingredient": "Benfuracarb",
+      "canonical_key": "benfuracarb",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "transitional_phase_out",
+      "annex_ref": "Điều 2 Khoản 2, Phụ lục I (lộ trình loại bỏ)",
+      "phase_out_production_deadline": "2026-05-10",
+      "phase_out_deadline": "2027-02-10",
+      "basis": "Nguy cơ cao đối với sức khỏe con người, vật nuôi và môi trường; cấm nhập khẩu từ 10/02/2026",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "benfuracarb",
+          "label": "Benfuracarb"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Aldrin",
+      "canonical_key": "aldrin",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "aldrin",
+          "label": "Aldrin"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "BHC, Lindane",
+      "canonical_key": "bhc_lindane",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "lindane",
+          "label": "BHC, Lindane"
+        },
+        {
+          "key": "bhc",
+          "label": "BHC, Lindane"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Cadmium compound (Cd)",
+      "canonical_key": "cadmium_compound",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "cadmium compound",
+          "label": "Cadmium compound (Cd)"
+        }
+      ],
+      "skip_fuzzy_match": true,
+      "compound_only_match": true
+    },
+    {
+      "active_ingredient": "Chlordane",
+      "canonical_key": "chlordane",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "chlordane",
+          "label": "Chlordane"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Chlordimeform",
+      "canonical_key": "chlordimeform",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "chlordimeform",
+          "label": "Chlordimeform"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "DDT",
+      "canonical_key": "ddt",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "ddt",
+          "label": "DDT"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Dieldrin",
+      "canonical_key": "dieldrin",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "dieldrin",
+          "label": "Dieldrin"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Endrin",
+      "canonical_key": "endrin",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "endrin",
+          "label": "Endrin"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Heptachlor",
+      "canonical_key": "heptachlor",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "heptachlor",
+          "label": "Heptachlor"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Isobenzan",
+      "canonical_key": "isobenzan",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "isobenzan",
+          "label": "Isobenzan"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Isodrin",
+      "canonical_key": "isodrin",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "isodrin",
+          "label": "Isodrin"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Lead (Pb)",
+      "canonical_key": "lead_pb",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "lead arsenate",
+          "label": "Lead (Pb)"
+        },
+        {
+          "key": "chi asenat",
+          "label": "Lead (Pb)"
+        }
+      ],
+      "skip_fuzzy_match": true,
+      "compound_only_match": true
+    },
+    {
+      "active_ingredient": "Parathion Ethyl",
+      "canonical_key": "parathion_ethyl",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "parathion ethyl",
+          "label": "Parathion Ethyl"
+        },
+        {
+          "key": "ethyl parathion",
+          "label": "Parathion Ethyl"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Sodium Pentachlorophenate monohydrate",
+      "canonical_key": "sodium_pentachlorophenate_monohydrate",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "sodium pentachlorophenate monohydrate",
+          "label": "Sodium Pentachlorophenate monohydrate"
+        },
+        {
+          "key": "sodium pentachlorophenate",
+          "label": "Sodium Pentachlorophenate monohydrate"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Pentachlorophenol",
+      "canonical_key": "pentachlorophenol",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "pentachlorophenol",
+          "label": "Pentachlorophenol"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Phosphamidon",
+      "canonical_key": "phosphamidon",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "phosphamidon",
+          "label": "Phosphamidon"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Polychlorocamphene",
+      "canonical_key": "polychlorocamphene",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "insecticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "polychlorocamphene",
+          "label": "Polychlorocamphene"
+        },
+        {
+          "key": "toxaphene",
+          "label": "Polychlorocamphene"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Arsenic (As)",
+      "canonical_key": "arsenic_as",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "fungicide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "arsenic compound",
+          "label": "Arsenic (As)"
+        },
+        {
+          "key": "lead arsenate",
+          "label": "Arsenic (As)"
+        },
+        {
+          "key": "calcium arsenate",
+          "label": "Arsenic (As)"
+        }
+      ],
+      "skip_fuzzy_match": true,
+      "compound_only_match": true
+    },
+    {
+      "active_ingredient": "Captan",
+      "canonical_key": "captan",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "fungicide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "captan",
+          "label": "Captan"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Captafol",
+      "canonical_key": "captafol",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "fungicide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "captafol",
+          "label": "Captafol"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Hexachlorobenzene",
+      "canonical_key": "hexachlorobenzene",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "fungicide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "hexachlorobenzene",
+          "label": "Hexachlorobenzene"
+        }
+      ]
+    },
+    {
+      "active_ingredient": "Mercury (Hg)",
+      "canonical_key": "mercury_hg",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "fungicide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "mercury compound",
+          "label": "Mercury (Hg)"
+        },
+        {
+          "key": "phenylmercury",
+          "label": "Mercury (Hg)"
+        }
+      ],
+      "skip_fuzzy_match": true,
+      "compound_only_match": true
+    },
+    {
+      "active_ingredient": "Selenium (Se)",
+      "canonical_key": "selenium_se",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "fungicide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "selenium compound",
+          "label": "Selenium (Se)"
+        },
+        {
+          "key": "sodium selenate",
+          "label": "Selenium (Se)"
+        }
+      ],
+      "skip_fuzzy_match": true,
+      "compound_only_match": true
+    },
+    {
+      "active_ingredient": "Thallium compound",
+      "canonical_key": "thallium_compound",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "rodenticide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "thallium compound",
+          "label": "Thallium compound"
+        },
+        {
+          "key": "talium compond",
+          "label": "Thallium compound"
+        }
+      ],
+      "skip_fuzzy_match": true,
+      "compound_only_match": true
+    },
+    {
+      "active_ingredient": "2,4,5-T",
+      "canonical_key": "2,4,5-t",
+      "status": "banned_or_withdrawn_vn",
+      "legal_tier": "prohibited_annex2",
+      "annex_ref": "Phụ lục II",
+      "pesticide_group": "herbicide",
+      "circular_id": "75/2025/TT-BNNMT",
+      "effective_date": "2026-02-10",
+      "entries": [
+        {
+          "key": "2,4,5-t",
+          "label": "2,4,5-T"
+        },
+        {
+          "key": "2,4,5 t",
+          "label": "2,4,5-T"
         }
       ]
     }
@@ -1065,5 +1594,13 @@
       ],
       "label": "Vibam 5H"
     }
-  ]
+  ],
+  "amended_by": [
+    "28/2026/TT-BNNMT (effective 2026-08-15; Annex II & Article 2 unchanged)"
+  ],
+  "legal_tiers": {
+    "prohibited_annex2": "Cấm tuyệt đối sử dụng tại Việt Nam theo Phụ lục II Thông tư 75/2025/TT-BNNMT",
+    "transitional_phase_out": "Đang trong lộ trình loại bỏ theo Điều 2 Thông tư 75/2025/TT-BNNMT (còn trong Phụ lục I có thời hạn)",
+    "withdrawn_not_permitted": "Đã loại khỏi hoặc rút đăng ký khỏi Phụ lục I Danh mục thuốc BVTV được phép sử dụng tại Việt Nam"
+  }
 }

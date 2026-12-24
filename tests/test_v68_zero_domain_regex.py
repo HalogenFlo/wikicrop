@@ -350,15 +350,16 @@ class TestV7ZeroWhitelistRouterGuards:
         # `pesticide_treatment` are strictly the top-2 intents inside the gray zone.
         cfg_path = pathlib.Path(__file__).resolve().parents[1] / "data" / "ontology" / "semantic_router_config.json"
         intents_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))["query_intents"]
-        pest_protos = {str(p).strip() for p in intents_cfg["pest_damage"]}
-        treat_protos = {str(p).strip() for p in intents_cfg["pesticide_treatment"]}
+        pest_protos = {str(p).strip().casefold() for p in intents_cfg["pest_damage"]}
+        treat_protos = {str(p).strip().casefold() for p in intents_cfg["pesticide_treatment"]}
 
         def _gray_zone_embed(text: str) -> list[float]:
-            if text == "lúa ST25 bị đạo ôn":
+            t_cf = text.casefold()
+            if t_cf == "lúa st25 bị đạo ôn":
                 return [0.7071, 0.7071, 0.0, 0.0]
-            if text in pest_protos:
+            if t_cf in pest_protos:
                 return [0.835, 0.55, 0.0, 0.0]
-            if text in treat_protos:
+            if t_cf in treat_protos:
                 return [0.55, 0.835, 0.0, 0.0]
             return [0.0, 0.0, 1.0, 0.0]
 

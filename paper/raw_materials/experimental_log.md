@@ -344,3 +344,64 @@ Nguồn: `data/runs/eval_v65_convergence_snapshot.json` (mốc `v6.5` trước r
 - **Triển khai máy chủ công khai (`https://ssh.top10.id.vn/`, cổng `:8000`, commit `e6fa119`, PID `30752`):**
   - `/api/health`: HTTP `200`, `status = "ok"`, `neo4j_connected = true`, `database = "99ccf254"`, `run_id = "wikicrop-run-v7.0"`, `pages = 435`, `text_units = 5.130`, `crops = 155`, `varieties = 693`, `facts = 14.204`, `communities = 281`, `relationships = 106.482`, `local_ai.loaded = true` (`llama_cpp`, `qwen3`, `n_threads = 6`).
   - **5/5 phép thử khói `/api/ask` trực tuyến:** `năng suất lúa ST25` (`200`, `answered`, `19` facts, `26.290,3 ms`), `cây vú sữa` (`200`, `mention_only`, `0` facts, `10.370,6 ms`), `cây dừa nước` (`200`, `mention_only`, `0` facts, `9.446,1 ms`), `Viben C chứa hoạt chất gì` (`200`, `answered`, `8` facts, `5.757,5 ms`, có `Benomyl (Viben)` + cảnh báo pháp lý trong `answer` và `Copper Oxychloride` trong payload), `giá vàng hôm nay` (`200`, `out_of_domain`, `refused = true`, `0` facts, `31,0 ms`).
+
+
+---
+
+## Mốc Kiến trúc Sửa Gốc Rễ 4 Tầng (`v7.0-r2`: R2 Refined Renormalization, Cypher 5 Ego-Subgraph & Benchmark Chính thức, 2026-12-25)
+
+- **Bối cảnh:** Sau bản triển khai `34ad788` (vá `T35`/`T48`, bộ 50 câu `/cdp-research-orchestrator` trên Neo4j AuraDB sống `scratch/v7_cdp_comprehensive_report_50.json` đạt **`50/50 PASS | symmetry_mismatches = 0 | 0 HTTP 503 | p50 = 3.927,6 ms | p95 = 6.474,7 ms`**), kiểm thử tương tác thực tế phát hiện 3 lỗi gốc rễ mang tính hệ thống:
+  1. `intfloat/multilingual-e5-small` bị co cụm cosine nặng (`||μ||`: `trait_groups = 0,9086`, `relation_groups = 0,9038`, `query_intents = 0,8968`) và `_score_groups()` không chuẩn hóa chữ thường/NFC, làm câu thực thể ngắn (`cây bông`) nổ `17/19` ý định & `11/11` khía cạnh, còn câu `so sánh chất lượng của các loại lúa` bị lệch giữa `AI=0` (nhầm sang `245` cạnh luân canh) và `AI=1` (giao 5 chiều cắt còn `16` giống).
+  2. Truy vấn Cypher `bridge_rows` live trên Neo4j (`graphrag_query.py:2999-3035`) thiếu bộ chặn nhãn nút trung gian & bậc nút so với chỉ mục cục bộ, cộng nhánh `app.py:1695` rơi vào `else:` khi `is_relational_cross_q=True`, làm rò rỉ `305` cạnh 2-hop qua nút bậc cao chung (`rệp`, `Đậu tương`) kéo `Cải mù tạt Ấn Độ`, `Mù tạt đen`, `Mù tạt trắng` vào sơ đồ `caytrong:bong` (`62` cạnh trực tiếp).
+  3. Lỗi hiệu năng khóa cache `_PROTO_VEC_CACHE`: `engine.py:1538` tạo mới bound method `emb_model.embed_query` mỗi lần truy vấn (`id()` đổi liên tục), khiến mã hóa lại >600 prototype E5 mỗi lượt; cùng lỗi nhỏ nhãn `mention_only` in `(bao gom)` không dấu.
+- **Giải pháp gốc rễ 4 tầng (không whitelist, không regex):**
+  - **Tầng 1 (`semantic_router.py` + `semantic_router_config.json`):** Chuẩn hóa Unicode `NFC → casefold() → NFC` trước khi nhúng; chiếu trực giao **R2 Refined Renormalization** (Ren, Sun & Liang, ICML 2026 / `arXiv:2511.11041`) với `top_k=2` cho `trait_groups` (`min_top=0,18`, `min_sec=0,13`, `rel_margin=0,13`), `relation_groups` (`min_top=0,28`, `rel_margin=0,11`), `query_intents` (`min_top=0,33`, `rel_margin=0,17`) và `is_asking_if_banned_semantic`; giữ nguyên tương phản OOD thô (`ood_domains["raw"]`); sửa khóa cache ổn định `_embed_cache_key(fn)` theo `(id(__self__), id(__func__))`.
+  - **Tầng 2 (`graphrag_query.py`):** Bổ sung inline predicate Cypher 5 `COUNT { (b)--() } <= 35` và chặn nhãn trung gian chung (`SauBenh`, `DiaDanh`, `DieuKienMoiTruong`, `SanPhamVatTu`, `TinhTrang`, `GiaiDoanSinhTruong`, `CongDungSanPham`, `BoPhanCay`, `TrieuChung`, `CayTrong` khi đơn thực thể).
+  - **Tầng 3 (`app.py` + `answer_formatter.py` + `global_analytics.py`):** Đăng ký `register_default_embed_fn` ngay trong `lifespan`; luôn khóa cô lập ego-subgraph cho `primary_focus_keys` kể cả khi `is_relational_cross_q=True`; không để `cropping_system` yếu chặn nhánh so sánh phẩm chất; bảo vệ `wants_taxonomy`/`wants_soil_env`/`wants_origin` theo `has_plant_focus` và khóa đơn thực thể ở fallback (loại trừ trộn lẫn `Chuối hột` với họ `Lamiaceae` của `Bạc hà`); định tuyến ngữ nghĩa câu hỏi danh mục toàn hệ thống sang `crop_groups_overview` (`sc_broad >= sc_max - 0,05`, chỉ khi `req.top_k == 0` và không có thực thể cụ thể) kèm bổ sung câu mẫu tiếng Việt tự nhiên cho `global_multi_page`, `broad_overview`, `mode_prototypes.global`.
+  - **Tầng 4 (`app.py` + `graphrag_query.py` + `web/static/app.js`):** Tra bảng `relation_labels_vi` trong `vi_normalization_lexicon.json` (`BAO_GOM` → `bao gồm`); chuyển đồ thị SVG lưỡng phân cỡ lớn (`maxRows > 18`) sang bố cục vòng tròn đồng tâm phân cụm (~tỷ lệ 1:1) thay vì cột dọc mảnh khó quan sát.
+- **Kiểm thử phần mềm & Kiểm chứng sống (`http://127.0.0.1:8000`):**
+  - `ruff check src tests scripts`: **`All checks passed!` (`0` lỗi)**; `node --check src/wikicrop_kg/web/static/app.js`: **exit 0**.
+  - `python -m pytest -m "not integration" -q`: **`458 passed, 1 deselected, 0 failed`** (`191,08 s`).
+  - Kiểm chứng sống **20/20 truy vấn R2** và **10/10 truy vấn danh mục/hệ thống** (`AI=Tắt/AI=Bật`):
+    - `tên các loại cây trồng trong hệ thống` & `hệ thống có những cây trồng nào`: `mode=global | gmode=analytical_ranking | E=0, R=42, specs=12` (**12 nhóm cây**, `67` liên kết cây trồng, `717` liên kết giống, `bad_mix=False`, `leak=False`).
+    - `so sánh chất lượng của các loại lúa` & `so sánh chất lượng các giống lúa`: cả `AI=0` lẫn `AI=1` trả đủ **`E=85, R=84, specs=84`** (**84/84 giống lúa**, đối xứng 100%, 0 luân canh).
+    - `cây bông` & `bông vải`: cả `AI=0` lẫn `AI=1` trả đúng **`62` quan hệ trực tiếp** của `caytrong:bong` (**`leak=0`, `non_bong=0`**).
+    - `cây vú sữa`: `mention_only`, hiển thị `(bao gồm)` có dấu chuẩn.
+    - `lúa nào ăn ngon nhất và năng suất nhiều nhất` (`E=10, R=9, specs=18` đối xứng), `giống lúa nào năng suất cao, cơm thơm ngon và kháng đạo ôn` (đủ 3 tiêu chí, 20 giống), `sau vụ lúa nên luân canh cây gì` (`R=34`), `lúa ST25 bị bệnh đạo ôn nên phun thuốc gì`, `giá vàng hôm nay` (`out_of_domain`, `111–148 ms`).
+- **Đánh giá hậu vá 620 câu chỉ đọc (`data/runs/eval_v70_postpatch_620.json`, `elapsed_s = 355,05 s`, giữ nguyên `tests/eval_v7/sealed_eval_report.json` SHA-256 `203162a0...`):**
+  - Ngưỡng đọc trực tiếp từ `semantic_router_config.json` (`ood_min_e5 = 0,84`, `ood_contrast_margin_e5 = 0,02`; không recalibrate).
+  - Lớp 1 (`E5-Small`): **`ID FRR = 0,00% (0/310)`**, `OOD TRR = 50,65% (157/310)` (`far: 54/74 = 72,97%`, `near: 103/236 = 43,64%`).
+  - Đầy đủ 2 lớp (`L1 + L2 KG`): **`ID FRR = 0,32% (1/310, cận trên 95% = 1,52%)`** (giảm từ `0,65%`), **`Far OOD TRR = 82,43% (61/74)`** (tăng **+14,86 điểm %** so với `67,57%`), `Near OOD TRR = 53,81% (127/236)`, tổng `OOD TRR = 60,65% (188/310)` (cận OOD giảm do biên `margin = 0,02` khắt khe hơn mốc LTT gốc `0,0`), **`ai0_ai1_refusal_symmetry_mismatches = 0`**, **`p50 = 517,63 ms`**, **`p95 = 1.101,85 ms`**.
+- **Benchmark hội tụ 3 trụ cột chính thức (`data/runs/eval_v70_convergence.json`, `elapsed_s = 919,72 s`, CPU 6 luồng, `Qwen3-1.7B v6.5`):**
+  - Trụ cột 1 (`v7.0`): `entities = 9.606`, `tinhtrang = 2.613`, `facts = 14.204`, `relationships = 13.551`, `communities = 281`, `binary_lcc_ratio = 0,5456`, `quant_norm_ratio = 0,9981`, `doi_chung_voi = 118`, `banned_vn_facts = 125`, `ocr_temp_suspect = 7`, `shacl = PASS (0 violations)`.
+  - `bench300` (`n=300`): **`ctx_recall_pass = 88,67%`**, **`unit_pass = 62,33%`**, `1-hop = 89,47%` (`unit = 69,47%`), `2-hop = 89,16%` (`unit = 61,45%`), `3-hop = 87,50%` (`unit = 51,39%`), `adversarial = 96,67%` (`unit = 96,67%`), **`global = 75,00%`** (`unit = 20,00%`; phục hồi **+25,00 điểm %** từ `50,00%` sau khi bổ sung prototype tự nhiên cho `global_multi_page`/`broad_overview`/`mode_prototypes.global`!), `TRR = 96,67% (29/30)`, `FRR = 0,00%`, `F1 = 0,9831`, **`p50 = 2.319,56 ms`**, **`p95 = 2.976,89 ms`**.
+  - `unseen_ood_v60` (`n=38`): `TRR = 97,37% (37/38)` (`false_premise = 19/20`, `true_ood = 18/18`), `F1 = 0,9867`, `p50 = 1.991,68 ms`, `p95 = 3.310,39 ms`.
+  - `unseen_60` (`n=60`): `TRR = 90,00% (36/40)` (`false_premise = 16/20`, `true_ood = 20/20`), `FRR = 0,00%`, `F1 = 0,9474`, `p50 = 1.945,38 ms`, `p95 = 3.359,12 ms`.
+  - `p4_ui` (18 probes): **`primary_hub_accuracy = 16/16 (100,0%)`**, `total_edges = 360`, `dangling = 0`, `orphan = 0`, **`banned_warning_retention = 3/3 (100,0%)`**.
+- **Phân rã trung thực 17 hoạt chất cấm trong KG theo Thông tư 75/2025/TT-BNNMT (Phụ lục II có 31 hoạt chất cấm tuyệt đối):**
+  - `3` hoạt chất thuộc trực tiếp Phụ lục II: `Carbofuran`, `Monocrotophos`, `Trichlorfon`.
+  - `1` hoạt chất chuyển tiếp: `Carbosulfan` (được buôn bán và sử dụng đến `10/02/2028`).
+  - `13` hoạt chất đã loại khỏi/không nằm trong danh mục được phép lưu hành tại Việt Nam.
+
+
+---
+
+## Mốc Kiểm toán Toàn diện 6 Tầng, BVTV 3 Trạng thái & Kiểm chứng Sống 76/76 (`wikicrop-run-v7.0`, 2026-12-25)
+
+- **Kiểm toán & Sửa chữa 6 tầng dữ liệu (`data/graphrag_index_v60/`):**
+  - `entities = 9.651` (`CayTrong: 156`, `PhanNhomGiong: 224`, `GiongCay: 687`, `PhanLoaiSinhHoc: 348`, `NhomCay: 13`, `TinhTrang: 2.613`, `GiaiDoanSinhTruong: 1.021`, `DieuKienMoiTruong: 883`, `SanPhamVatTu: 871`, `CongDungSanPham: 698`, `DiaDanh: 505`, `SauBenh: 431`, `BoPhanCay: 381`, `HoatChatDuongChat: 327`, `TrieuChung: 222`, `TacGiaDonVi: 215`, `TaiNguyenGen: 56`).
+  - `facts = 14.204` (`QuanSatTinhTrang: 9.999`, `BuocCanhTac: 3.854`, `HuongDanDacTri: 351`), `relationships = 13.765` (`PCR = 13.765/13.765 = 100,00%`), `communities = 241` (`L0 = 189`, `L1 = 52`).
+  - Tầng 2: `no_parent (non-gioi) = 0` (`lop_2_la_mam -> magnoliophyta`), `multi_parent = 0` (xóa cạnh nhảy `magnoliophyta -> musaceae`), chèn `plantae -> dioscoreales -> dioscoreaceae`, **cả 13 `NhomCay` đều có cây** (`nhomcay:rau_mau`: `0 -> 16` rau màu xác minh; tách riêng cỏ dại/cây độc/xâm hại/lâm nghiệp theo FAO ICC v1.1 + VSIC 2025).
+  - Tầng 3: hợp nhất 5 bản trùng rỗng (`sau_rieng_chin_hoa`, `huong_duong_khong_lo`, `huong_duong_voi_ma_mut_nga`, `cai_mu_tat_an_do`, `phannhomgiong:chuoi_ngu`), tách/nâng `caytrong:day_qua_tron` (*Corchorus capsularis*, `pid=877`, 11 facts + 12 rels) khỏi `caytrong:day`, liên kết `17` `dedicated_page_id`, **`0` orphan `PhanNhomGiong`**, **`0` `CayTrong -> CayTrong` `BAO_GOM`**, liên kết `caytrong:tao -> Malus domestica` (`u:9:0010`).
+  - Tầng 4/5: bổ sung `hoatchatduongchat:captan` + `CHUA_HOAT_CHAT` (`u:101:0031`), nâng cấp `bvtv_regulatory_registry.json` v2 đầy đủ 3 trạng thái **Thông tư 75/2025/TT-BNNMT** (`prohibited_annex2 = 31` / `25` facts, `transitional_phase_out = 2` *Carbosulfan* `2028-02-10` & *Benfuracarb* `2027-02-10` / `2` facts, `withdrawn_not_permitted = 16` / `99` facts).
+  - Audit & SHACL: `SHACL passed = True (0 violations)`, `audit_kg_v67_full.py`: **`P0 = 0`**, **`P1 = 36`** (giảm từ `131`), `S6_L0_SUBSET_L1_VIOLATIONS = 0`, `S6_DISCONNECTED_COMMUNITIES = 0`.
+  - Đồng bộ `embeddings.npz` (`unit_shape: [5130, 384]`, `community_shape: [241, 384]`).
+- **Đồng bộ Neo4j AuraDB live (`99ccf254`):** `nodes = 29.662`, `edges = 106.885`, `skipped_edges = 0`, `isolated_count = 0`, `poisoned_chua_hoat_chat_count = 0`, `chua_hoat_chat_edges = 230`, `coverage_status_counts = {full: 655, mention_only: 4.739, stub_empty: 4.257}`.
+- **Hồ sơ cây SFT một dòng (`premise_verifier.py`) & ngưỡng OOD hiệu chuẩn (`calibration.jsonl`):**
+  - Định dạng `"<Tên> (<Nhãn>); họ: ...; nhóm: ..."` giúp `Qwen3-1.7B v6.5` bắt sống `T48` (*bọ dưa đẻ trứng trong đọt non cây dừa đúng không?*) là `FALSE_PREMISE`.
+  - Quét Pareto **chỉ trên `calibration.jsonl`** xác nhận `ood_min_e5 = 0,86 / ood_contrast_margin_e5 = 0,005` tối ưu toàn cục tại `ID_FR = 0/206` (`OOD_TR = 131/175 = 74,9%`).
+  - Đánh giá read-only 620 câu (`data/runs/eval_v70_postpatch_620.json`, `sealed_eval_report.json` giữ nguyên SHA-256 `203162a0...`): L1 `ID FRR = 0,00% (0/310)`; 2 tầng **`ID FRR = 0,32% (1/310)`**, **`Near OOD TRR = 66,53% (157/236)`** (+12,72 điểm %), **`Far OOD TRR = 56,76% (42/74)`**, tổng **`OOD TRR = 64,19% (199/310)`**, `ai0_ai1_refusal_symmetry_mismatches = 0`, `p50 = 561,88 ms`, `p95 = 1.254,47 ms`.
+- **Kiểm chứng sống 38 câu × `AI=0`/`AI=1` (76 lượt) & pytest:**
+  - `format_bvtv_legality_lead()` phân tách chính xác câu kết luận pháp lý 3 trạng thái (*Captan* Phụ lục II, *Carbosulfan* chuyển tiếp đến `2028-02-10`, *Paraquat* rút đăng ký).
+  - Kiểm chứng live: **`76/76`** đạt (chất lượng truy xuất + độ sạch sơ đồ tri thức).
+  - `pytest -m "not integration"`: **`464 passed, 1 deselected, 0 failed`**.

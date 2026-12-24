@@ -539,7 +539,7 @@ class Neo4jExplorer:
                 MATCH (n)
                 WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
                   AND coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
-                OPTIONAL MATCH (n)<-[:BAO_GOM*0..3]-(:ThucTheCayTrong)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
+                OPTIONAL MATCH (n)<-[:BAO_GOM*0..3]-(:ThucTheCayTrong)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..8]-(t:PhanLoaiSinhHoc)
                 WHERE NOT coalesce(t.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                 RETURN DISTINCT t.taxon_key AS taxon_key, t.ten AS ten, coalesce(t.rank, '') AS rank
                 LIMIT 10
@@ -1151,7 +1151,7 @@ class Neo4jExplorer:
                     """
                     MATCH (n:ThucTheCayTrong)
                     WHERE coalesce(n.crop_key, n.variety_key, n.key) IN $keys
-                    OPTIONAL MATCH p_root = (n)<-[:BAO_GOM*0..3]-(root:CayTrong|GiongCay)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
+                    OPTIONAL MATCH p_root = (n)<-[:BAO_GOM*0..3]-(root:CayTrong|GiongCay)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..8]-(t:PhanLoaiSinhHoc)
                     WHERE NOT coalesce(t.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                     OPTIONAL MATCH (n)<-[:BAO_GOM*0..3]-(c_grp:CayTrong)<-[:BAO_GOM]-(g:NhomCay)
                     OPTIONAL MATCH (n)<-[:BAO_GOM]-(g_dir:NhomCay)
@@ -1808,7 +1808,7 @@ class Neo4jExplorer:
                     """
                     MATCH (t:PhanLoaiSinhHoc)
                     WHERE t.taxon_key IN $keys
-                    OPTIONAL MATCH (t)-[:BAO_GOM*0..4]->(leaf:PhanLoaiSinhHoc)<-[:THUOC_PHAN_LOAI]-(c:CayTrong)
+                    OPTIONAL MATCH (t)-[:BAO_GOM*0..8]->(leaf:PhanLoaiSinhHoc)<-[:THUOC_PHAN_LOAI]-(c:CayTrong)
                     WHERE c IS NOT NULL
                     WITH t, c
                     WHERE c IS NOT NULL
@@ -1904,6 +1904,34 @@ class Neo4jExplorer:
                 "dst_labels": list(r.get("dst_labels") or []),
             })
         return out
+
+    def has_direct_relation(
+        self,
+        entity_keys: list[str],
+        rel_types: set[str] | list[str] | tuple[str, ...],
+    ) -> bool:
+        """Return True when any node in `entity_keys` has a direct safe edge of type in `rel_types`."""
+        keys = [str(k).strip() for k in (entity_keys or []) if str(k or "").strip()]
+        rtypes = [str(rt).strip().upper() for rt in (rel_types or ()) if str(rt or "").strip()]
+        if self.driver is None or not keys or not rtypes:
+            return False
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rec = sess.run(
+                    """
+                    MATCH (n:ThucTheCayTrong|KhaiNiemMien)-[r]-(:ThucTheCayTrong|KhaiNiemMien)
+                    WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) IN $keys
+                      AND type(r) IN $rtypes
+                      AND coalesce(r.source_quarantined, false) = false
+                    RETURN 1 AS hit
+                    LIMIT 1
+                    """,
+                    keys=keys[:6],
+                    rtypes=rtypes,
+                ).single()
+                return rec is not None
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return False
 
     def get_crop_group_members(
         self,

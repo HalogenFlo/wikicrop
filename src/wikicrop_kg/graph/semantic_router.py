@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from functools import lru_cache
@@ -37,9 +38,57 @@ EmbedFn = Callable[[str], list[float]]
 # Module-level singleton embedder registered once at startup (shared across router, trait_families, unit_registry).
 _DEFAULT_EMBED_FN: EmbedFn | None = None
 
-# Cache prototype embeddings per embedder object id so repeated queries cost <1ms.
-_PROTO_VEC_CACHE: dict[int, dict[str, dict[str, list[list[float]]]]] = {}
-_CUSTOM_PROTO_VEC_CACHE: dict[tuple[int, str], dict[str, list[list[float]]]] = {}
+# Cache prototype embeddings per embedder identity (safe for bound methods whose id() changes per access).
+_PROTO_VEC_CACHE: dict[tuple[int, int], dict[str, dict[str, Any]]] = {}
+_CUSTOM_PROTO_VEC_CACHE: dict[tuple[int, int, str], dict[str, Any]] = {}
+
+
+def _embed_cache_key(fn: EmbedFn) -> tuple[int, int]:
+    """Stable cache key for functions and bound methods (avoids re-encoding 600+ prototypes per call)."""
+    self_obj = getattr(fn, "__self__", None)
+    func_obj = getattr(fn, "__func__", None)
+    if self_obj is not None and func_obj is not None:
+        return (id(self_obj), id(func_obj))
+    return (0, id(fn))
+
+
+def _canonicalize_for_router(text: str) -> str:
+    """Deterministic Unicode NFC + casefold canonicalizer for 100% casing & diacritic-form invariance."""
+    s = unicodedata.normalize("NFC", text or "").casefold()
+    s = unicodedata.normalize("NFC", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _l2_normalize(v: list[float]) -> list[float]:
+    n = _vec_norm(v)
+    if n <= 1e-12:
+        return v
+    return [x / n for x in v]
+
+
+def _compute_unit_mean(vecs: list[list[float]]) -> list[float]:
+    """Compute unit direction mu_hat = mean(e_i) / ||mean(e_i)||_2 (Ren, Sun & Liang, ICML 2026)."""
+    if not vecs:
+        return []
+    d = len(vecs[0])
+    if d == 0:
+        return []
+    inv_n = 1.0 / len(vecs)
+    mu = [sum(v[i] for v in vecs) * inv_n for i in range(d)]
+    return _l2_normalize(mu)
+
+
+def _r2_project(v: list[float], mu_hat: list[float]) -> list[float]:
+    """Refined Renormalization (R2): project out mean cone direction mu_hat, then L2-renormalize."""
+    if not v or not mu_hat or len(v) != len(mu_hat):
+        return _l2_normalize(v)
+    vn = _l2_normalize(v)
+    dot = sum(x * y for x, y in zip(vn, mu_hat, strict=True))
+    proj = [x - dot * y for x, y in zip(vn, mu_hat, strict=True)]
+    pn = _vec_norm(proj)
+    if pn <= 1e-12:
+        return vn
+    return [x / pn for x in proj]
 
 
 def register_default_embed_fn(fn: EmbedFn | None) -> None:
@@ -183,30 +232,51 @@ def _normalized_softmax_entropy(scores: dict[str, float], temperature: float) ->
     return max(0.0, min(1.0, ent / math.log(k)))
 
 
-def _get_proto_vectors(embed_fn: EmbedFn) -> dict[str, dict[str, list[list[float]]]]:
-    key = id(embed_fn)
+def _get_proto_vectors(embed_fn: EmbedFn) -> dict[str, dict[str, Any]]:
+    key = _embed_cache_key(embed_fn)
     cached = _PROTO_VEC_CACHE.get(key)
     if cached is not None:
         return cached
     cfg = load_router_config()
-    store: dict[str, dict[str, list[list[float]]]] = {
-        "mode_prototypes": {},
-        "relation_groups": {},
-        "trait_groups": {},
-        "ood_domains": {},
-        "query_intents": {},
-    }
-    for m_name, protos in (cfg.get("mode_prototypes") or {}).items():
-        store["mode_prototypes"][m_name] = [embed_fn(str(p)) for p in protos if str(p).strip()]
-    for g_name, g_def in (cfg.get("relation_groups") or {}).items():
-        protos = (g_def or {}).get("prototypes_vi") or []
-        store["relation_groups"][g_name] = [embed_fn(str(p)) for p in protos if str(p).strip()]
-    for t_name, protos in (cfg.get("trait_groups") or {}).items():
-        store["trait_groups"][t_name] = [embed_fn(str(p)) for p in protos if str(p).strip()]
-    for o_name, protos in (cfg.get("ood_domains") or {}).items():
-        store["ood_domains"][o_name] = [embed_fn(str(p)) for p in protos if str(p).strip()]
-    for i_name, protos in (cfg.get("query_intents") or {}).items():
-        store["query_intents"][i_name] = [embed_fn(str(p)) for p in protos if str(p).strip()]
+    store: dict[str, dict[str, Any]] = {}
+    sections = ("mode_prototypes", "relation_groups", "trait_groups", "ood_domains", "query_intents")
+    local_emb: dict[str, list[float]] = {}
+
+    def _enc(raw_p: str) -> list[float]:
+        cp = _canonicalize_for_router(raw_p)
+        v = local_emb.get(cp)
+        if v is None:
+            v = _l2_normalize(embed_fn(cp))
+            local_emb[cp] = v
+        return v
+
+    for sec_name in sections:
+        sec_def = cfg.get(sec_name) or {}
+        raw_map: dict[str, list[list[float]]] = {}
+        unique_canon: dict[str, list[float]] = {}
+        for g_name, val in sec_def.items():
+            protos = (val or {}).get("prototypes_vi") if isinstance(val, dict) else val
+            if not isinstance(protos, list):
+                continue
+            vecs: list[list[float]] = []
+            for p in protos:
+                ps = str(p).strip()
+                if not ps:
+                    continue
+                cp = _canonicalize_for_router(ps)
+                if not cp:
+                    continue
+                v = _enc(cp)
+                vecs.append(v)
+                unique_canon.setdefault(cp, v)
+            raw_map[g_name] = vecs
+        mu_hat = _compute_unit_mean(list(unique_canon.values()))
+        r2_map = {
+            g_name: [_r2_project(v, mu_hat) for v in vecs]
+            for g_name, vecs in raw_map.items()
+        }
+        store[sec_name] = {"raw": raw_map, "r2": r2_map, "mu_hat": mu_hat}
+
     if len(_PROTO_VEC_CACHE) > 8:
         _PROTO_VEC_CACHE.clear()
     _PROTO_VEC_CACHE[key] = store
@@ -220,32 +290,51 @@ def score_named_prototype_groups(
     cache_namespace: str,
     embed_fn: EmbedFn | None = None,
     top_k: int = 1,
+    use_r2: bool = False,
 ) -> tuple[dict[str, float], bool]:
     """Score `text` against arbitrary `{group_name: [prototypes...]}` using dense E5 or sparse fallback.
 
     Reused by `trait_families.py` and `unit_registry.py` so every ontology classifier shares the
     exact same singleton E5 embedder without double-prefixing `"query: "`.
+    Always applies Unicode NFC + casefold canonicalization for 100% casing invariance.
     """
-    if not text or not groups:
+    canon_text = _canonicalize_for_router(text)
+    if not canon_text or not groups:
         return {}, False
     eff_embed = _resolve_embed_fn(embed_fn)
     if eff_embed is not None:
         try:
-            q_vec = eff_embed(text)
-            if _vec_norm(q_vec) <= 1e-12:
+            q_vec_raw = _l2_normalize(eff_embed(canon_text))
+            if _vec_norm(q_vec_raw) <= 1e-12:
                 raise ValueError("zero-vector embedding")
-            ckey = (id(eff_embed), cache_namespace)
+            ek_s, ek_f = _embed_cache_key(eff_embed)
+            ckey = (ek_s, ek_f, cache_namespace)
             cached = _CUSTOM_PROTO_VEC_CACHE.get(ckey)
             if cached is None:
-                cached = {
-                    str(name): [eff_embed(str(p)) for p in protos if str(p).strip()]
-                    for name, protos in groups.items()
-                }
+                raw_map: dict[str, list[list[float]]] = {}
+                uniq_vecs: dict[str, list[float]] = {}
+                for name, protos in groups.items():
+                    vs: list[list[float]] = []
+                    for p in protos:
+                        cp = _canonicalize_for_router(str(p))
+                        if not cp:
+                            continue
+                        pv = uniq_vecs.get(cp)
+                        if pv is None:
+                            pv = _l2_normalize(eff_embed(cp))
+                            uniq_vecs[cp] = pv
+                        vs.append(pv)
+                    raw_map[str(name)] = vs
+                mu_hat = _compute_unit_mean(list(uniq_vecs.values()))
+                r2_map = {n: [_r2_project(v, mu_hat) for v in vs] for n, vs in raw_map.items()}
+                cached = {"raw": raw_map, "r2": r2_map, "mu_hat": mu_hat}
                 if len(_CUSTOM_PROTO_VEC_CACHE) > 24:
                     _CUSTOM_PROTO_VEC_CACHE.clear()
                 _CUSTOM_PROTO_VEC_CACHE[ckey] = cached
+            p_map = cached["r2"] if use_r2 else cached["raw"]
+            q_vec = _r2_project(q_vec_raw, cached["mu_hat"]) if use_r2 else q_vec_raw
             scores: dict[str, float] = {}
-            for name, vecs in cached.items():
+            for name, vecs in p_map.items():
                 if vecs:
                     sims = [_cosine_dense(q_vec, pv) for pv in vecs]
                     scores[name] = max(sims) if top_k <= 1 else _top_k_mean(sims, top_k)
@@ -254,7 +343,7 @@ def score_named_prototype_groups(
         except (OSError, RuntimeError, TypeError, ValueError):
             pass
 
-    q_sp = _sparse_features(text)
+    q_sp = _sparse_features(canon_text)
     if not q_sp:
         return {}, False
     scores_sp: dict[str, float] = {}
@@ -289,23 +378,33 @@ def _score_groups(
     *,
     embed_fn: EmbedFn | None = None,
     top_k: int = 1,
+    use_r2: bool = False,
 ) -> tuple[dict[str, float], bool]:
-    """Score query against prototype groups using dense E5 (when registered/provided) or sparse n-grams.
+    """Score query against prototype groups using dense E5 (optionally R2-renormalized) or sparse n-grams.
 
+    Always canonicalizes `query` via Unicode NFC + casefold for 100% casing invariance.
     Returns `(scores_by_group, used_dense)`.
     """
     cfg = load_router_config()
     sec = cfg.get(section) or {}
-    if not query or not sec:
+    canon_q = _canonicalize_for_router(query)
+    if not canon_q or not sec:
         return {}, False
 
     eff_embed = _resolve_embed_fn(embed_fn)
     if eff_embed is not None:
         try:
-            q_vec = eff_embed(query)
-            if _vec_norm(q_vec) <= 1e-12:
+            q_vec_raw = _l2_normalize(eff_embed(canon_q))
+            if _vec_norm(q_vec_raw) <= 1e-12:
                 raise ValueError("zero-vector embedding")
-            proto_vecs = _get_proto_vectors(eff_embed).get(section) or {}
+            sec_entry = _get_proto_vectors(eff_embed).get(section) or {}
+            # Back-compat in case tests mock `_PROTO_VEC_CACHE` directly with plain dict[str, list[list[float]]]
+            if "raw" in sec_entry and "r2" in sec_entry:
+                proto_vecs = sec_entry["r2"] if use_r2 else sec_entry["raw"]
+                q_vec = _r2_project(q_vec_raw, sec_entry.get("mu_hat") or []) if use_r2 else q_vec_raw
+            else:
+                proto_vecs = sec_entry
+                q_vec = q_vec_raw
             scores: dict[str, float] = {}
             for g_name, vecs in proto_vecs.items():
                 if vecs:
@@ -316,7 +415,7 @@ def _score_groups(
         except (OSError, RuntimeError, TypeError, ValueError):
             pass
 
-    q_sp_raw = _sparse_features(query)
+    q_sp_raw = _sparse_features(canon_q)
     if not q_sp_raw:
         return {}, False
     idf_map, def_idf = _get_section_idf(section)
@@ -332,7 +431,8 @@ def _score_groups(
             if str(p).strip()
         ]
         if sims_sp:
-            scores_sp[g_name] = max(sims_sp) if top_k <= 1 else _top_k_mean(sims_sp, top_k)
+            # Sparse n-gram fallback thresholds are calibrated on max prototype cosine (top_k=1)
+            scores_sp[g_name] = max(sims_sp)
     return scores_sp, False
 
 
@@ -436,16 +536,16 @@ def detect_query_aspects_semantic(
     *,
     embed_fn: EmbedFn | None = None,
 ) -> list[tuple[str, float]]:
-    """Return semantically matched relation-group aspects ordered by score with relative margin filtering."""
+    """Return semantically matched relation-group aspects ordered by score with R2 anisotropy correction."""
     cfg = load_router_config()
     cal = cfg.get("calibration") or {}
-    scores, used_dense = _score_groups(query, "relation_groups", embed_fn=embed_fn)
+    scores, used_dense = _score_groups(query, "relation_groups", embed_fn=embed_fn, top_k=2, use_r2=True)
     if not scores:
         return []
     ordered = sorted(scores.items(), key=lambda x: -x[1])
     top_sc = ordered[0][1]
-    min_top = float(cal.get("aspect_top_min_e5", 0.78) if used_dense else cal.get("aspect_top_min_tfidf", 0.16))
-    rel_margin = float(cal.get("aspect_rel_margin_e5", 0.035) if used_dense else cal.get("aspect_rel_margin_tfidf", 0.08))
+    min_top = float(cal.get("aspect_top_min_e5_r2", 0.28) if used_dense else cal.get("aspect_top_min_tfidf", 0.16))
+    rel_margin = float(cal.get("aspect_rel_margin_e5_r2", 0.11) if used_dense else cal.get("aspect_rel_margin_tfidf", 0.08))
     if top_sc < min_top:
         return []
     return [(g, sc) for g, sc in ordered if sc >= min_top and (top_sc - sc) <= rel_margin]
@@ -456,19 +556,20 @@ def detect_recommendation_traits_semantic(
     *,
     embed_fn: EmbedFn | None = None,
 ) -> list[str]:
-    """Detect variety trait families (`pham_chat_cam_quan`, `nang_suat`, etc.) semantically for paraphrased queries."""
+    """Detect variety trait families (`pham_chat_cam_quan`, `nang_suat`, etc.) with R2 anisotropy correction."""
     cfg = load_router_config()
     cal = cfg.get("calibration") or {}
-    scores, used_dense = _score_groups(query, "trait_groups", embed_fn=embed_fn)
+    scores, used_dense = _score_groups(query, "trait_groups", embed_fn=embed_fn, top_k=2, use_r2=True)
     if not scores:
         return []
     ordered = sorted(scores.items(), key=lambda x: -x[1])
     top_sc = ordered[0][1]
-    min_top = float(cal.get("trait_min_e5", 0.80) if used_dense else cal.get("trait_min_tfidf", 0.18))
-    rel_margin = float(cal.get("trait_rel_margin_e5", 0.03) if used_dense else cal.get("trait_rel_margin_tfidf", 0.07))
+    min_top = float(cal.get("trait_min_e5_r2", 0.18) if used_dense else cal.get("trait_min_tfidf", 0.14))
+    min_sec = float(cal.get("trait_secondary_min_e5_r2", 0.13) if used_dense else cal.get("trait_min_tfidf", 0.14))
+    rel_margin = float(cal.get("trait_rel_margin_e5_r2", 0.13) if used_dense else cal.get("trait_rel_margin_tfidf", 0.07))
     if top_sc < min_top:
         return []
-    return [g for g, sc in ordered if sc >= min_top and (top_sc - sc) <= rel_margin]
+    return [g for g, sc in ordered if sc >= min_top or (sc >= min_sec and (top_sc - sc) <= rel_margin)]
 
 
 def select_relevant_rel_types_semantic(
@@ -554,9 +655,10 @@ def classify_query_intents_semantic(
     *,
     embed_fn: EmbedFn | None = None,
 ) -> set[str]:
-    """Return matched intent labels from `semantic_router_config.json` purely via prototype similarity.
+    """Return matched intent labels from `semantic_router_config.json` via R2-corrected prototype similarity.
 
-    Zero `intent_markers` keyword whitelists. Uses dense E5-small when registered/passed, else sparse fallback.
+    Zero `intent_markers` keyword whitelists. Uses dense E5-small with R2 Refined Renormalization
+    when registered/passed, else sparse fallback.
     """
     qn = norm_vi_key(query or "")
     if not qn:
@@ -564,13 +666,15 @@ def classify_query_intents_semantic(
     cfg = load_router_config()
     cal = cfg.get("calibration") or {}
 
-    scores, used_dense = _score_groups(qn, "query_intents", embed_fn=embed_fn, top_k=1)
+    scores, used_dense = _score_groups(qn, "query_intents", embed_fn=embed_fn, top_k=2, use_r2=True)
     if not scores:
         return set()
     if used_dense:
-        base_min = float(cal.get("intent_min_e5", 0.80))
-        rel_margin = float(cal.get("intent_rel_margin_e5", 0.025))
+        base_min = float(cal.get("intent_min_e5_r2", 0.36))
+        rel_margin = float(cal.get("intent_rel_margin_e5_r2", 0.15))
         top1_sc = max(float(v) for v in scores.values())
+        if top1_sc < base_min:
+            return set()
         eff_min = max(base_min, top1_sc - rel_margin)
         matched = {intent_name for intent_name, sc in scores.items() if float(sc) >= eff_min}
     else:
@@ -587,19 +691,19 @@ def is_asking_if_banned_semantic(
     *,
     embed_fn: EmbedFn | None = None,
 ) -> bool:
-    """Distinguish 'is it banned?' (True) from 'is it permitted/legal to use?' (False) via semantic prototype contrast."""
+    """Distinguish 'is it banned?' (True) from 'is it permitted/legal to use?' (False) via R2 prototype contrast."""
     qn = norm_vi_key(query or "")
     if not qn:
         return False
-    scores, used_dense = _score_groups(qn, "query_intents", embed_fn=embed_fn, top_k=1)
+    scores, used_dense = _score_groups(qn, "query_intents", embed_fn=embed_fn, top_k=2, use_r2=True)
     if not scores:
         return False
     sc_perm = float(scores.get("bvtv_ask_permitted", 0.0))
     sc_ban = float(scores.get("bvtv_ask_if_banned", 0.0))
     if used_dense:
-        if sc_perm >= 0.80 and sc_perm >= sc_ban:
+        if sc_perm >= 0.42 and sc_perm >= sc_ban:
             return False
-        return bool(sc_ban >= 0.82 and sc_ban > sc_perm + 0.02)
+        return bool(sc_ban >= 0.45 and sc_ban > sc_perm + 0.08)
     # Sparse fallback: contrastive margin between banned vs permitted prototypes
     if sc_ban < 0.22:
         return False

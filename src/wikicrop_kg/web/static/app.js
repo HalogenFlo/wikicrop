@@ -426,8 +426,97 @@
       const leftNodes = Array.from(leftMap.values());
       const rightNodes = Array.from(rightMap.values()).filter((n) => !leftMap.has(n.key));
       const maxRows = Math.max(leftNodes.length, rightNodes.length, 1);
-      const rowGap = maxRows > 18 ? 44 : 54;
-      const width = maxRows > 18 ? 720 : 620;
+
+      // Large bipartite/global graphs (>18 rows) switch to clustered multi-ring radial layout
+      // so the SVG stays roughly square (1:1) instead of collapsing into a thin vertical line.
+      if (maxRows > 18) {
+        const adjCount = new Map();
+        const outBySrc = new Map();
+        for (const r of edges) {
+          adjCount.set(r.src_key, (adjCount.get(r.src_key) || 0) + 1);
+          adjCount.set(r.dst_key, (adjCount.get(r.dst_key) || 0) + 1);
+          if (!outBySrc.has(r.src_key)) outBySrc.set(r.src_key, []);
+          outBySrc.get(r.src_key).push(r.dst_key);
+        }
+        const hubNodes = [...leftNodes].sort((a, b) => (adjCount.get(b.key) || 0) - (adjCount.get(a.key) || 0));
+        const hubLimit = Math.min(hubNodes.length, 16);
+        const hubs = hubNodes.slice(0, hubLimit);
+        const extraNodes = [...hubNodes.slice(hubLimit), ...rightNodes];
+        const placed = new Map();
+
+        const innerR = hubs.length <= 6 ? 190 : Math.max(250, (hubs.length * 165) / (2 * Math.PI));
+        hubs.forEach((h, i) => {
+          const ang = (2 * Math.PI * i) / Math.max(hubs.length, 1) - Math.PI / 2;
+          h.ang = ang;
+          h.x = Math.cos(ang) * innerR;
+          h.y = Math.sin(ang) * innerR;
+          h.isFocus = true;
+          placed.set(h.key, h);
+        });
+
+        // Group outer nodes around their primary hub angle so edges radiate cleanly
+        const hubAngMap = new Map(hubs.map((h) => [h.key, h.ang]));
+        const outerWithAng = extraNodes.map((n, idx) => {
+          let ang = (2 * Math.PI * idx) / Math.max(extraNodes.length, 1) - Math.PI / 2;
+          for (const r of edges) {
+            if (r.dst_key === n.key && hubAngMap.has(r.src_key)) {
+              ang = hubAngMap.get(r.src_key);
+              break;
+            }
+            if (r.src_key === n.key && hubAngMap.has(r.dst_key)) {
+              ang = hubAngMap.get(r.dst_key);
+              break;
+            }
+          }
+          return { node: n, ang };
+        });
+        outerWithAng.sort((a, b) => a.ang - b.ang);
+
+        let curIdx = 0;
+        let ring = 0;
+        let maxR = innerR;
+        while (curIdx < outerWithAng.length) {
+          const rad = innerR + 170 + ring * 138;
+          const cap = Math.max(12, Math.floor((2 * Math.PI * rad) / 172));
+          const slice = outerWithAng.slice(curIdx, curIdx + cap);
+          slice.forEach((item, j) => {
+            const theta = (2 * Math.PI * j) / Math.max(slice.length, 1) - Math.PI / 2;
+            item.node.x = Math.cos(theta) * rad;
+            item.node.y = Math.sin(theta) * rad;
+            placed.set(item.node.key, item.node);
+          });
+          curIdx += slice.length;
+          maxR = rad;
+          ring += 1;
+        }
+
+        const size = Math.ceil((maxR + 140) * 2);
+        const cx = size / 2;
+        const cy = size / 2;
+        placed.forEach((n) => {
+          n.x += cx;
+          n.y += cy;
+        });
+
+        const edgesSvg = edges
+          .map((r) => {
+            const s = placed.get(r.src_key);
+            const d = placed.get(r.dst_key);
+            if (!s || !d || s.key === d.key) return "";
+            const relTxt = humanizeRelLabel(r.rel_type);
+            const edgeTitle = `${s.name} — ${relTxt} → ${d.name}`;
+            return `<g class="svg-edge" data-src-key="${escapeHtml(s.key)}" data-dst-key="${escapeHtml(d.key)}"><title>${escapeHtml(edgeTitle)}</title><line x1="${s.x.toFixed(1)}" y1="${s.y.toFixed(1)}" x2="${d.x.toFixed(1)}" y2="${d.y.toFixed(1)}" stroke="#9aaea6" stroke-opacity="0.45" stroke-width="1.15" /></g>`;
+          })
+          .join("");
+        const nodesSvg = Array.from(placed.values()).map((n) => drawNodeRect(n, n.isFocus)).join("");
+        const totalNodes = placed.size;
+        const hintTxt = `Hiển thị đủ ${totalNodes} thực thể · ${edges.length} quan hệ (bố cục vòng tâm — cuộn để phóng to, kéo để di chuyển)`;
+        drawSvgFrame(size, size, edgesSvg, nodesSvg, hintTxt, totalNodes);
+        return { renderedNodes: totalNodes, renderedEdges: edges.length };
+      }
+
+      const rowGap = 54;
+      const width = 620;
       const height = Math.max(360, maxRows * rowGap + 74);
       const cy = height / 2;
       const posMap = new Map();
