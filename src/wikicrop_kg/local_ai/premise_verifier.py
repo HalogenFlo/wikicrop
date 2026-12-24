@@ -94,10 +94,12 @@ def build_plant_profile_text(
             taxa.append(f"{rank}: {t_name}" if rank else t_name)
     snips = [str(s).strip() for s in (trait_snippets or ()) if str(s).strip()]
 
-    # Chỉ trả hồ sơ có cấu trúc khi thật sự có thông tin phân loại/nhóm/đặc điểm;
-    # tránh bare "{ten} (CayTrong)" gây nhiễu phân bố (shortcut nhãn VALID trong SFT).
+    # Gắn dấu hiệu rõ khi node là thực thể tối giản (chưa có dữ liệu phân loại/nhóm/đặc điểm trong KG)
+    # để verifier không rơi vào trạng thái mù ngữ cảnh.
     has_rich = bool(groups or taxa or snips or any(("; nhóm:" in ln or "; họ:" in ln) for ln in lines))
     if not has_rich:
+        if lines:
+            return "Hồ sơ tối giản (chưa có dữ liệu phân loại/đặc điểm chi tiết trong KG): " + "; ".join(lines)
         return "không xác định"
 
     if groups:
@@ -111,24 +113,16 @@ def build_plant_profile_text(
 
 
 def parse_premise_verdict_json(raw: str | None) -> tuple[str, str, bool]:
-    """Parse JSON đầu ra của `[VERIFY_PREMISE]`. Trả về `(verdict, reason, ok)`."""
+    """Parse JSON đầu ra của `[VERIFY_PREMISE]` một cách nghiêm ngặt. Trả về `(verdict, reason, ok)`."""
     if not raw:
         return "VALID", "", False
     cleaned = strip_json_fences(strip_thinking_tags(raw))
     m = _VERDICT_JSON_RE.search(cleaned)
     if not m:
-        low = cleaned.lower()
-        if "false_premise" in low:
-            return "FALSE_PREMISE", cleaned[:160].strip(), True
-        if '"valid"' in low or low.strip() == "valid":
-            return "VALID", "", True
         return "VALID", "", False
     try:
         obj = json.loads(m.group(0))
     except json.JSONDecodeError:
-        low = m.group(0).lower()
-        if "false_premise" in low:
-            return "FALSE_PREMISE", "", True
         return "VALID", "", False
     if not isinstance(obj, dict):
         return "VALID", "", False

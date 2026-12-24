@@ -1110,131 +1110,113 @@
   ],
   "attribute_contexts": {
     "rainfall": {
-      "terms": [
+      "prototypes_vi": [
         "lượng mưa",
         "vũ lượng",
-        "mưa",
         "lượng nước mưa",
-        "rainfall"
-      ],
-      "prototypes_vi": [
         "lượng mưa trung bình hàng năm",
-        "vũ lượng mưa tối ưu cho cây trồng"
+        "vũ lượng mưa tối ưu cho cây trồng",
+        "rainfall precipitation"
       ]
     },
     "salinity": {
-      "terms": [
+      "prototypes_vi": [
         "chịu mặn",
         "độ mặn",
-        "mặn",
         "nồng độ muối",
-        "salinity"
-      ],
-      "prototypes_vi": [
-        "khả năng chịu mặn nồng độ muối đất nước nhiễm mặn"
+        "đất nhiễm mặn",
+        "nước nhiễm mặn",
+        "salinity tolerance"
       ]
     },
     "brix": {
-      "terms": [
+      "prototypes_vi": [
         "brix",
         "độ brix",
         "độ ngọt",
-        "hàm lượng đường brix"
-      ],
-      "prototypes_vi": [
-        "độ ngọt độ brix hàm lượng đường hòa tan"
+        "hàm lượng đường brix",
+        "hàm lượng đường hòa tan",
+        "brix sugar content"
       ]
     },
     "yield": {
-      "terms": [
-        "năng suất",
-        "sản lượng"
-      ],
       "prototypes_vi": [
-        "năng suất thu hoạch sản lượng trên một hecta"
+        "năng suất",
+        "sản lượng",
+        "năng suất trung bình",
+        "năng suất thu hoạch trên hecta",
+        "sản lượng hạt củ quả",
+        "crop yield"
       ]
     },
     "ph": {
-      "terms": [
-        "ph",
-        "độ ph"
-      ],
       "prototypes_vi": [
-        "độ ph độ chua đất thích hợp"
+        "pH",
+        "độ pH",
+        "độ pH đất",
+        "độ chua đất thích hợp",
+        "soil pH"
       ]
     },
     "temperature": {
-      "terms": [
-        "nhiệt độ",
-        "nhiệt",
-        "temp",
-        "độ c",
-        "°c",
-        "oc",
-        "0c"
-      ],
       "prototypes_vi": [
-        "nhiệt độ môi trường sinh trưởng nhiệt độ tối ưu"
+        "nhiệt độ",
+        "nhiệt độ môi trường",
+        "nhiệt độ sinh trưởng",
+        "nhiệt độ tối ưu",
+        "độ C",
+        "temperature optimal"
       ]
     },
     "non_bio_heat": {
-      "terms": [
-        "làm giảm chất độc",
-        "chế biến",
-        "sấy",
-        "rang",
-        "nấu",
-        "đun",
-        "chiên",
-        "hấp",
-        "luộc",
-        "khử trùng",
-        "tiệt trùng",
-        "nướng",
-        "phá hủy",
-        "nước sôi"
-      ],
       "prototypes_vi": [
-        "đun sôi nấu chín chế biến sấy rang tiệt trùng làm giảm độc tố"
+        "làm giảm chất độc",
+        "chế biến nhiệt",
+        "sấy khô",
+        "rang chín",
+        "nấu chín",
+        "đun sôi",
+        "chiên rán",
+        "hấp luộc",
+        "khử trùng nhiệt",
+        "tiệt trùng",
+        "nướng chín",
+        "phá hủy độc tố",
+        "nước sôi"
       ]
     },
     "cooking_heat": {
-      "terms": [
-        "đun",
-        "nấu",
-        "sôi",
-        "rang",
+      "prototypes_vi": [
+        "đun sôi",
+        "nấu chín",
+        "nấu ăn",
+        "nước sôi",
+        "luộc chín",
+        "chiên rán",
+        "rang sấy",
         "hấp",
-        "chiên",
         "nướng",
         "tiệt trùng",
         "khử trùng",
-        "luộc",
-        "nước sôi",
-        "sấy"
-      ],
-      "prototypes_vi": [
-        "đun sôi nấu luộc chiên rang sấy nướng tiệt trùng"
+        "sấy nhiệt"
       ]
     },
     "ocr_ag_temp_hint": {
-      "terms": [
-        "nhiệt độ",
-        "bảo quản",
-        "kho mát",
-        "kho lạnh",
-        "chết",
-        "sinh trưởng",
-        "rụng hoa",
-        "ra hoa",
-        "nảy mầm"
-      ],
       "prototypes_vi": [
-        "nhiệt độ bảo quản kho mát kho lạnh sinh trưởng nảy mầm ra hoa"
+        "nhiệt độ bảo quản",
+        "bảo quản kho mát",
+        "bảo quản kho lạnh",
+        "kho lạnh",
+        "kho mát",
+        "nhiệt độ sinh trưởng",
+        "nhiệt độ chết cây",
+        "nhiệt độ rụng hoa",
+        "nhiệt độ ra hoa",
+        "nhiệt độ nảy mầm"
       ]
     },
     "calendar_year": {
-      "terms": [
+      "prototypes_vi": [
         "năm hoàn thiện",
         "năm lai tạo",
         "năm nhập nội",
@@ -1247,63 +1229,46 @@
         "năm đăng ký",
         "năm ban hành",
         "năm xuất bản"
-      ],
-      "prototypes_vi": [
-        "năm công nhận năm chọn tạo năm lai tạo năm xuất bản"
       ]
     },
     "season_month": {
-      "terms": [
+      "prototypes_vi": [
         "thời vụ",
         "mùa vụ",
         "tháng thu hoạch",
-        "lịch gieo"
-      ],
-      "prototypes_vi": [
-        "thời vụ mùa vụ lịch gieo trồng tháng thu hoạch"
+        "lịch gieo trồng",
+        "planting season month"
       ]
     },
     "dimless_pct": {
-      "terms": [
-        "tỷ lệ",
-        "tỉ lệ",
-        "hàm lượng",
-        "phần trăm"
-      ],
       "prototypes_vi": [
-        "tỷ lệ phần trăm hàm lượng dinh dưỡng"
+        "tỷ lệ phần trăm",
+        "tỉ lệ phần trăm",
+        "hàm lượng dinh dưỡng phần trăm",
+        "phần trăm"
       ]
     },
     "dimless_deg": {
-      "terms": [
+      "prototypes_vi": [
         "vĩ tuyến",
         "kinh tuyến",
-        "góc"
-      ],
-      "prototypes_vi": [
-        "vĩ tuyến kinh tuyến góc địa lý"
+        "góc địa lý"
       ]
     },
     "dimless_ratio": {
-      "terms": [
+      "prototypes_vi": [
         "hệ số",
         "tỷ số",
-        "chỉ số"
-      ],
-      "prototypes_vi": [
-        "hệ số tỷ số chỉ số thống kê"
+        "chỉ số thống kê"
       ]
     },
     "dimless_score": {
-      "terms": [
-        "điểm",
-        "cấp",
-        "mức",
-        "bậc",
-        "mẫu hoa"
-      ],
       "prototypes_vi": [
-        "điểm đánh giá cấp chống chịu mức độ bậc"
+        "điểm đánh giá",
+        "cấp chống chịu",
+        "mức độ",
+        "bậc phân hạng",
+        "mẫu hoa"
       ]
     }
   }

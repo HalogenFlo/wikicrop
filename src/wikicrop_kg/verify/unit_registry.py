@@ -1,11 +1,14 @@
-"""Data-driven QUDT-aligned unit registry & physics bounds loader."""
+"""Data-driven QUDT-aligned unit registry & dense E5-small attribute context classifier (v7)."""
 
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+from wikicrop_kg.graph.semantic_router import EmbedFn, score_named_prototype_groups
 
 _UNIT_REGISTRY_PATH = Path(__file__).resolve().parents[3] / "data" / "ontology" / "unit_registry.json"
 
@@ -76,53 +79,78 @@ def get_ortho_replacements() -> tuple[tuple[str, str], ...]:
 
 
 @lru_cache(maxsize=1)
-def get_attribute_context_defs() -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
+def get_attribute_context_prototypes() -> dict[str, tuple[str, ...]]:
+    """Return `{context_name: (prototype_phrases...)}` loaded from `unit_registry.json`."""
     raw = load_unit_registry().get("attribute_contexts") or {}
-    out: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {}
+    out: dict[str, tuple[str, ...]] = {}
     for ctx_name, entry in raw.items():
         if not isinstance(entry, dict):
             continue
-        terms = tuple(str(x).strip().lower() for x in (entry.get("terms") or ()) if str(x).strip())
-        protos = tuple(str(x).strip().lower() for x in (entry.get("prototypes_vi") or ()) if str(x).strip())
-        out[str(ctx_name)] = (terms, protos)
+        protos = tuple(str(x).strip() for x in (entry.get("prototypes_vi") or ()) if str(x).strip())
+        if protos:
+            out[str(ctx_name)] = protos
     return out
 
 
-def detect_attribute_contexts(text: str, *, include_semantic_fallback: bool = True) -> set[str]:
-    """Detect unit attribute contexts (`rainfall`, `salinity`, `brix`, `yield`, `ph`, `temperature`, etc.) from JSON ontology.
+@lru_cache(maxsize=1)
+def get_attribute_context_defs() -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
+    """Backward-compatible accessor returning `((), prototypes_vi)` (Bucket A `terms` removed in v7)."""
+    return {ctx_name: ((), protos) for ctx_name, protos in get_attribute_context_prototypes().items()}
 
-    Uses exact normalized boundary matching first; optionally applies sparse Vietnamese n-gram similarity
-    against `prototypes_vi` for unseen attribute phrasings.
+
+def _phrase_boundary_hit(text_norm: str, proto_norm: str) -> bool:
+    if not text_norm or not proto_norm:
+        return False
+    clean_t = " ".join(re.sub(r"[^\w\s°%‰/]", " ", text_norm, flags=re.UNICODE).split())
+    clean_p = " ".join(re.sub(r"[^\w\s°%‰/]", " ", proto_norm, flags=re.UNICODE).split())
+    if not clean_t or not clean_p:
+        return False
+    return f" {clean_p} " in f" {clean_t} "
+
+
+def detect_attribute_contexts(
+    text: str,
+    *,
+    include_semantic_fallback: bool = True,
+    embed_fn: EmbedFn | None = None,
+) -> set[str]:
+    """Detect unit attribute contexts (`rainfall`, `salinity`, `brix`, `yield`, `ph`, `temperature`, etc.).
+
+    v7 Zero-Whitelist: uses `prototypes_vi` only (no `terms` list).
+    Uses dense E5-small via `embed_fn` or registered singleton in `semantic_router` when available;
+    falls back to sparse prototype similarity (and tight prototype boundary check when
+    `include_semantic_fallback=False`) for offline unit tests.
     """
     from wikicrop_kg.core.json_utils import norm_vi_key
 
     tn = norm_vi_key(text or "")
     if not tn:
         return set()
-    padded = f" {tn} "
-    defs = get_attribute_context_defs()
+
+    proto_map = get_attribute_context_prototypes()
+    if not proto_map:
+        return set()
+
     matched: set[str] = set()
-    for ctx_name, (terms, _protos) in defs.items():
-        for term in terms:
-            tl = norm_vi_key(term)
-            if not tl:
-                continue
-            # Keep short tokens like 'ph' boundary-safe
-            if len(tl) <= 3 and " " not in tl:
-                if f" {tl} " in padded or padded.endswith(f"({tl}) "):
-                    matched.add(ctx_name)
-                    break
-            elif tl in tn:
+    # Direct prototype anchor check keeps precision high for short OCR contexts like "đun sôi 100C" / "pH"
+    for ctx_name, protos in proto_map.items():
+        for p in protos:
+            if _phrase_boundary_hit(tn, norm_vi_key(p)):
                 matched.add(ctx_name)
                 break
-    if not matched and include_semantic_fallback and len(tn) >= 4:
-        from wikicrop_kg.graph.semantic_router import _cosine_sparse, _sparse_features
 
-        q_feat = _sparse_features(tn)
-        if q_feat:
-            for ctx_name, (_terms, protos) in defs.items():
-                if not protos:
-                    continue
-                if max(_cosine_sparse(q_feat, _sparse_features(p)) for p in protos) >= 0.34:
-                    matched.add(ctx_name)
+    if not include_semantic_fallback:
+        return matched
+
+    scores, used_dense = score_named_prototype_groups(
+        tn,
+        proto_map,
+        cache_namespace="unit_attr_contexts_v2",
+        embed_fn=embed_fn,
+        top_k=1,
+    )
+    thr = 0.82 if used_dense else 0.60
+    for ctx_name, sc in scores.items():
+        if sc >= thr:
+            matched.add(ctx_name)
     return matched

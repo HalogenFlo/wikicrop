@@ -16,7 +16,33 @@ from wikicrop_kg.extract.schemas import (
     MissedFactHint,
     TraitCategory,
 )
-from wikicrop_kg.extract.validation import locate_quote_in_clean_text
+from wikicrop_kg.extract.validation import (
+    AVOID_CUE_RE as _AVOID_CUE_RE,
+)
+from wikicrop_kg.extract.validation import (
+    CONTRAST_CLAUSE_RE as _CONTRAST_CLAUSE_RE,
+)
+from wikicrop_kg.extract.validation import (
+    NEG_CONTAINS_RE as _NEG_CONTAINS_RE,
+)
+from wikicrop_kg.extract.validation import (
+    NEG_RESISTANCE_RE as _NEG_RESISTANCE_RE,
+)
+from wikicrop_kg.extract.validation import (
+    NEG_SUITABILITY_RE as _NEG_SUITABILITY_RE,
+)
+from wikicrop_kg.extract.validation import (
+    PEST_INHIBIT_RE as _PEST_INHIBIT_RE,
+)
+from wikicrop_kg.extract.validation import (
+    RESISTANCE_POS_RE as _RESISTANCE_POS_RE,
+)
+from wikicrop_kg.extract.validation import (
+    SUSCEPTIBLE_RE as _SUSCEPTIBLE_RE,
+)
+from wikicrop_kg.extract.validation import (
+    locate_quote_in_clean_text,
+)
 from wikicrop_kg.ingest.stage1_v60 import detect_true_ocr_zero_c
 
 # 24 quan hệ có hướng chuẩn v6.0 (22 quan hệ gốc + DOI_CHUNG_VOI + DAC_TRI_CHO).
@@ -135,24 +161,7 @@ _TAXON_RANK_ORDER: dict[str, int] = {
     "loai": 7,
 }
 
-# Negation / polarity cues for validate_block_extraction_v60
-_NEG_SUITABILITY_RE = re.compile(
-    r"\b(?:không\s+áp\s+dụng|không\s+chịu\s+được|không\s+thích\s+hợp|kém\s+chịu|tránh\s+nơi)\b",
-    re.IGNORECASE,
-)
-_CONTRAST_CLAUSE_RE = re.compile(r"\b(?:nhưng|tuy\s+nhiên|song|mặc\s+dù|ngoại\s+trừ|trừ\s+khi)\b", re.IGNORECASE)
-_SUSCEPTIBLE_RE = re.compile(
-    r"\b(?:nhiễm|mẫn\s+cảm|dễ\s+nhiễm|bị\s+hại\s+nặng|cấp\s*[5-9])\b",
-    re.IGNORECASE,
-)
-_RESISTANCE_POS_RE = re.compile(r"\b(?:kháng|chống\s+chịu|miễn\s+nhiễm)\b", re.IGNORECASE)
-_NEG_RESISTANCE_RE = re.compile(r"\b(?:không|kém|chưa|mất|ít)\s+kháng\b", re.IGNORECASE)
-_NEG_CONTAINS_RE = re.compile(r"\b(?:không\s+chứa|không\s+có|thiếu)\b", re.IGNORECASE)
-_PEST_INHIBIT_RE = re.compile(r"\b(?:ức\s+chế|tiêu\s+diệt|kháng)\b", re.IGNORECASE)
-_AVOID_CUE_RE = re.compile(
-    r"\b(?:tránh|cấm|không\s+phun|không\s+dùng|không\s+bón|ngưng\s+phun|tuyệt\s+đối\s+không)\b",
-    re.IGNORECASE,
-)
+# Polarity/negation regexes are imported from wikicrop_kg.extract.validation (single source of truth).
 
 
 def _norm_ws(text: str | None) -> str:

@@ -1,0 +1,29 @@
+{
+  "version": "v7.0",
+  "seed": 20261224,
+  "counts": {
+    "dev": {
+      "total": 390,
+      "id": 210,
+      "ood": 179,
+      "stub": 1
+    },
+    "calibration": {
+      "total": 385,
+      "id": 206,
+      "ood": 175,
+      "stub": 4
+    },
+    "sealed_test": {
+      "total": 623,
+      "id": 310,
+      "ood": 310,
+      "stub": 3
+    }
+  },
+  "sha256": {
+    "dev.jsonl": "0f70d363fff894afcda170cde69539d8803ae5fa54330acc2c058b69e807cd03",
+    "calibration.jsonl": "8fe98ccc43f3a8d091bc31cb6b0ccd411b65727eadb41b7257ab0bc739b76ffa",
+    "sealed_test.jsonl": "203162a0729a0025dd721a12a805f1ca5c7f35b71da908134b64b22584e00896"
+  }
+}

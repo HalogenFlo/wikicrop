@@ -18,6 +18,7 @@ from wikicrop_kg.canonicalize.edc_v60 import (
     canonicalize_bundle_v60,
 )
 from wikicrop_kg.canonicalize.trait_families import assign_trait_family
+from wikicrop_kg.core.contracts_v7 import classify_coverage_status
 from wikicrop_kg.core.json_utils import norm_vi_key, slugify_vi
 from wikicrop_kg.graph.neo4j_loader_v60 import infer_taxon_rank
 from wikicrop_kg.graph.projection_v60 import (
@@ -84,8 +85,124 @@ def _load_checkpoint_blocks(
     return blocks
 
 
+_SCRUB_MARKER = "[nghi lỗi OCR nhiệt độ]"
+_EXCLUDED_PAGE_TYPES_V7 = frozenset({"main_page", "redirect", "junk"})
+_DEDICATED_PAGE_TYPES_V7 = frozenset({"taxon_or_crop"})
+_PLANT_DISPLAY_LABELS = frozenset({"CayTrong", "GiongCay"})
+
+
+def _normalize_plant_display_name(name: str) -> str:
+    """Capitalize leading char of CayTrong/GiongCay names while preserving uppercase codes/acronyms."""
+    text = str(name or "").strip()
+    if not text or not text[0].islower():
+        return text
+    first_tok = text.split(None, 1)[0].strip("()[]\"'")
+    if any(ch.isdigit() or ch.isupper() for ch in first_tok):
+        return text
+    return text[0].upper() + text[1:]
+
+
+def annotate_entity_coverage_v7(
+    entities: list[dict[str, Any]],
+    facts: list[dict[str, Any]],
+    relationships: list[dict[str, Any]],
+    pages_meta: list[dict[str, Any]],
+) -> dict[str, int]:
+    """Attach v7 display casing + coverage metadata (has_dedicated_page, fact_count, degree, coverage_status)."""
+    deg_counts: Counter[str] = Counter()
+    for rel in relationships:
+        sk = str(rel.get("src_key") or "")
+        dk = str(rel.get("dst_key") or "")
+        if sk:
+            deg_counts[sk] += 1
+        if dk:
+            deg_counts[dk] += 1
+
+    fact_counts: Counter[str] = Counter()
+    for fact in facts:
+        sk = str(fact.get("subject_key") or "")
+        if sk:
+            fact_counts[sk] += 1
+
+    ent_by_key = {str(e.get("entity_key") or ""): e for e in entities if e.get("entity_key")}
+    by_lbl_ortho: dict[tuple[str, str], str] = {}
+    for e in entities:
+        ek = str(e.get("entity_key") or "")
+        lbl = str(e.get("sub_label") or e.get("label") or "")
+        ten = str(e.get("ten") or "")
+        if ek and lbl and ten:
+            by_lbl_ortho.setdefault((lbl, _norm_ortho(ten)), ek)
+
+    dedicated_page_by_ekey: dict[str, dict[str, Any]] = {}
+    for p in pages_meta:
+        ptype = str(p.get("page_type") or "")
+        if ptype not in _DEDICATED_PAGE_TYPES_V7:
+            continue
+        pid = int(p.get("page_id", -1))
+        title = str(p.get("title") or "").strip()
+        if pid <= 1 or not title:
+            continue
+        p_scope = str(p.get("entity_scope") or "")
+        cand_order = (
+            ("CayTrong", "GiongCay", "PhanNhomGiong")
+            if p_scope in {"taxon_or_crop", "species_taxon"}
+            else ("GiongCay", "PhanNhomGiong", "CayTrong")
+        )
+        matched_ek = ""
+        title_ortho = _norm_ortho(title)
+        title_slug = slugify_vi(title)
+        for cand_lbl in cand_order:
+            k = by_lbl_ortho.get((cand_lbl, title_ortho))
+            if k:
+                matched_ek = k
+                break
+        if not matched_ek:
+            for cand_lbl in cand_order:
+                sl_k = f"{cand_lbl.lower()}:{title_slug}"
+                if sl_k in ent_by_key:
+                    matched_ek = sl_k
+                    break
+        if matched_ek and matched_ek not in dedicated_page_by_ekey:
+            dedicated_page_by_ekey[matched_ek] = p
+
+    status_counts: Counter[str] = Counter()
+    names_normalized = 0
+    for e in entities:
+        ek = str(e.get("entity_key") or "")
+        lbl = str(e.get("sub_label") or e.get("label") or "")
+        if lbl in _PLANT_DISPLAY_LABELS:
+            orig_ten = str(e.get("ten") or "")
+            norm_ten = _normalize_plant_display_name(orig_ten)
+            if norm_ten != orig_ten:
+                e["ten"] = norm_ten
+                names_normalized += 1
+        dpage = dedicated_page_by_ekey.get(ek)
+        has_page = dpage is not None
+        fc = int(fact_counts.get(ek, 0))
+        deg = int(deg_counts.get(ek, 0))
+        status = classify_coverage_status(
+            has_dedicated_page=has_page,
+            fact_count=fc,
+            degree=deg,
+        )
+        e["has_dedicated_page"] = has_page
+        e["dedicated_page_id"] = int(dpage["page_id"]) if dpage is not None else None
+        e["dedicated_page_type"] = str(dpage.get("page_type") or "") if dpage is not None else ""
+        e["fact_count"] = fc
+        e["degree"] = deg
+        e["coverage_status"] = status
+        status_counts[status] += 1
+
+    return {
+        "plant_names_title_cased": names_normalized,
+        "coverage_full": int(status_counts.get("full", 0)),
+        "coverage_mention_only": int(status_counts.get("mention_only", 0)),
+        "coverage_stub_empty": int(status_counts.get("stub_empty", 0)),
+    }
+
+
 def _scrub_ocr_text(text: str) -> str:
-    return _OCR_SCRUB_RE.sub("[nghi lỗi OCR nhiệt độ]", text or "").strip()
+    return _OCR_SCRUB_RE.sub(_SCRUB_MARKER, text or "").strip()
 
 
 def _extract_bundle_from_blocks(
@@ -2319,8 +2436,18 @@ def build_v60_index(
 
     text_units = _read_jsonl(s1 / "text_units.jsonl")
     pages_meta = _read_jsonl(s1 / "pages.jsonl")
+    pages_by_pid = {int(p["page_id"]): p for p in pages_meta if p.get("page_id") is not None}
     for u in text_units:
-        u["is_reference_section"] = u.get("chunk_kind") == "reference_section"
+        pid = u.get("page_id")
+        pmeta = pages_by_pid.get(int(pid), {}) if pid is not None else {}
+        p_type = str(u.get("page_type") or pmeta.get("page_type") or "")
+        e_scope = str(u.get("entity_scope") or pmeta.get("entity_scope") or "")
+        is_ref = bool(u.get("is_reference_section") or u.get("chunk_kind") == "reference_section")
+        excl = bool(u.get("exclude_from_retrieval") or is_ref or p_type in _EXCLUDED_PAGE_TYPES_V7)
+        u["page_type"] = p_type
+        u["entity_scope"] = e_scope
+        u["is_reference_section"] = is_ref
+        u["exclude_from_retrieval"] = excl
     unit_text_by_id = {str(u.get("unit_id") or ""): str(u.get("clean_text") or "") for u in text_units}
     blocks = _load_checkpoint_blocks(ckpt, block_ids=block_ids)
 
@@ -2375,8 +2502,16 @@ def build_v60_index(
                 if k:
                     referenced_keys.add(str(k))
     pre_prune_count = len(entities)
-    entities = [e for e in entities if str(e.get("entity_key") or "") in referenced_keys]
+    coverage_stats_pre = annotate_entity_coverage_v7(entities, facts, relationships, pages_meta)
+    entities = [
+        e
+        for e in entities
+        if str(e.get("entity_key") or "") in referenced_keys
+    ]
     pruned_orphan_entities = pre_prune_count - len(entities)
+    coverage_stats = annotate_entity_coverage_v7(entities, facts, relationships, pages_meta)
+    hygiene_stats.update(coverage_stats)
+    hygiene_stats["plant_names_title_cased"] = coverage_stats_pre["plant_names_title_cased"]
 
     communities = build_communities_v60(entities, relationships)
     shacl = validate_graph_shacl_v60(entities, facts, relationships, communities)

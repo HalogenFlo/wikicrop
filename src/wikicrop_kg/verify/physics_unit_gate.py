@@ -211,7 +211,14 @@ def validate_observation_physics_and_units(
     trait_ctxs = detect_attribute_contexts(trait_text)
     if "rainfall" in trait_ctxs and ur_low_init in {"mm", "mm/năm"}:
         canonical_unit = "mm/năm" if "năm" in ur_low_init else "mm"
-    elif "brix" in ur_low_init or "brix" in trait_ctxs:
+    elif "brix" in ur_low_init or (
+        "brix" in trait_ctxs
+        and (
+            not ur_low_init
+            or "brix" in ur_low_init
+            or ur_low_init in {"độ", "do", "bx", "°", "%"}
+        )
+    ):
         canonical_unit = "°Brix"
     temp_trait = "temperature" in trait_ctxs
     canonical_is_temperature = canonical_unit.strip().lower() in {"c", "°c", "oc", "0c", "độ c"}

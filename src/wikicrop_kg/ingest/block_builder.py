@@ -51,6 +51,10 @@ class TextUnit:
     char_start: int
     char_end: int
     span_hash: str
+    page_type: str = ""
+    entity_scope: str = ""
+    is_reference_section: bool = False
+    exclude_from_retrieval: bool = False
 
 
 @dataclass
@@ -386,7 +390,9 @@ def build_stage1_artifacts(
         cursor_offset = 0
         unit_seq = 0
         emitted_table_indices: set[int] = set()
+        ref_table_indices: set[int] = set()
         table_token_re = re.compile(r"@@WIKICROP_TABLE_(\d+)@@")
+        is_excluded_page_type = meta.page_type in {"main_page", "redirect", "junk"}
 
         def _append_unit(
             kind: str,
@@ -395,10 +401,15 @@ def build_stage1_artifacts(
             clean_src: str,
             _pid: int = raw_page.page_id,
             _units: list[TextUnit] = page_units,
+            _page_type: str = meta.page_type,
+            _entity_scope: str = meta.entity_scope,
+            _excl_page: bool = is_excluded_page_type,
         ) -> None:
             nonlocal cursor_offset, unit_seq
             if not clean_src.strip():
                 return
+            is_ref = kind == "reference_section"
+            excl_retrieval = bool(_excl_page or is_ref)
             for sub_idx, sub_clean in enumerate(_split_large_clean_text(clean_src, max_chars=3800)):
                 uid = f"u:{_pid}:{unit_seq:04d}"
                 start = cursor_offset
@@ -416,6 +427,10 @@ def build_stage1_artifacts(
                         char_start=start,
                         char_end=end,
                         span_hash=content_hash(sub_clean),
+                        page_type=_page_type,
+                        entity_scope=_entity_scope,
+                        is_reference_section=is_ref,
+                        exclude_from_retrieval=excl_retrieval,
                     )
                 )
                 unit_seq += 1
@@ -447,7 +462,10 @@ def build_stage1_artifacts(
             # In wikitextparser, sec.contents does not include sec's own heading; take only text before child '=' heading
             own_raw = _SUBSECTION_HEADING_RE.split(sec.contents, maxsplit=1)[0]
             leaf_low = (sec_title or heading_path).lower().strip()
-            kind = "reference_section" if leaf_low in _REF_HEADINGS else "prose_section"
+            in_ref_heading = any(
+                part.lower().strip() in _REF_HEADINGS for part in heading_path.split(">")
+            ) or leaf_low in _REF_HEADINGS
+            kind = "reference_section" if in_ref_heading else "prose_section"
 
             pos = 0
             for tm in table_token_re.finditer(own_raw):
@@ -460,8 +478,13 @@ def build_stage1_artifacts(
                     emitted_table_indices.add(tbl_idx)
                     tbl_res = norm_tables[tbl_idx]
                     if not tbl_res.is_empty_shell:
-                        for batch in tbl_res.batches:
-                            _append_unit("table_row_batch", batch.heading_path, batch.raw_wikitext, batch.clean_text)
+                        if in_ref_heading:
+                            ref_table_indices.add(tbl_idx)
+                            for batch in tbl_res.batches:
+                                _append_unit("reference_section", batch.heading_path, batch.raw_wikitext, batch.clean_text)
+                        else:
+                            for batch in tbl_res.batches:
+                                _append_unit("table_row_batch", batch.heading_path, batch.raw_wikitext, batch.clean_text)
                 pos = tm.end()
             tail_part = own_raw[pos:]
             clean_tail = clean_wikitext_fragment(tail_part)
@@ -470,10 +493,13 @@ def build_stage1_artifacts(
 
         # 3) Append any trailing table not covered by a section span
         for tbl_idx, tbl_res in enumerate(norm_tables):
-            if tbl_idx in emitted_table_indices or tbl_res.is_empty_shell:
+            if tbl_idx in emitted_table_indices or tbl_idx in ref_table_indices or tbl_res.is_empty_shell:
                 continue
+            tbl_leaf_low = (tbl_res.heading_path or "").lower()
+            tbl_in_ref = any(part.strip() in _REF_HEADINGS for part in tbl_leaf_low.split(">"))
+            tbl_kind = "reference_section" if tbl_in_ref else "table_row_batch"
             for batch in tbl_res.batches:
-                _append_unit("table_row_batch", batch.heading_path, batch.raw_wikitext, batch.clean_text)
+                _append_unit(tbl_kind, batch.heading_path, batch.raw_wikitext, batch.clean_text)
 
         # Guarantee every non-redirect, non-junk page has at least 1 DoanVanBan (100% Coverage Gate)
         if not page_units:
@@ -505,9 +531,8 @@ def build_stage1_artifacts(
             meta_record["flags"] = list(meta.flags)
 
         # 5) Group non-reference units into coarse ExtractionBlocks (2.6–4KB target)
-        extractable_units = [u for u in page_units if u.chunk_kind != "reference_section"]
-        if not extractable_units:
-            extractable_units = page_units[:1]
+        # v7: Do NOT fall back to page_units[:1] when a page only contains reference units.
+        extractable_units = [u for u in page_units if u.chunk_kind != "reference_section" and not u.is_reference_section]
 
         base_context_card: dict[str, Any] = {
             "page_id": raw_page.page_id,
@@ -522,6 +547,7 @@ def build_stage1_artifacts(
             "ncbi_txids": meta.ncbi_txids,
             "has_gen_section": meta.has_gen_section,
             "resolved_links": list(raw_page.resolved_links),
+            "unresolved_redlinks": list(raw_page.unresolved_redlinks),
             "flags": list(meta.flags),
         }
         if other_pid is not None:
@@ -548,6 +574,8 @@ def build_stage1_artifacts(
                     "chunk_kind": u.chunk_kind,
                     "heading_path": u.heading_path,
                     "clean_text": u.clean_text,
+                    "is_reference_section": u.is_reference_section,
+                    "exclude_from_retrieval": u.exclude_from_retrieval,
                 }
                 for u in group
             ]

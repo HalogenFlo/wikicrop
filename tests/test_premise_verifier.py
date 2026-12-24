@@ -125,3 +125,9 @@ def test_foreign_plant_detection_strips_cultivation_guide_prefix():
     )
     joined = " ".join(fmt["summary_paragraphs"]).lower()
     assert "đậu tương" not in joined
+
+
+def test_parse_premise_verdict_json_strict_no_substring_false_reject() -> None:
+    assert parse_premise_verdict_json("không phải false_premise đâu nhé") == ("VALID", "", False)
+    assert parse_premise_verdict_json('{"verdict": "VALID", "note": "không phải FALSE_PREMISE"}') == ("VALID", "", True)
+    assert parse_premise_verdict_json("{bad json false_premise}") == ("VALID", "", False)

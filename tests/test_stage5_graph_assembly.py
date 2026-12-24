@@ -2958,3 +2958,52 @@ def test_v54_round2_irri_consolidate_and_ocr_degree_helper() -> None:
     assert has_ocr_degree_artifact("Ủ phân ở 160C-200C") is True
     assert has_ocr_degree_artifact("Bảo quản ở 16-20 °C") is False
 
+
+def test_v7_title_case_and_coverage_metadata_for_vu_sua() -> None:
+    from wikicrop_kg.graph.build_v60 import _normalize_plant_display_name, annotate_entity_coverage_v7
+
+    assert _normalize_plant_display_name("vú sữa") == "Vú sữa"
+    assert _normalize_plant_display_name("nếp CK89") == "Nếp CK89"
+    for code in ("ST25", "OM5451", "CK92-D11", "IR4625", "VN10", "AGPPS103", "QĐ"):
+        assert _normalize_plant_display_name(code) == code
+
+    entities = [
+        {"entity_key": "caytrong:vu_sua", "sub_label": "CayTrong", "label": "CayTrong", "ten": "vú sữa"},
+        {"entity_key": "caytrong:lua", "sub_label": "CayTrong", "label": "CayTrong", "ten": "lúa"},
+        {"entity_key": "giongcay:st25", "sub_label": "GiongCay", "label": "GiongCay", "ten": "ST25"},
+        {"entity_key": "caytrong:orphan", "sub_label": "CayTrong", "label": "CayTrong", "ten": "cây lạ"},
+        {"entity_key": "nhomcay:cay_an_qua_nhiet_doi", "sub_label": "NhomCay", "label": "NhomCay", "ten": "Cây ăn quả nhiệt đới"},
+    ]
+    facts = [
+        {"fact_id": "f:1", "subject_key": "caytrong:lua", "fact_type": "QuanSatTinhTrang"},
+    ]
+    rels = [
+        {"rel_type": "BAO_GOM", "src_key": "nhomcay:cay_an_qua_nhiet_doi", "dst_key": "caytrong:vu_sua"},
+    ]
+    pages_meta = [
+        {"page_id": 1, "title": "Main Page", "page_type": "main_page", "entity_scope": "non_entity"},
+        {"page_id": 62, "title": "Lúa", "page_type": "taxon_or_crop", "entity_scope": "species_taxon"},
+    ]
+    stats = annotate_entity_coverage_v7(entities, facts, rels, pages_meta)
+    by_k = {e["entity_key"]: e for e in entities}
+
+    vu = by_k["caytrong:vu_sua"]
+    assert vu["ten"] == "Vú sữa"
+    assert vu["has_dedicated_page"] is False
+    assert vu["dedicated_page_id"] is None
+    assert vu["fact_count"] == 0
+    assert vu["degree"] == 1
+    assert vu["coverage_status"] == "mention_only"
+
+    lua = by_k["caytrong:lua"]
+    assert lua["ten"] == "Lúa"
+    assert lua["has_dedicated_page"] is True
+    assert lua["dedicated_page_id"] == 62
+    assert lua["dedicated_page_type"] == "taxon_or_crop"
+    assert lua["fact_count"] == 1
+    assert lua["coverage_status"] == "full"
+
+    assert by_k["giongcay:st25"]["ten"] == "ST25"
+    assert by_k["caytrong:orphan"]["coverage_status"] == "stub_empty"
+    assert stats["plant_names_title_cased"] == 3
+

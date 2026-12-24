@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from wikicrop_kg.config import settings
-from wikicrop_kg.core.json_utils import strip_json_fences
+from wikicrop_kg.core.json_utils import norm_vi_key, strip_json_fences
 from wikicrop_kg.graph.semantic_router import (
     classify_query_intents_semantic,
     match_clauses_to_query_semantic,
@@ -156,7 +156,7 @@ def parse_keep_ids_json(raw_text: str, valid_ids: set[str]) -> list[str] | None:
         if fid in valid_ids and fid not in seen:
             seen.add(fid)
             kept.append(fid)
-    return kept or None
+    return kept
 
 
 def parse_select_rewrite_json(raw_text: str, valid_ids: set[str]) -> tuple[list[str], str] | None:
@@ -218,11 +218,17 @@ class LockedFactRewriter:
     MAX_SINGLE_CLAUSE_CHARS = 460
     MAX_SELECT_CHARS = 1800
 
-    def __init__(self, backend: LocalSLMBackend | None = None, max_chunks: int | None = None) -> None:
+    def __init__(
+        self,
+        backend: LocalSLMBackend | None = None,
+        max_chunks: int | None = None,
+        embed_fn: Any = None,
+    ) -> None:
         self.backend = backend
         self.max_chunks = (
             settings.local_ai_max_chunks if max_chunks is None else max(1, int(max_chunks))
         )
+        self._embed_fn = embed_fn
 
     def _split_into_chunks(self, text: str, separator: str) -> tuple[list[list[str]], str, bool]:
         has_sep = separator in text
@@ -294,23 +300,48 @@ class LockedFactRewriter:
             return list(clauses), all_ids, 0, lat_ms, status or "empty_output"
 
         parsed_ids = parse_keep_ids_json(raw_out, set(non_url_ids))
-        if not parsed_ids:
-            # An toàn High-Recall: nếu JSON hỏng, vẫn bỏ các tiêu đề URL rác và giữ phần còn lại
+        if parsed_ids is None:
+            # JSON hỏng: vẫn bỏ các tiêu đề URL rác và giữ phần còn lại để tránh mất dữ kiện do lỗi định dạng
             kept_head = [id_map[fid] for fid in non_url_ids]
             tail_ids = [f"F{idx}" for idx in range(len(head) + 1, len(clauses) + 1)]
             return [*kept_head, *tail], [*non_url_ids, *tail_ids], len(url_ids), lat_ms, "invalid_keep_ids_json"
 
+        # Fail CLOSED when SLM explicitly returns {"keep_ids": []} (rejecting all garbage clauses)
         kept_set = {fid for fid in parsed_ids if fid not in url_ids}
+        if not kept_set:
+            tail_ids = [f"F{idx}" for idx in range(len(head) + 1, len(clauses) + 1)]
+            return tail, tail_ids, len(head), lat_ms, "all_rejected_closed"
 
         # Chốt 1 (Broad-query guard): câu hỏi tổng hợp/so sánh mà cắt quá mạnh -> giữ toàn bộ non-URL
-        q_intents = classify_query_intents_semantic(q)
-        if ({"broad_overview", "large_budget", "comparison", "variety_list"} & q_intents) and len(kept_set) < max(2, len(non_url_ids) // 2):
+        # Không kích hoạt khi câu hỏi nhắm vào 1 mã giống/sản phẩm cụ thể (vd "Năng suất lúa ST25?")
+        # hoặc chỉ hỏi phân loại 1 cây (vd "Bưởi Luận Văn thuộc họ thực vật nào?")
+        from wikicrop_kg.graph.semantic_router import route_query_v7
+
+        q_intents = classify_query_intents_semantic(q, embed_fn=self._embed_fn)
+        q_route = route_query_v7(q, embed_fn=self._embed_fn)
+        q_codes = {c.lower() for c in _QUERY_CODE_ANCHOR_RE.findall(q)}
+        has_single_specific_code = len(q_codes) == 1
+        primary_is_broad = q_route.primary_intent in {"broad_overview", "large_budget", "comparison"}
+        explicit_broad = bool(
+            primary_is_broad
+            or (
+                {"broad_overview", "large_budget", "comparison"} & q_intents
+                and q_route.primary_intent != "taxonomy_query"
+            )
+        )
+        is_broad_query = (
+            not (has_single_specific_code and not primary_is_broad)
+            and (
+                explicit_broad
+                or ("variety_list" in q_intents and "local_detail" not in q_intents and q_route.primary_intent != "taxonomy_query")
+            )
+        )
+        if is_broad_query and len(kept_set) < max(2, len(non_url_ids) // 2):
             kept_head = [id_map[fid] for fid in non_url_ids]
             tail_ids = [f"F{idx}" for idx in range(len(head) + 1, len(clauses) + 1)]
             return [*kept_head, *tail], [*non_url_ids, *tail_ids], len(url_ids), lat_ms, "guard_broad_keep_all"
 
         # Chốt 2 (Code-anchor rescue): cứu mảnh chứa mã giống/sản phẩm trong câu hỏi nếu bị bỏ mất
-        q_codes = {c.lower() for c in _QUERY_CODE_ANCHOR_RE.findall(q)}
         for code in q_codes:
             if any(code in id_map[fid].lower() for fid in kept_set):
                 continue
@@ -326,7 +357,7 @@ class LockedFactRewriter:
 
         # Chốt 4 (Semantic facet rescue): cứu mảnh đồng trục ngữ nghĩa với câu hỏi thay thế hoàn toàn _FACET_RULES
         non_url_clauses = [id_map[fid] for fid in non_url_ids]
-        sem_hit_idxs = match_clauses_to_query_semantic(q, non_url_clauses)
+        sem_hit_idxs = match_clauses_to_query_semantic(q, non_url_clauses, embed_fn=self._embed_fn)
         for idx in sem_hit_idxs:
             fid = non_url_ids[idx]
             if fid not in kept_set:
@@ -334,9 +365,8 @@ class LockedFactRewriter:
 
         kept_head_ids = [fid for fid in non_url_ids if fid in kept_set]
         if not kept_head_ids:
-            kept_head = [id_map[fid] for fid in non_url_ids]
             tail_ids = [f"F{idx}" for idx in range(len(head) + 1, len(clauses) + 1)]
-            return [*kept_head, *tail], [*non_url_ids, *tail_ids], len(url_ids), lat_ms, "empty_after_guard"
+            return tail, tail_ids, len(head), lat_ms, "empty_after_guard"
 
         kept_head = [id_map[fid] for fid in kept_head_ids]
         tail_ids = [f"F{idx}" for idx in range(len(head) + 1, len(clauses) + 1)]
@@ -352,6 +382,7 @@ class LockedFactRewriter:
         query: str = "",
         required_entities: list[str] | None = None,
         extra_warnings: list[str] | None = None,
+        banned_materials: list[str] | None = None,
         separator: str = " | ",
         select_relevant: bool = False,
     ) -> RewriteResult:
@@ -483,6 +514,7 @@ class LockedFactRewriter:
                 chunk_raw,
                 cand_chunk,
                 required_entities=required_entities,
+                banned_materials=banned_materials,
                 max_length_ratio=1.75,
             )
             if ch_check.ok:
@@ -541,6 +573,7 @@ class LockedFactRewriter:
             verbalized_body,
             combined_body,
             required_entities=None if dropped_count > 0 else required_entities,
+            banned_materials=banned_materials,
             max_length_ratio=1.75,
         )
         if not full_check.ok:
@@ -584,8 +617,17 @@ def _content_token_set(text: str) -> set[str]:
         "cac", "nhung", "mot", "duoc", "bi", "trong", "den", "tu", "hay", "hoac",
         "thi", "ma", "do", "nay", "kia", "rat", "kha", "dat", "theo", "bang",
     }
-    toks = re.findall(r"[A-Za-zÀ-ỹĐđ0-9]+", (text or "").lower())
-    return {t for t in toks if len(t) >= 2 and t not in stopwords}
+    norm = norm_vi_key(text or "")
+    # Compare both accented tokens and ASCII-folded stopword keys so Vietnamese stopwords match cleanly
+    toks = re.findall(r"[a-zà-ỹđ0-9]+", norm)
+    folded_map = {
+        "là": "la", "và": "va", "của": "cua", "có": "co", "ở": "o", "tại": "tai",
+        "trên": "tren", "dưới": "duoi", "với": "voi", "như": "nhu", "các": "cac",
+        "những": "nhung", "một": "mot", "được": "duoc", "bị": "bi", "đến": "den",
+        "từ": "tu", "hoặc": "hoac", "thì": "thi", "mà": "ma", "đó": "do", "này": "nay",
+        "rất": "rat", "khá": "kha", "đạt": "dat", "bằng": "bang",
+    }
+    return {t for t in toks if len(t) >= 2 and folded_map.get(t, t) not in stopwords}
 
 
 _CONNECTOR_CAP_RE = re.compile(
@@ -700,6 +742,7 @@ class ShortSummaryPolisher:
         bullets: list[str],
         *,
         banned_warnings: list[str] | None = None,
+        banned_materials: list[str] | None = None,
         required_entities: list[str] | None = None,
     ) -> RewriteResult:
         clean_bullets = [re.sub(r"\s+", " ", str(b or "")).strip().lstrip("-•* ").strip() for b in (bullets or [])]
@@ -837,6 +880,7 @@ class ShortSummaryPolisher:
             deterministic_body,
             cand,
             required_entities=required_entities,
+            banned_materials=banned_materials,
             query=query,
             max_length_ratio=1.75,
             min_length_ratio=0.45,

@@ -2187,7 +2187,9 @@ def test_buoi_da_xanh_generic_dat_does_not_wipe_relationships() -> None:
     assert resp.status_code == 200
     data = resp.json()
     assert data["primary_entity_key"] == "giongcay:buoi_da_xanh"
-    assert len(data["relationships"]) == 2
+    # v7 intent-scoped edge pruning keeps taxonomy edge (THUOC_PHAN_LOAI) and drops unrelated origin (CO_XUAT_XU_TU)
+    assert len(data["relationships"]) >= 1
+    assert any(r["rel_type"] == "THUOC_PHAN_LOAI" for r in data["relationships"])
     assert all(r["src_key"] == "giongcay:buoi_da_xanh" for r in data["relationships"])
 
 
@@ -3179,3 +3181,117 @@ def test_v6510_multi_family_taxonomy_premise_gate_parent_fallback_and_material_s
 
 
 
+
+
+def test_v7_scope_filters_fail_closed_and_no_prefix_collision() -> None:
+    from wikicrop_kg.web.answer_formatter import (
+        _build_plant_scope,
+        _is_subject_in_scope,
+        filter_excerpts_by_plant_scope,
+        filter_facts_by_plant_scope,
+        format_web_answer,
+    )
+
+    entities_vs = [{"entity_key": "caytrong:vu_sua", "label": "CayTrong", "ten": "Vú sữa", "cach_goi": []}]
+    foreign_facts = [
+        {"fact_id": "f_lua", "subject_key": "caytrong:lua", "subject_name": "Lúa", "trait_name": "Năng suất", "raw_value": "7 tấn/ha"},
+        {"fact_id": "f_none", "subject_key": "", "subject_name": "", "trait_name": "Độ ẩm", "raw_value": "80%"},
+    ]
+    assert filter_facts_by_plant_scope("cây vú sữa", foreign_facts, entities_vs, []) == []
+
+    foreign_excerpts = [
+        {"unit_id": "u:10:0000", "page_title": "Lúa", "clean_text": "Lúa là cây lương thực."},
+        {"unit_id": "u:11:0000", "page_title": "Main Page", "clean_text": "Danh mục cây vú sữa và sầu riêng."},
+    ]
+    assert filter_excerpts_by_plant_scope("cây vú sữa", foreign_excerpts, entities_vs, []) == []
+
+    entities_lua = [{"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": []}]
+    scope_lua = _build_plant_scope("cây lúa", entities_lua, [])
+    assert _is_subject_in_scope("lúa mạch đen", scope_lua, relationships=[]) is False
+    assert _is_subject_in_scope("lúa", scope_lua, relationships=[]) is True
+    assert _is_subject_in_scope("", scope_lua, relationships=[]) is False
+
+    fmt_empty = format_web_answer(
+        "cây vú sữa",
+        "Lúa cho năng suất 7 tấn/ha ở đồng bằng.",
+        mode_used="local",
+        entities=entities_vs,
+        facts=foreign_facts,
+        text_units=foreign_excerpts,
+        rejected_units=foreign_excerpts,
+    )
+    assert fmt_empty["summary_paragraphs"] == []
+    assert fmt_empty["answer_points"] == []
+
+
+def test_v7_scale_explainer_plain_vi_and_multi_grade() -> None:
+    from wikicrop_kg.web.scale_explainer import annotate_agronomic_scale
+
+    gel = annotate_agronomic_scale("Độ bền gel", "cấp 1")
+    assert "gel rất mềm" in gel.lower()
+    assert "cấp 1" in gel.lower()
+    assert "thang" in gel.lower()
+
+    muc_do = annotate_agronomic_scale("Độ bền gel", "mức độ 3")
+    assert "gel mềm trung bình" in muc_do.lower()
+    assert "mức độ 3" in muc_do.lower()
+
+    multi = annotate_agronomic_scale("Phản ứng sâu bệnh", "Kháng đạo ôn cấp 1, rầy nâu cấp 3")
+    assert "kháng cao" in multi.lower()
+    assert "kháng;" in multi.lower() or "(kháng" in multi.lower()
+    assert "thang kháng sâu bệnh" in multi.lower()
+
+    ctx_only = annotate_agronomic_scale("Phản ứng đạo ôn", "cấp 3 vụ đông xuân lá cổ bông")
+    assert "kháng" in ctx_only.lower()
+    assert "thang" in ctx_only.lower()
+
+
+def test_v7_api_ask_mention_only_returns_verified_relations_only() -> None:
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    eng = _FakeEngine(
+        response={
+            "mode_used": "local",
+            "answer": "Lúa cho năng suất 7 tấn/ha.",
+            "citations": [],
+            "refused": False,
+            "context": {
+                "source": "neo4j",
+                "entities": [
+                    {"entity_key": "caytrong:vu_sua", "nhan": ["CayTrong", "ThucTheCayTrong"], "ten": "Vú sữa", "cach_goi": []},
+                ],
+                "facts": [
+                    {"fact_id": "f_lua", "fact_type": "QuanSatTinhTrang", "subject_key": "caytrong:lua", "subject_name": "Lúa", "trait_name": "Năng suất", "raw_value": "7", "unit_raw": "tấn/ha"},
+                ],
+                "relationships": [
+                    {"src_key": "caytrong:vu_sua", "src_name": "Vú sữa", "src_labels": ["CayTrong"], "rel_type": "THUOC_NHOM", "dst_key": "nhomcay:cay_an_qua_nhiet_doi", "dst_name": "Cây ăn quả nhiệt đới", "dst_labels": ["NhomCay"]},
+                    {"src_key": "caytrong:lua", "src_name": "Lúa", "src_labels": ["CayTrong"], "rel_type": "THUOC_NHOM", "dst_key": "nhomcay:luong_thuc", "dst_name": "Cây lương thực", "dst_labels": ["NhomCay"]},
+                ],
+                "text_units": [
+                    {"unit_id": "u:1:0000", "page_title": "Main Page", "clean_text": "Trang chính WikiCrop có liệt kê vú sữa."},
+                ],
+                "communities": [],
+            },
+        }
+    )
+
+    def _runner(cypher: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        if "FULLTEXT" in cypher or "SEARCH n IN" in cypher or "CONTAINS" in cypher:
+            return [
+                {"entity_key": "caytrong:vu_sua", "nhan": ["CayTrong", "ThucTheCayTrong"], "ten_chinh": "Vú sữa", "cach_goi": [], "mo_ta": "", "match_score": 10.0},
+            ]
+        return []
+
+    app = create_app(engine=eng, explorer=Neo4jExplorer(_FakeDriver(_runner), "99ccf254"))
+    resp = TestClient(app).post("/api/ask", json={"query": "cây vú sữa", "use_local_ai": False})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "mention_only"
+    assert data["facts"] == []
+    assert data["source_excerpts"] == []
+    assert len(data["relationships"]) == 1
+    assert "Cây ăn quả nhiệt đới" in data["answer"]
+    assert "lúa" not in data["answer"].lower()

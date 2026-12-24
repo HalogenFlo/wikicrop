@@ -9,7 +9,7 @@ import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from wikicrop_kg.config import settings
 from wikicrop_kg.core.json_utils import norm_vi_key, strip_json_fences
@@ -415,12 +415,12 @@ def restore_kg_entities_from_raw(
                     if best_span is not None:
                         out = out[: best_span[0]] + canon + out[best_span[1] :]
                         replaced_fuzzy = True
-                # Nếu mã giống/tên ngắn đặc trưng (vd "ST25" trong "Lúa ST25") đã nằm trong câu,
-                # mở rộng tại chỗ thành tên chuẩn KG thay vì nối đuôi rác "(Lúa ST25)"
+                # Nếu mã giống có chữ số (vd "ST25" trong "Lúa ST25") đã nằm trong câu,
+                # mở rộng tại chỗ thành tên chuẩn KG (tránh biến "lá xanh" -> "lá Bưởi da xanh").
                 replaced_short = False
                 if not replaced_fuzzy and len(canon_parts) >= 2:
                     tail_tok = canon_parts[-1]
-                    if re.search(r"\d", tail_tok) or len(tail_tok) >= 4:
+                    if re.search(r"\d", tail_tok):
                         pat_short = re.compile(rf"(?<!\w){re.escape(tail_tok)}(?!\w)", re.IGNORECASE)
                         if pat_short.search(out):
                             prefix_tok = canon_parts[0]
@@ -480,10 +480,10 @@ class PlannedRoute:
     latency_ms: float = 0.0
 
 
-def deterministic_plan_query(query: str) -> PlannedRoute:
+def deterministic_plan_query(query: str, *, embed_fn: Any = None) -> PlannedRoute:
     """Luồng định tuyến tất định dự phòng (chỉ dùng khi không có AI local hoặc AI lỗi/quá tải)."""
     q = (query or "").strip()
-    mode = classify_query_mode(q)
+    mode = classify_query_mode(q, embed_fn=embed_fn)
     qn = norm_vi_key(q)
     is_broad = mode == "global" or len(q.split()) >= 18 or any(c in qn for c in _BROAD_CUES)
     if is_broad:
@@ -775,7 +775,6 @@ def _restore_corrupted_domain_phrases(orig_and_pre_low: str, candidate: str) -> 
             (m.start(), m.end(), m.group(0), _strip_vi_accents_plain(m.group(0)).lower())
             for m in re.finditer(r"[A-Za-zÀ-ỹĐđ]+", out)
         ]
-        replaced = False
         for j in range(len(spans) - w_len + 1):
             win = spans[j : j + w_len]
             win_plain = [x[3] for x in win]
@@ -795,15 +794,7 @@ def _restore_corrupted_domain_phrases(orig_and_pre_low: str, candidate: str) -> 
                 continue
             rep = phrase[:1].upper() + phrase[1:] if win[0][2][:1].isupper() else phrase
             out = out[: win[0][0]] + rep + out[win[-1][1] :]
-            replaced = True
             break
-        if (
-            not replaced
-            and phrase == "luân canh"
-            and "lúa nước" not in orig_and_pre_low
-            and re.search(r"\blúa\s+nước\b", out, re.IGNORECASE)
-        ):
-            out = re.sub(r"\blúa\s+nước\b", "luân canh", out, count=1, flags=re.IGNORECASE)
     return out
 
 
@@ -816,9 +807,11 @@ class LocalQueryPlanner:
         self,
         backend: LocalSLMBackend | None = None,
         entity_accent_map: dict[str, str] | None = None,
+        embed_fn: Any = None,
     ) -> None:
         self.backend = backend
         self._entity_accent_map = entity_accent_map
+        self._embed_fn = embed_fn
         self._cache: OrderedDict[str, PlannedRoute] = OrderedDict()
         self._cache_lock = threading.Lock()
 
@@ -827,7 +820,7 @@ class LocalQueryPlanner:
 
         orig = (query or "").strip()
         pre_norm = normalize_vietnamese_input(orig, self._entity_accent_map) if orig else ""
-        fallback = deterministic_plan_query(pre_norm or orig)
+        fallback = deterministic_plan_query(pre_norm or orig, embed_fn=self._embed_fn)
         if not orig or self.backend is None or not self.backend.is_available():
             reason = (
                 "no_backend"
@@ -897,8 +890,9 @@ class LocalQueryPlanner:
             )
 
         norm_q_raw, mode_str, tier_str, ai_top_k = parsed
-        # Bảo vệ độ dài câu hỏi chuẩn hóa (chặn SLM tự bịa thêm câu trả lời dài vào normalized_query)
-        if len(norm_q_raw) > max(120, int(len(orig) * 2.5)):
+        # Bảo vệ độ dài câu hỏi chuẩn hóa (chặn SLM tự bịa thêm câu trả lời/khía cạnh vào câu ngắn như "cây vú sữa")
+        max_allowed_len = max(28, int(len(orig) * 2.2) + 12)
+        if len(norm_q_raw) > min(180, max_allowed_len):
             return PlannedRoute(
                 original_query=orig,
                 normalized_query=pre_norm or fallback.normalized_query,
@@ -965,19 +959,6 @@ class LocalQueryPlanner:
         for must_term in _MUST_PRESERVE_INTENT_TERMS:
             if must_term.lower() in orig_and_pre_low and must_term.lower() not in safe_norm_q.lower():
                 safe_norm_q = f"{safe_norm_q} ({must_term})"
-        # Nếu pre_norm đã giải mã "bn" -> "bao nhiêu" mà SLM đổi nhầm thành "bông ..." hoặc "ở đâu" -> khôi phục tại chỗ
-        if "bao nhiêu" in (pre_norm or "").lower() and "bao nhiêu" not in safe_norm_q.lower():
-            if re.search(r"\bbông\s+(?:ở\s+đâu|nào|mấy|ngày|tháng|tấn|cây|m|lít|kg)\b", safe_norm_q, re.IGNORECASE):
-                safe_norm_q = re.sub(
-                    r"\bbông\s+(?:ở\s+đâu|nào|mấy)\b",
-                    "bao nhiêu",
-                    safe_norm_q,
-                    flags=re.IGNORECASE,
-                )
-            elif "ở đâu" in safe_norm_q.lower() and "ở đâu" not in (pre_norm or "").lower():
-                safe_norm_q = re.sub(r"\bở\s+đâu\b", "bao nhiêu", safe_norm_q, count=1, flags=re.IGNORECASE)
-            elif "bông" in safe_norm_q.lower() and "bông" not in (pre_norm or "").lower():
-                safe_norm_q = re.sub(r"\bbông\b", "bao nhiêu", safe_norm_q, count=1, flags=re.IGNORECASE)
         # Khử lặp cụm liền kề do khôi phục tên giống dài (vd "Ngô lai đơn F1 biến đổi gen Ngô lai đơn F1 biến đổi gen NK66")
         safe_norm_q = re.sub(
             r"(\b[A-Za-zÀ-ỹĐđ0-9/]+(?:\s+[A-Za-zÀ-ỹĐđ0-9/]+){1,6})\s+\1\b",

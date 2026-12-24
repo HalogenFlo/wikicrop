@@ -308,9 +308,13 @@ def normalize_vietnamese_input(
 
     # Greedy longest-phrase accent restoration on folded positions (exact first, then safe 1-edit KG fuzzy)
     words = text.split(" ")
+    text_has_accents = any(ord(c) > 127 for c in text)
     folded = [_strip_accents_plain(re.sub(r"^[^\w]+|[^\w]+$", "", w)).lower() for w in words]
     max_span = min(5, max((len(k.split()) for k in merged), default=1))
     _plant_ctx_words = frozenset({"tren", "cay", "trong", "giong", "cho", "cua"})
+    _ascii_prep_guard = frozenset({
+        "trong", "cho", "la", "co", "hay", "va", "tu", "den", "sau", "tren", "duoi",
+    })
     # Generic Vietnamese classifier/head words that must NEVER serve as the sole exact anchor for a 1-edit fuzzy match.
     # ("sau" is intentionally NOT here because "sau rieng" is a real crop name, whereas "sau" before a disease/pest phrase is checked via inner-exact overlap.)
     _generic_classifier_toks = frozenset({
@@ -328,6 +332,19 @@ def normalize_vietnamese_input(
                 continue
             cand_key = " ".join(folded[i : i + span])
             canon = merged.get(cand_key)
+            # Inside already-accented Vietnamese text, never let a trailing ASCII preposition
+            # (e.g. "lúa trong" -> alias "Lúa trồng" -> "Lúa") swallow the preposition.
+            if canon and text_has_accents:
+                last_raw_low = re.sub(r"^[^\w]+|[^\w]+$", "", span_words[-1]).lower()
+                if (
+                    any(any(ord(c) > 127 for c in w) for w in span_words)
+                    and len(canon.split()) < span
+                ) or (
+                    last_raw_low in _ascii_prep_guard
+                    and last_raw_low.isascii()
+                    and len(canon.split()) < span
+                ):
+                    canon = None
             if not canon and span in (2, 3, 4) and len(cand_key) >= 8 and not re.search(r"\d", cand_key):
                 # Chặn fuzzy ăn chồng lên một cụm khớp chính xác bắt đầu ngay bên trong span (vd "giong dau" đè lên "dau xanh")
                 has_inner_exact = any(
@@ -410,105 +427,70 @@ def normalize_vietnamese_input(
             i += 1
 
     result = re.sub(r"\s+", " ", " ".join(out_words)).strip()
-    # Final safety pass: ensure `"bi cam"` -> `"bị cấm"`, `"benh <restored>"` -> `"bệnh <restored>"`, `"bi <pest/disease>"` -> `"bị ..."`
-    result = re.sub(r"(?<!\w)bi cam(?!\w)", "bị cấm", result, flags=re.IGNORECASE)
-    result = re.sub(r"(?<!\w)có bi cấm(?!\w)", "có bị cấm", result, flags=re.IGNORECASE)
-    result = re.sub(
-        r"(?<!\w)bi\s+(bệnh|sâu|rầy|rệp|nấm|vi\s+khuẩn|vi\s+rút|virus)(?!\w)",
-        r"bị \1",
-        result,
-        flags=re.IGNORECASE,
-    )
-    # Restore "bi <KG_accented_disease>" dynamically using entities present in result
-    if eff_entity_map and re.search(r"(?<!\w)bi\s+", result, flags=re.IGNORECASE):
-        def _restore_bi_ent(m: re.Match[str]) -> str:
-            tail = m.group(1)
-            t_low = tail.lower()
-            t_fold = _strip_accents_plain(t_low)
-            if t_low in restored_disease_phrases or t_fold in merged:
-                return f"bị {tail}"
-            return m.group(0)
+    sh = _LEXICON.get("typing_shorthand") or {}
+    if sh:
+        for src_p, dst_p in (sh.get("phrase_replacements") or {}).items():
+            if src_p and dst_p:
+                result = re.sub(rf"(?<!\w){re.escape(str(src_p))}(?!\w)", str(dst_p), result, flags=re.IGNORECASE)
+        for head_src, head_dst in (sh.get("accented_prefix_pairs") or {}).items():
+            result = re.sub(
+                rf"(?<!\w){re.escape(str(head_src))}\s+(?=[a-zà-ỹđ]*[à-ỹđ])",
+                f"{head_dst} ",
+                result,
+                flags=re.IGNORECASE,
+            )
+        bi_heads = [re.escape(str(x)) for x in (sh.get("bi_problem_heads") or []) if x]
+        if bi_heads:
+            result = re.sub(
+                rf"(?<!\w)bi\s+({'|'.join(bi_heads)})(?!\w)",
+                r"bị \1",
+                result,
+                flags=re.IGNORECASE,
+            )
+        unit_keys = sorted(set(_BN_UNIT_ACCENTS.keys()) | set(_BN_UNIT_ACCENTS.values()), key=len, reverse=True)
+        if unit_keys:
+            def _replace_bn_unit(match: re.Match[str]) -> str:
+                raw_u = match.group(1)
+                return f"bao nhiêu {_BN_UNIT_ACCENTS.get(raw_u.lower(), raw_u)}"
+
+            result = re.sub(
+                rf"\bbn\s+({'|'.join(re.escape(u) for u in unit_keys)})(?![A-Za-zÀ-ỹĐđ])",
+                _replace_bn_unit,
+                result,
+                flags=re.IGNORECASE,
+            )
+        bn_verbs = [re.escape(str(v)) for v in (sh.get("bn_trailing_verbs") or []) if v]
+        if bn_verbs:
+            result = re.sub(
+                rf"\b({'|'.join(bn_verbs)})\s+bn(?=\s*[?,.!]|$)",
+                r"\1 bao nhiêu",
+                result,
+                flags=re.IGNORECASE,
+            )
+        skip_prev = {str(x).lower() for x in (sh.get("bn_pronoun_prev_skip") or [])}
         result = re.sub(
-            r"(?<!\w)bi\s+([a-zà-ỹđ]+(?:\s+[a-zà-ỹđ]+){1,2})(?=\s|$|[?,.;!])",
-            _restore_bi_ent,
+            r"(\S+)\s+bn(?=\s*[?,.!]|$)",
+            lambda m: m.group(0) if m.group(1).lower() in skip_prev else f"{m.group(1)} bao nhiêu",
             result,
             flags=re.IGNORECASE,
         )
-    # Restore unaccented "tren"/"cay"/"trong" immediately before an accented crop/entity token
-    result = re.sub(
-        r"(?<!\w)(tren)\s+(?=[a-zà-ỹđ]*[à-ỹđ])",
-        "trên ",
-        result,
-        flags=re.IGNORECASE,
-    )
-    result = re.sub(
-        r"(?<!\w)(cay)\s+(?=[a-zà-ỹđ]*[à-ỹđ])",
-        "cây ",
-        result,
-        flags=re.IGNORECASE,
-    )
-    # Restore unaccented "benh <accented_phrase>" and normalize preceding "bi "
-    result = re.sub(
-        r"(?<!\w)benh\s+([a-zà-ỹđ]*[à-ỹđ][a-zà-ỹđ]*)",
-        r"bệnh \1",
-        result,
-        flags=re.IGNORECASE,
-    )
-    result = re.sub(r"(?<!\w)bi\s+bệnh(?!\w)", "bị bệnh", result, flags=re.IGNORECASE)
-    result = re.sub(r"(?<!\w)(?:bao nhiu|bnhiu|bnh)(?!\w)", "bao nhiêu", result, flags=re.IGNORECASE)
-    # Chuẩn hóa tổng quát viết tắt 'bn' kèm phục hồi dấu chuẩn cho đơn vị / danh từ đếm được
-    def _replace_bn_unit(match: re.Match[str]) -> str:
-        raw_u = match.group(1)
-        u_low = raw_u.lower()
-        return f"bao nhiêu {_BN_UNIT_ACCENTS.get(u_low, raw_u)}"
-
-    result = re.sub(
-        r"\bbn\s+(ngày|ngay|tháng|thang|năm|nam|tấn|tan|tạ|ta|kg|g|m2|m|cm|mm|cây|cay|hạt|hat|quả|qua|trái|trai|lít|lit|lần|lan|vụ|vu|tuần|tuan|độ|do|ph|tiền|tien|ha|đời|doi|đốt|dot|lá|la)(?![A-Za-zÀ-ỹĐđ])",
-        _replace_bn_unit,
-        result,
-        flags=re.IGNORECASE,
-    )
-    result = re.sub(
-        r"\b(trồng|cao|dài|nặng|giá|cách|tốn|mất|đạt)\s+bn(?=\s*[?,.!]|$)",
-        r"\1 bao nhiêu",
-        result,
-        flags=re.IGNORECASE,
-    )
-    # Chỉ đổi 'bn' cuối câu sang 'bao nhiêu' khi không phải đại từ 'bạn' đi sau tiếng lóng (vd 'z bn', 'vậy bn', 'nha bn')
-    result = re.sub(
-        r"(\S+)\s+bn(?=\s*[?,.!]|$)",
-        lambda m: (
-            m.group(0)
-            if m.group(1).lower() in {"z", "zậy", "vậy", "ơi", "oi", "nha", "nhé", "nhe", "hen", "hả", "ha", "ơn", "on", "chào", "chao", "hỏi", "hoi", "giúp", "giup"}
-            else f"{m.group(1)} bao nhiêu"
-        ),
-        result,
-        flags=re.IGNORECASE,
-    )
-    result = re.sub(r"\b(?:xịt|xit)\s+thuốc\s+j\b", "xịt thuốc gì", result, flags=re.IGNORECASE)
-    result = re.sub(r"\bthuoc\s+j\b", "thuốc gì", result, flags=re.IGNORECASE)
-    result = re.sub(r"\bthuốc\s+j\b", "thuốc gì", result, flags=re.IGNORECASE)
-    result = re.sub(r"\b(?:baa|bâ)\s+lau\b", "bao lâu", result, flags=re.IGNORECASE)
-    result = re.sub(r"\b(?:tan|tấn)\s+ha\b", "tấn/ha", result, flags=re.IGNORECASE)
-    result = re.sub(r"\b(?:ta|tạ)\s+ha\b", "tạ/ha", result, flags=re.IGNORECASE)
-    result = re.sub(r"\bkg\s+ha\b", "kg/ha", result, flags=re.IGNORECASE)
-    result = re.sub(
-        r"\b(thuoc|thuốc|bị|bi|là|la|làm|lam|trị|tri|phun|xịt|xit)\s+ji\b",
-        r"\1 gì",
-        result,
-        flags=re.IGNORECASE,
-    )
-    result = re.sub(r"\bji(?=\s*[?!.,]|$)", "gì", result, flags=re.IGNORECASE)
-    result = re.sub(r"\bnhu\s+nao\b", "như thế nào", result, flags=re.IGNORECASE)
-    result = re.sub(r"\bnhư\s+nào\b", "như thế nào", result, flags=re.IGNORECASE)
-    result = re.sub(r"(?<!\w)tgst(?!\w)", "thời gian sinh trưởng", result, flags=re.IGNORECASE)
-    result = re.sub(r"(?<!\w)wikipcrop(?!\w)", "WikiCrop", result, flags=re.IGNORECASE)
-    if (not has_vi_accents) or re.search(
-        r"(?<!\w)(?:tgst|thời gian sinh trưởng|bn|bao nhiêu|tấn|tạ|ha|khac nhau|khác nhau)(?!\w)",
-        raw,
-        re.IGNORECASE,
-    ):
-        result = re.sub(r"(?<!\w)ns(?!\w)", "năng suất", result, flags=re.IGNORECASE)
-    if not any(ord(c) > 127 for c in raw):
-        result = re.sub(r"\bvs\b", "và", result, flags=re.IGNORECASE)
+        j_heads = [re.escape(str(x)) for x in (sh.get("question_j_heads") or []) if x]
+        if j_heads:
+            result = re.sub(
+                rf"\b({'|'.join(j_heads)})\s+(?:ji|j)\b",
+                lambda m: f"{ {'thuoc': 'thuốc', 'bi': 'bị', 'xit': 'xịt', 'tri': 'trị', 'la': 'là', 'lam': 'làm'}.get(m.group(1).lower(), m.group(1)) } gì",
+                result,
+                flags=re.IGNORECASE,
+            )
+        result = re.sub(r"\bji(?=\s*[?!.,]|$)", "gì", result, flags=re.IGNORECASE)
+        ns_exp = str(sh.get("ns_expansion") or "")
+        ns_cues = [re.escape(str(x)) for x in (sh.get("ns_cue_tokens") or []) if x]
+        if ns_exp and (
+            (not has_vi_accents)
+            or (ns_cues and re.search(rf"(?<!\w)(?:{'|'.join(ns_cues)})(?!\w)", raw, re.IGNORECASE))
+        ):
+            result = re.sub(r"(?<!\w)ns(?!\w)", ns_exp, result, flags=re.IGNORECASE)
+        vs_exp = str(sh.get("vs_unaccented_expansion") or "")
+        if vs_exp and not any(ord(c) > 127 for c in raw):
+            result = re.sub(r"\bvs\b", vs_exp, result, flags=re.IGNORECASE)
     return result

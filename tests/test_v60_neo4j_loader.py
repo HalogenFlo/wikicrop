@@ -199,3 +199,85 @@ def test_v63_loader_wires_nary_context_edges_and_skips_empty_pages(tmp_path: Pat
         "SU_DUNG_VAT_TU",
         "TRANH_VAT_TU",
     }.issubset(rel_types)
+
+
+def test_v7_loader_skips_main_page_mo_ta_trong_and_writes_coverage_and_unit_flags(tmp_path: Path) -> None:
+    idx = tmp_path / "idx_v7"
+    idx.mkdir()
+    s1 = tmp_path / "stage1_v7"
+    s1.mkdir()
+    _write_jsonl(s1 / "pages.jsonl", [
+        {"page_id": 1, "title": "Main Page", "title_db": "Main_Page", "page_type": "main_page", "entity_scope": "non_entity"},
+        {"page_id": 62, "title": "Lúa", "title_db": "Lúa", "page_type": "taxon_or_crop", "entity_scope": "species_taxon"},
+    ])
+    _write_jsonl(idx / "entities.jsonl", [
+        {"entity_key": "nhomcay:cay_an_qua_nhiet_doi", "sub_label": "NhomCay", "label": "NhomCay", "ten": "Cây ăn quả nhiệt đới"},
+        {
+            "entity_key": "caytrong:vu_sua",
+            "sub_label": "CayTrong",
+            "label": "CayTrong",
+            "ten": "Vú sữa",
+            "has_dedicated_page": False,
+            "dedicated_page_id": None,
+            "dedicated_page_type": "",
+            "fact_count": 0,
+            "degree": 1,
+            "coverage_status": "mention_only",
+        },
+        {
+            "entity_key": "caytrong:lua",
+            "sub_label": "CayTrong",
+            "label": "CayTrong",
+            "ten": "Lúa",
+            "has_dedicated_page": True,
+            "dedicated_page_id": 62,
+            "dedicated_page_type": "taxon_or_crop",
+            "fact_count": 1,
+            "degree": 0,
+            "coverage_status": "full",
+        },
+    ])
+    _write_jsonl(idx / "facts.jsonl", [
+        {"fact_id": "obs:lua:1", "fact_type": "QuanSatTinhTrang", "page_id": 62, "subject_key": "caytrong:lua", "unit_id": "u:62:0000"},
+    ])
+    _write_jsonl(idx / "relationships.jsonl", [
+        {
+            "rel_type": "BAO_GOM",
+            "src_key": "nhomcay:cay_an_qua_nhiet_doi",
+            "dst_key": "caytrong:vu_sua",
+            "src_label": "NhomCay",
+            "dst_label": "CayTrong",
+            "unit_id": "u:1:0014",
+        },
+    ])
+    _write_jsonl(idx / "text_units.jsonl", [
+        {"unit_id": "u:1:0014", "page_id": 1, "order_index": 14, "chunk_kind": "prose_section", "clean_text": "* Vú sữa"},
+        {"unit_id": "u:62:0000", "page_id": 62, "order_index": 0, "chunk_kind": "prose_section", "clean_text": "Lúa"},
+    ])
+    _write_jsonl(idx / "communities.jsonl", [])
+
+    plan = build_neo4j_load_plan_v60(idx, stage1_dir=s1)
+    crops = plan["entities_by_spec"][("ThucTheCayTrong:CayTrong", "crop_key")]
+    vu = next(c for c in crops if c["entity_key"] == "caytrong:vu_sua")
+    assert vu["ten"] == "Vú sữa"
+    assert vu["has_dedicated_page"] is False
+    assert vu["fact_count"] == 0
+    assert vu["degree"] == 1
+    assert vu["coverage_status"] == "mention_only"
+
+    units_by_id = {u["unit_id"]: u for u in plan["text_units"]}
+    assert units_by_id["u:1:0014"]["page_type"] == "main_page"
+    assert units_by_id["u:1:0014"]["is_reference_section"] is False
+    assert units_by_id["u:1:0014"]["exclude_from_retrieval"] is True
+    assert units_by_id["u:62:0000"]["page_type"] == "taxon_or_crop"
+    assert units_by_id["u:62:0000"]["exclude_from_retrieval"] is False
+
+    # Zero MO_TA_TRONG -> Main Page (page_id=1)
+    mo_ta_edges = [
+        row
+        for sig, rows in plan["grouped_edges"].items()
+        if sig[0] == "MO_TA_TRONG"
+        for row in rows
+    ]
+    assert not any(e["d"] == 1 for e in mo_ta_edges)
+    assert any(e["s"] == "caytrong:lua" and e["d"] == 62 for e in mo_ta_edges)

@@ -15,6 +15,7 @@ from neo4j import GraphDatabase
 from neo4j.exceptions import DriverError, Neo4jError
 
 from wikicrop_kg.config import settings
+from wikicrop_kg.core.contracts_v7 import classify_coverage_status
 from wikicrop_kg.graph.cdc_sync import apply_cdc_sync_v60
 from wikicrop_kg.graph.neo4j_loader import (
     _DU_KIEN_SUBLABELS,
@@ -212,6 +213,31 @@ def build_neo4j_load_plan_v60(
     raw_units = _read_jsonl(idx_path / "text_units.jsonl")
     raw_comms = _read_jsonl(idx_path / "communities.jsonl")
 
+    main_page_ids: set[int] = {
+        pid
+        for pid, pmeta in pages_meta_by_id.items()
+        if str(pmeta.get("page_type") or "") == "main_page"
+    }
+    for urow in raw_units:
+        upid = urow.get("page_id")
+        if upid is not None and str(urow.get("page_type") or "") == "main_page":
+            main_page_ids.add(int(upid))
+
+    # Fallback counts for indexes built before v7 coverage metadata existed
+    rel_degree_by_key: dict[str, int] = defaultdict(int)
+    for rrow in raw_rels:
+        sk = str(rrow.get("src_key") or "").strip()
+        dk = str(rrow.get("dst_key") or "").strip()
+        if sk:
+            rel_degree_by_key[sk] += 1
+        if dk:
+            rel_degree_by_key[dk] += 1
+    fact_count_by_key: dict[str, int] = defaultdict(int)
+    for frow in raw_facts:
+        fsk = str(frow.get("subject_key") or "").strip()
+        if fsk:
+            fact_count_by_key[fsk] += 1
+
     key_to_spec: dict[str, tuple[str, str]] = {}
     entities_by_spec: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for row in raw_entities:
@@ -225,9 +251,26 @@ def build_neo4j_load_plan_v60(
             inferred_r = infer_taxon_rank(str(row.get("ten") or ekey))
             if inferred_r:
                 extra_props["rank"] = inferred_r
+        has_page = bool(row.get("has_dedicated_page"))
+        fc = int(row["fact_count"]) if row.get("fact_count") is not None else int(fact_count_by_key.get(ekey, 0))
+        deg = int(row["degree"]) if row.get("degree") is not None else int(rel_degree_by_key.get(ekey, 0))
+        cov_status = str(
+            row.get("coverage_status")
+            or classify_coverage_status(has_dedicated_page=has_page, fact_count=fc, degree=deg)
+        )
+        cov_props: dict[str, Any] = {
+            "fact_count": fc,
+            "degree": deg,
+            "coverage_status": cov_status,
+        }
+        if label_expr.startswith("ThucTheCayTrong") or "has_dedicated_page" in row:
+            cov_props["has_dedicated_page"] = has_page
+            cov_props["dedicated_page_id"] = row.get("dedicated_page_id")
+            cov_props["dedicated_page_type"] = str(row.get("dedicated_page_type") or "")
         props = _sanitize_neo4j_props({
             **row,
             **extra_props,
+            **cov_props,
             key_field: ekey,
             "key": ekey,
             "entity_key": ekey,
@@ -269,9 +312,22 @@ def build_neo4j_load_plan_v60(
             page_ids_seen.add(pid_int)
             units_by_page[pid_int].append((int(row.get("order_index") or 0), uid))
         clean_row = {k: v for k, v in row.items() if k != "raw_wikitext"}
-        clean_row["is_reference_section"] = bool(
+        pid_meta = pages_meta_by_id.get(int(pid)) if pid is not None else None
+        u_page_type = str(clean_row.get("page_type") or (pid_meta or {}).get("page_type") or "")
+        u_entity_scope = str(clean_row.get("entity_scope") or (pid_meta or {}).get("entity_scope") or "")
+        u_is_ref = bool(
             clean_row.get("is_reference_section") or clean_row.get("chunk_kind") == "reference_section"
         )
+        u_excl = bool(
+            clean_row.get("exclude_from_retrieval")
+            or u_is_ref
+            or u_page_type in {"main_page", "redirect", "junk"}
+        )
+        clean_row["page_type"] = u_page_type
+        if u_entity_scope:
+            clean_row["entity_scope"] = u_entity_scope
+        clean_row["is_reference_section"] = u_is_ref
+        clean_row["exclude_from_retrieval"] = u_excl
         # Compatibility alias for Neo4jExplorer queries using `section_path` / `unit_index`
         if "heading_path" in clean_row and "section_path" not in clean_row:
             clean_row["section_path"] = clean_row["heading_path"]
@@ -368,7 +424,7 @@ def build_neo4j_load_plan_v60(
         }
         _queue_edge(rtype, s_spec, sk, d_spec, dk, props)
         r_pid = _unit_page_id(str(rel.get("unit_id") or ""))
-        if r_pid is not None and r_pid in active_page_ids:
+        if r_pid is not None and r_pid in active_page_ids and r_pid not in main_page_ids:
             if sk in key_to_spec:
                 _queue_edge("MO_TA_TRONG", s_spec, sk, ("TaiLieuNguon", "page_id"), r_pid)
             if dk in key_to_spec and d_spec[0].startswith("ThucTheCayTrong"):
@@ -402,7 +458,7 @@ def build_neo4j_load_plan_v60(
                 _queue_edge("CO_HUONG_DAN_DAC_TRI", s_spec, subj_key, f_spec, fid)
             elif ftype == "BuocCanhTac":
                 _queue_edge("CO_BUOC_CANH_TAC", s_spec, subj_key, f_spec, fid)
-            if pid is not None and int(pid) in active_page_ids:
+            if pid is not None and int(pid) in active_page_ids and int(pid) not in main_page_ids:
                 _queue_edge("MO_TA_TRONG", s_spec, subj_key, ("TaiLieuNguon", "page_id"), int(pid))
 
         trait_key = str(row.get("trait_key") or "").strip()

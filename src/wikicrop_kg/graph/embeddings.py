@@ -139,13 +139,19 @@ class LocalTransformersEmbedder:
         return out_vecs
 
     def embed_passages(self, texts: list[str], *, batch_size: int = 64) -> list[list[float]]:
-        """Nhúng các đoạn :DoanVanBan (tự thêm tiền tố 'passage: ' cho họ E5)."""
-        prepped = [f"passage: {t}" if self.is_e5 else t for t in texts]
+        """Nhúng các đoạn :DoanVanBan (tự thêm tiền tố 'passage: ' cho họ E5, chống lặp tiền tố)."""
+        if self.is_e5:
+            prepped = [t if t.lstrip().lower().startswith("passage:") else f"passage: {t}" for t in texts]
+        else:
+            prepped = list(texts)
         return self._encode(prepped, batch_size=batch_size)
 
     def embed_query(self, query: str) -> list[float]:
-        """Nhúng câu truy vấn tìm kiếm vector Neo4j (tự thêm tiền tố 'query: ' cho họ E5)."""
-        text = f"query: {query}" if self.is_e5 else query
+        """Nhúng câu truy vấn tìm kiếm vector Neo4j (tự thêm tiền tố 'query: ' cho họ E5, chống lặp tiền tố)."""
+        if self.is_e5:
+            text = query if query.lstrip().lower().startswith("query:") else f"query: {query}"
+        else:
+            text = query
         vecs = self._encode([text], batch_size=1)
         return vecs[0] if vecs else [0.0] * self.dim
 
@@ -222,6 +228,7 @@ def build_query_embedder(
         for local_only in (True, False):
             try:
                 embedder = LocalTransformersEmbedder(mdl, local_files_only=local_only)
+                _auto_register_router_embedder(embedder.embed_query)
                 return embedder.embed_query, f"transformers:{mdl}"
             except (ImportError, OSError, RuntimeError, ValueError, AttributeError) as exc:
                 last_exc_q = exc
@@ -232,9 +239,34 @@ def build_query_embedder(
         for local_only in (True, False):
             try:
                 embedder = LocalTransformersEmbedder(mdl, local_files_only=local_only)
+                _auto_register_router_embedder(embedder.embed_query)
                 return embedder.embed_query, f"transformers:{mdl}"
             except (ImportError, OSError, RuntimeError, ValueError, AttributeError):
                 pass
         return (lambda q: deterministic_local_embedding(q, target_dim)), "hash_fallback"
 
     raise ValueError(f"Unsupported query embedding backend: {backend}")
+
+
+def _auto_register_router_embedder(embed_fn: Callable[[str], list[float]]) -> None:
+    """Đăng ký embedder E5 sống vào semantic_router singleton (chỉ gọi 1 chiều, an toàn vòng import)."""
+    try:
+        from wikicrop_kg.graph.semantic_router import register_default_embed_fn
+
+        register_default_embed_fn(embed_fn)
+    except ImportError:
+        return
+
+
+def register_shared_query_embedder(embed_fn: Callable[[str], list[float]] | None) -> None:
+    """Đăng ký hoặc xóa hàm nhúng câu truy vấn dùng chung toàn ứng dụng cho semantic_router."""
+    from wikicrop_kg.graph.semantic_router import register_default_embed_fn
+
+    register_default_embed_fn(embed_fn)
+
+
+def get_shared_query_embedder() -> Callable[[str], list[float]] | None:
+    """Trả về hàm nhúng câu truy vấn đang dùng chung (None nếu chưa nạp E5)."""
+    from wikicrop_kg.graph.semantic_router import get_default_embed_fn
+
+    return get_default_embed_fn()

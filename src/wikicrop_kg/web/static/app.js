@@ -62,11 +62,11 @@
     if (isCenter) return "center";
     const lblSet = new Set((labels || []).map((x) => String(x || "")));
     const k = String(key || "");
-    if (lblSet.has("TacGiaDonVi") || k.startsWith("author:") || k.startsWith("org:")) return "author";
-    if (lblSet.has("DiaDanh") || k.startsWith("place:") || k.startsWith("location:")) return "place";
-    if (lblSet.has("SauBenh") || lblSet.has("TrieuChung") || k.startsWith("pest:") || k.startsWith("disease:")) return "pest";
-    if (lblSet.has("PhanLoaiSinhHoc") || lblSet.has("NhomCay") || lblSet.has("PhanNhomGiong") || k.startsWith("taxon:") || k.startsWith("group:")) return "taxon";
-    if (lblSet.has("HoatChatDuongChat") || lblSet.has("SanPhamVatTu") || k.startsWith("active:") || k.startsWith("product:") || k.startsWith("material:")) return "material";
+    if (lblSet.has("TacGiaDonVi") || k.startsWith("tacgia:") || k.startsWith("donvi:") || k.startsWith("author:") || k.startsWith("org:")) return "author";
+    if (lblSet.has("DiaDanh") || k.startsWith("diadanh:") || k.startsWith("xuatxu:") || k.startsWith("place:") || k.startsWith("location:")) return "place";
+    if (lblSet.has("SauBenh") || lblSet.has("TrieuChung") || k.startsWith("saubenh:") || k.startsWith("trieuchung:") || k.startsWith("pest:") || k.startsWith("disease:")) return "pest";
+    if (lblSet.has("PhanLoaiSinhHoc") || lblSet.has("NhomCay") || lblSet.has("PhanNhomGiong") || k.startsWith("phanloaisinhhoc:") || k.startsWith("nhomcay:") || k.startsWith("taxon:") || k.startsWith("group:")) return "taxon";
+    if (lblSet.has("HoatChatDuongChat") || lblSet.has("SanPhamVatTu") || k.startsWith("hoatchat:") || k.startsWith("vattu:") || k.startsWith("sanphamvattu:") || k.startsWith("active:") || k.startsWith("product:") || k.startsWith("material:")) return "material";
     return "plant";
   }
 
@@ -163,15 +163,39 @@
       .join("");
   }
 
-  function renderParagraphWithCites(text, idx, maxExcerpts) {
+  function buildCitationUnitMap(excerpts, citations) {
+    const unitToIdx = new Map();
+    (excerpts || []).forEach((ex, i) => {
+      const uid = String(ex && ex.unit_id ? ex.unit_id : "").trim();
+      if (uid && !unitToIdx.has(uid)) unitToIdx.set(uid, i);
+    });
+    const orderedUids = [];
+    const seen = new Set();
+    for (const c of citations || []) {
+      const uid = String((c && (c.source_id || c.unit_id || c.chunk_id)) || "").trim();
+      if (uid && unitToIdx.has(uid) && !seen.has(uid)) {
+        seen.add(uid);
+        orderedUids.push(uid);
+      }
+    }
+    return { unitToIdx, orderedUids };
+  }
+
+  function renderParagraphWithCites(text, idx, excerpts, citations) {
     const safe = escapeHtml(text);
-    if (!maxExcerpts || idx >= maxExcerpts) return safe;
-    const citeNum = idx + 1;
-    return `${safe} <button type="button" class="cite-sup" data-cite-idx="${idx}" title="Xem dẫn chứng [${citeNum}]">[${citeNum}]</button>`;
+    const { unitToIdx, orderedUids } = buildCitationUnitMap(excerpts, citations);
+    if (!orderedUids.length) return safe;
+    const uid = orderedUids[idx];
+    if (!uid) return safe;
+    const targetExIdx = unitToIdx.get(uid);
+    if (targetExIdx === undefined) return safe;
+    const citeNum = targetExIdx + 1;
+    return `${safe} <button type="button" class="cite-sup" data-cite-idx="${targetExIdx}" data-unit-id="${escapeHtml(uid)}" title="Xem dẫn chứng [${citeNum}] (${escapeHtml(uid)})">[${citeNum}]</button>`;
   }
 
   // Per-container interactive pan & zoom state for SVG graphs
   const graphViewStates = new WeakMap();
+  let activeDragContainer = null;
 
   function getGraphView(container) {
     let st = graphViewStates.get(container);
@@ -184,7 +208,7 @@
 
   function applyGraphTransform(container) {
     if (!container) return;
-    const vp = container.querySelector("#kg-viewport");
+    const vp = container.querySelector(".kg-viewport");
     if (!vp) return;
     const st = getGraphView(container);
     vp.setAttribute("transform", `translate(${st.tx.toFixed(1)}, ${st.ty.toFixed(1)}) scale(${st.scale.toFixed(3)})`);
@@ -199,6 +223,33 @@
     applyGraphTransform(container);
   }
 
+  // Single global window mousemove/mouseup listener to prevent listener leaks on re-render
+  window.addEventListener("mousemove", (ev) => {
+    const container = activeDragContainer;
+    if (!container || !document.body.contains(container)) {
+      activeDragContainer = null;
+      return;
+    }
+    const st = graphViewStates.get(container);
+    if (!st || !st.dragging) return;
+    const svg = container.querySelector("svg");
+    let factor = 1;
+    if (svg && svg.viewBox && svg.viewBox.baseVal && svg.clientWidth > 0) {
+      factor = svg.viewBox.baseVal.width / svg.clientWidth;
+    }
+    st.tx = st.origTx + (ev.clientX - st.startX) * factor;
+    st.ty = st.origTy + (ev.clientY - st.startY) * factor;
+    applyGraphTransform(container);
+  });
+  window.addEventListener("mouseup", () => {
+    const container = activeDragContainer;
+    activeDragContainer = null;
+    if (!container) return;
+    const st = graphViewStates.get(container);
+    if (st) st.dragging = false;
+    container.classList.remove("is-dragging");
+  });
+
   function bindGraphPanZoom(container) {
     if (!container || container.dataset.panZoomBound === "1") return;
     container.dataset.panZoomBound = "1";
@@ -210,25 +261,8 @@
       st.startY = ev.clientY;
       st.origTx = st.tx;
       st.origTy = st.ty;
+      activeDragContainer = container;
       container.classList.add("is-dragging");
-    });
-    window.addEventListener("mousemove", (ev) => {
-      const st = graphViewStates.get(container);
-      if (!st || !st.dragging) return;
-      const svg = container.querySelector("svg");
-      let factor = 1;
-      if (svg && svg.viewBox && svg.viewBox.baseVal && svg.clientWidth > 0) {
-        factor = svg.viewBox.baseVal.width / svg.clientWidth;
-      }
-      st.tx = st.origTx + (ev.clientX - st.startX) * factor;
-      st.ty = st.origTy + (ev.clientY - st.startY) * factor;
-      applyGraphTransform(container);
-    });
-    window.addEventListener("mouseup", () => {
-      const st = graphViewStates.get(container);
-      if (!st || !st.dragging) return;
-      st.dragging = false;
-      container.classList.remove("is-dragging");
     });
     container.addEventListener(
       "wheel",
@@ -260,7 +294,6 @@
     const items = [];
     for (const cat of order) {
       if (!usedCategories.has(cat)) continue;
-      if (cat === "plant" && usedCategories.has("center")) continue;
       const st = NODE_STYLES[cat];
       items.push(`<span class="legend-item"><span class="legend-dot" style="background:${st.dot}"></span>${escapeHtml(st.legend)}</span>`);
     }
@@ -269,10 +302,13 @@
 
   function renderGraphSvg(container, relationships, primaryEntityKey, options = {}) {
     const legendEl = options.legendEl || null;
+    const viewId = String(options.viewId || container.id || "main").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const arrowId = `kg-arrow-${viewId}`;
+    const vpId = `kg-viewport-${viewId}`;
     if (!relationships || !relationships.length) {
       container.innerHTML = '<p class="panel-hint" style="padding:20px;text-align:center">Chưa có cạnh quan hệ đồ thị trực tiếp để vẽ sơ đồ.</p>';
       if (legendEl) legendEl.innerHTML = "";
-      return;
+      return { renderedNodes: 0, renderedEdges: 0 };
     }
 
     const graphMode = String(options.graphMode || "entity_focus");
@@ -309,11 +345,11 @@
         ${searchBarHtml}
         <svg viewBox="0 0 ${width} ${height}" width="100%" height="${Math.min(540, Math.max(410, height))}" role="img" aria-label="Sơ đồ quan hệ đồ thị tri thức">
           <defs>
-            <marker id="kg-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <marker id="${arrowId}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#8fa19a" />
             </marker>
           </defs>
-          <g id="kg-viewport">${edgesSvg}${nodesSvg}</g>
+          <g id="${vpId}" class="kg-viewport">${edgesSvg}${nodesSvg}</g>
         </svg>
         ${hint ? `<p class="graph-meta-bar">${escapeHtml(hint)}</p>` : ""}
       `;
@@ -375,11 +411,11 @@
 
     // Comparison / multi-entity / global analytical bipartite layout (zero truncation)
     if (graphMode === "analytical_ranking" || graphMode === "comparison") {
-      const edges = relationships.filter((r) => r.src_key && r.dst_key);
+      const edges = relationships.filter((r) => r.src_key && r.dst_key && r.src_key !== r.dst_key);
       if (!edges.length) {
         container.innerHTML = '<p class="panel-hint" style="padding:20px;text-align:center">Chưa có cạnh quan hệ đồ thị trực tiếp.</p>';
         if (legendEl) legendEl.innerHTML = "";
-        return;
+        return { renderedNodes: 0, renderedEdges: 0 };
       }
       const leftMap = new Map();
       const rightMap = new Map();
@@ -388,8 +424,7 @@
         if (!rightMap.has(r.dst_key)) rightMap.set(r.dst_key, { ...allNodesMap.get(r.dst_key), isFocus: focusKeySet.has(r.dst_key) });
       }
       const leftNodes = Array.from(leftMap.values());
-      const rightDiff = Array.from(rightMap.values()).filter((n) => !leftMap.has(n.key));
-      const rightNodes = rightDiff.length ? rightDiff : Array.from(rightMap.values());
+      const rightNodes = Array.from(rightMap.values()).filter((n) => !leftMap.has(n.key));
       const maxRows = Math.max(leftNodes.length, rightNodes.length, 1);
       const rowGap = maxRows > 18 ? 44 : 54;
       const width = maxRows > 18 ? 720 : 620;
@@ -428,7 +463,7 @@
             return `
               <g class="svg-edge" data-src-key="${escapeHtml(s.key)}" data-dst-key="${escapeHtml(d.key)}"><title>${escapeHtml(edgeTitle)}</title>
                 <path d="M ${sx.toFixed(1)} ${s.y.toFixed(1)} Q ${cpx.toFixed(1)} ${cpy.toFixed(1)}, ${dx.toFixed(1)} ${d.y.toFixed(1)}"
-                      fill="none" stroke="#9aaea6" stroke-opacity="${showInlineEdgeLabels ? "1" : "0.6"}" stroke-width="${showInlineEdgeLabels ? "1.5" : "1.3"}" marker-end="url(#kg-arrow)" />
+                      fill="none" stroke="#9aaea6" stroke-opacity="${showInlineEdgeLabels ? "1" : "0.6"}" stroke-width="${showInlineEdgeLabels ? "1.5" : "1.3"}" marker-end="url(#${arrowId})" />
                 ${showInlineEdgeLabels ? `<rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5" fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
                 <text x="${mx.toFixed(1)}" y="${(my + 3.5).toFixed(1)}" font-size="10.2" fill="#475569" text-anchor="middle">${escapeHtml(relTxt)}</text>` : ""}
               </g>
@@ -442,7 +477,7 @@
           return `
             <g class="svg-edge" data-src-key="${escapeHtml(s.key)}" data-dst-key="${escapeHtml(d.key)}"><title>${escapeHtml(edgeTitle)}</title>
               <path d="M ${x1.toFixed(1)} ${s.y.toFixed(1)} C ${cpx.toFixed(1)} ${s.y.toFixed(1)}, ${cpx.toFixed(1)} ${d.y.toFixed(1)}, ${x2.toFixed(1)} ${d.y.toFixed(1)}"
-                    fill="none" stroke="#9aaea6" stroke-opacity="${showInlineEdgeLabels ? "1" : "0.6"}" stroke-width="${showInlineEdgeLabels ? "1.5" : "1.3"}" marker-end="url(#kg-arrow)" />
+                    fill="none" stroke="#9aaea6" stroke-opacity="${showInlineEdgeLabels ? "1" : "0.6"}" stroke-width="${showInlineEdgeLabels ? "1.5" : "1.3"}" marker-end="url(#${arrowId})" />
               ${showInlineEdgeLabels ? `<rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5" fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
               <text x="${mx.toFixed(1)}" y="${(my + 3.5).toFixed(1)}" font-size="10.2" fill="#475569" text-anchor="middle">${escapeHtml(relTxt)}</text>` : ""}
             </g>
@@ -453,7 +488,7 @@
       const totalNodes = new Set([...leftNodes, ...rightNodes].map((n) => n.key)).size;
       const hintTxt = `Hiển thị đủ ${totalNodes} thực thể · ${edges.length} quan hệ${edges.length > 8 ? " (cuộn chuột để phóng to, kéo để di chuyển)" : ""}`;
       drawSvgFrame(width, height, edgesSvg, nodesSvg, hintTxt, totalNodes);
-      return;
+      return { renderedNodes: totalNodes, renderedEdges: edges.length };
     }
 
     // Multi-hop entity_focus layout: preserve 100% of edges (1-hop, 2-hop, cross-edges)
@@ -472,14 +507,14 @@
     if (!centerKey) {
       container.innerHTML = '<p class="panel-hint" style="padding:20px;text-align:center">Thực thể này chưa có cạnh quan hệ trực tiếp (xem tab Dữ liệu trích xuất).</p>';
       if (legendEl) legendEl.innerHTML = "";
-      return;
+      return { renderedNodes: 0, renderedEdges: 0 };
     }
 
     const allEdges = relationships.filter((r) => r.src_key && r.dst_key && r.src_key !== r.dst_key);
     if (!allEdges.length) {
       container.innerHTML = '<p class="panel-hint" style="padding:20px;text-align:center">Thực thể này chưa có cạnh quan hệ trực tiếp (xem tab Dữ liệu trích xuất).</p>';
       if (legendEl) legendEl.innerHTML = "";
-      return;
+      return { renderedNodes: 0, renderedEdges: 0 };
     }
 
     const nodesMap = new Map();
@@ -609,7 +644,7 @@
         return `
           <g class="svg-edge" data-src-key="${escapeHtml(s.key)}" data-dst-key="${escapeHtml(d.key)}"><title>${escapeHtml(edgeTitle)}</title>
             <path d="M ${sPt.x.toFixed(1)} ${sPt.y.toFixed(1)} Q ${cpx.toFixed(1)} ${cpy.toFixed(1)} ${dPt.x.toFixed(1)} ${dPt.y.toFixed(1)}"
-                  fill="none" stroke="#9aaea6" stroke-opacity="${showInlineEdgeLabels ? "1" : "0.55"}" stroke-width="${showInlineEdgeLabels ? "1.5" : "1.25"}" marker-end="url(#kg-arrow)" />
+                  fill="none" stroke="#9aaea6" stroke-opacity="${showInlineEdgeLabels ? "1" : "0.55"}" stroke-width="${showInlineEdgeLabels ? "1.5" : "1.25"}" marker-end="url(#${arrowId})" />
             ${showInlineEdgeLabels ? `<rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5"
                   fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
             <text x="${mx.toFixed(1)}" y="${(my + 3.5).toFixed(1)}" font-size="10.2" fill="#475569" text-anchor="middle">${escapeHtml(relTxt)}</text>` : ""}
@@ -630,6 +665,7 @@
       hintTxt += ` (${relSummary}) — cuộn chuột để phóng to, kéo để di chuyển, rê chuột xem chi tiết`;
     }
     drawSvgFrame(width, height, edgesSvg, nodesSvg, hintTxt, nodesMap.size);
+    return { renderedNodes: nodesMap.size, renderedEdges: allEdges.length };
   }
 
   // DOM refs
@@ -992,7 +1028,12 @@
       qaStatus.classList.add("hidden");
       qaResults.classList.remove("hidden");
 
-      const srcCount = (data.source_excerpts || []).length;
+      const distinctPages = new Set(
+        (data.source_excerpts || [])
+          .map((ex) => String((ex && (ex.page_title || ex.trang_nguon)) || "").trim().toLowerCase())
+          .filter(Boolean)
+      );
+      const srcCount = distinctPages.size || (data.source_excerpts || []).length;
       if (srcCount > 0) {
         answerModeBadge.textContent = `${srcCount} nguồn`;
         answerModeBadge.classList.remove("hidden");
@@ -1010,7 +1051,7 @@
       } else {
         const paras = data.summary_paragraphs && data.summary_paragraphs.length ? data.summary_paragraphs : (data.answer_points || []);
         const proseHtml = paras
-          .map((p, idx) => `<p class="answer-para">${renderParagraphWithCites(p, idx, srcCount)}</p>`)
+          .map((p, idx) => `<p class="answer-para">${renderParagraphWithCites(p, idx, data.source_excerpts || [], data.citations || [])}</p>`)
           .join("");
 
         const specsHtml = renderSpecsSection(data.key_specs || []);
@@ -1038,23 +1079,35 @@
       )
         .map((e) => e.entity_key)
         .filter(Boolean);
-      renderGraphSvg(qaGraphCanvas, rels, primaryKey, {
+      const graphStats = renderGraphSvg(qaGraphCanvas, rels, primaryKey, {
         graphMode: data.graph_mode || "entity_focus",
         focusKeys,
         legendEl: qaGraphLegend,
-      });
+        viewId: "qa",
+      }) || { renderedNodes: 0, renderedEdges: 0 };
 
-      const facts = data.facts || [];
-      const graphNodesSet = new Set();
+      const allFacts = data.facts || [];
+      const activeEntityNorms = new Set(
+        (data.entities || [])
+          .map((e) => String((e && (e.ten || e.ten_chinh)) || "").trim().toLowerCase())
+          .filter(Boolean)
+      );
       for (const r of rels) {
-        if (r.src_key) graphNodesSet.add(r.src_key);
-        if (r.dst_key) graphNodesSet.add(r.dst_key);
+        if (r && r.src_name) activeEntityNorms.add(String(r.src_name).trim().toLowerCase());
+        if (r && r.dst_name) activeEntityNorms.add(String(r.dst_name).trim().toLowerCase());
       }
+      const facts =
+        data.graph_mode === "entity_focus" && activeEntityNorms.size && primaryKey
+          ? allFacts.filter((f) => {
+              const sn = String((f && f.subject_name) || "").trim().toLowerCase();
+              return Boolean(sn) && activeEntityNorms.has(sn);
+            })
+          : allFacts;
       const graphTabBtn = document.querySelector('.subtab[data-subtab="graph"]');
       const factsTabBtn = document.querySelector('.subtab[data-subtab="facts"]');
       if (graphTabBtn) {
-        graphTabBtn.textContent = rels.length
-          ? `Sơ đồ quan hệ (${graphNodesSet.size} nút · ${rels.length} cạnh)`
+        graphTabBtn.textContent = graphStats.renderedEdges
+          ? `Sơ đồ quan hệ (${graphStats.renderedNodes} nút · ${graphStats.renderedEdges} cạnh)`
           : "Sơ đồ quan hệ";
       }
       if (factsTabBtn) {
@@ -1066,7 +1119,7 @@
         ? facts.map((f) => `<div class="fact-row">${escapeHtml(f.formatted || f.fact_id)}</div>`).join("")
         : '<p class="panel-hint">Không có dữ liệu trích xuất trực tiếp trong kết quả này.</p>';
 
-      const autoSubtab = rels.length ? "graph" : facts.length ? "facts" : "graph";
+      const autoSubtab = graphStats.renderedEdges ? "graph" : facts.length ? "facts" : "graph";
       document.querySelectorAll(".subtab").forEach((b) => {
         b.classList.toggle("is-active", b.dataset.subtab === autoSubtab);
       });
@@ -1142,6 +1195,11 @@
 
         <h3 style="margin:14px 0 8px">Quan hệ 1 bước trên đồ thị</h3>
         <div class="graph-stage" style="margin-bottom:16px">
+          <div class="graph-controls" style="display:flex;gap:6px;justify-content:flex-end;margin-bottom:6px">
+            <button type="button" class="btn-ghost explore-graph-ctrl" data-zoom="in" aria-label="Phóng to">+</button>
+            <button type="button" class="btn-ghost explore-graph-ctrl" data-zoom="out" aria-label="Thu nhỏ">−</button>
+            <button type="button" class="btn-ghost explore-graph-ctrl" data-zoom="reset" aria-label="Đặt lại">↺</button>
+          </div>
           <div id="explore-graph-canvas" class="graph-canvas"></div>
           <div id="explore-graph-legend" class="graph-legend"></div>
         </div>
@@ -1152,12 +1210,28 @@
         <h3 style="margin:14px 0 8px">Trích xuất từ tài liệu gốc</h3>
         <div class="excerpts-list">${renderExcerptsHtml(data.source_excerpts || [])}</div>
       `;
+      const exploreCanvas = document.getElementById("explore-graph-canvas");
       renderGraphSvg(
-        document.getElementById("explore-graph-canvas"),
+        exploreCanvas,
         data.relationships || [],
         ent.entity_key || entityKey,
-        { legendEl: document.getElementById("explore-graph-legend") }
+        { legendEl: document.getElementById("explore-graph-legend"), viewId: "explore" }
       );
+      exploreDetail.querySelectorAll(".explore-graph-ctrl").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const action = btn.dataset.zoom;
+          const st = getGraphView(exploreCanvas);
+          if (action === "in") {
+            st.scale = Math.min(8.0, st.scale * 1.25);
+            applyGraphTransform(exploreCanvas);
+          } else if (action === "out") {
+            st.scale = Math.max(0.35, st.scale / 1.25);
+            applyGraphTransform(exploreCanvas);
+          } else {
+            resetGraphTransform(exploreCanvas);
+          }
+        });
+      });
     } catch (err) {
       exploreDetail.innerHTML = `<div class="status-banner is-error">Lỗi tải thực thể: ${escapeHtml(err.message)}</div>`;
     }

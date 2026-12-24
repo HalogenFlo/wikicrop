@@ -2569,6 +2569,320 @@ def test_v54_regression_quoted_cultivar_1b_guard_and_synthesizer_intents():
     assert ans_pc.index("Anvil 5SC") < ans_pc.index("theo khuyến cáo") or "theo khuyến cáo" not in ans_pc
 
 
+def test_v7_static_guard_all_neo4j_explorer_cypher_exclude_main_page_quarantine_ref_excluded() -> None:
+    import ast
+    from pathlib import Path
+
+    explorer_path = Path(__file__).resolve().parents[1] / "src" / "wikicrop_kg" / "web" / "neo4j_explorer.py"
+    src = explorer_path.read_text(encoding="utf-8")
+    tree = ast.parse(src, filename=str(explorer_path))
+
+    # Collect module-level string constants so f-strings referencing _DOC_SAFE_FILTER / _UNIT_SAFE_FILTER resolve cleanly.
+    mod_consts: dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            val = node.value
+            if isinstance(val, ast.Constant) and isinstance(val.value, str):
+                mod_consts[node.targets[0].id] = val.value
+            elif isinstance(val, ast.Tuple) and all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in val.elts):
+                continue
+            elif isinstance(val, ast.JoinedStr):
+                # ignore
+                continue
+
+    def _resolve_expr(expr: ast.AST) -> str | None:
+        if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+            return expr.value
+        if isinstance(expr, ast.JoinedStr):
+            parts: list[str] = []
+            for p in expr.values:
+                if isinstance(p, ast.Constant) and isinstance(p.value, str):
+                    parts.append(p.value)
+                elif isinstance(p, ast.FormattedValue) and isinstance(p.value, ast.Name):
+                    parts.append(mod_consts.get(p.value.id, f"<{p.value.id}>"))
+                else:
+                    parts.append("")
+            return "".join(parts)
+        return None
+
+    cypher_checked = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "run" and node.args:
+            cypher = _resolve_expr(node.args[0])
+            if not cypher:
+                continue
+            touches_doc = ":TaiLieuNguon" in cypher
+            touches_unit = ":DoanVanBan" in cypher
+            if not (touches_doc or touches_unit):
+                continue
+            # Skip raw DB telemetry count query in health_and_stats()
+            if "count { (n:TaiLieuNguon) }" in cypher and "MATCH " not in cypher:
+                continue
+            cypher_checked += 1
+            if touches_doc:
+                assert "main_page" in cypher, f"Missing main_page filter at L{node.lineno}:\n{cypher}"
+                assert "doc.source_quarantined" in cypher, f"Missing doc.source_quarantined at L{node.lineno}"
+                assert "doc.exclude_from_retrieval" in cypher, f"Missing doc.exclude_from_retrieval at L{node.lineno}"
+            if touches_unit:
+                assert "source_quarantined" in cypher, f"Missing u.source_quarantined at L{node.lineno}"
+                assert "is_reference_section" in cypher, f"Missing is_reference_section at L{node.lineno}"
+                assert "exclude_from_retrieval" in cypher, f"Missing exclude_from_retrieval at L{node.lineno}"
+            if "(prev:DoanVanBan)" in cypher:
+                assert "prev.source_quarantined" in cypher
+                assert "prev.is_reference_section" in cypher
+                assert "prev.exclude_from_retrieval" in cypher
+            if "(nxt:DoanVanBan)" in cypher:
+                assert "nxt.source_quarantined" in cypher
+                assert "nxt.is_reference_section" in cypher
+                assert "nxt.exclude_from_retrieval" in cypher
+    assert cypher_checked >= 15
+
+
+def test_v7_fail_closed_score_and_filter_facts_no_foreign_fallback() -> None:
+    from wikicrop_kg.graph.graphrag_index import score_and_filter_facts
+
+    foreign_facts = [
+        {
+            "fact_id": "obs:lua:1",
+            "fact_type": "QuanSatTinhTrang",
+            "subject_key": "caytrong:lua",
+            "subject_name": "Lúa",
+            "trait_name": "Năng suất",
+            "raw_value": "7",
+            "unit_raw": "tấn/ha",
+            "summary": "Lúa đạt năng suất 7 tấn/ha.",
+            "evidence": [{"unit_id": "u:1:0", "quote": "Lúa đạt năng suất 7 tấn/ha."}],
+        },
+        {
+            "fact_id": "obs:dau:1",
+            "fact_type": "QuanSatTinhTrang",
+            "subject_key": "caytrong:dau_ha_chau",
+            "subject_name": "Dâu Hạ Châu",
+            "trait_name": "Năng suất",
+            "raw_value": "12",
+            "unit_raw": "tấn/ha",
+            "summary": "Dâu Hạ Châu đạt 12 tấn/ha.",
+            "evidence": [{"unit_id": "u:2:0", "quote": "Dâu Hạ Châu đạt 12 tấn/ha."}],
+        },
+    ]
+    ents = [{"entity_key": "caytrong:vu_sua", "label": "CayTrong", "ten": "Vú sữa", "exact_match": True}]
+    out = score_and_filter_facts(
+        "cây vú sữa",
+        foreign_facts,
+        ents,
+        [],
+        top_k_facts=10,
+        focus_subj_keys={"caytrong:vu_sua"},
+        scope_to_focus=True,
+    )
+    assert out == []
+
+
+def test_v7_neo4j_blocks_unrelated_linked_facts_and_stub_entities() -> None:
+    from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+    from wikicrop_kg.graph.queries import QUERY_HYBRID_VECTOR_GRAPHRAG
+
+    assert "$min_cosine" in QUERY_HYBRID_VECTOR_GRAPHRAG
+    assert "main_page" in QUERY_HYBRID_VECTOR_GRAPHRAG
+    assert "exclude_from_retrieval" in QUERY_HYBRID_VECTOR_GRAPHRAG
+    assert "is_reference_section" in QUERY_HYBRID_VECTOR_GRAPHRAG
+    assert "source_quarantined" in QUERY_HYBRID_VECTOR_GRAPHRAG
+
+    class _FakeRes:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def data(self):
+            return list(self._rows)
+
+        def single(self):
+            return self._rows[0] if self._rows else None
+
+    class _FakeSess:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def run(self, cypher, **params):
+            if "PhienChay" in cypher:
+                return _FakeRes([{"b": "transformers", "m": "intfloat/multilingual-e5-small", "d": 4}])
+            if "FULLTEXT INDEX wikicrop_vietnamese_ft" in cypher:
+                return _FakeRes([
+                    {
+                        "nhan": ["ThucTheCayTrong", "CayTrong"],
+                        "entity_key": "caytrong:vu_sua",
+                        "ten_chinh": "Vú sữa",
+                        "cach_goi": ["vú sữa"],
+                        "mo_ta": "",
+                        "match_score": 10.0,
+                        "coverage_status": "mention_only",
+                        "has_dedicated_page": False,
+                        "fact_count": 0,
+                        "degree": 1,
+                    }
+                ])
+            if "VECTOR INDEX doan_van_embedding_index" in cypher:
+                return _FakeRes([
+                    {
+                        "chunk_id": "u:99:0",
+                        "score": 0.85,
+                        "trang_nguon": "Lúa mạch đen",
+                        "noi_dung": "Lúa mạch đen thích nghi khí hậu lạnh.",
+                        "source_quarantined": False,
+                        "du_kien_lien_ket": [
+                            {
+                                "fact_id": "obs:lmd:1",
+                                "fact_labels": ["QuanSatTinhTrang"],
+                                "subject": "Lúa mạch đen",
+                                "quote": "Lúa mạch đen thích nghi khí hậu lạnh.",
+                                "source_quarantined": False,
+                            }
+                        ],
+                    }
+                ])
+            if "MATCH (n)\n                WHERE n:CayTrong" in cypher:
+                return _FakeRes([
+                    {"labels": ["CayTrong"], "ten": "Vú sữa", "aliases": ["vú sữa"]},
+                    {"labels": ["CayTrong"], "ten": "Lúa mạch đen", "aliases": []},
+                ])
+            if "MATCH (a:ThucTheCayTrong|KhaiNiemMien)-[r]->(b:ThucTheCayTrong|KhaiNiemMien)" in cypher:
+                return _FakeRes([])
+            if "MATCH (b:ThucTheCayTrong|KhaiNiemMien)-[r]->(a:ThucTheCayTrong|KhaiNiemMien)" in cypher:
+                return _FakeRes([
+                    {
+                        "src_key": "nhomcay:cay_an_qua",
+                        "src_name": "Cây ăn quả",
+                        "src_labels": ["NhomCay"],
+                        "rel_type": "BAO_GOM",
+                        "dst_key": "caytrong:vu_sua",
+                        "dst_name": "Vú sữa",
+                        "dst_labels": ["CayTrong"],
+                        "inferred_page_context": False,
+                    }
+                ])
+            return _FakeRes([])
+
+    class _FakeDriver:
+        def session(self, database=None):
+            return _FakeSess()
+
+    class _FailIfCalledTransport:
+        def extract_raw(self, **_kw):
+            raise AssertionError("Transport MUST NOT be called for stub entity with 0 facts!")
+
+    rag = WikiCropGraphRAG(
+        neo4j_driver=_FakeDriver(),
+        neo4j_database="neo4j",
+        embed_query_fn=lambda _q: [1.0, 0.0, 0.0, 0.0],
+        transport=_FailIfCalledTransport(),
+        min_cosine=0.80,
+    )
+    res = rag.answer("cây vú sữa", mode="local", include_context=True)
+    assert res["refused"] is True
+    assert res["response_status"] in {"mention_only", "stub_empty"}
+    assert res["context"]["facts"] == []
+    assert isinstance(res["context"].get("_kg_catalog"), dict)
+    assert "vú sữa" in res["context"]["_kg_catalog"]["known_crop_surfaces"]
+
+    # Explicit stub_empty vs mention_only classification check
+    stub_ctx_rel = {
+        "entities": [{"entity_key": "caytrong:vu_sua", "label": "CayTrong", "ten": "Vú sữa", "exact_match": True, "has_dedicated_page": False, "fact_count": 0, "coverage_status": "mention_only"}],
+        "facts": [],
+        "text_units": [{"unit_id": "u:1:0", "trang_nguon": "Main Page", "noi_dung": "cây vú sữa"}],
+        "relationships": [{"src_key": "nhomcay:cay_an_qua", "rel_type": "BAO_GOM", "dst_key": "caytrong:vu_sua", "inferred_page_context": False}],
+        "communities": [],
+    }
+    assert WikiCropGraphRAG._has_grounding_evidence(stub_ctx_rel, "cây vú sữa", "transformers") is False
+    assert WikiCropGraphRAG._classify_response_status(stub_ctx_rel, "cây vú sữa", is_grounded=False, refused=True) == "mention_only"
+
+    stub_ctx_empty = {**stub_ctx_rel, "relationships": []}
+    assert WikiCropGraphRAG._has_grounding_evidence(stub_ctx_empty, "cây vú sữa", "transformers") is False
+    assert WikiCropGraphRAG._classify_response_status(stub_ctx_empty, "cây vú sữa", is_grounded=False, refused=True) == "stub_empty"
+
+
+def test_v7_neo4j_explorer_no_community_fallback_and_filter_before_slice() -> None:
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    class _FakeRes:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def data(self):
+            return list(self._rows)
+
+    seen_cyphers: list[str] = []
+
+    class _FakeSess:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def run(self, cypher, **params):
+            seen_cyphers.append(cypher)
+            if "u.unit_id IN $unit_ids" in cypher:
+                return _FakeRes([
+                    {"unit_id": "u:ok:2", "page_id": 2, "page_title": "Cây B", "page_type": "crop", "section_path": "Mô tả", "unit_index": 0, "is_ref": False, "is_quarantined": False, "is_excluded": False, "clean_text": "Cây B sinh trưởng tốt."},
+                ])
+            if "c:CongDong" in cypher:
+                raise AssertionError("MUST NOT execute sibling-crop community fallback when focus_entity_keys is set!")
+            if "generic_untargeted" in cypher and "CO_QUAN_SAT" in cypher:
+                return _FakeRes([])
+            return _FakeRes([])
+
+    class _FakeDriver:
+        def session(self, database=None):
+            return _FakeSess()
+
+    exp = Neo4jExplorer(_FakeDriver(), "neo4j")
+
+    # 1. No sibling-crop community fallback when focus_entity_keys is given
+    assert exp.get_global_source_excerpts(
+        communities=[{"community_key": "comm:1"}],
+        crop_groups=[],
+        focus_entity_keys=["caytrong:vu_sua"],
+        limit=5,
+    ) == []
+
+    # 2. enrich_source_excerpts filters bad units BEFORE slicing [:max_excerpts] & never falls back to ref
+    out = exp.enrich_source_excerpts(
+        citations=[],
+        facts=[],
+        text_units=[
+            {"unit_id": "u:bad:1", "page_title": "Main Page", "clean_text": "Trang chính"},
+            {"unit_id": "u:ok:2", "page_title": "Cây B", "clean_text": "Cây B sinh trưởng tốt."},
+        ],
+        max_excerpts=1,
+    )
+    assert [e["unit_id"] for e in out] == ["u:ok:2"]
+
+    # 3. get_facts_for_entities includes generic_untargeted = false
+    exp.get_facts_for_entities(["caytrong:lua"], limit=10)
+    assert any("generic_untargeted" in c for c in seen_cyphers)
+
+    # 4. find_query_entities shorter-surface suppression & coverage_status
+    class _EntSess(_FakeSess):
+        def run(self, cypher, **params):
+            if "terms" in params or "search_text" in params:
+                return _FakeRes([
+                    {"nhan": ["CayTrong"], "entity_key": "caytrong:buoi_da_xanh", "ten_chinh": "Bưởi da xanh", "cach_goi": [], "mo_ta": "", "has_dedicated_page": True, "fact_count": 10, "degree": 12, "match_score": 10.0},
+                    {"nhan": ["CayTrong"], "entity_key": "caytrong:buoi", "ten_chinh": "Bưởi", "cach_goi": [], "mo_ta": "", "has_dedicated_page": False, "fact_count": 0, "degree": 1, "match_score": 9.0},
+                ])
+            return _FakeRes([])
+
+    class _EntDriver:
+        def session(self, database=None):
+            return _EntSess()
+
+    ents = Neo4jExplorer(_EntDriver(), "neo4j").find_query_entities("kỹ thuật trồng bưởi da xanh", limit=10)
+    assert [e["entity_key"] for e in ents] == ["caytrong:buoi_da_xanh"]
+    assert ents[0]["coverage_status"] == "full"
+
+
+
 
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from difflib import SequenceMatcher
+from functools import lru_cache
 from typing import Any
 
 from wikicrop_kg.core.json_utils import norm_vi_key, slugify_vi
@@ -91,6 +92,32 @@ _OCR_HEADING_PREFIX_RE = re.compile(
 _LEGAL_WARN_ANY_RE = re.compile(r"\s*(?:—\s*)?(\[Cảnh báo pháp lý:[^\]]*(?:\]|$))")
 
 
+@lru_cache(maxsize=1)
+def _get_distinct_kg_crop_names() -> frozenset[str]:
+    """Load distinct normalized `CayTrong` names from the KG index to prevent compound-crop prefix collisions."""
+    import json
+    from pathlib import Path
+
+    ent_path = Path(__file__).resolve().parents[3] / "data" / "graphrag_index_v60" / "entities.jsonl"
+    names: set[str] = set()
+    if ent_path.is_file():
+        for line in ent_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+            except (ValueError, TypeError):
+                continue
+            lbl = str(rec.get("sub_label") or rec.get("label") or "")
+            if lbl != "CayTrong":
+                continue
+            for cand in [rec.get("ten"), *(rec.get("cach_goi") or []), *(rec.get("aliases") or [])]:
+                nv = norm_vi_key(str(cand or ""))
+                if nv:
+                    names.add(nv)
+    return frozenset(names)
+
+
 def _is_crop_key(key: str) -> bool:
     return str(key or "").startswith(("crop:", "caytrong:"))
 
@@ -156,25 +183,10 @@ def detect_variety_recommendation_traits(
         return []
     if not ({"variety_list", "comparison"} & intents):
         return []
-    families: list[str] = []
-    if any(h in qn for h in _REC_QUALITY_HINTS):
-        families.append("pham_chat_cam_quan")
-    if any(h in qn for h in _REC_YIELD_HINTS):
-        families.append("nang_suat")
-    if any(h in qn for h in _REC_DURATION_HINTS):
-        families.append("thoi_gian_sinh_truong")
-    has_abiotic = any(h in qn for h in _REC_ABIOTIC_HINTS)
-    if has_abiotic:
-        families.append("chong_chiu_moi_truong")
+    families = list(detect_recommendation_traits_semantic(query))
     pest_terms = _extract_pest_focus(query, entities or [])
-    has_biotic = (
-        any(h in qn for h in _REC_RESIST_HINTS)
-        and (not has_abiotic or bool(pest_terms))
-    ) or bool(pest_terms)
-    if has_biotic and not (has_abiotic and not ("kháng" in qn or bool(pest_terms))):
+    if pest_terms and "khang_sau_benh" not in families:
         families.append("khang_sau_benh")
-    if not families:
-        families = detect_recommendation_traits_semantic(query)
     return families
 _URL_OR_HEADING_RE = re.compile(
     r"(?:https?://|www\.|^\s*#{1,6}\s|^\s*=+.*=+\s*$)",
@@ -465,11 +477,36 @@ def _build_plant_scope(
     relationships: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """Xác định phạm vi cây/giống đích, cây cha và cờ truy vấn xuyên cây."""
+    from wikicrop_kg.graph.semantic_router import (
+        classify_query_intents_semantic,
+        detect_query_aspects_semantic,
+    )
+
     qn = norm_vi_key(query or "")
     q_masked = mask_vi_compound_homonyms(qn)
-    wants_origin_or_tax = any(h in qn for h in _ORIGIN_TAX_QUERY_HINTS)
-    wants_cultivation_or_trait = any(h in qn for h in _CULTIVATION_OR_TRAIT_HINTS)
-    is_cross_crop = any(h in qn for h in _CROSS_CROP_REL_HINTS)
+    _scope_intents = classify_query_intents_semantic(query)
+    _scope_aspects = {a for a, _s in detect_query_aspects_semantic(query)}
+    wants_origin_or_tax = bool(
+        ({"taxonomy_query", "pedigree_origin"} & _scope_intents)
+        or ({"taxonomy", "origin_author"} & _scope_aspects)
+    )
+    wants_cultivation_or_trait = bool(
+        {
+            "quality_trait",
+            "season_cultivation",
+            "ecology_adaptation",
+            "composition_metrics",
+            "pest_resistance",
+            "pest_treatment",
+        }
+        & _scope_aspects
+    ) or any(
+        w in qn for w in ("canh tác", "kỹ thuật", "trồng", "chăm sóc", "bón phân", "tưới", "mật độ", "thời vụ", "năng suất", "sinh trưởng", "sâu bệnh", "điều kiện đất")
+    )
+    _scope_toks = [t for t in qn.split() if len(t) >= 2]
+    is_cross_crop = len(_scope_toks) >= 3 and (
+        ("cross_crop_rel" in _scope_intents) or ("cropping_system" in _scope_aspects)
+    )
     generic_stops = {"cây", "giống", "cây trồng", "nhóm cây"}
 
     variety_surfaces: set[str] = set()
@@ -594,7 +631,7 @@ def _is_subject_in_scope(
         return True
     sn = norm_vi_key(subj_name or "")
     if not sn:
-        return True
+        return False
     v_surfs = scope["variety_surfaces"]
     c_surfs = scope["crop_surfaces"]
     if v_surfs:
@@ -617,16 +654,26 @@ def _is_subject_in_scope(
         "",
         sn,
     ).strip()
-    if any(sn_bare == cs or sn_bare.startswith((f"{cs} ", f"{cs}-", f"{cs}(")) for cs in c_surfs):
+    # Dynamic KG crop-name catalog check: distinguish cultivar names (e.g. "Dứa Queen") from
+    # distinct compound crops (e.g. "Lúa mạch đen", "Dâu Hạ Châu") without hardcoded crop lists.
+    if sn_bare in c_surfs:
         return True
+    if any(sn_bare.startswith(f"{cs} ") for cs in c_surfs):
+        rest = sn_bare.split(" ", 1)[1].strip() if " " in sn_bare else ""
+        if rest and re.match(r"^[a-zđ]{1,6}[-.]?\d+[a-z0-9.-]*$", rest):
+            return True
+        if sn_bare not in _get_distinct_kg_crop_names() and not (subj_key and _is_crop_key(subj_key)):
+            return True
     if subj_key and (subj_key in scope["crop_keys"] or subj_key in scope["variety_keys"]):
         return True
     if (
         subj_key
         and ":" in subj_key
         and (_is_crop_key(subj_key) or _is_variety_key(subj_key))
-        and subj_key.split(":")[1] in scope["allowed_crop_slugs"]
-        and (not sn_bare or sn_bare.isascii())
+        and any(
+            subj_key.split(":")[1] == slug or subj_key.split(":")[1].startswith(f"{slug}_")
+            for slug in scope["allowed_crop_slugs"]
+        )
     ):
         return True
     # BFS tối đa 3 hop từ c_surfs xuống sn qua BAO_GOM
@@ -938,7 +985,7 @@ def filter_facts_by_plant_scope(
     entities: list[dict[str, Any]],
     relationships: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Lọc bớt dữ kiện của giống/cây khác không thuộc phạm vi hỏi (vd ST24 khi chỉ hỏi ST25)."""
+    """Lọc bỏ dữ kiện của giống/cây khác không thuộc phạm vi hỏi; fail-closed (trả []) khi không có dữ kiện khớp."""
     if not facts:
         return []
     scope = _build_plant_scope(query, entities, relationships)
@@ -947,9 +994,14 @@ def filter_facts_by_plant_scope(
     kept: list[dict[str, Any]] = []
     for f in facts:
         subj = str(f.get("subject_name") or "").strip()
-        if not subj or _is_subject_in_scope(subj, scope, relationships=relationships):
+        if subj and _is_subject_in_scope(
+            subj,
+            scope,
+            subj_key=str(f.get("subject_key") or ""),
+            relationships=relationships,
+        ):
             kept.append(f)
-    return kept or facts
+    return kept
 
 
 def _narrow_stt_table_excerpt(ex: dict[str, Any], v_surfs: set[str]) -> dict[str, Any]:
@@ -987,13 +1039,29 @@ def _narrow_stt_table_excerpt(ex: dict[str, Any], v_surfs: set[str]) -> dict[str
     return out
 
 
+def _excerpt_body_text(ex: dict[str, Any]) -> str:
+    parts = [
+        str(ex.get("full_text") or ""),
+        str(ex.get("clean_text") or ""),
+        str(ex.get("noi_dung") or ""),
+        " ".join(str(q or "") for q in (ex.get("quotes") or []) if q),
+    ]
+    return " ".join(p for p in parts if p).strip()
+
+
+def _text_mentions_scope_exact(text_norm: str, surfs: set[str]) -> bool:
+    if not text_norm or not surfs:
+        return False
+    return any(re.search(rf"(?<!\w){re.escape(s)}(?!\w)", text_norm) for s in surfs if len(s) >= 2)
+
+
 def filter_excerpts_by_plant_scope(
     query: str,
     excerpts: list[dict[str, Any]],
     entities: list[dict[str, Any]],
     relationships: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Lọc bớt trích đoạn tài liệu của cây trồng ngoại lai hoặc giống khác không thuộc phạm vi hỏi."""
+    """Lọc trích đoạn tài liệu theo đúng phạm vi cây/giống (cả tiêu đề và nội dung); fail-closed trả []."""
     if not excerpts:
         return []
     scope = _build_plant_scope(query, entities, relationships)
@@ -1003,15 +1071,18 @@ def filter_excerpts_by_plant_scope(
     v_surfs = scope["variety_surfaces"]
     c_surfs = scope["crop_surfaces"]
     allowed_slugs = scope["allowed_crop_slugs"]
+    target_surfs = v_surfs or c_surfs
     kept: list[dict[str, Any]] = []
     for ex in excerpts:
         pt = str(ex.get("page_title") or ex.get("trang_nguon") or "").strip()
         ptn = norm_vi_key(pt)
+        body_n = norm_vi_key(_excerpt_body_text(ex))
         if not ptn:
-            kept.append(_narrow_stt_table_excerpt(ex, v_surfs))
+            if _text_mentions_scope_exact(body_n, target_surfs):
+                kept.append(_narrow_stt_table_excerpt(ex, v_surfs))
             continue
         pt_bare = re.sub(
-            r"^(?:cây|giống(?:\s+cây)?|kỹ thuật trồng(?:\s+và\s+chăm\s+sóc)?|kỹ thuật canh tác|danh sách giống)\s+",
+            r"^(?:cây|giống(?:\s+cây)?|kỹ thuật trồng(?:\s+và\s+chăm\s+sóc)?|kỹ thuật canh tác|danh sách giống|các giống)\s+",
             "",
             ptn,
         ).strip()
@@ -1020,16 +1091,29 @@ def filter_excerpts_by_plant_scope(
             and slugify_vi(pt_bare) in allowed_slugs
             and not any(slugify_vi(cs) == slugify_vi(pt_bare) and cs != pt_bare for cs in c_surfs)
         )
-        if is_exact_crop_page:
+        is_generic_hub_page = ptn in {"main page", "trang chính", "trang chủ"} or ptn.startswith(("danh sách", "các giống"))
+        if is_exact_crop_page and not is_generic_hub_page:
             kept.append(_narrow_stt_table_excerpt(ex, v_surfs))
             continue
         if v_surfs:
-            if any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", ptn) for vs in v_surfs):
+            if _text_mentions_scope_exact(ptn, v_surfs) or (
+                (is_exact_crop_page or is_generic_hub_page) and _text_mentions_scope_exact(body_n, v_surfs)
+            ):
                 kept.append(_narrow_stt_table_excerpt(ex, v_surfs))
             continue
-        if any(pt_bare == cs or pt_bare.startswith((f"{cs} ", f"{cs}-", f"{cs}(")) for cs in c_surfs):
+        # Crop-only scope: require exact crop page / verified cultivar page (no compound-crop collision)
+        # OR non-MainPage list page whose body mentions the crop directly.
+        if (
+            (is_exact_crop_page and _text_mentions_scope_exact(body_n or ptn, c_surfs))
+            or (
+                not is_generic_hub_page
+                and _is_subject_in_scope(pt_bare, scope, relationships=relationships)
+                and pt_bare not in _get_distinct_kg_crop_names() - c_surfs
+            )
+            or (ptn.startswith(("danh sách", "các giống")) and _text_mentions_scope_exact(body_n, c_surfs))
+        ):
             kept.append(_narrow_stt_table_excerpt(ex, v_surfs))
-    return kept or excerpts
+    return kept
 
 
 def _is_parent_noise_line(
@@ -1258,20 +1342,28 @@ def _build_multi_subject_summary_paragraphs(
         # 1) Thông số đã chuẩn hóa cho đối tượng này từ key_specs
         subj_specs = [sp for sp in key_specs if _subject_matches_target(sp.get("subject", ""), "", ts)]
         subj_specs.sort(key=lambda sp: _query_trait_priority(query, sp.get("label", ""), ""))
-        subj_specs.sort(key=lambda sp: _query_trait_priority(query, sp.get("label", ""), ""))
         for sp in subj_specs[:10]:
             lbl = str(sp.get("label") or "").strip()
             val = str(sp.get("value") or "").strip(" .;")
             if not lbl or not val:
                 continue
+            val = annotate_agronomic_scale(lbl, val)
             val_low = norm_vi_key(val)
             lbl_low = norm_vi_key(lbl)
-            # Tách cảnh báo pháp lý trước khi cắt 180 ký tự để không bao giờ chém đứt giữa ngoặc vuông (M16)
+            # Tách cảnh báo pháp lý và hậu tố thang đo trước khi cắt 180 ký tự để không chém đứt "(...; thang ...)"
             inline_warns = _LEGAL_WARN_ANY_RE.findall(val)
             if inline_warns:
                 val = _LEGAL_WARN_ANY_RE.sub("", val).strip(" .;")
-            if len(val) > 180:
-                val = _trim_at_word_boundary(val, 180).rstrip(" .;")
+            trailing_scale = ""
+            m_scale_tail = re.search(r"(\([^()]*\bthang\b[^()]*\))\s*$", val, re.IGNORECASE)
+            if m_scale_tail:
+                trailing_scale = m_scale_tail.group(1).strip()
+                val_core = val[: m_scale_tail.start()].strip(" .;")
+            else:
+                val_core = val
+            if len(val_core) > 180:
+                val_core = _trim_at_word_boundary(val_core, 180).rstrip(" .;")
+            val = f"{val_core} {trailing_scale}".strip() if trailing_scale else val_core
             if inline_warns:
                 closed_w = [w if w.endswith("]") else f"{w}]" for w in inline_warns if "cấm" in w.lower() or "rút khỏi" in w.lower()]
                 if closed_w:
@@ -1905,7 +1997,7 @@ def _format_global_overview(
             scored_comms.append((topic_hits, ov, c))
         scored_comms.sort(key=lambda item: (-item[0], -item[1]))
         topic_matched = [item for item in scored_comms if item[0] > 0]
-        picked_comms = [item[2] for item in (topic_matched or scored_comms)[:4]]
+        picked_comms = [item[2] for item in topic_matched[:4]]
 
         paras_topic: list[str] = []
         specs_topic: list[dict[str, str]] = []
@@ -2319,28 +2411,53 @@ def _build_direct_graph_answers(
     target_subjects: list[dict[str, Any]] | None = None,
 ) -> tuple[list[str], list[dict[str, str]], dict[str, Any]]:
     """Tổng hợp câu trả lời trực tiếp cho phân loại, nguồn gốc/tác giả, luân canh, giống kháng bệnh và hoạt chất."""
-    qn = norm_vi_key(query or "")
-    wants_taxonomy = any(h in qn for h in _TAXONOMY_ONLY_HINTS)
-    wants_cultivation_or_trait = any(h in qn for h in _CULTIVATION_OR_TRAIT_HINTS)
-    taxonomy_only = (
-        wants_taxonomy
-        and not wants_cultivation_or_trait
-        and not any(h in qn for h in _NON_TAXONOMY_ASPECT_HINTS)
-    )
-    wants_soil_env = any(
-        w in qn for w in ("đất", "ph", "môi trường", "khí hậu", "nhiệt độ", "độ ẩm", "mặn", "phèn", "thủy cấp", "điều kiện")
-    )
-    wants_origin = any(h in qn for h in _ORIGIN_AUTHOR_HINTS)
-    wants_uses = any(h in qn for h in ("công dụng", "tác dụng", "sử dụng để")) or bool(
-        re.search(r"\bdùng\s+làm\b(?!\s+(?:gốc\s+ghép|cây\s+chắn\s+gió|cây\s+che\s+bóng|phân\s+xanh))", qn)
-    )
     from wikicrop_kg.graph.semantic_router import (
+        classify_query_intents_semantic,
         detect_query_aspects_semantic,
         select_relevant_rel_types_semantic,
     )
 
+    qn = norm_vi_key(query or "")
+    sem_intents = classify_query_intents_semantic(query)
     sem_aspects = {a for a, _s in detect_query_aspects_semantic(query)}
-    wants_cross_rel = ("cropping_system" in sem_aspects) or any(h in qn for h in _CROSS_CROP_REL_HINTS)
+    wants_taxonomy = ("taxonomy_query" in sem_intents) or ("taxonomy" in sem_aspects)
+    wants_cultivation_or_trait = bool(
+        {
+            "quality_trait",
+            "season_cultivation",
+            "ecology_adaptation",
+            "composition_metrics",
+            "pest_resistance",
+            "pest_treatment",
+        }
+        & sem_aspects
+    ) or any(
+        w in qn for w in ("canh tác", "kỹ thuật", "trồng", "chăm sóc", "bón phân", "tưới", "mật độ", "thời vụ", "năng suất", "sinh trưởng")
+    )
+    wants_soil_env = any(
+        w in qn for w in ("đất", "ph", "môi trường", "khí hậu", "nhiệt độ", "độ ẩm", "mặn", "phèn", "thủy cấp", "điều kiện")
+    )
+    wants_origin = ("pedigree_origin" in sem_intents) or ("origin_author" in sem_aspects)
+    wants_uses = any(h in qn for h in ("công dụng", "tác dụng", "sử dụng để")) or bool(
+        re.search(r"\bdùng\s+làm\b(?!\s+(?:gốc\s+ghép|cây\s+chắn\s+gió|cây\s+che\s+bóng|phân\s+xanh))", qn)
+    )
+    has_non_taxonomy_clause = any(
+        w in qn
+        for w in (
+            "vì sao", "tại sao", "nguyên nhân", "cơ chế", "hợp chất", "thành phần", "vị ", "đặc điểm",
+            "kỹ thuật", "trồng", "chăm sóc", "bón phân", "tưới", "thu hoạch", "canh tác", "phòng trừ",
+            "năng suất", "sinh trưởng", "sâu", "bệnh",
+        )
+    )
+    taxonomy_only = (
+        wants_taxonomy
+        and not wants_cultivation_or_trait
+        and not wants_soil_env
+        and not wants_uses
+        and not has_non_taxonomy_clause
+        and not ({"pest_damage", "pesticide_treatment", "bvtv_legality", "variety_list", "comparison"} & sem_intents)
+    )
+    wants_cross_rel = ("cropping_system" in sem_aspects) or ("cross_crop_rel" in sem_intents)
     cross_rel_only = wants_cross_rel and not any(
         h in qn
         for h in (
@@ -2504,7 +2621,7 @@ def _build_direct_graph_answers(
                     ))
                 )
             ] if (var_surfs_chk or crop_surfs_chk) else []
-            guides_for_specs = scoped_guides or info["guides"]
+            guides_for_specs = scoped_guides if (var_surfs_chk or crop_surfs_chk) else info["guides"]
             for g in guides_for_specs:
                 subj_g = str(g.get("subject_name") or mname).strip()
                 pests_g = ", ".join(str(x) for x in (g.get("target_pests") or []) if x)
@@ -2623,7 +2740,7 @@ def _build_direct_graph_answers(
                     if str(tr.get("entity_key") or "") in c_keys_t
                     or norm_vi_key(str(tr.get("subject_name") or "")) in c_surfs_t
                 ]
-            if not primary_rows and taxonomy:
+            if not primary_rows and taxonomy and not v_surfs_t and not c_surfs_t:
                 primary_rows = [taxonomy[0]]
             if len(primary_rows) > 1:
                 first_subj_n = norm_vi_key(str(primary_rows[0].get("subject_name") or ""))
@@ -3160,7 +3277,11 @@ def _build_direct_graph_answers(
     # 6) Hồ sơ bệnh / sâu hại trọng tâm cho 1 giống hoặc cây cụ thể (vd "các loại bệnh của st25 cần lưu ý")
     # Vẫn trích xuất danh sách sâu bệnh hại cho câu kết hợp (vd "sâu bệnh hại nào và kỹ thuật chăm sóc"),
     # nhưng chỉ bật pest_profile_only (chặn nội dung khác) khi câu hỏi chỉ hỏi thuần về sâu bệnh.
-    wants_non_pest_trait = any(h in qn for h in _NON_PEST_TRAIT_HINTS)
+    wants_non_pest_trait = bool(
+        {"quality_trait", "season_cultivation", "ecology_adaptation", "composition_metrics"} & sem_aspects
+    ) or any(
+        w in qn for w in ("chăm sóc", "kỹ thuật", "trồng", "canh tác", "cắt tỉa", "bón phân", "tưới", "năng suất", "sinh trưởng", "thời vụ")
+    )
     pest_profile_only = False
     if (
         wants_any_pest
@@ -3470,11 +3591,13 @@ def _format_crop_varieties_overview(
         if v.get("height"):
             bits.append(f"Cao: {_safe_trim_overview_val(str(v['height']), 40)}")
         if v.get("resistance"):
-            bits.append(f"Kháng/chịu: {_safe_trim_overview_val(str(v['resistance']), 180)}")
+            res_ann = annotate_agronomic_scale("khả năng kháng sâu bệnh", str(v["resistance"]))
+            bits.append(f"Kháng/chịu: {_safe_trim_overview_val(res_ann, 240)}")
         if v.get("quality"):
-            bits.append(f"Đặc tính: {_safe_trim_overview_val(str(v['quality']), 180)}")
+            qual_ann = annotate_agronomic_scale("chất lượng", str(v["quality"]))
+            bits.append(f"Đặc tính: {_safe_trim_overview_val(qual_ann, 240)}")
         if not bits and v.get("other_traits"):
-            bits.extend(_safe_trim_overview_val(str(x), 120) for x in list(v["other_traits"])[:2])
+            bits.extend(_safe_trim_overview_val(annotate_agronomic_scale("", str(x)), 160) for x in list(v["other_traits"])[:2])
         if bits:
             val_str = " · ".join(bits)
             specs.append({"subject": vn, "label": "Thông số so sánh", "value": val_str})
@@ -3646,7 +3769,9 @@ def format_web_answer(
         else ([], [])
     )
     points = split_answer_points(raw_clean)
-    intent_flags_pre_check = any(h in norm_vi_key(query or "") for h in _CROSS_CROP_REL_HINTS)
+    from wikicrop_kg.graph.semantic_router import classify_query_intents_semantic
+
+    intent_flags_pre_check = "cross_crop_rel" in classify_query_intents_semantic(query or "")
 
     prose_candidates: list[str] = []
     anaphora_prose: list[str] = []
@@ -3665,7 +3790,8 @@ def format_web_answer(
                 if re.match(r"^Tên giống(?:\s+lúa)?$", k, re.IGNORECASE):
                     row_subj = v
                 elif not _PLACEHOLDER_VAL_RE.match(v):
-                    highlights.append(f"{k.lower()} {v}")
+                    v_ann = annotate_agronomic_scale(k, v)
+                    highlights.append(f"{k.lower()} {v_ann}")
             if row_subj and highlights and _is_subject_in_scope(row_subj, scope, relationships=rels):
                 prose_candidates.append(f"{row_subj} có {', '.join(highlights[:4])}.")
             continue
@@ -3703,6 +3829,7 @@ def format_web_answer(
         else:
             cleaned_pt = _clean_prose_sentence(pt)
             if cleaned_pt:
+                cleaned_pt = annotate_agronomic_scale(cleaned_pt, cleaned_pt) if re.search(r"\b(?:cấp|điểm|mức\s+độ)\b", cleaned_pt, re.IGNORECASE) else cleaned_pt
                 if _DANGLING_ANAPHORA_RE.match(cleaned_pt):
                     anaphora_prose.append(cleaned_pt)
                 else:
@@ -3777,7 +3904,7 @@ def format_web_answer(
         for u in units[:max(8, aspect_count * 4)]:
             if u.get("source_quarantined"):
                 continue
-            # Với câu hỏi 1 cây/giống cụ thể, bỏ qua đoạn văn từ trang bài viết của cây/giống khác
+            # Với câu hỏi 1 cây/giống cụ thể, áp dụng allowlist nghiêm ngặt theo trang nguồn + provenance
             is_general_list_page = False
             if (variety_surfaces or scope["crop_surfaces"]) and not is_multi_subject and not intent_flags["wants_cross_rel"]:
                 u_title_n = norm_vi_key(str(u.get("page_title") or u.get("trang_nguon") or ""))
@@ -3786,26 +3913,18 @@ def format_web_answer(
                     pt_bare in scope["crop_surfaces"]
                     or slugify_vi(pt_bare) in scope["allowed_crop_slugs"]
                 )
+                is_list_page = bool(re.match(r"^(?:danh sách|các giống)\b", u_title_n))
                 if variety_surfaces:
                     is_target_var_page = any(
                         re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", u_title_n) for vs in variety_surfaces
                     )
-                    if u_title_n and not is_target_var_page and not is_exact_crop_page:
+                    if not (is_target_var_page or is_exact_crop_page):
                         continue
-                    is_general_list_page = (
-                        is_exact_crop_page
-                        and not is_target_var_page
-                        and bool(re.match(r"^(?:danh sách|các giống)\b", u_title_n))
-                    )
-                elif u_title_n and (
-                    u_title_n in foreign_surfaces
-                    or (
-                        not is_exact_crop_page
-                        and not any(cs in u_title_n for cs in scope["crop_surfaces"])
-                        and any(fs in u_title_n for fs in foreign_surfaces if len(fs) >= 4)
-                    )
-                ):
-                    continue
+                    is_general_list_page = is_exact_crop_page and not is_target_var_page and is_list_page
+                else:
+                    if not (is_exact_crop_page or (is_list_page and _text_mentions_scope_exact(norm_vi_key(str(u.get("clean_text") or u.get("noi_dung") or "")), scope["crop_surfaces"]))):
+                        continue
+                    is_general_list_page = is_list_page and not is_exact_crop_page
             txt = str(u.get("clean_text") or u.get("noi_dung") or "")
             for s in _split_complete_sentences(txt, max_sent_chars=420):
                 cleaned_s = _clean_prose_sentence(s)
@@ -3813,15 +3932,19 @@ def format_web_answer(
                     continue
                 if is_general_list_page and not any(
                     re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", norm_vi_key(cleaned_s))
-                    for vs in variety_surfaces
+                    for vs in (variety_surfaces or scope["crop_surfaces"])
                 ):
                     continue
                 if _is_parent_noise_line(cleaned_s, variety_surfaces, parent_crop_noise):
                     continue
                 if _sentence_has_foreign_plant(cleaned_s, scope, foreign_surfaces):
                     continue
+                if _is_from_foreign_provenance(cleaned_s, foreign_blobs, in_scope_blobs):
+                    continue
                 if pest_focus and not _matches_pest_focus(cleaned_s, pest_focus):
                     continue
+                if re.search(r"\b(?:cấp|điểm|mức\s+độ)\b", cleaned_s, re.IGNORECASE):
+                    cleaned_s = annotate_agronomic_scale(cleaned_s, cleaned_s)
                 sn = norm_vi_key(cleaned_s)
                 if "stt:" in sn or _PLACEHOLDER_VAL_RE.match(cleaned_s):
                     continue
@@ -3891,23 +4014,6 @@ def format_web_answer(
             query=query,
             max_specs=None,
         )
-        if not collected_specs and excl_pest and not intent_flags["wants_resistant_varieties"]:
-            collected_specs = _collect_key_specs(
-                f_list,
-                table_points,
-                variety_surfaces=variety_surfaces,
-                parent_crop_noise=parent_crop_noise,
-                pest_focus=pest_focus,
-                crop_subjects=crop_subjects,
-                wanted_phases=_detect_phase_intents(query),
-                scope=scope,
-                relationships=rels,
-                exclude_pesticide_specs=False,
-                prioritize_soil_cultivation=prio_soil_cult,
-                target_subjects=target_subjects if is_multi_subject else None,
-                query=query,
-                max_specs=None,
-            )
         merged_specs: list[dict[str, str]] = []
         seen_spec_keys: set[tuple[str, str]] = set()
         for sp in [*lead_specs, *collected_specs]:
@@ -3964,7 +4070,11 @@ def format_web_answer(
 
     if not selected_prose:
         for sf in structured_fallbacks:
+            if _is_parent_noise_line(sf, variety_surfaces, parent_crop_noise):
+                continue
             if _sentence_has_foreign_plant(sf, scope, foreign_surfaces):
+                continue
+            if _is_from_foreign_provenance(sf, foreign_blobs, in_scope_blobs):
                 continue
             if not any(_token_overlap_ratio(sf, prev) >= 0.7 for prev in selected_prose):
                 selected_prose.append(sf)
@@ -4167,7 +4277,7 @@ def format_web_answer(
         if not any(bw in pt for pt in points):
             points.append(bw)
 
-    # Giữ answer_points sạch sẽ cho client/test
+    # Giữ answer_points sạch sẽ cho client/test (fail-closed: tuyệt đối không hồi sinh raw_clean chưa lọc)
     filtered_points = [
         pt for pt in points
         if not _is_parent_noise_line(pt, variety_surfaces, parent_crop_noise)
@@ -4175,7 +4285,7 @@ def format_web_answer(
         and not _is_from_foreign_provenance(pt, foreign_blobs, in_scope_blobs)
     ]
     if not filtered_points:
-        filtered_points = selected_prose or ([raw_clean] if raw_clean else [])
+        filtered_points = list(selected_prose)
 
     summary_paragraphs = (
         selected_prose
@@ -4183,11 +4293,10 @@ def format_web_answer(
         else _group_paragraphs(selected_prose, max_per_para=3)
     )
     summary_paragraphs = [
-        cs for p in summary_paragraphs
+        (annotate_agronomic_scale(cs, cs) if re.search(r"\b(?:cấp|điểm|mức\s+độ)\b", cs, re.IGNORECASE) else cs)
+        for p in summary_paragraphs
         if (cs := _clean_display_text(p)) and re.search(r"[A-Za-zÀ-ỹĐđ0-9]", cs)
     ]
-    if not summary_paragraphs and raw_clean:
-        summary_paragraphs = [_ensure_period(raw_clean)]
 
     return {
         "summary_paragraphs": summary_paragraphs,

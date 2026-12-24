@@ -7,6 +7,12 @@ QUERY_VARIETY_BY_TRAIT_RANGE = """
 MATCH (c:CayTrong)-[:BAO_GOM]->(v:GiongCay)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
 MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
 WHERE t.concept_key = $trait_key
+  AND coalesce(doc.source_quarantined, false) = false
+  AND coalesce(doc.page_type, '') <> 'main_page'
+  AND coalesce(doc.exclude_from_retrieval, false) = false
+  AND coalesce(u.source_quarantined, false) = false
+  AND coalesce(u.is_reference_section, false) = false
+  AND coalesce(u.exclude_from_retrieval, false) = false
   AND q.unit_conversion_status = 'canonical'
   AND coalesce(q.ocr_temp_suspect, false) = false
   AND coalesce(q.source_quarantined, false) = false
@@ -53,9 +59,13 @@ MATCH (u)
 SEARCH u IN (VECTOR INDEX doan_van_embedding_index FOR $query_vector LIMIT $top_k)
 SCORE AS score
 MATCH (doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u)
-WHERE coalesce(doc.source_quarantined, false) = false
+WHERE score >= $min_cosine
+  AND coalesce(doc.source_quarantined, false) = false
+  AND coalesce(doc.page_type, '') <> 'main_page'
+  AND coalesce(doc.exclude_from_retrieval, false) = false
   AND coalesce(u.source_quarantined, false) = false
   AND coalesce(u.is_reference_section, false) = false
+  AND coalesce(u.exclude_from_retrieval, false) = false
   AND NOT toLower(coalesce(u.heading_path, u.section_path, '')) CONTAINS 'tham khảo'
   AND NOT coalesce(u.clean_text, '') CONTAINS 'Truy cập ngày'
 OPTIONAL MATCH (f:DuKienNongHoc)-[ev:CHUNG_MINH_BOI]->(u)

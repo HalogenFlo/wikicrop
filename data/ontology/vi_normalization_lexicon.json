@@ -1735,5 +1735,101 @@
       "cấm hoặc rút khỏi danh mục",
       "đã bị cấm sử dụng tại việt nam"
     ]
+  },
+  "typing_shorthand": {
+    "phrase_replacements": {
+      "bi cam": "bị cấm",
+      "có bi cấm": "có bị cấm",
+      "bao nhiu": "bao nhiêu",
+      "bnhiu": "bao nhiêu",
+      "bnh": "bao nhiêu",
+      "baa lau": "bao lâu",
+      "bâ lau": "bao lâu",
+      "tan ha": "tấn/ha",
+      "tấn ha": "tấn/ha",
+      "ta ha": "tạ/ha",
+      "tạ ha": "tạ/ha",
+      "kg ha": "kg/ha",
+      "nhu nao": "như thế nào",
+      "như nao": "như thế nào",
+      "như nào": "như thế nào",
+      "tgst": "thời gian sinh trưởng",
+      "wikipcrop": "WikiCrop"
+    },
+    "question_j_heads": [
+      "thuoc",
+      "thuốc",
+      "bị",
+      "bi",
+      "là",
+      "la",
+      "làm",
+      "lam",
+      "trị",
+      "tri",
+      "phun",
+      "xịt",
+      "xit"
+    ],
+    "bn_trailing_verbs": [
+      "trồng",
+      "cao",
+      "dài",
+      "nặng",
+      "giá",
+      "cách",
+      "tốn",
+      "mất",
+      "đạt"
+    ],
+    "bn_pronoun_prev_skip": [
+      "z",
+      "zậy",
+      "vậy",
+      "ơi",
+      "oi",
+      "nha",
+      "nhé",
+      "nhe",
+      "hen",
+      "hả",
+      "ha",
+      "ơn",
+      "on",
+      "chào",
+      "chao",
+      "hỏi",
+      "hoi",
+      "giúp",
+      "giup"
+    ],
+    "bi_problem_heads": [
+      "bệnh",
+      "sâu",
+      "rầy",
+      "rệp",
+      "nấm",
+      "vi khuẩn",
+      "vi rút",
+      "virus"
+    ],
+    "ns_cue_tokens": [
+      "tgst",
+      "thời gian sinh trưởng",
+      "bn",
+      "bao nhiêu",
+      "tấn",
+      "tạ",
+      "ha",
+      "khac nhau",
+      "khác nhau"
+    ],
+    "accented_prefix_pairs": {
+      "tren": "trên",
+      "cay": "cây",
+      "benh": "bệnh"
+    },
+    "ns_expansion": "năng suất",
+    "vs_unaccented_expansion": "và"
   }
 }

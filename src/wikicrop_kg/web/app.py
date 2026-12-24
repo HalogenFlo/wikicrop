@@ -15,7 +15,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
+import wikicrop_kg.graph.semantic_router as _semantic_router_mod
 from wikicrop_kg.config import settings
+from wikicrop_kg.core.contracts_v7 import ResponseStatus
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.graph.global_analytics import (
     classify_global_analytical_intent,
@@ -53,7 +55,6 @@ from wikicrop_kg.verify.pesticide_safety_gate import (
     has_household_non_ag_chemical,
 )
 from wikicrop_kg.web.answer_formatter import (
-    _TAXONOMY_ONLY_HINTS,
     _count_query_aspects,
     detect_variety_recommendation_traits,
     filter_excerpts_by_plant_scope,
@@ -260,13 +261,22 @@ def _check_kg_taxonomy_premise_contradiction(
         return None
     is_open_tax = (
         bool(re.search(r"\b(?:họ|bộ|chi|loài)\s+(?:nào|gì|thực\s+vật\s+nào|thực\s+vật\s+gì)\b", qn))
-        or any(
-            m in qn
-            for m in _PREMISE_OPEN_MARKERS
-            if m not in {"nào", "gì"}
+        or bool(re.search(r"\bcó\s+(?:thuộc|(?:được\s+)?xếp\s+vào|nằm\s+trong|là)\b.+\bkhông\s*\??$", qn))
+        or (
+            bool(_PREMISE_OPEN_MARKERS)
+            and any(m in qn for m in _PREMISE_OPEN_MARKERS if m not in {"nào", "gì"})
         )
     )
-    has_assert_tax = any(m in qn for m in _PREMISE_ASSERT_MARKERS)
+    has_assert_tax = (
+        any(m in qn for m in _PREMISE_ASSERT_MARKERS)
+        if _PREMISE_ASSERT_MARKERS
+        else bool(
+            re.search(
+                r"\b(?:thuộc|(?:được\s+)?xếp\s+vào|nằm\s+trong|là(?:\s+cây|\s+loại)?)\s+(?:họ|bộ|chi|loài)\s+[a-zà-ỹđ]",
+                qn,
+            )
+        )
+    )
     if is_open_tax or not has_assert_tax:
         return None
     if not hasattr(explorer, "get_taxonomy_for_entities"):
@@ -393,7 +403,7 @@ def _is_asking_if_banned(qn: str) -> bool:
 
 
 def _check_out_of_scope_query(query: str) -> str | None:
-    """Từ chối an toàn các câu hỏi ngoài miền (giá cả thị trường, thời tiết thời gian thực, nấu ăn) qua Semantic Router."""
+    """Từ chối an toàn các câu hỏi ngoài miền qua Semantic Router (không dùng whitelist từ khóa)."""
     ood_kind = classify_out_of_scope_semantic(query)
     if ood_kind == "realtime_weather":
         return (
@@ -409,6 +419,26 @@ def _check_out_of_scope_query(query: str) -> str | None:
         return (
             "Kho tri thức nông học WikiCrop chỉ lưu trữ dữ liệu kỹ thuật canh tác, giống cây, "
             "phân loại và sâu bệnh; không chứa dữ liệu giá cả thị trường hoặc giao dịch theo thời gian thực."
+        )
+    if ood_kind == "aquaculture_livestock":
+        return (
+            "Kho tri thức nông học WikiCrop chuyên về cây trồng, giống cây, phân loại thực vật và sâu bệnh hại cây; "
+            "không chứa dữ liệu kỹ thuật chăn nuôi gia súc, gia cầm hoặc nuôi trồng thủy sản."
+        )
+    if ood_kind == "software_tech":
+        return (
+            "Kho tri thức nông học WikiCrop chuyên về cây trồng và kỹ thuật nông học; "
+            "không hỗ trợ lập trình, phần mềm hay tư vấn thiết bị công nghệ."
+        )
+    if ood_kind == "finance_business":
+        return (
+            "Kho tri thức nông học WikiCrop chuyên về cây trồng và kỹ thuật nông học; "
+            "không chứa dữ liệu tài chính, giá vàng, tiền điện tử, tỷ giá hoặc đầu tư."
+        )
+    if ood_kind == "general_non_agronomy":
+        return (
+            "Kho tri thức nông học WikiCrop chỉ hỗ trợ câu hỏi về cây trồng, giống cây, canh tác, "
+            "phân loại thực vật và sâu bệnh hại cây; câu hỏi này nằm ngoài phạm vi tri thức của hệ thống."
         )
     return None
 
@@ -584,6 +614,10 @@ def _resolve_query_focus_entities(
     is_comparison_q = "comparison" in q_intents
     is_relational_cross_q = "cross_crop_rel" in q_intents
     is_variety_list_q = "variety_list" in q_intents
+    if len(exact_vars) == 1 and not exact_crops:
+        # Single specific variety focus (e.g. "Giống lúa ST25 có năng suất...?") is not a broad comparison/list
+        is_comparison_q = False
+        is_variety_list_q = False
     wants_pedigree_q = "pedigree_origin" in q_intents
 
     # Xác định primary_focus_keys & primary_entity_key theo thứ tự ưu tiên rõ ràng
@@ -636,6 +670,7 @@ def _resolve_query_focus_entities(
         "is_relational_cross_q": is_relational_cross_q,
         "is_variety_list_q": is_variety_list_q,
         "wants_pedigree_q": wants_pedigree_q,
+        "q_intents": q_intents,
         "dropped_keys": (
             {
                 str(e.get("entity_key") or "")
@@ -853,6 +888,15 @@ def create_app(
     )
     if engine is not None:
         app.state.engine = engine
+        _raw_e0 = getattr(engine, "embed_query_fn", None)
+        _bk_e0 = str(getattr(engine, "_backend_name", "") or getattr(engine, "embed_backend", "") or "").lower()
+        if _raw_e0 is not None and (
+            _bk_e0.startswith("transformers")
+            or bool(getattr(getattr(_raw_e0, "__self__", None), "is_e5", False))
+        ):
+            _reg_e0 = getattr(_semantic_router_mod, "register_default_embed_fn", None)
+            if callable(_reg_e0):
+                _reg_e0(_raw_e0)
     if explorer is not None:
         app.state.explorer = explorer
     app.state.init_error = None
@@ -906,6 +950,7 @@ def create_app(
                 "mode_used": req.mode,
                 "planned_mode": req.mode,
                 "scope_tier": "narrow",
+                "status": ResponseStatus.OUT_OF_DOMAIN.value,
                 "use_local_ai": use_ai,
                 "slm_used": False,
                 "slm_accepted": False,
@@ -920,6 +965,8 @@ def create_app(
                 "total_excerpts": 0,
                 "effective_top_k": fallback_k,
                 "entities": [],
+                "primary_entity_key": "",
+                "graph_mode": "empty",
                 "facts": [],
                 "relationships": [],
                 "communities": [],
@@ -947,6 +994,7 @@ def create_app(
                     "mode_used": pre_route.mode,
                     "planned_mode": pre_route.mode,
                     "scope_tier": pre_route.scope_tier,
+                    "status": ResponseStatus.OUT_OF_DOMAIN.value,
                     "use_local_ai": use_ai,
                     "slm_used": pre_route.used_slm if use_ai else False,
                     "slm_accepted": False,
@@ -961,6 +1009,8 @@ def create_app(
                     "total_excerpts": 0,
                     "effective_top_k": pre_route.top_k,
                     "entities": [],
+                    "primary_entity_key": "",
+                    "graph_mode": "empty",
                     "facts": [],
                     "relationships": [],
                     "communities": [],
@@ -1052,6 +1102,7 @@ def create_app(
                 "mode_used": planned_mode,
                 "planned_mode": planned_mode,
                 "scope_tier": scope_tier,
+                "status": ResponseStatus.OUT_OF_DOMAIN.value,
                 "use_local_ai": use_ai,
                 "slm_used": planner_used_slm,
                 "slm_accepted": False,
@@ -1066,6 +1117,8 @@ def create_app(
                 "total_excerpts": 0,
                 "effective_top_k": retrieval_top_k,
                 "entities": [],
+                "primary_entity_key": "",
+                "graph_mode": "empty",
                 "facts": [],
                 "relationships": [],
                 "communities": [],
@@ -1124,6 +1177,7 @@ def create_app(
                     "mode_used": planned_mode,
                     "planned_mode": planned_mode,
                     "scope_tier": scope_tier,
+                    "status": ResponseStatus.OUT_OF_DOMAIN.value,
                     "use_local_ai": use_ai,
                     "slm_used": True,
                     "slm_accepted": False,
@@ -1138,6 +1192,8 @@ def create_app(
                     "total_excerpts": 0,
                     "effective_top_k": retrieval_top_k,
                     "entities": [],
+                    "primary_entity_key": "",
+                    "graph_mode": "empty",
                     "facts": [],
                     "relationships": [],
                     "communities": [],
@@ -1185,6 +1241,7 @@ def create_app(
                     "mode_used": res.get("mode_used", planned_mode),
                     "planned_mode": planned_mode,
                     "scope_tier": scope_tier,
+                    "status": ResponseStatus.ANSWERED.value,
                     "use_local_ai": use_ai,
                     "slm_used": planner_used_slm,
                     "slm_accepted": False,
@@ -1199,6 +1256,8 @@ def create_app(
                     "total_excerpts": 0,
                     "effective_top_k": retrieval_top_k,
                     "entities": [],
+                    "primary_entity_key": "",
+                    "graph_mode": "empty",
                     "facts": [],
                     "relationships": [],
                     "communities": [],
@@ -1211,6 +1270,7 @@ def create_app(
                 "mode_used": res.get("mode_used", planned_mode),
                 "planned_mode": planned_mode,
                 "scope_tier": scope_tier,
+                "status": ResponseStatus.NOT_FOUND.value,
                 "use_local_ai": use_ai,
                 "slm_used": planner_used_slm,
                 "slm_accepted": False,
@@ -1225,6 +1285,8 @@ def create_app(
                 "total_excerpts": 0,
                 "effective_top_k": retrieval_top_k,
                 "entities": [],
+                "primary_entity_key": "",
+                "graph_mode": "empty",
                 "facts": [],
                 "relationships": [],
                 "communities": [],
@@ -1390,6 +1452,10 @@ def create_app(
                 "label": e.get("label") or ((e.get("nhan") or [""])[0]),
                 "ten": e.get("ten") or e.get("ten_chinh") or "",
                 "cach_goi": e.get("cach_goi") or [],
+                "coverage_status": e.get("coverage_status") or "",
+                "has_dedicated_page": e.get("has_dedicated_page"),
+                "fact_count": e.get("fact_count"),
+                "degree": e.get("degree"),
             }
             for e in (ctx.get("entities") or [])
         ]
@@ -1426,6 +1492,10 @@ def create_app(
                 "label": lbl_e,
                 "ten": ten_e,
                 "cach_goi": aliases_e,
+                "coverage_status": e.get("coverage_status") or "",
+                "has_dedicated_page": e.get("has_dedicated_page"),
+                "fact_count": e.get("fact_count"),
+                "degree": e.get("degree"),
             }
             if name_norm_e and name_norm_e in seen_name_idx:
                 prev_idx = seen_name_idx[name_norm_e]
@@ -1470,12 +1540,22 @@ def create_app(
         dropped_focus_keys: set[str] = focus_info["dropped_keys"]
 
         # Intent-aligned edge pruning: keep 100% of query-relevant edges while dropping unrelated hub noise
-        embed_fn_ui = getattr(engine, "embed_query_fn", None)
+        eng_live = getattr(app.state, "engine", None) or engine
+        _raw_embed_ui = getattr(eng_live, "embed_query_fn", None)
+        _eng_backend = str(getattr(eng_live, "embed_backend", "") or "").lower()
+        _is_dense_ui = _raw_embed_ui is not None and (
+            _eng_backend.startswith("transformers")
+            or bool(getattr(getattr(_raw_embed_ui, "__self__", None), "is_e5", False))
+        )
+        embed_fn_ui = _raw_embed_ui if _is_dense_ui else None
+        _reg_default = getattr(_semantic_router_mod, "register_default_embed_fn", None)
+        if _is_dense_ui and callable(_reg_default):
+            _reg_default(embed_fn_ui)
         semantic_rel_allow = (
             select_relevant_rel_types_semantic(
                 effective_query or req.query,
                 has_pest_focus=bool(focus_pest_keys),
-                has_mat_focus=bool(focus_mat_keys),
+                has_mat_focus=bool(focus_mat_keys - {"sanphamvattu:dat"}),
                 has_taxon_focus=any(
                     str(e.get("label") or "") == "PhanLoaiSinhHoc" for e in focus_info["exact_others"]
                 ),
@@ -1484,6 +1564,20 @@ def create_app(
             if ga_ctx is None
             else None
         )
+        if (is_variety_list_q or is_comparison_q) and not focus_pest_keys and semantic_rel_allow is not None:
+            semantic_rel_allow = set(semantic_rel_allow) | {"BAO_GOM"}
+        # Multi-intent BOTH support: keep disease/treatment edges when pest_damage / pesticide_treatment fire
+        q_intents_ui = focus_info.get("q_intents") or classify_query_intents_semantic(
+            effective_query or req.query, embed_fn=embed_fn_ui
+        )
+        if semantic_rel_allow is not None:
+            if "pest_damage" in q_intents_ui:
+                semantic_rel_allow = set(semantic_rel_allow) | {"KHANG", "CHONG_CHIU", "BI_HAI_BOI", "NHIEM"}
+            if "pesticide_treatment" in q_intents_ui:
+                semantic_rel_allow = set(semantic_rel_allow) | {
+                    "DAC_TRI_CHO", "SU_DUNG_VAT_TU", "CHUA_HOAT_CHAT", "TRANH_VAT_TU",
+                    "BI_HAI_BOI", "KHANG", "CHONG_CHIU", "NHIEM",
+                }
         # In pest/disease queries on a crop, don't leak 196 generic BAO_GOM variety edges or chemical composition noise
         if focus_pest_keys and semantic_rel_allow:
             semantic_rel_allow = {
@@ -1520,8 +1614,22 @@ def create_app(
                     ):
                         continue
                 pruned.append(r)
-            # Only apply pruning if at least one relevant edge survives (avoid empty graph on ambiguous asks)
-            return pruned if pruned else edge_list
+            # Fail closed when intent-scoped pruning removes hub noise; only keep direct non-pest/non-mat
+            # 1-hop edges of a single focused variety/entity on small subgraphs (<=25 edges) when query asks general profile.
+            if (
+                not pruned
+                and primary_entity_key
+                and not focus_pest_keys
+                and not focus_mat_keys
+                and not is_comparison_q
+                and len(edge_list) <= 25
+            ):
+                return [
+                    r for r in edge_list
+                    if str(r.get("src_key") or "") == primary_entity_key
+                    or str(r.get("dst_key") or "") == primary_entity_key
+                ]
+            return pruned
 
         if ga_ctx is not None:
             graph_mode = "analytical_ranking"
@@ -1707,7 +1815,11 @@ def create_app(
         ]
         q_intents_live = classify_query_intents_semantic(qn)
         taxonomy_rows: list[dict[str, Any]] = []
-        if plant_keys and (any(h in qn for h in _TAXONOMY_ONLY_HINTS) or "graft_action" in q_intents_live):
+        if (
+            plant_keys
+            and ({"taxonomy_query", "pedigree_origin", "graft_action"} & q_intents_live)
+            and hasattr(exp, "get_taxonomy_for_entities")
+        ):
             taxonomy_rows = _call_with_neo4j_retry(lambda: exp.get_taxonomy_for_entities(plant_keys))
 
         material_rows: list[dict[str, Any]] = []
@@ -2479,7 +2591,7 @@ def create_app(
                         kept_sub.append(s)
                     if kept_sub:
                         cleaned_pts.append(" ".join(kept_sub))
-                det_summary = cleaned_pts or raw_sum_pts
+                det_summary = cleaned_pts
             else:
                 det_summary = raw_sum_pts
 
@@ -2750,6 +2862,7 @@ def create_app(
                 "mode_used": res.get("mode_used", planned_mode),
                 "planned_mode": planned_mode,
                 "scope_tier": scope_tier,
+                "status": ResponseStatus.NOT_FOUND.value,
                 "use_local_ai": use_ai,
                 "slm_used": planner_used_slm,
                 "slm_accepted": False,
@@ -2773,6 +2886,9 @@ def create_app(
                 "communities_used": [],
             }
 
+        # Sync final_answer_text with final_summary whenever final_summary was produced/updated
+        if final_summary and (rw_accepted or not final_answer_text or final_summary != det_summary):
+            final_answer_text = " ".join(final_summary)
         if (banned_legal_q or (not banned_warns and re.search(r"cảnh\s+báo\s+pháp\s+lý", answer_text or "", re.IGNORECASE))) and final_summary:
             final_answer_text = " ".join(final_summary)
         elif direct_banned_warns and not any(dw in final_answer_text for dw in direct_banned_warns):
@@ -2792,12 +2908,175 @@ def create_app(
             str(p).strip() for p in final_summary
             if str(p or "").strip() and re.search(r"[A-Za-zÀ-ỹĐđ0-9]", str(p))
         ]
+
+        # v7 fail-closed coverage classification for single-target plant queries (mention_only / stub_empty)
+        resp_status = ResponseStatus.ANSWERED.value
+        _target_ent_pre = (
+            next((e for e in entities if str(e.get("entity_key") or "") == primary_entity_key), None)
+            if primary_entity_key
+            else None
+        )
+        _target_cov_pre = str((_target_ent_pre or {}).get("coverage_status") or "").strip()
+        is_explicit_stub_single_target = (
+            len(primary_focus_keys) == 1
+            and _target_cov_pre in {"mention_only", "stub_empty"}
+            and resolved_mode != "global"
+            and not communities
+            and ga_ctx is None
+            and not group_members
+            and not taxon_members
+            and not crop_groups
+            and not banned_legal_q
+            and not non_banned_legality_lead
+            and not household_warn
+            and not graft_reject_msg
+        )
+        is_single_plant_target = (
+            is_explicit_stub_single_target
+            or (
+                len(primary_focus_keys) == 1
+                and not is_comparison_q
+                and not is_relational_cross_q
+                and not is_variety_list_q
+                and ga_ctx is None
+                and not group_members
+                and not taxon_members
+                and not crop_groups
+                and not crop_varieties_overview
+                and not banned_legal_q
+                and not non_banned_legality_lead
+                and not household_warn
+                and not graft_reject_msg
+                and resolved_mode != "global"
+            )
+        )
+        if is_single_plant_target and primary_entity_key:
+            target_ent = next((e for e in entities if str(e.get("entity_key") or "") == primary_entity_key), None)
+            target_lbl = str((target_ent or {}).get("label") or "")
+            target_name = str((target_ent or {}).get("ten") or primary_entity_key).strip()
+            if target_lbl in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
+                scoped_facts_only = filter_facts_by_plant_scope(effective_query, safe_facts, entities, relationships)
+                raw_ctx_rels = ctx.get("relationships") or []
+                direct_rels_only = [
+                    r for r in relationships
+                    if str(r.get("src_key") or "") == primary_entity_key
+                    or str(r.get("dst_key") or "") == primary_entity_key
+                ]
+                if not direct_rels_only:
+                    direct_rels_only = [
+                        r for r in raw_ctx_rels
+                        if not r.get("inferred_page_context")
+                        and not r.get("source_quarantined")
+                        and (
+                            str(r.get("src_key") or "") == primary_entity_key
+                            or str(r.get("dst_key") or "") == primary_entity_key
+                        )
+                    ]
+                if not scoped_facts_only:
+                    target_norm_mo = norm_vi_key(target_name)
+                    cov_status_mo = str((target_ent or {}).get("coverage_status") or "").strip()
+                    non_mainpage_excerpts = [
+                        ex for ex in excerpts
+                        if norm_vi_key(str(ex.get("page_title") or "")) not in {"main page", "trang chính", "trang chủ"}
+                        and target_norm_mo
+                        and re.search(
+                            rf"(?<!\w){re.escape(target_norm_mo)}(?!\w)",
+                            norm_vi_key(f"{ex.get('page_title') or ''} {ex.get('full_text') or ''} {ex.get('clean_text') or ''} {' '.join(ex.get('quotes') or [])}"),
+                        )
+                    ]
+                    if cov_status_mo in {"mention_only", "stub_empty"} or not non_mainpage_excerpts:
+                        if direct_rels_only:
+                            rel_parts_mo: list[str] = []
+                            seen_mo: set[str] = set()
+                            for r_mo in direct_rels_only:
+                                rt_mo = str(r_mo.get("rel_type") or "")
+                                if str(r_mo.get("src_key") or "") == primary_entity_key:
+                                    other_nm = str(r_mo.get("dst_name") or "").strip()
+                                    phrase_mo = f"thuộc nhóm {other_nm}" if rt_mo == "THUOC_NHOM" else f"{rt_mo.lower().replace('_', ' ')} {other_nm}"
+                                else:
+                                    other_nm = str(r_mo.get("src_name") or "").strip()
+                                    phrase_mo = f"liên kết từ {other_nm} ({rt_mo.lower().replace('_', ' ')})"
+                                if other_nm and phrase_mo not in seen_mo:
+                                    seen_mo.add(phrase_mo)
+                                    rel_parts_mo.append(phrase_mo)
+                            rel_summary = ", ".join(rel_parts_mo[:6])
+                            mo_msg = (
+                                f"Trong WikiCrop hiện chưa có trang hồ sơ chi tiết hoặc dữ kiện kỹ thuật trực tiếp cho {target_name}. "
+                                f"Dữ liệu đã xác minh trên đồ thị chỉ ghi nhận quan hệ trực tiếp: {rel_summary}."
+                            )
+                            return {
+                                "query": req.query,
+                                "normalized_query": effective_query,
+                                "mode_used": res.get("mode_used", planned_mode),
+                                "planned_mode": planned_mode,
+                                "scope_tier": scope_tier,
+                                "status": ResponseStatus.MENTION_ONLY.value,
+                                "use_local_ai": use_ai,
+                                "slm_used": False,
+                                "slm_accepted": False,
+                                "slm_fallback_reason": "disabled_by_user" if not use_ai else "mention_only_no_facts",
+                                "answer": mo_msg,
+                                "summary_paragraphs": [mo_msg],
+                                "key_specs": [],
+                                "answer_points": [mo_msg],
+                                "refused": False,
+                                "citations": [],
+                                "source_excerpts": non_mainpage_excerpts,
+                                "total_excerpts": len(non_mainpage_excerpts),
+                                "effective_top_k": retrieval_top_k,
+                                "entities": [target_ent] if target_ent else entities[:1],
+                                "primary_entity_key": primary_entity_key,
+                                "graph_mode": "entity_focus",
+                                "facts": [],
+                                "relationships": direct_rels_only,
+                                "communities": [],
+                                "entities_used": [target_name],
+                                "communities_used": [],
+                            }
+                        stub_msg = (
+                            f"Trong WikiCrop hiện chưa có dữ liệu chi tiết hoặc quan hệ trực tiếp đã xác minh cho {target_name}."
+                        )
+                        return {
+                            "query": req.query,
+                            "normalized_query": effective_query,
+                            "mode_used": res.get("mode_used", planned_mode),
+                            "planned_mode": planned_mode,
+                            "scope_tier": scope_tier,
+                            "status": ResponseStatus.STUB_EMPTY.value,
+                            "use_local_ai": use_ai,
+                            "slm_used": False,
+                            "slm_accepted": False,
+                            "slm_fallback_reason": "disabled_by_user" if not use_ai else "stub_empty",
+                            "answer": stub_msg,
+                            "summary_paragraphs": [stub_msg],
+                            "key_specs": [],
+                            "answer_points": [stub_msg],
+                            "refused": True,
+                            "citations": [],
+                            "source_excerpts": [],
+                            "total_excerpts": 0,
+                            "effective_top_k": retrieval_top_k,
+                            "entities": [target_ent] if target_ent else [],
+                            "primary_entity_key": primary_entity_key,
+                            "graph_mode": "empty",
+                            "facts": [],
+                            "relationships": [],
+                            "communities": [],
+                            "entities_used": [],
+                            "communities_used": [],
+                        }
+        if not final_summary and not filtered_key_specs:
+            resp_status = ResponseStatus.NOT_FOUND.value
+        elif not formatted_facts and not ga_ctx and not group_members and not taxon_members and not crop_groups and not crop_varieties_overview and not banned_legal_q and not non_banned_legality_lead:
+            resp_status = ResponseStatus.PARTIAL.value
+
         return {
             "query": req.query,
             "normalized_query": effective_query,
             "mode_used": res.get("mode_used", planned_mode),
             "planned_mode": planned_mode,
             "scope_tier": scope_tier,
+            "status": resp_status,
             "use_local_ai": use_ai,
             "slm_used": planner_used_slm or rw_used,
             "slm_accepted": rw_accepted,

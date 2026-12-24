@@ -13,7 +13,7 @@ from wikicrop_kg.core.json_utils import norm_vi_key
 _ONTOLOGY_PATH = Path(__file__).resolve().parents[3] / "data" / "ontology" / "agronomic_scales.json"
 
 _GRADE_RE = re.compile(
-    r"\b(?:cấp\s+độ|cấp\s+bệnh|cấp|điểm|mức)\s*(\d+(?:[.,]\d+)?)(?:\s*(?:đến|tới|[-–—/])\s*(\d+(?:[.,]\d+)?))?"
+    r"\b(?:cấp\s+độ|cấp\s+bệnh|mức\s+độ|cấp|điểm|mức)\s*(\d+(?:[.,]\d+)?)(?:\s*(?:đến|tới|[-–—/])\s*(\d+(?:[.,]\d+)?))?"
     r"|(\d+(?:[.,]\d+)?)(?:\s*(?:đến|tới|[-–—])\s*(\d+(?:[.,]\d+)?))?\s+cấp\b",
     re.IGNORECASE,
 )
@@ -22,6 +22,19 @@ _GRADE_RE = re.compile(
 _GENERIC_TRAIT_STOP: frozenset[str] = frozenset({
     "độ", "tính", "khả", "năng", "mức", "phản", "ứng", "với", "bệnh", "và", "của", "cho",
 })
+
+# Token mùa vụ, bộ phận cây, tên sâu bệnh/hiện tượng không phải mô tả định tính mức độ.
+_NON_QUAL_CONTEXT_TOKENS: frozenset[str] = frozenset({
+    "đông", "xuân", "hè", "thu", "mùa", "chiêm", "sớm", "muộn", "vụ", "năm",
+    "lá", "cổ", "bông", "thân", "rễ", "củ", "quả", "hạt", "tán", "hoa", "gốc", "đọt", "bìa", "bẹ", "đốt",
+    "rầy", "nâu", "lưng", "trắng", "xanh", "đen", "đỏ", "vàng", "xám",
+    "đạo", "ôn", "bạc", "cháy", "sâu", "thối", "héo", "phấn", "đốm", "khô", "vằn",
+    "bọ", "rệp", "nhện", "ruồi", "hành", "sọc", "lùn", "xoăn", "gỉ", "sắt",
+    "tuyến", "trùng", "đục", "cuốn", "tơ", "keo", "dẹt", "khảm", "nấm", "khuẩn", "vi", "rút", "virus",
+    "đồng", "ruộng", "miền", "bắc", "trung", "nam", "trên", "dưới", "ngoài", "trong", "sau", "trước", "khi",
+})
+
+_MULTI_SEP_RE = re.compile(r"(\s*;\s*|,(?!\d)\s*|\s+và\s+)", re.IGNORECASE)
 
 
 @lru_cache(maxsize=1)
@@ -131,16 +144,90 @@ def _extract_leading_qualitative(raw: str, grade_start: int, grade_end: int) -> 
 
 
 def _has_qualitative_trait_only(outside_text: str, trait_name: str, scale_meta: dict[str, Any]) -> bool:
-    """Phân biệt cụm tên sâu bệnh/chỉ tiêu (vd 'Phản ứng đạo ôn') với mô tả định tính thật (vd 'hơi kháng', 'mềm, ngon')."""
+    """Phân biệt cụm tên sâu bệnh/chỉ tiêu/mùa vụ (vd 'Phản ứng đạo ôn', 'vụ đông xuân', 'rầy nâu') với mô tả định tính thật."""
     out_toks = _tokenize_norm(outside_text)
     if not out_toks:
         return False
-    ref_toks = _tokenize_norm(trait_name)
+    ref_toks = _tokenize_norm(trait_name) | _NON_QUAL_CONTEXT_TOKENS
     for ex in scale_meta.get("trait_examples") or []:
         ref_toks |= _tokenize_norm(str(ex))
-    # Nếu mọi từ ngoài cụm cấp/điểm đều chỉ lặp lại tên tính trạng/sâu bệnh -> chưa có diễn giải mức độ
+    # Nếu mọi từ ngoài cụm cấp/điểm đều chỉ lặp lại tên tính trạng/sâu bệnh/bộ phận/mùa vụ -> chưa có diễn giải mức độ
     novel_toks = out_toks - ref_toks
     return len(novel_toks) >= 1
+
+
+def _format_level_explanation(
+    scale_meta: dict[str, Any],
+    match: re.Match[str],
+    trait_norm: str,
+    val_norm: str,
+) -> str:
+    try:
+        raw_lo = match.group(1) or match.group(3)
+        raw_hi = match.group(2) if match.group(1) else match.group(4)
+        lo = _to_float(raw_lo)
+        hi = _to_float(raw_hi) if raw_hi else None
+        if match.group(1) and hi in {5.0, 9.0, 10.0} and "/" in match.group(0):
+            hi = None
+    except ValueError:
+        return ""
+    desc_lo = _lookup_level_desc(scale_meta, lo, trait_norm, val_norm)
+    if hi is not None and hi != lo:
+        desc_hi = _lookup_level_desc(scale_meta, hi, trait_norm, val_norm)
+        if desc_lo and desc_hi and desc_hi != desc_lo:
+            explanation = f"{desc_lo} đến {desc_hi}"
+        else:
+            explanation = desc_lo or desc_hi or ""
+    else:
+        explanation = desc_lo or ""
+    return re.sub(r"\s*\(([^()]+)\)", r", \1", explanation).strip()
+
+
+def _annotate_multi_grade(
+    raw: str,
+    trait_name: str,
+    default_scale: dict[str, Any],
+) -> str:
+    """Diễn giải từng mức điểm/cấp riêng biệt trong chuỗi gộp (`,`, `;`, `và`)."""
+    parts = _MULTI_SEP_RE.split(raw)
+    grade_part_idxs = [i for i in range(0, len(parts), 2) if _GRADE_RE.search(parts[i])]
+    if len(grade_part_idxs) < 2:
+        return raw
+
+    scale_last_idx: dict[str, int] = {}
+    resolved_per_idx: dict[int, dict[str, Any]] = {}
+    for i in grade_part_idxs:
+        seg = parts[i].strip()
+        sc = match_scale_for_trait(f"{trait_name} {seg}", seg) or default_scale
+        sid = str(sc.get("scale_id") or "")
+        resolved_per_idx[i] = sc
+        scale_last_idx[sid] = i
+
+    trait_norm_base = norm_vi_key(trait_name or "")
+    for i in grade_part_idxs:
+        seg = parts[i]
+        sc = resolved_per_idx[i]
+        sid = str(sc.get("scale_id") or "")
+        range_label = str(sc.get("range_label") or sc.get("standard") or "").strip()
+        seg_norm = norm_vi_key(seg)
+        seg_trait_norm = f"{trait_norm_base} {seg_norm}".strip()
+        matches = list(_GRADE_RE.finditer(seg))
+        # Annotate from right to left so offsets stay valid
+        new_seg = seg
+        for m_idx in range(len(matches) - 1, -1, -1):
+            m = matches[m_idx]
+            flat_expl = _format_level_explanation(sc, m, seg_trait_norm, seg_norm)
+            is_last_for_scale = (i == scale_last_idx.get(sid)) and (m_idx == len(matches) - 1)
+            meta_bits: list[str] = []
+            if flat_expl and norm_vi_key(flat_expl) not in seg_norm:
+                meta_bits.append(flat_expl)
+            if is_last_for_scale and range_label and norm_vi_key(range_label) not in seg_norm:
+                meta_bits.append(range_label)
+            if meta_bits:
+                ann = f" ({'; '.join(meta_bits)})"
+                new_seg = new_seg[: m.end()] + ann + new_seg[m.end() :]
+        parts[i] = new_seg
+    return "".join(parts)
 
 
 def annotate_agronomic_scale(
@@ -154,9 +241,10 @@ def annotate_agronomic_scale(
     if not raw:
         return raw
 
-    match = _GRADE_RE.search(raw)
-    if not match:
+    all_matches = list(_GRADE_RE.finditer(raw))
+    if not all_matches:
         return raw
+    match = all_matches[0]
 
     resolved = scale_meta if isinstance(scale_meta, dict) and scale_meta.get("levels") else match_scale_for_trait(trait_name, raw)
     if not resolved:
@@ -168,27 +256,17 @@ def annotate_agronomic_scale(
     if range_label and norm_vi_key(range_label) in val_norm:
         return raw
 
-    trait_norm = norm_vi_key(trait_name or "")
-    try:
-        raw_lo = match.group(1) or match.group(3)
-        raw_hi = match.group(2) if match.group(1) else match.group(4)
-        lo = _to_float(raw_lo)
-        hi = _to_float(raw_hi) if raw_hi else None
-        # Nếu dạng "cấp bệnh 5/9" (mẫu số là đỉnh thang đo 9 hoặc 5), coi hi là mẫu số thang chứ không phải khoảng
-        if match.group(1) and hi in {5.0, 9.0, 10.0} and "/" in match.group(0):
-            hi = None
-    except ValueError:
+    # Hỗ trợ câu gộp đa mệnh đề kiểu "Kháng đạo ôn cấp 1, rầy nâu cấp 3" / ";" / "và"
+    if len(all_matches) >= 2:
+        multi_out = _annotate_multi_grade(raw, trait_name, resolved)
+        if multi_out != raw:
+            return multi_out
+        if range_label:
+            return f"{raw} ({range_label})"
         return raw
 
-    desc_lo = _lookup_level_desc(resolved, lo, trait_norm, val_norm)
-    if hi is not None and hi != lo:
-        desc_hi = _lookup_level_desc(resolved, hi, trait_norm, val_norm)
-        if desc_lo and desc_hi and desc_hi != desc_lo:
-            explanation = f"{desc_lo} đến {desc_hi}"
-        else:
-            explanation = desc_lo or desc_hi or ""
-    else:
-        explanation = desc_lo or ""
+    trait_norm = norm_vi_key(trait_name or "")
+    flat_expl = _format_level_explanation(resolved, match, trait_norm, val_norm)
 
     outside_qual = _extract_leading_qualitative(raw, match.start(), match.end())
     already_qual = _has_qualitative_trait_only(outside_qual, trait_name, resolved)
@@ -197,15 +275,7 @@ def annotate_agronomic_scale(
         already_qual = False
 
     raw_span = match.group(0).strip()
-    if match.group(3) and not match.group(1):
-        # Giữ nguyên ngữ nghĩa tự nhiên cho "5–7 cấp"
-        grade_phrase = raw_span
-    else:
-        grade_phrase = raw_span
-    # Hỗ trợ câu gộp đa mệnh đề kiểu "Kháng đạo ôn cấp 3-5, kháng rầy nâu cấp 3-5"
-    if "," in raw and len(list(_GRADE_RE.finditer(raw))) >= 2 and range_label:
-        return f"{raw} ({range_label})"
-    flat_expl = re.sub(r"\s*\(([^()]+)\)", r", \1", explanation).strip()
+    grade_phrase = raw_span
 
     # Trường hợp 1: giá trị gốc dạng "2,6% (cấp 1)" -> chèn nghĩa rõ + tên thang đo, không lặp ngoặc hoặc lặp chữ "kháng — kháng"
     if raw.endswith(")") and match.end() == len(raw) - 1 and not already_qual:

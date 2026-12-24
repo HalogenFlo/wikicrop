@@ -604,3 +604,89 @@ def test_v64_ood_homograph_guard_active_hub_global_5hop_and_local_ai_speed() -> 
     assert "7-8 tấn/ha" in p1.text and "4‰" in p1.text
     assert mock_b.calls == 2
     assert p2.text == p1.text
+
+
+def test_v7_ppr_excludes_plantae_and_inferred_and_rrf_has_no_zero_score_floor() -> None:
+    from wikicrop_kg.retrieval.engine import UnifiedRetrievalEngine
+    from wikicrop_kg.retrieval.ppr import PersonalizedPageRankIndex
+
+    # 1. PersonalizedPageRankIndex skips mega-hub taxon:plantae and inferred_page_context=True edges
+    ppr = PersonalizedPageRankIndex(
+        [
+            {"src_key": "crop:lua", "dst_key": "taxon:plantae", "weight": 1.0, "rel_type": "THUOC_PHAN_LOAI"},
+            {"src_key": "taxon:plantae", "dst_key": "crop:ca_phe", "weight": 1.0, "rel_type": "THUOC_PHAN_LOAI"},
+            {"src_key": "crop:lua", "dst_key": "pest:dao_on", "weight": 1.0, "rel_type": "BI_HAI_BOI"},
+            {"src_key": "crop:lua", "dst_key": "crop:dau", "weight": 1.0, "rel_type": "LIEN_QUAN_DEN", "inferred_page_context": True},
+        ],
+        degree_beta=0.25,
+    )
+    assert "taxon:plantae" not in ppr.node_to_idx
+    scores = ppr.score({"crop:lua": 1.0, "taxon:plantae": 0.65})
+    assert "taxon:plantae" not in scores
+    assert scores.get("crop:ca_phe", 0.0) == 0.0
+    assert scores.get("crop:dau", 0.0) == 0.0
+    assert scores.get("pest:dao_on", 0.0) > 0.0
+
+    # Intent edge masking amplifies remedy edges over taxonomy edges
+    masked_scores = ppr.score(
+        {"crop:lua": 1.0},
+        intent_mask={"BI_HAI_BOI": 2.0, "THUOC_PHAN_LOAI": 0.0, "*": 0.5},
+    )
+    assert masked_scores.get("pest:dao_on", 0.0) > 0.0
+
+    # 2. UnifiedRetrievalEngine excludes Main Page/quarantined/ref units from _corpus_norm_text & never returns zero-score RRF items
+    entities = [
+        {"entity_key": "crop:vu_sua", "sub_label": "CayTrong", "ten": "Vú sữa", "aliases": []},
+        {"entity_key": "crop:lua", "sub_label": "CayTrong", "ten": "Lúa", "aliases": []},
+        {"entity_key": "taxon:plantae", "sub_label": "PhanLoaiSinhHoc", "ten": "Plantae", "aliases": []},
+        {"entity_key": "crop:dau", "sub_label": "CayTrong", "ten": "Dâu Hạ Châu", "aliases": []},
+    ]
+    relationships = [
+        {"rel_type": "THUOC_PHAN_LOAI", "src_key": "crop:vu_sua", "dst_key": "taxon:plantae"},
+        {"rel_type": "THUOC_PHAN_LOAI", "src_key": "crop:lua", "dst_key": "taxon:plantae"},
+        {"rel_type": "LIEN_QUAN_DEN", "src_key": "crop:vu_sua", "dst_key": "crop:dau", "inferred_page_context": True},
+    ]
+    facts = [
+        {
+            "fact_id": "f:lua:1",
+            "fact_type": "QuanSatTinhTrang",
+            "subject_key": "crop:lua",
+            "summary": "Lúa ST25 cho năng suất 8 tấn/ha ở đồng bằng sông Cửu Long.",
+            "evidence": [{"unit_id": "u:lua:1", "quote": "8 tấn/ha"}],
+        },
+        {
+            "fact_id": "f:dau:1",
+            "fact_type": "QuanSatTinhTrang",
+            "subject_key": "crop:dau",
+            "summary": "Dâu Hạ Châu ngọt thanh, trồng nhiều tại Phong Điền.",
+            "evidence": [{"unit_id": "u:dau:1", "quote": "Dâu Hạ Châu"}],
+        },
+    ]
+    text_units = [
+        {"unit_id": "u:mp:1", "page_id": 1, "page_type": "main_page", "page_title": "Main Page", "clean_text": "Danh sách gồm cây ngoại lai Sầu Riêng Thử Nghiệm."},
+        {"unit_id": "u:q:1", "page_id": 2, "source_quarantined": True, "page_title": "Bị cách ly", "clean_text": "Đoạn bị cách ly không được phép xuất hiện."},
+        {"unit_id": "u:ref:1", "page_id": 3, "is_reference_section": True, "page_title": "Tham khảo", "clean_text": "Tài liệu tham khảo ngoại lai."},
+        {"unit_id": "u:excl:1", "page_id": 4, "exclude_from_retrieval": True, "page_title": "Loại trừ", "clean_text": "Đoạn bị loại trừ khỏi truy xuất."},
+        {"unit_id": "u:lua:1", "page_id": 10, "page_type": "crop", "page_title": "Lúa", "clean_text": "Lúa ST25 cho năng suất cao."},
+        {"unit_id": "u:dau:1", "page_id": 20, "page_type": "crop", "page_title": "Dâu Hạ Châu", "clean_text": "Dâu Hạ Châu ngọt thanh."},
+    ]
+    eng = UnifiedRetrievalEngine(
+        entities=entities,
+        relationships=relationships,
+        facts=facts,
+        text_units=text_units,
+        communities=[],
+        use_dense=False,
+    )
+    assert "taxon:plantae" not in eng._parents_by_key.get("crop:vu_sua", set())
+    assert "crop:dau" not in eng._parents_by_key.get("crop:vu_sua", set())
+    assert "sầu riêng thử nghiệm" not in eng._corpus_norm_text
+    assert "đoạn bị cách ly" not in eng._corpus_norm_text
+    assert "tham khảo ngoại lai" not in eng._corpus_norm_text
+    assert "đoạn bị loại trừ" not in eng._corpus_norm_text
+
+    res = eng.ask("cây vú sữa", top_k=8)
+    assert res["facts"] == []
+    assert res["source_excerpts"] == []
+    assert res["response_status"] in {"stub_empty", "mention_only", "out_of_domain"}
+

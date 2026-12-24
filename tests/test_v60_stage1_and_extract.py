@@ -481,3 +481,183 @@ def test_schemas_v60_f74_direction_polarity_and_f77_anaphora_guards() -> None:
     assert "POLARITY_INVERSION" in codes
     assert "AVOIDED_MATERIAL_IN_INPUTS" in codes
     assert "GENERIC_PART_AS_TRAIT_SUBJECT" in codes
+
+
+def test_v7_text_unit_exclusion_flags_redlinks_and_no_ref_fallback(tmp_path: Path) -> None:
+    from wikicrop_kg.ingest.block_builder import build_stage1_artifacts
+    from wikicrop_kg.ingest.sql_mcr_reader import RawWikiPage, WikiCorpus
+    from wikicrop_kg.ingest.stage1_v60 import export_stage1_v60
+
+    corpus = WikiCorpus(
+        pages=[
+            RawWikiPage(
+                page_id=1,
+                title_db="Main_Page",
+                title="Main Page",
+                is_redirect_flag=False,
+                page_latest=1,
+                wikitext="== Nhóm cây trồng ==\n* Vú sữa (Chrysophyllum cainito)\n* Đậu đen (Vigna mungo)",
+                wiki_approval_status="approved_current",
+                unresolved_redlinks=["Vú sữa"],
+            ),
+            RawWikiPage(
+                page_id=50,
+                title_db="Cay_tham_khao",
+                title="Cây tham khảo",
+                is_redirect_flag=False,
+                page_latest=2,
+                wikitext=(
+                    "== Tài liệu tham khảo ==\n"
+                    "Nguồn 1.\n"
+                    "{| class=\"wikitable\"\n! STT !! Nguồn\n|-\n| 1 || Sách A\n|}\n"
+                ),
+                wiki_approval_status="pending",
+                unresolved_redlinks=["Giống chưa có trang"],
+            ),
+        ],
+        plantdb_map={},
+        non_empty_categories={},
+        stats={},
+    )
+
+    s1_dir = tmp_path / "stage1"
+    out = build_stage1_artifacts(corpus, output_dir=s1_dir)
+
+    main_units = [u for u in out.text_units if u.page_id == 1]
+    assert main_units
+    assert all(u.page_type == "main_page" for u in main_units)
+    assert all(u.exclude_from_retrieval is True for u in main_units)
+
+    ref_units = [u for u in out.text_units if u.page_id == 50]
+    assert ref_units
+    # Table inside _REF_HEADINGS must NOT emit table_row_batch
+    assert all(u.chunk_kind != "table_row_batch" for u in ref_units)
+    assert all(u.is_reference_section is True for u in ref_units)
+    assert all(u.exclude_from_retrieval is True for u in ref_units)
+
+    # No page_units[:1] fallback for reference-only page
+    assert not any(b.page_id == 50 for b in out.extraction_blocks)
+
+    # unresolved_redlinks preserved in base_context_card
+    main_blk = next(b for b in out.extraction_blocks if b.page_id == 1)
+    assert main_blk.context_card["unresolved_redlinks"] == ["Vú sữa"]
+
+    # stage1_v60 propagation & u:1:0004 excluded
+    s1_v60_dir = tmp_path / "stage1_v60"
+    with (s1_dir / "text_units.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(
+            json.dumps(
+                {
+                    "unit_id": "u:1:0004",
+                    "page_id": 1,
+                    "order_index": 4,
+                    "chunk_kind": "prose_section",
+                    "heading_path": "Nhóm cây trồng",
+                    "clean_text": "* Đậu đen (Vigna mungo)",
+                },
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+    export_stage1_v60(s1_dir, s1_v60_dir)
+    out_units = [
+        json.loads(ln)
+        for ln in (s1_v60_dir / "text_units.jsonl").read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+    u10004 = next(u for u in out_units if u["unit_id"] == "u:1:0004")
+    assert u10004["page_type"] == "main_page"
+    assert u10004["exclude_from_retrieval"] is True
+    assert "Vigna unguiculata" in u10004["clean_text"]
+    u50 = [u for u in out_units if u["page_id"] == 50]
+    assert u50 and all(u["is_reference_section"] is True and u["exclude_from_retrieval"] is True for u in u50)
+
+
+def test_v7_shared_polarity_regexes_single_source_of_truth() -> None:
+    from wikicrop_kg.extract import schemas_v60, validation
+
+    assert schemas_v60._NEG_SUITABILITY_RE is validation.NEG_SUITABILITY_RE
+    assert schemas_v60._CONTRAST_CLAUSE_RE is validation.CONTRAST_CLAUSE_RE
+    assert schemas_v60._SUSCEPTIBLE_RE is validation.SUSCEPTIBLE_RE
+    assert schemas_v60._RESISTANCE_POS_RE is validation.RESISTANCE_POS_RE
+    assert schemas_v60._NEG_RESISTANCE_RE is validation.NEG_RESISTANCE_RE
+    assert schemas_v60._NEG_CONTAINS_RE is validation.NEG_CONTAINS_RE
+    assert schemas_v60._PEST_INHIBIT_RE is validation.PEST_INHIBIT_RE
+    assert schemas_v60._AVOID_CUE_RE is validation.AVOID_CUE_RE
+
+
+def test_v7_parallel_runner_propagates_exclusions_and_filters_passing_stubs() -> None:
+    from wikicrop_kg.extract.parallel_runner import BlockExtractorV60
+
+    class _StubTransport:
+        def __init__(self, payload: str) -> None:
+            self.payload = payload
+
+        def extract_raw(self, **_kwargs: object) -> tuple[str, int, int, str]:
+            return self.payload, 10, 10, "stub-model"
+
+    ext_json = json.dumps(
+        {
+            "block_id": "blk:99:000",
+            "page_id": 99,
+            "entities": [
+                {
+                    "local_id": "e_stub",
+                    "sub_label": "CayTrong",
+                    "ten": "Vú sữa",
+                    "evidence": [{"chunk_id": "u:99:0000", "quote": "Vú sữa"}],
+                },
+                {
+                    "local_id": "e_var",
+                    "sub_label": "GiongCay",
+                    "ten": "Lúa ST25",
+                    "evidence": [{"chunk_id": "u:99:0000", "quote": "Lúa ST25"}],
+                },
+            ],
+            "trait_observations": [],
+            "pesticide_guidances": [],
+            "cultivation_steps": [],
+            "direct_relations": [],
+            "coverage": [{"chunk_id": "u:99:0000", "status": "EXTRACTED"}],
+            "unresolved": [],
+        },
+        ensure_ascii=False,
+    )
+    extractor = BlockExtractorV60(transport=_StubTransport(ext_json))
+    block = {
+        "block_id": "blk:99:000",
+        "page_id": 99,
+        "page_title": "Danh sách giống lúa",
+        "context_card": {"page_type": "variety_list", "entity_scope": "list"},
+        "chunks": [
+            {
+                "chunk_id": "u:99:0000",
+                "chunk_kind": "prose_section",
+                "clean_text": "Lúa ST25 trồng gần vườn Vú sữa.",
+            }
+        ],
+    }
+    res, trace = extractor.extract_block(block, resume=False)
+    assert trace["page_type"] == "variety_list"
+    assert trace["exclude_from_retrieval"] is False
+    assert trace["filtered_stub_entities"] == ["Vú sữa"]
+    assert [e.ten for e in res.entities] == ["Lúa ST25"]
+
+    ref_block = {
+        "block_id": "blk:50:000",
+        "page_id": 50,
+        "page_title": "Ref",
+        "context_card": {"page_type": "taxon_or_crop"},
+        "chunks": [
+            {
+                "chunk_id": "u:50:0000",
+                "chunk_kind": "reference_section",
+                "is_reference_section": True,
+                "clean_text": "Tài liệu tham khảo",
+            }
+        ],
+    }
+    _res_ref, trace_ref = extractor.extract_block(ref_block, resume=False)
+    assert trace_ref["is_reference_section"] is True
+    assert trace_ref["exclude_from_retrieval"] is True
+    assert trace_ref["skipped_non_domain"] is True

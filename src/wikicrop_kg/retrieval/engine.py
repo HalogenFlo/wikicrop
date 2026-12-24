@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 
+from wikicrop_kg.core.contracts_v7 import ResponseStatus
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.graph.semantic_router import classify_query_intents_semantic
 from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
@@ -21,6 +22,33 @@ from wikicrop_kg.verify.pesticide_safety_gate import (
     detect_banned_bvtv_materials,
     format_banned_bvtv_warning,
 )
+
+_MEGA_HUB_KEYS = frozenset({"taxon:plantae", "phanloaisinhhoc:plantae"})
+_EXCLUDED_PAGE_TYPES = frozenset({"main_page", "list", "variety_list"})
+_EXCLUDED_PAGE_TITLES = frozenset({"main page", "trang chinh"})
+
+
+def _is_excluded_unit(unit: dict[str, Any]) -> bool:
+    """Return True if a text unit must be excluded from retrieval & corpus OOD checks."""
+    if (
+        bool(unit.get("source_quarantined"))
+        or bool(unit.get("is_reference_section"))
+        or bool(unit.get("exclude_from_retrieval"))
+        or str(unit.get("chunk_kind") or "").strip().lower() == "reference_section"
+    ):
+        return True
+    ptype = str(unit.get("page_type") or "").strip().lower()
+    if ptype in _EXCLUDED_PAGE_TYPES:
+        return True
+    ptitle = str(unit.get("page_title") or "").strip()
+    if ptitle and norm_vi_key(ptitle) in _EXCLUDED_PAGE_TITLES:
+        return True
+    heading = str(unit.get("heading_path") or unit.get("section_path") or "")
+    if "tham khảo" in heading.lower():
+        return True
+    # Catch Main Page units whose page_title wasn't attached by checking heading root
+    h_root = norm_vi_key(heading.split(">")[0].strip()) if heading else ""
+    return h_root in _EXCLUDED_PAGE_TITLES
 
 _PLANT_LABELS = frozenset({"CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc"})
 _VARIETY_LABELS = frozenset({"GiongCay", "PhanNhomGiong"})
@@ -97,10 +125,13 @@ _LEADING_CROP_PREFIX_RE = re.compile(r"^(?:cây|cay|giống|giong|bệnh|benh|s�
 _CONTENT_STOP_ASCII = frozenset(str(x) for x in (_RET_SW.get("content_stop_ascii") or ()))
 
 
-def _is_global_multi_page_query(query: str) -> bool:
+def _is_global_multi_page_query(query: str, *, embed_fn: Any = None) -> bool:
     from wikicrop_kg.graph.graphrag_query import classify_query_mode
 
-    return classify_query_mode(query) == "global" or "global_multi_page" in classify_query_intents_semantic(query)
+    return classify_query_mode(query, embed_fn=embed_fn) == "global" or bool(
+        {"global_multi_page", "broad_overview"}
+        & set(classify_query_intents_semantic(query, embed_fn=embed_fn))
+    )
 
 
 def _norm_entity(raw: dict[str, Any]) -> dict[str, Any]:
@@ -278,8 +309,12 @@ class UnifiedRetrievalEngine:
         use_dense: bool = True,
         dense_model_name: str = "intfloat/multilingual-e5-small",
         premise_verifier: Any = None,
+        ppr_degree_beta: float = 0.25,
+        ppr_hub_cap_percentile: float | None = 99.0,
     ) -> None:
         self.premise_verifier = premise_verifier
+        self._ppr_degree_beta = max(0.0, float(ppr_degree_beta))
+        self._ppr_hub_cap_percentile = ppr_hub_cap_percentile
         self.entities: list[dict[str, Any]] = [
             _norm_entity(e) for e in (entities or []) if isinstance(e, dict)
         ]
@@ -289,16 +324,25 @@ class UnifiedRetrievalEngine:
         self.relationships: list[dict[str, Any]] = [
             _norm_rel(r) for r in (relationships or []) if isinstance(r, dict)
         ]
+        # V7 fail-closed: loại bỏ cạnh inferred_page_context=true và cạnh source_quarantined=true
         self.relationships = [
-            r for r in self.relationships if r["src_key"] and r["dst_key"]
+            r
+            for r in self.relationships
+            if r["src_key"]
+            and r["dst_key"]
+            and not r.get("inferred_page_context")
+            and not r.get("source_quarantined")
         ]
 
         # Loại bỏ tuyệt đối các fact bị cách ly nguồn (source_quarantined == True)
         self.facts: list[dict[str, Any]] = [
             dict(f) for f in (facts or []) if isinstance(f, dict) and not f.get("source_quarantined")
         ]
+        # V7 fail-closed: loại main_page / list / variety_list / quarantined / reference / excluded units
         self.text_units: list[dict[str, Any]] = [
-            dict(u) for u in (text_units or []) if isinstance(u, dict) and _unit_text(u)
+            dict(u)
+            for u in (text_units or [])
+            if isinstance(u, dict) and _unit_text(u) and not _is_excluded_unit(u)
         ]
         self.communities: list[dict[str, Any]] = [
             dict(c) for c in (communities or []) if isinstance(c, dict)
@@ -321,9 +365,14 @@ class UnifiedRetrievalEngine:
         self._entity_page_fact_counts: dict[str, Counter[int]] = defaultdict(Counter)
         self._title_page_ids: dict[str, set[int]] = defaultdict(set)
         self._page_to_unit_idxs: dict[int, list[int]] = defaultdict(list)
-        self._ppr_edges: list[tuple[str, str, float]] = []
+        self._ppr_edges: list[tuple[str, str, float, str]] = []
         self._build_graph_indices()
-        self._ppr_index = PersonalizedPageRankIndex(self._ppr_edges)
+        self._ppr_index = PersonalizedPageRankIndex(
+            self._ppr_edges,
+            degree_beta=self._ppr_degree_beta,
+            hub_cap_percentile=self._ppr_hub_cap_percentile,
+            exclude_keys=_MEGA_HUB_KEYS,
+        )
 
         # Dynamic KG agronomic catalog for Dual OOD / False-Premise guard
         self._kg_catalog: dict[str, Any] = self._build_kg_catalog()
@@ -530,7 +579,9 @@ class UnifiedRetrievalEngine:
 
         for rel in self.relationships:
             src, dst, rtype, w = rel["src_key"], rel["dst_key"], rel["rel_type"], rel["weight"]
-            self._ppr_edges.append((src, dst, w))
+            if rel.get("inferred_page_context") or src in _MEGA_HUB_KEYS or dst in _MEGA_HUB_KEYS:
+                continue
+            self._ppr_edges.append((src, dst, w, rtype))
             rel_pid = _uid_pid(str(rel.get("unit_id") or ""))
             if rel_pid is not None:
                 src_lbl = self.entity_by_key.get(src, {}).get("sub_label", "")
@@ -572,15 +623,16 @@ class UnifiedRetrievalEngine:
                 if k
             ]
             for pk in pests:
-                if subj:
+                if subj and subj not in _MEGA_HUB_KEYS and pk not in _MEGA_HUB_KEYS:
                     self._pests_by_host[subj].add(pk)
-                    self._ppr_edges.append((subj, pk, 0.9))
+                    self._ppr_edges.append((subj, pk, 0.9, "BI_HAI_BOI"))
                 for ak in acts:
-                    self._remedies_by_pest[pk].add(ak)
-                    self._ppr_edges.append((ak, pk, 1.0))
+                    if pk not in _MEGA_HUB_KEYS and ak not in _MEGA_HUB_KEYS:
+                        self._remedies_by_pest[pk].add(ak)
+                        self._ppr_edges.append((ak, pk, 1.0, "DAC_TRI_CHO"))
             for ak in acts:
-                if subj:
-                    self._ppr_edges.append((subj, ak, 0.7))
+                if subj and subj not in _MEGA_HUB_KEYS and ak not in _MEGA_HUB_KEYS:
+                    self._ppr_edges.append((subj, ak, 0.7, "SU_DUNG_VAT_TU"))
 
     def _build_kg_catalog(self) -> dict[str, Any]:
         crop_surfaces: set[str] = set()
@@ -925,6 +977,8 @@ class UnifiedRetrievalEngine:
             if len(trimmed) < 2:
                 continue
             t0_fold = fold_vi_ascii(trimmed[0])
+            if t0_fold in {"thuoc", "cung", "co", "duoc", "la", "cua", "nay", "do", "khac", "nhung", "cac"}:
+                continue
             if prefix_word == "hoa" and t0_fold in {"mau", "duc", "cai", "qua", "binh", "hoc", "chat", "tinh", "sinh", "ra", "no"}:
                 continue
             if (
@@ -1060,19 +1114,19 @@ class UnifiedRetrievalEngine:
         if normalized_query and normalized_query.strip() != raw_query.strip():
             candidates.append(normalized_query)
 
-        # Kiểm tra câu hỏi tổng quát (global) — tránh từ chối oan các câu hỏi toàn kho
+        # Kiểm tra câu hỏi tổng quát (global) — tránh từ chối oan các câu hỏi toàn kho,
+        # nhưng vẫn chặn các câu hỏi nêu đích danh loài/giống ngoài kho (vd "Cây Bạch đậu khấu thuộc họ thực vật nào?")
         is_global_q = _is_global_multi_page_query(normalized_query or raw_query)
 
-        if not is_global_q:
-            for cand in candidates:
-                if self._has_zero_hit_named_target(cand, linked):
-                    return True, "ood_absent_crop"
-                if self._check_unaccented_cultivation_ood(cand, linked):
-                    return True, "ood_absent_crop"
+        for cand in candidates:
+            if self._has_zero_hit_named_target(cand, linked):
+                return True, "ood_absent_crop"
+            if not is_global_q and self._check_unaccented_cultivation_ood(cand, linked):
+                return True, "ood_absent_crop"
 
-            # Nếu không liên kết được bất kỳ thực thể nào và BM25 không khớp nội dung
-            if not linked and max_bm25 <= 0.0:
-                return True, "no_matching_entities_or_evidence"
+        # Nếu không liên kết được bất kỳ thực thể nào và BM25 không khớp nội dung
+        if not is_global_q and not linked and max_bm25 <= 0.0:
+            return True, "no_matching_entities_or_evidence"
 
         # Kiểm định tiền đề sai sinh học/nông học bằng AI cục bộ (không dùng bảng regex cứng)
         verifier = self.premise_verifier
@@ -1258,6 +1312,8 @@ class UnifiedRetrievalEngine:
         raw_query: str | None = None,
         top_k: int = 10,
         max_context_chars: int | None = None,
+        dense_tau_lo: float = 0.80,
+        ppr_normalize_mode: str = "raw",
     ) -> dict[str, Any]:
         """Thực thi truy xuất thống nhất: Dual OOD -> Entity Linker -> RRF(BM25+ + PPR) -> Cross-Encoder -> Full Composer."""
         norm_q = (query or "").strip()
@@ -1281,6 +1337,7 @@ class UnifiedRetrievalEngine:
             return {
                 "refused": True,
                 "refusal_reason": refusal_reason,
+                "response_status": ResponseStatus.OUT_OF_DOMAIN.value,
                 "query": norm_q,
                 "primary_entity_key": None,
                 "linked_entities": [],
@@ -1299,15 +1356,38 @@ class UnifiedRetrievalEngine:
         ir = self._build_typed_query_ir(norm_q, linked, query_banned=query_banned)
         primary_key = ir["primary_entity_key"]
 
-        # 3. Personalized PageRank (bidirectional multi-hop)
+        # 3. Personalized PageRank (bidirectional multi-hop, NEVER seed mega-hubs like taxon:plantae)
         seeds: dict[str, float] = {}
         for i, ent in enumerate(linked):
-            seeds[ent["entity_key"]] = 1.0 if i == 0 else max(0.4, 1.0 - 0.15 * i)
+            ek = str(ent["entity_key"] or "").strip()
+            if not ek or ek in _MEGA_HUB_KEYS:
+                continue
+            seeds[ek] = 1.0 if i == 0 else max(0.4, 1.0 - 0.15 * i)
         for pk in ir["inherited_parent_keys"]:
-            seeds.setdefault(pk, 0.65)
+            pks = str(pk or "").strip()
+            if pks and pks not in _MEGA_HUB_KEYS:
+                seeds.setdefault(pks, 0.65)
         for pest_k in ir["inherited_pest_keys"]:
-            seeds.setdefault(pest_k, 0.55)
-        ppr_scores = self._ppr_index.score(seeds, alpha=0.85)
+            pes = str(pest_k or "").strip()
+            if pes and pes not in _MEGA_HUB_KEYS:
+                seeds.setdefault(pes, 0.55)
+        intent_mask: dict[str, float] | None = None
+        if ir.get("reserve_pesticide_slot"):
+            intent_mask = {
+                "DAC_TRI_CHO": 1.6,
+                "SU_DUNG_VAT_TU": 1.5,
+                "CHUA_HOAT_CHAT": 1.4,
+                "BI_HAI_BOI": 1.3,
+                "BAO_GOM": 1.0,
+                "THUOC_PHAN_LOAI": 0.4,
+                "*": 0.7,
+            }
+        ppr_scores = self._ppr_index.score(
+            seeds,
+            alpha=0.85,
+            intent_mask=intent_mask,
+            normalize_mode=ppr_normalize_mode,
+        )
 
         # 4. Hybrid RRF (BM25+ + Graph PPR) + Direct Banned BVTV active-ingredient pinning
         query_banned_bases = {
@@ -1351,14 +1431,37 @@ class UnifiedRetrievalEngine:
         bm25_rank = {idx: rank + 1 for rank, idx in enumerate(bm25_order)}
         ppr_rank = {idx: rank + 1 for rank, idx in enumerate(ppr_order)}
 
+        scope_entity_keys = (
+            set(ir["direct_entity_keys"])
+            | set(ir["inherited_parent_keys"])
+            | set(ir["inherited_pest_keys"])
+            | set(ir["remedy_keys"])
+        )
+        scope_entity_keys -= _MEGA_HUB_KEYS
+        # V7 fail-closed: bỏ rank-only RRF floor — chỉ đưa vào RRF những fact có tín hiệu thật
+        eligible_fact_idxs = [
+            idx
+            for idx, fact in enumerate(self.facts)
+            if fact_bm25_scores[idx] > 0.0
+            or fact_ppr_scores[idx] > 0.0
+            or idx in matched_banned_fact_idxs
+            or (ir["reserve_pesticide_slot"] and self._fact_matches_ir_remedy(fact, ir))
+            or (str(fact.get("subject_key") or "") in scope_entity_keys)
+        ]
+
         fact_candidates: list[dict[str, Any]] = []
         reserved_remedy_ids: set[int] = set()
-        for idx, fact in enumerate(self.facts):
+        for idx in eligible_fact_idxs:
+            fact = self.facts[idx]
             is_banned_pin = idx in matched_banned_fact_idxs
             is_remedy_slot = (ir["reserve_pesticide_slot"] and self._fact_matches_ir_remedy(fact, ir)) or is_banned_pin
             if is_remedy_slot:
                 reserved_remedy_ids.add(idx)
-            rrf = (1.0 / (rrf_k + bm25_rank[idx])) + (1.0 / (rrf_k + ppr_rank[idx]))
+            rrf = 0.0
+            if fact_bm25_scores[idx] > 0.0:
+                rrf += 1.0 / (rrf_k + bm25_rank[idx])
+            if fact_ppr_scores[idx] > 0.0:
+                rrf += 1.0 / (rrf_k + ppr_rank[idx])
             if is_banned_pin:
                 rrf += 0.25
             elif is_remedy_slot:
@@ -1430,15 +1533,17 @@ class UnifiedRetrievalEngine:
         selected_rels = [r for _sc, r in scored_rels[: max(k_limit * 2, 16)]]
 
         # 6. Select & rerank source excerpts with BM25+ + Dense E5 RRF + Community retrieval (NO character truncation!)
-        is_global_q = _is_global_multi_page_query(norm_q)
         q_vec: np.ndarray | None = None
         emb_model = self._get_query_embedder()
+        emb_fn = emb_model.embed_query if emb_model is not None else None
+        is_global_q = _is_global_multi_page_query(norm_q, embed_fn=emb_fn)
         if emb_model is not None:
             raw_v = np.asarray(emb_model.embed_query(norm_q), dtype=np.float32)
             vn = float(np.linalg.norm(raw_v))
             if vn > 1e-8:
                 q_vec = raw_v / vn
 
+        unit_dense_scores: list[float] = [-1.0] * len(self.text_units)
         unit_fused_scores = list(unit_bm25_scores)
         if q_vec is not None and self._unit_emb_mat is not None and self._unit_emb_row_by_id:
             dense_sims = self._unit_emb_mat @ q_vec
@@ -1448,11 +1553,16 @@ class UnifiedRetrievalEngine:
             for idx, u in enumerate(self.text_units):
                 uid = str(u.get("unit_id") or "")
                 row_i = self._unit_emb_row_by_id.get(uid)
-                dense_pairs.append((float(dense_sims[row_i]) if row_i is not None else -1.0, idx))
+                d_val = float(dense_sims[row_i]) if row_i is not None else -1.0
+                unit_dense_scores[idx] = d_val
+                dense_pairs.append((d_val, idx))
             dense_pairs.sort(key=lambda x: x[0], reverse=True)
             dense_u_rank = {idx: r + 1 for r, (_sc, idx) in enumerate(dense_pairs)}
             unit_fused_scores = [
-                (1.0 / (60.0 + bm25_u_rank[i])) + (1.0 / (60.0 + dense_u_rank[i]))
+                (
+                    (1.0 / (60.0 + bm25_u_rank[i]) if unit_bm25_scores[i] > 0.0 else 0.0)
+                    + (1.0 / (60.0 + dense_u_rank[i]) if unit_dense_scores[i] >= dense_tau_lo else 0.0)
+                )
                 for i in range(len(self.text_units))
             ]
 
@@ -1823,7 +1933,17 @@ class UnifiedRetrievalEngine:
                         for u_i in self._page_to_unit_idxs.get(pid, ())[:2]:
                             unit_fused_scores[u_i] = float(unit_fused_scores[u_i]) + 0.008
 
-        unit_order = sorted(range(len(self.text_units)), key=lambda i: unit_fused_scores[i], reverse=True)
+        # V7 fail-closed: bỏ rank-only RRF floor — chỉ lấy đoạn văn có tín hiệu thật
+        eligible_unit_idxs = [
+            i
+            for i in range(len(self.text_units))
+            if unit_bm25_scores[i] > 0.0
+            or unit_dense_scores[i] >= dense_tau_lo
+            or str(self.text_units[i].get("unit_id") or "") in referenced_uids
+            or i in primary_unit_idxs
+            or i in secondary_unit_idxs
+        ]
+        unit_order = sorted(eligible_unit_idxs, key=lambda i: unit_fused_scores[i], reverse=True)
         excerpt_pool: list[dict[str, Any]] = []
         seen_uids: set[str] = set()
         # Ưu tiên nạp head units (phân loại/xuất xứ) & đoạn trang đích trước
@@ -1961,9 +2081,22 @@ class UnifiedRetrievalEngine:
         # 9. UI Graph Subgraph (Primary Hub = 100%, Spurious Edge = 0%)
         graph = self._build_ui_subgraph(primary_key, linked, clean_facts, selected_rels, ppr_scores)
 
+        # V7 8-state ResponseStatus classification
+        if clean_facts:
+            resp_status = ResponseStatus.ANSWERED.value
+        elif clean_excerpts or selected_communities:
+            resp_status = ResponseStatus.PARTIAL.value
+        elif selected_rels and linked:
+            resp_status = ResponseStatus.MENTION_ONLY.value
+        elif linked:
+            resp_status = ResponseStatus.STUB_EMPTY.value
+        else:
+            resp_status = ResponseStatus.NOT_FOUND.value
+
         return {
             "refused": False,
             "refusal_reason": "",
+            "response_status": resp_status,
             "query": norm_q,
             "primary_entity_key": primary_key,
             "linked_entities": linked,

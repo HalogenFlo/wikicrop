@@ -11,16 +11,33 @@ from wikicrop_kg.extract.schemas import BlockExtractionResult, EvidenceRef
 
 _WS_RE = re.compile(r"\s+")
 _ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff\u00ad\u200e\u200f]")
-_NEG_SUITABILITY_RE = re.compile(
-    r"\b(?:không\s+chịu\s+được|không\s+thích\s+hợp|kém\s+chịu)\b",
+# Single source of truth for polarity/negation regexes (shared by validation.py and schemas_v60.py)
+NEG_SUITABILITY_RE = re.compile(
+    r"\b(?:không\s+áp\s+dụng|không\s+chịu\s+được|không\s+thích\s+hợp|kém\s+chịu|tránh\s+nơi)\b",
     re.IGNORECASE,
 )
-_CONTRAST_RE = re.compile(
-    r"\b(?:nhưng|tuy\s+nhiên|tuy\s+vậy|tuy|ngược\s+lại|trái\s+lại|mặc\s+dù|dù\s+vậy|song)\b",
+CONTRAST_CLAUSE_RE = re.compile(
+    r"\b(?:nhưng|tuy\s+nhiên|tuy\s+vậy|tuy|ngược\s+lại|trái\s+lại|mặc\s+dù|dù\s+vậy|song|ngoại\s+trừ|trừ\s+khi)\b",
     re.IGNORECASE,
 )
-_MILD_INFECTION_RE = re.compile(r"\b(?:nhiễm\s+nhẹ|hơi\s+nhiễm)\b", re.IGNORECASE)
-_RESISTANCE_RE = re.compile(r"\b(?:kháng|chống\s+chịu)\b", re.IGNORECASE)
+SUSCEPTIBLE_RE = re.compile(
+    r"\b(?:nhiễm\s+nhẹ|hơi\s+nhiễm|nhiễm|mẫn\s+cảm|dễ\s+nhiễm|bị\s+hại\s+nặng|cấp\s*[5-9])\b",
+    re.IGNORECASE,
+)
+RESISTANCE_POS_RE = re.compile(r"\b(?:kháng|chống\s+chịu|miễn\s+nhiễm)\b", re.IGNORECASE)
+NEG_RESISTANCE_RE = re.compile(r"\b(?:không|kém|chưa|mất|ít)\s+kháng\b", re.IGNORECASE)
+NEG_CONTAINS_RE = re.compile(r"\b(?:không\s+chứa|không\s+có|thiếu)\b", re.IGNORECASE)
+PEST_INHIBIT_RE = re.compile(r"\b(?:ức\s+chế|tiêu\s+diệt|kháng)\b", re.IGNORECASE)
+AVOID_CUE_RE = re.compile(
+    r"\b(?:tránh|cấm|không\s+phun|không\s+dùng|không\s+bón|ngưng\s+phun|tuyệt\s+đối\s+không)\b",
+    re.IGNORECASE,
+)
+
+# Backwards-compatible internal aliases referencing the shared canonical patterns
+_NEG_SUITABILITY_RE = NEG_SUITABILITY_RE
+_CONTRAST_RE = CONTRAST_CLAUSE_RE
+_MILD_INFECTION_RE = SUSCEPTIBLE_RE
+_RESISTANCE_RE = RESISTANCE_POS_RE
 
 
 def _strip_invisibles(text: str) -> str:

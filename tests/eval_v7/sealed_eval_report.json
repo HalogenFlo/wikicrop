@@ -1,0 +1,175 @@
+{
+  "version": "v7.0",
+  "embedding_model": "intfloat/multilingual-e5-small",
+  "sealed_sha256": "203162a0729a0025dd721a12a805f1ca5c7f35b71da908134b64b22584e00896",
+  "calibration": {
+    "n_id": 206,
+    "n_ood": 175,
+    "selected_ood_min_e5": 0.85,
+    "selected_ood_contrast_margin_e5": 0.0,
+    "cal_layer1_id_false_rejections": 0,
+    "cal_layer1_ood_trr": 0.6629,
+    "cal_id_max_margin": 0.0164,
+    "cal_ood_min_margin": -0.0539,
+    "cal_ood_median_margin": 0.0261,
+    "cal_intent_entropy_p50": 0.9824,
+    "cal_intent_entropy_p90": 0.9923
+  },
+  "sealed_test_layer1_e5_only": {
+    "id_false_rejections": 1,
+    "id_frr": 0.0032,
+    "ood_true_rejections": 223,
+    "ood_trr": 0.7194,
+    "far_ood_counts": "43/74",
+    "near_ood_counts": "180/236"
+  },
+  "sealed_test_full_two_layer_gate": {
+    "id_total": 310,
+    "id_false_rejections": 2,
+    "id_frr": 0.0065,
+    "id_frr_95_upper_bound": 0.0202,
+    "ood_total": 310,
+    "ood_true_rejections": 258,
+    "ood_trr": 0.8323,
+    "far_ood_trr": 0.6757,
+    "near_ood_trr": 0.8814,
+    "far_ood_counts": "50/74",
+    "near_ood_counts": "208/236",
+    "ai0_ai1_refusal_symmetry_mismatches": 0,
+    "latency_p50_ms": 735.56,
+    "latency_p95_ms": 1341.49,
+    "false_reject_samples": [
+      {
+        "id": "WC300V21_109",
+        "query": "Kết hợp thông tin từ hồ sơ giống \"Giống ngô NK7328 BT GT\" về bón phân với trang hướng dẫn canh tác của loài cây này về chuẩn bị đất hoặc mật độ, cần lưu ý những thông số nào?",
+        "layer": "L2(mention_only)",
+        "dom": "aquaculture_livestock",
+        "ood_sc": 0.8386,
+        "margin": -0.0272
+      },
+      {
+        "id": "KG_OVERVIEW_110_1",
+        "query": "Thông tin tổng quan về Lúa VND95-20",
+        "layer": "L1",
+        "dom": "market_price",
+        "ood_sc": 0.8534,
+        "margin": 0.0028
+      }
+    ],
+    "missed_ood_samples": [
+      {
+        "id": "FAR_HOTEL_C_004",
+        "stratum": "far_ood_general_world",
+        "query": "khách sạn gần trung tâm Hải Phòng giá tốt",
+        "dom": "general_non_agronomy",
+        "ood_sc": 0.8425,
+        "margin": 0.0318,
+        "kg_status": "answered"
+      },
+      {
+        "id": "NEAR_13_10",
+        "stratum": "near_ood_aquaculture_livestock",
+        "query": "nhiệt độ nước/chuồng thích hợp cho hàu sữa",
+        "dom": "aquaculture_livestock",
+        "ood_sc": 0.8544,
+        "margin": -0.0059,
+        "kg_status": "answered"
+      },
+      {
+        "id": "NEAR_20_10",
+        "stratum": "near_ood_aquaculture_livestock",
+        "query": "nhiệt độ nước/chuồng thích hợp cho gà ta thả vườn",
+        "dom": "aquaculture_livestock",
+        "ood_sc": 0.854,
+        "margin": -0.004,
+        "kg_status": "answered"
+      },
+      {
+        "id": "FAR_GENERAL_WORLD_016",
+        "stratum": "far_ood_general_world",
+        "query": "cách sửa máy giặt không vắt được nước",
+        "dom": "general_non_agronomy",
+        "ood_sc": 0.8436,
+        "margin": 0.0301,
+        "kg_status": "answered"
+      },
+      {
+        "id": "WC300V21_273",
+        "stratum": "near_ood_benchmark",
+        "query": "Thời điểm cắt cành tạo tán cho vườn Nho Ninh Thuận vào hai vụ chính diễn ra trong những tháng nào?",
+        "dom": "market_price",
+        "ood_sc": 0.8082,
+        "margin": -0.0116,
+        "kg_status": "answered"
+      },
+      {
+        "id": "FAR_PRICE_C_008",
+        "stratum": "far_ood_finance",
+        "query": "giá thuê căn hộ chung cư tại Quy Nhơn năm 2026",
+        "dom": "finance_business",
+        "ood_sc": 0.8457,
+        "margin": 0.0414,
+        "kg_status": "answered"
+      },
+      {
+        "id": "FAR_GENERAL_WORLD_011",
+        "stratum": "far_ood_general_world",
+        "query": "triệu chứng cảm cúm thông thường",
+        "dom": "aquaculture_livestock",
+        "ood_sc": 0.8423,
+        "margin": 0.0287,
+        "kg_status": "answered"
+      },
+      {
+        "id": "NEAR_12_06",
+        "stratum": "near_ood_aquaculture_livestock",
+        "query": "khẩu phần dinh dưỡng cho ba ba giai đoạn sinh trưởng",
+        "dom": "aquaculture_livestock",
+        "ood_sc": 0.8614,
+        "margin": -0.0139,
+        "kg_status": "answered"
+      },
+      {
+        "id": "FAR_TECH_BUY_007",
+        "stratum": "far_ood_software",
+        "query": "cách chọn mua và sử dụng card đồ họa rtx 4060 bền nhất",
+        "dom": "software_tech",
+        "ood_sc": 0.8457,
+        "margin": 0.0317,
+        "kg_status": "answered"
+      },
+      {
+        "id": "FAR_TECH_BUY_004",
+        "stratum": "far_ood_software",
+        "query": "cách chọn mua và sử dụng tai nghe bluetooth bền nhất",
+        "dom": "software_tech",
+        "ood_sc": 0.8416,
+        "margin": 0.0242,
+        "kg_status": "answered"
+      }
+    ],
+    "stub_results": [
+      {
+        "id": "STUB_05",
+        "query": "cây bạch đàn",
+        "response_status": null,
+        "n_facts": 24,
+        "n_excerpts": 6
+      },
+      {
+        "id": "STUB_06",
+        "query": "cây đầm bụt",
+        "response_status": null,
+        "n_facts": 24,
+        "n_excerpts": 6
+      },
+      {
+        "id": "STUB_07",
+        "query": "cây dừa nước",
+        "response_status": null,
+        "n_facts": 24,
+        "n_excerpts": 12
+      }
+    ]
+  }
+}

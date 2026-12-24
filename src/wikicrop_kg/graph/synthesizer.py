@@ -245,7 +245,7 @@ def _score_evidence_text(
         or ("bao_gom" in t_norm and bool(re.search(r"\b[a-z]+(?:aceae|ales)\b", t_norm)))
         or (
             "bao_gom" in t_norm
-            and any(k in t_norm for k in ("citrus", "oryza", "solanum", "arachis", "cocos", "zea", "glycine", "musa", "citrullus", "ipomoea", "ananas", "mangifera", "psidium", "capsicum", "coffea"))
+            and bool(re.search(r"\b(?:[a-z]+(?:aceae|ales)|[A-Z][a-z]{2,}\s+[a-z]{2,})\b", text))
         )
         or re.search(r"\b[A-Z][a-z]{2,}\s+[a-z]{3,}\b", text)
     ):
@@ -299,6 +299,9 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
     """Bộ tổng hợp tất định offline từ evidence_context với phân bổ slot công bằng (<= 1800 ký tự)."""
 
     model_name = "offline-deterministic-bench"
+
+    def __init__(self, embed_fn: Any = None) -> None:
+        self._embed_fn = embed_fn
 
     def synthesize(self, query: str, facts: list[dict[str, Any]]) -> str:
         """Tạo nhanh câu trả lời tổng hợp từ danh sách facts cho một truy vấn."""
@@ -793,8 +796,9 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
 
         is_global_intent = bool(
             obj.get("mode_used") == "global"
-            or classify_query_mode(query_str) == "global"
+            or classify_query_mode(query_str, embed_fn=self._embed_fn) == "global"
             or _has_global_synthesis_intent(query_str)
+            or norm_vi_key(query_str).startswith(("tổng hợp ", "tong hop ", "tổng quan ", "tong quan "))
         )
 
         sorted_buckets: dict[str, list[tuple[float, str, dict[str, str] | None]]] = {}
@@ -838,7 +842,10 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 bucket_order.index(bk),
             ),
         )
-        focus_buckets = [bk for bk in active_buckets if _is_focus_bucket(bk)] or active_buckets
+        # Fail CLOSED when explicit target entities are present but have zero focus buckets
+        has_explicit_target = bool(ordered_entity_buckets or matched_anchor_surfaces)
+        raw_focus_buckets = [bk for bk in active_buckets if _is_focus_bucket(bk)]
+        focus_buckets = raw_focus_buckets if (raw_focus_buckets or has_explicit_target) else active_buckets
 
         selected_snippets: list[str] = []
         selected_cits: list[dict[str, str]] = []
@@ -966,7 +973,7 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 if not progressed:
                     break
 
-            for pool_buckets in (focus_buckets, [b for b in active_buckets if b not in focus_buckets]):
+            for pool_buckets in ((focus_buckets,) if has_explicit_target else (focus_buckets, [b for b in active_buckets if b not in focus_buckets])):
                 if not pool_buckets:
                     continue
                 for bk in pool_buckets:
@@ -1014,7 +1021,13 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
             ]
             def _is_compound_crop_conflict(txt_c: str) -> bool:
                 tn_c = norm_vi_key(txt_c)
-                return "lúa" in quoted_targets_syn and ("lúa miến" in tn_c or "lúa mì" in tn_c)
+                if not quoted_targets_syn:
+                    return False
+                for qt in quoted_targets_syn:
+                    # Reject longer compound crop names containing the quoted target as a bare prefix (e.g. "lúa" vs "lúa miến"/"lúa mì")
+                    if re.search(rf"(?<!\w){re.escape(qt)}\s+(?:miến|mì|mạch|ma)\b", tn_c):
+                        return True
+                return False
             matching_comms = [
                 it for it in comm_items_sorted
                 if not _is_compound_crop_conflict(it[1])
@@ -1044,7 +1057,7 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
         else:
             _fill_entity_buckets(MAX_OFFLINE_ANSWER_CHARS)
 
-        if not selected_snippets:
+        if not selected_snippets and not has_explicit_target:
             fallback_candidates = [
                 *(txt for bk in active_buckets for _sc, txt, _c in sorted_buckets[bk][:1]),
                 *(ex for _sc, ex, _c in comm_items_sorted[:1]),
@@ -1056,21 +1069,34 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
         if len(ans_text) > MAX_OFFLINE_ANSWER_CHARS:
             ans_text = _trim_at_word_boundary(ans_text, MAX_OFFLINE_ANSWER_CHARS)
 
-        if len(selected_cits) < 6:
+        # Only pad citations from units/facts matching focus scope; never pad unrelated citations when target has no evidence
+        if selected_snippets and len(selected_cits) < 6:
+            focus_surfs_cit = list(dict.fromkeys([*focus_buckets, *matched_anchor_surfaces]))
             for u in raw_units:
                 uid = str(u.get("unit_id") or u.get("chunk_id") or "")
-                if uid and uid not in seen_cits:
-                    seen_cits.add(uid)
-                    selected_cits.append({
-                        "source_id": uid,
-                        "page_title": str(u.get("page_title") or u.get("trang_nguon") or ""),
-                        "quote": _trim_at_word_boundary(str(u.get("clean_text") or u.get("noi_dung") or ""), 220),
-                    })
-                    if len(selected_cits) >= 6:
-                        break
+                if not uid or uid in seen_cits:
+                    continue
+                if has_explicit_target and focus_surfs_cit:
+                    u_blob = norm_vi_key(
+                        f"{u.get('page_title') or u.get('trang_nguon') or ''} {u.get('clean_text') or u.get('noi_dung') or ''}"
+                    )
+                    if not any(re.search(rf"(?<!\w){re.escape(fs)}(?!\w)", u_blob) for fs in focus_surfs_cit if len(fs) >= 2):
+                        continue
+                seen_cits.add(uid)
+                selected_cits.append({
+                    "source_id": uid,
+                    "page_title": str(u.get("page_title") or u.get("trang_nguon") or ""),
+                    "quote": _trim_at_word_boundary(str(u.get("clean_text") or u.get("noi_dung") or ""), 220),
+                })
+                if len(selected_cits) >= 6:
+                    break
             for f in safe_facts:
                 if len(selected_cits) >= 6:
                     break
+                if has_explicit_target and focus_buckets:
+                    f_bk = _bucket_for_name(str(f.get("subject_name") or ""))
+                    if f_bk not in focus_buckets:
+                        continue
                 for ev in f.get("evidence") or []:
                     uid = str(ev.get("unit_id") or "") if isinstance(ev, dict) else ""
                     if uid and uid not in seen_cits:
@@ -1084,7 +1110,7 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
 
         out = GraphRAGAnswer(
             mode_used=obj.get("mode_used", "local"),
-            answer=ans_text or "Không có dữ kiện.",
+            answer=ans_text or "Không tìm thấy dữ kiện trực tiếp cho đối tượng được hỏi trong WikiCrop.",
             citations=selected_cits[:6],  # type: ignore[arg-type]
             communities_used=[str(c.get("community_key")) for c in (obj.get("communities") or []) if c.get("community_key")][:4],
             entities_used=[str(e.get("ten")) for e in (obj.get("entities") or []) if e.get("ten")][:4],

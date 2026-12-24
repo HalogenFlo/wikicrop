@@ -244,6 +244,8 @@ def fix_known_source_anomalies_v60(
         out["clean_text"] = text.replace("Vigna mungo", "Vigna unguiculata")
         out["source_fixed_flag"] = True
         out["source_quarantined"] = False
+    if unit_id == "u:1:0004":
+        out["exclude_from_retrieval"] = True
 
     return out
 
@@ -251,8 +253,9 @@ def fix_known_source_anomalies_v60(
 def build_stage1_v60_unit_text(
     unit: dict[str, Any],
     infobox: dict[str, Any] | None = None,
+    page_meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Chuẩn hóa 1 text unit cho Stage 1 v6.0: bảo toàn `unit_id`, tính `content_hash` và gắn cờ OCR."""
+    """Chuẩn hóa 1 text unit cho Stage 1 v6.0/v7: bảo toàn `unit_id`, tính `content_hash`, cờ OCR & exclusion."""
     fixed = fix_known_source_anomalies_v60(unit, infobox=infobox)
     clean_text = str(fixed.get("clean_text", ""))
 
@@ -271,11 +274,26 @@ def build_stage1_v60_unit_text(
         if cleaned_box:
             clean_text = cleaned_box
 
+    p_meta = page_meta or {}
+    page_type = str(fixed.get("page_type") or p_meta.get("page_type") or "")
+    entity_scope = str(fixed.get("entity_scope") or p_meta.get("entity_scope") or "")
+    is_ref = bool(fixed.get("is_reference_section") or fixed.get("chunk_kind") == "reference_section")
+    excl_retrieval = bool(
+        fixed.get("exclude_from_retrieval")
+        or is_ref
+        or page_type in {"main_page", "redirect", "junk"}
+        or str(unit.get("unit_id", "")) == "u:1:0004"
+    )
+
     fixed["unit_id"] = unit["unit_id"]
     fixed["clean_text"] = clean_text
     fixed["content_hash"] = content_hash(clean_text)
     fixed["ocr_zero_c_flag"] = detect_true_ocr_zero_c(clean_text)
     fixed["ocr_temp_suspect_flag"] = detect_extended_ocr_temp(clean_text)
+    fixed["page_type"] = page_type
+    fixed["entity_scope"] = entity_scope
+    fixed["is_reference_section"] = is_ref
+    fixed["exclude_from_retrieval"] = excl_retrieval
     return fixed
 
 
@@ -314,6 +332,7 @@ def export_stage1_v60(src_dir: Path, dst_dir: Path) -> dict[str, Any]:
     raw_pages = _read_jsonl(src / "pages.jsonl")
     out_pages: list[dict[str, Any]] = []
     infobox_by_page: dict[int, dict[str, Any]] = {}
+    page_meta_by_id: dict[int, dict[str, Any]] = {}
     for page in raw_pages:
         p = dict(page)
         pid = int(p.get("page_id", -1))
@@ -338,6 +357,7 @@ def export_stage1_v60(src_dir: Path, dst_dir: Path) -> dict[str, Any]:
                 flags.append("source_copy_paste_mismatch")
             p["flags"] = flags
         infobox_by_page[pid] = ibox
+        page_meta_by_id[pid] = p
         out_pages.append(p)
 
     raw_units = _read_jsonl(src / "text_units.jsonl")
@@ -351,7 +371,11 @@ def export_stage1_v60(src_dir: Path, dst_dir: Path) -> dict[str, Any]:
 
     for unit in raw_units:
         pid = int(unit.get("page_id", -1))
-        out_u = build_stage1_v60_unit_text(unit, infobox=infobox_by_page.get(pid))
+        out_u = build_stage1_v60_unit_text(
+            unit,
+            infobox=infobox_by_page.get(pid),
+            page_meta=page_meta_by_id.get(pid),
+        )
         out_units.append(out_u)
         uid = str(out_u["unit_id"])
         units_by_id[uid] = out_u
@@ -371,6 +395,10 @@ def export_stage1_v60(src_dir: Path, dst_dir: Path) -> dict[str, Any]:
             "source_fixed_flag": bool(out_u.get("source_fixed_flag", False)),
             "reanchor_to_page_id": out_u.get("reanchor_to_page_id"),
             "reanchor_to_title": out_u.get("reanchor_to_title"),
+            "page_type": out_u["page_type"],
+            "entity_scope": out_u["entity_scope"],
+            "is_reference_section": bool(out_u["is_reference_section"]),
+            "exclude_from_retrieval": bool(out_u["exclude_from_retrieval"]),
         }
 
     raw_blocks = _read_jsonl(src / "extraction_blocks.jsonl")
@@ -393,12 +421,18 @@ def export_stage1_v60(src_dir: Path, dst_dir: Path) -> dict[str, Any]:
                 nc["content_hash"] = mapped["content_hash"]
                 nc["ocr_zero_c_flag"] = bool(mapped["ocr_zero_c_flag"])
                 nc["ocr_temp_suspect_flag"] = bool(mapped["ocr_temp_suspect_flag"])
+                nc["page_type"] = mapped["page_type"]
+                nc["entity_scope"] = mapped["entity_scope"]
+                nc["is_reference_section"] = bool(mapped["is_reference_section"])
+                nc["exclude_from_retrieval"] = bool(mapped["exclude_from_retrieval"])
                 has_ocr_zero = has_ocr_zero or nc["ocr_zero_c_flag"]
                 has_ocr_temp = has_ocr_temp or nc["ocr_temp_suspect_flag"]
             new_chunks.append(nc)
         b["chunks"] = new_chunks
         b["ocr_zero_c_flag"] = has_ocr_zero
         b["ocr_temp_suspect_flag"] = has_ocr_temp
+        if new_chunks:
+            b["exclude_from_retrieval"] = all(bool(c.get("exclude_from_retrieval")) for c in new_chunks)
         if changed:
             b["rendered_prompt_text"] = _render_block_prompt(new_chunks)
         b["total_chars"] = sum(len(str(c.get("clean_text", ""))) for c in new_chunks)

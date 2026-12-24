@@ -1,176 +1,331 @@
 {
   "schema_version": "wikicrop-trait-families-v1",
+  "embedding_model": "intfloat/multilingual-e5-small",
   "semantic_fallback_threshold": 0.24,
+  "semantic_dense_threshold": 0.80,
   "families": [
     {
       "family_id": "thoi_vu_thang",
-      "pattern": "\\b(?:tháng thu hoạch|tháng gieo|tháng trồng|mùa thu hoạch theo tháng)\\b",
       "prototypes_vi": [
         "tháng thu hoạch",
+        "tháng gieo trồng",
         "mùa gieo trồng",
-        "tháng xuống giống"
+        "tháng xuống giống",
+        "mùa thu hoạch theo tháng",
+        "thang thu hoach",
+        "harvest month",
+        "planting month"
       ]
     },
     {
       "family_id": "nang_suat",
-      "pattern": "\\b(?:năng suất|sản lượng|thực thu|hệ số nhân)\\b",
       "prototypes_vi": [
+        "năng suất",
+        "năng suất trung bình",
+        "năng suất hạt",
+        "năng suất củ tươi",
+        "sản lượng thực thu",
         "năng suất thu hoạch tấn trên ha",
         "sản lượng ổn định",
-        "bội thu"
+        "bội thu",
+        "hệ số nhân giống",
+        "nang suat",
+        "crop yield",
+        "yield per hectare"
       ]
     },
     {
       "family_id": "thoi_gian_sinh_truong",
-      "pattern": "\\b(?:thời gian|tgst|chu kỳ|tuổi thọ|tuổi cây|tuổi trái|độ tuổi thu hoạch|ngày thu hoạch|thời điểm|lứa|vòng đời|độ bền(?!\\s*gel)|số lần thu hoạch|số mùa trái|số thế hệ|số đợt)\\b",
       "prototypes_vi": [
+        "thời gian sinh trưởng",
         "thời gian sinh trưởng số ngày",
+        "tgst",
+        "chu kỳ sinh trưởng",
         "chu kỳ phát triển",
-        "tuổi cây thu hoạch"
+        "tuổi thọ cây",
+        "tuổi cây thu hoạch",
+        "tuổi trái",
+        "độ tuổi thu hoạch",
+        "ngày thu hoạch",
+        "thời điểm thu hoạch",
+        "vòng đời",
+        "số lần thu hoạch",
+        "số mùa trái",
+        "số thế hệ",
+        "thoi gian sinh truong",
+        "growth duration days",
+        "days to maturity"
       ]
     },
     {
       "family_id": "khoi_luong",
-      "pattern": "\\b(?:khối lượng|trọng lượng|p1000|1000 hạt|100 hạt|100 quả|cỡ hạt)\\b",
       "prototypes_vi": [
-        "khối lượng hạt quả củ gam kg",
-        "trọng lượng trung bình"
+        "khối lượng hạt",
+        "khối lượng quả",
+        "khối lượng củ",
+        "trọng lượng trung bình",
+        "khối lượng 1000 hạt",
+        "khối lượng 100 hạt",
+        "khối lượng 100 quả",
+        "p1000",
+        "cỡ hạt gam",
+        "khoi luong hat",
+        "grain weight",
+        "fruit weight"
       ]
     },
     {
       "family_id": "phan_bo_thich_nghi",
-      "pattern": "\\b(?:độ cao\\s*(?:địa\\s*hình|so\\s*với|trồng|phân\\s*bố|mực\\s*nước)|cao\\s*độ)\\b",
       "prototypes_vi": [
-        "vùng trồng thích nghi sinh thái",
-        "độ cao địa hình phân bố"
+        "vùng trồng thích nghi",
+        "vùng phân bố sinh thái",
+        "độ cao địa hình trồng",
+        "cao độ so với mực nước biển",
+        "thích nghi sinh thái",
+        "nguồn gốc phân bố",
+        "mùa vụ thích hợp",
+        "vĩ độ phân bố",
+        "vung trong thich nghi",
+        "ecological adaptation",
+        "elevation altitude distribution"
       ]
     },
     {
       "family_id": "chieu_cao_cay",
-      "pattern": "\\b(?:chiều cao|độ cao|tầm vóc|cao cây)\\b",
       "prototypes_vi": [
+        "chiều cao cây",
         "chiều cao cây trưởng thành",
-        "tầm vóc cây thân cao thấp"
+        "cao cây",
+        "tầm vóc cây thân cao thấp",
+        "độ cao thân cây",
+        "chieu cao cay",
+        "plant height"
       ]
     },
     {
       "family_id": "kich_thuoc_hinh_thai",
-      "pattern": "\\b(?:chiều dài|chiều rộng|đường kính|độ dày|kích thước|bề rộng|cỡ quả|cỡ củ|độ lớn|tán cây|độ dài|góc lá|diện tích lá|thể tích|độ mịn)\\b",
       "prototypes_vi": [
-        "chiều dài chiều rộng đường kính lá quả củ",
-        "kích thước tán cây"
+        "chiều dài",
+        "chiều rộng",
+        "đường kính",
+        "độ dày",
+        "kích thước quả củ hạt",
+        "bề rộng lá",
+        "cỡ quả",
+        "cỡ củ",
+        "tán cây",
+        "độ dài bông",
+        "góc lá",
+        "diện tích lá",
+        "thể tích",
+        "độ mịn",
+        "kich thuoc la qua",
+        "length width diameter size"
       ]
     },
     {
       "family_id": "mat_do_khoang_cach",
-      "pattern": "\\b(?:mật độ|khoảng cách|lượng giống|lượng hạt giống|lượng gieo|mức giống|tỷ lệ giống|diện tích mặt luống)\\b",
       "prototypes_vi": [
-        "mật độ gieo trồng khoảng cách hàng cây",
-        "lượng giống mỗi ha"
+        "mật độ gieo trồng",
+        "khoảng cách hàng cây",
+        "lượng giống mỗi ha",
+        "lượng hạt giống",
+        "lượng gieo sạ",
+        "mức giống",
+        "tỷ lệ giống",
+        "diện tích mặt luống",
+        "mat do trong",
+        "planting density spacing",
+        "seeding rate"
       ]
     },
     {
       "family_id": "dien_tich_kinh_te",
-      "pattern": "\\b(?:diện tích|giá bán|giá cây|giá trị kinh tế|doanh thu|chi phí|lợi nhuận|số quốc gia|lượng ăn khuyến nghị)\\b",
       "prototypes_vi": [
-        "diện tích canh tác giá trị kinh tế lợi nhuận",
-        "chi phí sản xuất"
+        "diện tích canh tác",
+        "giá trị kinh tế",
+        "doanh thu",
+        "chi phí sản xuất",
+        "lợi nhuận",
+        "giá bán nông sản",
+        "số quốc gia trồng",
+        "lượng ăn khuyến nghị",
+        "dien tich canh tac",
+        "economic value acreage"
       ]
     },
     {
       "family_id": "di_truyen_te_bao",
-      "pattern": "\\b(?:mức bội thể|bội thể|nhiễm sắc thể|bộ gen)\\b",
       "prototypes_vi": [
-        "bộ nhiễm sắc thể mức bội thể di truyền",
-        "cấu trúc hệ gen"
+        "mức bội thể",
+        "nhiễm sắc thể",
+        "bộ gen",
+        "cấu trúc hệ gen",
+        "di truyền tế bào",
+        "ploidy chromosome genome"
       ]
     },
     {
       "family_id": "ham_luong_dinh_duong",
-      "pattern": "\\b(?:hàm lượng|nồng độ|liều lượng|lượng phân|phân bón|mức bón|protein|tinh bột|đường|brix|lipid|chất béo|dầu|vitamin|amylose|chất khô|độ ngọt|axit|acid|khoáng|chất xơ|năng lượng|calo|kcal|tro|tanin|flavonoid|saponin|alkaloid|lượng đạm|lượng lân|lượng kali)\\b",
       "prototypes_vi": [
-        "hàm lượng dinh dưỡng protein tinh bột đường brix vitamin",
-        "liều lượng phân bón khoáng"
+        "hàm lượng dinh dưỡng",
+        "hàm lượng protein",
+        "hàm lượng tinh bột",
+        "hàm lượng đường brix",
+        "độ ngọt brix",
+        "hàm lượng lipid chất béo dầu",
+        "hàm lượng vitamin",
+        "hàm lượng amylose",
+        "hàm lượng chất khô",
+        "axit hữu cơ",
+        "chất khoáng",
+        "chất xơ",
+        "năng lượng kcal calo",
+        "tro tanin flavonoid saponin alkaloid",
+        "liều lượng phân bón",
+        "lượng đạm lân kali",
+        "nồng độ dung dịch",
+        "ham luong dinh duong",
+        "nutrient content protein starch sugar"
       ]
     },
     {
       "family_id": "ty_le_thanh_phan",
-      "pattern": "\\b(?:tỷ lệ|tỉ lệ|phần trăm|hiệu suất|độ ẩm hạt)\\b",
       "prototypes_vi": [
-        "tỷ lệ phần trăm hiệu suất xay xát",
-        "độ ẩm hạt tỷ lệ nảy mầm"
+        "tỷ lệ phần trăm",
+        "tỉ lệ nảy mầm",
+        "hiệu suất xay xát",
+        "độ ẩm hạt",
+        "tăng năng suất phần trăm",
+        "giảm sản lượng phần trăm",
+        "tỷ lệ gạo nguyên",
+        "ty le phan tram",
+        "percentage ratio recovery"
       ]
     },
     {
       "family_id": "nhiet_do",
-      "pattern": "\\b(?:nhiệt độ|tổng tích ôn|tích ôn)\\b",
       "prototypes_vi": [
-        "nhiệt độ thích hợp sinh trưởng",
-        "tổng tích ôn ngưỡng chịu nhiệt"
+        "nhiệt độ thích hợp",
+        "nhiệt độ sinh trưởng",
+        "tổng tích ôn",
+        "ngưỡng chịu nhiệt",
+        "nhiet do",
+        "temperature optimal"
       ]
     },
     {
       "family_id": "do_am_luong_mua",
-      "pattern": "\\b(?:lượng mưa|độ ẩm|lượng nước|ẩm độ|ẩm|nắng|ánh sáng|bức xạ|quang kỳ|ngày ngắn|ngày dài)\\b",
       "prototypes_vi": [
-        "lượng mưa trung bình độ ẩm không khí",
-        "nhu cầu ánh sáng nước tưới"
+        "lượng mưa trung bình",
+        "vũ lượng mưa",
+        "độ ẩm không khí",
+        "ẩm độ đất",
+        "lượng nước tưới",
+        "nhu cầu ánh sáng",
+        "số giờ nắng",
+        "bức xạ quang kỳ",
+        "cây ngày ngắn ngày dài",
+        "luong mua do am",
+        "rainfall humidity sunlight"
       ]
     },
     {
       "family_id": "dat_ph_do_man",
-      "pattern": "\\b(?:ph|độ mặn|ngưỡng muối|độ chua|độ phì|chất đất|loại đất|độ cao địa hình|mực nước|ngập)\\b",
       "prototypes_vi": [
-        "độ ph đất thích hợp",
-        "ngưỡng độ mặn chịu phèn chua"
+        "độ ph đất",
+        "độ pH thích hợp",
+        "độ mặn",
+        "ngưỡng muối",
+        "độ chua đất",
+        "độ phì nhiêu đất",
+        "chất đất loại đất",
+        "mực nước ngập",
+        "do ph do man",
+        "soil pH salinity"
       ]
     },
     {
       "family_id": "khang_sau_benh_stress",
-      "pattern": "\\b(?:phản ứng với|kháng|chống chịu|nhiễm|chịu hạn|chịu mặn|chịu lạnh|chịu úng|chịu phèn|chịu nóng|đổ ngã|ngã đổ|chống đổ|rụng hạt|rụng quả|nứt quả|sức sống|ngưỡng gây hại)\\b",
       "prototypes_vi": [
-        "mức độ kháng chống chịu sâu bệnh",
-        "chịu hạn mặn lạnh úng đổ ngã"
+        "kháng sâu bệnh",
+        "chống chịu bệnh hại",
+        "mức độ nhiễm bệnh",
+        "chịu hạn",
+        "chịu mặn",
+        "chịu lạnh",
+        "chịu úng",
+        "chịu phèn",
+        "chịu nóng",
+        "chống đổ ngã",
+        "rụng hạt rụng quả",
+        "nứt quả",
+        "sức sống cây",
+        "ngưỡng gây hại",
+        "phản ứng với sâu bệnh",
+        "khang benh chong chiu",
+        "pest resistance stress tolerance"
       ]
     },
     {
       "family_id": "kha_nang_sinh_san_ra_hoa",
-      "pattern": "\\b(?:ra hoa|trổ|nảy mầm|đẻ nhánh|số bông|số quả|số hạt|số củ|số trái|số nhánh|số cành|số lá|số múi|số nải|số chồi|số dảnh|số buồng|số trứng|số mầm|tỷ lệ đậu|đậu quả|thụ phấn|năng lực tái sinh)\\b",
       "prototypes_vi": [
-        "số bông quả hạt củ trên cây",
-        "khả năng ra hoa đậu quả nảy mầm đẻ nhánh"
+        "khả năng ra hoa",
+        "trổ bông",
+        "nảy mầm",
+        "đẻ nhánh",
+        "số bông trên bụi",
+        "số quả trên cây",
+        "số hạt trên bông",
+        "số củ trên cây",
+        "số nhánh cành lá",
+        "số múi nải buồng chồi dảnh",
+        "tỷ lệ đậu quả",
+        "thụ phấn",
+        "năng lực tái sinh",
+        "flowering fruiting tillering"
       ]
     },
     {
       "family_id": "mau_sac",
-      "pattern": "\\b(?:màu sắc|màu|sắc tố)\\b",
       "prototypes_vi": [
-        "màu sắc vỏ thịt hoa lá hạt",
-        "sắc tố đặc trưng"
+        "màu sắc vỏ",
+        "màu sắc thịt quả",
+        "màu hoa lá hạt",
+        "sắc tố đặc trưng",
+        "mau sac",
+        "color pigment"
       ]
     },
     {
       "family_id": "pham_chat_cam_quan",
-      "pattern": "\\b(?:phẩm chất|chất lượng|độ bền gel|mùi thơm|hương|vị|độ dẻo|độ mềm|độ cứng|độ trở hồ|nhiệt độ hóa hồ|hóa hồ|độ bở|cơm|ăn ngon|ngon)\\b",
       "prototypes_vi": [
-        "hương vị khi ăn chín cơm ngon dẻo thơm",
-        "chất lượng cảm quan độ bền gel độ bở độ ngọt"
+        "phẩm chất cảm quan",
+        "chất lượng cơm gạo",
+        "hương vị khi ăn chín",
+        "mùi thơm",
+        "độ bền gel",
+        "độ trở hồ",
+        "nhiệt độ hóa hồ",
+        "độ dẻo mềm",
+        "độ bở",
+        "ăn ngon ngọt",
+        "độ cứng cơm",
+        "huong vi com ngon deo thom",
+        "eating quality aroma texture"
       ]
     },
     {
       "family_id": "hinh_dang_cau_truc",
-      "pattern": "\\b(?:hình dạng|dạng|kiểu|đặc điểm|cấu trúc|vỏ|thịt|múi|rễ|thân|lá|hoa|quả|hạt|củ|bông|râu|gai|lông|bẹ|số gióng|gióng|số giai đoạn phát dục)\\b",
       "prototypes_vi": [
-        "hình dạng cấu trúc vỏ thịt lá thân rễ hoa quả",
-        "đặc điểm hình thái bên ngoài"
-      ]
-    },
-    {
-      "family_id": "phan_bo_thich_nghi",
-      "pattern": "\\b(?:vùng trồng|thích nghi|phân bố|nguồn gốc|sinh thái|mùa vụ|vụ|vĩ độ)\\b",
-      "prototypes_vi": [
-        "vùng trồng thích nghi sinh thái",
-        "độ cao địa hình phân bố"
+        "hình dạng lá quả củ",
+        "cấu trúc vỏ thịt múi",
+        "đặc điểm hình thái",
+        "kiểu dáng thân rễ hoa",
+        "râu gai lông bẹ",
+        "số gióng thân",
+        "hinh dang cau truc",
+        "morphology shape structure"
       ]
     }
   ],

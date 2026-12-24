@@ -330,13 +330,25 @@ def export_graphrag_index(
     if bundle.communities:
         enrich_communities_v54(bundle, embedding_dim=embedding_dim)
     page_titles = {int(p["page_id"]): p["title"] for p in bundle.pages}
+    page_types = {int(p["page_id"]): str(p.get("page_type") or "") for p in bundle.pages}
+    _excluded_page_types = {"main_page", "list", "variety_list"}
 
     # 1) TextUnits (loại bỏ vector nặng khỏi JSONL vì đã nén trong embeddings.npz)
+    # V7 fail-closed: loại main_page / list / variety_list / quarantined / reference / excluded units
     unit_rows: list[dict[str, Any]] = []
     unit_vecs: list[list[float]] = []
     unit_ids: list[str] = []
     actual_dim = embedding_dim
     for u in bundle.text_units:
+        pid = int(u["page_id"])
+        ptype = str(u.get("page_type") or page_types.get(pid, "")).strip().lower()
+        ptitle = page_titles.get(pid, "")
+        ptitle_norm = norm_vi_key(ptitle)
+        is_ref = bool(u.get("is_reference_section", False) or u.get("chunk_kind") == "reference_section")
+        is_q = bool(u.get("source_quarantined", False))
+        is_excl = bool(u.get("exclude_from_retrieval", False))
+        if ptype in _excluded_page_types or ptitle_norm in {"main page", "trang chinh"} or is_ref or is_q or is_excl:
+            continue
         vec = u.get("embedding") or []
         if vec:
             actual_dim = len(vec)
@@ -344,13 +356,16 @@ def export_graphrag_index(
         unit_ids.append(u["unit_id"])
         unit_rows.append({
             "unit_id": u["unit_id"],
-            "page_id": int(u["page_id"]),
-            "page_title": page_titles.get(int(u["page_id"]), ""),
+            "page_id": pid,
+            "page_title": ptitle,
+            "page_type": ptype,
             "order_index": int(u["order_index"]),
             "chunk_kind": u["chunk_kind"],
             "heading_path": u["heading_path"],
             "clean_text": u["clean_text"],
-            "source_quarantined": bool(u.get("source_quarantined", False)),
+            "source_quarantined": is_q,
+            "is_reference_section": is_ref,
+            "exclude_from_retrieval": is_excl,
         })
 
     # 2) Entities (Layer 1 + Layer 2)
@@ -841,15 +856,38 @@ def score_and_filter_facts(
     wanted_phases = _detect_phase_intents(query)
     focus_keys = set(focus_subj_keys or set())
     if scope_to_focus and focus_keys:
-        focused_facts = [f for f in safe_facts if str(f.get("subject_key") or "") in focus_keys]
-        if focused_facts:
-            safe_facts = focused_facts
+        # V7 fail-closed: TUYỆT ĐỐI không fallback sang facts ngoại lai khi focused entity có 0 facts;
+        # giữ các bộ phận cây (BoPhanCay, vd "Quả bưởi") gắn với đúng cây đích.
+        focused_surfs = {
+            norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or ""))
+            for e in top_entities
+            if str(e.get("entity_key") or "") in focus_keys and str(e.get("ten") or e.get("ten_chinh") or "").strip()
+        }
+        focused_facts = [
+            f for f in safe_facts
+            if str(f.get("subject_key") or "") in focus_keys
+            or (
+                str(f.get("subject_key") or "").startswith("bophancay:")
+                and any(
+                    re.search(rf"(?<!\w){re.escape(fs)}(?!\w)", norm_vi_key(str(f.get("subject_name") or "")))
+                    for fs in focused_surfs
+                    if len(fs) >= 2
+                )
+            )
+        ]
+        if not focused_facts:
+            return []
+        for f in focused_facts:
+            sk_bp = str(f.get("subject_key") or "")
+            if sk_bp.startswith("bophancay:"):
+                focus_keys.add(sk_bp)
+        safe_facts = focused_facts
 
     exact_subj_keys = {
         str(e.get("entity_key") or "")
         for e in top_entities
         if e.get("exact_match")
-        and (e.get("label") or (e.get("nhan") or [""])[0]) in {"CayTrong", "GiongCay", "PhanNhomGiong"}
+        and (e.get("label") or (e.get("nhan") or [""])[0]) in {"CayTrong", "GiongCay", "PhanNhomGiong", "BoPhanCay"}
         and e.get("entity_key")
     }
     has_exact_variety = any(k.startswith(("variety:", "giongcay:")) for k in exact_subj_keys)
@@ -1092,7 +1130,7 @@ def score_and_sort_relationships(
         str(e.get("entity_key") or "")
         for e in top_entities
         if e.get("exact_match")
-        and (e.get("label") or (e.get("nhan") or [""])[0]) in {"CayTrong", "GiongCay", "PhanNhomGiong"}
+        and (e.get("label") or (e.get("nhan") or [""])[0]) in {"CayTrong", "GiongCay", "PhanNhomGiong", "BoPhanCay"}
         and e.get("entity_key")
     }
     anchor_all_keys: set[str] = set()
@@ -1225,15 +1263,41 @@ class LocalGraphRAGIndex:
         if not manifest_path.exists():
             raise FileNotFoundError(f"Chưa có GraphRAG Index tại {index_dir}. Hãy chạy `wikicrop-kg index` trước.")
         self.manifest: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
-        self.text_units = _read_jsonl(index_dir / "text_units.jsonl")
+        raw_text_units = _read_jsonl(index_dir / "text_units.jsonl")
         self.entities = _read_jsonl(index_dir / "entities.jsonl")
         self.facts = _read_jsonl(index_dir / "facts.jsonl")
         self.relationships = _read_jsonl(index_dir / "relationships.jsonl")
         self.communities = _read_jsonl(index_dir / "communities.jsonl")
 
         npz = np.load(index_dir / "embeddings.npz", allow_pickle=False)
-        self.unit_embeddings = _normalize_matrix(npz["unit_embeddings"].astype(np.float32))
+        raw_unit_embs = _normalize_matrix(npz["unit_embeddings"].astype(np.float32))
         self.community_embeddings = _normalize_matrix(npz["community_embeddings"].astype(np.float32))
+
+        _excluded_ptypes = {"main_page", "list", "variety_list"}
+        keep_unit_idxs: list[int] = []
+        filtered_units: list[dict[str, Any]] = []
+        for idx_u, u in enumerate(raw_text_units):
+            u_pt = str(u.get("page_type") or "").strip().lower()
+            u_tn = norm_vi_key(str(u.get("page_title") or ""))
+            is_bad = (
+                u_pt in _excluded_ptypes
+                or u_tn in {"main page", "trang chinh"}
+                or bool(u.get("source_quarantined"))
+                or bool(u.get("is_reference_section"))
+                or str(u.get("chunk_kind") or "") == "reference_section"
+                or bool(u.get("exclude_from_retrieval"))
+            )
+            if is_bad:
+                continue
+            keep_unit_idxs.append(idx_u)
+            filtered_units.append(u)
+        self.text_units = filtered_units
+        if len(keep_unit_idxs) == len(raw_text_units) or raw_unit_embs.shape[0] != len(raw_text_units):
+            self.unit_embeddings = raw_unit_embs
+        elif keep_unit_idxs:
+            self.unit_embeddings = raw_unit_embs[keep_unit_idxs]
+        else:
+            self.unit_embeddings = np.zeros((0, raw_unit_embs.shape[1] if raw_unit_embs.ndim == 2 else 0), dtype=np.float32)
 
         self.facts_by_subject: dict[str, list[dict[str, Any]]] = {}
         self.facts_by_concept: dict[str, list[dict[str, Any]]] = {}
@@ -1877,16 +1941,23 @@ class LocalGraphRAGIndex:
         reranked_units: list[tuple[float, float, float, dict[str, Any]]] = []
         for idx in candidate_unit_idxs:
             u = self.text_units[idx]
+            u_pt = str(u.get("page_type") or "").strip().lower()
+            if (
+                u_pt in {"main_page", "list", "variety_list"}
+                or self._unit_title_norms[idx] in {"main page", "trang chinh"}
+                or bool(u.get("source_quarantined"))
+                or bool(u.get("is_reference_section"))
+                or bool(u.get("exclude_from_retrieval"))
+            ):
+                continue
             cos_sc = float(all_cos[idx])
             u_toks = self._unit_tokens[idx]
             lex = len(q_tok_set & u_toks) / max(1, len(q_tok_set)) if q_tok_set else 0.0
             is_title_match = self._unit_title_norms[idx] in matched_titles_norm
             is_focus_title = self._unit_title_norms[idx] in focus_titles_norm or u.get("unit_id") in extra_drug_unit_ids
-            if is_transformers and not is_focus_title and cos_sc < 0.78 and not (cos_sc >= 0.72 and lex > 0):
+            if is_transformers and not is_focus_title and cos_sc < 0.80 and not (cos_sc >= 0.78 and lex > 0):
                 continue
             title_boost = 0.45 if is_title_match else (0.35 if is_focus_title else 0.0)
-            if self._unit_title_norms[idx] == "main page":
-                title_boost -= 0.20
             heading_boost = 0.0
             if intent_kws:
                 u_plain_head = _plain_vi_tokens(u.get("heading_path", ""))
@@ -2013,7 +2084,7 @@ class LocalGraphRAGIndex:
             ])
             c_toks = set(_content_tokens(hay))
             lex = len(q_toks & c_toks) / max(1, len(q_toks)) if q_toks else 0.0
-            if is_transformers and cos_sc < 0.78 and not (cos_sc >= 0.72 and lex > 0):
+            if is_transformers and cos_sc < 0.80 and not (cos_sc >= 0.78 and lex > 0):
                 continue
             total = round(cos_sc + 0.3 * lex, 4)
             if total <= 0.05:

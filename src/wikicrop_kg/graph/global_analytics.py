@@ -12,6 +12,10 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from wikicrop_kg.core.json_utils import norm_vi_key
+from wikicrop_kg.graph.semantic_router import (
+    classify_query_intents_semantic,
+    detect_query_aspects_semantic,
+)
 from wikicrop_kg.verify.pesticide_safety_gate import (
     detect_banned_bvtv_materials,
     format_banned_bvtv_warning,
@@ -229,12 +233,32 @@ def classify_global_analytical_intent(query: str) -> GlobalAnalyticalIntent:
     is_subj_sup = bool(_SUBJECTIVE_SUPERLATIVE_RE.search(qn))
     specific_hint = _has_specific_quoted_or_named_crop(raw)
 
+    # Kết hợp tín hiệu ngữ nghĩa từ semantic_router (v7) chỉ khi không có câu hỏi cụ thể 1 cây
+    # và không ghi đè trục xếp hạng tường minh (tránh sparse fallback bắt nhầm câu broad).
+    sem_intents = classify_query_intents_semantic(raw) if not specific_hint else set()
+    sem_aspects = {a for a, _sc in detect_query_aspects_semantic(raw)} if not specific_hint else set()
+    has_explicit_tax = bool(_TAXONOMY_RANK_RE.search(qn))
+    has_explicit_mat = bool(_MATERIAL_RANK_RE.search(qn))
+    has_explicit_author = bool(_AUTHOR_RANK_RE.search(qn))
+    has_explicit_pest = bool(_PEST_DISEASE_GLOBAL_RE.search(qn))
+
     # 1) Nếu hỏi rõ ràng về các nhóm cây trồng / cấu trúc tổng quan WikiCrop -> crop_groups_overview
-    if _CROP_GROUP_OVERVIEW_RE.search(qn) and not _PEST_DISEASE_GLOBAL_RE.search(qn) and not _MATERIAL_RANK_RE.search(qn) and not _TAXONOMY_RANK_RE.search(qn) and not specific_hint:
+    if (
+        _CROP_GROUP_OVERVIEW_RE.search(qn)
+        and not has_explicit_pest
+        and not has_explicit_mat
+        and not has_explicit_tax
+        and not specific_hint
+    ):
         return GlobalAnalyticalIntent(kind="crop_groups_overview")
 
     # 2) Xếp hạng bệnh / sâu hại trên toàn kho
-    if _PEST_DISEASE_GLOBAL_RE.search(qn) and (_GLOBAL_RANK_OR_LIST_RE.search(qn) or is_subj_sup) and not specific_hint:
+    has_pest_signal = has_explicit_pest or (
+        not (has_explicit_tax or has_explicit_mat or has_explicit_author)
+        and "pest_damage" in sem_intents
+        and "broad_overview" in sem_intents
+    )
+    if has_pest_signal and (_GLOBAL_RANK_OR_LIST_RE.search(qn) or is_subj_sup) and not specific_hint:
         if _BOTH_PEST_AND_DISEASE_RE.search(qn):
             sub_f = "all"
         elif _DISEASE_ONLY_RE.search(qn) and not _PEST_ONLY_RE.search(qn):
@@ -259,8 +283,13 @@ def classify_global_analytical_intent(query: str) -> GlobalAnalyticalIntent:
             qn,
         )
     )
+    has_material_signal = has_explicit_mat or (
+        not (has_explicit_tax or has_explicit_author or has_explicit_pest)
+        and "pesticide_treatment" in sem_intents
+        and "broad_overview" in sem_intents
+    )
     if (
-        _MATERIAL_RANK_RE.search(qn)
+        has_material_signal
         and (_GLOBAL_RANK_OR_LIST_RE.search(qn) or is_subj_sup)
         and not specific_hint
         and not _asks_product_composition
@@ -271,7 +300,16 @@ def classify_global_analytical_intent(query: str) -> GlobalAnalyticalIntent:
         )
 
     # 4) Họ / bộ / chi có nhiều cây trồng/giống nhất
-    if _TAXONOMY_RANK_RE.search(qn) and (_GLOBAL_RANK_OR_LIST_RE.search(qn) or "những họ" in qn or "các họ" in qn or "những bộ" in qn or "các bộ" in qn):
+    has_tax_signal = has_explicit_tax or (
+        not (specific_hint or has_explicit_mat or has_explicit_author or has_explicit_pest)
+        and "taxonomy" in sem_aspects
+        and "broad_overview" in sem_intents
+    )
+    if (
+        has_tax_signal
+        and not specific_hint
+        and (_GLOBAL_RANK_OR_LIST_RE.search(qn) or "những họ" in qn or "các họ" in qn or "những bộ" in qn or "các bộ" in qn)
+    ):
         rank_filter = "ho"
         if "chi nào" in qn or "các chi" in qn or "những chi" in qn:
             rank_filter = "chi"
@@ -282,11 +320,16 @@ def classify_global_analytical_intent(query: str) -> GlobalAnalyticalIntent:
         return GlobalAnalyticalIntent(kind="taxonomy_ranking", sub_filter=rank_filter)
 
     # 4b) Cây trồng nào có nhiều giống nhất toàn kho
-    if _CROP_VARIETY_RANK_RE.search(qn) and not specific_hint and not _TAXONOMY_RANK_RE.search(qn) and not _AUTHOR_RANK_RE.search(qn):
+    if _CROP_VARIETY_RANK_RE.search(qn) and not specific_hint and not has_explicit_tax and not has_explicit_author:
         return GlobalAnalyticalIntent(kind="crop_variety_ranking")
 
     # 5) Tác giả / đơn vị chọn tạo hoặc vùng/địa danh có nhiều giống nhất
-    if _AUTHOR_RANK_RE.search(qn) and _GLOBAL_RANK_OR_LIST_RE.search(qn):
+    has_author_signal = has_explicit_author or (
+        not (specific_hint or has_explicit_tax or has_explicit_mat or has_explicit_pest)
+        and "origin_author" in sem_aspects
+        and "broad_overview" in sem_intents
+    )
+    if has_author_signal and _GLOBAL_RANK_OR_LIST_RE.search(qn):
         return GlobalAnalyticalIntent(kind="author_origin_ranking", sub_filter="author")
     if _LOCATION_RANK_RE.search(qn) and _GLOBAL_RANK_OR_LIST_RE.search(qn):
         return GlobalAnalyticalIntent(kind="author_origin_ranking", sub_filter="location")
@@ -378,6 +421,7 @@ def _build_pest_disease_response(
     *,
     intent: GlobalAnalyticalIntent,
     limit: int,
+    page_count: int | None = None,
 ) -> dict[str, Any]:
     """Tạo câu trả lời trung thực nhận thức (Pareto Skyline + Rank-Certificate) cho xếp hạng bệnh/sâu."""
     sub_f = intent.sub_filter
@@ -501,8 +545,11 @@ def _build_pest_disease_response(
     if sev_lines:
         paras.append("Dẫn chứng mô tả mức độ gây hại trong tài liệu gốc: " + " | ".join(sev_lines[:2]))
 
+    corpus_scope_label = (
+        f"{page_count} trang WikiCrop" if (page_count is not None and page_count > 0) else "kho tài liệu WikiCrop"
+    )
     paras.append(
-        "Lưu ý phương pháp luận (giả định thế giới mở): số liệu phản ánh mức độ ghi nhận trong 422 trang WikiCrop (các cây kinh tế lớn như Lúa, Dừa, Ngô có mật độ tài liệu cao hơn). "
+        f"Lưu ý phương pháp luận (giả định thế giới mở): số liệu phản ánh mức độ ghi nhận trong {corpus_scope_label} (các cây kinh tế lớn như Lúa, Dừa, Ngô có mật độ tài liệu cao hơn). "
         "Số hướng dẫn đặc trị cao không đồng nghĩa độc lực sinh học cao hơn, và việc chưa ghi nhận hướng dẫn trị bệnh (0) không có nghĩa là bệnh ít nguy hiểm."
     )
 
@@ -860,7 +907,14 @@ def execute_global_analytics_local(
                 "evidence_quotes": rec["evidence_quotes"],
                 "severity_quotes": sev_hits,
             })
-        return _build_pest_disease_response(candidates, intent=intent, limit=limit)
+        page_ids_local = {
+            str(u.get("page_id"))
+            for u in (getattr(index, "text_units", []) or [])
+            if not u.get("source_quarantined") and u.get("page_id") is not None
+        }
+        meta_pages = getattr(index, "page_count", None)
+        dyn_page_count = int(meta_pages) if isinstance(meta_pages, int) and meta_pages > 0 else (len(page_ids_local) or None)
+        return _build_pest_disease_response(candidates, intent=intent, limit=limit, page_count=dyn_page_count)
 
     if intent.kind == "material_ranking":
         by_mat: dict[str, dict[str, Any]] = {}
@@ -1319,7 +1373,16 @@ def execute_global_analytics_neo4j(
                         "evidence_quotes": ev_q,
                         "severity_quotes": sev_hits,
                     })
-                return _build_pest_disease_response(candidates, intent=intent, limit=limit)
+                dyn_page_count_neo: int | None = None
+                try:
+                    pc_rec = sess.run(
+                        "MATCH (doc:TaiLieuNguon) WHERE coalesce(doc.source_quarantined, false) = false RETURN count(doc) AS cnt"
+                    ).single()
+                    if pc_rec and pc_rec.get("cnt") is not None and int(pc_rec["cnt"]) > 0:
+                        dyn_page_count_neo = int(pc_rec["cnt"])
+                except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                    dyn_page_count_neo = None
+                return _build_pest_disease_response(candidates, intent=intent, limit=limit, page_count=dyn_page_count_neo)
 
             if intent.kind == "material_ranking":
                 rows = sess.run(

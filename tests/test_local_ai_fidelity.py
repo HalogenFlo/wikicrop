@@ -1125,3 +1125,56 @@ def test_v6510_latin_epithet_telex_guard_domain_phrase_repair_and_echo_no_qmark(
 
     res_pol = ShortSummaryPolisher(_EchoTrailSLM()).polish(q_n19, [src_n19])
     assert "vì sao kê ý" not in res_pol.text.lower()
+
+
+def test_v7_parse_keep_ids_empty_fails_closed() -> None:
+    from wikicrop_kg.local_ai.rewriter import parse_keep_ids_json
+
+    assert parse_keep_ids_json('{"keep_ids": []}', {"F1", "F2"}) == []
+    assert parse_keep_ids_json('{"keep_ids": ["F99"]}', {"F1", "F2"}) == []
+    assert parse_keep_ids_json("malformed output", {"F1", "F2"}) is None
+
+    mock = _MockSLMBackend([('{"keep_ids": []}', "ok", 5.0)])
+    rw = LockedFactRewriter(mock)
+    kept, kept_ids, dropped, _lat, status = rw.filter_relevant(
+        "cây vú sữa",
+        ["Lúa ST25 cho năng suất 7 tấn/ha.", "Khoai tây trồng vụ đông."],
+    )
+    assert kept == []
+    assert kept_ids == []
+    assert dropped == 2
+    assert status == "all_rejected_closed"
+
+
+def test_v7_qwen_tie_breaker_schema_and_ood_rejected() -> None:
+    from wikicrop_kg.local_ai.facade import QwenTieBreaker, parse_tie_choice_json
+
+    assert parse_tie_choice_json('{"choice": "BOTH"}') == "BOTH"
+    assert parse_tie_choice_json('<think>x</think>\n{"choice": "B"}') == "B"
+    assert parse_tie_choice_json('{"choice": "OOD"}') is None
+    assert parse_tie_choice_json('{"choice": "OUT_OF_DOMAIN"}') is None
+
+    ood_backend = _MockSLMBackend([('{"choice": "OOD"}', "ok", 4.0)])
+    tb_ood = QwenTieBreaker(ood_backend)
+    assert tb_ood.resolve_tie("lúa ST25 bị đạo ôn", "pest_damage", "pesticide_treatment", 0.72, 0.71) == "BOTH"
+
+    ok_backend = _MockSLMBackend([('{"choice": "BOTH"}', "ok", 4.0)])
+    tb_ok = QwenTieBreaker(ok_backend)
+    assert tb_ok.resolve_tie("lúa ST25 bị đạo ôn", "pest_damage", "pesticide_treatment", 0.72, 0.71) == "BOTH"
+
+
+def test_v7_planner_short_query_length_guard_and_tail_corruption() -> None:
+    from wikicrop_kg.local_ai.planner import restore_kg_entities_from_raw
+
+    assert restore_kg_entities_from_raw(
+        "lá xanh bị đốm nâu",
+        "lá xanh bị đốm nâu",
+        {"buoi da xanh": "Bưởi da xanh"},
+    ) == "lá xanh bị đốm nâu"
+
+    expanded = "cây vú sữa " + "chi tiết kỹ thuật trồng và chăm sóc phân bón sâu bệnh " * 3
+    mock = _MockSLMBackend([(json.dumps({"normalized_query": expanded, "mode": "local", "scope_tier": "narrow", "top_k": 5}, ensure_ascii=False), "ok", 3.0)])
+    route = LocalQueryPlanner(mock).plan("cây vú sữa")
+    assert route.used_slm is False
+    assert route.fallback_reason == "planner_output_too_long"
+    assert route.normalized_query == "cây vú sữa"

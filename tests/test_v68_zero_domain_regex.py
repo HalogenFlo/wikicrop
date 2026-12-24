@@ -7,11 +7,19 @@ import pathlib
 
 import pytest
 
+from wikicrop_kg.core.contracts_v7 import ALLOWED_TIE_CHOICES, DeterministicTieBreaker
+from wikicrop_kg.graph.embeddings import LocalTransformersEmbedder
 from wikicrop_kg.graph.semantic_router import (
     classify_out_of_scope_semantic,
     classify_query_intents_semantic,
+    clear_default_embed_fn,
+    get_default_embed_fn,
+    get_premise_cues,
+    get_router_hint_group,
     is_asking_if_banned_semantic,
     match_clauses_to_query_semantic,
+    register_default_embed_fn,
+    route_query_v7,
 )
 from wikicrop_kg.verify.pesticide_safety_gate import (
     get_banned_brand_mappings,
@@ -240,3 +248,143 @@ class TestZeroDomainRegexStaticGuard:
         src = (pathlib.Path(__file__).resolve().parents[1] / rel_path).read_text(encoding="utf-8")
         for token in forbidden_defs:
             assert token not in src, f"Forbidden hardcoded definition {token!r} still in {rel_path}"
+
+
+class TestV7ZeroWhitelistRouterGuards:
+    def test_semantic_router_config_purged_bucket_a_markers(self) -> None:
+        cfg_path = pathlib.Path(__file__).resolve().parents[1] / "data" / "ontology" / "semantic_router_config.json"
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        assert "intent_markers" not in cfg
+        assert "ood_metadata" not in cfg
+        assert "query_hint_groups" not in cfg
+        premise_cues = cfg.get("premise_cues") or {}
+        assert "assert_markers" not in premise_cues
+        assert "open_tax_question_markers" not in premise_cues
+        assert isinstance(premise_cues.get("rank_map"), dict) and "họ" in premise_cues["rank_map"]
+        # v7 calibration fields present
+        cal = cfg.get("calibration") or {}
+        for k in ("tau_lo", "tau_hi", "temperature_T", "gray_margin", "entropy_gray_hi"):
+            assert k in cal
+        # Backward compat stubs do not crash
+        assert get_router_hint_group("taxonomy_only") == ()
+        assert "rank_map" in get_premise_cues()
+
+    def test_trait_families_and_unit_registry_purged_bucket_a(self) -> None:
+        ont_dir = pathlib.Path(__file__).resolve().parents[1] / "data" / "ontology"
+        tf = json.loads((ont_dir / "trait_families.json").read_text(encoding="utf-8"))
+        assert all("pattern" not in f for f in (tf.get("families") or []))
+        assert all(f.get("prototypes_vi") for f in (tf.get("families") or []))
+
+        ur = json.loads((ont_dir / "unit_registry.json").read_text(encoding="utf-8"))
+        for ctx_name, entry in (ur.get("attribute_contexts") or {}).items():
+            assert "terms" not in entry, f"Bucket A 'terms' still present in unit_registry.attribute_contexts.{ctx_name}"
+            assert entry.get("prototypes_vi"), f"Missing prototypes_vi for {ctx_name}"
+        # QUDT Bucket B tables remain intact
+        for k in ("simple_unit_map", "unit_conversions", "si_unit_canonical", "physics_bounds", "ortho_replacements"):
+            assert ur.get(k), f"Bucket B QUDT table {k} missing"
+
+    def test_bvtv_circular_75_2025_and_fuzzy_policy_intact(self) -> None:
+        ont_dir = pathlib.Path(__file__).resolve().parents[1] / "data" / "ontology"
+        reg = json.loads((ont_dir / "bvtv_regulatory_registry.json").read_text(encoding="utf-8"))
+        banned = reg.get("banned_or_withdrawn") or []
+        assert len(banned) >= 23
+        assert reg.get("default_circular") == "75/2025/TT-BNNMT"
+        assert isinstance(reg.get("fuzzy_typo_policy"), dict) and reg["fuzzy_typo_policy"].get("min_ratio")
+
+    def test_source_guards_for_v7_files(self) -> None:
+        root = pathlib.Path(__file__).resolve().parents[1]
+        sr_src = (root / "src" / "wikicrop_kg" / "graph" / "semantic_router.py").read_text(encoding="utf-8")
+        assert 'cfg.get("intent_markers")' not in sr_src
+        assert 'cfg.get("ood_metadata")' not in sr_src
+        assert 'cfg.get("query_hint_groups")' not in sr_src
+        assert "query: {" not in sr_src, "semantic_router must never double-prefix 'query: '"
+
+        tf_src = (root / "src" / "wikicrop_kg" / "canonicalize" / "trait_families.py").read_text(encoding="utf-8")
+        assert "re.compile" not in tf_src
+        assert "re.search" not in tf_src
+
+        ga_src = (root / "src" / "wikicrop_kg" / "graph" / "global_analytics.py").read_text(encoding="utf-8")
+        assert "422 trang WikiCrop" not in ga_src
+
+    def test_singleton_embed_fn_and_no_double_prefix(self) -> None:
+        seen_inputs: list[str] = []
+
+        class _DummyTorch:
+            pass
+
+        class _FakeEmbedder(LocalTransformersEmbedder):
+            def __init__(self) -> None:
+                self.model_name = "intfloat/multilingual-e5-small"
+                self.is_e5 = True
+                self.dim = 4
+                self._torch = _DummyTorch()
+
+            def _encode(self, texts: list[str], *, batch_size: int = 64) -> list[list[float]]:
+                del batch_size
+                seen_inputs.extend(texts)
+                return [[1.0, 0.0, 0.0, 0.0] for _ in texts]
+
+        emb = _FakeEmbedder()
+        emb.embed_query("lúa ST25 bị đạo ôn")
+        emb.embed_query("query: lúa ST25 bị đạo ôn")
+        emb.embed_passages(["năng suất cao", "passage: năng suất cao"])
+        assert seen_inputs == [
+            "query: lúa ST25 bị đạo ôn",
+            "query: lúa ST25 bị đạo ôn",
+            "passage: năng suất cao",
+            "passage: năng suất cao",
+        ]
+
+        def _dummy_fn(_text: str) -> list[float]:
+            return [1.0, 0.0, 0.0, 0.0]
+
+        try:
+            register_default_embed_fn(_dummy_fn)
+            assert get_default_embed_fn() is _dummy_fn
+        finally:
+            clear_default_embed_fn()
+        assert get_default_embed_fn() is None
+
+    def test_route_query_v7_complementary_both_and_no_ood_veto(self) -> None:
+        # Synthetic embedder mapped from actual config prototypes so `pest_damage` and
+        # `pesticide_treatment` are strictly the top-2 intents inside the gray zone.
+        cfg_path = pathlib.Path(__file__).resolve().parents[1] / "data" / "ontology" / "semantic_router_config.json"
+        intents_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))["query_intents"]
+        pest_protos = {str(p).strip() for p in intents_cfg["pest_damage"]}
+        treat_protos = {str(p).strip() for p in intents_cfg["pesticide_treatment"]}
+
+        def _gray_zone_embed(text: str) -> list[float]:
+            if text == "lúa ST25 bị đạo ôn":
+                return [0.7071, 0.7071, 0.0, 0.0]
+            if text in pest_protos:
+                return [0.835, 0.55, 0.0, 0.0]
+            if text in treat_protos:
+                return [0.55, 0.835, 0.0, 0.0]
+            return [0.0, 0.0, 1.0, 0.0]
+
+        dec = route_query_v7(
+            "lúa ST25 bị đạo ôn",
+            embed_fn=_gray_zone_embed,
+            tie_breaker=DeterministicTieBreaker(),
+        )
+        assert dec.used_dense is True
+        assert dec.tie_choice == "BOTH"
+        assert "pest_damage" in dec.all_intents
+        assert "pesticide_treatment" in dec.all_intents
+
+        class _RogueOODTieBreaker:
+            def resolve_tie(self, *_args: object, **_kwargs: object) -> str:
+                return "OOD"
+
+        dec_safe = route_query_v7(
+            "lúa ST25 bị đạo ôn",
+            embed_fn=_gray_zone_embed,
+            tie_breaker=_RogueOODTieBreaker(),  # type: ignore[arg-type]
+        )
+        assert dec_safe.tie_choice in ALLOWED_TIE_CHOICES
+        assert dec_safe.tie_choice == "U"
+        assert "OOD" not in dec_safe.all_intents
+        assert "out_of_domain" not in dec_safe.all_intents
+        assert "pest_damage" in dec_safe.all_intents
+        assert "pesticide_treatment" in dec_safe.all_intents
+

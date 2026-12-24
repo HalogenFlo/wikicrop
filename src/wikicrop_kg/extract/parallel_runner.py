@@ -87,6 +87,41 @@ def _build_payload_v60(block: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_EXCLUDED_PAGE_TYPES = frozenset({"main_page", "redirect", "junk"})
+_PASSING_MENTION_PAGE_TYPES = frozenset({"variety_list", "non_crop_guide"})
+
+
+def _filter_passing_mention_crop_stubs(
+    result: BlockExtractionV60,
+    page_type: str,
+) -> tuple[BlockExtractionV60, list[str]]:
+    """Avoid minting ungrounded CayTrong stub entities from variety_list / non_crop_guide passing mentions."""
+    if page_type not in _PASSING_MENTION_PAGE_TYPES or not result.entities:
+        return result, []
+    referenced_ids: set[str] = set()
+    for obs in result.trait_observations:
+        referenced_ids.add(obs.subject_local_id)
+    for pg in result.pesticide_guidances:
+        referenced_ids.add(pg.subject_local_id)
+    for step in result.cultivation_steps:
+        referenced_ids.add(step.subject_local_id)
+    for rel in result.direct_relations:
+        referenced_ids.add(rel.source_local_id)
+        referenced_ids.add(rel.target_local_id)
+
+    kept_entities = []
+    dropped_names: list[str] = []
+    for ent in result.entities:
+        if ent.sub_label == "CayTrong" and ent.local_id not in referenced_ids:
+            dropped_names.append(ent.ten)
+            continue
+        kept_entities.append(ent)
+    if not dropped_names:
+        return result, []
+    filtered = result.model_copy(update={"entities": kept_entities})
+    return filtered, dropped_names
+
+
 def _configure_wal_busy_timeout(store: CheckpointStore) -> None:
     lock = getattr(store, "_lock", None)
     conn = getattr(store, "_conn", None)
@@ -330,8 +365,14 @@ class BlockExtractorV60:
         flags = ctx.get("flags") or ()
         if "source_copy_paste_mismatch" in flags:
             return "Skipped source_copy_paste_mismatch"
-        if ctx.get("page_type") in {"main_page", "redirect", "junk"}:
+        if ctx.get("page_type") in _EXCLUDED_PAGE_TYPES:
             return "Skipped non-domain page_type"
+        chunks = block.get("chunks") or []
+        if chunks and all(
+            bool(c.get("is_reference_section") or c.get("chunk_kind") == "reference_section")
+            for c in chunks
+        ):
+            return "Skipped reference-only block"
         return None
 
     def extract_block(
@@ -343,6 +384,24 @@ class BlockExtractorV60:
         payload = _build_payload_v60(block)
         payload_str = json.dumps(payload, ensure_ascii=False)
         ih = content_hash(payload)
+
+        ctx = block.get("context_card") or {}
+        page_type = str(ctx.get("page_type") or block.get("page_type") or "")
+        entity_scope = str(ctx.get("entity_scope") or block.get("entity_scope") or "")
+        chunks = block.get("chunks") or []
+        is_ref_block = bool(
+            chunks
+            and all(
+                bool(c.get("is_reference_section") or c.get("chunk_kind") == "reference_section")
+                for c in chunks
+            )
+        )
+        exclude_from_retrieval = bool(
+            block.get("exclude_from_retrieval")
+            or ctx.get("exclude_from_retrieval")
+            or page_type in _EXCLUDED_PAGE_TYPES
+            or is_ref_block
+        )
 
         if resume and self.checkpoint_store is not None:
             cached = self.checkpoint_store.get_succeeded(
@@ -365,6 +424,10 @@ class BlockExtractorV60:
             "calls": [],
             "validation_errors": [],
             "cache_hit": False,
+            "page_type": page_type,
+            "entity_scope": entity_scope,
+            "is_reference_section": is_ref_block,
+            "exclude_from_retrieval": exclude_from_retrieval,
         }
 
         skip_note = self._is_deterministic_skip(block)
@@ -505,6 +568,10 @@ class BlockExtractorV60:
             model_used=actual_model,
             t0=t0,
         )
+
+        result, filtered_stubs = _filter_passing_mention_crop_stubs(result, page_type)
+        if filtered_stubs:
+            trace["filtered_stub_entities"] = filtered_stubs
 
         if trace["calls"]:
             actual_model = str(trace["calls"][-1]["model"])

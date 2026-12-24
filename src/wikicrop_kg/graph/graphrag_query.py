@@ -13,6 +13,10 @@ import numpy as np
 from pydantic import BaseModel, Field
 
 from wikicrop_kg.config import settings
+from wikicrop_kg.core.contracts_v7 import (
+    ResponseStatus,
+    is_complementary_intent_pair,
+)
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.extract.agy_transport import AgyTransport, ExtractorPort
 from wikicrop_kg.graph.embeddings import build_query_embedder
@@ -161,6 +165,7 @@ class GraphRAGAnswer(BaseModel):
     communities_used: list[str] = Field(default_factory=list)
     entities_used: list[str] = Field(default_factory=list)
     refused: bool = False
+    response_status: str = ""
 
 
 def _has_specific_entity_cue(query: str) -> bool:
@@ -188,7 +193,13 @@ def classify_query_mode(
     """Phân loại tự động ý định câu hỏi sang Local, Global hay Hybrid GraphRAG bằng Semantic Router + neo thực thể."""
     sem_mode, _sem_scores = classify_mode_semantic(query, embed_fn=embed_fn)
     intents = classify_query_intents_semantic(query, embed_fn=embed_fn)
-    is_global = sem_mode == "global" or "broad_overview" in intents or "global_multi_page" in intents
+    qn_mode = norm_vi_key(query or "")
+    is_global = (
+        sem_mode == "global"
+        or "broad_overview" in intents
+        or "global_multi_page" in intents
+        or qn_mode.startswith(("tổng quan ", "tong quan ", "tổng hợp ", "tong hop "))
+    )
     is_specific_local = "specific_local" in intents or _has_specific_entity_cue(query)
     is_local = sem_mode == "local" or "local_detail" in intents or is_specific_local
     if is_global and not is_specific_local:
@@ -1716,6 +1727,7 @@ class WikiCropGraphRAG:
         transport: ExtractorPort | None = None,
         model_name: str | None = None,
         premise_verifier: Any = None,
+        min_cosine: float | None = None,
     ) -> None:
         if local_index is None and neo4j_driver is None:
             raise ValueError("Cần cung cấp `local_index` hoặc `neo4j_driver`.")
@@ -1725,6 +1737,8 @@ class WikiCropGraphRAG:
         self.transport: ExtractorPort = transport or AgyTransport()
         self.model_name = model_name or settings.agy_model_pass1
         self.premise_verifier = premise_verifier
+        self.min_cosine = min_cosine
+        self._neo4j_kg_catalog: dict[str, Any] | None = None
 
         if embed_query_fn is not None:
             self.embed_query_fn = embed_query_fn
@@ -1763,6 +1777,70 @@ class WikiCropGraphRAG:
             self.embed_query_fn = fn
             self._backend_name = used
 
+    def _get_neo4j_kg_catalog(self, sess: Any) -> dict[str, Any]:
+        """Nạp & cache danh mục bề mặt cây/giống/taxon từ Neo4j để bật catalog OOD guards."""
+        if isinstance(self._neo4j_kg_catalog, dict):
+            return self._neo4j_kg_catalog
+        crop_surfaces: set[str] = set()
+        variety_surfaces: set[str] = set()
+        taxon_surfaces: set[str] = set()
+        try:
+            rows = sess.run(
+                """
+                MATCH (n)
+                WHERE n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:PhanLoaiSinhHoc
+                RETURN labels(n) AS labels,
+                       coalesce(n.ten, '') AS ten,
+                       coalesce(n.cach_goi, []) + coalesce(n.aliases, []) AS aliases
+                """
+            ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return {}
+        if not rows:
+            return {}
+        for r in rows:
+            lbls = set(r.get("labels") or [])
+            names = [str(r.get("ten") or ""), *(str(a or "") for a in (r.get("aliases") or []))]
+            for nm in names:
+                nn = norm_vi_key(nm)
+                if not nn:
+                    continue
+                if "CayTrong" in lbls:
+                    crop_surfaces.add(nn)
+                elif lbls & {"GiongCay", "PhanNhomGiong"}:
+                    variety_surfaces.add(nn)
+                elif "PhanLoaiSinhHoc" in lbls:
+                    taxon_surfaces.add(nn)
+        catalog = {
+            "known_crop_surfaces": crop_surfaces,
+            "known_variety_surfaces": variety_surfaces,
+            "known_taxon_surfaces": taxon_surfaces,
+        }
+        self._neo4j_kg_catalog = catalog
+        return catalog
+
+    @staticmethod
+    def _resolve_multi_intents(
+        query: str,
+        *,
+        embed_fn: Callable[[str], list[float]] | None = None,
+    ) -> list[str]:
+        """Trả về danh sách intent kích hoạt (bao gồm cặp intent bổ sung nếu có)."""
+        raw_intents = list(classify_query_intents_semantic(query, embed_fn=embed_fn))
+        if len(raw_intents) >= 2:
+            active: list[str] = [raw_intents[0]]
+            for cand in raw_intents[1:]:
+                if cand not in active and is_complementary_intent_pair(raw_intents[0], cand):
+                    active.append(cand)
+            return active
+        return raw_intents
+
+    def _semantic_embed_fn(self) -> Callable[[str], list[float]] | None:
+        """Return live dense E5 embedder for semantic_router; return None for hash/mock backends."""
+        if str(getattr(self, "_backend_name", "") or "").lower().startswith("transformers"):
+            return self.embed_query_fn
+        return None
+
     def retrieve(
         self,
         query: str,
@@ -1771,9 +1849,11 @@ class WikiCropGraphRAG:
         top_k: int = 6,
     ) -> dict[str, Any]:
         """Truy xuất ngữ cảnh Local/Global từ LocalGraphRAGIndex hoặc Neo4j 5."""
+        sem_embed_fn = self._semantic_embed_fn()
         resolved_mode: Literal["local", "global", "hybrid"] = (
-            classify_query_mode(query) if mode == "auto" else mode  # type: ignore[assignment]
+            classify_query_mode(query, embed_fn=sem_embed_fn) if mode == "auto" else mode  # type: ignore[assignment]
         )
+        active_intents = self._resolve_multi_intents(query, embed_fn=sem_embed_fn)
         q_vec = self.embed_query_fn(query)
 
         if self.local_index is not None:
@@ -1974,6 +2054,73 @@ class WikiCropGraphRAG:
                     top_k_rels=None,
                     parent_crops_by_variety=parent_map,
                 )
+
+                # v7 fail-closed: khi câu hỏi khớp CHÍNH XÁC một thực thể cây/giống dạng mention_only / stub_empty
+                # (không có trang riêng, 0 fact) và KHÔNG có thực thể cây/giống exact_match nào ở trạng thái full,
+                # loại bỏ toàn bộ láng giềng/fact/đoạn văn lạc do trùng một phần token (vd "vú sữa" -> "Mận Trắng Sữa").
+                _stub_domain_lbls = {"CayTrong", "GiongCay", "PhanNhomGiong"}
+                _exact_domain_ents = [
+                    e
+                    for e in merged_entities
+                    if bool(e.get("exact_match")) and any(lbl in _stub_domain_lbls for lbl in _entity_labels(e))
+                ]
+                _has_exact_full_domain = any(
+                    str(e.get("coverage_status") or "").strip() == "full"
+                    or bool(e.get("has_dedicated_page", False))
+                    or (isinstance(e.get("fact_count"), int) and int(e["fact_count"]) > 0)
+                    for e in _exact_domain_ents
+                )
+                _exact_stub_ents = [
+                    e
+                    for e in _exact_domain_ents
+                    if str(e.get("coverage_status") or "").strip() in {"mention_only", "stub_empty"}
+                ]
+                if _exact_stub_ents and not _has_exact_full_domain:
+                    _stub_keys = {str(e.get("entity_key") or "") for e in _exact_stub_ents if e.get("entity_key")}
+                    _stub_norms = {
+                        norm_vi_key(str(nm or ""))
+                        for e in _exact_stub_ents
+                        for nm in [e.get("ten"), e.get("ten_chinh"), *(e.get("cach_goi") or [])]
+                        if norm_vi_key(str(nm or ""))
+                    }
+                    merged_entities = list(_exact_stub_ents)
+                    final_facts = [
+                        f for f in final_facts if str(f.get("subject_key") or "") in _stub_keys
+                    ]
+                    final_rels = [
+                        r
+                        for r in final_rels
+                        if not r.get("inferred_page_context")
+                        and not r.get("source_quarantined")
+                        and (
+                            str(r.get("src_key") or "") in _stub_keys
+                            or str(r.get("dst_key") or "") in _stub_keys
+                        )
+                    ]
+                    final_units = [
+                        u
+                        for u in final_units
+                        if norm_vi_key(str(u.get("page_title") or u.get("trang_nguon") or ""))
+                        not in {"main page", "trang chinh", "trang chu"}
+                        and str(u.get("page_type") or "").lower() != "main_page"
+                        and not u.get("source_quarantined")
+                        and not u.get("exclude_from_retrieval")
+                        and not u.get("is_reference_section")
+                        and any(
+                            sn
+                            and re.search(
+                                rf"(?<!\w){re.escape(sn)}(?!\w)",
+                                norm_vi_key(
+                                    f"{u.get('page_title') or u.get('trang_nguon') or ''} "
+                                    f"{u.get('clean_text') or u.get('noi_dung') or ''}"
+                                ),
+                            )
+                            for sn in _stub_norms
+                        )
+                    ]
+                    # Do NOT fall through to global community search when the query matched an exact mention_only/stub_empty entity
+                    resolved_mode = "local"
+
                 local_res = {
                     "entities": merged_entities,
                     "text_units": final_units,
@@ -2101,6 +2248,7 @@ class WikiCropGraphRAG:
                 "source": "local-index",
                 **local_res,
                 "communities": global_res,
+                "intents_used": active_intents,
                 "_kg_catalog": _build_kg_agronomic_catalog(self.local_index),
             }
             if global_analytics_out is not None:
@@ -2386,7 +2534,27 @@ class WikiCropGraphRAG:
                         entities = scoped_ents
                 entities = entities[:top_k]
 
-                text_units = sess.run(QUERY_HYBRID_VECTOR_GRAPHRAG, top_k=top_k, query_vector=q_vec).data()
+                eff_min_cosine = (
+                    float(self.min_cosine)
+                    if self.min_cosine is not None
+                    else (0.80 if str(self._backend_name or "").lower().startswith("transformers") else 0.0)
+                )
+                raw_text_units = sess.run(
+                    QUERY_HYBRID_VECTOR_GRAPHRAG,
+                    top_k=top_k,
+                    query_vector=q_vec,
+                    min_cosine=eff_min_cosine,
+                ).data()
+                text_units = [
+                    tu
+                    for tu in raw_text_units
+                    if not tu.get("source_quarantined")
+                    and norm_vi_key(str(tu.get("trang_nguon") or tu.get("page_title") or "")) not in {"main page", "trang chinh"}
+                    and (
+                        tu.get("score") is None
+                        or float(tu.get("score") or 0.0) >= eff_min_cosine
+                    )
+                ]
                 entity_keys = [e["entity_key"] for e in entities if e.get("entity_key")]
                 entity_names = [e.get("ten_chinh") or e.get("ten") for e in entities if e.get("ten_chinh") or e.get("ten")]
                 use_keys = bool(entity_keys)
@@ -2856,6 +3024,29 @@ class WikiCropGraphRAG:
                         for br in bridge_rows:
                             relationships.append({**br, "_hop_boost": bridge_boost})
 
+            focused_ents_neo = [
+                e
+                for e in entities
+                if e.get("exact_match")
+                and any(
+                    lbl in {"GiongCay", "CayTrong", "PhanNhomGiong", "SauBenh", "HoatChatDuongChat", "SanPhamVatTu"}
+                    for lbl in _entity_labels(e)
+                )
+            ]
+            focus_subj_keys_neo: set[str] = {
+                str(e.get("entity_key") or "")
+                for e in focused_ents_neo
+                if e.get("entity_key")
+            }
+            focus_subj_norms_neo: set[str] = set()
+            for e in focused_ents_neo:
+                for nm in [e.get("ten"), e.get("ten_chinh"), *(e.get("cach_goi") or [])]:
+                    nn = norm_vi_key(str(nm or ""))
+                    if nn:
+                        focus_subj_norms_neo.add(nn)
+            # Chỉ scope mạnh khi có thực thể cây/giống/vật tư/sâu bệnh được neo rõ
+            scope_to_focus_neo = bool(focus_subj_keys_neo)
+
             if text_units:
                 seen_neo_fids = {f.get("fact_id") for f in facts if f.get("fact_id")}
                 for tu in text_units:
@@ -2865,25 +3056,46 @@ class WikiCropGraphRAG:
                         if not isinstance(linked, dict) or linked.get("source_quarantined"):
                             continue
                         lfid = linked.get("fact_id")
-                        if lfid and lfid not in seen_neo_fids:
-                            f_labels = set(linked.get("fact_labels") or [])
-                            if "HuongDanDacTri" in f_labels or str(lfid).startswith("pest:"):
+                        if not lfid or lfid in seen_neo_fids:
+                            continue
+                        f_labels = set(linked.get("fact_labels") or [])
+                        if "HuongDanDacTri" in f_labels or str(lfid).startswith("pest:"):
+                            continue
+                        # V7 fail-closed: kiểm chứng linked["subject"] khớp focused entities TRƯỚC khi nạp vào facts
+                        linked_subj_raw = str(linked.get("subject") or "").strip()
+                        linked_subj_norm = norm_vi_key(linked_subj_raw)
+                        linked_subj_key = str(linked.get("subject_key") or "").strip()
+                        if scope_to_focus_neo:
+                            matches_focus = bool(
+                                (linked_subj_key and linked_subj_key in focus_subj_keys_neo)
+                                or (linked_subj_norm and linked_subj_norm in focus_subj_norms_neo)
+                            )
+                            if not matches_focus:
                                 continue
-                            seen_neo_fids.add(lfid)
-                            q_str = re.sub(r"\s+", " ", re.sub(r"\*{1,2}", " ", str(linked.get("quote") or ""))).strip()
-                            facts.append({
-                                "fact_id": lfid,
-                                "fact_type": "BuocCanhTac" if str(lfid).startswith("step:") else "QuanSatTinhTrang",
-                                "subject_name": linked.get("subject") or "",
-                                "summary": q_str,
-                                "source_quarantined": bool(linked.get("source_quarantined", False)),
-                                "evidence": [{"unit_id": tu.get("chunk_id") or "", "page_title": tu.get("trang_nguon") or "", "quote": q_str}],
-                            })
+                        seen_neo_fids.add(lfid)
+                        q_str = re.sub(r"\s+", " ", re.sub(r"\*{1,2}", " ", str(linked.get("quote") or ""))).strip()
+                        facts.append({
+                            "fact_id": lfid,
+                            "fact_type": "BuocCanhTac" if str(lfid).startswith("step:") else "QuanSatTinhTrang",
+                            "subject_key": linked_subj_key,
+                            "subject_name": linked_subj_raw,
+                            "summary": q_str,
+                            "source_quarantined": bool(linked.get("source_quarantined", False)),
+                            "evidence": [{"unit_id": tu.get("chunk_id") or "", "page_title": tu.get("trang_nguon") or "", "quote": q_str}],
+                        })
             facts = _filter_quarantined_facts(facts)
             if facts:
                 multi_subj_cnt = len(_distinct_matched_crop_subjects(query, entities))
                 top_k_eff = max(30, multi_subj_cnt * 15) if multi_subj_cnt >= 2 else 30
-                facts = score_and_filter_facts(query, facts, entities, text_units, top_k_facts=top_k_eff)
+                facts = score_and_filter_facts(
+                    query,
+                    facts,
+                    entities,
+                    text_units,
+                    top_k_facts=top_k_eff,
+                    focus_subj_keys=focus_subj_keys_neo if scope_to_focus_neo else None,
+                    scope_to_focus=scope_to_focus_neo,
+                )
                 facts = _filter_quarantined_facts(facts)
             if relationships:
                 dedup_rels: list[dict[str, Any]] = []
@@ -2928,6 +3140,7 @@ class WikiCropGraphRAG:
                         relationships = global_analytics_neo.get("relationships") or relationships
             if resolved_mode in {"global", "hybrid"} and global_analytics_neo is None:
                 communities = sess.run(QUERY_GLOBAL_GRAPHRAG_COMMUNITIES, top_k=max(top_k, 6), query_vector=q_vec, level=None).data()
+        neo_catalog = self._get_neo4j_kg_catalog(sess)
         out_neo_ctx: dict[str, Any] = {
             "mode_used": resolved_mode,
             "source": "neo4j",
@@ -2936,6 +3149,8 @@ class WikiCropGraphRAG:
             "facts": facts,
             "relationships": relationships,
             "communities": communities,
+            "intents_used": active_intents,
+            "_kg_catalog": neo_catalog,
         }
         if global_analytics_neo is not None:
             out_neo_ctx["global_analytics"] = global_analytics_neo
@@ -3055,6 +3270,113 @@ class WikiCropGraphRAG:
         return bool(res.is_false_premise)
 
     @staticmethod
+    def _is_stub_entity_without_evidence(retrieved: dict[str, Any]) -> tuple[bool, bool]:
+        """Return (is_stub_only, has_verified_direct_rel) for matched exact entities with 0 scoped facts/mentions."""
+        entities = retrieved.get("entities") or []
+        exact_domain_ents = [
+            e
+            for e in entities
+            if bool(e.get("exact_match"))
+            and any(lbl in {"CayTrong", "GiongCay", "PhanNhomGiong"} for lbl in _entity_labels(e))
+        ]
+        if not exact_domain_ents:
+            return False, False
+        facts = retrieved.get("facts") or []
+        if facts:
+            return False, True
+        exact_keys = {str(e.get("entity_key") or "") for e in exact_domain_ents if e.get("entity_key")}
+        exact_norms = {
+            norm_vi_key(str(nm or ""))
+            for e in exact_domain_ents
+            for nm in [e.get("ten"), e.get("ten_chinh"), *(e.get("cach_goi") or [])]
+            if norm_vi_key(str(nm or ""))
+        }
+        # Check explicit coverage metadata FIRST: if every exact domain entity is explicitly
+        # tagged mention_only / stub_empty (no dedicated page, 0 facts), never let a passing
+        # mention (e.g. "nhãn" inside "Chôm chôm nhãn") promote it to answered/partial.
+        all_explicit_stub = all(
+            str(e.get("coverage_status") or "").strip() in {"mention_only", "stub_empty"}
+            and not bool(e.get("has_dedicated_page", False))
+            and int(e.get("fact_count") or 0) == 0
+            for e in exact_domain_ents
+        )
+        has_non_inferred_rel = any(
+            not r.get("inferred_page_context")
+            and not r.get("source_quarantined")
+            and (
+                str(r.get("src_key") or "") in exact_keys
+                or str(r.get("dst_key") or "") in exact_keys
+            )
+            for r in (retrieved.get("relationships") or [])
+        )
+        if all_explicit_stub:
+            return True, has_non_inferred_rel
+
+        # Check if any non-MainPage text unit actually mentions one of the exact entities
+        has_grounded_mention = False
+        for u in retrieved.get("text_units") or []:
+            ptitle_n = norm_vi_key(str(u.get("page_title") or u.get("trang_nguon") or ""))
+            if ptitle_n in {"main page", "trang chinh"}:
+                continue
+            if str(u.get("page_type") or "").lower() == "main_page":
+                continue
+            if u.get("source_quarantined") or u.get("exclude_from_retrieval") or u.get("is_reference_section"):
+                continue
+            u_blob = norm_vi_key(f"{u.get('page_title') or u.get('trang_nguon') or ''} {u.get('clean_text') or u.get('noi_dung') or ''}")
+            if any(en and re.search(rf"(?<!\w){re.escape(en)}(?!\w)", u_blob) for en in exact_norms):
+                has_grounded_mention = True
+                break
+        if has_grounded_mention:
+            return False, True
+
+        # Check explicit coverage metadata (stub_empty / mention_only with no dedicated page and 0 facts)
+        all_stub_like = True
+        for e in exact_domain_ents:
+            cov = str(e.get("coverage_status") or "").strip()
+            has_ded = bool(e.get("has_dedicated_page", False))
+            fc_val = e.get("fact_count")
+            if cov == "full" or has_ded or (isinstance(fc_val, int) and fc_val > 0):
+                all_stub_like = False
+                break
+        # If no facts AND no grounded non-MainPage mention AND (stub metadata OR zero dedicated page) -> stub_only
+        if all_stub_like:
+            return True, has_non_inferred_rel
+        return False, has_non_inferred_rel
+
+    @staticmethod
+    def _classify_response_status(
+        retrieved: dict[str, Any],
+        query: str,
+        *,
+        is_grounded: bool,
+        refused: bool,
+        false_premise: bool = False,
+    ) -> str:
+        """Compute canonical v7 ResponseStatus string for every GraphRAG response."""
+        if false_premise:
+            return ResponseStatus.OUT_OF_DOMAIN.value
+        is_stub_only, has_direct_rel = WikiCropGraphRAG._is_stub_entity_without_evidence(retrieved)
+        if is_stub_only:
+            return ResponseStatus.MENTION_ONLY.value if has_direct_rel else ResponseStatus.STUB_EMPTY.value
+        if refused:
+            entities = retrieved.get("entities") or []
+            has_any_domain_ent = any(
+                bool(e.get("exact_match"))
+                and not all(lbl in _GENERIC_ANCHOR_LABELS for lbl in _entity_labels(e))
+                for e in entities
+            )
+            if has_any_domain_ent:
+                return ResponseStatus.MENTION_ONLY.value if has_direct_rel else ResponseStatus.STUB_EMPTY.value
+            if WikiCropGraphRAG._has_unaccented_ood_plant(query, retrieved):
+                return ResponseStatus.OUT_OF_DOMAIN.value
+            return ResponseStatus.NOT_FOUND.value
+        if retrieved.get("facts") or retrieved.get("global_analytics"):
+            return ResponseStatus.ANSWERED.value
+        if is_grounded and (retrieved.get("text_units") or retrieved.get("communities")):
+            return ResponseStatus.PARTIAL.value
+        return ResponseStatus.NOT_FOUND.value
+
+    @staticmethod
     def _has_grounding_evidence(
         retrieved: dict[str, Any], query: str = "", embedding_backend: str = ""
     ) -> bool:
@@ -3065,6 +3387,8 @@ class WikiCropGraphRAG:
             "tiền", "lượng", "giá", "nổi", "tiếng", "tính", "máy", "địa", "danh",
             "quốc", "gia", "xuất", "xứ", "nguồn", "gốc", "hiện", "cùng", "thuộc",
             "loài", "giống", "loại", "liệt", "kê", "nêu", "về", "thực", "vật",
+            "sử", "dụng", "chọn", "mua", "bền", "nhất", "hiệu", "quả", "tốt",
+            "lớn", "nhỏ", "dùng", "xem", "nhanh", "cao", "thấp", "mới", "cũ",
         }
         q_tokens_all = _content_tokens(query)
         q_tokens = [t for t in q_tokens_all if t not in scaffold_tokens] or q_tokens_all
@@ -3163,6 +3487,14 @@ class WikiCropGraphRAG:
         is_transformers = backend.startswith("transformers")
         e5_vec_calibrated = is_transformers and any(
             float(row.get("cos_score", row.get("score", 0.0)) or 0.0) >= 0.905
+            and _doc_grounds(
+                str(
+                    row.get("clean_text")
+                    or row.get("noi_dung")
+                    or row.get("tom_tat")
+                    or ""
+                )
+            )
             for row in [*retrieved.get("text_units", []), *retrieved.get("communities", [])]
         )
 
@@ -3432,6 +3764,19 @@ class WikiCropGraphRAG:
                 is_foreign_proper = idx_w > 0 and bool(re.fullmatch(r"[A-Z][A-Za-z0-9-]{2,}", w))
                 if (is_alnum_code or is_foreign_proper) and norm_vi_key(w) not in ctx_blob and norm_vi_key(w) not in known_taxa_kg:
                     return False
+            # Bắt mã sản phẩm/phần cứng tách khoảng trắng kiểu "rtx 4060", "iphone 15", "ddr5 6000" khi không có thực thể miền
+            for sp_code_m in re.finditer(r"\b([A-Za-z]{2,8})\s+(\d{3,6}[A-Za-z]?)\b", query or ""):
+                tok_alpha = norm_vi_key(sp_code_m.group(1))
+                tok_num = norm_vi_key(sp_code_m.group(2))
+                if tok_alpha in {"nam", "ngay", "thang", "tuan", "vu", "khoang", "tu", "den", "hon", "duoi", "tren", "dat", "muc", "cap", "loai", "ma", "so", "chieu", "cao", "dai", "rong", "nang"}:
+                    continue
+                if f"{tok_alpha} {tok_num}" not in ctx_blob and f"{tok_alpha}{tok_num}" not in ctx_blob:
+                    return False
+
+        # V7 fail-closed: stub entity (0 scoped facts + no non-MainPage mention) MUST NOT pass as answered!
+        is_stub_only, _has_direct_rel = WikiCropGraphRAG._is_stub_entity_without_evidence(retrieved)
+        if is_stub_only:
+            return False
 
         has_facts = bool(retrieved.get("facts")) and (real_entity or fact_overlap)
         has_units = bool(retrieved.get("text_units")) and (real_entity or lexical_unit or e5_vec_calibrated)
@@ -3474,6 +3819,7 @@ class WikiCropGraphRAG:
                 communities_used=[],
                 entities_used=[str(e.get("ten") or "") for e in (ga.get("entities") or []) if e.get("ten")][:8],
                 refused=False,
+                response_status=ResponseStatus.ANSWERED.value,
             ).model_dump()
             if include_context:
                 ga_ans["context"] = retrieved
@@ -3488,7 +3834,14 @@ class WikiCropGraphRAG:
         is_grounded = self._has_grounding_evidence(retrieved, query, backend)
         domain_q_toks = set(_content_tokens(query)) - _GLOBAL_META_TOKENS
 
-        def _refuse() -> dict[str, Any]:
+        def _refuse(*, false_premise: bool = False) -> dict[str, Any]:
+            r_status = self._classify_response_status(
+                retrieved,
+                query,
+                is_grounded=is_grounded,
+                refused=True,
+                false_premise=false_premise,
+            )
             out_ref = GraphRAGAnswer(
                 mode_used=mode_used,
                 answer=refusal_msg,
@@ -3496,18 +3849,79 @@ class WikiCropGraphRAG:
                 communities_used=[],
                 entities_used=[],
                 refused=True,
+                response_status=r_status,
             ).model_dump()
             if include_context:
                 out_ref["context"] = retrieved
             return out_ref
 
+        is_stub_only, has_direct_rel = self._is_stub_entity_without_evidence(retrieved)
+        if is_stub_only:
+            exact_stub = [
+                e
+                for e in (retrieved.get("entities") or [])
+                if bool(e.get("exact_match"))
+                and any(lbl in {"CayTrong", "GiongCay", "PhanNhomGiong"} for lbl in _entity_labels(e))
+            ]
+            target_ent = exact_stub[0] if exact_stub else {}
+            target_key = str(target_ent.get("entity_key") or "")
+            target_name = str(target_ent.get("ten") or target_key or "thực thể này").strip()
+            if has_direct_rel:
+                rel_parts: list[str] = []
+                seen_rp: set[str] = set()
+                for r_mo in retrieved.get("relationships") or []:
+                    if r_mo.get("inferred_page_context") or r_mo.get("source_quarantined"):
+                        continue
+                    rt_mo = str(r_mo.get("rel_type") or "")
+                    if str(r_mo.get("src_key") or "") == target_key:
+                        other_nm = str(r_mo.get("dst_name") or "").strip()
+                        phrase = f"thuộc nhóm {other_nm}" if rt_mo == "THUOC_NHOM" else f"{rt_mo.lower().replace('_', ' ')} {other_nm}"
+                    elif str(r_mo.get("dst_key") or "") == target_key:
+                        other_nm = str(r_mo.get("src_name") or "").strip()
+                        phrase = f"liên kết từ {other_nm} ({rt_mo.lower().replace('_', ' ')})"
+                    else:
+                        continue
+                    if other_nm and phrase not in seen_rp:
+                        seen_rp.add(phrase)
+                        rel_parts.append(phrase)
+                rel_summary = ", ".join(rel_parts[:6])
+                mo_msg = (
+                    f"Trong WikiCrop hiện chưa có trang hồ sơ chi tiết hoặc dữ kiện kỹ thuật trực tiếp cho {target_name}. "
+                    + (f"Dữ liệu đã xác minh trên đồ thị chỉ ghi nhận quan hệ trực tiếp: {rel_summary}." if rel_summary else "Chỉ ghi nhận thực thể ở mức nhắc tên trên đồ thị.")
+                )
+                out_mo = GraphRAGAnswer(
+                    mode_used=mode_used,
+                    answer=mo_msg,
+                    citations=[],
+                    communities_used=[],
+                    entities_used=[target_name],
+                    refused=False,
+                    response_status=ResponseStatus.MENTION_ONLY.value,
+                ).model_dump()
+                if include_context:
+                    out_mo["context"] = retrieved
+                return out_mo
+            stub_msg = f"Trong WikiCrop hiện chưa có dữ liệu chi tiết hoặc quan hệ trực tiếp đã xác minh cho {target_name}."
+            out_stub = GraphRAGAnswer(
+                mode_used=mode_used,
+                answer=stub_msg,
+                citations=[],
+                communities_used=[],
+                entities_used=[],
+                refused=True,
+                response_status=ResponseStatus.STUB_EMPTY.value,
+            ).model_dump()
+            if include_context:
+                out_stub["context"] = retrieved
+            return out_stub
+
         if use_premise_verifier and self._has_agronomic_false_premise(query, retrieved, verifier=self.premise_verifier):
-            return _refuse()
+            return _refuse(false_premise=True)
         if mode_used == "local" and not is_grounded:
             return _refuse()
         if mode_used == "global" and (not comms or (len(comms) <= 4 and not is_grounded)):
             return _refuse()
-        if mode_used in {"global", "hybrid"} and not is_grounded and classify_query_mode(query) != "global":
+        if mode_used in {"global", "hybrid"} and not is_grounded and classify_query_mode(query, embed_fn=self._semantic_embed_fn()) != "global":
             return _refuse()
         if mode_used in {"global", "hybrid"} and domain_q_toks and not is_grounded:
             # Chặn Map-Reduce khi câu hỏi mang chủ đề OOD cụ thể nhưng không có cộng đồng/ngữ cảnh nào khớp
@@ -3669,6 +4083,12 @@ class WikiCropGraphRAG:
             else:
                 return _refuse()
 
+        ans.response_status = self._classify_response_status(
+            retrieved,
+            query,
+            is_grounded=is_grounded,
+            refused=False,
+        )
         out_ans = ans.model_dump()
         if include_context:
             out_ans["context"] = retrieved

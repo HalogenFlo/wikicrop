@@ -53,6 +53,19 @@ def _mock_neo4j_runner(cypher: str, params: dict[str, Any]) -> list[dict[str, An
         return [{"ok": 1}]
     if "AS pages" in cypher or ("TaiLieuNguon" in cypher and "count" in cypher):
         return [{"pages": 422, "text_units": 4932, "crops": 164, "varieties": 737, "facts": 13816, "communities": 147, "relationships": 101373}]
+    if "u.unit_id IN $unit_ids" in cypher:
+        return [{
+            "unit_id": uid,
+            "page_id": 10,
+            "page_title": "Lúa ST25",
+            "page_type": "taxon_or_crop",
+            "section_path": "Đặc điểm",
+            "unit_index": 1,
+            "is_ref": False,
+            "is_quarantined": False,
+            "is_excluded": False,
+            "clean_text": "Giống lúa ST25 đạt năng suất trung bình 6,5 - 7,5 tấn/ha với thời gian sinh trưởng từ 95 - 105 ngày và kháng bệnh đạo ôn ổn định.",
+        } for uid in (params.get("unit_ids") or [])]
     if "{unit_id: $unit_id}" in cypher:
         return [{
             "unit_id": params.get("unit_id", "u:10:0001"),
@@ -232,7 +245,7 @@ def test_playwright_web_ui_two_column_graph_modal_and_refusal(live_test_url: str
         assert page.locator("#qa-graph-canvas svg .svg-node").count() >= 4
         assert page.locator("#qa-graph-canvas svg path").count() >= 3
         assert page.locator("#qa-graph-legend .legend-item").count() >= 3
-        vp = page.locator("#kg-viewport")
+        vp = page.locator("#qa-graph-canvas [id^='kg-viewport']")
         tf_before = vp.get_attribute("transform") or ""
         page.click('.graph-ctrl-btn[data-zoom="in"]')
         tf_after = vp.get_attribute("transform") or ""

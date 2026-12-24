@@ -3,12 +3,132 @@
 from __future__ import annotations
 
 import inspect
+import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from wikicrop_kg.core.contracts_v7 import (
+    DeterministicTieBreaker,
+    TieBreakerProtocol,
+    TieChoice,
+)
+from wikicrop_kg.core.json_utils import strip_json_fences
+from wikicrop_kg.local_ai.gguf_runner import LocalSLMBackend, strip_thinking_tags
 from wikicrop_kg.local_ai.planner import SCOPE_TIER_BUDGET, LocalQueryPlanner, PlannedRoute
 from wikicrop_kg.local_ai.rewriter import LockedFactRewriter, RewriteResult
+
+_VALID_SLM_TIE_CHOICES: frozenset[str] = frozenset({"A", "B", "BOTH", "U"})
+_TIE_JSON_RE = re.compile(r"\{[\s\S]*\}")
+SYSTEM_TIE_BREAKER = (
+    "[TASK: INTENT_TIE_BREAKER]\n"
+    "Chọn ý định phù hợp nhất cho câu hỏi nông học giữa phương án A và B.\n"
+    "- Trả `A` nếu chỉ phương án A khớp.\n"
+    "- Trả `B` nếu chỉ phương án B khớp.\n"
+    "- Trả `BOTH` nếu câu hỏi hỏi đồng thời cả hai khía cạnh bổ trợ A và B.\n"
+    "- Trả `U` nếu không chắc chắn.\n"
+    "TUYỆT ĐỐI KHÔNG trả `OOD` hay giá trị khác.\n"
+    'Chỉ xuất DUY NHẤT JSON: {"choice":"A|B|BOTH|U"}.'
+)
+
+
+def parse_tie_choice_json(raw: str | None) -> TieChoice | None:
+    """Validate strict JSON tie-breaker output. Accepts ONLY A | B | BOTH | U (never OOD)."""
+    if not raw:
+        return None
+    cleaned = strip_json_fences(strip_thinking_tags(raw))
+    m = _TIE_JSON_RE.search(cleaned)
+    if not m:
+        return None
+    try:
+        obj = json.loads(m.group(0))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    choice = str(obj.get("choice") or "").strip().upper()
+    if choice in _VALID_SLM_TIE_CHOICES:
+        return choice  # type: ignore[return-value]
+    return None
+
+
+class QwenTieBreaker(TieBreakerProtocol):
+    """Symmetric AI=1 tie-breaker backed by local Qwen3-1.7B, never returning OOD."""
+
+    def __init__(
+        self,
+        backend: LocalSLMBackend | None = None,
+        *,
+        timeout_s: float = 8.0,
+        fallback: TieBreakerProtocol | None = None,
+    ) -> None:
+        self.backend = backend
+        self.timeout_s = float(timeout_s)
+        self._fallback: TieBreakerProtocol = fallback or DeterministicTieBreaker()
+
+    def _safe_fallback(
+        self,
+        query: str,
+        intent_a: str,
+        intent_b: str,
+        score_a: float,
+        score_b: float,
+        description_a: str,
+        description_b: str,
+    ) -> TieChoice:
+        return self._fallback.resolve_tie(
+            query,
+            intent_a,
+            intent_b,
+            score_a,
+            score_b,
+            description_a=description_a,
+            description_b=description_b,
+        )
+
+    def resolve_tie(
+        self,
+        query: str,
+        intent_a: str,
+        intent_b: str,
+        score_a: float,
+        score_b: float,
+        *,
+        description_a: str = "",
+        description_b: str = "",
+    ) -> TieChoice:
+        if self.backend is None or not self.backend.is_available():
+            return self._safe_fallback(query, intent_a, intent_b, score_a, score_b, description_a, description_b)
+        desc_a = description_a or intent_a
+        desc_b = description_b or intent_b
+        user_prompt = (
+            f"Câu hỏi: {(query or '').strip()}\n"
+            f"A ({intent_a}): {desc_a}\n"
+            f"B ({intent_b}): {desc_b}"
+        )
+        gen_kwargs: dict[str, Any] = {
+            "max_tokens": 24,
+            "temperature": 0.0,
+            "json_mode": True,
+            "timeout_s": self.timeout_s,
+        }
+        try:
+            sig = inspect.signature(self.backend.generate).parameters
+            if "enable_thinking" in sig:
+                gen_kwargs["enable_thinking"] = False
+        except (TypeError, ValueError):
+            pass
+        try:
+            raw, status, _lat = self.backend.generate(SYSTEM_TIE_BREAKER, user_prompt, **gen_kwargs)
+        except (OSError, RuntimeError, ValueError, TypeError, TimeoutError):
+            return self._safe_fallback(query, intent_a, intent_b, score_a, score_b, description_a, description_b)
+        if not raw or status != "ok":
+            return self._safe_fallback(query, intent_a, intent_b, score_a, score_b, description_a, description_b)
+        parsed = parse_tie_choice_json(raw)
+        if parsed is None:
+            return self._safe_fallback(query, intent_a, intent_b, score_a, score_b, description_a, description_b)
+        return parsed
 
 
 @dataclass
@@ -137,32 +257,6 @@ def run_planned_ask(
     ):
         answer_kwargs["use_premise_verifier"] = use_premise_verifier
     res = engine.answer(query_for_engine, **answer_kwargs)
-
-    # Cổng 2.5: chặn tiền đề sai sinh học/nông học hoặc cây ngoại lai ngay trên câu gốc KHÔNG DẤU trước khi cho SLM biến âm lách cổng
-    if (
-        not retrieval_only
-        and not res.get("refused")
-        and route.normalized_query != raw_q
-    ):
-        ctx_check = res.get("context") or {}
-        raw_false_premise = bool(
-            hasattr(engine, "_has_agronomic_false_premise")
-            and engine._has_agronomic_false_premise(raw_q, ctx_check)
-        )
-        raw_ood_plant = bool(
-            hasattr(engine, "_has_unaccented_ood_plant")
-            and engine._has_unaccented_ood_plant(raw_q, ctx_check)
-        )
-        if raw_false_premise or raw_ood_plant:
-            ref_msg = "Không tìm thấy dữ kiện có căn cứ trong WikiCrop để trả lời câu hỏi này."
-            res = {
-                **res,
-                "answer": ref_msg,
-                "refused": True,
-                "citations": [],
-                "entities_used": [],
-                "communities_used": [],
-            }
 
     det_answer = str(res.get("answer") or "").strip()
     if retrieval_only or res.get("refused") or not rewrite_answer or rewriter is None:
