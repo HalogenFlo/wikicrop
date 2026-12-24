@@ -332,6 +332,15 @@ def normalize_vietnamese_input(
                 continue
             cand_key = " ".join(folded[i : i + span])
             canon = merged.get(cand_key)
+            # Never let a 2-word classifier phrase "cay <word>" (e.g. "cay dua") break a longer
+            # multi-word crop name starting immediately after "cay" (e.g. "dua hau", "dua nuoc").
+            if canon and span == 2 and folded[i] == "cay":
+                has_longer_after_cay = any(
+                    " ".join(folded[i + 1 : i + 1 + k]) in merged
+                    for k in range(min(max_span, len(words) - i - 1), 1, -1)
+                )
+                if has_longer_after_cay:
+                    canon = None
             # Inside already-accented Vietnamese text, never let a trailing ASCII preposition
             # (e.g. "lúa trong" -> alias "Lúa trồng" -> "Lúa") swallow the preposition.
             if canon and text_has_accents:

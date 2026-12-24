@@ -2887,7 +2887,11 @@ def create_app(
             }
 
         # Sync final_answer_text with final_summary whenever final_summary was produced/updated
-        if final_summary and (rw_accepted or not final_answer_text or final_summary != det_summary):
+        # or when raw Neo4j relation names / raw InfoCropPlant dumps leaked into the engine draft.
+        _raw_dump_in_answer = bool(
+            re.search(r"\b[A-Z]{2,}_[A-Z_]{2,}\b|Giới\s+Plantae\s*;\s*Bộ\s+", final_answer_text or "")
+        )
+        if final_summary and (rw_accepted or not final_answer_text or final_summary != det_summary or _raw_dump_in_answer):
             final_answer_text = " ".join(final_summary)
         if (banned_legal_q or (not banned_warns and re.search(r"cảnh\s+báo\s+pháp\s+lý", answer_text or "", re.IGNORECASE))) and final_summary:
             final_answer_text = " ".join(final_summary)
@@ -2921,7 +2925,6 @@ def create_app(
             len(primary_focus_keys) == 1
             and _target_cov_pre in {"mention_only", "stub_empty"}
             and resolved_mode != "global"
-            and not communities
             and ga_ctx is None
             and not group_members
             and not taxon_members

@@ -86,7 +86,10 @@ SEARCH n IN (FULLTEXT INDEX wikicrop_vietnamese_ft FOR $search_text LIMIT $limit
 SCORE AS score
 WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
 RETURN labels(n) AS nhan, coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
-       n.ten AS ten_chinh, n.cach_goi AS cach_goi, n.mo_ta AS mo_ta, score AS match_score
+       n.ten AS ten_chinh, n.cach_goi AS cach_goi, n.mo_ta AS mo_ta,
+       n.coverage_status AS coverage_status, n.has_dedicated_page AS has_dedicated_page,
+       n.fact_count AS fact_count, n.degree AS degree,
+       score AS match_score
 ORDER BY match_score DESC
 LIMIT $limit
 """

@@ -993,20 +993,38 @@ class Neo4jExplorer:
                     if lbl in {"GiongCay", "PhanNhomGiong"}
                     else (1 if lbl == "CayTrong" else (-1 if lbl in {"PhanLoaiSinhHoc", "NhomCay"} else 0))
                 )
+                # Strip leading Vietnamese classifier ("cây "/"giống ") when comparing overlap & length
+                # so alias "cây dừa" (core "dừa") never outranks or dodges suppression by "dừa nước".
+                s_st, s_en = best_span
+                hay_slice = q_masked[s_st:s_en] if len(qn[s_st:s_en].split()) == 1 else qn[s_st:s_en]
+                core_st, core_en = s_st, s_en
+                m_cls = re.match(r"^(?:cây|giống)\s+", hay_slice)
+                if m_cls and (s_en - (s_st + m_cls.end())) >= 2:
+                    core_st = s_st + m_cls.end()
+                core_len = core_en - core_st
                 enriched = {
                     **item,
-                    "_match_span": best_span,
+                    "_match_span": (s_st, s_en),
+                    "_core_span": (core_st, core_en),
+                    "_core_len": core_len,
                 }
-                matched.append((best_len, lbl_prio, float(item.get("score") or 0.0), best_span[0], best_span[1], enriched))
-        matched.sort(key=lambda tup: (-tup[0], -tup[1], -tup[2], str(tup[5].get("entity_key") or "")))
-        # Shorter-surface suppression: drop shorter matches strictly enclosed inside a longer match span
+                matched.append((core_len, best_len, lbl_prio, float(item.get("score") or 0.0), s_st, enriched))
+        matched.sort(key=lambda tup: (-tup[0], -tup[1], -tup[2], -tup[3], str(tup[5].get("entity_key") or "")))
+        # Shorter-surface suppression: drop shorter matches whose full OR classifier-stripped core span
+        # is strictly enclosed inside an already-accepted longer span.
         kept_items: list[dict[str, Any]] = []
-        accepted_spans: list[tuple[int, int, int]] = []
-        for best_len, _lbl_prio, _sc, st, en, enriched in matched:
-            if any(a_st <= st and en <= a_en and (a_en - a_st) > (en - st) for a_st, a_en, _a_len in accepted_spans):
+        accepted_spans: list[tuple[int, int]] = []
+        for core_len, _best_len, _lbl_prio, _sc, _st, enriched in matched:
+            st, en = enriched["_match_span"]
+            cst, cen = enriched["_core_span"]
+            if any(
+                (a_st <= st and en <= a_en and (a_en - a_st) > (en - st))
+                or (a_st <= cst and cen <= a_en and (a_en - a_st) > core_len)
+                for a_st, a_en in accepted_spans
+            ):
                 continue
-            accepted_spans.append((st, en, best_len))
-            clean_item = {k: v for k, v in enriched.items() if k != "_match_span"}
+            accepted_spans.append((st, en))
+            clean_item = {k: v for k, v in enriched.items() if k not in {"_match_span", "_core_span", "_core_len"}}
             kept_items.append(clean_item)
             if len(kept_items) >= limit:
                 break

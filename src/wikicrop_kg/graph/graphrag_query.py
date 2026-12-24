@@ -2336,6 +2336,10 @@ class WikiCropGraphRAG:
                                    n.ten AS ten_chinh,
                                    coalesce(n.cach_goi, []) AS cach_goi,
                                    coalesce(n.mo_ta, '') AS mo_ta,
+                                   n.coverage_status AS coverage_status,
+                                   n.has_dedicated_page AS has_dedicated_page,
+                                   n.fact_count AS fact_count,
+                                   n.degree AS degree,
                                    10.0 AS match_score
                             LIMIT 24
                             """,
@@ -2413,26 +2417,28 @@ class WikiCropGraphRAG:
                             rank_sc = orig_bm25
                         rescored_raw.append((1 if e.get("exact_match") else 0, round(rank_sc, 4), orig_bm25, e, best_surf))
 
-                    # Chống nhiễu bề mặt ngắn nằm trọn trong bề mặt exact-match dài hơn (vd "lúa" trong "lúa st25" / "lúa miến")
+                    # Chống nhiễu bề mặt ngắn nằm trọn trong bề mặt exact-match dài hơn (vd "lúa" trong "lúa st25" / "cây dừa" trong "cây dừa nước")
                     longer_exact_neo = sorted(
                         {
-                            surf for ex_i, _sc, _b, e_i, surf in rescored_raw
+                            re.sub(r"^(?:cây|giống)\s+", "", surf).strip() or surf
+                            for ex_i, _sc, _b, e_i, surf in rescored_raw
                             if ex_i == 1 and surf and (len(surf.split()) >= 2 or e_i.get("label") in {"CayTrong", "GiongCay", "SauBenh", "SanPhamVatTu", "HoatChatDuongChat"})
                         },
                         key=lambda s: (-len(s), s),
                     )
                     rescored: list[tuple[int, float, float, dict[str, Any]]] = []
                     for ex_i, rank_sc, orig_bm25, e_i, surf in rescored_raw:
-                        if ex_i == 1 and surf and longer_exact_neo:
+                        core_surf = re.sub(r"^(?:cây|giống)\s+", "", surf).strip() or surf if surf else ""
+                        if ex_i == 1 and core_surf and longer_exact_neo:
                             covering = [
                                 ls for ls in longer_exact_neo
-                                if len(ls) > len(surf) and re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", ls)
+                                if len(ls) > len(core_surf) and re.search(rf"(?<!\w){re.escape(core_surf)}(?!\w)", ls)
                             ]
                             if covering:
-                                residual = q_masked_neo if len(surf.split()) == 1 else q_norm_neo
+                                residual = q_masked_neo if len(core_surf.split()) == 1 else q_norm_neo
                                 for ls in covering:
                                     residual = re.sub(rf"(?<!\w){re.escape(ls)}(?!\w)", " ", residual)
-                                if not re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", residual):
+                                if not re.search(rf"(?<!\w){re.escape(core_surf)}(?!\w)", residual):
                                     e_i["exact_match"] = False
                                     ex_i = 0
                                     rank_sc = round(rank_sc * 0.35, 4)
@@ -2501,7 +2507,7 @@ class WikiCropGraphRAG:
                             ):
                                 scoped_ents.append(e)
                         elif "CayTrong" in lbls_s:
-                            if is_mentioned_s or (exact_plant_ents and not has_exact_var):
+                            if bool(e.get("exact_match")) or (not exact_plant_ents and is_mentioned_s):
                                 scoped_ents.append(e)
                         elif "CongDungSanPham" in lbls_s or "TinhTrang" in lbls_s:
                             if is_mentioned_s and not exact_domain_ents:
@@ -3140,7 +3146,7 @@ class WikiCropGraphRAG:
                         relationships = global_analytics_neo.get("relationships") or relationships
             if resolved_mode in {"global", "hybrid"} and global_analytics_neo is None:
                 communities = sess.run(QUERY_GLOBAL_GRAPHRAG_COMMUNITIES, top_k=max(top_k, 6), query_vector=q_vec, level=None).data()
-        neo_catalog = self._get_neo4j_kg_catalog(sess)
+            neo_catalog = self._get_neo4j_kg_catalog(sess)
         out_neo_ctx: dict[str, Any] = {
             "mode_used": resolved_mode,
             "source": "neo4j",
@@ -3281,6 +3287,14 @@ class WikiCropGraphRAG:
         ]
         if not exact_domain_ents:
             return False, False
+        # Never treat a taxon/group overview query (e.g. Fabaceae, Poaceae) as a stub single-plant query
+        # just because a mention_only crop token also appeared in the query text.
+        if any(
+            bool(e.get("exact_match"))
+            and any(lbl in {"PhanLoaiSinhHoc", "NhomCay"} for lbl in _entity_labels(e))
+            for e in entities
+        ):
+            return False, True
         facts = retrieved.get("facts") or []
         if facts:
             return False, True
