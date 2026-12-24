@@ -271,7 +271,7 @@ Sau khi hoàn thiện các nguyên nhân gốc rễ phát hiện từ vòng lặ
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.98\textwidth]{fig3_v7_qa_convergence.pdf}
+  \includegraphics[width=0.88\textwidth]{fig3_v7_qa_convergence.pdf}
   \caption{Tiến trình hội tụ kiểm thử hỏi đáp tự do 40 câu (12 nhóm) trên E5-Small sống: (a) tỷ lệ đạt QA qua 4 vòng sửa lỗi; và (b) độ trễ suy luận CPU trung vị (p50) và phân vị 95 (p95)}
   \label{fig:v7_qa_conv}
 \end{figure}
@@ -300,7 +300,7 @@ Sau khi hoàn thiện các nguyên nhân gốc rễ phát hiện từ vòng lặ
 \subsection{Triển khai thực tế và hạn chế còn tồn tại}
 
 % STAGE1_DEPLOY_STATUS
-Hệ thống \textit{WikiCrop v7.0} đã được đẩy mã nguồn lên nhánh chính (\texttt{origin/main}, commit \texttt{776232a}) và đồng bộ trực tiếp cơ sở dữ liệu đồ thị lên Neo4j AuraDB (\texttt{wikicrop-run-v7.0}: 29.657 nút, 106.482 cạnh, 0 vi phạm SHACL). Phiên triển khai dịch vụ web trên máy chủ công khai qua cổng Web SSH (Cloudflare Access) hiện tạm dừng do kết nối trình duyệt chờ cấp quyền \textit{remote debugging}; các phép thử khói trực tuyến sẽ được cập nhật ở bản sửa đổi kế tiếp sau khi hoàn tất đồng bộ máy chủ.
+Hệ thống \textit{WikiCrop v7.0} đã được đẩy mã nguồn lên nhánh chính (\texttt{origin/main}, bản vá live AuraDB \texttt{e6fa119}), đồng bộ trực tiếp lên Neo4j AuraDB (\texttt{wikicrop-run-v7.0}: 29.657 nút, 106.482 cạnh, 0 vi phạm SHACL) và triển khai trực tuyến trên máy chủ công khai (cổng \texttt{:8000}, PID \texttt{30752}; \texttt{/api/health} trả HTTP \texttt{200 OK}, \texttt{neo4j\_connected=true}, \texttt{local\_ai.loaded=true} với mô hình \textit{Qwen3-1.7B} chạy \texttt{llama\_cpp} 6 luồng CPU). Kiểm thử 31 câu hỏi mới trực tiếp trên Neo4j AuraDB live đạt 29/29 câu tất định (0 lỗi HTTP \texttt{503} sau khi sửa vòng đời phiên Neo4j \texttt{Session closed}, 0 lệch đối xứng \texttt{AI=0}/\texttt{AI=1}; hai câu tiền đề sai được probe riêng trên \textit{Qwen3-1.7B} thật cho thấy \textit{Lúa ST25 tỉa cành} bị chặn \texttt{FALSE\_PREMISE}, còn \textit{bón phân cho củ cây mít} vẫn trả \texttt{VALID}). Trên máy chủ trực tuyến, cả 5/5 phép thử khói \texttt{/api/ask} đều đạt: \textit{năng suất lúa ST25} (\texttt{answered}, 19 dữ kiện), \textit{cây vú sữa} và \textit{cây dừa nước} (\texttt{mention\_only}, 0 dữ kiện), \textit{Viben C} (kèm cảnh báo pháp lý \textit{Benomyl} và có \textit{Copper Oxychloride} trong payload đồ thị), và \textit{giá vàng hôm nay} (\texttt{out\_of\_domain}, từ chối trong 31,0 ms). Tổng bộ kiểm thử tự động đạt 451/451 passed.
 
 Bên cạnh các kết quả đạt được, nghiên cứu thẳng thắn ghi nhận bốn hạn chế thực tế: (1) ở mức kiểm toán P1/P2 còn 91 cây trồng phụ thiếu liên kết nhóm cây, 54 cây phụ thiếu phân loại sinh học và 92 đoạn văn xuôi dài chưa trích xuất lại bằng mô hình ngôn ngữ lớn; (2) danh mục \texttt{bvtv\_regulatory\_registry.json} hiện mã hóa 23 nhóm hoạt chất (17 hoạt chất xuất hiện trong kho dữ liệu), chưa bao phủ đủ toàn bộ 31 hoạt chất thuộc Phụ lục II Thông tư 75/2025/TT-BNNMT; (3) tập chấm thủ công bởi chuyên gia nông học (KC1 gồm 108 khối và kiểm toán mù 50 mẫu) hiện mới ở trạng thái khung chuẩn bị, chưa hoàn tất chấm người độc lập; và (4) kết quả niêm phong v7.0 được đo trước 4 vòng vá runtime hỏi đáp, nên cần chạy lại trên tập niêm phong mới ở phiên bản tiếp theo.
 
@@ -316,7 +316,7 @@ Nghiên cứu này được thực hiện trong khuôn khổ đề tài khoa h�
 
 % ==================== REFERENCES (APA AUTHOR-YEAR, UNNUMBERED) ====================
 \begin{small}
-\setlength{\bibsep}{3pt}
+\setlength{\bibsep}{1.5pt}
 \bibliographystyle{apalike}
 \bibliography{references}
 \end{small}
