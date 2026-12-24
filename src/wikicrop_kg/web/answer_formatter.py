@@ -3053,6 +3053,43 @@ def _build_direct_graph_answers(
             lead_sentences.append(f"{u_subj_disp} được dùng để: {u_txt}.")
             lead_specs.append({"subject": u_subj_disp, "label": "Công dụng", "value": u_txt})
 
+    # 3c) Chủ đề sâu bệnh: tóm tắt cây ký chủ bị hại (BI_HAI_BOI) và vật tư đặc trị (DAC_TRI_CHO)
+    # giúp phân biệt rõ các cặp sâu hại gần tên nhau (vd Bọ dưa hại Dưa hấu vs bọ dừa hại Dừa)
+    if not has_plant_focus:
+        pest_entities_lead: list[tuple[str, str]] = []
+        seen_pest_keys_lead: set[str] = set()
+        for e in entities:
+            if str(e.get("label") or "") == "SauBenh":
+                pk_l = str(e.get("entity_key") or "").strip()
+                pn_l = str(e.get("ten") or pk_l).strip()
+                if pk_l and pn_l and pk_l not in seen_pest_keys_lead:
+                    seen_pest_keys_lead.add(pk_l)
+                    pest_entities_lead.append((pk_l, pn_l))
+                    if len(pest_entities_lead) >= 4:
+                        break
+        for pk_l, pn_l in pest_entities_lead:
+            hosts_p: list[str] = []
+            treats_p: list[str] = []
+            for r in relationships:
+                rt_p = str(r.get("rel_type") or "")
+                dk_p = str(r.get("dst_key") or "")
+                if dk_p != pk_l:
+                    continue
+                sn_p = str(r.get("src_name") or "").strip()
+                if not sn_p:
+                    continue
+                if rt_p == "BI_HAI_BOI" and sn_p not in hosts_p:
+                    hosts_p.append(sn_p)
+                elif rt_p == "DAC_TRI_CHO" and sn_p not in treats_p:
+                    treats_p.append(sn_p)
+            if hosts_p:
+                lead_p = f"{pn_l} gây hại trên: {', '.join(hosts_p[:8])}"
+                if treats_p:
+                    lead_p += f"; hoạt chất/vật tư đặc trị ghi nhận: {', '.join(treats_p[:6])}"
+                lead_p += "."
+                lead_sentences.append(lead_p)
+                lead_specs.append({"subject": pn_l, "label": "Cây trồng bị hại", "value": ", ".join(hosts_p[:10])})
+
     # 4) Luân canh / Xen canh / Gốc ghép / Kế nhiệm
     if wants_cross_rel:
         rel_labels_group = {

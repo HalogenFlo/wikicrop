@@ -340,3 +340,147 @@ def test_raw_relation_or_infobox_dump_replaced_by_clean_summary() -> None:
     assert "Syzygium" not in ans
     assert "Rosaceae" in ans
 
+
+def test_saubenh_host_crop_and_treatment_lead_summary() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    ents = [
+        {"entity_key": "saubenh:bo_dua", "label": "SauBenh", "ten": "Bọ dưa", "exact_match": True},
+        {"entity_key": "saubenh:bo_dua_2a00", "label": "SauBenh", "ten": "bọ dừa", "exact_match": True},
+    ]
+    rels = [
+        {"src_key": "caytrong:dua_hau", "dst_key": "saubenh:bo_dua", "src_name": "Dưa hấu", "dst_name": "Bọ dưa", "rel_type": "BI_HAI_BOI"},
+        {"src_key": "hoatchatduongchat:cypermethrin", "dst_key": "saubenh:bo_dua", "src_name": "Cypermethrin", "dst_name": "Bọ dưa", "rel_type": "DAC_TRI_CHO"},
+        {"src_key": "caytrong:dua", "dst_key": "saubenh:bo_dua_2a00", "src_name": "Dừa", "dst_name": "bọ dừa", "rel_type": "BI_HAI_BOI"},
+        {"src_key": "hoatchatduongchat:nam_xanh", "dst_key": "saubenh:bo_dua_2a00", "src_name": "Nấm xanh", "dst_name": "bọ dừa", "rel_type": "DAC_TRI_CHO"},
+    ]
+    out = format_web_answer(
+        "Bọ dưa hại cây gì và có khác bọ dừa không?",
+        "Dừa ít bị bệnh nhưng bọ dừa phá hoại.",
+        facts=[],
+        entities=ents,
+        relationships=rels,
+        taxonomy=[],
+        text_units=[],
+    )
+    joined = " ".join(out.get("summary_paragraphs") or [])
+    assert "Dưa hấu" in joined
+    assert "Dừa" in joined
+    spec_vals = " ".join(str(s.get("value") or "") for s in (out.get("key_specs") or []))
+    assert "Dưa hấu" in spec_vals
+    assert "Dừa" in spec_vals
+
+
+def test_empty_vector_transmission_does_not_override_non_primary_intent() -> None:
+    pest_ent = {
+        "entity_key": "saubenh:bo_dua",
+        "label": "SauBenh",
+        "ten": "Bọ dưa",
+        "exact_match": True,
+        "coverage_status": "full",
+        "has_dedicated_page": True,
+        "fact_count": 3,
+    }
+
+    class _FakeEngine:
+        def answer(self, query: str, **_kw: Any) -> dict[str, Any]:
+            del query
+            return {
+                "mode_used": "hybrid",
+                "answer": "Bọ dưa hại dưa hấu.",
+                "citations": [],
+                "communities_used": [],
+                "entities_used": ["Bọ dưa"],
+                "refused": False,
+                "response_status": "answered",
+                "context": {
+                    "mode_used": "hybrid",
+                    "entities": [pest_ent],
+                    "facts": [],
+                    "relationships": [],
+                    "text_units": [],
+                    "communities": [],
+                },
+            }
+
+    class _FakeExplorer:
+        driver = None
+        database = "mock"
+
+        def health_and_stats(self) -> dict[str, Any]:
+            return {"neo4j_connected": True}
+
+        def find_query_entities(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
+            del query, limit
+            return [pest_ent]
+
+        def get_facts_for_entities(self, keys: list[str], limit: int = 40) -> list[dict[str, Any]]:
+            del keys, limit
+            return [
+                {
+                    "fact_id": "f_bd",
+                    "fact_type": "QuanSatTinhTrang",
+                    "subject_key": "saubenh:bo_dua",
+                    "subject_name": "Bọ dưa",
+                    "trait_name": "Màu sắc",
+                    "raw_value": "màu vàng nhạt",
+                    "evidence": [{"unit_id": "u_bd", "page_title": "Bọ dưa", "quote": "Bọ dưa màu vàng nhạt hại dưa hấu."}],
+                }
+            ]
+
+        def get_taxonomy_for_entities(self, keys: list[str]) -> list[dict[str, Any]]:
+            del keys
+            return []
+
+        def get_entity_relationships(self, keys: list[str], **_kw: Any) -> list[dict[str, Any]]:
+            del keys
+            return [
+                {"src_key": "caytrong:dua_hau", "dst_key": "saubenh:bo_dua", "src_name": "Dưa hấu", "dst_name": "Bọ dưa", "rel_type": "BI_HAI_BOI"},
+            ]
+
+        def get_crop_varieties_overview(self, key: str) -> None:
+            del key
+
+        def get_crop_varieties_by_traits(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_crop_groups_overview(self, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_taxon_member_crops(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_group_member_crops(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_global_graph_relationships(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_global_graph_excerpts(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_banned_material_facts(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_material_usage(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_material_active_ingredients(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_pest_transmission_info(self, *_a: Any, **_kw: Any) -> dict[str, Any]:
+            return {"vectors_of": {}, "transmitted_by": {}, "causes_of": {}}
+
+        def enrich_source_excerpts(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return []
+
+    app = create_app(engine=_FakeEngine(), explorer=_FakeExplorer())
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/ask",
+            json={"query": "Bọ dưa đẻ trứng trong lá đọt non chưa mở của cây dừa đúng không?", "use_local_ai": False},
+        )
+    assert resp.status_code == 200
+    assert "chưa ghi nhận thông tin môi giới truyền bệnh" not in resp.json()["answer"]
+
+

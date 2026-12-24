@@ -2740,7 +2740,17 @@ def create_app(
         ):
             tx_keys = [str(e["entity_key"]) for e in pest_ents_tx]
             tx_info = _call_with_neo4j_retry(lambda: exp.get_pest_transmission_info(tx_keys))
-            tx_ans = _format_pest_transmission_answer(effective_query or req.query, pest_ents_tx, tx_info)
+            has_tx_data = any(
+                bool(v)
+                for bucket in ("vectors_of", "transmitted_by", "causes_of")
+                for v in ((tx_info or {}).get(bucket) or {}).values()
+            )
+            is_tx_primary = has_tx_data
+            if not is_tx_primary:
+                from wikicrop_kg.graph.semantic_router import route_query_v7
+
+                is_tx_primary = route_query_v7(effective_query or req.query).primary_intent == "vector_transmission"
+            tx_ans = _format_pest_transmission_answer(effective_query or req.query, pest_ents_tx, tx_info) if is_tx_primary else ""
             if tx_ans:
                 final_summary = [tx_ans]
                 final_answer_text = tx_ans
