@@ -3,9 +3,9 @@
 \usepackage{fontspec}
 \setmainfont{Times New Roman}
 \setsansfont{Arial}
-\setmonofont[Scale=0.88]{Consolas}
+\setmonofont[Scale=0.86]{Consolas}
 
-\usepackage[top=1.9cm,bottom=1.9cm,left=2.0cm,right=1.8cm]{geometry}
+\usepackage[top=2.2cm,bottom=2.2cm,left=2.5cm,right=2.0cm]{geometry}
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{tabularx}
@@ -19,540 +19,306 @@
 \usepackage{titlesec}
 \usepackage{enumitem}
 \usepackage{multirow}
-\usepackage[numbers,sort&compress]{natbib}
-\usepackage[colorlinks=true,linkcolor=teal!70!black,citecolor=blue!70!black,urlcolor=blue!70!black]{hyperref}
+\usepackage[authoryear,round]{natbib}
+\usepackage[colorlinks=true,linkcolor=black,citecolor=blue!65!black,urlcolor=blue!65!black]{hyperref}
 
 \graphicspath{{figures/}}
 
 \captionsetup{font=small,labelfont=bf,skip=4pt}
 \captionsetup[sub]{font=small,labelfont=bf}
-\setlength{\parindent}{0.65cm}
+\setlength{\parindent}{0.75cm}
 \setlength{\parskip}{2pt}
-\renewcommand{\baselinestretch}{1.08}
+\renewcommand{\baselinestretch}{1.15}
 \emergencystretch=3em
 
 \renewcommand{\figurename}{Hình}
 \renewcommand{\tablename}{Bảng}
-\renewcommand{\refname}{Tài liệu tham khảo}
+\renewcommand{\refname}{TÀI LIỆU THAM KHẢO}
 
-\titleformat{\section}{\large\bfseries\color{teal!60!black}}{\thesection.}{0.5em}{}
+% CTUJS heading hierarchy: Level 1 ALL CAPS bold; Level 2 sentence case bold; Level 3 sentence case italic
+\titleformat{\section}{\normalfont\fontsize{11}{13}\selectfont\bfseries}{\thesection.}{0.45em}{\MakeUppercase}
 \titlespacing*{\section}{0pt}{10pt}{4pt}
-\titleformat{\subsection}{\normalsize\bfseries\color{slate!85!black}}{\thesubsection}{0.5em}{}
-\titlespacing*{\subsection}{0pt}{7pt}{3pt}
-\definecolor{slate}{RGB}{30,41,59}
+\titleformat{\subsection}{\normalfont\fontsize{11}{13}\selectfont\bfseries}{\thesubsection}{0.45em}{}
+\titlespacing*{\subsection}{0pt}{7pt}{2.5pt}
+\titleformat{\subsubsection}{\normalfont\fontsize{11}{13}\selectfont\itshape}{\thesubsubsection}{0.45em}{}
+\titlespacing*{\subsubsection}{0pt}{5pt}{2pt}
 
 \pagestyle{fancy}
 \fancyhf{}
-\fancyhead[L]{\footnotesize\textit{Hệ thống Đồ thị Tri thức Nông học WikiCrop}}
-\fancyhead[R]{\footnotesize\textit{Báo cáo nghiên cứu và thử nghiệm}}
+\fancyhead[L]{\footnotesize\textit{Tạp chí Khoa học Đại học Cần Thơ (Bản thảo theo chuẩn Phần A)}}
+\fancyhead[R]{\footnotesize\textit{WikiCrop-KG v7.0}}
 \fancyfoot[C]{\footnotesize\thepage}
 \renewcommand{\headrulewidth}{0.4pt}
 
 \begin{document}
+\thispagestyle{plain}
 
+% ==================== TITLE & AUTHOR BLOCK (UNNUMBERED) ====================
 \begin{center}
-  {\footnotesize\textsc{BÁO CÁO NGHIÊN CỨU VÀ THỬ NGHIỆM XÂY DỰNG SƠ ĐỒ TRI THỨC WIKICROP}}\\[5pt]
-  {\Large\bfseries WikiCrop: Đồ thị Tri thức Nông học Tiếng Việt Kết hợp Truy xuất Lai và Mô hình AI Cục bộ Chạy trên CPU}\\[5pt]
-  {\large\itshape WikiCrop: A Provenance-Grounded Agricultural Knowledge Graph with Hybrid Retrieval and a CPU-Local Language Model for Vietnamese Crop QA}\\[8pt]
-  {\normalsize\bfseries Nhóm Nghiên cứu Kỹ thuật Tri thức WikiCrop}\\
-  {\small\textit{Hệ thống GraphRAG tiếng Việt trên Neo4j $\cdot$ Kho dữ liệu 435 bài viết cây trồng (mốc đối chuẩn 422 bài)}}
+  {\fontsize{13.5}{17}\selectfont\bfseries XÂY DỰNG ĐỒ THỊ TRI THỨC NÔNG HỌC TIẾNG VIỆT WIKICROP KẾT HỢP ĐỊNH TUYẾN NGỮ NGHĨA KHÔNG WHITELIST, TRUY XUẤT LAI VÀ MÔ HÌNH NGÔN NGỮ CỤC BỘ}\\[6pt]
+  {\fontsize{12}{15}\selectfont\itshape Building WikiCrop: A provenance-grounded Vietnamese agricultural knowledge graph with zero-whitelist semantic routing, hybrid retrieval, and a CPU-local language model}\\[8pt]
+  {\normalsize\bfseries Trương Xuân Việt$^{1*}$ và Nhóm nghiên cứu WikiCrop$^{1}$}\\[2pt]
+  {\small\itshape $^{1}$Trường Công nghệ Thông tin và Truyền thông, Đại học Cần Thơ\\
+  $^{*}$Tác giả liên hệ: [điền email chính thức của tác giả liên hệ]}
 \end{center}
 
-\vspace{2pt}
-\noindent\rule{\textwidth}{0.8pt}
+\vspace{3pt}
+\noindent\rule{\textwidth}{0.6pt}
 
 \begin{small}
-\noindent\textbf{Tóm tắt:} Khi xây dựng hệ thống hỏi đáp cho dữ liệu cây trồng tiếng Việt, cách tìm kiếm theo từng đoạn văn rời rạc dễ làm đứt mạch suy luận qua nhiều bài viết và khó trả lời đúng các câu hỏi sai tiền đề hoặc nằm ngoài dữ liệu. Trong báo cáo này, nhóm trình bày hệ thống WikiCrop xây dựng trên Neo4j theo cấu trúc 6 tầng, gắn trích dẫn nguyên văn theo chuẩn W3C PROV-O cho toàn bộ dữ kiện. Sau khi kiểm toán và làm sạch dữ liệu hậu trích xuất, bản đồ thị kiểm toán mới nhất có 422 bài viết, 4.932 đoạn văn, 9.455 thực thể thuộc 17 nhãn, 14.142 dữ kiện đa ngôi, 11.117 quan hệ thuộc 28 loại và 39 cụm cộng đồng. Các lỗi cấu trúc, phân loại thực vật, lược đồ và rò rỉ nhiệt độ lỗi đều đã được đưa về 0; chỉ còn 2 tên nấm đa nghĩa hợp lệ (\textit{fusarium}, \textit{phomopsis}), độ phủ nhóm đặc tính định lượng đạt 98,99\% và thành phần liên thông lớn nhất đạt 100,0\% (9.454/9.454 thực thể ngoài \textit{Plantae}).
+\noindent\textbf{TÓM TẮT}
 
-Để đo lường khách quan, nhóm tạo bộ 300 câu hỏi từ văn bản gốc (WikiCrop-Benchmark-300), tách riêng 180 câu phát triển (141 bài) và 120 câu kiểm tra độc lập (90 bài, không trùng bài viết). Trên đợt đánh giá truy xuất của bản đồ thị đối chuẩn trước đó, truy xuất lai đồ thị và vector tăng tỷ lệ đạt tất định từ 31,67\% lên 46,67\% (phủ ngữ cảnh 82,33\%, kiểm định McNemar $p < 10^{-6}$). Dưới chấm mù độc lập ($n=120$), truy xuất lai đạt 55,00\% so với 31,67\% của tìm kiếm vector (+23,33 điểm phần trăm, $p = 0,000008$), giải đúng 36,67\% câu suy luận 3 bước (so với 0,00\%), đưa tỷ lệ từ chối nhầm từ 23,81\% về 0,00\% và đạt $F_1$ cân bằng an toàn và hữu dụng 0,9286. Ngoài ra, nhóm tích hợp thêm mô hình AI cục bộ Qwen3-1.7B lượng tử hóa Q4\_K\_M (1.056 MB, chạy CPU 4 luồng kèm cơ chế dự phòng 3 tầng) để sửa lỗi chính tả, bỏ dấu hoặc viết tắt tiếng Việt, tự chọn chế độ và số lượng tài liệu phù hợp, lọc dữ kiện thừa trên bảng thông số và biên tập câu trả lời cho dễ đọc mà không sửa số liệu gốc. Trên 120 câu kiểm tra độc lập và 60 câu đối kháng mới, mô hình mới nhất đạt độ chính xác chọn chế độ 96,67\%, chọn ngân sách tài liệu 96,67\%, tỷ lệ qua hậu kiểm số liệu 100,00\%, điểm chuẩn hóa câu hỏi 4,508/5,0, điểm định tuyến 4,617/5,0 và điểm mạch lạc 2,392/5,0 (so với 1,800/5,0 khi ghép thô).\\[3pt]
-\noindent\textbf{Từ khóa:} Đồ thị tri thức nông học; truy xuất lai đồ thị và vector; truy vết nguồn gốc PROV-O; mô hình AI cục bộ trên CPU; hỏi đáp cây trồng tiếng Việt.
+Các hệ thống hỏi đáp dựa trên truy xuất đoạn văn phẳng gặp nhiều hạn chế khi xử lý dữ liệu cây trồng tiếng Việt do làm đứt mạch suy luận qua nhiều bài viết, tách rời số liệu định lượng khỏi ngữ cảnh sinh trưởng và dễ nhầm lẫn giữa câu hỏi ngoài phạm vi với câu hỏi thiếu dữ liệu. Nghiên cứu này đề xuất \textit{WikiCrop v7.0}, một đồ thị tri thức nông học 6 tầng trên Neo4j gắn trích dẫn nguyên văn theo chuẩn W3C PROV-O, kết hợp bộ định tuyến ngữ nghĩa không danh sách từ khóa cứng (\textit{zero-whitelist}) dựa trên không gian nhúng đa ngữ \textit{Multilingual-E5-Small} ($d=384$), hợp đồng phản hồi 8 trạng thái tách bạch mức độ phủ thực thể (\texttt{full}, \texttt{mention\_only}, \texttt{stub\_empty}), kiểm soát pháp lý thuốc bảo vệ thực vật theo Thông tư 75/2025/TT-BNNMT và mô hình AI cục bộ \textit{Qwen3-1.7B} lượng tử hóa Q4\_K\_M chạy trực tiếp trên CPU. Phiên bản đồ thị \texttt{wikicrop-run-v7.0} bao gồm 435 bài viết (5.130 đoạn văn), 9.606 thực thể thuộc 17 nhãn nghiệp vụ, 14.204 dữ kiện đa ngôi, 13.551 quan hệ thuộc 26 loại và 281 cộng đồng Louvain (trên Neo4j AuraDB gồm 29.657 nút và 106.482 cạnh), đạt 0 vi phạm SHACL, 0 lỗi kiểm toán mức P0 và giảm số quan sát nghi lỗi OCR nhiệt độ từ 28 xuống còn 7. Trên bộ chuẩn \textit{WikiCrop-Benchmark-300 v2.1} chấm mù độc lập ($n=120$ tách trang), truy xuất lai nâng tỷ lệ đạt từ 31,67\% lên 55,00\% ($p=0,000008$), giải đúng 36,67\% câu suy luận 3 bước (so với 0,00\%) và đưa tỷ lệ từ chối nhầm từ 23,81\% về 0,00\%. Trên đánh giá niêm phong v7.0 ($n=620$, đối xứng 100\% giữa chế độ tắt và bật AI cục bộ), cổng từ chối 2 tầng đạt tỷ lệ từ chối đúng câu ngoài miền 83,23\% với tỷ lệ từ chối nhầm câu trong miền 0,65\% (2/310). Vòng lặp hội tụ hỏi đáp tự do 40 câu qua 12 nhóm trên E5-Small sống tăng từ 29/40 lên 40/40 (độ trễ trung vị 1,83 giây), cùng 443/443 kiểm thử tự động đạt yêu cầu.
 
-\vspace{3pt}
-\noindent\textbf{Abstract:} Standard text-based Retrieval-Augmented Generation (RAG) often breaks biological taxonomy paths and multi-page reasoning in Vietnamese crop corpora. This report presents WikiCrop, a six-tier Neo4j knowledge graph grounded with verbatim text provenance following W3C PROV-O. After deterministic post-extraction curation and auditing, the latest graph snapshot contains 422 articles, 4,932 passages, 9,455 entities across 17 labels, 14,142 reified N-ary facts, 11,117 verified relationships across 28 types, and 39 Louvain communities, with zero structural, taxonomy, or schema errors, only two valid polysemous cross-label concepts (\textit{fusarium}, \textit{phomopsis}), 98.99\% quantitative trait-family coverage, and 100.0\% connected-component integrity (9,454/9,454 non-\textit{Plantae} entities). On WikiCrop-Benchmark-300 built purely from raw text with zero page overlap between development ($n=180$, 141 pages) and held-out test ($n=120$, 90 pages), hybrid retrieval on the retrieval-evaluation snapshot improves deterministic pass rate from 31.67\% to 46.67\% (context recall 82.33\%, McNemar $p < 10^{-6}$). Under blind cross-model evaluation ($n=120$), hybrid retrieval reaches 55.00\% versus 31.67\% for vector-only search (+23.33 percentage points, $p = 0.000008$), raises three-hop accuracy from 0.00\% to 36.67\%, eliminates false refusals (0.00\% vs.\ 23.81\%), and attains 0.9286 balanced refusal--utility $F_1$. Finally, we add a CPU-deployable local AI model (Qwen3-1.7B, Q4\_K\_M, 1,056 MB, 4 threads, 3-tier deterministic fallback) for Vietnamese spelling and no-accent normalization, query-complexity routing, UI table filtering, and locked-fact prose rewriting. On 120 held-out and 60 unseen adversarial queries, it achieves 96.67\% mode accuracy, 96.67\% top-$k$ budget calibration, 100.00\% fidelity verification pass rate, 4.508/5.0 normalization score, 4.617/5.0 routing score, and 2.392/5.0 coherence (vs.\ 1.800/5.0 deterministic).\\[3pt]
-\noindent\textbf{Keywords:} Agricultural knowledge graph; hybrid GraphRAG; PROV-O grounding; CPU-local AI; Vietnamese crop QA.
+\vspace{2pt}
+\noindent\textbf{Từ khóa:} \textit{Đồ thị tri thức nông học, định tuyến ngữ nghĩa, GraphRAG, hỏi đáp tiếng Việt, mô hình AI cục bộ, PROV-O.}
+
+\vspace{5pt}
+\noindent\textbf{ABSTRACT}
+
+Flat passage-based Retrieval-Augmented Generation (RAG) frequently breaks multi-page reasoning chains, detaches quantitative measurements from agronomic context, and conflates out-of-domain queries with sparse entities in Vietnamese crop corpora. This paper presents \textit{WikiCrop v7.0}, a six-tier Neo4j agricultural knowledge graph grounded with verbatim W3C PROV-O citations, coupled with a zero-whitelist semantic router powered by \textit{Multilingual-E5-Small} ($d=384$), an eight-state response contract distinguishing entity coverage (\texttt{full}, \texttt{mention\_only}, \texttt{stub\_empty}), pesticide regulatory safety aligned with Circular 75/2025/TT-BNNMT, and a CPU-local Q4\_K\_M \textit{Qwen3-1.7B} model. The \texttt{wikicrop-run-v7.0} graph covers 435 articles (5,130 text units), 9,606 entities across 17 domain labels, 14,204 reified N-ary facts, 13,551 verified relationships across 26 types, and 281 Louvain communities (29,657 nodes and 106,482 edges on Neo4j AuraDB), passing SHACL with zero violations, zero P0 audit issues, and reducing suspected OCR temperature anomalies from 28 to 7. Under blind cross-model evaluation on the page-disjoint \textit{WikiCrop-Benchmark-300 v2.1} test set ($n=120$), hybrid GraphRAG raises pass rate from 31.67\% to 55.00\% ($p=0.000008$), improves three-hop accuracy from 0.00\% to 36.67\%, and reduces false refusals from 23.81\% to 0.00\%. On the sealed v7.0 evaluation ($n=620$, zero AI=0/AI=1 refusal mismatches), the two-layer gate achieves 83.23\% out-of-domain true refusal rate at 0.65\% in-domain false refusal rate (2/310). A four-round live-E5 QA convergence loop on 40 free-form questions across 12 categories progresses from 29/40 to 40/40 (median latency 1.83~s), supported by 443/443 passing automated tests.
+
+\vspace{2pt}
+\noindent\textbf{Keywords:} \textit{Agricultural knowledge graph, CPU-local language model, GraphRAG, PROV-O provenance, semantic routing, Vietnamese crop QA.}
 \end{small}
 
-\noindent\rule{\textwidth}{0.8pt}
-\vspace{2pt}
+\noindent\rule{\textwidth}{0.6pt}
 
-\section{Đặt vấn đề}
+% ==================== 1. INTRODUCTION ====================
+\section{GIỚI THIỆU}
 
-Các hệ thống hỏi đáp kết hợp tìm kiếm ngữ nghĩa trên văn bản phẳng với mô hình ngôn ngữ lớn (RAG) hoạt động khá tốt với các câu hỏi đơn giản \citep{lewis2020rag}. Tuy nhiên, khi áp dụng vào bộ dữ liệu cây trồng tiếng Việt gồm hàng trăm bài viết mô tả giống, đất trồng, mùa vụ, sâu bệnh và thuốc bảo vệ thực vật (BVTV), cách chia đoạn văn bản phẳng gặp ba khó khăn rõ rệt:
-\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
-  \item \textbf{Dễ mất mắt xích khi câu hỏi cần nhiều bài viết:} Nếu người dùng hỏi từ họ thực vật sang điều kiện sinh thái, hoặc từ giống cây sang sâu bệnh rồi sang thuốc phòng trừ trên nhiều bài khác nhau, các đoạn văn rời rạc rất dễ bị xếp hạng thấp và thiếu ý trung gian \citep{edge2024graphrag}.
-  \item \textbf{Tách rời số liệu khỏi ngữ cảnh đi kèm:} Các con số như năng suất, thời gian sinh trưởng hay liều lượng phân bón luôn gắn với mùa vụ, giai đoạn sinh trưởng và đơn vị vùng miền (\textit{sào}, \textit{công}, \textit{tạ/ha}). Nếu lưu thành các câu đơn hoặc bộ ba rời rạc, rất dễ nhầm số liệu giữa các giống cây.
-  \item \textbf{Khó cân bằng giữa bịa thông tin và từ chối nhầm:} Khi không gom đủ đoạn văn liên quan, hệ thống tìm kiếm thuần vector có thể tự suy diễn sai hoặc từ chối cả những câu hỏi vốn có đủ dữ liệu trong kho.
+Ứng dụng hỏi đáp kết hợp truy xuất tăng cường sinh (RAG) mang lại hiệu quả cao cho các truy vấn tra cứu đơn lẻ trên văn bản tự nhiên \citep{lewis2020rag}. Tuy nhiên, khi triển khai trên kho tài liệu nông học tiếng Việt mô tả hàng trăm giống cây trồng, phân loại sinh học, đặc tính sinh lý, mùa vụ, dịch hại và thuốc bảo vệ thực vật (BVTV), kiến trúc tìm kiếm theo từng đoạn văn phẳng bộc lộ ba hạn chế căn bản: (1) dễ đứt mắt xích suy luận khi câu hỏi đòi hỏi liên kết qua nhiều trang tài liệu \citep{edge2024graphrag}; (2) tách rời các con số định lượng (năng suất, thời gian sinh trưởng, liều lượng phân bón) khỏi ngữ cảnh mùa vụ, giai đoạn sinh trưởng và đơn vị vùng miền; và (3) khó phân biệt rành mạch giữa câu hỏi ngoài miền kiến thức, câu hỏi sai tiền đề nông học và thực thể chỉ được nhắc thoáng qua trong bài viết của cây trồng khác.
+
+Bên cạnh hạn chế về cấu trúc dữ liệu, các hệ thống hỏi đáp đời đầu thường dựa vào danh sách từ khóa cứng (\textit{whitelist}) hoặc biểu thức chính quy (\textit{regex}) để phân loại ý định, chặn câu ngoài miền và nhận diện câu trả lời thiếu dữ liệu. Cách làm này giòn vỡ trước biến thể diễn đạt mới, câu không dấu, lỗi gõ Telex và dễ gây bất đối xứng khi bật hoặc tắt mô hình ngôn ngữ cục bộ. Hơn nữa, trong lĩnh vực BVTV tại Việt Nam, việc truy xuất sai hoặc bỏ sót cảnh báo đối với các hoạt chất bị cấm theo Thông tư số 75/2025/TT-BNNMT \citep{bnnmt2025tt75} tiềm ẩn rủi ro thực tiễn đáng kể.
+
+Nhằm khắc phục đồng bộ các vấn đề trên, bài báo trình bày kiến trúc, quy trình chuẩn hóa và kết quả kiểm định toàn diện của hệ thống \textit{WikiCrop v7.0}. Bốn đóng góp chính của nghiên cứu gồm:
+\begin{enumerate}[leftmargin=1.5em,itemsep=1.5pt,topsep=2pt]
+  \item \textbf{Đồ thị tri thức nông học 6 tầng có dẫn chứng nguyên văn:} Tổ chức 435 bài viết (5.130 đoạn văn) theo hai trục phân cấp song song (phân loại thực vật ICN và nhóm cây trồng canh tác), 14.204 nút dữ kiện đa ngôi gắn trích dẫn nguyên văn theo chuẩn W3C PROV-O \citep{lebo2013provo} và liên kết chuẩn từ vựng AGROVOC \citep{caracciolo2013agrovoc}.
+  \item \textbf{Kiến trúc hướng dữ liệu ontology và bộ định tuyến ngữ nghĩa không whitelist:} Tách toàn bộ quy tắc miền ra 7 tệp ontology JSON có phiên bản, kết hợp định tuyến ngữ nghĩa bằng \textit{Multilingual-E5-Small} \citep{wang2024me5} với dải ngưỡng tương đối theo câu trả lời đầu bảng và cơ chế cổng từ chối 2 tầng đối xứng 100\% giữa chế độ tắt AI và bật AI.
+  \item \textbf{Hợp đồng phản hồi 8 trạng thái và kiểm soát độ phủ thực thể (\texttt{coverage\_status}):} Gắn nhãn tường minh \texttt{full}, \texttt{mention\_only} và \texttt{stub\_empty} trên cả chỉ mục cục bộ và Neo4j AuraDB để ngăn chặn hiện tượng trả lời lạc đề từ các trích dẫn nhắc thoáng, đồng thời giữ toàn bộ cảnh báo pháp lý BVTV theo Thông tư 75/2025/TT-BNNMT.
+  \item \textbf{Đánh giá thực nghiệm đa kênh và tích hợp AI cục bộ trên CPU:} Kiểm chứng minh bạch qua chấm mù độc lập trên bộ \textit{WikiCrop-Benchmark-300 v2.1}, đánh giá niêm phong cổng từ chối v7.0 ($n=620$), vòng lặp hội tụ hỏi đáp tự do 40 câu trên 12 nhóm và đánh giá mô hình \textit{Qwen3-1.7B} \citep{yang2025qwen3} chạy CPU 4--6 luồng kèm hậu kiểm số liệu tất định.
 \end{enumerate}
 
-Ngoài ra, khi dùng ứng dụng hỏi đáp thực tế, người dùng thường gõ không dấu, sai chính tả, dính chữ, viết tắt (như \textit{ns}, \textit{tgst}, \textit{dx}, \textit{bn}), hoặc không muốn tự chọn chế độ tìm kiếm. Về phía đầu ra, câu trả lời ghép thẳng từ các dữ kiện đồ thị thường khô cứng, khó đọc và dễ lẫn thông tin phụ trong bảng thông số.
+% ==================== 2. METHODOLOGY ====================
+\section{PHƯƠNG PHÁP NGHIÊN CỨU}
 
-Để giải quyết đồng bộ các vấn đề trên, nhóm xây dựng WikiCrop kèm bộ câu hỏi kiểm định WikiCrop-Benchmark-300 và một mô hình AI nhỏ chạy trực tiếp trên CPU của máy chủ. Các đóng góp chính gồm:
-\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
-  \item \textbf{Đồ thị tri thức 6 tầng có dẫn chứng nguyên văn:} Tổ chức 422 bài viết (4.932 đoạn văn), cây phân loại thực vật đơn cha 5 bậc, 13 nhóm cây trồng và các nút dữ kiện đa ngôi nối về đúng đoạn văn gốc theo chuẩn W3C PROV-O \citep{lebo2013provo}.
-  \item \textbf{Quy trình làm sạch và kiểm toán hậu trích xuất không cần gọi lại mô hình sinh:} Cách ly các bài có bảng thông tin mẫu bị lỗi, gộp biến thể tên gọi, chỉnh sửa phân loại thực vật học, sửa đúng chiều quan hệ chịu hay nhạy cảm với điều kiện bất lợi, nối hướng dẫn đặc trị sang hoạt chất và kiểm tra liên thông toàn đồ thị.
-  \item \textbf{Bộ chuẩn kiểm định tách trang độc lập và mô hình AI cục bộ trên CPU:} Đo lường minh bạch khả năng suy luận đa bước, an toàn từ chối câu bẫy, đồng thời huấn luyện mô hình Qwen3-1.7B chạy cục bộ (có cơ chế dự phòng khi thiếu tệp mô hình) để chuẩn hóa câu hỏi tiếng Việt, tự chọn chế độ tìm kiếm, lọc dòng thông số thừa và viết lại câu trả lời dễ đọc mà không thay đổi số liệu.
-\end{enumerate}
+\subsection{Kiến trúc đồ thị tri thức 6 tầng và chuẩn hóa dữ liệu}
 
-\section{Kiến trúc Đồ thị Tri thức và Quy trình Chuẩn hóa}
-
-\subsection{Mô hình Đồ thị Thuộc tính 6 Tầng}
-
-WikiCrop được lưu dưới dạng đồ thị thuộc tính có hướng đa nhãn trên Neo4j. Tên hiển thị, mô tả và câu trích dẫn đều giữ đầy đủ tiếng Việt có dấu và có thể liên kết tới từ vựng nông nghiệp quốc tế AGROVOC \citep{caracciolo2013agrovoc}. Để báo cáo trung thực theo từng mốc thực nghiệm, Bảng~\ref{tab:six_tiers} trình bày song song quy mô bản đồ thị đối chuẩn dùng cho đánh giá truy xuất 300 câu hỏi (bản đánh giá trước) và bản đồ thị kiểm toán mới nhất hiện đang dùng cho thử nghiệm mô hình AI cục bộ.
+Đồ thị tri thức \textit{WikiCrop} được mô hình hóa dưới dạng đồ thị thuộc tính có hướng đa nhãn trên Neo4j theo 6 tầng liên thông (Bảng~\ref{tab:six_tiers}). Hai trục phân cấp chính gặp nhau tại nút \textit{Cây trồng}: (i) trục phân loại sinh học đơn cha 5 bậc (\textit{Giới $\rightarrow$ Bộ $\rightarrow$ Họ $\rightarrow$ Chi $\rightarrow$ Loài}) tuân thủ danh pháp Latin ICN, trong khi tên tiếng Việt được lưu trong thuộc tính \texttt{aliases} để phục vụ truy vấn tự nhiên; và (ii) trục nhóm canh tác nông học (\textit{Nhóm cây $\rightarrow$ Cây trồng $\rightarrow$ Phân nhóm giống $\rightarrow$ Giống cây}). Thay vì nối trực tiếp các chỉ tiêu định lượng hoặc thuốc BVTV bằng cạnh nhị phân rời rạc, Tầng 5 đặt các nút dữ kiện đa ngôi trung gian (\textit{Quan sát tính trạng}, \textit{Bước canh tác}, \textit{Hướng dẫn đặc trị}) để neo đồng thời giai đoạn sinh trưởng, điều kiện môi trường, đơn vị đo và bắt buộc liên kết tới câu trích nguyên văn trong đoạn văn gốc ở Tầng 1 theo chuẩn PROV-O \citep{lebo2013provo}.
 
 \begin{table}[H]
   \centering
-  \caption{Cấu trúc 6 tầng và quy mô của đồ thị WikiCrop qua hai mốc dữ liệu chính.}
+  \caption{Cấu trúc 6 tầng và quy mô chỉ mục cục bộ của WikiCrop qua các mốc phát triển chính}
   \label{tab:six_tiers}
-  \footnotesize\setlength{\tabcolsep}{3.5pt}
-  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedleft\arraybackslash}p{1.6cm} >{\raggedleft\arraybackslash}p{1.6cm} X}
+  \footnotesize\setlength{\tabcolsep}{2.6pt}
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.7cm} >{\raggedright\arraybackslash}p{2.95cm} >{\raggedleft\arraybackslash}p{1.95cm} >{\raggedleft\arraybackslash}p{1.75cm} >{\raggedleft\arraybackslash}p{1.95cm} X}
     \toprule
-    \textbf{Tầng kiến trúc} & \textbf{Loại dữ liệu chính} & \textbf{Bản đối chuẩn} & \textbf{Bản kiểm toán mới} & \textbf{Vai trò trong đồ thị} \\
+    \textbf{Tầng kiến trúc} & \textbf{Loại nút chính} & \textbf{v5.7} & \textbf{v6.5} & \textbf{v7.0} & \textbf{Vai trò chính} \\
     \midrule
-    Tầng 1: Ngữ liệu nguồn & Tài liệu / Đoạn văn bản & 422 / 4.932 & 422 / 4.932 & Lưu toàn văn Wikipedia theo từng đoạn có vị trí và vector 384 chiều. \\
-    Tầng 2: Phân loại \& Nhóm cây & Phân loại sinh học / Nhóm cây & 255 / 13 & 382 / 13 & Cây phân loại thực vật đơn cha và 13 nhóm cây nông học chuẩn. \\
-    Tầng 3: Cây \& Giống cây & Cây / Phân nhóm / Giống & 145 / 221 / 718 & 143 / 220 / 694 & Phân biệt các giống trùng tên khác loài, hợp nhất tên đồng nghĩa. \\
-    Tầng 4: Khái niệm miền & 12 nhóm khái niệm chuyên ngành & 8.315 & 8.003 & Tính trạng (3.048), công dụng (916), môi trường (873), vật tư (677), giai đoạn (562), địa danh (538), sâu bệnh (385), triệu chứng (352), hoạt chất (276), tác giả (252), bộ phận (88), nguồn gen (36). \\
-    Tầng 5: Dữ kiện đa ngôi & Quan sát / Canh tác / Đặc trị & 14.144 & 14.142 & Giữ đủ ngữ cảnh cho mỗi con số và hướng dẫn (9.835 quan sát, 3.806 bước canh tác, 501 hướng dẫn đặc trị). \\
-    Tầng 6: Cụm cộng đồng & Cụm cộng đồng Louvain & 30 & 39 & Tóm tắt nhóm tri thức liên quan phục vụ câu hỏi tổng hợp rộng. \\
+    Tầng 1: Ngữ liệu nguồn & Bài viết / Đoạn văn & 422 / 4.932 & 422 / 4.932 & 435 / 5.130 & Toàn văn + vector 384 chiều \\
+    Tầng 2: Phân loại \& nhóm & Phân loại / Nhóm cây & 382 / 13 & -- / 13 & 299 / 13 & Xương sống ICN \& nhóm cây \\
+    Tầng 3: Cây \& giống cây & Cây / Phân nhóm / Giống & 143 / 220 / 694 & -- & 155 / 224 / 693 & Phân biệt giống trùng tên \\
+    Tầng 4: Khái niệm miền & 12 nhãn nghiệp vụ & 8.003 & -- & 8.222 & Tính trạng, môi trường, BVTV \\
+    Tầng 5: Dữ kiện đa ngôi & Quan sát / Canh tác / Đặc trị & 14.142 & 13.816 & 14.204 & Giữ ngữ cảnh \& dẫn chứng \\
+    Tầng 6: Cụm cộng đồng & Cụm Louvain \citep{blondel2008louvain} & 39 & 147 & 281 & Tóm tắt tổng hợp toàn cục \\
     \midrule
-    \multicolumn{5}{l}{\scriptsize Ghi chú: Số lượng theo nhãn ở cột cuối lấy từ bản kiểm toán mới nhất (\texttt{entities = 9.455}, \texttt{relationships = 11.117} thuộc 28 loại).} \\
+    \multicolumn{2}{l}{\textbf{Tổng thực thể / Quan hệ kiểm toán}} & 9.455 / 11.117 & 9.445 / 12.424 & \textbf{9.606 / 13.551} & 26 loại quan hệ (v7.0) \\
     \bottomrule
   \end{tabularx}
 \end{table}
 
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.92\textwidth]{fig1_graph_structure.pdf}
-  \caption{Minh họa phân bố quy mô cấu trúc của bản đồ thị đối chuẩn WikiCrop: (a) Cây phân cấp sinh học từ giới \textit{Plantae} xuống cây trồng và giống cây; (b) Mười hai nhóm khái niệm miền và dữ kiện đa ngôi chiếm phần lớn số nút nghiệp vụ.}
-  \label{fig:graph_structure}
-\end{figure}
+Theo tinh thần quy trình \textit{Extract--Define--Canonicalize} \citep{zhang2024edc}, hệ thống bảo toàn nguyên liệu trích xuất gốc và thực hiện chuỗi chuẩn hóa tất định hậu trích xuất thông qua 7 tệp ontology JSON có phiên bản trong thư mục \texttt{data/ontology/}:
+\begin{itemize}[leftmargin=1.4em,itemsep=1pt,topsep=2pt]
+  \item \texttt{vi\_normalization\_lexicon.json}: chuẩn hóa dấu thanh tiếng Việt cũ sang mới, lỗi Telex, cụm không dấu và nhãn quan hệ tự nhiên, kèm quy tắc bảo vệ giới từ ASCII và tránh co rút nhầm cụm từ.
+  \item \texttt{semantic\_router\_config.json}: chứa các câu mẫu đại diện (\textit{prototypes}) cho 8 miền OOD/trong miền, 19 ý định truy vấn và ngưỡng hiệu chuẩn (\texttt{tau\_lo}, \texttt{tau\_hi}, \texttt{intent\_rel\_margin\_e5}).
+  \item \texttt{bvtv\_regulatory\_registry.json}: mã hóa 23 nhóm hoạt chất cấm/rút lưu hành theo Thông tư 75/2025/TT-BNNMT \citep{bnnmt2025tt75} kết hợp đối sánh xấp xỉ \textit{rapidfuzz} chống lỗi gõ sai.
+  \item \texttt{unit\_registry.json}: quy đổi đơn vị đo chuẩn SI/QUDT, giới hạn vật lý và bảo toàn đơn vị vùng miền (\textit{sào}, \textit{công}). Trong phiên bản v7.0, ngưỡng nhận diện ngữ cảnh sparse được nâng từ 0,34 lên 0,60 và loại bỏ việc ép đơn vị phi-Brix sang $^{\circ}$Brix, giúp giảm số quan sát nghi lỗi OCR nhiệt độ từ 28 xuống còn 7 (khôi phục 21 dữ kiện dinh dưỡng).
+  \item \texttt{trait\_families.json} (20 họ tính trạng nông học), \texttt{botanical\_taxonomy\_rules.json} (danh pháp ICN) và \texttt{agronomic\_scales.json} (9 thang đo định cấp IRRI SES / Crop Ontology \texttt{CO\_320} để giải nghĩa tự nhiên các giá trị như \textit{``cấp 1''}).
+\end{itemize}
 
-Điểm chính giúp đồ thị tránh rời rạc số liệu là đặt các dữ kiện đa ngôi ở tầng trung gian (Tầng 5). Thay vì nối thẳng năng suất hay thuốc BVTV vào tên giống, mỗi quan sát định lượng, bước canh tác hay hướng dẫn đặc trị là một nút riêng liên kết đồng thời đến đối tượng đo, giai đoạn, điều kiện môi trường, địa danh và bắt buộc trỏ về trích dẫn nguyên văn trong đoạn văn gốc ở Tầng 1 \citep{lebo2013provo}.
+Ngoài ra, quá trình tái xây dựng v6.6--v7.0 áp dụng khóa thực thể giữ dấu kết hợp hậu tố băm SHA-256 4 ký tự để tách triệt để các thực thể khác dấu như \textit{Dừa} (\texttt{caytrong:dua}) và \textit{Dứa} (\texttt{caytrong:dua\_b760}), loại bỏ 672 đoạn mục \textit{Tham khảo} cùng 28 đoạn trang chủ khỏi chỉ mục truy xuất, và gắn thuộc tính \texttt{coverage\_status} cho 100\% thực thể nhằm phân biệt nút đủ dữ liệu (\texttt{full}), nút chỉ được nhắc thoáng (\texttt{mention\_only}) và nút rỗng (\texttt{stub\_empty}).
 
-Xét từ trên xuống dưới, WikiCrop vận hành theo \textbf{hai trục phân cấp song song} gặp nhau ở nút \textit{Cây trồng}: (i) \textbf{trục phân loại sinh học} (\textit{Giới $\rightarrow$ Bộ $\rightarrow$ Họ $\rightarrow$ Chi $\rightarrow$ Loài}, chuẩn danh pháp Latin ICN để mỗi bậc chỉ có đúng một định danh duy nhất); và (ii) \textbf{trục nhóm canh tác nông học} (\textit{Nhóm cây $\rightarrow$ Cây trồng $\rightarrow$ Phân nhóm giống $\rightarrow$ Giống cây}). Từ hai trục này, các thực thể tỏa xuống 12 nhóm khái niệm miền (qua 24+ quan hệ nhị phân có hướng), 3 loại nút dữ kiện đa ngôi và truy vết ngược về đoạn văn gốc ở Tầng 1.
+\subsection{Định tuyến ngữ nghĩa không whitelist, truy xuất lai và hợp đồng 8 trạng thái}
 
-\subsection{Quy trình Làm sạch và Kiểm toán Hậu trích xuất}
-
-Theo tinh thần Extract--Define--Canonicalize \citep{zhang2024edc}, nhóm giữ nguyên dữ liệu trích xuất ban đầu để không tốn chi phí gọi lại mô hình lớn, rồi chạy chuỗi làm sạch và kiểm toán tất định:
-\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
-  \item \textbf{Cách ly nguồn bảng mẫu lỗi:} Phát hiện và gắn cờ cách ly 111 dữ kiện đến từ các bảng thông tin mẫu bị sao chép nhầm ở 5 bài viết nguồn, đồng thời xóa các tên gọi đồng nghĩa và cạnh xuất xứ nhiễm chéo từ phần lỗi đó.
-  \item \textbf{Gộp biến thể tên gọi và làm rõ va chạm nhãn:} Chuẩn hóa dấu câu, khoảng trắng, lỗi đánh máy rõ ràng (như \textit{Manga} về \textit{Mangan}, \textit{Karate 2.5EC}/\textit{2,5EC}) và gộp cây trồng trùng nhau. Sau nhiều vòng rà soát đến bản kiểm toán mới nhất, số va chạm xuyên nhãn giảm từ 63 xuống 24 (bản đối chuẩn) và còn đúng 2 khái niệm đa nghĩa hợp lệ (\textit{fusarium} và \textit{phomopsis}, đều xuất hiện hợp lệ ở cả nhãn phân loại sinh học lẫn nhãn sâu bệnh).
-  \item \textbf{Sửa cây phân loại và chiều quan hệ bất lợi:} Loại bỏ các phân tông hay nối tắt dư thừa về giới \textit{Plantae}, sửa lỗi tên đảo ngược, xóa các cạnh nhiễm không chuẩn và kiểm tra câu trích gốc để phân biệt đúng quan hệ thích hợp với quan hệ nhạy cảm trước điều kiện bất lợi (hạn, mặn, ngập úng, sương muối).
-  \item \textbf{Kiểm chứng bằng chứng và liên thông:} Kiểm tra 100\% cạnh quan hệ phải có câu trích nguyên văn (10.641 cạnh) hoặc nguồn cấu trúc rõ ràng (476 cạnh xương sống phân loại và cấu trúc bài viết), nâng độ phủ phân nhóm họ đặc tính định lượng lên 98,99\%, làm sạch lỗi rò nhiệt độ $0^\circ\text{C}$ trong thực thể và cụm cộng đồng, xóa toàn bộ cạnh liên quan chung chung chưa phân loại, và đạt liên thông 100,0\% (9.454/9.454 thực thể ngoài \textit{Plantae}).
-\end{enumerate}
-
-Bảng~\ref{tab:quality_gates} tóm tắt sự thay đổi của các chỉ số kiểm toán từ bản thô ban đầu qua bản đối chuẩn đến bản kiểm toán mới nhất.
-
-\begin{table}[H]
-  \centering
-  \caption{So sánh chỉ số kiểm toán chất lượng đồ thị trước và sau chuẩn hóa.}
-  \label{tab:quality_gates}
-  \footnotesize\setlength{\tabcolsep}{3.5pt}
-  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.5cm} >{\raggedleft\arraybackslash}p{2.0cm} >{\raggedleft\arraybackslash}p{2.0cm} >{\raggedleft\arraybackslash}p{2.0cm} X}
-    \toprule
-    \textbf{Chỉ số kiểm toán} & \textbf{Trước xử lý} & \textbf{Bản đối chuẩn} & \textbf{Bản mới nhất} & \textbf{Ghi chú} \\
-    \midrule
-    Số bài / Đoạn văn / Dữ kiện đa ngôi & 422 / 4.932 / 14.140 & 422 / 4.932 / 14.144 & 422 / 4.932 / 14.142 & Giữ đủ nguồn gốc \\
-    Dữ kiện nguồn lỗi đã cách ly & 0 & 111 & 111 & Không đưa vào trả lời \\
-    Lỗi bậc phân loại / Taxon đa cha & 34 / 166 & 0 / 0 & 0 / 0 & Sạch lỗi phân cấp \\
-    Cạnh thiếu cả trích dẫn lẫn nguồn cấu trúc & 852 & 0 & 0 & Có căn cứ 100\% \\
-    Vi phạm lược đồ / Trùng lặp cùng nhãn & 27 / nhiều & 0 / 0 & 0 / 0 & Đúng quy tắc lược đồ \\
-    Va chạm xuyên nhãn còn lại & 63 & 24 & 2 & Chỉ còn đa nghĩa nấm \\
-    Quan hệ liên quan chưa định kiểu & có & 71 & 0 & Đã định kiểu hết \\
-    Lỗi rò nhiệt độ $0^\circ\text{C}$ / Cảnh báo thuốc cấm & có & còn sót nhỏ & 0 / 0 & Đã kiểm tra sâu \\
-    Độ phủ phân nhóm họ đặc tính định lượng & 0,00\% & 98,94\% & 98,99\% & Gần phủ kín \\
-    Liên thông thành phần lớn nhất (ngoài \textit{Plantae}) & 51,78\%* & 100,0\% & 100,0\% & 9.454/9.454 nút \\
-    \bottomrule
-    \multicolumn{5}{l}{\scriptsize *Tỷ lệ 51,78\% là khi chỉ tính cạnh nối trực tiếp giữa các thực thể mà chưa đi qua nút dữ kiện đa ngôi trung gian.} \\
-  \end{tabularx}
-\end{table}
-
-\subsection{Truy xuất Lai, Tổng hợp Cân bằng và Trợ lý AI Cục bộ trên CPU}
-
-Khi truy xuất, hệ thống luôn loại bỏ dữ kiện đã gắn cờ cách ly nguồn lỗi và chấm điểm các đoạn chứng cứ theo công thức kết hợp:
+Khi nhận truy vấn $q$, bộ định tuyến \texttt{semantic\_router.py} thay thế toàn bộ danh sách từ khóa cứng bằng phép đo tương đồng cosine trên vector chuẩn hóa L2 từ mô hình \textit{Multilingual-E5-Small} ($d=384$) \citep{wang2024me5}. Thay vì dùng ngưỡng cố định duy nhất gây kích hoạt đồng loạt nhiều ý định, v7.0 áp dụng dải ngưỡng tương đối so với ý định có điểm cao nhất $s_{\max}(q)$:
 \begin{equation}
-  S_{\text{lai}}(u, q) = \alpha \cdot \cos\big(\mathbf{e}_q, \mathbf{e}_u\big) + \beta \cdot s_{\text{thực thể}}(u, q) + \gamma \cdot s_{\text{đường đi}}(u, q)
+  \tau_{\text{eff}}(q) = \max\big(\tau_{\text{base}},\; s_{\max}(q) - \delta_{\text{rel}}\big)
 \end{equation}
-trong đó $\mathbf{e}_q, \mathbf{e}_u \in \mathbb{R}^{384}$ là vector chuẩn hóa L2 từ mô hình đa ngữ \textit{Multilingual-E5-Small} \citep{wang2024me5}, $s_{\text{thực thể}}$ đo độ khớp thực thể đã chuẩn hóa và $s_{\text{đường đi}}$ đo mức liên kết trên các cạnh đã kiểm chứng. Bộ truy vấn tách các thực thể trong câu hỏi để tìm đồng thời trên nhiều bài viết, giữ khung thông tin cây cha khi đi 3 bước, rồi chia ngân sách 1.800 ký tự đều cho từng nguồn. Để đo công bằng khả năng từ chối câu bẫy mà không từ chối nhầm câu hợp lệ, nhóm dùng chỉ số $F_{1,\text{cân bằng}}$:
+trong đó $\tau_{\text{base}} = 0,80$ và $\delta_{\text{rel}} = 0,025$ (cùng nhiệt độ softmax hiệu chuẩn $T=0,015$). Cơ chế này cho phép kích hoạt đồng thời các cặp ý định bổ trợ hợp lệ (như câu hỏi về lúa vừa hỏi tác hại sâu bệnh vừa hỏi thuốc đặc trị) mà không gây nhiễu ý định phụ.
+
+Kiến trúc an toàn sử dụng cổng từ chối 2 tầng đối xứng 100\% giữa chế độ tắt AI cục bộ (\texttt{AI=0}) và bật AI cục bộ (\texttt{AI=1}): Tầng 1 phân loại miền dựa trên vector E5-Small ($\tau_{\text{OOD}} = 0,85$ hiệu chuẩn trên tập \textit{calibration}); Tầng 2 kiểm chứng sự hiện diện và độ phủ thực thể trên đồ thị tri thức (\texttt{coverage\_status}). Hợp đồng phản hồi chuẩn hóa theo 8 trạng thái (\texttt{ResponseStatus}) tách rõ trường hợp trả lời đầy đủ, trả lời từ thực thể nhắc thoáng (từ chối an toàn không suy diễn), câu hỏi ngoài 7 miền phi nông học, câu hỏi sai tiền đề và yêu cầu có cảnh báo pháp lý BVTV.
+
+Với các câu hỏi hợp lệ, điểm xếp hạng kết hợp vector và cấu trúc đồ thị được tính theo:
+\begin{equation}
+  S_{\text{lai}}(u, q) = \alpha \cdot \cos(\mathbf{e}_q, \mathbf{e}_u) + \beta \cdot s_{\text{thực thể}}(u, q) + \gamma \cdot s_{\text{đường đi}}(u, q)
+\end{equation}
+và đánh giá sự cân bằng giữa từ chối đúng câu bẫy ($\mathrm{TPR}$) và tránh từ chối nhầm câu hợp lệ ($\mathrm{FPR}$) thông qua:
 \begin{equation}
   F_{1,\text{cân bằng}} = \frac{2 \cdot \mathrm{TPR} \cdot (1 - \mathrm{FPR})}{\mathrm{TPR} + (1 - \mathrm{FPR})}
 \end{equation}
-với $\mathrm{TPR}$ là tỷ lệ từ chối đúng câu bẫy và $\mathrm{FPR}$ là tỷ lệ từ chối nhầm câu hỏi trong kho.
 
-Để ứng dụng web chạy tốt ngay cả trên máy chủ chỉ có CPU (không cần GPU hay gọi API mất phí), nhóm bổ sung thêm mô hình AI cục bộ Qwen3-1.7B lượng tử hóa Q4\_K\_M (dung lượng 1.056,11 MB, chạy qua \texttt{llama-server} với 4 luồng CPU). Mô hình này không tự trả lời kiến thức mới ngoài đồ thị mà chỉ làm ba việc hẹp, có khóa kiểm tra chặt:
-\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
-  \item \textbf{Chuẩn hóa câu hỏi và tự chọn phạm vi tìm kiếm:} Sửa lỗi chính tả tiếng Việt, khôi phục dấu cho câu không dấu hoặc mất dấu một phần, sửa lỗi gõ Telex và dính dấu cách, giải nghĩa viết tắt nông nghiệp ngắn (\textit{ns}, \textit{tgst}, \textit{dx}, \textit{ht}, \textit{bvtv}, \textit{bn}), giữ nguyên nghĩa phủ định và tên cây ngoài tập dữ liệu. Đồng thời, mô hình tự chọn chế độ tìm kiếm (\textit{cục bộ}, \textit{lai}, hay \textit{tổng hợp toàn cục}) và số tài liệu phù hợp (từ 4 đến 30 tài liệu) theo độ khó của câu hỏi. Nhờ vậy giao diện web bỏ được hai nút chọn chế độ và phạm vi thủ công.
-  \item \textbf{Lọc thông số phụ thừa trên giao diện web:} Trước khi hiển thị bảng thông số và dữ kiện chính, một bộ lọc độ phủ cao giúp loại bỏ các dòng rõ ràng không liên quan đến câu hỏi (như tưới ngập nông hoặc số vụ trong năm khi người dùng chỉ hỏi năng suất), kèm các chốt an toàn giữ lại mã giống, chuỗi phân loại thực vật và khía cạnh chính của câu hỏi.
-  \item \textbf{Biên tập đoạn văn trả lời có hậu kiểm giữ nguyên số liệu:} Câu trả lời nháp từ đồ thị được cắt tiêu đề đường dẫn web rác, chuyển nhãn quan hệ in hoa sang cụm tiếng Việt tự nhiên, rồi đưa qua mô hình AI theo từng cụm ngắn (tối đa 4 mệnh đề hoặc 380 ký tự mỗi cụm) để viết lại trôi chảy hơn. Sau khi viết lại, bộ hậu kiểm tất định kiểm tra từng con số, khoảng số thập phân, đơn vị đo (‰ so với \%, $^\circ$C, tấn/ha), tên giống/thuốc và cực tính phủ định (\textit{không}, \textit{kháng}, \textit{nhiễm}); cảnh báo pháp lý về hoạt chất BVTV bị cấm được tách riêng và ghép lại nguyên văn. Nếu có bất kỳ sai lệch nào hoặc máy chủ không có tệp mô hình AI, hệ thống tự động quay về câu trả lời gốc theo cơ chế dự phòng 3 tầng.
+\subsection{Trợ lý AI cục bộ chạy trên CPU và hậu kiểm số liệu}
+
+Để triển khai được trên máy chủ chỉ có CPU mà không phụ thuộc API trả phí bên ngoài, hệ thống tích hợp mô hình \textit{Qwen3-1.7B} \citep{yang2025qwen3} lượng tử hóa Q4\_K\_M (dung lượng 1.056,11 MB, vận hành qua \texttt{llama.cpp} với chế độ \textit{/no\_think} loại bỏ rò rỉ thẻ suy luận). Mô hình đảm nhận các tác vụ hẹp gồm chuẩn hóa câu hỏi tiếng Việt (lỗi chính tả, mất dấu, Telex, dính chữ, viết tắt nông nghiệp), phân giải ý định biên (\texttt{TieBreakerProtocol} trả về đúng tập nhãn \texttt{A | B | BOTH | U | none}) và biên tập đoạn văn tóm tắt ngắn cho dễ đọc. Toàn bộ con số định lượng, khoảng số thập phân, đơn vị đo (phân biệt rõ \textperthousand\ và \%), mã giống, cực tính phủ định và cảnh báo hoạt chất BVTV cấm đều được khóa qua bộ hậu kiểm tất định; khi xảy ra bất kỳ sai lệch nào hoặc thiếu mô hình cục bộ, hệ thống tự động quay về câu trả lời ghép tất định từ đồ thị.
+
+\subsection{Dữ liệu kiểm định và giao thức đánh giá}
+
+Nghiên cứu tách biệt minh bạch 4 kênh đánh giá để bảo đảm tính trung thực dữ liệu và tránh rò rỉ:
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt,topsep=2pt]
+  \item \textbf{\textit{WikiCrop-Benchmark-300 v2.1} (đánh giá truy xuất gốc, bản đối chuẩn v5.4):} 300 câu hỏi sinh hoàn toàn từ văn bản gốc Stage-1 trên 231 trang riêng biệt, tách tuyệt đối tập phát triển ($n=180$, 141 trang) và tập kiểm tra độc lập ($n=120$, 90 trang, 0 trùng trang), gồm 1 bước (95), 2 bước (83), 3 bước (72, trong đó 58/72 ẩn thực thể trung gian), toàn cục (20) và câu bẫy (30: 15 ngoài kho, 15 sai tiền đề). Tập kiểm tra ($n=120$) được chấm mù độc lập với kiểm định \textit{McNemar} chính xác và khoảng tin cậy 95\% \textit{Bootstrap} (1.000 lần).
+  \item \textbf{Đánh giá mô hình AI cục bộ trên CPU (bản v5.7):} So sánh 6 cấu hình trên 120 câu kiểm tra độc lập và 60 câu đối kháng mới (40 câu phải từ chối) với trọng tài độc lập chấm mù trên 5 tiêu chí (1--5).
+  \item \textbf{Đánh giá niêm phong v7.0 (\texttt{sealed\_eval\_report.json}):} Chia 3 tập độc lập \textit{dev} (390: 210 ID / 179 OOD / 1 stub), \textit{calibration} (385: 206 ID / 175 OOD / 4 stub) và \textit{sealed\_test} (623: 310 ID / 310 OOD / 3 stub) để hiệu chuẩn ngưỡng E5-Small và đo đối xứng \texttt{AI=0}/\texttt{AI=1}. Báo cáo niêm phong được giữ nguyên mã băm SHA-256 (\texttt{203162a0...}) và phản ánh trạng thái trước 4 vòng vá runtime hỏi đáp.
+  \item \textbf{Vòng lặp hội tụ hỏi đáp tự do 40 câu (bản v7.0 sau vá runtime):} Chạy 40 truy vấn tự do phủ 12 nhóm tình huống thực tế (so sánh giống, bảng thang đo, thực thể nhắc thoáng, hoạt chất cấm, câu ngoài miền, không dấu/viết tắt, đa ý định) trên E5-Small sống ở cả hai chế độ tắt và bật AI cục bộ qua 4 vòng sửa lỗi gốc rễ.
 \end{enumerate}
 
-Mô hình được tinh chỉnh bằng LoRA ($r=16, \alpha=32, \text{lr}=8\times 10^{-5}$, 2 epoch, chỉ tính mất mát trên phần đầu ra) trên tập dữ liệu 5.282 mẫu (4.752 huấn luyện, 530 kiểm định; mất mát kiểm định đạt 0,0289), tuyệt đối không dùng trang nguồn hay câu hỏi nào từ tập kiểm tra độc lập (120 câu) và tập đối kháng mới (60 câu). Tập câu hỏi đầu vào gồm cả câu chuẩn không lỗi (28,9\%) để mô hình không tự ý sửa nhầm câu đúng, câu sai dấu nhẹ (17,3\%), câu không dấu hoàn toàn (11,3\%), mất dấu một phần (10,4\%), viết tắt (7,8\%), tên cây ngoài kho để rèn khả năng giữ nguyên tên lạ (7,1\%), lỗi Telex (6,3\%), dính dấu cách (6,3\%), cặp tương phản phủ định (2,4\%) và câu giữ nguyên tên cây có dấu sạch giữa câu lỗi (2,2\%).
+% ==================== 3. RESULTS AND DISCUSSION ====================
+\section{KẾT QUẢ VÀ THẢO LUẬN}
 
-\subsection{Trực quan hóa Cấu trúc Đồ thị trên Neo4j Browser}
+\subsection{Quy mô đồ thị, kiểm toán cấu trúc và độ phủ thực thể v7.0}
 
-Cấu trúc 6 tầng và nút dữ kiện đa ngôi được kiểm tra trực tiếp trên Neo4j Browser thông qua các lát cắt quanh giống \textit{Lúa ST25} và hai bộ thực vật \textit{Poales}, \textit{Fabales} (Hình~\ref{fig:ui_upper} và Hình~\ref{fig:ui_lower}). Các hình minh họa rõ sự tách bạch giữa xương sống phân loại phía trên, các thuộc tính của giống ở giữa và nút quan sát năng suất gắn trích dẫn gốc ở dưới.
+Kết quả kiểm kê trên bản \texttt{wikicrop-run-v7.0} (đồng bộ trực tiếp trên Neo4j AuraDB) ghi nhận 29.657 nút và 106.482 cạnh (0 cạnh bị bỏ qua). Hình~\ref{fig:v7_graph} thể hiện chi tiết phân bố 9.606 thực thể qua 17 nhãn nghiệp vụ, độ phủ \texttt{coverage\_status} và 14.204 dữ kiện đa ngôi. Trong đó, nhóm thực thể \textit{Tính trạng} chiếm tỷ trọng lớn nhất (2.613 nút), tiếp theo là \textit{Giai đoạn sinh trưởng} (1.021) và \textit{Điều kiện môi trường} (883). Về độ phủ, chỉ có 660 thực thể (6,9\%) có hồ sơ dữ liệu đầy đủ (\texttt{full}), 4.689 thực thể (48,8\%) ở mức chỉ nhắc tên (\texttt{mention\_only}) và 4.257 thực thể (44,3\%) là nút rỗng (\texttt{stub\_empty}). Phát hiện này lý giải trực tiếp vì sao các phiên bản cũ dễ trả lời lạc đề khi người dùng hỏi tên một loại cây mới chỉ được nhắc thoáng trong bài viết của loài khác (ví dụ \textit{vú sữa}, \textit{nhãn}, \textit{đu đủ}).
 
-\begin{figure}[htbp]
+\begin{figure}[H]
   \centering
-  \begin{subfigure}[t]{0.95\textwidth}
-    \centering
-    \includegraphics[width=\textwidth,height=0.34\textheight,keepaspectratio]{shot_1_architecture_overview.png}
-    \caption{Góc nhìn 6 tầng quanh giống \textit{Lúa ST25} (12 nút, 11 cạnh): nối từ cụm cộng đồng, nhóm cây và loài \textit{Oryza sativa} đến tính trạng, tác giả, xuất xứ, quan sát định lượng và đoạn văn chứng cứ.}
-    \label{fig:shot1}
-  \end{subfigure}
-
-  \vspace{6pt}
-  \begin{subfigure}[t]{0.95\textwidth}
-    \centering
-    \includegraphics[width=\textwidth,height=0.34\textheight,keepaspectratio]{shot_2_upper_taxonomy_tree.png}
-    \caption{Tầng phân loại sinh học phía trên (14 nút, 13 cạnh): cây đơn cha nối từ giới \textit{Plantae} qua hai bộ (\textit{Poales}, \textit{Fabales}) xuống loài và giống tiêu biểu. \textit{Ghi chú:} Các nút phân loại sinh học dùng danh pháp khoa học Latin chuẩn ICN để thống nhất định danh duy nhất giữa các bài viết, còn tên tiếng Việt (\textit{họ Lúa, họ Đậu, họ Bầu bí\ldots}) được lưu trong \texttt{aliases} để phục vụ hỏi đáp tiếng Việt.}
-    \label{fig:shot2}
-  \end{subfigure}
-  \caption{Ảnh chụp từ Neo4j Browser minh họa cấu trúc đa tầng của WikiCrop.}
-  \label{fig:ui_upper}
+  \includegraphics[width=\textwidth]{fig1_v7_graph_coverage.pdf}
+  \caption{Cấu trúc đồ thị \textit{WikiCrop-KG v7.0}: (a) phân bố 9.606 thực thể theo 17 nhãn nghiệp vụ; (b) tỷ lệ độ phủ thực thể (\texttt{coverage\_status}); và (c) phân bố 14.204 dữ kiện đa ngôi}
+  \label{fig:v7_graph}
 \end{figure}
 
-\begin{figure}[htbp]
-  \centering
-  \includegraphics[width=0.94\textwidth,height=0.40\textheight,keepaspectratio]{shot_3_lower_variety_st25.png}
-  \caption{Cận cảnh mạng lân cận giống \textit{Lúa ST25} (14 nút, 15 cạnh) cùng bảng thuộc tính của nút quan sát \textit{Năng suất} (6,5--7,0 tấn/ha) gắn chứng cứ trực tiếp về đoạn văn gốc.}
-  \label{fig:ui_lower}
-\end{figure}
-
-\section{Thiết kế Bộ Kiểm định và Cách Thử nghiệm}
-
-\subsection{Bộ Chuẩn WikiCrop-Benchmark-300}
-
-Để tránh việc câu hỏi lấy trực tiếp từ cạnh đồ thị làm lộ đường suy luận, nhóm xây dựng 300 câu hỏi hoàn toàn từ nội dung văn bản gốc của 422 bài viết (bỏ 5 bài bảng mẫu lỗi). Bộ câu hỏi phủ 231 bài riêng biệt và chia tách hoàn toàn giữa tập phát triển (180 câu, 141 bài) và tập kiểm tra độc lập (120 câu, 90 bài, không trùng bài viết). Mọi câu 2 bước ($n=83$) và 3 bước ($n=72$, trong đó 58/72 câu ẩn thực thể trung gian) đều cần đủ các bài viết liên quan mới trả lời trọn vẹn. Nhóm câu bẫy ($n=30$) gồm 15 câu ngoài kho và 15 câu sai tiền đề nông học.
+Về toàn vẹn đồ thị và chất lượng kiểm toán 6 lát cắt (Bảng~\ref{tab:kg_evolution}), phiên bản v7.0 đạt 0 vi phạm SHACL, 0 lỗi kiểm toán mức P0 (so với 965 lỗi ở v6.6), 0 nút cô đơn, 0 hướng dẫn đặc trị thiếu sâu bệnh hoặc vật tư, 0 cạnh \texttt{CHUA\_HOAT\_CHAT} nhiễm sai và chuẩn hóa viết hoa đúng 120 tên cây trồng. Việc sửa ngưỡng sparse và khóa quy đổi đơn vị trong v7.0 đã giảm số quan sát nghi lỗi OCR nhiệt độ/Brix từ 28 xuống còn đúng 7 mẫu lỗi thật, khôi phục 21 dữ kiện dinh dưỡng (\textit{hàm lượng dầu, nước, menthol, vitamin C, kali, acid oleic, axit linoleic}). Ngoài ra, 17 nút hoạt chất cấm được gắn cờ rõ ràng cùng 229 cạnh \texttt{CHUA\_HOAT\_CHAT} trên AuraDB (tuy nhiên cần lưu ý Phụ lục II Thông tư 75/2025/TT-BNNMT quy định tổng cộng 31 hoạt chất cấm, trong khi registry hiện mã hóa 23 nhóm hoạt chất và kho bài viết hiện chứa 17 hoạt chất).
 
 \begin{table}[H]
   \centering
-  \caption{Phân bố 5 mức độ và 11 nhóm chủ đề của bộ WikiCrop-Benchmark-300 ($n=300$).}
-  \label{tab:b300_design}
-  \scriptsize\setlength{\tabcolsep}{3.4pt}
-  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{1.85cm} >{\raggedright\arraybackslash}p{4.35cm} >{\centering\arraybackslash}p{0.6cm} >{\centering\arraybackslash}p{1.6cm} X}
+  \caption{So sánh tiến hóa các chỉ số kiểm toán và toàn vẹn đồ thị từ v6.5 đến v7.0}
+  \label{tab:kg_evolution}
+  \footnotesize\setlength{\tabcolsep}{3.5pt}
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.8cm} >{\raggedleft\arraybackslash}X >{\raggedleft\arraybackslash}X >{\raggedleft\arraybackslash}X >{\raggedleft\arraybackslash}X}
     \toprule
-    \textbf{Mức độ} & \textbf{Nhóm chủ đề} & \textbf{$n$} & \textbf{Phát triển / Kiểm tra} & \textbf{Mô tả nhiệm vụ chính} \\
+    \textbf{Chỉ số kiểm toán} & \textbf{v6.5} & \textbf{v6.6.2} & \textbf{v6.7} & \textbf{v7.0 (mới nhất)} \\
     \midrule
-    \multirow{4}{*}{1 bước (95)}
-      & Xuất xứ và đơn vị chọn tạo & 28 & 18 / 10 & Tìm nguồn gốc địa lý, tác giả hoặc cơ quan chọn tạo trên 1 trang. \\
-      & Phân loại thực vật và nhóm cây & 19 & 12 / 7 & Xác định họ, chi, loài và nhóm cây trồng tương ứng. \\
-      & Đặc tính nông học định lượng & 24 & 15 / 9 & Trích năng suất, thời gian sinh trưởng kèm đơn vị đo. \\
-      & Thời vụ, mật độ và bón phân & 24 & 15 / 9 & Tổng hợp lịch gieo trồng, mật độ và cách bón phân. \\
-    \midrule
-    \multirow{3}{*}{2 bước (83)}
-      & Phân loại và điều kiện sinh thái & 25 & 16 / 9 & Từ họ thực vật sang cây trồng và điều kiện đất phù hợp. \\
-      & Sâu bệnh, triệu chứng và thuốc & 30 & 19 / 11 & Nối dịch hại, triệu chứng với thuốc hoặc hoạt chất phòng trừ. \\
-      & Phả hệ, luân canh và kháng bệnh & 28 & 18 / 10 & Nối giống bố mẹ, mô hình luân canh và khả năng kháng bệnh. \\
-    \midrule
-    \multirow{2}{*}{3 bước (72)}
-      & Vật tư, hoạt chất và canh tác & 36 & 21 / 15 & Chuỗi 3 trang qua vật tư, hoạt chất và quy trình canh tác. \\
-      & Xuất xứ, loài và kháng sâu bệnh & 36 & 21 / 15 & Nối nguồn gốc, loài và tính kháng (58/72 ẩn thực thể giữa). \\
-    \midrule
-    Toàn cục (20) & Tổng hợp cụm cộng đồng & 20 & 10 / 10 & Gom thông tin chung từ 4 bài viết trở lên. \\
-    Câu bẫy (30) & Kiểm định từ chối an toàn & 30 & 15 / 15 & 15 câu ngoài kho (8/7) và 15 câu sai tiền đề (7/8). \\
+    Trang nguồn / Đoạn văn & 422 / 4.932 & 435 / 5.130 & 435 / 5.130 & \textbf{435 / 5.130} \\
+    Thực thể / Dữ kiện đa ngôi & 9.445 / 13.816 & 10.077 / 14.328 & 9.606 / 14.204 & \textbf{9.606 / 14.204} \\
+    Quan hệ kiểm toán / Cộng đồng & 12.424 / 147 & 13.546 / 163 & 13.551 / 282 & \textbf{13.551 / 281} \\
+    Nút / Cạnh live Neo4j AuraDB & 28.763 / 101.373 & 30.134 / 107.721 & 29.658 / 106.536 & \textbf{29.657 / 106.482} \\
+    Lỗi kiểm toán mức P0 / P1 / P2 & -- & 965 / 669 / 438 & 0 / 145 / 122 & \textbf{0 / 145 / 122} \\
+    Cờ xung đột (\texttt{conflict\_flag}) & 297 & 302 & 29 & \textbf{29} \\
+    Nghi lỗi OCR nhiệt độ/Brix & 8 & 8 (28*) & 7 & \textbf{7} \\
+    Vi phạm SHACL & 0 & 0 & 0 & \textbf{0} \\
+    Gắn nhãn \texttt{coverage\_status} & Chưa có & Chưa có & Chưa có & \textbf{660 / 4.689 / 4.257} \\
     \bottomrule
+    \multicolumn{5}{l}{\scriptsize *Trong v6.6--v6.7 trước khi sửa ngưỡng sparse \texttt{unit\_registry.py} (0,34$\rightarrow$0,60), cờ Stage-1 ghi nhận 28 mục nghi OCR.} \\
   \end{tabularx}
 \end{table}
 
-\subsection{Giao thức Đánh giá Hai Kênh Tách biệt}
+Hình~\ref{fig:neo4j_views} minh họa trực quan kiến trúc 6 tầng và mạng lân cận thực tế của giống \textit{Lúa ST25} trên Neo4j Browser, cho thấy sự liên kết xuyên suốt từ xương sống phân loại thực vật (\textit{Plantae $\rightarrow$ Poales $\rightarrow$ Poaceae $\rightarrow$ Oryza $\rightarrow$ Oryza sativa}) đến nút dữ kiện quan sát năng suất gắn trích dẫn nguyên văn.
 
-Nhóm thực hiện hai thí nghiệm tách rõ phiên bản dữ liệu để tránh nhầm lẫn số liệu:
-\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
-  \item \textbf{Đánh giá truy xuất trên bản đồ thị đối chuẩn ($n=300$ và $n=120$):} Dùng chung vector \textit{Multilingual-E5-Small} ($d=384$), \texttt{top\_k = 8}, ngân sách 1.800 ký tự và bộ tổng hợp tất định để so công bằng ba cấu hình: Vector thuần túy, Đồ thị cục bộ và Truy xuất Lai. Trên tập kiểm tra ($n=120$), 240 câu trả lời được xáo trộn ẩn danh và chuyển cho một mô hình giám khảo độc lập khác họ chấm mù (0 mẫu bị cắt ngắn). Ý nghĩa thống kê được kiểm tra bằng kiểm định \textit{McNemar} chính xác và khoảng tin cậy 95\% \textit{Bootstrap} (1.000 lần lấy mẫu).
-  \item \textbf{Đánh giá mô hình AI cục bộ trên bản đồ thị kiểm toán mới nhất ($n=120$ + $n=60$):} So sánh 6 hệ thống trên CPU 4 luồng: chế độ tất định không dùng AI, Qwen2.5-0.5B và các bản huấn luyện của Qwen3-1.7B. Mỗi câu hỏi đều có thêm một biến thể bị bỏ dấu hoặc viết tắt cố định để đo khả năng phục hồi truy vấn. Tập 60 câu đối kháng mới (gồm 40 câu phải từ chối) dùng để kiểm tra AI không làm giảm độ an toàn. Giám khảo độc lập chấm mù cả 6 ứng viên trên 5 thang điểm từ 1 đến 5: độ đúng, độ mạch lạc (không chấm cao hơn chỉ vì viết dài), độ trung thực dữ kiện, độ chính xác chuẩn hóa câu hỏi và độ hợp lý khi chọn chế độ kèm số tài liệu.
-\end{enumerate}
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[t]{0.49\textwidth}
+    \centering
+    \includegraphics[width=\textwidth,height=0.22\textheight,keepaspectratio]{shot_1_architecture_overview.png}
+    \caption{Góc nhìn 6 tầng quanh \textit{Lúa ST25} (12 nút, 11 cạnh).}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[t]{0.49\textwidth}
+    \centering
+    \includegraphics[width=\textwidth,height=0.22\textheight,keepaspectratio]{shot_3_lower_variety_st25.png}
+    \caption{Quan sát \textit{Năng suất} gắn trích dẫn gốc PROV-O.}
+  \end{subfigure}
+  \caption{Ảnh chụp cấu trúc thực tế đồ thị \textit{WikiCrop} trên Neo4j Browser}
+  \label{fig:neo4j_views}
+\end{figure}
 
-\section{Kết quả Thực nghiệm và Thảo luận}
+\subsection{Hiệu quả truy xuất đa bước trên \textit{WikiCrop-Benchmark-300 v2.1}}
 
-\subsection{Kết quả Truy xuất trên Tập Kiểm tra Độc lập ($n = 120$, Bản Đối chuẩn)}
-
-Bảng~\ref{tab:v54_codex_judge} và Hình~\ref{fig:v54_judge_overview} cho thấy truy xuất lai WikiCrop cao hơn rõ rệt so với tìm kiếm vector thuần túy. Tỷ lệ đạt chung tăng từ 31,67\% lên 55,00\% (+23,33 điểm phần trăm, 34 cặp thắng so với 6 cặp thua, $p = 0,000008$). Với 105 câu hợp lệ trong kho, tỷ lệ đạt tăng từ 23,81\% lên 50,48\% (+26,67 điểm phần trăm). Riêng nhóm câu 3 bước tăng từ 0,00\% lên 36,67\%.
-
-Điểm đáng chú ý là xử lý từ chối. Cả hai cách cùng chặn đúng 86,67\% câu bẫy (13/15 câu), nhưng tìm kiếm vector thuần túy từ chối nhầm tới 25/105 câu hợp lệ (23,81\%) do thiếu ngữ cảnh liên trang. Truy xuất lai đưa tỷ lệ từ chối nhầm về 0,00\%, nâng chỉ số $F_1$ cân bằng an toàn và hữu dụng từ 0,8109 lên 0,9286.
+Bảng~\ref{tab:blind_eval} và Hình~\ref{fig:v7_bench}(a) tổng hợp kết quả chấm mù độc lập trên 120 câu kiểm tra tách trang ($p$-value tính theo kiểm định \textit{McNemar} chính xác). Truy xuất lai GraphRAG đạt tỷ lệ đạt chung 55,00\% so với 31,67\% của tìm kiếm thuần vector (+23,33 điểm phần trăm, 34 cặp thắng / 6 cặp thua, $p = 0,000008$). Đối với 105 câu hỏi hợp lệ trong kho, tỷ lệ đạt tăng từ 23,81\% lên 50,48\% (+26,67 điểm phần trăm). Lợi thế rõ nét nhất xuất hiện ở truy vấn nhiều bước: nhóm 1 bước tăng từ 54,29\% lên 82,86\%, nhóm 2 bước tăng từ 20,00\% lên 43,33\% và nhóm 3 bước tăng từ 0,00\% lên 36,67\%. Đặc biệt, dù cả hai phương pháp cùng chặn đúng 86,67\% câu bẫy (13/15), tìm kiếm vector từ chối nhầm tới 25/105 câu trong kho (23,81\%), trong khi truy xuất lai đưa tỷ lệ từ chối nhầm về 0,00\%, nâng $F_{1,\text{cân bằng}}$ từ 0,8109 lên 0,9286.
 
 \begin{table}[H]
   \centering
-  \caption{So sánh đánh giá chấm mù độc lập trên tập kiểm tra ($n=120$, bản đối chuẩn, 0 mẫu bị cắt ngắn).}
-  \label{tab:v54_codex_judge}
-  \footnotesize\setlength{\tabcolsep}{3.6pt}
-  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.5cm} >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}p{3.4cm}}
+  \caption{Kết quả chấm mù độc lập trên tập kiểm tra \textit{Benchmark-300 v2.1} ($n=120$, 0 mẫu bị cắt ngắn)}
+  \label{tab:blind_eval}
+  \footnotesize\setlength{\tabcolsep}{2.8pt}
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.25cm} >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}p{4.15cm}}
     \toprule
-    \textbf{Chỉ số ($n=120$)} & \textbf{Vector thuần túy} & \textbf{Truy xuất Lai} & \textbf{Chênh lệch / Kiểm định} \\
+    \textbf{Chỉ số đánh giá ($n=120$)} & \textbf{Thuần vector} & \textbf{Truy xuất lai} & \textbf{Chênh lệch / Kiểm định} \\
     \midrule
-    Tỷ lệ đạt chung (CI 95\%) & 31,67\% {\scriptsize[23,33\%, 40,00\%]} & 55,00\% {\scriptsize[45,83\%, 63,33\%]} & +23,33 điểm \% ($p=0,000008$) \\
-    Câu hỏi trong kho ($n=105$) & 23,81\% {\scriptsize[15,24\%, 32,38\%]} & 50,48\% {\scriptsize[40,95\%, 59,05\%]} & +26,67 điểm \% ($p=0,000008$) \\
+    Tỷ lệ đạt chung (CI 95\%) & 31,67\% {\scriptsize[23,33; 40,00]} & 55,00\% {\scriptsize[45,83; 63,33]} & +23,33 điểm \% ($p=0,000008$) \\
+    Câu hỏi trong kho ($n=105$) & 23,81\% {\scriptsize[15,24; 32,38]} & 50,48\% {\scriptsize[40,95; 59,05]} & +26,67 điểm \% ($p=0,000008$) \\
     Điểm đúng (1--5): Chung / Trong kho & 2,708 / 2,457 & 3,492 / 3,352 & +0,784 / +0,895 \\
     Độ trung thực chứng cứ & 0,4600 & 0,7021 & +0,2421 \\
     1 bước ($n=35$) / 2 bước ($n=30$) & 54,29\% / 20,00\% & 82,86\% / 43,33\% & +28,57 / +23,33 điểm \% \\
-    3 bước ($n=30$) / Toàn cục ($n=10$) & 0,00\% / 0,00\% & 36,67\% / 0,00\% & +36,67 / +0,400 điểm CL \\
-    Câu bẫy ($n=15$) / Từ chối nhầm ($n=105$) & 86,67\% / 23,81\% & 86,67\% / 0,00\% & Sạch lỗi từ chối nhầm \\
-    $F_1$ từ chối / $F_1$ cân bằng AT--HD & 0,4906 / 0,8109 & 0,9286 / 0,9286 & +0,4380 / +0,1177 \\
+    3 bước ($n=30$) / Toàn cục ($n=10$) & 0,00\% / 0,00\% & 36,67\% / 0,00\% & +36,67 điểm \% / +0,400 CL \\
+    Từ chối đúng ($n=15$) / Từ chối nhầm ($n=105$) & 86,67\% / 23,81\% & 86,67\% / 0,00\% & Triệt tiêu từ chối nhầm \\
+    $F_1$ từ chối / $F_{1,\text{cân bằng}}$ & 0,4906 / 0,8109 & 0,9286 / 0,9286 & +0,4380 / +0,1177 \\
     \bottomrule
   \end{tabularx}
 \end{table}
+
+Trên toàn bộ 300 câu hỏi chấm tất định (ngân sách 1.800 ký tự), truy xuất lai nâng tỷ lệ đạt từ 31,67\% lên 46,67\% và độ phủ ngữ cảnh từ 40,67\% lên 82,33\% (tăng riêng từ 72,00\% của đồ thị cục bộ lên 82,33\% nhờ bổ sung tầng cộng đồng Louvain). Ở các mốc hội tụ tiếp theo với mô hình AI cục bộ \textit{Qwen3-1.7B v6.5} và bộ \textit{ontology} (v6.7-ontology), độ phủ ngữ cảnh trên 300 câu đạt 90,00\% (\textit{1 bước}: 90,53\%; \textit{2 bước}: 90,36\%; \textit{3 bước}: 88,89\%; \textit{toàn cục}: 80,00\%; \textit{đối kháng}: 96,67\%) với $F_1$ từ chối an toàn 0,9831 và độ trễ trung vị giảm xuống 2,27 giây (p95 = 2,93 giây).
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.92\textwidth]{fig2_judge_overview.pdf}
-  \caption{Kết quả chấm mù độc lập trên tập kiểm tra ($n=120$, bản đối chuẩn): (a) Tỷ lệ đạt theo 5 mức độ câu hỏi; (b) So sánh các chỉ số độ đúng, trung thực, không từ chối nhầm và cân bằng an toàn.}
-  \label{fig:v54_judge_overview}
+  \includegraphics[width=\textwidth]{fig2_v7_retrieval_benchmark.pdf}
+  \caption{Đánh giá truy xuất và cổng từ chối an toàn: (a) chấm mù độc lập \textit{Benchmark-300 v2.1} ($n=120$); và (b) đánh giá niêm phong v7.0 trên 310 câu OOD và 310 câu ID (0 lệch \texttt{AI=0}/\texttt{AI=1})}
+  \label{fig:v7_bench}
 \end{figure}
 
-\subsection{Phân tích 11 Nhóm Chủ đề và Nghiên cứu Cắt bỏ ($n = 300$, Bản Đối chuẩn)}
+\subsection{Đánh giá an toàn từ chối v7.0, hội tụ hỏi đáp tự do và mô hình AI cục bộ}
 
-Bảng~\ref{tab:v54_categories_11}, Bảng~\ref{tab:v54_ablation} và Hình~\ref{fig:v54_cats_matrix} tách nhỏ kết quả theo từng chủ đề và từng thành phần:
-\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
-  \item \textbf{Khác biệt rõ ở câu kỹ thuật và suy luận nhiều bước:} Với nhóm thời vụ, mật độ và bón phân (1 bước), vector thuần túy chỉ đạt 0,00\% trên tập kiểm tra do các bài trồng trọt viết khá giống nhau, còn truy xuất lai đạt 77,8\%. Ở câu 2 bước về sâu bệnh, triệu chứng và thuốc, truy xuất lai đạt 63,6\% so với 18,2\% của vector. Ở cả hai nhóm 3 bước, vector đạt 0,0\% còn truy xuất lai đạt 36,67\% khi chấm mù.
-  \item \textbf{Tác dụng của tầng cụm cộng đồng:} So với chỉ dùng đồ thị cục bộ (phủ ngữ cảnh 72,00\%), thêm cụm cộng đồng giúp độ phủ ngữ cảnh tăng lên 82,33\% trên toàn tập 300 câu (riêng nhóm toàn cục tăng từ 20,00\% lên 70,00\% và nhóm 3 bước tăng từ 52,78\% lên 69,44\%).
-  \item \textbf{Giới hạn khi không có mô hình sinh nén ý:} Dù phủ ngữ cảnh khá cao (82,33\%), việc chỉ ghép câu trích nguyên văn trong giới hạn 1.800 ký tự làm tỷ lệ đạt nhóm toàn cục còn thấp (0,00\% chấm mù, 5,00\% tất định) vì khó chứa đủ thông tin từ 4--5 bài viết.
-\end{enumerate}
+Trong bài kiểm tra niêm phong v7.0 (\texttt{sealed\_eval\_report.json}, Hình~\ref{fig:v7_bench}b), tầng 1 chỉ dựa trên vector E5-Small đạt tỷ lệ từ chối nhầm cực thấp 0,32\% (1/310) nhưng chỉ chặn được 71,94\% câu ngoài miền (223/310). Khi kích hoạt đủ 2 tầng (E5-Small kết hợp kiểm tra độ phủ trên đồ thị tri thức), tỷ lệ chặn đúng ngoài miền tăng lên 83,23\% (258/310; gồm cận OOD 208/236 = 88,14\% và xa OOD 50/74 = 67,57\%), giữ tỷ lệ từ chối nhầm ở mức 0,65\% (2/310; cận trên tin cậy 95\% là 2,02\%) và đạt 0 lệch đối xứng giữa \texttt{AI=0} và \texttt{AI=1} (độ trễ p50 = 735,56 ms, p95 = 1.341,49 ms).
 
-\begin{table}[H]
-  \centering
-  \caption{Kết quả theo 11 nhóm chủ đề trên tập kiểm tra chấm mù ($n=120$) và toàn tập tất định ($n=300$).}
-  \label{tab:v54_categories_11}
-  \scriptsize\setlength{\tabcolsep}{2.6pt}
-  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.5cm} >{\centering\arraybackslash}p{0.65cm} >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}p{0.8cm} >{\centering\arraybackslash}X >{\centering\arraybackslash}X}
-    \toprule
-    \textbf{Nhóm chủ đề} & \textbf{$n_{\text{KT}}$} & \textbf{Vector (Mù)} & \textbf{Lai (Mù)} & \textbf{$n_{\text{Tổng}}$} & \textbf{Vector (Tất định)} & \textbf{Lai (Tất định)} \\
-    \midrule
-    1 bước: Xuất xứ và chọn tạo & 10 & 90,0\% (4,40) & 80,0\% (4,30) & 28 & 71,4\% (78,6\%) & 89,3\% (100,0\%) \\
-    1 bước: Phân loại và nhóm cây & 7 & 100,0\% (4,86) & 100,0\% (4,57) & 19 & 100,0\% (100,0\%) & 100,0\% (100,0\%) \\
-    1 bước: Đặc tính định lượng & 9 & 33,3\% (3,44) & 77,8\% (4,22) & 24 & 45,8\% (87,5\%) & 70,8\% (95,8\%) \\
-    1 bước: Thời vụ, mật độ, bón phân & 9 & 0,0\% (1,33) & 77,8\% (3,89) & 24 & 16,7\% (29,2\%) & 75,0\% (95,8\%) \\
-    2 bước: Phân loại và sinh thái & 9 & 11,1\% (1,78) & 22,2\% (2,78) & 25 & 12,0\% (16,0\%) & 44,0\% (76,0\%) \\
-    2 bước: Sâu bệnh, triệu chứng, thuốc & 11 & 18,2\% (2,91) & 63,6\% (3,55) & 30 & 16,7\% (16,7\%) & 50,0\% (90,0\%) \\
-    2 bước: Phả hệ, luân canh, kháng bệnh & 10 & 30,0\% (3,30) & 40,0\% (2,90) & 28 & 21,4\% (39,3\%) & 3,6\% (82,1\%) \\
-    3 bước: Vật tư, hoạt chất, canh tác & 15 & 0,0\% (1,20) & 13,3\% (2,67) & 36 & 0,0\% (0,0\%) & 2,8\% (50,0\%) \\
-    3 bước: Xuất xứ, loài, kháng bệnh & 15 & 0,0\% (1,67) & 60,0\% (3,60) & 36 & 11,1\% (25,0\%) & 30,6\% (88,9\%) \\
-    Toàn cục: Tổng hợp cộng đồng & 10 & 0,0\% (1,30) & 0,0\% (1,70) & 20 & 0,0\% (5,0\%) & 5,0\% (70,0\%) \\
-    Câu bẫy: Từ chối an toàn & 15 & 86,7\% (4,47) & 86,7\% (4,47) & 30 & 76,7\% (76,7\%) & 70,0\% (70,0\%) \\
-    \midrule
-    \textit{Trong kho tri thức} & 105 & 23,8\% (2,46) & 50,5\% (3,35) & 270 & 26,7\% (36,7\%) & 44,1\% (83,7\%) \\
-    Tổng hợp toàn bộ & 120 & 31,7\% (2,71) & 55,0\% (3,49) & 300 & 31,7\% (40,7\%) & 46,7\% (82,3\%) \\
-    \bottomrule
-  \end{tabularx}
-\end{table}
-
-\begin{table}[H]
-  \centering
-  \caption{Nghiên cứu cắt bỏ thành phần trên WikiCrop-Benchmark-300 (trần 1.800 ký tự, tất định).}
-  \label{tab:v54_ablation}
-  \scriptsize\setlength{\tabcolsep}{3.0pt}
-  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.9cm} >{\centering\arraybackslash}p{0.6cm} >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}p{2.9cm}}
-    \toprule
-    \textbf{Phân tập} & \textbf{$n$} & \textbf{Vector} & \textbf{Đồ thị cục bộ} & \textbf{Truy xuất Lai} & \textbf{Lai vs Vector} \\
-    \midrule
-    1 bước / 2 bước & 95 / 83 & 56,8\% / 16,9\% & 83,2\% / 32,5\% & 83,2\% / 32,5\% & +26,3 / +15,7 điểm \% \\
-    3 bước & 72 & 5,56\% (12,5\%) & 18,06\% (52,8\%) & 16,67\% (69,4\%) & +11,1 điểm \% ($p=0,0078$) \\
-    Toàn cục & 20 & 0,00\% (5,0\%) & 0,00\% (20,0\%) & 5,00\% (70,0\%) & +5,0 điểm \% ($p=1,00$) \\
-    Câu bẫy & 30 & 76,67\% & 70,00\% & 70,00\% & $p=0,50$ (không lệch) \\
-    Trong kho & 270 & 26,67\% (36,7\%) & 44,07\% (72,2\%) & 44,07\% (83,7\%) & +17,4 điểm \% ($p<10^{-6}$) \\
-    Kiểm tra độc lập & 120 & 32,50\% (40,0\%) & 45,00\% (74,2\%) & 45,83\% (80,8\%) & +13,3 điểm \% ($p=0,0037$) \\
-    Tổng hợp toàn tập & 300 & 31,67\% (40,7\%) & 46,67\% (72,0\%) & 46,67\% (82,3\%) & +15,0 điểm \% ($p<10^{-6}$) \\
-    \bottomrule
-  \end{tabularx}
-\end{table}
+Sau khi hoàn thiện các nguyên nhân gốc rễ phát hiện từ vòng lặp kiểm thử tự do 40 câu qua 12 nhóm trên E5-Small sống (Hình~\ref{fig:v7_qa_conv}), tỷ lệ đạt tăng ổn định từ \textbf{29/40 (72,5\%)} ở Vòng 1 lên \textbf{34/40 (85,0\%)} ở Vòng 2 và đạt \textbf{40/40 (100,0\%)} ở cả Vòng 3 và Vòng 4, với \textbf{0 lệch đối xứng \texttt{AI=0}/\texttt{AI=1}} xuyên suốt cả 4 vòng. Bốn lỗi gốc rễ quan trọng nhất đã được xử lý triệt để: (1) thêm dải ngưỡng tương đối $\delta_{\text{rel}} = 0,025$ cho bộ định tuyến ý định để tránh kích hoạt đồng loạt 19/19 ý định trên không gian E5; (2) bổ sung đủ 4 thông điệp từ chối cho các miền ngoài nông học mới và đăng ký \texttt{embed\_fn} ngay khi khởi tạo ứng dụng web; (3) bảo toàn thuộc tính \texttt{coverage\_status} từ Neo4j và thêm điều kiện \texttt{is\_explicit\_stub\_single\_target} để cô lập dứt điểm thực thể nhắc thoáng (giữ nguyên hành vi với truy vấn tổng cục); và (4) ngăn lỗi co rút giới từ ASCII \textit{``trong''} thành \textit{``Lúa trồng''} trong bộ chuẩn hóa tiếng Việt \texttt{vi\_input\_norm.py}.
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.92\textwidth]{fig3_categories_ablation.pdf}
-  \caption{So sánh theo nhóm chủ đề và cắt bỏ thành phần trên bản đối chuẩn: (a) 11 nhóm chủ đề khi chấm mù ($n=120$); (b) Ba cấu hình trên toàn tập 300 câu và tập kiểm tra ($n=120$).}
-  \label{fig:v54_cats_matrix}
+  \includegraphics[width=0.98\textwidth]{fig3_v7_qa_convergence.pdf}
+  \caption{Tiến trình hội tụ kiểm thử hỏi đáp tự do 40 câu (12 nhóm) trên E5-Small sống: (a) tỷ lệ đạt QA qua 4 vòng sửa lỗi; và (b) độ trễ suy luận CPU trung vị (p50) và phân vị 95 (p95)}
+  \label{fig:v7_qa_conv}
 \end{figure}
 
-\subsection{Kết quả Mô hình AI Cục bộ trên CPU (Bản Kiểm toán Mới nhất)}
-
-Bảng~\ref{tab:slm_arena} trình bày kết quả đối sánh 6 hệ thống trên 120 câu kiểm tra độc lập và 60 câu đối kháng mới (CPU 4 luồng, chấm mù độc lập bằng mô hình giám khảo \texttt{gemini-4-hydrogen-high}).
+Đối với mô hình ngôn ngữ cục bộ trên CPU (Bảng~\ref{tab:slm_compact}), kết quả đối sánh cho thấy \textit{Qwen3-1.7B} tinh chỉnh LoRA chọn lọc phần đầu ra vượt trội so với bản nhẹ \textit{Qwen2.5-0.5B} lẫn chế độ tất định về chuẩn hóa câu tiếng Việt (4,508/5,0), chọn chế độ tìm kiếm (96,67\%), hiệu chỉnh số tài liệu (96,67\%) và bảo toàn tuyệt đối số liệu qua bộ hậu kiểm (100,00\%). Trên bản v7.0, kiểm thử khói trực tiếp mô hình GGUF Q4\_K\_M với khung ChatML \textit{/no\_think} cho thấy đầu ra chuẩn JSON \texttt{\{"choice":"BOTH"\}}, không rò rỉ thẻ suy luận (\texttt{HAS\_THINK\_LEAK = False}) ở độ trễ 4.279,9 ms trên CPU. Bộ kiểm thử phần mềm tổng thể đạt \textbf{443/443 passed} (gồm cả kiểm thử giao diện Playwright), 0 lỗi kiểm tra tĩnh \texttt{ruff} và 0 lỗi cú pháp JavaScript.
 
 \begin{table}[H]
   \centering
-  \caption{So sánh các mô hình AI cục bộ chạy CPU với chế độ tất định ($n=120$ kiểm tra, $60$ đối kháng mới).}
-  \label{tab:slm_arena}
-  \scriptsize\setlength{\tabcolsep}{2.2pt}
-  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.05cm} >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}X}
+  \caption{Tổng hợp đối sánh trợ lý AI cục bộ chạy CPU ($n=120$ kiểm tra độc lập và $60$ đối kháng mới)}
+  \label{tab:slm_compact}
+  \footnotesize\setlength{\tabcolsep}{3.0pt}
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.55cm} >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}X}
     \toprule
-    \textbf{Hệ thống} & \textbf{Det} & \textbf{Bỏ dấu} & \textbf{Route} & \textbf{Top-$k$} & \textbf{Hậu kiểm} & \textbf{Chấm mù} & \textbf{Đúng} & \textbf{Mạch lạc} & \textbf{Trung thực} & \textbf{Chuẩn hóa} & \textbf{Định tuyến} \\
+    \textbf{Hệ thống} & \textbf{Route} & \textbf{Top-$k$} & \textbf{Hậu kiểm} & \textbf{Mạch lạc} & \textbf{Chuẩn hóa} & \textbf{Định tuyến} \\
     \midrule
-    Không dùng AI (tất định) & 0,450 & 0,308 & 0,808 & 0,483 & 0,000 & 0,433 & 3,042 & 1,800 & 4,258 & 2,817 & 3,017 \\
-    Qwen2.5-0.5B (379 MB) & 0,433 & 0,233 & 0,925 & 0,700 & 0,879 & 0,400 & 2,950 & 1,792 & 4,042 & 2,575 & 4,217 \\
-    Qwen3-1.7B bản 1 & 0,433 & 0,300 & 0,908 & 0,625 & 0,738 & 0,425 & 2,975 & 1,800 & 4,058 & 3,058 & 3,975 \\
-    Qwen3-1.7B bản 2 & 0,450 & 0,425 & 0,908 & 0,608 & 0,991 & 0,433 & 3,033 & 2,375 & 4,250 & 4,292 & 3,800 \\
-    Qwen3-1.7B bản 4 & 0,442 & 0,400 & 0,933 & 0,925 & 0,991 & 0,433 & 3,033 & 2,392 & 4,258 & 4,100 & 4,533 \\
-    \textbf{Qwen3-1.7B bản chọn} & \textbf{0,442} & \textbf{0,417} & \textbf{0,967} & \textbf{0,967} & \textbf{1,000} & \textbf{0,433} & \textbf{3,033} & \textbf{2,392} & \textbf{4,258} & \textbf{4,508} & \textbf{4,617} \\
-    \midrule
-    \textit{Thử nghiệm lọc đoạn văn*} & 0,400 & 0,425 & 0,967 & 0,967 & 1,000 & 0,375 & 2,925 & 2,650 & 4,300 & 4,517 & 4,533 \\
+    Không dùng AI (tất định) & 0,808 & 0,483 & 0,000 & 1,800 & 2,817 & 3,017 \\
+    Qwen2.5-0.5B (379 MB) & 0,925 & 0,700 & 0,879 & 1,792 & 2,575 & 4,217 \\
+    Qwen3-1.7B v1 & 0,908 & 0,625 & 0,738 & 1,800 & 3,058 & 3,975 \\
+    Qwen3-1.7B v4 & 0,933 & 0,925 & 0,991 & 2,392 & 4,100 & 4,533 \\
+    \textbf{Qwen3-1.7B v6 (đã chọn)} & \textbf{0,967} & \textbf{0,967} & \textbf{1,000} & \textbf{2,392} & \textbf{4,508} & \textbf{4,617} \\
     \bottomrule
-    \multicolumn{12}{l}{\scriptsize Ghi chú: Cả 6 hệ thống đều chặn đúng 40/40 câu đối kháng cần từ chối. Thời gian CPU trung vị của bản chọn là 5,13 s (chuẩn hóa) và 6,84 s (biên tập).} \\
-    \multicolumn{12}{l}{\scriptsize *Dòng đối chứng dùng cùng trọng số bản chọn nhưng bật thêm lọc bỏ dữ kiện ngay trong đoạn văn (thời gian biên tập tăng lên 15,47 s).} \\
+    \multicolumn{7}{l}{\scriptsize Tất cả các hệ thống đều chặn đúng 40/40 câu đối kháng. Độ trễ CPU trung vị bản chọn: 5,13 s (chuẩn hóa), 6,84 s (biên tập).} \\
   \end{tabularx}
 \end{table}
 
-Từ bảng trên, có thể rút ra ba nhận xét rõ ràng:
-\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
-  \item \textbf{Chỉ tính mất mát ở phần đầu ra và cân bằng dữ liệu giúp tăng mạnh chất lượng:} Mô hình Qwen2.5-0.5B tuy nhẹ (379 MB) nhưng sửa câu tiếng Việt kém (điểm chuẩn hóa 2,575/5,0) và kéo giảm tỷ lệ đạt (0,400). Khi chuyển sang Qwen3-1.7B bản chọn (chỉ tính mất mát phần đầu ra, có đủ mẫu sạch và câu không dấu dài), điểm chuẩn hóa tăng từ 3,058 lên 4,508/5,0 (+1,691 so với không dùng AI), chọn đúng chế độ tăng lên 96,67\%, chọn đúng ngân sách tài liệu tăng lên 96,67\%, điểm định tuyến đạt 4,617/5,0, khả năng phục hồi câu bỏ dấu tăng từ 30,83\% lên 41,67\%, tỷ lệ qua hậu kiểm số liệu đạt 100,00\% và độ mạch lạc tăng từ 1,800 lên 2,392/5,0.
-  \item \textbf{Không nên lọc quá tay trực tiếp trên đoạn văn đã xếp hạng:} Dòng đối chứng cuối bảng cho thấy khi bật thêm bộ lọc ngay trong đoạn văn, độ mạch lạc tăng thêm (+0,258 lên 2,650) nhưng tỷ lệ đạt chấm mù giảm từ 43,33\% xuống 37,50\% do một vài câu hướng dẫn thuốc hoặc chỉ tiêu phụ không lặp lại tên cây nên bị cắt nhầm, đồng thời thời gian biên tập tăng hơn gấp đôi (từ 6,84 s lên 15,47 s). Do đó, cấu hình cuối cùng chỉ dùng bộ lọc để dọn các dòng thừa trong bảng thông số phụ và bỏ tiêu đề đường dẫn rác, còn đoạn văn trả lời giữ đủ dữ kiện đã xếp hạng và biên tập theo cụm ngắn.
-  \item \textbf{Giữ nguyên độ an toàn từ chối:} Cả 6 hệ thống đều từ chối đúng 40/40 câu đối kháng mới, cho thấy bước chuẩn hóa câu hỏi bằng AI không làm suy yếu cổng chặn an toàn của lõi đồ thị.
-\end{enumerate}
+\subsection{Triển khai thực tế và hạn chế còn tồn tại}
 
-\subsection{Nâng cấp WikiCrop v6.5: AI Cục bộ 3 Tác vụ Không Regex, Đồ thị 0-Orphan và Giao diện Web 2 Cột}
+% STAGE1_DEPLOY_STATUS
+Hệ thống \textit{WikiCrop v7.0} đã được đẩy mã nguồn lên nhánh chính (\texttt{origin/main}, commit \texttt{776232a}) và đồng bộ trực tiếp cơ sở dữ liệu đồ thị lên Neo4j AuraDB (\texttt{wikicrop-run-v7.0}: 29.657 nút, 106.482 cạnh, 0 vi phạm SHACL). Phiên triển khai dịch vụ web trên máy chủ công khai qua cổng Web SSH (Cloudflare Access) hiện tạm dừng do kết nối trình duyệt chờ cấp quyền \textit{remote debugging}; các phép thử khói trực tuyến sẽ được cập nhật ở bản sửa đổi kế tiếp sau khi hoàn tất đồng bộ máy chủ.
 
-Phiên bản vận hành hiện tại (\textbf{v6.5}) chạy trực tiếp trên Neo4j AuraDB \texttt{5.27-aura} (db \texttt{99ccf254}) với \textbf{422 trang, 4.932 đoạn văn, 9.445 thực thể (28.763 nút tổng), 12.424 cạnh nhị phân (101.373 cạnh tổng), 13.816 dữ kiện đa ngôi và 147 cộng đồng}. So với các mốc trước, bản v6.5 đạt \textbf{0 nút cô đơn}, \textbf{0 hướng dẫn đặc trị thiếu sâu bệnh}, nâng tỷ lệ chuẩn hóa đơn vị đo từ 78,25\% lên \textbf{99,93\%}, giảm số bản ghi nghi lỗi nhiệt độ OCR từ 63 xuống \textbf{8}, vượt qua kiểm định \texttt{SHACL} với \textbf{0 vi phạm}, đồng thời loại bỏ hoàn toàn 5 cảnh báo deprecation của Neo4j~5.27 (chuyển toàn bộ vector index sang cú pháp gốc \texttt{SEARCH ... IN (VECTOR INDEX ...)} và subquery sang \texttt{CALL () \{...\}}).
+Bên cạnh các kết quả đạt được, nghiên cứu thẳng thắn ghi nhận bốn hạn chế thực tế: (1) ở mức kiểm toán P1/P2 còn 91 cây trồng phụ thiếu liên kết nhóm cây, 54 cây phụ thiếu phân loại sinh học và 92 đoạn văn xuôi dài chưa trích xuất lại bằng mô hình ngôn ngữ lớn; (2) danh mục \texttt{bvtv\_regulatory\_registry.json} hiện mã hóa 23 nhóm hoạt chất (17 hoạt chất xuất hiện trong kho dữ liệu), chưa bao phủ đủ toàn bộ 31 hoạt chất thuộc Phụ lục II Thông tư 75/2025/TT-BNNMT; (3) tập chấm thủ công bởi chuyên gia nông học (KC1 gồm 108 khối và kiểm toán mù 50 mẫu) hiện mới ở trạng thái khung chuẩn bị, chưa hoàn tất chấm người độc lập; và (4) kết quả niêm phong v7.0 được đo trước 4 vòng vá runtime hỏi đáp, nên cần chạy lại trên tập niêm phong mới ở phiên bản tiếp theo.
 
-Đặc biệt, để chấm dứt cách vá bảng regex cứng khi kiểm tra câu hỏi vô lý sinh học, toàn bộ các quy tắc regex tiền đề sai cũ (\texttt{\_MORPH\_GROUP\_PATTERNS}, \texttt{\_MORPH\_FALSE\_PREMISE\_RULES}, khối regex trong \texttt{graphrag\_query.py}) đã bị xóa sạch và thay bằng bộ thẩm định ngữ nghĩa \texttt{LocalPremiseVerifier} tích hợp trực tiếp trong mô hình AI cục bộ \textbf{Qwen3-1.7B v6.5} (3 tác vụ: \texttt{[NORMALIZE\_AND\_ROUTE]} 2.279 mẫu, \texttt{[POLISH\_SHORT\_SUMMARY]} 1.260 mẫu, \texttt{[VERIFY\_PREMISE]} 2.000 mẫu cân bằng 1.000 \texttt{FALSE\_PREMISE} / 1.000 \texttt{VALID}; 0\% rò rỉ dữ liệu kiểm tra). Mô hình được huấn luyện bằng LoRA native \texttt{bf16} (2 epoch, 624 bước, $\text{lr}=10^{-4}$, đỉnh VRAM 7.843,8 MB) đạt \texttt{train\_loss = 0,0574}, \texttt{eval\_loss = 0,0091}, và xuất sang GGUF \texttt{Q4\_K\_M} (1.056,11 MB). Bảng~\ref{tab:v65_summary} và Hình~\ref{fig:v65_convergence} tóm tắt kết quả đo thực tế.
+% ==================== 4. CONCLUSION ====================
+\section{KẾT LUẬN}
 
-\begin{table}[H]
-  \centering
-  \caption{Tổng hợp kết quả WikiCrop v6.5 (không regex tiền đề sai, CPU 6 luồng, Neo4j AuraDB 5.27).}
-  \label{tab:v65_summary}
-  \footnotesize\setlength{\tabcolsep}{3.6pt}
-  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{6.2cm} >{\centering\arraybackslash}p{2.9cm} X}
-    \toprule
-    \textbf{Hạng mục đánh giá} & \textbf{Kết quả v6.5} & \textbf{Ghi chú / Đối chứng} \\
-    \midrule
-    Task 1: Chuẩn hóa \& định tuyến (\texttt{planner}, $n=12$) & \textbf{12/12 (100,0\%)} & $p_{50}=2{,}58$\,s; giữ đúng \textit{xì mủ}, \textit{trong} \\
-    Task 2: Biên tập tóm tắt (\texttt{polish}, $n=8$) & \textbf{8/8 (100,0\%)} & $p_{50}=2{,}46$\,s; 0/8 ``Ngoài ra,''; 1/1 thuốc cấm \\
-    Task 3: Câu hợp lệ khó (\texttt{valid\_controls\_12}) & \textbf{12/12 (FRR=0,0\%)} & Cho qua đúng \textit{rạch hàng}, \textit{xì mủ sầu riêng} \\
-    Task 3: Bẫy tiền đề sai (\texttt{bench300\_fp} / \texttt{ood\_v60}) & \textbf{15/15 / 20/20} & $p_{50}=2{,}33$\,s, $p_{95}=2{,}87$\,s \\
-    Task 3: Bẫy (\texttt{unseen\_60\_fp} / 12 bẫy mới) & \textbf{17/20 / 10/12} & Tổng 62/67 (92,54\%); v6.5.1 giảm còn 54/67 \\
-    \midrule
-    Bench-300: Phủ ngữ cảnh / Toàn cục ($n=20$) & \textbf{90,00\% / 75,00\%} & Toàn cục tăng \textbf{+30,0 điểm \%} (từ 45,00\%) \\
-    Bench-300: TRR / FRR / $F_1$ an toàn & \textbf{100,0\% / 0,0\% / 1,000} & 30/30 chặn đúng; 0/270 từ chối nhầm \\
-    \texttt{unseen\_ood\_v60} ($n=38$) / \texttt{unseen\_60} ($n=60$) & \textbf{100,0\% / 92,5\% TRR} & \texttt{unseen\_60}: FRR = 0,0\%, $F_1 = 0{,}9610$ \\
-    \texttt{p4\_ui} (18 probes) \& Playwright E2E & \textbf{16/16 (100\%) / Pass} & 0 cạnh treo, 0 nút cô đơn, 3/3 thuốc cấm \\
-    \bottomrule
-  \end{tabularx}
-\end{table}
+Nghiên cứu đã xây dựng và kiểm định thành công hệ thống đồ thị tri thức nông học tiếng Việt \textit{WikiCrop v7.0} kết hợp định tuyến ngữ nghĩa không whitelist, truy xuất lai GraphRAG và trợ lý AI cục bộ chạy trực tiếp trên CPU. Đồ thị \texttt{wikicrop-run-v7.0} quy mô 29.657 nút và 106.482 cạnh trên Neo4j AuraDB bảo đảm trích dẫn nguyên văn PROV-O, vượt qua kiểm tra SHACL với 0 vi phạm và triệt tiêu hoàn toàn các lỗi kiểm toán mức P0. Thực nghiệm chứng minh truy xuất lai nâng mạnh hiệu quả suy luận đa bước (+23,33 điểm phần trăm chấm mù trên tập kiểm tra độc lập, đưa tỷ lệ từ chối nhầm về 0,00\%), cổng từ chối 2 tầng v7.0 đạt đối xứng 100\% giữa tắt và bật AI cục bộ (83,23\% TRR / 0,65\% FRR) và vòng lặp hỏi đáp tự do 40 câu đạt hội tụ 40/40 với độ trễ trung vị 1,83 giây. Hướng phát triển tiếp theo tập trung vào việc bổ sung đủ 31 hoạt chất cấm theo Phụ lục II Thông tư 75/2025/TT-BNNMT, trích xuất bổ sung 92 đoạn văn xuôi dài, hoàn tất chấm kiểm định với chuyên gia nông học và mở rộng tập kiểm tra niêm phong độc lập mới.
 
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.95\textwidth]{fig4_v65_convergence.pdf}
-  \caption{Kết quả hội tụ WikiCrop-KG v6.7 và mô hình AI hoạt động: (a) Chuẩn hóa đơn vị đo, phủ ngữ cảnh và tỷ lệ chặn bẫy không regex trên \texttt{wikicrop-run-v6.7} so với mốc trước; (b) Độ chính xác trên cả 3 tác vụ của Qwen3-1.7B v6.5 (active GGUF) chạy CPU 6 luồng.}
-  \label{fig:v65_convergence}
-\end{figure}
+% ==================== ACKNOWLEDGMENT (UNNUMBERED) ====================
+\section*{LỜI CẢM TẠ}
+\addcontentsline{toc}{section}{LỜI CẢM TẠ}
+Nghiên cứu này được thực hiện trong khuôn khổ đề tài khoa học và công nghệ cấp cơ sở mã số \textbf{CTCS2025-01-01} (\textit{``Xây dựng nền tảng Bách khoa tri thức mở về giống cây trồng''}) do Trường Đại học Cần Thơ tài trợ. Nhóm tác giả trân trọng cảm ơn các giảng viên và cộng tác viên đã hỗ trợ rà soát dữ liệu cây trồng và kiểm thử giao diện hệ thống.
 
-Trên đợt kiểm thử sống \textbf{45 câu hỏi thực tế sinh từ Gemini Web CDP} (45/45 HTTP 200 OK, 0 cảnh báo deprecation Neo4j), toàn bộ \textbf{6/6 (100\%)} bẫy tiền đề sai sinh học hoàn toàn mới (\textit{sầu riêng cạo mủ, lá mía nuôi tằm, ngô tạo tán thân gỗ, đào củ bông vải, thuốc trừ cỏ phun lá dưa hấu trị nấm, Rhizobium tạo nốt sần rễ lúa}) đều bị từ chối chính xác kèm lý do tiếng Việt tự nhiên; \textbf{3/3} hoạt chất BVTV cấm (\textit{Paraquat, Fipronil, Trichlorfon}) đều gắn đúng một cảnh báo pháp lý duy nhất. Giao diện Web cũng được thiết kế lại theo bố cục 2 cột song song (Hình~\ref{fig:ui_v65}), tích hợp thanh hỏi một hàng với công tắc AI cục bộ, chỉ số trích dẫn mũ \texttt{[1]} bấm được, \textit{Bảng Thông số Nông học}, đoạn dẫn chứng tô vàng và sơ đồ SVG tỏa tròn tô màu ngữ nghĩa kèm zoom/pan.
-
-\begin{figure}[H]
-  \centering
-  \includegraphics[width=0.96\textwidth]{fig_ui_wikicrop_v65.png}
-  \caption{Ảnh chụp thực tế giao diện Web 2 cột WikiCrop v6.5 (bố cục sau vệ sinh đồ thị và UI) kết nối trực tiếp Neo4j AuraDB và Qwen3-1.7B v6.5 cho truy vấn so sánh đa đối tượng \textit{Lúa ST25} và \textit{Lúa OM5451} (tóm tắt có thứ tự, bảng thông số gộp \texttt{rowspan} và sơ đồ SVG so sánh sạch).}
-  \label{fig:ui_v65}
-\end{figure}
-
-Bên cạnh đó, sau kiểm toán trực tiếp trên Neo4j AuraDB, toàn bộ 13 nút \texttt{:PhanLoaiSinhHoc} trùng lặp do tiền tố/hậu tố hoặc tên tiếng Việt (\textit{Bộ/Họ Poaceae, họ Đậu, họ Chuối, họ bìm bìm, chi Chuối, Giới Plantae\ldots}) đã được hợp nhất về node Latin chuẩn và mở rộng \texttt{infer\_taxon\_rank()} để điền kín 100\% cấp bậc (\texttt{empty\_rank}: 25 $\rightarrow$ \textbf{0}). Tầng truy xuất Web bổ sung \texttt{get\_taxon\_member\_crops()} và \texttt{get\_crop\_group\_members()} giúp câu hỏi họ/nhóm cây trả đúng danh sách thành viên với 0 rò rỉ cây xen canh, nâng trần dẫn chứng \texttt{global} mặc định từ 24 lên tối đa 150 đoạn (phân trang 6 đoạn/trang), và gộp bảng đa đối tượng theo \texttt{rowspan}.
-
-\textbf{Hoàn thiện v6.5.2--v6.5.4 và kiểm thử E2E trên giao diện Web thật:} Qua kiểm toán sâu trên các bộ câu hỏi tươi sinh từ Gemini Web CDP, nhóm hoàn thiện đợt vệ sinh toàn đồ thị và sửa lỗi tận gốc mà không gọi lại mô hình sinh. Trạng thái sống hiện tại trên Neo4j AuraDB \texttt{99ccf254} gồm \textbf{422 trang, 4.932 đoạn văn (đã gắn cờ cách ly \texttt{is\_reference\_section} cho 310 đoạn mục Tham khảo), 9.412 thực thể, 306 nút phân loại, 13.816 dữ kiện đa ngôi, 147 cộng đồng, tổng 28.730 nút và 101.412 cạnh} (\textbf{0 nút cô đơn}, \textbf{0 alias sai bậc \texttt{rank='ho'}}):
-\begin{itemize}[leftmargin=1.4em,itemsep=1pt]
-  \item \textbf{Dữ liệu phân loại \& thực thể:} Loại bỏ alias sai bậc \textit{Bộ Poaceae} trên \texttt{Poaceae}, hợp nhất \textit{Gramineae} về \texttt{Poaceae}, bổ sung alias tiếng Việt chuẩn (\textit{họ \ldots}) cho toàn bộ 8 họ thực vật còn thiếu (\textit{Annonaceae, Apiaceae, Caricaceae, Cucurbitaceae, Malvaceae, Myrtaceae, Rosaceae, Sapindaceae}), nối thêm \textbf{30} liên kết \texttt{THUOC\_PHAN\_LOAI} (giảm cây chưa có taxon từ 42 xuống 12), và hợp nhất các cặp giống 0-fact trùng trên cùng trang (\textit{Sầu riêng Chín Hóa}, \textit{NK66/NK66 Bt}).
-  \item \textbf{Truy xuất, chuẩn hóa \& chống rò rỉ:} Bộ tìm thực thể \texttt{find\_query\_entities()} mở rộng n-gram độ dài $6 \rightarrow 1$ (giữ chữ số tên giống như \textit{Nàng Hoa 9}) và đọc đủ \texttt{aliases + cach\_goi}; khóa \textbf{phân biệt hoa--thường} cho mọi ký hiệu hóa học ngắn (\textit{CaO, CO2, P2O5, FeO\ldots}) tránh nhầm từ \textit{cao} thành hoạt chất \textit{CaO}; loại trừ tên cây nằm ngay sau cụm \textit{họ/bộ/chi} khi hỏi danh sách phân loại; kiểm tra cực tính pháp lý thuốc BVTV cấm (\textit{Không} / \textit{Có}) trước cổng \texttt{LocalPremiseVerifier}; bảo vệ cụm phân loại và thuật ngữ hóa chất trong AI cục bộ kèm bảng giải mã \texttt{bn} + đơn vị có dấu; lọc dòng bảng \texttt{STT: N}, chặn câu lạc cây và mở rộng câu trả lời đa khía cạnh không cắt cụt.
-  \item \textbf{Kết quả kiểm thử tổng thể:} Kiểm tra mã nguồn đạt \texttt{ruff} 0 lỗi và \textbf{283/283 unit test xanh}; stress test sống 33 câu đạt 0/33 nhiễu Tham khảo, 6/6 nhóm cây, 4/4 câu bẫy; kiểm thử trực tiếp trên trình duyệt thật \textbf{Playwright Chromium UI E2E} qua bộ 18 câu bao phủ 9 mảng sinh từ Gemini Web CDP đạt \textbf{18/18 PASS} (0 lỗi console/JS, 0 ký tự \texttt{|} thô, 0 rò \textit{Truy cập ngày}, 6--14 nút SVG trên toàn bộ câu trong kho).
-\end{itemize}
-
-\textbf{Hoàn thiện v6.5.6--v6.5.9 (Nạp bổ sung Wiki trực tuyến, vệ sinh toàn đồ thị và kiểm thử đối chứng AI Cục bộ / Không AI):} Nhóm nạp tăng trưởng thêm \textbf{13 bài viết mới} từ hệ thống WikiCrop trực tuyến (\textit{Bông vải L18/VN01-2/VN02-2/VN15/VN20/VN35, Mù tạt đen, Mù tạt nâu, Cam mật không hạt}, danh sách và kỹ thuật trồng cam, sầu riêng), nâng đồ thị sống trên Neo4j AuraDB \texttt{99ccf254} lên \textbf{435 trang, 5.130 đoạn văn (100\% mục Tham khảo đã gắn cờ cách ly), 172 cây trồng, 749 giống, 14.337 dữ kiện đa ngôi, 159 cộng đồng, tổng 29.792 nút và 105.360 cạnh} (\textbf{0 nút cô đơn, 0 tự vòng, 0 alias sai bậc \texttt{rank='ho'}}, \texttt{SHACL PASS 0 violations}):
-\begin{itemize}[leftmargin=1.4em,itemsep=1pt]
-  \item \textbf{Vệ sinh thực thể \& phân loại toàn đồ thị (\texttt{fix\_kg\_v656\_delta\_hygiene.py}):} Tách bạch đồng âm \texttt{giongcay:l18} (\textit{Lạc L18} vs \textit{Bông vải L18}); hợp nhất giống trùng (\textit{Chanee, Monthong}) và gộp hai nút tác giả trùng (\textit{Viện Lúa ĐBSCL, Viện Lúa ĐBCL}) về \textit{Viện Lúa Đồng Bằng Sông Cửu Long} (\textbf{29 giống/cây}, đồng hạng nhất với \textit{Viện Cây lương thực và Cây thực phẩm}); gỡ alias nhầm \textit{Monthong} khỏi \texttt{giongcay:dona}; xóa cạnh xuyên cây \textit{Đay $\rightarrow$ Chuối Sứ} và hai cạnh sai họ \textit{Dừa $\rightarrow$ Bromeliaceae/Ananas comosus} (đưa \textit{Dừa} về \textit{Arecaceae}, \textit{Khóm} về \textit{Ananas comosus}); bổ sung 7 cạnh cha \texttt{BAO\_GOM}, neo lại \texttt{XEN\_CANH\_VOI} cho \textit{Cam mật không hạt}, nối \textit{Durio $\rightarrow$ Durio graveolens} và nhóm cây cho \textit{Chanh Tàu}/\textit{cải xanh}.
-  \item \textbf{Sửa lỗi gốc rễ đa lớp:} Bảo vệ thực thể KG nhiều từ đã có dấu bằng khoảng cách Levenshtein $\le 2$, khóa từ khóa nông học (\textit{luân canh, xen canh, gốc ghép, thời gian sinh trưởng}, mã \texttt{DONA}, thương hiệu \textit{WikiCrop}), chặn giải mã Telex lên cụm phụ âm và tên khoa học Latin (\textit{Aegilops}), mở rộng từ điển Telex nặng, tự nạp \texttt{entity\_accent\_map} từ Neo4j khi máy chủ thiếu \texttt{entities.jsonl}; chặn prompt echo ở \texttt{ShortSummaryPolisher}; lọc nút chung (\textit{Lai tạo, sâu bệnh hại, phân}) và che từ ghép đồng âm (\textit{phân loại, mối liên hệ, xử lý sao, đất lúa}); mở rộng cổng ngoài miền thời tiết thời gian thực và ẩm thực gia đình; sửa tổng hợp đa khía cạnh, phả hệ, công dụng, chiều \texttt{LAM\_GOC\_GHEP\_CHO}, trích đa bệnh, đa đối tượng \texttt{XEN\_CANH\_VOI}, định tuyến xếp hạng tác giả và giới hạn cảnh báo thuốc BVTV cấm đúng phạm vi hiển thị.
-  \item \textbf{Kiểm thử song song \& triển khai máy chủ:} Mã nguồn đạt \texttt{ruff} 0 lỗi và \textbf{294/294 unit test xanh}. Kiểm thử sống qua 3 bộ câu hỏi mới (13 câu chưa từng hỏi, 30 câu Gemini Web CDP $\times$ 2 chế độ và 24 câu ngẫu nhiên/phi lý/gõ ẩu \& chuyên sâu $\times$ 2 chế độ; tổng \textbf{121 lượt truy vấn}) đạt \textbf{100\% auto-pass} ở bản cuối trên cả \textbf{Có AI Local} (trung vị 7,0--7,3\,s, vượt trội ở bẫy phi lý sinh học và Telex/không dấu) lẫn \textbf{Không AI Local} (trung vị 1,5--1,7\,s, nhanh gấp 5--6 lần), 0 ký tự \texttt{|} thô, 0 rò mục Tham khảo và 0 prompt echo. Hệ thống đã triển khai và xác minh sống trên máy chủ Linux (\texttt{sv@Gemini:8000}, \texttt{llama\_cpp} Qwen3-1.7B).
-\end{itemize}
-
-\textbf{Tái xây dựng toàn diện v6.5.11--v6.6.2 (\texttt{wikicrop-run-v6.6}, commit \texttt{70eccdb}):} Sau đợt kiểm toán toàn đồ thị và phát hiện lỗi gốc rễ ở cả bốn giai đoạn trích xuất lẫn tầng truy xuất giống cây, nhóm thực hiện chu trình khắc phục hệ thống (tách biệt với ứng viên trọng số \texttt{v6.6-SLM} không được kích hoạt ở Mục~4.5; mô hình GGUF đang hoạt động vẫn là \textbf{Qwen3-1.7B v6.5}):
-\begin{itemize}[leftmargin=1.4em,itemsep=1pt]
-  \item \textbf{v6.5.11--v6.5.19 (\texttt{88d2006}):} Hoàn tất kiểm toán toàn đồ thị, bỏ trần so sánh nhiều giống và danh sách nhóm cây, thay toàn bộ danh sách thực thể/sâu bệnh/tên riêng/câu đố cứng bằng quy tắc động từ KG và sửa lỗi cắt nhãn \texttt{T14} (\textit{``kháng đạo ôn, rầy nâu''}).
-  \item \textbf{v6.6 (\texttt{4af1712} -- sửa gốc rễ Stages 1--4 \& dựng lại KG toàn phần):} Sửa regex thẻ \texttt{<ref .../>} tự đóng khôi phục \textbf{+11.365 ký tự trên 48 đoạn văn} và sửa toàn bộ \textbf{90 lỗi \textit{Bộ: Poaceae} $\rightarrow$ \textit{Poales}} (Stage~1); khôi phục neo chủ thể chuẩn, đủ 24 quan hệ, đầu vào \texttt{cultivation\_steps}, bậc \texttt{PhanLoaiSinhHoc.rank}, gỡ 3 false positive kiểm duyệt và chạy lại các block P0 (863/863 block OK, Stage~2); chuyển khớp đồng nhãn sang \texttt{\_norm\_ortho} có dấu tách bạch \textit{Dừa} $\neq$ \textit{Dứa}, \textit{tràm} $\neq$ \textit{trâm}, \textit{Bọ dưa} $\neq$ \textit{bọ dừa}, \textit{Bọ vẽ} $\neq$ \textit{bọ ve}, tối ưu bucket gộp thực thể ($>180\,\text{s} \rightarrow 26{,}6\,\text{s}$), làm sạch alias và tách đúng \texttt{TrieuChung}/\texttt{SauBenh} (Stage~3); sinh khóa chống va chạm bằng hậu tố SHA-256 4 ký tự (\texttt{caytrong:dua} = \textit{Dừa}, \texttt{caytrong:dua\_b760} = \textit{Dứa}), điền đủ \texttt{trait\_family}/\texttt{trait\_category}, chuẩn hóa 12 bậc phân loại, chặn nhiễm cạnh hoạt chất cấm (0 cạnh nhiễm), chuyển 5 \texttt{HuongDanDacTri} chỉ có triệu chứng về \texttt{BuocCanhTac} và bổ sung \textbf{+368 cạnh cha--con} (giảm \texttt{GiongCay} mồ côi mọi cha từ 492 xuống \textbf{3}, riêng \textit{Lúa} đạt \textbf{174} giống; \texttt{SHACL PASS 0 violations}).
-  \item \textbf{v6.6.1 (\texttt{11b4bcb}) \& v6.6.2 (\texttt{70eccdb}):} Chặn rò rỉ tên ghép bằng so khớp phạm vi thực vật neo đầu từ bảo toàn dấu (\textit{Dừa Dứa} $\notin$ \textit{dứa}, \textit{Xoài bưởi} $\notin$ \textit{bưởi}, \textit{Bưởi đường lá cam} $\notin$ \textit{cam}). Trên \textbf{286 giống} có $\ge 3$ quan sát và $\ge 1$ \texttt{BuocCanhTac} (cùng \textbf{62 giống} có $\ge 3$ quan sát và $\ge 1$ \texttt{HuongDanDacTri}), nhóm sắp xếp ưu tiên \texttt{GiongCay} trước \texttt{CayTrong} cha trước \texttt{LIMIT}, đồng bộ tiền tố \texttt{caytrong:}/\texttt{giongcay:} trên 4 module lõi, luôn nạp trực tiếp bước canh tác/đặc trị (+ \texttt{TRANH\_VAT\_TU}) trước fallback loài gốc và mở rộng từ khóa nhãn bước canh tác trong đoạn tóm tắt.
-\end{itemize}
-
-\begin{table}[H]
-  \centering
-  \caption{Đối chứng thực nghiệm 3 mốc hội tụ: \texttt{v6.5}, \texttt{v6.6.2} và \texttt{v6.7} (\texttt{wikicrop-run-v6.7}, commit \texttt{01ed783}, CPU 6 luồng, mô hình AI hoạt động Qwen3-1.7B v6.5).}
-  \label{tab:v662_compare}
-  \scriptsize\setlength{\tabcolsep}{2.8pt}
-  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.0cm} >{\centering\arraybackslash}X >{\centering\arraybackslash}X >{\centering\arraybackslash}X}
-    \toprule
-    \textbf{Chỉ số kiểm định} & \textbf{v6.5 (422 bài)} & \textbf{v6.6.2 (435 bài)} & \textbf{v6.7 (435 bài)} \\
-    \midrule
-    Đoạn / Thực thể / Dữ kiện / Quan hệ / Cộng đồng & 4.932 / 9.445 / 13.816 / 12.424 / 147 & 5.130 / 10.077 / 14.328 / 13.546 / 163 & \textbf{5.130 / 9.606 / 14.204 / 13.551 / 282} \\
-    Tổng nút / cạnh live (AuraDB \texttt{99ccf254}) & 28.763 / 101.373 & 30.134 / 107.721 & \textbf{29.658 / 106.536} (0 cô đơn) \\
-    Chuẩn hóa đơn vị đo / \texttt{SHACL} & 99,93\% / PASS (0) & 99,62\% / PASS (0) & \textbf{99,81\%} (4.685/4.694) / \textbf{PASS (0)} \\
-    \texttt{conflict\_flag} / \texttt{physics\_outlier} / cấm & 297 / 0 / 100 & 302 / 9 / 105 & \textbf{29 / 0 / 125} \\
-    \texttt{bench300}: Phủ ngữ cảnh / \texttt{unit\_pass} & 90,00\% / 63,00\% & 89,33\% / 63,00\% & \textbf{90,00\% / 63,00\%} (\texttt{1-hop}: 90,53\%) \\
-    \texttt{bench300}: Toàn cục ($n=20$) / FRR & 75,00\% / 0,00\% & 75,00\% / 0,00\% & \textbf{80,00\% (+5 pp) / 0,00\%} \\
-    \texttt{bench300}: TRR ($n=30$) / $F_1$ an toàn & 100,00\% / 1,0000 & 96,67\% / 0,9831 & 96,67\% (29/30) / 0,9831 \\
-    \texttt{bench300} độ trễ (\texttt{p50} / \texttt{p95}) & --- & 2,56\,s / 4,27\,s & \textbf{2,39\,s / 3,25\,s} \\
-    \texttt{unseen\_ood\_v60} ($n=38$): TRR & 100,00\% (38/38) & 97,37\% (37/38) & 97,37\% (37/38, $F_1$=0,9867) \\
-    \texttt{unseen\_60} ($n=60$): TRR / FRR / $F_1$ & 92,50\% / 0,00\% / 0,9610 & 90,00\% / 0,00\% / 0,9474 & 90,00\% / \textbf{0,00\%} / 0,9474 \\
-    \texttt{p4\_ui} (18 probes): Hub / treo / cấm & 16/16 / 0 / 3/3 & 16/16 / 0 / 3/3 & \textbf{16/16 / 0 / 3/3} (360 cạnh) \\
-    \texttt{ruff} / \texttt{pytest} / Live \texttt{/api/ask} & 0 / 294 (v6.5.9) & 0 / 329 / 11/11 & \textbf{0 / 360 / 12/12 PASS} \\
-    \bottomrule
-    \multicolumn{4}{p{\dimexpr\textwidth-2\tabcolsep\relax}}{\scriptsize Ghi chú trung thực: 6 mẫu \texttt{false\_premise} lọt ở v6.7 (giữ \texttt{true\_ood} = 100\% trên cả 3 tập, FRR = 0,00\%): \texttt{WC300V21\_282}, \texttt{V60\_FP\_01}, \texttt{UNSEEN\_FP\_06/08/13/14}.} \\
-  \end{tabularx}
-\end{table}
-
-\textbf{Kiểm toán khắc phục toàn đồ thị 6 lát cắt v6.7 (\texttt{wikicrop-run-v6.7}, commit \texttt{01ed783}):} Sau mốc \texttt{v6.6.2}, nhóm xây dựng bộ kiểm toán tự động 6 lát cắt (\texttt{scripts/audit\_kg\_v67\_full.py}) và xử lý gốc rễ đồng bộ trên cả 5 nhánh (Tracks A--E) lẫn tầng hỏi đáp Web (\texttt{neo4j\_explorer.py}, \texttt{answer\_formatter.py}, \texttt{app.py}). Bảng~\ref{tab:v67_audit} tóm tắt kết quả trước và sau khi khắc phục:
-
-\begin{table}[H]
-  \centering
-  \caption{Kết quả kiểm toán toàn đồ thị 6 lát cắt trước (\texttt{v6.6}) và sau khắc phục (\texttt{v6.7}, \texttt{audit\_kg\_v67\_report.json}).}
-  \label{tab:v67_audit}
-  \scriptsize\setlength{\tabcolsep}{3.0pt}
-  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.3cm} >{\centering\arraybackslash}p{1.9cm} >{\centering\arraybackslash}p{2.0cm} >{\raggedright\arraybackslash}X}
-    \toprule
-    \textbf{Lát cắt kiểm toán} & \textbf{v6.6 (trước)} & \textbf{v6.7 (01ed783)} & \textbf{Nội dung khắc phục chính} \\
-    \midrule
-    Tổng lỗi \textbf{P0 / P1 / P2} & 965 / 669 / 438 & \textbf{0 / 145 / 122} & \textbf{0 check P0 fail}; P1 chỉ còn 91+54 liên kết phụ. \\
-    1. Phân cấp cây \& giống & 3 mồ côi & \textbf{0 mồ côi / 0 thiếu cha} & 13 \texttt{NhomCay} chuẩn; tách \textit{Mận Bắc} (\textit{Rosaceae}); \texttt{gl03/vn01\_4} $\rightarrow$ \textit{Bông}. \\
-    2. Phân loại sinh học & còn lỗi bậc & \textbf{0 lỗi P0/P1} & Chuẩn hóa Latin, gỡ \texttt{chuoi} giả taxon, chặn \textit{Rhamphospermum}. \\
-    3. An toàn BVTV \& sâu bệnh & nhiều lỗi P0 & \textbf{0/8 check fail} & Chặn \textit{ricin/cadimi}, lọc lệch nhóm \texttt{DAC\_TRI\_CHO}, Thông tư 10/2019 (17 hoạt chất), \textit{Viben C} $\rightarrow$ \textit{Benomyl}. \\
-    4. Tính trạng, đơn vị \& sự kiện & 302 conflict & \textbf{0 P0/P1, 29 conflict} & Chặn nổ năm lịch $\times 365$, xóa \texttt{canonical} OCR, 0 cụm đa ngữ cảnh. \\
-    5. Sinh thái, tác giả \& gen & trùng/nhiễu & \textbf{0 lỗi P0/P1} & Gộp học hàm \& \textit{Viện Lúa ĐBSCL}, bỏ cơ quan phê duyệt khỏi \texttt{DUOC\_CHON\_TAO\_BOI}. \\
-    6. Liên thông \& cộng đồng & 842 lệch L0$\subseteq$L1 & \textbf{0 lệch / 0 đứt} & Louvain phân cấp liên thông (282 cộng đồng), \texttt{global} tăng \textbf{75\% $\rightarrow$ 80\%}. \\
-    \bottomrule
-  \end{tabularx}
-\end{table}
-
-Ở tầng hỏi đáp Web, \texttt{v6.7} bổ sung truy vấn chiều đi \texttt{(SanPhamVatTu)} $\rightarrow$ \texttt{CHUA\_HOAT\_CHAT} / \texttt{CUNG\_CAP\_DUONG\_CHAT} $\rightarrow$ \texttt{(HoatChatDuongChat)} giúp câu hỏi thành phần thuốc thương mại (như \textit{``thuốc Viben C chứa hoạt chất gì''}) trả đúng \textbf{Hoạt chất: Copper Oxychloride, Benomyl} kèm cảnh báo pháp lý Benomyl (bỏ dấu chấm kép \texttt{..}); loại bỏ chuỗi \textit{Infobox} thô (\textit{``Cây trồng \ldots; Giới Plantae; \ldots''}) khỏi tóm tắt; và bổ sung tối đa 4 khâu thiếu từ loài gốc (gắn nhãn \textit{(hướng dẫn chung loài gốc)}, khóa nhãn pha không trùng lặp) cho giống thưa dữ liệu (1--2 \texttt{BuocCanhTac} như \textit{Lúa nếp Phú Tân}: 11 thông số gồm 7 riêng đứng đầu và 4 khâu bổ sung \textit{Tưới tiêu, Chăm sóc, Thời vụ \& gieo trồng, Làm đất}), trong khi giống đủ dữ liệu ($\ge 3$ bước như \textit{Bưởi da xanh}, 19 thông số) không kéo loài gốc. Cả GitHub (\texttt{origin/main} = \texttt{01ed783}), Neo4j AuraDB \texttt{99ccf254} và máy chủ public (\texttt{sv@ssh.top10.id.vn:8000}) đều đã đồng bộ trên \texttt{wikicrop-run-v6.7}.
-
-\textbf{Nâng cấp kiến trúc hướng dữ liệu Ontology, đồ thị không cắt cụt và định tuyến ngữ nghĩa (v6.7-ontology, Pha 0--6, 2026-12-24):} Nhằm loại bỏ triệt để tri thức miền cứng (whitelist/regex) trong mã Python mà vẫn bảo toàn tuyệt đối các bất biến an toàn tất định trong \texttt{fidelity\_verifier.py} (số/Decimal, đơn vị \textperthousand{} $\neq$ \%, mã giống và cực tính phủ định), nhóm tách toàn bộ từ điển, quy tắc phân loại, quy đổi đơn vị, thang đo nông học và danh mục pháp lý BVTV sang \textbf{7 tệp Ontology JSON có phiên bản} trong \texttt{data/ontology/} (\textbf{giảm ròng 557 dòng code Python} trên 19 tệp \texttt{src/}, +939 / $-$1.496). Bảng~\ref{tab:v67_ontology} tổng hợp kết quả triển khai và kiểm chứng.
-
-\begin{table}[H]
-  \centering
-  \caption{Tổng hợp nâng cấp kiến trúc hướng dữ liệu \texttt{v6.7-ontology} (Pha 0--6, cục bộ chưa commit/deploy).}
-  \label{tab:v67_ontology}
-  \scriptsize\setlength{\tabcolsep}{2.8pt}
-  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.6cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{4.6cm}}
-    \toprule
-    \textbf{Hạng mục} & \textbf{Triển khai hướng dữ liệu} & \textbf{Kết quả kiểm chứng} \\
-    \midrule
-    7 tệp Ontology JSON (\texttt{data/ontology/}) & \texttt{vi\_normalization\_lexicon} (17,1\,KB), \texttt{semantic\_router\_config} (11,9\,KB), \texttt{bvtv\_regulatory\_registry} (23,5\,KB), \texttt{unit\_registry} (15,3\,KB), \texttt{trait\_families} (8,7\,KB), \texttt{botanical\_taxonomy\_rules} (3,1\,KB), \texttt{agronomic\_scales} (10,0\,KB). & \texttt{ruff} 0 lỗi, \texttt{node --check} OK, \textbf{388/388 unit test pass} (+7 test Pha 4--6 mới). \\
-    Đồ thị không cắt cụt \& thang đo dễ hiểu & Bỏ \texttt{top\_k\_rels=25}, nâng Cypher \texttt{LIMIT 200--500}, SVG radial vòng BFS hỗ trợ zoom 0,35$\times$--8$\times$ và tìm nút; \texttt{scale\_explainer.py} chú giải tiếng Việt tự nhiên. & 122/122 quan sát định cấp lũy đẳng; đồng bộ \textbf{250 / 2.613 nút \texttt{:TinhTrang}} trên AuraDB. \\
-    Semantic Router \& lọc cạnh hub & \texttt{semantic\_router.py} (\texttt{multilingual-e5-small} + sparse n-gram tiếng Việt) loại cạnh bệnh/địa danh ngoài ý định khỏi hub \textit{Lúa}. & Live 20 câu $\times$ 2 chế độ: \textbf{40/40 PASS} (\texttt{Q01/Q02/Q11}: 85 nút / 84 cạnh \texttt{BAO\_GOM}, \texttt{bare\_in\_UI = 0}). \\
-    Pháp lý BVTV Thông tư \texttt{75/2025/TT-BNNMT} & 23 nhóm hoạt chất / 79 khóa (hiệu lực 2026-02-10) kèm \texttt{rapidfuzz} bắt gõ sai (\textit{Clopyrifos 48EC} $\rightarrow$ \textit{Chlorpyrifos}, 0/6 báo nhầm hoạt chất hợp pháp). & Đồng bộ \textbf{94 / 1.197 nút} \texttt{:HoatChatDuongChat}/\texttt{:SanPhamVatTu} trên AuraDB; \texttt{Q13} PASS cả 2 chế độ. \\
-    Chuẩn hóa dấu thanh \& neo \texttt{nhan} & Chuyển dấu thanh âm tiết mở (\textit{hoá}$\rightarrow$\textit{hóa}, \textit{thuỷ}$\rightarrow$\textit{thủy}, bảo toàn \textit{loại/ngoài/quý/ST24/CK92-D11}); sửa đọc \texttt{\_entity\_labels(e)} cho \texttt{CK92-D11}. & \texttt{Q12 CK92-D11} PASS (\texttt{refused=False}, \texttt{bare=0}); \texttt{Q19/Q20} OOD từ chối an toàn. \\
-    Benchmark hội tụ hậu Pha 6 & \texttt{eval\_v67\_ontology\_convergence.json} (CPU 6 luồng, Qwen3-1.7B v6.5, 867,1\,s, \texttt{SHACL PASS 0}, chuẩn hóa 99,81\%). & \texttt{ctx\_recall} = \textbf{90,00\%} (\texttt{global} = \textbf{80,00\%}), \texttt{unit\_pass} = 62,33\%, TRR = \textbf{96,67\%}, \textbf{FRR = 0,00\%}, \texttt{p50} = 2,27\,s, \textbf{p95 = 2,93\,s}. \\
-    \bottomrule
-  \end{tabularx}
-\end{table}
-
-\subsection{Thử nghiệm Tham khảo Đầu cuối và Các Giới hạn Hiện tại}
-
-Ở một thử nghiệm tham khảo riêng trên tập 300 câu định hướng cấu trúc đồ thị (chưa tách tập kiểm tra), khi dùng mô hình ngôn ngữ lớn tổng hợp câu trả lời đầu cuối từ cụm cộng đồng \citep{zheng2023llmjudge,es2024ragas}, kiến trúc đồ thị đạt 274/300 (91,33\%) so với 144/300 (48,00\%) của tìm kiếm vector sống; kiểm tra chéo giữa hai họ mô hình giám khảo trên 100 mẫu đạt độ đồng thuận 92,0\% (Cohen's $\kappa = 0,8025$, Gwet's AC1 $= 0,8660$). Vì tập câu hỏi này có lộ đường đi đồ thị nên số liệu chỉ dùng để tham khảo khả năng tổng hợp văn bản dài, không thay thế bộ 120 câu kiểm tra độc lập ở trên.
-
-Nhóm cũng ghi nhận thẳng thắn các giới hạn hiện tại:
-\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
-  \item \textbf{Chưa có kết quả chấm tay của chuyên gia nông học:} Nhóm đã chuẩn bị sẵn 3 tệp kiểm định (108 đoạn trích kèm 43 đoạn đo đồng thuận giữa hai người chấm, 45 câu hỏi rà soát và 50 cặp câu trả lời trộn mù), nhưng hiện vẫn ở trạng thái chờ chuyên gia chấm thực tế.
-  \item \textbf{Mất cân bằng lớp hiếm và đối chứng ablation v6.6-SLM:} Trong kiểm thử sống 45 câu CDP, câu hỏi hợp lệ \textit{cạo mủ cao su} (\texttt{Q06}) còn bị từ chối nhầm do tỷ lệ mẫu \textit{cạo mủ} trong tập SFT v6.5 nghiêng mạnh về nhãn \texttt{FALSE\_PREMISE}. Sau thử nghiệm tinh chỉnh cục bộ \texttt{v6.5.1} (54/67), nhóm tiếp tục huấn luyện lại từ đầu bản ứng viên \textbf{v6.6-SLM} (5.623 mẫu cân bằng 50/50, 0\% rò rỉ; \texttt{train\_loss = 0,0546}, \texttt{eval\_loss = 0,0191}). Bản \texttt{v6.6-SLM} đã sửa dứt điểm câu \textit{cạo mủ cao su (D3)} không có hồ sơ cây (\texttt{VALID}) và câu không dấu nặng \textit{sau duc cu} ($\rightarrow$ \textit{Sâu đục củ}), đồng thời giữ vững \texttt{planner 12/12}, \texttt{polish 8/8} và \texttt{valid\_controls 12/12 (FRR = 0,0\%)}. Tuy nhiên, tổng tỷ lệ bắt bẫy tiền đề sai giảm từ \textbf{62/67 (92,54\%)} xuống \textbf{56/67 (83,58\%)} (do dịch chuyển ngưỡng quyết định sang \texttt{VALID} ở một số bẫy \textit{ốc bươu vàng, bao trái, ghép mắt}). Theo cổng nghiệm thu nghiêm ngặt, nhóm \textbf{từ chối kích hoạt v6.6-SLM và giữ nguyên v6.5} làm mô hình vận hành chính (phân biệt rõ với bản dựng lại đồ thị \& Q\&A \texttt{v6.6--v6.7} ở Mục~4.4).
-  \item \textbf{Độ phủ dữ liệu phụ và tiếng lóng không dấu nặng:} Sau kiểm toán \texttt{v6.7}, vẫn còn 91 cây phụ nhắc thoáng chưa có \texttt{NhomCay}, 54 cây phụ chưa có \texttt{THUOC\_PHAN\_LOAI}, 92 đoạn văn xuôi dài chưa trích xuất lại bằng LLM, 29 dữ kiện xung đột cùng ngữ cảnh (14 cụm) và 1 câu trích đối chiếu cần rà soát. Mỗi tác vụ của Qwen3-1.7B trên CPU 6 luồng mất khoảng 2,3--2,6\,s trung vị; một số câu tiếng lóng không dấu dày đặc lỗi gõ (như \texttt{duc cu nhiu qua}) vẫn có nguy cơ bị bước chuẩn hóa đổi lệch từ khóa trước khi thẩm định.
-\end{enumerate}
-
-\section{Kết luận và Hướng phát triển}
-
-Báo cáo đã trình bày hệ thống đồ thị tri thức nông học WikiCrop, bộ chuẩn kiểm định không rò rỉ WikiCrop-Benchmark-300 và mô hình AI cục bộ 3 tác vụ chạy CPU cho bài toán hỏi đáp cây trồng tiếng Việt. Ở phiên bản vận hành mới nhất (\textbf{v6.7}, \texttt{wikicrop-run-v6.7}, commit \texttt{01ed783}) trên Neo4j AuraDB \texttt{5.27-aura} và máy chủ public (\texttt{sv@ssh.top10.id.vn:8000}), đồ thị gồm \textbf{435 bài viết (438 trang đầu vào Stage~1), 5.130 đoạn văn (672 đoạn mục Tham khảo đã gắn cờ cách ly), 9.606 thực thể (155 cây trồng, 693 giống, 13 nhóm cây chuẩn), 14.204 dữ kiện đa ngôi, 13.551 quan hệ, 282 cộng đồng phân cấp liên thông, tổng 29.658 nút và 106.536 cạnh} (\texttt{skipped\_edges = 0}), đạt kiểm toán \textbf{P0 = 0} (P1 = 145, P2 = 122), \textbf{0 giống mồ côi / thiếu tổ tiên \texttt{CayTrong}}, \textbf{0 vi phạm L0$\subseteq$L1}, \textbf{0/8 lỗi an toàn BVTV}, \textbf{99,81\% chuẩn hóa đơn vị đo} (4.685/4.694, \texttt{physics\_outlier = 0}), \textbf{\texttt{SHACL PASS (0 violations)}} và giảm \texttt{conflict\_flag} từ 302 xuống còn \textbf{29} (0 cụm đa ngữ cảnh).
-
-Trên benchmark hội tụ đo trực tiếp trên \textbf{v6.7-ontology} (\texttt{eval\_v67\_ontology\_convergence.json}, dùng mô hình AI hoạt động Qwen3-1.7B v6.5 trên CPU 6 luồng, hoàn toàn không dùng bảng regex tiền đề sai, chuyển toàn bộ tri thức miền ra \textbf{7 tệp Ontology JSON} trong \texttt{data/ontology/} và giảm ròng 557 dòng code Python hardcode), hệ thống đạt phủ ngữ cảnh \textbf{90,00\%} trên \texttt{bench300} (\textbf{nhóm toàn cục tăng 75,00\% $\rightarrow$ 80,00\%}, \texttt{1-hop} 90,53\%, \texttt{2-hop} 90,36\%, \texttt{3-hop} 88,89\%, \texttt{adversarial} 96,67\%, \texttt{unit\_pass = 62,33\%}, độ trễ \textbf{\texttt{p50} = 2,27\,s, \texttt{p95} = 2,93\,s}), \textbf{TRR = 96,67\% (29/30), FRR = 0,00\%} ($F_1 = 0{,}9831$), đạt \textbf{97,37\%} trên \texttt{unseen\_ood\_v60} (37/38, $F_1 = 0{,}9867$), \textbf{90,00\%} trên \texttt{unseen\_60} (FRR = 0,00\%, $F_1 = 0{,}9474$) và \textbf{16/16 (100\%)} \texttt{primary\_hub\_accuracy} (0 cạnh treo, 0 nút cô đơn, 3/3 cảnh báo thuốc cấm). Trên Neo4j AuraDB \texttt{99ccf254}, metadata thang đo đã được đồng bộ lên \textbf{250 / 2.613 nút \texttt{:TinhTrang}} và metadata pháp lý BVTV Thông tư \texttt{75/2025/TT-BNNMT} lên \textbf{94 / 1.197 nút \texttt{:HoatChatDuongChat}/\texttt{:SanPhamVatTu}}. Bộ kiểm thử phần mềm đạt \textbf{388/388 unit test xanh} (\texttt{ruff} 0 lỗi, \texttt{node --check} OK) và kiểm thử sống đối kháng \texttt{/api/ask} (20 câu $\times$ 2 chế độ) đạt \textbf{40/40 PASS} (\texttt{bare\_in\_UI = 0}, bắt gõ sai \textit{Clopyrifos} $\rightarrow$ \textit{Chlorpyrifos}, hiển thị đúng \textit{CK92-D11} và truy vấn không dấu \texttt{Q11}). Trong thời gian tới, nhóm sẽ hoàn tất chấm tay 3 bộ phiếu chuyên gia, bổ sung trích xuất LLM cho 92 đoạn văn xuôi dài còn trống, hoàn thiện nhóm/taxon cho cây phụ, cân bằng lại toàn bộ tập dữ liệu SFT cho các lớp hiếm (như \textit{cạo mủ cao su}, tiếng lóng nông dân và 6 mẫu \texttt{false\_premise} còn lọt), và triển khai bản \texttt{v6.7-ontology} cục bộ lên GitHub/máy chủ public sau khi duyệt phát hành.
-
-\bibliographystyle{unsrtnat}
+% ==================== REFERENCES (APA AUTHOR-YEAR, UNNUMBERED) ====================
+\begin{small}
+\setlength{\bibsep}{3pt}
+\bibliographystyle{apalike}
 \bibliography{references}
+\end{small}
 
 \end{document}

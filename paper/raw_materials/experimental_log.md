@@ -298,3 +298,41 @@ Nguồn: `data/runs/eval_v65_convergence_snapshot.json` (mốc `v6.5` trước r
   - Live adversarial `20` câu × `2` chế độ (`AI=False` / `AI=True`, `live_20q_pha6.json`): **`40/40 PASS`** (`bare_in_UI = 0`, `Q01/Q02/Q11` không dấu đều `E=85 R=84 BAO_GOM=84`, `Q03` `R=89` không nhiễu `BAO_GOM`, `Q04` `LUAN_CANH_VOI=34`, `Q07` `E=41 R=82 bare=0`, `Q10` `E=168 R=167`, `Q12 CK92-D11` `refused=False bare=0`, `Q13 Clopyrifos` tự cảnh báo cấm `Chlorpyrifos`, `Q14` đa ý định `E=48 R=101 bare=0`, `Q19`/`Q20` OOD `refused=True`).
   - Benchmark hội tụ hậu Pha 6 (`data/runs/eval_v67_ontology_convergence.json`, `867,09 s`, CPU 6 luồng, `Qwen3-1.7B v6.5`): `shacl = PASS (0 violations)`, `quant_norm_ratio =` **`99,81%`**, `bench300 ctx_recall =` **`90,00%`** (`1-hop = 90,53%`, `2-hop = 90,36%`, `3-hop = 88,89%`, `adversarial = 96,67%`, `global = 80,00%`), `unit_pass =` **`62,33%`**, `TRR =` **`96,67% (29/30)`**, `FRR =` **`0,00%`**, `F1 =` **`0,9831`**, `latency p50 =` **`2.266,60 ms` (`2,27 s`)**, `p95 =` **`2.934,18 ms` (`2,93 s`, nhanh hơn `0,31 s` so với `3,25 s` ở `v6.7` trước)**; `unseen_ood_v60 TRR = 97,37% (37/38)`; `unseen_60 TRR = 90,00% / FRR = 0,00%`; `p4_ui = 16/16 hub (100%) / 0 dangling / 0 orphan / 3/3 banned`.
   - Trạng thái kho mã: toàn bộ thay đổi **`v6.7-ontology`** hiện đang là bản cục bộ chưa commit/push/deploy (máy chủ public vẫn ở `01ed783` chờ xác nhận triển khai).
+
+
+---
+
+## Mốc Kiến trúc Không Whitelist & Kiểm toán Toàn diện `WikiCrop-KG v7.0` (2026-12-24, commit `776232a`)
+
+- **Phạm vi thay đổi (`2d9fa32..776232a`):** `53 files changed, +7.921 / -1.816 LOC` (đã đẩy `origin/main` và nạp live lên Neo4j AuraDB `99ccf254`; giữ nguyên `data/live_wiki_delta_20261123.json` untracked).
+- **Quy mô Đồ thị `wikicrop-run-v7.0` (`data/graphrag_index_v60/manifest.json` + `entities/facts/relationships.jsonl`):**
+  - `TaiLieuNguon`: `435` bài viết (`438` trang Stage 1); `DoanVanBan`: `5.130` (`672` đoạn mục Tham khảo và `28` đoạn Main Page bị loại khỏi truy xuất).
+  - `entities`: **`9.606`** thuộc đúng **17 `sub_label`**: `TinhTrang` (`2.613`), `GiaiDoanSinhTruong` (`1.021`), `DieuKienMoiTruong` (`883`), `SanPhamVatTu` (`871`), `CongDungSanPham` (`698`), `GiongCay` (`693`), `DiaDanh` (`505`), `SauBenh` (`431`), `BoPhanCay` (`381`), `HoatChatDuongChat` (`326`), `PhanLoaiSinhHoc` (`299`), `PhanNhomGiong` (`224`), `TrieuChung` (`222`), `TacGiaDonVi` (`215`), `CayTrong` (`155`), `TaiNguyenGen` (`56`), `NhomCay` (`13`).
+  - `coverage_status` (gắn trực tiếp trên cả JSONL và Neo4j AuraDB): **`full = 660`**, **`mention_only = 4.689`**, **`stub_empty = 4.257`**; `plant_names_title_cased = 120`.
+  - `facts`: **`14.204`** dữ kiện đa ngôi (`QuanSatTinhTrang = 9.999`, `BuocCanhTac = 3.854`, `HuongDanDacTri = 351`).
+  - `relationships`: **`13.551`** quan hệ thuộc **`26`** loại (`SU_DUNG_VAT_TU = 2.680`, `BAO_GOM = 1.463`, `DAC_TRI_CHO = 1.451`, `THICH_NGHI_TAI = 1.128`, `THICH_HOP_VOI = 1.040`, `BI_HAI_BOI = 996`, `DUNG_DE = 952`, `CO_XUAT_XU_TU = 614`, `THUOC_PHAN_LOAI = 543`, `DUOC_CHON_TAO_BOI = 495`, `CUNG_CAP_DUONG_CHAT = 374`, `CO_NGUON_GOC_TU = 341`, `KHANG = 335`, `CHUA_HOAT_CHAT = 313`, `CO_TRIEU_CHUNG = 245`, `NHAY_CAM_VOI = 234`, `DOI_CHUNG_VOI = 118`, `LUAN_CANH_VOI = 71`, `CO_TAI_NGUYEN_GEN = 50`, `XEN_CANH_VOI = 49`, `LAM_GOC_GHEP_CHO = 20`, `TRUYEN_BOI = 15`, `HO_TRO_CHAN_GIO = 11`, `PHAT_SINH_TAI = 5`, `KE_NHIEM = 5`, `CO_KY_CHU_PHU = 3`).
+  - `communities`: **`281`** cộng đồng Louvain; `embeddings.npz`: `[5.130, 384]` và `[281, 384]` (`transformers:intfloat/multilingual-e5-small`, `reused_units = 5.130`).
+- **Sửa lỗi dữ liệu `ocr_temp_suspect` (`unit_registry.py` + `physics_unit_gate.py`):**
+  - Trước sửa: `28` quan sát bị gắn cờ `ocr_temp_suspect=True` (do ngưỡng sparse `0,34` làm các chỉ tiêu `Hàm lượng dầu/nước/menthol/vitamin C/kali/acid oleic/axit linoleic` trượt sang ngữ cảnh `brix`).
+  - Sau sửa (`0,60` + không ép đơn vị phi-Brix sang `°Brix`): giảm còn đúng **`7`** lỗi OCR nhiệt độ/Brix thật (`obs:blk:2:003:24`, `obs:blk:2:003:25`, `obs:blk:16:003:26`, `obs:blk:16:003:27`, `obs:blk:16:003:29`, `obs:blk:69:004:1`, `obs:blk:87:000:3`), **khôi phục `21` dữ kiện dinh dưỡng**.
+- **Nạp live Neo4j AuraDB `99ccf254` (`wikicrop-run-v7.0`):**
+  - Tổng nút: **`29.657`** | Tổng cạnh: **`106.482`** (`skipped_edges = 0`).
+  - `SHACL`: **`PASS (0 violations)`**; kiểm toán `audit_kg_v67_full.py`: **`P0 = 0`** (`P1 = 145`: `91` cây phụ thiếu `NhomCay`, `54` cây phụ thiếu `THUOC_PHAN_LOAI`; `P2 = 122`: `29` `conflict_flag`, `1` trích dẫn đối chiếu `THICH_HOP_VOI`, `92` đoạn văn xuôi dài chưa trích xuất LLM).
+  - Toàn vẹn AuraDB: `isolated_count = 0`, `no_pest_huongdan = 0`, `no_mat_huongdan = 0`, `null_trait_family = 0`, `stray_taxon_without_superlabel = 0`, `null_taxon_rank = 0`, `null_taxon_is_plant = 0`, `missing_concept_key = 0`, `invalid_su_dung_vat_tu_target = 0`, `poisoned_chua_hoat_chat_count = 0`, `chua_hoat_chat_edges = 229`, `banned_actives = 17`.
+- **Đánh giá Niêm phong v7 (`tests/eval_v7/sealed_eval_report.json`, SHA-256 `203162a0...`, giữ nguyên để bảo toàn lịch sử kiểm định):**
+  - Chia tập: `dev` (`390`: `210` ID / `179` OOD / `1` stub), `calibration` (`385`: `206` ID / `175` OOD / `4` stub), `sealed_test` (`623`: `310` ID / `310` OOD / `3` stub).
+  - Hiệu chuẩn (`calibration`): `0/206` ID FR, chọn `ood_min_e5 = 0,85`, `ood_contrast_margin_e5 = 0,0`, L1 OOD TRR = `66,29%`, `cal_intent_entropy_p50 = 0,9824` (trước khi hạ `temperature_T` từ `0,05` xuống `0,015`).
+  - `sealed_test` tầng 1 (chỉ E5-small): ID FR `1/310 (0,32%)`, OOD TRR `223/310 (71,94%)` (`far: 43/74`, `near: 180/236`).
+  - `sealed_test` đầy đủ 2 tầng (L1 + L2): ID FR **`2/310 (0,65%, cận trên 95% = 2,02%)`**, OOD TRR **`258/310 (83,23%)`** (`far: 50/74 = 67,57%`, `near: 208/236 = 88,14%`), **`ai0_ai1_refusal_symmetry_mismatches = 0`**, `p50 = 735,56 ms`, `p95 = 1.341,49 ms`.
+  - Lưu ý minh bạch: báo cáo niêm phong được chạy trước các bản vá runtime vòng lặp QA Round 1–4 (`intent_rel_margin_e5 = 0,025`, đủ 7 miền OOD, `is_explicit_stub_single_target`, sửa `vi_input_norm.py` giữ giới từ `"trong"`), nên được giữ nguyên không ghi đè.
+- **Hội tụ kiểm thử hỏi đáp tự do 40 câu trên 12 nhóm (live `E5-small`, `AI=0` & `AI=1`):**
+  - Round 1: **`29/40` PASS** (`11` fail), `symmetry_mismatches = 0`, `p50 = 2.048,3 ms`, `p95 = 2.842,5 ms`.
+  - Round 2: **`34/40` PASS** (`6` fail), `symmetry_mismatches = 0`, `p50 = 1.817,9 ms`, `p95 = 5.194,1 ms`.
+  - Round 3: **`40/40` PASS** (`0` fail), `symmetry_mismatches = 0`, `p50 = 1.669,4 ms`, `p95 = 2.533,1 ms`.
+  - Round 4 (sau bản sửa cuối `neo4j_explorer.py` + `app.py` + `semantic_router_config.json`): **`40/40` PASS** (`0` fail), **`symmetry_mismatches = 0`**, `p50 = 1.832,4 ms`, `p95 = 3.480,8 ms`.
+- **Kiểm chứng phần mềm & mô hình cục bộ:**
+  - `pytest -q -m "not integration"`: **`443 passed, 1 deselected, 0 failed`** (gồm Playwright UI).
+  - `ruff check src tests scripts`: **`All checks passed!` (`0` lỗi)**; `node --check src/wikicrop_kg/web/static/app.js`: **exit 0**.
+  - Smoke test `Qwen3-1.7B` GGUF (`models/qwen3-1.7b-nothink-v6-wikicrop-q4_k_m.gguf` qua `llama-cli.exe` với ChatML `/no_think` prefill): trả **`{"choice":"BOTH"}`**, `HAS_THINK_LEAK = False`, độ trễ **`4.279,9 ms`**.
+- **Phát hiện pháp lý từ nghiên cứu đa nguồn (`FINAL_REPORT.md`, NotebookLM `5cafda18-7dbf-4166-a1ac-e34f40734f62`):**
+  - Phụ lục II Thông tư `75/2025/TT-BNNMT` có tổng **31** hoạt chất cấm (23 nhóm trừ sâu/bảo quản lâm sản + 6 trừ bệnh + 1 trừ chuột + 1 trừ cỏ), trong khi registry hiện mã hóa 23 nhóm hoạt chất và KG gắn cờ **17** node hoạt chất cấm (`Benomyl`, `Carbaryl`, `Carbendazim`, `Carbofuran`, `Carbosulfan`, `Cartap`, `Chlorothalonil`, `Diazinon`, `Dimethoate`, `Fenitrothion`, `Fipronil`, `Glyphosate`, `Methidathion`, `Monocrotophos`, `Paraquat`, `Thiophanate-methyl`, `Trichlorfon`).
