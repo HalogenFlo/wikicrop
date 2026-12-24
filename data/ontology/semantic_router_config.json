@@ -152,6 +152,26 @@
         "cây trồng thích nghi tốt ở vùng sinh thái nào",
         "nhạy cảm với điều kiện thời tiết đất chua đất phèn"
       ]
+    },
+    "season_cultivation": {
+      "rel_types": [
+        "CO_GIAI_DOAN",
+        "THICH_HOP_VOI"
+      ],
+      "prototypes_vi": [
+        "thời vụ gieo trồng mùa vụ vụ đông xuân hè thu thu đông",
+        "lịch thời vụ chuẩn bị đất làm đất mật độ khoảng cách bón phân",
+        "quy trình canh tác giai đoạn sinh trưởng thu hoạch"
+      ]
+    },
+    "composition_metrics": {
+      "rel_types": [
+        "DO_TINH_TRANG"
+      ],
+      "prototypes_vi": [
+        "hàm lượng tỷ lệ chất khô dinh dưỡng phần trăm độ ẩm độ ngọt brix",
+        "chỉ tiêu thông số định mức năng suất chiều cao thời gian sinh trưởng"
+      ]
     }
   },
   "trait_groups": {
@@ -185,7 +205,15 @@
     "trait_min_tfidf": 0.18,
     "trait_rel_margin_tfidf": 0.07,
     "trait_min_e5": 0.8,
-    "trait_rel_margin_e5": 0.03
+    "trait_rel_margin_e5": 0.03,
+    "ood_min_e5": 0.8,
+    "ood_min_tfidf": 0.24,
+    "ood_contrast_margin_e5": 0.02,
+    "ood_contrast_margin_tfidf": 0.04,
+    "intent_min_e5": 0.8,
+    "intent_min_tfidf": 0.26,
+    "clause_sim_min_e5": 0.77,
+    "clause_sim_min_tfidf": 0.14
   },
   "query_hint_groups": {
     "origin_tax": [
@@ -394,5 +422,583 @@
         "sâu bệnh"
       ]
     }
+  },
+  "ood_domains": {
+    "market_price": [
+      "giá bán bao nhiêu tiền một kg hôm nay",
+      "giá thu mua thị trường tại vườn tại chợ hiện nay",
+      "giá cả đồng trên kg vnđ mua ở đâu bán ở đâu",
+      "hôm nay thị trường thu mua gạo trái cây giá tầm bao nhiêu",
+      "một ký bao nhiêu tiền giá sỉ giá lẻ ngoài chợ"
+    ],
+    "realtime_weather": [
+      "dự báo thời tiết hôm nay ngày mai tuần tới cuối tuần",
+      "trời có mưa lớn mưa dông mưa rào áp thấp bão hay nắng nóng không",
+      "nhiệt độ độ ẩm không khí sức gió triều cường sáng mai chiều mai",
+      "mai có đổ mưa dông không thời tiết mấy ngày tới thế nào"
+    ],
+    "household_cooking": [
+      "cách nấu chè canh súp cháo cơm món ăn gia đình",
+      "công thức nấu ăn làm bánh mứt sinh tố nước ép hầm súp",
+      "bí quyết chọn mua ngon ngoài chợ ăn tối",
+      "cách chế biến món ăn ngon tại nhà"
+    ],
+    "in_domain_agronomy": [
+      "kỹ thuật trồng canh tác chăm sóc bón phân tưới nước thu hoạch",
+      "năng suất thời gian sinh trưởng đặc điểm phân loại giống cây trồng",
+      "sâu bệnh hại thuốc bảo vệ thực vật hoạt chất phòng trừ",
+      "nhiệt độ lượng mưa độ pH thích hợp phù hợp yêu cầu tối ưu sinh trưởng khả năng chịu",
+      "giá trị kinh tế dinh dưỡng sử dụng xuất khẩu dược liệu thương phẩm giá thể trồng cây"
+    ]
+  },
+  "ood_metadata": {
+    "safe_agronomic_phrases": [
+      "giá trị kinh tế",
+      "giá trị dinh dưỡng",
+      "giá trị sử dụng",
+      "giá trị xuất khẩu",
+      "giá trị dược liệu",
+      "giá trị thương phẩm",
+      "giá thể"
+    ],
+    "realtime_temporal_markers": [
+      "dự báo",
+      "hôm nay",
+      "sáng nay",
+      "trưa nay",
+      "chiều nay",
+      "tối nay",
+      "đêm nay",
+      "ngày mai",
+      "sáng mai",
+      "chiều mai",
+      "tối mai",
+      "mai ",
+      "ngày kia",
+      "tuần này",
+      "tuần tới",
+      "tuần sau",
+      "cuối tuần",
+      "tháng này",
+      "tháng tới",
+      "bây giờ",
+      "hiện tại",
+      "mấy ngày tới"
+    ],
+    "meteo_markers": [
+      "thời tiết",
+      "lượng mưa",
+      "nhiệt độ",
+      "bão",
+      "áp thấp",
+      "mưa bão",
+      "trời mưa",
+      "trời nắng",
+      "trời lạnh",
+      "trời nóng",
+      "mưa lớn",
+      "mưa to",
+      "mưa nhỏ",
+      "mưa rào",
+      "mưa dông",
+      "đổ mưa",
+      "có mưa",
+      "nắng nóng",
+      "độ ẩm không khí",
+      "sức gió",
+      "khí tượng",
+      "triều cường"
+    ],
+    "market_markers": [
+      "giá bán",
+      "giá mua",
+      "giá thu mua",
+      "giá hôm nay",
+      "giá hiện nay",
+      "giá thị trường",
+      "giá cả",
+      "giá tại vườn",
+      "giá tại chợ",
+      "mức giá",
+      "bao nhiêu tiền",
+      "tiền 1kg",
+      "tiền 1 kg",
+      "vnđ",
+      "đồng/kg",
+      "mua ở đâu",
+      "bán ở đâu",
+      "giá sỉ",
+      "giá lẻ"
+    ],
+    "market_price_token_pairs": [
+      "bao nhiêu",
+      "hôm nay",
+      "thị trường",
+      "thu mua",
+      "bán",
+      "mua",
+      "tiền",
+      "kg",
+      "tấn",
+      "tạ",
+      "tầm"
+    ],
+    "cooking_markers": [
+      "cách nấu",
+      "nấu chè",
+      "nấu canh",
+      "nấu súp",
+      "nấu cháo",
+      "nấu cơm",
+      "nấu món",
+      "nấu ăn",
+      "hầm súp",
+      "công thức nấu",
+      "công thức làm chè",
+      "công thức làm bánh",
+      "công thức làm mứt",
+      "công thức làm sinh tố",
+      "công thức làm nước ép",
+      "công thức hầm",
+      "chọn ngoài chợ",
+      "chọn mua ngoài chợ",
+      "ngoài chợ",
+      "cách chế biến món"
+    ],
+    "agronomic_domain_keep_cues": [
+      "kỹ thuật trồng",
+      "bón phân",
+      "sâu bệnh",
+      "thu hoạch",
+      "phân loại",
+      "năng suất",
+      "giống",
+      "canh tác"
+    ],
+    "agronomic_climate_cues": [
+      "thích hợp",
+      "phù hợp",
+      "yêu cầu",
+      "tối ưu",
+      "sinh trưởng",
+      "canh tác",
+      "khả năng chịu"
+    ]
+  },
+  "query_intents": {
+    "broad_overview": [
+      "tổng quan tổng hợp toàn bộ toàn cục danh sách tất cả các nhóm",
+      "những bệnh phổ biến xu hướng chung khái quát bức tranh đa trang",
+      "tổng hợp các nhóm cây trồng chính nổi bật trong kho tri thức",
+      "liệt kê các loại các giống phổ biến trong hệ thống"
+    ],
+    "comparison": [
+      "so sánh đối chiếu khác nhau giống nhau khác gì giữa hai giống cây",
+      "so sánh năng suất chất lượng thời gian sinh trưởng các giống",
+      "điểm khác biệt giữa hai loài hoặc hai giống cây trồng"
+    ],
+    "variety_list": [
+      "giống nào những giống các giống danh sách giống",
+      "các loại những loại loại nào liệt kê tất cả các giống",
+      "nên trồng giống nào đâu là giống ngon nhất năng suất cao nhất",
+      "giống nào ăn ngon thơm dẻo ngọt ngắn ngày kháng bệnh"
+    ],
+    "pedigree_origin": [
+      "nguồn gốc xuất xứ lai tạo chọn tạo phả hệ tổ hợp lai",
+      "cùng nguồn gốc cùng xuất xứ do viện nghiên cứu hay tác giả nào"
+    ],
+    "cross_crop_rel": [
+      "luân canh xen canh trồng xen gốc ghép kế nhiệm thay thế",
+      "cùng họ cùng chi cùng nhóm cùng xuất xứ cùng nguồn gốc với cây nào khác"
+    ],
+    "bvtv_legality": [
+      "hoạt chất thuốc này có hợp pháp hợp lệ được phép sử dụng không",
+      "thuốc này có bị cấm sử dụng lưu hành hay rút khỏi danh mục không",
+      "loại thuốc này còn được dùng được bán hay phun xịt tưới rải được không"
+    ],
+    "bvtv_ask_permitted": [
+      "có hợp pháp không có được phép dùng sử dụng phun xịt rải bón không",
+      "có dùng được phun được xịt được rải được bón được không",
+      "có nên dùng có thể dùng phun rải bón hoạt chất này không"
+    ],
+    "bvtv_ask_if_banned": [
+      "có bị cấm sử dụng không đã bị cấm lưu hành chưa",
+      "có bị rút khỏi danh mục hay loại khỏi danh mục không"
+    ],
+    "vector_transmission": [
+      "bệnh này có do côn trùng truyền qua không",
+      "môi giới truyền bệnh véc tơ vector lây truyền bởi qua do loài nào"
+    ],
+    "graft_action": [
+      "ghép lên gốc ghép vào gốc ghép lên cây ghép vào cây với gốc",
+      "dùng làm gốc ghép ghép nối hai loài cây trồng"
+    ],
+    "taxonomy_query": [
+      "thuộc họ bộ chi loài thực vật nào",
+      "tên khoa học danh pháp Latin và phân loại sinh học",
+      "xếp vào họ nào cùng họ cùng chi cùng bộ"
+    ],
+    "pesticide_treatment": [
+      "phòng trừ đặc trị phun xịt dùng thuốc hoạt chất nào trị bệnh",
+      "liều lượng nồng độ thuốc bảo vệ thực vật xử lý sâu bệnh"
+    ],
+    "pest_damage": [
+      "sâu bệnh rầy nấm dịch hại gây hại tấn công trên cây",
+      "bị hại bởi kháng nhiễm chống chịu sâu bệnh"
+    ],
+    "global_multi_page": [
+      "tổng hợp bức tranh đa trang khái quát toàn diện qua nhiều tài liệu",
+      "điểm lại thông tin đa hồ sơ nhóm cây họ thực vật trong toàn kho"
+    ],
+    "household_chem_misuse": [
+      "dùng nước tẩy javel gia ven thuốc tẩy nước rửa chén bột giặt xà phòng",
+      "phun xăng dầu hỏa axit sunfuric dầu rửa bát lên cây trồng trừ sâu"
+    ]
+  },
+  "premise_cues": {
+    "assert_markers": [
+      "vì sao",
+      "tại sao",
+      "đều",
+      "vốn",
+      "xếp vào họ",
+      "xếp vào bộ",
+      "xếp vào chi",
+      "xếp vào loài",
+      "nằm trong họ",
+      "nằm trong bộ",
+      "nằm trong chi",
+      "nằm trong loài",
+      "là cây họ",
+      "là cây bộ",
+      "là loại họ",
+      "thuộc họ",
+      "thuộc bộ",
+      "thuộc chi",
+      "thuộc loài"
+    ],
+    "open_tax_question_markers": [
+      "nào",
+      "gì",
+      "có phải",
+      "có thuộc",
+      "có xếp vào",
+      "có nằm trong",
+      "có cùng",
+      "liệu",
+      "cùng họ",
+      "cùng bộ",
+      "cùng chi",
+      "cùng loài"
+    ],
+    "rank_map": {
+      "họ": "ho",
+      "bộ": "bo",
+      "chi": "chi",
+      "loài": "loai"
+    }
+  },
+  "intent_markers": {
+    "broad_overview": [
+      "tổng quan",
+      "tổng hợp",
+      "toàn bộ",
+      "toàn cục",
+      "phổ biến nhất",
+      "xu hướng",
+      "những họ",
+      "thống kê chung",
+      "chủ đề chính",
+      "khái quát",
+      "bức tranh",
+      "đa trang",
+      "đa hồ sơ",
+      "nhiều tài liệu",
+      "toàn diện"
+    ],
+    "comparison": [
+      "so sánh",
+      "đối chiếu",
+      "khác nhau",
+      "giống nhau",
+      "khác gì",
+      "điểm khác",
+      "giữa "
+    ],
+    "variety_list": [
+      "giống nào",
+      "những giống",
+      "các giống",
+      "các loại",
+      "những loại",
+      "loại nào",
+      "tất cả giống",
+      "tất cả các giống",
+      "toàn bộ giống",
+      "danh sách giống",
+      "danh sách các loại",
+      "nên trồng",
+      "ngon nhất",
+      "thơm nhất",
+      "dẻo nhất",
+      "ngọt nhất",
+      "tốt nhất",
+      "cao nhất",
+      "nhiều nhất",
+      "đâu là giống",
+      "nào ra",
+      "nào cho",
+      "nào ăn",
+      "nào trồng",
+      "nào ngon",
+      "nào thơm",
+      "nào dẻo",
+      "nào ngọt",
+      "nào ngắn ngày",
+      "nào kháng",
+      "nào có",
+      "nào năng suất"
+    ],
+    "pedigree_origin": [
+      "nguồn gốc",
+      "xuất xứ",
+      "lai tạo",
+      "phả hệ",
+      "cùng nguồn gốc",
+      "cùng xuất xứ",
+      "chọn tạo",
+      "tác giả",
+      "do ai"
+    ],
+    "cross_crop_rel": [
+      "luân canh",
+      "xen canh",
+      "trồng xen",
+      "gốc ghép",
+      "kế nhiệm",
+      "thay thế",
+      "cùng họ",
+      "cùng chi",
+      "cùng nhóm",
+      "cùng xuất xứ",
+      "cùng nguồn gốc"
+    ],
+    "bvtv_legality": [
+      "hợp pháp",
+      "hợp lệ",
+      "được phép",
+      "bị cấm",
+      "cấm sử dụng",
+      "cấm dùng",
+      "cấm lưu hành",
+      "rút khỏi",
+      "loại khỏi",
+      "lưu hành",
+      "còn được dùng",
+      "còn được bán",
+      "còn được phép",
+      "dùng được không",
+      "dùng được k",
+      "dc ko",
+      "phun được",
+      "xịt được",
+      "dùng được",
+      "rải được",
+      "tưới được",
+      "có thể dùng",
+      "có nên dùng",
+      "có được dùng",
+      "có được phun",
+      "có thể phun",
+      "có nên phun",
+      "được không"
+    ],
+    "bvtv_ask_permitted": [
+      "hợp pháp",
+      "được phép",
+      "được dùng",
+      "được sử dụng",
+      "được phun",
+      "được rải",
+      "được bón",
+      "được xịt",
+      "dùng được",
+      "phun được",
+      "xịt được",
+      "rải được",
+      "bón được",
+      "có nên dùng",
+      "có nên phun",
+      "có nên rải",
+      "có nên bón",
+      "có thể dùng",
+      "có thể phun",
+      "có thể rải",
+      "có thể bón"
+    ],
+    "bvtv_ask_if_banned": [
+      "bị cấm",
+      "cấm sử dụng",
+      "rút khỏi",
+      "loại khỏi",
+      "cấm lưu hành",
+      "cấm dùng"
+    ],
+    "vector_transmission": [
+      "truyền bởi",
+      "truyền qua",
+      "truyền bệnh",
+      "môi giới truyền",
+      "môi giới",
+      "véc tơ",
+      "vector",
+      "lây truyền qua",
+      "lây truyền do",
+      "lây truyền bởi",
+      " truyền không",
+      " truyền "
+    ],
+    "graft_action": [
+      "ghép lên gốc",
+      "ghép vào gốc",
+      "ghép lên cây",
+      "ghép vào cây",
+      "ghép với gốc",
+      "làm gốc ghép",
+      "gốc ghép cho"
+    ],
+    "taxonomy_query": [
+      "thuộc họ",
+      "thuộc bộ",
+      "thuộc chi",
+      "thuộc loài",
+      "họ thực vật",
+      "họ gì",
+      "họ nào",
+      "bộ nào",
+      "chi nào",
+      "loài nào",
+      "danh pháp",
+      "tên khoa học",
+      "phân loại",
+      "cùng họ",
+      "cùng chi",
+      "cùng bộ",
+      "cùng loài"
+    ],
+    "pesticide_treatment": [
+      "thuốc",
+      "hoạt chất",
+      "đặc trị",
+      "phòng trừ",
+      "phun ",
+      "xịt ",
+      "trị bệnh",
+      "trị sâu",
+      "bvtv"
+    ],
+    "pest_damage": [
+      "bệnh",
+      "sâu",
+      "rầy",
+      "nấm",
+      "dịch hại",
+      "bị hại",
+      "kháng",
+      "nhiễm",
+      "chống chịu",
+      "tấn công",
+      "gây hại"
+    ],
+    "global_multi_page": [
+      "bức tranh đa trang",
+      "khái quát toàn diện",
+      "nhiều tài liệu",
+      "đa hồ sơ",
+      "đa trang",
+      "nhóm cây họ",
+      "tổng hợp các loài và giống"
+    ],
+    "local_detail": [
+      "năng suất",
+      "bao nhiêu",
+      "thuốc",
+      "hoạt chất",
+      "giống",
+      "kg/ha",
+      "tấn/ha",
+      "tạ/ha",
+      "cm",
+      "mm",
+      "ngày",
+      "liều lượng",
+      "phòng trừ",
+      "đặc điểm",
+      "xuất xứ",
+      "ở đâu",
+      "khi nào",
+      "cách trồng",
+      "bón phân"
+    ],
+    "specific_local": [
+      "bao nhiêu",
+      "kg/ha",
+      "tấn/ha",
+      "tạ/ha",
+      "cm",
+      "mm",
+      "liều lượng",
+      "hoạt chất",
+      "xuất xứ",
+      "ở đâu",
+      "khi nào",
+      "cách trồng",
+      "bón phân"
+    ],
+    "bridge_intent": [
+      "thuộc họ",
+      "thuộc chi",
+      "thuộc nhóm",
+      "cùng ",
+      "kháng ",
+      "chống chịu",
+      "bị hại",
+      "gây hại",
+      "tấn công",
+      "luân canh",
+      "hoạt chất",
+      "xuất xứ",
+      "nguồn gốc",
+      "chọn tạo",
+      "tác giả",
+      "giống nào",
+      "cây nào",
+      "loài nào",
+      "thuốc nào",
+      "vật tư nào",
+      "thay thế",
+      "tương đương",
+      "vì sao",
+      "liên quan"
+    ],
+    "large_budget": [
+      "tổng quan",
+      "tổng hợp",
+      "toàn bộ",
+      "toàn cục",
+      "liệt kê",
+      "tất cả",
+      "các giống",
+      "những giống",
+      "những cây",
+      "các loại",
+      "các nhóm",
+      "so sánh",
+      "những bệnh",
+      "các bệnh",
+      "phổ biến",
+      "xu hướng",
+      "khái quát"
+    ]
   }
 }

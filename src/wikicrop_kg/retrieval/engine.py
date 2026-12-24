@@ -12,6 +12,8 @@ from typing import Any
 import numpy as np
 
 from wikicrop_kg.core.json_utils import norm_vi_key
+from wikicrop_kg.graph.semantic_router import classify_query_intents_semantic
+from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
 from wikicrop_kg.retrieval.bm25 import VietnameseBM25Plus, fold_vi_ascii
 from wikicrop_kg.retrieval.cross_encoder import LocalCrossEncoderReranker
 from wikicrop_kg.retrieval.ppr import PersonalizedPageRankIndex
@@ -29,64 +31,17 @@ _PARENT_RELS = frozenset({"BAO_GOM", "THUOC_PHAN_LOAI", "TRUC_THUOC"})
 _PEST_RELS = frozenset({"BI_HAI_BOI", "KHANG", "NHIEM", "CHONG_CHIU"})
 _REMEDY_RELS = frozenset({"DAC_TRI_CHO", "SU_DUNG_VAT_TU", "CHUA_HOAT_CHAT"})
 
-_PESTICIDE_INTENT_RE = re.compile(
-    r"\b(?:thuốc|thuoc|hoạt chất|hoat chat|đặc trị|dac tri|phòng trừ|phong tru|phun|trị|tri)\b",
-    re.IGNORECASE,
-)
-_PEST_INTENT_RE = re.compile(
-    r"\b(?:bệnh|benh|sâu|sau|rầy|ray|nấm|nam|dịch hại|dich hai|bị hại|bi hai|kháng|khang|nhiễm|nhiem|chống chịu|chong chiu)\b",
-    re.IGNORECASE,
-)
-_COMPARISON_INTENT_RE = re.compile(
-    r"\b(?:so sánh|so sanh|khác gì|khac gi|đối chiếu|doi chieu|giữa|giua)\b",
-    re.IGNORECASE,
-)
-_TAXONOMY_INTENT_RE = re.compile(
-    r"\b(?:họ|ho|bộ|bo|chi|loài|loai|danh pháp|danh phap|phân loại|phan loai)\b",
-    re.IGNORECASE,
-)
-_BANNED_STATUS_VALUES = frozenset({
-    "banned",
-    "prohibited",
-    "withdrawn",
-    "banned_or_withdrawn_vn",
-    "cấm",
-    "cam",
-})
-_BANNED_WARN_RE = re.compile(
-    r"cấm hoặc rút khỏi danh mục|đã bị cấm sử dụng tại việt nam",
-    re.IGNORECASE,
+_VI_LEX_ENG = load_vi_normalization_lexicon()
+_RET_SW = _VI_LEX_ENG.get("retrieval_stopwords") or {}
+_BANNED_STATUS_VALUES = frozenset(str(x) for x in (_RET_SW.get("banned_status_values") or ()))
+_BANNED_WARN_PHRASES = tuple(
+    norm_vi_key(str(x)) for x in ((_VI_LEX_ENG.get("answer_quality_cues") or {}).get("banned_warning_phrases") or ())
+    if str(x).strip()
 )
 _CODE_TOKEN_RE = re.compile(r"\b(?:[A-Za-zĐđ]{1,6}[-.]?\d{1,5}[A-Za-z0-9-]*|\d{2,4}[A-Za-z]{1,4})\b")
-_GENERIC_SINGLE_WORD_NOISE = frozenset({
-    "cay", "giong", "loai", "benh", "sau", "thuoc", "dat", "nuoc", "la", "than",
-    "re", "hoa", "qua", "hat", "trai", "cu", "canh", "mua", "vu", "nam", "ngay",
-    "thang", "trong", "trang", "den", "thom", "do", "xanh", "vang", "lon", "nho",
-    "cao", "thap", "phan", "bon", "tuoi", "phun", "tri", "chinh", "phu", "moi",
-    "tot", "man", "han", "lanh", "phen", "ung", "nang", "suat", "thoi", "gian",
-    "son", "rom", "sao",
-})
-_GENERIC_NOISE_SURFACES = frozenset({
-    "sau benh hai", "sau hai", "benh hai", "dich hai", "nhiet do",
-    "cay trong", "giong cay", "sau benh", "hoat chat", "dieu kien",
-    "san pham", "vat tu", "bo phan", "dac diem", "ky thuat", "canh tac",
-    "bien phap", "phong tru", "quy trinh", "nang suat", "chieu cao",
-    "thoi gian", "thoi vu", "mua vu", "do am", "do ph", "do man",
-})
-_UNACCENTED_TRONG_GRAMMAR_STOPS = frozenset({
-    "cac", "nhung", "do", "nay", "nuoc", "mua", "vu", "nam", "ngay", "thang",
-    "dat", "kho", "tai", "lieu", "qua", "trinh", "dieu", "kien", "he", "thong",
-    "nhom", "loai", "truong", "hop", "thoi", "gian", "giai", "doan", "san", "xuat",
-    "nong", "nghiep", "canh", "tac", "mot", "nhieu", "it", "vung", "mien", "tinh",
-    "huyen", "khu", "vuc", "ruong", "vuon", "luong", "ty", "le", "muc", "pham", "vi",
-    "cay", "giong", "bo", "phan", "the", "bai", "trang", "chuong", "sach",
-    "cua", "can", "nen", "co", "la", "voi", "de", "khi", "cho", "vao", "o", "theo",
-    "neu", "ghi", "nhan", "duoc", "khong", "nhu", "ve", "bang", "nguoi",
-    "khau", "cach", "quy", "huong", "dan", "ho", "so", "dac", "chi", "sau", "benh",
-    "dinh", "diem", "yeu", "to", "moi", "gioi", "thieu", "an", "cong", "hoa", "mau",
-    "va", "hay", "hoac", "trong", "tuong", "ung", "dung", "thuoc", "goc", "ham",
-    "khuyen", "cao", "duc", "cai", "ra", "mam",
-})
+_GENERIC_SINGLE_WORD_NOISE = frozenset(str(x) for x in (_RET_SW.get("generic_single_word_noise") or ()))
+_GENERIC_NOISE_SURFACES = frozenset(str(x) for x in (_RET_SW.get("generic_noise_surfaces") or ()))
+_UNACCENTED_TRONG_GRAMMAR_STOPS = frozenset(str(x) for x in (_RET_SW.get("unaccented_trong_grammar_stops") or ()))
 _OOD_PHRASE_STOP_LOOKAHEAD = (
     r"(?=\s+(?:o|tai|tren|cho|voi|va|hay|hoac|khi|vu|mua|la|co|nao|nhu|de|bi|thuong|"
     r"can|nen|phai|duoc|khong|chua|tu|den|theo|nhung|cac|trong|ra|vao|dat|gi|"
@@ -116,12 +71,7 @@ _TAXONOMY_ORIGIN_CUE_RE = re.compile(
 )
 _QUOTED_ENTITY_RE = re.compile(r'"([^"]{2,60})"|“([^”]{2,60})”')
 _STRICT_CODE_RE = re.compile(r"\b([A-Za-z]{2,6}[- ]?\d{1,5}[A-Za-z0-9-]*|[A-Za-z]\d{2,5}[A-Za-z0-9-]*)\b")
-_IGNORE_CODE_UNITS = frozenset({
-    "ph", "npk", "v60", "v57", "f1", "f2", "f3",
-    "r1", "r2", "r3", "r4", "r5", "r6",
-    "v1", "v2", "v3", "v4", "v5", "v6",
-    "k2o", "p2o5", "co2", "nh4", "no3", "h2o", "cao", "mgo",
-})
+_IGNORE_CODE_UNITS = frozenset(str(x) for x in (_RET_SW.get("ignore_code_units") or ()))
 _GUIDE_TITLE_PREFIX_RE = re.compile(
     r"^(?:quy trình trồng và chăm sóc(?: cây)?|hướng dẫn kỹ thuật(?: trồng)?(?: cây)?|tài liệu hướng dẫn canh tác(?: cây)?|kỹ thuật trồng(?: và chăm sóc)?(?: cây)?)\s+",
     re.IGNORECASE,
@@ -134,65 +84,23 @@ _PHASE_HEADING_PATTERNS: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
     (re.compile(r"tưới\s+tiêu|tưới\s+nước", re.IGNORECASE), re.compile(r"tưới|nước", re.IGNORECASE)),
     (re.compile(r"thu\s+hoạch|bảo\s+quản", re.IGNORECASE), re.compile(r"thu\s+hoạch|bảo\s+quản", re.IGNORECASE)),
 )
-_ACCENTED_OOD_STOPS = frozenset({
-    "các", "những", "đó", "này", "nước", "mùa", "vụ", "năm", "ngày", "tháng",
-    "đất", "kho", "tài", "liệu", "quá", "trình", "điều", "kiện", "hệ", "thống",
-    "nhóm", "loại", "loài", "trường", "hợp", "thời", "gian", "giai", "đoạn",
-    "sản", "xuất", "nông", "nghiệp", "canh", "tác", "một", "nhiều", "ít",
-    "vùng", "miền", "tỉnh", "huyện", "khu", "vực", "ruộng", "vườn", "lượng",
-    "tỷ", "lệ", "mức", "phạm", "vi", "cây", "giống", "bộ", "phận", "thể",
-    "bài", "trang", "chương", "sách", "của", "cần", "nên", "có", "với", "để",
-    "khi", "cho", "vào", "ở", "theo", "nêu", "ghi", "nhận", "được", "không",
-    "như", "về", "bằng", "người", "khâu", "cách", "quy", "hướng", "dẫn",
-    "sơ", "đặc", "chỉ", "sâu", "bệnh", "định", "điểm", "yếu", "tố",
-    "môi", "giới", "thiệu", "ăn", "công", "màu", "và", "hay", "hoặc",
-    "trong", "tương", "ứng", "dùng", "thuốc", "gốc", "hàm", "khuyến", "cáo",
-    "đục", "cái", "ra", "mầm", "thường", "thích", "chịu", "phát", "sinh",
-    "bắt", "đầu", "sẽ", "năng", "suất", "kháng", "nhiễm", "thu", "hoạch",
-    "biểu", "chính", "phụ", "khác", "từ", "đến", "nhà", "kính",
-    "tránh", "thối", "nào", "gì", "tại", "trên", "dưới", "dễ", "bị",
-    "là", "trồng", "rất", "khá", "mạnh", "nhẹ", "lớn", "nhỏ", "mới", "cũ",
-    "bao", "nhiêu", "thế", "do", "đơn", "vị", "chọn", "tạo", "lai", "giữa",
-    "sau", "trước", "vừa", "tốt", "đẹp", "làm", "nếu",
-})
-_ACCENTED_OOD_STOP_BIGRAMS = frozenset({
-    ("hồ", "sơ"),
-    ("tiêu", "biểu"),
-    ("định", "mức"),
-    ("định", "lượng"),
-    ("xác", "định"),
-})
-_PROPER_NOUN_NEVER_KEEP = frozenset({
-    "và", "hay", "hoặc", "ở", "tại", "trên", "dưới", "của", "cho", "là",
-    "có", "cần", "nên", "không", "từ", "đến", "khi", "thường", "với", "để",
-    "nhưng", "vì", "bao", "nhiêu", "nào", "gì", "ra", "sao",
-})
+_ACCENTED_OOD_STOPS = frozenset(str(x) for x in (_RET_SW.get("accented_ood_stops") or ()))
+_ACCENTED_OOD_STOP_BIGRAMS = frozenset(
+    (str(pair[0]), str(pair[1]))
+    for pair in (_RET_SW.get("accented_ood_stop_bigrams") or ())
+    if isinstance(pair, list) and len(pair) == 2
+)
+_PROPER_NOUN_NEVER_KEEP = frozenset(str(x) for x in (_RET_SW.get("proper_noun_never_keep") or ()))
 _PAREN_TEXT_RE = re.compile(r"\(([^()]+)\)")
 _VI_ACCENT_CHAR_RE = re.compile(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", re.IGNORECASE)
 _LEADING_CROP_PREFIX_RE = re.compile(r"^(?:cây|cay|giống|giong|bệnh|benh|sâu|sau)\s+")
-_CONTENT_STOP_ASCII = frozenset({
-    "la", "va", "cua", "cho", "co", "o", "tai", "tren", "duoi", "voi", "nhu",
-    "the", "nao", "gi", "cac", "nhung", "mot", "duoc", "bi", "trong", "den",
-    "tu", "hay", "hoac", "thi", "ma", "do", "nay", "kia", "bao", "nhieu",
-    "ky", "thuat", "cach", "quy", "trinh", "canh", "tac", "thong", "tin", "dac",
-    "diem", "hoi", "biet", "liet", "ke", "tong", "hop", "so", "sanh", "thuoc",
-    "hoat", "chat", "phong", "tru", "tri", "phun", "bon", "phan", "nuoc", "dat",
-})
-
-
-_GLOBAL_MULTI_PAGE_RE = re.compile(
-    r"(?:tổng\s+hợp\s+(?:bức\s+tranh\s+đa\s+trang|các\s+loài\s+và\s+giống)|"
-    r"khái\s+quát\s+toàn\s+diện|qua\s+nhiều\s+tài\s+liệu|"
-    r"điểm\s+lại\s+thông\s+tin\s+đa\s+hồ\s+sơ|đa\s+hồ\s+sơ|đa\s+trang|"
-    r"nhóm\s+cây\s+họ\s+)",
-    re.IGNORECASE,
-)
+_CONTENT_STOP_ASCII = frozenset(str(x) for x in (_RET_SW.get("content_stop_ascii") or ()))
 
 
 def _is_global_multi_page_query(query: str) -> bool:
     from wikicrop_kg.graph.graphrag_query import classify_query_mode
 
-    return classify_query_mode(query) == "global" or bool(_GLOBAL_MULTI_PAGE_RE.search(query or ""))
+    return classify_query_mode(query) == "global" or "global_multi_page" in classify_query_intents_semantic(query)
 
 
 def _norm_entity(raw: dict[str, Any]) -> dict[str, Any]:
@@ -1190,10 +1098,11 @@ class UnifiedRetrievalEngine:
     ) -> dict[str, Any]:
         """Xây dựng Typed Query IR: kế thừa species->variety 3-hop và bật slot `HuongDanDacTri`."""
         q_raw = query or ""
-        is_pesticide = bool(_PESTICIDE_INTENT_RE.search(q_raw))
-        is_pest = bool(_PEST_INTENT_RE.search(q_raw))
-        is_comparison = bool(_COMPARISON_INTENT_RE.search(q_raw))
-        is_taxonomy = bool(_TAXONOMY_INTENT_RE.search(q_raw))
+        q_intents = classify_query_intents_semantic(q_raw)
+        is_pesticide = "pesticide_treatment" in q_intents
+        is_pest = "pest_damage" in q_intents
+        is_comparison = "comparison" in q_intents
+        is_taxonomy = "taxonomy_query" in q_intents
 
         direct_keys = [e["entity_key"] for e in linked]
         has_plant_link = any(e.get("sub_label") in _PLANT_LABELS for e in linked)
@@ -1261,7 +1170,7 @@ class UnifiedRetrievalEngine:
                 )
                 if msg not in warnings:
                     warnings.append(msg)
-            elif _BANNED_WARN_RE.search(summary) and summary not in warnings:
+            elif any(ph in norm_vi_key(summary) for ph in _BANNED_WARN_PHRASES) and summary not in warnings:
                 warnings.append(summary)
         return warnings
 

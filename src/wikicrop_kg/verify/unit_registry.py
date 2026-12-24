@@ -73,3 +73,56 @@ def get_ortho_replacements() -> tuple[tuple[str, str], ...]:
         for pair in raw
         if isinstance(pair, list) and len(pair) == 2
     )
+
+
+@lru_cache(maxsize=1)
+def get_attribute_context_defs() -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
+    raw = load_unit_registry().get("attribute_contexts") or {}
+    out: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {}
+    for ctx_name, entry in raw.items():
+        if not isinstance(entry, dict):
+            continue
+        terms = tuple(str(x).strip().lower() for x in (entry.get("terms") or ()) if str(x).strip())
+        protos = tuple(str(x).strip().lower() for x in (entry.get("prototypes_vi") or ()) if str(x).strip())
+        out[str(ctx_name)] = (terms, protos)
+    return out
+
+
+def detect_attribute_contexts(text: str, *, include_semantic_fallback: bool = True) -> set[str]:
+    """Detect unit attribute contexts (`rainfall`, `salinity`, `brix`, `yield`, `ph`, `temperature`, etc.) from JSON ontology.
+
+    Uses exact normalized boundary matching first; optionally applies sparse Vietnamese n-gram similarity
+    against `prototypes_vi` for unseen attribute phrasings.
+    """
+    from wikicrop_kg.core.json_utils import norm_vi_key
+
+    tn = norm_vi_key(text or "")
+    if not tn:
+        return set()
+    padded = f" {tn} "
+    defs = get_attribute_context_defs()
+    matched: set[str] = set()
+    for ctx_name, (terms, _protos) in defs.items():
+        for term in terms:
+            tl = norm_vi_key(term)
+            if not tl:
+                continue
+            # Keep short tokens like 'ph' boundary-safe
+            if len(tl) <= 3 and " " not in tl:
+                if f" {tl} " in padded or padded.endswith(f"({tl}) "):
+                    matched.add(ctx_name)
+                    break
+            elif tl in tn:
+                matched.add(ctx_name)
+                break
+    if not matched and include_semantic_fallback and len(tn) >= 4:
+        from wikicrop_kg.graph.semantic_router import _cosine_sparse, _sparse_features
+
+        q_feat = _sparse_features(tn)
+        if q_feat:
+            for ctx_name, (_terms, protos) in defs.items():
+                if not protos:
+                    continue
+                if max(_cosine_sparse(q_feat, _sparse_features(p)) for p in protos) >= 0.34:
+                    matched.add(ctx_name)
+    return matched

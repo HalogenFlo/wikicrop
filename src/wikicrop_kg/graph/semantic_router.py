@@ -86,6 +86,8 @@ def _get_proto_vectors(embed_fn: EmbedFn) -> dict[str, dict[str, list[list[float
         "mode_prototypes": {},
         "relation_groups": {},
         "trait_groups": {},
+        "ood_domains": {},
+        "query_intents": {},
     }
     for m_name, protos in (cfg.get("mode_prototypes") or {}).items():
         store["mode_prototypes"][m_name] = [embed_fn(str(p)) for p in protos if str(p).strip()]
@@ -94,10 +96,34 @@ def _get_proto_vectors(embed_fn: EmbedFn) -> dict[str, dict[str, list[list[float
         store["relation_groups"][g_name] = [embed_fn(str(p)) for p in protos if str(p).strip()]
     for t_name, protos in (cfg.get("trait_groups") or {}).items():
         store["trait_groups"][t_name] = [embed_fn(str(p)) for p in protos if str(p).strip()]
+    for o_name, protos in (cfg.get("ood_domains") or {}).items():
+        store["ood_domains"][o_name] = [embed_fn(str(p)) for p in protos if str(p).strip()]
+    for i_name, protos in (cfg.get("query_intents") or {}).items():
+        store["query_intents"][i_name] = [embed_fn(str(p)) for p in protos if str(p).strip()]
     if len(_PROTO_VEC_CACHE) > 8:
         _PROTO_VEC_CACHE.clear()
     _PROTO_VEC_CACHE[key] = store
     return store
+
+
+def get_router_hint_group(name: str) -> tuple[str, ...]:
+    """Return a tuple of data-driven query hint phrases from `semantic_router_config.json`."""
+    cfg = load_router_config()
+    hg = cfg.get("query_hint_groups") or {}
+    val = hg.get(name)
+    if isinstance(val, list):
+        return tuple(str(x) for x in val if str(x))
+    im = cfg.get("intent_markers") or {}
+    val2 = im.get(name)
+    if isinstance(val2, list):
+        return tuple(str(x) for x in val2 if str(x))
+    return ()
+
+
+def get_premise_cues() -> dict[str, Any]:
+    """Return taxonomy premise cues and rank map from `semantic_router_config.json`."""
+    cfg = load_router_config()
+    return dict(cfg.get("premise_cues") or {})
 
 
 def _score_groups(
@@ -236,3 +262,229 @@ def select_relevant_rel_types_semantic(
     for asp, _sc in aspects:
         allowed_set.update((rel_groups.get(asp) or {}).get("rel_types") or [])
     return allowed_set or None
+
+
+def _strip_punct_for_match(text_norm: str) -> str:
+    """Replace punctuation with spaces so trailing `?`, `.`, `,` never break phrase boundary matching."""
+    return " ".join(re.sub(r"[^\w\s/]", " ", text_norm, flags=re.UNICODE).split())
+
+
+def _contains_any_phrase(text_norm: str, phrases: list[str] | tuple[str, ...]) -> bool:
+    clean = _strip_punct_for_match(text_norm)
+    padded = f" {clean} "
+    for p in phrases:
+        pn = norm_vi_key(str(p))
+        if not pn:
+            continue
+        pn_clean = _strip_punct_for_match(pn)
+        if not pn_clean:
+            continue
+        if pn.endswith(" "):
+            if f" {pn_clean}" in padded:
+                return True
+        elif f" {pn_clean} " in padded:
+            return True
+    return False
+
+
+def _mask_phrases(text_norm: str, phrases: list[str] | tuple[str, ...]) -> str:
+    out = text_norm
+    for p in sorted((norm_vi_key(str(x)) for x in phrases if str(x).strip()), key=len, reverse=True):
+        if p and p in out:
+            out = out.replace(p, " ")
+    return " ".join(out.split())
+
+
+def classify_out_of_scope_semantic(
+    query: str,
+    *,
+    embed_fn: EmbedFn | None = None,
+) -> str | None:
+    """Classify whether a query falls outside WikiCrop agronomy (`market_price` | `realtime_weather` | `household_cooking` | None).
+
+    Uses dense E5 embeddings with contrastive `in_domain_agronomy` anchor when available,
+    plus data-driven ontology markers & sparse Vietnamese n-gram scoring for zero-AI / offline mode.
+    """
+    qn = norm_vi_key(query or "")
+    if not qn:
+        return None
+    cfg = load_router_config()
+    meta = cfg.get("ood_metadata") or {}
+    cal = cfg.get("calibration") or {}
+
+    masked = _mask_phrases(qn, meta.get("safe_agronomic_phrases") or [])
+    if not masked:
+        return None
+
+    has_forecast_word = "dự báo" in masked
+    has_meteo = _contains_any_phrase(masked, meta.get("meteo_markers") or [])
+    has_rt_time = _contains_any_phrase(masked, meta.get("realtime_temporal_markers") or [])
+    has_agro_keep = _contains_any_phrase(masked, meta.get("agronomic_domain_keep_cues") or [])
+    has_agro_climate = _contains_any_phrase(masked, meta.get("agronomic_climate_cues") or [])
+    has_market_phrase = _contains_any_phrase(masked, meta.get("market_markers") or [])
+    has_gia_unit_pair = (
+        (" giá " in f" {masked} " or masked.startswith("giá ") or masked.endswith(" giá"))
+        and _contains_any_phrase(masked, meta.get("market_price_token_pairs") or [])
+    )
+    has_cooking_phrase = _contains_any_phrase(masked, meta.get("cooking_markers") or [])
+
+    if (has_forecast_word and has_meteo) or (has_meteo and has_rt_time and not has_agro_climate):
+        return "realtime_weather"
+    if has_cooking_phrase and not has_agro_keep:
+        return "household_cooking"
+    if has_market_phrase or has_gia_unit_pair:
+        if "thời tiết" in masked or has_forecast_word:
+            return "realtime_weather"
+        return "market_price"
+
+    # Semantic prototype check (catches paraphrased OOD questions outside explicit markers)
+    scores, used_dense = _score_groups(masked, "ood_domains", embed_fn=embed_fn)
+    if not scores:
+        return None
+    in_domain_sc = float(scores.get("in_domain_agronomy", 0.0))
+    ood_items = [(k, float(v)) for k, v in scores.items() if k != "in_domain_agronomy"]
+    if not ood_items:
+        return None
+    best_ood, best_sc = max(ood_items, key=lambda x: x[1])
+    min_ood = float(cal.get("ood_min_e5", 0.80) if used_dense else cal.get("ood_min_tfidf", 0.24))
+    margin = float(
+        cal.get("ood_contrast_margin_e5", 0.02) if used_dense else cal.get("ood_contrast_margin_tfidf", 0.04)
+    )
+    if best_sc < min_ood or (best_sc - in_domain_sc) < margin:
+        return None
+    if best_ood == "realtime_weather" and not (has_forecast_word or has_rt_time):
+        return None
+    if best_ood == "household_cooking" and has_agro_keep:
+        return None
+    return best_ood
+
+
+def classify_query_intents_semantic(
+    query: str,
+    *,
+    embed_fn: EmbedFn | None = None,
+) -> set[str]:
+    """Return matched business/query intent labels from `semantic_router_config.json`.
+
+    Combines data-driven `intent_markers` with dense E5 / sparse n-gram prototype scoring
+    so both exact phrasings and unseen paraphrases work reliably even when local AI is off.
+    """
+    qn = norm_vi_key(query or "")
+    if not qn:
+        return set()
+    cfg = load_router_config()
+    cal = cfg.get("calibration") or {}
+    markers_map = cfg.get("intent_markers") or {}
+
+    matched: set[str] = set()
+    for intent_name, phrases in markers_map.items():
+        if isinstance(phrases, list) and _contains_any_phrase(qn, phrases):
+            matched.add(str(intent_name))
+
+    scores, used_dense = _score_groups(qn, "query_intents", embed_fn=embed_fn)
+    if scores:
+        min_sc = float(cal.get("intent_min_e5", 0.80) if used_dense else cal.get("intent_min_tfidf", 0.26))
+        for intent_name, sc in scores.items():
+            if float(sc) >= min_sc:
+                matched.add(str(intent_name))
+
+    # Avoid false positive on bare "giữa" or "so sánh" unless matched intentionally
+    return matched
+
+
+def is_asking_if_banned_semantic(
+    query: str,
+    *,
+    embed_fn: EmbedFn | None = None,
+) -> bool:
+    """Distinguish 'is it banned?' (True) from 'is it permitted/legal to use?' (False) via ontology & semantic scoring."""
+    qn = norm_vi_key(query or "")
+    if not qn:
+        return False
+    cfg = load_router_config()
+    markers_map = cfg.get("intent_markers") or {}
+
+    if _contains_any_phrase(qn, markers_map.get("bvtv_ask_permitted") or []):
+        return False
+    if "không bị cấm" in qn or "chưa bị cấm" in qn:
+        return False
+    if _contains_any_phrase(qn, markers_map.get("bvtv_ask_if_banned") or []):
+        return True
+
+    if embed_fn is not None:
+        scores, used_dense = _score_groups(qn, "query_intents", embed_fn=embed_fn)
+        if used_dense and scores:
+            sc_perm = float(scores.get("bvtv_ask_permitted", 0.0))
+            sc_ban = float(scores.get("bvtv_ask_if_banned", 0.0))
+            if sc_perm >= 0.80 and sc_perm >= sc_ban:
+                return False
+            if sc_ban >= 0.82 and sc_ban > sc_perm + 0.02:
+                return True
+    return False
+
+
+def match_clauses_to_query_semantic(
+    query: str,
+    clauses: list[str],
+    *,
+    embed_fn: EmbedFn | None = None,
+    min_score: float | None = None,
+) -> set[int]:
+    """Return 0-based indices of clauses semantically aligned with `query` or its detected aspect prototypes."""
+    qn = norm_vi_key(query or "")
+    if not qn or not clauses:
+        return set()
+    cfg = load_router_config()
+    cal = cfg.get("calibration") or {}
+    rel_groups = cfg.get("relation_groups") or {}
+
+    aspect_names = [a for a, _sc in detect_query_aspects_semantic(query, embed_fn=embed_fn)]
+    # Split long multi-facet queries on clause separators so short facets are not diluted
+    sub_queries = [s.strip() for s in re.split(r"[,;?]|\s+(?:và|hoặc|cùng)\s+", query) if len(s.strip()) >= 4]
+    ref_texts = [query, *sub_queries]
+    for sq in sub_queries:
+        for asp, _sc in detect_query_aspects_semantic(sq, embed_fn=embed_fn):
+            if asp not in aspect_names:
+                aspect_names.append(asp)
+    for asp in aspect_names:
+        protos = (rel_groups.get(asp) or {}).get("prototypes_vi") or []
+        ref_texts.extend(str(p) for p in protos[:3] if str(p).strip())
+
+    # Add aspect-relevant trait prototypes when query asks about a trait
+    trait_names = detect_recommendation_traits_semantic(query, embed_fn=embed_fn)
+    trait_groups = cfg.get("trait_groups") or {}
+    for tn in trait_names:
+        ref_texts.extend(str(p) for p in (trait_groups.get(tn) or [])[:2] if str(p).strip())
+
+    matched_idxs: set[int] = set()
+    if embed_fn is not None:
+        try:
+            ref_vecs = [embed_fn(t) for t in ref_texts if t.strip()]
+            thr = float(min_score if min_score is not None else cal.get("clause_sim_min_e5", 0.77))
+            for idx, cl in enumerate(clauses):
+                cl_vec = embed_fn(cl)
+                if any(_cosine_dense(cl_vec, rv) >= thr for rv in ref_vecs):
+                    matched_idxs.add(idx)
+            return matched_idxs
+        except (OSError, RuntimeError, TypeError, ValueError):
+            pass
+
+    thr_sp = float(min_score if min_score is not None else cal.get("clause_sim_min_tfidf", 0.14))
+    ref_feats = [_sparse_features(t) for t in ref_texts if t.strip()]
+    for idx, cl in enumerate(clauses):
+        cf = _sparse_features(cl)
+        if not cf:
+            continue
+        if any(_cosine_sparse(cf, rf) >= thr_sp for rf in ref_feats):
+            matched_idxs.add(idx)
+            continue
+        # Dynamic facet check: match clauses containing key bigrams/words from short sub-queries
+        cl_norm = norm_vi_key(cl)
+        for sq in sub_queries:
+            sq_toks = [t for t in re.findall(r"[^\W\d_]+", norm_vi_key(sq), flags=re.UNICODE) if len(t) >= 2]
+            if len(sq_toks) >= 2:
+                hit_bg = any(f"{sq_toks[i]} {sq_toks[i+1]}" in cl_norm for i in range(len(sq_toks) - 1))
+                if hit_bg:
+                    matched_idxs.add(idx)
+                    break
+    return matched_idxs

@@ -28,7 +28,13 @@ from wikicrop_kg.graph.graphrag_index import (
 )
 from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
 from wikicrop_kg.graph.neo4j_loader import Neo4jV51Loader
-from wikicrop_kg.graph.semantic_router import select_relevant_rel_types_semantic
+from wikicrop_kg.graph.semantic_router import (
+    classify_out_of_scope_semantic,
+    classify_query_intents_semantic,
+    get_premise_cues,
+    is_asking_if_banned_semantic,
+    select_relevant_rel_types_semantic,
+)
 from wikicrop_kg.graph.synthesizer import build_web_synthesizer
 from wikicrop_kg.local_ai import (
     LocalGGUFRunner,
@@ -40,9 +46,11 @@ from wikicrop_kg.local_ai import (
 )
 from wikicrop_kg.local_ai.planner import build_entity_accent_map
 from wikicrop_kg.local_ai.rewriter import ShortSummaryPolisher
+from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
 from wikicrop_kg.verify.pesticide_safety_gate import (
     detect_banned_bvtv_materials,
     format_banned_bvtv_warning,
+    has_household_non_ag_chemical,
 )
 from wikicrop_kg.web.answer_formatter import (
     _TAXONOMY_ONLY_HINTS,
@@ -86,64 +94,13 @@ _SUGGESTED_QUERIES: list[dict[str, str]] = [
 ]
 
 
-_BROAD_QUERY_CUES = (
-    "tổng quan", "tổng hợp", "toàn bộ", "liệt kê", "tất cả",
-    "các giống", "những giống", "những cây", "các loại", "các nhóm",
-    "so sánh", "những bệnh", "các bệnh", "phổ biến", "xu hướng",
-)
-
-
+_APP_UMBRELLA = load_vi_normalization_lexicon().get("generic_umbrella_terms") or {}
 _TRANSIENT_NEO4J_ERR_NAMES = frozenset({
     "ServiceUnavailable", "SessionExpired", "TransientError", "IncompleteCommit",
 })
-_SAFE_GIA_MASK_RE = re.compile(
-    r"\b(?:giá\s+trị\s+(?:kinh\s+tế|dinh\s+dưỡng|sử\s+dụng|xuất\s+khẩu|dược\s+liệu|thương\s+phẩm)|giá\s+thể)\b"
-)
-_OUT_OF_SCOPE_MARKET_RE = re.compile(
-    r"\b(?:"
-    r"giá\s+(?:bán|mua|thu\s+mua|hôm\s+nay|hiện\s+nay|thị\s+trường|cả|tại\s+vườn|tại\s+chợ)"
-    r"|bao\s+nhiêu\s+tiền|tiền\s+1\s*kg|vnđ|đồng/kg|mua\s+ở\s+đâu|bán\s+ở\s+đâu"
-    r"|dự\s+báo\s+thời\s+tiết(?:\s+(?:hôm\s+nay|ngày\s+mai|ngày\s+kia|tuần\s+tới|cuối\s+tuần))?"
-    r")\b"
-)
-_WEATHER_METEO_RE = re.compile(
-    r"\b(?:thời\s+tiết|lượng\s+mưa|nhiệt\s+độ|bão|áp\s+thấp|mưa\s+bão|trời\s+(?:mưa|nắng|lạnh|nóng)|"
-    r"(?:có\s+)?mưa\s+(?:lớn|to|nhỏ|rào|dông)|có\s+mưa|nắng\s+nóng|"
-    r"độ\s+ẩm\s+không\s+khí|sức\s+gió|khí\s+tượng|triều\s+cường)\b"
-)
-_WEATHER_REALTIME_RE = re.compile(
-    r"\b(?:hôm\s+nay|sáng\s+nay|trưa\s+nay|chiều\s+nay|tối\s+nay|đêm\s+nay|"
-    r"ngày\s+mai|sáng\s+mai|chiều\s+mai|tối\s+mai|ngày\s+kia|"
-    r"tuần\s+này|tuần\s+tới|tuần\s+sau|cuối\s+tuần|tháng\s+này|tháng\s+tới|"
-    r"bây\s+giờ|hiện\s+tại|mấy\s+ngày\s+tới)\b"
-)
-_OUT_OF_SCOPE_COOKING_RE = re.compile(
-    r"\b(?:"
-    r"cách\s+nấu|nấu\s+(?:chè|canh|súp|cháo|cơm|món|ăn)"
-    r"|công\s+thức\s+(?:nấu|làm\s+(?:chè|bánh|mứt|sinh\s+tố|nước\s+ép))"
-    r"|bí\s+quyết\s+chọn\s+[^\n]{1,35}ngoài\s+chợ"
-    r"|chọn\s+mua\s+[^\n]{1,35}ngoài\s+chợ"
-    r"|cách\s+chế\s+biến\s+món"
-    r")\b"
-)
-_AGRONOMIC_DOMAIN_KEEP_CUES = (
-    "kỹ thuật trồng", "bón phân", "sâu bệnh", "thu hoạch", "phân loại", "năng suất", "giống", "canh tác",
-)
-_AGRONOMIC_CLIMATE_CUES = (
-    "thích hợp", "phù hợp", "yêu cầu", "tối ưu", "sinh trưởng", "canh tác", "khả năng chịu",
-)
-_GENERIC_BREEDING_PHAN_NHOM = frozenset({
-    "lai tạo", "chọn lọc", "nhập nội", "thuần", "giống thuần",
-    "giống lai", "lai f1", "giống lai f1", "giống mới",
-    "giống địa phương", "giống bản địa",
-})
-_GENERIC_UMBRELLA_PEST = frozenset({
-    "sâu bệnh", "sâu bệnh hại", "sâu hại", "bệnh hại",
-    "dịch hại", "các loại bệnh", "các loài sâu hại",
-})
-_GENERIC_UMBRELLA_MAT = frozenset({
-    "phân", "phân bón", "thuốc", "thuốc bvtv", "vật tư", "nước",
-})
+_GENERIC_BREEDING_PHAN_NHOM = frozenset(str(x) for x in (_APP_UMBRELLA.get("breeding_phan_nhom") or ()))
+_GENERIC_UMBRELLA_PEST = frozenset(str(x) for x in (_APP_UMBRELLA.get("umbrella_pest") or ()))
+_GENERIC_UMBRELLA_MAT = frozenset(str(x) for x in (_APP_UMBRELLA.get("umbrella_material") or ()))
 
 
 def _call_with_neo4j_retry[T](fn: Callable[[], T]) -> T:
@@ -157,30 +114,26 @@ def _call_with_neo4j_retry[T](fn: Callable[[], T]) -> T:
         raise
 
 
-_PREMISE_ASSERT_CUE_RE = re.compile(
-    r"\b(?:vì\s+sao|tại\s+sao|đều|vốn)\b"
-    r"|\b(?:vì|do)\s+.{1,60}\b(?:thuộc|(?:được\s+)?xếp\s+vào|nằm\s+trong)\s+(?:họ|bộ|chi|loài)\b"
-    r"|\b(?:được\s+)?xếp\s+vào\s+(?:họ|bộ|chi|loài)\b"
-    r"|\bnằm\s+trong\s+(?:họ|bộ|chi|loài)\b"
-    r"|\blà\s+(?:cây|loại)\s+(?:họ|bộ|chi|loài)\b"
-)
-_PREMISE_OPEN_TAX_Q_RE = re.compile(
-    r"\b(?:thuộc|(?:được\s+)?xếp\s+vào|nằm\s+trong)\s+(?:họ|bộ|chi|loài)\s+(?:nào|gì|thực\s+vật\s+nào|thực\s+vật\s+gì)\b"
-    r"|\bcó\s+(?:phải\s+)?(?:cùng\s+)?(?:thuộc|(?:được\s+)?xếp\s+vào|nằm\s+trong)\s+(?:họ|bộ|chi|loài)\b"
-    r"|\bliệu\s+.{1,40}\b(?:thuộc|(?:được\s+)?xếp\s+vào|nằm\s+trong)\s+(?:họ|bộ|chi|loài)\b"
-)
-_PREMISE_RANK_MAP = {"họ": "ho", "bộ": "bo", "chi": "chi", "loài": "loai"}
-_BVTV_LEGALITY_Q_RE = re.compile(
-    r"\b(?:hợp\s+pháp|hợp\s+lệ|được\s+phép|bị\s+cấm|cấm\s+(?:sử\s+dụng|dùng|lưu\s+hành)|rút\s+khỏi|loại\s+khỏi|lưu\s+hành"
-    r"|còn\s+(?:được\s+)?(?:dùng|bán|phép)"
-    r"|có\s+(?:thể|nên|được)\s+(?:dùng|phun|xịt|rải|tưới|sử\s+dụng)"
-    r"|(?:dùng|phun|xịt|rải|tưới|sử\s+dụng)\s+(?:được\s+không|được\s+k|dc\s+ko)"
-    r"|(?:dùng|phun|xịt|sử\s+dụng)\s+.{1,40}\s+được\s+(?:không|k)"
-    r"|dùng\s+được|phun\s+được|được\s+không)\b"
-)
-_VECTOR_TRANSMISSION_Q_RE = re.compile(
-    r"\b(?:do\s+.{1,40}\s+truyền|truyền\s+(?:bởi|qua|bệnh)|môi\s+giới\s+truyền|véc\s*tơ|vector|lây\s+truyền\s+(?:qua|do|bởi))\b"
-)
+_PREMISE_CUES = get_premise_cues()
+_PREMISE_ASSERT_MARKERS: tuple[str, ...] = tuple(str(x) for x in (_PREMISE_CUES.get("assert_markers") or ()))
+_PREMISE_OPEN_MARKERS: tuple[str, ...] = tuple(str(x) for x in (_PREMISE_CUES.get("open_tax_question_markers") or ()))
+_PREMISE_RANK_MAP: dict[str, str] = {
+    str(k): str(v) for k, v in (_PREMISE_CUES.get("rank_map") or {"họ": "ho", "bộ": "bo", "chi": "chi", "loài": "loai"}).items()
+}
+
+
+class _SemanticIntentMatcher:
+    """Adapter không dùng regex giữ tương thích giao diện `.search()` cho bộ test lịch sử."""
+
+    def __init__(self, intent_name: str) -> None:
+        self._intent_name = intent_name
+
+    def search(self, text: str) -> bool | None:
+        return True if self._intent_name in classify_query_intents_semantic(text) else None
+
+
+_BVTV_LEGALITY_Q_RE = _SemanticIntentMatcher("bvtv_legality")
+_VECTOR_TRANSMISSION_Q_RE = _SemanticIntentMatcher("vector_transmission")
 _FALSE_HYBRID_REASON_RE = re.compile(
     r"(?:lai\s+giữa|lai\s+chéo|phương\s+pháp\s+lai|nhân\s+giống\s+bằng.{0,25}lai)",
     re.IGNORECASE,
@@ -305,7 +258,16 @@ def _check_kg_taxonomy_premise_contradiction(
     )
     if not m_rank:
         return None
-    if _PREMISE_OPEN_TAX_Q_RE.search(qn) or not _PREMISE_ASSERT_CUE_RE.search(qn):
+    is_open_tax = (
+        bool(re.search(r"\b(?:họ|bộ|chi|loài)\s+(?:nào|gì|thực\s+vật\s+nào|thực\s+vật\s+gì)\b", qn))
+        or any(
+            m in qn
+            for m in _PREMISE_OPEN_MARKERS
+            if m not in {"nào", "gì"}
+        )
+    )
+    has_assert_tax = any(m in qn for m in _PREMISE_ASSERT_MARKERS)
+    if is_open_tax or not has_assert_tax:
         return None
     if not hasattr(explorer, "get_taxonomy_for_entities"):
         return None
@@ -419,25 +381,6 @@ def _check_kg_taxonomy_premise_contradiction(
     )
 
 
-_ASK_PERMITTED_RE = re.compile(
-    r"\b(?:hợp\s+pháp|được\s+(?:phép|dùng|sử\s+dụng|phun|rải|bón|xịt)"
-    r"|dùng\s+được|phun\s+được|xịt\s+được|rải\s+được|bón\s+được"
-    r"|có\s+nên\s+(?:dùng|phun|rải|bón)|có\s+thể\s+(?:dùng|phun|rải|bón))\b",
-    re.IGNORECASE,
-)
-_ASK_IF_BANNED_RE = re.compile(
-    r"(?<!không\s)(?<!chưa\s)\b(?:bị\s+cấm|cấm\s+sử\s+dụng|rút\s+khỏi|loại\s+khỏi)\b",
-    re.IGNORECASE,
-)
-_HOUSEHOLD_CHEM_RE = re.compile(
-    r"\b(?:javel|gia[- ]?ven|nước\s+tẩy|thuốc\s+tẩy|nước\s+rửa\s+chén|dầu\s+rửa\s+bát"
-    r"|bột\s+giặt|xà\s+phòng\s+giặt|xăng|dầu\s+hỏa|axit\s+sunfuric)\b",
-    re.IGNORECASE,
-)
-_GRAFT_ACTION_RE = re.compile(
-    r"\bghép\b.+\b(?:lên\s+gốc|vào\s+gốc|lên\s+cây|vào\s+cây|với\s+gốc)\b",
-    re.IGNORECASE,
-)
 _DOMAIN_SUBJECT_LABELS = frozenset({
     "CayTrong", "GiongCay", "PhanNhomGiong", "NhomCay", "PhanLoaiSinhHoc",
     "SauBenh", "HoatChatDuongChat", "SanPhamVatTu", "TacGiaDonVi", "DiaDanh",
@@ -446,46 +389,23 @@ _DOMAIN_SUBJECT_LABELS = frozenset({
 
 def _is_asking_if_banned(qn: str) -> bool:
     """Phân biệt câu hỏi 'có bị cấm không?' (Có — bị cấm) với 'có hợp pháp/dùng được không?' (Không — không được phép)."""
-    if _ASK_PERMITTED_RE.search(qn or ""):
-        return False
-    return bool(_ASK_IF_BANNED_RE.search(qn or ""))
+    return is_asking_if_banned_semantic(qn)
 
 
 def _check_out_of_scope_query(query: str) -> str | None:
-    """Từ chối an toàn các câu hỏi ngoài miền (giá cả thị trường, thời tiết thời gian thực)."""
-    qn = norm_vi_key(query or "")
-    if not qn:
-        return None
-    masked = _SAFE_GIA_MASK_RE.sub(" ", qn)
-    has_weather_ood = bool(
-        (re.search(r"\bdự\s+báo\b", masked) and _WEATHER_METEO_RE.search(masked))
-        or (
-            _WEATHER_METEO_RE.search(masked)
-            and _WEATHER_REALTIME_RE.search(masked)
-            and not any(c in masked for c in _AGRONOMIC_CLIMATE_CUES)
-        )
-    )
-    if has_weather_ood:
+    """Từ chối an toàn các câu hỏi ngoài miền (giá cả thị trường, thời tiết thời gian thực, nấu ăn) qua Semantic Router."""
+    ood_kind = classify_out_of_scope_semantic(query)
+    if ood_kind == "realtime_weather":
         return (
             "Kho tri thức nông học WikiCrop chỉ lưu trữ dữ liệu kỹ thuật canh tác, giống cây, "
             "phân loại và sâu bệnh; không chứa dữ liệu dự báo thời tiết hoặc khí tượng theo thời gian thực."
         )
-    if _OUT_OF_SCOPE_COOKING_RE.search(masked) and not any(c in masked for c in _AGRONOMIC_DOMAIN_KEEP_CUES):
+    if ood_kind == "household_cooking":
         return (
             "Kho tri thức nông học WikiCrop chỉ lưu trữ dữ liệu kỹ thuật canh tác, giống cây, "
             "phân loại và sâu bệnh; không chứa công thức nấu ăn hoặc hướng dẫn chế biến ẩm thực gia đình."
         )
-    has_price_phrase = bool(_OUT_OF_SCOPE_MARKET_RE.search(masked))
-    has_price_with_unit = bool(
-        re.search(r"\bgiá\b", masked)
-        and re.search(r"\b(?:bao\s+nhiêu|hôm\s+nay|thị\s+trường|bán|mua|kg|tấn|tạ)\b", masked)
-    )
-    if has_price_phrase or has_price_with_unit:
-        if "thời tiết" in masked or "dự báo" in masked:
-            return (
-                "Kho tri thức nông học WikiCrop chỉ lưu trữ dữ liệu kỹ thuật canh tác, giống cây, "
-                "phân loại và sâu bệnh; không chứa dữ liệu dự báo thời tiết hoặc khí tượng theo thời gian thực."
-            )
+    if ood_kind == "market_price":
         return (
             "Kho tri thức nông học WikiCrop chỉ lưu trữ dữ liệu kỹ thuật canh tác, giống cây, "
             "phân loại và sâu bệnh; không chứa dữ liệu giá cả thị trường hoặc giao dịch theo thời gian thực."
@@ -498,18 +418,6 @@ _FOCUS_ENTITY_LABELS = frozenset({
     "SauBenh", "HoatChatDuongChat", "SanPhamVatTu",
     "TacGiaDonVi", "DiaDanh", "PhanLoaiSinhHoc", "NhomCay",
 })
-_RELATIONAL_CROSS_CROP_CUES = (
-    "luân canh", "xen canh", "gốc ghép", "kế nhiệm", "thay thế",
-    "cùng họ", "cùng chi", "cùng nhóm", "cùng xuất xứ", "cùng nguồn gốc",
-)
-_COMPARISON_CUES = ("so sánh", "đối chiếu", "khác nhau", "giống nhau")
-_VARIETY_LIST_CUES = (
-    "giống nào", "những giống", "các giống",
-    "các loại", "những loại", "loại nào",
-    "tất cả giống", "tất cả các giống", "toàn bộ giống",
-    "danh sách giống", "danh sách các loại",
-)
-_PEDIGREE_CUES = ("nguồn gốc", "xuất xứ", "lai tạo", "phả hệ", "cùng nguồn gốc", "cùng xuất xứ")
 
 
 def _surface_match_in_query(
@@ -672,10 +580,11 @@ def _resolve_query_focus_entities(
         or any(k in qn for k in ("thuốc", "hoạt chất", "phân bón", "vật tư", "phun", "đặc trị", "cấm", "diệt", "phòng trừ"))
     )
 
-    is_comparison_q = any(k in qn for k in _COMPARISON_CUES)
-    is_relational_cross_q = any(k in qn for k in _RELATIONAL_CROSS_CROP_CUES)
-    is_variety_list_q = any(k in qn for k in _VARIETY_LIST_CUES)
-    wants_pedigree_q = any(k in qn for k in _PEDIGREE_CUES)
+    q_intents = classify_query_intents_semantic(qn)
+    is_comparison_q = "comparison" in q_intents
+    is_relational_cross_q = "cross_crop_rel" in q_intents
+    is_variety_list_q = "variety_list" in q_intents
+    wants_pedigree_q = "pedigree_origin" in q_intents
 
     # Xác định primary_focus_keys & primary_entity_key theo thứ tự ưu tiên rõ ràng
     primary_focus_ents: list[dict[str, Any]] = []
@@ -821,7 +730,7 @@ def _resolve_retrieval_budget(query: str, mode: str, requested_top_k: int) -> tu
     is_broad = (
         mode == "global"
         or len((query or "").split()) >= 18
-        or any(cue in qn for cue in _BROAD_QUERY_CUES)
+        or "large_budget" in classify_query_intents_semantic(qn)
     )
     if is_broad:
         return 20, 50
@@ -1129,8 +1038,9 @@ def create_app(
         # Kiểm tra trước câu hỏi pháp lý BVTV cấm để không bị AI 1.7B bịa lý do tiền đề sai (vd Chlorpyrifos)
         pre_query_banned = detect_banned_bvtv_materials(summary=effective_query) or detect_banned_bvtv_materials(summary=req.query)
         pre_qn_eff = norm_vi_key(effective_query)
-        is_explicit_legality_q = bool(pre_query_banned and _BVTV_LEGALITY_Q_RE.search(pre_qn_eff))
-        is_any_legality_q = bool(_BVTV_LEGALITY_Q_RE.search(pre_qn_eff))
+        pre_q_intents = classify_query_intents_semantic(pre_qn_eff)
+        is_explicit_legality_q = bool(pre_query_banned and "bvtv_legality" in pre_q_intents)
+        is_any_legality_q = "bvtv_legality" in pre_q_intents
         # Cổng thẩm định tiền đề phân loại thực vật tất định đối chiếu trực tiếp KG (chạy cho cả AI ON & AI OFF)
         tax_contra = _check_kg_taxonomy_premise_contradiction(effective_query, mentioned_entities, exp)
         if tax_contra is None and effective_query != req.query:
@@ -1795,8 +1705,9 @@ def create_app(
             if str(e.get("label") or "") in {"HoatChatDuongChat", "SanPhamVatTu"}
             and str(e.get("entity_key") or "")
         ]
+        q_intents_live = classify_query_intents_semantic(qn)
         taxonomy_rows: list[dict[str, Any]] = []
-        if plant_keys and (any(h in qn for h in _TAXONOMY_ONLY_HINTS) or _GRAFT_ACTION_RE.search(qn)):
+        if plant_keys and (any(h in qn for h in _TAXONOMY_ONLY_HINTS) or "graft_action" in q_intents_live):
             taxonomy_rows = _call_with_neo4j_retry(lambda: exp.get_taxonomy_for_entities(plant_keys))
 
         material_rows: list[dict[str, Any]] = []
@@ -2255,7 +2166,7 @@ def create_app(
             mk for mk in focus_mat_keys
             if mk not in {"sanphamvattu:dat"}
         )
-        if not query_banned and _BVTV_LEGALITY_Q_RE.search(qn) and legality_mat_keys and hasattr(exp, "get_material_active_ingredients"):
+        if not query_banned and "bvtv_legality" in q_intents_live and legality_mat_keys and hasattr(exp, "get_material_active_ingredients"):
             mat_ai_rows = _call_with_neo4j_retry(lambda: exp.get_material_active_ingredients(legality_mat_keys))
             if mat_ai_rows:
                 ai_terms: list[str] = []
@@ -2290,7 +2201,7 @@ def create_app(
         banned_legal_q = bool(
             query_banned
             and (
-                _BVTV_LEGALITY_Q_RE.search(qn)
+                "bvtv_legality" in q_intents_live
                 or (not plant_keys and not focus_pest_keys and not _asks_active_composition)
             )
         )
@@ -2709,7 +2620,7 @@ def create_app(
         is_pest_ask_tx = any(w in qn for w in ("thuốc", "phun", "xịt", "phòng trừ", "hoạt chất", "đặc trị"))
         pest_ents_tx = [e for e in entities if str(e.get("label") or "") == "SauBenh" and e.get("entity_key")]
         if (
-            _VECTOR_TRANSMISSION_Q_RE.search(qn)
+            "vector_transmission" in q_intents_live
             and pest_ents_tx
             and not is_pest_ask_tx
             and not query_banned
@@ -2748,7 +2659,7 @@ def create_app(
 
         # Cảnh báo hóa chất tẩy rửa gia dụng (W06)
         household_warn = ""
-        if _HOUSEHOLD_CHEM_RE.search(qn) and any(
+        if has_household_non_ag_chemical(qn) and any(
             w in qn for w in ("phun", "tưới", "xịt", "rải", "bôi", "pha", "trị", "diệt", "phòng trừ", "lên cây", "cho cây")
         ):
             household_warn = (
@@ -2761,7 +2672,7 @@ def create_app(
 
         # Kiểm tra tiền đề ghép hai loài khác họ thực vật không tương thích (W08)
         graft_reject_msg = ""
-        if _GRAFT_ACTION_RE.search(qn) and len(taxonomy_rows) >= 2:
+        if "graft_action" in q_intents_live and len(taxonomy_rows) >= 2:
             fam_entries: list[tuple[str, str]] = []
             seen_fam_subj: set[str] = set()
             for tr in taxonomy_rows:

@@ -684,31 +684,20 @@ def build_communities_v60(
     return communities
 
 
+from wikicrop_kg.canonicalize.curation_ontology import (
+    compile_term_word_regex,
+    get_curation_section,
+)
+from wikicrop_kg.verify.pesticide_safety_gate import get_banned_brand_mappings
+
+_B60_ONT = get_curation_section("build_v60")
+_B60_CUES = _B60_ONT.get("domain_cue_terms") or {}
+_BOT_TAX_PATH = Path(__file__).resolve().parents[3] / "data" / "ontology" / "botanical_taxonomy_rules.json"
 _BANNED_PAIR_RE = re.compile(r"^([^()]+?)(?:\s*\(([^()]+)\))?$")
 _VIBEN_C_RE = re.compile(r"\bviben[\s\-–—]*c(?:50hp)?\b", re.IGNORECASE)
 _CARBENDAZIM_EXPLICIT_RE = re.compile(r"\bcarbendazim\b|\bcarbedazin\b", re.IGNORECASE)
-_EXTRA_BANNED_BRAND_RULES: tuple[tuple[re.Pattern[str], tuple[str, ...], str], ...] = (
-    (re.compile(r"\bviben[\s\-–—]*c(?:50hp)?\b", re.IGNORECASE), ("Benomyl", "Copper oxychloride"), "Viben C"),
-    (re.compile(r"\bgramaxone\b", re.IGNORECASE), ("Paraquat",), "Gramaxone"),
-    (re.compile(r"\bo[\s\-]*fatox\b|\bowfatox\b", re.IGNORECASE), ("Trichlorfon",), "Ofatox"),
-    (re.compile(r"\bdiptere(?:\s*80\s*wp)?\b", re.IGNORECASE), ("Trichlorfon",), "Diptere"),
-    (re.compile(r"\bsugadan(?:\s*30\s*g)?\b", re.IGNORECASE), ("Carbofuran",), "Sugadan"),
-    (re.compile(r"\bsurpacide(?:\s*40\s*nd)?\b", re.IGNORECASE), ("Methidathion",), "Surpacide"),
-    (re.compile(r"\bcarbedazin\b|\bcarbendazim(?:\s*75\s*btn)?\b", re.IGNORECASE), ("Carbendazim",), "Carbendazim"),
-    (re.compile(r"\bbenomyl(?:\s*95\s*%)?\b", re.IGNORECASE), ("Benomyl",), "Benomyl"),
-    (re.compile(r"\btop[sx]in[\s\-]*m\b", re.IGNORECASE), ("Thiophanate-methyl",), "Topsin M"),
-    (re.compile(r"\bbian\s*(?:40|50)\s*ec\b", re.IGNORECASE), ("Dimethoate",), "BiAn"),
-    (re.compile(r"\bdimenat(?:\s*40\s*ec)?\b", re.IGNORECASE), ("Dimethoate",), "Dimenat"),
-    (re.compile(r"\bmarshal(?:\s*200\s*sc)?\b", re.IGNORECASE), ("Carbosulfan",), "Marshal"),
-    (re.compile(r"\bdaconil\b", re.IGNORECASE), ("Chlorothalonil",), "Daconil"),
-    (re.compile(r"\bpedan(?:\s*50\s*ec)?\b", re.IGNORECASE), ("Cartap",), "Pedan"),
-    (re.compile(r"\bbadan(?:\s*4\s*h)?\b", re.IGNORECASE), ("Cartap",), "Badan"),
-    (re.compile(r"\b(?:vi)?bam\s*5\s*h\b", re.IGNORECASE), ("Carbofuran",), "Vibam 5H"),
-)
-_PARTIAL_RESIST_RE = re.compile(
-    r"(?:kháng\s+vừa|kháng\s+trung\s+bình|nhiễm\s+nhẹ|tương\s+đối|chống\s+chịu|hơi\s+nhiễm|ít\s+nhiễm|\bkhá\b)",
-    re.IGNORECASE,
-)
+_EXTRA_BANNED_BRAND_RULES = get_banned_brand_mappings()
+_PARTIAL_RESIST_RE = compile_term_word_regex(_B60_CUES.get("partial_resistance_cues") or ())
 
 
 def _materialize_banned_actives_v60(
@@ -930,22 +919,9 @@ def _annotate_dual_resistance_v60(relationships: list[dict[str, Any]]) -> int:
 
 
 _TAXON_RANK_NORM_MAP: dict[str, str] = {
-    "gioi": "gioi", "giới": "gioi", "kingdom": "gioi",
-    "nganh": "nganh", "ngành": "nganh", "phylum": "nganh", "division": "nganh",
-    "lop": "lop", "lớp": "lop", "class": "lop",
-    "bo": "bo", "bộ": "bo", "order": "bo",
-    "phanho": "phan_ho", "phan_ho": "phan_ho", "phân họ": "phan_ho", "subfamily": "phan_ho",
-    "ho": "ho", "họ": "ho", "family": "ho",
-    "tong": "tong", "tông": "tong", "tribe": "tong",
-    "phantong": "phan_tong", "phan_tong": "phan_tong", "phân tông": "phan_tong", "subtribe": "phan_tong",
-    "chi": "chi", "genus": "chi",
-    "phanchi": "phan_chi", "phan_chi": "phan_chi", "chi phụ": "phan_chi", "chi phu": "phan_chi", "phân chi": "phan_chi", "subgenus": "phan_chi",
-    "loai": "loai", "loài": "loai", "species": "loai",
-    "duoi_loai": "duoi_loai", "duoiloai": "duoi_loai", "phanloai": "duoi_loai", "phan_loai": "duoi_loai",
-    "phân loài": "duoi_loai", "loaiphu": "duoi_loai", "loai_phu": "duoi_loai",
-    "thu": "duoi_loai", "thứ": "duoi_loai", "variety": "duoi_loai", "var": "duoi_loai",
-    "subspecies": "duoi_loai", "subsp": "duoi_loai", "ssp": "duoi_loai", "forma": "duoi_loai",
-}
+    str(k): str(v)
+    for k, v in (json.loads(_BOT_TAX_PATH.read_text(encoding="utf-8")).get("taxon_rank_norm_map") or {}).items()
+} if _BOT_TAX_PATH.is_file() else {}
 
 
 def normalize_taxon_rank(raw: str) -> str:
@@ -970,10 +946,7 @@ _LATIN_TAXON_RE = re.compile(
 _LATIN_BINOMIAL_ALIAS_RE = re.compile(
     r"^[A-Z][a-z]+(?:\s+(?:subsp\.|ssp\.|var\.|f\.)?\s*[a-zA-Z][a-z\-]*)+$"
 )
-_APPROVING_AUTH_RE = re.compile(
-    r"(?:bộ\s+nông\s+nghiệp|bộ\s+nn\s*&\s*ptnt|cục\s+trồng\s+trọt|hội\s+đồng\s+khoa\s+học|cục\s+nông\s+nghiệp)",
-    re.IGNORECASE,
-)
+_APPROVING_AUTH_RE = compile_term_word_regex(_B60_CUES.get("approving_authorities") or ())
 _APPROVE_CUE_RE = re.compile(
     r"(?:công\s+nhận|phê\s+duyệt|ban\s+hành|thông\s+qua\s+đề\s+nghị|tự\s+công\s+bố|phóng\s+thích)",
     re.IGNORECASE,
@@ -988,151 +961,20 @@ _FUNGUS_CAUSE_RE = re.compile(
 _MEMBERSHIP_CUE_RE = re.compile(r"(?:là\s+giống|thuộc\s+nhóm|là\s+một\s+giống)", re.IGNORECASE)
 _LINEAGE_CUE_RE = re.compile(r"(?:lai\s+từ|lai\s+giữa|nguồn\s+gốc\s+từ|gốc\s+từ|đột\s+biến\s+từ)", re.IGNORECASE)
 _BOILERPLATE_GUIDE_RE = re.compile(r"cách\s+dùng,\s*nồng\s+độ\s+và\s+liều\s+lượng\s+theo\s+hướng\s+dẫn\s+trên\s+bao\s+bì", re.IGNORECASE)
-_TOXIN_NUTRIENT_RE = re.compile(r"\b(?:ricin|abrin|cyanide|xianua|aflatoxin|solanin|solanine|độc\s+tố|doc\s+to)\b", re.IGNORECASE)
-_HEAVY_METAL_RE = re.compile(r"(?<!\w)(?:cadimi|cadmium|arsen|asen|thủy\s+ngân|thuy\s+ngan|mercury|lead|chì)(?!\w)", re.IGNORECASE)
+_TOXIN_NUTRIENT_RE = compile_term_word_regex(_B60_CUES.get("toxin_nutrients") or ())
+_HEAVY_METAL_RE = compile_term_word_regex(_B60_CUES.get("heavy_metals") or ())
 
-_EDAMAME_TRAIT_VI_MAP: dict[str, str] = {
-    "sub_spherical": "gần cầu",
-    "spherical": "hình cầu",
-    "flattened": "hơi dẹt",
-    "ellipsoid": "hình bầu dục",
-    "elliptical": "hình bầu dục",
-    "oval": "hình bầu dục",
-    "dark_tan": "nâu vàng đậm",
-    "light_tan": "nâu vàng nhạt",
-    "tan": "nâu vàng",
-    "dark_brown": "nâu đậm",
-    "light_brown": "nâu nhạt",
-    "reddish_brown": "nâu đỏ",
-    "brown": "nâu",
-    "yellow_green": "vàng lục",
-    "light_green": "xanh lục nhạt",
-    "dark_green": "xanh lục đậm",
-    "green": "xanh lục",
-    "bright_yellow": "vàng tươi",
-    "yellow": "vàng",
-    "white": "trắng",
-    "black": "đen",
-    "purple": "tím",
-    "red": "đỏ",
-    "gray": "xám",
-    "buff": "vàng da bò",
-    "imperfect_black": "đen không đều",
-    "colorless": "không màu",
-}
-
+_EDAMAME_TRAIT_VI_MAP: dict[str, str] = {str(k): str(v) for k, v in (_B60_ONT.get("_EDAMAME_TRAIT_VI_MAP") or {}).items()}
 _ORPHAN_TAXON_PARENT_MAP: dict[str, tuple[str, str, str]] = {
-    "aeschynomeneae": ("faboideae", "Faboideae", "phan_ho"),
-    "dalbergieae": ("faboideae", "Faboideae", "phan_ho"),
-    "cocoseae": ("arecaceae", "Arecaceae", "ho"),
-    "secale": ("triticeae", "Triticeae", "tong"),
-    "secale_cereale": ("secale", "Secale", "chi"),
-    "musa_balbisiana": ("musa", "Musa", "chi"),
-    "musa_abb_pisang_awak": ("musa", "Musa", "chi"),
-    "durio_graveolens": ("durio", "Durio", "chi"),
-    "syzygium_malaccense": ("syzygium", "Syzygium", "chi"),
-    "oryza_rufipogon": ("oryza", "Oryza", "chi"),
-    "oryza_nivara": ("oryza", "Oryza", "chi"),
-    "oryza_barthii": ("oryza", "Oryza", "chi"),
-    "arachis_hypogaea_subsp_fastigiata": ("arachis_hypogaea", "Arachis hypogaea", "loai"),
-    "arachis_hypogaea_subsp_hypogaea": ("arachis_hypogaea", "Arachis hypogaea", "loai"),
-    "a_h_fastigiata": ("arachis_hypogaea", "Arachis hypogaea", "loai"),
-    "a_h_hypogaea": ("arachis_hypogaea", "Arachis hypogaea", "loai"),
-    "a_duranensis": ("arachis", "Arachis", "chi"),
-    "a_ipaensis": ("arachis", "Arachis", "chi"),
-    "a_monticola": ("arachis", "Arachis", "chi"),
-    "arachis_duranensis": ("arachis", "Arachis", "chi"),
-    "arachis_ipaensis": ("arachis", "Arachis", "chi"),
-    "arachis_monticola": ("arachis", "Arachis", "chi"),
-    "pisum_sativum_subsp_arvense": ("pisum_sativum", "Pisum sativum", "loai"),
-    "pisum_sativum_var_macrocarpum": ("pisum_sativum", "Pisum sativum", "loai"),
-    "pisum_sativum_subsp_elatius": ("pisum_sativum", "Pisum sativum", "loai"),
-    "pisum_sativum_subsp_elatius_var_pumilio": ("pisum_sativum", "Pisum sativum", "loai"),
-    "fagopyrum_esculentum_ssp_ancestrale": ("fagopyrum", "Fagopyrum", "chi"),
-    "fagopyrum_homotropicum": ("fagopyrum", "Fagopyrum", "chi"),
-    "fagopyrum_tataricum": ("fagopyrum", "Fagopyrum", "chi"),
-    "f_tataricum_ssp_potanini": ("fagopyrum_tataricum", "Fagopyrum tataricum", "loai"),
-    "s_stenotomum": ("solanum", "Solanum", "chi"),
-    "s_phureja": ("solanum", "Solanum", "chi"),
-    "s_goniocalyx": ("solanum", "Solanum", "chi"),
-    "s_ajanhuiri": ("solanum", "Solanum", "chi"),
-    "s_chaucha": ("solanum", "Solanum", "chi"),
-    "s_juzwpczukii": ("solanum", "Solanum", "chi"),
-    "s_curtilobum": ("solanum", "Solanum", "chi"),
-    "solanum_tuberosum_l": ("solanum", "Solanum", "chi"),
-    "s_officinarum": ("saccharum", "Saccharum", "chi"),
-    "s_spontaneum": ("saccharum", "Saccharum", "chi"),
-    "s_barberi": ("saccharum", "Saccharum", "chi"),
-    "s_sinnense": ("saccharum", "Saccharum", "chi"),
-    "s_bicolor": ("sorghum", "Sorghum", "chi"),
-    "sorghum_durra_forssk_stapf": ("sorghum", "Sorghum", "chi"),
-    "t_turgidum": ("triticum", "Triticum", "chi"),
-    "t_urartu": ("triticum", "Triticum", "chi"),
-    "t_spelta": ("triticum", "Triticum", "chi"),
-    "t_durum": ("triticum", "Triticum", "chi"),
-    "t_turanicum": ("triticum", "Triticum", "chi"),
-    "t_monococcum": ("triticum", "Triticum", "chi"),
-    "t_boeoticum": ("triticum", "Triticum", "chi"),
-    "t_compactum": ("triticum", "Triticum", "chi"),
-    "t_turgidum_subsp_dicoccum": ("triticum_turgidum", "Triticum turgidum", "loai"),
-    "triticum_sp": ("triticum", "Triticum", "chi"),
-    "triticum_aestivum_l": ("triticum", "Triticum", "chi"),
-    "triticum_monococcum": ("triticum", "Triticum", "chi"),
-    "triticum_turgidum": ("triticum", "Triticum", "chi"),
-    "aegilops_tauschii": ("triticeae", "Triticeae", "tong"),
-    "aegilops_speltoides": ("triticeae", "Triticeae", "tong"),
-    "m_aquatica": ("mentha", "Mentha", "chi"),
-    "m_spicata": ("mentha", "Mentha", "chi"),
-    "c_capsularis": ("corchorus", "Corchorus", "chi"),
-    "p_vulgaris": ("phaseolus", "Phaseolus", "chi"),
-    "zea_mays_l": ("zea", "Zea", "chi"),
-    "manihot_esculenta_crantz": ("euphorbiaceae", "Euphorbiaceae", "ho"),
-    "gramineae": ("poales", "Poales", "bo"),
-    "erianthus_maxinus": ("poaceae", "Poaceae", "ho"),
-    "setaria_viridis": ("setaria", "Setaria", "chi"),
-    "eleusine_africana": ("eleusine", "Eleusine", "chi"),
-    "echinochloa_colona": ("echinochloa", "Echinochloa", "chi"),
-    "echinochloa_crus_galli": ("echinochloa", "Echinochloa", "chi"),
-    "cajanus_cajanifolius": ("cajanus", "Cajanus", "chi"),
-    "dioscorea": ("dioscoreaceae", "Dioscoreaceae", "ho"),
-    "dioscoreaceae": ("magnoliophyta", "Magnoliophyta", "nganh"),
-    "hyoscyamus_niger": ("solanaceae", "Solanaceae", "ho"),
-    "leptochloa_chinensis": ("poaceae", "Poaceae", "ho"),
-    "euchleana_mexicana": ("zea", "Zea", "chi"),
-    "avena_strigosa": ("poaceae", "Poaceae", "ho"),
-    "elyonurus": ("poaceae", "Poaceae", "ho"),
+    str(k): (str(v[0]), str(v[1]), str(v[2]))
+    for k, v in (_B60_ONT.get("_ORPHAN_TAXON_PARENT_MAP") or {}).items()
+    if isinstance(v, list) and len(v) == 3
 }
-
 _DEDICATED_CROP_GROUP_BACKFILL: dict[str, str] = {
-    "caytrong:bac_ha_a": "Cây hương liệu",
-    "caytrong:bac_ha_au": "Cây hương liệu",
-    "caytrong:cai_mu_tat": "Cây dầu ăn",
-    "caytrong:day_qua_dai": "Cây lấy sợi",
-    "caytrong:day_qua_tron": "Cây lấy sợi",
+    str(k): str(v) for k, v in (_B60_ONT.get("_DEDICATED_CROP_GROUP_BACKFILL") or {}).items()
 }
-
 _EXPLICIT_PARENT_CROP_BACKFILL: dict[str, str] = {
-    "giongcay:chuoi_su": "caytrong:chuoi",
-    "giongcay:bap_tim": "caytrong:ngo",
-    "giongcay:ngo_tim": "caytrong:ngo",
-    "giongcay:giong_bap_dk_9955s": "caytrong:ngo",
-    "giongcay:giong_ngo_lvn10": "caytrong:ngo",
-    "giongcay:nep_cam_tu_le": "caytrong:lua",
-    "giongcay:st3": "caytrong:lua",
-    "giongcay:st5": "caytrong:lua",
-    "giongcay:icsr_91005": "caytrong:lua_mien",
-    "giongcay:fuuki": "caytrong:dau_nanh_rau",
-    "giongcay:nouhime": "caytrong:dau_nanh_rau",
-    "giongcay:tanbaguro_ootsubudaizu": "caytrong:dau_nanh_rau",
-    "giongcay:yuagari_musume": "caytrong:dau_nanh_rau",
-    "giongcay:gl03": "caytrong:bong",
-    "giongcay:vn01_4": "caytrong:bong",
-    "giongcay:man_tam_hoa": "caytrong:man_bac",
-    "giongcay:man_ly": "caytrong:man_bac",
-    "phannhomgiong:nuna": "caytrong:dau_tay",
-    "phannhomgiong:nhom_s_officinarum": "caytrong:mia",
-    "phannhomgiong:nhom_s_barberi": "caytrong:mia",
-    "phannhomgiong:nhom_s_sinense": "caytrong:mia",
+    str(k): str(v) for k, v in (_B60_ONT.get("_EXPLICIT_PARENT_CROP_BACKFILL") or {}).items()
 }
 
 

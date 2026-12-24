@@ -1107,5 +1107,204 @@
       "nẩy",
       "nảy"
     ]
-  ]
+  ],
+  "attribute_contexts": {
+    "rainfall": {
+      "terms": [
+        "lượng mưa",
+        "vũ lượng",
+        "mưa",
+        "lượng nước mưa",
+        "rainfall"
+      ],
+      "prototypes_vi": [
+        "lượng mưa trung bình hàng năm",
+        "vũ lượng mưa tối ưu cho cây trồng"
+      ]
+    },
+    "salinity": {
+      "terms": [
+        "chịu mặn",
+        "độ mặn",
+        "mặn",
+        "nồng độ muối",
+        "salinity"
+      ],
+      "prototypes_vi": [
+        "khả năng chịu mặn nồng độ muối đất nước nhiễm mặn"
+      ]
+    },
+    "brix": {
+      "terms": [
+        "brix",
+        "độ brix",
+        "độ ngọt",
+        "hàm lượng đường brix"
+      ],
+      "prototypes_vi": [
+        "độ ngọt độ brix hàm lượng đường hòa tan"
+      ]
+    },
+    "yield": {
+      "terms": [
+        "năng suất",
+        "sản lượng"
+      ],
+      "prototypes_vi": [
+        "năng suất thu hoạch sản lượng trên một hecta"
+      ]
+    },
+    "ph": {
+      "terms": [
+        "ph",
+        "độ ph"
+      ],
+      "prototypes_vi": [
+        "độ ph độ chua đất thích hợp"
+      ]
+    },
+    "temperature": {
+      "terms": [
+        "nhiệt độ",
+        "nhiệt",
+        "temp",
+        "độ c",
+        "°c",
+        "oc",
+        "0c"
+      ],
+      "prototypes_vi": [
+        "nhiệt độ môi trường sinh trưởng nhiệt độ tối ưu"
+      ]
+    },
+    "non_bio_heat": {
+      "terms": [
+        "làm giảm chất độc",
+        "chế biến",
+        "sấy",
+        "rang",
+        "nấu",
+        "đun",
+        "chiên",
+        "hấp",
+        "luộc",
+        "khử trùng",
+        "tiệt trùng",
+        "nướng",
+        "phá hủy",
+        "nước sôi"
+      ],
+      "prototypes_vi": [
+        "đun sôi nấu chín chế biến sấy rang tiệt trùng làm giảm độc tố"
+      ]
+    },
+    "cooking_heat": {
+      "terms": [
+        "đun",
+        "nấu",
+        "sôi",
+        "rang",
+        "hấp",
+        "chiên",
+        "nướng",
+        "tiệt trùng",
+        "khử trùng",
+        "luộc",
+        "nước sôi",
+        "sấy"
+      ],
+      "prototypes_vi": [
+        "đun sôi nấu luộc chiên rang sấy nướng tiệt trùng"
+      ]
+    },
+    "ocr_ag_temp_hint": {
+      "terms": [
+        "nhiệt độ",
+        "bảo quản",
+        "kho mát",
+        "kho lạnh",
+        "chết",
+        "sinh trưởng",
+        "rụng hoa",
+        "ra hoa",
+        "nảy mầm"
+      ],
+      "prototypes_vi": [
+        "nhiệt độ bảo quản kho mát kho lạnh sinh trưởng nảy mầm ra hoa"
+      ]
+    },
+    "calendar_year": {
+      "terms": [
+        "năm hoàn thiện",
+        "năm lai tạo",
+        "năm nhập nội",
+        "năm công nhận",
+        "năm chọn tạo",
+        "năm phát hiện",
+        "năm giải trình tự",
+        "năm ra đời",
+        "năm phóng thích",
+        "năm đăng ký",
+        "năm ban hành",
+        "năm xuất bản"
+      ],
+      "prototypes_vi": [
+        "năm công nhận năm chọn tạo năm lai tạo năm xuất bản"
+      ]
+    },
+    "season_month": {
+      "terms": [
+        "thời vụ",
+        "mùa vụ",
+        "tháng thu hoạch",
+        "lịch gieo"
+      ],
+      "prototypes_vi": [
+        "thời vụ mùa vụ lịch gieo trồng tháng thu hoạch"
+      ]
+    },
+    "dimless_pct": {
+      "terms": [
+        "tỷ lệ",
+        "tỉ lệ",
+        "hàm lượng",
+        "phần trăm"
+      ],
+      "prototypes_vi": [
+        "tỷ lệ phần trăm hàm lượng dinh dưỡng"
+      ]
+    },
+    "dimless_deg": {
+      "terms": [
+        "vĩ tuyến",
+        "kinh tuyến",
+        "góc"
+      ],
+      "prototypes_vi": [
+        "vĩ tuyến kinh tuyến góc địa lý"
+      ]
+    },
+    "dimless_ratio": {
+      "terms": [
+        "hệ số",
+        "tỷ số",
+        "chỉ số"
+      ],
+      "prototypes_vi": [
+        "hệ số tỷ số chỉ số thống kê"
+      ]
+    },
+    "dimless_score": {
+      "terms": [
+        "điểm",
+        "cấp",
+        "mức",
+        "bậc",
+        "mẫu hoa"
+      ],
+      "prototypes_vi": [
+        "điểm đánh giá cấp chống chịu mức độ bậc"
+      ]
+    }
+  }
 }

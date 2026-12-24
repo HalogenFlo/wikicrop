@@ -7,6 +7,7 @@ import re
 import unicodedata
 from typing import Any
 
+from wikicrop_kg.canonicalize.curation_ontology import get_curation_section
 from wikicrop_kg.canonicalize.taxonomy_guard import (
     is_infraspecific_taxon,
     normalize_hybrid_spacing,
@@ -14,24 +15,10 @@ from wikicrop_kg.canonicalize.taxonomy_guard import (
     strip_taxon_author,
 )
 from wikicrop_kg.core.json_utils import norm_vi_key, slugify_vi
+from wikicrop_kg.verify.unit_registry import get_ortho_replacements
 
-_ORTHO_REPLACEMENTS: tuple[tuple[str, str], ...] = (
-    ("oá", "óa"),
-    ("oà", "òa"),
-    ("oả", "ỏa"),
-    ("oã", "õa"),
-    ("oạ", "ọa"),
-    ("uý", "úy"),
-    ("uỳ", "ùy"),
-    ("uỷ", "ủy"),
-    ("uỹ", "ũy"),
-    ("uỵ", "ụy"),
-    ("prôtein", "protein"),
-    ("axít", "axit"),
-    ("urê", "ure"),
-    ("uré", "ure"),
-    ("nẩy", "nảy"),
-)
+_EDC_ONT = get_curation_section("edc_v60")
+_ORTHO_REPLACEMENTS: tuple[tuple[str, str], ...] = get_ortho_replacements()
 
 _SUBSCRIPT_MAP = str.maketrans("₀₁₂₃₄₅₆₇₈₉²³", "012345678923")
 
@@ -44,33 +31,9 @@ _GENERIC_PREFIX_RE = {
     "PhanLoaiSinhHoc": re.compile(r"^(?:giới|ngành|lớp|bộ|họ|chi|loài)\s+", re.IGNORECASE),
 }
 _TAXON_SUFFIX_RE = re.compile(r"\s*\((?:giới|ngành|lớp|bộ|họ|chi|loài)\)\s*$", re.IGNORECASE)
-_TAXON_SYNONYM_MAP: dict[str, str] = {
-    "ho dau": "Fabaceae",
-    "ho chuoi": "Musaceae",
-    "ho bim bim": "Convolvulaceae",
-    "chi chuoi": "Musa",
-    "gramineae": "Poaceae",
-    "papilionoideae": "Faboideae",
-    "triticum sp": "Triticum",
-    "triticosecale wittmack": "× Triticosecale",
-}
-_CONFIRMED_HYBRID_SPECIES: frozenset[str] = frozenset({
-    "citrus sinensis",
-    "mentha piperita",
-    "musa paradisiaca",
-})
-_ANIMALIA_TAXA_KEYS: frozenset[str] = frozenset({
-    "lepidoptera",
-    "pyralidae",
-    "gracillariidae",
-    "coleoptera",
-    "hemiptera",
-    "homoptera",
-    "diptera",
-    "thysanoptera",
-    "insecta",
-    "animalia",
-})
+_TAXON_SYNONYM_MAP: dict[str, str] = {str(k): str(v) for k, v in (_EDC_ONT.get("_TAXON_SYNONYM_MAP") or {}).items()}
+_CONFIRMED_HYBRID_SPECIES: frozenset[str] = frozenset(str(x) for x in (_EDC_ONT.get("_CONFIRMED_HYBRID_SPECIES") or ()))
+_ANIMALIA_TAXA_KEYS: frozenset[str] = frozenset(str(x) for x in (_EDC_ONT.get("_ANIMALIA_TAXA_KEYS") or ()))
 _TAXON_WRONG_RANK_ORDER_ALIAS_RE = re.compile(r"(?:^bộ\s+|\(bộ\)$)", re.IGNORECASE)
 _VARIETY_CODE_RE = re.compile(r"\b([A-Za-z]{1,8}[-.]?\d{1,5}[A-Za-z0-9-]*)\b")
 _CODE_HYPHEN_RE = re.compile(r"(?<=[a-z])-(?=\d)|(?<=\d)-(?=[a-z0-9])")
@@ -78,126 +41,18 @@ _CULTIVAR_PREFIX_SPACE_RE = re.compile(
     r"\b(om|ir|agpps|hl|dx|đx|gl|td|tđ|vn|roc|v|l|ds|dk|nk|cp|dt|d|mt|st|ml|lh|kps|ab|ck|jasmine)\s+(?=\d)",
     re.IGNORECASE,
 )
-_IGNORE_ORPHAN_CODES: frozenset[str] = frozenset({"f1", "f2", "f3", "p1", "p2", "v1", "v2", "r1", "r2"})
+_IGNORE_ORPHAN_CODES: frozenset[str] = frozenset(str(x) for x in (_EDC_ONT.get("_IGNORE_ORPHAN_CODES") or ()))
 
-# Canonical 13 WikiCrop Main_Page crop groups
-CANONICAL_13_NHOM_CAY: dict[str, str] = {
-    "ngu_coc": "Ngũ cốc",
-    "cay_ho_dau": "Cây họ Đậu",
-    "cay_cu": "Cây củ",
-    "cay_dau_an": "Cây dầu ăn",
-    "cay_an_qua_nhiet_doi": "Cây ăn quả nhiệt đới",
-    "cay_lay_soi": "Cây lấy sợi",
-    "cay_cong_nghiep_duong": "Cây công nghiệp đường",
-    "cay_huong_lieu": "Cây hương liệu",
-    "cay_kich_thich": "Cây kích thích",
-    "cay_gia_vi": "Cây gia vị",
-    "cay_thuc_an_chan_nuoi": "Cây thức ăn chăn nuôi",
-    "rau_mau": "Rau màu",
-    "cay_duoc_lieu": "Cây dược liệu",
-}
-
-_DEMOTED_NHOM_CAY_KEYS: frozenset[str] = frozenset({
-    "cai_dau",
-    "dau_nanh_rau",
-    "edamame",
-    "lua_trong",
-    "lua_hoang",
-    "cay_chan_gio",
-    "hoa_kieng",
-    "cay_ho_hoa_thao",
-    "cay_phan_xanh",
-    "cay_vu_dong",
-    "ho_bau_bi",
-    "co_lam_thuc_an_cho_gia_suc",
-    "cay_co_mui",
-    "gia_ngu_coc",
-    "ngu_coc_nho_hat",
-    "hoa_mau",
-    "cay_ngan_ngay",
-    "cay_hoa_mau_ngan_ngay",
-    "cay_cong_nghiep",
-    "cay_cong_nghiep_dai_ngay",
-    "cay_cong_nghiep_ngan_ngay",
-    "cay_cong_nghiep_cay_hat",
-    "cay_an_qua",
-    "cay_an_qua_cay_cong_nghiep",
-    "cay_luong_thuc",
-    "cay_luong_thuc_cay_cu",
-    "cay_lay_duong",
-    "cac_loai_ke",
-    "cay_dau_khong_an_duoc",
-})
-
-_GENERIC_PHAN_NHOM_GIONG_KEYS: frozenset[str] = frozenset({
-    "giong_ngan_ngay",
-    "ngan_ngay",
-    "robusta",
-    "lai_tao",
-    "chin_muon",
-    "chin_som",
-    "trung_ngay",
-    "dai_ngay",
-    "nhom_giong_chin_muon",
-    "giong_dai_ngay",
-    "giong_trung_dai_ngay",
-    "trung_dai_ngay",
-})
-
-# Deterministic entity reclassifications: entity_key -> (new_label, optional_new_ten, optional_rank)
+# Canonical 13 WikiCrop Main_Page crop groups (loaded from data/ontology/kg_curation_ontology.json)
+CANONICAL_13_NHOM_CAY: dict[str, str] = {str(k): str(v) for k, v in (_EDC_ONT.get("CANONICAL_13_NHOM_CAY") or {}).items()}
+_DEMOTED_NHOM_CAY_KEYS: frozenset[str] = frozenset(str(x) for x in (_EDC_ONT.get("_DEMOTED_NHOM_CAY_KEYS") or ()))
+_GENERIC_PHAN_NHOM_GIONG_KEYS: frozenset[str] = frozenset(str(x) for x in (_EDC_ONT.get("_GENERIC_PHAN_NHOM_GIONG_KEYS") or ()))
 _ENTITY_RECLASSIFY_MAP: dict[str, tuple[str, str | None, str | None]] = {
-    "caytrong:sau_rieng_ruot_do": ("GiongCay", None, None),
-    "giongcay:mit_to_nu": ("CayTrong", None, None),
-    "giongcay:chuse_edamame": ("PhanNhomGiong", None, None),
-    "caytrong:coix": ("PhanLoaiSinhHoc", "Coix", "chi"),
-    "caytrong:elyonurus": ("PhanLoaiSinhHoc", "Elyonurus", "chi"),
-    "caytrong:brassica_napus": ("PhanLoaiSinhHoc", "Brassica napus", "loai"),
-    "caytrong:b_rapa": ("PhanLoaiSinhHoc", "Brassica rapa", "loai"),
-    "caytrong:brassica_rapa": ("PhanLoaiSinhHoc", "Brassica rapa", "loai"),
-    "caytrong:brassica_carinata": ("PhanLoaiSinhHoc", "Brassica carinata", "loai"),
-    "phanloaisinhhoc:nuna": ("PhanNhomGiong", "Nuña", None),
-    "sanphamvattu:benomyl": ("HoatChatDuongChat", None, None),
-    "dieukienmoitruong:benh_xoan_lun": ("SauBenh", None, None),
-    "dieukienmoitruong:benh_vi_rut_kham": ("SauBenh", None, None),
-    "dieukienmoitruong:vi_rut_cuon_la": ("SauBenh", None, None),
-    "dieukienmoitruong:benh_do_vi_khuan": ("SauBenh", None, None),
+    str(k): (str(v[0]), v[1], v[2])
+    for k, v in (_EDC_ONT.get("_ENTITY_RECLASSIFY_MAP") or {}).items()
+    if isinstance(v, list) and len(v) == 3
 }
-
-_NON_MATERIAL_AVOID_GARBAGE_EXACT: frozenset[str] = frozenset({
-    "bao phân",
-    "bón thừa đạm",
-    "bùn phèn",
-    "bùn tươi",
-    "chồi ngọn",
-    "đạm lai rai",
-    "đất cứng đáy mương",
-    "đất phèn ở tầng sâu",
-    "dây bị sâu bệnh",
-    "dây dập nát",
-    "dây già",
-    "dây gốc",
-    "dây non",
-    "giống lúa mẫn cảm với bệnh",
-    "hạt giống bị lép",
-    "hạt giống đã hết thời gian ngủ",
-    "hạt giống kém chất lượng",
-    "hạt giống ở những ruộng bị bệnh",
-    "hạt giống ở ruộng bị bệnh",
-    "hạt giống sau khi cấp xác nhận 1",
-    "hạt thương phẩm",
-    "móc",
-    "nước không đạt quy chuẩn",
-    "nước quá lạnh",
-    "nước quá nóng",
-    "phấn lạ",
-    "quả lê",
-    "sân gạch",
-    "tầng phèn",
-    "tầng sét",
-    "thừa đạm",
-    "tủ lạnh",
-    "xi măng",
-})
+_NON_MATERIAL_AVOID_GARBAGE_EXACT: frozenset[str] = frozenset(str(x) for x in (_EDC_ONT.get("_NON_MATERIAL_AVOID_GARBAGE_EXACT") or ()))
 _NON_MATERIAL_AVOID_GARBAGE_RE = re.compile(
     r"^(?:chuối con ở vườn bị bệnh|củ thối|dây (?:bị sâu bệnh|dập nát|già|gốc|non)|"
     r"hạt giống (?:bị lép|kém chất lượng|ở (?:những )?ruộng bị bệnh|đã hết thời gian ngủ|sau khi cấp)|"
@@ -212,38 +67,7 @@ _ACADEMIC_TITLE_PREFIX_RE = re.compile(
     r"^(?:(?:GS|PGS|VS|TSKH|TS|ThS|KS|Ông|Bà)\.?\s*)+",
     re.IGNORECASE,
 )
-_INSTITUTE_SYNONYM_MAP: dict[str, str] = {
-    "vien lua dbscl": "Viện Lúa Đồng Bằng Sông Cửu Long",
-    "vien lua dbcl": "Viện Lúa Đồng Bằng Sông Cửu Long",
-    "vien lua dong bang song cuu long": "Viện Lúa Đồng Bằng Sông Cửu Long",
-    "irri": "Viện Nghiên cứu Lúa Quốc tế (IRRI)",
-    "vien nghien cuu lua quoc te (irri)": "Viện Nghiên cứu Lúa Quốc tế (IRRI)",
-    "vien cay luong thuc va ctp": "Viện Cây lương thực và Cây thực phẩm",
-    "vien cay luong thuc & ctp": "Viện Cây lương thực và Cây thực phẩm",
-    "vien cay luong thuc va cay thuc pham": "Viện Cây lương thực và Cây thực phẩm",
-    "vien cay luong thuc & cay thuc pham": "Viện Cây lương thực và Cây thực phẩm",
-    "vien khoa hoc ky thuat nong nghiep mien nam - ias": "Viện Khoa học Kỹ thuật Nông nghiệp Miền Nam",
-    "vien khoa hoc ky thuat nong nghiep mien nam": "Viện Khoa học Kỹ thuật Nông nghiệp Miền Nam",
-    "ias": "Viện Khoa học Kỹ thuật Nông nghiệp Miền Nam",
-    "trung tam nghien cuu dau do": "Trung tâm Nghiên cứu và Phát triển Đậu đỗ - Viện Cây lương thực và Cây thực phẩm",
-    "trung tam nghien cuu va thuc nghiem dau do": "Trung tâm Nghiên cứu và Phát triển Đậu đỗ - Viện Cây lương thực và Cây thực phẩm",
-    "trung tam nghien cuu va phat trien dau do": "Trung tâm Nghiên cứu và Phát triển Đậu đỗ - Viện Cây lương thực và Cây thực phẩm",
-    "trung tam nctn dau do vien cay luong thuc va cay thuc pham": "Trung tâm Nghiên cứu và Phát triển Đậu đỗ - Viện Cây lương thực và Cây thực phẩm",
-    "trung tam nghien cuu phat trien dau do vien cay luong thuc ctp": "Trung tâm Nghiên cứu và Phát triển Đậu đỗ - Viện Cây lương thực và Cây thực phẩm",
-    "trung tam nghien cuu phat trien dau do vien cay luong thuc cay thuc pham": "Trung tâm Nghiên cứu và Phát triển Đậu đỗ - Viện Cây lương thực và Cây thực phẩm",
-    "trung tam nghien cuu phat trien dau do vien cay luong thuc va cay thuc pham": "Trung tâm Nghiên cứu và Phát triển Đậu đỗ - Viện Cây lương thực và Cây thực phẩm",
-    "trung tam nghien cuu va phat trien dau do vien cay luong thuc va cay thuc pham": "Trung tâm Nghiên cứu và Phát triển Đậu đỗ - Viện Cây lương thực và Cây thực phẩm",
-    "trung tam nghien cuu va phat trien cay co cu": "Trung tâm Nghiên cứu và Phát triển Cây có củ - Viện Cây lương thực và Cây thực phẩm",
-    "trung tam nghien cuu va phat trien cay co cu vien cay luong thuc va cay thuc pham": "Trung tâm Nghiên cứu và Phát triển Cây có củ - Viện Cây lương thực và Cây thực phẩm",
-    "trung tam nghien cuu va phat trien cay co cu thuoc vien cay luong thuc va cay thuc pham": "Trung tâm Nghiên cứu và Phát triển Cây có củ - Viện Cây lương thực và Cây thực phẩm",
-    "bo nong nghiep": "Bộ Nông nghiệp và Phát triển nông thôn",
-    "bo nn&ptnt": "Bộ Nông nghiệp và Phát triển nông thôn",
-    "bo nn ptnt": "Bộ Nông nghiệp và Phát triển nông thôn",
-    "bo nong nghiep & ptnt": "Bộ Nông nghiệp và Phát triển nông thôn",
-    "bo nong nghiep va ptnt": "Bộ Nông nghiệp và Phát triển nông thôn",
-    "bo nong nghiep va phat trien nong thon": "Bộ Nông nghiệp và Phát triển nông thôn",
-    "bo nong nghiep va phat trien nong thon viet nam": "Bộ Nông nghiệp và Phát triển nông thôn",
-}
+_INSTITUTE_SYNONYM_MAP: dict[str, str] = {str(k): str(v) for k, v in (_EDC_ONT.get("_INSTITUTE_SYNONYM_MAP") or {}).items()}
 
 # Trailing stage/part modifiers safe to strip when canonicalizing a TinhTrang concept name
 # (observations still preserve full qualifier_part / stage_name / season in composite bucket keys).
@@ -253,120 +77,16 @@ _TINH_TRANG_TRAILING_MODS_RE = re.compile(
 )
 
 # Chemical classification for F-78: prevent element <-> oxide <-> fertilizer cross-merging.
-_CHEM_ELEMENTS: frozenset[str] = frozenset({
-    "kali", "k", "lan", "p", "dam", "nito", "n", "canxi", "ca",
-    "magie", "mg", "luu huynh", "s", "sat", "fe", "kem", "zn",
-    "dong", "cu", "bo", "b", "mangan", "mn", "silic", "si", "molipden", "mo",
-})
-_CHEM_OXIDES: frozenset[str] = frozenset({
-    "k2o", "p2o5", "cao", "mgo", "so3", "sio2", "fe2o3", "zno", "cuo", "b2o3", "mno",
-})
-_CHEM_FERTILIZER_KEYWORDS: frozenset[str] = frozenset({
-    "kali clorua", "kcl", "kali sunfat", "k2so4", "kali nitrat", "kno3",
-    "super lan", "supe lan", "lan nung chay", "lan van dien", "dap", "map",
-    "voi", "voi bot", "voi song", "voi nung", "voi nong nghiep", "dolomite",
-    "phan ure", "ure", "phan dam ure", "dam ure", "urea",
-    "npk", "sa", "dam sunfat", "phan lan", "phan kali", "phan dam", "phan chuong",
-    "phan huu co", "phan vi sinh",
-})
+_CHEM_ELEMENTS: frozenset[str] = frozenset(str(x) for x in (_EDC_ONT.get("_CHEM_ELEMENTS") or ()))
+_CHEM_OXIDES: frozenset[str] = frozenset(str(x) for x in (_EDC_ONT.get("_CHEM_OXIDES") or ()))
+_CHEM_FERTILIZER_KEYWORDS: frozenset[str] = frozenset(str(x) for x in (_EDC_ONT.get("_CHEM_FERTILIZER_KEYWORDS") or ()))
+_UREA_SYNONYMS: frozenset[str] = frozenset(str(x) for x in (_EDC_ONT.get("_UREA_SYNONYMS") or ()))
 
-_UREA_SYNONYMS: frozenset[str] = frozenset({
-    "phan ure", "phan dam ure", "dam ure", "ure", "urea",
-})
-
-# Accent-preserving synonym map for CayTrong (NEVER use stripped-ASCII keys here: Dừa != Dứa, Tràm != Trâm).
-_CROP_SYNONYM_MAP_ORTHO: dict[str, str] = {
-    "đậu phộng": "Lạc",
-    "đậu phụng": "Lạc",
-    "bắp": "Ngô",
-    "bông vải": "Bông",
-    "lúa nước": "Lúa",
-    "lúa trồng": "Lúa",
-    "lúa gạo": "Lúa",
-    "đậu nành": "Đậu tương",
-    "b. rapa": "Brassica rapa",
-    "b. juncea": "Cải mù tạt Ấn Độ",
-    "mù tạt ấn độ": "Cải mù tạt Ấn Độ",
-    "mù tạt nâu": "Cải mù tạt Ấn Độ",
-    "mè / vừng": "Mè",
-    "vừng": "Mè",
-    "mè": "Mè",
-    "lục lạc sợi / sunhemp": "Lục lạc sợi",
-    "khóm": "Dứa",
-    "dứa": "Dứa",
-    "đay quả tròn": "Đay",
-    "cao lương": "Lúa miến",
-    "đậu phộng bambara": "Đậu Bambara",
-    "đậu bambara": "Đậu Bambara",
-    "hướng dương thường": "Hướng dương",
-}
-
-_GIONG_CAY_SYNONYM_MAP_ORTHO: dict[str, str] = {
-    "chuối tạ quạ": "Chuối tá quạ",
-    "mit viên linh": "Mít Viên Linh",
-    "dừa dừa": "Dừa dứa",
-    "bắp tím": "Ngô tím",
-    "mè đen": "Vừng đen",
-    "vừng đen": "Vừng đen",
-    "khao dawk mali": "Khao Dawk Mali",
-    "khaodaw mali": "Khao Dawk Mali",
-    "wase edamame (số 9)": "Wase edamame mẫu số 9",
-    "wase edamame số 9": "Wase edamame mẫu số 9",
-    "giống lúa gia lộc 25 (tđ25)": "Lúa GL25 (TĐ25)",
-    "lúa gl25 (tđ25)": "Lúa GL25 (TĐ25)",
-    "nếp ag": "Lúa CK92",
-    "lúa ck92": "Lúa CK92",
-    "mía f156 (f141 x cp34-79)": "Mía F156",
-    "mía roc10 (roc5 x f152)": "Mía ROC10",
-    "ngô lai đơn f1 biến đổi gen nk66 bt gt": "Ngô lai đơn F1 biến đổi gen NK66 Bt/GT",
-    "ngô lai đơn f1 biến đổi gen nk66 bt/gt": "Ngô lai đơn F1 biến đổi gen NK66 Bt/GT",
-}
-
-_NHOM_CAY_SYNONYM_MAP: dict[str, str] = {
-    "cay an trai": "Cây ăn quả nhiệt đới",
-    "cay an qua": "Cây ăn quả nhiệt đới",
-    "cay an qua nhiet doi": "Cây ăn quả nhiệt đới",
-    "cay an qua/cay cong nghiep": "Cây ăn quả nhiệt đới",
-    "cay co mui": "Cây ăn quả nhiệt đới",
-    "cay cu": "Cây củ",
-    "cay lay cu": "Cây củ",
-    "cay luong thuc / cay cu": "Cây củ",
-    "cay ngu coc": "Ngũ cốc",
-    "ngu coc": "Ngũ cốc",
-    "cac loai ke": "Ngũ cốc",
-    "gia ngu coc": "Ngũ cốc",
-    "ngu coc nho hat": "Ngũ cốc",
-    "ho bau bi": "Rau màu",
-    "hoa mau": "Rau màu",
-    "rau mau": "Rau màu",
-    "nhom cai dau": "Cây dầu ăn",
-    "cai dau": "Cây dầu ăn",
-    "cay dau an": "Cây dầu ăn",
-    "dau do": "Cây họ Đậu",
-    "cay ho dau": "Cây họ Đậu",
-    "dau nanh rau": "Cây họ Đậu",
-    "edamame": "Cây họ Đậu",
-    "cay lay duong": "Cây công nghiệp đường",
-    "cay cong nghiep duong": "Cây công nghiệp đường",
-    "co lam thuc an cho gia suc": "Cây thức ăn chăn nuôi",
-    "cay thuc an chan nuoi": "Cây thức ăn chăn nuôi",
-    "cay lay soi": "Cây lấy sợi",
-    "cay huong lieu": "Cây hương liệu",
-    "cay kich thich": "Cây kích thích",
-    "cay gia vi": "Cây gia vị",
-    "cay duoc lieu": "Cây dược liệu",
-}
-
-_DIA_DANH_SYNONYM_MAP: dict[str, str] = {
-    "mexico": "Mexico",
-    "bac trung bo": "Bắc Trung Bộ",
-    "thua thien hue": "Thừa Thiên Huế",
-    "ba ria vung tau": "Bà Rịa - Vũng Tàu",
-    "dien chau nghe an": "Diễn Châu, Nghệ An",
-    "an mien": "Ấn-Miến",
-    "trung du mien nui phia bac": "Trung du miền núi phía Bắc",
-    "trung du va mien nui phia bac": "Trung du miền núi phía Bắc",
-}
+# Accent-preserving synonym maps loaded from data/ontology/kg_curation_ontology.json
+_CROP_SYNONYM_MAP_ORTHO: dict[str, str] = {str(k): str(v) for k, v in (_EDC_ONT.get("_CROP_SYNONYM_MAP_ORTHO") or {}).items()}
+_GIONG_CAY_SYNONYM_MAP_ORTHO: dict[str, str] = {str(k): str(v) for k, v in (_EDC_ONT.get("_GIONG_CAY_SYNONYM_MAP_ORTHO") or {}).items()}
+_NHOM_CAY_SYNONYM_MAP: dict[str, str] = {str(k): str(v) for k, v in (_EDC_ONT.get("_NHOM_CAY_SYNONYM_MAP") or {}).items()}
+_DIA_DANH_SYNONYM_MAP: dict[str, str] = {str(k): str(v) for k, v in (_EDC_ONT.get("_DIA_DANH_SYNONYM_MAP") or {}).items()}
 
 _OCR_TEMP_SCRUB_MAP_RE = re.compile(r"\b(11|12|15|33|35)0\s*°?\s*[Cc]\b")
 _OCR_TEMP_CTX_RE = re.compile(
@@ -374,168 +94,12 @@ _OCR_TEMP_CTX_RE = re.compile(
     re.IGNORECASE,
 )
 
-_CHEM_TYPO_CANON_MAP: dict[str, str] = {
-    "carbendazym": "Carbendazim",
-    "carbendazim": "Carbendazim",
-    "matalaxyl": "Metalaxyl",
-    "metalaxyl": "Metalaxyl",
-    "mancozed": "Mancozeb",
-    "mancozep": "Mancozeb",
-    "mancozeb": "Mancozeb",
-    "thiamethoxan": "Thiamethoxam",
-    "thiamethoxam": "Thiamethoxam",
-    "difenconazole": "Difenoconazole",
-    "difenoconazole": "Difenoconazole",
-    "clothianidine": "Clothianidin",
-    "clothianidin": "Clothianidin",
-    "lamda-cypermethrin": "Lambda-Cypermethrin",
-    "lamda cypermethrin": "Lambda-Cypermethrin",
-    "lambda-cypermethrin": "Lambda-Cypermethrin",
-    "lambda cypermethrin": "Lambda-Cypermethrin",
-    "p2o": "P2O5",
-    "p_2o_5": "P2O5",
-    "p205": "P2O5",
-    "p2o5": "P2O5",
-    "k_2o": "K2O",
-    "k20": "K2O",
-    "k2o": "K2O",
-    "magie": "Magiê",
-    "boocdo": "Boóc-đô",
-    "booc-do": "Boóc-đô",
-    "booc do": "Boóc-đô",
-    "pegaus": "Pegasus",
-    "pegrasus": "Pegasus",
-    "pegadsus": "Pegasus",
-    "pegasus": "Pegasus",
-    "ridomin": "Ridomil",
-    "rhidomil": "Ridomil",
-    "rhidomin": "Ridomil",
-    "ridomil": "Ridomil",
-    "amistatop": "Amistar Top",
-    "amistar top": "Amistar Top",
-    "tillsuper": "Tilt Super",
-    "tilt super": "Tilt Super",
-    "virtaco": "Virtako",
-    "virtako": "Virtako",
-    "shepar": "Sherpa",
-    "slrespa": "Sherpa",
-    "sherpa": "Sherpa",
-    "treebon": "Trebon",
-    "trebon": "Trebon",
-    "benlat": "Benlate",
-    "benlate": "Benlate",
-    "cruzate": "Curzate",
-    "curzate": "Curzate",
-    "sumidicin": "Sumicidin",
-    "symi sidin": "Sumicidin",
-    "sumicidin": "Sumicidin",
-    "o fatox": "Ofatox",
-    "owfatox": "Ofatox",
-    "ofatox": "Ofatox",
-    "topxin-m": "Topsin M",
-    "topxin m": "Topsin M",
-    "topsin m": "Topsin M",
-    "alitte": "Aliette",
-    "alliette": "Aliette",
-    "aliette": "Aliette",
-    "fastas": "Fastac",
-    "fortac": "Fastac",
-    "fastac": "Fastac",
-    "zinep": "Zineb",
-    "zinhep": "Zineb",
-    "zineb": "Zineb",
-    "clorophos": "Trichlorfon",
-    "trichlorfon": "Trichlorfon",
-    "solanin": "Solanine",
-    "solanine": "Solanine",
-    "saponin": "Saponin",
-    "saponins": "Saponin",
-    "tanin": "Tannin",
-    "tannin": "Tannin",
-    "lycopen": "Lycopene",
-    "lycopin": "Lycopene",
-    "lycopene": "Lycopene",
-    "caroten": "Carotene",
-    "carotene": "Carotene",
-}
-
+_CHEM_TYPO_CANON_MAP: dict[str, str] = {str(k): str(v) for k, v in (_EDC_ONT.get("_CHEM_TYPO_CANON_MAP") or {}).items()}
 _FORMULATION_SUFFIX_RE = re.compile(r"\d\s*(?:ec|sc|wp|wg|sl|sg|wdg|sp|od|ew|fs|gr)\b", re.IGNORECASE)
+_NON_PLANT_TAXON_TOKENS: frozenset[str] = frozenset(str(x) for x in (_EDC_ONT.get("_NON_PLANT_TAXON_TOKENS") or ()))
 
-_NON_PLANT_TAXON_TOKENS: frozenset[str] = frozenset({
-    "fungi", "animalia", "insecta", "bacteria", "oomycota", "oomycetes",
-    "ascomycota", "basidiomycota", "arthropoda", "nematoda", "viruses", "virus",
-    "protozoa", "chromista", "mollusca", "gastropoda", "arachnida", "acari",
-    "lepidoptera", "coleoptera", "hemiptera", "homoptera", "diptera", "thysanoptera",
-    "nấm", "vi khuẩn", "côn trùng", "động vật", "tuyến trùng", "nhện",
-})
-
-# Hard blocklist ported from v6.5.11 P0/P1/P2 audits (unordered pairs by lowercase stripped text or key suffix)
-_RAW_DO_NOT_MERGE_PAIRS: tuple[tuple[str, str], ...] = (
-    ("dona", "chom_chom_dona"),
-    ("bong_vai_l18", "lac_l18"),
-    ("dau_tuong_dt2008", "dau_tuong_dt2008db"),
-    ("dua_xiem_luc", "dua_xiem_lun"),
-    ("bac_ha_a", "bac_ha_au"),
-    ("cam_ba_la", "cam"),
-    ("cam_chum", "cam"),
-    ("dua_nuoc", "dua"),
-    ("barnyard_millet", "japanese_barnyard_millet"),
-    ("day", "day_qua_dai"),
-    ("lua_nep_phu_tan", "lua_ck92"),
-    ("nep_phu_tan", "nep_ag"),
-    ("nep_phu_tan", "lua_ck92"),
-    ("hldn_29", "omdn_29"),
-    ("om49006", "lua_om4900"),
-    ("mit_thai", "mit_thai_sieu_som"),
-    ("lua_mi_compact", "lua_mi_cung"),
-    ("lua_mi_compact", "lua_mi_spelt"),
-    ("lua_mi_compact", "lua_mi_thong_thuong"),
-    ("lua_mi_cung", "lua_mi_spelt"),
-    ("lua_mi_cung", "lua_mi_thong_thuong"),
-    ("lua_mi_spelt", "lua_mi_thong_thuong"),
-    ("einkorn", "emmer"),
-    ("einkorn", "khorasan"),
-    ("mtd178", "mtd_176"),
-    ("lua_om8928", "om8927"),
-    ("vn01_2", "vn02_2"),
-    ("vn01_2", "vn01_4"),
-    ("vn02_2", "vn01_4"),
-    ("rht1", "rht2"),
-    ("karate 2.5ec", "karate 25ec"),
-    ("dipel 3.2wp", "dipel 32 wp"),
-    ("bulldock 2,5ec", "bulldock 25 ec"),
-    ("than ho", "thanh go"),
-    ("thần hổ", "thanh gỗ"),
-    ("axit linoleic", "axit linolenic"),
-    ("linoleic", "linolenic"),
-    ("pufa", "mufa"),
-    ("vĩnh phúc", "vĩnh phú"),
-    ("tiền giang", "tiền giang cũ"),
-    ("đơn dương", "đông dương"),
-    ("hậu giang", "hà giang"),
-    ("trung á", "trung âu"),
-    ("phú thọ", "phúc thọ"),
-    ("bình thuận", "ninh thuận"),
-    ("yên quang", "tuyên quang"),
-    ("tiền giang", "kiên giang"),
-    ("tây nguyên", "thái nguyên"),
-    ("thái lan", "hà lan"),
-    ("đông nam á", "đông nam bộ"),
-    ("đồng bằng sông cửu long", "đồng bằng sông hồng"),
-    ("an giang", "hà giang"),
-    ("sâu đục trái", "sâu đục vỏ trái"),
-    ("vi rút y", "vi rút"),
-    ("vi rút x", "vi rút"),
-    ("vi rút s", "vi rút"),
-    ("vi rút m", "vi rút"),
-    ("brassicaceae", "brassiceae"),
-    ("crotalaria", "crotalarieae"),
-    ("brassica", "brassiceae"),
-    ("eleusine coracana subsp. africana", "eleusine coracana subsp. coracana"),
-    ("dừa", "dứa"),
-    ("tràm", "trâm"),
-    ("bọ dưa", "bọ dừa"),
-    ("bọ ve", "bọ vẽ"),
+_RAW_DO_NOT_MERGE_PAIRS: tuple[tuple[str, str], ...] = tuple(
+    (str(p[0]), str(p[1])) for p in (_EDC_ONT.get("_RAW_DO_NOT_MERGE_PAIRS") or ()) if isinstance(p, list) and len(p) == 2
 )
 
 
@@ -560,34 +124,16 @@ def _is_blocked_pair(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return False
 
 
-_SAFE_SPELLING_REPLACEMENTS: tuple[tuple[str, str], ...] = (
-    ("ròi đục", "giòi đục"),
-    ("dòi đục", "giòi đục"),
-    ("rỉ sắt", "gỉ sắt"),
-    ("vi rút", "virus"),
-    ("prôtein", "protein"),
+_SAFE_SPELLING_REPLACEMENTS: tuple[tuple[str, str], ...] = tuple(
+    (str(p[0]), str(p[1])) for p in (_EDC_ONT.get("_SAFE_SPELLING_REPLACEMENTS") or ()) if isinstance(p, list) and len(p) == 2
 )
-
-_GENERIC_SINGLE_ALIASES: frozenset[str] = frozenset({
-    "lúa", "lua", "cây", "cay", "bệnh", "benh", "sâu", "sau", "giống", "giong",
-    "hạt", "hat", "quả", "qua", "lá", "la", "trắng", "trang", "đen", "den",
-    "đỏ", "do", "xanh", "vàng", "vang", "thơm", "thom", "cao", "thấp", "thap",
-    "lùn", "lun", "nếp", "nep", "tẻ", "te", "nấm", "nam", "rầy", "ray",
-})
-
+_GENERIC_SINGLE_ALIASES: frozenset[str] = frozenset(str(x) for x in (_EDC_ONT.get("_GENERIC_SINGLE_ALIASES") or ()))
 _CULTIVAR_WRONG_TYPE_ALIAS_RE = re.compile(
     r"^(?:gạo|trà|bột|nước|bánh|kẹo|mứt|dầu|rượu|tinh bột)\s+",
     re.IGNORECASE,
 )
-
-_KNOWN_CORRUPT_ALIAS_SUBSTRS: tuple[str, ...] = (
-    "trà thơm sóc trăng",
-    "bình st25",
-)
-
-_PHYSIO_SYMPTOMS_AS_PEST: frozenset[str] = frozenset({
-    "nứt trái", "rụng trái non", "rụng quả non",
-})
+_KNOWN_CORRUPT_ALIAS_SUBSTRS: tuple[str, ...] = tuple(str(x) for x in (_EDC_ONT.get("_KNOWN_CORRUPT_ALIAS_SUBSTRS") or ()))
+_PHYSIO_SYMPTOMS_AS_PEST: frozenset[str] = frozenset(str(x) for x in (_EDC_ONT.get("_PHYSIO_SYMPTOMS_AS_PEST") or ()))
 
 
 _POISONED_INSECT_ALIAS_RE = re.compile(
@@ -643,14 +189,9 @@ def _clean_entity_aliases(
 
 
 # Distinct SauBenh heads that must never be conflated even via noisy aliases (F-78).
-_DISTINCT_PEST_HEAD_PAIRS: frozenset[frozenset[str]] = frozenset({
-    frozenset({"than thu", "dom la"}),
-    frozenset({"suong mai", "dom nau"}),
-    frozenset({"sau duc qua", "sau xam"}),
-    frozenset({"sau ve bua", "ruoi duc la"}),
-    frozenset({"heo xanh vi khuan", "heo ru"}),
-    frozenset({"vang la", "kham vang"}),
-})
+_DISTINCT_PEST_HEAD_PAIRS: frozenset[frozenset[str]] = frozenset(
+    frozenset((str(p[0]), str(p[1]))) for p in (_EDC_ONT.get("_DISTINCT_PEST_HEAD_PAIRS") or ()) if isinstance(p, list) and len(p) == 2
+)
 
 
 def _strip_accents(text: str) -> str:
@@ -689,10 +230,7 @@ def _canonical_trait_head(text: str) -> str:
 
 
 _CHEM_PAREN_SYM_RE = re.compile(r"\s*\(\s*(?:n|p|k|ca|mg|s|fe|zn|cu|b|mn|si|mo|naa)\s*\)\s*$", re.IGNORECASE)
-_CHEM_ALIAS_CANON: dict[str, str] = {
-    "napthalen acetic acid (naa)": "naa",
-    "naphthalene acetic acid (naa)": "naa",
-}
+_CHEM_ALIAS_CANON: dict[str, str] = {str(k): str(v) for k, v in (_EDC_ONT.get("_CHEM_ALIAS_CANON") or {}).items()}
 
 
 def _normalize_trait_ortho(text: str) -> str:

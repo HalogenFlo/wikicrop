@@ -6,11 +6,18 @@ import re
 from collections import defaultdict
 from typing import Any
 
+from wikicrop_kg.canonicalize.curation_ontology import (
+    compile_ontology_pattern,
+    get_curation_section,
+)
 from wikicrop_kg.canonicalize.curation_rules import load_curation_v54
 from wikicrop_kg.canonicalize.edc_canonicalizer import EdcCanonicalizer
 from wikicrop_kg.canonicalize.taxonomy_guard import normalize_taxon_rank_and_name
 from wikicrop_kg.core.json_utils import norm_vi_key, slugify_vi
 from wikicrop_kg.graph.schema_contract import is_domain_rel_allowed
+
+_V53_ONT = get_curation_section("v53_remediation")
+_V53_PATS = _V53_ONT.get("domain_cue_patterns") or {}
 
 _RANK_ORDER: dict[str, int] = {
     "gioi": 0,
@@ -43,38 +50,12 @@ _NEGATIVE_ABS_THRESHOLD_RE = re.compile(
 )
 _RELATIVE_RATIO_RE = re.compile(r"(?i)\bgấp\s+\d+(?:[.,]\d+)?\s*lần\b")
 
-_ADVERSE_CONDITION_KEYWORDS: tuple[str, ...] = (
-    "biến đổi khí hậu",
-    "xâm nhập mặn",
-    "hạn hán",
-    "khô hạn",
-    "đất hạn",
-    "khô nóng",
-    "ngập úng",
-    "úng ngập",
-    "phèn",
-    "sương muối",
-    "rét",
-    "bão",
-    "lũ",
-    "mặn",
-    "chua",
-    "kiềm",
-    "nắng gắt",
-    "mưa nhiều",
+_ADVERSE_CONDITION_KEYWORDS: tuple[str, ...] = tuple(
+    str(x) for x in (_V53_ONT.get("_ADVERSE_CONDITION_KEYWORDS") or ())
 )
 
-_ADVERSE_NEG_RE = re.compile(
-    r"(?i)\b(?:thách\s+thức|đối\s+mặt|bất\s+lợi|bị\s+hại|thiệt\s+hại|ảnh\s+hưởng|rủi\s+ro|"
-    r"hạn\s+chế\s+ở|khó\s+khăn|mẫn\s+cảm|nhạy\s+cảm|kém\s+chịu|không\s+chịu|không\s+thích|"
-    r"dễ\s+bị|nguy\s+cơ|tác\s+động\s+tiêu\s+cực|suy\s+giảm|tổn\s+thất|tránh\s+phun|tránh\s+lúc)\b"
-)
-
-_ADVERSE_POS_RE = re.compile(
-    r"(?i)\b(?:chịu\s+(?:được|hạn|mặn|phèn|rét|lạnh|úng|nóng|khô|bão|tốt|khá|trung\s+bình|mạnh|cao|đựng)|"
-    r"chống\s+chịu|thích\s+(?:nghi|hợp|ứng)|phù\s+hợp|thuận\s+lợi|sinh\s+trưởng\s+(?:mạnh|tốt|ổn\s+định)|"
-    r"phát\s+triển\s+(?:mạnh|tốt|rộ)|phân\s+hoá\s+mầm\s+hoa|hình\s+thành\s+mầm\s+hoa|ít\s+bị\s+ảnh\s+hưởng|ưa\s+ẩm)\b"
-)
+_ADVERSE_NEG_RE = compile_ontology_pattern(str(_V53_PATS.get("adverse_neg_pattern") or ""))
+_ADVERSE_POS_RE = compile_ontology_pattern(str(_V53_PATS.get("adverse_pos_pattern") or ""))
 
 
 def infer_relative_comparison_type(raw_value: str, quote: str = "", current: str = "absolute") -> str:
@@ -1104,7 +1085,7 @@ _TITLE_PREFIX_RE = re.compile(
     r"(?i)^(?:gs\.?\s*ts\.?|gs\.?\s*vs\.?|pgs\.?\s*ts\.?|vs\.?\s*tskh\.?|tskh\.?|"
     r"pgs\.?|gs\.?|ts\.?|ths\.?|ks\.?|tiến\s+sĩ|thạc\s+sĩ|kỹ\s+sư|giáo\s+sư|ông|bà)\s+"
 )
-_PEST_GENERIC_STEMS = frozenset({"vi khuẩn", "virus", "vi rút", "nấm", "tuyến trùng", "côn trùng", "dịch hại", "sâu bệnh"})
+_PEST_GENERIC_STEMS = frozenset(str(x) for x in (_V53_ONT.get("_PEST_GENERIC_STEMS") or ()))
 
 
 def _normalize_vi_tone_author(text: str) -> str:
@@ -1152,53 +1133,21 @@ def _pest_canon_key(ten: str) -> str:
 
 
 _SAUBENH_BAD_ALIASES_BY_NORM: dict[str, set[str]] = {
-    "bệnh thán thư": {
-        "bệnh đốm lá", "đốm lá", "cercospora", "cercospora leaf spot",
-        "phaeoisariopsis personata", "pseudoperonospora sp", "bệnh đốm trứng quốc",
-    },
-    "bệnh sương mai": {"bệnh đốm nâu", "đốm nâu", "bipolaris oryzae"},
-    "sâu đục quả và hạt": {"sâu xám", "agrotis ypsilon"},
-    "bệnh chết ẻo": {"bệnh héo xanh", "héo xanh", "héo xanh vi khuẩn", "héo rũ"},
-    "bệnh vàng lá": {"bệnh khảm vàng", "mymd", "mymv"},
-    "bệnh sọc trắng lá": {"sương mai"},
-    "sâu vẽ bùa": {"ruồi đục lá"},
-    "bọ trĩ": {"rầy lửa"},
-    "rầy mềm": {"rệp", "pentalonia nigronervosa", "rhopalosiphum maydis", "greenidea sp.", "greenidea sp"},
-    "rệp sáp phấn": {"rệp sáp", "planococcus lilacinus", "nipaecoccus viridis"},
-    "bệnh bạc lá": {"bệnh cháy bìa lá", "đốm sọc vi khuẩn"},
+    str(k): {str(x) for x in v} for k, v in (_V53_ONT.get("_SAUBENH_BAD_ALIASES_BY_NORM") or {}).items()
 }
-_SAUBENH_FORBIDDEN_ALIAS_MERGE: frozenset[str] = frozenset({
-    "bệnh đốm lá", "đốm lá", "bệnh đốm nâu", "đốm nâu", "sâu xám",
-    "bệnh héo xanh", "héo xanh", "héo xanh vi khuẩn", "héo rũ",
-    "bệnh khảm vàng", "sương mai", "ruồi đục lá", "rầy lửa",
-    "rệp", "rệp sáp", "bệnh thán thư", "sâu đục thân",
-})
+_SAUBENH_FORBIDDEN_ALIAS_MERGE: frozenset[str] = frozenset(
+    str(x) for x in (_V53_ONT.get("_SAUBENH_FORBIDDEN_ALIAS_MERGE") or ())
+)
 _SCIENTIFIC_BINOMIAL_GENUS_RE = re.compile(r"\b([A-Z][a-z]{3,})\s+(?:[a-z]{3,}|sp\.?)\b")
 
 _ELEMENT_OXIDE_SCRUB: dict[str, set[str]] = {
-    "kali": {"k2o", "k2 o", "k20", "k_2o", "kali k2o", "kali (k2o)"},
-    "k2o": {"kali", "kali k", "potassium", "ka li", "ka-li"},
-    "lân": {"p2o5", "p2 o5", "p205", "p_2o_5", "p2o", "lân p2o5", "lân (p2o5)"},
-    "p2o5": {"lân", "lân p", "phospho", "phosphor", "phosphorus", "phốt pho"},
-    "cao": {"canxi", "calci", "calcium", "ca"},
-    "canxi": {"cao", "canxi cao", "vôi cao"},
+    str(k): {str(x) for x in v} for k, v in (_V53_ONT.get("_ELEMENT_OXIDE_SCRUB") or {}).items()
 }
-_FERTILIZER_BARE_ELEMENT_SCRUB: frozenset[str] = frozenset({
-    "đạm", "phân đạm", "lân", "kali", "k2o", "p2o5", "cao", "canxi", "ca", "k", "p", "n",
-})
+_FERTILIZER_BARE_ELEMENT_SCRUB: frozenset[str] = frozenset(
+    str(x) for x in (_V53_ONT.get("_FERTILIZER_BARE_ELEMENT_SCRUB") or ())
+)
 _BARE_TRAIT_COLLISION_RENAMES: dict[str, str] = {
-    "cánh mầm": "Đặc điểm cánh mầm",
-    "phiến lá": "Đặc điểm phiến lá",
-    "rãnh mầm": "Đặc điểm rãnh mầm",
-    "rễ phụ": "Đặc điểm rễ phụ",
-    "đai sinh trưởng": "Đặc điểm đai sinh trưởng",
-    "lá già": "Đặc điểm lá già",
-    "sinh trưởng": "Sức sinh trưởng",
-    "sinh trưởng và phát triển": "Đặc điểm sinh trưởng và phát triển",
-    "độ ph đất": "Độ pH đất thích hợp",
-    "độ ẩm": "Độ ẩm thích hợp",
-    "độ ẩm đất": "Độ ẩm đất thích hợp",
-    "nhiệt độ": "Nhiệt độ thích hợp",
+    str(k): str(v) for k, v in (_V53_ONT.get("_BARE_TRAIT_COLLISION_RENAMES") or {}).items()
 }
 _DKMT_NOISE_PAT_RE = re.compile(
     r"(?i)^(?:"
@@ -1209,24 +1158,7 @@ _DKMT_NOISE_PAT_RE = re.compile(
     r"bón\s+\d+\s*kg\s*k2o"
     r")"
 )
-_BIOINFO_PORTAL_KEYS: frozenset[str] = frozenset({
-    "tainguyengen:bo_suu_tap_tieu_chuan_iso_giong_khoai_tay",
-    "tainguyengen:ncbi_taxonomy",
-    "tainguyengen:ncbi_gene",
-    "tainguyengen:uniprot",
-    "tainguyengen:ensembl_plants",
-    "tainguyengen:kegg",
-    "tainguyengen:mdsi",
-    "tainguyengen:gca_009758035_1",
-    "tainguyengen:genbank_kx756177",
-    "tainguyengen:peanutbase",
-    "tainguyengen:genome_warehouse_gwhbclc00000000",
-    "tainguyengen:phan_loai_va_cong_vao_du_lieu_gen_cua_chi_cai_tren_ncbi_ncbi_taxonomy",
-    "tainguyengen:gen_da_chu_thich_chuc_nang_va_vi_tri_tren_nst_cua_cai_dau_ncbi_gene",
-    "tainguyengen:protein_da_xac_minh_mo_ta_chuc_nang_gen_cua_cai_dau_uniprot",
-    "tainguyengen:cac_ban_lap_rap_bo_gen_cua_cai_dau_jbrowse_2_genomes",
-    "tainguyengen:gen_da_chu_thich_chuc_nang_va_vi_tri_tren_nst_cua_mu_tat_an_do_ncbi_gene",
-})
+_BIOINFO_PORTAL_KEYS: frozenset[str] = frozenset(str(x) for x in (_V53_ONT.get("_BIOINFO_PORTAL_KEYS") or ()))
 
 
 def _extract_pest_genera(concept: Any) -> set[str]:
@@ -2260,16 +2192,9 @@ _PEST_FORMULATION_RE = re.compile(
     r"\s+\d+(?:[.,]\d+)?\s*(?:ec|wp|wg|wdg|sc|sl|sp|ew|me|od|fs|gr|g|bhnt|dd|nd)\b.*$",
     re.IGNORECASE,
 )
-_GENERIC_STEM_DENY = frozenset({
-    "thuốc",
-    "phân",
-    "phân bón",
-    "thuốc trừ sâu",
-    "thuốc trừ bệnh",
-    "thuốc trừ cỏ",
-    "thuốc bvtv",
-    "thuốc bảo vệ thực vật",
-})
+_GENERIC_STEM_DENY: frozenset[str] = frozenset(
+    str(x) for x in (_V53_ONT.get("_GENERIC_STEM_DENY") or ())
+)
 
 
 def _pesticide_brand_stem(name: str) -> str:
@@ -2363,14 +2288,7 @@ def bridge_pesticide_active_ingredients(
 _SPECIES_BREEDING_RE = re.compile(
     r"(?i)\b(?:chọn\s+giống|nhà\s+chọn\s+giống|lai\s+tạo|chọn\s+tạo|cây\s+lai|thụ\s+phấn\s+nhân\s+tạo)\b"
 )
-_REGULATORY_ORG_RE = re.compile(
-    r"(?i)^(?:bộ\s+(?:nông\s+nghiệp|nông\s+lâm|nn|khoa\s+học)|cục\s+(?:trồng\s+trọt|nông\s+nghiệp)|"
-    r"hội\s+đồng\s+khoa\s+học|sở\s+(?:nông\s+nghiệp|công\s+thương|nn|khoa\s+học)|"
-    r"ủy\s+ban\s+nhân\s+dân|ubnd|liên\s+hợp\s+quốc|tổ\s+chức\s+lương\s+thực|"
-    r"tổ\s+chức\s+y\s+tế\s+thế\s+giới|who\b|ngân\s+hàng\s+kiến\s+thức|quỹ\s+môi\s+trường|"
-    r"hội\s+làm\s+vườn|trung\s+tâm\s+khuyến\s+nông|khuyến\s+nông|hợp\s+tác\s+xã|\bhtx\b|"
-    r"dự\s+án\s+giz|liên\s+hiệp\s+giải\s+trình\s+tự|chương\s+trình\s+bảo\s+vệ\s+giống)\b"
-)
+_REGULATORY_ORG_RE = compile_ontology_pattern(str(_V53_PATS.get("regulatory_org_pattern") or ""))
 _NON_BREEDING_QUOTE_RE = re.compile(
     r"(?i)\b(?:cấp\s+chứng\s+nhận|đăng\s+ký\s+(?:chỉ\s+dẫn|nhãn\s+hiệu)|độc\s+quyền\s+phân\s+phối|"
     r"phân\s+phối\s+bởi|công\s+nhận\s+(?:chính\s+thức|đặc\s+cách|lưu\s+hành|là\s+giống|giống|"
@@ -2385,21 +2303,11 @@ _NON_BREEDING_QUOTE_RE = re.compile(
 _DIRECT_BREEDING_QUOTE_RE = re.compile(
     r"(?i)\b(?:lai\s+tạo|chọn\s+tạo|chọn\s+lọc|phục\s+tráng|nhập\s+nội|tác\s+giả)\b"
 )
-_PATHOGEN_RE = re.compile(
-    r"(?i)\b(?:do\s+nấm|gây\s+ra\s+bởi\s+nấm|nấm\s+oomycete|phytophthora|rhizoctonia|"
-    r"rizoctonia|sclerotium|pythium|fusarium|colletotrichum|phaeoisariopsis|"
-    r"alternaria|ustilaginoidea|ralstonia|xanthomonas)\b"
-)
+_PATHOGEN_RE = compile_ontology_pattern(str(_V53_PATS.get("pathogen_pattern") or ""))
 _VECTOR_KW_RE = re.compile(r"(?i)\b(?:truyền|môi\s+giới|trung\s+gian|phát\s+tán)\b")
-_VECTOR_ORGANISM_RE = re.compile(r"(?i)\b(?:rầy|rệp|bọ|kiến|sâu|nhện|muỗi|ruồi)\b")
-_MODERATE_RES_RE = re.compile(
-    r"(?i)(?:chống\s+chịu\s+(?:trung\s+bình|tương\s+đối|khá)|"
-    r"kháng\s+(?:vừa|trung\s+bình)|hơi\s+kháng|cấp\s+[4567]\b|điểm\s+[2345]\b)"
-)
-_SUSCEPTIBLE_RE = re.compile(
-    r"(?i)(?:nhiễm\s+(?:nhẹ|trung\s+bình|nặng|\d)|hơi\s+nhiễm|"
-    r"phản\s+ứng\s+với\s+bệnh.*cấp\s+[56789]|có\s+độc\s+lực\s+trên)"
-)
+_VECTOR_ORGANISM_RE = compile_ontology_pattern(str(_V53_PATS.get("vector_organism_pattern") or ""))
+_MODERATE_RES_RE = compile_ontology_pattern(str(_V53_PATS.get("moderate_res_pattern") or ""))
+_SUSCEPTIBLE_RE = compile_ontology_pattern(str(_V53_PATS.get("susceptible_pattern") or ""))
 _REF_COMPARISON_RE = re.compile(r"(?i)ở\s+những\s+vùng\s+giống")
 _ENV_TOLERANCE_RE = re.compile(r"(?i)\b(?:chịu|chống\s+chịu)\b")
 _IRRI_SUSCEPTIBLE_RE = re.compile(
@@ -2434,21 +2342,7 @@ _CLAUSE_SPLIT_RE = re.compile(
     r"(?:[.;\n]|,\s+(?:nhưng|tuy\s+nhiên|còn|đối\s+với)\s+|"
     r",\s*(?=[^,]{0,30}\b(?:bệnh|rầy|sâu|bọ|nhện|đạo\s+ôn|khô\s+vằn|bạc\s+lá|đốm|thán\s+thư|gỉ\s+sắt|sương\s+mai|phấn\s+trắng|vàng\s+lùn)\b))"
 )
-_VN_PLACE_NAMES = frozenset({
-    "việt nam", "vn", "miền bắc", "miền nam", "miền trung", "đồng bằng sông cửu long",
-    "đbscl", "đồng bằng sông hồng", "đbsh", "bắc trung bộ", "btb", "duyên hải nam trung bộ",
-    "nam trung bộ", "đông nam bộ", "tây nam bộ", "tây nguyên", "trung du và miền núi phía bắc",
-    "hà nội", "tp hồ chí minh", "tp. hcm", "hải phòng", "đà nẵng", "cần thơ",
-    "an giang", "bạc liêu", "bắc giang", "bắc kạn", "bắc ninh", "bến tre", "bình định",
-    "bình dương", "bình phước", "bình thuận", "cà mau", "cao bằng", "đắk lắk", "đắk nông",
-    "điện biên", "đồng nai", "đồng tháp", "gia lai", "hà giang", "hà nam", "hà tĩnh",
-    "hải dương", "hậu giang", "hòa bình", "hưng yên", "khánh hòa", "kiên giang", "kon tum",
-    "lai châu", "lâm đồng", "lạng sơn", "lào cai", "long an", "nam định", "nghệ an",
-    "ninh bình", "ninh thuận", "phú thọ", "phú yên", "quảng bình", "quảng nam", "quảng ngãi",
-    "quảng ninh", "quảng trị", "sóc trăng", "sơn la", "tây ninh", "thái bình", "thái nguyên",
-    "thanh hóa", "thừa thiên huế", "huế", "tiền giang", "trà vinh", "tuyên quang",
-    "vĩnh long", "vĩnh phúc", "yên bái",
-})
+_VN_PLACE_NAMES = frozenset(str(x) for x in (_V53_ONT.get("_VN_PLACE_NAMES") or ()))
 
 
 def _primary_entity_name(key: str, entity_names_by_key: dict[str, list[str]]) -> str:
@@ -3241,9 +3135,8 @@ def apply_curation_v57(
             del edc.concepts[ck]
 
 
-_V57_ADVERSE_ENV_CUES = (
-    "nén dẽ", "thiếu hữu cơ", "thiếu ka-li", "thiếu kali", "mưa liên tục",
-    "nắng mạnh", "nắng gắt", "trồng dày", "úng", "hạn hán", "nhiễm mặn", "phèn",
+_V57_ADVERSE_ENV_CUES: tuple[str, ...] = tuple(
+    str(x) for x in (_V53_ONT.get("_V57_ADVERSE_ENV_CUES") or ())
 )
 
 

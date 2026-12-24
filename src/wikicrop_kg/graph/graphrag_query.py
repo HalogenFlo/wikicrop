@@ -48,25 +48,29 @@ from wikicrop_kg.graph.queries import (
     QUERY_GLOBAL_GRAPHRAG_COMMUNITIES,
     QUERY_HYBRID_VECTOR_GRAPHRAG,
 )
+from wikicrop_kg.graph.semantic_router import (
+    classify_mode_semantic,
+    classify_query_intents_semantic,
+)
 
-_GLOBAL_HINTS = (
-    "tổng quan", "tổng hợp", "toàn bộ", "toàn cục", "phổ biến nhất",
-    "các nhóm", "xu hướng", "những họ", "thống kê chung", "chủ đề chính",
-    "khái quát", "bức tranh", "đa trang", "nhiều tài liệu", "toàn diện",
-)
-_GLOBAL_META_TOKENS = frozenset({
-    "tổng", "quan", "hợp", "toàn", "bộ", "cục", "phổ", "biến", "nhóm",
-    "xu", "hướng", "họ", "thống", "kê", "chung", "chủ", "đề", "chính",
-    "wikicrop", "corpus", "dữ", "liệu",
-})
-_LOCAL_HINTS = (
-    "năng suất", "bao nhiêu", "thuốc", "hoạt chất", "giống", "kg/ha",
-    "tấn/ha", "cm", "ngày", "liều lượng", "phòng trừ", "đặc điểm",
-)
-_SPECIFIC_LOCAL_HINTS = (
-    "bao nhiêu", "kg/ha", "tấn/ha", "tạ/ha", "cm", "mm", "liều lượng",
-    "hoạt chất", "xuất xứ", "ở đâu", "khi nào", "cách trồng", "bón phân",
-)
+
+def _load_query_stopwords() -> dict[str, Any]:
+    """Load query stopwords directly from JSON to avoid circular import with `local_ai`."""
+    import json
+    from pathlib import Path
+
+    p = Path(__file__).resolve().parents[3] / "data" / "ontology" / "vi_normalization_lexicon.json"
+    if not p.is_file():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data.get("query_stopwords") or {} if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError, ValueError):
+        return {}
+
+
+_Q_STOPWORDS = _load_query_stopwords()
+_GLOBAL_META_TOKENS = frozenset(str(x) for x in (_Q_STOPWORDS.get("global_meta_tokens") or ()))
 _BRIDGE_REL_TYPES = frozenset({
     "BAO_GOM",
     "THUOC_PHAN_LOAI",
@@ -96,21 +100,11 @@ _GENERIC_ANCHOR_LABELS = frozenset({
     "DieuKienMoiTruong",
     "GiaiDoanSinhTruong",
 })
-_BRIDGE_INTENT_HINTS = (
-    "thuộc họ", "thuộc chi", "thuộc nhóm", "cùng ", "kháng ", "chống chịu",
-    "bị hại", "gây hại", "tấn công", "luân canh", "hoạt chất", "xuất xứ",
-    "nguồn gốc", "chọn tạo", "tác giả", "giống nào", "cây nào", "loài nào",
-    "thuốc nào", "vật tư nào", "thay thế", "tương đương", "vì sao", "liên quan",
-)
 _CLAUSE_SPLIT_RE = re.compile(
     r"(?:[,;:]|\s+(?:và|với|so\s+với|cùng\s+với|cùng|hay|hoặc|khác\s+gì|đối\s+chiếu|giữa)\s+)",
     re.IGNORECASE | re.UNICODE,
 )
-_SCAFFOLD_CLAUSE_TOKS = frozenset({
-    "so", "sánh", "đối", "chiếu", "khác", "nhau", "giống", "thế", "nào",
-    "như", "gì", "bao", "nhiêu", "nếu", "cho", "biết", "hãy", "liệt", "kê",
-    "tìm", "tổng", "hợp", "các", "những", "về", "trong", "của", "tại", "ở",
-})
+_SCAFFOLD_CLAUSE_TOKS = frozenset(str(x) for x in (_Q_STOPWORDS.get("scaffold_clause_toks") or ()))
 _EXTRA_COMPOUND_MASK_RE = re.compile(
     r"\b(?:"
     r"danh\s+pháp"
@@ -122,19 +116,11 @@ _EXTRA_COMPOUND_MASK_RE = re.compile(
     r")\b",
     re.IGNORECASE | re.UNICODE,
 )
-_NOISY_GENERIC_ENTITY_NAMES = frozenset({
-    "sâu bệnh", "sâu bệnh hại", "khả năng chống chịu", "sinh trưởng", "phát triển",
-    "đầu", "canh tác", "năng suất", "thời gian",
-})
+_NOISY_GENERIC_ENTITY_NAMES = frozenset(str(x) for x in (_Q_STOPWORDS.get("noisy_generic_entity_names") or ()))
 _SPECIFIC_PLANT_ANCHOR_LABELS = frozenset({
     "CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc",
 })
-_GENERIC_DOMAIN_NOISE_NAMES = frozenset({
-    "thuốc bảo vệ thực vật", "thuốc bvtv", "nấm bệnh", "sâu bệnh", "sâu bệnh hại",
-    "sâu bệnh hại chính", "cây trồng", "biện pháp sinh học", "biện pháp phòng trừ",
-    "công nghiệp", "chủ yếu", "hiện nay", "việt nam", "nông nghiệp", "đất trồng",
-    "phân bón", "nước tưới", "sinh vật gây hại", "dịch hại", "nông dân", "nhà nông",
-})
+_GENERIC_DOMAIN_NOISE_NAMES = frozenset(str(x) for x in (_Q_STOPWORDS.get("generic_domain_noise_names") or ()))
 
 _SYSTEM_GLOBAL_MAP = """Bạn là Chuyên gia Tổng hợp Map cho WikiCrop Global GraphRAG.
 Từ danh sách các báo cáo cộng đồng (:CongDong) được cung cấp, hãy lọc và rút trích các ý chính liên quan trực tiếp đến câu hỏi của người dùng.
@@ -200,13 +186,11 @@ def classify_query_mode(
     embed_fn: Callable[[str], list[float]] | None = None,
 ) -> Literal["local", "global", "hybrid"]:
     """Phân loại tự động ý định câu hỏi sang Local, Global hay Hybrid GraphRAG bằng Semantic Router + neo thực thể."""
-    from wikicrop_kg.graph.semantic_router import classify_mode_semantic
-
-    low = norm_vi_key(query)
     sem_mode, _sem_scores = classify_mode_semantic(query, embed_fn=embed_fn)
-    is_global = sem_mode == "global" or any(h in low for h in _GLOBAL_HINTS)
-    is_specific_local = any(h in low for h in _SPECIFIC_LOCAL_HINTS) or _has_specific_entity_cue(query)
-    is_local = sem_mode == "local" or any(h in low for h in _LOCAL_HINTS) or is_specific_local
+    intents = classify_query_intents_semantic(query, embed_fn=embed_fn)
+    is_global = sem_mode == "global" or "broad_overview" in intents or "global_multi_page" in intents
+    is_specific_local = "specific_local" in intents or _has_specific_entity_cue(query)
+    is_local = sem_mode == "local" or "local_detail" in intents or is_specific_local
     if is_global and not is_specific_local:
         return "global"
     if not is_specific_local:
@@ -564,7 +548,7 @@ def _expand_local_bridge_context(
         for a in anchors
     )
     has_bridge_cue = (
-        any(h in q_norm for h in _BRIDGE_INTENT_HINTS)
+        "bridge_intent" in classify_query_intents_semantic(q_norm)
         or len(anchors) >= 2
         or tax_intent_info["is_tax"]
         or tax_intent_info["ask_nhom"]
@@ -1115,8 +1099,11 @@ def _balance_units_across_pages(
 
 def _has_global_synthesis_intent(query: str) -> bool:
     low = norm_vi_key(query)
-    return any(h in low for h in _GLOBAL_HINTS) or any(
-        k in low for k in ("nhiều nhóm", "đa dạng", "từng nhóm", "các nhóm cây", "bức tranh")
+    intents = classify_query_intents_semantic(query)
+    return (
+        "broad_overview" in intents
+        or "global_multi_page" in intents
+        or any(k in low for k in ("nhiều nhóm", "đa dạng", "từng nhóm", "các nhóm cây", "bức tranh"))
     )
 
 

@@ -597,8 +597,22 @@ def _parse_planner_json(raw_text: str) -> tuple[str, str, str, int | None] | Non
     return nq, mode, tier, _parse_optional_top_k(obj.get("top_k"))
 
 
+_BOT_TAX_RULES_PATH = Path(__file__).resolve().parents[3] / "data" / "ontology" / "botanical_taxonomy_rules.json"
+
+
+def _load_sci_chem_suffix_re() -> re.Pattern[str]:
+    try:
+        data = json.loads(_BOT_TAX_RULES_PATH.read_text(encoding="utf-8"))
+        sufs = [re.escape(str(s)) for s in (data.get("scientific_chem_suffixes") or ()) if str(s).strip()]
+        if sufs:
+            return re.compile(r"(?:" + "|".join(sufs) + r")$", re.IGNORECASE)
+    except (OSError, json.JSONDecodeError, ValueError):
+        pass
+    return re.compile(r"(?!)", re.IGNORECASE)
+
+
 _VI_DIACRITIC_RE = re.compile(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", re.IGNORECASE)
-_SCI_CHEM_SUFFIX_RE = re.compile(r"(?:aceae|ales|mycin|ide|ate|azole|fos|zim|ine|one|rin|ron|nil|ate)$", re.IGNORECASE)
+_SCI_CHEM_SUFFIX_RE = _load_sci_chem_suffix_re()
 
 
 _TAXON_PHRASE_RE = re.compile(

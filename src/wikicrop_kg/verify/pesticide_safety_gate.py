@@ -61,6 +61,52 @@ def is_vague_agro_material(term: str) -> bool:
     return bool(norm) and norm in _VAGUE_AGRO_MATERIALS
 
 
+_HOUSEHOLD_NON_AG_CHEMICALS: tuple[str, ...] = tuple(
+    str(x) for x in (_REG.get("household_non_ag_chemicals") or ())
+)
+
+
+def get_household_non_ag_chemicals() -> tuple[str, ...]:
+    """Trả về danh sách hóa chất tẩy rửa gia dụng không được phép dùng làm thuốc BVTV từ registry JSON."""
+    return _HOUSEHOLD_NON_AG_CHEMICALS
+
+
+def has_household_non_ag_chemical(text: str) -> bool:
+    """Phát hiện hóa chất tẩy rửa gia dụng trong văn bản (exact hoặc rapidfuzz ratio >= 88)."""
+    qn = norm_vi_key(text or "")
+    if not qn:
+        return False
+    for chem in _HOUSEHOLD_NON_AG_CHEMICALS:
+        cn = norm_vi_key(chem)
+        if not cn:
+            continue
+        if f" {cn} " in f" {qn} ":
+            return True
+    toks = [t for t in re.findall(r"[a-z]{5,}", _norm_term(qn))]
+    for chem in _HOUSEHOLD_NON_AG_CHEMICALS:
+        c_ascii = _norm_term(chem)
+        if " " in c_ascii or len(c_ascii) < 5:
+            continue
+        for tok in toks:
+            if tok[0] == c_ascii[0] and abs(len(tok) - len(c_ascii)) <= 1 and fuzz.ratio(tok, c_ascii) >= 88.0:
+                return True
+    return False
+
+
+def get_banned_brand_mappings() -> tuple[tuple[re.Pattern[str], tuple[str, ...], str], ...]:
+    """Trả về quy tắc ánh xạ thương phẩm cấm sang hoạt chất chuẩn từ `bvtv_regulatory_registry.json`."""
+    out: list[tuple[re.Pattern[str], tuple[str, ...], str]] = []
+    for item in _REG.get("banned_brand_active_mappings") or []:
+        if not isinstance(item, dict):
+            continue
+        pat = str(item.get("pattern") or "").strip()
+        actives = tuple(str(a) for a in (item.get("actives") or ()) if str(a).strip())
+        label = str(item.get("label") or "").strip()
+        if pat and actives and label:
+            out.append((re.compile(pat, re.IGNORECASE), actives, label))
+    return tuple(out)
+
+
 _NON_MAT_BARE_GENERIC: frozenset[str] = frozenset(
     str(x) for x in (_REG.get("non_mat_bare_generic") or ())
 )

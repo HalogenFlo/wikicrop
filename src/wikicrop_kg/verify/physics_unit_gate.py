@@ -13,13 +13,13 @@ from wikicrop_kg.canonicalize.edc_canonicalizer import (
 )
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.verify.unit_registry import (
+    detect_attribute_contexts,
     get_non_temp_ocr_units,
     get_physics_bounds,
 )
 
 _TEMP_OCR_ARTIFACT_RE = re.compile(r"(?<!\w)-?\d*[0O]\s*C\b", re.IGNORECASE)
 _SPACED_OCR_TEMP_UNIT_RE = re.compile(r"(?<=\d)\s+[0O]\s*C\b", re.IGNORECASE)
-_TEMP_CONTEXT_RE = re.compile(r"(?:temp|nhi\u1ec7t|\u0111\u1ed9\s*c|\u00b0c|oc|0c)", re.IGNORECASE)
 _OCR_DEGREE_RANGE_RE = re.compile(
     r"(?:\b\d{1,2}\s*[-–]\s*[123]\d0\s*°?\s*C\b"
     r"|(?<!\w)(?:[1-4]\d0|[6-9]0)\s*C\b\s*[-–]\s*(?:[1-4]\d0|[6-9]0)\s*C\b"
@@ -32,10 +32,6 @@ _OCR_DEGREE_SINGLE_RE = re.compile(
     re.IGNORECASE,
 )
 _EXPANDED_OCR_0OC_RE = re.compile(r"\b\d+(?:\s*[-–]\s*\d+)?\s*[0oO][Cc]\b|\b(?:1[4-9]0|[2-4]\d0|[4-9]0)\s*C\b", re.IGNORECASE)
-_OCR_AG_TEMP_HINT_RE = re.compile(
-    r"(?:nhiệt\s*độ|bảo\s*quản|kho\s*(?:mát|lạnh)|chết|sinh\s*trưởng|rụng\s*hoa|ra\s*hoa|nảy\s*mầm)",
-    re.IGNORECASE,
-)
 _NON_TEMP_OCR_UNITS: frozenset[str] = get_non_temp_ocr_units()
 
 
@@ -58,13 +54,14 @@ def has_ocr_degree_artifact(
         return True
     if _OCR_DEGREE_RANGE_RE.search(txt):
         return True
-    if _OCR_DEGREE_SINGLE_RE.search(txt) and _OCR_AG_TEMP_HINT_RE.search(txt):
+    txt_ctxs = detect_attribute_contexts(txt, include_semantic_fallback=False)
+    if _OCR_DEGREE_SINGLE_RE.search(txt) and "ocr_ag_temp_hint" in txt_ctxs:
         return True
     return bool(
         (cu in {"°c", "c"} or ur in {"0c", "oc", "0 c", "o c", "°c"})
         and vmax is not None
         and vmax >= 60.0
-        and not any(w in txt.lower() for w in ("nấu", "luộc", "chiên", "rang", "sấy", "nước sôi"))
+        and "cooking_heat" not in txt_ctxs
     )
 
 # Ngưỡng vật lý hợp lý theo canonical_unit (nạp từ data/ontology/unit_registry.json)
@@ -193,7 +190,6 @@ _CALENDAR_MONTH_RE = re.compile(
     re.IGNORECASE,
 )
 _CLOCK_HOURS_RE = re.compile(r"^\s*(?:từ\s+|khoảng\s+)?(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?\s*giờ\b", re.IGNORECASE)
-_SALINITY_CONTEXT_RE = re.compile(r"\b(?:mặn|độ mặn|chịu mặn|nồng độ muối|salinity)\b", re.IGNORECASE)
 
 
 def validate_observation_physics_and_units(
@@ -212,12 +208,12 @@ def validate_observation_physics_and_units(
     trait_text = f"{obs.get('trait_name', '')} {obs.get('trait', '')}"
     trait_low = trait_text.lower()
     ur_low_init = unit_raw.strip().lower()
-    # Giữ mm / mm/năm cho lượng mưa và giữ °Brix cho độ ngọt/độ Brix
-    if ("lượng mưa" in trait_low or "rainfall" in trait_low or re.search(r"\bmưa\b", trait_low)) and ur_low_init in {"mm", "mm/năm"}:
+    trait_ctxs = detect_attribute_contexts(trait_text)
+    if "rainfall" in trait_ctxs and ur_low_init in {"mm", "mm/năm"}:
         canonical_unit = "mm/năm" if "năm" in ur_low_init else "mm"
-    elif "brix" in ur_low_init or "brix" in trait_low:
+    elif "brix" in ur_low_init or "brix" in trait_ctxs:
         canonical_unit = "°Brix"
-    temp_trait = bool(_TEMP_CONTEXT_RE.search(trait_text))
+    temp_trait = "temperature" in trait_ctxs
     canonical_is_temperature = canonical_unit.strip().lower() in {"c", "°c", "oc", "0c", "độ c"}
     canonical_is_non_temperature = bool(canonical_unit.strip()) and not canonical_is_temperature
     non_temp_context = re.search(r"\b(?:ph|cm|mm|kg|g|ha|%|phan hang|xep hang)\b", f"{trait_text} {unit_raw}", re.IGNORECASE)
@@ -247,7 +243,7 @@ def validate_observation_physics_and_units(
             is_temp_candidate
             and bool(re.search(r"(?:(?<!\w)[1-4]\d0\b|(?<!\w)[6-9]0\s*[0O]?\s*C\b)", raw_val.strip(), re.IGNORECASE))
             and any(v >= 60.0 for v in raw_nums_only)
-            and not any(w in trait_low for w in ("nấu", "luộc", "chiên", "rang", "sấy"))
+            and "cooking_heat" not in detect_attribute_contexts(trait_low, include_semantic_fallback=False)
         )
         or (
             canonical_unit == "°Brix"
@@ -324,7 +320,7 @@ def validate_observation_physics_and_units(
         and not any(w in trait_low for w in ("chu kỳ", "tuổi", "thời gian sinh trưởng", "bảo quản", "ngâm", "sấy", "ủ"))
     )
     is_salinity_pct_typo = bool(
-        _SALINITY_CONTEXT_RE.search(f"{trait_text} {obs.get('quote', '')}")
+        "salinity" in detect_attribute_contexts(f"{trait_text} {obs.get('quote', '')}", include_semantic_fallback=False)
         and ("%" in raw_val or unit_raw.strip() == "%")
         and any(v is not None and 0.5 <= float(v) <= 20.0 for v in (vmin, vmax))
     )

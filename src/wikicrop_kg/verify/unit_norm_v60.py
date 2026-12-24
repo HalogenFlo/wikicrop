@@ -12,43 +12,19 @@ from wikicrop_kg.canonicalize.edc_canonicalizer import (
 )
 from wikicrop_kg.verify.physics_unit_gate import _PHYSICS_BOUNDS
 from wikicrop_kg.verify.unit_registry import (
+    detect_attribute_contexts,
     get_non_temp_units_norm,
     get_simple_unit_map,
 )
 
 _CALENDAR_MONTH_RAW_RE = re.compile(r"\btháng\s*\d{1,2}", re.IGNORECASE)
-_CALENDAR_YEAR_ATTR_RE = re.compile(
-    r"(?:năm\s*hoàn\s*thiện|năm\s*lai\s*tạo|năm\s*nhập\s*nội|năm\s*công\s*nhận|"
-    r"năm\s*chọn\s*tạo|năm\s*phát\s*hiện|năm\s*giải\s*trình\s*tự|năm\s*ra\s*đời|"
-    r"năm\s*phóng\s*thích|năm\s*đăng\s*ký|năm\s*ban\s*hành|năm\s*xuất\s*bản)",
-    re.IGNORECASE,
-)
-_SEASON_ATTR_RE = re.compile(r"(?:thời\s*vụ|mùa\s*vụ|tháng\s*thu\s*hoạch|lịch\s*gieo)", re.IGNORECASE)
-_RAINFALL_ATTR_RE = re.compile(r"(?:lượng\s*mưa|vũ\s*lượng|mưa)", re.IGNORECASE)
-_SALINITY_ATTR_RE = re.compile(r"(?:chịu\s*mặn|độ\s*mặn|\bmặn\b)", re.IGNORECASE)
-_BRIX_ATTR_RE = re.compile(r"brix", re.IGNORECASE)
-_YIELD_ATTR_RE = re.compile(r"(?:năng\s*suất|sản\s*lượng)", re.IGNORECASE)
-_PH_ATTR_RE = re.compile(r"\bph\b", re.IGNORECASE)
-_TEMP_ATTR_RE = re.compile(r"(?:nhiệt\s*độ|\bnhiệt\b)", re.IGNORECASE)
 
 # Explicit OCR degree artifacts (does NOT match normal 0 °C / 20°C / 22-30°C / 23-29o C)
 _OCR_ZERO_C_RE = re.compile(
     r"(?:(?<!\d)0\s*C\b|\b\d+0\s*C\b)",
 )
 _OCR_LETTER_OC_UNIT_RE = re.compile(r"^(?:0\s*c)$", re.IGNORECASE)
-_NON_BIO_HEAT_ATTR_RE = re.compile(
-    r"(?:làm\s*giảm\s*chất\s*độc|chế\s*biến|sấy|rang|nấu|đun|chiên|hấp|luộc|khử\s*trùng|tiệt\s*trùng|nướng|phá\s*hủy)",
-    re.IGNORECASE,
-)
-_COOKING_VERB_PREFIX_RE = re.compile(
-    r"(?:đun|nấu|sôi|rang|hấp|chiên|nướng|tiệt\s*trùng|khử\s*trùng)",
-    re.IGNORECASE,
-)
 _OCR_TEMP_SCRUB_RE = re.compile(r"(?<![a-zA-Z0-9°º])(\d{1,2})0\s*[Cc]\b")
-_DIMLESS_PCT_RE = re.compile(r"(?:tỷ\s*lệ|hàm\s*lượng|phần\s*trăm)", re.IGNORECASE)
-_DIMLESS_DEG_RE = re.compile(r"(?:vĩ\s*tuyến|kinh\s*tuyến|\bgóc\b)", re.IGNORECASE)
-_DIMLESS_RATIO_RE = re.compile(r"(?:hệ\s*số|tỷ\s*số|chỉ\s*số)", re.IGNORECASE)
-_DIMLESS_SCORE_RE = re.compile(r"(?:điểm|cấp|mức|bậc|mẫu\s*hoa)", re.IGNORECASE)
 
 _NON_TEMP_UNIT_LOWER: frozenset[str] = get_non_temp_units_norm()
 
@@ -80,13 +56,14 @@ def _detect_temp_ocr_suspect(
         return bool((vmax is not None and vmax >= 60.0) or (vmin is not None and vmin >= 60.0))
     if unit_low in _NON_TEMP_UNIT_LOWER:
         return False
-    is_temp = canonical_unit == "°C" or bool(_TEMP_ATTR_RE.search(attr)) or bool(_OCR_LETTER_OC_UNIT_RE.match(unit_low))
+    attr_ctxs = detect_attribute_contexts(attr)
+    is_temp = canonical_unit == "°C" or ("temperature" in attr_ctxs) or bool(_OCR_LETTER_OC_UNIT_RE.match(unit_low))
     if not is_temp:
         return False
     if _OCR_LETTER_OC_UNIT_RE.match(unit_low):
         return True
     has_real_degree = ("°" in unit_low) or ("º" in unit_low) or ("°" in raw_value) or ("º" in raw_value)
-    if _NON_BIO_HEAT_ATTR_RE.search(attr) and has_real_degree:
+    if "non_bio_heat" in attr_ctxs and has_real_degree:
         return False
     if vmax is not None and (vmax >= 100.0 or vmax <= -20.0):
         return True
@@ -133,8 +110,11 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         out["unit_conversion_status"] = "unconverted"
         return out
 
+    attr_ctxs = detect_attribute_contexts(attr)
+    unit_ctxs = detect_attribute_contexts(unit_low, include_semantic_fallback=False)
+
     # 2. Rainfall mm / mm/năm / mm/tháng: preserve (do NOT convert to cm)
-    if _RAINFALL_ATTR_RE.search(attr) and unit_low in {"mm", "mm/năm", "mm/tháng", "mm/nam", "mm/thang"}:
+    if "rainfall" in attr_ctxs and unit_low in {"mm", "mm/năm", "mm/tháng", "mm/nam", "mm/thang"}:
         canon_u = "mm/năm" if "năm" in unit_low or "nam" in unit_low else (
             "mm/tháng" if "tháng" in unit_low or "thang" in unit_low else "mm"
         )
@@ -151,7 +131,7 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         return out
 
     # 3. Brix: never collapse to '%'
-    if _BRIX_ATTR_RE.search(unit_low) or (_BRIX_ATTR_RE.search(attr) and unit_low in {"", "%", "độ"}):
+    if "brix" in unit_ctxs or ("brix" in attr_ctxs and unit_low in {"", "%", "độ"}):
         out["canonical_unit"] = "°Brix"
         out["ocr_temp_suspect"] = _detect_temp_ocr_suspect(attr, raw_value, unit_low, "°Brix", vmin, vmax)
         if out["ocr_temp_suspect"]:
@@ -166,7 +146,7 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         return out
 
     # 4. Calendar months ("tháng 11-12" or thời vụ + tháng)
-    if _CALENDAR_MONTH_RAW_RE.search(raw_value) or (_SEASON_ATTR_RE.search(attr) and unit_low == "tháng"):
+    if _CALENDAR_MONTH_RAW_RE.search(raw_value) or ("season_month" in attr_ctxs and unit_low == "tháng"):
         out["canonical_unit"] = "calendar_month"
         out["canonical_value_min"] = vmin
         out["canonical_value_max"] = vmax
@@ -174,7 +154,7 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         return out
 
     # 4b. Calendar years (do NOT multiply year numbers by 365 days)
-    if _CALENDAR_YEAR_ATTR_RE.search(attr) or (
+    if "calendar_year" in attr_ctxs or (
         unit_low == "năm" and vmin is not None and 1800.0 <= vmin <= 2100.0
     ):
         out["canonical_unit"] = "calendar_year"
@@ -184,7 +164,7 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         return out
 
     # 5. Salinity (% -> ‰ for mặn/chịu mặn)
-    if _SALINITY_ATTR_RE.search(attr) and unit_low in {"%", "‰", "phần nghìn"}:
+    if "salinity" in attr_ctxs and unit_low in {"%", "‰", "phần nghìn"}:
         out["canonical_unit"] = "‰"
         out["canonical_value_min"] = vmin
         out["canonical_value_max"] = vmax
@@ -192,7 +172,7 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         return out
 
     # 6. pH with empty unit
-    if not unit_low and _PH_ATTR_RE.search(attr):
+    if not unit_low and "ph" in attr_ctxs:
         out["canonical_unit"] = "pH"
         out["canonical_value_min"] = vmin
         out["canonical_value_max"] = vmax
@@ -207,7 +187,7 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
             out["unit_anomaly"] = True
 
     # 8. kg/ha for yield converts to tấn/ha; otherwise kept as kg/ha (dosage/fertilizer)
-    if unit_low == "kg/ha" and _YIELD_ATTR_RE.search(attr):
+    if unit_low == "kg/ha" and "yield" in attr_ctxs:
         out["canonical_unit"] = "tấn/ha"
         out["canonical_value_min"] = _scale_val(vmin, 0.001)
         out["canonical_value_max"] = _scale_val(vmax, 0.001)
@@ -230,7 +210,7 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
             comparison_type = str(out.get("comparison_type") or "").strip().lower()
             is_relative_cmp = comparison_type in {"relative_delta", "relative_ratio"}
             bounds = _PHYSICS_BOUNDS.get(canon_u) or _PHYSICS_BOUNDS.get(canon_u.lower())
-            if not is_relative_cmp and bounds is not None and not _NON_BIO_HEAT_ATTR_RE.search(attr):
+            if not is_relative_cmp and bounds is not None and "non_bio_heat" not in attr_ctxs:
                 b_lo, b_hi = bounds
                 cmin = out["canonical_value_min"]
                 cmax = out["canonical_value_max"]
@@ -256,13 +236,13 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
     # 11. Dimensionless numeric observations (preserve raw_value/unit_raw untouched, F-79)
     if not unit_clean:
         val_ref = vmax if vmax is not None else vmin
-        if _DIMLESS_PCT_RE.search(attr) and val_ref is not None and 0.0 <= val_ref <= 100.0:
+        if "dimless_pct" in attr_ctxs and val_ref is not None and 0.0 <= val_ref <= 100.0:
             canon_dim = "%"
-        elif _DIMLESS_DEG_RE.search(attr):
+        elif "dimless_deg" in attr_ctxs:
             canon_dim = "°"
-        elif _DIMLESS_RATIO_RE.search(attr):
+        elif "dimless_ratio" in attr_ctxs:
             canon_dim = "ratio"
-        elif _DIMLESS_SCORE_RE.search(attr):
+        elif "dimless_score" in attr_ctxs:
             canon_dim = "score"
         else:
             canon_dim = "count"
@@ -295,7 +275,7 @@ def scrub_ocr_temp_label(text: str) -> str:
     def _replace(match: re.Match[str]) -> str:
         digits = match.group(1)
         prefix = raw[max(0, match.start() - 40):match.start()]
-        if digits == "10" and _COOKING_VERB_PREFIX_RE.search(prefix):
+        if digits == "10" and "cooking_heat" in detect_attribute_contexts(prefix, include_semantic_fallback=False):
             return match.group(0)
         return f"{digits}°C"
 

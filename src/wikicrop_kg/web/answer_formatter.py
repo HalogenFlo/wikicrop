@@ -101,15 +101,9 @@ def _is_variety_key(key: str) -> bool:
 
 def _is_plantae_key(key: str) -> bool:
     return str(key or "").strip().lower() in {"taxon:plantae", "phanloaisinhhoc:plantae"}
-_VARIETY_REC_CUE_RE = re.compile(
-    r"\b(?:giống(?:\s+[^\W_]+){0,3}\s+nào|giống(?:\s+[^\W_]+){0,3}\s+gì|những\s+giống|các\s+giống|"
-    r"(?:lúa|cây|loại)(?:\s+[^\W_]+){0,3}\s+nào|liệt\s+kê|nên\s+trồng|"
-    r"đâu\s+là\s+(?:giống|lúa|cây|loại)|"
-    r"ngon\s+nhất|thơm\s+nhất|dẻo\s+nhất|ngọt\s+nhất|tốt\s+nhất|"
-    r"(?:năng\s+suất|sản\s+lượng)\s+(?:cao|nhiều|lớn)\s+nhất|"
-    r"nào\s+(?:ra|cho|ăn|trồng|có|ngon|thơm|dẻo|ngọt|năng\s+suất|nhiều|tốt|chất\s+lượng|ngắn\s+ngày|kháng))\b",
-    re.IGNORECASE | re.UNICODE,
-)
+_LEXICON_ALL = load_vi_normalization_lexicon()
+_UMBRELLA_TERMS = _LEXICON_ALL.get("generic_umbrella_terms") or {}
+_ANSWER_QUALITY_CUES = _LEXICON_ALL.get("answer_quality_cues") or {}
 _REC_QUALITY_HINTS: tuple[str, ...] = tuple(str(x) for x in (_REC_HINTS.get("pham_chat_cam_quan") or ()))
 _REC_YIELD_HINTS: tuple[str, ...] = tuple(str(x) for x in (_REC_HINTS.get("nang_suat") or ()))
 _REC_DURATION_HINTS: tuple[str, ...] = tuple(str(x) for x in (_REC_HINTS.get("thoi_gian_sinh_truong") or ()))
@@ -118,14 +112,24 @@ _REC_RESIST_HINTS: tuple[str, ...] = tuple(str(x) for x in (_REC_HINTS.get("khan
 _NON_EATING_SENSORY_TRAITS: tuple[str, ...] = tuple(
     str(x) for x in (_ROUTER_HINTS.get("non_eating_sensory_traits") or ())
 )
-_NEGATIVE_RESIST_VAL_RE = re.compile(
-    r"\b(?:kém|yếu|nhiễm\s+nặng|dễ\s+nhiễm|nhạy\s+cảm|không\s+kháng|chưa\s+ghi\s+nhận|chưa\s+rõ|còn\s+một\s+số\s+hạn\s+chế)\b",
-    re.IGNORECASE,
+_NEGATIVE_RESIST_TERMS: tuple[str, ...] = tuple(
+    norm_vi_key(str(x)) for x in (_ANSWER_QUALITY_CUES.get("negative_resistance_terms") or ()) if str(x).strip()
 )
-_PURE_ABIOTIC_VAL_RE = re.compile(
-    r"(?:‰|phần\s+nghìn|chịu\s+mặn|chịu\s+phèn|chịu\s+hạn|chịu\s+lạnh|chịu\s+úng|chịu\s+ngập|chịu\s+chua|đổ\s+ngã)",
-    re.IGNORECASE,
+_PURE_ABIOTIC_TERMS: tuple[str, ...] = tuple(
+    norm_vi_key(str(x)) for x in (_ANSWER_QUALITY_CUES.get("pure_abiotic_terms") or ()) if str(x).strip()
 )
+
+
+def _is_negative_resistance_val(text: str) -> bool:
+    vn = norm_vi_key(text or "")
+    return any(term in vn for term in _NEGATIVE_RESIST_TERMS)
+
+
+def _is_pure_abiotic_val(text: str) -> bool:
+    vn = norm_vi_key(text or "")
+    return any(term in vn for term in _PURE_ABIOTIC_TERMS)
+
+
 _BOILERPLATE_SENT_RE = re.compile(
     r"^(?:Trên đây là tổng hợp|Tham khảo cách\s+.*\s+sau đây\s*:?\.?$)",
     re.IGNORECASE,
@@ -136,11 +140,21 @@ def detect_variety_recommendation_traits(
     query: str,
     entities: list[dict[str, Any]] | None = None,
 ) -> list[str]:
-    """Nhận diện câu hỏi gợi ý/liệt kê giống theo cây trồng và nhóm tính trạng mong muốn."""
+    """Nhận diện câu hỏi gợi ý/liệt kê giống theo cây trồng và nhóm tính trạng mong muốn qua Semantic Router."""
+    from wikicrop_kg.graph.semantic_router import (
+        classify_query_intents_semantic,
+        detect_recommendation_traits_semantic,
+    )
+
     qn = norm_vi_key(query or "")
-    if not qn or not _VARIETY_REC_CUE_RE.search(qn):
+    if not qn:
         return []
-    if any(w in qn for w in ("phòng trừ", "đặc trị", "thuốc", "hoạt chất", "phun", "bvtv")):
+    intents = classify_query_intents_semantic(query)
+    if "pesticide_treatment" in intents and any(
+        w in qn for w in ("phòng trừ", "đặc trị", "thuốc", "hoạt chất", "phun", "bvtv")
+    ):
+        return []
+    if not ({"variety_list", "comparison"} & intents):
         return []
     families: list[str] = []
     if any(h in qn for h in _REC_QUALITY_HINTS):
@@ -160,8 +174,6 @@ def detect_variety_recommendation_traits(
     if has_biotic and not (has_abiotic and not ("kháng" in qn or bool(pest_terms))):
         families.append("khang_sau_benh")
     if not families:
-        from wikicrop_kg.graph.semantic_router import detect_recommendation_traits_semantic
-
         families = detect_recommendation_traits_semantic(query)
     return families
 _URL_OR_HEADING_RE = re.compile(
@@ -169,50 +181,66 @@ _URL_OR_HEADING_RE = re.compile(
     re.IGNORECASE,
 )
 _VARIETY_CODE_TOKEN_RE = re.compile(r"\b(?:[a-z]{1,5}\d{1,4}[a-z0-9-]*|\d{1,4}[a-z]{1,4})\b")
-_GENERIC_CODE_IGNORE = frozenset({
-    "2d", "3d", "1kg", "2kg", "3kg", "4kg", "5kg", "1ha", "100g", "1000m2",
-    "50ec", "40ec", "75wp", "70wp", "80wp", "25ec", "20sc", "3sl", "5sl",
-})
+_GENERIC_CODE_IGNORE = frozenset(str(x) for x in (_UMBRELLA_TERMS.get("generic_code_ignore") or ()))
 _STRUCTURED_FACT_RE = re.compile(r"^([^:]{2,70}):\s+(.+)$")
 _SYNTH_PEST_LINE_RE = re.compile(r"^.+?\bphòng\s+trừ\b.+\bbằng\b", re.IGNORECASE)
 _PHASE_LABELS_VI: dict[str, str] = {
-    "lam_dat": "Làm đất",
-    "chon_giong": "Chọn & xử lý giống",
-    "thoi_vu": "Thời vụ & gieo trồng",
-    "mat_do": "Mật độ & khoảng cách",
-    "bon_phan": "Bón phân",
-    "tuoi_tieu": "Tưới tiêu",
-    "thu_hoach": "Thu hoạch & bảo quản",
-    "cham_soc": "Chăm sóc",
-    "phong_tru": "Phòng trừ sâu bệnh",
+    str(k): str(v) for k, v in (_LEXICON_ALL.get("phase_labels_vi") or {}).items()
 }
 
 
-_GENERIC_PEST_FOCUS_TERMS = frozenset({
-    "bệnh", "sâu", "sâu bệnh", "sâu bệnh hại", "sâu hại", "bệnh hại",
-    "dịch hại", "các loại bệnh", "các loài sâu hại", "những sâu bệnh",
-    "những bệnh", "bệnh cây", "sâu rầy", "nấm bệnh", "hại", "bệnh nào",
-})
+_GENERIC_PEST_FOCUS_TERMS = frozenset(str(x) for x in (_UMBRELLA_TERMS.get("generic_pest_focus_terms") or ()))
 
 
-_CANON_BARE_DISEASE_TERMS = (
-    "đạo ôn cổ bông", "đạo ôn lá", "đạo ôn", "khô vằn", "bạc lá", "bạch lá",
-    "gỉ sắt", "rỉ sắt", "phấn trắng", "thán thư", "xì mủ thân", "xì mủ",
-    "héo xanh", "héo rũ", "lở cổ rễ", "vàng lá thối rễ", "sương mai",
-    "đốm lá vi khuẩn", "đốm lá", "đốm nâu", "cháy lá", "rầy nâu", "sâu đục thân",
-)
+from functools import lru_cache
+
+
+@lru_cache(maxsize=1)
+def _load_kg_pest_surfaces() -> tuple[str, ...]:
+    """Load canonical & alias pest names dynamically from the local KG index (zero hardcoded disease whitelist)."""
+    import json
+    from pathlib import Path
+
+    from wikicrop_kg.config import settings
+
+    surfaces: set[str] = set()
+    for dname in ("graphrag_index_v60", "graphrag_index_v57", "graphrag_index_v56"):
+        ep = Path(settings.data_dir) / dname / "entities.jsonl"
+        if not ep.is_file():
+            continue
+        try:
+            with ep.open(encoding="utf-8") as fh:
+                for line in fh:
+                    if not line.strip():
+                        continue
+                    obj = json.loads(line)
+                    lbl = str(obj.get("sub_label") or obj.get("label") or "")
+                    if lbl != "SauBenh" and not str(obj.get("entity_key") or "").startswith("saubenh:"):
+                        continue
+                    for nm in [str(obj.get("ten") or ""), *(obj.get("aliases") or []), *(obj.get("cach_goi") or [])]:
+                        nmn = norm_vi_key(str(nm or ""))
+                        if len(nmn) >= 4 and nmn not in _GENERIC_PEST_FOCUS_TERMS:
+                            surfaces.add(nmn)
+                            bare = re.sub(r"^(?:bệnh|nấm)\s+", "", nmn).strip()
+                            if len(bare) >= 4 and bare not in _GENERIC_PEST_FOCUS_TERMS:
+                                surfaces.add(bare)
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
+        if surfaces:
+            break
+    return tuple(sorted(surfaces, key=lambda s: (-len(s), s)))
 
 
 def _extract_pest_focus(query: str, entities: list[dict[str, Any]]) -> set[str]:
-    """Trích xuất tên sâu bệnh trọng tâm từ câu hỏi và thực thể :SauBenh đã khớp."""
+    """Trích xuất tên sâu bệnh trọng tâm trực tiếp từ cụm ngữ pháp câu hỏi, thực thể :SauBenh đã khớp và từ điển KG động."""
     qn = norm_vi_key(query or "")
     focus: set[str] = {
         p for p in _extract_query_pest_phrases(query)
         if len(p) >= 2 and p not in _GENERIC_PEST_FOCUS_TERMS
     }
     if any(k in qn for k in ("bệnh", "sâu", "rầy", "phòng trừ", "thuốc", "phun")):
-        for term in _CANON_BARE_DISEASE_TERMS:
-            if re.search(rf"(?<!\w){re.escape(term)}(?!\w)", qn):
+        for term in _load_kg_pest_surfaces():
+            if len(term.split()) >= 2 and re.search(rf"(?<!\w){re.escape(term)}(?!\w)", qn):
                 focus.add(term)
     for e in entities:
         lbl = str(e.get("label") or "")
@@ -2071,7 +2099,7 @@ def _build_variety_recommendation_answer(
             entry["matched_families"].add("thoi_gian_sinh_truong")
             entry["duration_vals"].append((trait, val))
         elif tf == "chong_chiu_moi_truong":
-            if _NEGATIVE_RESIST_VAL_RE.search(vn_val):
+            if _is_negative_resistance_val(vn_val):
                 continue
             ab_hits = {kw for kw in asked_abiotic_kws if kw in combo_tn_val}
             if asked_abiotic_kws and not ab_hits:
@@ -2080,9 +2108,9 @@ def _build_variety_recommendation_answer(
             entry["abiotic_kws_hit"] |= ab_hits
             entry["abiotic_vals"].append((len(ab_hits), trait, val))
         elif tf == "khang_sau_benh":
-            if _NEGATIVE_RESIST_VAL_RE.search(vn_val):
+            if _is_negative_resistance_val(vn_val):
                 continue
-            if asked_pests and _PURE_ABIOTIC_VAL_RE.search(combo_tn_val) and not any(p in combo_tn_val for p in asked_pests):
+            if asked_pests and _is_pure_abiotic_val(combo_tn_val) and not any(p in combo_tn_val for p in asked_pests):
                 continue
             p_hits = {p for p in asked_pests if p in combo_tn_val}
             entry["matched_families"].add("khang_sau_benh")

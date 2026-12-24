@@ -11,6 +11,10 @@ from typing import Any
 
 from wikicrop_kg.config import settings
 from wikicrop_kg.core.json_utils import strip_json_fences
+from wikicrop_kg.graph.semantic_router import (
+    classify_query_intents_semantic,
+    match_clauses_to_query_semantic,
+)
 from wikicrop_kg.local_ai.fidelity_verifier import verify_rewrite_fidelity
 from wikicrop_kg.local_ai.gguf_runner import LocalSLMBackend, strip_thinking_tags
 from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
@@ -60,65 +64,25 @@ _BANNED_WARN_RE = re.compile(
     re.IGNORECASE,
 )
 _QUERY_CODE_ANCHOR_RE = re.compile(r"\b(?:[A-Za-zĐđ]+\d+[A-Za-z0-9.-]*|\d+[A-Za-zĐđ]+)\b")
-_BROAD_KEEP_RE = re.compile(r"\b(?:tổng\s+hợp|toàn\s+bộ|toàn\s+diện|so\s+sánh|liệt\s+kê|tất\s+cả)\b", re.IGNORECASE)
-_TAXONOMY_QUERY_RE = re.compile(r"\b(?:họ|bộ|chi|loài|danh\s+pháp|phân\s+loại)\b", re.IGNORECASE)
-_TAXONOMY_FACT_RE = re.compile(r"\b(?:thuộc\s+phân\s+loại|bao\s+gồm|THUOC_PHAN_LOAI|BAO_GOM|danh\s+pháp)\b", re.IGNORECASE)
 _URL_HEADER_LINE_RE = re.compile(r"^\s*#.*https?://|^\s*https?://\S+\s*$", re.IGNORECASE)
-_OBVIOUS_NOISE_RE = re.compile(
-    r"tưới\s+ngập\s+nông|số\s+vụ\s+(?:lúa\s+)?trong\s+năm|thuần\s+hóa.{0,60}tiền\s+phong\s+kiến",
-    re.IGNORECASE,
-)
-_QUERY_ALLOWS_NOISE_RE = re.compile(r"\b(?:tưới|số\s+vụ|thuần\s+hóa)\b", re.IGNORECASE)
-_FACET_RULES: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
-    (
-        re.compile(
-            r"\b(?:thuốc|hoạt\s+chất|phòng\s+trừ|biện\s+pháp|sâu\s+bệnh|dịch\s+hại|kháng|chịu|nhiễm|môi\s+trường)\b",
-            re.IGNORECASE,
-        ),
-        re.compile(
-            r"\b(?:thuốc|hoạt\s+chất|phun|phòng\s+trừ|kháng|chịu\s+(?:hạn|mặn|phèn|lạnh|rét|úp|úng|bệnh|sâu)|nhiễm|bệnh|sâu)\b"
-            r"|\b\d+(?:[.,]\d+)?\s*(?:EC|SC|WP|WG|SL|SG|WDG|SP|OD|EW)\b",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        re.compile(
-            r"\b(?:nguồn\s+gốc|xuất\s+xứ|xuất\s+phát|chọn\s+tạo|đơn\s+vị|tổ\s+chức|dòng\s+lai|mốc\s+năm|năm)\b",
-            re.IGNORECASE,
-        ),
-        re.compile(
-            r"\b(?:chọn\s+tạo|chọn\s+lọc|xuất\s+xứ|nguồn\s+gốc|nhập\s+nội|tổ\s+hợp\s+lai|viện|trung\s+tâm|đại\s+học|"
-            r"thái\s+lan|nhật\s+bản|ấn\s+độ|việt\s+nam)\b|\b(?:19|20)\d{2}\b",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        re.compile(
-            r"\b(?:thời\s+vụ|vụ|gieo\s+trồng|chuẩn\s+bị\s+đất|làm\s+đất|mật\s+độ|khoảng\s+cách|bón\s+phân|quy\s+trình|canh\s+tác)\b",
-            re.IGNORECASE,
-        ),
-        re.compile(
-            r"\b(?:vụ\s+(?:đông|xuân|hè|thu|mùa|chính)|đông\s+xuân|hè\s+thu|thu\s+đông|cày\s+sâu|lên\s+luống|luống|"
-            r"mật\s+độ|khoảng\s+cách|gieo|bón\s+lót|bón\s+thúc|chuẩn\s+bị\s+đất)\b",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        re.compile(
-            r"\b(?:thời\s+gian\s+sinh\s+trưởng|hàm\s+lượng|nhiệt\s+độ|chiều\s+cao|năng\s+suất|chỉ\s+tiêu|thông\s+số|định\s+mức|độ\s+ph|mặn)\b",
-            re.IGNORECASE,
-        ),
-        re.compile(
-            r"\b\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?\s*(?:ngày|tháng|cm|mm|m\b|%|‰|°\s*c|tấn/ha|tạ/ha|kg/ha|cây/m2|cây/ha|g\b|kg\b)",
-            re.IGNORECASE,
-        ),
-    ),
-)
 
 # Chuyển trước các nhãn cạnh IN HOA sang cụm tiếng Việt tự nhiên trước khi đưa qua SLM & hậu kiểm
 _REL_LABELS_VI: dict[str, str] = {
     str(k): str(v) for k, v in (load_vi_normalization_lexicon().get("relation_labels_vi") or {}).items()
 }
+_TAXONOMY_REL_MARKERS: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        x.lower()
+        for x in (
+            "THUOC_PHAN_LOAI",
+            "BAO_GOM",
+            "danh pháp",
+            _REL_LABELS_VI.get("THUOC_PHAN_LOAI", ""),
+            _REL_LABELS_VI.get("BAO_GOM", ""),
+        )
+        if x
+    )
+)
 _UPPER_REL_RE = re.compile(r"\b(" + "|".join(_REL_LABELS_VI) + r")\b") if _REL_LABELS_VI else re.compile(r"(?!)")
 
 
@@ -339,7 +303,8 @@ class LockedFactRewriter:
         kept_set = {fid for fid in parsed_ids if fid not in url_ids}
 
         # Chốt 1 (Broad-query guard): câu hỏi tổng hợp/so sánh mà cắt quá mạnh -> giữ toàn bộ non-URL
-        if _BROAD_KEEP_RE.search(q) and len(kept_set) < max(2, len(non_url_ids) // 2):
+        q_intents = classify_query_intents_semantic(q)
+        if ({"broad_overview", "large_budget", "comparison", "variety_list"} & q_intents) and len(kept_set) < max(2, len(non_url_ids) // 2):
             kept_head = [id_map[fid] for fid in non_url_ids]
             tail_ids = [f"F{idx}" for idx in range(len(head) + 1, len(clauses) + 1)]
             return [*kept_head, *tail], [*non_url_ids, *tail_ids], len(url_ids), lat_ms, "guard_broad_keep_all"
@@ -354,23 +319,18 @@ class LockedFactRewriter:
                     kept_set.add(fid)
 
         # Chốt 3 (Taxonomy-chain rescue): cứu mắt xích phân loại thực vật học khi câu hỏi hỏi phân loại
-        if _TAXONOMY_QUERY_RE.search(q):
+        if "taxonomy_query" in q_intents:
             for fid in non_url_ids:
-                if fid not in kept_set and _TAXONOMY_FACT_RE.search(id_map[fid]):
+                if fid not in kept_set and any(mk in id_map[fid].lower() for mk in _TAXONOMY_REL_MARKERS):
                     kept_set.add(fid)
 
-        # Chốt 4 (Query-facet rescue): cứu mảnh khớp khía cạnh câu hỏi (thuốc/bệnh, nguồn gốc/năm, vụ/đất, số liệu)
-        allow_noise = bool(_QUERY_ALLOWS_NOISE_RE.search(q))
-        active_clause_pats = [c_pat for q_pat, c_pat in _FACET_RULES if q_pat.search(q)]
-        if active_clause_pats:
-            for fid in non_url_ids:
-                if fid in kept_set:
-                    continue
-                cl_txt = id_map[fid]
-                if not allow_noise and _OBVIOUS_NOISE_RE.search(cl_txt):
-                    continue
-                if any(c_pat.search(cl_txt) for c_pat in active_clause_pats):
-                    kept_set.add(fid)
+        # Chốt 4 (Semantic facet rescue): cứu mảnh đồng trục ngữ nghĩa với câu hỏi thay thế hoàn toàn _FACET_RULES
+        non_url_clauses = [id_map[fid] for fid in non_url_ids]
+        sem_hit_idxs = match_clauses_to_query_semantic(q, non_url_clauses)
+        for idx in sem_hit_idxs:
+            fid = non_url_ids[idx]
+            if fid not in kept_set:
+                kept_set.add(fid)
 
         kept_head_ids = [fid for fid in non_url_ids if fid in kept_set]
         if not kept_head_ids:

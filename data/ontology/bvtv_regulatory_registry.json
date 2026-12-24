@@ -933,5 +933,134 @@
     "disease_single_ascii": "(?<!\\w)(?:benh|nam|thoi|loet|kham|virus|serch|sereh)(?!\\w)",
     "weed_accented": "(?<!\\w)(?:cỏ\\s*dại|lúa\\s*cỏ|cỏ\\s*(?:2|hai)\\s*lá\\s*mầm|cỏ)(?!\\w)",
     "weed_ascii": "(?<!\\w)(?:co\\s*dai|lua\\s*co|co\\s*(?:2|hai)\\s*la\\s*mam|co(?!\\s+(?:re|hoi|hai|cay)\\b))(?!\\w)"
-  }
+  },
+  "household_non_ag_chemicals": [
+    "javel",
+    "giaven",
+    "gia-ven",
+    "nước tẩy",
+    "thuốc tẩy",
+    "nước rửa chén",
+    "dầu rửa bát",
+    "bột giặt",
+    "xà phòng giặt",
+    "xăng",
+    "dầu hỏa",
+    "axit sunfuric"
+  ],
+  "banned_brand_active_mappings": [
+    {
+      "pattern": "\\bviben[\\s\\-–—]*c(?:50hp)?\\b",
+      "actives": [
+        "Benomyl",
+        "Copper oxychloride"
+      ],
+      "label": "Viben C"
+    },
+    {
+      "pattern": "\\bgramaxone\\b",
+      "actives": [
+        "Paraquat"
+      ],
+      "label": "Gramaxone"
+    },
+    {
+      "pattern": "\\bo[\\s\\-]*fatox\\b|\\bowfatox\\b",
+      "actives": [
+        "Trichlorfon"
+      ],
+      "label": "Ofatox"
+    },
+    {
+      "pattern": "\\bdiptere(?:\\s*80\\s*wp)?\\b",
+      "actives": [
+        "Trichlorfon"
+      ],
+      "label": "Diptere"
+    },
+    {
+      "pattern": "\\bsugadan(?:\\s*30\\s*g)?\\b",
+      "actives": [
+        "Carbofuran"
+      ],
+      "label": "Sugadan"
+    },
+    {
+      "pattern": "\\bsurpacide(?:\\s*40\\s*nd)?\\b",
+      "actives": [
+        "Methidathion"
+      ],
+      "label": "Surpacide"
+    },
+    {
+      "pattern": "\\bcarbedazin\\b|\\bcarbendazim(?:\\s*75\\s*btn)?\\b",
+      "actives": [
+        "Carbendazim"
+      ],
+      "label": "Carbendazim"
+    },
+    {
+      "pattern": "\\bbenomyl(?:\\s*95\\s*%)?\\b",
+      "actives": [
+        "Benomyl"
+      ],
+      "label": "Benomyl"
+    },
+    {
+      "pattern": "\\btop[sx]in[\\s\\-]*m\\b",
+      "actives": [
+        "Thiophanate-methyl"
+      ],
+      "label": "Topsin M"
+    },
+    {
+      "pattern": "\\bbian\\s*(?:40|50)\\s*ec\\b",
+      "actives": [
+        "Dimethoate"
+      ],
+      "label": "BiAn"
+    },
+    {
+      "pattern": "\\bdimenat(?:\\s*40\\s*ec)?\\b",
+      "actives": [
+        "Dimethoate"
+      ],
+      "label": "Dimenat"
+    },
+    {
+      "pattern": "\\bmarshal(?:\\s*200\\s*sc)?\\b",
+      "actives": [
+        "Carbosulfan"
+      ],
+      "label": "Marshal"
+    },
+    {
+      "pattern": "\\bdaconil\\b",
+      "actives": [
+        "Chlorothalonil"
+      ],
+      "label": "Daconil"
+    },
+    {
+      "pattern": "\\bpedan(?:\\s*50\\s*ec)?\\b",
+      "actives": [
+        "Cartap"
+      ],
+      "label": "Pedan"
+    },
+    {
+      "pattern": "\\bbadan(?:\\s*4\\s*h)?\\b",
+      "actives": [
+        "Cartap"
+      ],
+      "label": "Badan"
+    },
+    {
+      "pattern": "\\b(?:vi)?bam\\s*5\\s*h\\b",
+      "actives": [
+        "Carbofuran"
+      ],
+      "label": "Vibam 5H"
+    }
+  ]
 }
