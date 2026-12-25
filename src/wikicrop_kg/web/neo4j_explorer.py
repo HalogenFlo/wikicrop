@@ -2371,6 +2371,78 @@ class Neo4jExplorer:
             kept.append({k: v for k, v in item.items() if k != "_span"})
             if len(kept) >= limit:
                 break
+
+        # Token-set fallback for inverted Vietnamese :TrieuChung phrases (e.g. "chùn đọt" -> "đọt chùn lại")
+        has_exact_sym = any(str(x.get("label") or "") == "TrieuChung" for x in kept)
+        sym_ctx = any(
+            k in qn
+            for k in ("triệu chứng", "trieu chung", "bệnh gì", "benh gi", "dấu hiệu", "dau hieu", "biểu hiện", "bieu hien")
+        )
+        if not has_exact_sym and "TrieuChung" in allowed and sym_ctx and len(kept) < limit:
+            sym_stops = uni_stops_inv | {
+                "triệu", "chứng", "bệnh", "dấu", "hiệu", "biểu", "hiện", "của", "làm", "gây", "bị", "là", "gì",
+            }
+            q_sym_toks = list(
+                dict.fromkeys(
+                    w for w in raw_words
+                    if len(w) >= 2 and w not in sym_stops and "-" not in w
+                )
+            )
+            if len(q_sym_toks) >= 2:
+                try:
+                    with self.driver.session(database=self.database) as sess:
+                        s_rows = sess.run(
+                            """
+                            MATCH (n:TrieuChung)
+                            WHERE count { (n)--() } >= 1
+                              AND size([t IN $q_tokens WHERE toLower(coalesce(n.ten, '')) CONTAINS t]) >= 2
+                            RETURN coalesce(n.concept_key, n.key, n.entity_key) AS entity_key,
+                                   coalesce(n.ten, '') AS ten,
+                                   coalesce(n.cach_goi, []) + coalesce(n.aliases, []) AS cach_goi,
+                                   count { (n)--() } AS deg
+                            LIMIT 30
+                            """,
+                            q_tokens=q_sym_toks[:8],
+                        ).data()
+                except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                    s_rows = []
+                q_sym_set = set(q_sym_toks)
+                scored_syms: list[tuple[int, float, int, dict[str, Any]]] = []
+                for sr in s_rows:
+                    sek = str(sr.get("entity_key") or "").strip()
+                    sten = str(sr.get("ten") or "").strip()
+                    if not sek or not sten:
+                        continue
+                    sn_toks = [
+                        w for w in re.findall(r"[^\W_]+", norm_vi_key(sten), re.UNICODE)
+                        if len(w) >= 2
+                    ]
+                    if not sn_toks:
+                        continue
+                    hit_n = len(q_sym_set & set(sn_toks))
+                    overlap_ratio = hit_n / max(1, len(sn_toks))
+                    if hit_n >= 2 and overlap_ratio >= 0.5:
+                        scored_syms.append((
+                            hit_n,
+                            overlap_ratio,
+                            -len(sten),
+                            {
+                                "entity_key": sek,
+                                "label": "TrieuChung",
+                                "ten": sten,
+                                "cach_goi": list(dict.fromkeys(str(a).strip() for a in (sr.get("cach_goi") or []) if str(a or "").strip())),
+                                "degree": int(sr.get("deg") or 0),
+                            },
+                        ))
+                scored_syms.sort(key=lambda t: (-t[0], -t[1], -t[2]))
+                seen_sym_ek = {str(x.get("entity_key") or "") for x in kept}
+                for _hn, _ov, _nl, s_item in scored_syms:
+                    if s_item["entity_key"] in seen_sym_ek:
+                        continue
+                    seen_sym_ek.add(s_item["entity_key"])
+                    kept.append(s_item)
+                    if len(kept) >= limit:
+                        break
         return kept
 
     def get_concept_linked_entities(

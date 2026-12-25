@@ -3600,3 +3600,198 @@ def test_single_crop_variety_comparison_uses_overview_and_masks_homonyms() -> No
     assert all(r["rel_type"] == "BAO_GOM" for r in data["relationships"])
     assert len(data["key_specs"]) == 2
     assert [c["source_id"] for c in data["citations"]] == ["u:vn01:0001", "u:vn35:0001"]
+
+
+def test_unaccented_ood_gate_defers_for_agronomy_and_blocks_price() -> None:
+    """Unaccented agronomy restores accents before OOD check; unaccented price query is still rejected at Cổng 2."""
+    from wikicrop_kg.local_ai.planner import LocalQueryPlanner
+    from wikicrop_kg.web.app import create_app
+
+    class _MinExp:
+        def health_and_stats(self) -> dict[str, Any]:
+            return {"status": "ok", "neo4j_connected": True}
+
+        def find_query_entities(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
+            if "Bông" in query or "bông" in query:
+                return [{"entity_key": "caytrong:bong", "label": "CayTrong", "ten": "Bông", "cach_goi": []}]
+            return []
+
+        def find_focus_entities_in_query(self, query: str) -> list[dict[str, Any]]:
+            return self.find_query_entities(query)
+
+        def get_crop_varieties_overview(self, crop_key: str) -> dict[str, Any]:
+            return {
+                "crop_key": "caytrong:bong",
+                "crop_name": "Bông",
+                "total_varieties": 1,
+                "varieties_with_data": 1,
+                "subgroups": [],
+                "all_sample_names": ["Bông vải VN15"],
+                "varieties": [{"variety_key": "giongcay:bong_vai_vn15", "variety_name": "Bông vải VN15", "yield_val": "30-35 tạ/ha", "duration": "", "evidence": []}],
+            }
+
+        def get_entity_taxonomy(self, entity_keys: list[str]) -> list[dict[str, Any]]:
+            return []
+
+        def get_crop_material_usage(self, entity_keys: list[str], **_: Any) -> list[dict[str, Any]]:
+            return []
+
+        def find_inverse_concept_entities(self, query: str, limit: int = 4) -> list[dict[str, Any]]:
+            return []
+
+        def enrich_source_excerpts(self, **_: Any) -> list[dict[str, Any]]:
+            return []
+
+    eng = _FakeEngine(
+        response={
+            "mode_used": "local",
+            "answer": "Bông vải VN15 đạt năng suất 30-35 tạ/ha.",
+            "citations": [],
+            "refused": False,
+            "context": {
+                "entities": [{"entity_key": "caytrong:bong", "label": "CayTrong", "ten": "Bông", "cach_goi": []}],
+                "facts": [],
+                "relationships": [],
+                "text_units": [],
+                "communities": [],
+            },
+        }
+    )
+    app = create_app(engine=eng, explorer=_MinExp(), local_ai_backend=_OfflineSLMBackend())
+    app.state.local_planner = LocalQueryPlanner(None, entity_accent_map={"cay bong": "cây bông"})
+    client = TestClient(app)
+
+    r_ok = client.post("/api/ask", json={"query": "so sanh cac giong cay bong", "use_local_ai": False})
+    assert r_ok.status_code == 200
+    assert r_ok.json()["status"] == "answered"
+
+    r_ood = client.post("/api/ask", json={"query": "gia lua hom nay bao nhieu", "use_local_ai": False})
+    assert r_ood.status_code == 200
+    assert r_ood.json()["status"] == "out_of_domain"
+    assert r_ood.json()["refused"] is True
+
+
+def test_missing_crop_global_fallback_fails_closed() -> None:
+    """Missing crop (e.g. cà phê) falling back to global must return not_found instead of dumping 500 random edges."""
+    from wikicrop_kg.web.app import create_app
+
+    class _EmptyExp:
+        def health_and_stats(self) -> dict[str, Any]:
+            return {"status": "ok", "neo4j_connected": True}
+
+        def find_query_entities(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
+            return []
+
+        def find_inverse_concept_entities(self, query: str, limit: int = 4) -> list[dict[str, Any]]:
+            return []
+
+        def get_entity_taxonomy(self, entity_keys: list[str]) -> list[dict[str, Any]]:
+            return []
+
+        def get_crop_material_usage(self, entity_keys: list[str], **_: Any) -> list[dict[str, Any]]:
+            return []
+
+        def enrich_source_excerpts(self, **_: Any) -> list[dict[str, Any]]:
+            return [{"unit_id": "u:rand:1", "page_title": "Khoai mỡ", "quotes": ["Khoai mỡ..."], "full_text": "Khoai mỡ là cây có củ."}]
+
+        def get_global_source_excerpts(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+            return []
+
+    eng = _FakeEngine(
+        response={
+            "mode_used": "global",
+            "answer": "Cây trồng nổi bật: Khoai mỡ.",
+            "citations": [],
+            "refused": False,
+            "context": {
+                "entities": [{"entity_key": "crop:khoai_mo", "label": "CayTrong", "ten": "Khoai mỡ", "cach_goi": []}],
+                "facts": [],
+                "relationships": [
+                    {"src_key": "crop:khoai_mo", "src_name": "Khoai mỡ", "src_labels": ["CayTrong"], "rel_type": "THUOC_NHOM", "dst_key": "nhom:cu", "dst_name": "Cây lấy củ", "dst_labels": ["NhomCay"]}
+                ],
+                "text_units": [],
+                "communities": [],
+            },
+        }
+    )
+    app = create_app(engine=eng, explorer=_EmptyExp(), local_ai_backend=_OfflineSLMBackend())
+    resp = TestClient(app).post("/api/ask", json={"query": "có những giống cà phê nào", "use_local_ai": False})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "not_found"
+    assert data["refused"] is True
+    assert data["relationships"] == []
+    assert data["source_excerpts"] == []
+
+
+def test_universal_citation_alignment_filters_dangling_ids() -> None:
+    """Only citations whose source_id exists in displayed source_excerpts may be returned."""
+    from wikicrop_kg.web.app import create_app
+
+    class _CiteExp:
+        def health_and_stats(self) -> dict[str, Any]:
+            return {"status": "ok", "neo4j_connected": True}
+
+        def find_query_entities(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
+            return [{"entity_key": "caytrong:cam", "label": "CayTrong", "ten": "Cam", "cach_goi": []}]
+
+        def get_entity_taxonomy(self, entity_keys: list[str]) -> list[dict[str, Any]]:
+            return []
+
+        def get_crop_material_usage(self, entity_keys: list[str], **_: Any) -> list[dict[str, Any]]:
+            return []
+
+        def find_inverse_concept_entities(self, query: str, limit: int = 4) -> list[dict[str, Any]]:
+            return []
+
+        def enrich_source_excerpts(self, **_: Any) -> list[dict[str, Any]]:
+            return [
+                {"unit_id": "u:cam:1", "page_title": "Cam", "quotes": ["Cam bị bệnh ghẻ."], "full_text": "Cây cam thường bị bệnh ghẻ và bệnh loét."}
+            ]
+
+        def get_facts_for_entities(self, entity_keys: list[str], *, limit: int = 40) -> list[dict[str, Any]]:
+            return []
+
+    eng = _FakeEngine(
+        response={
+            "mode_used": "local",
+            "answer": "Cam bị bệnh ghẻ.",
+            "citations": [
+                {"source_id": "u:cam:1", "page_title": "Cam", "quote": "Cam bị bệnh ghẻ."},
+                {"source_id": "u:filtered:2", "page_title": "Lúa", "quote": "Lúa đạo ôn."},
+                {"source_id": "u:filtered:3", "page_title": "Ngô", "quote": "Ngô sâu keo."},
+            ],
+            "refused": False,
+            "context": {
+                "entities": [{"entity_key": "caytrong:cam", "label": "CayTrong", "ten": "Cam", "cach_goi": []}],
+                "facts": [{"fact_id": "f:cam:1", "fact_type": "QuanSatTinhTrang", "subject_key": "caytrong:cam", "subject_name": "Cam", "trait_name": "Đặc điểm", "raw_value": "cây ăn quả có múi"}],
+                "relationships": [],
+                "text_units": [],
+                "communities": [],
+            },
+        }
+    )
+    app = create_app(engine=eng, explorer=_CiteExp(), local_ai_backend=_OfflineSLMBackend())
+    resp = TestClient(app).post("/api/ask", json={"query": "cây cam bị sâu bệnh gì", "use_local_ai": False})
+    assert resp.status_code == 200
+    data = resp.json()
+    ex_uids = {ex["unit_id"] for ex in data["source_excerpts"]}
+    assert ex_uids == {"u:cam:1"}
+    assert [c["source_id"] for c in data["citations"]] == ["u:cam:1"]
+
+
+def test_symptom_tokenset_fallback_matches_inverted_phrase() -> None:
+    """'chùn đọt là triệu chứng bệnh gì' matches :TrieuChung 'đọt chùn lại' via token-set overlap."""
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    def _runner(cypher: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        if "n:TrieuChung" in cypher and "$q_tokens" in cypher:
+            return [
+                {"entity_key": "trieuchung:dot_chun_lai", "ten": "đọt chùn lại", "cach_goi": [], "deg": 3},
+                {"entity_key": "trieuchung:unrelated", "ten": "lá xoăn vàng úa mép", "cach_goi": [], "deg": 2},
+            ]
+        return []
+
+    exp = Neo4jExplorer(_FakeDriver(_runner), "99ccf254")
+    hits = exp.find_inverse_concept_entities("chùn đọt là triệu chứng bệnh gì", limit=4)
+    assert any(h["entity_key"] == "trieuchung:dot_chun_lai" and h["label"] == "TrieuChung" for h in hits)

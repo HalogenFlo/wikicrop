@@ -1228,9 +1228,20 @@ def create_app(
 
         # Nhận diện thực thể KG trước OOD Gate để áp dụng Entity-Aware Typed-Slot De-lexicalization
         mentioned_raw = _call_with_neo4j_retry(lambda: exp.find_query_entities(req.query, limit=10))
+        _has_vi_diacritics = bool(
+            re.search(
+                r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
+                (req.query or "").lower(),
+            )
+        )
+        _will_run_planner = req.mode == "auto" and req.top_k == 0
 
-        # Cổng 1: kiểm tra ngoài phạm vi trên câu gốc (đã de-lexicalize theo thực thể KG nếu có)
-        oos_reason = _check_out_of_scope_query(req.query, entities=mentioned_raw)
+        # Cổng 1: kiểm tra ngoài phạm vi trên câu gốc (với câu không dấu ở auto mode, đợi planner khôi phục dấu rồi kiểm tra ở Cổng 2)
+        oos_reason = (
+            _check_out_of_scope_query(req.query, entities=mentioned_raw)
+            if (_has_vi_diacritics or not _will_run_planner)
+            else None
+        )
         if oos_reason:
             fallback_k, _ = _resolve_retrieval_budget(req.query, req.mode, req.top_k)
             return {
@@ -1309,10 +1320,10 @@ def create_app(
                 ][:12]
             else:
                 mentioned_entities = mentioned_raw
-            # Cổng 2: kiểm tra ngoài phạm vi trên câu đã chuẩn hóa (F-49)
+            # Cổng 2: kiểm tra ngoài phạm vi trên câu đã chuẩn hóa (F-49) — luôn chạy cho câu không dấu
             oos_norm = (
                 _check_out_of_scope_query(effective_query, entities=mentioned_entities)
-                if effective_query != req.query
+                if (effective_query != req.query or not _has_vi_diacritics)
                 else None
             )
             if oos_norm:
@@ -4116,12 +4127,50 @@ def create_app(
             return lbl in _DOMAIN_SUBJECT_LABELS
 
         has_domain_entity = any(_is_non_placeholder_domain_ent(e) for e in entities)
+        _has_grounded_query_entity = bool(
+            focus_var_keys
+            or crop_only_keys
+            or focus_pest_keys
+            or focus_mat_keys
+            or focus_info.get("exact_groups")
+            or focus_info.get("exact_others")
+            or any(_is_non_placeholder_domain_ent(e) for e in mentioned_entities)
+        )
+        _is_explicit_corpus_overview = bool(
+            req.mode == "global"
+            or ga_ctx is not None
+            or crop_groups
+            or (ga_pre is not None and ga_pre.kind not in {"none", "thematic_community"})
+            or any(
+                k in qn
+                for k in (
+                    "wikicrop",
+                    "toàn kho",
+                    "toàn hệ thống",
+                    "trong hệ thống",
+                    "các nhóm cây",
+                    "nhóm cây trồng chính",
+                    "tổng quan",
+                    "tổng hợp",
+                )
+            )
+        )
         is_impossible_riddle = len(re.findall(r"\bkhông\s+cần\b", qn)) >= 2
         only_env_placeholder_ent = bool(
             entities
             and all(not _is_non_placeholder_domain_ent(e) for e in entities)
         )
-        if (
+        _missing_entity_global_dump = (
+            resolved_mode == "global"
+            and not _has_grounded_query_entity
+            and not _is_explicit_corpus_overview
+            and not _has_any_inv_result
+            and not crop_varieties_overview
+            and not query_banned
+            and not household_warn
+            and not graft_reject_msg
+        )
+        if _missing_entity_global_dump or (
             not has_domain_entity
             and resolved_mode != "global"
             and ga_ctx is None
@@ -4138,8 +4187,13 @@ def create_app(
             and (is_impossible_riddle or only_env_placeholder_ent)
         ):
             no_ent_msg = (
-                "Kho tri thức nông học WikiCrop không tìm thấy loài cây trồng, giống cây hoặc sâu bệnh cụ thể nào "
-                "khớp với câu hỏi này; vui lòng nêu rõ tên cây trồng hoặc chủ đề nông học cần tra cứu."
+                "Kho tri thức nông học WikiCrop hiện chưa có dữ liệu về loài cây trồng, giống cây hoặc sâu bệnh cụ thể "
+                "trong câu hỏi này; vui lòng kiểm tra lại tên gọi hoặc hỏi về các cây trồng có trong hệ thống."
+                if _missing_entity_global_dump
+                else (
+                    "Kho tri thức nông học WikiCrop không tìm thấy loài cây trồng, giống cây hoặc sâu bệnh cụ thể nào "
+                    "khớp với câu hỏi này; vui lòng nêu rõ tên cây trồng hoặc chủ đề nông học cần tra cứu."
+                )
             )
             return {
                 "query": req.query,
@@ -4384,12 +4438,19 @@ def create_app(
 
         raw_citations = list(res.get("citations") or [])
         excerpt_uid_set = {str(ex.get("unit_id") or "").strip() for ex in excerpts if ex.get("unit_id")}
-        raw_cite_uids = {
-            str(c.get("source_id") or c.get("unit_id") or c.get("chunk_id") or "").strip()
-            for c in raw_citations
+        kept_raw_cites = [
+            c for c in raw_citations
             if isinstance(c, dict)
-        }
-        if (inv_excerpts_used or overview_crop_keys or bool(cv_ev_proxies)) or (excerpts and raw_citations and not (raw_cite_uids & excerpt_uid_set)):
+            and str(c.get("source_id") or c.get("unit_id") or c.get("chunk_id") or "").strip() in excerpt_uid_set
+        ]
+        if (
+            inv_excerpts_used
+            or overview_crop_keys
+            or bool(cv_ev_proxies)
+            or rec_mode_active
+            or bool(mat_fact_proxies)
+            or (excerpts and not kept_raw_cites)
+        ):
             out_citations = [
                 {
                     "source_id": str(ex.get("unit_id") or ""),
@@ -4400,7 +4461,7 @@ def create_app(
                 if ex.get("unit_id")
             ]
         else:
-            out_citations = raw_citations
+            out_citations = kept_raw_cites
 
         return {
             "query": req.query,
