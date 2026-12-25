@@ -1266,7 +1266,7 @@ def _backfill_page_metadata_and_hierarchy(
         mb_ent = {
             "entity_key": "caytrong:man_bac",
             "sub_label": "CayTrong",
-            "label": "ThucTheCayTrong",
+            "label": "CayTrong",
             "ten": "Mận Bắc",
             "aliases": ["Mận (Prunus)", "Mận hậu", "Mận Hà Nội"],
             "cach_goi": ["Mận (Prunus)", "Mận hậu", "Mận Hà Nội"],
@@ -2538,6 +2538,42 @@ def build_v60_index(
     coverage_stats = annotate_entity_coverage_v7(entities, facts, relationships, pages_meta)
     hygiene_stats.update(coverage_stats)
     hygiene_stats["plant_names_title_cased"] = coverage_stats_pre["plant_names_title_cased"]
+
+    # Pre-write invariant pass: concrete entity labels & non-overloaded BAO_GOM edges
+    _plant_owner_labels = {"CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong"}
+    _concrete_lbl_map: dict[str, str] = {}
+    for _ent in entities:
+        _sub_lbl = str(_ent.get("sub_label") or "").strip()
+        if _sub_lbl and _sub_lbl not in {"ThucTheCayTrong", "KhaiNiemMien"}:
+            _ent["label"] = _sub_lbl
+        _ek = str(_ent.get("entity_key") or "")
+        _eff_lbl = str(_ent.get("sub_label") or _ent.get("label") or "").strip()
+        if _ek and _eff_lbl:
+            _concrete_lbl_map[_ek] = _eff_lbl
+    _dedup_rels: list[dict[str, Any]] = []
+    _seen_rel_triples: set[tuple[str, str, str]] = set()
+    for _rel in relationships:
+        _sk = str(_rel.get("src_key") or "")
+        _dk = str(_rel.get("dst_key") or "")
+        _sl = _concrete_lbl_map.get(_sk) or str(_rel.get("src_label") or "")
+        _dl = _concrete_lbl_map.get(_dk) or str(_rel.get("dst_label") or "")
+        _rt = str(_rel.get("rel_type") or "")
+        if _rt == "BAO_GOM" and _sl in _plant_owner_labels:
+            if _dl == "GiaiDoanSinhTruong":
+                _rt = "CO_GIAI_DOAN"
+            elif _dl == "BoPhanCay":
+                _rt = "CO_BO_PHAN"
+        _rel["rel_type"] = _rt
+        if _sl:
+            _rel["src_label"] = _sl
+        if _dl:
+            _rel["dst_label"] = _dl
+        _sig = (_sk, _rt, _dk)
+        if _sig in _seen_rel_triples:
+            continue
+        _seen_rel_triples.add(_sig)
+        _dedup_rels.append(_rel)
+    relationships = _dedup_rels
 
     communities = build_communities_v60(entities, relationships)
     shacl = validate_graph_shacl_v60(entities, facts, relationships, communities)

@@ -176,7 +176,9 @@ def _get_section_idf(section: str) -> tuple[dict[str, float], float]:
     sec = cfg.get(section) or {}
     df: Counter[str] = Counter()
     n_docs = 0
-    for val in sec.values():
+    for g_name, val in sec.items():
+        if str(g_name).startswith("_"):
+            continue
         protos = val.get("prototypes_vi") if isinstance(val, dict) else val
         if not isinstance(protos, list):
             continue
@@ -436,11 +438,145 @@ def _score_groups(
     return scores_sp, False
 
 
+_TYPED_SLOT_MAP: dict[str, str] = {
+    "CayTrong": "cây trồng này",
+    "GiongCay": "giống cây này",
+    "PhanNhomGiong": "giống cây này",
+    "SauBenh": "sâu bệnh này",
+    "HoatChatDuongChat": "hoạt chất này",
+    "SanPhamVatTu": "vật tư này",
+    "NhomCay": "nhóm cây trồng này",
+}
+_TAXON_SLOT_BY_RANK: dict[str, str] = {
+    "ho": "họ thực vật này",
+    "bo": "bộ thực vật này",
+    "chi": "chi thực vật này",
+    "loai": "loài thực vật này",
+    "gioi": "giới thực vật này",
+}
+_SKIP_DELEX_SURFACES = frozenset({
+    "cây", "giống", "bệnh", "sâu", "thuốc", "đất", "nước", "phân", "rầy", "nấm",
+    "cây trồng", "giống cây", "sâu bệnh", "bệnh hại", "sâu hại", "hoạt chất", "vật tư",
+    "phân bón", "nhóm cây", "nhóm cây trồng", "thực vật", "nông sản", "dịch hại",
+})
+_CLASSIFIER_PREFIX_FOR_SLOT: dict[str, tuple[str, ...]] = {
+    "cây trồng này": ("cây trồng ", "cây "),
+    "giống cây này": ("giống cây ", "giống "),
+    "sâu bệnh này": ("sâu bệnh ", "bệnh ", "sâu "),
+    "hoạt chất này": ("hoạt chất ", "thuốc "),
+    "vật tư này": ("vật tư ", "thuốc ", "phân bón ", "phân "),
+    "nhóm cây trồng này": ("nhóm cây trồng ", "nhóm cây ", "nhóm "),
+    "họ thực vật này": ("họ thực vật ", "họ "),
+    "bộ thực vật này": ("bộ thực vật ", "bộ "),
+    "chi thực vật này": ("chi thực vật ", "chi "),
+    "loài thực vật này": ("loài thực vật ", "loài "),
+}
+
+
+def delexicalize_query_with_entities(
+    query: str,
+    entities: list[dict[str, Any]] | None = None,
+) -> tuple[str, bool]:
+    """Replace resolved KG entity surfaces with natural-language Vietnamese typed slots.
+
+    Prevents entity-confounded embeddings on short queries (e.g. `các loại khoai lang` ->
+    `các loại cây trồng này`) using native XLM-R tokens (never `[CROP]` brackets or `X`).
+    Zero hardcoded crop lists: operates strictly on the passed KG `entities`.
+    """
+    raw = (query or "").strip()
+    if not raw or not entities:
+        return raw, False
+    canon = _canonicalize_for_router(raw)
+    if not canon:
+        return raw, False
+
+    candidates: list[tuple[str, str, bool]] = []
+    seen_surf: set[str] = set()
+    for ent in entities:
+        if not isinstance(ent, dict):
+            continue
+        lbl = str(ent.get("label") or ent.get("sub_label") or "").strip()
+        if lbl == "PhanLoaiSinhHoc":
+            rk = norm_vi_key(str(ent.get("rank") or ""))
+            slot = _TAXON_SLOT_BY_RANK.get(rk, "họ thực vật này")
+        else:
+            slot = _TYPED_SLOT_MAP.get(lbl, "")
+        if not slot:
+            continue
+        raw_surfs = [
+            str(ent.get("ten") or ent.get("ten_chinh") or "").strip(),
+            *(str(a or "").strip() for a in (ent.get("cach_goi") or [])),
+            *(str(a or "").strip() for a in (ent.get("aliases") or [])),
+        ]
+        for rs in raw_surfs:
+            sn = _canonicalize_for_router(rs)
+            if len(sn) < 2 or sn in _SKIP_DELEX_SURFACES or sn in seen_surf:
+                continue
+            is_chem_sym = bool(
+                lbl in {"HoatChatDuongChat", "SanPhamVatTu"}
+                and len(rs) <= 6
+                and " " not in rs
+                and re.fullmatch(r"[A-Za-z0-9]+", rs)
+                and sum(1 for ch in rs if ch.isupper()) >= 2
+            )
+            if is_chem_sym and not re.search(rf"(?<![A-Za-z0-9_]){re.escape(rs)}(?![A-Za-z0-9_])", raw):
+                continue
+            seen_surf.add(sn)
+            candidates.append((sn, slot, is_chem_sym))
+
+    if not candidates:
+        return raw, False
+
+    candidates.sort(key=lambda item: (-len(item[0]), item[0]))
+    spans: list[tuple[int, int, str]] = []
+    for sn, slot, _is_chem in candidates:
+        for m in re.finditer(rf"(?<!\w){re.escape(sn)}(?!\w)", canon):
+            st, en = m.start(), m.end()
+            # Absorb immediately preceding matching classifier word to avoid "cây cây trồng này"
+            prefix_txt = canon[:st]
+            for cl_pref in _CLASSIFIER_PREFIX_FOR_SLOT.get(slot, ()):
+                if prefix_txt.endswith(cl_pref):
+                    cand_st = st - len(cl_pref)
+                    if cand_st == 0 or not canon[cand_st - 1].isalnum():
+                        st = cand_st
+                        break
+            if any(not (en <= a_st or st >= a_en) for a_st, a_en, _ in spans):
+                continue
+            spans.append((st, en, slot))
+
+    if not spans:
+        return raw, False
+    spans.sort(key=lambda t: t[0])
+    parts: list[str] = []
+    cursor = 0
+    for st, en, slot in spans:
+        parts.append(canon[cursor:st])
+        parts.append(slot)
+        cursor = en
+    parts.append(canon[cursor:])
+    masked = re.sub(r"\s+", " ", "".join(parts)).strip()
+    return (masked, masked != canon)
+
+
+def _prepare_router_query(
+    query: str,
+    entities: list[dict[str, Any]] | None = None,
+    *,
+    embed_fn: EmbedFn | None = None,
+) -> tuple[str, bool]:
+    # De-lexicalized typed slots ("cây trồng này") are calibrated for dense SentencePiece E5-small;
+    # keep raw surface tokens in sparse TF-IDF fallback to avoid literal slot collisions.
+    if not entities or _resolve_embed_fn(embed_fn) is None:
+        return query, False
+    return delexicalize_query_with_entities(query, entities)
+
+
 def route_query_v7(
     query: str,
     *,
     embed_fn: EmbedFn | None = None,
     tie_breaker: TieBreakerProtocol | None = None,
+    entities: list[dict[str, Any]] | None = None,
 ) -> RouteDecision:
     """Route a user query using top-3 prototype mean cosine + temperature-calibrated entropy + TieBreaker.
 
@@ -451,7 +587,7 @@ def route_query_v7(
     - Strict tie-breaker domain: ONLY `{"A", "B", "BOTH", "U", "none"}`. Never emits `"OOD"` or `"out_of_domain"`.
     - Complementary intent pairs (e.g. `pest_damage` + `pesticide_treatment`) activate `BOTH`.
     """
-    raw_q = (query or "").strip()
+    raw_q, _ = _prepare_router_query((query or "").strip(), entities, embed_fn=embed_fn)
     if not raw_q:
         return RouteDecision(primary_intent="", secondary_intents=(), all_intents=(), tie_choice="none", used_dense=False)
 
@@ -461,7 +597,8 @@ def route_query_v7(
     temp_t = float(cal.get("temperature_T", 0.05))
     entropy_hi = float(cal.get("entropy_gray_hi", 0.82))
 
-    scores, used_dense = _score_groups(raw_q, "query_intents", embed_fn=embed_fn, top_k=top_k_proto)
+    raw_scores, used_dense = _score_groups(raw_q, "query_intents", embed_fn=embed_fn, top_k=top_k_proto)
+    scores = {k: v for k, v in raw_scores.items() if not k.startswith("_")}
     if not scores:
         return RouteDecision(primary_intent="", secondary_intents=(), all_intents=(), tie_choice="none", used_dense=used_dense)
 
@@ -516,9 +653,15 @@ def route_query_v7(
     )
 
 
-def classify_mode_semantic(query: str, *, embed_fn: EmbedFn | None = None) -> tuple[str, dict[str, float]]:
+def classify_mode_semantic(
+    query: str,
+    *,
+    embed_fn: EmbedFn | None = None,
+    entities: list[dict[str, Any]] | None = None,
+) -> tuple[str, dict[str, float]]:
     """Classify query mode (`local` | `global` | `hybrid`) semantically from ontology prototypes."""
-    scores, used_dense = _score_groups(query, "mode_prototypes", embed_fn=embed_fn)
+    eff_q, _ = _prepare_router_query(query, entities, embed_fn=embed_fn)
+    scores, used_dense = _score_groups(eff_q, "mode_prototypes", embed_fn=embed_fn)
     if not scores:
         return "hybrid", {}
     ordered = sorted(scores.items(), key=lambda x: -x[1])
@@ -535,41 +678,76 @@ def detect_query_aspects_semantic(
     query: str,
     *,
     embed_fn: EmbedFn | None = None,
+    entities: list[dict[str, Any]] | None = None,
 ) -> list[tuple[str, float]]:
-    """Return semantically matched relation-group aspects ordered by score with R2 anisotropy correction."""
+    """Return semantically matched relation-group aspects ordered by score with R2 + contrastive null-class."""
     cfg = load_router_config()
     cal = cfg.get("calibration") or {}
-    scores, used_dense = _score_groups(query, "relation_groups", embed_fn=embed_fn, top_k=2, use_r2=True)
+    eff_q, _ = _prepare_router_query(query, entities, embed_fn=embed_fn)
+    scores, used_dense = _score_groups(eff_q, "relation_groups", embed_fn=embed_fn, top_k=2, use_r2=True)
     if not scores:
         return []
-    ordered = sorted(scores.items(), key=lambda x: -x[1])
+    has_null = used_dense and ("_general_profile" in scores)
+    null_sc = float(scores.get("_general_profile", -1.0)) if has_null else -1.0
+    null_margin = float(
+        cal.get("aspect_null_margin_e5_r2", 0.05) if used_dense else cal.get("aspect_null_margin_tfidf", 0.03)
+    )
+    pos_scores = {g: float(sc) for g, sc in scores.items() if not g.startswith("_")}
+    if not pos_scores:
+        return []
+    ordered = sorted(pos_scores.items(), key=lambda x: -x[1])
     top_sc = ordered[0][1]
     min_top = float(cal.get("aspect_top_min_e5_r2", 0.28) if used_dense else cal.get("aspect_top_min_tfidf", 0.16))
     rel_margin = float(cal.get("aspect_rel_margin_e5_r2", 0.11) if used_dense else cal.get("aspect_rel_margin_tfidf", 0.08))
     if top_sc < min_top:
         return []
-    return [(g, sc) for g, sc in ordered if sc >= min_top and (top_sc - sc) <= rel_margin]
+    if has_null and (top_sc - null_sc) < null_margin:
+        return []
+    return [
+        (g, sc)
+        for g, sc in ordered
+        if sc >= min_top
+        and (top_sc - sc) <= rel_margin
+        and (not has_null or (sc - null_sc) >= null_margin)
+    ]
 
 
 def detect_recommendation_traits_semantic(
     query: str,
     *,
     embed_fn: EmbedFn | None = None,
+    entities: list[dict[str, Any]] | None = None,
 ) -> list[str]:
-    """Detect variety trait families (`pham_chat_cam_quan`, `nang_suat`, etc.) with R2 anisotropy correction."""
+    """Detect variety trait families with R2 anisotropy correction and contrastive null-class gate."""
     cfg = load_router_config()
     cal = cfg.get("calibration") or {}
-    scores, used_dense = _score_groups(query, "trait_groups", embed_fn=embed_fn, top_k=2, use_r2=True)
+    eff_q, _ = _prepare_router_query(query, entities, embed_fn=embed_fn)
+    scores, used_dense = _score_groups(eff_q, "trait_groups", embed_fn=embed_fn, top_k=2, use_r2=True)
     if not scores:
         return []
-    ordered = sorted(scores.items(), key=lambda x: -x[1])
+    has_null = used_dense and ("_neutral_no_trait" in scores)
+    null_sc = float(scores.get("_neutral_no_trait", -1.0)) if has_null else -1.0
+    null_margin = float(
+        cal.get("trait_null_margin_e5_r2", 0.08) if used_dense else cal.get("trait_null_margin_tfidf", 0.04)
+    )
+    pos_scores = {g: float(sc) for g, sc in scores.items() if not g.startswith("_")}
+    if not pos_scores:
+        return []
+    ordered = sorted(pos_scores.items(), key=lambda x: -x[1])
     top_sc = ordered[0][1]
     min_top = float(cal.get("trait_min_e5_r2", 0.18) if used_dense else cal.get("trait_min_tfidf", 0.14))
     min_sec = float(cal.get("trait_secondary_min_e5_r2", 0.13) if used_dense else cal.get("trait_min_tfidf", 0.14))
     rel_margin = float(cal.get("trait_rel_margin_e5_r2", 0.13) if used_dense else cal.get("trait_rel_margin_tfidf", 0.07))
     if top_sc < min_top:
         return []
-    return [g for g, sc in ordered if sc >= min_top or (sc >= min_sec and (top_sc - sc) <= rel_margin)]
+    if has_null and (top_sc - null_sc) < null_margin:
+        return []
+    return [
+        g
+        for g, sc in ordered
+        if (sc >= min_top or (sc >= min_sec and (top_sc - sc) <= rel_margin))
+        and (not has_null or (sc - null_sc) >= null_margin)
+    ]
 
 
 def select_relevant_rel_types_semantic(
@@ -581,6 +759,7 @@ def select_relevant_rel_types_semantic(
     has_mat_focus: bool = False,
     has_taxon_focus: bool = False,
     embed_fn: EmbedFn | None = None,
+    entities: list[dict[str, Any]] | None = None,
 ) -> set[str] | None:
     """Select query-relevant Neo4j relationship types using schema metadata + semantic aspect matching.
 
@@ -607,7 +786,7 @@ def select_relevant_rel_types_semantic(
     if has_taxon_focus:
         return set((rel_groups.get("taxonomy") or {}).get("rel_types") or [])
 
-    aspects = detect_query_aspects_semantic(query, embed_fn=embed_fn)
+    aspects = detect_query_aspects_semantic(query, embed_fn=embed_fn, entities=entities)
     if not aspects:
         return None
     allowed_set: set[str] = set()
@@ -620,14 +799,16 @@ def classify_out_of_scope_semantic(
     query: str,
     *,
     embed_fn: EmbedFn | None = None,
+    entities: list[dict[str, Any]] | None = None,
 ) -> str | None:
     """Classify whether a query falls outside WikiCrop agronomy (`market_price` | `realtime_weather` | `household_cooking` | None).
 
-    Pure prototype contrastive scoring (`ood_domains` vs `in_domain_agronomy`) using dense E5-small
-    (registered singleton or explicit `embed_fn`) or sparse n-gram prototype cosine when no embedder is loaded.
+    When resolved KG `entities` are supplied, scores the de-lexicalized natural-language typed-slot query
+    so crop names (e.g. `khoai lang`) never collide with cooking prototypes containing `khoai tây`.
     Zero `ood_metadata` substring whitelists.
     """
-    qn = norm_vi_key(query or "")
+    eff_q, _did_mask = _prepare_router_query(query, entities, embed_fn=embed_fn)
+    qn = norm_vi_key(eff_q or "")
     if not qn:
         return None
     cfg = load_router_config()
@@ -654,13 +835,15 @@ def classify_query_intents_semantic(
     query: str,
     *,
     embed_fn: EmbedFn | None = None,
+    entities: list[dict[str, Any]] | None = None,
 ) -> set[str]:
     """Return matched intent labels from `semantic_router_config.json` via R2-corrected prototype similarity.
 
     Zero `intent_markers` keyword whitelists. Uses dense E5-small with R2 Refined Renormalization
     when registered/passed, else sparse fallback.
     """
-    qn = norm_vi_key(query or "")
+    eff_q, _ = _prepare_router_query(query, entities, embed_fn=embed_fn)
+    qn = norm_vi_key(eff_q or "")
     if not qn:
         return set()
     cfg = load_router_config()
@@ -669,17 +852,35 @@ def classify_query_intents_semantic(
     scores, used_dense = _score_groups(qn, "query_intents", embed_fn=embed_fn, top_k=2, use_r2=True)
     if not scores:
         return set()
+    has_null = used_dense and ("_general_profile" in scores)
+    null_sc = float(scores.get("_general_profile", -1.0)) if has_null else -1.0
+    null_margin = float(
+        cal.get("intent_null_margin_e5_r2", 0.04) if used_dense else cal.get("intent_null_margin_tfidf", 0.02)
+    )
+    pos_scores = {k: float(v) for k, v in scores.items() if not k.startswith("_")}
+    if not pos_scores:
+        return set()
     if used_dense:
         base_min = float(cal.get("intent_min_e5_r2", 0.36))
         rel_margin = float(cal.get("intent_rel_margin_e5_r2", 0.15))
-        top1_sc = max(float(v) for v in scores.values())
+        top1_sc = max(pos_scores.values())
         if top1_sc < base_min:
             return set()
+        if has_null and (top1_sc - null_sc) < null_margin:
+            return set()
         eff_min = max(base_min, top1_sc - rel_margin)
-        matched = {intent_name for intent_name, sc in scores.items() if float(sc) >= eff_min}
+        matched = {
+            intent_name
+            for intent_name, sc in pos_scores.items()
+            if sc >= eff_min and (not has_null or (sc - null_sc) >= null_margin)
+        }
     else:
         min_sc = float(cal.get("intent_min_tfidf", 0.175))
-        matched = {intent_name for intent_name, sc in scores.items() if float(sc) >= min_sc}
+        matched = {
+            intent_name
+            for intent_name, sc in pos_scores.items()
+            if sc >= min_sc and (not has_null or (sc - null_sc) >= null_margin)
+        }
     # Pure ontology entailment: asking if banned/permitted is always a subtype of bvtv_legality
     if {"bvtv_ask_if_banned", "bvtv_ask_permitted"} & matched:
         matched.add("bvtv_legality")

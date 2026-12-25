@@ -404,9 +404,13 @@ def _is_asking_if_banned(qn: str) -> bool:
     return is_asking_if_banned_semantic(qn)
 
 
-def _check_out_of_scope_query(query: str) -> str | None:
+def _check_out_of_scope_query(
+    query: str,
+    *,
+    entities: list[dict[str, Any]] | None = None,
+) -> str | None:
     """Từ chối an toàn các câu hỏi ngoài miền qua Semantic Router (không dùng whitelist từ khóa)."""
-    ood_kind = classify_out_of_scope_semantic(query)
+    ood_kind = classify_out_of_scope_semantic(query, entities=entities)
     if ood_kind == "realtime_weather":
         return (
             "Kho tri thức nông học WikiCrop chỉ lưu trữ dữ liệu kỹ thuật canh tác, giống cây, "
@@ -612,7 +616,7 @@ def _resolve_query_focus_entities(
         or any(k in qn for k in ("thuốc", "hoạt chất", "phân bón", "vật tư", "phun", "đặc trị", "cấm", "diệt", "phòng trừ"))
     )
 
-    q_intents = classify_query_intents_semantic(qn)
+    q_intents = classify_query_intents_semantic(qn, entities=entities)
     is_comparison_q = "comparison" in q_intents
     is_relational_cross_q = "cross_crop_rel" in q_intents
     is_variety_list_q = "variety_list" in q_intents
@@ -757,6 +761,111 @@ def _synthesize_material_edges(
             if s_key and s_nm:
                 _add(s_key, s_nm, ["CayTrong"], "SU_DUNG_VAT_TU", mk, mn, ml)
     return out[:max_edges] if max_edges else out
+
+
+def _cap_open_profile_hub_edges(
+    edge_list: list[dict[str, Any]],
+    primary_entity_key: str,
+    *,
+    max_per_facet: int = 5,
+    max_total: int = 32,
+) -> list[dict[str, Any]]:
+    """Apply balanced per-facet degree capping for genuinely open-ended super-hub profiles."""
+    if len(edge_list) <= max_total:
+        return edge_list
+
+    _facet_map = {
+        "THUOC_PHAN_LOAI": "taxonomy",
+        "CO_XUAT_XU_TU": "origin",
+        "DUOC_CHON_TAO_BOI": "origin",
+        "CO_NGUON_GOC_TU": "origin",
+        "LUAN_CANH_VOI": "cropping_system",
+        "XEN_CANH_VOI": "cropping_system",
+        "LAM_GOC_GHEP_CHO": "cropping_system",
+        "HO_TRO_CHAN_GIO": "cropping_system",
+        "KE_NHIEM": "cropping_system",
+        "THAY_THE_CHO": "cropping_system",
+        "BAO_GOM": "varieties",
+        "KHANG": "pests",
+        "CHONG_CHIU": "pests",
+        "BI_HAI_BOI": "pests",
+        "NHIEM": "pests",
+        "CO_TRIEU_CHUNG": "pests",
+        "TRUYEN_BOI": "pests",
+        "GAY_HAI_TREN": "pests",
+        "THICH_HOP_VOI": "ecology",
+        "CHIU_DUOC": "ecology",
+        "NHAY_CAM_VOI": "ecology",
+        "THICH_NGHI_TAI": "region",
+        "CO_GIAI_DOAN": "cultivation",
+        "CO_BO_PHAN": "anatomy",
+        "DUNG_DE": "uses",
+        "CUNG_CAP_DUONG_CHAT": "nutrition",
+        "SU_DUNG_VAT_TU": "materials",
+        "DAC_TRI_CHO": "materials",
+        "CHUA_HOAT_CHAT": "materials",
+        "TRANH_VAT_TU": "materials",
+    }
+    _facet_caps = {
+        "taxonomy": 6,
+        "origin": 5,
+        "cropping_system": 5,
+        "varieties": 6,
+        "pests": 6,
+        "ecology": 5,
+        "region": 4,
+        "cultivation": 4,
+        "anatomy": 3,
+        "uses": 3,
+        "nutrition": 3,
+        "materials": 3,
+        "other": 3,
+    }
+    _facet_order = (
+        "taxonomy",
+        "origin",
+        "cropping_system",
+        "varieties",
+        "pests",
+        "ecology",
+        "region",
+        "cultivation",
+        "anatomy",
+        "uses",
+        "nutrition",
+        "materials",
+        "other",
+    )
+
+    def _edge_prio(r: dict[str, Any]) -> tuple[int, int, str]:
+        touches_p = 0 if (
+            primary_entity_key
+            and (str(r.get("src_key") or "") == primary_entity_key or str(r.get("dst_key") or "") == primary_entity_key)
+        ) else 1
+        dl = set(r.get("dst_labels") or [])
+        lbl_p = (
+            0 if (dl & {"PhanLoaiSinhHoc", "GiongCay", "PhanNhomGiong"})
+            else (1 if (dl & {"SauBenh", "DieuKienMoiTruong", "TacGiaDonVi"}) else 2)
+        )
+        return (touches_p, lbl_p, str(r.get("dst_name") or r.get("dst_key") or ""))
+
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for r in edge_list:
+        f_name = _facet_map.get(str(r.get("rel_type") or ""), "other")
+        buckets.setdefault(f_name, []).append(r)
+
+    capped: list[dict[str, Any]] = []
+    for f_name in _facet_order:
+        items = buckets.get(f_name)
+        if not items:
+            continue
+        items.sort(key=_edge_prio)
+        f_cap = min(_facet_caps.get(f_name, max_per_facet), max_per_facet if f_name not in {"taxonomy", "varieties", "pests"} else _facet_caps.get(f_name, 6))
+        for r in items[:f_cap]:
+            capped.append(r)
+            if len(capped) >= max_total:
+                return capped
+    return capped
 
 
 def _resolve_retrieval_budget(query: str, mode: str, requested_top_k: int) -> tuple[int, int]:
@@ -955,8 +1064,11 @@ def create_app(
         slm_rewriter: LockedFactRewriter = getattr(app.state, "local_rewriter", LockedFactRewriter(None))
         use_ai = bool(req.use_local_ai)
 
-        # Cổng 1: kiểm tra ngoài phạm vi trên câu gốc trước khi gọi AI local
-        oos_reason = _check_out_of_scope_query(req.query)
+        # Nhận diện thực thể KG trước OOD Gate để áp dụng Entity-Aware Typed-Slot De-lexicalization
+        mentioned_raw = _call_with_neo4j_retry(lambda: exp.find_query_entities(req.query, limit=10))
+
+        # Cổng 1: kiểm tra ngoài phạm vi trên câu gốc (đã de-lexicalize theo thực thể KG nếu có)
+        oos_reason = _check_out_of_scope_query(req.query, entities=mentioned_raw)
         if oos_reason:
             fallback_k, _ = _resolve_retrieval_budget(req.query, req.mode, req.top_k)
             return {
@@ -1000,8 +1112,22 @@ def create_app(
             pre_route = None
         if pre_route is not None:
             effective_query = pre_route.normalized_query or req.query
+            # Union thực thể giữa câu gốc & câu chuẩn hóa (F-53) trước Cổng 2
+            if effective_query != req.query:
+                mentioned_norm = _call_with_neo4j_retry(lambda: exp.find_query_entities(effective_query, limit=10))
+                seen_m = {str(e.get("entity_key") or "") for e in mentioned_raw if e.get("entity_key")}
+                mentioned_entities = [
+                    *mentioned_raw,
+                    *(e for e in mentioned_norm if str(e.get("entity_key") or "") not in seen_m),
+                ][:12]
+            else:
+                mentioned_entities = mentioned_raw
             # Cổng 2: kiểm tra ngoài phạm vi trên câu đã chuẩn hóa (F-49)
-            oos_norm = _check_out_of_scope_query(effective_query) if effective_query != req.query else None
+            oos_norm = (
+                _check_out_of_scope_query(effective_query, entities=mentioned_entities)
+                if effective_query != req.query
+                else None
+            )
             if oos_norm:
                 return {
                     "query": req.query,
@@ -1040,23 +1166,12 @@ def create_app(
             planner_fallback_reason = pre_route.fallback_reason if use_ai else "disabled_by_user"
         else:
             effective_query = req.query
+            mentioned_entities = mentioned_raw
             retrieval_top_k, max_excerpts = _resolve_retrieval_budget(req.query, req.mode, req.top_k)
             planned_mode = req.mode
             scope_tier = "broad" if retrieval_top_k >= 16 else "balanced"
             planner_used_slm = False
             planner_fallback_reason = "explicit_override"
-
-        # Union thực thể giữa câu gốc & câu chuẩn hóa (F-53)
-        mentioned_raw = _call_with_neo4j_retry(lambda: exp.find_query_entities(req.query, limit=10))
-        if effective_query != req.query:
-            mentioned_norm = _call_with_neo4j_retry(lambda: exp.find_query_entities(effective_query, limit=10))
-            seen_m = {str(e.get("entity_key") or "") for e in mentioned_raw if e.get("entity_key")}
-            mentioned_entities = [
-                *mentioned_raw,
-                *(e for e in mentioned_norm if str(e.get("entity_key") or "") not in seen_m),
-            ][:12]
-        else:
-            mentioned_entities = mentioned_raw
 
         # Promote whole-corpus analytical queries (including group-scoped pest ranking like "sâu bệnh trên cây ăn quả")
         _generic_noise_ek = {"sanphamvattu:giong", "sanphamvattu:dat"}
@@ -1104,7 +1219,7 @@ def create_app(
         # Kiểm tra trước câu hỏi pháp lý BVTV cấm để không bị AI 1.7B bịa lý do tiền đề sai (vd Chlorpyrifos)
         pre_query_banned = detect_banned_bvtv_materials(summary=effective_query) or detect_banned_bvtv_materials(summary=req.query)
         pre_qn_eff = norm_vi_key(effective_query)
-        pre_q_intents = classify_query_intents_semantic(pre_qn_eff)
+        pre_q_intents = classify_query_intents_semantic(pre_qn_eff, entities=mentioned_entities)
         is_explicit_legality_q = bool(pre_query_banned and "bvtv_legality" in pre_q_intents)
         is_any_legality_q = "bvtv_legality" in pre_q_intents
         # Cổng thẩm định tiền đề phân loại thực vật tất định đối chiếu trực tiếp KG (chạy cho cả AI ON & AI OFF)
@@ -1354,10 +1469,17 @@ def create_app(
         ])
         pre_var_keys = list(dict.fromkeys(str(e.get("entity_key") or "") for e in pre_focus_check["exact_vars"] if e.get("entity_key")))
         qn_fb = norm_vi_key(effective_query or req.query)
-        wants_cult_fb = any(
-            kw in qn_fb for kw in ("kỹ thuật", "trồng", "chăm sóc", "bón phân", "canh tác", "tưới", "mật độ", "khoảng cách")
+        pre_q_aspects = {a for a, _sc in detect_query_aspects_semantic(effective_query or req.query, entities=mentioned_entities)}
+        wants_cult_fb = (
+            "season_cultivation" in pre_q_aspects
+            or any(
+                kw in qn_fb for kw in ("kỹ thuật", "trồng", "chăm sóc", "bón phân", "canh tác", "tưới", "mật độ", "khoảng cách")
+            )
         )
-        wants_pest_fb = any(kw in qn_fb for kw in ("sâu", "bệnh", "phòng trừ", "thuốc"))
+        wants_pest_fb = (
+            bool({"pest_damage", "pesticide_treatment"} & pre_q_intents)
+            or any(kw in qn_fb for kw in ("sâu", "bệnh", "phòng trừ", "thuốc"))
+        )
         if pre_var_keys and hasattr(exp, "get_facts_for_entities"):
             missing_vks: list[str] = []
             for vk in pre_var_keys[:4]:
@@ -1598,6 +1720,11 @@ def create_app(
         _reg_default = getattr(_semantic_router_mod, "register_default_embed_fn", None)
         if _is_dense_ui and callable(_reg_default):
             _reg_default(embed_fn_ui)
+        q_aspects_ui = {
+            a for a, _sc in detect_query_aspects_semantic(
+                effective_query or req.query, embed_fn=embed_fn_ui, entities=entities
+            )
+        }
         semantic_rel_allow = (
             select_relevant_rel_types_semantic(
                 effective_query or req.query,
@@ -1607,6 +1734,7 @@ def create_app(
                     str(e.get("label") or "") == "PhanLoaiSinhHoc" for e in focus_info["exact_others"]
                 ),
                 embed_fn=embed_fn_ui,
+                entities=entities,
             )
             if ga_ctx is None
             else None
@@ -1615,11 +1743,41 @@ def create_app(
             semantic_rel_allow = set(semantic_rel_allow) | {"BAO_GOM"}
         # Multi-intent BOTH support: keep disease/treatment edges when pest_damage / pesticide_treatment fire
         q_intents_ui = focus_info.get("q_intents") or classify_query_intents_semantic(
-            effective_query or req.query, embed_fn=embed_fn_ui
+            effective_query or req.query, embed_fn=embed_fn_ui, entities=entities
         )
-        if semantic_rel_allow is not None:
+        # Strict separation: pest_damage (without pesticide_treatment or material focus) never dumps fertilizers/pesticides
+        if (
+            ga_ctx is None
+            and "pest_damage" in q_intents_ui
+            and "pesticide_treatment" not in q_intents_ui
+            and not (focus_mat_keys - {"sanphamvattu:dat"})
+            and not focus_pest_keys
+        ):
+            semantic_rel_allow = {
+                "BI_HAI_BOI", "KHANG", "CHONG_CHIU", "NHIEM",
+                "CO_TRIEU_CHUNG", "TRUYEN_BOI", "GAY_HAI_TREN",
+            }
+        elif (
+            ga_ctx is None
+            and "season_cultivation" in q_aspects_ui
+            and not focus_pest_keys
+            and not (focus_mat_keys - {"sanphamvattu:dat"})
+            and "pesticide_treatment" not in q_intents_ui
+        ):
+            cult_rels = {
+                "CO_GIAI_DOAN", "THICH_HOP_VOI", "CHIU_DUOC",
+                "NHAY_CAM_VOI", "THICH_NGHI_TAI",
+            }
+            base_rels = {
+                rt for rt in (semantic_rel_allow or set())
+                if rt not in {"SU_DUNG_VAT_TU", "DAC_TRI_CHO", "CHUA_HOAT_CHAT", "CUNG_CAP_DUONG_CHAT"}
+            }
+            semantic_rel_allow = base_rels | cult_rels
+        elif semantic_rel_allow is not None:
             if "pest_damage" in q_intents_ui:
-                semantic_rel_allow = set(semantic_rel_allow) | {"KHANG", "CHONG_CHIU", "BI_HAI_BOI", "NHIEM"}
+                semantic_rel_allow = set(semantic_rel_allow) | {
+                    "KHANG", "CHONG_CHIU", "BI_HAI_BOI", "NHIEM", "CO_TRIEU_CHUNG", "TRUYEN_BOI", "GAY_HAI_TREN",
+                }
             if "pesticide_treatment" in q_intents_ui:
                 semantic_rel_allow = set(semantic_rel_allow) | {
                     "DAC_TRI_CHO", "SU_DUNG_VAT_TU", "CHUA_HOAT_CHAT", "TRANH_VAT_TU",
@@ -1635,6 +1793,9 @@ def create_app(
         def _prune_hub_noise_edges(edge_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if not edge_list or not semantic_rel_allow:
                 return edge_list
+            only_variety_bao_gom = semantic_rel_allow == {"BAO_GOM"} or (
+                is_variety_list_q and not focus_pest_keys and not focus_mat_keys
+            )
             pruned: list[dict[str, Any]] = []
             for r in edge_list:
                 sk_e = str(r.get("src_key") or "")
@@ -1651,6 +1812,17 @@ def create_app(
                     pruned.append(r)
                     continue
                 if rt_e not in semantic_rel_allow:
+                    continue
+                # Target-label constraint for BAO_GOM on variety catalogs: never include stages/organs
+                if (
+                    rt_e == "BAO_GOM"
+                    and only_variety_bao_gom
+                    and ("CayTrong" in sl_e or sk_e.startswith("caytrong:"))
+                    and not (
+                        dl_e & {"GiongCay", "PhanNhomGiong"}
+                        or dk_e.startswith(("giongcay:", "variety:", "phannhomgiong:"))
+                    )
+                ):
                     continue
                 # When user asked about a specific pest/disease, drop unrelated SauBenh or SU_DUNG_VAT_TU crop hub edges
                 if focus_pest_keys:
@@ -1808,6 +1980,12 @@ def create_app(
                 )
             )
             filtered_rels = _prune_hub_noise_edges(filtered_rels)
+            if (
+                semantic_rel_allow is None
+                and not is_variety_list_q
+                and len(filtered_rels) > 32
+            ):
+                filtered_rels = _cap_open_profile_hub_edges(filtered_rels, primary_entity_key)
             relationships = filtered_rels
             # Rebuild connected node set strictly from surviving edges + primary anchors
             connected_to_focus = set(primary_focus_keys) | parent_crop_keys_ui
@@ -1881,8 +2059,10 @@ def create_app(
             if str(e.get("label") or "") in {"HoatChatDuongChat", "SanPhamVatTu"}
             and str(e.get("entity_key") or "")
         ]
-        q_intents_live = classify_query_intents_semantic(qn)
-        q_aspects_live = {a for a, _sc in detect_query_aspects_semantic(effective_query or req.query, embed_fn=embed_fn_ui)}
+        q_intents_live = classify_query_intents_semantic(qn, entities=entities)
+        q_aspects_live = {
+            a for a, _sc in detect_query_aspects_semantic(effective_query or req.query, embed_fn=embed_fn_ui, entities=entities)
+        }
         taxonomy_rows: list[dict[str, Any]] = []
         if (
             plant_keys
@@ -2278,6 +2458,7 @@ def create_app(
                 has_pest_focus=bool(focus_pest_keys),
                 has_mat_focus=bool(focus_mat_keys),
                 embed_fn=embed_fn_ui,
+                entities=entities,
             ) or {"BAO_GOM"}
             seen_sig_r: set[tuple[str, str, str]] = set()
             merged_r: list[dict[str, Any]] = []
@@ -2676,6 +2857,18 @@ def create_app(
                 det_summary = cleaned_pts
             else:
                 det_summary = raw_sum_pts
+
+        if is_crop_variety_catalog_q and not crop_varieties_overview:
+            _cv_crop_ent = next(
+                (e for e in entities if str(e.get("entity_key") or "") in crop_only_keys),
+                None,
+            )
+            _cv_crop_nm = str((_cv_crop_ent or {}).get("ten") or "cây trồng này").strip()
+            _no_var_note = (
+                f"Trong WikiCrop hiện chưa ghi nhận danh sách giống con riêng biệt cho {_cv_crop_nm}."
+            )
+            if _no_var_note not in " ".join(det_summary):
+                det_summary = [_no_var_note, *det_summary]
 
         # Strip inline [Cảnh báo pháp lý: ...] (kể cả ngoặc chưa đóng do cắt cụt) so it appears ONCE cleanly
         cleaned_det_summary: list[str] = []

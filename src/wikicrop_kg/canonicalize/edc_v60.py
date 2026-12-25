@@ -1540,7 +1540,7 @@ def _normalize_nhom_cay_phase(
             node = {
                 "entity_key": ek,
                 "sub_label": "NhomCay",
-                "label": "ThucTheCayTrong",
+                "label": "NhomCay",
                 "ten": CANONICAL_13_NHOM_CAY[slug],
                 "aliases": [],
                 "cach_goi": [],
@@ -1682,7 +1682,7 @@ def canonicalize_bundle_v60(
         if ek in _ENTITY_RECLASSIFY_MAP:
             new_lbl, new_ten, new_rank = _ENTITY_RECLASSIFY_MAP[ek]
             ent["sub_label"] = new_lbl
-            ent["label"] = "ThucTheCayTrong" if new_lbl in {"CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong"} else "KhaiNiemMien"
+            ent["label"] = new_lbl
             if new_ten:
                 old_ten = str(ent.get("ten") or "").strip()
                 if old_ten and old_ten != new_ten:

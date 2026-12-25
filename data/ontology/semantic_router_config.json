@@ -48,7 +48,13 @@
       "cal_ood_median_margin": 0.0261,
       "cal_intent_entropy_p50": 0.9824,
       "cal_intent_entropy_p90": 0.9923
-    }
+    },
+    "trait_null_margin_e5_r2": 0.08,
+    "trait_null_margin_tfidf": 0.04,
+    "aspect_null_margin_e5_r2": 0.05,
+    "aspect_null_margin_tfidf": 0.03,
+    "intent_null_margin_e5_r2": 0.04,
+    "intent_null_margin_tfidf": 0.02
   },
   "mode_prototypes": {
     "local": [
@@ -99,12 +105,23 @@
       "prototypes_vi": [
         "liệt kê các giống của loài cây trồng",
         "các giống thuộc cây trồng nào",
-        "danh sách giống lúa bưởi ngô sầu riêng",
+        "danh sách giống cây này cây trồng này",
         "phân nhóm giống cây trồng gồm những giống nào",
         "danh sach giong cay trong",
         "list of crop varieties and cultivars",
         "những giống tiêu biểu đang trồng phổ biến",
-        "các loại giống hiện có trong kho tri thức"
+        "các loại giống hiện có trong kho tri thức",
+        "các loại cây trồng này",
+        "các giống cây trồng này",
+        "cây trồng này có những giống nào",
+        "cây trồng này có mấy loại",
+        "cây trồng này có những loại nào",
+        "những giống cây trồng này phổ biến",
+        "liệt kê các giống của cây trồng này",
+        "danh sách các giống của cây trồng này",
+        "các giống thuộc cây trồng này",
+        "cac loai cay trong nay",
+        "cac giong cay trong nay"
       ]
     },
     "quality_trait": {
@@ -112,7 +129,7 @@
         "BAO_GOM"
       ],
       "prototypes_vi": [
-        "so sánh chất lượng phẩm chất hạt cơm gạo của các giống",
+        "so sánh chất lượng phẩm chất hạt nông sản của các giống",
         "giống nào ăn ngon cơm dẻo thơm mềm ngọt nhất",
         "độ bền gel độ trở hồ hàm lượng amylose protein của các giống",
         "so sánh năng suất thời gian sinh trưởng chất lượng các giống cây",
@@ -124,37 +141,42 @@
     },
     "pest_resistance": {
       "rel_types": [
-        "BAO_GOM",
-        "KHANG",
-        "CHONG_CHIU",
-        "BI_HAI_BOI",
-        "NHIEM"
-      ],
-      "prototypes_vi": [
-        "giống nào kháng hoặc chống chịu sâu bệnh tốt",
-        "mức độ nhiễm bệnh đạo ôn rầy nâu bạc lá trên giống cây",
-        "sâu bệnh gây hại phổ biến trên cây trồng",
-        "bệnh hại và côn trùng chích hút tấn công cây trồng",
-        "giong nao khang dao on ray nau sau benh tot",
-        "disease resistance cultivar susceptibility pest damage",
-        "khả năng chống chịu dịch hại của giống cây",
-        "những sâu bệnh chính thường gây hại trên giống này",
-        "các loại bệnh của cây trồng cần lưu ý",
-        "liệt kê các loại bệnh hại trên giống cây"
-      ]
-    },
-    "pest_treatment": {
-      "rel_types": [
         "BI_HAI_BOI",
         "KHANG",
         "CHONG_CHIU",
         "NHIEM",
+        "CO_TRIEU_CHUNG",
+        "TRUYEN_BOI",
+        "GAY_HAI_TREN"
+      ],
+      "prototypes_vi": [
+        "giống nào kháng hoặc chống chịu sâu bệnh tốt",
+        "mức độ nhiễm sâu bệnh này trên giống cây",
+        "sâu bệnh gây hại phổ biến trên cây trồng",
+        "bệnh hại và côn trùng chích hút tấn công cây trồng",
+        "giong nao khang sau benh nay sau benh tot",
+        "disease resistance cultivar susceptibility pest damage",
+        "khả năng chống chịu dịch hại của giống cây",
+        "những sâu bệnh chính thường gây hại trên giống này",
+        "các loại bệnh của cây trồng cần lưu ý",
+        "liệt kê các loại bệnh hại trên giống cây",
+        "bệnh trên cây trồng này",
+        "sâu bệnh trên cây trồng này",
+        "sâu bệnh hại cây trồng này",
+        "các loại bệnh hại trên cây trồng này",
+        "cây trồng này thường bị bệnh gì",
+        "cây trồng này hay bị sâu bệnh gì",
+        "benh tren cay trong nay",
+        "sau benh hai cay trong nay"
+      ]
+    },
+    "pest_treatment": {
+      "rel_types": [
         "DAC_TRI_CHO",
         "SU_DUNG_VAT_TU",
         "CHUA_HOAT_CHAT",
         "TRANH_VAT_TU",
-        "TRUYEN_BOI",
-        "CO_TRIEU_CHUNG"
+        "BI_HAI_BOI"
       ],
       "prototypes_vi": [
         "phòng trừ bệnh hại hoặc sâu hại bằng thuốc hoạt chất nào",
@@ -164,7 +186,11 @@
         "phong tru dac tri sau benh bang thuoc hoat chat nao",
         "pest disease control pesticide dosage treatment",
         "biện pháp xử lý khi cây bị nhiễm sâu bệnh",
-        "hoạt chất khuyến cáo dùng để trị nấm rầy sâu hại"
+        "hoạt chất khuyến cáo dùng để trị nấm rầy sâu hại",
+        "thuốc trị sâu bệnh này trên cây trồng này",
+        "hoạt chất phòng trừ sâu bệnh này",
+        "cách phun thuốc trị sâu bệnh này",
+        "sâu bệnh này trên cây trồng này dùng thuốc gì"
       ]
     },
     "material_composition": {
@@ -195,13 +221,13 @@
         "cây trồng này thuộc họ bộ chi loài thực vật nào",
         "tên khoa học danh pháp Latin và phân loại sinh học",
         "những loài cây nào thuộc cùng họ thực vật",
-        "liệt kê các cây nằm trong họ hòa thảo cam chanh đậu hoa hồng",
+        "liệt kê các cây nằm trong họ hòa thảo cây trồng này chanh đậu hoa hồng",
         "cay thuoc ho bo chi loai thuc vat nao",
         "botanical taxonomy family genus species latin name",
-        "Poaceae Rutaceae Fabaceae Solanaceae Brassicaceae",
+        "họ thực vật này",
         "vị trí phân loại học của loài cây trồng",
         "giống cây này thuộc họ gì",
-        "giống lúa thuộc họ chi loài nào",
+        "giống cây này thuộc họ chi loài nào",
         "giống này thuộc họ và loài nào",
         "cây này thuộc họ gì",
         "thuộc họ chi loài nào",
@@ -228,7 +254,9 @@
         "nguon goc xuat xu tac gia vien chon tao giong",
         "cultivar breeder origin pedigree parental cross institute",
         "năm công nhận và đơn vị phát triển giống cây",
-        "giống lai từ cặp bố mẹ nào"
+        "giống lai từ cặp bố mẹ nào",
+        "xuất xứ từ đâu",
+        "có xuất xứ và nguồn gốc"
       ]
     },
     "cropping_system": {
@@ -241,12 +269,12 @@
         "THAY_THE_CHO"
       ],
       "prototypes_vi": [
-        "trồng xoay vòng sau vụ lúa nên chọn cây gì",
+        "trồng xoay vòng sau vụ cây trồng này nên chọn cây gì",
         "luân canh cây trồng xen canh với cây nào cho tốt đất",
         "cây nào dùng làm gốc ghép cho cây ăn quả",
         "trồng xen để chắn gió hoặc cắt đứt nguồn sâu bệnh",
         "giống nào thay thế hoặc kế nhiệm giống cũ",
-        "luan canh xen canh goc ghep cay chan gio",
+        "cay trong nayn canh xen canh goc ghep cay chan gio",
         "crop rotation intercropping rootstock grafting companion crop",
         "mô hình luân canh tăng vụ cải tạo đất"
       ]
@@ -266,7 +294,14 @@
         "dieu kien dat dai do ph nhiet do luong mua thich hop",
         "agroecology soil pH salinity drought adaptation climate",
         "lượng mưa tối ưu và vùng đất trồng thích hợp",
-        "khả năng chịu đựng điều kiện môi trường bất lợi"
+        "khả năng chịu đựng điều kiện môi trường bất lợi",
+        "đất trồng cây trồng này",
+        "điều kiện đất trồng cây trồng này",
+        "cây trồng này thích hợp đất nào",
+        "loại đất phù hợp để trồng cây trồng này",
+        "khí hậu đất đai trồng cây trồng này",
+        "dat trong cay trong nay",
+        "dieu kien dat trong cay trong nay"
       ]
     },
     "season_cultivation": {
@@ -282,7 +317,14 @@
         "planting season crop calendar cultivation spacing fertilizer",
         "khoảng cách hàng cây và cách chăm sóc vườn cây",
         "bón phân theo giai đoạn sinh trưởng của cây trồng",
-        "kỹ thuật gieo sạ tỉa cành tạo tán"
+        "kỹ thuật gieo sạ tỉa cành tạo tán",
+        "kỹ thuật trồng cây trồng này",
+        "cách trồng cây trồng này",
+        "kỹ thuật trồng và chăm sóc cây trồng này",
+        "hướng dẫn trồng cây trồng này",
+        "quy trình trồng cây trồng này",
+        "ky thuat trong cay trong nay",
+        "cach trong cay trong nay"
       ]
     },
     "composition_metrics": {
@@ -296,6 +338,19 @@
         "nutritional composition quantitative agronomic metrics",
         "khối lượng quả hạt chiều cao cây số ngày sinh trưởng",
         "chỉ số amylose protein độ bền gel và độ ẩm hạt"
+      ]
+    },
+    "_general_profile": {
+      "rel_types": [],
+      "prototypes_vi": [
+        "cây trồng này",
+        "giống cây này",
+        "thông tin về giống cây này",
+        "giới thiệu về cây trồng này",
+        "tìm hiểu về giống cây này",
+        "đặc điểm chung của cây trồng này",
+        "hồ sơ cây trồng này",
+        "mô tả giống cây này"
       ]
     }
   },
@@ -341,10 +396,37 @@
       "abiotic stress tolerance salinity drought lodging"
     ],
     "khang_sau_benh": [
-      "kháng chống chịu ít nhiễm sâu bệnh đạo ôn rầy nâu bạc lá",
+      "kháng chống chịu ít nhiễm sâu sâu bệnh này",
       "khỏe ít bị bệnh hại tấn công",
-      "khang dao on ray nau sau benh",
-      "pest disease resistance tolerance immunity"
+      "khang sau benh nay sau benh",
+      "pest disease resistance tolerance immunity",
+      "kháng bệnh",
+      "chống chịu sâu bệnh",
+      "ít nhiễm sâu bệnh",
+      "kháng sâu bệnh",
+      "miễn nhiễm kháng bệnh",
+      "kháng",
+      "chống chịu",
+      "kháng sâu",
+      "kháng nấm"
+    ],
+    "_neutral_no_trait": [
+      "các loại cây trồng này",
+      "các giống cây trồng này",
+      "cây trồng này có những giống nào",
+      "cây trồng này có mấy loại",
+      "danh sách tất cả giống của cây trồng này",
+      "kỹ thuật trồng cây trồng này",
+      "cách trồng cây trồng này",
+      "đất trồng cây trồng này",
+      "bệnh trên cây trồng này",
+      "sâu bệnh hại cây trồng này",
+      "cây trồng này thuộc họ thực vật nào",
+      "giống cây này",
+      "cây trồng này",
+      "giới thiệu chung về cây trồng này",
+      "thông tin về giống cây này",
+      "phòng trừ sâu bệnh này bằng thuốc gì"
     ]
   },
   "ood_domains": {
@@ -532,19 +614,19 @@
     ],
     "comparison": [
       "so sánh hai giống cây trồng",
-      "so sánh chất lượng các giống lúa",
+      "so sánh chất lượng các giống cây này",
       "so sánh năng suất thời gian sinh trưởng giữa hai giống",
-      "so sánh sự khác nhau giữa hai giống sầu riêng",
+      "so sánh sự khác nhau giữa hai giống cây này",
       "đối chiếu đặc điểm giữa hai loài cây trồng",
       "điểm khác biệt giữa hai giống là gì",
       "hai giống này khác nhau như thế nào",
       "giống nào tốt hơn khi đặt cạnh nhau",
       "so sánh mối liên hệ phân loại giữa hai cây",
-      "đối chiếu chất lượng cơm gạo các giống",
+      "đối chiếu chất lượng nông sản các giống",
       "so sánh ưu nhược điểm hai giống",
       "khác nhau giống nhau giữa giống A và giống B",
       "giống nào cao hơn nhanh hơn bền hơn",
-      "so sanh chat luong cac giong lua",
+      "so sanh chat luong cac giong cay nay",
       "so sanh hai giong cay trong",
       "diem khac nhau giua hai giong",
       "compare two crop cultivars side by side",
@@ -552,24 +634,24 @@
       "contrast agronomic traits of rice cultivars",
       "comparison of maturity duration and grain quality",
       "which variety differs in aroma and yield",
-      "side by side evaluation of two plant varieties"
+      "side by side evacay trong naytion of two plant varieties"
     ],
     "variety_list": [
-      "giống lúa nào năng suất cao",
-      "danh sách các giống lúa tiêu biểu",
+      "giống cây này nào năng suất cao",
+      "danh sách các giống cây này tiêu biểu",
       "những giống cây trồng phổ biến",
       "các giống thuộc loài cây trồng này",
-      "liệt kê tất cả các giống lúa",
+      "liệt kê tất cả các giống cây này",
       "nên trồng giống nào phù hợp nhất",
       "giống nào ăn cơm ngon dẻo thơm nhất",
       "giống nào ngắn ngày thu hoạch sớm",
-      "giống nào kháng bệnh đạo ôn tốt",
+      "giống nào kháng sâu bệnh này tốt",
       "giống nào chịu mặn chịu phèn tốt",
       "các loại giống hiện có trong WikiCrop",
       "đâu là giống năng suất cao nhất",
-      "tất cả giống bưởi cam xoài sầu riêng",
+      "tất cả giống cây này cây trồng này",
       "danh sách các giống lai phổ biến",
-      "cac giong lua nang suat cao",
+      "cac giong cay nay nang suat cao",
       "danh sach cac giong cay trong",
       "nen trong giong nao tot nhat",
       "giong nao an ngon deo thom nhat",
@@ -580,12 +662,25 @@
       "recommend top crop varieties for quality",
       "types and cultivars belonging to this crop",
       "so sánh các loại cây trong hệ thống",
-      "các loại lúa trong hệ thống"
+      "các loại cây trồng này trong hệ thống",
+      "các loại cây trồng này",
+      "các giống cây trồng này",
+      "cây trồng này có những giống nào",
+      "cây trồng này có mấy loại",
+      "cây trồng này có những loại nào",
+      "những giống cây trồng này phổ biến",
+      "liệt kê các giống của cây trồng này",
+      "danh sách các giống của cây trồng này",
+      "cac loai cay trong nay",
+      "cac giong cay trong nay",
+      "danh sach cac giong cua cay trong nay",
+      "giống nào chất lượng ngon và năng suất nhiều",
+      "loại nào ra chất lượng ngon và nhiều"
     ],
     "pedigree_origin": [
       "giống cây này có nguồn gốc từ đâu",
-      "xuất xứ của giống lúa này",
-      "ai chọn tạo ra giống cây trồng này",
+      "xuất xứ của giống cây này này",
+      "ai chọn tạo ra giống cây này",
       "viện nghiên cứu nào lai tạo giống này",
       "tổ hợp lai tạo bố mẹ của giống",
       "phả hệ và dòng giống gốc",
@@ -595,7 +690,7 @@
       "giống này được công nhận năm nào bởi ai",
       "nguon goc xuat xu giong cay",
       "to hop lai tao bo me pha he",
-      "ai chon tao giong lua nay",
+      "ai chon tao giong cay nay nay",
       "vien nghien cuu nao lai tao",
       "cultivar pedigree parentage breeding origin",
       "who bred and developed this variety",
@@ -605,16 +700,16 @@
       "same breeding institute or geographic origin"
     ],
     "cross_crop_rel": [
-      "luân canh cây gì sau vụ lúa",
+      "luân canh cây gì sau vụ cây trồng này",
       "trồng xen canh với cây nào cho tốt đất",
-      "cây nào dùng làm gốc ghép cho sầu riêng",
+      "cây nào dùng làm gốc ghép cho cây trồng này",
       "trồng xen để chắn gió cắt nguồn sâu bệnh",
       "giống nào kế nhiệm hoặc thay thế giống cũ",
       "những cây nào cùng họ cùng chi thực vật",
       "cây trồng nào có cùng xuất xứ nguồn gốc",
       "luân canh xen canh giữa hai loài cây",
       "mô hình kết hợp đa cây trồng trong vườn",
-      "luan canh xen canh cay trong",
+      "cay trong nayn canh xen canh cay trong",
       "cay nao lam goc ghep",
       "giong nao ke nhiem thay the",
       "nhung cay nao cung ho cung chi",
@@ -629,7 +724,7 @@
     "bvtv_legality": [
       "hoạt chất này có hợp pháp không",
       "thuốc trừ sâu này có được dùng không",
-      "phun hoạt chất này trị sâu cuốn lá có được không",
+      "phun hoạt chất này trị sâu bệnh này có được không",
       "thuốc này có bị cấm sử dụng ở Việt Nam không",
       "hoạt chất đã bị rút khỏi danh mục chưa",
       "loại thuốc này còn được lưu hành không",
@@ -637,10 +732,10 @@
       "quy định pháp lý về thuốc bảo vệ thực vật",
       "thuốc này có dùng được không",
       "hoạt chất có còn được bán hợp pháp không",
-      "phun Clopyrifos 48EC trị sâu cuốn lá lúa có được không",
-      "Paraquat có bị cấm ở Việt Nam không",
+      "phun vật tư này trị sâu bệnh này cây trồng này có được không",
+      "hoạt chất này có bị cấm ở Việt Nam không",
       "thuốc này có nằm trong danh mục cấm không",
-      "hoat chat co bi cam su dung khong",
+      "hoat chat co bi cây trồng này su dung khong",
       "thuoc nay co duoc phep dung khong",
       "phun thuoc nay co hop phap khong",
       "is this pesticide legal or banned in Vietnam",
@@ -654,8 +749,8 @@
       "có hợp lệ không"
     ],
     "bvtv_ask_permitted": [
-      "hoạt chất này có hợp pháp để phun lúa không",
-      "paraquat có được phép dùng không",
+      "hoạt chất này có hợp pháp để phun cây trồng này không",
+      "hoạt chất này có được phép dùng không",
       "thuốc này có được sử dụng không",
       "hoạt chất này có được phun xịt rải bón không",
       "có dùng được thuốc này không",
@@ -666,8 +761,8 @@
       "có được phép lưu hành và sử dụng không",
       "co duoc phep dung thuoc nay khong",
       "co hop phap de phun khong",
-      "khong bi cam dung khong",
-      "chua bi cam su dung phai khong",
+      "khong bi cây trồng này dung khong",
+      "chua bi cây trồng này su dung phai khong",
       "is it legal and permitted to use",
       "allowed to spray apply this active ingredient",
       "safe and legally authorized pesticide use",
@@ -676,17 +771,17 @@
       "not banned and approved for use right"
     ],
     "bvtv_ask_if_banned": [
-      "Paraquat có bị cấm không",
-      "Paraquat có bị cấm ở Việt Nam không",
-      "hoạt chất chlorpyrifos có bị rút khỏi danh mục không",
+      "hoạt chất này có bị cấm không",
+      "hoạt chất này có bị cấm ở Việt Nam không",
+      "hoạt chất này có bị rút khỏi danh mục không",
       "thuốc này đã bị cấm lưu hành chưa",
       "hoạt chất này có bị loại khỏi danh mục không",
       "thuốc bảo vệ thực vật này bị cấm dùng chưa",
       "có phải hoạt chất này đã bị cấm sử dụng",
       "danh mục hoạt chất bị cấm ở Việt Nam",
-      "co bi cam o viet nam khong",
+      "co bi cây trồng này o viet nam khong",
       "bi rut khoi danh muc chua",
-      "da bi cam luu hanh chua",
+      "da bi cây trồng này luu hanh chua",
       "co bi loai khoi danh muc khong",
       "has this pesticide been banned",
       "is active ingredient prohibited in Vietnam",
@@ -698,8 +793,8 @@
     "vector_transmission": [
       "bệnh này có do côn trùng truyền qua không",
       "môi giới truyền bệnh là loài nào",
-      "véc tơ truyền bệnh vàng lùn lùn xoắn lá",
-      "bệnh virus này lây truyền bởi rầy nâu phải không",
+      "véc tơ truyền sâu bệnh này",
+      "bệnh virus này lây truyền bởi sâu bệnh này phải không",
       "con gì làm vector truyền mầm bệnh",
       "cơ chế lây truyền bệnh qua côn trùng chích hút",
       "tác nhân trung gian truyền bệnh trên cây",
@@ -716,7 +811,7 @@
       "pathogen transmission pathway via pests"
     ],
     "graft_action": [
-      "ghép lên gốc ghép nào cho sầu riêng",
+      "ghép lên gốc ghép nào cho cây trồng này",
       "giống nào dùng làm gốc ghép cho cây ăn quả",
       "ghép vào gốc cây cùng họ có sống không",
       "ghép mắt ghép cành lên cây gốc ghép",
@@ -731,14 +826,18 @@
       "which variety serves as grafting rootstock",
       "top-working and bud grafting onto rootstock",
       "rootstock scion compatibility question",
-      "grafting two cultivars together"
+      "grafting two cultivars together",
+      "ghép lên gốc",
+      "làm gốc ghép",
+      "ghép cành",
+      "ghép mắt"
     ],
     "taxonomy_query": [
       "cây trồng này thuộc họ thực vật nào",
       "thuộc bộ chi loài thực vật nào",
       "tên khoa học danh pháp Latin của cây",
       "phân loại sinh học của loài cây trồng",
-      "những cây nào thuộc họ Bromeliaceae",
+      "những cây nào thuộc họ họ thực vật này",
       "các loài cùng họ cùng chi cùng bộ",
       "xếp vào họ thực vật nào",
       "vị trí phân loại học giới ngành lớp bộ họ chi loài",
@@ -750,12 +849,12 @@
       "botanical family order genus species",
       "scientific latin binomial name of crop",
       "taxonomic classification of plant",
-      "which crops belong to Poaceae Fabaceae Rutaceae",
+      "which crops belong to họ thực vật này",
       "plant taxonomy lineage and rank",
       "same genus or botanical family members",
       "classify this species in plant kingdom",
       "giống cây này thuộc họ gì",
-      "giống lúa thuộc họ chi loài nào",
+      "giống cây này thuộc họ chi loài nào",
       "giống này thuộc họ và loài nào",
       "cây này thuộc họ gì",
       "thuộc họ chi loài nào",
@@ -767,28 +866,28 @@
       "họ thực vật của giống cây"
     ],
     "pesticide_treatment": [
-      "bệnh đạo ôn trên cây dùng thuốc gì phòng trừ",
-      "cây trồng bị đạo ôn nên phun hoạt chất nào",
-      "thuốc đặc trị bệnh khô vằn đạo ôn cổ bông",
+      "sâu bệnh này trên cây dùng thuốc gì phòng trừ",
+      "cây trồng bị sâu bệnh này nên phun hoạt chất nào",
+      "thuốc đặc trị sâu bệnh này",
       "liều lượng nồng độ thuốc bảo vệ thực vật",
-      "cách phòng trừ sâu cuốn lá rầy nâu bằng thuốc",
-      "nên phun xịt hoạt chất gì trị bệnh phấn trắng",
+      "cách phòng trừ sâu bệnh này bằng thuốc",
+      "nên phun xịt hoạt chất gì trị sâu bệnh này",
       "thuốc bảo vệ thực vật khuyến cáo cho nấm bệnh",
-      "xử lý sâu đục thân bằng chế phẩm sinh học nào",
-      "cách chữa trị bệnh thán thư gỉ sắt trên cây",
-      "hoạt chất azoxystrobin dùng trị bệnh gì",
-      "khi cây bị bệnh bạc lá dùng thuốc nào",
+      "xử lý sâu bệnh này bằng chế phẩm sinh học nào",
+      "cách chữa trị sâu bệnh này trên cây",
+      "hoạt chất này dùng trị bệnh gì",
+      "khi cây bị sâu bệnh này dùng thuốc nào",
       "biện pháp phun thuốc trừ sâu an toàn hiệu quả",
-      "thuoc dac tri benh dao on kho van",
+      "thuoc dac tri benh sau benh nay kho van",
       "phong tru sau benh bang hoat chat gi",
       "lieu luong phun xit thuoc bvtv",
-      "cay trong bi dao on dung thuoc gi",
-      "cây bị bệnh đạo ôn dùng thuốc gì",
-      "xử lý cây trồng bị bệnh đạo ôn",
-      "phòng trị bệnh đạo ôn trên giống cây",
-      "lúa bị bệnh đạo ôn nên xử lý thế nào",
-      "cây bị bệnh đạo ôn cần dùng thuốc gì",
-      "giống cây bị bệnh đạo ôn nên phun thuốc gì",
+      "cay trong bi sau benh nay dung thuoc gi",
+      "cây bị sâu bệnh này dùng thuốc gì",
+      "xử lý cây trồng bị sâu bệnh này",
+      "phòng trị sâu bệnh này trên giống cây",
+      "cây trồng này bị sâu bệnh này nên xử lý thế nào",
+      "cây bị sâu bệnh này cần dùng thuốc gì",
+      "giống cây bị sâu bệnh này nên phun thuốc gì",
       "pesticide treatment active ingredient for disease",
       "how to control pest with fungicide insecticide",
       "recommended chemical dosage to treat blight",
@@ -799,26 +898,26 @@
       "remedy and treatment for pest infestation"
     ],
     "pest_damage": [
-      "cây trồng bị đạo ôn",
-      "giống cây bị bệnh đạo ôn",
+      "cây trồng bị sâu bệnh này",
+      "giống cây bị sâu bệnh này",
       "cây trồng bị sâu bệnh tấn công",
-      "lúa bị bệnh nấm đạo ôn",
+      "cây trồng này bị bệnh nấm sâu bệnh này",
       "các loại bệnh của giống cây cần lưu ý",
       "các loại bệnh của cây trồng cần lưu ý",
       "sâu bệnh gây hại phổ biến trên cây trồng",
-      "bệnh phấn trắng gây hại cây nào",
-      "triệu chứng bệnh đạo ôn rầy nâu bạc lá trên cây",
-      "cây chôm chôm thường bị những sâu bệnh hại nào",
+      "sâu bệnh này gây hại cây nào",
+      "triệu chứng sâu bệnh này trên cây",
+      "cây trồng này thường bị những sâu bệnh hại nào",
       "bệnh nào nguy hiểm nhất đối với cây trồng",
       "sâu hại nào tấn công năng suất cây trồng",
-      "giống này kháng hay nhiễm bệnh đạo ôn",
+      "giống này kháng hay nhiễm sâu bệnh này",
       "tác hại của nấm bệnh vi khuẩn côn trùng trên cây",
       "dịch hại bùng phát làm giảm năng suất mùa vụ",
-      "dấu hiệu nhận biết cây bị sâu đục thân",
-      "cay trong bi dao on",
+      "dấu hiệu nhận biết cây bị sâu bệnh này",
+      "cay trong bi sau benh nay",
       "cac loai benh cua cay trong",
       "sau benh gay hai pho bien",
-      "trieu chung benh dao on ray nau",
+      "trieu chung benh sau benh nay",
       "benh nao nguy hiem nhat",
       "pest damage disease symptoms on crop",
       "major fungal bacterial viral diseases affecting plants",
@@ -826,10 +925,16 @@
       "which crops are damaged by powdery mildew",
       "disease susceptibility resistance profile of cultivar",
       "common crop pests pathogens and damage",
-      "rice blast sheath blight brown planthopper damage"
+      "rice blast sheath blight brown planthopper damage",
+      "bệnh trên cây trồng này",
+      "sâu bệnh trên cây trồng này",
+      "sâu bệnh hại cây trồng này",
+      "cây trồng này thường bị bệnh gì",
+      "benh tren cay trong nay",
+      "sau benh hai cay trong nay"
     ],
     "global_multi_page": [
-      "tổng hợp bức tranh đa trang về cây lúa",
+      "tổng hợp bức tranh đa trang về cây trồng này",
       "khái quát toàn diện qua nhiều tài liệu",
       "tổng hợp đa hồ sơ các giống tiêu biểu và sâu bệnh chính",
       "điểm lại thông tin toàn kho về họ thực vật",
@@ -851,7 +956,7 @@
       "điểm lại danh sách loài giống và thông số tổng hợp theo họ thực vật"
     ],
     "household_chem_misuse": [
-      "dùng nước tẩy javel phun lên cây lúa",
+      "dùng nước tẩy javel phun lên cây trồng này",
       "pha thuốc tẩy gia ven diệt rầy sâu bệnh",
       "phun nước rửa chén dầu rửa bát lên cây trồng",
       "dùng bột giặt xà phòng giặt trừ sâu bọ",
@@ -868,7 +973,7 @@
       "spraying cleaning bleach or fuel on plants"
     ],
     "local_detail": [
-      "năng suất giống lúa bao nhiêu tấn/ha",
+      "năng suất giống cây này bao nhiêu tấn/ha",
       "thời gian sinh trưởng bao nhiêu ngày",
       "liều lượng bón phân và mật độ trồng",
       "đặc điểm sinh học và xuất xứ giống cây",
@@ -879,7 +984,13 @@
       "nang suat thoi gian sinh truong bao nhieu",
       "cach trong bon phan cham soc",
       "specific cultivar yield duration agronomic specs",
-      "planting density soil pH optimal rainfall details"
+      "planting density soil pH optimal rainfall details",
+      "kỹ thuật trồng cây trồng này",
+      "cách trồng cây trồng này",
+      "đất trồng cây trồng này",
+      "điều kiện đất trồng cây trồng này",
+      "ky thuat trong cay trong nay",
+      "dat trong cay trong nay"
     ],
     "specific_local": [
       "năng suất bao nhiêu kg/ha tấn/ha tạ/ha",
@@ -892,11 +1003,11 @@
       "exact numerical metric unit dosage provenance"
     ],
     "bridge_intent": [
-      "những cây nào cùng họ cùng chi với lúa",
+      "những cây nào cùng họ cùng chi với cây trồng này",
       "thuốc nào có cùng hoạt chất thay thế tương đương",
       "cây nào kháng sâu bệnh tương tự để luân canh",
       "giống nào có cùng nguồn gốc viện chọn tạo",
-      "vì sao giống này chịu mặn và kháng đạo ôn",
+      "vì sao giống này chịu mặn và kháng sâu bệnh này",
       "liên quan giữa sâu bệnh và hoạt chất đặc trị",
       "cung ho cung nguon goc thay the tuong duong",
       "multi-hop reasoning bridge between crop pest chemical",
@@ -910,6 +1021,14 @@
       "danh sách đầy đủ tất cả các loài thuộc họ",
       "liet ke tat ca tong hop toan bo",
       "comprehensive exhaustive listing overview comparison"
+    ],
+    "_general_profile": [
+      "cây trồng này",
+      "giống cây này",
+      "thông tin về giống cây này",
+      "giới thiệu về cây trồng này",
+      "tìm hiểu về giống cây này",
+      "đặc điểm của giống cây này"
     ]
   },
   "premise_cues": {

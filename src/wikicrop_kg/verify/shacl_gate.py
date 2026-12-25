@@ -58,6 +58,7 @@ def validate_graph_shacl_v60(
     disallow_ocr_leak = bool(rules.get("disallow_ocr_canonical_numeric_leak", True))
     require_fact_key_labels = bool(rules.get("require_fact_key_target_labels", True))
     disallow_cross_species = bool(rules.get("disallow_cross_species_variety_contamination", True))
+    require_concrete_labels = bool(rules.get("require_concrete_entity_labels", False))
     ocr_pat_raw = str(rules.get("ocr_leak_pattern") or "")
     ocr_pat = re.compile(ocr_pat_raw) if ocr_pat_raw else None
 
@@ -74,6 +75,21 @@ def validate_graph_shacl_v60(
                 label_by_key[ek] = lbl
 
     violations: list[dict[str, Any]] = []
+
+    if require_concrete_labels:
+        _abstract_super = {"ThucTheCayTrong", "KhaiNiemMien"}
+        for idx, ent in enumerate(entities):
+            if not isinstance(ent, dict):
+                continue
+            ek = str(ent.get("entity_key") or f"ent[{idx}]")
+            lbl_raw = str(ent.get("label") or "").strip()
+            sub_raw = str(ent.get("sub_label") or "").strip()
+            if lbl_raw in _abstract_super or (sub_raw and lbl_raw and lbl_raw != sub_raw):
+                violations.append({
+                    "code": "ENTITY_LABEL_SUBLABEL_MISMATCH",
+                    "target": ek,
+                    "message": f"Entity {ek} has abstract/mismatched label={lbl_raw!r} vs sub_label={sub_raw!r}",
+                })
 
     for idx, rel in enumerate(relationships):
         if not isinstance(rel, dict):

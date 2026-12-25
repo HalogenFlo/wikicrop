@@ -1165,5 +1165,116 @@ def test_bvtv_3tier_registry_and_sft_plant_profile() -> None:
     assert first_line == "Dừa (CayTrong); họ: Arecaceae; nhóm: Cây ăn quả nhiệt đới"
 
 
+def test_v71_typed_slot_delexicalization_natural_vietnamese() -> None:
+    from wikicrop_kg.graph.semantic_router import delexicalize_query_with_entities
+
+    cases = [
+        ("các loại dưa hấu", [{"label": "CayTrong", "ten": "Dưa hấu"}], "các loại cây trồng này", True),
+        ("các loại sầu riêng", [{"label": "CayTrong", "ten": "Sầu riêng"}], "các loại cây trồng này", True),
+        ("các loại khoai lang", [{"label": "CayTrong", "ten": "Khoai lang"}], "các loại cây trồng này", True),
+        ("kỹ thuật trồng dưa hấu", [{"label": "CayTrong", "ten": "Dưa hấu"}], "kỹ thuật trồng cây trồng này", True),
+        ("đất trồng khoai lang", [{"label": "CayTrong", "ten": "Khoai lang"}], "đất trồng cây trồng này", True),
+        ("bệnh trên cây dưa hấu", [{"label": "CayTrong", "ten": "Dưa hấu"}], "bệnh trên cây trồng này", True),
+        ("cách nấu chè bưởi tại nhà", [{"label": "CayTrong", "ten": "Bưởi"}], "cách nấu chè cây trồng này tại nhà", True),
+        ("tên các loại cây trồng trong hệ thống", [], "tên các loại cây trồng trong hệ thống", False),
+    ]
+    for q, ents, expected, exp_mask in cases:
+        mq, did = delexicalize_query_with_entities(q, ents)
+        assert did is exp_mask, f"{q!r}: expected did_mask={exp_mask}, got {did}"
+        assert mq == expected, f"{q!r}: expected {expected!r}, got {mq!r}"
+        assert "[" not in mq and "]" not in mq
+
+
+def test_v71_shacl_rejects_abstract_labels_and_overloaded_bao_gom() -> None:
+    from wikicrop_kg.verify.shacl_gate import validate_graph_shacl_v60
+
+    ents = [
+        {"entity_key": "caytrong:dua_hau", "label": "ThucTheCayTrong", "sub_label": "CayTrong", "ten": "Dưa hấu"},
+        {"entity_key": "giaidoansinhtruong:nay_mam", "label": "GiaiDoanSinhTruong", "sub_label": "GiaiDoanSinhTruong", "ten": "Nảy mầm"},
+    ]
+    rels = [
+        {
+            "rel_type": "BAO_GOM",
+            "src_key": "caytrong:dua_hau",
+            "dst_key": "giaidoansinhtruong:nay_mam",
+            "src_label": "CayTrong",
+            "dst_label": "GiaiDoanSinhTruong",
+            "quote": "Dưa hấu nảy mầm.",
+            "char_start": 0,
+            "char_end": 16,
+        }
+    ]
+    res = validate_graph_shacl_v60(ents, [], rels, [])
+    assert not res["passed"]
+    codes = {v["code"] for v in res["violations"]}
+    assert "ENTITY_LABEL_SUBLABEL_MISMATCH" in codes
+    assert "DISALLOWED_EDGE_SIGNATURE" in codes
+
+
+def test_v71_cap_open_profile_hub_edges_preserves_facets_and_caps_hairball() -> None:
+    from wikicrop_kg.web.app import _cap_open_profile_hub_edges
+
+    edges = [
+        {"src_key": "caytrong:dua_hau", "rel_type": "THUOC_PHAN_LOAI", "dst_key": "phanloaisinhhoc:cucurbitaceae", "dst_labels": ["PhanLoaiSinhHoc"], "dst_name": "Cucurbitaceae"},
+        *[
+            {"src_key": "caytrong:dua_hau", "rel_type": "SU_DUNG_VAT_TU", "dst_key": f"sanphamvattu:m{i}", "dst_labels": ["SanPhamVatTu"], "dst_name": f"Vat tu {i}"}
+            for i in range(50)
+        ],
+        *[
+            {"src_key": "caytrong:dua_hau", "rel_type": "BI_HAI_BOI", "dst_key": f"saubenh:p{i}", "dst_labels": ["SauBenh"], "dst_name": f"Benh {i}"}
+            for i in range(15)
+        ],
+        *[
+            {"src_key": "caytrong:dua_hau", "rel_type": "BAO_GOM", "dst_key": f"giongcay:v{i}", "dst_labels": ["GiongCay"], "dst_name": f"Giong {i}"}
+            for i in range(10)
+        ],
+    ]
+    capped = _cap_open_profile_hub_edges(edges, "caytrong:dua_hau", max_per_facet=5, max_total=32)
+    assert len(capped) <= 32
+    assert any(r["rel_type"] == "THUOC_PHAN_LOAI" for r in capped)
+    assert sum(1 for r in capped if r["rel_type"] == "SU_DUNG_VAT_TU") <= 3
+    assert sum(1 for r in capped if r["rel_type"] == "BI_HAI_BOI") <= 6
+    assert sum(1 for r in capped if r["rel_type"] == "BAO_GOM") <= 6
+
+
+def test_v71_season_cultivation_prioritizes_buoc_canh_tac_nary_facts() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    ents = [{"entity_key": "caytrong:dua_hau", "label": "CayTrong", "ten": "Dưa hấu", "exact_match": True}]
+    facts = [
+        {
+            "fact_id": "bct:1",
+            "fact_type": "BuocCanhTac",
+            "subject_key": "caytrong:dua_hau",
+            "subject_name": "Dưa hấu",
+            "phase": "lam_dat",
+            "summary": "Đất trồng dưa hấu cần cày bừa kỹ, lên luống cao 25-30 cm và thoát nước tốt.",
+            "evidence": [{"unit_id": "u1", "page_title": "Dưa hấu", "quote": "lên luống cao 25-30 cm"}],
+        },
+        {
+            "fact_id": "bct:2",
+            "fact_type": "BuocCanhTac",
+            "subject_key": "caytrong:dua_hau",
+            "subject_name": "Dưa hấu",
+            "phase": "bon_phan",
+            "summary": "Bón lót phân chuồng hoai mục kết hợp lân trước khi phủ màng nilon.",
+            "evidence": [{"unit_id": "u2", "page_title": "Dưa hấu", "quote": "Bón lót phân chuồng hoai mục"}],
+        },
+    ]
+    out = format_web_answer(
+        "kỹ thuật trồng dưa hấu",
+        "Nhiều giống dưa hấu có thể cho quả trưởng thành trong vòng 100 ngày.",
+        facts=facts,
+        entities=ents,
+        relationships=[],
+        text_units=[],
+    )
+    first_para = (out.get("summary_paragraphs") or [""])[0]
+    assert "kỹ thuật canh tác Dưa hấu" in first_para
+    assert "lên luống cao 25-30 cm" in first_para
+    assert "phân chuồng hoai mục" in first_para
+
+
+
 
 

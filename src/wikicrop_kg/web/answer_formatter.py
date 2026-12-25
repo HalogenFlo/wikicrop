@@ -176,14 +176,14 @@ def detect_variety_recommendation_traits(
     qn = norm_vi_key(query or "")
     if not qn:
         return []
-    intents = classify_query_intents_semantic(query)
+    intents = classify_query_intents_semantic(query, entities=entities)
     if "pesticide_treatment" in intents and any(
         w in qn for w in ("phòng trừ", "đặc trị", "thuốc", "hoạt chất", "phun", "bvtv")
     ):
         return []
     if not ({"variety_list", "comparison"} & intents):
         return []
-    families = list(detect_recommendation_traits_semantic(query))
+    families = list(detect_recommendation_traits_semantic(query, entities=entities))
     pest_terms = _extract_pest_focus(query, entities or [])
     if pest_terms and "khang_sau_benh" not in families:
         families.append("khang_sau_benh")
@@ -484,8 +484,8 @@ def _build_plant_scope(
 
     qn = norm_vi_key(query or "")
     q_masked = mask_vi_compound_homonyms(qn)
-    _scope_intents = classify_query_intents_semantic(query)
-    _scope_aspects = {a for a, _s in detect_query_aspects_semantic(query)}
+    _scope_intents = classify_query_intents_semantic(query, entities=entities)
+    _scope_aspects = {a for a, _s in detect_query_aspects_semantic(query, entities=entities)}
     wants_origin_or_tax = bool(
         ({"taxonomy_query", "pedigree_origin"} & _scope_intents)
         or ({"taxonomy", "origin_author"} & _scope_aspects)
@@ -2418,8 +2418,8 @@ def _build_direct_graph_answers(
     )
 
     qn = norm_vi_key(query or "")
-    sem_intents = classify_query_intents_semantic(query)
-    sem_aspects = {a for a, _s in detect_query_aspects_semantic(query)}
+    sem_intents = classify_query_intents_semantic(query, entities=entities)
+    sem_aspects = {a for a, _s in detect_query_aspects_semantic(query, entities=entities)}
     wants_taxonomy = ("taxonomy_query" in sem_intents) or ("taxonomy" in sem_aspects)
     wants_cultivation_or_trait = bool(
         {
@@ -3126,7 +3126,7 @@ def _build_direct_graph_answers(
         if "thay thế" in qn:
             mentioned_cross_rels.add("THAY_THE_CHO")
         if not mentioned_cross_rels and "cropping_system" in sem_aspects:
-            sem_cross = select_relevant_rel_types_semantic(query) or set()
+            sem_cross = select_relevant_rel_types_semantic(query, entities=entities) or set()
             mentioned_cross_rels = sem_cross & set(rel_labels_group.keys())
         allowed_cross_rels = mentioned_cross_rels or set(rel_labels_group.keys())
 
@@ -3459,6 +3459,101 @@ def _build_direct_graph_answers(
                 lead_specs.append({"subject": f"{parent_disp} (lưu ý chung)", "label": "Bệnh hại cần theo dõi trên loài gốc", "value": p_str})
             if monitor_notes:
                 lead_specs.append({"subject": subj_label, "label": "Lưu ý theo dõi đồng ruộng", "value": monitor_notes[0]})
+
+    # 6b) Ưu tiên dữ kiện cấu trúc đa ngôi :BuocCanhTac cho câu hỏi kỹ thuật canh tác ("kỹ thuật trồng <cây>", "cách trồng <cây>")
+    if (
+        "season_cultivation" in sem_aspects
+        and has_plant_focus
+        and not (target_subjects and len(target_subjects) >= 2)
+        and not variety_recommendation_only
+        and not taxonomy_only
+        and not cross_rel_only
+        and not has_material_focus
+        and not pest_profile_only
+    ):
+        cult_by_phase: dict[str, list[str]] = {}
+        seen_cult_norm: set[str] = set()
+        cult_subj = ""
+        v_surfs_c = scope["variety_surfaces"]
+        c_surfs_c = scope["crop_surfaces"]
+        wanted_cult_phases = _detect_phase_intents(query)
+        for f in facts:
+            if f.get("source_quarantined") or str(f.get("fact_type") or "") != "BuocCanhTac":
+                continue
+            fsubj = str(f.get("subject_name") or "").strip()
+            fsk = str(f.get("subject_key") or "").strip()
+            if not fsubj or not _is_subject_in_scope(fsubj, scope, subj_key=fsk, relationships=relationships):
+                continue
+            summ = re.sub(r"\s+", " ", str(f.get("summary") or "")).strip()
+            if len(summ) < 12:
+                continue
+            # Prefer variety-specific steps if user asked about a specific variety
+            fsubj_n = norm_vi_key(fsubj)
+            if (
+                v_surfs_c
+                and not any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", fsubj_n) for vs in v_surfs_c)
+                and cult_by_phase
+                and fsubj_n in c_surfs_c
+            ):
+                continue
+            snorm = norm_vi_key(summ)
+            if snorm in seen_cult_norm:
+                continue
+            if any(_token_overlap_ratio(summ, prev_s) >= 0.72 for lst in cult_by_phase.values() for prev_s in lst):
+                continue
+            seen_cult_norm.add(snorm)
+            ph_key = str(f.get("phase") or "cham_soc").strip().lower() or "cham_soc"
+            if wanted_cult_phases and ph_key not in wanted_cult_phases:
+                continue
+            if ph_key == "phong_tru" and not wants_any_pest:
+                continue
+            if _is_parent_noise_line(summ, v_surfs_c, scope["parent_crop_noise"]):
+                continue
+            if _sentence_has_foreign_plant(summ, scope, foreign_surfaces):
+                continue
+            if not cult_subj:
+                cult_subj = fsubj
+            mats_c = [str(m).strip() for m in (f.get("materials") or []) if str(m).strip()]
+            avoid_c = [str(a).strip() for a in (f.get("avoid_materials") or []) if str(a).strip()]
+            step_txt = _trim_at_word_boundary(summ, 240).rstrip(".")
+            if mats_c:
+                step_txt = f"{step_txt} (Vật tư: {', '.join(mats_c)})"
+            if avoid_c:
+                step_txt = f"{step_txt} (Tránh: {', '.join(avoid_c)})"
+            cult_by_phase.setdefault(ph_key, []).append(step_txt)
+        if cult_by_phase:
+            _phase_order = (
+                "lam_dat",
+                "thoi_vu",
+                "xu_ly_giong",
+                "gieo_trong",
+                "mat_do",
+                "bon_phan",
+                "tuoi_nuoc",
+                "cham_soc",
+                "phong_tru",
+                "thu_hoach",
+                "bao_quan",
+            )
+            ordered_phases = [pk for pk in _phase_order if pk in cult_by_phase] + [
+                pk for pk in sorted(cult_by_phase) if pk not in _phase_order
+            ]
+            c_subj_disp = cult_subj or (next(iter(v_surfs_c), "") or next(iter(c_surfs_c), "") or "Cây trồng").title()
+            phase_snippets: list[str] = []
+            for pk in ordered_phases:
+                p_lbl = _PHASE_LABELS_VI.get(pk, pk.replace("_", " ").capitalize())
+                p_items = cult_by_phase[pk][:2]
+                joined_items = "; ".join(p_items)
+                lead_specs.append({"subject": c_subj_disp, "label": p_lbl, "value": joined_items})
+                if len(phase_snippets) < 4:
+                    phase_snippets.append(f"{p_lbl}: {p_items[0]}")
+            if phase_snippets:
+                lead_sentences.insert(
+                    0,
+                    f"Về kỹ thuật canh tác {c_subj_disp}, các bước chính ghi nhận trong WikiCrop gồm: "
+                    + "; ".join(phase_snippets)
+                    + ".",
+                )
 
     return lead_sentences, lead_specs, {
         "wants_taxonomy": wants_taxonomy,
@@ -3823,7 +3918,7 @@ def format_web_answer(
     points = split_answer_points(raw_clean)
     from wikicrop_kg.graph.semantic_router import classify_query_intents_semantic
 
-    intent_flags_pre_check = "cross_crop_rel" in classify_query_intents_semantic(query or "")
+    intent_flags_pre_check = "cross_crop_rel" in classify_query_intents_semantic(query or "", entities=ents)
 
     prose_candidates: list[str] = []
     anaphora_prose: list[str] = []
@@ -4149,9 +4244,12 @@ def format_web_answer(
         # Khi hỏi 1 giống cụ thể, ưu tiên tổng hợp có chủ ngữ từ chính key_specs/facts của giống đó để tránh dính câu vô chủ lạc cây
         single_name_n = norm_vi_key(str(target_subjects[0].get("ten") or ""))
         prose_joined_n = norm_vi_key(" ".join(selected_prose))
+        # Check groundedness against raw/extra prose candidates so a synthesized lead sentence
+        # doesn't mask unrelated raw sentences leaking from foreign subjects.
+        raw_prose_pool = prose_candidates if prose_candidates else selected_prose
         has_grounded_prose = any(
             single_name_n and single_name_n in norm_vi_key(p)
-            for p in selected_prose
+            for p in raw_prose_pool
         )
         qn_low = norm_vi_key(query or "")
         missing_requested_spec = False
@@ -4229,7 +4327,7 @@ def format_web_answer(
                             merged_single.append(sp)
                     selected_prose = merged_single[:max_prose]
                 elif lead_sentences:
-                    merged_single = list(selected_prose)
+                    merged_single = list(lead_sentences if not has_grounded_prose else selected_prose)
                     for sp_gen in single_paras:
                         if not any(_token_overlap_ratio(sp_gen, m) >= 0.65 for m in merged_single):
                             merged_single.append(sp_gen)
