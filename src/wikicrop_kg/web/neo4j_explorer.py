@@ -3001,19 +3001,28 @@ class Neo4jExplorer:
             return []
         cap = max(1, min(int(limit), 24))
 
-        def _pick_quote(full_text: str) -> list[str]:
+        def _pick_quote(full_text: str, ent_name: str = "") -> list[str]:
             sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", full_text) if len(s.strip()) >= 15]
+            en_low = ent_name.strip().lower()
+            if kw_terms and en_low:
+                for s in sents:
+                    sl = s.lower()
+                    if en_low in sl and any(kt in sl for kt in kw_terms):
+                        return [s[:320]]
             if kw_terms:
                 for s in sents:
                     sl = s.lower()
                     if any(kt in sl for kt in kw_terms):
+                        return [s[:320]]
+            if en_low:
+                for s in sents:
+                    if en_low in s.lower():
                         return [s[:320]]
             first = (sents[0] if sents else full_text.split(". ", 1)[0].strip())
             return [first[:320]] if len(first) >= 20 else []
 
         excerpts: list[dict[str, Any]] = []
         seen_uids: set[str] = set()
-        seen_pair: set[tuple[str, Any]] = set()
         covered_keys: set[str] = set()
         covered_names_low: set[str] = set()
 
@@ -3032,47 +3041,67 @@ class Neo4jExplorer:
                              doc,
                              u,
                              CASE
-                               WHEN size($kw_terms) > 0 AND any(kt IN $kw_terms WHERE toLower(coalesce(u.clean_text, '')) CONTAINS kt)
+                               WHEN size(coalesce(n.ten, '')) >= 3
+                                    AND toLower(coalesce(u.clean_text, '')) CONTAINS toLower(coalesce(n.ten, ''))
                                THEN 1 ELSE 0
-                             END AS kw_hit
-                        ORDER BY kw_hit DESC, coalesce(u.order_index, 0) ASC
-                        WITH ekey, ename, doc, collect(u)[0] AS u, max(kw_hit) AS kw_hit
-                        RETURN ekey AS entity_key,
-                               ename AS entity_name,
-                               u.unit_id AS unit_id,
-                               doc.page_id AS page_id,
-                               doc.title AS page_title,
-                               coalesce(u.heading_path, u.section_path, '') AS section_path,
-                               coalesce(u.order_index, 0) AS unit_index,
-                               u.clean_text AS clean_text
-                        ORDER BY kw_hit DESC, unit_index ASC
-                        LIMIT $limit
+                             END AS ent_hit,
+                             CASE
+                               WHEN size($kw_terms) > 0
+                                    AND any(kt IN $kw_terms WHERE toLower(coalesce(u.clean_text, '')) CONTAINS kt)
+                               THEN 1 ELSE 0
+                             END AS kw_hit,
+                             CASE
+                               WHEN size(coalesce(n.ten, '')) >= 3
+                                    AND toLower(coalesce(doc.title, '')) = toLower(coalesce(n.ten, ''))
+                               THEN 1 ELSE 0
+                             END AS title_exact,
+                             CASE
+                               WHEN toLower(coalesce(doc.title, '')) STARTS WITH 'danh sách'
+                               THEN 1 ELSE 0
+                             END AS is_list_page
+                        WITH ekey, ename, doc, u, ent_hit, kw_hit, title_exact, is_list_page,
+                             (ent_hit * 4 + kw_hit * 3 + title_exact * 2 - is_list_page * 3) AS rel_score
+                        WHERE rel_score > 0
+                        ORDER BY ekey ASC, rel_score DESC, ent_hit DESC, kw_hit DESC, coalesce(u.order_index, 0) ASC
+                        WITH ekey, ename, collect({{
+                            unit_id: u.unit_id,
+                            page_id: doc.page_id,
+                            page_title: doc.title,
+                            section_path: coalesce(u.heading_path, u.section_path, ''),
+                            unit_index: coalesce(u.order_index, 0),
+                            clean_text: u.clean_text,
+                            rel_score: rel_score
+                        }})[0..3] AS cands
+                        RETURN ekey AS entity_key, ename AS entity_name, cands
                         """,
                         keys=keys[:30],
                         kw_terms=kw_terms[:10],
-                        limit=cap * 2,
                     ).data()
-                    for r in rows:
-                        ek = str(r.get("entity_key") or "").strip()
+                    row_by_key = {str(r.get("entity_key") or "").strip(): r for r in rows}
+                    for ek_ord in keys:
+                        r = row_by_key.get(ek_ord)
+                        if not r:
+                            continue
                         en = str(r.get("entity_name") or "").strip()
-                        uid = str(r.get("unit_id") or "").strip()
-                        pid = r.get("page_id")
-                        txt = str(r.get("clean_text") or "").strip()
-                        if not uid or not txt or uid in seen_uids or (ek, pid) in seen_pair:
+                        cands = list(r.get("cands") or [])
+                        picked = next((c for c in cands if str(c.get("unit_id") or "").strip() not in seen_uids), None)
+                        if not picked:
+                            continue
+                        uid = str(picked.get("unit_id") or "").strip()
+                        txt = str(picked.get("clean_text") or "").strip()
+                        if not uid or not txt:
                             continue
                         seen_uids.add(uid)
-                        seen_pair.add((ek, pid))
-                        if ek:
-                            covered_keys.add(ek)
+                        covered_keys.add(ek_ord)
                         if en:
                             covered_names_low.add(en.lower())
                         excerpts.append({
                             "unit_id": uid,
-                            "page_id": pid,
-                            "page_title": str(r.get("page_title") or "Tài liệu gốc WikiCrop"),
-                            "section_path": str(r.get("section_path") or ""),
-                            "unit_index": r.get("unit_index"),
-                            "quotes": _pick_quote(txt),
+                            "page_id": picked.get("page_id"),
+                            "page_title": str(picked.get("page_title") or "Tài liệu gốc WikiCrop"),
+                            "section_path": str(picked.get("section_path") or ""),
+                            "unit_index": picked.get("unit_index"),
+                            "quotes": _pick_quote(txt, en),
                             "full_text": txt,
                             "excerpt_origin": "retrieved_passage",
                             "score": None,
@@ -3161,7 +3190,7 @@ class Neo4jExplorer:
                             "page_title": str(fr.get("page_title") or "Tài liệu gốc WikiCrop"),
                             "section_path": str(fr.get("section_path") or ""),
                             "unit_index": fr.get("unit_index"),
-                            "quotes": _pick_quote(txt),
+                            "quotes": _pick_quote(txt, nm),
                             "full_text": txt,
                             "excerpt_origin": "retrieved_passage",
                             "score": None,
