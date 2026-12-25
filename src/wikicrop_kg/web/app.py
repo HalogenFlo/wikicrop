@@ -14,6 +14,8 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
+from starlette.responses import Response
+from starlette.types import Scope
 
 import wikicrop_kg.graph.semantic_router as _semantic_router_mod
 from wikicrop_kg.config import settings
@@ -68,6 +70,15 @@ from wikicrop_kg.web.answer_formatter import (
 from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer, format_fact_summary
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+class _RevalidatingStaticFiles(StaticFiles):
+    """Force browser/CDN revalidation on static assets while preserving ETag/304."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        response.headers.setdefault("Cache-Control", "no-cache, must-revalidate")
+        return response
 
 _SUGGESTED_QUERIES: list[dict[str, str]] = [
     {
@@ -1174,11 +1185,18 @@ def create_app(
     app.state.local_rewriter = _slm_r
     app.state.local_polisher = _slm_pol
     app.state.premise_verifier = _slm_ver
-    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    app.mount("/static", _RevalidatingStaticFiles(directory=str(STATIC_DIR)), name="static")
 
     @app.get("/", include_in_schema=False)
     def serve_index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
+        return FileResponse(
+            STATIC_DIR / "index.html",
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
+        )
 
     @app.get("/api/health")
     def api_health() -> dict[str, Any]:

@@ -546,15 +546,22 @@ def test_frontend_static_routes_served() -> None:
 
     r_idx = client.get("/")
     assert r_idx.status_code == 200
+    assert "no-store" in r_idx.headers.get("cache-control", "").lower()
+    assert 'data-zoom="labels"' in r_idx.text
+    assert "/static/app.js?v=19" in r_idx.text
     assert "Trích xuất từ tài liệu gốc" in r_idx.text
     assert 'id="topk-select"' not in r_idx.text
     assert 'id="mode-select"' not in r_idx.text
     assert "Cách tìm kiếm:" not in r_idx.text
     assert "Số tài liệu đối chiếu:" not in r_idx.text
     assert "AI tự động chuẩn hóa câu hỏi" in r_idx.text
-    assert client.get("/static/styles.css").status_code == 200
+    r_css = client.get("/static/styles.css")
+    assert r_css.status_code == 200
+    assert "no-cache" in r_css.headers.get("cache-control", "").lower()
     r_js = client.get("/static/app.js")
     assert r_js.status_code == 200
+    assert "no-cache" in r_js.headers.get("cache-control", "").lower()
+    assert "initGraphPhysicsModel" in r_js.text
     assert "Trích xuất từ tài liệu gốc" in r_js.text
 
 

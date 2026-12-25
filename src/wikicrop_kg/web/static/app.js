@@ -84,6 +84,15 @@
       .replace(/'/g, "&#39;");
   }
 
+  function normGraphSearch(raw) {
+    return String(raw || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[đĐ]/g, "d")
+      .toLowerCase()
+      .trim();
+  }
+
   function fmtIntVi(val) {
     if (typeof val !== "number" || Number.isNaN(val)) return String(val ?? "?");
     return val.toLocaleString("vi-VN");
@@ -641,7 +650,7 @@
     model.selectedKey = nextKey;
 
     const searchEl = container.querySelector(".graph-search-input");
-    if (nextKey && searchEl && searchEl.value) searchEl.value = "";
+    if (searchEl && searchEl.value) searchEl.value = "";
 
     const nodeEls = container.querySelectorAll(".svg-node");
     const edgeEls = container.querySelectorAll(".svg-edge");
@@ -1026,24 +1035,32 @@
         const searchEl = container.querySelector(".graph-search-input");
         if (searchEl) {
           searchEl.addEventListener("input", () => {
-            const q = String(searchEl.value || "").trim().toLowerCase();
+            const qRaw = String(searchEl.value || "").trim().toLowerCase();
+            const qNorm = normGraphSearch(searchEl.value);
             if (container._kgGraph) container._kgGraph.selectedKey = "";
             renderSelectionBar(container, "", 0);
             const nodeEls = container.querySelectorAll(".svg-node");
             const edgeEls = container.querySelectorAll(".svg-edge");
-            if (!q) {
+            if (!qRaw) {
               nodeEls.forEach((el) => el.classList.remove("is-dimmed", "is-matched", "is-selected", "is-neighbor"));
               edgeEls.forEach((el) => el.classList.remove("is-dimmed", "is-matched"));
               return;
             }
             const matchedKeys = new Set();
             nodeEls.forEach((el) => {
-              const title = (el.querySelector("title")?.textContent || "").toLowerCase();
+              const titleRaw = (el.querySelector("title")?.textContent || "").toLowerCase();
+              const titleNorm = normGraphSearch(titleRaw);
               const ek = el.dataset.entityKey || "";
-              const hit = title.includes(q) || ek.toLowerCase().includes(q);
+              const ekRaw = ek.toLowerCase();
+              const ekNorm = normGraphSearch(ek);
+              const hit =
+                titleRaw.includes(qRaw) ||
+                ekRaw.includes(qRaw) ||
+                (qNorm && (titleNorm.includes(qNorm) || ekNorm.includes(qNorm)));
               if (hit) matchedKeys.add(ek);
             });
             const neighborKeys = new Set();
+            let incidentCount = 0;
             edgeEls.forEach((el) => {
               const sk = el.dataset.srcKey || "";
               const dk = el.dataset.dstKey || "";
@@ -1051,6 +1068,7 @@
               el.classList.toggle("is-matched", hit);
               el.classList.toggle("is-dimmed", !hit);
               if (hit) {
+                incidentCount += 1;
                 neighborKeys.add(sk);
                 neighborKeys.add(dk);
               }
@@ -1064,6 +1082,11 @@
               el.classList.toggle("is-selected", false);
               el.classList.toggle("is-dimmed", !isMatch && !isNb);
             });
+            if (matchedKeys.size === 1) {
+              const onlyKey = Array.from(matchedKeys)[0];
+              if (container._kgGraph) container._kgGraph.selectedKey = onlyKey;
+              renderSelectionBar(container, onlyKey, incidentCount);
+            }
           });
         }
       }

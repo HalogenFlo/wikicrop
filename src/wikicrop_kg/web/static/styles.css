@@ -950,7 +950,8 @@ svg.labels-hidden .svg-edge:hover .svg-edge-label {
 }
 
 .svg-node.is-neighbor rect {
-  stroke-width: 2.2;
+  stroke-width: 2.3;
+  filter: drop-shadow(0 0 4px rgba(15, 107, 88, 0.28));
 }
 
 .svg-edge.is-matched path,

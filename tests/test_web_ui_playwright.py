@@ -301,3 +301,164 @@ def test_playwright_web_ui_two_column_graph_modal_and_refusal(live_test_url: str
 
     assert page_errors == [], f"Unexpected page errors: {page_errors}"
     assert console_errors == [], f"Unexpected console errors: {console_errors}"
+
+
+class _MockChuoi31Engine:
+    """Engine trả về đúng đồ thị 31 nút / 30 cạnh (Chuối + 30 giống) giống tình huống thực tế."""
+
+    def answer(self, query: str, mode: str = "hybrid", top_k: int = 8, include_context: bool = False, **_: Any) -> dict[str, Any]:
+        children = [
+            ("variety:chuoi:dai", "Chuối dại"),
+            ("variety:chuoi:tieu", "Chuối tiêu"),
+            ("variety:chuoi:cau", "Chuối cau"),
+            ("variety:chuoi:xiem", "Chuối xiêm"),
+            ("variety:chuoi:bom", "Chuối bom"),
+            ("variety:chuoi:com", "Chuối cơm"),
+            ("variety:chuoi:man", "Chuối mắn"),
+            ("variety:chuoi:su", "Chuối sứ"),
+            ("variety:chuoi:gia", "Chuối già"),
+            ("variety:chuoi:ta_qua", "Chuối tá quạ"),
+            ("variety:chuoi:ngu_mit", "Chuối ngự mít"),
+            ("variety:chuoi:ngu_trau", "Chuối ngự trâu"),
+            ("variety:chuoi:ngu_trang", "Chuối ngự trắng"),
+            ("variety:chuoi:la", "Chuối lá"),
+        ]
+        for idx in range(len(children), 30):
+            children.append((f"variety:chuoi:g{idx + 1}", f"Chuối giống {idx + 1}"))
+        entities = [{"entity_key": "crop:chuoi", "label": "CayTrong", "ten": "Chuối", "cach_goi": []}]
+        relationships = []
+        for ek, nm in children:
+            entities.append({"entity_key": ek, "label": "GiongCay", "ten": nm, "cach_goi": []})
+            relationships.append({
+                "src_key": "crop:chuoi",
+                "src_name": "Chuối",
+                "src_labels": ["CayTrong"],
+                "rel_type": "BAO_GOM",
+                "dst_key": ek,
+                "dst_name": nm,
+                "dst_labels": ["GiongCay"],
+            })
+        return {
+            "mode_used": "local",
+            "answer": "Cây Chuối có 30 giống ghi nhận trong WikiCrop.",
+            "citations": [],
+            "refused": False,
+            "entities_used": ["Chuối"],
+            "communities_used": [],
+            "context": {
+                "entities": entities,
+                "facts": [],
+                "relationships": relationships,
+                "text_units": [],
+                "communities": [],
+            },
+        }
+
+
+def test_playwright_31node_chuoi_graph_labels_search_and_drag() -> None:
+    port = _pick_free_port()
+    app = create_app(
+        engine=_MockChuoi31Engine(),
+        explorer=Neo4jExplorer(_FakeDriver(_mock_neo4j_runner), "99ccf254"),
+        local_ai_backend=_MockSLMBackend(),
+    )
+    cfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(cfg)
+    th = threading.Thread(target=server.run, daemon=True)
+    th.start()
+    for _ in range(50):
+        if server.started:
+            break
+        time.sleep(0.05)
+
+    console_errors: list[str] = []
+    page_errors: list[str] = []
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+            page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+            page.goto(f"http://127.0.0.1:{port}", wait_until="networkidle")
+            label_btn = page.locator('.graph-ctrl-btn[data-zoom="labels"]')
+            assert label_btn.count() == 1
+            assert label_btn.inner_text().strip() == "Aa"
+
+            page.fill("#query-input", "Các giống chuối trong WikiCrop")
+            page.click("#ask-submit")
+            page.wait_for_selector("#qa-graph-canvas svg .svg-node", timeout=10000)
+
+            assert label_btn.is_visible()
+            assert "is-active" in (label_btn.get_attribute("class") or "")
+            assert page.locator("#qa-graph-canvas .svg-node").count() == 31
+            assert page.locator("#qa-graph-canvas .svg-edge").count() == 30
+
+            # All 30 inline edge labels visible with "bao gồm"
+            label_stats = page.evaluate("""() => {
+                const labels = Array.from(document.querySelectorAll('#qa-graph-canvas .svg-edge-label'));
+                return {
+                    count: labels.length,
+                    allOpaque: labels.every(el => getComputedStyle(el).opacity === '1'),
+                    allBaoGom: labels.every(el => (el.textContent || '').trim() === 'bao gồm'),
+                };
+            }""")
+            assert label_stats == {"count": 30, "allOpaque": True, "allBaoGom": True}
+
+            # Search accented "chuối dại" and unaccented "chuoi dai"
+            search_input = page.locator("#qa-graph-canvas .graph-search-input")
+            for q in ("chuối dại", "chuoi dai"):
+                search_input.fill(q)
+                dai = page.locator('#qa-graph-canvas .svg-node[data-entity-key="variety:chuoi:dai"]')
+                chuoi = page.locator('#qa-graph-canvas .svg-node[data-entity-key="crop:chuoi"]')
+                tieu = page.locator('#qa-graph-canvas .svg-node[data-entity-key="variety:chuoi:tieu"]')
+                dai_edge = page.locator('#qa-graph-canvas .svg-edge[data-dst-key="variety:chuoi:dai"]')
+
+                assert "is-matched" in (dai.get_attribute("class") or "")
+                assert "is-dimmed" not in (dai.get_attribute("class") or "")
+                assert "is-neighbor" in (chuoi.get_attribute("class") or "")
+                assert "is-dimmed" not in (chuoi.get_attribute("class") or "")
+                assert chuoi.evaluate("el => getComputedStyle(el).opacity") == "1"
+                assert "is-matched" in (dai_edge.get_attribute("class") or "")
+                assert "bao gồm" in (dai_edge.text_content() or "")
+                assert "is-dimmed" in (tieu.get_attribute("class") or "")
+                assert page.locator("#qa-graph-canvas .graph-selection-bar:not(.hidden)").is_visible()
+
+            # Drag "Chuối dại" -> moves node rect, connected edge path, and edge label text
+            dai = page.locator('#qa-graph-canvas .svg-node[data-entity-key="variety:chuoi:dai"]')
+            dai_rect = dai.locator("rect")
+            dai_edge_path = page.locator('#qa-graph-canvas .svg-edge[data-dst-key="variety:chuoi:dai"] .svg-edge-path')
+            dai_edge_txt = page.locator('#qa-graph-canvas .svg-edge[data-dst-key="variety:chuoi:dai"] .svg-edge-label text')
+            x0, y0 = float(dai_rect.get_attribute("x")), float(dai_rect.get_attribute("y"))
+            d0 = dai_edge_path.get_attribute("d")
+            lx0, ly0 = float(dai_edge_txt.get_attribute("x")), float(dai_edge_txt.get_attribute("y"))
+            box = dai.bounding_box()
+            assert box is not None
+            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            page.mouse.down()
+            page.mouse.move(box["x"] + box["width"] / 2 + 55, box["y"] + box["height"] / 2 - 40, steps=6)
+            page.mouse.up()
+            x1, y1 = float(dai_rect.get_attribute("x")), float(dai_rect.get_attribute("y"))
+            d1 = dai_edge_path.get_attribute("d")
+            lx1, ly1 = float(dai_edge_txt.get_attribute("x")), float(dai_edge_txt.get_attribute("y"))
+            assert abs(x1 - x0) > 10 or abs(y1 - y0) > 10
+            assert d1 != d0
+            assert abs(lx1 - lx0) > 2 or abs(ly1 - ly0) > 2
+
+            # Clear selection via "Bỏ chọn" clears search input and removes dimming
+            page.click("#qa-graph-canvas [data-clear-selection]")
+            assert search_input.input_value() == ""
+            assert page.locator("#qa-graph-canvas .svg-node.is-dimmed").count() == 0
+
+            # Reset button restores initial node position
+            page.click('.graph-ctrl-btn[data-zoom="reset"]')
+            xr, yr = float(dai_rect.get_attribute("x")), float(dai_rect.get_attribute("y"))
+            assert abs(xr - x0) < 1.5 and abs(yr - y0) < 1.5
+
+            browser.close()
+    finally:
+        server.should_exit = True
+        th.join(timeout=5)
+
+    assert page_errors == [], f"Unexpected page errors: {page_errors}"
+    assert console_errors == [], f"Unexpected console errors: {console_errors}"
