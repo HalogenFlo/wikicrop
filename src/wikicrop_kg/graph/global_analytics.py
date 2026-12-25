@@ -1501,6 +1501,7 @@ def execute_global_analytics_neo4j(
                     MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)
                     WHERE coalesce(c.source_quarantined, false) = false
                       AND coalesce(v.source_quarantined, false) = false
+                      AND NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }
                     WITH c, collect(DISTINCT coalesce(v.variety_key, v.key, v.ten)) AS vars,
                          collect(DISTINCT v.ten)[..5] AS samples
                     RETURN coalesce(c.crop_key, c.key, '') AS entity_key, 'CayTrong' AS label, c.ten AS ten,

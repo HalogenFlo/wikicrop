@@ -3818,3 +3818,54 @@ def test_dual_space_folded_routing_for_unaccented_queries() -> None:
 
     traits_neutral = detect_recommendation_traits_semantic("so sánh các giống cây trồng này")
     assert traits_neutral == []
+
+
+def test_accented_one_edit_typo_correction_and_guards() -> None:
+    """Strict accented 1-edit typo fix restores 'đậu tươn', 'khoai lan', 'dưa hấ' without corrupting normal phrases."""
+    from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+
+    amap = {
+        "dau tuong": "Đậu tương",
+        "xoai tuong": "Xoài tượng",
+        "buoi bung": "Bưởi bung",
+        "khoai lang": "Khoai lang",
+        "dua hau": "Dưa hấu",
+    }
+    assert "Đậu tương" in normalize_vietnamese_input("so sánh các giống đậu tươn", entity_accent_map=amap)
+    assert "Khoai lang" in normalize_vietnamese_input("so sánh các giống khoai lan", entity_accent_map=amap)
+    assert "Dưa hấu" in normalize_vietnamese_input("dưa hấ có đặc điểm gì", entity_accent_map=amap)
+    assert normalize_vietnamese_input("xoài trong vườn", entity_accent_map=amap) == "xoài trong vườn"
+    assert normalize_vietnamese_input("bưởi cung cấp vitamin", entity_accent_map=amap) == "bưởi cung cấp vitamin"
+
+
+def test_crop_varieties_overview_ownership_guard_and_dash_dedup() -> None:
+    """get_crop_varieties_overview must enforce cross-crop ownership guard and deduplicate hyphen vs en-dash values."""
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    seen_cyphers: list[str] = []
+
+    def _runner(cypher: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        seen_cyphers.append(cypher)
+        if "total_varieties" in cypher:
+            return [{"crop_key": "caytrong:dau_tuong", "crop_name": "Đậu tương", "total_varieties": 1, "all_sample_names": ["Đậu tương ĐT32"]}]
+        if "pg:PhanNhomGiong" in cypher:
+            return []
+        if "count(DISTINCT v) AS cnt" in cypher:
+            return [{"cnt": 1}]
+        if "obs_cnt" in cypher:
+            return [{"variety_key": "giongcay:dau_tuong_dt32", "variety_name": "Đậu tương ĐT32", "obs_cnt": 2}]
+        if "DO_TINH_TRANG" in cypher:
+            return [
+                {"variety_key": "giongcay:dau_tuong_dt32", "trait_name": "Thời gian sinh trưởng", "raw_value": "91-98", "unit_raw": "ngày", "season": "", "scale_json": "", "unit_id": "u:1", "page_title": "ĐT32", "quote": ""},
+                {"variety_key": "giongcay:dau_tuong_dt32", "trait_name": "Thời gian sinh trưởng", "raw_value": "91 – 98", "unit_raw": "ngày", "season": "", "scale_json": "", "unit_id": "u:1", "page_title": "ĐT32", "quote": ""},
+                {"variety_key": "giongcay:dau_tuong_dt32", "trait_name": "Năng suất", "raw_value": "1,6-2,88", "unit_raw": "tấn/ha", "season": "", "scale_json": "", "unit_id": "u:1", "page_title": "ĐT32", "quote": ""},
+                {"variety_key": "giongcay:dau_tuong_dt32", "trait_name": "Năng suất", "raw_value": "1,6 – 2,88", "unit_raw": "tấn/ha", "season": "", "scale_json": "", "unit_id": "u:1", "page_title": "ĐT32", "quote": ""},
+            ]
+        return []
+
+    ov = Neo4jExplorer(_FakeDriver(_runner), "99ccf254").get_crop_varieties_overview("caytrong:dau_tuong")
+    assert ov is not None
+    v0 = ov["varieties"][0]
+    assert v0["duration"] == "91-98 ngày"
+    assert v0["yield_val"] == "1,6-2,88 tấn/ha"
+    assert sum(1 for c in seen_cyphers if "NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }" in c) == 4

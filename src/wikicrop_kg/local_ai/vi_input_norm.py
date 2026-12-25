@@ -276,7 +276,7 @@ def normalize_vietnamese_input(
                     merged.setdefault(kn, f"cây {v_canon.lower()}")
                 else:
                     merged.setdefault(kn, v_canon)
-                if not re.search(r"\d", kn) and len(kn) >= 8 and 2 <= len(kn.split()) <= 4:
+                if not re.search(r"\d", kn) and len(kn) >= 6 and 2 <= len(kn.split()) <= 4:
                     kg_multi_keys.append((kn, v_canon))
                 # Automatically derive bare disease form ("benh dao on" -> "dao on") and prefixed form
                 if kn.startswith("benh ") and len(kn.split()) >= 3:
@@ -329,10 +329,9 @@ def normalize_vietnamese_input(
         replaced = False
         for span in range(min(max_span, len(words) - i), 1, -1):
             span_words = words[i : i + span]
-            if all(any(ord(c) > 127 for c in w) for w in span_words):
-                continue
+            span_all_accented = all(any(ord(c) > 127 for c in w) for w in span_words)
             cand_key = " ".join(folded[i : i + span])
-            canon = merged.get(cand_key)
+            canon = None if span_all_accented else merged.get(cand_key)
             # Never let a 2-word classifier phrase "cay <word>" (e.g. "cay dua") break a longer
             # multi-word crop name starting immediately after "cay" (e.g. "dua hau", "dua nuoc").
             if canon and span == 2 and folded[i] == "cay":
@@ -357,6 +356,7 @@ def normalize_vietnamese_input(
                     canon = None
             if (
                 not canon
+                and not span_all_accented
                 and span in (2, 3, 4)
                 and len(cand_key) >= 8
                 and not re.search(r"\d", cand_key)
@@ -392,6 +392,62 @@ def normalize_vietnamese_input(
                         if _lev_eq_1(cand_key, kg_k):
                             canon = kg_v
                             break
+            # Strict accented 1-edit typo correction (e.g. "đậu tươn" -> "Đậu tương", "khoai lan" -> "Khoai lang")
+            if (
+                not canon
+                and span in (2, 3, 4)
+                and len(cand_key) >= 6
+                and not re.search(r"\d", cand_key)
+                and accented_tok_ratio >= 0.5
+            ):
+                _acc_typo_stops = {
+                    "trong", "trên", "dưới", "cùng", "cung", "của", "cho", "với", "nào", "gì", "hơn",
+                    "nhất", "như", "còn", "được", "không", "tại", "từ", "về", "khi", "sau", "trước",
+                    "đến", "thì", "nhiều", "thường", "phổ", "biến", "này", "kia", "đó", "mới", "cao",
+                    "thấp", "ngắn", "dài", "tốt", "xấu", "nhỏ", "lớn", "xanh", "vàng", "trắng", "đỏ",
+                    "tím", "đen",
+                }
+                has_inner_exact_acc = any(
+                    " ".join(folded[inner_s : inner_s + inner_l]) in merged
+                    for inner_s in range(i + 1, i + span)
+                    for inner_l in range(2, min(max_span, len(words) - inner_s) + 1)
+                )
+                if not has_inner_exact_acc:
+                    raw_span_toks = [
+                        re.sub(r"^[^\wÀ-ỹĐđ]+|[^\wÀ-ỹĐđ]+$", "", w).lower()
+                        for w in span_words
+                    ]
+                    raw_span_low = " ".join(raw_span_toks)
+                    if len(raw_span_toks) == span:
+                        for _kg_k, kg_v in kg_multi_keys:
+                            kg_v_low = kg_v.lower()
+                            if abs(len(kg_v_low) - len(raw_span_low)) > 1:
+                                continue
+                            kg_v_toks = kg_v_low.split()
+                            if len(kg_v_toks) != span:
+                                continue
+                            diff_idxs = [k for k in range(span) if raw_span_toks[k] != kg_v_toks[k]]
+                            if len(diff_idxs) != 1:
+                                continue
+                            non_cls_exact = sum(
+                                1 for k in range(span)
+                                if raw_span_toks[k] == kg_v_toks[k]
+                                and _strip_accents_plain(raw_span_toks[k]) not in _generic_classifier_toks
+                            )
+                            if non_cls_exact < 1:
+                                continue
+                            d_i = diff_idxs[0]
+                            d_w = raw_span_toks[d_i]
+                            k_w = kg_v_toks[d_i]
+                            if (
+                                (len(d_w) >= 3 or (len(d_w) == 2 and any(ord(c) > 127 for c in d_w)))
+                                and len(k_w) >= 3
+                                and d_w[0] == k_w[0]
+                                and d_w not in _acc_typo_stops
+                                and _lev_eq_1(d_w, k_w)
+                            ):
+                                canon = kg_v
+                                break
             if not canon:
                 continue
             m_lead = re.match(r"^([^\wÀ-ỹĐđ]*)", span_words[0])

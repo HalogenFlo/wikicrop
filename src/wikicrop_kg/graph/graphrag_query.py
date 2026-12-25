@@ -2572,6 +2572,7 @@ class WikiCropGraphRAG:
                         """
                         MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)
                         WHERE coalesce(v.variety_key, v.key) IN $vkeys
+                          AND NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }
                         RETURN DISTINCT coalesce(c.crop_key, c.key) AS crop_key, c.ten AS ten
                         """,
                         vkeys=primary_var_keys_neo,

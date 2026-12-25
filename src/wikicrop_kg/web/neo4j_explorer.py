@@ -714,6 +714,7 @@ class Neo4jExplorer:
                     MATCH (g:NhomCay)
                     OPTIONAL MATCH (g)-[:BAO_GOM]->(c:CayTrong)
                     OPTIONAL MATCH (c)-[:BAO_GOM*1..3]->(v_sub:GiongCay)
+                    WHERE NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v_sub) WHERE oc <> c }
                     OPTIONAL MATCH (g)-[:BAO_GOM]->(v_dir:GiongCay)
                     WITH g, collect(DISTINCT c) AS crops, collect(DISTINCT v_sub) + collect(DISTINCT v_dir) AS vars_all
                     UNWIND CASE WHEN size(vars_all) = 0 THEN [null] ELSE vars_all END AS v
@@ -1060,6 +1061,7 @@ class Neo4jExplorer:
                     WHERE coalesce(c.crop_key, c.key) IN $crop_keys
                       AND coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
+                      AND NOT EXISTS {{ MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }}
                     OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
                     WHERE {_DOC_SAFE_FILTER}
                       AND {_UNIT_SAFE_FILTER}
@@ -1820,6 +1822,7 @@ class Neo4jExplorer:
                     WITH t, c
                     WHERE c IS NOT NULL
                     OPTIONAL MATCH (c)-[:BAO_GOM*1..3]->(v:GiongCay)
+                    WHERE NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }
                     RETURN t.taxon_key AS taxon_key,
                            t.ten AS taxon_name,
                            coalesce(t.rank, '') AS taxon_rank,
@@ -2951,6 +2954,7 @@ class Neo4jExplorer:
                     MATCH (g:NhomCay)-[:BAO_GOM]->(c:CayTrong)
                     WHERE g.key IN $keys
                     OPTIONAL MATCH (c)-[:BAO_GOM*1..3]->(v:GiongCay)
+                    WHERE NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }
                     OPTIONAL MATCH (c)-[:THUOC_PHAN_LOAI]->(t_ho:PhanLoaiSinhHoc)
                     WHERE t_ho.rank = 'ho'
                     RETURN g.key AS group_key,
@@ -3541,6 +3545,7 @@ class Neo4jExplorer:
                     MATCH (c:CayTrong)
                     WHERE coalesce(c.crop_key, c.key) = $ck
                     OPTIONAL MATCH (c)-[:BAO_GOM*1..3]->(v:GiongCay)
+                    WHERE NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }
                     RETURN coalesce(c.crop_key, c.key) AS crop_key,
                            coalesce(c.ten, '') AS crop_name,
                            count(DISTINCT v) AS total_varieties,
@@ -3561,6 +3566,7 @@ class Neo4jExplorer:
                     """
                     MATCH (c:CayTrong)-[:BAO_GOM]->(pg:PhanNhomGiong)-[:BAO_GOM]->(v:GiongCay)
                     WHERE coalesce(c.crop_key, c.key) = $ck
+                      AND NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }
                     RETURN pg.ten AS name, count(DISTINCT v) AS cnt
                     ORDER BY cnt DESC, pg.ten ASC
                     LIMIT 30
@@ -3574,6 +3580,7 @@ class Neo4jExplorer:
                     WHERE coalesce(c.crop_key, c.key) = $ck
                       AND coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
+                      AND NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }
                     RETURN count(DISTINCT v) AS cnt
                     """,
                     ck=ck,
@@ -3584,6 +3591,7 @@ class Neo4jExplorer:
                     """
                     MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)
                     WHERE coalesce(c.crop_key, c.key) = $ck
+                      AND NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }
                     OPTIONAL MATCH (v)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)
                     WHERE coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
@@ -3704,7 +3712,7 @@ class Neo4jExplorer:
                 else:
                     slot = "other_traits"
                     val = f"{tn}: {val}"
-                sig = (slot, norm_vi_key(val))
+                sig = (slot, re.sub(r"\s*[–—-]\s*", "-", norm_vi_key(val)))
                 if sig not in b["_seen"]:
                     b["_seen"].add(sig)
                     b[slot].append(val)
