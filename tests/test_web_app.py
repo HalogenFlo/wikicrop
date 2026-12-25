@@ -3302,3 +3302,172 @@ def test_v7_api_ask_mention_only_returns_verified_relations_only() -> None:
     assert len(data["relationships"]) == 1
     assert "Cây ăn quả nhiệt đới" in data["answer"]
     assert "lúa" not in data["answer"].lower()
+
+
+def test_inverse_location_query_no_crop_edge_or_excerpt_leakage() -> None:
+    """Inverse :DiaDanh query must not leak parent crop's _RARE_TYPED_RELS, list excerpts, unrelated facts, or misaligned citations."""
+    from wikicrop_kg.web.app import create_app
+
+    class _LocExplorer:
+        def health_and_stats(self) -> dict[str, Any]:
+            return {"status": "ok", "neo4j_connected": True}
+
+        def find_focus_entities_in_query(self, query: str) -> list[dict[str, Any]]:
+            return [
+                {"entity_key": "diadanh:thai_lan", "label": "DiaDanh", "ten": "Thái Lan", "cach_goi": []},
+                {"entity_key": "crop:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": []},
+            ]
+
+        def get_location_member_plants(self, location_keys: list[str], *, crop_keys: list[str] | None = None, limit: int = 200) -> dict[str, Any]:
+            return {
+                "locations": [{"location_key": "diadanh:thai_lan", "location_name": "Thái Lan", "sub_locations": []}],
+                "crop_filter_names": ["Lúa"],
+                "origin_plants": [
+                    {
+                        "plant_key": "variety:lua:khao_dawk_mali",
+                        "plant_name": "Khao Dawk Mali",
+                        "plant_label": "GiongCay",
+                        "parent_crop_key": "crop:lua",
+                        "parent_crop_name": "Lúa",
+                        "loc_key": "diadanh:thai_lan",
+                        "loc_name": "Thái Lan",
+                        "sub_location_key": "diadanh:thai_lan",
+                        "sub_location_name": "Thái Lan",
+                    }
+                ],
+                "adapted_plants": [
+                    {
+                        "plant_key": "variety:lua:jasmine_85",
+                        "plant_name": "Lúa Jasmine 85",
+                        "plant_label": "GiongCay",
+                        "parent_crop_key": "crop:lua",
+                        "parent_crop_name": "Lúa",
+                        "loc_key": "diadanh:thai_lan",
+                        "loc_name": "Thái Lan",
+                        "sub_location_key": "diadanh:thai_lan",
+                        "sub_location_name": "Thái Lan",
+                    }
+                ],
+                "pest_occurrences": [],
+            }
+
+        def get_direct_typed_edges(self, keys: list[str], rel_types: list[str], *, limit: int = 40) -> list[dict[str, Any]]:
+            # Would leak unrelated Lúa growth-stage/gene edges if not guarded against _has_any_inv_result!
+            return [
+                {
+                    "src_key": "crop:lua",
+                    "src_name": "Lúa",
+                    "src_labels": ["CayTrong"],
+                    "rel_type": "CO_GIAI_DOAN",
+                    "dst_key": "giaidoan:chin_sap",
+                    "dst_name": "Chín sáp",
+                    "dst_labels": ["GiaiDoanSinhTruong"],
+                },
+                {
+                    "src_key": "crop:lua",
+                    "src_name": "Lúa",
+                    "src_labels": ["CayTrong"],
+                    "rel_type": "CO_TAI_NGUYEN_GEN",
+                    "dst_key": "gen:sh4",
+                    "dst_name": "sh4",
+                    "dst_labels": ["TaiNguyenGen"],
+                },
+            ]
+
+        def get_excerpts_for_crops(self, crop_keys: list[str], *, limit: int = 12) -> list[dict[str, Any]]:
+            return [
+                {
+                    "unit_id": "u:list:0001",
+                    "page_title": "Danh sách giống lúa",
+                    "quotes": ["Danh sách giống Lúa"],
+                    "full_text": "Danh sách giống Lúa: Đài Thơm 8, OM5451, ST25.",
+                    "excerpt_origin": "retrieved_passage",
+                }
+            ]
+
+        def get_excerpts_for_entities(
+            self,
+            entity_keys: list[str],
+            *,
+            keyword_terms: list[str] | None = None,
+            entity_names: list[str] | None = None,
+            parent_crop_keys: list[str] | None = None,
+            limit: int = 12,
+        ) -> list[dict[str, Any]]:
+            return [
+                {
+                    "unit_id": "u:kdm:0001",
+                    "page_title": "Khao Dawk Mali",
+                    "quotes": ["Khao Dawk Mali là giống lúa thơm nổi tiếng có xuất xứ từ Thái Lan."],
+                    "full_text": "Khao Dawk Mali là giống lúa thơm nổi tiếng có xuất xứ từ Thái Lan.",
+                    "excerpt_origin": "retrieved_passage",
+                },
+                {
+                    "unit_id": "u:j85:0001",
+                    "page_title": "Lúa Jasmine 85",
+                    "quotes": ["Lúa Jasmine 85 thích nghi tốt tại Thái Lan và đồng bằng sông Cửu Long."],
+                    "full_text": "Lúa Jasmine 85 thích nghi tốt tại Thái Lan và đồng bằng sông Cửu Long.",
+                    "excerpt_origin": "retrieved_passage",
+                },
+            ]
+
+        def get_facts_for_entities(self, entity_keys: list[str], *, limit: int = 40) -> list[dict[str, Any]]:
+            return []
+
+        def find_query_entities(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
+            return [
+                {"entity_key": "diadanh:thai_lan", "label": "DiaDanh", "ten": "Thái Lan", "cach_goi": []},
+                {"entity_key": "crop:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": []},
+            ]
+
+        def get_entity_taxonomy(self, entity_keys: list[str]) -> list[dict[str, Any]]:
+            return []
+
+        def get_crop_material_usage(self, entity_keys: list[str], **_: Any) -> list[dict[str, Any]]:
+            return []
+
+        def find_inverse_concept_entities(self, query: str, limit: int = 4) -> list[dict[str, Any]]:
+            return []
+
+        def enrich_source_excerpts(self, **_: Any) -> list[dict[str, Any]]:
+            return []
+
+    eng = _FakeEngine(
+        response={
+            "mode_used": "hybrid",
+            "answer": "Lúa là cây lương thực.",
+            "citations": [{"source_id": "u:unrelated:0005", "page_title": "Danh sách giống lúa", "quote": "Lúa ST25"}],
+            "refused": False,
+            "context": {
+                "entities": [
+                    {"entity_key": "crop:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": []},
+                    {"entity_key": "diadanh:thai_lan", "label": "DiaDanh", "ten": "Thái Lan", "cach_goi": []},
+                ],
+                "facts": [
+                    {"fact_id": "f:lua:1", "fact_type": "QuanSatTinhTrang", "subject_key": "crop:lua", "subject_name": "Lúa", "trait_name": "Năng suất", "raw_value": "7", "unit_raw": "tấn/ha"},
+                ],
+                "relationships": [],
+                "text_units": [],
+                "communities": [],
+            },
+        }
+    )
+
+    app = create_app(engine=eng, explorer=_LocExplorer(), local_ai_backend=_OfflineSLMBackend())
+    resp = TestClient(app).post("/api/ask", json={"query": "các giống lúa có xuất xứ từ Thái Lan", "use_local_ai": False})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "answered"
+
+    rel_sigs = {(r["src_name"], r["rel_type"], r["dst_name"]) for r in data["relationships"]}
+    assert rel_sigs == {
+        ("Khao Dawk Mali", "CO_XUAT_XU_TU", "Thái Lan"),
+        ("Lúa Jasmine 85", "THICH_NGHI_TAI", "Thái Lan"),
+    }
+    assert all(r["rel_type"] not in {"CO_GIAI_DOAN", "CO_TAI_NGUYEN_GEN"} for r in data["relationships"])
+
+    ex_titles = [ex["page_title"] for ex in data["source_excerpts"]]
+    assert ex_titles == ["Khao Dawk Mali", "Lúa Jasmine 85"]
+    assert "Danh sách giống lúa" not in ex_titles
+    assert data["facts"] == []
+    assert [c["source_id"] for c in data["citations"]] == ["u:kdm:0001", "u:j85:0001"]

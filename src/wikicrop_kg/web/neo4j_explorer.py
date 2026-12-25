@@ -2983,6 +2983,197 @@ class Neo4jExplorer:
                 break
         return excerpts
 
+    def get_excerpts_for_entities(
+        self,
+        entity_keys: list[str],
+        *,
+        keyword_terms: list[str] | None = None,
+        entity_names: list[str] | None = None,
+        parent_crop_keys: list[str] | None = None,
+        limit: int = 12,
+    ) -> list[dict[str, Any]]:
+        """Lấy các đoạn dẫn chứng đúng cho từng thực thể kết quả nghịch đảo (tránh rơi về trang danh sách cây gốc)."""
+        keys = list(dict.fromkeys(str(k).strip() for k in (entity_keys or []) if str(k or "").strip()))
+        names = list(dict.fromkeys(str(nm).strip() for nm in (entity_names or []) if str(nm or "").strip()))
+        kw_terms = [str(t).strip().lower() for t in (keyword_terms or []) if str(t or "").strip()]
+        p_crop_keys = list(dict.fromkeys(str(k).strip() for k in (parent_crop_keys or []) if str(k or "").strip()))
+        if self.driver is None or (not keys and not names):
+            return []
+        cap = max(1, min(int(limit), 24))
+
+        def _pick_quote(full_text: str) -> list[str]:
+            sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", full_text) if len(s.strip()) >= 15]
+            if kw_terms:
+                for s in sents:
+                    sl = s.lower()
+                    if any(kt in sl for kt in kw_terms):
+                        return [s[:320]]
+            first = (sents[0] if sents else full_text.split(". ", 1)[0].strip())
+            return [first[:320]] if len(first) >= 20 else []
+
+        excerpts: list[dict[str, Any]] = []
+        seen_uids: set[str] = set()
+        seen_pair: set[tuple[str, Any]] = set()
+        covered_keys: set[str] = set()
+        covered_names_low: set[str] = set()
+
+        try:
+            with self.driver.session(database=self.database) as sess:
+                if keys:
+                    rows = sess.run(
+                        f"""
+                        MATCH (n)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
+                        WHERE coalesce(n.variety_key, n.crop_key, n.key, n.entity_key) IN $keys
+                          AND {_DOC_SAFE_FILTER}
+                          AND {_UNIT_SAFE_FILTER}
+                          AND size(coalesce(u.clean_text, '')) >= 40
+                        WITH coalesce(n.variety_key, n.crop_key, n.key, n.entity_key) AS ekey,
+                             coalesce(n.ten, '') AS ename,
+                             doc,
+                             u,
+                             CASE
+                               WHEN size($kw_terms) > 0 AND any(kt IN $kw_terms WHERE toLower(coalesce(u.clean_text, '')) CONTAINS kt)
+                               THEN 1 ELSE 0
+                             END AS kw_hit
+                        ORDER BY kw_hit DESC, coalesce(u.order_index, 0) ASC
+                        WITH ekey, ename, doc, collect(u)[0] AS u, max(kw_hit) AS kw_hit
+                        RETURN ekey AS entity_key,
+                               ename AS entity_name,
+                               u.unit_id AS unit_id,
+                               doc.page_id AS page_id,
+                               doc.title AS page_title,
+                               coalesce(u.heading_path, u.section_path, '') AS section_path,
+                               coalesce(u.order_index, 0) AS unit_index,
+                               u.clean_text AS clean_text
+                        ORDER BY kw_hit DESC, unit_index ASC
+                        LIMIT $limit
+                        """,
+                        keys=keys[:30],
+                        kw_terms=kw_terms[:10],
+                        limit=cap * 2,
+                    ).data()
+                    for r in rows:
+                        ek = str(r.get("entity_key") or "").strip()
+                        en = str(r.get("entity_name") or "").strip()
+                        uid = str(r.get("unit_id") or "").strip()
+                        pid = r.get("page_id")
+                        txt = str(r.get("clean_text") or "").strip()
+                        if not uid or not txt or uid in seen_uids or (ek, pid) in seen_pair:
+                            continue
+                        seen_uids.add(uid)
+                        seen_pair.add((ek, pid))
+                        if ek:
+                            covered_keys.add(ek)
+                        if en:
+                            covered_names_low.add(en.lower())
+                        excerpts.append({
+                            "unit_id": uid,
+                            "page_id": pid,
+                            "page_title": str(r.get("page_title") or "Tài liệu gốc WikiCrop"),
+                            "section_path": str(r.get("section_path") or ""),
+                            "unit_index": r.get("unit_index"),
+                            "quotes": _pick_quote(txt),
+                            "full_text": txt,
+                            "excerpt_origin": "retrieved_passage",
+                            "score": None,
+                            "related_facts": [],
+                        })
+                        if len(excerpts) >= cap:
+                            break
+
+                # Fallback theo tên thực thể cho các giống/đối tượng không có trang MO_TA_TRONG riêng
+                missing_names: list[str] = []
+                for idx_nm, nm in enumerate(names):
+                    ek_i = keys[idx_nm] if idx_nm < len(keys) else ""
+                    if (ek_i and ek_i in covered_keys) or nm.lower() in covered_names_low:
+                        continue
+                    missing_names.append(nm)
+                fallback_budget = min(6, cap - len(excerpts))
+                for nm in missing_names[: max(0, fallback_budget)]:
+                    nm_low = nm.lower()
+                    if len(nm_low) < 3:
+                        continue
+                    f_rows: list[dict[str, Any]] = []
+                    if p_crop_keys:
+                        f_rows = sess.run(
+                            f"""
+                            MATCH (c:CayTrong)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
+                            WHERE c.crop_key IN $crop_keys
+                              AND {_DOC_SAFE_FILTER}
+                              AND {_UNIT_SAFE_FILTER}
+                              AND toLower(coalesce(u.clean_text, '')) CONTAINS $name_low
+                              AND size(coalesce(u.clean_text, '')) >= 40
+                            WITH doc, u,
+                                 CASE WHEN toLower(coalesce(doc.title, '')) STARTS WITH 'danh sách' THEN 1 ELSE 0 END AS is_list_page,
+                                 CASE
+                                   WHEN size($kw_terms) > 0 AND any(kt IN $kw_terms WHERE toLower(coalesce(u.clean_text, '')) CONTAINS kt)
+                                   THEN 1 ELSE 0
+                                 END AS kw_hit
+                            RETURN u.unit_id AS unit_id,
+                                   doc.page_id AS page_id,
+                                   doc.title AS page_title,
+                                   coalesce(u.heading_path, u.section_path, '') AS section_path,
+                                   coalesce(u.order_index, 0) AS unit_index,
+                                   u.clean_text AS clean_text
+                            ORDER BY is_list_page ASC, kw_hit DESC, unit_index ASC
+                            LIMIT 3
+                            """,
+                            crop_keys=p_crop_keys[:10],
+                            name_low=nm_low,
+                            kw_terms=kw_terms[:10],
+                        ).data()
+                    if not f_rows:
+                        f_rows = sess.run(
+                            f"""
+                            MATCH (doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
+                            WHERE {_DOC_SAFE_FILTER}
+                              AND {_UNIT_SAFE_FILTER}
+                              AND toLower(coalesce(u.clean_text, '')) CONTAINS $name_low
+                              AND size(coalesce(u.clean_text, '')) >= 40
+                            WITH doc, u,
+                                 CASE WHEN toLower(coalesce(doc.title, '')) STARTS WITH 'danh sách' THEN 1 ELSE 0 END AS is_list_page,
+                                 CASE
+                                   WHEN size($kw_terms) > 0 AND any(kt IN $kw_terms WHERE toLower(coalesce(u.clean_text, '')) CONTAINS kt)
+                                   THEN 1 ELSE 0
+                                 END AS kw_hit
+                            RETURN u.unit_id AS unit_id,
+                                   doc.page_id AS page_id,
+                                   doc.title AS page_title,
+                                   coalesce(u.heading_path, u.section_path, '') AS section_path,
+                                   coalesce(u.order_index, 0) AS unit_index,
+                                   u.clean_text AS clean_text
+                            ORDER BY is_list_page ASC, kw_hit DESC, unit_index ASC
+                            LIMIT 3
+                            """,
+                            name_low=nm_low,
+                            kw_terms=kw_terms[:10],
+                        ).data()
+                    for fr in f_rows:
+                        uid = str(fr.get("unit_id") or "").strip()
+                        txt = str(fr.get("clean_text") or "").strip()
+                        if not uid or not txt or uid in seen_uids:
+                            continue
+                        seen_uids.add(uid)
+                        covered_names_low.add(nm_low)
+                        excerpts.append({
+                            "unit_id": uid,
+                            "page_id": fr.get("page_id"),
+                            "page_title": str(fr.get("page_title") or "Tài liệu gốc WikiCrop"),
+                            "section_path": str(fr.get("section_path") or ""),
+                            "unit_index": fr.get("unit_index"),
+                            "quotes": _pick_quote(txt),
+                            "full_text": txt,
+                            "excerpt_origin": "retrieved_passage",
+                            "score": None,
+                            "related_facts": [],
+                        })
+                        break
+                    if len(excerpts) >= cap:
+                        break
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return excerpts
+        return excerpts
+
     def get_facts_for_entities(
         self,
         entity_keys: list[str],

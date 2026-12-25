@@ -2737,10 +2737,10 @@ def create_app(
                         l_ents.append({"entity_key": lk_i, "label": "DiaDanh", "ten": ln_i, "cach_goi": []})
                 orig_list = list(location_members.get("origin_plants") or [])
                 adap_list = list(location_members.get("adapted_plants") or [])
-                # Keep origin diagrams pure (no adaptation edges mixed in); avoid starburst hairball on 100+ adaptation edges
+                # Keep origin diagrams pure on large adaptation lists; include compact adaptation sets (<= 10) to match answer 1:1
                 if origin_focus_g and orig_list:
                     draw_orig = orig_list[:45]
-                    draw_adap = []
+                    draw_adap = adap_list[:10] if len(adap_list) <= 10 else []
                 else:
                     draw_orig = orig_list[:20]
                     draw_adap = adap_list[:35]
@@ -3083,7 +3083,7 @@ def create_app(
             "DUNG_DE",
             "CUNG_CAP_DUONG_CHAT",
         ]
-        if ga_ctx is None and hasattr(exp, "get_direct_typed_edges"):
+        if ga_ctx is None and not _has_any_inv_result and hasattr(exp, "get_direct_typed_edges"):
             _ensure_keys = list(dict.fromkeys([*focus_pest_keys, *focus_var_keys, *crop_only_keys]))[:4]
             if _ensure_keys:
                 _extra_edges = _call_with_neo4j_retry(
@@ -3550,29 +3550,132 @@ def create_app(
             for m in (group_members or taxon_members)
             if m.get("crop_key")
         ]
+        inv_entity_keys: list[str] = []
+        inv_entity_names: list[str] = []
+        inv_parent_crop_keys: list[str] = []
+        inv_kw_terms: list[str] = []
+        _seen_inv_ek: set[str] = set()
+
+        def _add_inv_target(ek_val: Any, en_val: Any, pck_val: Any = "") -> None:
+            ek_s = str(ek_val or "").strip()
+            en_s = str(en_val or "").strip()
+            pck_s = str(pck_val or "").strip()
+            if pck_s and pck_s not in inv_parent_crop_keys:
+                inv_parent_crop_keys.append(pck_s)
+            if not ek_s or ek_s in _seen_inv_ek:
+                return
+            _seen_inv_ek.add(ek_s)
+            inv_entity_keys.append(ek_s)
+            inv_entity_names.append(en_s)
+
         if not overview_crop_keys and location_members:
+            for lx in location_members.get("locations") or []:
+                ln_kw = str(lx.get("location_name") or "").strip()
+                if ln_kw and ln_kw not in inv_kw_terms:
+                    inv_kw_terms.append(ln_kw)
             for lp in [*list(location_members.get("origin_plants") or []), *list(location_members.get("adapted_plants") or [])]:
-                ck_l = str(lp.get("parent_crop_key") or (lp.get("plant_key") if lp.get("plant_label") == "CayTrong" else "") or "")
-                if ck_l and ck_l not in overview_crop_keys:
-                    overview_crop_keys.append(ck_l)
-        if not overview_crop_keys and author_members:
+                _add_inv_target(
+                    lp.get("plant_key"),
+                    lp.get("plant_name"),
+                    lp.get("parent_crop_key") or (lp.get("plant_key") if lp.get("plant_label") == "CayTrong" else ""),
+                )
+        elif not overview_crop_keys and author_members:
+            for ax in author_members.get("authors") or []:
+                an_kw = str(ax.get("author_name") or "").strip()
+                if an_kw and an_kw not in inv_kw_terms:
+                    inv_kw_terms.append(an_kw)
             for bp in list(author_members.get("bred_plants") or []):
-                ck_a = str(bp.get("parent_crop_key") or (bp.get("plant_key") if bp.get("plant_label") == "CayTrong" else "") or "")
-                if ck_a and ck_a not in overview_crop_keys:
-                    overview_crop_keys.append(ck_a)
-        if not overview_crop_keys and env_members:
+                _add_inv_target(
+                    bp.get("plant_key"),
+                    bp.get("plant_name"),
+                    bp.get("parent_crop_key") or (bp.get("plant_key") if bp.get("plant_label") == "CayTrong" else ""),
+                )
+        elif not overview_crop_keys and env_members:
+            for cx in env_members.get("conditions") or []:
+                en_kw = str(cx.get("env_name") or "").strip()
+                if en_kw and en_kw not in inv_kw_terms:
+                    inv_kw_terms.append(en_kw)
             for ep in [*list(env_members.get("suitable_plants") or []), *list(env_members.get("sensitive_plants") or [])]:
-                ck_e = str(ep.get("parent_crop_key") or (ep.get("plant_key") if ep.get("plant_label") == "CayTrong" else "") or "")
-                if ck_e and ck_e not in overview_crop_keys:
-                    overview_crop_keys.append(ck_e)
-        if not overview_crop_keys and use_members:
+                _add_inv_target(
+                    ep.get("plant_key"),
+                    ep.get("plant_name"),
+                    ep.get("parent_crop_key") or (ep.get("plant_key") if ep.get("plant_label") == "CayTrong" else ""),
+                )
+        elif not overview_crop_keys and use_members:
+            for ux in use_members.get("uses") or []:
+                un_kw = str(ux.get("use_name") or "").strip()
+                if un_kw and un_kw not in inv_kw_terms:
+                    inv_kw_terms.append(un_kw)
             for up in list(use_members.get("plants") or []):
-                ck_u = str(up.get("parent_crop_key") or (up.get("plant_key") if up.get("plant_label") == "CayTrong" else "") or "")
-                if ck_u and ck_u not in overview_crop_keys:
-                    overview_crop_keys.append(ck_u)
+                _add_inv_target(
+                    up.get("plant_key"),
+                    up.get("plant_name"),
+                    up.get("parent_crop_key") or (up.get("plant_key") if up.get("plant_label") == "CayTrong" else ""),
+                )
+        elif not overview_crop_keys and symptom_members:
+            for sx in symptom_members.get("symptoms") or []:
+                sn_kw = str(sx.get("symptom_name") or "").strip()
+                if sn_kw and sn_kw not in inv_kw_terms:
+                    inv_kw_terms.append(sn_kw)
+            for sp in [*list(symptom_members.get("linked_pests") or []), *list(symptom_members.get("linked_plants") or [])]:
+                _add_inv_target(sp.get("entity_key"), sp.get("entity_name"))
+        elif not overview_crop_keys and concept_members:
+            for cx in concept_members.get("concepts") or []:
+                cn_kw = str(cx.get("concept_name") or "").strip()
+                if cn_kw and cn_kw not in inv_kw_terms:
+                    inv_kw_terms.append(cn_kw)
+            for cp in list(concept_members.get("linked_entities") or []):
+                _add_inv_target(cp.get("linked_key"), cp.get("linked_name"))
+
+        # Scope formatted_facts strictly to matched inverse entities (avoid dumping unrelated generic crop facts)
+        if _has_any_inv_result and not rec_mode_active and not (banned_legal_q and direct_banned_facts):
+            inv_allowed_subjects = {norm_vi_key(str(e.get("ten") or "")) for e in entities if e.get("ten")}
+            formatted_facts = [
+                f for f in formatted_facts
+                if norm_vi_key(str(f.get("subject_name") or "")) in inv_allowed_subjects
+            ]
+            if (
+                not formatted_facts
+                and inv_entity_keys
+                and len(inv_entity_keys) <= 12
+                and hasattr(exp, "get_facts_for_entities")
+            ):
+                inv_direct_facts = _call_with_neo4j_retry(
+                    lambda: exp.get_facts_for_entities(inv_entity_keys[:6], limit=15)
+                )
+                for rf_i in inv_direct_facts:
+                    fmt_i = format_fact_summary(rf_i)
+                    if not fmt_i:
+                        continue
+                    formatted_facts.append({
+                        "fact_id": rf_i.get("fact_id"),
+                        "fact_type": rf_i.get("fact_type"),
+                        "subject_name": rf_i.get("subject_name") or "",
+                        "regulatory_status": rf_i.get("regulatory_status", "standard"),
+                        "banned_materials": rf_i.get("banned_materials") or [],
+                        "formatted": fmt_i,
+                        "evidence": rf_i.get("evidence") or [],
+                    })
+
+        inv_excerpts_used = False
         if overview_crop_keys and hasattr(exp, "get_excerpts_for_crops"):
             excerpts = _call_with_neo4j_retry(
                 lambda: exp.get_excerpts_for_crops(overview_crop_keys, limit=max(12, min(len(overview_crop_keys), 24)))
+            )
+        elif inv_entity_keys and hasattr(exp, "get_excerpts_for_entities"):
+            inv_excerpts_used = True
+            excerpts = _call_with_neo4j_retry(
+                lambda: exp.get_excerpts_for_entities(
+                    inv_entity_keys[:24],
+                    keyword_terms=inv_kw_terms or None,
+                    entity_names=inv_entity_names[:24],
+                    parent_crop_keys=inv_parent_crop_keys or None,
+                    limit=min(max(len(inv_entity_keys), 4), 12),
+                )
+            )
+        elif inv_parent_crop_keys and hasattr(exp, "get_excerpts_for_crops"):
+            excerpts = _call_with_neo4j_retry(
+                lambda: exp.get_excerpts_for_crops(inv_parent_crop_keys, limit=max(12, min(len(inv_parent_crop_keys), 24)))
             )
         else:
             excerpts = _call_with_neo4j_retry(
@@ -3594,7 +3697,8 @@ def create_app(
                     limit=global_limit,
                 )
             )
-        excerpts = filter_excerpts_by_plant_scope(effective_query, excerpts, entities, relationships)
+        if not inv_excerpts_used:
+            excerpts = filter_excerpts_by_plant_scope(effective_query, excerpts, entities, relationships)
 
         # Giữ đầy đủ các dòng thông số đã gom nhóm & khử trùng (không cắt bỏ ngẫu nhiên bằng AI Local)
         # Riêng câu hỏi pháp lý thuốc BVTV bị cấm: chỉ giữ dòng liên quan trực tiếp hoạt chất đang hỏi
@@ -4275,8 +4379,28 @@ def create_app(
                         }
         if not final_summary and not filtered_key_specs:
             resp_status = ResponseStatus.NOT_FOUND.value
-        elif not formatted_facts and not ga_ctx and not group_members and not taxon_members and not crop_groups and not crop_varieties_overview and not banned_legal_q and not non_banned_legality_lead:
+        elif not formatted_facts and not ga_ctx and not _has_any_inv_result and not crop_groups and not crop_varieties_overview and not banned_legal_q and not non_banned_legality_lead:
             resp_status = ResponseStatus.PARTIAL.value
+
+        raw_citations = list(res.get("citations") or [])
+        excerpt_uid_set = {str(ex.get("unit_id") or "").strip() for ex in excerpts if ex.get("unit_id")}
+        raw_cite_uids = {
+            str(c.get("source_id") or c.get("unit_id") or c.get("chunk_id") or "").strip()
+            for c in raw_citations
+            if isinstance(c, dict)
+        }
+        if (inv_excerpts_used or overview_crop_keys) or (excerpts and raw_citations and not (raw_cite_uids & excerpt_uid_set)):
+            out_citations = [
+                {
+                    "source_id": str(ex.get("unit_id") or ""),
+                    "page_title": str(ex.get("page_title") or ""),
+                    "quote": str(((ex.get("quotes") or [""])[0]) or ""),
+                }
+                for ex in excerpts[:6]
+                if ex.get("unit_id")
+            ]
+        else:
+            out_citations = raw_citations
 
         return {
             "query": req.query,
@@ -4294,7 +4418,7 @@ def create_app(
             "key_specs": filtered_key_specs,
             "answer_points": final_answer_points,
             "refused": False,
-            "citations": res.get("citations") or [],
+            "citations": out_citations,
             "source_excerpts": excerpts,
             "total_excerpts": len(excerpts),
             "effective_top_k": retrieval_top_k,
