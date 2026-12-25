@@ -446,6 +446,8 @@ _TYPED_SLOT_MAP: dict[str, str] = {
     "HoatChatDuongChat": "hoạt chất này",
     "SanPhamVatTu": "vật tư này",
     "NhomCay": "nhóm cây trồng này",
+    "DiaDanh": "địa phương này",
+    "TacGiaDonVi": "đơn vị tác giả này",
 }
 _TAXON_SLOT_BY_RANK: dict[str, str] = {
     "ho": "họ thực vật này",
@@ -470,6 +472,8 @@ _CLASSIFIER_PREFIX_FOR_SLOT: dict[str, tuple[str, ...]] = {
     "bộ thực vật này": ("bộ thực vật ", "bộ "),
     "chi thực vật này": ("chi thực vật ", "chi "),
     "loài thực vật này": ("loài thực vật ", "loài "),
+    "địa phương này": ("thành phố ", "khu vực ", "tỉnh ", "vùng ", "miền "),
+    "đơn vị tác giả này": ("tác giả ", "đơn vị "),
 }
 
 

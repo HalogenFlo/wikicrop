@@ -675,7 +675,10 @@
       "cac giong cay trong nay",
       "danh sach cac giong cua cay trong nay",
       "giống nào chất lượng ngon và năng suất nhiều",
-      "loại nào ra chất lượng ngon và nhiều"
+      "loại nào ra chất lượng ngon và nhiều",
+      "các giống cây có nguồn gốc địa phương này",
+      "các giống do đơn vị tác giả này chọn tạo",
+      "các giống cây trồng thích nghi ở địa phương này"
     ],
     "pedigree_origin": [
       "giống cây này có nguồn gốc từ đâu",
@@ -697,7 +700,10 @@
       "parental cross combination of hybrid cultivar",
       "research institute origin of crop variety",
       "breeding history and release provenance",
-      "same breeding institute or geographic origin"
+      "same breeding institute or geographic origin",
+      "các giống cây có nguồn gốc địa phương này",
+      "các giống do đơn vị tác giả này chọn tạo",
+      "cây trồng thích nghi ở địa phương này"
     ],
     "cross_crop_rel": [
       "luân canh cây gì sau vụ cây trồng này",
@@ -808,7 +814,9 @@
       "how is the pathogen vectored between plants",
       "transmission agent responsible for spreading disease",
       "is leafhopper the vector of this viral disease",
-      "pathogen transmission pathway via pests"
+      "pathogen transmission pathway via pests",
+      "sâu bệnh này truyền bệnh gì trên cây trồng này",
+      "sâu bệnh này lây truyền những bệnh nào"
     ],
     "graft_action": [
       "ghép lên gốc ghép nào cho cây trồng này",

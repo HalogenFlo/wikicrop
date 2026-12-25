@@ -443,6 +443,18 @@ def fuzzy_match_entity_in_query(
             if n >= 3:
                 if exact_ascii_cnt < n - 1:
                     continue
+                # Every differing token must be genuinely typo-close (prevents "giống lúa do" -> "giống lúa rvt")
+                diff_ok = True
+                for wt, st in zip(win_ascii_toks, sf_ascii_toks, strict=True):
+                    if wt != st and (
+                        len(wt) < 3
+                        or len(st) < 3
+                        or SequenceMatcher(None, wt, st).ratio() < 0.60
+                    ):
+                        diff_ok = False
+                        break
+                if not diff_ok:
+                    continue
             else:
                 if exact_ascii_cnt < 1:
                     continue
@@ -3578,7 +3590,7 @@ def _format_taxon_overview(
     taxon_members: list[dict[str, Any]],
     taxon_pests: list[dict[str, Any]] | None = None,
 ) -> tuple[list[str], list[dict[str, str]]] | None:
-    """Tổng hợp cây trồng thuộc một hoặc nhiều đơn vị phân loại sinh học (vd Myrtaceae và Sapindaceae)."""
+    """Tổng hợp cây trồng, giống trực tiếp, phân loại con và sâu hại thuộc một hoặc nhiều :PhanLoaiSinhHoc."""
     if not taxon_members:
         return None
     grouped: dict[str, list[dict[str, Any]]] = {}
@@ -3590,6 +3602,21 @@ def _format_taxon_overview(
     if not grouped:
         return None
 
+    _RANK_VI = {
+        "gioi": "giới",
+        "nganh": "ngành",
+        "lop": "lớp",
+        "bo": "bộ",
+        "ho": "họ",
+        "phan_ho": "phân họ",
+        "tong": "tông",
+        "phan_tong": "phân tông",
+        "chi": "chi",
+        "phan_chi": "phân chi",
+        "loai": "loài",
+        "duoi_loai": "dưới loài",
+    }
+
     summary_parts: list[str] = []
     specs: list[dict[str, str]] = []
     is_multi = len(grouped) >= 2
@@ -3600,7 +3627,7 @@ def _format_taxon_overview(
         taxon_name = str(rows[0].get("taxon_name") or "").strip()
         taxon_rank = str(rows[0].get("taxon_rank") or "").strip()
         taxon_aliases = [str(a).strip() for a in (rows[0].get("taxon_aliases") or []) if str(a or "").strip()]
-        rank_label = {"ho": "họ", "bo": "bộ", "chi": "chi", "loai": "loài", "lop": "lớp"}.get(taxon_rank, "nhóm phân loại")
+        rank_label = _RANK_VI.get(taxon_rank, "nhóm phân loại")
         preferred_prefix = f"{rank_label} "
         vi_alias = next(
             (a for a in taxon_aliases if norm_vi_key(a).startswith(preferred_prefix)),
@@ -3623,39 +3650,86 @@ def _format_taxon_overview(
                 continue
             seen_ck.add(ck)
             crops.append(m)
-        if not crops:
+        subtaxa = [s for s in (rows[0].get("subtaxa") or []) if isinstance(s, dict) and s.get("ten")]
+        direct_vars = [v for v in (rows[0].get("direct_varieties") or []) if isinstance(v, dict) and v.get("variety_name")]
+        pest_members = [p for p in (rows[0].get("pest_members") or []) if isinstance(p, dict) and p.get("pest_name")]
+        if not crops and not subtaxa and not direct_vars and not pest_members:
             continue
         all_rank_labels.append(rank_label)
         all_display_taxa.append(display_taxon)
-        total_vars = sum(int(m.get("variety_count") or 0) for m in crops)
-        crop_names = [str(m.get("crop_name") or "").strip() for m in crops if str(m.get("crop_name") or "").strip()]
-        top_names = ", ".join(crop_names)
-        summary_parts.append(
-            f"Trong WikiCrop, {rank_label} {display_taxon} ghi nhận {len(crops)} cây trồng"
-            + (f" với tổng cộng {total_vars} giống trực thuộc" if total_vars > 0 else "")
-            + f", gồm: {top_names}."
-        )
-        top_with_vars = [m for m in crops if int(m.get("variety_count") or 0) > 0]
-        if top_with_vars:
-            var_bits = [f"{m['crop_name']} ({m['variety_count']} giống)" for m in top_with_vars]
+
+        if crops:
+            total_vars = sum(int(m.get("variety_count") or 0) for m in crops)
+            crop_names = [str(m.get("crop_name") or "").strip() for m in crops if str(m.get("crop_name") or "").strip()]
             summary_parts.append(
-                f"Các cây có dữ liệu giống trực thuộc thuộc {rank_label} {display_taxon} ({len(top_with_vars)}/{len(crops)} cây): {', '.join(var_bits)}."
+                f"Trong WikiCrop, {rank_label} {display_taxon} ghi nhận {len(crops)} cây trồng"
+                + (f" với tổng cộng {total_vars} giống trực thuộc" if total_vars > 0 else "")
+                + f", gồm: {', '.join(crop_names)}."
             )
-        for m in crops:
-            cn = str(m.get("crop_name") or "").strip()
-            vc = int(m.get("variety_count") or 0)
-            samples = [str(v).strip() for v in (m.get("sample_varieties") or []) if str(v or "").strip()]
-            if vc > 0 and samples:
-                val = f"Thuộc {display_taxon} · {vc} giống: {', '.join(samples)}"
-            elif vc > 0:
-                val = f"Thuộc {display_taxon} · {vc} giống"
-            else:
-                val = f"Thuộc {display_taxon}"
-            specs.append({
-                "subject": cn,
-                "label": "Phân loại & Giống trực thuộc",
-                "value": val,
-            })
+            top_with_vars = [m for m in crops if int(m.get("variety_count") or 0) > 0]
+            if top_with_vars:
+                var_bits = [f"{m['crop_name']} ({m['variety_count']} giống)" for m in top_with_vars]
+                summary_parts.append(
+                    f"Các cây có dữ liệu giống trực thuộc thuộc {rank_label} {display_taxon} ({len(top_with_vars)}/{len(crops)} cây): {', '.join(var_bits)}."
+                )
+            for m in crops:
+                cn = str(m.get("crop_name") or "").strip()
+                vc = int(m.get("variety_count") or 0)
+                samples = [str(v).strip() for v in (m.get("sample_varieties") or []) if str(v or "").strip()]
+                if vc > 0 and samples:
+                    val = f"Thuộc {display_taxon} · {vc} giống: {', '.join(samples)}"
+                elif vc > 0:
+                    val = f"Thuộc {display_taxon} · {vc} giống"
+                else:
+                    val = f"Thuộc {display_taxon}"
+                specs.append({
+                    "subject": cn,
+                    "label": "Phân loại & Giống trực thuộc",
+                    "value": val,
+                })
+
+        if subtaxa:
+            st_bits = []
+            for st in subtaxa:
+                r_lbl = _RANK_VI.get(str(st.get("rank") or ""), "")
+                st_nm = str(st.get("ten") or "").strip()
+                st_bits.append(f"{r_lbl} {st_nm}".strip() if r_lbl else st_nm)
+            summary_parts.append(
+                f"Các bậc phân loại con trực tiếp thuộc {rank_label} {display_taxon} ({len(subtaxa)}): {', '.join(st_bits)}."
+            )
+            if not crops:
+                specs.append({
+                    "subject": display_taxon,
+                    "label": "Phân loại con trực tiếp",
+                    "value": ", ".join(st_bits),
+                })
+
+        if direct_vars and (not crops or taxon_rank in {"loai", "duoi_loai", "chi"}):
+            dv_names = [str(v.get("variety_name") or "").strip() for v in direct_vars if v.get("variety_name")]
+            if dv_names:
+                summary_parts.append(
+                    f"Các giống gắn trực tiếp với {rank_label} {display_taxon} ({len(dv_names)} giống): {', '.join(dv_names)}."
+                )
+                if not crops:
+                    for dv in dv_names[:60]:
+                        specs.append({
+                            "subject": dv,
+                            "label": f"Giống thuộc {rank_label}",
+                            "value": f"Thuộc {display_taxon}",
+                        })
+
+        if pest_members:
+            pm_names = [str(p.get("pest_name") or "").strip() for p in pest_members if p.get("pest_name")]
+            if pm_names:
+                summary_parts.append(
+                    f"Các loài sâu hại / sinh vật gây hại thuộc {rank_label} {display_taxon} ({len(pm_names)}): {', '.join(pm_names)}."
+                )
+                for pm in pm_names:
+                    specs.append({
+                        "subject": pm,
+                        "label": "Sâu hại thuộc phân loại",
+                        "value": f"Thuộc {rank_label} {display_taxon}",
+                    })
 
     if not summary_parts:
         return None
@@ -3674,6 +3748,271 @@ def _format_taxon_overview(
             summary_parts.append(
                 f"Các sâu bệnh thường gặp trên {scope_lbl} trong kho gồm: {', '.join(pest_bits)}."
             )
+    return summary_parts, specs
+
+
+def _format_location_overview(
+    query: str,
+    location_members: dict[str, Any],
+) -> tuple[list[str], list[dict[str, str]]] | None:
+    """Định dạng tổng hợp nghịch đảo cho :DiaDanh, tách bạch tuyệt đối Nguồn gốc (CO_XUAT_XU_TU) vs Thích nghi (THICH_NGHI_TAI)."""
+    locs = list(location_members.get("locations") or [])
+    if not locs:
+        return None
+    loc_names = [str(x.get("location_name") or "").strip() for x in locs if x.get("location_name")]
+    loc_disp = ", ".join(loc_names)
+    crop_filters = [str(x).strip() for x in (location_members.get("crop_filter_names") or []) if str(x).strip()]
+    scope_prefix = f"đối với cây {', '.join(crop_filters)} " if crop_filters else ""
+    origin_plants = list(location_members.get("origin_plants") or [])
+    adapted_plants = list(location_members.get("adapted_plants") or [])
+    pest_occ = list(location_members.get("pest_occurrences") or [])
+    if not origin_plants and not adapted_plants and not pest_occ:
+        return None
+
+    from wikicrop_kg.graph.semantic_router import classify_query_intents_semantic
+
+    qn = norm_vi_key(query or "")
+    q_intents = classify_query_intents_semantic(query or "")
+    origin_focus = ("pedigree_origin" in q_intents) or any(
+        k in qn
+        for k in ("nguồn gốc", "xuất xứ", "bắt nguồn", "khởi nguồn", "sinh ra", "nguon goc", "xuat xu", "bat nguon")
+    )
+    adapt_focus = (not origin_focus) and any(
+        k in qn
+        for k in ("thích nghi", "trồng ở", "trồng nhiều", "phổ biến", "thich nghi", "trong o", "trong nhieu")
+    )
+    summary_parts: list[str] = []
+    specs: list[dict[str, str]] = []
+
+    def _fmt_item(item: dict[str, Any]) -> tuple[str, str]:
+        pn = str(item.get("plant_name") or "").strip()
+        sub = str(item.get("sub_location_name") or "").strip()
+        loc_nm = str(item.get("loc_name") or "").strip()
+        if sub and norm_vi_key(sub) != norm_vi_key(loc_nm):
+            return f"{pn} ({sub})", sub
+        return pn, loc_nm or loc_disp
+
+    origin_texts = [_fmt_item(it)[0] for it in origin_plants]
+    adapted_texts = [_fmt_item(it)[0] for it in adapted_plants]
+    sub_locs_all: list[str] = []
+    for lx in locs:
+        for s in lx.get("sub_locations") or []:
+            if s and s not in sub_locs_all:
+                sub_locs_all.append(s)
+
+    def _emit_origin() -> None:
+        if origin_plants:
+            summary_parts.append(
+                f"Trong WikiCrop, {scope_prefix}các giống / cây trồng có nguồn gốc / xuất xứ từ {loc_disp}"
+                + (f" (gồm cả {len(sub_locs_all)} địa phương trực thuộc)" if sub_locs_all else "")
+                + f" ({len(origin_plants)} kết quả) gồm: {', '.join(origin_texts)}."
+            )
+            for it in origin_plants:
+                pn = str(it.get("plant_name") or "").strip()
+                _, attr_loc = _fmt_item(it)
+                parent_c = str(it.get("parent_crop_name") or "").strip()
+                extra_c = f" · Cây {parent_c}" if parent_c else ""
+                specs.append({
+                    "subject": pn,
+                    "label": "Nguồn gốc / Xuất xứ",
+                    "value": f"Xuất xứ từ {attr_loc}{extra_c}",
+                })
+        elif origin_focus:
+            summary_parts.append(
+                f"Trong WikiCrop hiện chưa ghi nhận giống / cây trồng {scope_prefix}có xuất xứ trực tiếp từ {loc_disp}."
+            )
+
+    def _emit_adapted() -> None:
+        if adapted_plants:
+            lead = (
+                f"Ngoài ra, {scope_prefix}các giống / cây trồng ghi nhận thích nghi hoặc trồng phổ biến tại {loc_disp}"
+                if origin_plants
+                else f"Trong WikiCrop, {scope_prefix}các giống / cây trồng ghi nhận thích nghi hoặc trồng phổ biến tại {loc_disp}"
+            )
+            summary_parts.append(f"{lead} ({len(adapted_plants)} kết quả) gồm: {', '.join(adapted_texts)}.")
+            for it in adapted_plants:
+                pn = str(it.get("plant_name") or "").strip()
+                _, attr_loc = _fmt_item(it)
+                parent_c = str(it.get("parent_crop_name") or "").strip()
+                extra_c = f" · Cây {parent_c}" if parent_c else ""
+                specs.append({
+                    "subject": pn,
+                    "label": "Thích nghi / Trồng phổ biến",
+                    "value": f"Thích nghi tại {attr_loc}{extra_c}",
+                })
+
+    if origin_focus:
+        _emit_origin()
+        _emit_adapted()
+    elif adapt_focus and adapted_plants:
+        _emit_adapted()
+        _emit_origin()
+    else:
+        _emit_origin()
+        _emit_adapted()
+
+    if pest_occ:
+        p_bits = [f"{p['pest_name']} ({p['sub_location_name']})" if p.get("sub_location_name") else p["pest_name"] for p in pest_occ]
+        summary_parts.append(f"Các sâu bệnh ghi nhận phát sinh tại {loc_disp}: {', '.join(p_bits)}.")
+    return summary_parts, specs
+
+
+def _format_author_overview(
+    query: str,
+    author_members: dict[str, Any],
+) -> tuple[list[str], list[dict[str, str]]] | None:
+    """Định dạng tổng hợp nghịch đảo cho :TacGiaDonVi qua cạnh DUOC_CHON_TAO_BOI."""
+    del query
+    authors = list(author_members.get("authors") or [])
+    bred = list(author_members.get("bred_plants") or [])
+    if not authors or not bred:
+        return None
+    auth_names = [str(a.get("author_name") or "").strip() for a in authors if a.get("author_name")]
+    auth_disp = ", ".join(auth_names)
+    crop_filters = [str(x).strip() for x in (author_members.get("crop_filter_names") or []) if str(x).strip()]
+    scope_prefix = f"đối với cây {', '.join(crop_filters)} " if crop_filters else ""
+
+    items_txt: list[str] = []
+    specs: list[dict[str, str]] = []
+    for it in bred:
+        pn = str(it.get("plant_name") or "").strip()
+        an = str(it.get("author_name") or "").strip()
+        sub = str(it.get("sub_author_name") or "").strip()
+        parent_c = str(it.get("parent_crop_name") or "").strip()
+        if sub and norm_vi_key(sub) != norm_vi_key(an):
+            items_txt.append(f"{pn} ({sub})")
+            attr = sub
+        else:
+            items_txt.append(pn)
+            attr = an or auth_disp
+        extra_c = f" · Cây {parent_c}" if parent_c else ""
+        specs.append({
+            "subject": pn,
+            "label": "Tác giả / Đơn vị chọn tạo",
+            "value": f"Do {attr} chọn tạo{extra_c}",
+        })
+
+    summary_parts = [
+        f"Trong WikiCrop, {scope_prefix}các giống / cây trồng do {auth_disp} chọn tạo ({len(bred)} kết quả) gồm: {', '.join(items_txt)}."
+    ]
+    return summary_parts, specs
+
+
+def _format_environment_overview(
+    query: str,
+    env_members: dict[str, Any],
+) -> tuple[list[str], list[dict[str, str]]] | None:
+    """Định dạng tổng hợp nghịch đảo cho :DieuKienMoiTruong, tách bạch Thích hợp/Chịu được vs Nhạy cảm."""
+    conds = list(env_members.get("conditions") or [])
+    suitable = list(env_members.get("suitable_plants") or [])
+    sensitive = list(env_members.get("sensitive_plants") or [])
+    if not conds or (not suitable and not sensitive):
+        return None
+    cond_disp = ", ".join(str(c.get("env_name") or "").strip() for c in conds if c.get("env_name"))
+    qn = norm_vi_key(query or "")
+    sens_focus = any(
+        k in qn
+        for k in (
+            "nhạy cảm", "dễ chết", "chịu kém", "bị ảnh hưởng", "sợ ngập", "sợ mặn",
+            "nhay cam", "de chet", "chiu kem", "bi anh huong", "so ngap", "so man",
+        )
+    )
+    summary_parts: list[str] = []
+    specs: list[dict[str, str]] = []
+
+    def _emit_suit() -> None:
+        if not suitable:
+            return
+        names = [str(it.get("plant_name") or "").strip() for it in suitable]
+        summary_parts.append(
+            f"Trong WikiCrop, các cây trồng / giống thích hợp hoặc chịu được {cond_disp} ({len(suitable)} kết quả) gồm: {', '.join(names)}."
+        )
+        for it in suitable:
+            pn = str(it.get("plant_name") or "").strip()
+            rt_lbl = "Chịu được" if it.get("rel_type") == "CHIU_DUOC" else "Thích hợp với"
+            specs.append({"subject": pn, "label": "Điều kiện môi trường", "value": f"{rt_lbl} {it.get('env_name') or cond_disp}"})
+
+    def _emit_sens() -> None:
+        if not sensitive:
+            return
+        names = [str(it.get("plant_name") or "").strip() for it in sensitive]
+        summary_parts.append(
+            f"Các cây trồng / giống nhạy cảm với {cond_disp} ({len(sensitive)} kết quả) gồm: {', '.join(names)}."
+        )
+        for it in sensitive:
+            pn = str(it.get("plant_name") or "").strip()
+            specs.append({"subject": pn, "label": "Nhạy cảm môi trường", "value": f"Nhạy cảm với {it.get('env_name') or cond_disp}"})
+
+    if sens_focus:
+        _emit_sens()
+        _emit_suit()
+    else:
+        _emit_suit()
+        _emit_sens()
+    return summary_parts, specs
+
+
+def _format_use_overview(
+    query: str,
+    use_members: dict[str, Any],
+) -> tuple[list[str], list[dict[str, str]]] | None:
+    """Định dạng tổng hợp nghịch đảo cho :CongDungSanPham qua cạnh DUNG_DE."""
+    del query
+    uses = list(use_members.get("uses") or [])
+    plants = list(use_members.get("plants") or [])
+    if not uses or not plants:
+        return None
+    use_disp = ", ".join(str(u.get("use_name") or "").strip() for u in uses if u.get("use_name"))
+    names = [str(p.get("plant_name") or "").strip() for p in plants]
+    summary_parts = [
+        f"Trong WikiCrop, các cây trồng / giống có công dụng {use_disp} ({len(plants)} kết quả) gồm: {', '.join(names)}."
+    ]
+    specs = [
+        {"subject": str(p.get("plant_name") or ""), "label": "Công dụng", "value": f"Dùng để {p.get('use_name') or use_disp}"}
+        for p in plants
+    ]
+    return summary_parts, specs
+
+
+def _format_symptom_overview(
+    query: str,
+    symptom_members: dict[str, Any],
+) -> tuple[list[str], list[dict[str, str]]] | None:
+    """Định dạng tổng hợp nghịch đảo cho :TrieuChung qua cạnh CO_TRIEU_CHUNG."""
+    del query
+    syms = list(symptom_members.get("symptoms") or [])
+    pests = list(symptom_members.get("linked_pests") or [])
+    plants = list(symptom_members.get("linked_plants") or [])
+    if not syms or (not pests and not plants):
+        return None
+    sym_disp = ", ".join(str(s.get("symptom_name") or "").strip() for s in syms if s.get("symptom_name"))
+    summary_parts: list[str] = []
+    specs: list[dict[str, str]] = []
+    if pests:
+        p_bits = []
+        for p in pests:
+            pn = str(p.get("entity_name") or "").strip()
+            hosts = list(p.get("host_crops") or [])
+            p_bits.append(f"{pn} (trên {', '.join(hosts[:4])})" if hosts else pn)
+            specs.append({
+                "subject": pn,
+                "label": "Triệu chứng liên quan",
+                "value": f"Có triệu chứng: {p.get('symptom_name') or sym_disp}" + (f" · Cây chủ: {', '.join(hosts[:5])}" if hosts else ""),
+            })
+        summary_parts.append(
+            f"Trong WikiCrop, triệu chứng «{sym_disp}» liên quan đến {len(pests)} sâu bệnh / tác nhân gây hại: {', '.join(p_bits)}."
+        )
+    if plants:
+        pl_names = [str(p.get("entity_name") or "").strip() for p in plants]
+        summary_parts.append(
+            f"Các cây trồng / giống ghi nhận triệu chứng «{sym_disp}»: {', '.join(pl_names)}."
+        )
+        for p in plants:
+            specs.append({
+                "subject": str(p.get("entity_name") or ""),
+                "label": "Triệu chứng ghi nhận",
+                "value": str(p.get("symptom_name") or sym_disp),
+            })
     return summary_parts, specs
 
 
@@ -3816,6 +4155,11 @@ def format_web_answer(
     taxon_members: list[dict[str, Any]] | None = None,
     taxon_pests: list[dict[str, Any]] | None = None,
     group_members: list[dict[str, Any]] | None = None,
+    location_members: dict[str, Any] | None = None,
+    author_members: dict[str, Any] | None = None,
+    env_members: dict[str, Any] | None = None,
+    use_members: dict[str, Any] | None = None,
+    symptom_members: dict[str, Any] | None = None,
     crop_varieties_overview: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Tạo câu trả lời tự nhiên (summary_paragraphs) và bảng thông số gọn (key_specs) cho Web UI."""
@@ -3869,6 +4213,56 @@ def format_web_answer(
                 "summary_paragraphs": t_paras,
                 "key_specs": t_specs,
                 "answer_points": t_paras,
+            }
+
+    if author_members:
+        au_overview = _format_author_overview(query, author_members)
+        if au_overview is not None:
+            a_paras, a_specs = au_overview
+            return {
+                "summary_paragraphs": a_paras,
+                "key_specs": a_specs,
+                "answer_points": a_paras,
+            }
+
+    if location_members:
+        loc_overview = _format_location_overview(query, location_members)
+        if loc_overview is not None:
+            l_paras, l_specs = loc_overview
+            return {
+                "summary_paragraphs": l_paras,
+                "key_specs": l_specs,
+                "answer_points": l_paras,
+            }
+
+    if symptom_members:
+        sy_overview = _format_symptom_overview(query, symptom_members)
+        if sy_overview is not None:
+            s_paras, s_specs = sy_overview
+            return {
+                "summary_paragraphs": s_paras,
+                "key_specs": s_specs,
+                "answer_points": s_paras,
+            }
+
+    if env_members:
+        en_overview = _format_environment_overview(query, env_members)
+        if en_overview is not None:
+            e_paras, e_specs = en_overview
+            return {
+                "summary_paragraphs": e_paras,
+                "key_specs": e_specs,
+                "answer_points": e_paras,
+            }
+
+    if use_members:
+        us_overview = _format_use_overview(query, use_members)
+        if us_overview is not None:
+            u_paras, u_specs = us_overview
+            return {
+                "summary_paragraphs": u_paras,
+                "key_specs": u_specs,
+                "answer_points": u_paras,
             }
 
     if crop_varieties_overview:

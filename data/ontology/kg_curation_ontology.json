@@ -177,6 +177,10 @@
       ]
     },
     "_NON_MATERIAL_AVOID_GARBAGE_EXACT": [
+      "giống",
+      "đất",
+      "nước",
+      "phân",
       "bao phân",
       "bón thừa đạm",
       "bùn phèn",
@@ -214,6 +218,7 @@
     "_INSTITUTE_SYNONYM_MAP": {
       "vien lua dbscl": "Viện Lúa Đồng Bằng Sông Cửu Long",
       "vien lua dbcl": "Viện Lúa Đồng Bằng Sông Cửu Long",
+      "clrri": "Viện Lúa Đồng Bằng Sông Cửu Long",
       "vien lua dong bang song cuu long": "Viện Lúa Đồng Bằng Sông Cửu Long",
       "irri": "Viện Nghiên cứu Lúa Quốc tế (IRRI)",
       "vien nghien cuu lua quoc te (irri)": "Viện Nghiên cứu Lúa Quốc tế (IRRI)",
@@ -412,7 +417,11 @@
       "dien chau nghe an": "Diễn Châu, Nghệ An",
       "an mien": "Ấn-Miến",
       "trung du mien nui phia bac": "Trung du miền núi phía Bắc",
-      "trung du va mien nui phia bac": "Trung du miền núi phía Bắc"
+      "trung du va mien nui phia bac": "Trung du miền núi phía Bắc",
+      "dbscl": "Đồng bằng sông Cửu Long",
+      "vung dbscl": "Đồng bằng sông Cửu Long",
+      "mien dong nam bo": "Đông Nam bộ",
+      "dong nam chau a": "Đông Nam Á"
     },
     "_CHEM_TYPO_CANON_MAP": {
       "carbendazym": "Carbendazim",

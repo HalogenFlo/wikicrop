@@ -363,10 +363,12 @@ def normalize_vietnamese_input(
                 )
                 if not has_inner_exact:
                     cand_toks = cand_key.split()
+                    if len(cand_toks) != span:
+                        continue
                     for kg_k, kg_v in kg_multi_keys:
-                        if len(kg_k.split()) != span or abs(len(kg_k) - len(cand_key)) > 1:
-                            continue
                         kg_toks = kg_k.split()
+                        if len(kg_toks) != span or abs(len(kg_k) - len(cand_key)) > 1:
+                            continue
                         # Yêu cầu ít nhất 1 token không phải từ phân loại khớp chính xác và token khác duy nhất dài >= 4 ký tự
                         diff_idxs = [k for k in range(span) if cand_toks[k] != kg_toks[k]]
                         if len(diff_idxs) != 1:

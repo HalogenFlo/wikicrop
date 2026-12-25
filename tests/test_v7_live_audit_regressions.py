@@ -1275,6 +1275,230 @@ def test_v71_season_cultivation_prioritizes_buoc_canh_tac_nary_facts() -> None:
     assert "phân chuồng hoai mục" in first_para
 
 
+def test_v72_non_overlapping_longest_span_suppresses_cross_boundary_collision() -> None:
+    from wikicrop_kg.web.app import _resolve_query_focus_entities
+
+    # Exact user screenshot failure: "gốc đồng" straddles "nguồn [gốc đồng] bằng sông cửu long"
+    ents = [
+        {
+            "entity_key": "hoatchatduongchat:goc_dong",
+            "label": "HoatChatDuongChat",
+            "ten": "Gốc đồng",
+            "cach_goi": [],
+        },
+        {
+            "entity_key": "diadanh:dong_bang_song_cuu_long",
+            "label": "DiaDanh",
+            "ten": "Đồng bằng sông Cửu Long",
+            "cach_goi": ["ĐBSCL", "vùng ĐBSCL"],
+        },
+        {
+            "entity_key": "sanphamvattu:giong",
+            "label": "SanPhamVatTu",
+            "ten": "giống",
+            "cach_goi": [],
+        },
+    ]
+    focus = _resolve_query_focus_entities("các giống cây có nguồn gốc đồng bằng sông cửu long", ents)
+    assert focus["primary_entity_key"] == "diadanh:dong_bang_song_cuu_long"
+    assert not focus["exact_mats"]
+    assert "hoatchatduongchat:goc_dong" in focus["dropped_keys"]
+
+
+def test_v72_non_overlapping_span_handles_family_and_institute() -> None:
+    from wikicrop_kg.web.app import _resolve_query_focus_entities
+
+    fam_ents = [
+        {"entity_key": "phanloaisinhhoc:rutaceae", "label": "PhanLoaiSinhHoc", "ten": "Rutaceae", "cach_goi": ["họ Cam"]},
+        {"entity_key": "caytrong:cam", "label": "CayTrong", "ten": "Cam", "cach_goi": []},
+    ]
+    focus_fam = _resolve_query_focus_entities("các cây trồng thuộc họ Cam", fam_ents)
+    assert focus_fam["primary_entity_key"] == "phanloaisinhhoc:rutaceae"
+    assert not focus_fam["exact_crops"]
+
+    inst_ents = [
+        {
+            "entity_key": "tacgiadonvi:vien_lua_dong_bang_song_cuu_long",
+            "label": "TacGiaDonVi",
+            "ten": "Viện Lúa Đồng Bằng Sông Cửu Long",
+            "cach_goi": ["Viện Lúa ĐBSCL", "CLRRI"],
+        },
+        {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": []},
+        {"entity_key": "diadanh:dong_bang_song_cuu_long", "label": "DiaDanh", "ten": "Đồng bằng sông Cửu Long", "cach_goi": ["ĐBSCL"]},
+    ]
+    focus_inst = _resolve_query_focus_entities("các giống do Viện Lúa Đồng bằng sông Cửu Long chọn tạo", inst_ents)
+    assert focus_inst["primary_entity_key"] == "tacgiadonvi:vien_lua_dong_bang_song_cuu_long"
+    assert not focus_inst["exact_crops"]
+
+
+def test_v72_delexicalize_supports_diadanh_and_tacgiadonvi() -> None:
+    from wikicrop_kg.graph.semantic_router import delexicalize_query_with_entities
+
+    q_loc, changed_loc = delexicalize_query_with_entities(
+        "các giống cây có nguồn gốc vùng Đồng bằng sông Cửu Long",
+        [{"label": "DiaDanh", "ten": "Đồng bằng sông Cửu Long", "cach_goi": ["ĐBSCL"]}],
+    )
+    assert changed_loc is True
+    assert "địa phương này" in q_loc
+    assert "đồng bằng sông cửu long" not in q_loc
+
+    q_auth, changed_auth = delexicalize_query_with_entities(
+        "các giống do Viện Lúa ĐBSCL chọn tạo",
+        [{"label": "TacGiaDonVi", "ten": "Viện Lúa Đồng Bằng Sông Cửu Long", "cach_goi": ["Viện Lúa ĐBSCL"]}],
+    )
+    assert changed_auth is True
+    assert "đơn vị tác giả này" in q_auth
+
+
+def test_v72_relation_partitioned_inverse_formatters() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    loc_out = format_web_answer(
+        "các giống cây có nguồn gốc đồng bằng sông cửu long",
+        "",
+        location_members={
+            "locations": [{
+                "location_key": "diadanh:dong_bang_song_cuu_long",
+                "location_name": "Đồng bằng sông Cửu Long",
+                "sub_locations": ["Sóc Trăng", "Bến Tre"],
+            }],
+            "crop_filter_names": [],
+            "origin_plants": [
+                {
+                    "plant_key": "giongcay:lua_st25",
+                    "plant_name": "Lúa ST25",
+                    "plant_label": "GiongCay",
+                    "parent_crop_name": "Lúa",
+                    "loc_name": "Đồng bằng sông Cửu Long",
+                    "sub_location_name": "Sóc Trăng",
+                }
+            ],
+            "adapted_plants": [
+                {
+                    "plant_key": "giongcay:buoi_nam_roi",
+                    "plant_name": "Bưởi Năm Roi",
+                    "plant_label": "GiongCay",
+                    "parent_crop_name": "Bưởi",
+                    "loc_name": "Đồng bằng sông Cửu Long",
+                    "sub_location_name": "Đồng bằng sông Cửu Long",
+                }
+            ],
+            "pest_occurrences": [],
+        },
+    )
+    assert "nguồn gốc / xuất xứ" in loc_out["summary_paragraphs"][0].lower()
+    assert "Lúa ST25 (Sóc Trăng)" in loc_out["summary_paragraphs"][0]
+    assert "thích nghi" in loc_out["summary_paragraphs"][1].lower()
+    assert {sp["label"] for sp in loc_out["key_specs"]} == {"Nguồn gốc / Xuất xứ", "Thích nghi / Trồng phổ biến"}
+
+    auth_out = format_web_answer(
+        "các giống do Hồ Quang Cua chọn tạo",
+        "",
+        author_members={
+            "authors": [{"author_key": "tacgiadonvi:ho_quang_cua", "author_name": "Hồ Quang Cua", "sub_authors": []}],
+            "crop_filter_names": [],
+            "bred_plants": [
+                {"plant_key": "giongcay:lua_st25", "plant_name": "Lúa ST25", "plant_label": "GiongCay", "parent_crop_name": "Lúa", "author_name": "Hồ Quang Cua", "sub_author_name": "Hồ Quang Cua"},
+            ],
+        },
+    )
+    assert "Hồ Quang Cua" in auth_out["summary_paragraphs"][0]
+    assert "Lúa ST25" in auth_out["summary_paragraphs"][0]
+
+    tax_out = format_web_answer(
+        "loài Musa × paradisiaca gồm những giống nào",
+        "",
+        taxon_members=[
+            {
+                "taxon_key": "phanloaisinhhoc:musa_paradisiaca",
+                "taxon_name": "Musa × paradisiaca",
+                "taxon_rank": "loai",
+                "taxon_aliases": [],
+                "crop_key": "",
+                "crop_name": "",
+                "variety_count": 1,
+                "sample_varieties": ["Chuối xiêm"],
+                "subtaxa": [],
+                "direct_varieties": [{"variety_key": "giongcay:chuoi_xiem", "variety_name": "Chuối xiêm", "label": "GiongCay"}],
+                "pest_members": [],
+            }
+        ],
+    )
+    assert "Chuối xiêm" in tax_out["summary_paragraphs"][0]
+
+    env_out = format_web_answer(
+        "cây trồng nào nhạy cảm với ngập úng",
+        "",
+        env_members={
+            "conditions": [{"env_key": "dieukienmoitruong:ngap_ung", "env_name": "ngập úng"}],
+            "suitable_plants": [{"plant_name": "Lúa", "plant_label": "CayTrong", "env_name": "ngập úng", "rel_type": "THICH_HOP_VOI"}],
+            "sensitive_plants": [{"plant_name": "Đu đủ", "plant_label": "CayTrong", "env_name": "ngập úng", "rel_type": "NHAY_CAM_VOI"}],
+        },
+    )
+    assert "nhạy cảm" in env_out["summary_paragraphs"][0].lower()
+    assert "Đu đủ" in env_out["summary_paragraphs"][0]
+    assert "Lúa" in env_out["summary_paragraphs"][1]
+
+    use_out = format_web_answer(
+        "cây trồng nào dùng để lấy dầu",
+        "",
+        use_members={
+            "uses": [{"use_key": "congdungsanpham:lay_dau", "use_name": "Lấy dầu"}],
+            "plants": [{"plant_name": "Lạc", "plant_label": "CayTrong", "use_name": "Lấy dầu"}],
+        },
+    )
+    assert "Lạc" in use_out["summary_paragraphs"][0]
+
+    sym_out = format_web_answer(
+        "triệu chứng lá bị cháy là bệnh gì",
+        "",
+        symptom_members={
+            "symptoms": [{"symptom_key": "trieuchung:la_bi_chay", "symptom_name": "Lá bị cháy"}],
+            "linked_pests": [{"entity_name": "Bệnh cháy lá", "entity_label": "SauBenh", "symptom_name": "Lá bị cháy", "host_crops": ["Lúa"]}],
+            "linked_plants": [],
+        },
+    )
+    assert "Bệnh cháy lá" in sym_out["summary_paragraphs"][0]
+
+
+def test_v72_rootstock_query_formats_rel_safe_filter() -> None:
+    import inspect
+
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    src = inspect.getsource(Neo4jExplorer.get_rootstock_relations_for_group_keys)
+    assert 'f"""' in src
+
+
+def test_v72_fuzzy_match_rejects_short_dissimilar_cultivar_code() -> None:
+    from wikicrop_kg.web.answer_formatter import fuzzy_match_entity_in_query
+
+    rvt = {"entity_key": "giongcay:lua_rvt", "label": "GiongCay", "ten": "Lúa RVT", "cach_goi": ["Giống lúa RVT", "RVT"]}
+    assert fuzzy_match_entity_in_query("các giống lúa do Hồ Quang Cua chọn tạo", rvt) is None
+    # Real 1-typo fuzzy match must still work
+    buoi = {"entity_key": "giongcay:buoi_da_xanh", "label": "GiongCay", "ten": "Bưởi da xanh", "cach_goi": []}
+    assert fuzzy_match_entity_in_query("kỹ thuật trồng bước da xanh", buoi) is not None
+
+
+def test_v72_vi_input_norm_handles_hybrid_multiplication_sign() -> None:
+    from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+
+    res = normalize_vietnamese_input("loài Musa × paradisiaca gồm những giống nào", {"musa × paradisiaca": "Musa × paradisiaca"})
+    assert "musa" in res.lower()
+
+
+def test_v72_mask_vi_compound_homonyms_preserves_char_offsets() -> None:
+    from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
+
+    s = "liệt kê các loại bệnh của lúa st25"
+    masked = mask_vi_compound_homonyms(s)
+    assert len(masked) == len(s)
+    assert masked.index("lúa") == s.index("lúa")
+    assert masked.index("st25") == s.index("st25")
+
+
+
+
 
 
 

@@ -707,8 +707,12 @@ GENERIC_SINGLE_WORD_ALIAS_NOISE = frozenset({
 
 
 def mask_vi_compound_homonyms(text_norm: str) -> str:
-    """Che các từ ghép tiếng Việt dễ gây nhiễu từ đơn đồng âm với tên cây trồng (điều kiện -> Điều, đào hố -> Đào...)."""
-    return _VI_COMPOUND_MASK_RE.sub(" ", text_norm or "")
+    """Che các từ ghép tiếng Việt dễ gây nhiễu từ đơn đồng âm với tên cây trồng (điều kiện -> Điều, đào hố -> Đào...).
+
+    Bảo toàn tuyệt đối độ dài & tọa độ ký tự `(start, end)` so với `text_norm` gốc để mọi thuật toán
+    non-overlapping span decoding (`find_query_entities`, `_resolve_query_focus_entities`) luôn nhất quán.
+    """
+    return _VI_COMPOUND_MASK_RE.sub(lambda m: " " * len(m.group(0)), text_norm or "")
 _CASE_SENSITIVE_ABBREV_RE = re.compile(r"^(?:[A-Z]{1,4}|[A-Z][a-z])$")
 _GENERIC_1WORD_LABELS = frozenset({"DieuKienMoiTruong", "BoPhanCay", "GiaiDoanSinhTruong", "CongDungSanPham"})
 _PHASE_KEYWORDS: dict[str, set[str]] = {
