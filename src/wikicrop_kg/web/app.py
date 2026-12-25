@@ -1288,7 +1288,7 @@ def create_app(
             _slm_altered_entity = False
             # Protect every already-resolved KG proper noun from SLM diacritic/spelling distortion
             # (e.g. Qwen3-1.7B turning "Hồ Quang Cua" into "Hồ Quang Cửa"). Zero whitelists.
-            if effective_query != req.query and mentioned_raw:
+            if pre_route.used_slm and effective_query != req.query and mentioned_raw:
                 _raw_qn = norm_vi_key(req.query)
                 _eff_qn = norm_vi_key(effective_query)
                 for _e_raw in mentioned_raw:
@@ -1310,14 +1310,31 @@ def create_app(
                         effective_query = req.query
                         _slm_altered_entity = True
                         break
-            # Union thực thể giữa câu gốc & câu chuẩn hóa (F-53) trước Cổng 2
+            # Union thực thể giữa câu gốc & câu chuẩn hóa (F-53) trước Cổng 2;
+            # khi chỉ là sửa chính tả tất định (not used_slm), bỏ thực thể cũ không còn khớp trong câu đã sửa (vd "Lan" từ "khoai lan" -> "Khoai lang")
             if effective_query != req.query:
                 mentioned_norm = _call_with_neo4j_retry(lambda: exp.find_query_entities(effective_query, limit=10))
-                seen_m = {str(e.get("entity_key") or "") for e in mentioned_raw if e.get("entity_key")}
-                mentioned_entities = [
-                    *mentioned_raw,
-                    *(e for e in mentioned_norm if str(e.get("entity_key") or "") not in seen_m),
-                ][:12]
+                if pre_route.used_slm:
+                    seen_m = {str(e.get("entity_key") or "") for e in mentioned_raw if e.get("entity_key")}
+                    mentioned_entities = [
+                        *mentioned_raw,
+                        *(e for e in mentioned_norm if str(e.get("entity_key") or "") not in seen_m),
+                    ][:12]
+                else:
+                    _eff_qn_det = norm_vi_key(effective_query)
+                    kept_raw_det = [
+                        e for e in mentioned_raw
+                        if any(
+                            len(norm_vi_key(str(sf or ""))) >= 2
+                            and re.search(rf"(?<!\w){re.escape(norm_vi_key(str(sf or '')))}(?!\w)", _eff_qn_det)
+                            for sf in [e.get("ten"), *(e.get("cach_goi") or [])]
+                        )
+                    ]
+                    seen_m = {str(e.get("entity_key") or "") for e in mentioned_norm if e.get("entity_key")}
+                    mentioned_entities = [
+                        *mentioned_norm,
+                        *(e for e in kept_raw_det if str(e.get("entity_key") or "") not in seen_m),
+                    ][:12]
             else:
                 mentioned_entities = mentioned_raw
             # Cổng 2: kiểm tra ngoài phạm vi trên câu đã chuẩn hóa (F-49) — luôn chạy cho câu không dấu

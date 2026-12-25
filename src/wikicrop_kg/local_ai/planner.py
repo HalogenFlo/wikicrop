@@ -173,12 +173,13 @@ def build_entity_accent_map_from_neo4j(explorer: object) -> dict[str, str]:
         if prev is None or (prev[:1].islower() and canon[:1].isupper()):
             sub_b[c_key] = canon
 
+    crop_canon: dict[str, str] = {}
     with drv.session(database=db) as sess:
         rows = sess.run(
             """
             MATCH (n)
             WHERE n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:PhanLoaiSinhHoc OR n:SanPhamVatTu OR n:HoatChatDuongChat OR n:NhomCay OR n:DiaDanh OR n:TacGiaDonVi OR n:DieuKienMoiTruong OR n:TinhTrang
-            RETURN n.ten AS ten, coalesce(n.aliases, []) + coalesce(n.cach_goi, []) AS aliases
+            RETURN labels(n) AS lbls, n.ten AS ten, coalesce(n.aliases, []) + coalesce(n.cach_goi, []) AS aliases
             """
         ).data()
     for r in rows:
@@ -186,10 +187,18 @@ def build_entity_accent_map_from_neo4j(explorer: object) -> dict[str, str]:
         if not ten:
             continue
         _reg(ten, ten)
+        lbls = set(r.get("lbls") or [])
+        if "CayTrong" in lbls and len(ten.split()) >= 2:
+            fk = re.sub(r"\s+", " ", _strip_vi_accents_plain(ten).lower()).strip()
+            if len(fk) >= 4 and fk not in _GENERIC_BREEDING_GUARD_SKIP:
+                crop_canon.setdefault(fk, ten)
         for alias in r.get("aliases") or []:
             if isinstance(alias, str):
                 _reg(alias, ten)
-    return {k: next(iter(v.values())) for k, v in buckets.items() if len(v) == 1}
+    out = {k: next(iter(v.values())) for k, v in buckets.items() if len(v) == 1}
+    for fk, c_ten in crop_canon.items():
+        out.setdefault(fk, c_ten)
+    return out
 
 
 def _get_default_entity_guard() -> dict[str, str]:

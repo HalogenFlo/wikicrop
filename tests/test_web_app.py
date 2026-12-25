@@ -3869,3 +3869,69 @@ def test_crop_varieties_overview_ownership_guard_and_dash_dedup() -> None:
     assert v0["duration"] == "91-98 ngày"
     assert v0["yield_val"] == "1,6-2,88 tấn/ha"
     assert sum(1 for c in seen_cyphers if "NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }" in c) == 4
+
+
+def test_deterministic_typo_fix_not_reverted_by_slm_entity_guard() -> None:
+    """Deterministic typo fix ('khoai lan' -> 'Khoai lang', used_slm=False) must NOT be reverted by _slm_altered_entity matching 'Lan'."""
+    from wikicrop_kg.local_ai.planner import LocalQueryPlanner
+    from wikicrop_kg.web.app import create_app
+
+    class _KhoaiExp:
+        def health_and_stats(self) -> dict[str, Any]:
+            return {"status": "ok", "neo4j_connected": True}
+
+        def find_query_entities(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
+            if "Khoai lang" in query:
+                return [{"entity_key": "caytrong:khoai_lang", "label": "CayTrong", "ten": "Khoai lang", "cach_goi": []}]
+            if "lan" in query.lower():
+                return [{"entity_key": "caytrong:lan", "label": "CayTrong", "ten": "Lan", "cach_goi": []}]
+            return []
+
+        def get_crop_varieties_overview(self, crop_key: str) -> dict[str, Any]:
+            assert crop_key == "caytrong:khoai_lang"
+            return {
+                "crop_key": "caytrong:khoai_lang",
+                "crop_name": "Khoai lang",
+                "total_varieties": 1,
+                "varieties_with_data": 1,
+                "subgroups": [],
+                "all_sample_names": ["Khoai lang KL03"],
+                "varieties": [{"variety_key": "giongcay:khoai_lang_kl03", "variety_name": "Khoai lang KL03", "yield_val": "20 tấn/ha", "duration": "", "evidence": []}],
+            }
+
+        def get_entity_taxonomy(self, entity_keys: list[str]) -> list[dict[str, Any]]:
+            return []
+
+        def get_crop_material_usage(self, entity_keys: list[str], **_: Any) -> list[dict[str, Any]]:
+            return []
+
+        def find_inverse_concept_entities(self, query: str, limit: int = 4) -> list[dict[str, Any]]:
+            return []
+
+        def enrich_source_excerpts(self, **_: Any) -> list[dict[str, Any]]:
+            return []
+
+    eng = _FakeEngine(
+        response={
+            "mode_used": "local",
+            "answer": "Khoai lang KL03 đạt năng suất 20 tấn/ha.",
+            "citations": [],
+            "refused": False,
+            "context": {
+                "entities": [{"entity_key": "caytrong:khoai_lang", "label": "CayTrong", "ten": "Khoai lang", "cach_goi": []}],
+                "facts": [],
+                "relationships": [],
+                "text_units": [],
+                "communities": [],
+            },
+        }
+    )
+    app = create_app(engine=eng, explorer=_KhoaiExp(), local_ai_backend=_OfflineSLMBackend())
+    app.state.local_planner = LocalQueryPlanner(None, entity_accent_map={"khoai lang": "Khoai lang"})
+    resp = TestClient(app).post("/api/ask", json={"query": "so sánh các giống khoai lan", "use_local_ai": False})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "answered"
+    assert "Khoai lang" in data["normalized_query"]
+    assert data["primary_entity_key"] == "caytrong:khoai_lang"
+    assert all(e["entity_key"] != "caytrong:lan" for e in data["entities"])
