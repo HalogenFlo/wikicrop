@@ -1497,6 +1497,35 @@ def test_v72_mask_vi_compound_homonyms_preserves_char_offsets() -> None:
     assert masked.index("st25") == s.index("st25")
 
 
+def test_v72_trait_groups_typed_slot_symmetry_and_routing() -> None:
+    from wikicrop_kg.graph.semantic_router import (
+        detect_recommendation_traits_semantic,
+        load_router_config,
+    )
+
+    cfg = load_router_config()
+    tg = cfg.get("trait_groups") or {}
+    for pos_group in ("pham_chat_cam_quan", "nang_suat", "thoi_gian_sinh_truong", "chong_chiu_moi_truong", "khang_sau_benh"):
+        protos = [str(p) for p in (tg.get(pos_group) or [])]
+        assert any("cây trồng này" in p for p in protos), f"{pos_group} missing typed-slot prototypes"
+    assert "pham_chat_cam_quan" in detect_recommendation_traits_semantic(
+        "so sánh chất lượng các loại lúa",
+        entities=[{"label": "CayTrong", "ten": "Lúa"}],
+    )
+    assert "pham_chat_cam_quan" in detect_recommendation_traits_semantic(
+        "giống lúa nào ngon nhất",
+        entities=[{"label": "CayTrong", "ten": "Lúa"}],
+    )
+    multi = set(
+        detect_recommendation_traits_semantic(
+            "giống lúa ngắn ngày chịu mặn năng suất cao",
+            entities=[{"label": "CayTrong", "ten": "Lúa"}],
+        )
+    )
+    assert {"thoi_gian_sinh_truong", "chong_chiu_moi_truong", "nang_suat"}.issubset(multi)
+
+
+
 
 
 

@@ -593,9 +593,14 @@ def _resolve_query_focus_entities(
 
     hits: list[tuple[dict[str, Any], str]] = [(e, s) for e, s, _ in hits_with_span]
     filtered_hits: list[tuple[dict[str, Any], str]] = []
-    accepted_spans: list[tuple[int, int]] = []
+    accepted_spans: list[tuple[int, int, bool]] = []
     for e, surf, (st, en) in sorted(hits_with_span, key=_focus_sort_key):
-        overlaps = any(not (en <= a_st or st >= a_en) for a_st, a_en in accepted_spans)
+        e_lbl = str(e.get("label") or "")
+        is_stub_pn = e_lbl == "PhanNhomGiong" and str(e.get("coverage_status") or "") == "mention_only"
+        overlaps = any(
+            (not (a_stub and e_lbl == "CayTrong")) and (not (en <= a_st or st >= a_en))
+            for a_st, a_en, a_stub in accepted_spans
+        )
         if overlaps:
             # Check if canonical name matches cleanly outside already-accepted spans
             canon_raw_e = str(e.get("ten") or e.get("ten_chinh") or "").strip()
@@ -613,16 +618,19 @@ def _resolve_query_focus_entities(
                 m_c = next(
                     (
                         mc for mc in re.finditer(rf"(?<!\w){re.escape(canon_norm_e)}(?!\w)", hay_c)
-                        if not any(not (mc.end() <= a_st or mc.start() >= a_en) for a_st, a_en in accepted_spans)
+                        if not any(
+                            (not (a_stub and e_lbl == "CayTrong")) and (not (mc.end() <= a_st or mc.start() >= a_en))
+                            for a_st, a_en, a_stub in accepted_spans
+                        )
                     ),
                     None,
                 )
                 if m_c is not None:
-                    accepted_spans.append((m_c.start(), m_c.end()))
+                    accepted_spans.append((m_c.start(), m_c.end(), is_stub_pn))
                     filtered_hits.append((e, canon_norm_e))
                     continue
             continue
-        accepted_spans.append((st, en))
+        accepted_spans.append((st, en, is_stub_pn))
         filtered_hits.append((e, surf))
 
     # Loại bỏ nút phân nhóm phương pháp chọn tạo chung chung, sâu bệnh bao quát & vật tư quá chung
@@ -692,6 +700,24 @@ def _resolve_query_focus_entities(
     )
 
     q_intents = classify_query_intents_semantic(qn, entities=entities)
+    # Descriptive mention-only PhanNhomGiong stubs (e.g. "giống lúa ngắn ngày", 0 facts) must NOT hijack
+    # a trait-based recommendation/comparison away from its real CayTrong anchor ("Lúa").
+    if any(
+        str(e.get("label") or "") == "PhanNhomGiong"
+        and str(e.get("coverage_status") or "") == "mention_only"
+        for e in exact_vars
+    ) and exact_crops:
+        from wikicrop_kg.graph.semantic_router import detect_recommendation_traits_semantic
+
+        if detect_recommendation_traits_semantic(query, embed_fn=embed_fn, entities=entities):
+            kept_ev: list[dict[str, Any]] = []
+            for ev in exact_vars:
+                if str(ev.get("label") or "") == "PhanNhomGiong" and str(ev.get("coverage_status") or "") == "mention_only":
+                    if ev.get("entity_key"):
+                        generic_dropped.add(str(ev["entity_key"]))
+                else:
+                    kept_ev.append(ev)
+            exact_vars = kept_ev
     # Dense E5 contextual mention verification for HoatChatDuongChat / SanPhamVatTu without chemical/pest intent
     if (
         embed_fn is not None
@@ -2232,7 +2258,7 @@ def create_app(
 
         material_rows: list[dict[str, Any]] = []
         has_active_mat = any(str(e.get("label") or "") == "HoatChatDuongChat" for e in focus_info["exact_mats"])
-        if mat_keys and (not plant_keys or has_active_mat):
+        if mat_keys and (not plant_keys or has_active_mat) and hasattr(exp, "get_material_usage"):
             material_rows = _call_with_neo4j_retry(lambda: exp.get_material_usage(mat_keys))
 
         taxon_focus_ents = (
@@ -2811,7 +2837,7 @@ def create_app(
             else []
         )
         variety_trait_facts: list[dict[str, Any]] = []
-        if wanted_rec_traits:
+        if wanted_rec_traits and hasattr(exp, "get_crop_varieties_by_traits"):
             variety_trait_facts = _call_with_neo4j_retry(
                 lambda: exp.get_crop_varieties_by_traits(crop_only_keys, wanted_rec_traits, limit=2000)
             )

@@ -729,7 +729,7 @@ def detect_recommendation_traits_semantic(
     scores, used_dense = _score_groups(eff_q, "trait_groups", embed_fn=embed_fn, top_k=2, use_r2=True)
     if not scores:
         return []
-    has_null = used_dense and ("_neutral_no_trait" in scores)
+    has_null = "_neutral_no_trait" in scores
     null_sc = float(scores.get("_neutral_no_trait", -1.0)) if has_null else -1.0
     null_margin = float(
         cal.get("trait_null_margin_e5_r2", 0.08) if used_dense else cal.get("trait_null_margin_tfidf", 0.04)
@@ -749,8 +749,8 @@ def detect_recommendation_traits_semantic(
     return [
         g
         for g, sc in ordered
-        if (sc >= min_top or (sc >= min_sec and (top_sc - sc) <= rel_margin))
-        and (not has_null or (sc - null_sc) >= null_margin)
+        if (sc >= min_top if not used_dense else (sc >= min_top and (top_sc - sc) <= rel_margin))
+        or (sc >= min_sec and (top_sc - sc) <= rel_margin)
     ]
 
 

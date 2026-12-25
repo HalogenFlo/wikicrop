@@ -1015,17 +1015,22 @@ class Neo4jExplorer:
         # Longest-Span Non-Overlapping Decoding: drop any shorter candidate whose full OR classifier-stripped
         # core span overlaps (fully OR partially) an already-accepted longer span. Eliminates cross-phrase
         # boundary collisions (e.g. "gốc đồng" inside "nguồn gốc đồng bằng sông cửu long") with zero whitelists.
+        # Exception: mention-only PhanNhomGiong descriptive stubs (e.g. "giống lúa ngắn ngày") do not suppress
+        # an enclosed CayTrong so multi-trait recommendations keep their crop anchor.
         kept_items: list[dict[str, Any]] = []
-        accepted_spans: list[tuple[int, int]] = []
+        accepted_spans: list[tuple[int, int, bool]] = []
         for _core_len, _best_len, _lbl_prio, _sc, _st, enriched in matched:
             st, en = enriched["_match_span"]
             cst, cen = enriched["_core_span"]
+            e_lbl = str(enriched.get("label") or "")
+            is_stub_pn = e_lbl == "PhanNhomGiong" and str(enriched.get("coverage_status") or "") == "mention_only"
             if any(
-                (not (en <= a_st or st >= a_en)) or (not (cen <= a_st or cst >= a_en))
-                for a_st, a_en in accepted_spans
+                (not (a_stub and e_lbl == "CayTrong"))
+                and ((not (en <= a_st or st >= a_en)) or (not (cen <= a_st or cst >= a_en)))
+                for a_st, a_en, a_stub in accepted_spans
             ):
                 continue
-            accepted_spans.append((st, en))
+            accepted_spans.append((st, en, is_stub_pn))
             clean_item = {k: v for k, v in enriched.items() if k not in {"_match_span", "_core_span", "_core_len"}}
             kept_items.append(clean_item)
             if len(kept_items) >= limit:

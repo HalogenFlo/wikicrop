@@ -364,7 +364,12 @@
       "ngon nhất",
       "cơm ngon nhất",
       "gạo ngon nhất",
-      "chất lượng cơm ngon"
+      "chất lượng cơm ngon",
+      "so sánh chất lượng các loại cây trồng này",
+      "so sánh chất lượng các giống cây trồng này",
+      "giống cây trồng này nào ngon nhất",
+      "giống cây trồng này nào chất lượng thơm ngon nhất",
+      "so sánh phẩm chất và hương vị các giống cây trồng này"
     ],
     "nang_suat": [
       "năng suất sản lượng cao bội thu thu hoạch nhiều tấn trên ha",
@@ -378,7 +383,11 @@
       "đạt sản lượng nhiều",
       "sản lượng nhiều",
       "ra nhiều",
-      "cho nhiều hạt"
+      "cho nhiều hạt",
+      "so sánh năng suất các giống cây trồng này",
+      "giống cây trồng này nào năng suất cao nhất",
+      "giống cây trồng này cho năng suất cao",
+      "các giống cây trồng này sản lượng cao"
     ],
     "thoi_gian_sinh_truong": [
       "ngắn ngày thu hoạch nhanh sớm chín mau thu hoạch",
@@ -387,13 +396,21 @@
       "short duration early maturing growth cycle days",
       "giống ngắn ngày",
       "thời gian sinh trưởng ngắn",
-      "ngắn ngày"
+      "ngắn ngày",
+      "giống cây trồng này ngắn ngày",
+      "các giống cây trồng này ngắn ngày thu hoạch sớm",
+      "so sánh thời gian sinh trưởng các giống cây trồng này",
+      "giống cây trồng này nào thu hoạch nhanh nhất"
     ],
     "chong_chiu_moi_truong": [
       "chịu mặn chịu phèn chịu hạn chịu lạnh chịu nóng chịu ngập úng",
       "chịu đất chua chống đổ ngã điều kiện môi trường bất lợi",
       "chiu man chiu phen chiu han chiu ngap chong do",
-      "abiotic stress tolerance salinity drought lodging"
+      "abiotic stress tolerance salinity drought lodging",
+      "giống cây trồng này chịu mặn chịu phèn chịu hạn",
+      "các giống cây trồng này chống chịu điều kiện bất lợi",
+      "giống cây trồng này nào chịu mặn tốt",
+      "giống cây trồng này nào chịu hạn chịu ngập úng tốt"
     ],
     "khang_sau_benh": [
       "kháng chống chịu ít nhiễm sâu sâu bệnh này",
@@ -408,11 +425,17 @@
       "kháng",
       "chống chịu",
       "kháng sâu",
-      "kháng nấm"
+      "kháng nấm",
+      "giống cây trồng này nào kháng sâu bệnh này",
+      "các giống cây trồng này kháng sâu bệnh tốt",
+      "giống cây trồng này nào ít nhiễm sâu bệnh này",
+      "so sánh khả năng kháng sâu bệnh của các giống cây trồng này"
     ],
     "_neutral_no_trait": [
       "các loại cây trồng này",
       "các giống cây trồng này",
+      "so sánh các loại cây trồng này",
+      "so sánh các giống cây trồng này",
       "cây trồng này có những giống nào",
       "cây trồng này có mấy loại",
       "danh sách tất cả giống của cây trồng này",
