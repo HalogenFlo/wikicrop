@@ -259,8 +259,34 @@ def test_playwright_web_ui_two_column_graph_modal_and_refusal(live_test_url: str
         page.click("#modal-close")
         assert page.locator("#passage-modal").evaluate("el => el.classList.contains('hidden')")
 
-        # Click SVG node -> switches to Explore Neo4j view
-        page.locator("#qa-graph-canvas .svg-node").first.click()
+        # Edge labels are rendered on the graph
+        assert page.locator("#qa-graph-canvas svg .svg-edge-label").count() >= 3
+
+        # Single-click SVG node selects it and highlights direct 1-hop relations inside the graph
+        first_node = page.locator("#qa-graph-canvas .svg-node").first
+        first_rect = first_node.locator("rect")
+        x_before = float(first_rect.get_attribute("x"))
+        y_before = float(first_rect.get_attribute("y"))
+        first_node.click()
+        page.wait_for_selector("#qa-graph-canvas .svg-node.is-selected", timeout=5000)
+        assert page.locator("#qa-graph-canvas .graph-selection-bar:not(.hidden)").is_visible()
+        assert page.locator("#qa-graph-canvas .svg-edge.is-matched").count() >= 1
+
+        # Drag SVG node -> updates its position live
+        box = first_node.bounding_box()
+        assert box is not None
+        cx_n = box["x"] + box["width"] / 2
+        cy_n = box["y"] + box["height"] / 2
+        page.mouse.move(cx_n, cy_n)
+        page.mouse.down()
+        page.mouse.move(cx_n + 45, cy_n + 30, steps=5)
+        page.mouse.up()
+        x_after = float(first_rect.get_attribute("x"))
+        y_after = float(first_rect.get_attribute("y"))
+        assert abs(x_after - x_before) > 10 or abs(y_after - y_before) > 10
+
+        # Click "Xem hồ sơ" inside selection bar -> switches to Explore Neo4j view
+        page.click("#qa-graph-canvas [data-open-entity-key]")
         page.wait_for_selector("#view-explore.is-active", timeout=5000)
         assert page.locator("#explore-detail").is_visible()
 

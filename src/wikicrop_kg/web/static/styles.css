@@ -816,6 +816,41 @@ body {
   color: var(--primary);
 }
 
+.graph-ctrl-btn.is-active {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.graph-selection-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 12px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--primary-border);
+  border-radius: 8px;
+  background: #ecfdf5;
+  color: #134e4a;
+  font-size: 12.5px;
+}
+
+.graph-selection-bar.hidden {
+  display: none;
+}
+
+.graph-sel-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.graph-sel-btn {
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
 .graph-canvas {
   width: 100%;
   min-height: 360px;
@@ -833,9 +868,31 @@ body {
   height: 460px;
 }
 
+.svg-node {
+  cursor: grab;
+}
+
+.svg-node.is-dragging-node {
+  cursor: grabbing;
+}
+
 .svg-node:hover rect {
   filter: brightness(0.95);
   stroke-width: 2.4;
+}
+
+.svg-edge-label {
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+svg.labels-hidden .svg-edge .svg-edge-label {
+  opacity: 0;
+}
+
+svg.labels-hidden .svg-edge.is-matched .svg-edge-label,
+svg.labels-hidden .svg-edge:hover .svg-edge-label {
+  opacity: 1;
 }
 
 .graph-meta-bar {
@@ -875,15 +932,31 @@ body {
   transition: opacity 0.14s ease;
 }
 
-.svg-node.is-matched rect {
+.svg-node.is-matched rect,
+.svg-node.is-selected rect {
   stroke-width: 2.8;
-  filter: drop-shadow(0 0 5px rgba(15, 107, 88, 0.35));
+  filter: drop-shadow(0 0 6px rgba(15, 107, 88, 0.42));
 }
 
-.svg-edge.is-matched path {
+.svg-node.is-neighbor rect {
+  stroke-width: 2.2;
+}
+
+.svg-edge.is-matched path,
+.svg-edge.is-matched line {
   stroke: #0f6b58;
   stroke-opacity: 0.95;
-  stroke-width: 2.1;
+  stroke-width: 2.2;
+}
+
+.svg-edge.is-matched .svg-edge-label rect {
+  stroke: #0f6b58;
+  fill: #ecfdf5;
+}
+
+.svg-edge.is-matched .svg-edge-label text {
+  fill: #134e4a;
+  font-weight: 600;
 }
 
 .graph-canvas-inline {

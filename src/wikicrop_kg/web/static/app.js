@@ -45,6 +45,11 @@
     PHAT_SINH_TAI: "phát sinh tại",
     TRUYEN_BOI: "truyền bởi",
     DUNG_DE: "dùng để",
+    CO_KY_CHU_PHU: "ký chủ phụ",
+    HO_TRO_CHAN_GIO: "chắn gió cho",
+    CO_TAI_NGUYEN_GEN: "tài nguyên gen",
+    CO_BO_PHAN: "có bộ phận",
+    CO_GIAI_DOAN: "giai đoạn",
     LIEN_QUAN_DEN: "liên quan",
   };
 
@@ -193,9 +198,11 @@
     return `${safe} <button type="button" class="cite-sup" data-cite-idx="${targetExIdx}" data-unit-id="${escapeHtml(uid)}" title="Xem dẫn chứng [${citeNum}] (${escapeHtml(uid)})">[${citeNum}]</button>`;
   }
 
-  // Per-container interactive pan & zoom state for SVG graphs
+  // Per-container interactive pan, zoom, node-drag, and selection state for SVG graphs
   const graphViewStates = new WeakMap();
   let activeDragContainer = null;
+  let activeNodeDrag = null;
+  let canvasPanMoved = false;
 
   function getGraphView(container) {
     let st = graphViewStates.get(container);
@@ -204,6 +211,220 @@
       graphViewStates.set(container, st);
     }
     return st;
+  }
+
+  function screenDeltaToSvg(container, dxScreen, dyScreen) {
+    const svg = container.querySelector("svg");
+    if (svg && svg.viewBox && svg.viewBox.baseVal) {
+      const rect = svg.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        return {
+          dx: (dxScreen / rect.width) * svg.viewBox.baseVal.width,
+          dy: (dyScreen / rect.height) * svg.viewBox.baseVal.height,
+        };
+      }
+    }
+    return { dx: dxScreen, dy: dyScreen };
+  }
+
+  function boxWidthForNode(name, isFocus) {
+    const s = String(name || "");
+    const label = s.length > 22 ? `${s.slice(0, 20)}…` : s;
+    return Math.max(isFocus ? 120 : 102, Math.min(188, label.length * 7.1 + (isFocus ? 32 : 24)));
+  }
+
+  function clampToNodeEdge(from, to, halfW, halfH) {
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return { x: from.x, y: from.y };
+    const tx = Math.abs(dx) > 0.01 ? halfW / Math.abs(dx) : Infinity;
+    const ty = Math.abs(dy) > 0.01 ? halfH / Math.abs(dy) : Infinity;
+    const t = Math.min(tx, ty);
+    return { x: from.x + dx * t, y: from.y + dy * t };
+  }
+
+  function computeEdgeGeometry(edge, nodesMap, layoutMode, width, useCurve) {
+    const s = nodesMap.get(edge.src_key);
+    const d = nodesMap.get(edge.dst_key);
+    if (!s || !d || s.key === d.key) return null;
+    const sFocus = Boolean(s.isFocus || s.isCenter);
+    const dFocus = Boolean(d.isFocus || d.isCenter);
+    if (layoutMode === "bipartite" && !edge.dragged) {
+      if (Math.abs(s.x - d.x) < 10) {
+        const onLeft = s.x < width / 2;
+        const side = onLeft ? -1 : 1;
+        const sx = s.x + (side * boxWidthForNode(s.name, sFocus)) / 2;
+        const dx = d.x + (side * (boxWidthForNode(d.name, dFocus) / 2 + 5));
+        const cpx = sx + side * (56 + Math.min(48, Math.abs(d.y - s.y) * 0.25));
+        const cpy = (s.y + d.y) / 2;
+        return {
+          d: `M ${sx.toFixed(1)} ${s.y.toFixed(1)} Q ${cpx.toFixed(1)} ${cpy.toFixed(1)}, ${dx.toFixed(1)} ${d.y.toFixed(1)}`,
+          mx: 0.25 * sx + 0.5 * cpx + 0.25 * dx,
+          my: cpy,
+        };
+      }
+      const leftToRight = d.x >= s.x;
+      const x1 = s.x + ((leftToRight ? 1 : -1) * boxWidthForNode(s.name, sFocus)) / 2;
+      const x2 = d.x - ((leftToRight ? 1 : -1) * (boxWidthForNode(d.name, dFocus) / 2 + 5));
+      const cpx = (x1 + x2) / 2;
+      return {
+        d: `M ${x1.toFixed(1)} ${s.y.toFixed(1)} C ${cpx.toFixed(1)} ${s.y.toFixed(1)}, ${cpx.toFixed(1)} ${d.y.toFixed(1)}, ${x2.toFixed(1)} ${d.y.toFixed(1)}`,
+        mx: cpx,
+        my: (s.y + d.y) / 2,
+      };
+    }
+    const sPt = clampToNodeEdge(s, d, boxWidthForNode(s.name, sFocus) / 2 + 2, sFocus ? 21 : 19);
+    const dPt = clampToNodeEdge(d, s, boxWidthForNode(d.name, dFocus) / 2 + 6, dFocus ? 23 : 21);
+    const dx = dPt.x - sPt.x;
+    const dy = dPt.y - sPt.y;
+    const norm = Math.hypot(dx, dy) || 1;
+    const curve = useCurve ? 14 : 6;
+    const cpx = (sPt.x + dPt.x) / 2 - (dy / norm) * curve;
+    const cpy = (sPt.y + dPt.y) / 2 + (dx / norm) * curve;
+    return {
+      d: `M ${sPt.x.toFixed(1)} ${sPt.y.toFixed(1)} Q ${cpx.toFixed(1)} ${cpy.toFixed(1)} ${dPt.x.toFixed(1)} ${dPt.y.toFixed(1)}`,
+      mx: 0.25 * sPt.x + 0.5 * cpx + 0.25 * dPt.x,
+      my: 0.25 * sPt.y + 0.5 * cpy + 0.25 * dPt.y,
+    };
+  }
+
+  function updateNodeAndConnectedEdges(container, nodeKey) {
+    const model = container && container._kgGraph;
+    if (!model) return;
+    const node = model.nodesMap.get(nodeKey);
+    if (!node) return;
+    const isFocus = Boolean(node.isFocus || node.isCenter);
+    const w = boxWidthForNode(node.name, isFocus);
+    const h = isFocus ? 38 : 34;
+
+    const nodeEl = Array.from(container.querySelectorAll(".svg-node")).find(
+      (el) => el.dataset.entityKey === nodeKey
+    );
+    if (nodeEl) {
+      const rectEl = nodeEl.querySelector("rect");
+      const textEl = nodeEl.querySelector("text");
+      if (rectEl) {
+        rectEl.setAttribute("x", (node.x - w / 2).toFixed(1));
+        rectEl.setAttribute("y", (node.y - h / 2).toFixed(1));
+      }
+      if (textEl) {
+        textEl.setAttribute("x", node.x.toFixed(1));
+        textEl.setAttribute("y", (node.y + 4.5).toFixed(1));
+      }
+    }
+
+    const edgeEls = container.querySelectorAll(".svg-edge");
+    edgeEls.forEach((edgeEl) => {
+      const sk = edgeEl.dataset.srcKey || "";
+      const dk = edgeEl.dataset.dstKey || "";
+      if (sk !== nodeKey && dk !== nodeKey) return;
+      const idx = Number(edgeEl.dataset.edgeIdx);
+      const edge = Number.isInteger(idx) ? model.edges[idx] : null;
+      if (!edge) return;
+      edge.dragged = true;
+      const geom = computeEdgeGeometry(edge, model.nodesMap, model.layoutMode, model.width, model.useCurve);
+      if (!geom) return;
+      const pathEl = edgeEl.querySelector(".svg-edge-path");
+      if (pathEl) pathEl.setAttribute("d", geom.d);
+      const lblGroup = edgeEl.querySelector(".svg-edge-label");
+      if (lblGroup) {
+        const lblRect = lblGroup.querySelector("rect");
+        const lblText = lblGroup.querySelector("text");
+        const lblW = lblRect ? Number(lblRect.getAttribute("width")) || 46 : 46;
+        if (lblRect) {
+          lblRect.setAttribute("x", (geom.mx - lblW / 2).toFixed(1));
+          lblRect.setAttribute("y", (geom.my - 9.5).toFixed(1));
+        }
+        if (lblText) {
+          lblText.setAttribute("x", geom.mx.toFixed(1));
+          lblText.setAttribute("y", (geom.my + 3.5).toFixed(1));
+        }
+      }
+    });
+  }
+
+  function renderSelectionBar(container, selectedKey, incidentCount) {
+    const bar = container.querySelector(".graph-selection-bar");
+    if (!bar) return;
+    const model = container._kgGraph;
+    if (!selectedKey || !model || !model.nodesMap.has(selectedKey)) {
+      bar.classList.add("hidden");
+      bar.innerHTML = "";
+      return;
+    }
+    const node = model.nodesMap.get(selectedKey);
+    bar.innerHTML = `
+      <span class="graph-sel-info"><strong>${escapeHtml(node.name)}</strong> · ${incidentCount} quan hệ trực tiếp</span>
+      <span class="graph-sel-actions">
+        <button type="button" class="btn-ghost graph-sel-btn" data-open-entity-key="${escapeHtml(selectedKey)}">Xem hồ sơ</button>
+        <button type="button" class="btn-ghost graph-sel-btn" data-clear-selection="1">Bỏ chọn</button>
+      </span>
+    `;
+    bar.classList.remove("hidden");
+  }
+
+  function selectGraphNode(container, entityKey) {
+    const model = container && container._kgGraph;
+    if (!model) return;
+    const nextKey = !entityKey || model.selectedKey === entityKey ? "" : entityKey;
+    model.selectedKey = nextKey;
+
+    const searchEl = container.querySelector(".graph-search-input");
+    if (nextKey && searchEl && searchEl.value) searchEl.value = "";
+
+    const nodeEls = container.querySelectorAll(".svg-node");
+    const edgeEls = container.querySelectorAll(".svg-edge");
+    if (!nextKey) {
+      nodeEls.forEach((el) => el.classList.remove("is-dimmed", "is-matched", "is-selected", "is-neighbor"));
+      edgeEls.forEach((el) => el.classList.remove("is-dimmed", "is-matched"));
+      renderSelectionBar(container, "", 0);
+      return;
+    }
+
+    const neighborKeys = new Set([nextKey]);
+    let incidentCount = 0;
+    edgeEls.forEach((el) => {
+      const sk = el.dataset.srcKey || "";
+      const dk = el.dataset.dstKey || "";
+      const hit = sk === nextKey || dk === nextKey;
+      el.classList.toggle("is-matched", hit);
+      el.classList.toggle("is-dimmed", !hit);
+      if (hit) {
+        incidentCount += 1;
+        neighborKeys.add(sk);
+        neighborKeys.add(dk);
+      }
+    });
+    nodeEls.forEach((el) => {
+      const ek = el.dataset.entityKey || "";
+      const isSel = ek === nextKey;
+      const isNb = !isSel && neighborKeys.has(ek);
+      el.classList.toggle("is-selected", isSel);
+      el.classList.toggle("is-neighbor", isNb);
+      el.classList.toggle("is-matched", false);
+      el.classList.toggle("is-dimmed", !isSel && !isNb);
+    });
+    renderSelectionBar(container, nextKey, incidentCount);
+  }
+
+  function toggleGraphLabels(container, btnEl) {
+    if (!container) return;
+    const svg = container.querySelector("svg");
+    if (!svg) return;
+    const hiddenNow = svg.classList.toggle("labels-hidden");
+    if (container._kgGraph) container._kgGraph.labelsVisible = !hiddenNow;
+    if (btnEl) btnEl.classList.toggle("is-active", !hiddenNow);
+  }
+
+  function syncLabelToggleBtn(container) {
+    if (!container) return;
+    const stage = container.closest(".graph-stage");
+    if (!stage) return;
+    const btn = stage.querySelector('[data-zoom="labels"]');
+    const svg = container.querySelector("svg");
+    if (btn && svg) {
+      btn.classList.toggle("is-active", !svg.classList.contains("labels-hidden"));
+    }
   }
 
   function applyGraphTransform(container) {
@@ -225,6 +446,30 @@
 
   // Single global window mousemove/mouseup listener to prevent listener leaks on re-render
   window.addEventListener("mousemove", (ev) => {
+    if (activeNodeDrag) {
+      const { container, key, startClientX, startClientY, origX, origY } = activeNodeDrag;
+      if (!document.body.contains(container) || !container._kgGraph) {
+        activeNodeDrag = null;
+        return;
+      }
+      const dxScreen = ev.clientX - startClientX;
+      const dyScreen = ev.clientY - startClientY;
+      if (!activeNodeDrag.moved && Math.hypot(dxScreen, dyScreen) < 4) return;
+      if (!activeNodeDrag.moved) {
+        activeNodeDrag.moved = true;
+        if (activeNodeDrag.nodeEl) activeNodeDrag.nodeEl.classList.add("is-dragging-node");
+      }
+      const st = getGraphView(container);
+      const { dx, dy } = screenDeltaToSvg(container, dxScreen, dyScreen);
+      const node = container._kgGraph.nodesMap.get(key);
+      if (node) {
+        node.x = origX + dx / (st.scale || 1);
+        node.y = origY + dy / (st.scale || 1);
+        updateNodeAndConnectedEdges(container, key);
+      }
+      return;
+    }
+
     const container = activeDragContainer;
     if (!container || !document.body.contains(container)) {
       activeDragContainer = null;
@@ -232,37 +477,96 @@
     }
     const st = graphViewStates.get(container);
     if (!st || !st.dragging) return;
-    const svg = container.querySelector("svg");
-    let factor = 1;
-    if (svg && svg.viewBox && svg.viewBox.baseVal && svg.clientWidth > 0) {
-      factor = svg.viewBox.baseVal.width / svg.clientWidth;
-    }
-    st.tx = st.origTx + (ev.clientX - st.startX) * factor;
-    st.ty = st.origTy + (ev.clientY - st.startY) * factor;
+    const dxScreen = ev.clientX - st.startX;
+    const dyScreen = ev.clientY - st.startY;
+    if (Math.hypot(dxScreen, dyScreen) >= 4) canvasPanMoved = true;
+    const { dx } = screenDeltaToSvg(container, dxScreen, dyScreen);
+    const factor = dxScreen ? dx / dxScreen : 1;
+    st.tx = st.origTx + dxScreen * factor;
+    st.ty = st.origTy + dyScreen * factor;
     applyGraphTransform(container);
   });
-  window.addEventListener("mouseup", () => {
+  window.addEventListener("mouseup", (ev) => {
+    if (activeNodeDrag) {
+      const drag = activeNodeDrag;
+      activeNodeDrag = null;
+      if (drag.nodeEl) drag.nodeEl.classList.remove("is-dragging-node");
+      if (!drag.moved && document.body.contains(drag.container)) {
+        selectGraphNode(drag.container, drag.key);
+      }
+      return;
+    }
     const container = activeDragContainer;
+    const moved = canvasPanMoved;
     activeDragContainer = null;
+    canvasPanMoved = false;
     if (!container) return;
     const st = graphViewStates.get(container);
     if (st) st.dragging = false;
     container.classList.remove("is-dragging");
+    if (!moved && ev.target && ev.target.closest("svg") && !ev.target.closest(".svg-node")) {
+      selectGraphNode(container, "");
+    }
   });
 
   function bindGraphPanZoom(container) {
     if (!container || container.dataset.panZoomBound === "1") return;
     container.dataset.panZoomBound = "1";
     container.addEventListener("mousedown", (ev) => {
-      if (ev.target.closest(".svg-node")) return;
+      if (ev.button !== 0) return;
+      const nodeEl = ev.target.closest(".svg-node");
+      if (nodeEl) {
+        const key = nodeEl.dataset.entityKey || "";
+        const model = container._kgGraph;
+        const node = model && key ? model.nodesMap.get(key) : null;
+        if (!node) return;
+        ev.preventDefault();
+        activeNodeDrag = {
+          container,
+          key,
+          nodeEl,
+          startClientX: ev.clientX,
+          startClientY: ev.clientY,
+          origX: node.x,
+          origY: node.y,
+          moved: false,
+        };
+        return;
+      }
+      if (ev.target.closest(".graph-search-bar") || ev.target.closest(".graph-selection-bar")) return;
       const st = getGraphView(container);
       st.dragging = true;
+      canvasPanMoved = false;
       st.startX = ev.clientX;
       st.startY = ev.clientY;
       st.origTx = st.tx;
       st.origTy = st.ty;
       activeDragContainer = container;
       container.classList.add("is-dragging");
+    });
+    container.addEventListener("dblclick", (ev) => {
+      const nodeEl = ev.target.closest(".svg-node");
+      if (!nodeEl) return;
+      const ek = nodeEl.dataset.entityKey || "";
+      if (ek) {
+        switchView("explore");
+        loadEntityDetail(ek);
+      }
+    });
+    container.addEventListener("click", (ev) => {
+      const clearBtn = ev.target.closest("[data-clear-selection]");
+      if (clearBtn) {
+        selectGraphNode(container, "");
+        return;
+      }
+      const openBtn = ev.target.closest("[data-open-entity-key]");
+      if (openBtn) {
+        const ek = openBtn.dataset.openEntityKey || "";
+        if (ek) {
+          switchView("explore");
+          loadEntityDetail(ek);
+        }
+      }
     });
     container.addEventListener(
       "wheel",
@@ -329,21 +633,43 @@
       degreeMap.set(r.dst_key, (degreeMap.get(r.dst_key) || 0) + 1);
     }
 
-    const boxWidthFor = (name, isCenter) => {
-      const label = name.length > 22 ? `${name.slice(0, 20)}…` : name;
-      return Math.max(isCenter ? 120 : 102, Math.min(188, label.length * 7.1 + (isCenter ? 32 : 24)));
-    };
+    const boxWidthFor = boxWidthForNode;
 
     const usedCategories = new Set();
 
-    const drawSvgFrame = (width, height, edgesSvg, nodesSvg, hint = "", nodeCount = 0) => {
+    const drawEdgeEl = (r, edgeIdx, nodesMapArg, layoutModeArg, widthArg, useCurveArg) => {
+      const geom = computeEdgeGeometry(r, nodesMapArg, layoutModeArg, widthArg, useCurveArg);
+      if (!geom) return "";
+      const s = nodesMapArg.get(r.src_key);
+      const d = nodesMapArg.get(r.dst_key);
+      const relTxt = humanizeRelLabel(r.rel_type);
+      const edgeTitle = `${s.name} — ${relTxt} → ${d.name}`;
+      const lblW = Math.max(46, relTxt.length * 6.0 + 14);
+      const strokeOpacity = useCurveArg ? "0.95" : "0.55";
+      const strokeWidth = useCurveArg ? "1.5" : "1.25";
+      return `
+        <g class="svg-edge" data-edge-idx="${edgeIdx}" data-src-key="${escapeHtml(s.key)}" data-dst-key="${escapeHtml(d.key)}">
+          <title>${escapeHtml(edgeTitle)}</title>
+          <path class="svg-edge-path" d="${geom.d}" fill="none" stroke="#9aaea6" stroke-opacity="${strokeOpacity}" stroke-width="${strokeWidth}" marker-end="url(#${arrowId})" />
+          <g class="svg-edge-label">
+            <rect x="${(geom.mx - lblW / 2).toFixed(1)}" y="${(geom.my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5"
+                  fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
+            <text x="${geom.mx.toFixed(1)}" y="${(geom.my + 3.5).toFixed(1)}" font-size="10.2" fill="#475569" text-anchor="middle">${escapeHtml(relTxt)}</text>
+          </g>
+        </g>
+      `;
+    };
+
+    const drawSvgFrame = (width, height, edgesSvg, nodesSvg, hint = "", nodeCount = 0, labelsVisible = true, graphModel = null) => {
       const searchBarHtml =
         nodeCount > 10
           ? `<div class="graph-search-bar"><input type="search" class="graph-search-input" placeholder="Tìm / tô sáng nút trên sơ đồ (${nodeCount} nút)..." aria-label="Tìm nút trên sơ đồ"></div>`
           : "";
+      const svgCls = labelsVisible ? "" : ' class="labels-hidden"';
       const inner = `
         ${searchBarHtml}
-        <svg viewBox="0 0 ${width} ${height}" width="100%" height="${Math.min(540, Math.max(410, height))}" role="img" aria-label="Sơ đồ quan hệ đồ thị tri thức">
+        <div class="graph-selection-bar hidden" aria-live="polite"></div>
+        <svg${svgCls} viewBox="0 0 ${width} ${height}" width="100%" height="${Math.min(540, Math.max(410, height))}" role="img" aria-label="Sơ đồ quan hệ đồ thị tri thức">
           <defs>
             <marker id="${arrowId}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#8fa19a" />
@@ -354,17 +680,21 @@
         ${hint ? `<p class="graph-meta-bar">${escapeHtml(hint)}</p>` : ""}
       `;
       container.innerHTML = inner;
+      container._kgGraph = graphModel;
       bindGraphPanZoom(container);
       resetGraphTransform(container);
+      syncLabelToggleBtn(container);
       if (nodeCount > 10) {
         const searchEl = container.querySelector(".graph-search-input");
         if (searchEl) {
           searchEl.addEventListener("input", () => {
             const q = String(searchEl.value || "").trim().toLowerCase();
+            if (container._kgGraph) container._kgGraph.selectedKey = "";
+            renderSelectionBar(container, "", 0);
             const nodeEls = container.querySelectorAll(".svg-node");
             const edgeEls = container.querySelectorAll(".svg-edge");
             if (!q) {
-              nodeEls.forEach((el) => el.classList.remove("is-dimmed", "is-matched"));
+              nodeEls.forEach((el) => el.classList.remove("is-dimmed", "is-matched", "is-selected", "is-neighbor"));
               edgeEls.forEach((el) => el.classList.remove("is-dimmed", "is-matched"));
               return;
             }
@@ -374,15 +704,27 @@
               const ek = el.dataset.entityKey || "";
               const hit = title.includes(q) || ek.toLowerCase().includes(q);
               if (hit) matchedKeys.add(ek);
-              el.classList.toggle("is-matched", hit);
-              el.classList.toggle("is-dimmed", !hit);
             });
+            const neighborKeys = new Set();
             edgeEls.forEach((el) => {
               const sk = el.dataset.srcKey || "";
               const dk = el.dataset.dstKey || "";
               const hit = matchedKeys.has(sk) || matchedKeys.has(dk);
               el.classList.toggle("is-matched", hit);
               el.classList.toggle("is-dimmed", !hit);
+              if (hit) {
+                neighborKeys.add(sk);
+                neighborKeys.add(dk);
+              }
+            });
+            nodeEls.forEach((el) => {
+              const ek = el.dataset.entityKey || "";
+              const isMatch = matchedKeys.has(ek);
+              const isNb = !isMatch && neighborKeys.has(ek);
+              el.classList.toggle("is-matched", isMatch);
+              el.classList.toggle("is-neighbor", isNb);
+              el.classList.toggle("is-selected", false);
+              el.classList.toggle("is-dimmed", !isMatch && !isNb);
             });
           });
         }
@@ -399,7 +741,7 @@
       const h = isCenter ? 38 : 34;
       const rx = isCenter ? 19 : 9;
       return `
-        <g class="svg-node" data-entity-key="${escapeHtml(n.key)}" style="cursor:pointer">
+        <g class="svg-node" data-entity-key="${escapeHtml(n.key)}">
           <title>${escapeHtml(n.name)}</title>
           <rect x="${(n.x - w / 2).toFixed(1)}" y="${(n.y - h / 2).toFixed(1)}" width="${w.toFixed(1)}" height="${h}" rx="${rx}"
                 fill="${st.fill}" stroke="${st.stroke}" stroke-width="${isCenter ? 2 : 1.5}" />
@@ -498,20 +840,25 @@
           n.y += cy;
         });
 
-        const edgesSvg = edges
-          .map((r) => {
-            const s = placed.get(r.src_key);
-            const d = placed.get(r.dst_key);
-            if (!s || !d || s.key === d.key) return "";
-            const relTxt = humanizeRelLabel(r.rel_type);
-            const edgeTitle = `${s.name} — ${relTxt} → ${d.name}`;
-            return `<g class="svg-edge" data-src-key="${escapeHtml(s.key)}" data-dst-key="${escapeHtml(d.key)}"><title>${escapeHtml(edgeTitle)}</title><line x1="${s.x.toFixed(1)}" y1="${s.y.toFixed(1)}" x2="${d.x.toFixed(1)}" y2="${d.y.toFixed(1)}" stroke="#9aaea6" stroke-opacity="0.45" stroke-width="1.15" /></g>`;
-          })
+        const showInlineEdgeLabels = edges.length <= 45;
+        const edgeModels = edges.map((r) => ({ ...r, dragged: false }));
+        const edgesSvg = edgeModels
+          .map((r, idx) => drawEdgeEl(r, idx, placed, "radial_large", size, showInlineEdgeLabels))
           .join("");
         const nodesSvg = Array.from(placed.values()).map((n) => drawNodeRect(n, n.isFocus)).join("");
         const totalNodes = placed.size;
-        const hintTxt = `Hiển thị đủ ${totalNodes} thực thể · ${edges.length} quan hệ (bố cục vòng tâm — cuộn để phóng to, kéo để di chuyển)`;
-        drawSvgFrame(size, size, edgesSvg, nodesSvg, hintTxt, totalNodes);
+        const hintTxt = `Hiển thị đủ ${totalNodes} thực thể · ${edges.length} quan hệ — kéo nút để di chuyển · nhấp nút để lọc quan hệ trực tiếp · nhấp đúp để xem hồ sơ`;
+        drawSvgFrame(size, size, edgesSvg, nodesSvg, hintTxt, totalNodes, showInlineEdgeLabels, {
+          nodesMap: placed,
+          edges: edgeModels,
+          selectedKey: "",
+          labelsVisible: showInlineEdgeLabels,
+          width: size,
+          height: size,
+          layoutMode: "radial_large",
+          useCurve: showInlineEdgeLabels,
+          arrowId,
+        });
         return { renderedNodes: totalNodes, renderedEdges: edges.length };
       }
 
@@ -531,52 +878,25 @@
       placeCol(leftNodes, 125);
       placeCol(rightNodes, width - 125);
 
-      const showInlineEdgeLabels = edges.length <= 16;
-      const edgesSvg = edges
-        .map((r) => {
-          const s = posMap.get(r.src_key);
-          const d = posMap.get(r.dst_key);
-          if (!s || !d || s.key === d.key) return "";
-          const relTxt = humanizeRelLabel(r.rel_type);
-          const edgeTitle = `${s.name} — ${relTxt} → ${d.name}`;
-          const lblW = Math.max(46, relTxt.length * 6.0 + 14);
-          if (Math.abs(s.x - d.x) < 10) {
-            const onLeft = s.x < width / 2;
-            const side = onLeft ? -1 : 1;
-            const sx = s.x + (side * boxWidthFor(s.name, s.isFocus)) / 2;
-            const dx = d.x + (side * (boxWidthFor(d.name, d.isFocus) / 2 + 5));
-            const cpx = sx + side * (56 + Math.min(48, Math.abs(d.y - s.y) * 0.25));
-            const cpy = (s.y + d.y) / 2;
-            const mx = 0.25 * sx + 0.5 * cpx + 0.25 * dx;
-            const my = cpy;
-            return `
-              <g class="svg-edge" data-src-key="${escapeHtml(s.key)}" data-dst-key="${escapeHtml(d.key)}"><title>${escapeHtml(edgeTitle)}</title>
-                <path d="M ${sx.toFixed(1)} ${s.y.toFixed(1)} Q ${cpx.toFixed(1)} ${cpy.toFixed(1)}, ${dx.toFixed(1)} ${d.y.toFixed(1)}"
-                      fill="none" stroke="#9aaea6" stroke-opacity="${showInlineEdgeLabels ? "1" : "0.6"}" stroke-width="${showInlineEdgeLabels ? "1.5" : "1.3"}" marker-end="url(#${arrowId})" />
-                ${showInlineEdgeLabels ? `<rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5" fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
-                <text x="${mx.toFixed(1)}" y="${(my + 3.5).toFixed(1)}" font-size="10.2" fill="#475569" text-anchor="middle">${escapeHtml(relTxt)}</text>` : ""}
-              </g>
-            `;
-          }
-          const x1 = s.x + boxWidthFor(s.name, s.isFocus) / 2;
-          const x2 = d.x - boxWidthFor(d.name, d.isFocus) / 2 - 5;
-          const cpx = (x1 + x2) / 2;
-          const mx = cpx;
-          const my = (s.y + d.y) / 2;
-          return `
-            <g class="svg-edge" data-src-key="${escapeHtml(s.key)}" data-dst-key="${escapeHtml(d.key)}"><title>${escapeHtml(edgeTitle)}</title>
-              <path d="M ${x1.toFixed(1)} ${s.y.toFixed(1)} C ${cpx.toFixed(1)} ${s.y.toFixed(1)}, ${cpx.toFixed(1)} ${d.y.toFixed(1)}, ${x2.toFixed(1)} ${d.y.toFixed(1)}"
-                    fill="none" stroke="#9aaea6" stroke-opacity="${showInlineEdgeLabels ? "1" : "0.6"}" stroke-width="${showInlineEdgeLabels ? "1.5" : "1.3"}" marker-end="url(#${arrowId})" />
-              ${showInlineEdgeLabels ? `<rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5" fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
-              <text x="${mx.toFixed(1)}" y="${(my + 3.5).toFixed(1)}" font-size="10.2" fill="#475569" text-anchor="middle">${escapeHtml(relTxt)}</text>` : ""}
-            </g>
-          `;
-        })
+      const showInlineEdgeLabels = edges.length <= 45;
+      const edgeModels = edges.map((r) => ({ ...r, dragged: false }));
+      const edgesSvg = edgeModels
+        .map((r, idx) => drawEdgeEl(r, idx, posMap, "bipartite", width, showInlineEdgeLabels))
         .join("");
       const nodesSvg = [...leftNodes, ...rightNodes].map((n) => drawNodeRect(n, n.isFocus)).join("");
       const totalNodes = new Set([...leftNodes, ...rightNodes].map((n) => n.key)).size;
-      const hintTxt = `Hiển thị đủ ${totalNodes} thực thể · ${edges.length} quan hệ${edges.length > 8 ? " (cuộn chuột để phóng to, kéo để di chuyển)" : ""}`;
-      drawSvgFrame(width, height, edgesSvg, nodesSvg, hintTxt, totalNodes);
+      const hintTxt = `Hiển thị đủ ${totalNodes} thực thể · ${edges.length} quan hệ — kéo nút để di chuyển · nhấp nút để lọc quan hệ trực tiếp · nhấp đúp để xem hồ sơ`;
+      drawSvgFrame(width, height, edgesSvg, nodesSvg, hintTxt, totalNodes, showInlineEdgeLabels, {
+        nodesMap: posMap,
+        edges: edgeModels,
+        selectedKey: "",
+        labelsVisible: showInlineEdgeLabels,
+        width,
+        height,
+        layoutMode: "bipartite",
+        useCurve: showInlineEdgeLabels,
+        arrowId,
+      });
       return { renderedNodes: totalNodes, renderedEdges: edges.length };
     }
 
@@ -699,47 +1019,15 @@
       }
     }
 
-    const clampToEdge = (from, to, halfW, halfH) => {
-      const dx = to.x - from.x;
-      const dy = to.y - from.y;
-      if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return { x: from.x, y: from.y };
-      const tx = Math.abs(dx) > 0.01 ? halfW / Math.abs(dx) : Infinity;
-      const ty = Math.abs(dy) > 0.01 ? halfH / Math.abs(dy) : Infinity;
-      const t = Math.min(tx, ty);
-      return { x: from.x + dx * t, y: from.y + dy * t };
-    };
-
-    const showInlineEdgeLabels = allEdges.length <= 16;
+    const showInlineEdgeLabels = allEdges.length <= 45;
     const relCounts = new Map();
-    const edgesSvg = allEdges
-      .map((r) => {
-        const s = nodesMap.get(r.src_key);
-        const d = nodesMap.get(r.dst_key);
-        if (!s || !d || s.key === d.key) return "";
-        const relTxt = humanizeRelLabel(r.rel_type);
-        relCounts.set(relTxt, (relCounts.get(relTxt) || 0) + 1);
-        const edgeTitle = `${s.name} — ${relTxt} → ${d.name}`;
-        const sPt = clampToEdge(s, d, boxWidthFor(s.name, s.isCenter) / 2 + 2, s.isCenter ? 21 : 19);
-        const dPt = clampToEdge(d, s, boxWidthFor(d.name, d.isCenter) / 2 + 6, d.isCenter ? 23 : 21);
-        const dx = dPt.x - sPt.x;
-        const dy = dPt.y - sPt.y;
-        const norm = Math.hypot(dx, dy) || 1;
-        const curve = showInlineEdgeLabels ? 14 : 6;
-        const cpx = (sPt.x + dPt.x) / 2 - (dy / norm) * curve;
-        const cpy = (sPt.y + dPt.y) / 2 + (dx / norm) * curve;
-        const mx = 0.25 * sPt.x + 0.5 * cpx + 0.25 * dPt.x;
-        const my = 0.25 * sPt.y + 0.5 * cpy + 0.25 * dPt.y;
-        const lblW = Math.max(46, relTxt.length * 6.0 + 14);
-        return `
-          <g class="svg-edge" data-src-key="${escapeHtml(s.key)}" data-dst-key="${escapeHtml(d.key)}"><title>${escapeHtml(edgeTitle)}</title>
-            <path d="M ${sPt.x.toFixed(1)} ${sPt.y.toFixed(1)} Q ${cpx.toFixed(1)} ${cpy.toFixed(1)} ${dPt.x.toFixed(1)} ${dPt.y.toFixed(1)}"
-                  fill="none" stroke="#9aaea6" stroke-opacity="${showInlineEdgeLabels ? "1" : "0.55"}" stroke-width="${showInlineEdgeLabels ? "1.5" : "1.25"}" marker-end="url(#${arrowId})" />
-            ${showInlineEdgeLabels ? `<rect x="${(mx - lblW / 2).toFixed(1)}" y="${(my - 9.5).toFixed(1)}" width="${lblW.toFixed(1)}" height="19" rx="9.5"
-                  fill="#ffffff" stroke="#d5e0da" stroke-width="1" />
-            <text x="${mx.toFixed(1)}" y="${(my + 3.5).toFixed(1)}" font-size="10.2" fill="#475569" text-anchor="middle">${escapeHtml(relTxt)}</text>` : ""}
-          </g>
-        `;
-      })
+    const edgeModels = allEdges.map((r) => ({ ...r, dragged: false }));
+    for (const r of edgeModels) {
+      const relTxt = humanizeRelLabel(r.rel_type);
+      relCounts.set(relTxt, (relCounts.get(relTxt) || 0) + 1);
+    }
+    const edgesSvg = edgeModels
+      .map((r, idx) => drawEdgeEl(r, idx, nodesMap, "entity_focus", width, showInlineEdgeLabels))
       .join("");
 
     const nodesSvg = Array.from(nodesMap.values()).map((n) => drawNodeRect(n, n.isCenter)).join("");
@@ -751,9 +1039,20 @@
         .slice(0, 4)
         .map(([lbl, cnt]) => `${lbl}: ${cnt}`)
         .join(", ");
-      hintTxt += ` (${relSummary}) — cuộn chuột để phóng to, kéo để di chuyển, rê chuột xem chi tiết`;
+      hintTxt += ` (${relSummary}) — bấm Aa hiện tất cả nhãn`;
     }
-    drawSvgFrame(width, height, edgesSvg, nodesSvg, hintTxt, nodesMap.size);
+    hintTxt += " · kéo nút để di chuyển · nhấp nút để lọc quan hệ trực tiếp · nhấp đúp xem hồ sơ";
+    drawSvgFrame(width, height, edgesSvg, nodesSvg, hintTxt, nodesMap.size, showInlineEdgeLabels, {
+      nodesMap,
+      edges: edgeModels,
+      selectedKey: "",
+      labelsVisible: showInlineEdgeLabels,
+      width,
+      height,
+      layoutMode: "entity_focus",
+      useCurve: showInlineEdgeLabels,
+      arrowId,
+    });
     return { renderedNodes: nodesMap.size, renderedEdges: allEdges.length };
   }
 
@@ -839,7 +1138,7 @@
     });
   }
 
-  // Graph zoom & reset controls
+  // Graph zoom, label toggle & reset controls
   document.querySelectorAll(".graph-ctrl-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const action = btn.dataset.zoom;
@@ -850,6 +1149,8 @@
       } else if (action === "out") {
         st.scale = Math.max(0.35, st.scale / 1.25);
         applyGraphTransform(qaGraphCanvas);
+      } else if (action === "labels") {
+        toggleGraphLabels(qaGraphCanvas, btn);
       } else {
         resetGraphTransform(qaGraphCanvas);
       }
@@ -1080,7 +1381,7 @@
       return;
     }
     const entTarget = ev.target.closest("[data-entity-key]");
-    if (entTarget) {
+    if (entTarget && !entTarget.closest(".svg-node")) {
       const ek = entTarget.dataset.entityKey || "";
       if (ek) {
         switchView("explore");
@@ -1287,6 +1588,7 @@
           <div class="graph-controls" style="display:flex;gap:6px;justify-content:flex-end;margin-bottom:6px">
             <button type="button" class="btn-ghost explore-graph-ctrl" data-zoom="in" aria-label="Phóng to">+</button>
             <button type="button" class="btn-ghost explore-graph-ctrl" data-zoom="out" aria-label="Thu nhỏ">−</button>
+            <button type="button" class="btn-ghost explore-graph-ctrl" data-zoom="labels" title="Bật/tắt tên quan hệ trên cạnh" aria-label="Bật tắt nhãn cạnh">Aa</button>
             <button type="button" class="btn-ghost explore-graph-ctrl" data-zoom="reset" aria-label="Đặt lại">↺</button>
           </div>
           <div id="explore-graph-canvas" class="graph-canvas"></div>
@@ -1316,6 +1618,8 @@
           } else if (action === "out") {
             st.scale = Math.max(0.35, st.scale / 1.25);
             applyGraphTransform(exploreCanvas);
+          } else if (action === "labels") {
+            toggleGraphLabels(exploreCanvas, btn);
           } else {
             resetGraphTransform(exploreCanvas);
           }
