@@ -3795,3 +3795,26 @@ def test_symptom_tokenset_fallback_matches_inverted_phrase() -> None:
     exp = Neo4jExplorer(_FakeDriver(_runner), "99ccf254")
     hits = exp.find_inverse_concept_entities("chùn đọt là triệu chứng bệnh gì", limit=4)
     assert any(h["entity_key"] == "trieuchung:dot_chun_lai" and h["label"] == "TrieuChung" for h in hits)
+
+
+def test_dual_space_folded_routing_for_unaccented_queries() -> None:
+    """Auto-folded prototype space routes partial/unaccented queries without keyword whitelists or touching accented queries."""
+    from wikicrop_kg.graph.semantic_router import (
+        _needs_folded_space,
+        classify_query_intents_semantic,
+        detect_recommendation_traits_semantic,
+    )
+
+    assert _needs_folded_space("giống cây này thuoc ho nao") is True
+    assert _needs_folded_space("các giống cây trồng này chiu phen") is True
+    assert _needs_folded_space("giống cây này thuộc họ thực vật nào") is False
+    assert _needs_folded_space("so sánh các giống cây trồng này") is False
+
+    intents = classify_query_intents_semantic("giống cây này thuoc ho nao")
+    assert "taxonomy_query" in intents
+
+    traits_phen = detect_recommendation_traits_semantic("các giống cây trồng này chiu phen")
+    assert "chong_chiu_moi_truong" in traits_phen
+
+    traits_neutral = detect_recommendation_traits_semantic("so sánh các giống cây trồng này")
+    assert traits_neutral == []

@@ -30,6 +30,8 @@ _GUARD_LABELS = frozenset({
     "NhomCay",
     "DiaDanh",
     "TacGiaDonVi",
+    "DieuKienMoiTruong",
+    "TinhTrang",
 })
 _DEFAULT_ENTITY_GUARD_CACHE: dict[str, str] | None = None
 _DEFAULT_SINGLE_CROP_CACHE: dict[str, str] | None = None
@@ -175,7 +177,7 @@ def build_entity_accent_map_from_neo4j(explorer: object) -> dict[str, str]:
         rows = sess.run(
             """
             MATCH (n)
-            WHERE n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:PhanLoaiSinhHoc OR n:SanPhamVatTu OR n:HoatChatDuongChat OR n:NhomCay OR n:DiaDanh OR n:TacGiaDonVi
+            WHERE n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:PhanLoaiSinhHoc OR n:SanPhamVatTu OR n:HoatChatDuongChat OR n:NhomCay OR n:DiaDanh OR n:TacGiaDonVi OR n:DieuKienMoiTruong OR n:TinhTrang
             RETURN n.ten AS ten, coalesce(n.aliases, []) + coalesce(n.cach_goi, []) AS aliases
             """
         ).data()

@@ -59,6 +59,38 @@ def _canonicalize_for_router(text: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+_FOLDED_SKIP_TOKS = frozenset({"ph", "npk", "ec", "wp", "sc", "sp", "f1", "wg", "od", "sl", "br"})
+
+
+def _fold_vi_accents(text: str) -> str:
+    """Fold Vietnamese diacritics (đ/Đ -> d/D, strip Unicode Mn combining marks)."""
+    s = (text or "").replace("đ", "d").replace("Đ", "D")
+    return "".join(ch for ch in unicodedata.normalize("NFD", s) if unicodedata.category(ch) != "Mn")
+
+
+def _needs_folded_space(canon_q: str) -> bool:
+    """Return True when a post-slot query has unaccented Vietnamese words needing folded prototype space."""
+    toks = [
+        t for t in re.findall(r"[^\W_]+", canon_q or "", re.UNICODE)
+        if len(t) >= 2 and not any(ch.isdigit() for ch in t) and t not in _FOLDED_SKIP_TOKS
+    ]
+    if len(toks) < 2:
+        return False
+    accented_n = sum(1 for t in toks if any(ord(ch) > 127 for ch in t))
+    ratio = accented_n / len(toks)
+    if ratio < 0.35:
+        return True
+    cur = 0
+    max_consec_ascii = 0
+    for t in toks:
+        if all("a" <= ch <= "z" for ch in t):
+            cur += 1
+            max_consec_ascii = max(max_consec_ascii, cur)
+        else:
+            cur = 0
+    return max_consec_ascii >= 3 or (max_consec_ascii >= 2 and ratio < 0.72)
+
+
 def _l2_normalize(v: list[float]) -> list[float]:
     n = _vec_norm(v)
     if n <= 1e-12:
@@ -277,7 +309,33 @@ def _get_proto_vectors(embed_fn: EmbedFn) -> dict[str, dict[str, Any]]:
             g_name: [_r2_project(v, mu_hat) for v in vecs]
             for g_name, vecs in raw_map.items()
         }
-        store[sec_name] = {"raw": raw_map, "r2": r2_map, "mu_hat": mu_hat}
+        entry: dict[str, Any] = {"raw": raw_map, "r2": r2_map, "mu_hat": mu_hat}
+        # Keep ood_domains strictly in accented space to preserve calibrated OOD vs in-domain margins
+        if sec_name != "ood_domains":
+            raw_folded_map: dict[str, list[list[float]]] = {}
+            uniq_folded: dict[str, list[float]] = {}
+            for g_name, val in sec_def.items():
+                protos = (val or {}).get("prototypes_vi") if isinstance(val, dict) else val
+                if not isinstance(protos, list):
+                    continue
+                fvecs: list[list[float]] = []
+                for p in protos:
+                    fp = _fold_vi_accents(_canonicalize_for_router(str(p).strip()))
+                    if not fp:
+                        continue
+                    fv = _enc(fp)
+                    fvecs.append(fv)
+                    uniq_folded.setdefault(fp, fv)
+                raw_folded_map[g_name] = fvecs
+            mu_hat_folded = _compute_unit_mean(list(uniq_folded.values()))
+            r2_folded_map = {
+                g_name: [_r2_project(v, mu_hat_folded) for v in fvecs]
+                for g_name, fvecs in raw_folded_map.items()
+            }
+            entry["raw_folded"] = raw_folded_map
+            entry["r2_folded"] = r2_folded_map
+            entry["mu_hat_folded"] = mu_hat_folded
+        store[sec_name] = entry
 
     if len(_PROTO_VEC_CACHE) > 8:
         _PROTO_VEC_CACHE.clear()
@@ -393,20 +451,28 @@ def _score_groups(
     if not canon_q or not sec:
         return {}, False
 
+    use_folded = section != "ood_domains" and _needs_folded_space(canon_q)
     eff_embed = _resolve_embed_fn(embed_fn)
     if eff_embed is not None:
         try:
-            q_vec_raw = _l2_normalize(eff_embed(canon_q))
-            if _vec_norm(q_vec_raw) <= 1e-12:
-                raise ValueError("zero-vector embedding")
             sec_entry = _get_proto_vectors(eff_embed).get(section) or {}
-            # Back-compat in case tests mock `_PROTO_VEC_CACHE` directly with plain dict[str, list[list[float]]]
-            if "raw" in sec_entry and "r2" in sec_entry:
-                proto_vecs = sec_entry["r2"] if use_r2 else sec_entry["raw"]
-                q_vec = _r2_project(q_vec_raw, sec_entry.get("mu_hat") or []) if use_r2 else q_vec_raw
+            if use_folded and "raw_folded" in sec_entry and "r2_folded" in sec_entry:
+                q_vec_raw = _l2_normalize(eff_embed(_fold_vi_accents(canon_q)))
+                if _vec_norm(q_vec_raw) <= 1e-12:
+                    raise ValueError("zero-vector embedding")
+                proto_vecs = sec_entry["r2_folded"] if use_r2 else sec_entry["raw_folded"]
+                q_vec = _r2_project(q_vec_raw, sec_entry.get("mu_hat_folded") or []) if use_r2 else q_vec_raw
             else:
-                proto_vecs = sec_entry
-                q_vec = q_vec_raw
+                q_vec_raw = _l2_normalize(eff_embed(canon_q))
+                if _vec_norm(q_vec_raw) <= 1e-12:
+                    raise ValueError("zero-vector embedding")
+                # Back-compat in case tests mock `_PROTO_VEC_CACHE` directly with plain dict[str, list[list[float]]]
+                if "raw" in sec_entry and "r2" in sec_entry:
+                    proto_vecs = sec_entry["r2"] if use_r2 else sec_entry["raw"]
+                    q_vec = _r2_project(q_vec_raw, sec_entry.get("mu_hat") or []) if use_r2 else q_vec_raw
+                else:
+                    proto_vecs = sec_entry
+                    q_vec = q_vec_raw
             scores: dict[str, float] = {}
             for g_name, vecs in proto_vecs.items():
                 if vecs:
@@ -417,7 +483,8 @@ def _score_groups(
         except (OSError, RuntimeError, TypeError, ValueError):
             pass
 
-    q_sp_raw = _sparse_features(canon_q)
+    q_sp_src = _fold_vi_accents(canon_q) if use_folded else canon_q
+    q_sp_raw = _sparse_features(q_sp_src)
     if not q_sp_raw:
         return {}, False
     idf_map, def_idf = _get_section_idf(section)
@@ -428,7 +495,14 @@ def _score_groups(
         if not isinstance(protos, list) or not protos:
             continue
         sims_sp = [
-            _cosine_sparse(q_sp, _apply_idf(_sparse_features(str(p)), idf_map, def_idf))
+            _cosine_sparse(
+                q_sp,
+                _apply_idf(
+                    _sparse_features(_fold_vi_accents(str(p)) if use_folded else str(p)),
+                    idf_map,
+                    def_idf,
+                ),
+            )
             for p in protos
             if str(p).strip()
         ]
