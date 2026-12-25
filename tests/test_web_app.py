@@ -3471,3 +3471,132 @@ def test_inverse_location_query_no_crop_edge_or_excerpt_leakage() -> None:
     assert "Danh sách giống lúa" not in ex_titles
     assert data["facts"] == []
     assert [c["source_id"] for c in data["citations"]] == ["u:kdm:0001", "u:j85:0001"]
+
+
+def test_single_crop_variety_comparison_uses_overview_and_masks_homonyms() -> None:
+    """Single-crop 'so sánh các giống cây bông' routes to crop_varieties_overview, excludes _RARE_TYPED_RELS, and masks homonyms."""
+    from wikicrop_kg.web.answer_formatter import _text_mentions_scope_exact
+    from wikicrop_kg.web.app import create_app
+
+    assert _text_mentions_scope_exact("bông lúa có nhiều hoa lúa, trổ bông đều", {"bông"}) is False
+    assert _text_mentions_scope_exact("cây bông lai f1 năng suất cao", {"bông"}) is True
+
+    class _CottonExplorer:
+        def health_and_stats(self) -> dict[str, Any]:
+            return {"status": "ok", "neo4j_connected": True}
+
+        def find_query_entities(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
+            return [{"entity_key": "caytrong:bong", "label": "CayTrong", "ten": "Bông", "cach_goi": ["Bông vải"]}]
+
+        def find_focus_entities_in_query(self, query: str) -> list[dict[str, Any]]:
+            return [{"entity_key": "caytrong:bong", "label": "CayTrong", "ten": "Bông", "cach_goi": ["Bông vải"]}]
+
+        def get_crop_varieties_overview(self, crop_key: str) -> dict[str, Any]:
+            assert crop_key == "caytrong:bong"
+            return {
+                "crop_key": "caytrong:bong",
+                "crop_name": "Bông",
+                "total_varieties": 2,
+                "varieties_with_data": 2,
+                "subgroups": [],
+                "all_sample_names": ["Bông vải VN01-2", "Bông vải VN35"],
+                "varieties": [
+                    {
+                        "variety_key": "giongcay:bong_vai_vn01_2",
+                        "variety_name": "Bông vải VN01-2",
+                        "yield_val": "30-40 tạ/ha",
+                        "duration": "100-115 ngày",
+                        "evidence": [{"unit_id": "u:vn01:0001", "page_title": "Bông vải VN01-2", "quote": "Giống bông vải VN01-2 đạt 30-40 tạ/ha."}],
+                    },
+                    {
+                        "variety_key": "giongcay:bong_vai_vn35",
+                        "variety_name": "Bông vải VN35",
+                        "yield_val": "30-35 tạ/ha",
+                        "duration": "105-110 ngày",
+                        "evidence": [{"unit_id": "u:vn35:0001", "page_title": "Bông vải VN35", "quote": "Giống bông vải VN35 đạt 30-35 tạ/ha."}],
+                    },
+                ],
+            }
+
+        def get_direct_typed_edges(self, keys: list[str], rel_types: list[str], *, limit: int = 40) -> list[dict[str, Any]]:
+            return [
+                {
+                    "src_key": "caytrong:bong",
+                    "src_name": "Bông",
+                    "src_labels": ["CayTrong"],
+                    "rel_type": "NHAY_CAM_VOI",
+                    "dst_key": "dieukienmoitruong:ngap_ung",
+                    "dst_name": "ngập úng",
+                    "dst_labels": ["DieuKienMoiTruong"],
+                },
+                {
+                    "src_key": "caytrong:bong",
+                    "src_name": "Bông",
+                    "src_labels": ["CayTrong"],
+                    "rel_type": "CUNG_CAP_DUONG_CHAT",
+                    "dst_key": "hoatchatduongchat:dam",
+                    "dst_name": "Đạm",
+                    "dst_labels": ["HoatChatDuongChat"],
+                },
+            ]
+
+        def get_entity_taxonomy(self, entity_keys: list[str]) -> list[dict[str, Any]]:
+            return []
+
+        def get_crop_material_usage(self, entity_keys: list[str], **_: Any) -> list[dict[str, Any]]:
+            return []
+
+        def find_inverse_concept_entities(self, query: str, limit: int = 4) -> list[dict[str, Any]]:
+            return []
+
+        def enrich_source_excerpts(self, *, facts: list[dict[str, Any]] | None = None, **_: Any) -> list[dict[str, Any]]:
+            return [
+                {
+                    "unit_id": "u:vn01:0001",
+                    "page_title": "Bông vải VN01-2",
+                    "quotes": ["Giống bông vải VN01-2 đạt 30-40 tạ/ha."],
+                    "full_text": "Giống bông vải VN01-2 đạt năng suất 30-40 tạ/ha.",
+                    "excerpt_origin": "fact_evidence",
+                },
+                {
+                    "unit_id": "u:vn35:0001",
+                    "page_title": "Bông vải VN35",
+                    "quotes": ["Giống bông vải VN35 đạt 30-35 tạ/ha."],
+                    "full_text": "Giống bông vải VN35 đạt năng suất 30-35 tạ/ha.",
+                    "excerpt_origin": "fact_evidence",
+                },
+            ]
+
+    eng = _FakeEngine(
+        response={
+            "mode_used": "local",
+            "answer": "Bông lúa gồm trục bông, gié cấp 1. Theo trang dieutri.vn, quả thóc hình cầu.",
+            "citations": [{"source_id": "u:rice:9999", "page_title": "Lúa", "quote": "Bông lúa gồm trục bông"}],
+            "refused": False,
+            "context": {
+                "entities": [{"entity_key": "caytrong:bong", "label": "CayTrong", "ten": "Bông", "cach_goi": ["Bông vải"]}],
+                "facts": [],
+                "relationships": [],
+                "text_units": [],
+                "communities": [],
+            },
+        }
+    )
+
+    app = create_app(engine=eng, explorer=_CottonExplorer(), local_ai_backend=_OfflineSLMBackend())
+    resp = TestClient(app).post("/api/ask", json={"query": "so sánh các giống cây bông", "use_local_ai": False})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "answered"
+    assert "Bông lúa" not in data["answer"]
+    assert "quả thóc" not in data["answer"]
+    assert "2 giống thuộc cây Bông" in data["summary_paragraphs"][0]
+
+    rel_sigs = {(r["src_name"], r["rel_type"], r["dst_name"]) for r in data["relationships"]}
+    assert rel_sigs == {
+        ("Bông", "BAO_GOM", "Bông vải VN01-2"),
+        ("Bông", "BAO_GOM", "Bông vải VN35"),
+    }
+    assert all(r["rel_type"] == "BAO_GOM" for r in data["relationships"])
+    assert len(data["key_specs"]) == 2
+    assert [c["source_id"] for c in data["citations"]] == ["u:vn01:0001", "u:vn35:0001"]

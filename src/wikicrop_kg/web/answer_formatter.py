@@ -1066,7 +1066,12 @@ def _excerpt_body_text(ex: dict[str, Any]) -> str:
 def _text_mentions_scope_exact(text_norm: str, surfs: set[str]) -> bool:
     if not text_norm or not surfs:
         return False
-    return any(re.search(rf"(?<!\w){re.escape(s)}(?!\w)", text_norm) for s in surfs if len(s) >= 2)
+    masked = mask_vi_compound_homonyms(text_norm)
+    return any(
+        re.search(rf"(?<!\w){re.escape(s)}(?!\w)", masked if " " not in s else text_norm)
+        for s in surfs
+        if len(s) >= 2
+    )
 
 
 def filter_excerpts_by_plant_scope(

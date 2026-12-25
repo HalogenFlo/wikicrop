@@ -3067,6 +3067,34 @@ def create_app(
             variety_trait_facts = _call_with_neo4j_retry(
                 lambda: exp.get_crop_varieties_by_traits(crop_only_keys, wanted_rec_traits, limit=2000)
             )
+        _asks_specific_attr = any(
+            k in qn
+            for k in (
+                "nhạy cảm", "nhay cam", "dùng để", "dung de", "công dụng", "dưỡng chất", "vitamin",
+                "tài nguyên gen", "tai nguyen gen", "nguồn gen", "nguon gen", "gen kháng",
+                "bộ phận", "bo phan", "giai đoạn", "giai doan", "vòng đời", "chắn gió", "đối chứng",
+                "kế nhiệm", "ký chủ phụ", "phát sinh", "triệu chứng",
+            )
+        )
+        is_crop_variety_catalog_q = bool(
+            ga_ctx is None
+            and len(crop_only_keys) == 1
+            and not has_var_key
+            and not wanted_rec_traits
+            and not focus_pest_keys
+            and not focus_mat_keys
+            and not taxon_members
+            and not group_members
+            and not (author_members and author_members.get("bred_plants"))
+            and not (location_members and (location_members.get("origin_plants") or location_members.get("adapted_plants") or location_members.get("pest_occurrences")))
+            and not env_members
+            and not use_members
+            and not symptom_members
+            and not concept_members
+            and not _asks_specific_attr
+            and not is_relational_cross_q
+            and (is_variety_list_q or is_comparison_q)
+        )
         # Guarantee small rare/specific typed edges are NEVER starved by 50-edge hub caps on busy nodes
         # (zero keyword gating: always fetch the compact typed-edge subset for active focus entities).
         _RARE_TYPED_RELS = [
@@ -3083,7 +3111,7 @@ def create_app(
             "DUNG_DE",
             "CUNG_CAP_DUONG_CHAT",
         ]
-        if ga_ctx is None and not _has_any_inv_result and hasattr(exp, "get_direct_typed_edges"):
+        if ga_ctx is None and not _has_any_inv_result and not is_crop_variety_catalog_q and hasattr(exp, "get_direct_typed_edges"):
             _ensure_keys = list(dict.fromkeys([*focus_pest_keys, *focus_var_keys, *crop_only_keys]))[:4]
             if _ensure_keys:
                 _extra_edges = _call_with_neo4j_retry(
@@ -3113,34 +3141,6 @@ def create_app(
                                     "cach_goi": [],
                                 })
 
-        _asks_specific_attr = any(
-            k in qn
-            for k in (
-                "nhạy cảm", "nhay cam", "dùng để", "dung de", "công dụng", "dưỡng chất", "vitamin",
-                "tài nguyên gen", "tai nguyen gen", "nguồn gen", "nguon gen", "gen kháng",
-                "bộ phận", "bo phan", "giai đoạn", "giai doan", "vòng đời", "chắn gió", "đối chứng",
-                "kế nhiệm", "ký chủ phụ", "phát sinh", "triệu chứng",
-            )
-        )
-        is_crop_variety_catalog_q = bool(
-            ga_ctx is None
-            and len(crop_only_keys) == 1
-            and not has_var_key
-            and not wanted_rec_traits
-            and not focus_pest_keys
-            and not focus_mat_keys
-            and not taxon_members
-            and not group_members
-            and not (author_members and author_members.get("bred_plants"))
-            and not (location_members and (location_members.get("origin_plants") or location_members.get("adapted_plants") or location_members.get("pest_occurrences")))
-            and not env_members
-            and not use_members
-            and not symptom_members
-            and not concept_members
-            and not _asks_specific_attr
-            and not is_relational_cross_q
-            and is_variety_list_q
-        )
         crop_varieties_overview: dict[str, Any] | None = None
         if is_crop_variety_catalog_q and hasattr(exp, "get_crop_varieties_overview"):
             crop_varieties_overview = _call_with_neo4j_retry(
@@ -3259,7 +3259,7 @@ def create_app(
 
         scoped_units = (
             filter_excerpts_by_plant_scope(effective_query or req.query, safe_units, entities, relationships)
-            if (safe_units and plant_keys and not is_comparison_q and len(primary_focus_keys) < 2 and not is_relational_cross_q and ga_ctx is None)
+            if (safe_units and plant_keys and len(primary_focus_keys) < 2 and not is_relational_cross_q and ga_ctx is None)
             else safe_units
         )
         scoped_unit_keys = {
@@ -4389,7 +4389,7 @@ def create_app(
             for c in raw_citations
             if isinstance(c, dict)
         }
-        if (inv_excerpts_used or overview_crop_keys) or (excerpts and raw_citations and not (raw_cite_uids & excerpt_uid_set)):
+        if (inv_excerpts_used or overview_crop_keys or bool(cv_ev_proxies)) or (excerpts and raw_citations and not (raw_cite_uids & excerpt_uid_set)):
             out_citations = [
                 {
                     "source_id": str(ex.get("unit_id") or ""),
