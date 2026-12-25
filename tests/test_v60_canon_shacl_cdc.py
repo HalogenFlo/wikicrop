@@ -788,3 +788,94 @@ def test_v64_unit_norm_banned_actives_dual_resistance_and_manga_fix() -> None:
     assert ("sanphamvattu:regent", "hoatchatduongchat:fipronil") in chua_sigs
     assert ("sanphamvattu:actara", "hoatchatduongchat:fipronil") not in chua_sigs
     assert ("sanphamvattu:applaud", "hoatchatduongchat:fipronil") not in chua_sigs
+
+
+def test_shacl_catches_dangling_fact_and_edge_references() -> None:
+    from wikicrop_kg.verify.shacl_gate import validate_graph_shacl_v60
+
+    entities = [
+        {"entity_key": "caytrong:lua", "label": "CayTrong", "sub_label": "CayTrong", "ten": "Lúa"},
+        {"entity_key": "saubenh:ray_nau", "label": "SauBenh", "sub_label": "SauBenh", "ten": "Rầy nâu"},
+    ]
+    facts = [
+        {
+            "fact_id": "step:1",
+            "fact_type": "BuocCanhTac",
+            "subject_key": "caytrong:lua",
+            "location_keys": ["diadanh:dbscl"],
+            "product_keys": ["sanphamvattu:nuoc"],
+        }
+    ]
+    rels = [
+        {
+            "rel_type": "BI_HAI_BOI",
+            "src_key": "caytrong:lua",
+            "dst_key": "saubenh:khong_ton_tai",
+            "src_label": "CayTrong",
+            "dst_label": "SauBenh",
+            "quote": "Lúa bị hại bởi rầy nâu.",
+            "char_start": 0,
+            "char_end": 23,
+        }
+    ]
+    res = validate_graph_shacl_v60(entities, facts, rels, [])
+    codes = {v["code"] for v in res["violations"]}
+    assert res["passed"] is False
+    assert "DANGLING_FACT_ENTITY_KEY" in codes
+    assert "DANGLING_EDGE_ENDPOINT" in codes
+
+
+def test_schema_contract_matches_rules_v60_allowed_signatures() -> None:
+    from wikicrop_kg.graph.schema_contract import is_domain_rel_allowed
+    from wikicrop_kg.verify.shacl_gate import load_rules_v60
+
+    rules = load_rules_v60()
+    missing_in_contract = [
+        tuple(sig)
+        for sig in rules.get("allowed_edge_signatures", [])
+        if not is_domain_rel_allowed(sig[0], sig[1], sig[2])
+    ]
+    assert missing_in_contract == []
+
+
+def test_chlorpyrifos_methyl_not_flagged_as_banned_ethyl() -> None:
+    from wikicrop_kg.verify.pesticide_safety_gate import detect_banned_bvtv_materials
+
+    assert detect_banned_bvtv_materials(["Chlorpyrifos-methyl"]) == []
+    assert detect_banned_bvtv_materials(["Chlorpyrifos methyl"]) == []
+    assert detect_banned_bvtv_materials(["Chlorpyrifos Ethyl"]) == ["Chlorpyrifos"]
+    assert detect_banned_bvtv_materials(["Chlorpyrifos 48EC"]) == ["Chlorpyrifos"]
+    assert detect_banned_bvtv_materials(["Clopyrifos 48EC"]) == ["Chlorpyrifos"]
+
+
+def test_projection_blocks_non_pesticide_and_household_dac_tri_cho() -> None:
+    from wikicrop_kg.graph.projection_v60 import materialize_binary_edges_v60
+
+    ents = [
+        {"entity_key": "caytrong:dieu", "sub_label": "CayTrong", "ten": "Điều", "aliases": []},
+        {"entity_key": "saubenh:sau_benh", "sub_label": "SauBenh", "ten": "sâu bệnh", "aliases": []},
+        {"entity_key": "saubenh:pythium", "sub_label": "SauBenh", "ten": "Pythium", "aliases": []},
+        {"entity_key": "sanphamvattu:dau_nhot_thai", "sub_label": "SanPhamVatTu", "ten": "dầu nhớt thải", "aliases": []},
+        {"entity_key": "sanphamvattu:phan_huu_co", "sub_label": "SanPhamVatTu", "ten": "phân hữu cơ", "aliases": []},
+        {"entity_key": "sanphamvattu:ridomil", "sub_label": "SanPhamVatTu", "ten": "Ridomil", "aliases": []},
+    ]
+    facts = [
+        {
+            "fact_id": "pg:test_non_pest",
+            "fact_type": "HuongDanDacTri",
+            "subject_key": "caytrong:dieu",
+            "target_pest_keys": ["saubenh:sau_benh", "saubenh:pythium"],
+            "product_keys": ["sanphamvattu:dau_nhot_thai", "sanphamvattu:phan_huu_co", "sanphamvattu:ridomil"],
+            "active_ingredient_keys": [],
+            "materials": ["dầu nhớt thải", "phân hữu cơ", "Ridomil"],
+            "quote": "Dùng dầu nhớt thải, phân hữu cơ và Ridomil.",
+            "unit_id": "u:1:0001",
+            "char_start": 0,
+            "char_end": 43,
+        }
+    ]
+    proj = materialize_binary_edges_v60(facts, [], entities=ents)
+    dac_tri_srcs = {r["src_key"] for r in proj if r["rel_type"] == "DAC_TRI_CHO"}
+    assert "sanphamvattu:dau_nhot_thai" not in dac_tri_srcs
+    assert "sanphamvattu:phan_huu_co" not in dac_tri_srcs
+    assert "sanphamvattu:ridomil" in dac_tri_srcs

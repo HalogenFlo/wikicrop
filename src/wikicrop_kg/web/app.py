@@ -28,9 +28,10 @@ from wikicrop_kg.graph.global_analytics import (
 from wikicrop_kg.graph.graphrag_index import (
     _CASE_SENSITIVE_ABBREV_RE,
     GENERIC_SINGLE_WORD_ALIAS_NOISE,
+    fold_code_tokens_d_stroke,
     mask_vi_compound_homonyms,
 )
-from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG, _has_unmatched_cultivar_code
 from wikicrop_kg.graph.neo4j_loader import Neo4jV51Loader
 from wikicrop_kg.graph.semantic_router import (
     classify_out_of_scope_semantic,
@@ -452,6 +453,21 @@ def _check_out_of_scope_query(
             "Kho tri thức nông học WikiCrop chuyên về cây trồng và kỹ thuật nông học; "
             "không chứa dữ liệu tài chính, giá vàng, tiền điện tử, tỷ giá hoặc đầu tư."
         )
+    if ood_kind == "human_medicine":
+        return (
+            "Kho tri thức nông học WikiCrop chuyên về cây trồng và kỹ thuật nông học; "
+            "không tư vấn y tế, chẩn đoán bệnh hay liều dùng thuốc điều trị cho người."
+        )
+    if ood_kind == "sports_entertainment":
+        return (
+            "Kho tri thức nông học WikiCrop chuyên về cây trồng và kỹ thuật nông học; "
+            "không chứa thông tin thể thao, lịch thi đấu, phim ảnh hay giải trí."
+        )
+    if ood_kind == "mushroom_cultivation":
+        return (
+            "Kho tri thức nông học WikiCrop chuyên về cây trồng, giống cây, phân loại thực vật và sâu bệnh hại cây; "
+            "hiện chưa lưu trữ dữ liệu kỹ thuật làm phôi hoặc nuôi trồng nấm ăn, nấm dược liệu."
+        )
     if ood_kind == "general_non_agronomy":
         return (
             "Kho tri thức nông học WikiCrop chỉ hỗ trợ câu hỏi về cây trồng, giống cây, canh tác, "
@@ -508,7 +524,13 @@ def _surface_match_in_query(
         ):
             continue
         hay = q_masked if is_single else q_norm
-        if re.search(rf"(?<!\w){re.escape(sf_n)}(?!\w)", hay) and len(sf_n) > len(best_surf):
+        hit_sf = bool(re.search(rf"(?<!\w){re.escape(sf_n)}(?!\w)", hay))
+        if not hit_sf and (any(ch.isdigit() for ch in sf_n) or any(ch.isdigit() for ch in hay)):
+            sf_fold = fold_code_tokens_d_stroke(sf_n)
+            hay_fold = fold_code_tokens_d_stroke(hay)
+            if sf_fold != sf_n or hay_fold != hay:
+                hit_sf = bool(re.search(rf"(?<!\w){re.escape(sf_fold)}(?!\w)", hay_fold))
+        if hit_sf and len(sf_n) > len(best_surf):
             best_surf = sf_n
     if not best_surf and lbl in {"GiongCay", "PhanNhomGiong", "CayTrong"}:
         fz = fuzzy_match_entity_in_query(query, entity)
@@ -537,7 +559,59 @@ def _surface_match_exact_flag(
             hay = q_masked if len(sf_n.split()) == 1 else q_norm
             if re.search(rf"(?<!\w){re.escape(sf_n)}(?!\w)", hay):
                 return surf, False
+            if any(ch.isdigit() for ch in sf_n) or any(ch.isdigit() for ch in hay):
+                sf_fold = fold_code_tokens_d_stroke(sf_n)
+                hay_fold = fold_code_tokens_d_stroke(hay)
+                if (sf_fold != sf_n or hay_fold != hay) and re.search(rf"(?<!\w){re.escape(sf_fold)}(?!\w)", hay_fold):
+                    return surf, False
     return surf, True
+
+
+def _asks_specific_crop_attr(query: str, q_intents: set[str] | frozenset[str] = ()) -> bool:
+    """Return True when a crop query asks a specific attribute (nutrition, cultivation, pest, traits) rather than a variety catalog."""
+    qn = norm_vi_key(query or "")
+    if set(q_intents or ()) & {
+        "composition_metrics",
+        "season_cultivation",
+        "pesticide_treatment",
+        "pest_damage",
+    }:
+        return True
+    return any(
+        k in qn
+        for k in (
+            "nhạy cảm", "nhay cam", "dùng để", "dung de", "công dụng", "cong dung",
+            "dưỡng chất", "duong chat", "vitamin", "dinh dưỡng", "dinh duong",
+            "hàm lượng", "ham luong", "protein", "calo", "kcal", "khoáng chất", "khoang chat",
+            "thành phần", "thanh phan", "đường", "brix", "tinh bột", "chất xơ", "chất béo",
+            "tài nguyên gen", "tai nguyen gen", "nguồn gen", "nguon gen", "gen kháng",
+            "bộ phận", "bo phan", "giai đoạn", "giai doan", "vòng đời",
+            "chắn gió", "đối chứng", "kế nhiệm", "ký chủ phụ", "phát sinh", "triệu chứng",
+        )
+    )
+
+
+def _should_run_location_inverse(
+    query: str,
+    *,
+    crop_only_keys: list[str] | tuple[str, ...] | set[str] = (),
+    q_intents: set[str] | frozenset[str] = (),
+) -> bool:
+    """Run location inverse lookup unless the query targets a specific crop for cultivation/traits/pests."""
+    if not crop_only_keys:
+        return True
+    intents = set(q_intents or ())
+    qn = norm_vi_key(query or "")
+    if intents & {"variety_list", "origin_author", "pedigree_origin", "broad_overview"}:
+        return True
+    return any(
+        k in qn
+        for k in (
+            "giống nào", "giong nao", "những giống", "nhung giong", "các giống", "cac giong",
+            "loài nào", "loai nao", "cây nào", "cay nao", "xuất xứ", "xuat xu", "nguồn gốc", "nguon goc",
+            "thích nghi", "thich nghi", "phổ biến", "pho bien", "trồng nhiều", "trong nhieu",
+        )
+    )
 
 
 def _verify_chemical_context_dense(
@@ -1710,10 +1784,25 @@ def create_app(
         # nếu câu hỏi chứa thực thể DiaDanh / TacGiaDonVi / PhanLoaiSinhHoc / NhomCay hoặc
         # khái niệm nhiều từ (DieuKienMoiTruong / CongDungSanPham / TrieuChung) có dữ liệu thật trong Neo4j,
         # không bao giờ từ chối oan.
-        _has_inv_candidate = any(
-            str(e.get("label") or "") in {"DiaDanh", "TacGiaDonVi", "PhanLoaiSinhHoc", "NhomCay"}
-            for e in mentioned_entities
-        )
+        _has_inv_candidate = False
+        if refused:
+            _has_non_loc_inv = any(
+                str(e.get("label") or "") in {"TacGiaDonVi", "PhanLoaiSinhHoc", "NhomCay"}
+                for e in mentioned_entities
+            )
+            _has_loc_inv = any(str(e.get("label") or "") == "DiaDanh" for e in mentioned_entities)
+            _refused_q_aspects = (
+                {
+                    a
+                    for a, _sc in detect_query_aspects_semantic(
+                        effective_query or req.query, entities=mentioned_entities
+                    )
+                }
+                if _has_loc_inv
+                else set()
+            )
+            _has_ag_or_geo_signal = bool((pre_q_intents - {"_general_profile"}) or _refused_q_aspects)
+            _has_inv_candidate = _has_non_loc_inv or (_has_loc_inv and _has_ag_or_geo_signal)
         _refused_inv_concepts: list[dict[str, Any]] = []
         if refused and not (is_explicit_legality_q and pre_query_banned) and not _has_inv_candidate and hasattr(exp, "find_inverse_concept_entities"):
             _refused_inv_concepts = _call_with_neo4j_retry(
@@ -2726,13 +2815,27 @@ def create_app(
                     primary_entity_key = author_focus_keys[0]
                     graph_mode = "entity_focus"
 
+        _loc_crop_only_keys = [k for k in plant_keys if k.startswith(("crop:", "caytrong:"))]
         location_focus_keys = (
             [
                 str(e.get("entity_key") or "")
                 for e in focus_info["exact_others"]
                 if str(e.get("label") or "") == "DiaDanh" and e.get("entity_key")
             ]
-            if (ga_ctx is None and not focus_var_keys and not focus_pest_keys and not focus_mat_keys and not taxon_members and not group_members and not (author_members and author_members.get("bred_plants")))
+            if (
+                ga_ctx is None
+                and not focus_var_keys
+                and not focus_pest_keys
+                and not focus_mat_keys
+                and not taxon_members
+                and not group_members
+                and not (author_members and author_members.get("bred_plants"))
+                and _should_run_location_inverse(
+                    effective_query or req.query,
+                    crop_only_keys=_loc_crop_only_keys,
+                    q_intents=q_intents_live | q_aspects_live,
+                )
+            )
             else []
         )
         location_members: dict[str, Any] | None = None
@@ -2864,9 +2967,18 @@ def create_app(
             sym_keys = [c["entity_key"] for c in inv_concepts if c.get("label") == "TrieuChung"]
             env_keys = [c["entity_key"] for c in inv_concepts if c.get("label") == "DieuKienMoiTruong"]
             use_keys = [c["entity_key"] for c in inv_concepts if c.get("label") == "CongDungSanPham"]
+            _asks_stage_inv = any(k in qn for k in ("giai đoạn", "giai doan", "thời kỳ", "thoi ky"))
             gen_part_stage_keys = [
                 c["entity_key"] for c in inv_concepts
-                if c.get("label") in {"TaiNguyenGen", "BoPhanCay", "GiaiDoanSinhTruong"}
+                if c.get("label") in {"TaiNguyenGen", "BoPhanCay"}
+                or (
+                    c.get("label") == "GiaiDoanSinhTruong"
+                    and _asks_stage_inv
+                    and not (
+                        inv_crop_filter_keys
+                        and norm_vi_key(str(c.get("ten") or "")) in {"giai đoạn sinh trưởng", "giai đoạn", "giai doan sinh truong"}
+                    )
+                )
             ]
             # Allow multi-word inverse concept lookup when no single crop asks a regular crop question, OR explicit attribute filter
             _inv_attr_ask = bool(
@@ -3095,15 +3207,7 @@ def create_app(
             variety_trait_facts = _call_with_neo4j_retry(
                 lambda: exp.get_crop_varieties_by_traits(crop_only_keys, wanted_rec_traits, limit=2000)
             )
-        _asks_specific_attr = any(
-            k in qn
-            for k in (
-                "nhạy cảm", "nhay cam", "dùng để", "dung de", "công dụng", "dưỡng chất", "vitamin",
-                "tài nguyên gen", "tai nguyen gen", "nguồn gen", "nguon gen", "gen kháng",
-                "bộ phận", "bo phan", "giai đoạn", "giai doan", "vòng đời", "chắn gió", "đối chứng",
-                "kế nhiệm", "ký chủ phụ", "phát sinh", "triệu chứng",
-            )
-        )
+        _asks_specific_attr = _asks_specific_crop_attr(qn, q_intents_live | q_aspects_live)
         is_crop_variety_catalog_q = bool(
             ga_ctx is None
             and len(crop_only_keys) == 1
@@ -4019,6 +4123,8 @@ def create_app(
             mat_facts_matched = [x for x in mat_facts_matched if x][:2]
             if mat_facts_matched:
                 final_summary = [non_banned_legality_lead, *mat_facts_matched]
+            elif final_summary and any(k in qn for k in ("trừ sâu", "phòng trừ", "dùng để trị", "trị bệnh", "diệt sâu")):
+                final_summary = [non_banned_legality_lead, *final_summary]
             else:
                 final_summary = [non_banned_legality_lead]
             final_answer_text = " ".join(final_summary)
@@ -4027,10 +4133,19 @@ def create_app(
         # KHÔNG chiếm quyền khi người dùng đang hỏi về ký chủ phụ / ký chủ trung gian (CO_KY_CHU_PHU).
         is_pest_ask_tx = any(w in qn for w in ("thuốc", "phun", "xịt", "phòng trừ", "hoạt chất", "đặc trị"))
         is_secondary_host_q = any(w in qn for w in ("ký chủ phụ", "ky chu phu", "ký chủ trung gian", "ky chu trung gian"))
+        is_var_resistance_level_q = bool(
+            focus_var_keys
+            and (
+                "khang_sau_benh" in set(wanted_rec_traits)
+                or bool({"pest_resistance", "quality_trait"} & q_aspects_live)
+                or bool(re.search(r"\bcấp\s*mấy\b|\bcap\s*may\b|\bmức\s*(?:độ\s*)?(?:nhiễm|kháng|phản\s*ứng)\b", qn))
+            )
+        )
         pest_ents_tx = [e for e in entities if str(e.get("label") or "") == "SauBenh" and e.get("entity_key")]
         if (
             "vector_transmission" in q_intents_live
             and not is_secondary_host_q
+            and not is_var_resistance_level_q
             and pest_ents_tx
             and not is_pest_ask_tx
             and not query_banned
@@ -4038,16 +4153,9 @@ def create_app(
         ):
             tx_keys = [str(e["entity_key"]) for e in pest_ents_tx]
             tx_info = _call_with_neo4j_retry(lambda: exp.get_pest_transmission_info(tx_keys))
-            has_tx_data = any(
-                bool(v)
-                for bucket in ("vectors_of", "transmitted_by", "causes_of")
-                for v in ((tx_info or {}).get(bucket) or {}).values()
-            )
-            is_tx_primary = has_tx_data
-            if not is_tx_primary:
-                from wikicrop_kg.graph.semantic_router import route_query_v7
+            from wikicrop_kg.graph.semantic_router import route_query_v7
 
-                is_tx_primary = route_query_v7(effective_query or req.query).primary_intent == "vector_transmission"
+            is_tx_primary = route_query_v7(effective_query or req.query, entities=entities).primary_intent == "vector_transmission"
             tx_ans = _format_pest_transmission_answer(effective_query or req.query, pest_ents_tx, tx_info) if is_tx_primary else ""
             if tx_ans:
                 final_summary = [tx_ans]
@@ -4083,8 +4191,10 @@ def create_app(
             w in qn for w in ("phun", "tưới", "xịt", "rải", "bôi", "pha", "trị", "diệt", "phòng trừ", "lên cây", "cho cây")
         ):
             household_warn = (
-                "Không nên dùng hóa chất tẩy rửa gia dụng (như thuốc tẩy Javel, nước rửa chén, bột giặt...) "
-                "để phun hoặc tưới lên cây trồng vì có thể gây cháy lá, tổn thương mô thực vật và không thuộc danh mục thuốc BVTV được phép sử dụng."
+                "Không nên dùng hóa chất tẩy rửa gia dụng hoặc dầu nhớt/nhiên liệu không dùng trong nông nghiệp "
+                "(như thuốc tẩy Javel, nước rửa chén, bột giặt, dầu nhớt thải...) "
+                "để phun hoặc tưới lên cây trồng vì có thể gây cháy lá, tổn thương mô thực vật, ô nhiễm đất/nước "
+                "và không thuộc danh mục thuốc BVTV được phép sử dụng."
             )
             if household_warn not in " ".join(final_summary):
                 final_summary = [household_warn, *final_summary]
@@ -4177,6 +4287,16 @@ def create_app(
             entities
             and all(not _is_non_placeholder_domain_ent(e) for e in entities)
         )
+        _q_guide_toks = set(re.findall(r"[^\W\d_]{2,}", norm_vi_key(effective_query or req.query)))
+        _has_grounded_non_crop_guide_fact = bool(
+            safe_facts
+            and any(
+                str(f.get("fact_type") or "") == "BuocCanhTac"
+                and not str(f.get("subject_key") or "").strip()
+                and len(_q_guide_toks & set(re.findall(r"[^\W\d_]{2,}", norm_vi_key(str(f.get("summary") or ""))))) >= 3
+                for f in safe_facts
+            )
+        )
         _missing_entity_global_dump = (
             resolved_mode == "global"
             and not _has_grounded_query_entity
@@ -4201,6 +4321,7 @@ def create_app(
             and not crop_groups
             and not crop_varieties_overview
             and not query_banned
+            and not _has_grounded_non_crop_guide_fact
             and (is_impossible_riddle or only_env_placeholder_ent)
         ):
             no_ent_msg = (
@@ -4297,6 +4418,55 @@ def create_app(
             else None
         )
         _target_cov_pre = str((_target_ent_pre or {}).get("coverage_status") or "").strip()
+        _code_match_ents = [
+            *entities,
+            *(
+                {"label": "GiongCay", "ten": str(f.get("subject_name") or ""), "cach_goi": []}
+                for f in safe_facts
+                if str(f.get("subject_name") or "").strip()
+            ),
+        ]
+        if (
+            _has_unmatched_cultivar_code(effective_query or req.query, _code_match_ents)
+            and not is_comparison_q
+            and not banned_legal_q
+            and not non_banned_legality_lead
+            and not household_warn
+            and not graft_reject_msg
+            and resolved_mode != "global"
+        ):
+            missing_code_msg = (
+                "Trong WikiCrop hiện chưa tìm thấy hồ sơ giống cây khớp chính xác với mã giống bạn hỏi."
+            )
+            return {
+                "query": req.query,
+                "normalized_query": effective_query,
+                "mode_used": res.get("mode_used", planned_mode),
+                "planned_mode": planned_mode,
+                "scope_tier": scope_tier,
+                "status": ResponseStatus.NOT_FOUND.value,
+                "use_local_ai": use_ai,
+                "slm_used": False,
+                "slm_accepted": False,
+                "slm_fallback_reason": "disabled_by_user" if not use_ai else "unmatched_cultivar_code",
+                "answer": missing_code_msg,
+                "summary_paragraphs": [missing_code_msg],
+                "key_specs": [],
+                "answer_points": [missing_code_msg],
+                "refused": True,
+                "citations": [],
+                "source_excerpts": [],
+                "total_excerpts": 0,
+                "effective_top_k": retrieval_top_k,
+                "entities": [],
+                "primary_entity_key": "",
+                "graph_mode": "empty",
+                "facts": [],
+                "relationships": [],
+                "communities": [],
+                "entities_used": [],
+                "communities_used": [],
+            }
         is_explicit_stub_single_target = (
             len(primary_focus_keys) == 1
             and _target_cov_pre in {"mention_only", "stub_empty"}

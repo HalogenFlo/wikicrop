@@ -35,6 +35,7 @@ from wikicrop_kg.graph.graphrag_index import (
     _distinct_matched_crop_subjects,
     _norm_surface_compact,
     _plain_vi_tokens,
+    fold_code_tokens_d_stroke,
     has_taxonomy_query_intent,
     mask_vi_compound_homonyms,
     parse_numeric_constraints,
@@ -47,6 +48,77 @@ _LUCENE_ESC_RE = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
 _VARIETY_CODE_RE = re.compile(
     r"\b(?:[A-Za-zĐđ]{1,6}[-.]?\d{1,5}[A-Za-z0-9-]*|\d{2,4}[A-Za-z]{1,4})\b"
 )
+_CULTIVAR_CODE_CAND_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])([A-Za-zĐđ]{1,6})-?(\d{1,5}[A-Za-z0-9]*)(?![A-Za-z0-9_.])"
+)
+_NON_CULTIVAR_CODE_PREFIXES = frozenset({
+    "npk", "ph", "no", "co", "so", "po", "ho", "fe", "ca", "mg", "mn", "zn", "cu", "al", "si", "cl", "na", "nh",
+    "p", "k", "n", "h", "o", "c", "s", "b", "f", "v", "r", "q",
+})
+_NON_CULTIVAR_CODE_SUFFIXES = (
+    "ec", "wp", "wg", "sc", "sl", "wdg", "ew", "me", "od", "fs", "ds", "sp", "sg", "gr", "br",
+    "kg", "mg", "ml", "cm", "mm", "dm", "km", "m2", "ha", "ppm", "oc", "kcal", "px", "hz", "kb", "mb", "gb",
+)
+
+
+def _has_unmatched_cultivar_code(query: str, entities: list[dict[str, Any]]) -> bool:
+    """Return True if the query names an alphanumeric cultivar code (e.g. KM94, ST99) not matched by any retrieved entity."""
+    raw_q = str(query or "")
+    if not raw_q or not any(ch.isdigit() for ch in raw_q):
+        return False
+    cands: list[str] = []
+    seen_c: set[str] = set()
+    for m in _CULTIVAR_CODE_CAND_RE.finditer(raw_q):
+        prefix_raw, tail_raw = m.group(1), m.group(2)
+        p_fold = prefix_raw.replace("Đ", "D").replace("đ", "d").lower()
+        t_low = tail_raw.lower()
+        if not t_low or not any(ch.isdigit() for ch in t_low):
+            continue
+        # Exclude units/formulations/fertilizers/chemical formulas/short stage markers (F1, R5, V3, NPK, pH, 100g, 25EC)
+        if p_fold in {"npk", "ph"}:
+            continue
+        if len(p_fold) == 1 and len(t_low) <= 1:
+            continue
+        if p_fold in _NON_CULTIVAR_CODE_PREFIXES and (
+            (len(p_fold) == 1 and len(t_low) == 1)
+            or re.fullmatch(r"\d+[a-z]+\d*", t_low) and p_fold in {"p", "k", "n", "h", "o", "c", "s", "no", "co", "so", "po", "ho", "nh", "fe", "ca", "mg"}
+        ):
+            continue
+        if re.fullmatch(r"[0-9]+(?:" + "|".join(_NON_CULTIVAR_CODE_SUFFIXES) + r")", t_low):
+            continue
+        if p_fold in {"n", "p", "k", "h", "o", "c", "s", "ca", "mg", "fe", "mn", "zn", "cu", "na", "cl", "co", "no", "so", "po", "nh"} and t_low.isdigit() and len(t_low) == 1:
+            continue
+        # Require either >=2 letters + digits (KM94, ST99, ĐT2008, OM5451) or 1 letter + >=2 digits (L14, D10)
+        if not (len(p_fold) >= 2 or len(re.findall(r"\d", t_low)) >= 2):
+            continue
+        code_norm = f"{p_fold}{t_low}"
+        if code_norm not in seen_c:
+            seen_c.add(code_norm)
+            cands.append(code_norm)
+    if not cands:
+        return False
+
+    matched_blobs: list[str] = []
+    for e in entities or []:
+        lbls = _entity_labels(e)
+        if lbls and not any(lbl in {"GiongCay", "PhanNhomGiong", "CayTrong"} for lbl in lbls):
+            continue
+        for raw_nm in [str(e.get("ten") or e.get("ten_chinh") or ""), *(str(a or "") for a in (e.get("cach_goi") or []))]:
+            if not raw_nm:
+                continue
+            folded = fold_code_tokens_d_stroke(norm_vi_key(raw_nm))
+            matched_blobs.append(folded)
+            matched_blobs.append(re.sub(r"[\s\-]+", "", folded))
+
+    for code_norm in cands:
+        found = any(
+            re.search(rf"(?<![a-z0-9]){re.escape(code_norm)}(?![a-z0-9])", blob)
+            or code_norm in blob
+            for blob in matched_blobs
+        )
+        if not found:
+            return True
+    return False
 from wikicrop_kg.graph.queries import (
     QUERY_FIND_CROP_BY_ANY_NAME,
     QUERY_GLOBAL_GRAPHRAG_COMMUNITIES,
@@ -194,15 +266,15 @@ def classify_query_mode(
     sem_mode, _sem_scores = classify_mode_semantic(query, embed_fn=embed_fn)
     intents = classify_query_intents_semantic(query, embed_fn=embed_fn)
     qn_mode = norm_vi_key(query or "")
-    is_global = (
+    explicit_global = (
         sem_mode == "global"
         or "broad_overview" in intents
-        or "global_multi_page" in intents
         or qn_mode.startswith(("tổng quan ", "tong quan ", "tổng hợp ", "tong hop "))
     )
+    is_global = explicit_global or "global_multi_page" in intents
     is_specific_local = "specific_local" in intents or _has_specific_entity_cue(query)
     is_local = sem_mode == "local" or "local_detail" in intents or is_specific_local
-    if is_global and not is_specific_local:
+    if is_global and not is_specific_local and (explicit_global or not is_local):
         return "global"
     if not is_specific_local:
         from wikicrop_kg.graph.global_analytics import classify_global_analytical_intent
@@ -210,7 +282,7 @@ def classify_query_mode(
         ga_intent = classify_global_analytical_intent(query)
         if ga_intent.kind != "thematic_community" and not ga_intent.target_entity_hint:
             return "global"
-    if is_global and is_specific_local:
+    if is_global and (is_specific_local or is_local):
         return "hybrid"
     if is_local and not is_global:
         return "local"
@@ -2267,6 +2339,11 @@ class WikiCropGraphRAG:
                     t for t in _content_tokens(query)
                     if t.upper() not in {"AND", "OR", "NOT"}
                 ]
+                for _ft_tok in list(ft_terms):
+                    if any(ch.isdigit() for ch in _ft_tok):
+                        _ft_fold = fold_code_tokens_d_stroke(_ft_tok)
+                        if _ft_fold != _ft_tok and _ft_fold not in ft_terms:
+                            ft_terms.append(_ft_fold)
                 ft_q = " ".join(_LUCENE_ESC_RE.sub(r"\\\1", t) for t in ft_terms)
                 if ft_q:
                     entities = sess.run(QUERY_FIND_CROP_BY_ANY_NAME, search_text=ft_q, limit=max(top_k * 6, 36)).data()
@@ -2285,10 +2362,14 @@ class WikiCropGraphRAG:
                     ]
                     seen_ekeys_raw = {str(e.get("entity_key") or "") for e in entities}
                     found_names_norm = {norm_vi_key(str(e.get("ten_chinh") or e.get("ten") or "")) for e in entities}
-                    missing_focus = [
-                        t for t in dict.fromkeys(quoted_or_latin)
-                        if norm_vi_key(t) not in found_names_norm
-                    ]
+                    missing_focus = []
+                    for _mf in dict.fromkeys(quoted_or_latin):
+                        if norm_vi_key(_mf) not in found_names_norm:
+                            missing_focus.append(_mf)
+                            if any(ch.isdigit() for ch in _mf):
+                                _mf_fold = fold_code_tokens_d_stroke(_mf)
+                                if _mf_fold != _mf and _mf_fold not in missing_focus:
+                                    missing_focus.append(_mf_fold)
                     if missing_focus:
                         extra_rows = sess.run(
                             QUERY_FIND_CROP_BY_ANY_NAME,
@@ -2311,6 +2392,14 @@ class WikiCropGraphRAG:
                         cl = code_tok.strip().lower()
                         if cl and cl not in exact_cand_terms:
                             exact_cand_terms.append(cl)
+                        cl_fold = fold_code_tokens_d_stroke(cl)
+                        if cl_fold and cl_fold not in exact_cand_terms:
+                            exact_cand_terms.append(cl_fold)
+                        m_sp = re.fullmatch(r"([a-z]+)(\d+[a-z0-9]*)", cl_fold)
+                        if m_sp:
+                            cl_sp = f"{m_sp.group(1)} {m_sp.group(2)}"
+                            if cl_sp not in exact_cand_terms:
+                                exact_cand_terms.append(cl_sp)
                     for idx_w, w in enumerate(raw_words_neo):
                         if w not in exact_cand_terms and w not in GENERIC_SINGLE_WORD_ALIAS_NOISE:
                             exact_cand_terms.append(w)
@@ -2341,7 +2430,11 @@ class WikiCropGraphRAG:
                                    n.fact_count AS fact_count,
                                    n.degree AS degree,
                                    10.0 AS match_score
-                            LIMIT 24
+                            ORDER BY CASE WHEN n:GiongCay THEN 0 ELSE 1 END,
+                                     CASE WHEN n.has_dedicated_page = true THEN 0 ELSE 1 END,
+                                     CASE WHEN n.fact_count IS NULL THEN -1 ELSE n.fact_count END DESC,
+                                     size(coalesce(n.ten, '')) DESC
+                            LIMIT 36
                             """,
                             terms=exact_cand_terms[:48],
                         ).data()
@@ -2385,12 +2478,26 @@ class WikiCropGraphRAG:
                                     continue
                                 hay_neo = q_masked_neo if is_single_w else q_norm_neo
                                 nm_c = _norm_surface_compact(nm_raw_s)
+                                nm_n_code = fold_code_tokens_d_stroke(nm_n)
+                                hay_code = fold_code_tokens_d_stroke(hay_neo)
+                                nm_c_code = fold_code_tokens_d_stroke(nm_c)
+                                q_compact_code = fold_code_tokens_d_stroke(q_compact_neo)
                                 matched_here = bool(
                                     re.search(rf"(?<!\w){re.escape(nm_n)}(?!\w)", hay_neo)
                                     or (
+                                        (nm_n_code != nm_n or hay_code != hay_neo)
+                                        and re.search(rf"(?<!\w){re.escape(nm_n_code)}(?!\w)", hay_code)
+                                    )
+                                    or (
                                         not is_single_w
                                         and len(nm_c) >= 3
-                                        and re.search(rf"(?<!\w){re.escape(nm_c)}(?!\w)", q_compact_neo)
+                                        and (
+                                            re.search(rf"(?<!\w){re.escape(nm_c)}(?!\w)", q_compact_neo)
+                                            or (
+                                                (nm_c_code != nm_c or q_compact_code != q_compact_neo)
+                                                and re.search(rf"(?<!\w){re.escape(nm_c_code)}(?!\w)", q_compact_code)
+                                            )
+                                        )
                                     )
                                 )
                                 if matched_here:
@@ -2478,23 +2585,28 @@ class WikiCropGraphRAG:
                         lbls_s = _entity_labels(e)
                         canon_s = norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or ""))
                         surfaces_s = [str(e.get("ten") or e.get("ten_chinh") or ""), *(str(a) for a in (e.get("cach_goi") or []))]
-                        is_mentioned_s = any(
-                            len(norm_vi_key(sf)) >= 2
-                            and not (
-                                len(norm_vi_key(sf).split()) == 1
-                                and norm_vi_key(sf) != canon_s
-                                and norm_vi_key(sf) in GENERIC_SINGLE_WORD_ALIAS_NOISE
-                            )
-                            and not (
-                                _CASE_SENSITIVE_ABBREV_RE.fullmatch(sf.strip())
-                                and not re.search(rf"(?<![A-Za-z0-9_]){re.escape(sf.strip())}(?![A-Za-z0-9_])", query or "")
-                            )
-                            and re.search(
-                                rf"(?<!\w){re.escape(norm_vi_key(sf))}(?!\w)",
-                                q_masked_scope if len(norm_vi_key(sf).split()) == 1 else q_norm_scope,
-                            )
-                            for sf in surfaces_s
-                        )
+                        def _sf_mentioned_s(sf: str, _canon_s: str = canon_s) -> bool:
+                            sf_n = norm_vi_key(sf)
+                            if len(sf_n) < 2:
+                                return False
+                            if len(sf_n.split()) == 1 and sf_n != _canon_s and sf_n in GENERIC_SINGLE_WORD_ALIAS_NOISE:
+                                return False
+                            if _CASE_SENSITIVE_ABBREV_RE.fullmatch(sf.strip()) and not re.search(
+                                rf"(?<![A-Za-z0-9_]){re.escape(sf.strip())}(?![A-Za-z0-9_])",
+                                query or "",
+                            ):
+                                return False
+                            hay_s = q_masked_scope if len(sf_n.split()) == 1 else q_norm_scope
+                            if re.search(rf"(?<!\w){re.escape(sf_n)}(?!\w)", hay_s):
+                                return True
+                            if any(ch.isdigit() for ch in sf_n) or any(ch.isdigit() for ch in hay_s):
+                                sf_f = fold_code_tokens_d_stroke(sf_n)
+                                hay_f = fold_code_tokens_d_stroke(hay_s)
+                                if (sf_f != sf_n or hay_f != hay_s) and re.search(rf"(?<!\w){re.escape(sf_f)}(?!\w)", hay_f):
+                                    return True
+                            return False
+
+                        is_mentioned_s = any(_sf_mentioned_s(sf) for sf in surfaces_s)
                         if any(lbl in {"GiongCay", "PhanNhomGiong"} for lbl in lbls_s):
                             if is_mentioned_s or (is_cross_rel_q and (has_exact_var or has_exact_crop)):
                                 scoped_ents.append(e)
@@ -3387,6 +3499,8 @@ class WikiCropGraphRAG:
         """Compute canonical v7 ResponseStatus string for every GraphRAG response."""
         if false_premise:
             return ResponseStatus.OUT_OF_DOMAIN.value
+        if refused and _has_unmatched_cultivar_code(query, retrieved.get("entities") or []):
+            return ResponseStatus.NOT_FOUND.value
         is_stub_only, has_direct_rel = WikiCropGraphRAG._is_stub_entity_without_evidence(retrieved)
         if is_stub_only:
             return ResponseStatus.MENTION_ONLY.value if has_direct_rel else ResponseStatus.STUB_EMPTY.value
@@ -3629,10 +3743,22 @@ class WikiCropGraphRAG:
                         "chuối", "mía", "khoai", "sắn", "nhãn", "vải", "ổi", "mận", "cây", "giống", "hoa", "quả", "trái",
                         "việt nam", "thái lan", "nhật bản", "trung quốc",
                     }
-                    has_raw_in_ctx = bool(raw_n and re.search(rf"(?<!\w){re.escape(raw_n)}(?!\w)", cult_match_ctx))
+                    cult_match_ctx_code = fold_code_tokens_d_stroke(cult_match_ctx)
+                    raw_n_code = fold_code_tokens_d_stroke(raw_n)
+                    has_raw_in_ctx = bool(
+                        raw_n
+                        and (
+                            re.search(rf"(?<!\w){re.escape(raw_n)}(?!\w)", cult_match_ctx)
+                            or (
+                                (raw_n_code != raw_n or cult_match_ctx_code != cult_match_ctx)
+                                and re.search(rf"(?<!\w){re.escape(raw_n_code)}(?!\w)", cult_match_ctx_code)
+                            )
+                        )
+                    )
                     matched_specific_var = False
                     for sp in proper_spans:
                         sp_n = norm_vi_key(sp)
+                        sp_n_code = fold_code_tokens_d_stroke(sp_n)
                         if sp_n in known_taxa_kg:
                             continue
                         sp_toks = sp_n.split()
@@ -3649,10 +3775,25 @@ class WikiCropGraphRAG:
                             )
                         )
                         if sp_is_specific and not has_raw_in_ctx:
-                            has_sp_in_crop_ctx = bool(re.search(rf"(?<!\w){re.escape(sp_n)}(?!\w)", cult_match_ctx))
+                            has_sp_in_crop_ctx = bool(
+                                re.search(rf"(?<!\w){re.escape(sp_n)}(?!\w)", cult_match_ctx)
+                                or (
+                                    (sp_n_code != sp_n or cult_match_ctx_code != cult_match_ctx)
+                                    and re.search(rf"(?<!\w){re.escape(sp_n_code)}(?!\w)", cult_match_ctx_code)
+                                )
+                            )
                             has_in_known = (raw_n in known_surfaces) or (sp_n in known_surfaces)
                             has_exact_var = any(
-                                re.search(rf"(?<!\w){re.escape(sp_n)}(?!\w)", norm_vi_key(str(e.get("ten") or "")))
+                                (
+                                    re.search(rf"(?<!\w){re.escape(sp_n)}(?!\w)", norm_vi_key(str(e.get("ten") or "")))
+                                    or (
+                                        (sp_n_code != sp_n)
+                                        and re.search(
+                                            rf"(?<!\w){re.escape(sp_n_code)}(?!\w)",
+                                            fold_code_tokens_d_stroke(norm_vi_key(str(e.get("ten") or ""))),
+                                        )
+                                    )
+                                )
                                 for e in entities
                                 if bool(set(_entity_labels(e)) & {"CayTrong", "GiongCay"})
                             )
@@ -3663,7 +3804,24 @@ class WikiCropGraphRAG:
 
                     toks_raw = raw_clean_n.split()
                     matched_full_cult_str = cult_phrase_m.group(0).strip()
-                    is_cay_or_giong_cay_head = bool(re.match(r"^(?:Cây|Giống\s+cây)\s+", matched_full_cult_str))
+                    is_cay_or_giong_cay_head = bool(re.match(r"^(?:cây|giống\s+cây)\s+", matched_full_cult_str, flags=re.IGNORECASE))
+                    _generic_cat_heads = {
+                        "trồng", "ăn", "công", "lương", "lấy", "họ", "bộ", "chi", "loài",
+                        "rau", "hoa", "cảnh", "kiểng", "thuốc", "rừng", "gỗ", "bóng", "dược",
+                        "chăn", "dầu", "ngắn", "dài", "lâu", "nhiệt", "ôn", "bán", "tinh", "mới",
+                        "giống", "bản", "địa", "ngoại", "lai", "thuần", "chủ", "lực", "khác", "cũ",
+                    }
+                    _generic_cat_heads_ascii = {
+                        WikiCropGraphRAG._fold_vi_ascii(x) for x in _generic_cat_heads
+                    }
+                    has_exact_plant_here = any(
+                        bool(e.get("exact_match"))
+                        and any(lbl in {"CayTrong", "GiongCay", "PhanNhomGiong"} for lbl in _entity_labels(e))
+                        for e in entities
+                    )
+                    is_disjunctive_with_exact_plant = bool(
+                        has_exact_plant_here and re.search(r"\b(?:hoặc|hay)\b", raw_clean_n)
+                    )
                     if (
                         not matched_specific_var
                         and len(toks_raw) >= 2
@@ -3673,9 +3831,23 @@ class WikiCropGraphRAG:
                         head2 = " ".join(toks_raw[:2])
                         head3 = " ".join(toks_raw[:3]) if len(toks_raw) >= 3 else ""
                         is_known_nhom_prefixed = (f"cây {head2}" in known_surfaces) or (f"cây {raw_clean_n}" in known_surfaces)
-                        if not is_known_nhom_prefixed:
+                        if not is_known_nhom_prefixed and not is_disjunctive_with_exact_plant:
                             has_h2_ctx = bool(re.search(rf"(?<!\w){re.escape(head2)}(?!\w)", cult_match_ctx))
                             has_h3_ctx = bool(head3 and re.search(rf"(?<!\w){re.escape(head3)}(?!\w)", cult_match_ctx))
+                            cult_match_ctx_ascii = WikiCropGraphRAG._fold_vi_ascii(cult_match_ctx)
+                            h2_ascii = WikiCropGraphRAG._fold_vi_ascii(head2)
+                            h3_ascii = WikiCropGraphRAG._fold_vi_ascii(head3) if head3 else ""
+                            has_h2_ascii = bool(re.search(rf"(?<!\w){re.escape(h2_ascii)}(?!\w)", cult_match_ctx_ascii))
+                            has_h3_ascii = bool(h3_ascii and re.search(rf"(?<!\w){re.escape(h3_ascii)}(?!\w)", cult_match_ctx_ascii))
+                            if (
+                                not real_entity
+                                and toks_raw[0] not in _generic_cat_heads
+                                and WikiCropGraphRAG._fold_vi_ascii(toks_raw[0]) not in _generic_cat_heads_ascii
+                                and not has_h2_ctx
+                                and not has_h2_ascii
+                                and (not head3 or (not has_h3_ctx and not has_h3_ascii))
+                            ):
+                                return False
                             if known_surfaces and toks_raw[0] not in known_crops_kg and head2 not in known_surfaces and not has_h2_ctx and (not head3 or (head3 not in known_surfaces and not has_h3_ctx)):
                                 return False
                             if re.search(r"[A-ZĐ]", raw_phrase_clean) and raw_clean_n not in known_surfaces and not has_raw_in_ctx and head2 not in known_surfaces and not has_h2_ctx and (not head3 or (head3 not in known_surfaces and not has_h3_ctx)):
@@ -3774,7 +3946,13 @@ class WikiCropGraphRAG:
             if code_tok.upper() in _whitelist_codes or re.fullmatch(r"V\d+", code_tok.upper()):
                 continue
             cn = norm_vi_key(code_tok)
-            if cn not in ctx_all_ood and re.sub(r"[-.\s]+", "", cn) not in re.sub(r"[-.\s]+", "", ctx_all_ood):
+            cn_code = fold_code_tokens_d_stroke(cn)
+            ctx_all_code = fold_code_tokens_d_stroke(ctx_all_ood)
+            if (
+                cn not in ctx_all_ood
+                and cn_code not in ctx_all_code
+                and re.sub(r"[-.\s]+", "", cn_code) not in re.sub(r"[-.\s]+", "", ctx_all_code)
+            ):
                 return False
 
         # Nếu không có thực thể miền nào khớp, từ chối an toàn khi câu hỏi local/hybrid chứa tên riêng/mã kỹ thuật lạ ngoài kho

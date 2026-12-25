@@ -60,6 +60,11 @@ def main() -> int:
                 updates.append({
                     "eid": r["eid"],
                     "regulatory_status": meta["status"],
+                    "bvtv_legal_tier": meta.get("legal_tier", ""),
+                    "legal_tier": meta.get("legal_tier", ""),
+                    "annex_ref": meta.get("annex_ref", ""),
+                    "phase_out_deadline": meta.get("phase_out_deadline", ""),
+                    "phase_out_production_deadline": meta.get("phase_out_production_deadline", ""),
                     "regulatory_circular": meta["circular_id"],
                     "regulatory_effective_date": meta["effective_date"],
                     "banned_canonical_name": active,
@@ -73,6 +78,11 @@ def main() -> int:
                     MATCH (n)
                     WHERE elementId(n) = row.eid
                     SET n.regulatory_status = row.regulatory_status,
+                        n.bvtv_legal_tier = row.bvtv_legal_tier,
+                        n.legal_tier = row.legal_tier,
+                        n.annex_ref = row.annex_ref,
+                        n.phase_out_deadline = row.phase_out_deadline,
+                        n.phase_out_production_deadline = row.phase_out_production_deadline,
                         n.regulatory_circular = row.regulatory_circular,
                         n.regulatory_effective_date = row.regulatory_effective_date,
                         n.banned_canonical_name = row.banned_canonical_name,

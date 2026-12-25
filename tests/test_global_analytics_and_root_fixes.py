@@ -478,7 +478,7 @@ def test_v652_group_hint_and_homonym_masking() -> None:
         "Thống kê các loại sâu bệnh hại phổ biến nhất xuất hiện trên nhiều loài cây ăn quả nhất trong toàn bộ kho tri thức."
     )
     assert intent.kind == "pest_disease_ranking"
-    assert intent.crop_group_hint == "nhomcay:cay_an_qua"
+    assert intent.crop_group_hint == "nhomcay:cay_an_qua_nhiet_doi"
 
     masked = mask_vi_compound_homonyms("bệnh héo xanh lây lan khoảng cách trồng có trái")
     assert "lan" not in masked.split()

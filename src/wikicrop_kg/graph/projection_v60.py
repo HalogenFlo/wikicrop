@@ -11,10 +11,22 @@ from wikicrop_kg.verify.pesticide_safety_gate import (
     assess_pesticide_regulatory_status,
     detect_banned_bvtv_materials,
     format_banned_bvtv_warning,
+    has_household_non_ag_chemical,
     is_contaminant,
     is_pesticide_class_compatible,
     is_toxin_or_contaminant,
 )
+
+_NON_PESTICIDE_DAC_TRI_KEYS: frozenset[str] = frozenset({
+    "sanphamvattu:phan_huu_co",
+    "sanphamvattu:phan_chuong",
+    "sanphamvattu:phan_huu_co_vi_sinh",
+    "sanphamvattu:phan_lan",
+    "sanphamvattu:phan_kali",
+    "sanphamvattu:phan_dam",
+    "sanphamvattu:phan_npk",
+    "sanphamvattu:phan_bon_huu_co",
+})
 
 
 def _infer_label_from_key(key: str, default: str = "CayTrong") -> str:
@@ -185,6 +197,10 @@ def materialize_binary_edges_v60(
     def _edge_is_pesticide_compat(mat_key: str, pest_key: str) -> bool:
         mat_name = name_by_key.get(mat_key) or ""
         pest_name = name_by_key.get(pest_key) or ""
+        if mat_key in _NON_PESTICIDE_DAC_TRI_KEYS:
+            return False
+        if has_household_non_ag_chemical(mat_name or mat_key.split(":", 1)[-1].replace("_", " ")):
+            return False
         if mat_name and not is_pesticide_class_compatible(mat_name, pest_name or pest_key):
             return False
         if not is_pesticide_class_compatible(mat_key, pest_name or pest_key):

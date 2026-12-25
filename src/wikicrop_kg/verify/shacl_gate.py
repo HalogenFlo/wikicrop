@@ -59,6 +59,7 @@ def validate_graph_shacl_v60(
     require_fact_key_labels = bool(rules.get("require_fact_key_target_labels", True))
     disallow_cross_species = bool(rules.get("disallow_cross_species_variety_contamination", True))
     require_concrete_labels = bool(rules.get("require_concrete_entity_labels", False))
+    disallow_dangling = bool(rules.get("disallow_dangling_references", False))
     ocr_pat_raw = str(rules.get("ocr_leak_pattern") or "")
     ocr_pat = re.compile(ocr_pat_raw) if ocr_pat_raw else None
 
@@ -110,6 +111,20 @@ def validate_graph_shacl_v60(
                 "target": f"rel[{idx}]",
                 "message": f"Self-loop edge {rtype} on {src_key}",
             })
+
+        if disallow_dangling and ent_by_key:
+            if src_key and src_key not in ent_by_key:
+                violations.append({
+                    "code": "DANGLING_EDGE_ENDPOINT",
+                    "target": f"rel[{idx}]",
+                    "message": f"Edge {rtype} has dangling src_key={src_key!r}",
+                })
+            if dst_key and dst_key not in ent_by_key:
+                violations.append({
+                    "code": "DANGLING_EDGE_ENDPOINT",
+                    "target": f"rel[{idx}]",
+                    "message": f"Edge {rtype} has dangling dst_key={dst_key!r}",
+                })
 
         sig = (rtype, src_label, dst_label)
         if sig in reversed_sigs:
@@ -274,6 +289,33 @@ def validate_graph_shacl_v60(
                         "target": fid,
                         "message": f"Fact {fid} location_keys contains {lks} ({label_by_key[lks]})",
                     })
+
+        if disallow_dangling and ent_by_key:
+            for sk_field in ("subject_key", "baseline_subject_key", "trait_key", "stage_key", "part_key"):
+                ref_k = str(fact.get(sk_field) or "").strip()
+                if ref_k and ref_k not in ent_by_key:
+                    violations.append({
+                        "code": "DANGLING_FACT_ENTITY_KEY",
+                        "target": fid,
+                        "message": f"Fact {fid} field {sk_field} references missing entity {ref_k!r}",
+                    })
+            for lk_field in (
+                "target_pest_keys",
+                "product_keys",
+                "active_ingredient_keys",
+                "avoid_material_keys",
+                "condition_keys",
+                "location_keys",
+                "concept_keys",
+            ):
+                for raw_k in fact.get(lk_field) or []:
+                    ref_k = str(raw_k or "").strip()
+                    if ref_k and ref_k not in ent_by_key:
+                        violations.append({
+                            "code": "DANGLING_FACT_ENTITY_KEY",
+                            "target": fid,
+                            "message": f"Fact {fid} field {lk_field} references missing entity {ref_k!r}",
+                        })
 
     if ocr_pat is not None:
         for idx, comm in enumerate(communities):

@@ -605,6 +605,48 @@
       "phòng trị dịch tả lợn cúm gia cầm lở mồm long móng",
       "thức ăn chăn nuôi tăng trọng cho heo gà vịt bò",
       "kỹ thuật ấp trứng gia cầm và úm gà con vịt con"
+    ],
+    "human_medicine": [
+      "uống thuốc paracetamol điều trị sốt xuất huyết thế nào",
+      "liều uống thuốc hạ sốt giảm đau ibuprofen cho người lớn và trẻ em",
+      "uống kháng sinh amoxicillin mấy viên một ngày để trị viêm họng",
+      "bác sĩ kê đơn thuốc điều trị tiểu đường cao huyết áp tim mạch",
+      "triệu chứng cảm cúm đau đầu sổ mũi ho có đờm uống thuốc gì",
+      "tác dụng phụ của thuốc tây dược phẩm trên người",
+      "cấp cứu bệnh viện khám bệnh xét nghiệm máu siêu âm",
+      "điều trị đau dạ dày trào ngược thực quản bằng thuốc tây",
+      "tiêm vắc xin phòng cúm viêm gan b cho người ở đâu",
+      "uong thuoc paracetamol dieu tri sot xuat huyet nhu the nao",
+      "lieu dung thuoc khang sinh ha sot cho nguoi benh",
+      "paracetamol dosage dengue fever headache antibiotic treatment hospital",
+      "dị ứng nổi mề đay ngứa da uống thuốc kháng histamine nào",
+      "mang thai uống thuốc cảm cúm có ảnh hưởng thai nhi không"
+    ],
+    "sports_entertainment": [
+      "đội tuyển việt nam đá bóng lúc mấy giờ tối nay",
+      "lịch thi đấu bóng đá ngoại hạng anh cúp c1 world cup hôm nay",
+      "tỷ số trận đấu bóng đá trực tiếp tối qua ai ghi bàn",
+      "bảng xếp hạng bóng đá câu lạc bộ cầu thủ xuất sắc nhất",
+      "trận đấu bóng rổ quần vợt cầu lông olympic trực tiếp",
+      "xem phim chiếu rạp bom tấn mới ra mắt lịch chiếu phim",
+      "chương trình ca nhạc liveshow ca sĩ nổi tiếng vé concert",
+      "bảng xếp hạng bài hát nhạc trẻ phim truyền hình tập mới",
+      "doi tuyen viet nam da bong luc may gio toi nay",
+      "lich thi dau ty so bong da ngoai hang anh truc tiep",
+      "football match schedule kickoff time live score highlights tonight",
+      "chơi game liên quân liên minh huyền thoại xếp hạng tướng mạnh",
+      "tin tức giải trí showbiz diễn viên ca sĩ hôm nay",
+      "kênh truyền hình nào phát sóng trực tiếp trận chung kết tối nay"
+    ],
+    "mushroom_cultivation": [
+      "cách làm phôi nấm rơm và nấm linh chi trong nhà kín",
+      "kỹ thuật ủ rơm chất mô trồng nấm rơm tại nhà",
+      "cách đóng bịch mùn cưa thanh trùng cấy meo giống nấm bào ngư",
+      "nuôi trồng nấm mối đen nấm mèo nấm mộc nhĩ nấm hương nấm đông cô",
+      "quy trình làm bịch phôi nấm dược liệu nấm linh chi đông trùng hạ thảo",
+      "chăm sóc tơ nấm kích ra quả thể nấm trong trại nấm kín",
+      "cach lam phoi nam rom nam linh chi bao ngu meo moc nhi",
+      "mushroom spawn substrate sawdust bag sterilization indoor cultivation"
     ]
   },
   "query_intents": {

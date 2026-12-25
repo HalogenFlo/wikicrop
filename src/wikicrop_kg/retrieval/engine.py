@@ -128,10 +128,12 @@ _CONTENT_STOP_ASCII = frozenset(str(x) for x in (_RET_SW.get("content_stop_ascii
 def _is_global_multi_page_query(query: str, *, embed_fn: Any = None) -> bool:
     from wikicrop_kg.graph.graphrag_query import classify_query_mode
 
-    return classify_query_mode(query, embed_fn=embed_fn) == "global" or bool(
-        {"global_multi_page", "broad_overview"}
-        & set(classify_query_intents_semantic(query, embed_fn=embed_fn))
-    )
+    if classify_query_mode(query, embed_fn=embed_fn) == "global":
+        return True
+    intents = set(classify_query_intents_semantic(query, embed_fn=embed_fn))
+    if {"local_detail", "specific_local"} & intents:
+        return False
+    return bool({"global_multi_page", "broad_overview"} & intents)
 
 
 def _norm_entity(raw: dict[str, Any]) -> dict[str, Any]:

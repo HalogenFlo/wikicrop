@@ -756,6 +756,18 @@ def _norm_surface_compact(text: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+def fold_code_tokens_d_stroke(text: str) -> str:
+    """Fold Vietnamese Đ/đ -> D/d strictly on alphanumeric tokens containing digits (cultivar codes like ĐT2008 <-> DT2008)."""
+    if not text or not any(ch.isdigit() for ch in text):
+        return text
+    return re.sub(
+        r"\b[^\W_]*\d[^\W_]*\b",
+        lambda m: m.group(0).replace("đ", "d").replace("Đ", "D"),
+        text,
+        flags=re.UNICODE,
+    )
+
+
 def _plain_vi_tokens(text: str) -> set[str]:
     """Chuẩn hóa tiếng Việt không dấu (đ->d) để so khớp ý định/heading phase ổn định."""
     raw = (text or "").replace("đ", "d").replace("Đ", "D")

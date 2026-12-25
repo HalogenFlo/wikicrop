@@ -2535,9 +2535,34 @@ def build_v60_index(
         if str(e.get("entity_key") or "") in referenced_keys
     ]
     pruned_orphan_entities = pre_prune_count - len(entities)
+    # Strip any dangling entity keys from facts before SHACL validation (e.g. pruned meta-nouns / dropped alias keys)
+    valid_ent_keys = {str(e.get("entity_key") or "") for e in entities if e.get("entity_key")}
+    dangling_fact_refs_stripped = 0
+    for _fact in facts:
+        for _sk_f in ("subject_key", "baseline_subject_key", "trait_key", "stage_key", "part_key"):
+            _val = str(_fact.get(_sk_f) or "").strip()
+            if _val and _val not in valid_ent_keys:
+                _fact[_sk_f] = None
+                dangling_fact_refs_stripped += 1
+        for _lk_f in (
+            "target_pest_keys",
+            "product_keys",
+            "active_ingredient_keys",
+            "avoid_material_keys",
+            "condition_keys",
+            "location_keys",
+            "concept_keys",
+        ):
+            _vals = _fact.get(_lk_f)
+            if isinstance(_vals, list) and _vals:
+                _kept = [k for k in _vals if str(k or "").strip() in valid_ent_keys]
+                if len(_kept) != len(_vals):
+                    dangling_fact_refs_stripped += len(_vals) - len(_kept)
+                    _fact[_lk_f] = _kept
     coverage_stats = annotate_entity_coverage_v7(entities, facts, relationships, pages_meta)
     hygiene_stats.update(coverage_stats)
     hygiene_stats["plant_names_title_cased"] = coverage_stats_pre["plant_names_title_cased"]
+    hygiene_stats["dangling_fact_refs_stripped"] = dangling_fact_refs_stripped
 
     # Pre-write invariant pass: concrete entity labels & non-overloaded BAO_GOM edges
     _plant_owner_labels = {"CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong"}

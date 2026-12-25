@@ -48,8 +48,9 @@ class GlobalAnalyticalIntent:
 
 
 _CROP_GROUP_HINTS: tuple[tuple[str, str], ...] = (
-    ("nhomcay:cay_an_qua", "cây ăn quả"),
-    ("nhomcay:cay_an_qua", "cây ăn trái"),
+    ("nhomcay:cay_an_qua_nhiet_doi", "cây ăn quả nhiệt đới"),
+    ("nhomcay:cay_an_qua_nhiet_doi", "cây ăn quả"),
+    ("nhomcay:cay_an_qua_nhiet_doi", "cây ăn trái"),
     ("nhomcay:cay_ho_dau", "cây họ đậu"),
     ("nhomcay:ngu_coc", "ngũ cốc"),
     ("nhomcay:cay_luong_thuc", "cây lương thực"),
@@ -57,7 +58,8 @@ _CROP_GROUP_HINTS: tuple[tuple[str, str], ...] = (
     ("nhomcay:cay_co_mui", "cây có múi"),
     ("nhomcay:cay_cong_nghiep_ngan_ngay", "cây công nghiệp ngắn ngày"),
     ("nhomcay:cay_cong_nghiep_dai_ngay", "cây công nghiệp dài ngày"),
-    ("nhomcay:cay_rau", "cây rau"),
+    ("nhomcay:rau_mau", "rau màu"),
+    ("nhomcay:rau_mau", "cây rau"),
 )
 
 
@@ -116,7 +118,7 @@ _AUTHOR_RANK_RE = re.compile(
     re.IGNORECASE | re.UNICODE,
 )
 _CROP_VARIETY_RANK_RE = re.compile(
-    r"(?:(?:cây(?:\s+trồng)?|loài(?:\s+cây)?)\s+nào(?:\s+có)?\s+nhiều\s+giống\s+nhất|"
+    r"(?:(?:cây(?:\s+trồng)?|loài(?:\s+cây)?(?:\s+trồng)?)\s+nào(?:\s+có)?\s+nhiều\s+giống(?:\s+[^\s,?;.]+){0,4}\s+nhất|"
     r"nhiều\s+giống\s+nhất|"
     r"xếp\s+hạng\s+(?:các\s+)?cây(?:\s+trồng)?\s+theo\s+số(?:\s+lượng)?\s+giống|"
     r"cây(?:\s+trồng)?\s+(?:có\s+)?số(?:\s+lượng)?\s+giống\s+(?:lớn|nhiều)\s+nhất)",
@@ -524,7 +526,9 @@ def _build_pest_disease_response(
         for it in top_items[:5]
     )
 
-    group_label_map = {gk: ph for gk, ph in _CROP_GROUP_HINTS}
+    group_label_map: dict[str, str] = {}
+    for gk, ph in _CROP_GROUP_HINTS:
+        group_label_map.setdefault(gk, ph)
     scope_phrase = f" trên nhóm {group_label_map[intent.crop_group_hint]}" if intent.crop_group_hint in group_label_map else ""
     paras: list[str] = []
     if intent.is_subjective_superlative:

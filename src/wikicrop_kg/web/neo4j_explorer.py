@@ -11,6 +11,7 @@ from wikicrop_kg.core.json_utils import norm_vi_key, slugify_vi
 from wikicrop_kg.graph.graphrag_index import (
     _CASE_SENSITIVE_ABBREV_RE,
     GENERIC_SINGLE_WORD_ALIAS_NOISE,
+    fold_code_tokens_d_stroke,
     mask_vi_compound_homonyms,
 )
 from wikicrop_kg.graph.neo4j_loader_v60 import infer_taxon_rank
@@ -816,6 +817,17 @@ class Neo4jExplorer:
                     continue
                 seen_cands.add(term)
                 cand_terms.append(term)
+                if any(ch.isdigit() for ch in term):
+                    term_fold = fold_code_tokens_d_stroke(term)
+                    if term_fold != term and term_fold not in seen_cands:
+                        seen_cands.add(term_fold)
+                        cand_terms.append(term_fold)
+                    m_code_sp = re.fullmatch(r"([a-z]+)(\d+[a-z0-9]*)", term_fold)
+                    if m_code_sp:
+                        term_sp = f"{m_code_sp.group(1)} {m_code_sp.group(2)}"
+                        if term_sp not in seen_cands:
+                            seen_cands.add(term_sp)
+                            cand_terms.append(term_sp)
 
         rows_by_key: dict[str, dict[str, Any]] = {}
         ft_q = _escape_lucene(re.sub(r"\s+", " ", query).strip())
@@ -985,6 +997,11 @@ class Neo4jExplorer:
                     continue
                 hay = q_masked if len(sn.split()) == 1 else qn
                 m_obj = re.search(rf"(?<!\w){re.escape(sn)}(?!\w)", hay)
+                if not m_obj and (any(ch.isdigit() for ch in sn) or any(ch.isdigit() for ch in hay)):
+                    sn_fold = fold_code_tokens_d_stroke(sn)
+                    hay_fold = fold_code_tokens_d_stroke(hay)
+                    if sn_fold != sn or hay_fold != hay:
+                        m_obj = re.search(rf"(?<!\w){re.escape(sn_fold)}(?!\w)", hay_fold)
                 if m_obj and len(sn) > best_len:
                     best_len = len(sn)
                     best_span = (m_obj.start(), m_obj.end())
@@ -2503,10 +2520,10 @@ class Neo4jExplorer:
                     sf_rows = sess.run(
                         """
                         MATCH (f:BuocCanhTac)
-                        WHERE any(sn IN $sn_list WHERE toLower(coalesce(f.stage, '') + ' ' + coalesce(f.summary, '')) CONTAINS toLower(sn))
+                        WHERE any(sn IN $sn_list WHERE toLower(coalesce(f.stage_name, '') + ' ' + coalesce(f.summary, '')) CONTAINS toLower(sn))
                         RETURN coalesce(f.fact_id, '') AS fact_id,
                                coalesce(f.subject_name, '') AS subject_name,
-                               coalesce(f.stage, '') AS stage,
+                               coalesce(f.stage_name, '') AS stage,
                                coalesce(f.summary, f.raw_value, '') AS summary
                         LIMIT 8
                         """,

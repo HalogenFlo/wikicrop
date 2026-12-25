@@ -71,6 +71,7 @@ ALLOWED_DOMAIN_REL_SIGNATURES: frozenset[tuple[str, str, str]] = frozenset(
         ("HO_TRO_CHAN_GIO", "GiongCay", "CayTrong"),
         ("HO_TRO_CHAN_GIO", "CayTrong", "GiongCay"),
         ("HO_TRO_CHAN_GIO", "GiongCay", "GiongCay"),
+        ("HO_TRO_CHAN_GIO", "NhomCay", "CayTrong"),
     }
     | {("CO_XUAT_XU_TU", s, "DiaDanh") for s in _CROP_SUBJ}
     | {("THICH_NGHI_TAI", s, "DiaDanh") for s in (*_CROP_SUBJ, "SauBenh")}
@@ -78,9 +79,9 @@ ALLOWED_DOMAIN_REL_SIGNATURES: frozenset[tuple[str, str, str]] = frozenset(
     | {("DUOC_CHON_TAO_BOI", s, "TacGiaDonVi") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "TaiNguyenGen")}
     | {("CO_TAI_NGUYEN_GEN", s, "TaiNguyenGen") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc")}
     | {("CO_TAI_NGUYEN_GEN", "CayTrong", "PhanLoaiSinhHoc")}
-    | {("DUNG_DE", s, "CongDungSanPham") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc", "BoPhanCay", "HoatChatDuongChat", "SanPhamVatTu")}
+    | {("DUNG_DE", s, "CongDungSanPham") for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong", "PhanLoaiSinhHoc", "BoPhanCay", "HoatChatDuongChat", "SanPhamVatTu")}
     | {("KHANG", s, "SauBenh") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc", "TaiNguyenGen")}
-    | {("SU_DUNG_VAT_TU", s, d) for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong") for d in ("SanPhamVatTu", "HoatChatDuongChat")}
+    | {("SU_DUNG_VAT_TU", s, d) for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong", "PhanLoaiSinhHoc") for d in ("SanPhamVatTu", "HoatChatDuongChat")}
     | {("NHIEM", s, "SauBenh") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc")}
     | {("CHONG_CHIU", s, "SauBenh") for s in ("CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc")}
     | {("BI_HAI_BOI", s, "SauBenh") for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong", "PhanLoaiSinhHoc")}
@@ -96,6 +97,7 @@ ALLOWED_DOMAIN_REL_SIGNATURES: frozenset[tuple[str, str, str]] = frozenset(
     | {("LUAN_CANH_VOI", s, d) for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong") for d in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong")}
     | {("XEN_CANH_VOI", s, d) for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong") for d in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong")}
     | {("DOI_CHUNG_VOI", s, d) for s in ("GiongCay", "CayTrong", "PhanNhomGiong") for d in ("GiongCay", "CayTrong", "PhanNhomGiong")}
+    | {("DOI_CHUNG_VOI", "CayTrong", "PhanLoaiSinhHoc")}
     | {("DOI_CHUNG_VOI", "PhanLoaiSinhHoc", "PhanLoaiSinhHoc")}
     | {("CO_GIAI_DOAN", s, "GiaiDoanSinhTruong") for s in ("CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong")}
     | {("LIEN_QUAN_DEN", "HoatChatDuongChat", "HoatChatDuongChat")}

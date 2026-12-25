@@ -115,6 +115,7 @@ BANNED_OR_WITHDRAWN_VN_BVTV: dict[str, str] = {}
 _BANNED_META_BY_KEY: dict[str, dict[str, str]] = {}
 _BANNED_META_BY_LABEL: dict[str, dict[str, str]] = {}
 _FUZZY_BANNED_TARGETS: list[tuple[str, str]] = []
+_EXCLUDED_VARIANT_PATTERNS: list[re.Pattern[str]] = []
 for _grp in _REG.get("banned_or_withdrawn") or []:
     if not isinstance(_grp, dict):
         continue
@@ -127,6 +128,15 @@ for _grp in _REG.get("banned_or_withdrawn") or []:
     _circ = str(_grp.get("circular_id") or _DEFAULT_CIRCULAR)
     _eff = str(_grp.get("effective_date") or _DEFAULT_EFFECTIVE_DATE)
     _skip_fuzzy = bool(_grp.get("skip_fuzzy_match", False))
+    for _ev in _grp.get("excluded_variants") or []:
+        _ev_n = _norm_term(str(_ev or ""))
+        if _ev_n:
+            _EXCLUDED_VARIANT_PATTERNS.append(
+                re.compile(
+                    r"(?<![a-z0-9])" + re.escape(_ev_n).replace(r"\ ", r"[\s\-]*").replace(r"\-", r"[\s\-]*") + r"(?![a-z0-9])",
+                    re.IGNORECASE,
+                )
+            )
     for _ent in _grp.get("entries") or []:
         if not isinstance(_ent, dict):
             continue
@@ -428,6 +438,12 @@ def detect_banned_bvtv_materials(
     if quote:
         parts.append(str(quote))
     blob = _norm_term(" ".join(parts))
+    if not blob:
+        return []
+    # Mask distinct permitted variants (e.g. Chlorpyrifos-methyl != banned Chlorpyrifos-ethyl) before regex/fuzzy match.
+    for exc_pat in _EXCLUDED_VARIANT_PATTERNS:
+        blob = exc_pat.sub(" ", blob)
+    blob = " ".join(blob.split())
     if not blob:
         return []
     found: list[str] = []

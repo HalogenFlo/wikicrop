@@ -14,6 +14,7 @@
   "require_fact_key_target_labels": true,
   "disallow_cross_species_variety_contamination": true,
   "require_concrete_entity_labels": true,
+  "disallow_dangling_references": true,
   "ocr_leak_pattern": "(?:(?<!\\d)0\\s*[°ºoO]?\\s*C\\b|\\b(?:1[4-9]0|[2-4]\\d0)\\s*[°ºoO]?\\s*C\\b|\\b\\d+\\s*[0oO]\\s*C\\b)",
   "disallowed_reversed_signatures": [
     ["BI_HAI_BOI", "SauBenh", "CayTrong"],

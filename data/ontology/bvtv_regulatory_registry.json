@@ -434,7 +434,13 @@
         }
       ],
       "legal_tier": "withdrawn_not_permitted",
-      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)"
+      "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)",
+      "excluded_variants": [
+        "chlorpyrifos-methyl",
+        "chlorpyrifos methyl",
+        "chlorpyrifos-metyl",
+        "chlorpyrifos metyl"
+      ]
     },
     {
       "active_ingredient": "Cartap",
