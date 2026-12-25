@@ -2102,11 +2102,13 @@ class Neo4jExplorer:
         author_keys: list[str],
         *,
         crop_keys: list[str] | None = None,
+        pest_keys: list[str] | None = None,
         limit: int = 200,
     ) -> dict[str, Any] | None:
-        """Truy xuất nghịch đảo cho :TacGiaDonVi kèm phân cấp trung tâm trực thuộc và giao với cây trồng nếu có."""
+        """Truy xuất nghịch đảo cho :TacGiaDonVi kèm phân cấp trung tâm trực thuộc và giao với cây trồng / sâu bệnh nếu có."""
         akeys = [str(k).strip() for k in (author_keys or []) if str(k or "").strip()]
         ckeys = [str(k).strip() for k in (crop_keys or []) if str(k or "").strip()]
+        pkeys = [str(k).strip() for k in (pest_keys or []) if str(k or "").strip()]
         if self.driver is None or not akeys:
             return None
         cap = max(1, min(int(limit), 300))
@@ -2133,6 +2135,14 @@ class Neo4jExplorer:
                         ckeys=ckeys[:6],
                     ).data()
                     crop_filter_names = [str(r["ten"]).strip() for r in cf_rows if r.get("ten")]
+
+                pest_filter_names: list[str] = []
+                if pkeys:
+                    pf_rows = sess.run(
+                        "MATCH (sb:SauBenh) WHERE coalesce(sb.concept_key, sb.key, sb.entity_key) IN $pkeys RETURN sb.ten AS ten",
+                        pkeys=pkeys[:6],
+                    ).data()
+                    pest_filter_names = [str(r["ten"]).strip() for r in pf_rows if r.get("ten")]
 
                 bred_rows = sess.run(
                     f"""
@@ -2162,6 +2172,31 @@ class Neo4jExplorer:
                     ckeys=ckeys[:6],
                     cap=cap,
                 ).data()
+
+                resistant_keys: set[str] = set()
+                susceptible_keys: set[str] = set()
+                if pkeys and bred_rows:
+                    bkeys = list(dict.fromkeys(str(r.get("plant_key") or "").strip() for r in bred_rows if r.get("plant_key")))
+                    pr_rows = sess.run(
+                        """
+                        MATCH (p)-[pr:KHANG|BI_HAI_BOI]->(sb:SauBenh)
+                        WHERE coalesce(p.variety_key, p.crop_key, p.key, '') IN $bkeys
+                          AND coalesce(sb.concept_key, sb.key, sb.entity_key) IN $pkeys
+                        RETURN DISTINCT coalesce(p.variety_key, p.crop_key, p.key, '') AS plant_key,
+                               type(pr) AS rel_type
+                        """,
+                        bkeys=bkeys[:200],
+                        pkeys=pkeys[:6],
+                    ).data()
+                    for pr in pr_rows:
+                        pk_r = str(pr.get("plant_key") or "").strip()
+                        rt_r = str(pr.get("rel_type") or "")
+                        if not pk_r:
+                            continue
+                        if rt_r == "KHANG":
+                            resistant_keys.add(pk_r)
+                        elif rt_r == "BI_HAI_BOI":
+                            susceptible_keys.add(pk_r)
         except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
             return None
 
@@ -2196,28 +2231,53 @@ class Neo4jExplorer:
                 "unit_id": str(r.get("unit_id") or ""),
             })
         bred_plants.sort(key=lambda x: (0 if x["plant_label"] == "GiongCay" else 1, norm_vi_key(x["plant_name"])))
+        resistant_plants = [p for p in bred_plants if p["plant_key"] in resistant_keys] if pkeys else []
+        susceptible_plants = [p for p in bred_plants if p["plant_key"] in susceptible_keys and p["plant_key"] not in resistant_keys] if pkeys else []
         return {
             "authors": authors,
             "crop_filter_names": crop_filter_names,
+            "pest_filter_names": pest_filter_names,
+            "pest_keys": pkeys,
             "bred_plants": bred_plants,
+            "resistant_plants": resistant_plants,
+            "susceptible_plants": susceptible_plants,
         }
 
     def find_inverse_concept_entities(
         self,
         query: str,
         *,
-        labels: tuple[str, ...] = ("DieuKienMoiTruong", "CongDungSanPham", "TrieuChung"),
+        labels: tuple[str, ...] = (
+            "DieuKienMoiTruong",
+            "CongDungSanPham",
+            "TrieuChung",
+            "TaiNguyenGen",
+            "BoPhanCay",
+            "GiaiDoanSinhTruong",
+        ),
+        allow_single_env: bool = True,
         limit: int = 6,
     ) -> list[dict[str, Any]]:
-        """Tìm chính xác thực thể khái niệm nhiều từ (>= 2 tiếng) cho truy vấn nghịch đảo an toàn."""
+        """Tìm chính xác thực thể khái niệm nhiều từ (>= 2 tiếng; hoặc 1 tiếng :DieuKienMoiTruong có deg >= 5) cho truy vấn nghịch đảo an toàn."""
         if self.driver is None or not (query or "").strip() or not labels:
             return []
         qn = norm_vi_key(query)
         raw_words = [w for w in re.findall(r"[^\W_]+(?:-[^\W_]+)*", qn, re.UNICODE) if len(w) >= 1]
+        uni_stops_inv = {
+            "hãy", "của", "và", "trong", "với", "những", "như", "thế", "nào", "có", "được",
+            "không", "là", "cho", "tôi", "biết", "giữa", "cần", "nên", "trên", "tại", "theo",
+            "về", "để", "khi", "các", "loại", "cây", "trồng", "giống", "chịu", "tốt", "thích",
+            "hợp", "phù", "gì", "sao", "ở", "ra", "vào", "hay", "nhất", "hơn", "một", "số",
+        }
         cand_terms: list[str] = []
         seen_c: set[str] = set()
-        for span_len in range(min(10, len(raw_words)), 1, -1):  # >= 2 words strictly!
+        min_span = 1 if (allow_single_env and "DieuKienMoiTruong" in labels) else 2
+        for span_len in range(min(10, len(raw_words)), min_span - 1, -1):
             for idx in range(len(raw_words) - span_len + 1):
+                if span_len == 1:
+                    w = raw_words[idx]
+                    if len(w) < 3 or w in uni_stops_inv:
+                        continue
                 term = " ".join(raw_words[idx : idx + span_len])
                 if term not in seen_c:
                     seen_c.add(term)
@@ -2260,13 +2320,22 @@ class Neo4jExplorer:
             if not ek or not lbls:
                 continue
             lbl = lbls[0]
+            deg_i = int(r.get("deg") or 0)
             ten = str(r.get("ten") or ek).strip()
             als = list(dict.fromkeys(str(a).strip() for a in (r.get("cach_goi") or []) if str(a or "").strip()))
             best_len = 0
             best_span: tuple[int, int] | None = None
             for sf in [ten, *als]:
                 sfn = norm_vi_key(sf)
-                if len(sfn.split()) < 2:
+                n_w = len(sfn.split())
+                if n_w < 2 and not (
+                    allow_single_env
+                    and lbl == "DieuKienMoiTruong"
+                    and n_w == 1
+                    and len(sfn) >= 3
+                    and sfn not in uni_stops_inv
+                    and deg_i >= 5
+                ):
                     continue
                 m = re.search(rf"(?<!\w){re.escape(sfn)}(?!\w)", qn)
                 if m and len(sfn) > best_len:
@@ -2275,29 +2344,202 @@ class Neo4jExplorer:
             if best_span is not None:
                 matched.append((
                     best_len,
-                    int(r.get("deg") or 0),
+                    deg_i,
                     best_span[0],
                     {
                         "entity_key": ek,
                         "label": lbl,
                         "ten": ten,
                         "cach_goi": als,
-                        "degree": int(r.get("deg") or 0),
+                        "degree": deg_i,
                         "_span": best_span,
                     },
                 ))
         matched.sort(key=lambda t: (-t[0], -t[1], t[2]))
         kept: list[dict[str, Any]] = []
-        accepted: list[tuple[int, int]] = []
-        for _ln, _dg, _st, item in matched:
+        accepted: list[tuple[int, int, str, int]] = []
+        for _ln, dg, _st, item in matched:
             st, en = item["_span"]
-            if any(not (en <= a_st or st >= a_en) for a_st, a_en in accepted):
+            lbl_i = str(item.get("label") or "")
+            if any(
+                not (en <= a_st or st >= a_en)
+                and not (lbl_i == a_lbl and dg > a_dg)
+                for a_st, a_en, a_lbl, a_dg in accepted
+            ):
                 continue
-            accepted.append((st, en))
+            accepted.append((st, en, lbl_i, dg))
             kept.append({k: v for k, v in item.items() if k != "_span"})
             if len(kept) >= limit:
                 break
         return kept
+
+    def get_concept_linked_entities(
+        self,
+        concept_keys: list[str],
+        *,
+        crop_keys: list[str] | None = None,
+        limit: int = 120,
+    ) -> dict[str, Any] | None:
+        """Truy xuất nghịch đảo thống nhất cho :TaiNguyenGen, :BoPhanCay, :GiaiDoanSinhTruong (kèm fact canh tác nếu là giai đoạn)."""
+        ckeys = [str(k).strip() for k in (concept_keys or []) if str(k or "").strip()]
+        filt_crops = [str(k).strip() for k in (crop_keys or []) if str(k or "").strip()]
+        if self.driver is None or not ckeys:
+            return None
+        cap = max(1, min(int(limit), 200))
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    """
+                    MATCH (t)
+                    WHERE coalesce(t.concept_key, t.key, t.entity_key) IN $ckeys
+                      AND (t:TaiNguyenGen OR t:BoPhanCay OR t:GiaiDoanSinhTruong)
+                    OPTIONAL MATCH (p)-[r:CO_TAI_NGUYEN_GEN|CO_BO_PHAN|CO_GIAI_DOAN|BAO_GOM]-(t)
+                    WHERE p IS NULL OR NOT coalesce(p.concept_key, p.key, p.entity_key, '') IN $ckeys
+                    RETURN coalesce(t.concept_key, t.key, t.entity_key) AS concept_key,
+                           [lbl IN labels(t) WHERE lbl IN ['TaiNguyenGen', 'BoPhanCay', 'GiaiDoanSinhTruong']][0] AS concept_label,
+                           coalesce(t.ten, '') AS concept_name,
+                           type(r) AS rel_type,
+                           coalesce(p.variety_key, p.crop_key, p.concept_key, p.key, p.entity_key, '') AS linked_key,
+                           coalesce(p.ten, '') AS linked_name,
+                           CASE
+                             WHEN p IS NULL THEN ''
+                             WHEN p:GiongCay THEN 'GiongCay'
+                             WHEN p:CayTrong THEN 'CayTrong'
+                             WHEN p:PhanNhomGiong THEN 'PhanNhomGiong'
+                             WHEN p:PhanLoaiSinhHoc THEN 'PhanLoaiSinhHoc'
+                             WHEN p:BoPhanCay THEN 'BoPhanCay'
+                             WHEN p:GiaiDoanSinhTruong THEN 'GiaiDoanSinhTruong'
+                             WHEN p:TaiNguyenGen THEN 'TaiNguyenGen'
+                             ELSE head(labels(p))
+                           END AS linked_label
+                    LIMIT $cap
+                    """,
+                    ckeys=ckeys[:6],
+                    cap=cap,
+                ).data()
+                stage_facts: list[dict[str, Any]] = []
+                stage_names = [
+                    str(r.get("concept_name") or "").strip()
+                    for r in rows
+                    if r.get("concept_label") == "GiaiDoanSinhTruong" and r.get("concept_name")
+                ]
+                if stage_names:
+                    sn_uniq = list(dict.fromkeys(stage_names))[:4]
+                    sf_rows = sess.run(
+                        """
+                        MATCH (f:BuocCanhTac)
+                        WHERE any(sn IN $sn_list WHERE toLower(coalesce(f.stage, '') + ' ' + coalesce(f.summary, '')) CONTAINS toLower(sn))
+                        RETURN coalesce(f.fact_id, '') AS fact_id,
+                               coalesce(f.subject_name, '') AS subject_name,
+                               coalesce(f.stage, '') AS stage,
+                               coalesce(f.summary, f.raw_value, '') AS summary
+                        LIMIT 8
+                        """,
+                        sn_list=sn_uniq,
+                    ).data()
+                    stage_facts = [
+                        {
+                            "subject_name": str(sr.get("subject_name") or "").strip(),
+                            "stage": str(sr.get("stage") or "").strip(),
+                            "summary": str(sr.get("summary") or "").strip(),
+                        }
+                        for sr in sf_rows
+                        if sr.get("summary")
+                    ]
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return None
+        if not rows:
+            return None
+        concepts_map: dict[str, dict[str, str]] = {}
+        linked: list[dict[str, str]] = []
+        seen_link: set[tuple[str, str, str]] = set()
+        for r in rows:
+            tk = str(r.get("concept_key") or "").strip()
+            tl = str(r.get("concept_label") or "").strip()
+            tn = str(r.get("concept_name") or "").strip()
+            if tk and tn and tk not in concepts_map:
+                concepts_map[tk] = {"concept_key": tk, "concept_label": tl, "concept_name": tn}
+            lk = str(r.get("linked_key") or "").strip()
+            ln = str(r.get("linked_name") or "").strip()
+            ll = str(r.get("linked_label") or "").strip()
+            rt = str(r.get("rel_type") or "").strip()
+            if not lk or not ln or not rt:
+                continue
+            if filt_crops and ll in {"CayTrong", "GiongCay"} and lk not in filt_crops:
+                continue
+            sig = (lk, rt, tk)
+            if sig in seen_link:
+                continue
+            seen_link.add(sig)
+            linked.append({
+                "concept_key": tk,
+                "concept_label": tl,
+                "concept_name": tn,
+                "rel_type": rt,
+                "linked_key": lk,
+                "linked_name": ln,
+                "linked_label": ll,
+            })
+        if not linked and not stage_facts:
+            return None
+        return {
+            "concepts": list(concepts_map.values()),
+            "linked_entities": linked,
+            "stage_facts": stage_facts,
+        }
+
+    def get_direct_typed_edges(
+        self,
+        entity_keys: list[str],
+        rel_types: list[str],
+        *,
+        limit: int = 40,
+    ) -> list[dict[str, Any]]:
+        """Lấy trực tiếp các cạnh hiếm/chuyên biệt chạm vào thực thể đích (không bị cắt bởi hub cap 50 cạnh)."""
+        ekeys = [str(k).strip() for k in (entity_keys or []) if str(k or "").strip()]
+        rtypes = [str(r).strip() for r in (rel_types or []) if str(r or "").strip() and str(r).isidentifier()]
+        if self.driver is None or not ekeys or not rtypes:
+            return []
+        rt_expr = "|".join(rtypes)
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    f"""
+                    MATCH (s)-[r:{rt_expr}]->(t)
+                    WHERE (
+                        coalesce(s.variety_key, s.crop_key, s.concept_key, s.key, s.entity_key, '') IN $ekeys
+                        OR coalesce(t.variety_key, t.crop_key, t.concept_key, t.key, t.entity_key, '') IN $ekeys
+                    )
+                    RETURN coalesce(s.variety_key, s.crop_key, s.concept_key, s.key, s.entity_key, '') AS src_key,
+                           coalesce(s.ten, '') AS src_name,
+                           labels(s) AS src_labels,
+                           type(r) AS rel_type,
+                           coalesce(t.variety_key, t.crop_key, t.concept_key, t.key, t.entity_key, '') AS dst_key,
+                           coalesce(t.ten, '') AS dst_name,
+                           labels(t) AS dst_labels
+                    LIMIT $cap
+                    """,
+                    ekeys=ekeys[:6],
+                    cap=max(1, min(int(limit), 80)),
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            sk, sn = str(r.get("src_key") or "").strip(), str(r.get("src_name") or "").strip()
+            dk, dn = str(r.get("dst_key") or "").strip(), str(r.get("dst_name") or "").strip()
+            rt = str(r.get("rel_type") or "").strip()
+            if sk and sn and dk and dn and rt:
+                out.append({
+                    "src_key": sk,
+                    "src_name": sn,
+                    "src_labels": list(r.get("src_labels") or []),
+                    "rel_type": rt,
+                    "dst_key": dk,
+                    "dst_name": dn,
+                    "dst_labels": list(r.get("dst_labels") or []),
+                })
+        return out
 
     def get_environment_member_plants(
         self,

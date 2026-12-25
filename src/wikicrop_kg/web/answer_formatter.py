@@ -460,14 +460,16 @@ def fuzzy_match_entity_in_query(
                     continue
                 if sf_toks[0] in _FUZZY_GENERIC_PREFIX_TOKS:
                     tok1_sim = SequenceMatcher(None, win_ascii_toks[1], sf_ascii_toks[1]).ratio()
-                    if tok1_sim < 0.75:
+                    tok1_raw_sim = SequenceMatcher(None, win[1][0], sf_toks[1]).ratio()
+                    if tok1_sim < 0.75 or tok1_raw_sim < 0.78:
                         continue
                 else:
-                    for wt, st in zip(win_ascii_toks, sf_ascii_toks, strict=True):
+                    for wt, st, (wr, _ws, _we), sr in zip(win_ascii_toks, sf_ascii_toks, win, sf_toks, strict=True):
                         if wt != st and (
                             len(wt) < 3
                             or len(st) < 3
                             or SequenceMatcher(None, wt, st).ratio() < 0.65
+                            or SequenceMatcher(None, wr, sr).ratio() < 0.76
                         ):
                             break
                     else:
@@ -1207,12 +1209,14 @@ def _extract_ordered_target_subjects(
                         best_pos = ms.start()
                         best_len = len(sn)
                         best_surf = sn
+        is_fuzzy_match = False
         if best_pos < 0:
             fz = fuzzy_match_entity_in_query(query, e)
             if fz is not None:
                 best_surf = fz[2]
                 best_pos = fz[1]
                 best_len = len(fz[0])
+                is_fuzzy_match = True
         if best_pos >= 0:
             matches.append((
                 best_pos,
@@ -1222,6 +1226,7 @@ def _extract_ordered_target_subjects(
                     "entity_key": ek,
                     "label": "GiongCay" if is_var else "CayTrong",
                     "is_var": is_var,
+                    "is_fuzzy": is_fuzzy_match,
                     "ten": ten,
                     "aliases": [str(a).strip() for a in (e.get("cach_goi") or []) if str(a).strip()],
                     "compact": _compact_alnum_vi(ten),
@@ -1233,8 +1238,9 @@ def _extract_ordered_target_subjects(
     if not matches:
         return []
 
-    # Loại bề mặt ngắn bị bao trùm bởi bề mặt dài hơn ở cùng vị trí (vd "lúa" trong "lúa st25")
-    matches.sort(key=lambda item: (item[1], item[0], item[2]))
+    # Exact-first + Longest-Span: NEVER let a fuzzy match suppress an overlapping exact match
+    # (prevents fuzzy "xoài trong" -> "xoài tượng" or "bưởi cung" -> "bưởi chưng" from beating exact crop).
+    matches.sort(key=lambda item: (1 if item[3].get("is_fuzzy") else 0, item[1], item[0], item[2]))
     taken_spans: list[tuple[int, int]] = []
     dedup_keys: set[str] = set()
     dedup_compacts: set[str] = set()
@@ -2450,7 +2456,7 @@ def _build_direct_graph_answers(
         w in qn for w in ("đất", "ph", "môi trường", "khí hậu", "nhiệt độ", "độ ẩm", "mặn", "phèn", "thủy cấp", "điều kiện")
     )
     wants_origin = ("pedigree_origin" in sem_intents) or ("origin_author" in sem_aspects)
-    wants_uses = any(h in qn for h in ("công dụng", "tác dụng", "sử dụng để")) or bool(
+    wants_uses = any(h in qn for h in ("công dụng", "tác dụng", "sử dụng để", "dùng để", "dung de", "làm gì")) or bool(
         re.search(r"\bdùng\s+làm\b(?!\s+(?:gốc\s+ghép|cây\s+chắn\s+gió|cây\s+che\s+bóng|phân\s+xanh))", qn)
     )
     has_non_taxonomy_clause = any(
@@ -2469,7 +2475,17 @@ def _build_direct_graph_answers(
         and not has_non_taxonomy_clause
         and not ({"pest_damage", "pesticide_treatment", "bvtv_legality", "variety_list", "comparison"} & sem_intents)
     )
-    wants_cross_rel = ("cropping_system" in sem_aspects) or ("cross_crop_rel" in sem_intents)
+    wants_cross_rel = (
+        ("cropping_system" in sem_aspects)
+        or ("cross_crop_rel" in sem_intents)
+        or any(
+            k in qn
+            for k in (
+                "chắn gió", "chan gio", "đối chứng", "doi chung",
+                "kế nhiệm", "ke nhiem", "thay thế", "luân canh", "xen canh", "gốc ghép",
+            )
+        )
+    )
     cross_rel_only = wants_cross_rel and not any(
         h in qn
         for h in (
@@ -3080,9 +3096,48 @@ def _build_direct_graph_answers(
             lead_sentences.append(f"{u_subj_disp} được dùng để: {u_txt}.")
             lead_specs.append({"subject": u_subj_disp, "label": "Công dụng", "value": u_txt})
 
-    # 3c) Chủ đề sâu bệnh: tóm tắt cây ký chủ bị hại (BI_HAI_BOI) và vật tư đặc trị (DAC_TRI_CHO)
-    # giúp phân biệt rõ các cặp sâu hại gần tên nhau (vd Bọ dưa hại Dưa hấu vs bọ dừa hại Dừa)
-    if not has_plant_focus:
+    # 3b+) Các quan hệ thuộc tính hướng xuôi cụ thể trên cây/giống (Nhạy cảm, Dưỡng chất, Tài nguyên gen, Bộ phận, Giai đoạn sinh trưởng)
+    if has_plant_focus:
+        _ask_sens = any(k in qn for k in ("nhạy cảm", "nhay cam", "chịu kém", "chiu kem", "dễ chết", "sợ ngập", "sợ mặn", "bất lợi"))
+        _ask_nutr = any(k in qn for k in ("dưỡng chất", "duong chat", "dinh dưỡng", "dinh duong", "vitamin", "khoáng chất", "chất gì"))
+        _ask_gen = any(k in qn for k in ("tài nguyên gen", "tai nguyen gen", "nguồn gen", "nguon gen", "gen kháng", "gen khang"))
+        _ask_part = any(k in qn for k in ("bộ phận", "bo phan"))
+        _ask_stage = any(k in qn for k in ("giai đoạn", "giai doan", "vòng đời", "vong doi", "sinh trưởng"))
+        _fwd_specs = [
+            (_ask_sens, "NHAY_CAM_VOI", "nhạy cảm với các điều kiện", "Nhạy cảm môi trường"),
+            (_ask_nutr, "CUNG_CAP_DUONG_CHAT", "cung cấp các dưỡng chất", "Dưỡng chất"),
+            (_ask_gen, "CO_TAI_NGUYEN_GEN", "ghi nhận tài nguyên gen", "Tài nguyên gen"),
+            (_ask_part, "CO_BO_PHAN", "có các bộ phận", "Bộ phận cây"),
+            (_ask_stage, "CO_GIAI_DOAN", "gồm các giai đoạn sinh trưởng", "Giai đoạn sinh trưởng"),
+        ]
+        _v_surfs_fwd = scope["variety_surfaces"]
+        for _want_f, _rt_f, _verb_f, _col_f in _fwd_specs:
+            if not _want_f:
+                continue
+            _by_subj_f: dict[str, list[str]] = {}
+            for r_f in relationships:
+                if str(r_f.get("rel_type") or "") != _rt_f:
+                    continue
+                sn_f = str(r_f.get("src_name") or "").strip()
+                sk_f = str(r_f.get("src_key") or "").strip()
+                dn_f = str(r_f.get("dst_name") or "").strip()
+                if not sn_f or not dn_f:
+                    continue
+                if not _is_subject_in_scope(sn_f, scope, subj_key=sk_f, relationships=relationships):
+                    continue
+                if _v_surfs_fwd and not any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", norm_vi_key(sn_f)) for vs in _v_surfs_fwd):
+                    continue
+                lst_f = _by_subj_f.setdefault(sn_f, [])
+                if dn_f not in lst_f:
+                    lst_f.append(dn_f)
+            for s_disp_f, vals_f in _by_subj_f.items():
+                v_txt_f = ", ".join(vals_f[:16])
+                lead_sentences.append(f"Theo đồ thị tri thức, {s_disp_f} {_verb_f}: {v_txt_f}.")
+                lead_specs.append({"subject": s_disp_f, "label": _col_f, "value": v_txt_f})
+
+    # 3c) Chủ đề sâu bệnh: tóm tắt cây ký chủ bị hại (BI_HAI_BOI), vật tư đặc trị (DAC_TRI_CHO),
+    # triệu chứng (CO_TRIEU_CHUNG), vùng phát sinh (PHAT_SINH_TAI), ký chủ phụ (CO_KY_CHU_PHU)
+    if not has_plant_focus or any(k in qn for k in ("triệu chứng", "trieu chung", "phát sinh", "phat sinh", "ký chủ phụ", "ky chu phu")):
         pest_entities_lead: list[tuple[str, str]] = []
         seen_pest_keys_lead: set[str] = set()
         for e in entities:
@@ -3094,46 +3149,84 @@ def _build_direct_graph_answers(
                     pest_entities_lead.append((pk_l, pn_l))
                     if len(pest_entities_lead) >= 4:
                         break
+        ask_sym_p = any(k in qn for k in ("triệu chứng", "trieu chung", "dấu hiệu", "dau hieu", "biểu hiện"))
+        ask_loc_p = any(k in qn for k in ("phát sinh", "phat sinh", "vùng nào", "ở đâu", "địa phương"))
+        ask_sec_p = any(k in qn for k in ("ký chủ phụ", "ky chu phu", "ký chủ trung gian", "ky chu trung gian"))
         for pk_l, pn_l in pest_entities_lead:
             hosts_p: list[str] = []
             treats_p: list[str] = []
+            syms_p: list[str] = []
+            locs_p: list[str] = []
+            sec_hosts_p: list[str] = []
             for r in relationships:
                 rt_p = str(r.get("rel_type") or "")
+                sk_p = str(r.get("src_key") or "")
                 dk_p = str(r.get("dst_key") or "")
-                if dk_p != pk_l:
-                    continue
                 sn_p = str(r.get("src_name") or "").strip()
-                if not sn_p:
-                    continue
-                if rt_p == "BI_HAI_BOI" and sn_p not in hosts_p:
-                    hosts_p.append(sn_p)
-                elif rt_p == "DAC_TRI_CHO" and sn_p not in treats_p:
-                    treats_p.append(sn_p)
-            if hosts_p:
+                dn_p = str(r.get("dst_name") or "").strip()
+                if dk_p == pk_l and sn_p:
+                    if rt_p == "BI_HAI_BOI" and sn_p not in hosts_p:
+                        hosts_p.append(sn_p)
+                    elif rt_p == "DAC_TRI_CHO" and sn_p not in treats_p:
+                        treats_p.append(sn_p)
+                if sk_p == pk_l and dn_p:
+                    if rt_p == "CO_TRIEU_CHUNG" and dn_p not in syms_p:
+                        syms_p.append(dn_p)
+                    elif rt_p == "PHAT_SINH_TAI" and dn_p not in locs_p:
+                        locs_p.append(dn_p)
+                    elif rt_p == "CO_KY_CHU_PHU" and dn_p not in sec_hosts_p:
+                        sec_hosts_p.append(dn_p)
+            if ask_sec_p and sec_hosts_p:
+                sh_txt = ", ".join(sec_hosts_p[:10])
+                lead_sentences.append(f"Theo đồ thị tri thức, {pn_l} có ký chủ phụ / trung gian: {sh_txt}.")
+                lead_specs.append({"subject": pn_l, "label": "Ký chủ phụ", "value": sh_txt})
+            if ask_sym_p and syms_p:
+                sy_txt = "; ".join(syms_p[:8])
+                lead_sentences.append(f"Triệu chứng của {pn_l}: {sy_txt}.")
+                lead_specs.append({"subject": pn_l, "label": "Triệu chứng", "value": sy_txt})
+            if ask_loc_p and locs_p:
+                lc_txt = ", ".join(locs_p[:10])
+                lead_sentences.append(f"Theo đồ thị tri thức, {pn_l} ghi nhận phát sinh tại: {lc_txt}.")
+                lead_specs.append({"subject": pn_l, "label": "Vùng phát sinh", "value": lc_txt})
+            if hosts_p and not (ask_sec_p and sec_hosts_p) and not has_plant_focus:
                 lead_p = f"{pn_l} gây hại trên: {', '.join(hosts_p[:8])}"
-                if treats_p:
+                if treats_p and not (ask_sym_p and syms_p) and not (ask_loc_p and locs_p):
                     lead_p += f"; hoạt chất/vật tư đặc trị ghi nhận: {', '.join(treats_p[:6])}"
                 lead_p += "."
                 lead_sentences.append(lead_p)
                 lead_specs.append({"subject": pn_l, "label": "Cây trồng bị hại", "value": ", ".join(hosts_p[:10])})
+            if not ask_sym_p and syms_p and not has_plant_focus and len(lead_sentences) < 4:
+                lead_specs.append({"subject": pn_l, "label": "Triệu chứng", "value": "; ".join(syms_p[:6])})
+            if not ask_loc_p and locs_p and not has_plant_focus:
+                lead_sentences.append(f"{pn_l} ghi nhận phát sinh tại: {', '.join(locs_p[:8])}.")
+                lead_specs.append({"subject": pn_l, "label": "Vùng phát sinh", "value": ", ".join(locs_p[:8])})
+            if not ask_sec_p and sec_hosts_p and not has_plant_focus:
+                lead_sentences.append(f"{pn_l} có ký chủ phụ: {', '.join(sec_hosts_p[:8])}.")
+                lead_specs.append({"subject": pn_l, "label": "Ký chủ phụ", "value": ", ".join(sec_hosts_p[:8])})
 
-    # 4) Luân canh / Xen canh / Gốc ghép / Kế nhiệm
+    # 4) Luân canh / Xen canh / Gốc ghép / Chắn gió / Đối chứng / Kế nhiệm
     if wants_cross_rel:
         rel_labels_group = {
             "LUAN_CANH_VOI": ("luân canh với", "Cây trồng luân canh"),
             "XEN_CANH_VOI": ("xen canh với", "Cây trồng xen canh"),
             "LAM_GOC_GHEP_CHO": ("làm gốc ghép cho", "Quan hệ gốc ghép"),
+            "HO_TRO_CHAN_GIO": ("hỗ trợ chắn gió cho", "Cây chắn gió"),
+            "DOI_CHUNG_VOI": ("đối chứng với", "Giống đối chứng"),
             "KE_NHIEM": ("kế nhiệm", "Giống kế nhiệm"),
             "THAY_THE_CHO": ("thay thế cho", "Thay thế"),
         }
         mentioned_cross_rels: set[str] = set()
         if "gốc ghép" in qn:
             mentioned_cross_rels.add("LAM_GOC_GHEP_CHO")
+        if "chắn gió" in qn or "chan gio" in qn:
+            mentioned_cross_rels.add("HO_TRO_CHAN_GIO")
+        if "đối chứng" in qn or "doi chung" in qn:
+            mentioned_cross_rels.add("DOI_CHUNG_VOI")
         if "luân canh" in qn:
             mentioned_cross_rels.add("LUAN_CANH_VOI")
         if any(k in qn for k in ("xen canh", "trồng xen", "xen với")):
             mentioned_cross_rels.add("XEN_CANH_VOI")
-        if "kế nhiệm" in qn:
+        if "kế nhiệm" in qn or "ke nhiem" in qn:
             mentioned_cross_rels.add("KE_NHIEM")
         if "thay thế" in qn:
             mentioned_cross_rels.add("THAY_THE_CHO")
@@ -3861,7 +3954,7 @@ def _format_author_overview(
     query: str,
     author_members: dict[str, Any],
 ) -> tuple[list[str], list[dict[str, str]]] | None:
-    """Định dạng tổng hợp nghịch đảo cho :TacGiaDonVi qua cạnh DUOC_CHON_TAO_BOI."""
+    """Định dạng tổng hợp nghịch đảo cho :TacGiaDonVi qua cạnh DUOC_CHON_TAO_BOI (kèm giao với sâu bệnh/kháng bệnh nếu có)."""
     del query
     authors = list(author_members.get("authors") or [])
     bred = list(author_members.get("bred_plants") or [])
@@ -3870,10 +3963,42 @@ def _format_author_overview(
     auth_names = [str(a.get("author_name") or "").strip() for a in authors if a.get("author_name")]
     auth_disp = ", ".join(auth_names)
     crop_filters = [str(x).strip() for x in (author_members.get("crop_filter_names") or []) if str(x).strip()]
+    pest_filters = [str(x).strip() for x in (author_members.get("pest_filter_names") or []) if str(x).strip()]
+    resistant = list(author_members.get("resistant_plants") or [])
+    susceptible = list(author_members.get("susceptible_plants") or [])
     scope_prefix = f"đối với cây {', '.join(crop_filters)} " if crop_filters else ""
 
-    items_txt: list[str] = []
+    summary_parts: list[str] = []
     specs: list[dict[str, str]] = []
+    if pest_filters:
+        pest_disp = ", ".join(pest_filters)
+        if resistant:
+            r_names = [str(it.get("plant_name") or "").strip() for it in resistant]
+            summary_parts.append(
+                f"Trong WikiCrop, {scope_prefix}các giống do {auth_disp} chọn tạo ghi nhận kháng {pest_disp} ({len(resistant)} kết quả) gồm: {', '.join(r_names)}."
+            )
+            for it in resistant:
+                specs.append({
+                    "subject": str(it.get("plant_name") or ""),
+                    "label": f"Kháng {pest_disp}",
+                    "value": f"Do {it.get('sub_author_name') or it.get('author_name') or auth_disp} chọn tạo",
+                })
+        else:
+            summary_parts.append(
+                f"Trong WikiCrop hiện chưa ghi nhận cạnh KHANG {pest_disp} trực tiếp trên các giống {scope_prefix}của {auth_disp}."
+            )
+        if susceptible:
+            s_names = [str(it.get("plant_name") or "").strip() for it in susceptible]
+            summary_parts.append(
+                f"Ghi nhận bị hại bởi {pest_disp}: {', '.join(s_names)}."
+            )
+        all_names = [str(it.get("plant_name") or "").strip() for it in bred[:20]]
+        summary_parts.append(
+            f"Tổng số giống {scope_prefix}do {auth_disp} chọn tạo trong WikiCrop: {len(bred)} giống (gồm: {', '.join(all_names)}{'...' if len(bred) > 20 else ''})."
+        )
+        return summary_parts, specs
+
+    items_txt: list[str] = []
     for it in bred:
         pn = str(it.get("plant_name") or "").strip()
         an = str(it.get("author_name") or "").strip()
@@ -3895,6 +4020,52 @@ def _format_author_overview(
     summary_parts = [
         f"Trong WikiCrop, {scope_prefix}các giống / cây trồng do {auth_disp} chọn tạo ({len(bred)} kết quả) gồm: {', '.join(items_txt)}."
     ]
+    return summary_parts, specs
+
+
+def _format_concept_overview(
+    query: str,
+    concept_members: dict[str, Any],
+) -> tuple[list[str], list[dict[str, str]]] | None:
+    """Định dạng tổng hợp nghịch đảo cho :TaiNguyenGen, :BoPhanCay, :GiaiDoanSinhTruong."""
+    del query
+    concepts = list(concept_members.get("concepts") or [])
+    linked = list(concept_members.get("linked_entities") or [])
+    stage_facts = list(concept_members.get("stage_facts") or [])
+    if not concepts or (not linked and not stage_facts):
+        return None
+    label_vi = {
+        "TaiNguyenGen": "tài nguyên gen",
+        "BoPhanCay": "bộ phận cây",
+        "GiaiDoanSinhTruong": "giai đoạn sinh trưởng",
+    }
+    c_disp = ", ".join(str(c.get("concept_name") or "").strip() for c in concepts if c.get("concept_name"))
+    c_lbl = str(concepts[0].get("concept_label") or "")
+    lbl_text = label_vi.get(c_lbl, "khái niệm")
+    summary_parts: list[str] = []
+    specs: list[dict[str, str]] = []
+    if linked:
+        l_names = list(dict.fromkeys(str(it.get("linked_name") or "").strip() for it in linked if it.get("linked_name")))
+        summary_parts.append(
+            f"Trong WikiCrop, {lbl_text} {c_disp} liên kết với ({len(l_names)} thực thể): {', '.join(l_names[:20])}."
+        )
+        for it in linked[:20]:
+            specs.append({
+                "subject": str(it.get("linked_name") or ""),
+                "label": lbl_text.capitalize(),
+                "value": str(it.get("concept_name") or c_disp),
+            })
+    if stage_facts:
+        notes = []
+        for sf in stage_facts[:4]:
+            subj = str(sf.get("subject_name") or "").strip()
+            summ = _trim_at_word_boundary(str(sf.get("summary") or "").strip(), 220)
+            if summ:
+                notes.append(f"{subj}: {summ}" if subj else summ)
+        if notes:
+            summary_parts.append(f"Lưu ý canh tác ở giai đoạn {c_disp}: {' | '.join(notes)}.")
+    if not summary_parts:
+        return None
     return summary_parts, specs
 
 
@@ -4160,6 +4331,7 @@ def format_web_answer(
     env_members: dict[str, Any] | None = None,
     use_members: dict[str, Any] | None = None,
     symptom_members: dict[str, Any] | None = None,
+    concept_members: dict[str, Any] | None = None,
     crop_varieties_overview: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Tạo câu trả lời tự nhiên (summary_paragraphs) và bảng thông số gọn (key_specs) cho Web UI."""
@@ -4263,6 +4435,16 @@ def format_web_answer(
                 "summary_paragraphs": u_paras,
                 "key_specs": u_specs,
                 "answer_points": u_paras,
+            }
+
+    if concept_members:
+        cm_overview = _format_concept_overview(query, concept_members)
+        if cm_overview is not None:
+            c_paras, c_specs = cm_overview
+            return {
+                "summary_paragraphs": c_paras,
+                "key_specs": c_specs,
+                "answer_points": c_paras,
             }
 
     if crop_varieties_overview:

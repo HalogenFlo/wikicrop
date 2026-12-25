@@ -309,6 +309,7 @@ def normalize_vietnamese_input(
     # Greedy longest-phrase accent restoration on folded positions (exact first, then safe 1-edit KG fuzzy)
     words = text.split(" ")
     text_has_accents = any(ord(c) > 127 for c in text)
+    accented_tok_ratio = sum(1 for w in words if any(ord(c) > 127 for c in w)) / max(len(words), 1)
     folded = [_strip_accents_plain(re.sub(r"^[^\w]+|[^\w]+$", "", w)).lower() for w in words]
     max_span = min(5, max((len(k.split()) for k in merged), default=1))
     _plant_ctx_words = frozenset({"tren", "cay", "trong", "giong", "cho", "cua"})
@@ -354,7 +355,13 @@ def normalize_vietnamese_input(
                     and len(canon.split()) < span
                 ):
                     canon = None
-            if not canon and span in (2, 3, 4) and len(cand_key) >= 8 and not re.search(r"\d", cand_key):
+            if (
+                not canon
+                and span in (2, 3, 4)
+                and len(cand_key) >= 8
+                and not re.search(r"\d", cand_key)
+                and not (accented_tok_ratio >= 0.5 and any(any(ord(c) > 127 for c in w) for w in span_words))
+            ):
                 # Chặn fuzzy ăn chồng lên một cụm khớp chính xác bắt đầu ngay bên trong span (vd "giong dau" đè lên "dau xanh")
                 has_inner_exact = any(
                     " ".join(folded[inner_s : inner_s + inner_l]) in merged

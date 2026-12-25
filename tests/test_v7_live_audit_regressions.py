@@ -1525,6 +1525,162 @@ def test_v72_trait_groups_typed_slot_symmetry_and_routing() -> None:
     assert {"thoi_gian_sinh_truong", "chong_chiu_moi_truong", "nang_suat"}.issubset(multi)
 
 
+def test_v722_fuzzy_exact_first_blocks_false_2word_matches() -> None:
+    from wikicrop_kg.web.answer_formatter import fuzzy_match_entity_in_query
+    from wikicrop_kg.web.app import _resolve_query_focus_entities
+
+    xoai_tuong = {"entity_key": "giongcay:xoai_tuong", "label": "GiongCay", "ten": "Xoài tượng", "cach_goi": []}
+    xoai = {"entity_key": "caytrong:xoai", "label": "CayTrong", "ten": "Xoài", "cach_goi": []}
+    assert fuzzy_match_entity_in_query("các giống xoài trong hệ thống", xoai_tuong) is None
+    f_xoai = _resolve_query_focus_entities("các giống xoài trong hệ thống", [xoai_tuong, xoai])
+    assert [e["entity_key"] for e in f_xoai["exact_crops"]] == ["caytrong:xoai"]
+    assert f_xoai["exact_vars"] == []
+
+    buoi_chung = {"entity_key": "giongcay:buoi_chung", "label": "GiongCay", "ten": "Bưởi chưng", "cach_goi": []}
+    buoi = {"entity_key": "caytrong:buoi", "label": "CayTrong", "ten": "Bưởi", "cach_goi": []}
+    assert fuzzy_match_entity_in_query("bưởi cung cấp dưỡng chất gì", buoi_chung) is None
+    f_buoi = _resolve_query_focus_entities("bưởi cung cấp dưỡng chất gì", [buoi_chung, buoi])
+    assert [e["entity_key"] for e in f_buoi["exact_crops"]] == ["caytrong:buoi"]
+    assert f_buoi["exact_vars"] == []
+
+
+def test_v722_rare_and_forward_relation_emitters() -> None:
+    from wikicrop_kg.web.answer_formatter import (
+        _format_author_overview,
+        _format_concept_overview,
+        format_web_answer,
+    )
+
+    # PS-04: CO_TRIEU_CHUNG
+    res_sym = format_web_answer(
+        "sâu vẽ bùa có triệu chứng gì",
+        "",
+        mode_used="hybrid",
+        entities=[{"entity_key": "saubenh:sau_ve_bua", "label": "SauBenh", "ten": "Sâu vẽ bùa"}],
+        relationships=[
+            {"src_key": "caytrong:buoi", "src_name": "Bưởi", "rel_type": "BI_HAI_BOI", "dst_key": "saubenh:sau_ve_bua", "dst_name": "Sâu vẽ bùa"},
+            {"src_key": "saubenh:sau_ve_bua", "src_name": "Sâu vẽ bùa", "rel_type": "CO_TRIEU_CHUNG", "dst_key": "tc:1", "dst_name": "Đường hầm ngoằn ngoèo trên lá"},
+        ],
+    )
+    assert "đường hầm ngoằn ngoèo" in " ".join(res_sym["summary_paragraphs"]).lower()
+
+    # PS-07 / PS-08: CO_KY_CHU_PHU
+    res_sec = format_web_answer(
+        "bệnh lùn xoắn lá có ký chủ phụ nào",
+        "",
+        mode_used="hybrid",
+        entities=[{"entity_key": "saubenh:benh_lun_xoan_la", "label": "SauBenh", "ten": "Bệnh lùn xoắn lá"}],
+        relationships=[
+            {"src_key": "saubenh:benh_lun_xoan_la", "src_name": "Bệnh lùn xoắn lá", "rel_type": "CO_KY_CHU_PHU", "dst_key": "caytrong:co_long_vuc", "dst_name": "Cỏ lồng vực"},
+        ],
+    )
+    assert "cỏ lồng vực" in " ".join(res_sec["summary_paragraphs"]).lower()
+
+    # PS-10: PHAT_SINH_TAI
+    res_ps = format_web_answer(
+        "sâu đục thân bướm hai chấm phát sinh tại vùng nào",
+        "",
+        mode_used="hybrid",
+        entities=[{"entity_key": "saubenh:sdt", "label": "SauBenh", "ten": "Sâu đục thân bướm hai chấm"}],
+        relationships=[
+            {"src_key": "saubenh:sdt", "src_name": "Sâu đục thân bướm hai chấm", "rel_type": "PHAT_SINH_TAI", "dst_key": "diadanh:mien_nam", "dst_name": "Miền Nam"},
+        ],
+    )
+    assert "miền nam" in " ".join(res_ps["summary_paragraphs"]).lower()
+
+    # AG-07: HO_TRO_CHAN_GIO must NOT emit LAM_GOC_GHEP_CHO
+    res_cg = format_web_answer(
+        "cây nào hỗ trợ chắn gió cho bưởi",
+        "",
+        mode_used="local",
+        entities=[{"entity_key": "caytrong:buoi", "label": "CayTrong", "ten": "Bưởi"}],
+        relationships=[
+            {"src_key": "giongcay:buoi_do", "src_name": "Bưởi Đỏ", "rel_type": "LAM_GOC_GHEP_CHO", "dst_key": "caytrong:buoi", "dst_name": "Bưởi"},
+            {"src_key": "caytrong:binh_linh", "src_name": "Bình linh", "rel_type": "HO_TRO_CHAN_GIO", "dst_key": "caytrong:buoi", "dst_name": "Bưởi"},
+        ],
+    )
+    txt_cg = " ".join(res_cg["summary_paragraphs"]).lower()
+    assert "bình linh" in txt_cg and "gốc ghép" not in txt_cg
+
+    # AG-08: DOI_CHUNG_VOI & AG-09: KE_NHIEM
+    res_dc = format_web_answer(
+        "bưởi da xanh đối chứng với giống bưởi nào",
+        "",
+        mode_used="hybrid",
+        entities=[{"entity_key": "giongcay:buoi_da_xanh", "label": "GiongCay", "ten": "Bưởi da xanh"}],
+        relationships=[
+            {"src_key": "giongcay:buoi_da_xanh", "src_name": "Bưởi da xanh", "rel_type": "DOI_CHUNG_VOI", "dst_key": "giongcay:buoi_nam_roi", "dst_name": "Bưởi Năm Roi"},
+        ],
+    )
+    assert "bưởi năm roi" in " ".join(res_dc["summary_paragraphs"]).lower()
+
+    res_kn = format_web_answer(
+        "giống lúa mì nào kế nhiệm Lúa mì Marquis",
+        "",
+        mode_used="local",
+        entities=[{"entity_key": "giongcay:lua_mi_marquis", "label": "GiongCay", "ten": "Lúa mì Marquis"}],
+        relationships=[
+            {"src_key": "giongcay:thatcher", "src_name": "Thatcher", "rel_type": "KE_NHIEM", "dst_key": "giongcay:lua_mi_marquis", "dst_name": "Lúa mì Marquis"},
+        ],
+    )
+    assert "thatcher" in " ".join(res_kn["summary_paragraphs"]).lower()
+
+    # Forward attributes: NHAY_CAM_VOI, CO_TAI_NGUYEN_GEN, CO_BO_PHAN, CO_GIAI_DOAN, CUNG_CAP_DUONG_CHAT
+    res_fwd = format_web_answer(
+        "cây lúa có tài nguyên gen nào",
+        "",
+        mode_used="local",
+        entities=[{"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"}],
+        relationships=[
+            {"src_key": "caytrong:lua", "src_name": "Lúa", "rel_type": "CO_TAI_NGUYEN_GEN", "dst_key": "tainguyengen:sh4", "dst_name": "sh4"},
+        ],
+    )
+    assert "sh4" in " ".join(res_fwd["summary_paragraphs"]).lower()
+
+    # RL-07 concept overview
+    co_res = _format_concept_overview(
+        "giai đoạn khi cây ra hoa cần lưu ý gì",
+        {
+            "concepts": [{"concept_key": "giaidoansinhtruong:khi_cay_ra_hoa", "concept_label": "GiaiDoanSinhTruong", "concept_name": "Khi cây ra hoa"}],
+            "linked_entities": [{"linked_key": "caytrong:dua_hau", "linked_name": "Dưa hấu", "concept_name": "Khi cây ra hoa"}],
+            "stage_facts": [],
+        },
+    )
+    assert co_res is not None and "dưa hấu" in " ".join(co_res[0]).lower()
+
+    # MH-03 author x pest overview
+    au_res = _format_author_overview(
+        "các giống lúa của Viện Lúa ĐBSCL kháng đạo ôn",
+        {
+            "authors": [{"author_key": "a:1", "author_name": "Viện Lúa ĐBSCL"}],
+            "crop_filter_names": ["Lúa"],
+            "pest_filter_names": ["Bệnh đạo ôn"],
+            "bred_plants": [{"plant_key": "v:1", "plant_name": "Lúa OM5451", "author_name": "Viện Lúa ĐBSCL", "sub_author_name": ""}],
+            "resistant_plants": [{"plant_key": "v:1", "plant_name": "Lúa OM5451", "author_name": "Viện Lúa ĐBSCL", "sub_author_name": ""}],
+            "susceptible_plants": [],
+        },
+    )
+    assert au_res is not None and "om5451" in " ".join(au_res[0]).lower() and "đạo ôn" in " ".join(au_res[0]).lower()
+
+
+def test_v722_vi_input_norm_no_fuzzy_ascii_on_accented_spans() -> None:
+    from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+
+    amap = {
+        "xoai tuong": "Xoài tượng",
+        "buoi chung": "Bưởi chưng",
+        "xoai": "Xoài",
+        "buoi": "Bưởi",
+    }
+    res_c06 = normalize_vietnamese_input("các giống xoài trong hệ thống", amap)
+    assert "tượng" not in res_c06.lower()
+    assert "xoài trong" in res_c06.lower()
+
+    res_us04 = normalize_vietnamese_input("bưởi cung cấp dưỡng chất gì", amap)
+    assert "chưng" not in res_us04.lower()
+    assert "bưởi cung" in res_us04.lower()
+
+
 
 
 
