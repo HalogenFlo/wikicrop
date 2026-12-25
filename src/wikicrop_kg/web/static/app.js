@@ -213,6 +213,32 @@
     return st;
   }
 
+  function clientToGraphPoint(container, clientX, clientY) {
+    const svg = container.querySelector("svg");
+    const vp = container.querySelector(".kg-viewport");
+    if (svg && vp && typeof svg.createSVGPoint === "function" && typeof vp.getScreenCTM === "function") {
+      const ctm = vp.getScreenCTM();
+      if (ctm) {
+        const pt = svg.createSVGPoint();
+        pt.x = clientX;
+        pt.y = clientY;
+        const local = pt.matrixTransform(ctm.inverse());
+        return { x: local.x, y: local.y };
+      }
+    }
+    const st = getGraphView(container);
+    if (svg && svg.viewBox && svg.viewBox.baseVal) {
+      const rect = svg.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const vb = svg.viewBox.baseVal;
+        const vx = vb.x + ((clientX - rect.left) / rect.width) * vb.width;
+        const vy = vb.y + ((clientY - rect.top) / rect.height) * vb.height;
+        return { x: (vx - st.tx) / (st.scale || 1), y: (vy - st.ty) / (st.scale || 1) };
+      }
+    }
+    return { x: clientX, y: clientY };
+  }
+
   function screenDeltaToSvg(container, dxScreen, dyScreen) {
     const svg = container.querySelector("svg");
     if (svg && svg.viewBox && svg.viewBox.baseVal) {
@@ -288,59 +314,304 @@
     };
   }
 
-  function updateNodeAndConnectedEdges(container, nodeKey) {
+  function initGraphPhysicsModel(container, model) {
+    if (!model) return model;
+    const nodeDomMap = new Map();
+    container.querySelectorAll(".svg-node").forEach((g) => {
+      const key = g.dataset.entityKey || "";
+      if (!key) return;
+      nodeDomMap.set(key, {
+        g,
+        rect: g.querySelector("rect"),
+        text: g.querySelector("text"),
+      });
+    });
+
+    const edgeDomList = [];
+    container.querySelectorAll(".svg-edge").forEach((g) => {
+      const idx = Number(g.dataset.edgeIdx);
+      const edge = Number.isInteger(idx) ? model.edges[idx] : null;
+      if (!edge) return;
+      const lblGroup = g.querySelector(".svg-edge-label");
+      const lblRect = lblGroup ? lblGroup.querySelector("rect") : null;
+      const lblText = lblGroup ? lblGroup.querySelector("text") : null;
+      const lblW = lblRect ? Number(lblRect.getAttribute("width")) || 46 : 46;
+      edgeDomList.push({ g, path: g.querySelector(".svg-edge-path"), lblRect, lblText, lblW, edge });
+    });
+
+    const adjMap = new Map();
+    const addAdjKey = (a, b) => {
+      if (!adjMap.has(a)) adjMap.set(a, new Set());
+      adjMap.get(a).add(b);
+    };
+    model.nodesMap.forEach((n, k) => {
+      n.origX = n.x;
+      n.origY = n.y;
+      n.vx = 0;
+      n.vy = 0;
+      n.pinned = false;
+      n.isDragging = false;
+      n.halfW = boxWidthForNode(n.name, Boolean(n.isFocus || n.isCenter)) / 2;
+      n.halfH = Boolean(n.isFocus || n.isCenter) ? 19 : 17;
+      adjMap.set(k, new Set());
+    });
+    for (const e of model.edges) {
+      const s = model.nodesMap.get(e.src_key);
+      const d = model.nodesMap.get(e.dst_key);
+      if (!s || !d || s.key === d.key) continue;
+      const dist = Math.hypot(d.x - s.x, d.y - s.y);
+      const minLen = s.halfW + d.halfW + 46;
+      e.restLen = Math.max(minLen, Math.min(dist > 1 ? dist : minLen, 360));
+      addAdjKey(s.key, d.key);
+      addAdjKey(d.key, s.key);
+    }
+
+    model.nodeDomMap = nodeDomMap;
+    model.edgeDomList = edgeDomList;
+    model.adjMap = adjMap;
+    model.rafId = 0;
+    model.alpha = 0;
+    model.activeDragKey = "";
+    return model;
+  }
+
+  function stopGraphPhysics(container) {
     const model = container && container._kgGraph;
     if (!model) return;
-    const node = model.nodesMap.get(nodeKey);
-    if (!node) return;
-    const isFocus = Boolean(node.isFocus || node.isCenter);
-    const w = boxWidthForNode(node.name, isFocus);
-    const h = isFocus ? 38 : 34;
+    if (model.rafId) {
+      window.cancelAnimationFrame(model.rafId);
+      model.rafId = 0;
+    }
+    model.alpha = 0;
+  }
 
-    const nodeEl = Array.from(container.querySelectorAll(".svg-node")).find(
-      (el) => el.dataset.entityKey === nodeKey
-    );
-    if (nodeEl) {
-      const rectEl = nodeEl.querySelector("rect");
-      const textEl = nodeEl.querySelector("text");
-      if (rectEl) {
-        rectEl.setAttribute("x", (node.x - w / 2).toFixed(1));
-        rectEl.setAttribute("y", (node.y - h / 2).toFixed(1));
+  function renderPhysicsFrame(container, onlyEdgeKey) {
+    const model = container && container._kgGraph;
+    if (!model || !model.nodeDomMap || !model.edgeDomList) return;
+
+    model.nodesMap.forEach((n, key) => {
+      if (onlyEdgeKey && key !== onlyEdgeKey) return;
+      const dom = model.nodeDomMap.get(key);
+      if (!dom) return;
+      if (dom.rect) {
+        dom.rect.setAttribute("x", (n.x - n.halfW).toFixed(1));
+        dom.rect.setAttribute("y", (n.y - n.halfH).toFixed(1));
       }
-      if (textEl) {
-        textEl.setAttribute("x", node.x.toFixed(1));
-        textEl.setAttribute("y", (node.y + 4.5).toFixed(1));
+      if (dom.text) {
+        dom.text.setAttribute("x", n.x.toFixed(1));
+        dom.text.setAttribute("y", (n.y + 4.5).toFixed(1));
+      }
+      if (dom.g) {
+        dom.g.classList.toggle("is-pinned", Boolean(n.pinned));
+      }
+    });
+
+    for (let i = 0; i < model.edgeDomList.length; i += 1) {
+      const item = model.edgeDomList[i];
+      const e = item.edge;
+      if (onlyEdgeKey && e.src_key !== onlyEdgeKey && e.dst_key !== onlyEdgeKey) continue;
+      e.dragged = true;
+      const geom = computeEdgeGeometry(e, model.nodesMap, model.layoutMode, model.width, model.useCurve);
+      if (!geom) continue;
+      if (item.path) item.path.setAttribute("d", geom.d);
+      if (item.lblRect) {
+        item.lblRect.setAttribute("x", (geom.mx - item.lblW / 2).toFixed(1));
+        item.lblRect.setAttribute("y", (geom.my - 9.5).toFixed(1));
+      }
+      if (item.lblText) {
+        item.lblText.setAttribute("x", geom.mx.toFixed(1));
+        item.lblText.setAttribute("y", (geom.my + 3.5).toFixed(1));
+      }
+    }
+  }
+
+  function updateNodeAndConnectedEdges(container, nodeKey) {
+    renderPhysicsFrame(container, nodeKey);
+  }
+
+  function getActiveCollisionNodes(model) {
+    const allNodes = Array.from(model.nodesMap.values());
+    if (allNodes.length <= 160) return allNodes;
+    const activeKeys = new Set();
+    const seed = model.activeDragKey || "";
+    if (seed && model.nodesMap.has(seed)) {
+      activeKeys.add(seed);
+      const nb1 = model.adjMap.get(seed) || new Set();
+      nb1.forEach((k1) => {
+        activeKeys.add(k1);
+        const nb2 = model.adjMap.get(k1) || new Set();
+        nb2.forEach((k2) => {
+          if (activeKeys.size < 160) activeKeys.add(k2);
+        });
+      });
+    } else {
+      model.nodesMap.forEach((n, k) => {
+        if ((n.pinned || Math.abs(n.vx) > 0.05 || Math.abs(n.vy) > 0.05) && activeKeys.size < 160) {
+          activeKeys.add(k);
+          const nb1 = model.adjMap.get(k) || new Set();
+          nb1.forEach((k1) => {
+            if (activeKeys.size < 160) activeKeys.add(k1);
+          });
+        }
+      });
+    }
+    if (!activeKeys.size) return [];
+    const list = [];
+    activeKeys.forEach((k) => {
+      const n = model.nodesMap.get(k);
+      if (n) list.push(n);
+    });
+    return list;
+  }
+
+  function stepGraphPhysics(container) {
+    const model = container && container._kgGraph;
+    if (!model || !document.body.contains(container)) {
+      if (model) model.rafId = 0;
+      return;
+    }
+
+    const alpha = model.alpha;
+    const nodes = model.nodesMap;
+    const activeDragNode = model.activeDragKey ? nodes.get(model.activeDragKey) : null;
+
+    // 1) Spring attraction along every edge (Hooke's law toward rest length)
+    const springK = 0.06 * Math.max(0.25, alpha);
+    for (let i = 0; i < model.edges.length; i += 1) {
+      const e = model.edges[i];
+      const s = nodes.get(e.src_key);
+      const d = nodes.get(e.dst_key);
+      if (!s || !d || s.key === d.key) continue;
+      let dx = d.x - s.x;
+      let dy = d.y - s.y;
+      let dist = Math.hypot(dx, dy);
+      if (dist < 0.01) {
+        dx = 1;
+        dy = 0;
+        dist = 1;
+      }
+      const rest = e.restLen || 140;
+      const force = (dist - rest) * springK;
+      const fx = (dx / dist) * force;
+      const fy = (dy / dist) * force;
+      if (!s.pinned && !s.isDragging) {
+        s.vx += fx;
+        s.vy += fy;
+      }
+      if (!d.pinned && !d.isDragging) {
+        d.vx -= fx;
+        d.vy -= fy;
       }
     }
 
-    const edgeEls = container.querySelectorAll(".svg-edge");
-    edgeEls.forEach((edgeEl) => {
-      const sk = edgeEl.dataset.srcKey || "";
-      const dk = edgeEl.dataset.dstKey || "";
-      if (sk !== nodeKey && dk !== nodeKey) return;
-      const idx = Number(edgeEl.dataset.edgeIdx);
-      const edge = Number.isInteger(idx) ? model.edges[idx] : null;
-      if (!edge) return;
-      edge.dragged = true;
-      const geom = computeEdgeGeometry(edge, model.nodesMap, model.layoutMode, model.width, model.useCurve);
-      if (!geom) return;
-      const pathEl = edgeEl.querySelector(".svg-edge-path");
-      if (pathEl) pathEl.setAttribute("d", geom.d);
-      const lblGroup = edgeEl.querySelector(".svg-edge-label");
-      if (lblGroup) {
-        const lblRect = lblGroup.querySelector("rect");
-        const lblText = lblGroup.querySelector("text");
-        const lblW = lblRect ? Number(lblRect.getAttribute("width")) || 46 : 46;
-        if (lblRect) {
-          lblRect.setAttribute("x", (geom.mx - lblW / 2).toFixed(1));
-          lblRect.setAttribute("y", (geom.my - 9.5).toFixed(1));
-        }
-        if (lblText) {
-          lblText.setAttribute("x", geom.mx.toFixed(1));
-          lblText.setAttribute("y", (geom.my + 3.5).toFixed(1));
+    // 2) Rectangular collision avoidance / repulsion between nearby nodes
+    const colNodes = getActiveCollisionNodes(model);
+    const padX = 16;
+    const padY = 12;
+    for (let i = 0; i < colNodes.length; i += 1) {
+      const a = colNodes[i];
+      for (let j = i + 1; j < colNodes.length; j += 1) {
+        const b = colNodes[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const overlapX = a.halfW + b.halfW + padX - Math.abs(dx);
+        const overlapY = a.halfH + b.halfH + padY - Math.abs(dy);
+        if (overlapX > 0 && overlapY > 0) {
+          let px = 0;
+          let py = 0;
+          if (overlapX < overlapY) {
+            const signX = dx >= 0 ? 1 : -1;
+            px = signX * Math.min(overlapX, 18) * 0.32;
+          } else {
+            const signY = dy >= 0 ? 1 : -1;
+            py = signY * Math.min(overlapY, 18) * 0.32;
+          }
+          if (!a.pinned && !a.isDragging) {
+            a.vx -= px;
+            a.vy -= py;
+          }
+          if (!b.pinned && !b.isDragging) {
+            b.vx += px;
+            b.vy += py;
+          }
         }
       }
+    }
+
+    // 3) Soft gravity tether toward initial layout + velocity damping + clamp
+    const tetherK = 0.008;
+    const damping = 0.78;
+    const maxStep = 24;
+    let maxVel = 0;
+    nodes.forEach((n) => {
+      if (n.pinned || n.isDragging) {
+        n.vx = 0;
+        n.vy = 0;
+        return;
+      }
+      n.vx += (n.origX - n.x) * tetherK;
+      n.vy += (n.origY - n.y) * tetherK;
+      n.vx *= damping;
+      n.vy *= damping;
+      const spd = Math.hypot(n.vx, n.vy);
+      if (spd > maxStep) {
+        n.vx = (n.vx / spd) * maxStep;
+        n.vy = (n.vy / spd) * maxStep;
+      }
+      if (spd > 0.02) {
+        n.x += n.vx;
+        n.y += n.vy;
+        if (spd > maxVel) maxVel = spd;
+      } else {
+        n.vx = 0;
+        n.vy = 0;
+      }
     });
+
+    renderPhysicsFrame(container, "");
+
+    if (activeDragNode && activeDragNode.isDragging) {
+      model.alpha = Math.max(0.30, model.alpha * 0.96);
+    } else {
+      model.alpha *= 0.92;
+    }
+
+    if (model.alpha > 0.015 || (activeDragNode && activeDragNode.isDragging) || maxVel > 0.15) {
+      model.rafId = window.requestAnimationFrame(() => stepGraphPhysics(container));
+    } else {
+      model.rafId = 0;
+      model.alpha = 0;
+    }
+  }
+
+  function startGraphPhysics(container, alpha) {
+    const model = container && container._kgGraph;
+    if (!model) return;
+    model.alpha = Math.max(model.alpha || 0, alpha || 0.35);
+    if (!model.rafId) {
+      model.rafId = window.requestAnimationFrame(() => stepGraphPhysics(container));
+    }
+  }
+
+  function resetGraphPositionsAndView(container) {
+    if (!container) return;
+    stopGraphPhysics(container);
+    const model = container._kgGraph;
+    if (model && model.nodesMap) {
+      model.nodesMap.forEach((n) => {
+        n.x = n.origX;
+        n.y = n.origY;
+        n.vx = 0;
+        n.vy = 0;
+        n.pinned = false;
+        n.isDragging = false;
+      });
+      for (let i = 0; i < model.edges.length; i += 1) {
+        model.edges[i].dragged = false;
+      }
+      renderPhysicsFrame(container, "");
+    }
+    resetGraphTransform(container);
   }
 
   function renderSelectionBar(container, selectedKey, incidentCount) {
@@ -444,54 +715,75 @@
     applyGraphTransform(container);
   }
 
-  // Single global window mousemove/mouseup listener to prevent listener leaks on re-render
-  window.addEventListener("mousemove", (ev) => {
+  function handlePointerMove(clientX, clientY) {
     if (activeNodeDrag) {
-      const { container, key, startClientX, startClientY, origX, origY } = activeNodeDrag;
+      const { container, key, startClientX, startClientY, origNodeX, origNodeY, grabOffsetX, grabOffsetY } = activeNodeDrag;
       if (!document.body.contains(container) || !container._kgGraph) {
         activeNodeDrag = null;
-        return;
+        document.body.classList.remove("is-dragging-node");
+        return false;
       }
-      const dxScreen = ev.clientX - startClientX;
-      const dyScreen = ev.clientY - startClientY;
-      if (!activeNodeDrag.moved && Math.hypot(dxScreen, dyScreen) < 4) return;
+      const dxScreen = clientX - startClientX;
+      const dyScreen = clientY - startClientY;
+      if (!activeNodeDrag.moved && Math.hypot(dxScreen, dyScreen) < 4) return true;
+      const model = container._kgGraph;
+      const node = model.nodesMap.get(key);
       if (!activeNodeDrag.moved) {
         activeNodeDrag.moved = true;
+        document.body.classList.add("is-dragging-node");
         if (activeNodeDrag.nodeEl) activeNodeDrag.nodeEl.classList.add("is-dragging-node");
+        if (node) {
+          node.pinned = true;
+          node.isDragging = true;
+        }
+        model.activeDragKey = key;
       }
-      const st = getGraphView(container);
-      const { dx, dy } = screenDeltaToSvg(container, dxScreen, dyScreen);
-      const node = container._kgGraph.nodesMap.get(key);
       if (node) {
-        node.x = origX + dx / (st.scale || 1);
-        node.y = origY + dy / (st.scale || 1);
+        const pt = clientToGraphPoint(container, clientX, clientY);
+        node.x = Number.isFinite(pt.x) ? pt.x - grabOffsetX : origNodeX;
+        node.y = Number.isFinite(pt.y) ? pt.y - grabOffsetY : origNodeY;
+        node.vx = 0;
+        node.vy = 0;
         updateNodeAndConnectedEdges(container, key);
+        startGraphPhysics(container, 0.55);
       }
-      return;
+      return true;
     }
 
     const container = activeDragContainer;
     if (!container || !document.body.contains(container)) {
       activeDragContainer = null;
-      return;
+      return false;
     }
     const st = graphViewStates.get(container);
-    if (!st || !st.dragging) return;
-    const dxScreen = ev.clientX - st.startX;
-    const dyScreen = ev.clientY - st.startY;
+    if (!st || !st.dragging) return false;
+    const dxScreen = clientX - st.startX;
+    const dyScreen = clientY - st.startY;
     if (Math.hypot(dxScreen, dyScreen) >= 4) canvasPanMoved = true;
     const { dx } = screenDeltaToSvg(container, dxScreen, dyScreen);
     const factor = dxScreen ? dx / dxScreen : 1;
     st.tx = st.origTx + dxScreen * factor;
     st.ty = st.origTy + dyScreen * factor;
     applyGraphTransform(container);
-  });
-  window.addEventListener("mouseup", (ev) => {
+    return true;
+  }
+
+  function handlePointerUp(targetEl) {
     if (activeNodeDrag) {
       const drag = activeNodeDrag;
       activeNodeDrag = null;
+      document.body.classList.remove("is-dragging-node");
       if (drag.nodeEl) drag.nodeEl.classList.remove("is-dragging-node");
-      if (!drag.moved && document.body.contains(drag.container)) {
+      const model = drag.container && drag.container._kgGraph;
+      const node = model && model.nodesMap ? model.nodesMap.get(drag.key) : null;
+      if (drag.moved && model) {
+        if (node) {
+          node.isDragging = false;
+          node.pinned = true;
+        }
+        model.activeDragKey = "";
+        startGraphPhysics(drag.container, 0.35);
+      } else if (!drag.moved && document.body.contains(drag.container)) {
         selectGraphNode(drag.container, drag.key);
       }
       return;
@@ -504,10 +796,56 @@
     const st = graphViewStates.get(container);
     if (st) st.dragging = false;
     container.classList.remove("is-dragging");
-    if (!moved && ev.target && ev.target.closest("svg") && !ev.target.closest(".svg-node")) {
+    if (!moved && targetEl && targetEl.closest && targetEl.closest("svg") && !targetEl.closest(".svg-node")) {
       selectGraphNode(container, "");
     }
+  }
+
+  // Single global window mouse/touch listeners to prevent listener leaks on re-render
+  window.addEventListener("mousemove", (ev) => {
+    handlePointerMove(ev.clientX, ev.clientY);
   });
+  window.addEventListener("mouseup", (ev) => {
+    handlePointerUp(ev.target);
+  });
+  window.addEventListener(
+    "touchmove",
+    (ev) => {
+      if (!activeNodeDrag || !ev.touches || !ev.touches.length) return;
+      const t = ev.touches[0];
+      if (handlePointerMove(t.clientX, t.clientY)) ev.preventDefault();
+    },
+    { passive: false }
+  );
+  window.addEventListener("touchend", (ev) => {
+    if (!activeNodeDrag) return;
+    handlePointerUp(ev.target);
+  });
+  window.addEventListener("touchcancel", () => {
+    if (!activeNodeDrag) return;
+    handlePointerUp(null);
+  });
+
+  function startNodeDrag(container, nodeEl, clientX, clientY) {
+    const key = nodeEl.dataset.entityKey || "";
+    const model = container._kgGraph;
+    const node = model && key ? model.nodesMap.get(key) : null;
+    if (!node) return false;
+    const grabPt = clientToGraphPoint(container, clientX, clientY);
+    activeNodeDrag = {
+      container,
+      key,
+      nodeEl,
+      startClientX: clientX,
+      startClientY: clientY,
+      origNodeX: node.x,
+      origNodeY: node.y,
+      grabOffsetX: Number.isFinite(grabPt.x) ? grabPt.x - node.x : 0,
+      grabOffsetY: Number.isFinite(grabPt.y) ? grabPt.y - node.y : 0,
+      moved: false,
+    };
+    return true;
+  }
 
   function bindGraphPanZoom(container) {
     if (!container || container.dataset.panZoomBound === "1") return;
@@ -516,21 +854,7 @@
       if (ev.button !== 0) return;
       const nodeEl = ev.target.closest(".svg-node");
       if (nodeEl) {
-        const key = nodeEl.dataset.entityKey || "";
-        const model = container._kgGraph;
-        const node = model && key ? model.nodesMap.get(key) : null;
-        if (!node) return;
-        ev.preventDefault();
-        activeNodeDrag = {
-          container,
-          key,
-          nodeEl,
-          startClientX: ev.clientX,
-          startClientY: ev.clientY,
-          origX: node.x,
-          origY: node.y,
-          moved: false,
-        };
+        if (startNodeDrag(container, nodeEl, ev.clientX, ev.clientY)) ev.preventDefault();
         return;
       }
       if (ev.target.closest(".graph-search-bar") || ev.target.closest(".graph-selection-bar")) return;
@@ -544,6 +868,17 @@
       activeDragContainer = container;
       container.classList.add("is-dragging");
     });
+    container.addEventListener(
+      "touchstart",
+      (ev) => {
+        if (!ev.touches || ev.touches.length !== 1) return;
+        const nodeEl = ev.target.closest(".svg-node");
+        if (!nodeEl) return;
+        const t = ev.touches[0];
+        if (startNodeDrag(container, nodeEl, t.clientX, t.clientY)) ev.preventDefault();
+      },
+      { passive: false }
+    );
     container.addEventListener("dblclick", (ev) => {
       const nodeEl = ev.target.closest(".svg-node");
       if (!nodeEl) return;
@@ -610,6 +945,8 @@
     const arrowId = `kg-arrow-${viewId}`;
     const vpId = `kg-viewport-${viewId}`;
     if (!relationships || !relationships.length) {
+      stopGraphPhysics(container);
+      container._kgGraph = null;
       container.innerHTML = '<p class="panel-hint" style="padding:20px;text-align:center">Chưa có cạnh quan hệ đồ thị trực tiếp để vẽ sơ đồ.</p>';
       if (legendEl) legendEl.innerHTML = "";
       return { renderedNodes: 0, renderedEdges: 0 };
@@ -679,8 +1016,9 @@
         </svg>
         ${hint ? `<p class="graph-meta-bar">${escapeHtml(hint)}</p>` : ""}
       `;
+      stopGraphPhysics(container);
       container.innerHTML = inner;
-      container._kgGraph = graphModel;
+      container._kgGraph = initGraphPhysicsModel(container, graphModel);
       bindGraphPanZoom(container);
       resetGraphTransform(container);
       syncLabelToggleBtn(container);
@@ -1152,7 +1490,7 @@
       } else if (action === "labels") {
         toggleGraphLabels(qaGraphCanvas, btn);
       } else {
-        resetGraphTransform(qaGraphCanvas);
+        resetGraphPositionsAndView(qaGraphCanvas);
       }
     });
   });
@@ -1621,7 +1959,7 @@
           } else if (action === "labels") {
             toggleGraphLabels(exploreCanvas, btn);
           } else {
-            resetGraphTransform(exploreCanvas);
+            resetGraphPositionsAndView(exploreCanvas);
           }
         });
       });

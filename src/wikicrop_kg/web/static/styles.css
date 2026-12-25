@@ -870,10 +870,21 @@ body {
 
 .svg-node {
   cursor: grab;
+  touch-action: none;
 }
 
 .svg-node.is-dragging-node {
   cursor: grabbing;
+}
+
+.svg-node.is-pinned rect {
+  stroke-dasharray: none;
+  filter: drop-shadow(0 2px 5px rgba(15, 107, 88, 0.28));
+}
+
+body.is-dragging-node {
+  cursor: grabbing !important;
+  user-select: none;
 }
 
 .svg-node:hover rect {
