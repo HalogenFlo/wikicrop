@@ -2125,6 +2125,27 @@ def _build_variety_recommendation_answer(
     by_var: dict[str, dict[str, Any]] = {}
     crop_disp = ""
     qn_rec = norm_vi_key(query or "")
+    from wikicrop_kg.graph.graphrag_index import (
+        evaluate_fact_constraints_strict,
+        parse_numeric_constraints,
+    )
+
+    num_constraints = parse_numeric_constraints(query or "")
+    has_num_constraint = bool(num_constraints)
+    constrained_metrics = {str(c.get("metric_hint") or "") for c in num_constraints if c.get("metric_hint")}
+    if has_num_constraint and not constrained_metrics:
+        for c in num_constraints:
+            u_c = str(c.get("unit") or "")
+            if u_c in {"tấn/ha", "tạ/ha", "kg/ha"}:
+                constrained_metrics.add("nang_suat")
+            elif u_c in {"ngày", "tháng"}:
+                constrained_metrics.add("thoi_gian_sinh_truong")
+            elif u_c == "ph":
+                constrained_metrics.add("ph")
+            elif u_c == "brix":
+                constrained_metrics.add("brix")
+    fallback_numeric_best: tuple[float, str, str, str] | None = None
+    num_any_passed = False
     raw_pest_focus = pest_focus if pest_focus is not None else _extract_pest_focus(query, [])
     norm_pest_cands: list[str] = []
     for pf in raw_pest_focus:
@@ -2191,8 +2212,17 @@ def _build_variety_recommendation_answer(
         vn_val = norm_vi_key(val)
         combo_tn_val = f"{tn} {vn_val}"
         if tf == "nang_suat":
-            entry["matched_families"].add("nang_suat")
             ysc = _numeric_yield_score(f)
+            if has_num_constraint and "nang_suat" in constrained_metrics:
+                ns_verdict = evaluate_fact_constraints_strict(f, [c for c in num_constraints if str(c.get("metric_hint") or "") in {"", "nang_suat"}])
+                if ns_verdict in {"mismatch", "uncomparable"}:
+                    if ysc > 0 and (fallback_numeric_best is None or ysc > fallback_numeric_best[0]):
+                        fallback_numeric_best = (ysc, subj, trait or "Năng suất", val)
+                    continue
+                if ns_verdict in {"contained", "overlap"}:
+                    num_any_passed = True
+                    entry["num_strict_rank"] = max(int(entry.get("num_strict_rank", 0)), 2 if ns_verdict == "contained" else 1)
+            entry["matched_families"].add("nang_suat")
             entry["yield_score"] = max(entry["yield_score"], ysc)
             if not any(norm_vi_key(val) == norm_vi_key(x) for x in entry["yield_vals"]):
                 entry["yield_vals"].append(val)
@@ -2205,7 +2235,19 @@ def _build_variety_recommendation_answer(
                 prio = 0 if any(w in tn for w in ("chất lượng cơm", "chất lượng xôi", "chất lượng quả", "chất lượng gạo", "chất lượng")) else 1
                 entry["eating_vals"].append((prio, trait, val))
         elif tf == "thoi_gian_sinh_truong":
-            if wants_short_duration:
+            if has_num_constraint and "thoi_gian_sinh_truong" in constrained_metrics:
+                dur_verdict = evaluate_fact_constraints_strict(f, [c for c in num_constraints if str(c.get("metric_hint") or "") in {"", "thoi_gian_sinh_truong"}])
+                if dur_verdict in {"mismatch", "uncomparable"}:
+                    d_nums = [float(x) for x in re.findall(r"\b(\d{2,3})\b", vn_val) if 40 <= int(x) <= 250]
+                    if d_nums:
+                        d_min = min(d_nums)
+                        if fallback_numeric_best is None or d_min < fallback_numeric_best[0]:
+                            fallback_numeric_best = (d_min, subj, trait or "Thời gian sinh trưởng", val)
+                    continue
+                if dur_verdict in {"contained", "overlap"}:
+                    num_any_passed = True
+                    entry["num_strict_rank"] = max(int(entry.get("num_strict_rank", 0)), 2 if dur_verdict == "contained" else 1)
+            elif wants_short_duration:
                 nums_d = [int(x) for x in re.findall(r"\b(\d{2,3})\b", vn_val) if 40 <= int(x) <= 250]
                 is_long = "dài ngày" in vn_val or (bool(nums_d) and min(nums_d) > 130)
                 is_short = "ngắn" in vn_val or (bool(nums_d) and min(nums_d) <= 115)
@@ -2231,6 +2273,19 @@ def _build_variety_recommendation_answer(
             entry["matched_families"].add("khang_sau_benh")
             entry["resist_pests_hit"] |= p_hits
             entry["resist_vals"].append((len(p_hits), trait, val))
+
+    if has_num_constraint and constrained_metrics & {"nang_suat", "thoi_gian_sinh_truong"} and not num_any_passed:
+        crop_ref = crop_disp or next(iter(scope["crop_surfaces"]), "cây trồng")
+        if fallback_numeric_best is not None:
+            _sc_b, _vn_b, _lbl_b, _val_b = fallback_numeric_best
+            msg = (
+                f"Trong WikiCrop hiện không có giống {crop_ref} nào đạt ngưỡng định lượng bạn nêu. "
+                f"Giống có giá trị tiệm cận nhất ghi nhận trong kho là {_vn_b} ({_lbl_b}: {_val_b})."
+            )
+            return [msg], [{"subject": _vn_b, "label": f"{_lbl_b} (tham khảo)", "value": _val_b}]
+        return [
+            f"Trong WikiCrop hiện chưa ghi nhận giống {crop_ref} nào thỏa mãn ngưỡng định lượng trong câu hỏi."
+        ], []
 
     if not by_var:
         return [], []
@@ -2326,7 +2381,14 @@ def _build_variety_recommendation_answer(
             continue
         spec_hits = len(info["resist_pests_hit"]) + len(info["abiotic_kws_hit"])
         has_eating = 1 if ("pham_chat_cam_quan" not in wanted_set or info["eating_vals"]) else 0
-        ranked.append((hits, spec_hits, has_eating, float(info["yield_score"]), vname, info))
+        if (
+            has_num_constraint
+            and (constrained_metrics & {"nang_suat", "thoi_gian_sinh_truong"})
+            and not (set(constrained_metrics & {"nang_suat", "thoi_gian_sinh_truong"}) & info["matched_families"])
+        ):
+            continue
+        num_rk = int(info.get("num_strict_rank", 0))
+        ranked.append((hits, num_rk * 10 + spec_hits, has_eating, float(info["yield_score"]), vname, info))
 
     ranked.sort(key=lambda item: (-item[0], -item[1], -item[2], -item[3], item[4]))
     if not ranked:
@@ -3306,6 +3368,51 @@ def _build_direct_graph_answers(
             lead_sentences.append(f"Theo đồ thị tri thức, {subj_disp} có quan hệ {verb_vi}: {p_str}.")
             lead_specs.append({"subject": subj_disp, "label": col_lbl, "value": p_str})
 
+        # Direct Yes/No verification when user asks "A có trồng xen canh/luân canh/gốc ghép/chắn gió với B được không?"
+        is_yn_cross_q = bool(re.search(r"\bcó\b.+\b(?:không|chưa)\s*\??$", qn))
+        yn_partner_surfs = set(query_explicit_surfs)
+        if is_yn_cross_q:
+            for e_yn in entities:
+                if str(e_yn.get("label") or "") in {"NhomCay", "CayTrong", "GiongCay", "PhanNhomGiong"}:
+                    en_yn = norm_vi_key(str(e_yn.get("ten") or ""))
+                    if en_yn and len(en_yn) >= 2 and re.search(rf"(?<!\w){re.escape(en_yn)}(?!\w)", qn):
+                        yn_partner_surfs.add(en_yn)
+        if is_yn_cross_q and len(yn_partner_surfs) >= 2:
+            exp_list = sorted(yn_partner_surfs, key=lambda s: qn.find(s) if qn.find(s) >= 0 else 9999)
+            a_surf, b_surf = exp_list[0], exp_list[1]
+            matched_yn_edge: tuple[str, str, str] | None = None
+            for r_yn in relationships:
+                rt_yn = str(r_yn.get("rel_type") or "")
+                if rt_yn not in allowed_cross_rels:
+                    continue
+                sn_yn = str(r_yn.get("src_name") or "").strip()
+                dn_yn = str(r_yn.get("dst_name") or "").strip()
+                s_n = norm_vi_key(sn_yn)
+                d_n = norm_vi_key(dn_yn)
+                if (
+                    (a_surf in s_n and b_surf in d_n)
+                    or (b_surf in s_n and a_surf in d_n)
+                ):
+                    matched_yn_edge = (rt_yn, sn_yn, dn_yn)
+                    break
+            if matched_yn_edge is not None:
+                rt_yn, sn_yn, dn_yn = matched_yn_edge
+                verb_vi_yn, col_lbl_yn = rel_labels_group[rt_yn]
+                lead_sentences.insert(
+                    0,
+                    f"Có — theo đồ thị tri thức WikiCrop, {sn_yn} được ghi nhận {verb_vi_yn} {dn_yn}.",
+                )
+                lead_specs.insert(0, {"subject": sn_yn, "label": col_lbl_yn, "value": dn_yn})
+                cross_rel_only = True
+            elif allowed_cross_rels:
+                first_rt = next(iter(allowed_cross_rels))
+                verb_vi_yn, _ = rel_labels_group[first_rt]
+                lead_sentences.insert(
+                    0,
+                    f"Trong WikiCrop hiện chưa ghi nhận trực tiếp quan hệ {verb_vi_yn} giữa hai đối tượng bạn hỏi.",
+                )
+                cross_rel_only = True
+
         has_any_cross_lead = bool(incoming_rootstocks or outgoing_grafted or grouped_partners)
         cross_fact_kws = (
             ("gốc ghép", "ghép")
@@ -3416,25 +3523,90 @@ def _build_direct_graph_answers(
                 variety_profiles[subj].setdefault(trait, val)
 
         if resistant_names:
-            desc_items: list[str] = []
-            for vname in resistant_names:
-                prof = variety_profiles.get(vname, {})
-                highlights = [f"{k}: {v}" for k, v in prof.items() if k in {"Kháng sâu bệnh", "Năng suất", "Thời gian sinh trưởng"} or _matches_pest_focus(k, pest_focus)]
-                desc_items.append(f"{vname} ({'; '.join(highlights[:3])})" if highlights else vname)
-                for k, v in prof.items():
-                    lead_specs.append({"subject": vname, "label": k, "value": v})
-            pest_disp = ", ".join(sorted(pest_focus))
-            if len(desc_items) <= 15:
+            # Khử trùng lặp biến thể có/không tiền tố "bệnh "/"nấm " khi hiển thị tên sâu bệnh
+            clean_pests_disp: list[str] = []
+            for p_raw in sorted(pest_focus, key=lambda x: (-len(x), x)):
+                p_cl = re.sub(r"\s+(?:không|chưa|được|hay)$", "", p_raw.strip(), flags=re.IGNORECASE).strip()
+                if not p_cl:
+                    continue
+                p_bare = re.sub(r"^(?:bệnh|nấm)\s+", "", norm_vi_key(p_cl)).strip()
+                if any(re.sub(r"^(?:bệnh|nấm)\s+", "", norm_vi_key(ex)).strip() == p_bare for ex in clean_pests_disp):
+                    continue
+                clean_pests_disp.append(p_cl)
+            pest_disp = ", ".join(clean_pests_disp) or ", ".join(sorted(pest_focus))
+            is_single_var_yn = (
+                len(resistant_names) == 1
+                and bool(scope["variety_surfaces"])
+                and len(scope.get("variety_keys") or ()) <= 1
+                and not any(k in qn for k in ("những giống", "các giống", "giống nào", "liệt kê"))
+                and bool(re.search(r"\bcó\b.+\b(?:không|chưa)\s*\??$", qn))
+            )
+            if is_single_var_yn:
+                vname_yn = resistant_names[0]
+                prof_yn = variety_profiles.get(vname_yn, {})
+                hl_yn = [f"{k}: {v}" for k, v in prof_yn.items() if k in {"Kháng sâu bệnh", "Năng suất", "Thời gian sinh trưởng"} or _matches_pest_focus(k, pest_focus)]
+                detail_yn = f" ({'; '.join(hl_yn[:3])})" if hl_yn else ""
                 lead_sentences.append(
-                    f"Các giống ghi nhận khả năng kháng / chống chịu ({pest_disp}) gồm: {'; '.join(desc_items)}."
+                    f"Có — theo WikiCrop, {vname_yn} được ghi nhận có khả năng kháng / chống chịu {pest_disp}{detail_yn}."
                 )
+                for k, v in prof_yn.items():
+                    lead_specs.append({"subject": vname_yn, "label": k, "value": v})
             else:
-                for start_i in range(0, len(desc_items), 15):
-                    chunk = desc_items[start_i:start_i + 15]
-                    end_i = start_i + len(chunk)
+                desc_items: list[str] = []
+                for vname in resistant_names:
+                    prof = variety_profiles.get(vname, {})
+                    highlights = [f"{k}: {v}" for k, v in prof.items() if k in {"Kháng sâu bệnh", "Năng suất", "Thời gian sinh trưởng"} or _matches_pest_focus(k, pest_focus)]
+                    desc_items.append(f"{vname} ({'; '.join(highlights[:3])})" if highlights else vname)
+                    for k, v in prof.items():
+                        lead_specs.append({"subject": vname, "label": k, "value": v})
+                if len(desc_items) <= 15:
                     lead_sentences.append(
-                        f"Các giống ghi nhận khả năng kháng / chống chịu ({pest_disp}, {start_i + 1}–{end_i}/{len(desc_items)}): {'; '.join(chunk)}."
+                        f"Các giống ghi nhận khả năng kháng / chống chịu ({pest_disp}) gồm: {'; '.join(desc_items)}."
                     )
+                else:
+                    for start_i in range(0, len(desc_items), 15):
+                        chunk = desc_items[start_i:start_i + 15]
+                        end_i = start_i + len(chunk)
+                        lead_sentences.append(
+                            f"Các giống ghi nhận khả năng kháng / chống chịu ({pest_disp}, {start_i + 1}–{end_i}/{len(desc_items)}): {'; '.join(chunk)}."
+                        )
+        elif (
+            bool(scope["variety_surfaces"])
+            and len(scope.get("variety_keys") or ()) <= 1
+            and not any(k in qn for k in ("những giống", "các giống", "giống nào", "liệt kê"))
+            and bool(re.search(r"\bcó\b.+\b(?:không|chưa)\s*\??$", qn))
+            and not wants_pest_treatment
+        ):
+            v_only = next(iter(scope["variety_surfaces"]))
+            v_disp_yn = next(
+                (
+                    str(e.get("ten") or "")
+                    for e in entities
+                    if norm_vi_key(str(e.get("ten") or "")) == v_only
+                ),
+                v_only,
+            )
+            obs_p_hits = [
+                f for f in facts
+                if f.get("fact_type") == "QuanSatTinhTrang"
+                and not f.get("source_quarantined")
+                and _is_subject_in_scope(str(f.get("subject_name") or ""), scope, subj_key=str(f.get("subject_key") or ""), relationships=relationships)
+                and _matches_pest_focus(f"{f.get('trait_name', '')} {f.get('raw_value', '')}", pest_focus)
+            ]
+            clean_p_yn = ", ".join(
+                sorted({re.sub(r"\s+(?:không|chưa|được|hay)$", "", p.strip(), flags=re.IGNORECASE).strip() for p in pest_focus if p.strip()})
+            )
+            if obs_p_hits:
+                oh = obs_p_hits[0]
+                ov_txt = annotate_agronomic_scale(str(oh.get("trait_name") or ""), _format_obs_val(oh))
+                lead_sentences.append(
+                    f"Theo WikiCrop, đối với {clean_p_yn}, {v_disp_yn} ghi nhận: {oh.get('trait_name') or 'Phản ứng'}: {ov_txt}."
+                )
+                lead_specs.append({"subject": v_disp_yn, "label": str(oh.get("trait_name") or "Phản ứng sâu bệnh"), "value": ov_txt})
+            elif clean_p_yn:
+                lead_sentences.append(
+                    f"Trong WikiCrop hiện chưa ghi nhận khẳng định rõ {v_disp_yn} có kháng {clean_p_yn} hay không."
+                )
 
     # 6) Hồ sơ bệnh / sâu hại trọng tâm cho 1 giống hoặc cây cụ thể (vd "các loại bệnh của st25 cần lưu ý")
     # Vẫn trích xuất danh sách sâu bệnh hại cho câu kết hợp (vd "sâu bệnh hại nào và kỹ thuật chăm sóc"),
@@ -4128,6 +4300,32 @@ def _format_environment_overview(
     return summary_parts, specs
 
 
+def _format_nutrient_overview(
+    query: str,
+    nutrient_members: dict[str, Any],
+) -> tuple[list[str], list[dict[str, str]]] | None:
+    """Định dạng tổng hợp nghịch đảo cho dưỡng chất (`CUNG_CAP_DUONG_CHAT` & `ham_luong_dinh_duong`)."""
+    del query
+    nutrients = list(nutrient_members.get("nutrients") or [])
+    plants = list(nutrient_members.get("plants") or [])
+    if not plants:
+        return None
+    nut_disp = ", ".join(str(n.get("nutrient_name") or "").strip() for n in nutrients if n.get("nutrient_name")) or "dưỡng chất này"
+    names = [str(p.get("plant_name") or "").strip() for p in plants]
+    summary_parts = [
+        f"Trong WikiCrop, các cây trồng / giống ghi nhận chứa hoặc cung cấp {nut_disp} ({len(plants)} kết quả) gồm: {', '.join(names)}."
+    ]
+    specs = [
+        {
+            "subject": str(p.get("plant_name") or ""),
+            "label": str(p.get("nutrient_name") or nut_disp),
+            "value": str(p.get("value_text") or f"Cung cấp {p.get('nutrient_name') or nut_disp}"),
+        }
+        for p in plants
+    ]
+    return summary_parts, specs
+
+
 def _format_use_overview(
     query: str,
     use_members: dict[str, Any],
@@ -4335,6 +4533,7 @@ def format_web_answer(
     author_members: dict[str, Any] | None = None,
     env_members: dict[str, Any] | None = None,
     use_members: dict[str, Any] | None = None,
+    nutrient_members: dict[str, Any] | None = None,
     symptom_members: dict[str, Any] | None = None,
     concept_members: dict[str, Any] | None = None,
     crop_varieties_overview: dict[str, Any] | None = None,
@@ -4440,6 +4639,16 @@ def format_web_answer(
                 "summary_paragraphs": u_paras,
                 "key_specs": u_specs,
                 "answer_points": u_paras,
+            }
+
+    if nutrient_members:
+        nu_overview = _format_nutrient_overview(query, nutrient_members)
+        if nu_overview is not None:
+            n_paras, n_specs = nu_overview
+            return {
+                "summary_paragraphs": n_paras,
+                "key_specs": n_specs,
+                "answer_points": n_paras,
             }
 
     if concept_members:

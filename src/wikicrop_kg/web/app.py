@@ -30,6 +30,7 @@ from wikicrop_kg.graph.graphrag_index import (
     GENERIC_SINGLE_WORD_ALIAS_NOISE,
     fold_code_tokens_d_stroke,
     mask_vi_compound_homonyms,
+    parse_numeric_constraints,
 )
 from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG, _has_unmatched_cultivar_code
 from wikicrop_kg.graph.neo4j_loader import Neo4jV51Loader
@@ -67,6 +68,10 @@ from wikicrop_kg.web.answer_formatter import (
     format_web_answer,
     fuzzy_match_entity_in_query,
     split_answer_points,
+)
+from wikicrop_kg.web.concept_qa import (
+    classify_unanchored_agronomic_query,
+    execute_unanchored_agronomic_query,
 )
 from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer, format_fact_summary
 
@@ -1759,6 +1764,64 @@ def create_app(
                     "communities_used": [],
                 }
 
+        # V7.4: Cổng truy vấn nông học không neo thực thể đơn lẻ (khái niệm, quan hệ toàn kho,
+        # danh mục BVTV cấm toàn cục, lọc ngưỡng số học toàn kho, mùa vụ nghịch đảo).
+        # Chạy SAU OOD Gate 1 & Gate 2 để bảo toàn 100% rào cản ngoài miền.
+        _local_idx_live = getattr(eng, "local_index", None)
+        _ents_for_unanchored = list(mentioned_entities)
+        if not _ents_for_unanchored and _local_idx_live is not None:
+            _qn_u = norm_vi_key(effective_query or req.query)
+            _qm_u = mask_vi_compound_homonyms(_qn_u)
+            for _le in getattr(_local_idx_live, "entities", None) or ():
+                _l_lbl = str(_le.get("sub_label") or _le.get("label") or "")
+                if _l_lbl not in {"CayTrong", "GiongCay"}:
+                    continue
+                if _surface_match_in_query(effective_query or req.query, _qn_u, _qm_u, _le):
+                    _ents_for_unanchored.append(_le)
+                    if len(_ents_for_unanchored) >= 4:
+                        break
+        _unanchored_plan = classify_unanchored_agronomic_query(
+            effective_query or req.query,
+            mentioned_entities=_ents_for_unanchored,
+        )
+        if _unanchored_plan is not None and req.top_k == 0:
+            _unanchored_res = execute_unanchored_agronomic_query(
+                _unanchored_plan,
+                effective_query or req.query,
+                explorer=exp,
+                local_index=_local_idx_live,
+            )
+            if _unanchored_res is not None:
+                return {
+                    "query": req.query,
+                    "normalized_query": effective_query,
+                    "mode_used": _unanchored_res["mode_used"],
+                    "planned_mode": _unanchored_res["mode_used"],
+                    "scope_tier": "broad" if _unanchored_res["mode_used"] == "global" else "balanced",
+                    "status": _unanchored_res["status"],
+                    "use_local_ai": use_ai,
+                    "slm_used": planner_used_slm,
+                    "slm_accepted": False,
+                    "slm_fallback_reason": f"v74_{_unanchored_plan.get('kind', 'unanchored')}",
+                    "answer": _unanchored_res["answer"],
+                    "summary_paragraphs": _unanchored_res["summary_paragraphs"],
+                    "key_specs": _unanchored_res["key_specs"],
+                    "answer_points": _unanchored_res["answer_points"],
+                    "refused": False,
+                    "citations": _unanchored_res["citations"],
+                    "source_excerpts": _unanchored_res["source_excerpts"],
+                    "total_excerpts": len(_unanchored_res["source_excerpts"]),
+                    "effective_top_k": retrieval_top_k,
+                    "entities": _unanchored_res["entities"],
+                    "primary_entity_key": _unanchored_res["primary_entity_key"],
+                    "graph_mode": _unanchored_res["graph_mode"],
+                    "facts": _unanchored_res["facts"],
+                    "relationships": _unanchored_res["relationships"],
+                    "communities": [],
+                    "entities_used": [str(e.get("ten") or "") for e in _unanchored_res["entities"][:10] if e.get("ten")],
+                    "communities_used": [],
+                }
+
         try:
             pipe = _call_with_neo4j_retry(
                 lambda: run_planned_ask(
@@ -2470,7 +2533,30 @@ def create_app(
                 )
             )
         else:
-            graph_mode = "entity_focus" if primary_entity_key else "analytical_ranking"
+            # v7.4 hygiene: khi không có thực thể neo cụ thể (không phải global/inverse), loại bỏ
+            # các nút khớp bán phần không xuất hiện trong câu hỏi để tránh vẽ đồ thị lạc đề.
+            if ga_ctx is None:
+                _kept_unanchored: list[dict[str, Any]] = []
+                for _ue in entities:
+                    _u_lbl = str(_ue.get("label") or "")
+                    if (
+                        _u_lbl in {"CayTrong", "GiongCay", "PhanNhomGiong", "SauBenh", "HoatChatDuongChat", "SanPhamVatTu", "PhanLoaiSinhHoc", "NhomCay", "DiaDanh", "TacGiaDonVi"}
+                        and _surface_match_in_query(effective_query or req.query, qn, q_masked, _ue)
+                    ):
+                        _kept_unanchored.append(_ue)
+                entities = _kept_unanchored
+                _kept_ek = {str(e.get("entity_key") or "") for e in entities if e.get("entity_key")}
+                if _kept_ek:
+                    relationships = [
+                        r for r in relationships
+                        if str(r.get("src_key") or "") in _kept_ek or str(r.get("dst_key") or "") in _kept_ek
+                    ]
+                    graph_mode = "entity_focus" if primary_entity_key else ("analytical_ranking" if relationships else "empty")
+                else:
+                    relationships = []
+                    graph_mode = "empty"
+            else:
+                graph_mode = "entity_focus" if primary_entity_key else "analytical_ranking"
 
         raw_plant_keys = [
             str(e.get("entity_key") or "")
@@ -2523,6 +2609,86 @@ def create_app(
         has_active_mat = any(str(e.get("label") or "") == "HoatChatDuongChat" for e in focus_info["exact_mats"])
         if mat_keys and (not plant_keys or has_active_mat) and hasattr(exp, "get_material_usage"):
             material_rows = _call_with_neo4j_retry(lambda: exp.get_material_usage(mat_keys))
+
+        # v7.4: Inverse Nutrient lookup (CUNG_CAP_DUONG_CHAT + QuanSatTinhTrang ham_luong_dinh_duong)
+        nutrient_members: dict[str, Any] | None = None
+        _asks_nutrient_inv = any(
+            kw in qn
+            for kw in ("giàu ", "nhiều ", "hàm lượng", "dưỡng chất", "dinh dưỡng", "vitamin", "khoáng chất", "chứa ")
+        )
+        _nut_ents = [e for e in focus_info["exact_mats"] if str(e.get("label") or "") == "HoatChatDuongChat"]
+        if not _nut_ents and _asks_nutrient_inv and _local_idx_live is not None:
+            for _le_n in getattr(_local_idx_live, "entities", None) or ():
+                if str(_le_n.get("sub_label") or _le_n.get("label") or "") != "HoatChatDuongChat":
+                    continue
+                if _surface_match_in_query(effective_query or req.query, qn, q_masked, _le_n):
+                    _nut_ents.append({**_le_n, "label": "HoatChatDuongChat"})
+                    if len(_nut_ents) >= 3:
+                        break
+        if (
+            ga_ctx is None
+            and _nut_ents
+            and not plant_keys
+            and not focus_pest_keys
+            and (_asks_nutrient_inv or not material_rows)
+        ):
+            _nut_keys = [str(e.get("entity_key") or "") for e in _nut_ents if e.get("entity_key")]
+            _nut_names = [str(e.get("ten") or "").strip() for e in _nut_ents if str(e.get("ten") or "").strip()]
+            if getattr(exp, "driver", None) is not None and hasattr(exp, "get_nutrient_member_plants"):
+                nutrient_members = _call_with_neo4j_retry(
+                    lambda: exp.get_nutrient_member_plants(_nut_keys, nutrient_names=_nut_names, limit=80)
+                )
+            elif _local_idx_live is not None and (_nut_keys or _nut_names):
+                _nk_set = set(_nut_keys)
+                _nn_low = [norm_vi_key(nm) for nm in _nut_names if nm]
+                _np_list: list[dict[str, Any]] = []
+                _seen_np: set[str] = set()
+                for _lr in getattr(_local_idx_live, "relationships", None) or ():
+                    if str(_lr.get("rel_type") or "") != "CUNG_CAP_DUONG_CHAT":
+                        continue
+                    _dk_n = str(_lr.get("dst_key") or "")
+                    _dn_n = str(_lr.get("dst_name") or "")
+                    if _dk_n in _nk_set or any(nn in norm_vi_key(_dn_n) for nn in _nn_low):
+                        _sk_n = str(_lr.get("src_key") or "")
+                        _sn_n = str(_lr.get("src_name") or "")
+                        if _sk_n and _sn_n and _sk_n not in _seen_np and _sk_n.startswith(("caytrong:", "crop:", "giongcay:", "variety:", "phannhomgiong:")):
+                            _seen_np.add(_sk_n)
+                            _np_list.append({
+                                "plant_key": _sk_n,
+                                "plant_name": _sn_n,
+                                "plant_label": "CayTrong" if _sk_n.startswith(("caytrong:", "crop:")) else "GiongCay",
+                                "nutrient_key": _dk_n,
+                                "nutrient_name": _dn_n,
+                                "value_text": f"Cung cấp {_dn_n}",
+                            })
+                for _lf in getattr(_local_idx_live, "facts", None) or ():
+                    if _lf.get("fact_type") != "QuanSatTinhTrang" or _lf.get("source_quarantined"):
+                        continue
+                    if str(_lf.get("trait_family") or "") != "ham_luong_dinh_duong":
+                        continue
+                    _tn_n = norm_vi_key(str(_lf.get("trait_name") or ""))
+                    if any(nn in _tn_n for nn in _nn_low):
+                        _sk_n = str(_lf.get("subject_key") or "")
+                        _sn_n = str(_lf.get("subject_name") or "")
+                        if _sk_n and _sn_n and _sk_n not in _seen_np:
+                            _seen_np.add(_sk_n)
+                            _rv_n = str(_lf.get("raw_value") or "").strip()
+                            _ur_n = str(_lf.get("unit_raw") or "").strip()
+                            _vt_n = f"{_rv_n} {_ur_n}".strip() if (_ur_n and _ur_n.lower() not in _rv_n.lower()) else _rv_n
+                            _np_list.append({
+                                "plant_key": _sk_n,
+                                "plant_name": _sn_n,
+                                "plant_label": "CayTrong" if _sk_n.startswith(("caytrong:", "crop:")) else "GiongCay",
+                                "nutrient_key": _nut_keys[0] if _nut_keys else "",
+                                "nutrient_name": _nut_names[0] if _nut_names else str(_lf.get("trait_name") or ""),
+                                "value_text": _vt_n,
+                            })
+                if _np_list:
+                    _np_list.sort(key=lambda x: (0 if x["plant_label"] == "CayTrong" else 1, norm_vi_key(x["plant_name"])))
+                    nutrient_members = {
+                        "nutrients": [{"nutrient_key": k, "nutrient_name": n} for k, n in zip(_nut_keys, _nut_names, strict=False)],
+                        "plants": _np_list[:60],
+                    }
 
         taxon_focus_ents = (
             [
@@ -3202,11 +3368,39 @@ def create_app(
             if (crop_only_keys and not has_var_key)
             else []
         )
+        # v7.4: Luôn đưa trait_family có ràng buộc số học vào wanted_rec_traits (vd "năng suất trên 8 tấn/ha", "TGST dưới 95 ngày")
+        _q_num_constraints = parse_numeric_constraints(effective_query or req.query)
+        if crop_only_keys and not has_var_key and _q_num_constraints:
+            for _nc in _q_num_constraints:
+                _nh = str(_nc.get("metric_hint") or "")
+                _nu = str(_nc.get("unit") or "")
+                if (_nh == "nang_suat" or _nu in {"tấn/ha", "tạ/ha", "kg/ha"}) and "nang_suat" not in wanted_rec_traits:
+                    wanted_rec_traits.append("nang_suat")
+                elif (_nh == "thoi_gian_sinh_truong" or _nu in {"ngày", "tháng"}) and "thoi_gian_sinh_truong" not in wanted_rec_traits:
+                    wanted_rec_traits.append("thoi_gian_sinh_truong")
         variety_trait_facts: list[dict[str, Any]] = []
         if wanted_rec_traits and hasattr(exp, "get_crop_varieties_by_traits"):
             variety_trait_facts = _call_with_neo4j_retry(
                 lambda: exp.get_crop_varieties_by_traits(crop_only_keys, wanted_rec_traits, limit=2000)
             )
+        if not variety_trait_facts and wanted_rec_traits and _local_idx_live is not None and crop_only_keys:
+            _ck_set = set(crop_only_keys)
+            _w_set = set(wanted_rec_traits)
+            _pmap_l = getattr(_local_idx_live, "_parent_crops_by_variety", None) or {}
+            _child_vars: set[str] = set()
+            for _vk_l, _pcks_l in _pmap_l.items():
+                if any(_pc in _ck_set for _pc in _pcks_l):
+                    _child_vars.add(_vk_l)
+            for _lf_l in getattr(_local_idx_live, "facts", None) or ():
+                if _lf_l.get("fact_type") != "QuanSatTinhTrang" or _lf_l.get("source_quarantined") or _lf_l.get("ocr_temp_suspect"):
+                    continue
+                _sk_l = str(_lf_l.get("subject_key") or "")
+                if _sk_l not in _child_vars:
+                    continue
+                _tf_l = str(_lf_l.get("trait_family") or "")
+                if _tf_l in _w_set:
+                    _crop_nm_l = str((getattr(_local_idx_live, "_entity_by_key", {}).get(next(iter(_ck_set), "")) or {}).get("ten") or "")
+                    variety_trait_facts.append({**_lf_l, "crop_name": _crop_nm_l})
         _asks_specific_attr = _asks_specific_crop_attr(qn, q_intents_live | q_aspects_live)
         is_crop_variety_catalog_q = bool(
             ga_ctx is None
@@ -3426,6 +3620,7 @@ def create_app(
             author_members=author_members,
             env_members=env_members,
             use_members=use_members,
+            nutrient_members=nutrient_members,
             symptom_members=symptom_members,
             concept_members=concept_members,
             crop_varieties_overview=crop_varieties_overview,
@@ -4015,6 +4210,7 @@ def create_app(
             or bool(author_members)
             or bool(env_members)
             or bool(use_members)
+            or bool(nutrient_members)
             or bool(symptom_members)
             or bool(concept_members)
             or bool(crop_groups)
@@ -4380,6 +4576,7 @@ def create_app(
             or bool(author_members)
             or bool(env_members)
             or bool(use_members)
+            or bool(nutrient_members)
             or bool(symptom_members)
             or bool(concept_members)
             or bool(crop_groups)

@@ -1093,6 +1093,8 @@ class Neo4jExplorer:
                            coalesce(q.unit_raw, '') AS unit_raw,
                            q.gia_tri_min AS gia_tri_min,
                            q.gia_tri_max AS gia_tri_max,
+                           q.canonical_value_min AS canonical_value_min,
+                           q.canonical_value_max AS canonical_value_max,
                            coalesce(q.canonical_unit, '') AS canonical_unit,
                            coalesce(q.season, '') AS season,
                            [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
@@ -1158,6 +1160,8 @@ class Neo4jExplorer:
                 "unit_raw": str(r.get("unit_raw") or ""),
                 "gia_tri_min": r.get("gia_tri_min"),
                 "gia_tri_max": r.get("gia_tri_max"),
+                "canonical_value_min": r.get("canonical_value_min"),
+                "canonical_value_max": r.get("canonical_value_max"),
                 "canonical_unit": str(r.get("canonical_unit") or ""),
                 "season": str(r.get("season") or ""),
                 "evidence": evs,
@@ -3406,6 +3410,8 @@ class Neo4jExplorer:
                 "unit_raw": str(r.get("unit_raw") or ""),
                 "gia_tri_min": r.get("gia_tri_min"),
                 "gia_tri_max": r.get("gia_tri_max"),
+                "canonical_value_min": r.get("canonical_value_min"),
+                "canonical_value_max": r.get("canonical_value_max"),
                 "canonical_unit": str(r.get("canonical_unit") or ""),
                 "season": str(r.get("season") or ""),
                 "phase": str(r.get("phase") or ""),
@@ -3769,3 +3775,363 @@ class Neo4jExplorer:
             "varieties": varieties_out,
             "all_sample_names": all_sample_names,
         }
+
+    def get_edges_by_rel_types(
+        self,
+        rel_types: list[str],
+        *,
+        target_filter: str = "",
+        limit: int = 80,
+    ) -> list[dict[str, Any]]:
+        """Lấy trực tiếp các cạnh hợp lệ thuộc danh sách `rel_types` toàn kho (phục vụ truy vấn quan hệ không neo cây)."""
+        rtypes = [str(r).strip() for r in (rel_types or []) if str(r or "").strip() and str(r).isidentifier()]
+        if self.driver is None or not rtypes:
+            return []
+        rt_expr = "|".join(rtypes)
+        tf = str(target_filter or "").strip().lower()
+        cap = max(1, min(int(limit), 200))
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    f"""
+                    MATCH (s:ThucTheCayTrong|KhaiNiemMien)-[r:{rt_expr}]->(t:ThucTheCayTrong|KhaiNiemMien)
+                    WHERE {_REL_SAFE_FILTER}
+                      AND coalesce(s.ten, '') <> '' AND coalesce(t.ten, '') <> ''
+                      AND ($tf = '' OR toLower(coalesce(t.ten, '')) CONTAINS $tf OR toLower(coalesce(s.ten, '')) CONTAINS $tf)
+                    RETURN DISTINCT coalesce(s.variety_key, s.crop_key, s.concept_key, s.key, s.entity_key, '') AS src_key,
+                           coalesce(s.ten, '') AS src_name,
+                           labels(s) AS src_labels,
+                           type(r) AS rel_type,
+                           coalesce(t.variety_key, t.crop_key, t.concept_key, t.key, t.entity_key, '') AS dst_key,
+                           coalesce(t.ten, '') AS dst_name,
+                           labels(t) AS dst_labels,
+                           coalesce(r.unit_id, '') AS unit_id,
+                           coalesce(r.quote, '') AS quote
+                    LIMIT $cap
+                    """,
+                    tf=tf,
+                    cap=cap,
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+        return [
+            {
+                "src_key": str(r.get("src_key") or "").strip(),
+                "src_name": str(r.get("src_name") or "").strip(),
+                "src_labels": [lb for lb in (r.get("src_labels") or []) if lb not in {"ThucTheCayTrong", "KhaiNiemMien"}],
+                "rel_type": str(r.get("rel_type") or "").strip(),
+                "dst_key": str(r.get("dst_key") or "").strip(),
+                "dst_name": str(r.get("dst_name") or "").strip(),
+                "dst_labels": [lb for lb in (r.get("dst_labels") or []) if lb not in {"ThucTheCayTrong", "KhaiNiemMien"}],
+                "unit_id": str(r.get("unit_id") or "").strip(),
+                "quote": str(r.get("quote") or "").strip(),
+            }
+            for r in rows
+            if str(r.get("src_key") or "").strip() and str(r.get("dst_key") or "").strip()
+        ]
+
+    def get_trait_metric_examples(
+        self,
+        trait_keywords: list[str],
+        *,
+        trait_families: list[str] | None = None,
+        limit: int = 40,
+    ) -> list[dict[str, Any]]:
+        """Lấy các ví dụ `QuanSatTinhTrang` khớp từ khóa tên chỉ tiêu hoặc nhóm `trait_family`."""
+        if self.driver is None:
+            return []
+        kws = [str(k).strip().lower() for k in (trait_keywords or []) if str(k or "").strip()]
+        fams = [str(f).strip() for f in (trait_families or []) if str(f or "").strip()]
+        if not kws and not fams:
+            return []
+        cap = max(1, min(int(limit), 300))
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    f"""
+                    MATCH (s:ThucTheCayTrong)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
+                    WHERE coalesce(q.source_quarantined, false) = false
+                      AND coalesce(q.ocr_temp_suspect, false) = false
+                      AND (
+                        (size($kws) > 0 AND any(k IN $kws WHERE toLower(coalesce(t.ten, '')) CONTAINS k))
+                        OR (size($fams) > 0 AND coalesce(q.trait_family, '') IN $fams)
+                      )
+                    OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    WHERE {_DOC_SAFE_FILTER}
+                      AND {_UNIT_SAFE_FILTER}
+                    RETURN q.fact_id AS fact_id,
+                           'QuanSatTinhTrang' AS fact_type,
+                           coalesce(s.variety_key, s.crop_key, s.key, '') AS subject_key,
+                           CASE WHEN s:GiongCay THEN 'GiongCay' ELSE 'CayTrong' END AS subject_label,
+                           coalesce(s.ten, '') AS subject_name,
+                           coalesce(t.ten, '') AS trait_name,
+                           coalesce(q.trait_family, '') AS trait_family,
+                           coalesce(q.raw_value, '') AS raw_value,
+                           coalesce(q.unit_raw, '') AS unit_raw,
+                           q.gia_tri_min AS gia_tri_min,
+                           q.gia_tri_max AS gia_tri_max,
+                           q.canonical_value_min AS canonical_value_min,
+                           q.canonical_value_max AS canonical_value_max,
+                           coalesce(q.canonical_unit, '') AS canonical_unit,
+                           [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
+                    LIMIT $cap
+                    """,
+                    kws=kws[:8],
+                    fams=fams[:8],
+                    cap=cap,
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+        return [
+            {
+                **r,
+                "evidence": [ev for ev in (r.get("evidence") or []) if isinstance(ev, dict) and ev.get("unit_id")],
+            }
+            for r in rows
+            if r.get("fact_id") and str(r.get("raw_value") or "").strip()
+        ]
+
+    def get_practice_concept_evidence(
+        self,
+        keyword_phrases: list[str],
+        *,
+        phases: list[str] | None = None,
+        limit: int = 24,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Lấy dữ kiện `BuocCanhTac`/`HuongDanDacTri` và đoạn văn chứa cụm thuật ngữ kỹ thuật canh tác."""
+        if self.driver is None:
+            return {"facts": [], "units": []}
+        kws = [str(k).strip().lower() for k in (keyword_phrases or []) if str(k or "").strip()]
+        phs = [str(p).strip() for p in (phases or []) if str(p or "").strip()]
+        if not kws:
+            return {"facts": [], "units": []}
+        cap = max(1, min(int(limit), 40))
+        try:
+            with self.driver.session(database=self.database) as sess:
+                f_rows = sess.run(
+                    f"""
+                    MATCH (s:ThucTheCayTrong)-[:CO_BUOC_CANH_TAC|CO_HUONG_DAN_DAC_TRI]->(f:DuKienNongHoc)
+                    WHERE coalesce(f.source_quarantined, false) = false
+                      AND coalesce(f.ocr_temp_suspect, false) = false
+                      AND (
+                        any(k IN $kws WHERE toLower(coalesce(f.summary, '') + ' ' + coalesce(f.timing_text, '') + ' ' + coalesce(f.dosage_text, '')) CONTAINS k)
+                        OR (size($phs) > 0 AND coalesce(f.phase, '') IN $phs AND any(k IN $kws WHERE toLower(coalesce(f.summary, '')) CONTAINS k))
+                      )
+                    OPTIONAL MATCH (f)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    WHERE {_DOC_SAFE_FILTER}
+                      AND {_UNIT_SAFE_FILTER}
+                    RETURN f.fact_id AS fact_id,
+                           CASE WHEN f:HuongDanDacTri THEN 'HuongDanDacTri' ELSE 'BuocCanhTac' END AS fact_type,
+                           coalesce(s.ten, '') AS subject_name,
+                           coalesce(f.summary, '') AS summary,
+                           coalesce(f.timing_text, '') AS timing_text,
+                           [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
+                    LIMIT $cap
+                    """,
+                    kws=kws[:6],
+                    phs=phs[:4],
+                    cap=cap,
+                ).data()
+                u_rows = sess.run(
+                    f"""
+                    MATCH (doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
+                    WHERE {_DOC_SAFE_FILTER}
+                      AND {_UNIT_SAFE_FILTER}
+                      AND any(k IN $kws WHERE toLower(coalesce(u.clean_text, '')) CONTAINS k)
+                    RETURN u.unit_id AS unit_id,
+                           doc.page_id AS page_id,
+                           doc.title AS page_title,
+                           coalesce(u.heading_path, u.section_path, '') AS section_path,
+                           u.clean_text AS clean_text
+                    LIMIT 12
+                    """,
+                    kws=kws[:6],
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return {"facts": [], "units": []}
+        return {"facts": f_rows, "units": u_rows}
+
+    def get_all_banned_material_facts(self, *, limit: int = 25) -> list[dict[str, Any]]:
+        """Lấy toàn bộ dữ kiện `DuKienNongHoc` đã gắn cờ `banned_or_withdrawn_vn` trong Neo4j."""
+        if self.driver is None:
+            return []
+        cap = max(1, min(int(limit), 50))
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    f"""
+                    MATCH (f:DuKienNongHoc)
+                    WHERE f.regulatory_status = 'banned_or_withdrawn_vn'
+                      AND coalesce(f.source_quarantined, false) = false
+                    OPTIONAL MATCH (f)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    WHERE {_DOC_SAFE_FILTER}
+                      AND {_UNIT_SAFE_FILTER}
+                    OPTIONAL MATCH (subj_n:ThucTheCayTrong)-[:CO_QUAN_SAT|CO_BUOC_CANH_TAC|CO_HUONG_DAN_DAC_TRI]->(f)
+                    RETURN f.fact_id AS fact_id,
+                           coalesce(f.fact_type, [lbl IN labels(f) WHERE lbl <> 'DuKienNongHoc'][0], 'HuongDanDacTri') AS fact_type,
+                           coalesce(nullif(f.subject_name, ''), subj_n.ten, '') AS subject_name,
+                           coalesce(f.summary, '') AS summary,
+                           coalesce(f.regulatory_status, 'banned_or_withdrawn_vn') AS regulatory_status,
+                           coalesce(f.banned_materials, []) AS banned_materials,
+                           [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
+                    LIMIT $cap
+                    """,
+                    cap=cap,
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+        return [
+            {
+                **r,
+                "evidence": [e for e in (r.get("evidence") or []) if isinstance(e, dict) and e.get("unit_id")],
+            }
+            for r in rows
+        ]
+
+    def get_nutrient_member_plants(
+        self,
+        nutrient_keys: list[str],
+        *,
+        nutrient_names: list[str] | None = None,
+        crop_keys: list[str] | None = None,
+        limit: int = 80,
+    ) -> dict[str, Any] | None:
+        """Truy xuất nghịch đảo cây/giống cung cấp dưỡng chất qua `CUNG_CAP_DUONG_CHAT` và `QuanSatTinhTrang` dinh dưỡng."""
+        nkeys = [str(k).strip() for k in (nutrient_keys or []) if str(k or "").strip()]
+        nnames = [str(n).strip().lower() for n in (nutrient_names or []) if str(n or "").strip()]
+        ckeys = [str(k).strip() for k in (crop_keys or []) if str(k or "").strip()]
+        if self.driver is None or (not nkeys and not nnames):
+            return None
+        cap = max(1, min(int(limit), 150))
+        try:
+            with self.driver.session(database=self.database) as sess:
+                edge_rows = sess.run(
+                    f"""
+                    MATCH (p)-[r:CUNG_CAP_DUONG_CHAT]->(n:HoatChatDuongChat)
+                    WHERE (p:CayTrong OR p:GiongCay OR p:PhanNhomGiong)
+                      AND {_REL_SAFE_FILTER}
+                      AND (coalesce(n.concept_key, n.key, '') IN $nkeys OR any(nn IN $nnames WHERE toLower(coalesce(n.ten, '')) CONTAINS nn))
+                      AND (size($ckeys) = 0 OR coalesce(p.crop_key, p.key, '') IN $ckeys)
+                    RETURN DISTINCT coalesce(p.variety_key, p.crop_key, p.key, '') AS plant_key,
+                           coalesce(p.ten, '') AS plant_name,
+                           CASE WHEN p:GiongCay THEN 'GiongCay' WHEN p:CayTrong THEN 'CayTrong' ELSE 'PhanNhomGiong' END AS plant_label,
+                           coalesce(n.concept_key, n.key, '') AS nutrient_key,
+                           coalesce(n.ten, '') AS nutrient_name,
+                           '' AS value_text
+                    LIMIT $cap
+                    """,
+                    nkeys=nkeys[:6],
+                    nnames=nnames[:6],
+                    ckeys=ckeys[:6],
+                    cap=cap,
+                ).data()
+                obs_rows = sess.run(
+                    """
+                    MATCH (p)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
+                    WHERE (p:CayTrong OR p:GiongCay)
+                      AND coalesce(q.source_quarantined, false) = false
+                      AND coalesce(q.ocr_temp_suspect, false) = false
+                      AND coalesce(q.trait_family, '') = 'ham_luong_dinh_duong'
+                      AND size($nnames) > 0
+                      AND any(nn IN $nnames WHERE toLower(coalesce(t.ten, '')) CONTAINS nn)
+                      AND (size($ckeys) = 0 OR coalesce(p.crop_key, p.key, '') IN $ckeys)
+                    RETURN DISTINCT coalesce(p.variety_key, p.crop_key, p.key, '') AS plant_key,
+                           coalesce(p.ten, '') AS plant_name,
+                           CASE WHEN p:GiongCay THEN 'GiongCay' ELSE 'CayTrong' END AS plant_label,
+                           '' AS nutrient_key,
+                           coalesce(t.ten, '') AS nutrient_name,
+                           trim(coalesce(q.raw_value, '') + ' ' + coalesce(q.unit_raw, '')) AS value_text
+                    LIMIT $cap
+                    """,
+                    nnames=nnames[:6],
+                    ckeys=ckeys[:6],
+                    cap=cap,
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return None
+        plants: list[dict[str, Any]] = []
+        seen_pk: set[str] = set()
+        nutrients_map: dict[str, dict[str, str]] = {}
+        for r in [*edge_rows, *obs_rows]:
+            pk = str(r.get("plant_key") or "").strip()
+            pn = str(r.get("plant_name") or "").strip()
+            nk = str(r.get("nutrient_key") or "").strip()
+            nn = str(r.get("nutrient_name") or "").strip()
+            if nk and nn and nk not in nutrients_map:
+                nutrients_map[nk] = {"nutrient_key": nk, "nutrient_name": nn}
+            if not pk or not pn or pk in seen_pk:
+                continue
+            seen_pk.add(pk)
+            plants.append({
+                "plant_key": pk,
+                "plant_name": pn,
+                "plant_label": str(r.get("plant_label") or "CayTrong"),
+                "nutrient_key": nk,
+                "nutrient_name": nn,
+                "value_text": str(r.get("value_text") or "").strip(),
+            })
+        if not plants:
+            return None
+        plants.sort(key=lambda x: (0 if x["plant_label"] == "CayTrong" else 1, norm_vi_key(x["plant_name"])))
+        if not nutrients_map and nnames:
+            nutrients_map["q"] = {"nutrient_key": nkeys[0] if nkeys else "", "nutrient_name": (nutrient_names or [""])[0]}
+        return {"nutrients": list(nutrients_map.values()), "plants": plants}
+
+    def get_season_member_plants(
+        self,
+        season_terms: list[str],
+        *,
+        crop_keys: list[str] | None = None,
+        limit: int = 80,
+    ) -> dict[str, Any] | None:
+        """Truy xuất nghịch đảo cây/giống gieo trồng hoặc có thông số theo mùa vụ."""
+        terms = [str(t).strip().lower() for t in (season_terms or []) if str(t or "").strip()]
+        ckeys = [str(k).strip() for k in (crop_keys or []) if str(k or "").strip()]
+        if self.driver is None or not terms:
+            return None
+        cap = max(1, min(int(limit), 150))
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    f"""
+                    MATCH (p)-[:CO_QUAN_SAT|CO_BUOC_CANH_TAC]->(f:DuKienNongHoc)
+                    WHERE (p:CayTrong OR p:GiongCay)
+                      AND coalesce(f.source_quarantined, false) = false
+                      AND coalesce(f.ocr_temp_suspect, false) = false
+                      AND (size($ckeys) = 0 OR coalesce(p.crop_key, p.key, '') IN $ckeys)
+                      AND any(t IN $terms WHERE toLower(coalesce(f.season, '') + ' ' + coalesce(f.summary, '')) CONTAINS t)
+                    OPTIONAL MATCH (f)-[:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    WHERE {_DOC_SAFE_FILTER}
+                      AND {_UNIT_SAFE_FILTER}
+                    RETURN DISTINCT coalesce(p.variety_key, p.crop_key, p.key, '') AS plant_key,
+                           coalesce(p.ten, '') AS plant_name,
+                           CASE WHEN p:GiongCay THEN 'GiongCay' ELSE 'CayTrong' END AS plant_label,
+                           coalesce(f.summary, '') AS detail,
+                           head([uid IN collect(DISTINCT u.unit_id) WHERE uid IS NOT NULL]) AS unit_id
+                    LIMIT $cap
+                    """,
+                    terms=terms[:6],
+                    ckeys=ckeys[:6],
+                    cap=cap,
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return None
+        plants: list[dict[str, Any]] = []
+        seen_pk: set[str] = set()
+        for r in rows:
+            pk = str(r.get("plant_key") or "").strip()
+            pn = str(r.get("plant_name") or "").strip()
+            if not pk or not pn or pk in seen_pk:
+                continue
+            seen_pk.add(pk)
+            plants.append({
+                "plant_key": pk,
+                "plant_name": pn,
+                "plant_label": str(r.get("plant_label") or "CayTrong"),
+                "detail": str(r.get("detail") or "").strip()[:220],
+                "unit_id": str(r.get("unit_id") or "").strip(),
+            })
+        if not plants:
+            return None
+        plants.sort(key=lambda x: (0 if x["plant_label"] == "CayTrong" else 1, norm_vi_key(x["plant_name"])))
+        return {"plants": plants}

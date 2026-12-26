@@ -81,12 +81,17 @@ _UNIT_SCALE: dict[str, tuple[str, float]] = {
     "mg/kg": ("ppm", 1.0),
     "mg/l": ("ppm", 1.0),
     "ph": ("ph", 1.0),
+    "brix": ("brix", 1.0),
+    "°brix": ("brix", 1.0),
+    "độ brix": ("brix", 1.0),
+    "do brix": ("brix", 1.0),
+    "‰": ("permille", 1.0),
 }
 
 _UNIT_PAT = (
     r"tấn/ha/năm|kg/ha/năm|tấn/ha|tạ/ha|kg/ha|cây/m\^?2|cây/m²|cây/ha|mm/năm|kg/quả|g/quả|"
-    r"g/m[2²]|mg/100g|mg/kg|mg/l|mg%|°\s*c|độ\s*c|"
-    r"tấn|tạ|yến|kg|mg|mm|cm|dm|km|m[2²]|ha|ngày|tuần|tháng|năm|giờ|phút|ppm|%|g|m"
+    r"g/m[2²]|mg/100g|mg/kg|mg/l|mg%|°\s*brix|độ\s*brix|brix|°\s*c|độ\s*c|"
+    r"tấn|tạ|yến|kg|mg|mm|cm|dm|km|m[2²]|ha|ngày|tuần|tháng|năm|giờ|phút|ppm|‰|%|g|m"
 )
 _NUM_PAT = r"(-?\d+(?:[.,]\d+)?)"
 _RANGE_RE = re.compile(
@@ -112,7 +117,11 @@ _LT_RE = re.compile(
 
 
 def _norm_unit_str(unit: str) -> str:
-    return re.sub(r"\s+", " ", (unit or "").strip().lower()).replace("° c", "°c")
+    return (
+        re.sub(r"\s+", " ", (unit or "").strip().lower())
+        .replace("° c", "°c")
+        .replace("° brix", "°brix")
+    )
 
 
 def _canonicalize_unit_value(value: float, unit: str) -> tuple[str, float] | None:
@@ -125,8 +134,31 @@ def _canonicalize_unit_value(value: float, unit: str) -> tuple[str, float] | Non
     return entry[0], value * entry[1]
 
 
+def _infer_metric_hint(raw: str, match_start: int, unit: str) -> str:
+    """Suy ra ngữ cảnh chỉ tiêu gần biểu thức số để tránh so nhầm đơn vị trùng (% độ ẩm vs % Brix, ngày bảo quản vs TGST)."""
+    u = _norm_unit_str(unit)
+    prefix = norm_vi_key(raw[max(0, match_start - 36) : match_start])
+    if u == "ph" or re.search(r"\b(?:độ\s+)?ph\b", prefix):
+        return "ph"
+    if u == "brix" or "brix" in prefix or "độ ngọt" in prefix or "chất khô hòa tan" in prefix:
+        return "brix"
+    if u == "permille" or "độ mặn" in prefix or "mặn" in prefix:
+        return "salinity"
+    if any(k in prefix for k in ("năng suất", "sản lượng")):
+        return "nang_suat"
+    if any(k in prefix for k in ("thời gian sinh trưởng", "tgst", "sinh trưởng", "ngắn ngày", "dài ngày")):
+        return "thoi_gian_sinh_truong"
+    if any(k in prefix for k in ("chiều cao", "cao cây")):
+        return "chieu_cao_cay"
+    if any(k in prefix for k in ("nhiệt độ",)):
+        return "nhiet_do"
+    if any(k in prefix for k in ("lượng mưa",)):
+        return "do_am_luong_mua"
+    return ""
+
+
 def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
-    """Phân tích điều kiện so sánh số học (> X, < X, >= X, <= X, từ X đến Y) kèm đơn vị quy đổi."""
+    """Phân tích điều kiện so sánh số học (> X, < X, >= X, <= X, từ X đến Y) kèm đơn vị quy đổi và ngữ cảnh chỉ tiêu."""
     raw = query or ""
     constraints: list[dict[str, Any]] = []
     used_spans: list[tuple[int, int]] = []
@@ -138,9 +170,11 @@ def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
         u = _norm_unit_str(unit_candidate or "")
         if u:
             return u
-        prefix = raw[max(0, match_start - 12) : match_start].lower()
+        prefix = norm_vi_key(raw[max(0, match_start - 28) : match_start])
         if re.search(r"\bph\b", prefix):
             return "ph"
+        if re.search(r"\bbrix\b", prefix):
+            return "brix"
         return ""
 
     for m in _RANGE_RE.finditer(raw):
@@ -152,7 +186,8 @@ def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
         if lo > hi:
             lo, hi = hi, lo
         unit = _infer_unit(m.group(4) or m.group(2), m.start())
-        constraints.append({"op": "between", "min_val": lo, "max_val": hi, "unit": unit})
+        hint = _infer_metric_hint(raw, m.start(), unit)
+        constraints.append({"op": "between", "min_val": lo, "max_val": hi, "unit": unit, "metric_hint": hint})
 
     for m in _GE_RE.finditer(raw):
         if _overlaps(m.span()):
@@ -161,7 +196,9 @@ def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
         val_str = m.group(1) or m.group(3)
         unit_str = m.group(2) or m.group(4)
         val = float(val_str.replace(",", "."))
-        constraints.append({"op": ">=", "min_val": val, "max_val": val, "unit": _infer_unit(unit_str, m.start())})
+        unit = _infer_unit(unit_str, m.start())
+        hint = _infer_metric_hint(raw, m.start(), unit)
+        constraints.append({"op": ">=", "min_val": val, "max_val": val, "unit": unit, "metric_hint": hint})
 
     for m in _LE_RE.finditer(raw):
         if _overlaps(m.span()):
@@ -170,31 +207,68 @@ def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
         val_str = m.group(1) or m.group(3)
         unit_str = m.group(2) or m.group(4)
         val = float(val_str.replace(",", "."))
-        constraints.append({"op": "<=", "min_val": val, "max_val": val, "unit": _infer_unit(unit_str, m.start())})
+        unit = _infer_unit(unit_str, m.start())
+        hint = _infer_metric_hint(raw, m.start(), unit)
+        constraints.append({"op": "<=", "min_val": val, "max_val": val, "unit": unit, "metric_hint": hint})
 
     for m in _GT_RE.finditer(raw):
         if _overlaps(m.span()):
             continue
         used_spans.append(m.span())
         val = float(m.group(1).replace(",", "."))
-        constraints.append({"op": ">", "min_val": val, "max_val": val, "unit": _infer_unit(m.group(2), m.start())})
+        unit = _infer_unit(m.group(2), m.start())
+        hint = _infer_metric_hint(raw, m.start(), unit)
+        constraints.append({"op": ">", "min_val": val, "max_val": val, "unit": unit, "metric_hint": hint})
 
     for m in _LT_RE.finditer(raw):
         if _overlaps(m.span()):
             continue
         used_spans.append(m.span())
         val = float(m.group(1).replace(",", "."))
-        constraints.append({"op": "<", "min_val": val, "max_val": val, "unit": _infer_unit(m.group(2), m.start())})
+        unit = _infer_unit(m.group(2), m.start())
+        hint = _infer_metric_hint(raw, m.start(), unit)
+        constraints.append({"op": "<", "min_val": val, "max_val": val, "unit": unit, "metric_hint": hint})
 
     return constraints
 
 
-def _evaluate_fact_constraints(fact: dict[str, Any], constraints: list[dict[str, Any]]) -> str:
-    """Kiểm tra 1 QuanSatTinhTrang trước các điều kiện số học: match | mismatch | other_dim | uncomparable."""
+def _fact_matches_metric_hint(fact: dict[str, Any], hint: str) -> bool:
+    """Kiểm tra QuanSatTinhTrang có cùng loại chỉ tiêu với metric_hint của constraint hay không."""
+    if not hint:
+        return True
+    tn = norm_vi_key(str(fact.get("trait_name") or ""))
+    tf = str(fact.get("trait_family") or "").strip().lower()
+    if hint == "ph":
+        return bool(re.search(r"\bph\b", tn)) or "ph " in tn or tn.endswith(" ph")
+    if hint == "brix":
+        return any(k in tn for k in ("brix", "độ ngọt", "chất khô hòa tan", "chất rắn hòa tan"))
+    if hint == "salinity":
+        return any(k in tn for k in ("độ mặn", "chịu mặn", "mặn"))
+    if hint == "nang_suat":
+        return tf == "nang_suat" or any(k in tn for k in ("năng suất", "sản lượng"))
+    if hint == "thoi_gian_sinh_truong":
+        return tf == "thoi_gian_sinh_truong" or any(k in tn for k in ("thời gian sinh trưởng", "tgst", "thu hoạch", "chín", "sinh trưởng"))
+    if hint == "chieu_cao_cay":
+        return tf == "chieu_cao_cay" or "chiều cao" in tn
+    if hint == "nhiet_do":
+        return tf == "nhiet_do" or "nhiệt độ" in tn
+    if hint == "do_am_luong_mua":
+        return tf == "do_am_luong_mua" or "lượng mưa" in tn or "độ ẩm" in tn
+    return True
+
+
+def evaluate_fact_constraints_strict(fact: dict[str, Any], constraints: list[dict[str, Any]]) -> str:
+    """Đánh giá chặt 1 QuanSatTinhTrang: 'contained' | 'overlap' | 'mismatch' | 'other_dim' | 'uncomparable'."""
     if not constraints or fact.get("fact_type") != "QuanSatTinhTrang":
         return "uncomparable"
-    raw_min = fact.get("gia_tri_min")
-    raw_max = fact.get("gia_tri_max")
+    if fact.get("canonical_value_min") is not None or fact.get("canonical_value_max") is not None:
+        raw_min = fact.get("canonical_value_min")
+        raw_max = fact.get("canonical_value_max")
+        f_unit = _norm_unit_str(str(fact.get("canonical_unit") or fact.get("unit_raw") or ""))
+    else:
+        raw_min = fact.get("gia_tri_min")
+        raw_max = fact.get("gia_tri_max")
+        f_unit = _norm_unit_str(str(fact.get("unit_raw") or fact.get("canonical_unit") or ""))
     if raw_min is None and raw_max is None:
         return "uncomparable"
     try:
@@ -205,13 +279,26 @@ def _evaluate_fact_constraints(fact: dict[str, Any], constraints: list[dict[str,
     if f_min > f_max:
         f_min, f_max = f_max, f_min
 
-    f_unit = _norm_unit_str(str(fact.get("canonical_unit") or fact.get("unit_raw") or ""))
+    tn_low = norm_vi_key(str(fact.get("trait_name") or ""))
+    if not f_unit and re.search(r"\bph\b", tn_low):
+        f_unit = "ph"
     has_other_dim = False
     for c in constraints:
-        q_unit = c.get("unit", "")
+        hint = str(c.get("metric_hint") or "")
+        if hint and not _fact_matches_metric_hint(fact, hint):
+            has_other_dim = True
+            continue
+        q_unit = str(c.get("unit") or "")
         q_lo_raw = float(c["min_val"])
         q_hi_raw = float(c["max_val"])
-        if q_unit:
+        if q_unit == "brix" and f_unit in {"%", "brix", "°brix", ""}:
+            if hint == "brix" or "brix" in tn_low or "độ ngọt" in tn_low:
+                q_lo, q_hi = q_lo_raw, q_hi_raw
+                v_lo, v_hi = f_min, f_max
+            else:
+                has_other_dim = True
+                continue
+        elif q_unit:
             if not f_unit:
                 has_other_dim = True
                 continue
@@ -237,17 +324,44 @@ def _evaluate_fact_constraints(fact: dict[str, Any], constraints: list[dict[str,
 
         op = c["op"]
         if op == ">":
-            ok = v_hi > q_lo
-        elif op == ">=":
-            ok = v_hi >= q_lo
-        elif op == "<":
-            ok = v_lo < q_hi
-        elif op == "<=":
-            ok = v_lo <= q_hi
-        else:
-            ok = v_hi >= q_lo and v_lo <= q_hi
-        return "match" if ok else "mismatch"
+            if v_lo > q_lo:
+                return "contained"
+            if v_hi > q_lo:
+                return "overlap"
+            return "mismatch"
+        if op == ">=":
+            if v_lo >= q_lo:
+                return "contained"
+            if v_hi >= q_lo:
+                return "overlap"
+            return "mismatch"
+        if op == "<":
+            if v_hi < q_hi:
+                return "contained"
+            if v_lo < q_hi:
+                return "overlap"
+            return "mismatch"
+        if op == "<=":
+            if v_hi <= q_hi:
+                return "contained"
+            if v_lo <= q_hi:
+                return "overlap"
+            return "mismatch"
+        # between [q_lo, q_hi]
+        if v_lo >= q_lo and v_hi <= q_hi:
+            return "contained"
+        if v_hi >= q_lo and v_lo <= q_hi:
+            return "overlap"
+        return "mismatch"
     return "other_dim" if has_other_dim else "uncomparable"
+
+
+def _evaluate_fact_constraints(fact: dict[str, Any], constraints: list[dict[str, Any]]) -> str:
+    """Kiểm tra 1 QuanSatTinhTrang trước các điều kiện số học: match | mismatch | other_dim | uncomparable."""
+    res = evaluate_fact_constraints_strict(fact, constraints)
+    if res in {"contained", "overlap"}:
+        return "match"
+    return res
 
 
 _TAX_COMPOUND_MASK_RE = re.compile(
@@ -694,6 +808,10 @@ _VI_COMPOUND_MASK_RE = re.compile(
     r"|thành\s+phần"
     r"|mối\s+(?:liên\s+hệ|quan\s+hệ|tương\s+quan|liên\s+kết)"
     r"|(?:trên\s+|nền\s+|chân\s+)đất\s+(?:trồng\s+)?lúa|đất\s+lúa"
+    r"|(?:xen|luân|độc|đa|thâm|quảng|chuyên)\s+canh|canh\s+tác"
+    r"|(?:quản\s+lý|dịch\s+hại|cây\s+trồng|biện\s+pháp)\s+tổng\s+hợp"
+    r"|thường\s+(?:xuyên|gặp|thấy|dùng)|(?:thông|bình)\s+thường"
+    r"|gieo\s+(?:trồng|sạ|hạt|cấy|ươm)"
     r")\b"
 )
 
@@ -1328,16 +1446,66 @@ class LocalGraphRAGIndex:
                 if ev.get("unit_id"):
                     self.facts_by_unit.setdefault(ev["unit_id"], []).append(f)
 
+        self._entity_by_key: dict[str, dict[str, Any]] = {
+            str(e.get("entity_key") or ""): e for e in self.entities if e.get("entity_key")
+        }
+
+        # Hydrate page_title cho text_units khi tệp index chưa kèm sẵn (vd graphrag_index_v60)
+        page_titles_by_id: dict[int, str] = {}
+        stage1_pages_candidates = (
+            index_dir.parent / "stage1_v60" / "pages.jsonl",
+            index_dir.parent / "stage1" / "pages.jsonl",
+        )
+        for sp_path in stage1_pages_candidates:
+            if sp_path.is_file():
+                try:
+                    for row in _read_jsonl(sp_path):
+                        pid_r = row.get("page_id")
+                        ttl_r = str(row.get("title") or "").strip()
+                        if pid_r is not None and ttl_r:
+                            page_titles_by_id[int(pid_r)] = ttl_r
+                except (OSError, ValueError, TypeError):
+                    pass
+                if page_titles_by_id:
+                    break
+        if not page_titles_by_id:
+            for e in self.entities:
+                pid_e = e.get("dedicated_page_id")
+                ten_e = str(e.get("ten") or "").strip()
+                if pid_e is not None and ten_e:
+                    page_titles_by_id.setdefault(int(pid_e), ten_e)
+        if page_titles_by_id:
+            for u in self.text_units:
+                if not str(u.get("page_title") or "").strip() and u.get("page_id") is not None:
+                    try:
+                        resolved_title = page_titles_by_id.get(int(u["page_id"]), "")
+                        if resolved_title:
+                            u["page_title"] = resolved_title
+                    except (TypeError, ValueError):
+                        pass
+
         self.rels_by_key: dict[str, list[dict[str, Any]]] = {}
         self._origin_by_subject: dict[str, list[dict[str, Any]]] = {}
         self._origin_links_by_loc: dict[str, list[dict[str, Any]]] = {}
         self._pests_by_subject: dict[str, set[str]] = {}
         self._parent_crops_by_variety: dict[str, list[str]] = {}
         for r in self.relationships:
-            self.rels_by_key.setdefault(r["src_key"], []).append(r)
-            self.rels_by_key.setdefault(r["dst_key"], []).append(r)
-            rt = r.get("rel_type")
             sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
+            src_ent = self._entity_by_key.get(sk)
+            dst_ent = self._entity_by_key.get(dk)
+            if not str(r.get("src_name") or "").strip():
+                r["src_name"] = str((src_ent or {}).get("ten") or sk).strip()
+            if not str(r.get("dst_name") or "").strip():
+                r["dst_name"] = str((dst_ent or {}).get("ten") or dk).strip()
+            if not r.get("src_labels"):
+                sl = str(r.get("src_label") or (src_ent or {}).get("sub_label") or (src_ent or {}).get("label") or "").strip()
+                r["src_labels"] = [sl] if sl else []
+            if not r.get("dst_labels"):
+                dl = str(r.get("dst_label") or (dst_ent or {}).get("sub_label") or (dst_ent or {}).get("label") or "").strip()
+                r["dst_labels"] = [dl] if dl else []
+            self.rels_by_key.setdefault(sk, []).append(r)
+            self.rels_by_key.setdefault(dk, []).append(r)
+            rt = r.get("rel_type")
             if rt in {"CO_XUAT_XU_TU", "CO_NGUON_GOC_TU", "THICH_NGHI_TAI", "PHAT_SINH_TAI"}:
                 self._origin_by_subject.setdefault(sk, []).append(r)
                 if rt in {"CO_XUAT_XU_TU", "THICH_NGHI_TAI", "PHAT_SINH_TAI"}:
@@ -1362,10 +1530,6 @@ class LocalGraphRAGIndex:
                         self._pests_by_subject.setdefault(sk, set()).add(pn)
                         if pn.startswith("bệnh "):
                             self._pests_by_subject[sk].add(pn[5:])
-
-        self._entity_by_key: dict[str, dict[str, Any]] = {
-            str(e.get("entity_key") or ""): e for e in self.entities if e.get("entity_key")
-        }
 
         # Tiền xử lý chỉ mục từ khóa cho thực thể và đoạn văn (tăng tốc search_local ở 15k+ thực thể)
         self._entity_names_info: list[list[tuple[str, set[str], str, str]]] = []
@@ -1486,8 +1650,22 @@ class LocalGraphRAGIndex:
                             best_overlap = max(best_overlap, max(1, len(nm_toks)))
                             matched_surface = nm_norm
                     elif q_tok_set and nm_toks:
-                        ov = len(q_tok_set & nm_toks)
+                        ov_set = q_tok_set & nm_toks
+                        ov = len(ov_set)
                         if ov:
+                            if ov == 1 and len(nm_toks) >= 2:
+                                only_tok = next(iter(ov_set))
+                                is_code_tok = any(ch.isdigit() for ch in only_tok)
+                                if not is_code_tok and (
+                                    elabel in {"GiongCay", "PhanNhomGiong", "SanPhamVatTu", "TacGiaDonVi", "DiaDanh"}
+                                    or only_tok in GENERIC_SINGLE_WORD_ALIAS_NOISE
+                                    or only_tok in {
+                                        "canh", "xen", "luân", "thường", "tổng", "hợp", "gieo",
+                                        "trồng", "vụ", "mùa", "xuân", "hạ", "hè", "thu", "đông",
+                                        "nhóm", "phân", "đất", "nước", "cỏ", "dại", "gốc", "ghép",
+                                    }
+                                ):
+                                    continue
                             cov_e = ov / max(1, len(nm_toks))
                             cov_q = ov / max(1, len(q_tok_set))
                             f1 = 2.0 * cov_e * cov_q / (cov_e + cov_q)

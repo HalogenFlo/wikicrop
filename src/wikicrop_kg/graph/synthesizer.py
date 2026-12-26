@@ -160,7 +160,13 @@ def _extract_query_pest_phrases(query: str) -> list[str]:
     phrases: list[str] = []
     for m in _PEST_PHRASE_RE.finditer(qn):
         ph = m.group(1).strip()
-        ph = re.sub(r"\s+(?:gây|hại|trên|của|cho|bằng|là|gì|nào|có|và|hoặc|ở|tại|cần|nên|này|đó)\b.*$", "", ph).strip()
+        ph = re.sub(
+            r"\s+(?:gây|hại|trên|của|cho|bằng|là|gì|nào|có|và|hoặc|ở|tại|cần|nên|này|đó|"
+            r"không|chưa|được|hay|cấp|mức|thế|sao|nhất|phải)\b.*$",
+            "",
+            ph,
+        ).strip()
+        ph = re.sub(r"\s+(?:tốt|khá|nhiều|nặng|nhẹ|mạnh|kém)$", "", ph).strip()
         ph = re.sub(r"^(?:của|cho|trên|ở|tại|về|cần|nên|này|đó)\b.*$", "", ph).strip()
         if ph and ph not in {"hại", "hại chính", "nào", "gì", "chính"} and ph not in phrases:
             phrases.append(ph)

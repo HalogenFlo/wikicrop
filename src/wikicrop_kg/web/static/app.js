@@ -1450,6 +1450,7 @@
 
   const AI_PREF_KEY = "wikicrop_use_local_ai";
   let serverAiAvailable = true;
+  let isAskingInFlight = false;
   let currentExcerpts = [];
   let visibleExcerptCount = 0;
 
@@ -1480,7 +1481,7 @@
       if (askModeHint) askModeHint.textContent = "Máy chủ chưa nạp mô hình AI cục bộ; đang tra cứu trực tiếp trên đồ thị tri thức.";
       return;
     }
-    useAiToggle.disabled = false;
+    useAiToggle.disabled = isAskingInFlight;
     if (useAiToggle.checked) {
       if (aiToggleLabel) aiToggleLabel.textContent = "AI Cục bộ: Bật";
       if (askModeHint) askModeHint.textContent = "AI tự động chuẩn hóa câu hỏi, thẩm định tiền đề nông học và chọn chế độ truy xuất phù hợp.";
@@ -1758,6 +1759,8 @@
 
     const useLocalAi = Boolean(useAiToggle && !useAiToggle.disabled && useAiToggle.checked);
     const origBtnText = askSubmit.textContent;
+    isAskingInFlight = true;
+    if (useAiToggle) useAiToggle.disabled = true;
     askSubmit.disabled = true;
     askSubmit.textContent = "Đang tìm...";
     qaResults.style.opacity = "0.5";
@@ -1883,6 +1886,8 @@
       qaStatus.textContent = `Lỗi: ${err.message}`;
       qaStatus.classList.remove("hidden");
     } finally {
+      isAskingInFlight = false;
+      syncAiToggleUi(serverAiAvailable);
       askSubmit.disabled = false;
       askSubmit.textContent = origBtnText;
       qaResults.style.opacity = "1";
