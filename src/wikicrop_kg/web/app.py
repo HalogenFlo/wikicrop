@@ -74,6 +74,7 @@ from wikicrop_kg.web.concept_qa import (
     classify_unanchored_agronomic_query,
     detect_environment_polarity,
     execute_unanchored_agronomic_query,
+    is_banned_bvtv_catalog_query,
     load_agronomic_concepts,
 )
 from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer, format_fact_summary
@@ -452,6 +453,8 @@ def _check_out_of_scope_query(
     biocontrol_entities: list[dict[str, Any]] | None = None,
 ) -> str | None:
     """Từ chối an toàn các câu hỏi ngoài miền qua Semantic Router (không dùng whitelist từ khóa)."""
+    if is_banned_bvtv_catalog_query(query):
+        return None
     ood_kind = classify_out_of_scope_semantic(query, entities=entities)
     # F-06: Biocontrol/pathogenic fungus present in KG (e.g. Trichoderma, Phytophthora) is IN-DOMAIN agronomy
     if ood_kind == "mushroom_cultivation":
@@ -1360,6 +1363,24 @@ def create_app(
                 if _surface_match_in_query(req.query, _qn_o0, _qm_o0, _le0):
                     _seen_o0.add(_ek0)
                     _ent_ood_cands.append(_le0)
+        elif getattr(exp, "driver", None) is not None and hasattr(exp, "find_inverse_concept_entities"):
+            _seen_o0 = {str(e.get("entity_key") or "") for e in _ent_ood_cands if e.get("entity_key")}
+            try:
+                _inv_o0 = _call_with_neo4j_retry(
+                    lambda: exp.find_inverse_concept_entities(
+                        req.query,
+                        labels=("DieuKienMoiTruong", "SanPhamVatTu", "HoatChatDuongChat", "TrieuChung", "CongDungSanPham", "TaiNguyenGen"),
+                        allow_single_env=True,
+                        limit=8,
+                    )
+                ) or []
+            except TypeError:
+                _inv_o0 = _call_with_neo4j_retry(lambda: exp.find_inverse_concept_entities(req.query)) or []
+            for _ie0 in _inv_o0:
+                _ek0 = str(_ie0.get("entity_key") or "")
+                if _ek0 and _ek0 not in _seen_o0:
+                    _seen_o0.add(_ek0)
+                    _ent_ood_cands.append(_ie0)
         _has_vi_diacritics = bool(
             re.search(
                 r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
@@ -1524,10 +1545,25 @@ def create_app(
                 mentioned_entities = mentioned_raw
             # Cổng 2: kiểm tra ngoài phạm vi trên câu đã chuẩn hóa (F-49) — luôn chạy cho câu không dấu
             oos_norm = (
-                _check_out_of_scope_query(effective_query, entities=mentioned_entities)
+                _check_out_of_scope_query(
+                    effective_query,
+                    entities=mentioned_entities,
+                    biocontrol_entities=_ent_ood_cands,
+                )
                 if (effective_query != req.query or not _has_vi_diacritics)
                 else None
             )
+            if oos_norm and pre_route.used_slm and not _has_vi_diacritics:
+                _det_check_q = normalize_vietnamese_input(req.query, entity_accent_map=slm_planner._entity_accent_map)
+                if (
+                    _check_out_of_scope_query(
+                        _det_check_q,
+                        entities=mentioned_entities,
+                        biocontrol_entities=_ent_ood_cands,
+                    )
+                    is None
+                ):
+                    oos_norm = None
             if oos_norm:
                 return {
                     "query": req.query,
@@ -1779,6 +1815,24 @@ def create_app(
                     _ents_for_unanchored.append(_le)
                     if len(_ents_for_unanchored) >= 12:
                         break
+        elif getattr(exp, "driver", None) is not None and hasattr(exp, "find_inverse_concept_entities"):
+            _seen_u = {str(e.get("entity_key") or "") for e in _ents_for_unanchored if e.get("entity_key")}
+            try:
+                _inv_u = _call_with_neo4j_retry(
+                    lambda: exp.find_inverse_concept_entities(
+                        effective_query or req.query,
+                        labels=("DieuKienMoiTruong", "SanPhamVatTu", "HoatChatDuongChat", "TrieuChung", "CongDungSanPham", "TaiNguyenGen"),
+                        allow_single_env=True,
+                        limit=8,
+                    )
+                ) or []
+            except TypeError:
+                _inv_u = _call_with_neo4j_retry(lambda: exp.find_inverse_concept_entities(effective_query or req.query)) or []
+            for _ie_u in _inv_u:
+                _ek_u = str(_ie_u.get("entity_key") or "")
+                if _ek_u and _ek_u not in _seen_u:
+                    _seen_u.add(_ek_u)
+                    _ents_for_unanchored.append(_ie_u)
         _unanchored_plan = classify_unanchored_agronomic_query(
             effective_query or req.query,
             mentioned_entities=_ents_for_unanchored,
@@ -1842,14 +1896,26 @@ def create_app(
                 except (OSError, RuntimeError, ValueError):
                     tax_pre = []
             plant_profile_pre = build_plant_profile_text(mentioned_entities, taxonomy_rows=tax_pre)
-            premise_res = slm_verifier.verify(effective_query, plant_profile=plant_profile_pre)
-            if premise_res.is_false_premise and effective_query != req.query:
+            _has_non_plant_only_ent = bool(
+                not plant_keys_pre
+                and any(
+                    str(e.get("sub_label") or e.get("label") or "")
+                    in {"SanPhamVatTu", "HoatChatDuongChat", "DieuKienMoiTruong", "TrieuChung"}
+                    for e in _ents_for_unanchored
+                )
+            )
+            premise_res = (
+                slm_verifier.verify(effective_query, plant_profile=plant_profile_pre)
+                if not _has_non_plant_only_ent
+                else None
+            )
+            if premise_res is not None and premise_res.is_false_premise and effective_query != req.query:
                 # Cross-check câu gốc phòng trường hợp planner làm méo từ không dấu (vd "duc cu" -> "đủ quả")
                 raw_check = slm_verifier.verify(req.query, plant_profile=plant_profile_pre)
                 if not raw_check.is_false_premise:
                     premise_res = raw_check
                     effective_query = req.query
-            if premise_res.is_false_premise and (
+            if premise_res is not None and premise_res.is_false_premise and (
                 _is_false_hybrid_refusal(effective_query, premise_res.reason)
                 or _is_false_hybrid_refusal(req.query, premise_res.reason)
             ):
@@ -1862,7 +1928,7 @@ def create_app(
                     latency_ms=premise_res.latency_ms,
                     cache_hit=premise_res.cache_hit,
                 )
-            if premise_res.is_false_premise and plant_keys_pre and hasattr(exp, "has_direct_relation"):
+            if premise_res is not None and premise_res.is_false_premise and plant_keys_pre and hasattr(exp, "has_direct_relation"):
                 _verified_rel_allow = {
                     "LAM_GOC_GHEP_CHO",
                     "LUAN_CANH_VOI",
@@ -1897,7 +1963,7 @@ def create_app(
                             latency_ms=premise_res.latency_ms,
                             cache_hit=premise_res.cache_hit,
                         )
-            if premise_res.is_false_premise:
+            if premise_res is not None and premise_res.is_false_premise:
                 reason_txt = premise_res.reason.strip()
                 ref_msg = (
                     f"Câu hỏi chứa tiền đề sinh học/kỹ thuật chưa phù hợp: {reason_txt}"
@@ -3858,7 +3924,14 @@ def create_app(
             mk for mk in focus_mat_keys
             if mk not in {"sanphamvattu:dat"}
         )
-        if not query_banned and "bvtv_legality" in q_intents_live and legality_mat_keys and hasattr(exp, "get_material_active_ingredients"):
+        if (
+            not query_banned
+            and not nutrient_members
+            and not _asks_nutrient_inv
+            and "bvtv_legality" in q_intents_live
+            and legality_mat_keys
+            and hasattr(exp, "get_material_active_ingredients")
+        ):
             mat_ai_rows = _call_with_neo4j_retry(lambda: exp.get_material_active_ingredients(legality_mat_keys))
             if mat_ai_rows:
                 ai_terms: list[str] = []

@@ -52,6 +52,8 @@
     "phong tru": "phòng trừ",
     "phong benh": "phòng bệnh",
     "sau benh": "sâu bệnh",
+    "la gi": "là gì",
+    "the nao la": "thế nào là",
     "xu li": "xử lý",
     "cay": "cây",
     "trong": "trồng",
@@ -2280,6 +2282,26 @@
       "cấm",
       "hạn",
       "chế"
+    ],
+    "dangling_discourse_starts": [
+      "tuy nhiên",
+      "mặt khác",
+      "ngoài ra",
+      "ngược lại",
+      "nhưng",
+      "song",
+      "do đó",
+      "vì vậy",
+      "bên cạnh đó",
+      "hơn nữa",
+      "trái lại",
+      "thế nhưng"
+    ],
+    "deictic_anaphora_patterns": [
+      "\\b(?:giống|cây|loài|nhóm)\\s+(?:\\S+\\s+){0,2}(?:này|nầy|đó|ấy)\\b"
+    ],
+    "definitional_copula_patterns": [
+      "\\b(?:là\\s+(?:một|loại|nhóm|hiện\\s+tượng|kỹ\\s+thuật|phương\\s+pháp|biện\\s+pháp|quá\\s+trình|chỉ\\s+tiêu|tình\\s+trạng|thuật\\s+ngữ|khái\\s+niệm|chế\\s+phẩm|vật\\s+liệu|hình\\s+thức|dạng|hệ\\s+thống)|được\\s+(?:định\\s+nghĩa|hiểu|gọi)\\s+là|chỉ\\s+(?:hiện\\s+tượng|tình\\s+trạng|quá\\s+trình))\\b"
     ]
   }
 }

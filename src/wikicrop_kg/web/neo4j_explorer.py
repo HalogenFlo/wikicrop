@@ -3781,6 +3781,7 @@ class Neo4jExplorer:
         rel_types: list[str],
         *,
         target_filter: str = "",
+        target_keys: list[str] | set[str] | None = None,
         limit: int = 80,
     ) -> list[dict[str, Any]]:
         """Lấy trực tiếp các cạnh hợp lệ thuộc danh sách `rel_types` toàn kho (phục vụ truy vấn quan hệ không neo cây)."""
@@ -3789,6 +3790,7 @@ class Neo4jExplorer:
             return []
         rt_expr = "|".join(rtypes)
         tf = str(target_filter or "").strip().lower()
+        tkeys = [str(k).strip() for k in (target_keys or []) if str(k or "").strip()]
         cap = max(1, min(int(limit), 200))
         try:
             with self.driver.session(database=self.database) as sess:
@@ -3798,6 +3800,11 @@ class Neo4jExplorer:
                     WHERE {_REL_SAFE_FILTER}
                       AND coalesce(s.ten, '') <> '' AND coalesce(t.ten, '') <> ''
                       AND ($tf = '' OR toLower(coalesce(t.ten, '')) CONTAINS $tf OR toLower(coalesce(s.ten, '')) CONTAINS $tf)
+                      AND (
+                        size($tkeys) = 0
+                        OR coalesce(t.variety_key, t.crop_key, t.concept_key, t.key, t.entity_key, '') IN $tkeys
+                        OR coalesce(s.variety_key, s.crop_key, s.concept_key, s.key, s.entity_key, '') IN $tkeys
+                      )
                     RETURN DISTINCT coalesce(s.variety_key, s.crop_key, s.concept_key, s.key, s.entity_key, '') AS src_key,
                            coalesce(s.ten, '') AS src_name,
                            labels(s) AS src_labels,
@@ -3810,6 +3817,7 @@ class Neo4jExplorer:
                     LIMIT $cap
                     """,
                     tf=tf,
+                    tkeys=tkeys[:60],
                     cap=cap,
                 ).data()
         except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
@@ -3829,6 +3837,87 @@ class Neo4jExplorer:
             for r in rows
             if str(r.get("src_key") or "").strip() and str(r.get("dst_key") or "").strip()
         ]
+
+    def find_concept_nodes_by_aliases(
+        self,
+        aliases: list[str],
+        *,
+        labels: tuple[str, ...] = (
+            "DieuKienMoiTruong",
+            "SanPhamVatTu",
+            "HoatChatDuongChat",
+            "TrieuChung",
+            "TinhTrang",
+            "GiaiDoanSinhTruong",
+            "BoPhanCay",
+            "CongDungSanPham",
+            "TaiNguyenGen",
+            "SauBenh",
+        ),
+        limit: int = 24,
+    ) -> list[dict[str, Any]]:
+        """Tìm các nút khái niệm/môi trường trên Neo4j theo danh sách alias có hậu kiểm ranh giới từ."""
+        if self.driver is None or not aliases or not labels:
+            return []
+        als = list(dict.fromkeys(norm_vi_key(str(a or "")) for a in aliases if len(norm_vi_key(str(a or ""))) >= 2))[:8]
+        safe_labels = [str(lb).strip() for lb in labels if str(lb).strip().isidentifier()]
+        if not als or not safe_labels:
+            return []
+        cap = max(1, min(int(limit), 80))
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    f"""
+                    MATCH (n)
+                    WHERE any(lb IN labels(n) WHERE lb IN $labels)
+                      AND coalesce(n.ten, '') <> ''
+                      AND (
+                        any(al IN $als WHERE toLower(coalesce(n.ten, '')) CONTAINS al)
+                        OR any(cg IN coalesce(n.cach_goi, []) WHERE any(al IN $als WHERE toLower(toString(cg)) CONTAINS al))
+                      )
+                    RETURN coalesce(n.variety_key, n.crop_key, n.concept_key, n.key, n.entity_key, '') AS entity_key,
+                           [lb IN labels(n) WHERE lb IN $labels][0] AS label,
+                           coalesce(n.ten, '') AS ten,
+                           coalesce(n.cach_goi, []) AS cach_goi,
+                           EXISTS {{
+                             MATCH (n)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)
+                             WHERE {_DOC_SAFE_FILTER}
+                           }} AS has_dedicated_page
+                    LIMIT $raw_cap
+                    """,
+                    labels=safe_labels,
+                    als=als,
+                    raw_cap=max(cap * 3, 40),
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for r in rows:
+            ek = str(r.get("entity_key") or "").strip()
+            ten = str(r.get("ten") or "").strip()
+            cgs = [str(x).strip() for x in (r.get("cach_goi") or []) if str(x or "").strip()]
+            if not ek or not ten or ek in seen:
+                continue
+            names_n = [norm_vi_key(ten), *(norm_vi_key(c) for c in cgs)]
+            if not any(
+                nm == al or (len(al) >= 4 and re.search(rf"(?<!\w){re.escape(al)}(?!\w)", nm))
+                for nm in names_n
+                for al in als
+                if nm
+            ):
+                continue
+            seen.add(ek)
+            out.append({
+                "entity_key": ek,
+                "label": str(r.get("label") or ""),
+                "ten": ten,
+                "cach_goi": cgs,
+                "has_dedicated_page": bool(r.get("has_dedicated_page")),
+            })
+            if len(out) >= cap:
+                break
+        return out
 
     def get_trait_metric_examples(
         self,

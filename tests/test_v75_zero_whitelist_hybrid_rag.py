@@ -267,3 +267,213 @@ def test_tier_c_hard_gate_before_slm_and_bvtv_and_anchored_preserved(v60_env: An
     r_dn = client.post("/api/ask", json={"query": "cây dừa nước là gì", "use_local_ai": False}).json()
     assert r_dn["status"] in {"mention_only", "answered"}
     assert r_dn["refused"] is False
+
+
+def test_dat_man_tier_b_and_dat_phen_canonical_label(v60_env: Any) -> None:
+    client, _idx, _rag = v60_env
+    # Bug A: "Tuy nhiên, ... giống sầu riêng này." must NOT be promoted to Tier A
+    r_dm = client.post("/api/ask", json={"query": "đất mặn là gì", "use_local_ai": False}).json()
+    assert r_dm["refused"] is False
+    assert r_dm["status"] == "partial", f"Expected Tier B partial for 'đất mặn là gì', got {r_dm['status']}: {r_dm['answer']}"
+    dm_low = r_dm["answer"].lower()
+    assert "chưa có mục định nghĩa" in dm_low
+    assert "đất mặn" in dm_low
+
+    # Bug B: "cây nào chịu được đất phèn?" must display canonical "Đất phèn", not alias-matched "Vùng phèn"
+    r_tol = client.post("/api/ask", json={"query": "cây nào chịu được đất phèn?", "use_local_ai": False}).json()
+    assert r_tol["refused"] is False
+    assert "đất phèn" in r_tol["answer"].lower()
+    assert "vùng phèn" not in r_tol["answer"].lower()
+
+
+def test_pure_neo4j_explorer_parity_without_local_index() -> None:
+    from wikicrop_kg.web.concept_qa import (
+        _collect_edges,
+        _run_environment_polarity_enum,
+        _run_open_concept_hybrid_rag,
+    )
+
+    class _FakeResult:
+        def __init__(self, rows: list[dict[str, Any]]) -> None:
+            self._rows = rows
+
+        def data(self) -> list[dict[str, Any]]:
+            return self._rows
+
+    class _FakeSession:
+        def __init__(self, rows: list[dict[str, Any]]) -> None:
+            self._rows = rows
+
+        def __enter__(self) -> Any:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def run(self, _cypher: str, **_params: Any) -> _FakeResult:
+            return _FakeResult(self._rows)
+
+    class _FakeDriver:
+        def __init__(self, rows: list[dict[str, Any]]) -> None:
+            self._rows = rows
+
+        def session(self, **_kwargs: Any) -> _FakeSession:
+            return _FakeSession(self._rows)
+
+    class _FakeExplorer:
+        def __init__(self) -> None:
+            self.database = "neo4j"
+            self.received_target_keys: list[str] | set[str] | None = None
+            self.enrich_calls = 0
+            self.driver = _FakeDriver([
+                {
+                    "unit_id": "u_wb_bad",
+                    "page_id": 1,
+                    "page_title": "Noise",
+                    "heading_path": "Noise",
+                    "order_index": 1,
+                    "clean_text": "Đoạn này chứa chữ đất phènh không đúng ranh giới từ.",
+                    "embedding": None,
+                },
+                {
+                    "unit_id": "u_wb_good",
+                    "page_id": 2,
+                    "page_title": "Kỹ thuật lúa",
+                    "heading_path": "Đặc điểm > Đất phèn",
+                    "order_index": 2,
+                    "clean_text": "Đất phèn là loại đất chua có hàm lượng lưu huỳnh và sắt cao ở vùng trũng.",
+                    "embedding": None,
+                },
+            ])
+
+        def find_concept_nodes_by_aliases(
+            self,
+            aliases: list[str],
+            *,
+            labels: tuple[str, ...] = (),
+            limit: int = 24,
+        ) -> list[dict[str, Any]]:
+            _ = (labels, limit)
+            if any("đất phèn" in a for a in aliases):
+                return [
+                    {
+                        "entity_key": "dieukienmoitruong:dat_phen",
+                        "label": "DieuKienMoiTruong",
+                        "ten": "Đất phèn",
+                        "cach_goi": [],
+                        "has_dedicated_page": False,
+                    },
+                    {
+                        "entity_key": "dieukienmoitruong:dat_phen_nang",
+                        "label": "DieuKienMoiTruong",
+                        "ten": "Đất phèn nặng",
+                        "cach_goi": [],
+                        "has_dedicated_page": False,
+                    },
+                ]
+            return []
+
+        def get_edges_by_rel_types(
+            self,
+            rel_types: list[str],
+            *,
+            target_filter: str = "",
+            target_keys: list[str] | set[str] | None = None,
+            limit: int = 80,
+        ) -> list[dict[str, Any]]:
+            _ = (rel_types, target_filter, limit)
+            self.received_target_keys = set(target_keys) if target_keys is not None else None
+            # Intentionally return an edge from an unrelated environment to verify Python target_keys guard too
+            return [
+                {
+                    "src_key": "giongcay:om6976",
+                    "src_name": "OM6976",
+                    "src_labels": ["GiongCay"],
+                    "rel_type": "THICH_HOP_VOI",
+                    "dst_key": "dieukienmoitruong:dat_phen",
+                    "dst_name": "Đất phèn",
+                    "dst_labels": ["DieuKienMoiTruong"],
+                    "unit_id": "u_edge_1",
+                    "quote": "OM6976 chịu đất phèn.",
+                },
+                {
+                    "src_key": "giongcay:other_crop",
+                    "src_name": "Cây Môi Trường Khác",
+                    "src_labels": ["GiongCay"],
+                    "rel_type": "THICH_HOP_VOI",
+                    "dst_key": "dieukienmoitruong:dat_cat_ven_bien",
+                    "dst_name": "Đất cát ven biển",
+                    "dst_labels": ["DieuKienMoiTruong"],
+                    "unit_id": "u_edge_2",
+                    "quote": "Không liên quan.",
+                },
+                {
+                    "src_key": "giongcay:sau_rieng_ri6",
+                    "src_name": "Sầu riêng Ri6",
+                    "src_labels": ["GiongCay"],
+                    "rel_type": "NHAY_CAM_VOI",
+                    "dst_key": "dieukienmoitruong:dat_phen",
+                    "dst_name": "Đất phèn",
+                    "dst_labels": ["DieuKienMoiTruong"],
+                    "unit_id": "u_edge_3",
+                    "quote": "Ri6 nhạy cảm đất phèn.",
+                },
+            ]
+
+        def enrich_source_excerpts(
+            self,
+            citations: list[dict[str, Any]],
+            facts: list[dict[str, Any]],
+            units: list[dict[str, Any]],
+            max_excerpts: int = 8,
+        ) -> list[dict[str, Any]]:
+            _ = (facts, units, max_excerpts)
+            self.enrich_calls += 1
+            return [
+                {
+                    "unit_id": c["source_id"],
+                    "page_title": "Trang nguồn Neo4j",
+                    "quotes": ["OM6976 chịu đất phèn."],
+                    "full_text": "OM6976 thích hợp vùng đất phèn.",
+                }
+                for c in citations[:2]
+            ]
+
+    exp = _FakeExplorer()
+    edges = _collect_edges(
+        ["THICH_HOP_VOI"],
+        target_keys={"dieukienmoitruong:dat_phen"},
+        explorer=exp,
+        local_index=None,
+    )
+    assert exp.received_target_keys == {"dieukienmoitruong:dat_phen"}
+    assert all(e["dst_key"] == "dieukienmoitruong:dat_phen" for e in edges)
+
+    env_res = _run_environment_polarity_enum(
+        {
+            "env_entities": [{"entity_key": "dieukienmoitruong:dat_phen", "ten": "Đất phèn", "label": "DieuKienMoiTruong"}],
+            "polarity": "positive_tolerance",
+        },
+        explorer=exp,
+        local_index=None,
+    )
+    assert env_res is not None
+    assert "OM6976" in env_res["answer"]
+    assert "Cây Môi Trường Khác" not in env_res["answer"]
+    assert "Sầu riêng Ri6" not in env_res["answer"]
+    assert exp.enrich_calls == 1
+    assert len(env_res["source_excerpts"]) >= 1
+
+    rag_res = _run_open_concept_hybrid_rag(
+        {"subjects": ["đất phèn"]},
+        "đất phèn là gì",
+        explorer=exp,
+        local_index=None,
+    )
+    assert rag_res["refused"] is False
+    assert "OM6976" in rag_res["answer"]
+    assert "Sầu riêng Ri6" in rag_res["answer"]
+    assert "Cây Môi Trường Khác" not in rag_res["answer"]
+    assert "đất phènh" not in rag_res["answer"].lower()
+    assert len(rag_res["source_excerpts"]) == 1
+    assert rag_res["source_excerpts"][0]["unit_id"] == "u_wb_good"

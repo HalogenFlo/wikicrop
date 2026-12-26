@@ -581,7 +581,7 @@ def normalize_vietnamese_input(
                 not canon
                 and not span_all_accented
                 and span in (2, 3, 4)
-                and len(cand_key) >= 8
+                and len(cand_key) >= 7
                 and not re.search(r"\d", cand_key)
                 and not (accented_tok_ratio >= 0.5 and any(any(ord(c) > 127 for c in w) for w in span_words))
             ):
@@ -600,6 +600,7 @@ def normalize_vietnamese_input(
                         if len(kg_toks) != span or abs(len(kg_k) - len(cand_key)) > 1:
                             continue
                         # Yêu cầu ít nhất 1 token không phải từ phân loại khớp chính xác và token khác duy nhất dài >= 4 ký tự
+                        # (riêng thiếu 1 phụ âm cuối âm tiết như "mang cu" -> "mang cut": cho phép >= 2 -> >= 3 khi token đồng hành dài >= 4)
                         diff_idxs = [k for k in range(span) if cand_toks[k] != kg_toks[k]]
                         if len(diff_idxs) != 1:
                             continue
@@ -610,7 +611,21 @@ def normalize_vietnamese_input(
                         if non_cls_exact < 1:
                             continue
                         d_i = diff_idxs[0]
-                        if len(cand_toks[d_i]) < 4 or len(kg_toks[d_i]) < 4:
+                        d_tok = cand_toks[d_i]
+                        k_tok = kg_toks[d_i]
+                        has_long_partner = any(
+                            cand_toks[k] == kg_toks[k]
+                            and cand_toks[k] not in _generic_classifier_toks
+                            and len(cand_toks[k]) >= 4
+                            for k in range(span)
+                        )
+                        is_missing_final_coda = (
+                            len(d_tok) >= 2
+                            and len(k_tok) == len(d_tok) + 1
+                            and k_tok.startswith(d_tok)
+                            and has_long_partner
+                        )
+                        if not is_missing_final_coda and (len(cand_key) < 8 or len(d_tok) < 4 or len(k_tok) < 4):
                             continue
                         if _lev_eq_1(cand_key, kg_k):
                             canon = kg_v

@@ -29,7 +29,7 @@ from wikicrop_kg.graph.graphrag_index import (
     parse_numeric_constraints,
 )
 from wikicrop_kg.graph.graphrag_query import _has_unmatched_cultivar_code
-from wikicrop_kg.graph.semantic_router import EmbedFn, score_named_prototype_groups
+from wikicrop_kg.graph.semantic_router import EmbedFn, get_default_embed_fn, score_named_prototype_groups
 from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
 from wikicrop_kg.verify.pesticide_safety_gate import (
     detect_banned_bvtv_materials,
@@ -343,20 +343,31 @@ def _has_corpus_hit(
                 return True
         return False
     if explorer is not None and getattr(explorer, "driver", None) is not None:
+        if hasattr(explorer, "find_concept_nodes_by_aliases"):
+            try:
+                nodes = explorer.find_concept_nodes_by_aliases(aliases, limit=6) or []
+                for n in nodes:
+                    names = [str(n.get("ten") or ""), *(str(a) for a in (n.get("cach_goi") or []))]
+                    if any(norm_vi_key(nm) == al for nm in names for al in aliases if nm):
+                        return True
+            except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                pass
         try:
             with explorer.driver.session(database=explorer.database) as sess:
-                row = sess.run(
+                rows = sess.run(
                     """
                     MATCH (u:DoanVanBan)
                     WHERE coalesce(u.exclude_from_retrieval, false) = false
                       AND coalesce(u.is_reference_section, false) = false
                       AND any(al IN $aliases WHERE toLower(coalesce(u.clean_text, '')) CONTAINS al)
-                    RETURN u.unit_id AS uid LIMIT 1
+                    RETURN u.clean_text AS clean_text LIMIT 40
                     """,
                     aliases=aliases[:6],
-                ).single()
-                if row:
-                    return True
+                ).data()
+                for row in rows:
+                    tn = norm_vi_key(str(row.get("clean_text") or ""))
+                    if any(_word_bounded_hit(al, tn) for al in aliases):
+                        return True
         except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
             pass
     return False
@@ -366,26 +377,64 @@ def _match_exact_kg_entities(
     query: str,
     mentioned_entities: list[dict[str, Any]] | None,
     local_index: Any = None,
+    explorer: Any = None,
 ) -> list[dict[str, Any]]:
-    """Thu thập thực thể KG khớp bề mặt nguyên cụm (`exact_match=True`, `F-12`)."""
-    out: list[dict[str, Any]] = []
+    """Thu thập thực thể KG khớp bề mặt nguyên cụm (`exact_match=True`, `F-12`), ưu tiên tên chuẩn khớp trực tiếp."""
+    out: list[tuple[tuple[int, int, int], dict[str, Any]]] = []
     seen: set[str] = set()
     sources = list(mentioned_entities or [])
     if local_index is not None:
         sources.extend(getattr(local_index, "entities", None) or ())
+    elif explorer is not None and getattr(explorer, "driver", None) is not None and hasattr(explorer, "find_inverse_concept_entities"):
+        try:
+            inv_ents = explorer.find_inverse_concept_entities(
+                query,
+                labels=(
+                    "DieuKienMoiTruong",
+                    "SanPhamVatTu",
+                    "HoatChatDuongChat",
+                    "TrieuChung",
+                    "CongDungSanPham",
+                    "TaiNguyenGen",
+                    "BoPhanCay",
+                    "GiaiDoanSinhTruong",
+                ),
+                allow_single_env=True,
+                limit=10,
+            ) or []
+            sources.extend(inv_ents)
+        except TypeError:
+            try:
+                sources.extend(explorer.find_inverse_concept_entities(query) or [])
+            except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                pass
+        except (OSError, RuntimeError, AttributeError, ValueError):
+            pass
+    qn = norm_vi_key(query or "")
+    qm = mask_vi_compound_homonyms(qn)
     for e in sources:
         ek = str(e.get("entity_key") or "").strip()
         if not ek or ek in seen:
             continue
-        if _is_exact_entity_in_query(query, e):
+        matched_surf = _is_exact_entity_in_query(query, e)
+        if matched_surf:
             seen.add(ek)
-            out.append({
-                **e,
-                "label": str(e.get("sub_label") or e.get("label") or ""),
-                "ten": str(e.get("ten") or e.get("ten_chinh") or ""),
-                "cach_goi": list(e.get("cach_goi") or e.get("aliases") or []),
-            })
-    return out
+            ten = str(e.get("ten") or e.get("ten_chinh") or "")
+            ten_n = norm_vi_key(ten)
+            hay_ten = qm if len(ten_n.split()) == 1 else qn
+            is_canon_exact = 1 if (len(ten_n) >= 2 and _word_bounded_hit(ten_n, hay_ten)) else 0
+            sort_key = (is_canon_exact, len(matched_surf), -len(ten_n))
+            out.append((
+                sort_key,
+                {
+                    **e,
+                    "label": str(e.get("sub_label") or e.get("label") or ""),
+                    "ten": ten,
+                    "cach_goi": list(e.get("cach_goi") or e.get("aliases") or []),
+                },
+            ))
+    out.sort(key=lambda item: item[0], reverse=True)
+    return [item[1] for item in out]
 
 
 def classify_unanchored_agronomic_query(
@@ -422,7 +471,7 @@ def classify_unanchored_agronomic_query(
     if is_banned_bvtv_catalog_query(raw, embed_fn=embed_fn):
         return {"kind": "banned_bvtv_catalog"}
 
-    exact_ents = _match_exact_kg_entities(raw, mentioned_entities, local_index=local_index)
+    exact_ents = _match_exact_kg_entities(raw, mentioned_entities, local_index=local_index, explorer=explorer)
     has_plant = any(str(e.get("label") or "") in {"CayTrong", "GiongCay"} for e in exact_ents)
     is_open = _is_open_enumeration_query(raw, embed_fn=embed_fn)
 
@@ -663,7 +712,26 @@ def _collect_edges(
 ) -> list[dict[str, Any]]:
     edges: list[dict[str, Any]] = []
     if explorer is not None and getattr(explorer, "driver", None) is not None and hasattr(explorer, "get_edges_by_rel_types"):
-        edges = list(explorer.get_edges_by_rel_types(rel_types, target_filter=target_filter, limit=limit) or [])
+        try:
+            raw_edges = list(
+                explorer.get_edges_by_rel_types(
+                    rel_types,
+                    target_filter=target_filter,
+                    target_keys=target_keys,
+                    limit=limit,
+                )
+                or []
+            )
+        except TypeError:
+            raw_edges = list(explorer.get_edges_by_rel_types(rel_types, target_filter=target_filter, limit=limit) or [])
+        if target_keys is not None:
+            edges = [
+                e for e in raw_edges
+                if str(e.get("dst_key") or "").strip() in target_keys
+                or str(e.get("src_key") or "").strip() in target_keys
+            ]
+        else:
+            edges = raw_edges
     if not edges and local_index is not None:
         rset = set(rel_types)
         tf_n = norm_vi_key(target_filter)
@@ -742,7 +810,11 @@ def _run_banned_bvtv_substance_info(
         for ev in (f.get("evidence") or [])
         if isinstance(ev, dict) and ev.get("unit_id")
     ]
-    excerpts = _build_local_excerpts(local_index, unit_ids=uids, limit=4) if (local_index is not None and uids) else []
+    excerpts: list[dict[str, Any]] = []
+    if explorer is not None and getattr(explorer, "driver", None) is not None and kg_facts and hasattr(explorer, "enrich_source_excerpts"):
+        excerpts = explorer.enrich_source_excerpts([], kg_facts[:6], [], max_excerpts=4)
+    elif local_index is not None and uids:
+        excerpts = _build_local_excerpts(local_index, unit_ids=uids, limit=4)
     return {
         "status": "answered",
         "mode_used": "local",
@@ -994,6 +1066,15 @@ def _run_environment_polarity_enum(
                 tn = norm_vi_key(str(e.get("ten") or ""))
                 if _word_bounded_hit(base_n, tn) and e.get("entity_key"):
                     env_keys.add(str(e["entity_key"]))
+    elif explorer is not None and getattr(explorer, "driver", None) is not None and len(base_n) >= 4 and hasattr(explorer, "find_concept_nodes_by_aliases"):
+        try:
+            sub_envs = explorer.find_concept_nodes_by_aliases([base_n], labels=("DieuKienMoiTruong",), limit=20) or []
+            for e in sub_envs:
+                tn = norm_vi_key(str(e.get("ten") or ""))
+                if _word_bounded_hit(base_n, tn) and e.get("entity_key"):
+                    env_keys.add(str(e["entity_key"]))
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            pass
 
     pol_cfg = load_agronomic_concepts().get("polarity_prototypes") or {}
     pos_rts = list((pol_cfg.get("positive_tolerance") or {}).get("rel_types") or ["THICH_HOP_VOI", "CHIU_DUOC", "CHONG_CHIU", "KHANG"])
@@ -1062,7 +1143,16 @@ def _run_environment_polarity_enum(
 
     if not summary_paras:
         return None
-    excerpts = _build_local_excerpts(local_index, unit_ids=list(dict.fromkeys(edge_uids[:10])), keywords=[base_name], limit=8)
+    excerpts: list[dict[str, Any]] = []
+    if explorer is not None and getattr(explorer, "driver", None) is not None and edge_uids and hasattr(explorer, "enrich_source_excerpts"):
+        excerpts = explorer.enrich_source_excerpts(
+            [{"source_id": uid, "page_title": "", "quote": ""} for uid in dict.fromkeys(edge_uids[:10])],
+            [],
+            [],
+            max_excerpts=8,
+        )
+    elif local_index is not None:
+        excerpts = _build_local_excerpts(local_index, unit_ids=list(dict.fromkeys(edge_uids[:10])), keywords=[base_name], limit=8)
     return {
         "status": "answered",
         "mode_used": "global",
@@ -1517,6 +1607,9 @@ def _run_open_concept_hybrid_rag(
 
     sc_cfg = _get_scaffold_cfg()
     anaph_starts = tuple(norm_vi_key(str(x)) for x in (sc_cfg.get("anaphoric_starts") or ()) if str(x).strip())
+    dangling_starts = tuple(norm_vi_key(str(x)) for x in (sc_cfg.get("dangling_discourse_starts") or ()) if str(x).strip())
+    deictic_pats = [re.compile(str(p), re.IGNORECASE | re.UNICODE) for p in (sc_cfg.get("deictic_anaphora_patterns") or ()) if str(p).strip()]
+    copula_pats = [re.compile(str(p), re.IGNORECASE | re.UNICODE) for p in (sc_cfg.get("definitional_copula_patterns") or ()) if str(p).strip()]
     disc_cfg = load_agronomic_concepts().get("definitional_discourse_prototypes") or {}
     disc_groups = {
         str(k): tuple(str(p) for p in (v.get("prototypes_vi") or ()) if str(p).strip())
@@ -1538,12 +1631,16 @@ def _run_open_concept_hybrid_rag(
     any_tier_a = False
     any_grounded = False
 
-    # Optional dense passage ranking boost via unit_embeddings (CPU-only, offline)
+    # Optional dense passage ranking boost via unit_embeddings (CPU-only, offline) for both local_index & Neo4j
+    active_embed_fn = embed_fn or get_default_embed_fn()
     q_vec: np.ndarray | None = None
     u_embs = getattr(local_index, "unit_embeddings", None) if local_index is not None else None
-    if embed_fn is not None and u_embs is not None and len(u_embs) > 0:
+    if active_embed_fn is not None and (
+        (u_embs is not None and len(u_embs) > 0)
+        or (local_index is None and explorer is not None and getattr(explorer, "driver", None) is not None)
+    ):
         try:
-            qv_raw = np.asarray(embed_fn(query), dtype=np.float32)
+            qv_raw = np.asarray(active_embed_fn(query), dtype=np.float32)
             qn_norm = float(np.linalg.norm(qv_raw))
             if qn_norm > 1e-8:
                 q_vec = qv_raw / qn_norm
@@ -1554,8 +1651,8 @@ def _run_open_concept_hybrid_rag(
         subj_norm = norm_vi_key(subj)
         # Branch A: Match KG concept nodes whose name/alias closely matches subject
         matched_kg: list[dict[str, Any]] = []
+        base_aliases = _expand_subject_aliases(subj_norm)
         if local_index is not None:
-            base_aliases = _expand_subject_aliases(subj_norm)
             for e in getattr(local_index, "entities", None) or ():
                 lbl = str(e.get("sub_label") or e.get("label") or "")
                 if lbl not in _CONCEPT_KG_LABELS and lbl not in {"SauBenh"}:
@@ -1572,6 +1669,11 @@ def _run_open_concept_hybrid_rag(
                         "cach_goi": list(e.get("aliases") or e.get("cach_goi") or []),
                         "has_dedicated_page": bool(e.get("has_dedicated_page")),
                     })
+        elif explorer is not None and getattr(explorer, "driver", None) is not None and hasattr(explorer, "find_concept_nodes_by_aliases"):
+            try:
+                matched_kg = list(explorer.find_concept_nodes_by_aliases(base_aliases, limit=24) or [])
+            except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                matched_kg = []
 
         aliases = _expand_subject_aliases(subj_norm, matched_kg)
         exact_kg_keys = {
@@ -1589,34 +1691,46 @@ def _run_open_concept_hybrid_rag(
         pos_plants: list[str] = []
         neg_plants: list[str] = []
         other_links: list[str] = []
+        branch_a_edges: list[dict[str, Any]] = []
         if exact_kg_keys and local_index is not None:
             for r in getattr(local_index, "relationships", None) or []:
                 sk = str(r.get("src_key") or "")
                 dk = str(r.get("dst_key") or "")
-                if sk not in exact_kg_keys and dk not in exact_kg_keys:
-                    continue
-                rt = str(r.get("rel_type") or "")
-                sn = str(r.get("src_name") or "").strip()
-                dn = str(r.get("dst_name") or "").strip()
-                if not sn or not dn:
-                    continue
-                partner = sn if dk in exact_kg_keys else dn
-                if rt in pos_rts and dk in exact_kg_keys:
-                    if partner not in pos_plants:
-                        pos_plants.append(partner)
-                elif rt in neg_rts and dk in exact_kg_keys:
-                    if partner not in neg_plants:
-                        neg_plants.append(partner)
-                elif rt in {"SU_DUNG_VAT_TU", "DAC_TRI_CHO", "CO_TRIEU_CHUNG"} and partner not in other_links:
-                    other_links.append(partner)
-                sig = (sk, rt, dk)
-                if sig not in seen_rel_sig and len(all_rels) < 35:
-                    seen_rel_sig.add(sig)
-                    all_rels.append({
-                        "src_key": sk, "src_name": sn, "src_labels": list(r.get("src_labels") or []),
-                        "rel_type": rt,
-                        "dst_key": dk, "dst_name": dn, "dst_labels": list(r.get("dst_labels") or []),
-                    })
+                if sk in exact_kg_keys or dk in exact_kg_keys:
+                    branch_a_edges.append(r)
+        elif exact_kg_keys and explorer is not None and getattr(explorer, "driver", None) is not None:
+            branch_a_edges = _collect_edges(
+                list(pos_rts | neg_rts | {"SU_DUNG_VAT_TU", "DAC_TRI_CHO", "CO_TRIEU_CHUNG"}),
+                target_keys=exact_kg_keys,
+                explorer=explorer,
+                local_index=None,
+                limit=80,
+            )
+        for r in branch_a_edges:
+            sk = str(r.get("src_key") or "")
+            dk = str(r.get("dst_key") or "")
+            rt = str(r.get("rel_type") or "")
+            sn = str(r.get("src_name") or "").strip()
+            dn = str(r.get("dst_name") or "").strip()
+            if not sn or not dn:
+                continue
+            partner = sn if dk in exact_kg_keys else dn
+            if rt in pos_rts and dk in exact_kg_keys:
+                if partner not in pos_plants:
+                    pos_plants.append(partner)
+            elif rt in neg_rts and dk in exact_kg_keys:
+                if partner not in neg_plants:
+                    neg_plants.append(partner)
+            elif rt in {"SU_DUNG_VAT_TU", "DAC_TRI_CHO", "CO_TRIEU_CHUNG"} and partner not in other_links:
+                other_links.append(partner)
+            sig = (sk, rt, dk)
+            if sig not in seen_rel_sig and len(all_rels) < 35:
+                seen_rel_sig.add(sig)
+                all_rels.append({
+                    "src_key": sk, "src_name": sn, "src_labels": list(r.get("src_labels") or []),
+                    "rel_type": rt,
+                    "dst_key": dk, "dst_name": dn, "dst_labels": list(r.get("dst_labels") or []),
+                })
 
         # Branch B: Tier 1 passage retrieval strictly enforcing p_subj = 1 (word-bounded)
         cand_units: list[tuple[float, dict[str, Any]]] = []
@@ -1646,15 +1760,37 @@ def _run_open_concept_hybrid_rag(
                         MATCH (doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
                         WHERE coalesce(u.exclude_from_retrieval, false) = false
                           AND coalesce(u.is_reference_section, false) = false
+                          AND coalesce(doc.source_quarantined, false) = false
                           AND any(al IN $aliases WHERE toLower(coalesce(u.clean_text, '')) CONTAINS al)
                         RETURN u.unit_id AS unit_id, doc.page_id AS page_id, doc.title AS page_title,
                                coalesce(u.heading_path, u.section_path, '') AS heading_path,
-                               u.clean_text AS clean_text
-                        LIMIT 16
+                               u.order_index AS order_index,
+                               u.clean_text AS clean_text,
+                               u.embedding AS embedding
+                        LIMIT 60
                         """,
                         aliases=aliases[:6],
                     ).data()
-                    cand_units = [(0.5, dict(r)) for r in rows]
+                    for r in rows:
+                        u = dict(r)
+                        raw_txt = str(u.get("clean_text") or "")
+                        if not raw_txt:
+                            continue
+                        txt_n = norm_vi_key(raw_txt)
+                        head_n = norm_vi_key(str(u.get("heading_path") or u.get("section_path") or ""))
+                        hit_body = any(_word_bounded_hit(al, txt_n) for al in aliases)
+                        hit_leaf_head = any(_word_bounded_hit(al, head_n.split(">")[-1]) for al in aliases) if head_n else False
+                        if not hit_body and not hit_leaf_head:
+                            continue
+                        cos = 0.0
+                        emb_raw = u.pop("embedding", None)
+                        if q_vec is not None and isinstance(emb_raw, list) and len(emb_raw) == len(q_vec):
+                            uv = np.asarray(emb_raw, dtype=np.float32)
+                            un = float(np.linalg.norm(uv))
+                            if un > 1e-8:
+                                cos = float(np.dot(q_vec, uv / un))
+                        sc = (0.35 if hit_leaf_head else 0.0) + (0.20 if hit_body else 0.0) + cos
+                        cand_units.append((sc, u))
             except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
                 cand_units = []
 
@@ -1662,7 +1798,7 @@ def _run_open_concept_hybrid_rag(
 
         # Sentence extraction with OCR Table Fragment Filter + Subject Coverage Guard (p_subj = 1)
         # Collect prose candidates first and run E5+R2 discourse scoring on at most 8 sentences (CPU-friendly)
-        pre_sents: list[tuple[int, int, str, str, dict[str, Any]]] = []
+        pre_sents: list[tuple[int, int, int, str, str, dict[str, Any]]] = []
         seen_sents: set[str] = set()
         for _sc, u in cand_units[:10]:
             raw_txt = str(u.get("clean_text") or "")
@@ -1688,17 +1824,22 @@ def _run_open_concept_hybrid_rag(
                     continue
                 prev_matched_subj = s_has_subj
                 seen_sents.add(sn)
-                # Prefer sentences where the subject appears directly near the beginning (more definitional)
+                is_dangling = (
+                    any(sn.startswith((f"{ds} ", f"{ds},")) for ds in dangling_starts)
+                    or any(dp.search(sn) for dp in deictic_pats)
+                )
+                # Prefer standalone sentences where the subject appears directly near the beginning (more definitional)
                 subj_pos = min((sn.find(al) for al in aliases if al in sn), default=999)
-                pre_sents.append((0 if s_has_subj else 1, subj_pos, sn, s, u))
+                pre_sents.append((1 if is_dangling else 0, 0 if s_has_subj else 1, subj_pos, sn, s, u))
                 if len(pre_sents) >= 24:
                     break
             if len(pre_sents) >= 24:
                 break
 
-        pre_sents.sort(key=lambda x: (x[0], x[1], len(x[3])))
-        subj_sentences: list[tuple[float, str, dict[str, Any]]] = []
-        for _rank_t, _pos, sn, s, u in pre_sents[:8]:
+        pre_sents.sort(key=lambda x: (x[0], x[1], x[2], len(x[4])))
+        subj_sentences: list[tuple[float, bool, str, dict[str, Any]]] = []
+        for dang_flag, _rank_t, _pos, sn, s, u in pre_sents[:8]:
+            is_dangling = bool(dang_flag)
             # Strip subject before scoring predicate discourse role (F-03)
             pred = sn
             for al in sorted(aliases, key=len, reverse=True):
@@ -1717,20 +1858,38 @@ def _run_open_concept_hybrid_rag(
                 def_margin = float(d_scores.get("definitional_predicate", 0.0)) - float(
                     d_scores.get("application_or_tabular_predicate", 0.0)
                 )
-            subj_sentences.append((def_margin, s, u))
+            if is_dangling:
+                def_margin -= 0.25
+            subj_sentences.append((def_margin, is_dangling, s, u))
 
-        subj_sentences.sort(key=lambda x: (-x[0], len(x[1])))
+        subj_sentences.sort(key=lambda x: (-x[0], len(x[2])))
         if not subj_sentences and not pos_plants and not neg_plants and not other_links:
             continue
 
         any_grounded = True
         top_def_margin = subj_sentences[0][0] if subj_sentences else -1.0
-        is_tier_a = bool(has_dedicated or (subj_sentences and top_def_margin >= 0.14))
+        top_is_dangling = subj_sentences[0][1] if subj_sentences else True
+        top_s = subj_sentences[0][2] if subj_sentences else ""
+        top_has_copula = False
+        if top_s and copula_pats and not top_s.lstrip().startswith(("*", "-", "•")):
+            top_sn = norm_vi_key(top_s)
+            for al in aliases:
+                m_al = re.search(rf"(?<!\w){re.escape(al)}(?!\w)", top_sn)
+                if not m_al:
+                    continue
+                al_end = m_al.end()
+                if any(0 <= mc.start() - al_end <= 45 for cp in copula_pats for mc in cp.finditer(top_sn)):
+                    top_has_copula = True
+                    break
+        is_tier_a = bool(
+            has_dedicated
+            or (subj_sentences and not top_is_dangling and top_has_copula and top_def_margin >= 0.10)
+        )
         if is_tier_a:
             any_tier_a = True
 
-        picked_texts = [s for _m, s, _u in subj_sentences[:3]]
-        for _m, s, u in subj_sentences[:4]:
+        picked_texts = [s for _m, _d, s, _u in subj_sentences[:3]]
+        for _m, _d, s, u in subj_sentences[:4]:
             uid = str(u.get("unit_id") or "").strip()
             if uid and uid not in seen_ex_uids and len(all_excerpts) < 8:
                 seen_ex_uids.add(uid)
