@@ -121,7 +121,9 @@
         "danh sách các giống của cây trồng này",
         "các giống thuộc cây trồng này",
         "cac loai cay trong nay",
-        "cac giong cay trong nay"
+        "cac giong cay trong nay",
+        "giống cây trồng này",
+        "loại cây trồng này"
       ]
     },
     "quality_trait": {
@@ -746,7 +748,10 @@
       "loại nào ra chất lượng ngon và nhiều",
       "các giống cây có nguồn gốc địa phương này",
       "các giống do đơn vị tác giả này chọn tạo",
-      "các giống cây trồng thích nghi ở địa phương này"
+      "các giống cây trồng thích nghi ở địa phương này",
+      "giống cây trồng này",
+      "loại cây trồng này",
+      "giong cay trong nay"
     ],
     "pedigree_origin": [
       "giống cây này có nguồn gốc từ đâu",

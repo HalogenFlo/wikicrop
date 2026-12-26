@@ -477,3 +477,45 @@ def test_pure_neo4j_explorer_parity_without_local_index() -> None:
     assert "đất phènh" not in rag_res["answer"].lower()
     assert len(rag_res["source_excerpts"]) == 1
     assert rag_res["source_excerpts"][0]["unit_id"] == "u_wb_good"
+
+
+def test_singular_and_plural_crop_location_variety_parity(v60_env: Any) -> None:
+    from wikicrop_kg.graph.semantic_router import classify_query_intents_semantic
+    from wikicrop_kg.web.app import _should_run_location_inverse
+
+    _client, _idx, rag = v60_env
+    ents_lua_vn = [
+        {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"},
+        {"entity_key": "diadanh:viet_nam", "label": "DiaDanh", "ten": "Việt Nam"},
+    ]
+    ents_xoai_dt = [
+        {"entity_key": "caytrong:xoai", "label": "CayTrong", "ten": "Xoài"},
+        {"entity_key": "diadanh:dong_thap", "label": "DiaDanh", "ten": "Đồng Tháp"},
+    ]
+    for q, ents, ck in (
+        ("giống lúa việt nam", ents_lua_vn, ["caytrong:lua"]),
+        ("giống lúa ở việt nam", ents_lua_vn, ["caytrong:lua"]),
+        ("các giống lúa việt nam", ents_lua_vn, ["caytrong:lua"]),
+        ("giống xoài đồng tháp", ents_xoai_dt, ["caytrong:xoai"]),
+        ("giống lúa", [{"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"}], ["caytrong:lua"]),
+    ):
+        intents = classify_query_intents_semantic(q, entities=ents, embed_fn=rag.embed_query_fn)
+        assert "variety_list" in intents, f"Expected 'variety_list' for {q!r}, got {intents}"
+        assert _should_run_location_inverse(q, crop_only_keys=ck, q_intents=intents) is True
+
+    # Cultivation queries must still stay anchored to crop cultivation, not location inverse
+    assert _should_run_location_inverse(
+        "Cách làm đất và lên liếp trồng chôm chôm ở ĐBSCL?",
+        crop_only_keys=["caytrong:chom_chom"],
+        q_intents={"season_cultivation"},
+    ) is False
+    assert _should_run_location_inverse(
+        "Kỹ thuật trồng lúa ở Việt Nam?",
+        crop_only_keys=["caytrong:lua"],
+        q_intents={"season_cultivation"},
+    ) is False
+    assert _should_run_location_inverse(
+        "Kỹ thuật trồng lúa ở Việt Nam?",
+        crop_only_keys=["caytrong:lua"],
+        q_intents=set(),
+    ) is False

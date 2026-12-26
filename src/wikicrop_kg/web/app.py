@@ -647,15 +647,24 @@ def _should_run_location_inverse(
         return True
     intents = set(q_intents or ())
     qn = norm_vi_key(query or "")
-    if intents & {"variety_list", "origin_author", "pedigree_origin", "broad_overview"}:
+    _explicit_loc_var_phrases = (
+        "giống nào", "giong nao", "những giống", "nhung giong", "các giống", "cac giong",
+        "loài nào", "loai nao", "cây nào", "cay nao", "xuất xứ", "xuat xu", "nguồn gốc", "nguon goc",
+        "thích nghi", "thich nghi", "phổ biến", "pho bien", "trồng nhiều", "trong nhieu",
+    )
+    if any(k in qn for k in _explicit_loc_var_phrases):
         return True
-    return any(
-        k in qn
-        for k in (
-            "giống nào", "giong nao", "những giống", "nhung giong", "các giống", "cac giong",
-            "loài nào", "loai nao", "cây nào", "cay nao", "xuất xứ", "xuat xu", "nguồn gốc", "nguon goc",
-            "thích nghi", "thich nghi", "phổ biến", "pho bien", "trồng nhiều", "trong nhieu",
-        )
+    _cultivation_or_control_cues = (
+        "kỹ thuật", "ky thuat", "cách trồng", "cach trong", "làm đất", "lam dat",
+        "lên liếp", "len liep", "bón phân", "bon phan", "phòng trừ", "phong tru",
+        "trị bệnh", "tri benh", "phun thuốc", "phun thuoc",
+    )
+    if _asks_specific_crop_attr(query, intents) or any(k in qn for k in _cultivation_or_control_cues):
+        return False
+    if intents & {"variety_list", "variety_catalog", "origin_author", "pedigree_origin", "broad_overview"}:
+        return True
+    return bool(
+        re.match(r"^(?:các\s+|những\s+|danh\s+sách\s+|liệt\s+kê\s+)?(?:giống|giong|loại|loai)\b", qn)
     )
 
 
