@@ -168,11 +168,16 @@ def _score_unanchored_intents(query: str, *, embed_fn: EmbedFn | None = None) ->
     )
 
 
-def _is_definitional_query(query: str, *, embed_fn: EmbedFn | None = None) -> bool:
+def _has_explicit_def_marker(query: str) -> bool:
     qn = norm_vi_key(query or "")
     sc_cfg = _get_scaffold_cfg()
     copula_markers = [norm_vi_key(str(m)) for m in (sc_cfg.get("def_copula_markers") or ()) if str(m).strip()]
-    if any(_word_bounded_hit(m, qn) for m in copula_markers):
+    return any(_word_bounded_hit(m, qn) for m in copula_markers)
+
+
+def _is_definitional_query(query: str, *, embed_fn: EmbedFn | None = None) -> bool:
+    qn = norm_vi_key(query or "")
+    if _has_explicit_def_marker(qn):
         return True
     scores, used_dense = _score_unanchored_intents(qn, embed_fn=embed_fn)
     if not scores:
@@ -472,7 +477,7 @@ def classify_unanchored_agronomic_query(
         return {"kind": "banned_bvtv_catalog"}
 
     exact_ents = _match_exact_kg_entities(raw, mentioned_entities, local_index=local_index, explorer=explorer)
-    has_plant = any(str(e.get("label") or "") in {"CayTrong", "GiongCay"} for e in exact_ents)
+    has_plant = any(str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"} for e in exact_ents)
     is_open = _is_open_enumeration_query(raw, embed_fn=embed_fn)
 
     # 2) Metric definitions (độ Brix, độ pH đất, độ bền gel, amylose...)
@@ -553,6 +558,8 @@ def classify_unanchored_agronomic_query(
         # (so cultivar comparisons like "so sánh lúa ST24 và ST25" stay in Anchored GraphRAG comparison mode!)
         profile_ents = [e for e in exact_ents if str(e.get("label") or "") in _ANCHORED_PROFILE_LABELS]
         if profile_ents:
+            if not _has_explicit_def_marker(raw):
+                return None
             residuals = [_strip_known_entities_and_scaffolds(s, profile_ents) for s in subjects]
             if all(not r for r in residuals):
                 # Pure anchored profile entities (e.g. "cây dừa nước là gì", "so sánh lúa ST24 và ST25")
@@ -565,7 +572,7 @@ def classify_unanchored_agronomic_query(
                         "subjects": [residual],
                         "tier_override": "tier_c_not_found",
                     }
-                subjects = [residual]
+                return None
         return {
             "kind": "open_concept_rag",
             "subjects": subjects,

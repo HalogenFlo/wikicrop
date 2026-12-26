@@ -519,3 +519,38 @@ def test_singular_and_plural_crop_location_variety_parity(v60_env: Any) -> None:
         crop_only_keys=["caytrong:lua"],
         q_intents=set(),
     ) is False
+
+
+def test_cultivation_queries_with_crop_not_hijacked_by_open_concept_rag(v60_env: Any) -> None:
+    from wikicrop_kg.web.concept_qa import classify_unanchored_agronomic_query
+
+    client, idx, rag = v60_env
+    ents = [
+        {"entity_key": "giongcay:ngo_nep", "label": "GiongCay", "ten": "Ngô nếp", "cach_goi": ["bắp nếp", "ngô sáp"]},
+        {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa", "cach_goi": []},
+    ]
+    for q in (
+        "kỹ thuật canh tác ngô nếp",
+        "quy trình canh tác lúa",
+        "kỹ thuật canh tác ngô nếp là gì",
+    ):
+        assert (
+            classify_unanchored_agronomic_query(
+                q,
+                mentioned_entities=ents,
+                local_index=idx,
+                embed_fn=rag.embed_query_fn,
+            )
+            is None
+        ), f"Expected Anchored GraphRAG (None) for {q!r}"
+
+    r_nn = client.post("/api/ask", json={"query": "kỹ thuật canh tác ngô nếp", "use_local_ai": False}).json()
+    assert r_nn["refused"] is False
+    ans_nn = r_nn["answer"].lower()
+    assert "chưa có mục định nghĩa khái niệm riêng về «canh tác»" not in ans_nn
+    assert "ngô nếp" in ans_nn
+
+    # F-06 guardrail must remain intact for out-of-corpus residual concepts
+    r_nm = client.post("/api/ask", json={"query": "trồng dưa lưới trong nhà màng là gì", "use_local_ai": False}).json()
+    assert r_nm["status"] == "not_found"
+    assert r_nm["refused"] is True

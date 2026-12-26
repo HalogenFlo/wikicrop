@@ -1364,7 +1364,7 @@ def create_app(
             _seen_o0 = {str(e.get("entity_key") or "") for e in _ent_ood_cands if e.get("entity_key")}
             for _le0 in getattr(_local_idx_pre0, "entities", None) or ():
                 _l0 = str(_le0.get("sub_label") or _le0.get("label") or "")
-                if _l0 not in {"SanPhamVatTu", "SauBenh", "CayTrong", "GiongCay", "DieuKienMoiTruong"}:
+                if _l0 not in {"SanPhamVatTu", "SauBenh", "CayTrong", "GiongCay", "PhanNhomGiong", "DieuKienMoiTruong"}:
                     continue
                 _ek0 = str(_le0.get("entity_key") or "")
                 if _ek0 in _seen_o0:
@@ -1814,7 +1814,7 @@ def create_app(
             _seen_u = {str(e.get("entity_key") or "") for e in _ents_for_unanchored if e.get("entity_key")}
             for _le in getattr(_local_idx_live, "entities", None) or ():
                 _l_lbl = str(_le.get("sub_label") or _le.get("label") or "")
-                if _l_lbl not in {"CayTrong", "GiongCay", "DieuKienMoiTruong", "SanPhamVatTu", "TrieuChung", "SauBenh", "PhanLoaiSinhHoc", "NhomCay"}:
+                if _l_lbl not in {"CayTrong", "GiongCay", "PhanNhomGiong", "DieuKienMoiTruong", "SanPhamVatTu", "TrieuChung", "SauBenh", "PhanLoaiSinhHoc", "NhomCay"}:
                     continue
                 _ek_u = str(_le.get("entity_key") or "")
                 if _ek_u in _seen_u:
