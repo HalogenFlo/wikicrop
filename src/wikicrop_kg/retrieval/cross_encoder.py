@@ -8,17 +8,13 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import Any
 
+from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
 from wikicrop_kg.retrieval.bm25 import fold_vi_ascii, tokenize_vi_bm25
 
 _CODE_TOKEN_RE = re.compile(r"\b(?:[A-Za-zĐđ]{1,8}[-.]?\d+[A-Za-z0-9.-]*|\d+[A-Za-zĐđ]{1,6})\b")
-_NEGATION_TOKENS = frozenset({"khong", "chua", "tranh", "cam", "nhiem", "khang", "nhay", "chiu"})
-_REMEDY_QUERY_TOKENS = frozenset({"thuoc", "tri", "hoat", "chat", "phong", "tru", "phun", "dac"})
-_REMEDY_DOC_TOKENS = frozenset({"thuoc", "tri", "hoat", "chat", "phong", "tru", "phun", "dac", "dung"})
-_STOP_TOKENS = frozenset({
-    "la", "va", "cua", "cho", "co", "o", "tai", "tren", "duoi", "voi", "nhu",
-    "the", "nao", "gi", "cac", "nhung", "mot", "duoc", "bi", "trong", "den",
-    "tu", "hay", "hoac", "thi", "ma", "do", "nay", "kia", "bao", "nhieu",
-})
+_CE_LEX = (load_vi_normalization_lexicon().get("cross_encoder_tokens") or {})
+_NEGATION_TOKENS = frozenset(str(x) for x in (_CE_LEX.get("negation_tokens") or ()))
+_STOP_TOKENS = frozenset(str(x) for x in (_CE_LEX.get("stop_tokens") or ()))
 
 
 def _extract_doc_text(doc: Any, text_key: str) -> str:
@@ -84,17 +80,10 @@ def _score_pair_deterministic(query: str, text: str) -> float:
     d_neg = d_folded & _NEGATION_TOKENS
     neg_bonus = 0.12 * (len(q_neg & d_neg) / max(1, len(q_neg))) if q_neg else 0.0
 
-    # 5. Remedy / pesticide intent bonus when query asks for treatment
-    remedy_bonus = 0.0
-    if q_folded_set & _REMEDY_QUERY_TOKENS:
-        remedy_hits = len(d_folded & _REMEDY_DOC_TOKENS)
-        if remedy_hits > 0:
-            remedy_bonus = min(0.25, 0.06 * remedy_hits)
-
-    # 6. Small length normalization tie-breaker (prefer concise high-density docs on ties)
+    # 5. Small length normalization tie-breaker (prefer concise high-density docs on ties)
     density = folded_hit / (1.0 + 0.002 * len(d_raw))
 
-    return 0.50 * accent_cov + 0.35 * folded_cov + code_bonus + bigram_bonus + neg_bonus + remedy_bonus + 0.05 * density
+    return 0.50 * accent_cov + 0.35 * folded_cov + code_bonus + bigram_bonus + neg_bonus + 0.05 * density
 
 
 class LocalCrossEncoderReranker:

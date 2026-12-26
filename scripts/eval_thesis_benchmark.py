@@ -205,7 +205,6 @@ def evaluate_extraction_prf1(
 from wikicrop_kg.graph.synthesizer import (  # noqa: F401
     _BVTV_FORMULATION_RE,
     _PEST_PHRASE_RE,
-    _QUANT_QUERY_HINTS,
     _SENT_SPLIT_RE,
     _SYNTH_SCAFFOLD_TOKS,
     MAX_OFFLINE_ANSWER_CHARS,

@@ -1271,5 +1271,420 @@
         "mẫu hoa"
       ]
     }
+  },
+  "query_dimension_scales": {
+    "kg/ha": {
+      "dim": "yield",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "tạ/ha": {
+      "dim": "yield",
+      "scale": 100.0,
+      "in_query_regex": true
+    },
+    "ta/ha": {
+      "dim": "yield",
+      "scale": 100.0,
+      "in_query_regex": false
+    },
+    "tấn/ha": {
+      "dim": "yield",
+      "scale": 1000.0,
+      "in_query_regex": true
+    },
+    "tan/ha": {
+      "dim": "yield",
+      "scale": 1000.0,
+      "in_query_regex": false
+    },
+    "tấn/ha/năm": {
+      "dim": "yield_yr",
+      "scale": 1000.0,
+      "in_query_regex": true
+    },
+    "kg/ha/năm": {
+      "dim": "yield_yr",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "g/m2": {
+      "dim": "yield",
+      "scale": 10.0,
+      "in_query_regex": true
+    },
+    "g/m²": {
+      "dim": "yield",
+      "scale": 10.0,
+      "in_query_regex": true
+    },
+    "cây/ha": {
+      "dim": "density_ha",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "cây/m2": {
+      "dim": "density_ha",
+      "scale": 10000.0,
+      "in_query_regex": true
+    },
+    "cây/m²": {
+      "dim": "density_ha",
+      "scale": 10000.0,
+      "in_query_regex": true
+    },
+    "cây/m^2": {
+      "dim": "density_ha",
+      "scale": 10000.0,
+      "in_query_regex": true
+    },
+    "mm/năm": {
+      "dim": "rain_mm_yr",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "g/quả": {
+      "dim": "fruit_mass_g",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "kg/quả": {
+      "dim": "fruit_mass_g",
+      "scale": 1000.0,
+      "in_query_regex": true
+    },
+    "mg": {
+      "dim": "mass",
+      "scale": 1e-06,
+      "in_query_regex": true
+    },
+    "g": {
+      "dim": "mass",
+      "scale": 0.001,
+      "in_query_regex": true
+    },
+    "gam": {
+      "dim": "mass",
+      "scale": 0.001,
+      "in_query_regex": false
+    },
+    "gram": {
+      "dim": "mass",
+      "scale": 0.001,
+      "in_query_regex": false
+    },
+    "kg": {
+      "dim": "mass",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "yến": {
+      "dim": "mass",
+      "scale": 10.0,
+      "in_query_regex": true
+    },
+    "yen": {
+      "dim": "mass",
+      "scale": 10.0,
+      "in_query_regex": false
+    },
+    "tạ": {
+      "dim": "mass",
+      "scale": 100.0,
+      "in_query_regex": true
+    },
+    "ta": {
+      "dim": "mass",
+      "scale": 100.0,
+      "in_query_regex": false
+    },
+    "tấn": {
+      "dim": "mass",
+      "scale": 1000.0,
+      "in_query_regex": true
+    },
+    "tan": {
+      "dim": "mass",
+      "scale": 1000.0,
+      "in_query_regex": false
+    },
+    "mm": {
+      "dim": "length",
+      "scale": 0.001,
+      "in_query_regex": true
+    },
+    "cm": {
+      "dim": "length",
+      "scale": 0.01,
+      "in_query_regex": true
+    },
+    "dm": {
+      "dim": "length",
+      "scale": 0.1,
+      "in_query_regex": true
+    },
+    "m": {
+      "dim": "length",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "mét": {
+      "dim": "length",
+      "scale": 1.0,
+      "in_query_regex": false
+    },
+    "km": {
+      "dim": "length",
+      "scale": 1000.0,
+      "in_query_regex": true
+    },
+    "m2": {
+      "dim": "area",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "m²": {
+      "dim": "area",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "ha": {
+      "dim": "area",
+      "scale": 10000.0,
+      "in_query_regex": true
+    },
+    "ngày": {
+      "dim": "duration_day",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "ngay": {
+      "dim": "duration_day",
+      "scale": 1.0,
+      "in_query_regex": false
+    },
+    "tuần": {
+      "dim": "duration_day",
+      "scale": 7.0,
+      "in_query_regex": true
+    },
+    "tuan": {
+      "dim": "duration_day",
+      "scale": 7.0,
+      "in_query_regex": false
+    },
+    "tháng": {
+      "dim": "duration_day",
+      "scale": 30.0,
+      "in_query_regex": true
+    },
+    "thang": {
+      "dim": "duration_day",
+      "scale": 30.0,
+      "in_query_regex": false
+    },
+    "năm": {
+      "dim": "duration_day",
+      "scale": 365.0,
+      "in_query_regex": true
+    },
+    "nam": {
+      "dim": "duration_day",
+      "scale": 365.0,
+      "in_query_regex": false
+    },
+    "phút": {
+      "dim": "duration_hour",
+      "scale": 0.016666666666666666,
+      "in_query_regex": true
+    },
+    "phut": {
+      "dim": "duration_hour",
+      "scale": 0.016666666666666666,
+      "in_query_regex": false
+    },
+    "giờ": {
+      "dim": "duration_hour",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "gio": {
+      "dim": "duration_hour",
+      "scale": 1.0,
+      "in_query_regex": false
+    },
+    "°c": {
+      "dim": "temp_c",
+      "scale": 1.0,
+      "in_query_regex": true,
+      "regex_pat": "°\\s*c"
+    },
+    "độ c": {
+      "dim": "temp_c",
+      "scale": 1.0,
+      "in_query_regex": true,
+      "regex_pat": "độ\\s*c"
+    },
+    "do c": {
+      "dim": "temp_c",
+      "scale": 1.0,
+      "in_query_regex": false
+    },
+    "%": {
+      "dim": "percent",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "mg/100g": {
+      "dim": "vit_conc",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "mg%": {
+      "dim": "vit_conc",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "ppm": {
+      "dim": "ppm",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "mg/kg": {
+      "dim": "ppm",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "mg/l": {
+      "dim": "ppm",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "ph": {
+      "dim": "ph",
+      "scale": 1.0,
+      "in_query_regex": false
+    },
+    "brix": {
+      "dim": "brix",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "°brix": {
+      "dim": "brix",
+      "scale": 1.0,
+      "in_query_regex": true,
+      "regex_pat": "°\\s*brix"
+    },
+    "độ brix": {
+      "dim": "brix",
+      "scale": 1.0,
+      "in_query_regex": true,
+      "regex_pat": "độ\\s*brix"
+    },
+    "do brix": {
+      "dim": "brix",
+      "scale": 1.0,
+      "in_query_regex": false
+    },
+    "‰": {
+      "dim": "permille",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "permille": {
+      "dim": "permille",
+      "scale": 1.0,
+      "in_query_regex": false
+    },
+    "phần nghìn": {
+      "dim": "permille",
+      "scale": 1.0,
+      "in_query_regex": false
+    }
+  },
+  "unit_dimension_to_metric_hints": {
+    "yield": [
+      "nang_suat"
+    ],
+    "yield_yr": [
+      "nang_suat"
+    ],
+    "ph": [
+      "ph"
+    ],
+    "brix": [
+      "brix"
+    ],
+    "permille": [
+      "salinity"
+    ],
+    "temp_c": [
+      "nhiet_do"
+    ],
+    "rain_mm_yr": [
+      "do_am_luong_mua"
+    ],
+    "duration_day": [
+      "thoi_gian_sinh_truong",
+      "storage_phi_days"
+    ],
+    "percent": [
+      "brix",
+      "salinity",
+      "do_am_luong_mua",
+      "ham_luong_dinh_duong"
+    ],
+    "length": [
+      "chieu_cao_cay",
+      "do_am_luong_mua"
+    ],
+    "mass": [],
+    "fruit_mass_g": []
+  },
+  "query_metric_prototypes": {
+    "ph": [
+      "độ pH đất",
+      "chỉ số pH môi trường đất chua kiềm trung tính"
+    ],
+    "brix": [
+      "độ Brix",
+      "độ ngọt quả",
+      "hàm lượng chất khô hòa tan"
+    ],
+    "salinity": [
+      "độ mặn",
+      "chịu mặn",
+      "nồng độ muối phần nghìn"
+    ],
+    "nang_suat": [
+      "năng suất hạt quả củ",
+      "sản lượng thu hoạch mỗi ha"
+    ],
+    "thoi_gian_sinh_truong": [
+      "thời gian sinh trưởng",
+      "tgst",
+      "số ngày từ gieo đến thu hoạch",
+      "giống ngắn ngày dài ngày"
+    ],
+    "storage_phi_days": [
+      "thời gian cách ly thuốc bảo vệ thực vật",
+      "bảo quản sau thu hoạch bao nhiêu ngày"
+    ],
+    "chieu_cao_cay": [
+      "chiều cao cây",
+      "độ cao thân cây trưởng thành"
+    ],
+    "nhiet_do": [
+      "nhiệt độ thích hợp",
+      "ngưỡng nhiệt độ sinh trưởng"
+    ],
+    "do_am_luong_mua": [
+      "lượng mưa trung bình năm",
+      "độ ẩm không khí độ ẩm đất"
+    ],
+    "ham_luong_dinh_duong": [
+      "hàm lượng dinh dưỡng vitamin khoáng chất protein tinh bột đường"
+    ]
   }
 }

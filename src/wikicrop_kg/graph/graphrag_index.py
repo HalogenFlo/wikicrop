@@ -11,88 +11,57 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from wikicrop_kg.core.json_utils import norm_vi_key
+from wikicrop_kg.graph.semantic_router import score_named_prototype_groups
 
 if TYPE_CHECKING:
     from wikicrop_kg.graph.neo4j_loader import GraphBundle
 
-_VI_STOPWORDS = frozenset({
-    "là", "gì", "của", "và", "các", "những", "có", "được", "trong", "cho",
-    "với", "trên", "tại", "khi", "để", "về", "như", "thế", "nào", "bao", "nhiêu",
-    "cây", "trồng", "loại", "cần", "nên", "hay", "hoặc", "bằng", "từ", "đến",
-    "một", "này", "đó", "đây", "vậy", "thì", "mà", "rất", "hơn", "nhất",
-    "ai", "đâu", "sao", "mấy", "hôm", "nay", "hiện",
-})
+_ONTOLOGY_DIR = Path(__file__).resolve().parents[3] / "data" / "ontology"
+
+
+def _load_ontology_json(name: str) -> dict[str, Any]:
+    p = _ONTOLOGY_DIR / name
+    if not p.is_file():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError, ValueError):
+        return {}
+
+
+_VI_LEX_IDX = _load_ontology_json("vi_normalization_lexicon.json")
+_UNIT_REG_IDX = _load_ontology_json("unit_registry.json")
+_AG_CONCEPTS_IDX = _load_ontology_json("agronomic_concepts.json")
+
+_VI_STOPWORDS = frozenset(str(x) for x in (_VI_LEX_IDX.get("vi_stopwords") or ()))
 _TOKEN_RE = re.compile(r"[^\W\d_][\w-]+|\d+", re.UNICODE)
 _SINGLE_CAP_RE = re.compile(r"\b[A-Z]\b")
 
+_QUERY_DIM_SCALES_RAW: dict[str, Any] = _UNIT_REG_IDX.get("query_dimension_scales") or {}
 _UNIT_SCALE: dict[str, tuple[str, float]] = {
-    "kg/ha": ("yield", 1.0),
-    "tạ/ha": ("yield", 100.0),
-    "ta/ha": ("yield", 100.0),
-    "tấn/ha": ("yield", 1000.0),
-    "tan/ha": ("yield", 1000.0),
-    "tấn/ha/năm": ("yield_yr", 1000.0),
-    "kg/ha/năm": ("yield_yr", 1.0),
-    "g/m2": ("yield", 10.0),
-    "g/m²": ("yield", 10.0),
-    "cây/ha": ("density_ha", 1.0),
-    "cây/m2": ("density_ha", 10000.0),
-    "cây/m²": ("density_ha", 10000.0),
-    "cây/m^2": ("density_ha", 10000.0),
-    "mm/năm": ("rain_mm_yr", 1.0),
-    "g/quả": ("fruit_mass_g", 1.0),
-    "kg/quả": ("fruit_mass_g", 1000.0),
-    "mg": ("mass", 1e-6),
-    "g": ("mass", 1e-3),
-    "kg": ("mass", 1.0),
-    "yến": ("mass", 10.0),
-    "yen": ("mass", 10.0),
-    "tạ": ("mass", 100.0),
-    "ta": ("mass", 100.0),
-    "tấn": ("mass", 1000.0),
-    "tan": ("mass", 1000.0),
-    "mm": ("length", 0.001),
-    "cm": ("length", 0.01),
-    "dm": ("length", 0.1),
-    "m": ("length", 1.0),
-    "km": ("length", 1000.0),
-    "m2": ("area", 1.0),
-    "m²": ("area", 1.0),
-    "ha": ("area", 10000.0),
-    "ngày": ("duration_day", 1.0),
-    "ngay": ("duration_day", 1.0),
-    "tuần": ("duration_day", 7.0),
-    "tuan": ("duration_day", 7.0),
-    "tháng": ("duration_day", 30.0),
-    "thang": ("duration_day", 30.0),
-    "năm": ("duration_day", 365.0),
-    "nam": ("duration_day", 365.0),
-    "phút": ("duration_hour", 1.0 / 60.0),
-    "phut": ("duration_hour", 1.0 / 60.0),
-    "giờ": ("duration_hour", 1.0),
-    "gio": ("duration_hour", 1.0),
-    "°c": ("temp_c", 1.0),
-    "độ c": ("temp_c", 1.0),
-    "do c": ("temp_c", 1.0),
-    "%": ("percent", 1.0),
-    "mg/100g": ("vit_conc", 1.0),
-    "mg%": ("vit_conc", 1.0),
-    "ppm": ("ppm", 1.0),
-    "mg/kg": ("ppm", 1.0),
-    "mg/l": ("ppm", 1.0),
-    "ph": ("ph", 1.0),
-    "brix": ("brix", 1.0),
-    "°brix": ("brix", 1.0),
-    "độ brix": ("brix", 1.0),
-    "do brix": ("brix", 1.0),
-    "‰": ("permille", 1.0),
+    str(k).lower(): (str(v["dim"]), float(v["scale"]))
+    for k, v in _QUERY_DIM_SCALES_RAW.items()
+    if isinstance(v, dict) and v.get("dim") and v.get("scale") is not None
 }
-
-_UNIT_PAT = (
-    r"tấn/ha/năm|kg/ha/năm|tấn/ha|tạ/ha|kg/ha|cây/m\^?2|cây/m²|cây/ha|mm/năm|kg/quả|g/quả|"
-    r"g/m[2²]|mg/100g|mg/kg|mg/l|mg%|°\s*brix|độ\s*brix|brix|°\s*c|độ\s*c|"
-    r"tấn|tạ|yến|kg|mg|mm|cm|dm|km|m[2²]|ha|ngày|tuần|tháng|năm|giờ|phút|ppm|‰|%|g|m"
+_UNIT_DIM_HINTS: dict[str, list[str]] = {
+    str(k): [str(h) for h in (v or []) if h]
+    for k, v in (_UNIT_REG_IDX.get("unit_dimension_to_metric_hints") or {}).items()
+}
+_QUERY_METRIC_PROTOS: dict[str, tuple[str, ...]] = {
+    str(k): tuple(str(p) for p in (v or []) if str(p).strip())
+    for k, v in (_UNIT_REG_IDX.get("query_metric_prototypes") or {}).items()
+}
+_UNIT_REGEX_PARTS: list[str] = sorted(
+    [
+        str(v.get("regex_pat") or re.escape(str(k)))
+        for k, v in _QUERY_DIM_SCALES_RAW.items()
+        if isinstance(v, dict) and bool(v.get("in_query_regex"))
+    ],
+    key=len,
+    reverse=True,
 )
+_UNIT_PAT = "|".join(_UNIT_REGEX_PARTS) if _UNIT_REGEX_PARTS else r"%"
 _NUM_PAT = r"(-?\d+(?:[.,]\d+)?)"
 _RANGE_RE = re.compile(
     rf"(?:từ|khoảng)\s+{_NUM_PAT}\s*({_UNIT_PAT})?\s*(?:đến|tới|-|–)\s*{_NUM_PAT}\s*({_UNIT_PAT})?(?=\s|$|[,.;:?!])",
@@ -134,27 +103,68 @@ def _canonicalize_unit_value(value: float, unit: str) -> tuple[str, float] | Non
     return entry[0], value * entry[1]
 
 
-def _infer_metric_hint(raw: str, match_start: int, unit: str) -> str:
-    """Suy ra ngữ cảnh chỉ tiêu gần biểu thức số để tránh so nhầm đơn vị trùng (% độ ẩm vs % Brix, ngày bảo quản vs TGST)."""
+def infer_metric_hint_semantic(
+    raw: str,
+    match_span: tuple[int, int] | int,
+    unit: str,
+    *,
+    embed_fn: Any = None,
+) -> str:
+    """Suy ra ngữ cảnh chỉ tiêu đơn-nhãn quanh biểu thức số (QUDT dim candidates + local clause R2, F-01/F-10)."""
     u = _norm_unit_str(unit)
-    prefix = norm_vi_key(raw[max(0, match_start - 36) : match_start])
-    if u == "ph" or re.search(r"\b(?:độ\s+)?ph\b", prefix):
-        return "ph"
-    if u == "brix" or "brix" in prefix or "độ ngọt" in prefix or "chất khô hòa tan" in prefix:
-        return "brix"
-    if u == "permille" or "độ mặn" in prefix or "mặn" in prefix:
-        return "salinity"
-    if any(k in prefix for k in ("năng suất", "sản lượng")):
-        return "nang_suat"
-    if any(k in prefix for k in ("thời gian sinh trưởng", "tgst", "sinh trưởng", "ngắn ngày", "dài ngày")):
-        return "thoi_gian_sinh_truong"
-    if any(k in prefix for k in ("chiều cao", "cao cây")):
-        return "chieu_cao_cay"
-    if any(k in prefix for k in ("nhiệt độ",)):
-        return "nhiet_do"
-    if any(k in prefix for k in ("lượng mưa",)):
-        return "do_am_luong_mua"
+    start, end = (match_span, match_span) if isinstance(match_span, int) else match_span
+    scale_entry = _UNIT_SCALE.get(u) if u else None
+    candidates: list[str] = []
+    if scale_entry is not None:
+        raw_cands = _UNIT_DIM_HINTS.get(scale_entry[0])
+        if raw_cands is not None and len(raw_cands) == 0:
+            return ""
+        candidates = list(raw_cands or ())
+    if len(candidates) == 1:
+        return candidates[0]
+
+    # Slice local clause window around the numeric constraint so multi-constraint queries never bleed across clauses
+    left_raw = raw[max(0, start - 48) : start]
+    right_raw = raw[end : min(len(raw), end + 24)]
+    left_clause = re.split(r"[,;]|(?:\s+(?:và|nhưng|hoặc|cùng)\s+)", left_raw, flags=re.IGNORECASE)[-1]
+    right_clause = re.split(r"[,;.?]|(?:\s+(?:và|nhưng|hoặc|cùng)\s+)", right_raw, flags=re.IGNORECASE)[0]
+    window = norm_vi_key(f"{left_clause} {right_clause}".strip())
+    if not window:
+        return candidates[0] if candidates else ""
+
+    # Short explicit unitless markers inside the local window
+    if not u:
+        if re.search(r"\bph\b", window):
+            return "ph"
+        if re.search(r"\bbrix\b", window):
+            return "brix"
+
+    cand_protos = {
+        k: _QUERY_METRIC_PROTOS[k]
+        for k in (candidates if candidates else list(_QUERY_METRIC_PROTOS.keys()))
+        if k in _QUERY_METRIC_PROTOS
+    }
+    if not cand_protos:
+        return candidates[0] if candidates else ""
+    scores, used_dense = score_named_prototype_groups(
+        window,
+        cand_protos,
+        cache_namespace="query_metric_hints_v75",
+        embed_fn=embed_fn,
+        top_k=1,
+        use_r2=True,
+    )
+    if not scores:
+        return ""
+    best_k, best_v = max(scores.items(), key=lambda kv: kv[1])
+    thr = 0.08 if used_dense else 0.12
+    if best_v >= thr:
+        return best_k
     return ""
+
+
+def _infer_metric_hint(raw: str, match_start: int, unit: str) -> str:
+    return infer_metric_hint_semantic(raw, match_start, unit)
 
 
 def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
@@ -186,7 +196,7 @@ def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
         if lo > hi:
             lo, hi = hi, lo
         unit = _infer_unit(m.group(4) or m.group(2), m.start())
-        hint = _infer_metric_hint(raw, m.start(), unit)
+        hint = infer_metric_hint_semantic(raw, m.span(), unit)
         constraints.append({"op": "between", "min_val": lo, "max_val": hi, "unit": unit, "metric_hint": hint})
 
     for m in _GE_RE.finditer(raw):
@@ -197,7 +207,7 @@ def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
         unit_str = m.group(2) or m.group(4)
         val = float(val_str.replace(",", "."))
         unit = _infer_unit(unit_str, m.start())
-        hint = _infer_metric_hint(raw, m.start(), unit)
+        hint = infer_metric_hint_semantic(raw, m.span(), unit)
         constraints.append({"op": ">=", "min_val": val, "max_val": val, "unit": unit, "metric_hint": hint})
 
     for m in _LE_RE.finditer(raw):
@@ -208,7 +218,7 @@ def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
         unit_str = m.group(2) or m.group(4)
         val = float(val_str.replace(",", "."))
         unit = _infer_unit(unit_str, m.start())
-        hint = _infer_metric_hint(raw, m.start(), unit)
+        hint = infer_metric_hint_semantic(raw, m.span(), unit)
         constraints.append({"op": "<=", "min_val": val, "max_val": val, "unit": unit, "metric_hint": hint})
 
     for m in _GT_RE.finditer(raw):
@@ -217,7 +227,7 @@ def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
         used_spans.append(m.span())
         val = float(m.group(1).replace(",", "."))
         unit = _infer_unit(m.group(2), m.start())
-        hint = _infer_metric_hint(raw, m.start(), unit)
+        hint = infer_metric_hint_semantic(raw, m.span(), unit)
         constraints.append({"op": ">", "min_val": val, "max_val": val, "unit": unit, "metric_hint": hint})
 
     for m in _LT_RE.finditer(raw):
@@ -226,7 +236,7 @@ def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
         used_spans.append(m.span())
         val = float(m.group(1).replace(",", "."))
         unit = _infer_unit(m.group(2), m.start())
-        hint = _infer_metric_hint(raw, m.start(), unit)
+        hint = infer_metric_hint_semantic(raw, m.span(), unit)
         constraints.append({"op": "<", "min_val": val, "max_val": val, "unit": unit, "metric_hint": hint})
 
     return constraints
@@ -364,12 +374,14 @@ def _evaluate_fact_constraints(fact: dict[str, Any], constraints: list[dict[str,
     return res
 
 
-_TAX_COMPOUND_MASK_RE = re.compile(
-    r"\b(?:(?:bắc|trung|nam|đông|tây|toàn|cục|nội)\s+bộ|"
-    r"bộ\s+(?:rễ|lá|phận|máy|gen|nhiễm|sưu\s+tập)|"
-    r"chi\s+(?:phí|tiết|tiêu|nhánh|cục))\b",
-    re.IGNORECASE,
-)
+def _compile_lexicon_alternation(patterns: list[Any]) -> re.Pattern[str]:
+    clean = [str(p).strip() for p in (patterns or []) if str(p).strip()]
+    if not clean:
+        return re.compile(r"(?!)")
+    return re.compile(r"\b(?:" + "|".join(clean) + r")\b", re.IGNORECASE | re.UNICODE)
+
+
+_TAX_COMPOUND_MASK_RE = _compile_lexicon_alternation(_VI_LEX_IDX.get("tax_compound_mask_patterns") or [])
 
 
 def has_taxonomy_query_intent(query: str) -> dict[str, bool]:
@@ -774,58 +786,15 @@ _SEMANTIC_REL_TYPES = _HIGH_PRIORITY_REL_TYPES | frozenset({
 })
 
 
-_VI_COMPOUND_MASK_RE = re.compile(
-    r"\b(?:"
-    r"điều\s+(?:kiện|trị|chỉnh|hòa|hoà|tiết|tra|khiển|chế|dưỡng|hành|lệ|khoản|phối|động|độ|này|đó)"
-    r"|đào\s+(?:hố|rãnh|mương|đất|tạo|bới|xới)"
-    r"|(?:tiến|thực|lưu|ban|vận)\s+hành"
-    r"|tiêu\s+(?:chuẩn|diệt|thụ|hóa|hoá|thoát|nước)|(?:mục|chỉ)\s+tiêu|tưới\s+tiêu"
-    r"|(?:biện|phương|giải)\s+pháp|pháp\s+(?:lý|luật)"
-    r"|(?:tại|làm|như|vì|ra|cớ|ngôi|xử\s+l[ýí]|xu\s+l[iy])\s+sao"
-    r"|\d+\s+sao|sao\s+(?:hỏa|mộc|thổ|kim|thủy|băng|chổi|trời|vàng)"
-    r"|mít\s+ướt|dừa\s+cạn"
-    r"|cá\s+(?:mập|heo|sấu|rô|lóc|tra|basa|chép)"
-    r"|cam\s+(?:kết|đoan)|màu\s+cam"
-    r"|bầu\s+(?:dục|trời|không\s+khí|cử|đất|ươm)"
-    r"|đậu\s+(?:trái|quả|hoa|hạt)|tỷ\s+lệ\s+đậu"
-    r"|(?:cổ|trổ|trỗ|đầu)\s+bông|bông\s+(?:lúa|gạo|hoa|cờ)"
-    r"|trà\s+(?:lúa|sớm|muộn|chính\s+vụ|xuân|mùa)"
-    r"|nhãn\s+(?:hiệu|mác)"
-    r"|(?:công|kỹ)\s+nghệ"
-    r"|lạc\s+hậu|liên\s+lạc"
-    r"|lây\s+lan|lan\s+rộng|lan\s+truyền"
-    r"|khoảng\s+cách"
-    r"|(?:có|ra|cho|đậu|mang|đơm)\s+trái"
-    r"|bông\s+lúa|trổ\s+bông"
-    r"|bầu\s+đất|đất\s+bầu"
-    r"|đơn\s+vị|vị\s+(?:trí|ngọt|chua)|(?:hương|mùi)\s+vị"
-    r"|(?:công|tuyên|ban|phân)\s+bố|bố\s+(?:trí|mẹ|cục)|cán\s+bộ"
-    r"|chỉ\s+dẫn|danh\s+pháp|(?:lưu|chú|như)\s+ý|\bý\s+(?:nghĩa|kiến|tưởng|định)"
-    r"|(?:liệt|thống)\s+kê|kê\s+khai"
-    r"|(?:đầy|dư|vừa)\s+đủ|hồ\s+sơ|địa\s+(?:danh|lý|phương)"
-    r"|nổi\s+tiếng|quốc\s+gia"
-    r"|phân\s+(?:loại|tích|biệt|bố|nhánh|hóa|chia|tách|đoạn|cấp|vùng|họ|chi|loài|bộ)"
-    r"|thành\s+phần"
-    r"|mối\s+(?:liên\s+hệ|quan\s+hệ|tương\s+quan|liên\s+kết)"
-    r"|(?:trên\s+|nền\s+|chân\s+)đất\s+(?:trồng\s+)?lúa|đất\s+lúa"
-    r"|(?:xen|luân|độc|đa|thâm|quảng|chuyên)\s+canh|canh\s+tác"
-    r"|(?:quản\s+lý|dịch\s+hại|cây\s+trồng|biện\s+pháp)\s+tổng\s+hợp"
-    r"|thường\s+(?:xuyên|gặp|thấy|dùng)|(?:thông|bình)\s+thường"
-    r"|gieo\s+(?:trồng|sạ|hạt|cấy|ươm)"
-    r")\b"
-)
+_VI_COMPOUND_MASK_RE = _compile_lexicon_alternation(_VI_LEX_IDX.get("compound_homonym_patterns") or [])
 
-GENERIC_SINGLE_WORD_ALIAS_NOISE = frozenset({
-    "trắng", "đỏ", "vàng", "xanh", "đen", "tím", "nâu", "hồng", "xám",
-    "cao", "thấp", "ngắn", "dài", "sớm", "muộn", "lớn", "nhỏ", "mới", "cũ",
-    "thơm", "ngọt", "chua", "đắng", "cay", "nhạt", "mặn", "tươi", "khô",
-    "sạch", "tốt", "xấu", "nhanh", "chậm", "mạnh", "yếu", "cứng", "mềm",
-    "cây", "giống", "bệnh", "sâu", "thuốc", "phân", "lá", "hoa", "quả", "hạt", "rễ", "thân",
-})
+GENERIC_SINGLE_WORD_ALIAS_NOISE = frozenset(
+    str(x) for x in (_VI_LEX_IDX.get("generic_single_word_alias_noise") or ())
+)
 
 
 def mask_vi_compound_homonyms(text_norm: str) -> str:
-    """Che các từ ghép tiếng Việt dễ gây nhiễu từ đơn đồng âm với tên cây trồng (điều kiện -> Điều, đào hố -> Đào...).
+    """Che các từ ghép tiếng Việt dễ gây nhiễu từ đơn đồng âm với tên cây trồng (nạp từ `vi_normalization_lexicon.json`).
 
     Bảo toàn tuyệt đối độ dài & tọa độ ký tự `(start, end)` so với `text_norm` gốc để mọi thuật toán
     non-overlapping span decoding (`find_query_entities`, `_resolve_query_focus_entities`) luôn nhất quán.
@@ -834,36 +803,38 @@ def mask_vi_compound_homonyms(text_norm: str) -> str:
 _CASE_SENSITIVE_ABBREV_RE = re.compile(r"^(?:[A-Z]{1,4}|[A-Z][a-z])$")
 _GENERIC_1WORD_LABELS = frozenset({"DieuKienMoiTruong", "BoPhanCay", "GiaiDoanSinhTruong", "CongDungSanPham"})
 _PHASE_KEYWORDS: dict[str, set[str]] = {
-    "bon_phan": {"bon", "phan", "dam", "lan", "kali", "ure", "npk", "huu", "co", "chuong"},
-    "thoi_vu": {"thoi", "vu", "gieo", "lich", "xuong", "mua"},
-    "lam_dat": {"lam", "dat", "cay", "bua", "len", "liep", "ph", "thoat"},
-    "tuoi_tieu": {"tuoi", "tieu", "nuoc", "am"},
-    "thu_hoach": {"thu", "hoach", "hai", "chin"},
-    "mat_do": {"mat", "do", "khoang", "cach", "cay"},
-    "chon_giong": {"giong", "ngam", "u"},
+    str(k): {str(w) for w in (v or [])}
+    for k, v in (_AG_CONCEPTS_IDX.get("cultivation_phase_keywords") or {}).items()
 }
-_PHASE_ACCENTED_TRIGGERS: dict[str, tuple[str, ...]] = {
-    "bon_phan": (
-        "bón", "bón phân", "phân bón", "bón lót", "bón thúc",
-        "phân đạm", "phân lân", "phân kali", "kali", "urê", "ure",
-        "npk", "phân chuồng", "phân hữu cơ", "phân hóa học", "vôi bột",
-    ),
-    "thoi_vu": ("thời vụ", "mùa vụ", "lịch gieo", "gieo trồng", "gieo sạ", "xuống giống"),
-    "lam_dat": ("làm đất", "cày bừa", "lên liếp", "đào hố", "chuẩn bị đất"),
-    "tuoi_tieu": ("tưới tiêu", "tưới nước", "tưới", "tiêu nước", "thoát nước", "giữ ẩm"),
-    "thu_hoach": ("thu hoạch", "độ chín", "bảo quản"),
-    "mat_do": ("mật độ", "khoảng cách trồng", "khoảng cách"),
-    "chon_giong": ("chọn giống", "ngâm ủ", "xử lý hạt giống", "hom giống"),
+_PHASE_TRIGGERS_CFG: dict[str, tuple[str, ...]] = {
+    str(k): tuple(str(w) for w in (v or []))
+    for k, v in (_AG_CONCEPTS_IDX.get("cultivation_phase_triggers") or {}).items()
+}
+_PHASE_PROTOS_CFG: dict[str, tuple[str, ...]] = {
+    str(k): tuple(str(w) for w in (v or []))
+    for k, v in (_AG_CONCEPTS_IDX.get("cultivation_phase_prototypes") or {}).items()
 }
 
 
 def _detect_phase_intents(query: str) -> set[str]:
-    """Nhận diện giai đoạn canh tác từ câu hỏi bằng từ khóa có dấu, tránh nhiễu đồng âm (bốn/bón, phản/phân)."""
+    """Nhận diện giai đoạn canh tác từ `agronomic_concepts.json` (trigger chính xác + fallback E5+R2)."""
     q_norm = norm_vi_key(query or "")
     matched: set[str] = set()
-    for ph, triggers in _PHASE_ACCENTED_TRIGGERS.items():
+    for ph, triggers in _PHASE_TRIGGERS_CFG.items():
         if any(re.search(rf"(?<!\w){re.escape(tr)}(?!\w)", q_norm) for tr in triggers):
             matched.add(ph)
+    if not matched and _PHASE_PROTOS_CFG:
+        scores, used_dense = score_named_prototype_groups(
+            q_norm,
+            _PHASE_PROTOS_CFG,
+            cache_namespace="cult_phases_v75",
+            top_k=1,
+            use_r2=True,
+        )
+        thr = 0.25 if used_dense else 0.35
+        for ph, sc in scores.items():
+            if sc >= thr:
+                matched.add(ph)
     return matched
 
 
@@ -1045,34 +1016,31 @@ def score_and_filter_facts(
         for u in top_units
         if u.get("unit_id") or u.get("chunk_id")
     }
-    pest_intent_tokens = {"thuốc", "trị", "phòng", "sâu", "bệnh", "phun", "rầy", "nhện", "nấm", "diệt"}
-    avoid_intent_tokens = {"không", "tránh", "cấm", "hạn", "chế"}
-    cultivation_intent_tokens = {
-        "kỹ", "thuật", "trồng", "canh", "tác", "chăm", "sóc", "bón",
-        "tưới", "mật", "độ", "khoảng", "cách", "tỉa", "tán", "gieo", "cấy",
+    _aux_protos = {
+        k: tuple(str(p) for p in (v.get("prototypes_vi") or ()) if str(p).strip())
+        for k, v in (_AG_CONCEPTS_IDX.get("aux_intent_prototypes") or {}).items()
+        if isinstance(v, dict)
     }
-    soil_env_intent_tokens = {
-        "đất", "ph", "mặn", "phèn", "hữu", "cơ", "thủy", "cấp",
-        "nhiệt", "ẩm", "mưa", "khí", "hậu", "môi", "trường",
-    }
-    q_norm_sf = norm_vi_key(query or "")
-    has_pest_intent = bool(q_tok_set & pest_intent_tokens) or any(
-        p in q_norm_sf for p in ("hoạt chất", "vật tư", "bvtv", "bảo vệ thực vật")
+    _aux_scores, _aux_dense = score_named_prototype_groups(
+        query or "",
+        _aux_protos,
+        cache_namespace="aux_fact_intents_v75",
+        top_k=1,
+        use_r2=True,
     )
-    has_avoid_intent = bool(q_tok_set & avoid_intent_tokens)
-    has_cultivation_intent = bool(q_tok_set & cultivation_intent_tokens) or bool(wanted_phases)
-    has_soil_env_intent = bool(q_tok_set & soil_env_intent_tokens)
-    has_quality_intent = any(
-        p in q_norm_sf
-        for p in (
-            "chất lượng", "phẩm chất", "ngon", "thơm", "dẻo", "ngọt",
-            "hương vị", "vị cơm", "chất lượng cơm", "chất lượng gạo", "chất lượng quả",
-        )
+    _aux_thr = 0.22 if _aux_dense else 0.16
+    _avoid_toks = frozenset(
+        str(x) for x in ((_VI_LEX_IDX.get("subject_scaffold_patterns") or {}).get("avoid_negation_words") or ())
     )
-    has_yield_intent = any(
-        p in q_norm_sf
-        for p in ("năng suất", "sản lượng", "sai quả", "trái nhiều", "ra nhiều", "cho nhiều", "và nhiều", "thu hoạch nhiều")
+    has_pest_intent = (
+        _aux_scores.get("material_usage_ask", 0.0) >= _aux_thr
+        or _aux_scores.get("pest_damage_or_control", 0.0) >= _aux_thr
     )
+    has_avoid_intent = bool(_avoid_toks & q_tok_set)
+    has_cultivation_intent = bool(wanted_phases) or _aux_scores.get("soil_env_trait", 0.0) >= _aux_thr + 0.06
+    has_soil_env_intent = _aux_scores.get("soil_env_trait", 0.0) >= _aux_thr
+    has_quality_intent = _aux_scores.get("quality_trait", 0.0) >= _aux_thr
+    has_yield_intent = _aux_scores.get("yield_trait", 0.0) >= _aux_thr
 
     def _score_fact(fact: dict[str, Any]) -> tuple[float, str]:
         hay_parts = [
@@ -1656,16 +1624,28 @@ class LocalGraphRAGIndex:
                             if ov == 1 and len(nm_toks) >= 2:
                                 only_tok = next(iter(ov_set))
                                 is_code_tok = any(ch.isdigit() for ch in only_tok)
-                                if not is_code_tok and (
-                                    elabel in {"GiongCay", "PhanNhomGiong", "SanPhamVatTu", "TacGiaDonVi", "DiaDanh"}
-                                    or only_tok in GENERIC_SINGLE_WORD_ALIAS_NOISE
-                                    or only_tok in {
-                                        "canh", "xen", "luân", "thường", "tổng", "hợp", "gieo",
-                                        "trồng", "vụ", "mùa", "xuân", "hạ", "hè", "thu", "đông",
-                                        "nhóm", "phân", "đất", "nước", "cỏ", "dại", "gốc", "ghép",
-                                    }
-                                ):
-                                    continue
+                                if not is_code_tok:
+                                    if elabel in {"GiongCay", "PhanNhomGiong", "TacGiaDonVi", "DiaDanh"}:
+                                        continue
+                                    # F-05 / F-12: Zero-whitelist endogenous entity_df gate
+                                    df_ent = len(self._token_to_entity_idxs.get(only_tok, ()))
+                                    allow_rare_tok = False
+                                    if (
+                                        only_tok not in GENERIC_SINGLE_WORD_ALIAS_NOISE
+                                        and only_tok in q_single_tok_set
+                                        and len(nm_toks) <= 3
+                                    ):
+                                        if len(only_tok) >= 4 and df_ent <= 12:
+                                            allow_rare_tok = True
+                                        elif len(only_tok) == 3 and df_ent <= 5:
+                                            from wikicrop_kg.local_ai.vi_input_norm import (
+                                                parse_vi_syllable_5slot,
+                                            )
+
+                                            if parse_vi_syllable_5slot(only_tok) is None:
+                                                allow_rare_tok = True
+                                    if not allow_rare_tok:
+                                        continue
                             cov_e = ov / max(1, len(nm_toks))
                             cov_q = ov / max(1, len(q_tok_set))
                             f1 = 2.0 * cov_e * cov_q / (cov_e + cov_q)

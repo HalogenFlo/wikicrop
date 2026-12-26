@@ -33,6 +33,13 @@ _GUARD_LABELS = frozenset({
     "DieuKienMoiTruong",
     "TinhTrang",
 })
+_SECONDARY_SELF_ACCENT_LABELS = frozenset({
+    "TrieuChung",
+    "GiaiDoanSinhTruong",
+    "BoPhanCay",
+    "CongDungSanPham",
+    "TaiNguyenGen",
+})
 _DEFAULT_ENTITY_GUARD_CACHE: dict[str, str] | None = None
 _DEFAULT_SINGLE_CROP_CACHE: dict[str, str] | None = None
 
@@ -86,6 +93,21 @@ def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
         if prev is None or (prev[:1].islower() and canon[:1].isupper()):
             sub_b[c_key] = canon
 
+    tier2_buckets: dict[str, set[str]] = {}
+
+    def _register_tier2(surface: str) -> None:
+        s = re.sub(r"\s+", " ", (surface or "").strip())
+        if not s or not any(ord(c) > 127 for c in s):
+            return
+        toks = s.split()
+        if not (2 <= len(toks) <= 4):
+            return
+        key = re.sub(r"\s+", " ", _strip_vi_accents_plain(s).lower()).strip()
+        if len(key) < 4 or key in _GENERIC_BREEDING_GUARD_SKIP or key in buckets:
+            return
+        s_low = unicodedata.normalize("NFC", s).lower()
+        tier2_buckets.setdefault(key, set()).add(s_low)
+
     for ln in ent_path.read_text(encoding="utf-8").splitlines():
         if not ln.strip():
             continue
@@ -93,17 +115,26 @@ def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
             obj = json.loads(ln)
         except json.JSONDecodeError:
             continue
-        if str(obj.get("sub_label") or obj.get("label") or "") not in _GUARD_LABELS:
-            continue
+        lbl = str(obj.get("sub_label") or obj.get("label") or "")
         ten = str(obj.get("ten") or "").strip()
         if not ten:
             continue
-        _register(ten, ten)
-        for alias in obj.get("aliases") or obj.get("cach_goi") or []:
-            if isinstance(alias, str):
-                _register(alias, ten)
-    # Chỉ giữ ánh xạ 1-1 không mơ hồ để tránh ép sai tên giống trùng nhau
-    return {k: next(iter(v.values())) for k, v in buckets.items() if len(v) == 1}
+        if lbl in _GUARD_LABELS:
+            _register(ten, ten)
+            for alias in obj.get("aliases") or obj.get("cach_goi") or []:
+                if isinstance(alias, str):
+                    _register(alias, ten)
+        elif lbl in _SECONDARY_SELF_ACCENT_LABELS:
+            _register_tier2(ten)
+            for alias in obj.get("aliases") or obj.get("cach_goi") or []:
+                if isinstance(alias, str):
+                    _register_tier2(alias)
+    # Chỉ giữ ánh xạ 1-1 không mơ hồ để tránh ép sai tên giống trùng nhau; Tier 2 không bao giờ ghi đè Tier 1
+    out = {k: next(iter(v.values())) for k, v in buckets.items() if len(v) == 1}
+    for k, vals in tier2_buckets.items():
+        if k not in buckets and len(vals) == 1:
+            out[k] = next(iter(vals))
+    return out
 
 
 def build_single_word_crop_accent_map(index_dir: Path | None = None) -> dict[str, str]:
@@ -173,12 +204,26 @@ def build_entity_accent_map_from_neo4j(explorer: object) -> dict[str, str]:
         if prev is None or (prev[:1].islower() and canon[:1].isupper()):
             sub_b[c_key] = canon
 
+    tier2_buckets: dict[str, set[str]] = {}
+
+    def _reg_t2(surface: str) -> None:
+        s = re.sub(r"\s+", " ", (surface or "").strip())
+        if not s or not any(ord(c) > 127 for c in s):
+            return
+        toks = s.split()
+        if not (2 <= len(toks) <= 4):
+            return
+        key = re.sub(r"\s+", " ", _strip_vi_accents_plain(s).lower()).strip()
+        if len(key) < 4 or key in _GENERIC_BREEDING_GUARD_SKIP or key in buckets:
+            return
+        tier2_buckets.setdefault(key, set()).add(unicodedata.normalize("NFC", s).lower())
+
     crop_canon: dict[str, str] = {}
     with drv.session(database=db) as sess:
         rows = sess.run(
             """
             MATCH (n)
-            WHERE n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:PhanLoaiSinhHoc OR n:SanPhamVatTu OR n:HoatChatDuongChat OR n:NhomCay OR n:DiaDanh OR n:TacGiaDonVi OR n:DieuKienMoiTruong OR n:TinhTrang
+            WHERE n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:PhanLoaiSinhHoc OR n:SanPhamVatTu OR n:HoatChatDuongChat OR n:NhomCay OR n:DiaDanh OR n:TacGiaDonVi OR n:DieuKienMoiTruong OR n:TinhTrang OR n:TrieuChung OR n:GiaiDoanSinhTruong OR n:BoPhanCay OR n:CongDungSanPham OR n:TaiNguyenGen
             RETURN labels(n) AS lbls, n.ten AS ten, coalesce(n.aliases, []) + coalesce(n.cach_goi, []) AS aliases
             """
         ).data()
@@ -186,18 +231,27 @@ def build_entity_accent_map_from_neo4j(explorer: object) -> dict[str, str]:
         ten = str(r.get("ten") or "").strip()
         if not ten:
             continue
-        _reg(ten, ten)
         lbls = set(r.get("lbls") or [])
-        if "CayTrong" in lbls and len(ten.split()) >= 2:
-            fk = re.sub(r"\s+", " ", _strip_vi_accents_plain(ten).lower()).strip()
-            if len(fk) >= 4 and fk not in _GENERIC_BREEDING_GUARD_SKIP:
-                crop_canon.setdefault(fk, ten)
-        for alias in r.get("aliases") or []:
-            if isinstance(alias, str):
-                _reg(alias, ten)
+        if lbls & _GUARD_LABELS:
+            _reg(ten, ten)
+            if "CayTrong" in lbls and len(ten.split()) >= 2:
+                fk = re.sub(r"\s+", " ", _strip_vi_accents_plain(ten).lower()).strip()
+                if len(fk) >= 4 and fk not in _GENERIC_BREEDING_GUARD_SKIP:
+                    crop_canon.setdefault(fk, ten)
+            for alias in r.get("aliases") or []:
+                if isinstance(alias, str):
+                    _reg(alias, ten)
+        elif lbls & _SECONDARY_SELF_ACCENT_LABELS:
+            _reg_t2(ten)
+            for alias in r.get("aliases") or []:
+                if isinstance(alias, str):
+                    _reg_t2(alias)
     out = {k: next(iter(v.values())) for k, v in buckets.items() if len(v) == 1}
     for fk, c_ten in crop_canon.items():
         out.setdefault(fk, c_ten)
+    for k, vals in tier2_buckets.items():
+        if k not in buckets and k not in out and len(vals) == 1:
+            out[k] = next(iter(vals))
     return out
 
 

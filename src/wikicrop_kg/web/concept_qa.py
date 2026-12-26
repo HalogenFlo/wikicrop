@@ -1,284 +1,402 @@
-"""Xử lý truy vấn nông học không neo thực thể đơn lẻ (v7.4).
+"""Xử lý truy vấn nông học không neo thực thể đơn lẻ — Zero-Whitelist Dual-Path Hybrid GraphRAG (v7.5).
 
-Bao phủ 5 nhóm truy vấn mở/khái niệm dựa hoàn toàn trên đồ thị tri thức (Neo4j hoặc LocalGraphRAGIndex)
-và Ontology JSON đã kiểm duyệt:
-1. `banned_bvtv_catalog`: danh mục hoạt chất thuốc BVTV bị cấm / rút khỏi lưu hành tại Việt Nam.
-2. `relation_centric`: truy vấn trực tiếp theo loại cạnh quan hệ toàn kho (`XEN_CANH_VOI`, `LUAN_CANH_VOI`,
-   `LAM_GOC_GHEP_CHO`, `HO_TRO_CHAN_GIO`, `TRUYEN_BOI`, `CO_KY_CHU_PHU`, `KE_NHIEM`, `DOI_CHUNG_VOI`).
-3. `concept_definition`: định nghĩa / phân biệt khái niệm canh tác, chỉ tiêu/thang đo và biện pháp kỹ thuật.
-4. `numeric_corpus_filter`: lọc toàn kho theo ngưỡng số học / khoảng giá trị (`pH 5.5–6.5`, `Brix > 12`...).
-5. `season_inverse`: truy vấn nghịch đảo theo mùa vụ (`Đông Xuân`, `Hè Thu`, `Thu Đông`, `Xuân Hè`, `Vụ Mùa`, `Vụ Đông`).
+Toàn bộ định nghĩa khái niệm, prototype phân loại ý định, phân cực quan hệ và diễn ngôn định nghĩa
+được nạp từ `data/ontology/agronomic_concepts.json` và `data/ontology/vi_normalization_lexicon.json`,
+chấm điểm bằng `Multilingual-E5-Small + R2` (tái sử dụng singleton từ `semantic_router.py`).
+
+Phân tầng 3 mức Trung thực Nhận thức (3-Tier Epistemic Grounding):
+- Tier A (Grounded Definition): có định nghĩa/giải thích trực tiếp thỏa `p_subj = 1` (lọc sạch mảnh bảng OCR).
+- Tier B (Adjacent / Mention-Only Context): chưa có mục định nghĩa riêng nhưng có câu văn xuôi / cạnh KG
+  nói trực tiếp về chủ thể `X` (`p_subj = 1`), kèm lời dẫn minh bạch phạm vi.
+- Tier C (Out-of-Corpus Hard Gate): trả trực tiếp `status="not_found"`, `refused=True` (KHÔNG trả `None`
+  rơi xuống SLM). Ngoại lệ ưu tiên: hoạt chất BVTV cấm 0 bài viết vẫn trả cảnh báo `75/2025/TT-BNNMT`.
 """
 
 from __future__ import annotations
 
+import json
 import re
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.graph.graphrag_index import (
     evaluate_fact_constraints_strict,
+    mask_vi_compound_homonyms,
     parse_numeric_constraints,
 )
 from wikicrop_kg.graph.graphrag_query import _has_unmatched_cultivar_code
+from wikicrop_kg.graph.semantic_router import EmbedFn, score_named_prototype_groups
+from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
 from wikicrop_kg.verify.pesticide_safety_gate import (
     detect_banned_bvtv_materials,
+    format_banned_bvtv_warning,
     load_bvtv_registry,
 )
 from wikicrop_kg.web.scale_explainer import load_agronomic_scales
 
-_RELATION_SPECS: dict[str, dict[str, Any]] = {
-    "XEN_CANH_VOI": {
-        "phrases": ("xen canh", "trồng xen"),
-        "verb_vi": "trồng xen canh với",
-        "title_vi": "Mô hình trồng xen canh",
-        "label_vi": "Cây trồng xen canh",
-        "intro_vi": "Theo dữ liệu đồ thị tri thức WikiCrop, xen canh là kỹ thuật trồng xen một hoặc nhiều loại cây ngắn ngày/cây phụ giữa các hàng hoặc tán cây trồng chính (thường áp dụng trong giai đoạn kiến thiết cơ bản hoặc tận dụng đất trống).",
-        "doc_keywords": ("xen canh", "trồng xen", "đa canh"),
-    },
-    "LUAN_CANH_VOI": {
-        "phrases": ("luân canh", "xoay vòng"),
-        "verb_vi": "luân canh với",
-        "title_vi": "Mô hình luân canh",
-        "label_vi": "Cây luân canh",
-        "intro_vi": "Theo dữ liệu đồ thị tri thức WikiCrop, luân canh là kỹ thuật bố trí thay đổi các loài cây trồng khác nhau qua các vụ trên cùng một chân đất nhằm hạn chế tích tụ sâu bệnh và cải tạo độ phì đất.",
-        "doc_keywords": ("luân canh", "xoay vòng"),
-    },
-    "LAM_GOC_GHEP_CHO": {
-        "phrases": ("gốc ghép",),
-        "verb_vi": "làm gốc ghép cho",
-        "title_vi": "Quan hệ gốc ghép",
-        "label_vi": "Làm gốc ghép cho",
-        "intro_vi": "Theo dữ liệu đồ thị tri thức WikiCrop, gốc ghép là cây hoặc giống khỏe, thích nghi tốt được chọn làm phần gốc để ghép cành/mắt của giống cây trồng chính lên trên.",
-        "doc_keywords": ("gốc ghép",),
-    },
-    "HO_TRO_CHAN_GIO": {
-        "phrases": ("chắn gió", "cây chắn gió"),
-        "verb_vi": "hỗ trợ chắn gió cho",
-        "title_vi": "Cây hỗ trợ chắn gió",
-        "label_vi": "Chắn gió cho",
-        "intro_vi": "Theo dữ liệu đồ thị tri thức WikiCrop, cây chắn gió là loài cây được trồng bao quanh hoặc xen bảo vệ nhằm giảm tác hại của gió lớn cho vườn cây trồng chính.",
-        "doc_keywords": ("chắn gió",),
-    },
-    "TRUYEN_BOI": {
-        "phrases": ("môi giới truyền bệnh", "vector truyền", "véc tơ truyền", "côn trùng truyền bệnh", "truyền bệnh"),
-        "verb_vi": "truyền bởi",
-        "title_vi": "Môi giới truyền bệnh",
-        "label_vi": "Môi giới truyền",
-        "intro_vi": "Theo dữ liệu đồ thị tri thức WikiCrop, môi giới (vector) truyền bệnh là các loài côn trùng/sâu hại làm trung gian lây truyền mầm bệnh (như virus) từ cây bệnh sang cây khỏe.",
-        "doc_keywords": ("môi giới", "truyền bệnh", "vector", "véc tơ"),
-    },
-    "CO_KY_CHU_PHU": {
-        "phrases": ("ký chủ phụ", "ký chủ trung gian", "vật chủ phụ"),
-        "verb_vi": "có ký chủ phụ",
-        "title_vi": "Ký chủ phụ của sâu bệnh",
-        "label_vi": "Ký chủ phụ",
-        "intro_vi": "Theo dữ liệu đồ thị tri thức WikiCrop, ký chủ phụ là các loài cây/cỏ dại giúp sâu bệnh duy trì và tồn tại khi vắng cây trồng chính.",
-        "doc_keywords": ("ký chủ phụ", "ký chủ trung gian"),
-    },
-    "KE_NHIEM": {
-        "phrases": ("kế nhiệm", "thay thế giống cũ"),
-        "verb_vi": "kế nhiệm",
-        "title_vi": "Chuỗi giống kế nhiệm",
-        "label_vi": "Kế nhiệm cho",
-        "intro_vi": "Theo dữ liệu đồ thị tri thức WikiCrop, quan hệ kế nhiệm ghi nhận giống cây trồng mới được chọn tạo hoặc phát triển nối tiếp, thay thế từ một giống cũ.",
-        "doc_keywords": ("kế nhiệm",),
-    },
-    "DOI_CHUNG_VOI": {
-        "phrases": ("giống đối chứng", "đối chứng"),
-        "verb_vi": "đối chứng với",
-        "title_vi": "Cặp giống đối chứng",
-        "label_vi": "Đối chứng với",
-        "intro_vi": "Theo dữ liệu đồ thị tri thức WikiCrop, giống đối chứng là giống tiêu chuẩn dùng để so sánh năng suất, thời gian sinh trưởng hoặc khả năng chống chịu trong khảo nghiệm.",
-        "doc_keywords": ("đối chứng",),
-    },
-}
-
-_METRIC_DEFINITIONS: tuple[dict[str, Any], ...] = (
-    {
-        "id": "brix",
-        "phrases": ("độ brix", "brix", "chỉ số brix"),
-        "name_vi": "Độ Brix (°Brix)",
-        "summary_vi": "Độ Brix (°Brix) là chỉ tiêu đo hàm lượng chất rắn hòa tan tổng số (chủ yếu là đường) trong dịch quả hoặc nước mía, phản ánh mức độ ngọt và độ chín thương phẩm của nông sản.",
-        "trait_keywords": ("brix", "độ ngọt"),
-        "trait_families": ("ham_luong_dinh_duong", "pham_chat_cam_quan"),
-        "scale_id": "",
-    },
-    {
-        "id": "ph",
-        "phrases": ("độ ph", "ph đất", "chỉ số ph"),
-        "name_vi": "Độ pH đất",
-        "summary_vi": "Độ pH đất phản ánh tính chua (pH < 7), trung tính (pH ≈ 7) hay kiềm (pH > 7) của môi trường đất trồng, ảnh hưởng trực tiếp đến khả năng hấp thu dinh dưỡng của rễ và sự phát triển của cây trồng.",
-        "trait_keywords": ("ph",),
-        "trait_families": ("dat_ph_do_man",),
-        "scale_id": "",
-    },
-    {
-        "id": "gel_consistency",
-        "phrases": ("độ bền gel", "gel consistency"),
-        "name_vi": "Độ bền gel",
-        "summary_vi": "Độ bền gel đánh giá độ mềm dẻo của cơm sau khi để nguội (theo thang IRRI SES). Chỉ số càng thấp thì gel càng mềm, cơm càng dẻo.",
-        "trait_keywords": ("độ bền gel", "gel"),
-        "trait_families": ("pham_chat_cam_quan",),
-        "scale_id": "IRRI_SES_GEL_CONSISTENCY",
-    },
-    {
-        "id": "alkali_spreading",
-        "phrases": ("độ trở hồ", "độ hóa hồ", "nhiệt độ hóa hồ"),
-        "name_vi": "Độ trở hồ / nhiệt độ hóa hồ",
-        "summary_vi": "Độ trở hồ (alkali spreading value) phản ánh nhiệt độ hóa hồ của tinh bột gạo, liên quan trực tiếp đến thời gian nấu chín và độ mềm của cơm.",
-        "trait_keywords": ("trở hồ", "hóa hồ"),
-        "trait_families": ("pham_chat_cam_quan",),
-        "scale_id": "IRRI_SES_ALKALI_SPREADING",
-    },
-    {
-        "id": "chalkiness",
-        "phrases": ("độ bạc bụng", "bạc bụng hạt"),
-        "name_vi": "Độ bạc bụng",
-        "summary_vi": "Độ bạc bụng đo tỷ lệ phần trắng đục bên trong hạt gạo (theo thang IRRI SES); điểm càng thấp hạt gạo càng trong đẹp.",
-        "trait_keywords": ("bạc bụng",),
-        "trait_families": ("pham_chat_cam_quan",),
-        "scale_id": "IRRI_SES_CHALKINESS",
-    },
-    {
-        "id": "culm_strength",
-        "phrases": ("độ cứng cây", "cứng cây"),
-        "name_vi": "Độ cứng cây",
-        "summary_vi": "Độ cứng cây phản ánh khả năng đứng vững và chống đổ ngã của cây (theo thang IRRI SES).",
-        "trait_keywords": ("cứng cây", "chống đổ"),
-        "trait_families": ("chieu_cao_cay", "khang_sau_benh_stress"),
-        "scale_id": "IRRI_SES_CULM_STRENGTH",
-    },
-    {
-        "id": "pest_scale",
-        "phrases": ("thang kháng sâu bệnh", "thang điểm irri", "thang irri"),
-        "name_vi": "Thang kháng sâu bệnh IRRI (0–9)",
-        "summary_vi": "Thang đánh giá phản ứng kháng/nhiễm sâu bệnh chuẩn IRRI SES từ cấp 0 đến cấp 9; cấp càng thấp mức độ kháng càng cao.",
-        "trait_keywords": ("đạo ôn", "rầy nâu"),
-        "trait_families": ("khang_sau_benh_stress",),
-        "scale_id": "IRRI_SES_PEST_RESISTANCE",
-    },
-    {
-        "id": "amylose",
-        "phrases": ("amylose", "hàm lượng amylose"),
-        "name_vi": "Hàm lượng Amylose",
-        "summary_vi": "Hàm lượng amylose là tỷ lệ (%) tinh bột mạch thẳng trong hạt gạo, quyết định trực tiếp độ dẻo hay khô rời của cơm khi nấu chín.",
-        "trait_keywords": ("amylose",),
-        "trait_families": ("pham_chat_cam_quan", "ham_luong_dinh_duong"),
-        "scale_id": "",
-    },
+_CONCEPTS_PATH = Path(__file__).resolve().parents[3] / "data" / "ontology" / "agronomic_concepts.json"
+_ANCHORED_PROFILE_LABELS = frozenset({
+    "CayTrong",
+    "GiongCay",
+    "PhanNhomGiong",
+    "PhanLoaiSinhHoc",
+    "SauBenh",
+    "NhomCay",
+    "DiaDanh",
+    "TacGiaDonVi",
+})
+_CONCEPT_KG_LABELS = frozenset({
+    "DieuKienMoiTruong",
+    "SanPhamVatTu",
+    "HoatChatDuongChat",
+    "TrieuChung",
+    "TinhTrang",
+    "GiaiDoanSinhTruong",
+    "BoPhanCay",
+    "CongDungSanPham",
+    "TaiNguyenGen",
+})
+_OCR_TABLE_ROW_RE = re.compile(
+    r"(?:^\s*(?:STT|Tên\s+giống|Giống|TT|Mã\s+giống)\s*:|^[A-Za-zÀ-ỹĐđ_]{2,28}:\s*$)",
+    re.IGNORECASE,
 )
-
-_PRACTICE_CONCEPTS: dict[str, dict[str, Any]] = {
-    "ipm": {
-        "name_vi": "Quản lý dịch hại tổng hợp (IPM)",
-        "phrases": ("quản lý dịch hại tổng hợp", "ipm"),
-        "doc_keywords": ("quản lý dịch hại tổng hợp", "ipm"),
-        "phases": ("phong_tru",),
-    },
-    "icm": {
-        "name_vi": "Quản lý cây trồng tổng hợp (ICM)",
-        "phrases": ("quản lý cây trồng tổng hợp", "icm"),
-        "doc_keywords": ("quản lý cây trồng tổng hợp", "icm"),
-        "phases": ("phong_tru", "cham_soc"),
-    },
-    "phi": {
-        "name_vi": "Thời gian cách ly (thuốc BVTV)",
-        "phrases": ("thời gian cách ly",),
-        "doc_keywords": ("thời gian cách ly",),
-        "phases": ("phong_tru", "thu_hoach"),
-    },
-    "four_rights": {
-        "name_vi": "Nguyên tắc 4 đúng",
-        "phrases": ("nguyên tắc 4 đúng", "4 đúng", "bốn đúng"),
-        "doc_keywords": ("4 đúng", "nguyên tắc 4 đúng"),
-        "phases": ("phong_tru",),
-    },
-    "bon_lot": {
-        "name_vi": "Bón lót",
-        "phrases": ("bón lót",),
-        "doc_keywords": ("bón lót",),
-        "phases": ("bon_phan", "lam_dat"),
-    },
-    "bon_thuc": {
-        "name_vi": "Bón thúc",
-        "phrases": ("bón thúc",),
-        "doc_keywords": ("bón thúc",),
-        "phases": ("bon_phan",),
-    },
-    "len_liep": {
-        "name_vi": "Lên liếp",
-        "phrases": ("lên liếp",),
-        "doc_keywords": ("lên liếp",),
-        "phases": ("lam_dat",),
-    },
-    "tia_canh": {
-        "name_vi": "Tỉa cành tạo tán",
-        "phrases": ("tỉa cành", "tạo tán"),
-        "doc_keywords": ("tỉa cành", "tạo tán"),
-        "phases": ("cham_soc",),
-    },
-}
-
-_SEASON_DEFS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Vụ Đông Xuân", ("đông xuân", "dong xuan")),
-    ("Vụ Hè Thu", ("hè thu", "he thu")),
-    ("Vụ Thu Đông", ("thu đông", "thu dong")),
-    ("Vụ Xuân Hè", ("xuân hè", "xuan he")),
-    ("Vụ Mùa", ("vụ mùa", "vu mua")),
-    ("Vụ Đông", ("vụ đông", "vu dong")),
-)
-
-_DEF_TRIGGER_RE = re.compile(
-    r"(?:\blà\s+gì\b|\bthế\s+nào\s+là\b|\bkhái\s+niệm\b|\bđịnh\s+nghĩa\b|\bý\s+nghĩa\s+của\b|"
-    r"\bkhác\s+nhau\s+(?:như\s+)?thế\s+nào\b|\bphân\s+biệt\b|\bgiải\s+thích\b)",
-    re.IGNORECASE | re.UNICODE,
-)
-_OPEN_ENTITY_Q_RE = re.compile(
-    r"\b(?:những|các)?\s*(?:cây(?:\s+trồng)?|loài(?:\s+cây)?|giống(?:\s+cây)?|côn\s+trùng|sâu\s+bệnh|bệnh|cặp\s+cây)\s+nào\b|"
-    r"\b(?:các\s+)?cặp\s+cây\b|"
-    r"\bnhững\s+cây\b",
-    re.IGNORECASE | re.UNICODE,
-)
-_BANNED_CATALOG_RE = re.compile(
-    r"(?:danh\s+sách|danh\s+mục|liệt\s+kê|những|các|tổng\s+hợp).{0,35}(?:hoạt\s+chất|thuốc(?:\s+bvtv|\s+bảo\s+vệ\s+thực\s+vật|\s+trừ\s+sâu)?).{0,30}(?:bị\s+cấm|cấm\s+sử\s+dụng|cấm\s+lưu\s+hành|rút\s+khỏi\s+danh\s+mục|loại\s+bỏ)",
-    re.IGNORECASE | re.UNICODE,
-)
+_SENT_BOUNDARY_RE = re.compile(r"(?<!\d)(?<=[.!?])\s+|\n+")
 
 
-def _has_concrete_plant_entity(mentioned_entities: list[dict[str, Any]] | None) -> bool:
+@lru_cache(maxsize=1)
+def load_agronomic_concepts() -> dict[str, Any]:
+    """Load versioned v7.5 concept, polarity, and discourse prototypes from JSON."""
+    if not _CONCEPTS_PATH.is_file():
+        return {}
+    try:
+        data = json.loads(_CONCEPTS_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError, ValueError):
+        return {}
+
+
+def _get_scaffold_cfg() -> dict[str, Any]:
+    return load_vi_normalization_lexicon().get("subject_scaffold_patterns") or {}
+
+
+def _get_regional_syn_groups() -> list[tuple[str, ...]]:
+    raw = load_vi_normalization_lexicon().get("regional_concept_synonyms") or []
+    return [
+        tuple(norm_vi_key(str(x)) for x in grp if str(x).strip())
+        for grp in raw
+        if isinstance(grp, list) and len(grp) >= 2
+    ]
+
+
+def _word_bounded_hit(term_norm: str, hay_norm: str) -> bool:
+    if not term_norm or not hay_norm:
+        return False
+    return bool(re.search(rf"(?<!\w){re.escape(term_norm)}(?!\w)", hay_norm))
+
+
+def _expand_subject_aliases(subject: str, matched_kg_ents: list[dict[str, Any]] | None = None) -> list[str]:
+    """Mở rộng biến thể đồng nghĩa cho chủ thể `X` từ KG aliases + `regional_concept_synonyms`."""
+    base = norm_vi_key(subject)
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def _add(val: str) -> None:
+        vn = norm_vi_key(val)
+        if len(vn) >= 2 and vn not in seen:
+            seen.add(vn)
+            out.append(vn)
+
+    _add(base)
+    for ent in matched_kg_ents or []:
+        _add(str(ent.get("ten") or ent.get("ten_chinh") or ""))
+        for a in ent.get("cach_goi") or ent.get("aliases") or []:
+            _add(str(a or ""))
+    # Expand regional synonym pairs from vi_normalization_lexicon.json (e.g. rụng trái non <-> rụng quả non)
+    for grp in _get_regional_syn_groups():
+        snapshot = tuple(out)
+        for src in snapshot:
+            for term in grp:
+                if _word_bounded_hit(term, src):
+                    for alt in grp:
+                        if alt != term:
+                            _add(re.sub(rf"(?<!\w){re.escape(term)}(?!\w)", alt, src))
+    return out
+
+
+def _is_exact_entity_in_query(query: str, ent: dict[str, Any]) -> str:
+    """Trả về bề mặt khớp nguyên cụm (chỉ nhận exact match, loại khớp mờ ov==1 — F-12)."""
+    qn = norm_vi_key(query or "")
+    qm = mask_vi_compound_homonyms(qn)
+    for raw_nm in [str(ent.get("ten") or ent.get("ten_chinh") or ""), *(str(a) for a in (ent.get("cach_goi") or ent.get("aliases") or []))]:
+        nm = norm_vi_key(raw_nm)
+        if len(nm) < 2:
+            continue
+        hay = qm if len(nm.split()) == 1 else qn
+        if _word_bounded_hit(nm, hay):
+            return nm
+    return ""
+
+
+def _has_concrete_plant_entity(query: str, mentioned_entities: list[dict[str, Any]] | None) -> bool:
     for e in mentioned_entities or []:
-        lbl = str(e.get("label") or "")
-        if lbl in {"CayTrong", "GiongCay"}:
+        lbl = str(e.get("sub_label") or e.get("label") or "")
+        if lbl in {"CayTrong", "GiongCay"} and _is_exact_entity_in_query(query, e):
             return True
     return False
 
 
-def _has_banned_catalog_intent(query: str) -> bool:
+def _score_unanchored_intents(query: str, *, embed_fn: EmbedFn | None = None) -> tuple[dict[str, float], bool]:
+    cfg = load_agronomic_concepts().get("unanchored_query_intents") or {}
+    groups = {
+        str(k): tuple(str(p) for p in (v.get("prototypes_vi") or ()) if str(p).strip())
+        for k, v in cfg.items()
+        if isinstance(v, dict)
+    }
+    if not groups:
+        return {}, False
+    return score_named_prototype_groups(
+        query,
+        groups,
+        cache_namespace="unanchored_intents_v75",
+        embed_fn=embed_fn,
+        top_k=2,
+        use_r2=True,
+    )
+
+
+def _is_definitional_query(query: str, *, embed_fn: EmbedFn | None = None) -> bool:
     qn = norm_vi_key(query or "")
-    if not qn or not _BANNED_CATALOG_RE.search(qn):
+    sc_cfg = _get_scaffold_cfg()
+    copula_markers = [norm_vi_key(str(m)) for m in (sc_cfg.get("def_copula_markers") or ()) if str(m).strip()]
+    if any(_word_bounded_hit(m, qn) for m in copula_markers):
+        return True
+    scores, used_dense = _score_unanchored_intents(qn, embed_fn=embed_fn)
+    if not scores:
         return False
-    # If the user asks about a single specific banned active ingredient (e.g. Paraquat), let the legality handler answer it.
-    return not bool(detect_banned_bvtv_materials(summary=query))
+    def_sc = float(scores.get("concept_definition_explain", 0.0))
+    null_sc = float(scores.get("_anchored_factual_null", 0.0))
+    enum_sc = float(scores.get("open_entity_enumeration", 0.0))
+    if used_dense:
+        return def_sc >= 0.30 and def_sc > null_sc + 0.06 and def_sc >= enum_sc
+    return def_sc >= 0.25 and def_sc > null_sc + 0.04
 
 
-def is_banned_bvtv_catalog_query(query: str) -> bool:
+def _is_open_enumeration_query(query: str, *, embed_fn: EmbedFn | None = None) -> bool:
+    qn = norm_vi_key(query or "")
+    sc_cfg = _get_scaffold_cfg()
+    enum_markers = [norm_vi_key(str(m)) for m in (sc_cfg.get("open_enum_markers") or ()) if str(m).strip()]
+    if any(_word_bounded_hit(m, qn) for m in enum_markers):
+        return True
+    scores, used_dense = _score_unanchored_intents(qn, embed_fn=embed_fn)
+    if not scores:
+        return False
+    enum_sc = float(scores.get("open_entity_enumeration", 0.0))
+    null_sc = float(scores.get("_anchored_factual_null", 0.0))
+    def_sc = float(scores.get("concept_definition_explain", 0.0))
+    if used_dense:
+        return enum_sc >= 0.30 and enum_sc > null_sc + 0.06 and enum_sc > def_sc
+    return enum_sc >= 0.25 and enum_sc > null_sc + 0.04
+
+
+def is_banned_bvtv_catalog_query(query: str, *, embed_fn: EmbedFn | None = None) -> bool:
     """Return True when the user requests the full catalog of banned/withdrawn BVTV active ingredients in Vietnam."""
-    return _has_banned_catalog_intent(query)
+    if detect_banned_bvtv_materials(summary=query):
+        return False
+    qn = norm_vi_key(query or "")
+    if not qn:
+        return False
+    scores, used_dense = _score_unanchored_intents(qn, embed_fn=embed_fn)
+    ban_sc = float(scores.get("banned_bvtv_catalog", 0.0))
+    other_max = max(
+        (float(v) for k, v in scores.items() if k != "banned_bvtv_catalog"),
+        default=0.0,
+    )
+    if used_dense:
+        return ban_sc >= 0.42 and ban_sc >= other_max + 0.08
+    return ban_sc >= 0.34 and ban_sc >= other_max + 0.05
 
 
-def _detect_target_filter(rel_type: str, qn: str) -> str:
-    if rel_type == "CO_KY_CHU_PHU" and "cỏ" in qn:
-        return "cỏ"
-    return ""
+def detect_environment_polarity(query: str, *, embed_fn: EmbedFn | None = None) -> str:
+    """Phân cực ngữ nghĩa E5+R2: 'positive_tolerance' | 'negative_sensitivity' | 'neutral_info' (`F-04`)."""
+    pol_cfg = load_agronomic_concepts().get("polarity_prototypes") or {}
+    groups = {
+        str(k): tuple(str(p) for p in (v.get("prototypes_vi") or ()) if str(p).strip())
+        for k, v in pol_cfg.items()
+        if isinstance(v, dict)
+    }
+    if not groups:
+        return "neutral_info"
+    scores, used_dense = score_named_prototype_groups(
+        query,
+        groups,
+        cache_namespace="env_polarity_v75",
+        embed_fn=embed_fn,
+        top_k=1,
+        use_r2=True,
+    )
+    if not scores:
+        return "neutral_info"
+    pos_sc = float(scores.get("positive_tolerance", -1.0))
+    neg_sc = float(scores.get("negative_sensitivity", -1.0))
+    neu_sc = float(scores.get("neutral_info", -1.0))
+    margin = 0.05 if used_dense else 0.04
+    min_sc = 0.12 if used_dense else 0.10
+    if pos_sc >= min_sc and pos_sc >= neg_sc + margin and pos_sc >= neu_sc:
+        return "positive_tolerance"
+    if neg_sc >= min_sc and neg_sc >= pos_sc + margin and neg_sc >= neu_sc:
+        return "negative_sensitivity"
+    return "neutral_info"
+
+
+def _extract_concept_subjects(query: str) -> list[str]:
+    """Tách danh sách chủ thể `[X_1, ...]` từ câu hỏi định nghĩa / phân biệt (hỗ trợ đa chủ thể `F-06`)."""
+    sc_cfg = _get_scaffold_cfg()
+    s = norm_vi_key(query or "")
+    s = re.sub(r"[?!.]+$", "", s).strip()
+    for pat in sc_cfg.get("def_tail_patterns") or []:
+        s = re.sub(str(pat), "", s, flags=re.IGNORECASE | re.UNICODE).strip()
+    for pat in sc_cfg.get("def_lead_patterns") or []:
+        s = re.sub(str(pat), "", s, flags=re.IGNORECASE | re.UNICODE).strip()
+    if not s:
+        return []
+    conn_pat = str(sc_cfg.get("compare_connectors") or r"\s+(?:và|với|hay|hoặc|vs\.?)\s+")
+    parts = [p.strip(" ,;:") for p in re.split(conn_pat, s, flags=re.IGNORECASE | re.UNICODE) if p.strip(" ,;:")]
+    out: list[str] = []
+    for p in parts:
+        # Strip redundant leading frame words once more (e.g. "kỹ thuật bón lót")
+        p_clean = p
+        for pat in sc_cfg.get("def_lead_patterns") or []:
+            p_clean = re.sub(str(pat), "", p_clean, flags=re.IGNORECASE | re.UNICODE).strip()
+        if len(p_clean) >= 2 and p_clean not in out:
+            out.append(p_clean)
+    return out
+
+
+def _strip_known_entities_and_scaffolds(
+    subject_phrase: str,
+    exact_ents: list[dict[str, Any]],
+) -> str:
+    """Tính phần dư danh từ chưa được giải thích (`Unexplained Head-Concept Residual`, `F-06`)."""
+    work = f" {norm_vi_key(subject_phrase)} "
+    surfs: list[str] = []
+    for e in exact_ents:
+        lbl = str(e.get("sub_label") or e.get("label") or "")
+        if lbl not in _ANCHORED_PROFILE_LABELS:
+            continue
+        for nm in [str(e.get("ten") or e.get("ten_chinh") or ""), *(str(a) for a in (e.get("cach_goi") or e.get("aliases") or []))]:
+            nmn = norm_vi_key(nm)
+            if len(nmn) >= 2:
+                surfs.append(nmn)
+    for sf in sorted(set(surfs), key=len, reverse=True):
+        work = re.sub(rf"(?<!\w){re.escape(sf)}(?!\w)", " ", work)
+    sc_cfg = _get_scaffold_cfg()
+    prep_verbs = [norm_vi_key(str(w)) for w in (sc_cfg.get("leading_prep_verbs") or ()) if str(w).strip()]
+    for w in sorted(set(prep_verbs), key=len, reverse=True):
+        work = re.sub(rf"(?<!\w){re.escape(w)}(?!\w)", " ", work)
+    # Strip bare Vietnamese classifier tokens only when a concrete anchored entity was already removed
+    if surfs:
+        vi_gen_cls = [str(x) for x in (sc_cfg.get("anchored_classifier_words") or ()) if str(x).strip()]
+        for w in vi_gen_cls:
+            work = re.sub(rf"(?<!\w){re.escape(w)}(?!\w)", " ", work)
+    return re.sub(r"\s+", " ", work).strip()
+
+
+def _is_ocr_table_fragment(sentence: str) -> bool:
+    """Chặn mảnh bảng OCR / infobox cụt khỏi bộ ứng viên định nghĩa Tier A & Tier B (`F-03`)."""
+    s = (sentence or "").strip()
+    if len(s) < 35:
+        return True
+    if s.count("|") >= 2:
+        return True
+    if _OCR_TABLE_ROW_RE.search(s):
+        return True
+    return s.endswith(("?", ":"))
+
+
+def _has_corpus_hit(
+    phrase: str,
+    *,
+    local_index: Any = None,
+    explorer: Any = None,
+) -> bool:
+    """Kiểm tra word-bounded sự tồn tại thật của cụm `phrase` trong KG entities hoặc `text_units`."""
+    pn = norm_vi_key(phrase)
+    if len(pn) < 2:
+        return False
+    aliases = _expand_subject_aliases(pn)
+    if local_index is not None:
+        for e in getattr(local_index, "entities", None) or ():
+            names = [str(e.get("ten") or ""), *(str(a) for a in (e.get("aliases") or e.get("cach_goi") or []))]
+            for nm in names:
+                nmn = norm_vi_key(nm)
+                if any(_word_bounded_hit(al, nmn) and nmn == al for al in aliases):
+                    return True
+        for u in getattr(local_index, "text_units", None) or ():
+            if u.get("exclude_from_retrieval") or u.get("is_reference_section"):
+                continue
+            txt = norm_vi_key(str(u.get("clean_text") or ""))
+            if any(_word_bounded_hit(al, txt) for al in aliases):
+                return True
+        return False
+    if explorer is not None and getattr(explorer, "driver", None) is not None:
+        try:
+            with explorer.driver.session(database=explorer.database) as sess:
+                row = sess.run(
+                    """
+                    MATCH (u:DoanVanBan)
+                    WHERE coalesce(u.exclude_from_retrieval, false) = false
+                      AND coalesce(u.is_reference_section, false) = false
+                      AND any(al IN $aliases WHERE toLower(coalesce(u.clean_text, '')) CONTAINS al)
+                    RETURN u.unit_id AS uid LIMIT 1
+                    """,
+                    aliases=aliases[:6],
+                ).single()
+                if row:
+                    return True
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            pass
+    return False
+
+
+def _match_exact_kg_entities(
+    query: str,
+    mentioned_entities: list[dict[str, Any]] | None,
+    local_index: Any = None,
+) -> list[dict[str, Any]]:
+    """Thu thập thực thể KG khớp bề mặt nguyên cụm (`exact_match=True`, `F-12`)."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    sources = list(mentioned_entities or [])
+    if local_index is not None:
+        sources.extend(getattr(local_index, "entities", None) or ())
+    for e in sources:
+        ek = str(e.get("entity_key") or "").strip()
+        if not ek or ek in seen:
+            continue
+        if _is_exact_entity_in_query(query, e):
+            seen.add(ek)
+            out.append({
+                **e,
+                "label": str(e.get("sub_label") or e.get("label") or ""),
+                "ten": str(e.get("ten") or e.get("ten_chinh") or ""),
+                "cach_goi": list(e.get("cach_goi") or e.get("aliases") or []),
+            })
+    return out
 
 
 def classify_unanchored_agronomic_query(
     query: str,
     *,
     mentioned_entities: list[dict[str, Any]] | None = None,
+    local_index: Any = None,
+    explorer: Any = None,
+    embed_fn: EmbedFn | None = None,
 ) -> dict[str, Any] | None:
-    """Phân loại câu hỏi mở/khái niệm không neo thực thể cây/giống đơn lẻ."""
+    """Phân loại truy vấn không neo thực thể đơn lẻ (0-whitelist, kèm đủ 3 rào biên `F-06`/`F-12`/`F-13`)."""
     raw = (query or "").strip()
     qn = norm_vi_key(raw)
     if not qn:
@@ -286,37 +404,51 @@ def classify_unanchored_agronomic_query(
     if _has_unmatched_cultivar_code(raw, mentioned_entities or []):
         return None
 
-    # 1) Danh mục hoạt chất BVTV bị cấm toàn cục (ưu tiên trước DiaDanh:viet_nam!)
-    if _has_banned_catalog_intent(raw):
+    concepts = load_agronomic_concepts()
+    rel_specs: dict[str, dict[str, Any]] = concepts.get("relation_concepts") or {}
+    metric_defs: list[dict[str, Any]] = list(concepts.get("metric_concepts") or [])
+    practice_defs: dict[str, dict[str, Any]] = concepts.get("practice_concepts") or {}
+    season_defs: list[dict[str, Any]] = list(concepts.get("season_concepts") or [])
+
+    # Guardrail 1 (F-13): Banned BVTV active ingredients (even with 0 text_units) MUST never become Tier C NOT_FOUND
+    banned_hits = detect_banned_bvtv_materials(summary=raw)
+    is_def = _is_definitional_query(raw, embed_fn=embed_fn)
+    if banned_hits:
+        if is_def:
+            return {"kind": "banned_bvtv_substance_info", "materials": banned_hits}
+        return None
+
+    # 1) Global banned BVTV catalog
+    if is_banned_bvtv_catalog_query(raw, embed_fn=embed_fn):
         return {"kind": "banned_bvtv_catalog"}
 
-    has_plant = _has_concrete_plant_entity(mentioned_entities)
-    is_def = bool(_DEF_TRIGGER_RE.search(qn))
-    is_open = bool(_OPEN_ENTITY_Q_RE.search(qn))
+    exact_ents = _match_exact_kg_entities(raw, mentioned_entities, local_index=local_index)
+    has_plant = any(str(e.get("label") or "") in {"CayTrong", "GiongCay"} for e in exact_ents)
+    is_open = _is_open_enumeration_query(raw, embed_fn=embed_fn)
 
-    # 2) Định nghĩa chỉ tiêu / thang đo (độ Brix, độ pH đất, độ bền gel, amylose...)
+    # 2) Metric definitions (độ Brix, độ pH đất, độ bền gel, amylose...)
     if is_def:
-        for mdef in _METRIC_DEFINITIONS:
-            if any(re.search(rf"(?<!\w){re.escape(ph)}(?!\w)", qn) for ph in mdef["phrases"]):
+        for mdef in metric_defs:
+            if any(_word_bounded_hit(norm_vi_key(str(ph)), qn) for ph in (mdef.get("phrases") or ())):
                 return {"kind": "concept_definition", "subtype": "metric", "metric": mdef}
 
-    # 3) Định nghĩa khái niệm hệ thống canh tác (xen canh, luân canh, gốc ghép, chắn gió...)
+    # 3) Relation concept definitions (xen canh, luân canh, gốc ghép, chắn gió...)
     if is_def and not has_plant:
-        for rtype, rspec in _RELATION_SPECS.items():
-            if any(re.search(rf"(?<!\w){re.escape(ph)}(?!\w)", qn) for ph in rspec["phrases"]):
+        for rtype, rspec in rel_specs.items():
+            if any(_word_bounded_hit(norm_vi_key(str(ph)), qn) for ph in (rspec.get("phrases") or ())):
                 return {"kind": "concept_definition", "subtype": "relation", "rel_types": [rtype], "spec": rspec}
 
-    # 4) Định nghĩa / phân biệt biện pháp kỹ thuật & BVTV (IPM, thời gian cách ly, bón lót vs bón thúc...)
+    # 4) Practice concept definitions / comparisons (IPM, thời gian cách ly, bón lót vs bón thúc...)
     if is_def and not has_plant:
         matched_practices = [
             spec
-            for spec in _PRACTICE_CONCEPTS.values()
-            if any(re.search(rf"(?<!\w){re.escape(ph)}(?!\w)", qn) for ph in spec["phrases"])
+            for spec in practice_defs.values()
+            if any(_word_bounded_hit(norm_vi_key(str(ph)), qn) for ph in (spec.get("phrases") or ()))
         ]
         if matched_practices:
             return {"kind": "concept_definition", "subtype": "practice", "practices": matched_practices}
 
-    # 5) Truy vấn quan hệ toàn kho (không neo cây/giống cụ thể)
+    # 5) Open relation-centric enumeration across corpus
     if is_open and not has_plant:
         for rtype in (
             "CO_KY_CHU_PHU",
@@ -328,29 +460,68 @@ def classify_unanchored_agronomic_query(
             "LUAN_CANH_VOI",
             "DOI_CHUNG_VOI",
         ):
-            rspec = _RELATION_SPECS[rtype]
-            if any(re.search(rf"(?<!\w){re.escape(ph)}(?!\w)", qn) for ph in rspec["phrases"]):
+            rspec = rel_specs.get(rtype) or {}
+            if any(_word_bounded_hit(norm_vi_key(str(ph)), qn) for ph in (rspec.get("phrases") or ())):
+                target_filter = ""
+                if rtype == "CO_KY_CHU_PHU" and _word_bounded_hit("cỏ", qn):
+                    target_filter = "cỏ"
                 return {
                     "kind": "relation_centric",
                     "rel_types": [rtype],
                     "spec": rspec,
-                    "target_filter": _detect_target_filter(rtype, qn),
+                    "target_filter": target_filter,
                 }
 
-    # 6) Lọc ngưỡng số học / khoảng giá trị toàn kho (không neo cây/giống cụ thể)
+    # 6) Open numeric corpus filter
     constraints = parse_numeric_constraints(raw)
     if is_open and constraints and not has_plant:
         return {"kind": "numeric_corpus_filter", "constraints": constraints}
 
-    # 7) Truy vấn nghịch đảo theo mùa vụ (không neo cây/giống cụ thể)
+    # 7) Open season inverse enumeration
     if is_open and not has_plant:
         matched_seasons = [
-            (label, pats)
-            for label, pats in _SEASON_DEFS
-            if any(re.search(rf"(?<!\w){re.escape(p)}(?!\w)", qn) for p in pats)
+            (str(s.get("label") or ""), tuple(str(t) for t in (s.get("terms") or ())))
+            for s in season_defs
+            if any(_word_bounded_hit(norm_vi_key(str(t)), qn) for t in (s.get("terms") or ()))
         ]
         if matched_seasons:
             return {"kind": "season_inverse", "seasons": matched_seasons}
+
+    # 8) Open environment polarity enumeration ("cây nào chịu được đất phèn?", `F-04`)
+    if is_open and not has_plant:
+        env_ents = [e for e in exact_ents if str(e.get("label") or "") == "DieuKienMoiTruong"]
+        if env_ents:
+            pol = detect_environment_polarity(raw, embed_fn=embed_fn)
+            return {"kind": "environment_polarity_enumeration", "env_entities": env_ents, "polarity": pol}
+
+    # 9) General Dual-Path Hybrid GraphRAG for definitional queries ("đất phèn là gì", "biochar là gì",
+    # "hiện tượng rụng trái non là gì", "nấm Trichoderma là gì", "thủy canh là gì", "nhà màng là gì")
+    if is_def:
+        subjects = _extract_concept_subjects(raw)
+        if not subjects:
+            return None
+        # Guardrail 2 (F-06) & Guardrail 3 (F-13): Check anchored profile entities across ALL extracted subjects
+        # (so cultivar comparisons like "so sánh lúa ST24 và ST25" stay in Anchored GraphRAG comparison mode!)
+        profile_ents = [e for e in exact_ents if str(e.get("label") or "") in _ANCHORED_PROFILE_LABELS]
+        if profile_ents:
+            residuals = [_strip_known_entities_and_scaffolds(s, profile_ents) for s in subjects]
+            if all(not r for r in residuals):
+                # Pure anchored profile entities (e.g. "cây dừa nước là gì", "so sánh lúa ST24 và ST25")
+                return None
+            if len(subjects) == 1 and residuals[0]:
+                residual = residuals[0]
+                if not _has_corpus_hit(residual, local_index=local_index, explorer=explorer):
+                    return {
+                        "kind": "open_concept_rag",
+                        "subjects": [residual],
+                        "tier_override": "tier_c_not_found",
+                    }
+                subjects = [residual]
+        return {
+            "kind": "open_concept_rag",
+            "subjects": subjects,
+            "concept_entities": [e for e in exact_ents if str(e.get("label") or "") in _CONCEPT_KG_LABELS],
+        }
 
     return None
 
@@ -380,19 +551,21 @@ def _build_local_excerpts(
     def _push(u: dict[str, Any]) -> None:
         uid = str(u.get("unit_id") or "").strip()
         txt = str(u.get("clean_text") or "").strip()
-        if not uid or not txt or uid in seen:
+        if not uid or not txt or uid in seen or u.get("exclude_from_retrieval") or u.get("is_reference_section"):
             return
         seen.add(uid)
-        sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", txt) if len(s.strip()) >= 20]
+        sents = [s.strip() for s in _SENT_BOUNDARY_RE.split(txt) if not _is_ocr_table_fragment(s.strip())]
         quote = ""
         if kw_low:
             for s in sents:
                 sn = norm_vi_key(s)
-                if any(k in sn for k in kw_low):
+                if any(_word_bounded_hit(k, sn) for k in kw_low):
                     quote = s[:320]
                     break
         if not quote and sents:
             quote = sents[0][:320]
+        elif not quote:
+            quote = txt[:240].strip()
         out.append({
             "unit_id": uid,
             "page_id": u.get("page_id"),
@@ -416,7 +589,7 @@ def _build_local_excerpts(
     if kw_low and len(out) < limit:
         for u in getattr(local_index, "text_units", None) or []:
             tn = norm_vi_key(str(u.get("clean_text") or ""))
-            if any(k in tn for k in kw_low):
+            if any(_word_bounded_hit(k, tn) for k in kw_low):
                 _push(u)
                 if len(out) >= limit:
                     return out
@@ -443,33 +616,47 @@ def _pick_matching_sentences(
     prefer_general: bool = False,
 ) -> list[str]:
     kw_n = [norm_vi_key(k) for k in keywords if k]
-    cands: list[tuple[int, int, str]] = []
+    disc_cfg = load_agronomic_concepts().get("definitional_discourse_prototypes") or {}
+    disc_groups = {
+        str(k): tuple(str(p) for p in (v.get("prototypes_vi") or ()) if str(p).strip())
+        for k, v in disc_cfg.items()
+        if isinstance(v, dict)
+    }
+    # Pre-rank candidate sentences deterministically and only run E5+R2 discourse scoring on top 8 (CPU-friendly)
+    raw_cands: list[tuple[int, int, str]] = []
     seen_s: set[str] = set()
     for t in texts:
-        for raw_s in re.split(r"(?<=[.!?])\s+|\n+", str(t or "")):
+        for raw_s in _SENT_BOUNDARY_RE.split(str(t or "")):
             s = re.sub(r"\s+", " ", raw_s).strip()
-            if len(s) < 25 or len(s) > 360 or s.endswith("?"):
+            if _is_ocr_table_fragment(s) or len(s) > 380:
                 continue
             sn = norm_vi_key(s)
-            if sn in seen_s or not any(k in sn for k in kw_n):
+            if sn in seen_s or not any(_word_bounded_hit(k, sn) for k in kw_n):
                 continue
             seen_s.add(sn)
-            gen_bonus = 0
-            if prefer_general:
-                if any(w in sn for w in ("là kỹ thuật", "là phương pháp", "là việc", "là quá trình", "nhằm ", "giúp ", "nguyên tắc", "hạn chế", "che phủ", "cải tạo")):
-                    gen_bonus += 2
-                if len(s) <= 240:
-                    gen_bonus += 1
-            hit_cnt = sum(1 for k in kw_n if k in sn)
-            cands.append((gen_bonus, hit_cnt, s))
-    cands.sort(key=lambda x: (-x[0], -x[1], len(x[2])))
-    return [c[2] for c in cands[:limit]]
+            hit_cnt = sum(1 for k in kw_n if _word_bounded_hit(k, sn))
+            raw_cands.append((hit_cnt, -len(s), s))
+    raw_cands.sort(reverse=True)
+    cands: list[tuple[float, int, int, str]] = []
+    for hit_cnt, neg_len, s in raw_cands[:8]:
+        def_score = 0.0
+        if prefer_general and disc_groups:
+            sc_map, _ = score_named_prototype_groups(
+                norm_vi_key(s), disc_groups, cache_namespace="def_discourse_v75", top_k=1, use_r2=True
+            )
+            def_score = float(sc_map.get("definitional_predicate", 0.0)) - float(
+                sc_map.get("application_or_tabular_predicate", 0.0)
+            )
+        cands.append((def_score, hit_cnt, neg_len, s))
+    cands.sort(reverse=True)
+    return [c[3] for c in cands[:limit]]
 
 
 def _collect_edges(
     rel_types: list[str],
     *,
     target_filter: str = "",
+    target_keys: set[str] | None = None,
     explorer: Any = None,
     local_index: Any = None,
     limit: int = 80,
@@ -491,6 +678,8 @@ def _collect_edges(
             dn = str(r.get("dst_name") or "").strip()
             if not sk or not dk or not sn or not dn or sk == dk:
                 continue
+            if target_keys is not None and dk not in target_keys and sk not in target_keys:
+                continue
             if tf_n and tf_n not in norm_vi_key(dn) and tf_n not in norm_vi_key(sn):
                 continue
             sig = (sk, rt, dk)
@@ -511,6 +700,64 @@ def _collect_edges(
             if len(edges) >= limit:
                 break
     return edges
+
+
+def _run_banned_bvtv_substance_info(
+    plan: dict[str, Any],
+    *,
+    explorer: Any = None,
+    local_index: Any = None,
+) -> dict[str, Any]:
+    """Hồ sơ pháp lý cho câu hỏi định nghĩa hoạt chất BVTV cấm có 0 text_units (`F-13`)."""
+    banned = [str(m) for m in (plan.get("materials") or []) if str(m).strip()]
+    warn_txt = format_banned_bvtv_warning({
+        "regulatory_status": "banned_or_withdrawn_vn",
+        "banned_materials": banned,
+    })
+    reg = load_bvtv_registry()
+    circ = str(reg.get("default_circular") or "75/2025/TT-BNNMT")
+    lead = (
+        f"Theo danh mục pháp lý thuốc BVTV cập nhật trong WikiCrop ({circ}), "
+        f"{', '.join(banned)} là hoạt chất thuộc diện bị cấm, rút khỏi danh mục hoặc đang lộ trình loại bỏ khỏi lưu hành tại Việt Nam."
+    )
+    summary_paras = [lead] + ([warn_txt] if warn_txt else [])
+    key_specs = [
+        {"subject": b, "label": "Tình trạng pháp lý", "value": f"Cấm / rút đăng ký hoặc lộ trình loại bỏ tại Việt Nam ({circ})"}
+        for b in banned
+    ]
+    kg_facts: list[dict[str, Any]] = []
+    if explorer is not None and getattr(explorer, "driver", None) is not None and hasattr(explorer, "get_banned_material_facts"):
+        kg_facts = list(explorer.get_banned_material_facts(banned, limit=8) or [])
+    elif local_index is not None:
+        bases = [re.sub(r"\s*\(.*?\)\s*", "", b).strip().lower() for b in banned]
+        kg_facts = [
+            f
+            for f in (getattr(local_index, "facts", None) or [])
+            if str(f.get("regulatory_status") or "") == "banned_or_withdrawn_vn"
+            and any(bs in " ".join(str(x).lower() for x in (f.get("banned_materials") or [])) for bs in bases if bs)
+        ][:8]
+    uids = [
+        str(ev.get("unit_id") or "")
+        for f in kg_facts
+        for ev in (f.get("evidence") or [])
+        if isinstance(ev, dict) and ev.get("unit_id")
+    ]
+    excerpts = _build_local_excerpts(local_index, unit_ids=uids, limit=4) if (local_index is not None and uids) else []
+    return {
+        "status": "answered",
+        "mode_used": "local",
+        "graph_mode": "empty",
+        "primary_entity_key": "",
+        "entities": [],
+        "relationships": [],
+        "facts": [],
+        "summary_paragraphs": summary_paras,
+        "key_specs": key_specs,
+        "answer_points": summary_paras,
+        "answer": " ".join(summary_paras),
+        "source_excerpts": excerpts,
+        "citations": _citations_from_excerpts(excerpts),
+    }
 
 
 def _run_banned_bvtv_catalog(
@@ -633,14 +880,14 @@ def _run_relation_centric(
     local_index: Any = None,
     as_definition: bool = False,
 ) -> dict[str, Any] | None:
+    rel_specs: dict[str, dict[str, Any]] = load_agronomic_concepts().get("relation_concepts") or {}
     rel_types = list(plan.get("rel_types") or [])
-    spec = plan.get("spec") or _RELATION_SPECS.get(rel_types[0] if rel_types else "", {})
+    spec = plan.get("spec") or rel_specs.get(rel_types[0] if rel_types else "", {})
     target_filter = str(plan.get("target_filter") or "")
     edges = _collect_edges(rel_types, target_filter=target_filter, explorer=explorer, local_index=local_index, limit=80)
     if not edges:
         return None
 
-    # Group edges by subject (src_name)
     by_src: dict[str, list[str]] = {}
     ents_map: dict[str, dict[str, Any]] = {}
     edge_uids: list[str] = []
@@ -726,6 +973,113 @@ def _run_relation_centric(
     }
 
 
+def _run_environment_polarity_enum(
+    plan: dict[str, Any],
+    *,
+    explorer: Any = None,
+    local_index: Any = None,
+) -> dict[str, Any] | None:
+    """Liệt kê cây/giống theo đúng cực tính môi trường (`F-04`: tách bạch THICH_HOP_VOI vs NHAY_CAM_VOI)."""
+    env_ents = list(plan.get("env_entities") or [])
+    pol = str(plan.get("polarity") or "neutral_info")
+    if not env_ents:
+        return None
+    base_name = str(env_ents[0].get("ten") or "").strip()
+    env_keys = {str(e.get("entity_key") or "") for e in env_ents if e.get("entity_key")}
+    # Expand child environment variants containing the base phrase (e.g. "đất phèn nhẹ", "đất phèn nặng", "đất phèn mặn")
+    base_n = norm_vi_key(base_name)
+    if local_index is not None and len(base_n) >= 4:
+        for e in getattr(local_index, "entities", None) or ():
+            if str(e.get("sub_label") or e.get("label") or "") == "DieuKienMoiTruong":
+                tn = norm_vi_key(str(e.get("ten") or ""))
+                if _word_bounded_hit(base_n, tn) and e.get("entity_key"):
+                    env_keys.add(str(e["entity_key"]))
+
+    pol_cfg = load_agronomic_concepts().get("polarity_prototypes") or {}
+    pos_rts = list((pol_cfg.get("positive_tolerance") or {}).get("rel_types") or ["THICH_HOP_VOI", "CHIU_DUOC", "CHONG_CHIU", "KHANG"])
+    neg_rts = list((pol_cfg.get("negative_sensitivity") or {}).get("rel_types") or ["NHAY_CAM_VOI", "NHIEM"])
+
+    if pol == "positive_tolerance":
+        want_rts = pos_rts
+    elif pol == "negative_sensitivity":
+        want_rts = neg_rts
+    else:
+        want_rts = [*pos_rts, *neg_rts]
+
+    edges = _collect_edges(want_rts, target_keys=env_keys, explorer=explorer, local_index=local_index, limit=120)
+    if not edges:
+        return None
+
+    pos_items: dict[str, str] = {}
+    neg_items: dict[str, str] = {}
+    draw_edges: list[dict[str, Any]] = []
+    ents_map: dict[str, dict[str, Any]] = {}
+    edge_uids: list[str] = []
+    for e in edges:
+        rt = str(e.get("rel_type") or "")
+        sn = str(e.get("src_name") or "").strip()
+        dn = str(e.get("dst_name") or "").strip()
+        sk = str(e.get("src_key") or "").strip()
+        dk = str(e.get("dst_key") or "").strip()
+        if not sn or not sk or not dk:
+            continue
+        if rt in pos_rts:
+            if pol == "negative_sensitivity":
+                continue
+            pos_items.setdefault(sn, f"{rt} -> {dn}")
+        elif rt in neg_rts:
+            if pol == "positive_tolerance":
+                continue
+            neg_items.setdefault(sn, f"{rt} -> {dn}")
+        else:
+            continue
+        draw_edges.append({
+            "src_key": sk, "src_name": sn, "src_labels": e.get("src_labels") or ["GiongCay"],
+            "rel_type": rt,
+            "dst_key": dk, "dst_name": dn, "dst_labels": e.get("dst_labels") or ["DieuKienMoiTruong"],
+        })
+        ents_map.setdefault(sk, _entity_stub_from_edge(sk, sn, e.get("src_labels") or ["GiongCay"]))
+        ents_map.setdefault(dk, _entity_stub_from_edge(dk, dn, e.get("dst_labels") or ["DieuKienMoiTruong"]))
+        if e.get("unit_id"):
+            edge_uids.append(str(e["unit_id"]))
+
+    summary_paras: list[str] = []
+    key_specs: list[dict[str, str]] = []
+    if pos_items and pol != "negative_sensitivity":
+        p_names = sorted(pos_items.keys(), key=norm_vi_key)[:25]
+        summary_paras.append(
+            f"Trong WikiCrop, các cây trồng / giống ghi nhận thích hợp hoặc chịu được {base_name} ({len(pos_items)} kết quả) gồm: {', '.join(p_names)}."
+        )
+        for nm in p_names[:20]:
+            key_specs.append({"subject": nm, "label": "Thích nghi / chịu đựng", "value": base_name})
+    if neg_items and pol != "positive_tolerance":
+        n_names = sorted(neg_items.keys(), key=norm_vi_key)[:20]
+        summary_paras.append(
+            f"Các cây trồng / giống ghi nhận nhạy cảm / mẫn cảm với {base_name} ({len(neg_items)} kết quả) gồm: {', '.join(n_names)}."
+        )
+        for nm in n_names[:15]:
+            key_specs.append({"subject": nm, "label": "Nhạy cảm / hạn chế", "value": base_name})
+
+    if not summary_paras:
+        return None
+    excerpts = _build_local_excerpts(local_index, unit_ids=list(dict.fromkeys(edge_uids[:10])), keywords=[base_name], limit=8)
+    return {
+        "status": "answered",
+        "mode_used": "global",
+        "graph_mode": "analytical_ranking",
+        "primary_entity_key": "",
+        "entities": list(ents_map.values())[:45],
+        "relationships": draw_edges[:45],
+        "facts": [],
+        "summary_paragraphs": summary_paras,
+        "key_specs": key_specs,
+        "answer_points": summary_paras,
+        "answer": " ".join(summary_paras),
+        "source_excerpts": excerpts,
+        "citations": _citations_from_excerpts(excerpts),
+    }
+
+
 def _run_metric_definition(
     plan: dict[str, Any],
     *,
@@ -769,7 +1123,7 @@ def _run_metric_definition(
             rv = str(f.get("raw_value") or "").strip()
             if not rv:
                 continue
-            kw_hit = any(re.search(rf"(?<!\w){re.escape(norm_vi_key(k))}(?!\w)", tn) for k in trait_kws)
+            kw_hit = any(_word_bounded_hit(norm_vi_key(k), tn) for k in trait_kws)
             if kw_hit and (not trait_fams or tf in trait_fams or len(trait_kws[0]) >= 3):
                 obs_rows.append(f)
                 if len(obs_rows) >= 24:
@@ -859,13 +1213,13 @@ def _run_practice_definition(
                 if f.get("source_quarantined") or f.get("fact_type") not in {"BuocCanhTac", "HuongDanDacTri"}:
                     continue
                 blob = norm_vi_key(f"{f.get('summary') or ''} {f.get('timing_text') or ''} {f.get('dosage_text') or ''}")
-                if any(k in blob for k in pkws):
+                if any(_word_bounded_hit(k, blob) for k in pkws):
                     ev_facts.append(f)
                     if len(ev_facts) >= 18:
                         break
             for u in getattr(local_index, "text_units", None) or []:
                 ut = str(u.get("clean_text") or "")
-                if any(k in norm_vi_key(ut) for k in pkws):
+                if any(_word_bounded_hit(k, norm_vi_key(ut)) for k in pkws):
                     ev_texts.append(ut)
                     if u.get("unit_id"):
                         all_uids.append(str(u["unit_id"]))
@@ -940,17 +1294,9 @@ def _run_numeric_corpus_filter(
     constraints = list(plan.get("constraints") or [])
     if not constraints:
         return None
+    fam_map = load_agronomic_concepts().get("metric_trait_family_map") or {}
     hint = str(constraints[0].get("metric_hint") or "")
-    trait_fams = {
-        "ph": ["dat_ph_do_man"],
-        "brix": ["ham_luong_dinh_duong", "pham_chat_cam_quan"],
-        "salinity": ["dat_ph_do_man", "khang_sau_benh_stress"],
-        "nang_suat": ["nang_suat"],
-        "thoi_gian_sinh_truong": ["thoi_gian_sinh_truong"],
-        "chieu_cao_cay": ["chieu_cao_cay"],
-        "nhiet_do": ["nhiet_do"],
-        "do_am_luong_mua": ["do_am_luong_mua"],
-    }.get(hint)
+    trait_fams = [str(x) for x in (fam_map.get(hint) or [])] or None
     trait_kws = [hint] if hint in {"ph", "brix"} else []
 
     cand_facts: list[dict[str, Any]] = []
@@ -962,7 +1308,11 @@ def _run_numeric_corpus_filter(
             for f in (getattr(local_index, "facts", None) or [])
             if f.get("fact_type") == "QuanSatTinhTrang"
             and not f.get("source_quarantined")
-            and (not trait_fams or str(f.get("trait_family") or "") in trait_fams or (hint == "ph" and "ph" in norm_vi_key(str(f.get("trait_name") or ""))))
+            and (
+                not trait_fams
+                or str(f.get("trait_family") or "") in trait_fams
+                or (hint == "ph" and _word_bounded_hit("ph", norm_vi_key(str(f.get("trait_name") or ""))))
+            )
         ]
 
     contained: list[dict[str, Any]] = []
@@ -1059,7 +1409,7 @@ def _run_season_inverse(
             ssn = norm_vi_key(str(f.get("season") or ""))
             summ = str(f.get("summary") or f.get("timing_text") or "").strip()
             blob = norm_vi_key(f"{ssn} {summ}")
-            if any(t in blob for t in season_terms):
+            if any(_word_bounded_hit(t, blob) for t in season_terms):
                 if sn.lower() in seen_p:
                     continue
                 seen_p.add(sn.lower())
@@ -1124,21 +1474,367 @@ def _run_season_inverse(
     }
 
 
+def _tier_c_not_found_payload(subjects: list[str]) -> dict[str, Any]:
+    disp = ", ".join(f"«{s}»" for s in subjects if s)
+    msg = (
+        f"Kho tri thức nông học WikiCrop hiện chưa có dữ liệu hoặc đoạn văn nào đề cập đến {disp}."
+        if disp
+        else "Kho tri thức nông học WikiCrop hiện chưa có dữ liệu hoặc tài liệu phù hợp để trả lời câu hỏi này."
+    )
+    return {
+        "status": "not_found",
+        "refused": True,
+        "mode_used": "local",
+        "graph_mode": "empty",
+        "primary_entity_key": "",
+        "entities": [],
+        "relationships": [],
+        "facts": [],
+        "summary_paragraphs": [msg],
+        "key_specs": [],
+        "answer_points": [msg],
+        "answer": msg,
+        "source_excerpts": [],
+        "citations": [],
+    }
+
+
+def _run_open_concept_hybrid_rag(
+    plan: dict[str, Any],
+    query: str,
+    *,
+    explorer: Any = None,
+    local_index: Any = None,
+    embed_fn: EmbedFn | None = None,
+) -> dict[str, Any]:
+    """Dual-Path Hybrid GraphRAG (Tầng 1 `text_units` + KG Tầng 2–5) kèm Cổng 3 mức Nhận thức (`F-03`/`F-04`/`F-06`/`F-08`).
+
+    KHÔNG BAO GIỜ trả `None` khi rơi vào Tier C — luôn trả payload `status="not_found", refused=True`.
+    """
+    subjects = [str(s).strip() for s in (plan.get("subjects") or []) if str(s).strip()]
+    if not subjects or plan.get("tier_override") == "tier_c_not_found":
+        return _tier_c_not_found_payload(subjects)
+
+    sc_cfg = _get_scaffold_cfg()
+    anaph_starts = tuple(norm_vi_key(str(x)) for x in (sc_cfg.get("anaphoric_starts") or ()) if str(x).strip())
+    disc_cfg = load_agronomic_concepts().get("definitional_discourse_prototypes") or {}
+    disc_groups = {
+        str(k): tuple(str(p) for p in (v.get("prototypes_vi") or ()) if str(p).strip())
+        for k, v in disc_cfg.items()
+        if isinstance(v, dict)
+    }
+    pol_cfg = load_agronomic_concepts().get("polarity_prototypes") or {}
+    pos_rts = set((pol_cfg.get("positive_tolerance") or {}).get("rel_types") or ["THICH_HOP_VOI", "CHIU_DUOC", "CHONG_CHIU", "KHANG"])
+    neg_rts = set((pol_cfg.get("negative_sensitivity") or {}).get("rel_types") or ["NHAY_CAM_VOI", "NHIEM"])
+
+    summary_paras: list[str] = []
+    key_specs: list[dict[str, str]] = []
+    all_excerpts: list[dict[str, Any]] = []
+    seen_ex_uids: set[str] = set()
+    all_ents: list[dict[str, Any]] = []
+    seen_ek: set[str] = set()
+    all_rels: list[dict[str, Any]] = []
+    seen_rel_sig: set[tuple[str, str, str]] = set()
+    any_tier_a = False
+    any_grounded = False
+
+    # Optional dense passage ranking boost via unit_embeddings (CPU-only, offline)
+    q_vec: np.ndarray | None = None
+    u_embs = getattr(local_index, "unit_embeddings", None) if local_index is not None else None
+    if embed_fn is not None and u_embs is not None and len(u_embs) > 0:
+        try:
+            qv_raw = np.asarray(embed_fn(query), dtype=np.float32)
+            qn_norm = float(np.linalg.norm(qv_raw))
+            if qn_norm > 1e-8:
+                q_vec = qv_raw / qn_norm
+        except (OSError, RuntimeError, TypeError, ValueError):
+            q_vec = None
+
+    for subj in subjects:
+        subj_norm = norm_vi_key(subj)
+        # Branch A: Match KG concept nodes whose name/alias closely matches subject
+        matched_kg: list[dict[str, Any]] = []
+        if local_index is not None:
+            base_aliases = _expand_subject_aliases(subj_norm)
+            for e in getattr(local_index, "entities", None) or ():
+                lbl = str(e.get("sub_label") or e.get("label") or "")
+                if lbl not in _CONCEPT_KG_LABELS and lbl not in {"SauBenh"}:
+                    continue
+                names = [str(e.get("ten") or ""), *(str(a) for a in (e.get("aliases") or e.get("cach_goi") or []))]
+                if any(
+                    any(norm_vi_key(nm) == al or (len(al) >= 4 and _word_bounded_hit(al, norm_vi_key(nm))) for al in base_aliases)
+                    for nm in names
+                ):
+                    matched_kg.append({
+                        "entity_key": str(e.get("entity_key") or ""),
+                        "label": lbl,
+                        "ten": str(e.get("ten") or ""),
+                        "cach_goi": list(e.get("aliases") or e.get("cach_goi") or []),
+                        "has_dedicated_page": bool(e.get("has_dedicated_page")),
+                    })
+
+        aliases = _expand_subject_aliases(subj_norm, matched_kg)
+        exact_kg_keys = {
+            str(e["entity_key"])
+            for e in matched_kg
+            if e.get("entity_key")
+        }
+        has_dedicated = any(
+            bool(e.get("has_dedicated_page"))
+            and norm_vi_key(str(e.get("ten") or "")) in aliases
+            for e in matched_kg
+        )
+
+        # Branch A edges (polarity-separated)
+        pos_plants: list[str] = []
+        neg_plants: list[str] = []
+        other_links: list[str] = []
+        if exact_kg_keys and local_index is not None:
+            for r in getattr(local_index, "relationships", None) or []:
+                sk = str(r.get("src_key") or "")
+                dk = str(r.get("dst_key") or "")
+                if sk not in exact_kg_keys and dk not in exact_kg_keys:
+                    continue
+                rt = str(r.get("rel_type") or "")
+                sn = str(r.get("src_name") or "").strip()
+                dn = str(r.get("dst_name") or "").strip()
+                if not sn or not dn:
+                    continue
+                partner = sn if dk in exact_kg_keys else dn
+                if rt in pos_rts and dk in exact_kg_keys:
+                    if partner not in pos_plants:
+                        pos_plants.append(partner)
+                elif rt in neg_rts and dk in exact_kg_keys:
+                    if partner not in neg_plants:
+                        neg_plants.append(partner)
+                elif rt in {"SU_DUNG_VAT_TU", "DAC_TRI_CHO", "CO_TRIEU_CHUNG"} and partner not in other_links:
+                    other_links.append(partner)
+                sig = (sk, rt, dk)
+                if sig not in seen_rel_sig and len(all_rels) < 35:
+                    seen_rel_sig.add(sig)
+                    all_rels.append({
+                        "src_key": sk, "src_name": sn, "src_labels": list(r.get("src_labels") or []),
+                        "rel_type": rt,
+                        "dst_key": dk, "dst_name": dn, "dst_labels": list(r.get("dst_labels") or []),
+                    })
+
+        # Branch B: Tier 1 passage retrieval strictly enforcing p_subj = 1 (word-bounded)
+        cand_units: list[tuple[float, dict[str, Any]]] = []
+        if local_index is not None:
+            for idx_u, u in enumerate(getattr(local_index, "text_units", None) or []):
+                if u.get("exclude_from_retrieval") or u.get("is_reference_section"):
+                    continue
+                raw_txt = str(u.get("clean_text") or "")
+                if not raw_txt:
+                    continue
+                txt_n = norm_vi_key(raw_txt)
+                head_n = norm_vi_key(str(u.get("heading_path") or u.get("section_path") or ""))
+                hit_body = any(_word_bounded_hit(al, txt_n) for al in aliases)
+                hit_leaf_head = any(_word_bounded_hit(al, head_n.split(">")[-1]) for al in aliases) if head_n else False
+                if not hit_body and not hit_leaf_head:
+                    continue
+                cos = 0.0
+                if q_vec is not None and u_embs is not None and idx_u < len(u_embs):
+                    cos = float(np.dot(q_vec, u_embs[idx_u]))
+                sc = (0.35 if hit_leaf_head else 0.0) + (0.20 if hit_body else 0.0) + cos
+                cand_units.append((sc, u))
+        elif explorer is not None and getattr(explorer, "driver", None) is not None:
+            try:
+                with explorer.driver.session(database=explorer.database) as sess:
+                    rows = sess.run(
+                        """
+                        MATCH (doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
+                        WHERE coalesce(u.exclude_from_retrieval, false) = false
+                          AND coalesce(u.is_reference_section, false) = false
+                          AND any(al IN $aliases WHERE toLower(coalesce(u.clean_text, '')) CONTAINS al)
+                        RETURN u.unit_id AS unit_id, doc.page_id AS page_id, doc.title AS page_title,
+                               coalesce(u.heading_path, u.section_path, '') AS heading_path,
+                               u.clean_text AS clean_text
+                        LIMIT 16
+                        """,
+                        aliases=aliases[:6],
+                    ).data()
+                    cand_units = [(0.5, dict(r)) for r in rows]
+            except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                cand_units = []
+
+        cand_units.sort(key=lambda x: -x[0])
+
+        # Sentence extraction with OCR Table Fragment Filter + Subject Coverage Guard (p_subj = 1)
+        # Collect prose candidates first and run E5+R2 discourse scoring on at most 8 sentences (CPU-friendly)
+        pre_sents: list[tuple[int, int, str, str, dict[str, Any]]] = []
+        seen_sents: set[str] = set()
+        for _sc, u in cand_units[:10]:
+            raw_txt = str(u.get("clean_text") or "")
+            raw_sents = [re.sub(r"\s+", " ", s).strip() for s in _SENT_BOUNDARY_RE.split(raw_txt) if s.strip()]
+            head_leaf_n = norm_vi_key(str(u.get("heading_path") or u.get("section_path") or "").split(">")[-1])
+            head_matches = any(_word_bounded_hit(al, head_leaf_n) for al in aliases)
+            prev_matched_subj = False
+            for s in raw_sents:
+                if _is_ocr_table_fragment(s) or len(s) > 400:
+                    prev_matched_subj = False
+                    continue
+                sn = norm_vi_key(s)
+                if sn in seen_sents:
+                    continue
+                s_has_subj = any(_word_bounded_hit(al, sn) for al in aliases)
+                is_anaphoric_follow = (
+                    (prev_matched_subj or head_matches)
+                    and bool(anaph_starts)
+                    and any(sn.startswith(af) for af in anaph_starts)
+                )
+                if not s_has_subj and not is_anaphoric_follow and not (head_matches and len(raw_sents) <= 2):
+                    prev_matched_subj = False
+                    continue
+                prev_matched_subj = s_has_subj
+                seen_sents.add(sn)
+                # Prefer sentences where the subject appears directly near the beginning (more definitional)
+                subj_pos = min((sn.find(al) for al in aliases if al in sn), default=999)
+                pre_sents.append((0 if s_has_subj else 1, subj_pos, sn, s, u))
+                if len(pre_sents) >= 24:
+                    break
+            if len(pre_sents) >= 24:
+                break
+
+        pre_sents.sort(key=lambda x: (x[0], x[1], len(x[3])))
+        subj_sentences: list[tuple[float, str, dict[str, Any]]] = []
+        for _rank_t, _pos, sn, s, u in pre_sents[:8]:
+            # Strip subject before scoring predicate discourse role (F-03)
+            pred = sn
+            for al in sorted(aliases, key=len, reverse=True):
+                pred = re.sub(rf"(?<!\w){re.escape(al)}(?!\w)", " ", pred)
+            pred = re.sub(r"\s+", " ", pred).strip()
+            def_margin = -0.1
+            if pred and disc_groups:
+                d_scores, _d_dense = score_named_prototype_groups(
+                    pred,
+                    disc_groups,
+                    cache_namespace="def_discourse_v75",
+                    embed_fn=embed_fn,
+                    top_k=1,
+                    use_r2=True,
+                )
+                def_margin = float(d_scores.get("definitional_predicate", 0.0)) - float(
+                    d_scores.get("application_or_tabular_predicate", 0.0)
+                )
+            subj_sentences.append((def_margin, s, u))
+
+        subj_sentences.sort(key=lambda x: (-x[0], len(x[1])))
+        if not subj_sentences and not pos_plants and not neg_plants and not other_links:
+            continue
+
+        any_grounded = True
+        top_def_margin = subj_sentences[0][0] if subj_sentences else -1.0
+        is_tier_a = bool(has_dedicated or (subj_sentences and top_def_margin >= 0.14))
+        if is_tier_a:
+            any_tier_a = True
+
+        picked_texts = [s for _m, s, _u in subj_sentences[:3]]
+        for _m, s, u in subj_sentences[:4]:
+            uid = str(u.get("unit_id") or "").strip()
+            if uid and uid not in seen_ex_uids and len(all_excerpts) < 8:
+                seen_ex_uids.add(uid)
+                all_excerpts.append({
+                    "unit_id": uid,
+                    "page_id": u.get("page_id"),
+                    "page_title": str(u.get("page_title") or "Tài liệu gốc WikiCrop"),
+                    "section_path": str(u.get("heading_path") or u.get("section_path") or ""),
+                    "unit_index": u.get("order_index"),
+                    "quotes": [s[:320]],
+                    "full_text": str(u.get("clean_text") or ""),
+                    "excerpt_origin": "retrieved_passage",
+                    "score": None,
+                    "related_facts": [],
+                })
+
+        for me in matched_kg[:6]:
+            ek = str(me.get("entity_key") or "")
+            if ek and ek not in seen_ek:
+                seen_ek.add(ek)
+                all_ents.append({
+                    "entity_key": ek,
+                    "label": str(me.get("label") or "DieuKienMoiTruong"),
+                    "ten": str(me.get("ten") or ""),
+                    "cach_goi": [],
+                })
+
+        # Compose transparent Tier A vs Tier B explanation strictly grounded in p_subj=1 evidence
+        if is_tier_a:
+            if picked_texts:
+                summary_paras.append(f"Theo tài liệu WikiCrop về «{subj}»: {' '.join(picked_texts[:2])}")
+        else:
+            lead_b = (
+                f"Kho tri thức WikiCrop hiện chưa có mục định nghĩa khái niệm riêng về «{subj}», "
+                f"nhưng ghi nhận thông tin kỹ thuật và cây trồng liên quan trực tiếp đến «{subj}» như sau:"
+            )
+            if picked_texts:
+                summary_paras.append(f"{lead_b} {' '.join(picked_texts[:2])}")
+            else:
+                summary_paras.append(lead_b)
+
+        if pos_plants:
+            summary_paras.append(
+                f"Nhóm cây trồng / giống ghi nhận thích hợp hoặc chịu được «{subj}» ({len(pos_plants)} kết quả): {', '.join(pos_plants[:12])}."
+            )
+            key_specs.append({"subject": subj, "label": "Cây trồng thích hợp / chịu được", "value": ", ".join(pos_plants[:12])})
+        if neg_plants:
+            summary_paras.append(
+                f"Nhóm cây trồng / giống ghi nhận nhạy cảm / hạn chế với «{subj}» ({len(neg_plants)} kết quả): {', '.join(neg_plants[:10])}."
+            )
+            key_specs.append({"subject": subj, "label": "Cây trồng nhạy cảm / hạn chế", "value": ", ".join(neg_plants[:10])})
+        if other_links and not pos_plants and not neg_plants:
+            summary_paras.append(
+                f"Các đối tượng liên kết trực tiếp với «{subj}» trên đồ thị tri thức: {', '.join(other_links[:10])}."
+            )
+            key_specs.append({"subject": subj, "label": "Liên kết đồ thị", "value": ", ".join(other_links[:10])})
+        if not key_specs and picked_texts:
+            key_specs.append({"subject": subj, "label": "Ngữ cảnh ghi nhận", "value": picked_texts[0][:240]})
+
+    if not any_grounded:
+        # Tier C hard gate: NEVER return None!
+        return _tier_c_not_found_payload(subjects)
+
+    return {
+        "status": "answered" if any_tier_a else "partial",
+        "refused": False,
+        "mode_used": "local",
+        "graph_mode": "entity_focus" if (all_ents and all_rels) else "empty",
+        "primary_entity_key": str(all_ents[0]["entity_key"]) if (all_ents and all_rels) else "",
+        "entities": all_ents[:30],
+        "relationships": all_rels[:35],
+        "facts": [],
+        "summary_paragraphs": summary_paras,
+        "key_specs": key_specs[:20],
+        "answer_points": summary_paras,
+        "answer": " ".join(summary_paras),
+        "source_excerpts": all_excerpts,
+        "citations": _citations_from_excerpts(all_excerpts),
+    }
+
+
 def execute_unanchored_agronomic_query(
     plan: dict[str, Any] | None,
     query: str,
     *,
     explorer: Any = None,
     local_index: Any = None,
+    embed_fn: EmbedFn | None = None,
 ) -> dict[str, Any] | None:
-    """Thực thi plan truy vấn không neo thực thể, trả payload sẵn sàng cho `/api/ask` hoặc `None` nếu không có bằng chứng."""
+    """Thực thi plan truy vấn không neo thực thể, trả payload sẵn sàng cho `/api/ask`.
+
+    Lưu ý `F-08`: với `kind == "open_concept_rag"`, Tier C luôn trả dict `status="not_found", refused=True`.
+    """
     if not plan:
         return None
     kind = str(plan.get("kind") or "")
+    if kind == "banned_bvtv_substance_info":
+        return _run_banned_bvtv_substance_info(plan, explorer=explorer, local_index=local_index)
     if kind == "banned_bvtv_catalog":
         return _run_banned_bvtv_catalog(explorer=explorer, local_index=local_index)
     if kind == "relation_centric":
         return _run_relation_centric(plan, explorer=explorer, local_index=local_index, as_definition=False)
+    if kind == "environment_polarity_enumeration":
+        return _run_environment_polarity_enum(plan, explorer=explorer, local_index=local_index)
     if kind == "concept_definition":
         subtype = str(plan.get("subtype") or "")
         if subtype == "relation":
@@ -1151,4 +1847,6 @@ def execute_unanchored_agronomic_query(
         return _run_numeric_corpus_filter(plan, query, explorer=explorer, local_index=local_index)
     if kind == "season_inverse":
         return _run_season_inverse(plan, explorer=explorer, local_index=local_index)
+    if kind == "open_concept_rag":
+        return _run_open_concept_hybrid_rag(plan, query, explorer=explorer, local_index=local_index, embed_fn=embed_fn)
     return None

@@ -893,6 +893,10 @@ def classify_out_of_scope_semantic(
     cal = cfg.get("calibration") or {}
 
     scores, used_dense = _score_groups(qn, "ood_domains", embed_fn=embed_fn, top_k=1)
+    if not used_dense and _did_mask:
+        raw_qn = norm_vi_key(query or "")
+        if raw_qn and raw_qn != qn:
+            scores, used_dense = _score_groups(raw_qn, "ood_domains", embed_fn=embed_fn, top_k=1)
     if not scores:
         return None
     in_domain_sc = float(scores.get("in_domain_agronomy", 0.0))

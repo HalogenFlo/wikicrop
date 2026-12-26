@@ -1,0 +1,805 @@
+{
+  "schema_version": "wikicrop-agronomic-concepts-v7.5",
+  "unanchored_query_intents": {
+    "banned_bvtv_catalog": {
+      "prototypes_vi": [
+        "danh sách các hoạt chất thuốc bảo vệ thực vật bị cấm ở Việt Nam",
+        "danh mục thuốc trừ sâu bị cấm sử dụng hoặc rút khỏi lưu hành",
+        "liệt kê tổng hợp những hoạt chất BVTV đã bị loại bỏ khỏi danh mục",
+        "các loại thuốc bảo vệ thực vật cấm lưu hành tại Việt Nam"
+      ]
+    },
+    "concept_definition_explain": {
+      "prototypes_vi": [
+        "khái niệm nông học này là gì và có ý nghĩa như thế nào",
+        "thế nào là phương pháp canh tác hoặc chỉ tiêu nông nghiệp này",
+        "định nghĩa và giải thích bản chất hiện tượng sinh lý trên cây trồng",
+        "hai biện pháp kỹ thuật canh tác này khác nhau thế nào phân biệt rõ",
+        "giải thích ý nghĩa của thang đo hoặc loại đất trồng này là gì",
+        "hiện tượng này trên cây trồng là gì do nguyên nhân nào gây ra"
+      ]
+    },
+    "open_entity_enumeration": {
+      "prototypes_vi": [
+        "những cây trồng nào thích hợp hoặc chịu được điều kiện đất này",
+        "các giống cây nào đáp ứng ngưỡng năng suất hoặc thời gian sinh trưởng này",
+        "những cặp cây nào thường trồng xen canh hoặc luân canh với nhau",
+        "các loài côn trùng sâu bệnh nào truyền bệnh hoặc có ký chủ phụ",
+        "những cây trồng nào được gieo trồng phổ biến vào vụ mùa này",
+        "loài cây nào được dùng làm gốc ghép hoặc hỗ trợ chắn gió"
+      ]
+    },
+    "_anchored_factual_null": {
+      "prototypes_vi": [
+        "năng suất và thời gian sinh trưởng của giống lúa cụ thể là bao nhiêu",
+        "kỹ thuật trồng bón phân tưới nước chăm sóc một loài cây cụ thể",
+        "hoạt chất thuốc phòng trừ sâu bệnh hại trên một giống cây trồng",
+        "cây trồng cụ thể này thuộc họ thực vật nào và có nguồn gốc ở đâu"
+      ]
+    }
+  },
+  "polarity_prototypes": {
+    "positive_tolerance": {
+      "rel_types": [
+        "THICH_HOP_VOI",
+        "CHIU_DUOC",
+        "CHONG_CHIU",
+        "KHANG"
+      ],
+      "prototypes_vi": [
+        "cây trồng nào chịu được đất phèn đất mặn hạn úng tốt",
+        "giống cây nào thích hợp với điều kiện môi trường này",
+        "các loài cây trồng được trên loại đất này sinh trưởng tốt",
+        "những giống có khả năng chống chịu hoặc kháng tốt"
+      ]
+    },
+    "negative_sensitivity": {
+      "rel_types": [
+        "NHAY_CAM_VOI",
+        "NHIEM"
+      ],
+      "prototypes_vi": [
+        "cây trồng nào nhạy cảm mẫn cảm hoặc kỵ loại đất này",
+        "giống cây nào không chịu được ngập úng phèn mặn chua",
+        "những cây dễ bị tổn thương chết cây kém thích nghi điều kiện này",
+        "các loài cây trồng dễ nhiễm hoặc chịu kém yếu tố bất lợi"
+      ]
+    },
+    "neutral_info": {
+      "rel_types": [
+        "THICH_HOP_VOI",
+        "CHIU_DUOC",
+        "CHONG_CHIU",
+        "NHAY_CAM_VOI"
+      ],
+      "prototypes_vi": [
+        "thông tin về điều kiện đất và môi trường sinh thái này là gì",
+        "giải thích đặc điểm loại đất này đối với sản xuất nông nghiệp"
+      ]
+    }
+  },
+  "definitional_discourse_prototypes": {
+    "definitional_predicate": {
+      "prototypes_vi": [
+        "là kỹ thuật phương pháp canh tác trồng trọt giúp cải tạo đất hạn chế sâu bệnh",
+        "là khái niệm thuật ngữ chỉ hiện tượng sinh lý xảy ra trên cây trồng do",
+        "là loại đất hình thành ở vùng trũng ngập nước chứa hàm lượng chất hữu cơ chua phèn",
+        "là chỉ tiêu đo lường hàm lượng tính chất phản ánh chất lượng nông sản hoặc đất",
+        "là nguyên tắc biện pháp tổng hợp quản lý dịch hại bảo vệ cây trồng an toàn",
+        "là chế phẩm sinh học hoặc vật liệu có tác dụng đối kháng cải tạo đất nông nghiệp"
+      ]
+    },
+    "application_or_tabular_predicate": {
+      "prototypes_vi": [
+        "khoảng cách trồng mật độ cây trên ha trên liếp đơn hoặc liếp đôi",
+        "bón lót mỗi gốc phân chuồng hoai mục trộn vôi trước khi xuống giống",
+        "phun thuốc theo liều lượng gam hoặc mililít trên lít nước cách nhau ngày",
+        "rải vôi quanh tán quét lên thân chính khi phát hiện vết bệnh",
+        "số thứ tự giống bảng thông số năng suất thực thu vụ đông xuân"
+      ]
+    }
+  },
+  "relation_concepts": {
+    "XEN_CANH_VOI": {
+      "phrases": [
+        "xen canh",
+        "trồng xen"
+      ],
+      "verb_vi": "trồng xen canh với",
+      "title_vi": "Mô hình trồng xen canh",
+      "label_vi": "Cây trồng xen canh",
+      "intro_vi": "Theo dữ liệu đồ thị tri thức WikiCrop, xen canh là kỹ thuật trồng xen một hoặc nhiều loại cây ngắn ngày/cây phụ giữa các hàng hoặc tán cây trồng chính (thường áp dụng trong giai đoạn kiến thiết cơ bản hoặc tận dụng đất trống).",
+      "doc_keywords": [
+        "xen canh",
+        "trồng xen",
+        "đa canh"
+      ],
+      "prototypes_vi": [
+        "xen canh là gì kỹ thuật trồng xen cây phụ giữa hàng cây chính",
+        "những cây nào trồng xen canh với nhau"
+      ]
+    },
+    "LUAN_CANH_VOI": {
+      "phrases": [
+        "luân canh",
+        "xoay vòng"
+      ],
+      "verb_vi": "luân canh với",
+      "title_vi": "Mô hình luân canh",
+      "label_vi": "Cây luân canh",
+      "intro_vi": "Theo dữ liệu đồ thị tri thức WikiCrop, luân canh là kỹ thuật bố trí thay đổi các loài cây trồng khác nhau qua các vụ trên cùng một chân đất nhằm hạn chế tích tụ sâu bệnh và cải tạo độ phì đất.",
+      "doc_keywords": [
+        "luân canh",
+        "xoay vòng"
+      ],
+      "prototypes_vi": [
+        "luân canh là gì xoay vòng cây trồng qua các vụ trên cùng chân đất",
+        "những cây nào thường luân canh với nhau"
+      ]
+    },
+    "LAM_GOC_GHEP_CHO": {
+      "phrases": [
+        "gốc ghép"
+      ],
+      "verb_vi": "làm gốc ghép cho",
+      "title_vi": "Quan hệ gốc ghép",
+      "label_vi": "Làm gốc ghép cho",
+      "intro_vi": "Theo dữ liệu đồ thị tri thức WikiCrop, gốc ghép là cây hoặc giống khỏe, thích nghi tốt được chọn làm phần gốc để ghép cành/mắt của giống cây trồng chính lên trên.",
+      "doc_keywords": [
+        "gốc ghép"
+      ],
+      "prototypes_vi": [
+        "gốc ghép là gì chọn cây gốc để ghép cành mắt",
+        "cây nào dùng làm gốc ghép cho cây trồng khác"
+      ]
+    },
+    "HO_TRO_CHAN_GIO": {
+      "phrases": [
+        "chắn gió",
+        "cây chắn gió"
+      ],
+      "verb_vi": "hỗ trợ chắn gió cho",
+      "title_vi": "Cây hỗ trợ chắn gió",
+      "label_vi": "Chắn gió cho",
+      "intro_vi": "Theo dữ liệu đồ thị tri thức WikiCrop, cây chắn gió là loài cây được trồng bao quanh hoặc xen bảo vệ nhằm giảm tác hại của gió lớn cho vườn cây trồng chính.",
+      "doc_keywords": [
+        "chắn gió"
+      ],
+      "prototypes_vi": [
+        "cây chắn gió là gì trồng bảo vệ vườn tránh gió lớn",
+        "cây nào trồng để hỗ trợ chắn gió"
+      ]
+    },
+    "TRUYEN_BOI": {
+      "phrases": [
+        "môi giới truyền bệnh",
+        "vector truyền",
+        "véc tơ truyền",
+        "côn trùng truyền bệnh",
+        "truyền bệnh"
+      ],
+      "verb_vi": "truyền bởi",
+      "title_vi": "Môi giới truyền bệnh",
+      "label_vi": "Môi giới truyền",
+      "intro_vi": "Theo dữ liệu đồ thị tri thức WikiCrop, môi giới (vector) truyền bệnh là các loài côn trùng/sâu hại làm trung gian lây truyền mầm bệnh (như virus) từ cây bệnh sang cây khỏe.",
+      "doc_keywords": [
+        "môi giới",
+        "truyền bệnh",
+        "vector",
+        "véc tơ"
+      ],
+      "prototypes_vi": [
+        "môi giới vector truyền bệnh là gì côn trùng trung gian truyền virus",
+        "những côn trùng nào là môi giới truyền bệnh trên cây trồng"
+      ]
+    },
+    "CO_KY_CHU_PHU": {
+      "phrases": [
+        "ký chủ phụ",
+        "ký chủ trung gian",
+        "vật chủ phụ"
+      ],
+      "verb_vi": "có ký chủ phụ",
+      "title_vi": "Ký chủ phụ của sâu bệnh",
+      "label_vi": "Ký chủ phụ",
+      "intro_vi": "Theo dữ liệu đồ thị tri thức WikiCrop, ký chủ phụ là các loài cây/cỏ dại giúp sâu bệnh duy trì và tồn tại khi vắng cây trồng chính.",
+      "doc_keywords": [
+        "ký chủ phụ",
+        "ký chủ trung gian"
+      ],
+      "prototypes_vi": [
+        "ký chủ phụ là gì cây cỏ dại giúp sâu bệnh tồn tại",
+        "sâu bệnh nào có ký chủ phụ là cỏ dại"
+      ]
+    },
+    "KE_NHIEM": {
+      "phrases": [
+        "kế nhiệm",
+        "thay thế giống cũ"
+      ],
+      "verb_vi": "kế nhiệm",
+      "title_vi": "Chuỗi giống kế nhiệm",
+      "label_vi": "Kế nhiệm cho",
+      "intro_vi": "Theo dữ liệu đồ thị tri thức WikiCrop, quan hệ kế nhiệm ghi nhận giống cây trồng mới được chọn tạo hoặc phát triển nối tiếp, thay thế từ một giống cũ.",
+      "doc_keywords": [
+        "kế nhiệm"
+      ],
+      "prototypes_vi": [
+        "giống kế nhiệm là gì giống mới thay thế giống cũ",
+        "giống nào kế nhiệm hoặc thay thế giống cũ"
+      ]
+    },
+    "DOI_CHUNG_VOI": {
+      "phrases": [
+        "giống đối chứng",
+        "đối chứng"
+      ],
+      "verb_vi": "đối chứng với",
+      "title_vi": "Cặp giống đối chứng",
+      "label_vi": "Đối chứng với",
+      "intro_vi": "Theo dữ liệu đồ thị tri thức WikiCrop, giống đối chứng là giống tiêu chuẩn dùng để so sánh năng suất, thời gian sinh trưởng hoặc khả năng chống chịu trong khảo nghiệm.",
+      "doc_keywords": [
+        "đối chứng"
+      ],
+      "prototypes_vi": [
+        "giống đối chứng là gì giống chuẩn so sánh trong khảo nghiệm",
+        "cặp giống nào đối chứng với nhau"
+      ]
+    }
+  },
+  "metric_concepts": [
+    {
+      "id": "brix",
+      "phrases": [
+        "độ brix",
+        "brix",
+        "chỉ số brix"
+      ],
+      "name_vi": "Độ Brix (°Brix)",
+      "summary_vi": "Độ Brix (°Brix) là chỉ tiêu đo hàm lượng chất rắn hòa tan tổng số (chủ yếu là đường) trong dịch quả hoặc nước mía, phản ánh mức độ ngọt và độ chín thương phẩm của nông sản.",
+      "trait_keywords": [
+        "brix",
+        "độ ngọt"
+      ],
+      "trait_families": [
+        "ham_luong_dinh_duong",
+        "pham_chat_cam_quan"
+      ],
+      "scale_id": ""
+    },
+    {
+      "id": "ph",
+      "phrases": [
+        "độ ph",
+        "ph đất",
+        "chỉ số ph"
+      ],
+      "name_vi": "Độ pH đất",
+      "summary_vi": "Độ pH đất phản ánh tính chua (pH < 7), trung tính (pH ≈ 7) hay kiềm (pH > 7) của môi trường đất trồng, ảnh hưởng trực tiếp đến khả năng hấp thu dinh dưỡng của rễ và sự phát triển của cây trồng.",
+      "trait_keywords": [
+        "ph"
+      ],
+      "trait_families": [
+        "dat_ph_do_man"
+      ],
+      "scale_id": ""
+    },
+    {
+      "id": "gel_consistency",
+      "phrases": [
+        "độ bền gel",
+        "gel consistency"
+      ],
+      "name_vi": "Độ bền gel",
+      "summary_vi": "Độ bền gel đánh giá độ mềm dẻo của cơm sau khi để nguội (theo thang IRRI SES). Chỉ số càng thấp thì gel càng mềm, cơm càng dẻo.",
+      "trait_keywords": [
+        "độ bền gel",
+        "gel"
+      ],
+      "trait_families": [
+        "pham_chat_cam_quan"
+      ],
+      "scale_id": "IRRI_SES_GEL_CONSISTENCY"
+    },
+    {
+      "id": "alkali_spreading",
+      "phrases": [
+        "độ trở hồ",
+        "độ hóa hồ",
+        "nhiệt độ hóa hồ"
+      ],
+      "name_vi": "Độ trở hồ / nhiệt độ hóa hồ",
+      "summary_vi": "Độ trở hồ (alkali spreading value) phản ánh nhiệt độ hóa hồ của tinh bột gạo, liên quan trực tiếp đến thời gian nấu chín và độ mềm của cơm.",
+      "trait_keywords": [
+        "trở hồ",
+        "hóa hồ"
+      ],
+      "trait_families": [
+        "pham_chat_cam_quan"
+      ],
+      "scale_id": "IRRI_SES_ALKALI_SPREADING"
+    },
+    {
+      "id": "chalkiness",
+      "phrases": [
+        "độ bạc bụng",
+        "bạc bụng hạt"
+      ],
+      "name_vi": "Độ bạc bụng",
+      "summary_vi": "Độ bạc bụng đo tỷ lệ phần trắng đục bên trong hạt gạo (theo thang IRRI SES); điểm càng thấp hạt gạo càng trong đẹp.",
+      "trait_keywords": [
+        "bạc bụng"
+      ],
+      "trait_families": [
+        "pham_chat_cam_quan"
+      ],
+      "scale_id": "IRRI_SES_CHALKINESS"
+    },
+    {
+      "id": "culm_strength",
+      "phrases": [
+        "độ cứng cây",
+        "cứng cây"
+      ],
+      "name_vi": "Độ cứng cây",
+      "summary_vi": "Độ cứng cây phản ánh khả năng đứng vững và chống đổ ngã của cây (theo thang IRRI SES).",
+      "trait_keywords": [
+        "cứng cây",
+        "chống đổ"
+      ],
+      "trait_families": [
+        "chieu_cao_cay",
+        "khang_sau_benh_stress"
+      ],
+      "scale_id": "IRRI_SES_CULM_STRENGTH"
+    },
+    {
+      "id": "pest_scale",
+      "phrases": [
+        "thang kháng sâu bệnh",
+        "thang điểm irri",
+        "thang irri"
+      ],
+      "name_vi": "Thang kháng sâu bệnh IRRI (0–9)",
+      "summary_vi": "Thang đánh giá phản ứng kháng/nhiễm sâu bệnh chuẩn IRRI SES từ cấp 0 đến cấp 9; cấp càng thấp mức độ kháng càng cao.",
+      "trait_keywords": [
+        "đạo ôn",
+        "rầy nâu"
+      ],
+      "trait_families": [
+        "khang_sau_benh_stress"
+      ],
+      "scale_id": "IRRI_SES_PEST_RESISTANCE"
+    },
+    {
+      "id": "amylose",
+      "phrases": [
+        "amylose",
+        "hàm lượng amylose"
+      ],
+      "name_vi": "Hàm lượng Amylose",
+      "summary_vi": "Hàm lượng amylose là tỷ lệ (%) tinh bột mạch thẳng trong hạt gạo, quyết định trực tiếp độ dẻo hay khô rời của cơm khi nấu chín.",
+      "trait_keywords": [
+        "amylose"
+      ],
+      "trait_families": [
+        "pham_chat_cam_quan",
+        "ham_luong_dinh_duong"
+      ],
+      "scale_id": ""
+    }
+  ],
+  "practice_concepts": {
+    "ipm": {
+      "name_vi": "Quản lý dịch hại tổng hợp (IPM)",
+      "phrases": [
+        "quản lý dịch hại tổng hợp",
+        "ipm"
+      ],
+      "doc_keywords": [
+        "quản lý dịch hại tổng hợp",
+        "ipm"
+      ],
+      "phases": [
+        "phong_tru"
+      ]
+    },
+    "icm": {
+      "name_vi": "Quản lý cây trồng tổng hợp (ICM)",
+      "phrases": [
+        "quản lý cây trồng tổng hợp",
+        "icm"
+      ],
+      "doc_keywords": [
+        "quản lý cây trồng tổng hợp",
+        "icm"
+      ],
+      "phases": [
+        "phong_tru",
+        "cham_soc"
+      ]
+    },
+    "phi": {
+      "name_vi": "Thời gian cách ly (thuốc BVTV)",
+      "phrases": [
+        "thời gian cách ly"
+      ],
+      "doc_keywords": [
+        "thời gian cách ly"
+      ],
+      "phases": [
+        "phong_tru",
+        "thu_hoach"
+      ]
+    },
+    "four_rights": {
+      "name_vi": "Nguyên tắc 4 đúng",
+      "phrases": [
+        "nguyên tắc 4 đúng",
+        "4 đúng",
+        "bốn đúng"
+      ],
+      "doc_keywords": [
+        "4 đúng",
+        "nguyên tắc 4 đúng"
+      ],
+      "phases": [
+        "phong_tru"
+      ]
+    },
+    "bon_lot": {
+      "name_vi": "Bón lót",
+      "phrases": [
+        "bón lót"
+      ],
+      "doc_keywords": [
+        "bón lót"
+      ],
+      "phases": [
+        "bon_phan",
+        "lam_dat"
+      ]
+    },
+    "bon_thuc": {
+      "name_vi": "Bón thúc",
+      "phrases": [
+        "bón thúc"
+      ],
+      "doc_keywords": [
+        "bón thúc"
+      ],
+      "phases": [
+        "bon_phan"
+      ]
+    },
+    "len_liep": {
+      "name_vi": "Lên liếp",
+      "phrases": [
+        "lên liếp"
+      ],
+      "doc_keywords": [
+        "lên liếp"
+      ],
+      "phases": [
+        "lam_dat"
+      ]
+    },
+    "tia_canh": {
+      "name_vi": "Tỉa cành tạo tán",
+      "phrases": [
+        "tỉa cành",
+        "tạo tán"
+      ],
+      "doc_keywords": [
+        "tỉa cành",
+        "tạo tán"
+      ],
+      "phases": [
+        "cham_soc"
+      ]
+    }
+  },
+  "season_concepts": [
+    {
+      "label": "Vụ Đông Xuân",
+      "terms": [
+        "đông xuân",
+        "dong xuan"
+      ]
+    },
+    {
+      "label": "Vụ Hè Thu",
+      "terms": [
+        "hè thu",
+        "he thu"
+      ]
+    },
+    {
+      "label": "Vụ Thu Đông",
+      "terms": [
+        "thu đông",
+        "thu dong"
+      ]
+    },
+    {
+      "label": "Vụ Xuân Hè",
+      "terms": [
+        "xuân hè",
+        "xuan he"
+      ]
+    },
+    {
+      "label": "Vụ Mùa",
+      "terms": [
+        "vụ mùa",
+        "vu mua"
+      ]
+    },
+    {
+      "label": "Vụ Đông",
+      "terms": [
+        "vụ đông",
+        "vu dong"
+      ]
+    }
+  ],
+  "cultivation_phase_prototypes": {
+    "bon_phan": [
+      "bón phân bón lót bón thúc đạm lân kali urê npk phân hữu cơ vôi bột"
+    ],
+    "thoi_vu": [
+      "thời vụ mùa vụ lịch gieo trồng gieo sạ xuống giống vụ đông xuân hè thu"
+    ],
+    "lam_dat": [
+      "làm đất chuẩn bị đất cày bừa lên liếp đào hố thoát nước"
+    ],
+    "tuoi_tieu": [
+      "tưới tiêu tưới nước giữ ẩm tiêu thoát nước"
+    ],
+    "thu_hoach": [
+      "thu hoạch độ chín bảo quản sau thu hoạch"
+    ],
+    "mat_do": [
+      "mật độ khoảng cách trồng giữa các hàng hốc cây"
+    ],
+    "chon_giong": [
+      "chọn giống ngâm ủ xử lý hạt giống hom giống"
+    ]
+  },
+  "cultivation_phase_triggers": {
+    "bon_phan": [
+      "bón",
+      "bón phân",
+      "phân bón",
+      "bón lót",
+      "bón thúc",
+      "phân đạm",
+      "phân lân",
+      "phân kali",
+      "kali",
+      "urê",
+      "ure",
+      "npk",
+      "phân chuồng",
+      "phân hữu cơ",
+      "phân hóa học",
+      "vôi bột"
+    ],
+    "thoi_vu": [
+      "thời vụ",
+      "mùa vụ",
+      "lịch gieo",
+      "gieo trồng",
+      "gieo sạ",
+      "xuống giống"
+    ],
+    "lam_dat": [
+      "làm đất",
+      "cày bừa",
+      "lên liếp",
+      "đào hố",
+      "chuẩn bị đất"
+    ],
+    "tuoi_tieu": [
+      "tưới tiêu",
+      "tưới nước",
+      "tưới",
+      "tiêu nước",
+      "thoát nước",
+      "giữ ẩm"
+    ],
+    "thu_hoach": [
+      "thu hoạch",
+      "độ chín",
+      "bảo quản"
+    ],
+    "mat_do": [
+      "mật độ",
+      "khoảng cách trồng",
+      "khoảng cách"
+    ],
+    "chon_giong": [
+      "chọn giống",
+      "ngâm ủ",
+      "xử lý hạt giống",
+      "hom giống"
+    ]
+  },
+  "cultivation_phase_keywords": {
+    "bon_phan": [
+      "bon",
+      "phan",
+      "dam",
+      "lan",
+      "kali",
+      "ure",
+      "npk",
+      "huu",
+      "co",
+      "chuong"
+    ],
+    "thoi_vu": [
+      "thoi",
+      "vu",
+      "gieo",
+      "lich",
+      "xuong",
+      "mua"
+    ],
+    "lam_dat": [
+      "lam",
+      "dat",
+      "cay",
+      "bua",
+      "len",
+      "liep",
+      "ph",
+      "thoat"
+    ],
+    "tuoi_tieu": [
+      "tuoi",
+      "tieu",
+      "nuoc",
+      "am"
+    ],
+    "thu_hoach": [
+      "thu",
+      "hoach",
+      "hai",
+      "chin"
+    ],
+    "mat_do": [
+      "mat",
+      "do",
+      "khoang",
+      "cach",
+      "cay"
+    ],
+    "chon_giong": [
+      "giong",
+      "ngam",
+      "u"
+    ]
+  },
+  "metric_trait_family_map": {
+    "ph": [
+      "dat_ph_do_man"
+    ],
+    "brix": [
+      "ham_luong_dinh_duong",
+      "pham_chat_cam_quan"
+    ],
+    "salinity": [
+      "dat_ph_do_man",
+      "khang_sau_benh_stress"
+    ],
+    "nang_suat": [
+      "nang_suat"
+    ],
+    "thoi_gian_sinh_truong": [
+      "thoi_gian_sinh_truong"
+    ],
+    "chieu_cao_cay": [
+      "chieu_cao_cay"
+    ],
+    "nhiet_do": [
+      "nhiet_do"
+    ],
+    "do_am_luong_mua": [
+      "do_am_luong_mua"
+    ]
+  },
+  "aux_intent_prototypes": {
+    "crop_sensitivity": {
+      "prototypes_vi": [
+        "cây nhạy cảm chịu kém dễ chết sợ ngập sợ mặn bất lợi môi trường",
+        "điều kiện môi trường nào cây không chịu được"
+      ]
+    },
+    "crop_nutrition": {
+      "prototypes_vi": [
+        "hàm lượng dinh dưỡng dưỡng chất vitamin khoáng chất protein calo chất xơ",
+        "thành phần hóa học chất dinh dưỡng có trong quả hạt"
+      ]
+    },
+    "genetic_resource": {
+      "prototypes_vi": [
+        "tài nguyên gen nguồn gen quý gen kháng sâu bệnh"
+      ]
+    },
+    "plant_part": {
+      "prototypes_vi": [
+        "bộ phận cây dùng làm giống thu hoạch hoặc bị gây hại"
+      ]
+    },
+    "growth_stage": {
+      "prototypes_vi": [
+        "giai đoạn sinh trưởng phát triển vòng đời thời kỳ ra hoa đậu quả"
+      ]
+    },
+    "pest_symptom": {
+      "prototypes_vi": [
+        "triệu chứng dấu hiệu biểu hiện nhận biết bệnh hại sâu hại trên lá thân quả"
+      ]
+    },
+    "pest_occurrence_location": {
+      "prototypes_vi": [
+        "sâu bệnh phát sinh phổ biến tại vùng nào địa phương nào ở đâu"
+      ]
+    },
+    "pest_secondary_host": {
+      "prototypes_vi": [
+        "ký chủ phụ ký chủ trung gian vật chủ phụ của sâu bệnh"
+      ]
+    },
+    "taxonomy_lookup": {
+      "prototypes_vi": [
+        "cây thuộc họ bộ chi loài thực vật nào phân loại khoa học",
+        "các loài cây thuộc họ thực vật này gồm những cây nào"
+      ]
+    },
+    "material_usage_ask": {
+      "prototypes_vi": [
+        "dùng thuốc hoạt chất phân bón vật tư gì để phun đặc trị phòng trừ diệt sâu bệnh",
+        "hoạt chất bảo vệ thực vật nào bị cấm hoặc hạn chế sử dụng"
+      ]
+    },
+    "quality_trait": {
+      "prototypes_vi": [
+        "chất lượng phẩm chất ngon thơm dẻo ngọt hương vị cơm gạo quả"
+      ]
+    },
+    "yield_trait": {
+      "prototypes_vi": [
+        "năng suất sản lượng cao sai quả thu hoạch nhiều"
+      ]
+    },
+    "soil_env_trait": {
+      "prototypes_vi": [
+        "đất trồng pH độ mặn đất phèn nhiệt độ độ ẩm lượng mưa khí hậu môi trường"
+      ]
+    },
+    "quant_numeric_ask": {
+      "prototypes_vi": [
+        "bao nhiêu mật độ năng suất liều lượng thời gian nhiệt độ độ pH tỷ lệ phần trăm trọng lượng kích thước chiều cao đường kính"
+      ]
+    },
+    "location_inverse_ask": {
+      "prototypes_vi": [
+        "những giống cây nào thích nghi trồng phổ biến xuất xứ nguồn gốc tại địa phương này"
+      ]
+    },
+    "pest_damage_or_control": {
+      "prototypes_vi": [
+        "sâu bệnh hại cây trồng nấm vi khuẩn virus rầy rệp bọ nhện gây hại",
+        "khả năng kháng bệnh chống chịu sâu bệnh phòng trừ bằng thuốc hoạt chất BVTV"
+      ]
+    },
+    "origin_pedigree_ask": {
+      "prototypes_vi": [
+        "xuất xứ nguồn gốc chọn tạo lai tạo nhập nội tác giả cơ quan viện nghiên cứu",
+        "giống cây này đến từ đâu công nhận năm nào tổ hợp lai nào"
+      ]
+    }
+  }
+}

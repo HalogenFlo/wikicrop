@@ -36,6 +36,7 @@ class TestAllOntologyJsonValid:
     def test_all_ontology_files_parse(self) -> None:
         ont_dir = pathlib.Path(__file__).resolve().parents[1] / "data" / "ontology"
         expected = {
+            "agronomic_concepts.json",
             "agronomic_scales.json",
             "botanical_taxonomy_rules.json",
             "bvtv_regulatory_registry.json",
@@ -240,6 +241,68 @@ class TestZeroDomainRegexStaticGuard:
                     "_EXTRA_BANNED_BRAND_RULES: tuple",
                     "    \"sub_spherical\": \"gần cầu\",",
                     "    \"aeschynomeneae\":",
+                ],
+            ),
+            (
+                "src/wikicrop_kg/web/concept_qa.py",
+                [
+                    "_RELATION_SPECS: dict",
+                    "_METRIC_DEFINITIONS: tuple",
+                    "_PRACTICE_CONCEPTS: dict",
+                    "_SEASON_DEFS: tuple",
+                    "_DEF_TRIGGER_RE = re.compile",
+                    "_OPEN_ENTITY_Q_RE = re.compile",
+                    "_BANNED_CATALOG_RE = re.compile",
+                    "{\"cây\", \"giống\", \"bệnh\", \"sâu\"",
+                ],
+            ),
+            (
+                "src/wikicrop_kg/graph/graphrag_index.py",
+                [
+                    "\"canh\", \"xen\", \"luân\", \"thường\", \"tổng\", \"hợp\", \"gieo\",",
+                    "\"tấn/ha\": (\"yield\", 1000.0)",
+                    "_PHASE_ACCENTED_TRIGGERS: dict[str, tuple[str, ...]] = {",
+                    "_VI_COMPOUND_MASK_RE = re.compile(",
+                    "_TAX_COMPOUND_MASK_RE = re.compile(",
+                    "GENERIC_SINGLE_WORD_ALIAS_NOISE = frozenset({",
+                    "pest_intent_tokens = {\"thuốc\",",
+                    "cultivation_intent_tokens = {",
+                    "soil_env_intent_tokens = {",
+                    "{\"thuốc\", \"bệnh\", \"sâu\", \"rầy\", \"nấm\", \"hoạt chất\", \"bvtv\"}",
+                    "{\"không\", \"tránh\", \"cấm\", \"hạn\", \"chế\"}",
+                ],
+            ),
+            (
+                "src/wikicrop_kg/retrieval/cross_encoder.py",
+                [
+                    "_REMEDY_QUERY_TOKENS = frozenset",
+                    "_REMEDY_DOC_TOKENS = frozenset",
+                    "_STOP_TOKENS = frozenset({",
+                ],
+            ),
+            (
+                "src/wikicrop_kg/graph/synthesizer.py",
+                [
+                    "_QUANT_QUERY_HINTS = (",
+                    "_SYNTH_SCAFFOLD_TOKS = frozenset({",
+                    "(\"xuất xứ\", \"nguồn gốc\", \"chọn tạo\"",
+                    "(\"sâu\", \"bệnh\", \"kháng\", \"chống chịu\")",
+                ],
+            ),
+            (
+                "src/wikicrop_kg/web/app.py",
+                [
+                    "any(k in qn for k in (\"thuốc\", \"hoạt chất\", \"phân bón\", \"vật tư\"",
+                    "any(k in qn for k in (\"thích hợp\", \"nhạy cảm\", \"chịu được\", \"dùng để\"",
+                    "any(kw in qn_fb for kw in (\"sâu\", \"bệnh\", \"phòng trừ\", \"thuốc\"))",
+                ],
+            ),
+            (
+                "src/wikicrop_kg/web/answer_formatter.py",
+                [
+                    "_ask_sens = any(k in qn for k in (\"nhạy cảm\",",
+                    "_ask_nutr = any(k in qn for k in (\"dưỡng chất\",",
+                    "_ask_gen = any(k in qn for k in (\"tài nguyên gen\",",
                 ],
             ),
         ],

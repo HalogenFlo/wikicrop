@@ -13,6 +13,7 @@ from wikicrop_kg.graph.graphrag_index import (
     _PHASE_KEYWORDS,
     _content_tokens,
     _detect_phase_intents,
+    _load_ontology_json,
     _plain_vi_tokens,
     has_taxonomy_query_intent,
 )
@@ -21,15 +22,18 @@ from wikicrop_kg.graph.graphrag_query import (
     _has_global_synthesis_intent,
     classify_query_mode,
 )
+from wikicrop_kg.graph.semantic_router import score_named_prototype_groups
+from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
 from wikicrop_kg.verify.pesticide_safety_gate import format_banned_bvtv_warning
 
 MAX_OFFLINE_ANSWER_CHARS = 1800
 
-_QUANT_QUERY_HINTS = (
-    "bao nhiêu", "mật độ", "năng suất", "liều lượng", "thời gian", "nhiệt độ",
-    "độ ph", "ph ", "tỷ lệ", "phần trăm", "trọng lượng", "kích thước", "chiều cao",
-    "đường kính", "kg", "tấn", "tạ", "cm", "mm", "ngày", "tháng", "%",
-)
+_SYNTH_LEX = load_vi_normalization_lexicon()
+_SYNTH_AUX_PROTOS: dict[str, tuple[str, ...]] = {
+    str(k): tuple(str(p) for p in (v.get("prototypes_vi") or ()) if str(p).strip())
+    for k, v in (_load_ontology_json("agronomic_concepts.json").get("aux_intent_prototypes") or {}).items()
+    if isinstance(v, dict)
+}
 _SENT_SPLIT_RE = re.compile(
     r"(?<!\d)(?<=[.!?])\s+(?=[A-ZĐÁÀẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬÉÈẺẼẸÊẾỀỂỄỆÍÌỈĨỊÓÒỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÚÙỦŨỤƯỨỪỬỮỰÝỲỶỸỴ0-9\"'(])"
     r"|\n+"
@@ -134,15 +138,7 @@ def _split_query_clauses_for_synth(query: str) -> list[set[str]]:
     return clauses
 
 
-_SYNTH_SCAFFOLD_TOKS = frozenset({
-    "tên", "khoa", "học", "đầy", "đủ", "hồ", "sơ", "tài", "liệu", "thông", "tin",
-    "trình", "bày", "liệt", "kê", "nêu", "cho", "biết", "truy", "vấn", "bắc", "cầu",
-    "kết", "nối", "chỉ", "tiêu", "đặc", "điểm", "quy", "gốc", "tương", "ứng",
-    "phần", "loại", "cụ", "thể", "nổi", "bật", "hiện", "nay", "tổng", "hợp",
-    "khái", "quát", "toàn", "diện", "bức", "tranh", "đa", "trang", "qua", "nhiều",
-    "ghi", "nhận", "được", "xếp", "mang", "lần", "lượt", "gồm", "những", "nào",
-    "ra", "sao", "xuất", "phát", "sang", "cùng", "đối", "với", "từ", "về",
-})
+_SYNTH_SCAFFOLD_TOKS = frozenset(str(x) for x in (_SYNTH_LEX.get("synth_scaffold_toks") or ()))
 
 
 _BVTV_FORMULATION_RE = re.compile(
@@ -372,19 +368,23 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
             if (ct - _SYNTH_SCAFFOLD_TOKS)
         ]
         q_nums = set(re.findall(r"\d+(?:[.,]\d+)?", query_for_scoring))
-        want_quant = bool(q_nums) or any(h in q_scoring_norm for h in _QUANT_QUERY_HINTS)
-        has_tax_intent = has_taxonomy_query_intent(query_for_scoring)["is_tax"] or any(
-            k in q_scoring_norm for k in ("danh pháp", "tên khoa học", "danh pháp loài")
+        _aux_sc, _aux_dense = score_named_prototype_groups(
+            query_for_scoring,
+            _SYNTH_AUX_PROTOS,
+            cache_namespace="synth_aux_v75",
+            embed_fn=self._embed_fn,
+            top_k=1,
+            use_r2=True,
         )
-        has_origin_intent = any(
-            k in q_scoring_norm for k in ("xuất xứ", "nguồn gốc", "chọn tạo", "tác giả", "cơ quan", "năm nào", "mốc năm", "nhập nội", "tổ hợp lai", "đến từ đâu")
+        _aux_thr = 0.22 if _aux_dense else 0.14
+        want_quant = bool(q_nums) or _aux_sc.get("quant_numeric_ask", 0.0) >= _aux_thr
+        has_tax_intent = has_taxonomy_query_intent(query_for_scoring)["is_tax"] or _aux_sc.get("taxonomy_lookup", 0.0) >= _aux_thr
+        has_origin_intent = _aux_sc.get("origin_pedigree_ask", 0.0) >= _aux_thr
+        has_pest_intent = (
+            _aux_sc.get("material_usage_ask", 0.0) >= _aux_thr
+            or _aux_sc.get("pest_damage_or_control", 0.0) >= _aux_thr
         )
-        has_pest_intent = any(
-            k in q_scoring_norm for k in ("thuốc", "hoạt chất", "phòng trừ", "sâu", "bệnh", "kháng", "chống chịu")
-        )
-        has_cult_intent = any(
-            k in q_scoring_norm for k in ("chuẩn bị đất", "làm đất", "lên luống", "mật độ", "khoảng cách", "bón phân", "thời vụ", "cày")
-        )
+        has_cult_intent = bool(_detect_phase_intents(query_for_scoring)) or _aux_sc.get("soil_env_trait", 0.0) >= _aux_thr
         pest_query_phrases = _extract_query_pest_phrases(query_for_scoring) if has_pest_intent else []
 
         alias_to_bucket: dict[str, str] = {}

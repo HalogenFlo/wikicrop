@@ -3165,11 +3165,27 @@ def _build_direct_graph_answers(
 
     # 3b+) Các quan hệ thuộc tính hướng xuôi cụ thể trên cây/giống (Nhạy cảm, Dưỡng chất, Tài nguyên gen, Bộ phận, Giai đoạn sinh trưởng)
     if has_plant_focus:
-        _ask_sens = any(k in qn for k in ("nhạy cảm", "nhay cam", "chịu kém", "chiu kem", "dễ chết", "sợ ngập", "sợ mặn", "bất lợi"))
-        _ask_nutr = any(k in qn for k in ("dưỡng chất", "duong chat", "dinh dưỡng", "dinh duong", "vitamin", "khoáng chất", "chất gì"))
-        _ask_gen = any(k in qn for k in ("tài nguyên gen", "tai nguyen gen", "nguồn gen", "nguon gen", "gen kháng", "gen khang"))
-        _ask_part = any(k in qn for k in ("bộ phận", "bo phan"))
-        _ask_stage = any(k in qn for k in ("giai đoạn", "giai doan", "vòng đời", "vong doi", "sinh trưởng"))
+        from wikicrop_kg.graph.semantic_router import score_named_prototype_groups
+        from wikicrop_kg.web.concept_qa import load_agronomic_concepts
+
+        _af_protos = {
+            str(k): tuple(str(p) for p in (v.get("prototypes_vi") or ()) if str(p).strip())
+            for k, v in (load_agronomic_concepts().get("aux_intent_prototypes") or {}).items()
+            if isinstance(v, dict)
+        }
+        _af_sc, _af_dense = score_named_prototype_groups(
+            query or "",
+            _af_protos,
+            cache_namespace="af_aux_v75",
+            top_k=1,
+            use_r2=True,
+        )
+        _af_thr = 0.24 if _af_dense else 0.16
+        _ask_sens = _af_sc.get("crop_sensitivity", 0.0) >= _af_thr
+        _ask_nutr = _af_sc.get("crop_nutrition", 0.0) >= _af_thr
+        _ask_gen = _af_sc.get("genetic_resource", 0.0) >= _af_thr
+        _ask_part = _af_sc.get("plant_part", 0.0) >= _af_thr
+        _ask_stage = _af_sc.get("growth_stage", 0.0) >= _af_thr
         _fwd_specs = [
             (_ask_sens, "NHAY_CAM_VOI", "nhạy cảm với các điều kiện", "Nhạy cảm môi trường"),
             (_ask_nutr, "CUNG_CAP_DUONG_CHAT", "cung cấp các dưỡng chất", "Dưỡng chất"),

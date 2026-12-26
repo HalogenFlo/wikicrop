@@ -73,6 +73,187 @@ _TONE_TABLE: dict[str, dict[str, str]] = {
 _NON_TELEX_WORDS: frozenset[str] = frozenset(
     str(w).lower() for w in (_LEXICON.get("non_telex_words") or [])
 )
+_NORM_GUARDS: dict[str, Any] = _LEXICON.get("norm_context_guards") or {}
+_VI_5SLOT_ONSETS: tuple[str, ...] = (
+    "ngh", "ng", "nh", "ch", "gh", "gi", "kh", "ph", "qu", "th", "tr",
+    "đ", "b", "c", "d", "g", "h", "k", "l", "m", "n", "p", "r", "s", "t", "v", "x",
+)
+_VI_5SLOT_CODAS: frozenset[str] = frozenset({"ng", "nh", "ch", "c", "m", "n", "p", "t"})
+_VI_5SLOT_VOWEL_MODS: frozenset[str] = frozenset({"\u0302", "\u0306", "\u031b"})
+_VI_5SLOT_TONES: frozenset[str] = frozenset({"\u0300", "\u0301", "\u0303", "\u0309", "\u0323"})
+_VI_5SLOT_VALID_VBASE: frozenset[str] = frozenset({
+    "a", "e", "i", "o", "u", "y",
+    "ai", "ao", "au", "ay", "eo", "eu", "ia", "ie", "iu", "oa", "oe", "oi",
+    "oo", "ua", "ue", "ui", "uo", "uy", "ya", "ye", "yu",
+    "ieu", "oai", "oao", "oay", "oeo", "uoi", "uou", "uya", "uye", "uyu",
+})
+_ALL_KG_SURFACE_LABELS: frozenset[str] = frozenset({
+    "CayTrong", "GiongCay", "PhanNhomGiong", "SauBenh", "PhanLoaiSinhHoc",
+    "SanPhamVatTu", "HoatChatDuongChat", "NhomCay", "DiaDanh", "TacGiaDonVi",
+    "DieuKienMoiTruong", "TinhTrang", "TrieuChung", "GiaiDoanSinhTruong",
+    "BoPhanCay", "CongDungSanPham", "TaiNguyenGen",
+})
+_ACCENTED_TOK_SEQ_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
+
+
+def parse_vi_syllable_5slot(word: str) -> tuple[str, str, tuple[str, ...], str, str] | None:
+    """Phân rã âm tiết tiếng Việt chuẩn 5 khe `(onset, v_base, v_mods_tuple, tone, coda)`.
+
+    Xử lý tường minh:
+    - `đ` trước khi phân rã NFD (do NFD không tách `đ`).
+    - `gi` (giữ `i` làm hạt nhân nếu không có nguyên âm theo sau như `gì`, `gìn`).
+    - `qu` (cố định `O="qu"`).
+    - `v_mods` dạng tuple gắn tọa độ ký tự nguyên âm (`tươn` != `tuơn`).
+    - `tone` tách riêng toàn âm tiết (`hoà == hòa`, miễn nhiễm bẫy `ccc=220` trên `mặn` vs `mắn`).
+    Trả `None` cho token Latin/ngoại lai (`Trichoderma`, `biochar`, `Brix`, `gel`).
+    """
+    w = unicodedata.normalize("NFC", (word or "").strip().lower())
+    if not w or not all(ch.isalpha() for ch in w):
+        return None
+    letters: list[str] = []
+    mods: list[str] = []
+    tone = ""
+    for ch in w:
+        if ch == "đ":
+            letters.append("đ")
+            mods.append("")
+            continue
+        decomp = unicodedata.normalize("NFD", ch)
+        base = decomp[0]
+        if not ("a" <= base <= "z"):
+            return None
+        m_ch = ""
+        for cm in decomp[1:]:
+            if cm in _VI_5SLOT_VOWEL_MODS:
+                m_ch = cm
+            elif cm in _VI_5SLOT_TONES:
+                if tone and tone != cm:
+                    return None
+                tone = cm
+            else:
+                return None
+        letters.append(base)
+        mods.append(m_ch)
+    s_base = "".join(letters)
+    onset = ""
+    rest_idx = 0
+    if s_base.startswith("gi"):
+        if len(s_base) == 2 or s_base[2] not in "aeiouy":
+            onset = "gi"
+            rest_idx = 1
+        else:
+            onset = "gi"
+            rest_idx = 2
+    elif s_base.startswith("qu"):
+        if len(s_base) >= 3 and s_base[2] in "aeiouy":
+            onset = "qu"
+            rest_idx = 2
+        else:
+            return None
+    else:
+        for ons in _VI_5SLOT_ONSETS:
+            if ons not in ("gi", "qu") and s_base.startswith(ons):
+                onset = ons
+                rest_idx = len(ons)
+                break
+    if any(mods[k] for k in range(rest_idx)):
+        return None
+    rem_base = s_base[rest_idx:]
+    rem_mods = mods[rest_idx:]
+    if not rem_base or rem_base[0] not in "aeiouy":
+        return None
+    v_end = 0
+    while v_end < len(rem_base) and rem_base[v_end] in "aeiouy":
+        v_end += 1
+    v_base = rem_base[:v_end]
+    coda = rem_base[v_end:]
+    if coda and coda not in _VI_5SLOT_CODAS:
+        return None
+    if any(rem_mods[v_end:]):
+        return None
+    if v_base not in _VI_5SLOT_VALID_VBASE:
+        return None
+    return (onset, v_base, tuple(rem_mods[:v_end]), tone, coda)
+
+
+@lru_cache(maxsize=1)
+def _load_known_accented_surface_tiers() -> tuple[frozenset[str], frozenset[str]]:
+    """Trả về `(kg_and_lexicon_phrases, all_with_corpus_phrases)` để:
+    - Step 0 (Exact Surface Lock) chỉ khóa cụm thực thể KG / lexicon (tránh 'giống đậu', 'cây đậu', 'sắt thì' nuốt đầu từ lỗi).
+    - Step 1 (Adjacent Bigram Lock) kiểm tra cả KG, lexicon lẫn corpus `text_units.jsonl`.
+    """
+    kg_lex: set[str] = set()
+    for val in _CORE_DOMAIN_PHRASES.values():
+        v_low = re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(val or "")).lower()).strip()
+        if " " in v_low:
+            kg_lex.add(v_low)
+
+    idx_root = Path(__file__).resolve().parents[3] / "data"
+    ent_path = next(
+        (
+            idx_root / name / "entities.jsonl"
+            for name in ("graphrag_index_v60", "graphrag_index_v57", "graphrag_index_v56")
+            if (idx_root / name / "entities.jsonl").is_file()
+        ),
+        None,
+    )
+    if ent_path is not None:
+        try:
+            for ln in ent_path.read_text(encoding="utf-8").splitlines():
+                if not ln.strip():
+                    continue
+                obj = json.loads(ln)
+                lbl = str(obj.get("sub_label") or obj.get("label") or "")
+                if lbl not in _ALL_KG_SURFACE_LABELS:
+                    continue
+                for raw_s in [obj.get("ten") or obj.get("name") or "", *(obj.get("aliases") or obj.get("cach_goi") or [])]:
+                    s = re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(raw_s or "")).lower()).strip()
+                    if s and " " in s and any(ord(c) > 127 for c in s):
+                        kg_lex.add(s)
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
+
+    all_phrases = set(kg_lex)
+    tu_path = next(
+        (
+            idx_root / name / "text_units.jsonl"
+            for name in ("graphrag_index_v60", "graphrag_index_v57", "graphrag_index_v56")
+            if (idx_root / name / "text_units.jsonl").is_file()
+        ),
+        None,
+    )
+    if tu_path is not None:
+        try:
+            for ln in tu_path.read_text(encoding="utf-8").splitlines():
+                if not ln.strip():
+                    continue
+                obj = json.loads(ln)
+                if obj.get("exclude_from_retrieval") or obj.get("is_reference_section"):
+                    continue
+                txt = unicodedata.normalize("NFC", str(obj.get("clean_text") or "")).lower()
+                if not txt:
+                    continue
+                for seg in re.split(r"[.!?;:\n|()\[\]]+", txt):
+                    toks = _ACCENTED_TOK_SEQ_RE.findall(seg)
+                    n = len(toks)
+                    for i in range(n - 1):
+                        t0, t1 = toks[i], toks[i + 1]
+                        if any(ord(c) > 127 for c in t0) or any(ord(c) > 127 for c in t1):
+                            all_phrases.add(f"{t0} {t1}")
+                        if i + 2 < n:
+                            t2 = toks[i + 2]
+                            if any(ord(c) > 127 for c in t0) or any(ord(c) > 127 for c in t1) or any(ord(c) > 127 for c in t2):
+                                all_phrases.add(f"{t0} {t1} {t2}")
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
+
+    return frozenset(kg_lex), frozenset(all_phrases)
+
+
+@lru_cache(maxsize=1)
+def load_known_accented_surfaces() -> frozenset[str]:
+    """Tập bề mặt cụm từ tiếng Việt có dấu (2..4 từ) từ cả 17 nhãn KG, lexicon và corpus `text_units.jsonl`."""
+    return _load_known_accented_surface_tiers()[1]
 
 
 def normalize_vi_tone_placement(text: str) -> str:
@@ -312,21 +493,63 @@ def normalize_vietnamese_input(
     accented_tok_ratio = sum(1 for w in words if any(ord(c) > 127 for c in w)) / max(len(words), 1)
     folded = [_strip_accents_plain(re.sub(r"^[^\w]+|[^\w]+$", "", w)).lower() for w in words]
     max_span = min(5, max((len(k.split()) for k in merged), default=1))
-    _plant_ctx_words = frozenset({"tren", "cay", "trong", "giong", "cho", "cua"})
-    _ascii_prep_guard = frozenset({
-        "trong", "cho", "la", "co", "hay", "va", "tu", "den", "sau", "tren", "duoi",
-    })
-    # Generic Vietnamese classifier/head words that must NEVER serve as the sole exact anchor for a 1-edit fuzzy match.
-    # ("sau" is intentionally NOT here because "sau rieng" is a real crop name, whereas "sau" before a disease/pest phrase is checked via inner-exact overlap.)
-    _generic_classifier_toks = frozenset({
-        "giong", "cay", "benh", "thuoc", "nhom", "loai", "ho", "bo", "chi",
-        "phan", "hat", "la", "qua", "trai", "re", "than", "hoa",
-    })
+    _plant_ctx_words = frozenset(str(x) for x in (_NORM_GUARDS.get("plant_ctx_words") or ()))
+    _ascii_prep_guard = frozenset(str(x) for x in (_NORM_GUARDS.get("ascii_prep_guard") or ()))
+    _generic_classifier_toks = frozenset(str(x) for x in (_NORM_GUARDS.get("generic_classifier_toks") or ()))
+    _acc_typo_stops = frozenset(str(x) for x in (_NORM_GUARDS.get("accented_typo_stops") or ()))
+    kg_lex_phrases, known_accented_phrases = _load_known_accented_surface_tiers()
+    if eff_entity_map:
+        extra_kg = set(kg_lex_phrases)
+        extra_known = set(known_accented_phrases)
+        for v_c in eff_entity_map.values():
+            vc_low = re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(v_c or "")).lower()).strip()
+            if " " in vc_low and any(ord(c) > 127 for c in vc_low):
+                extra_kg.add(vc_low)
+                extra_known.add(vc_low)
+        kg_lex_phrases = frozenset(extra_kg)
+        known_accented_phrases = frozenset(extra_known)
     i = 0
     out_words: list[str] = []
     restored_disease_phrases: set[str] = set()
     while i < len(words):
         replaced = False
+        # Step 0 (Exact Accented KG/Lexicon Surface Lock): preserve real accented KG/lexicon entities
+        # ("đất phèn", "đất mặn", "cây thanh trà", "cà phê vối") without locking arbitrary grammar bigrams
+        # ("giống đậu", "cây đậu", "giống khoai", "sắt thì") that would swallow the first token of a typo/Telex phrase.
+        for lock_span in range(min(4, len(words) - i), 1, -1):
+            lock_words = words[i : i + lock_span]
+            if not all(any(ord(c) > 127 for c in w) for w in lock_words):
+                continue
+            lock_toks = [
+                re.sub(r"^[^\wÀ-ỹĐđ]+|[^\wÀ-ỹĐđ]+$", "", w).lower()
+                for w in lock_words
+            ]
+            if any(not lt for lt in lock_toks):
+                continue
+            lock_phrase = " ".join(lock_toks)
+            if lock_phrase not in kg_lex_phrases:
+                continue
+            has_longer_coda_typo = False
+            if lock_span in (2, 3) and i + lock_span < len(words):
+                next_w = re.sub(r"^[^\wÀ-ỹĐđ]+|[^\wÀ-ỹĐđ]+$", "", words[i + lock_span]).lower()
+                p_next = parse_vi_syllable_5slot(next_w) if len(next_w) >= 3 else None
+                if p_next is not None:
+                    ext_len = lock_span + 1
+                    for _kg_k, kg_v in kg_multi_keys:
+                        kv_toks = kg_v.lower().split()
+                        if len(kv_toks) == ext_len and kv_toks[:lock_span] == lock_toks:
+                            p_kv = parse_vi_syllable_5slot(kv_toks[-1])
+                            if p_kv is not None and p_next[:4] == p_kv[:4] and p_next[4] != p_kv[4] and _lev_eq_1(p_next[4], p_kv[4]):
+                                has_longer_coda_typo = True
+                                break
+            if has_longer_coda_typo:
+                continue
+            out_words.extend(lock_words)
+            i += lock_span
+            replaced = True
+            break
+        if replaced:
+            continue
         for span in range(min(max_span, len(words) - i), 1, -1):
             span_words = words[i : i + span]
             span_all_accented = all(any(ord(c) > 127 for c in w) for w in span_words)
@@ -392,7 +615,10 @@ def normalize_vietnamese_input(
                         if _lev_eq_1(cand_key, kg_k):
                             canon = kg_v
                             break
-            # Strict accented 1-edit typo correction (e.g. "đậu tươn" -> "Đậu tương", "khoai lan" -> "Khoai lang")
+            # Strict accented 1-edit coda-only typo correction (F-02 / F-09):
+            # - Step 0 already locked exact known accented phrases ("đất phèn", "đất mặn", "thanh trà").
+            # - Step 1: Adjacent word-bounded bigram lock (if every bigram touching d_i exists in known corpus/KG, do NOT overwrite).
+            # - Step 2: 5-slot phonological guard requires IDENTICAL (onset, v_base, v_mods_tuple, tone) and 1-char edit ONLY on coda.
             if (
                 not canon
                 and span in (2, 3, 4)
@@ -400,13 +626,6 @@ def normalize_vietnamese_input(
                 and not re.search(r"\d", cand_key)
                 and accented_tok_ratio >= 0.5
             ):
-                _acc_typo_stops = {
-                    "trong", "trên", "dưới", "cùng", "cung", "của", "cho", "với", "nào", "gì", "hơn",
-                    "nhất", "như", "còn", "được", "không", "tại", "từ", "về", "khi", "sau", "trước",
-                    "đến", "thì", "nhiều", "thường", "phổ", "biến", "này", "kia", "đó", "mới", "cao",
-                    "thấp", "ngắn", "dài", "tốt", "xấu", "nhỏ", "lớn", "xanh", "vàng", "trắng", "đỏ",
-                    "tím", "đen",
-                }
                 has_inner_exact_acc = any(
                     " ".join(folded[inner_s : inner_s + inner_l]) in merged
                     for inner_s in range(i + 1, i + span)
@@ -418,7 +637,7 @@ def normalize_vietnamese_input(
                         for w in span_words
                     ]
                     raw_span_low = " ".join(raw_span_toks)
-                    if len(raw_span_toks) == span:
+                    if len(raw_span_toks) == span and raw_span_low not in known_accented_phrases:
                         for _kg_k, kg_v in kg_multi_keys:
                             kg_v_low = kg_v.lower()
                             if abs(len(kg_v_low) - len(raw_span_low)) > 1:
@@ -439,15 +658,43 @@ def normalize_vietnamese_input(
                             d_i = diff_idxs[0]
                             d_w = raw_span_toks[d_i]
                             k_w = kg_v_toks[d_i]
+                            min_dw_len = 2 if any(ord(c) > 127 for c in d_w) else 3
                             if (
-                                (len(d_w) >= 3 or (len(d_w) == 2 and any(ord(c) > 127 for c in d_w)))
-                                and len(k_w) >= 3
-                                and d_w[0] == k_w[0]
-                                and d_w not in _acc_typo_stops
-                                and _lev_eq_1(d_w, k_w)
+                                len(d_w) < min_dw_len
+                                or len(k_w) < 3
+                                or d_w[0] != k_w[0]
+                                or d_w in _acc_typo_stops
+                                or not _lev_eq_1(d_w, k_w)
                             ):
-                                canon = kg_v
-                                break
+                                continue
+                            adj_bgs: list[str] = []
+                            if d_i > 0:
+                                adj_bgs.append(f"{raw_span_toks[d_i - 1]} {d_w}")
+                            if d_i + 1 < span:
+                                adj_bgs.append(f"{d_w} {raw_span_toks[d_i + 1]}")
+                            if adj_bgs and all(bg in known_accented_phrases for bg in adj_bgs):
+                                continue
+                            p_d = parse_vi_syllable_5slot(d_w)
+                            p_k = parse_vi_syllable_5slot(k_w)
+                            if p_d is not None and p_k is not None:
+                                is_coda_edit = (
+                                    p_d[:4] == p_k[:4]
+                                    and p_d[4] != p_k[4]
+                                    and _lev_eq_1(p_d[4], p_k[4])
+                                )
+                                is_missing_offglide = (
+                                    p_d[0] == p_k[0]
+                                    and p_d[3] == p_k[3]
+                                    and p_d[4] == p_k[4]
+                                    and len(p_k[1]) == len(p_d[1]) + 1
+                                    and p_k[1].startswith(p_d[1])
+                                    and p_k[1][-1] in "uioy"
+                                    and p_k[2][:-1] == p_d[2]
+                                    and p_k[2][-1] == ""
+                                )
+                                if is_coda_edit or is_missing_offglide:
+                                    canon = kg_v
+                                    break
             if not canon:
                 continue
             m_lead = re.match(r"^([^\wÀ-ỹĐđ]*)", span_words[0])

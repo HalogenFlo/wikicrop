@@ -40,6 +40,7 @@ from wikicrop_kg.graph.semantic_router import (
     detect_query_aspects_semantic,
     get_premise_cues,
     is_asking_if_banned_semantic,
+    score_named_prototype_groups,
     select_relevant_rel_types_semantic,
 )
 from wikicrop_kg.graph.synthesizer import build_web_synthesizer
@@ -53,7 +54,7 @@ from wikicrop_kg.local_ai import (
 )
 from wikicrop_kg.local_ai.planner import build_entity_accent_map
 from wikicrop_kg.local_ai.rewriter import ShortSummaryPolisher
-from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
+from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon, normalize_vietnamese_input
 from wikicrop_kg.verify.pesticide_safety_gate import (
     detect_banned_bvtv_materials,
     format_banned_bvtv_warning,
@@ -71,7 +72,9 @@ from wikicrop_kg.web.answer_formatter import (
 )
 from wikicrop_kg.web.concept_qa import (
     classify_unanchored_agronomic_query,
+    detect_environment_polarity,
     execute_unanchored_agronomic_query,
+    load_agronomic_concepts,
 )
 from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer, format_fact_summary
 
@@ -421,13 +424,47 @@ def _is_asking_if_banned(qn: str) -> bool:
     return is_asking_if_banned_semantic(qn)
 
 
+_AUX_INTENT_PROTOS_APP: dict[str, tuple[str, ...]] = {
+    str(k): tuple(str(p) for p in (v.get("prototypes_vi") or ()) if str(p).strip())
+    for k, v in (load_agronomic_concepts().get("aux_intent_prototypes") or {}).items()
+    if isinstance(v, dict)
+}
+
+
+def _has_aux_intent_app(query: str, intent_name: str, *, embed_fn: Any = None, min_dense: float = 0.20, min_sparse: float = 0.14) -> bool:
+    if not _AUX_INTENT_PROTOS_APP:
+        return False
+    scores, used_dense = score_named_prototype_groups(
+        query or "",
+        _AUX_INTENT_PROTOS_APP,
+        cache_namespace="aux_app_intents_v75",
+        embed_fn=embed_fn,
+        top_k=1,
+        use_r2=True,
+    )
+    return float(scores.get(intent_name, 0.0)) >= (min_dense if used_dense else min_sparse)
+
+
 def _check_out_of_scope_query(
     query: str,
     *,
     entities: list[dict[str, Any]] | None = None,
+    biocontrol_entities: list[dict[str, Any]] | None = None,
 ) -> str | None:
     """Từ chối an toàn các câu hỏi ngoài miền qua Semantic Router (không dùng whitelist từ khóa)."""
     ood_kind = classify_out_of_scope_semantic(query, entities=entities)
+    # F-06: Biocontrol/pathogenic fungus present in KG (e.g. Trichoderma, Phytophthora) is IN-DOMAIN agronomy
+    if ood_kind == "mushroom_cultivation":
+        qn_ood = norm_vi_key(query or "")
+        veto_ents = biocontrol_entities if biocontrol_entities is not None else (entities or ())
+        for e_ood in veto_ents:
+            lbl_ood = str(e_ood.get("sub_label") or e_ood.get("label") or "")
+            if lbl_ood not in {"SanPhamVatTu", "SauBenh"}:
+                continue
+            for nm_ood in [str(e_ood.get("ten") or ""), *(str(a) for a in (e_ood.get("cach_goi") or e_ood.get("aliases") or []))]:
+                nmn = norm_vi_key(nm_ood)
+                if len(nmn) >= 3 and re.search(rf"(?<!\w){re.escape(nmn)}(?!\w)", qn_ood):
+                    return None
     if ood_kind == "realtime_weather":
         return (
             "Kho tri thức nông học WikiCrop chỉ lưu trữ dữ liệu kỹ thuật canh tác, giống cây, "
@@ -810,7 +847,7 @@ def _resolve_query_focus_entities(
         exact_crops = kept_crops
     has_explicit_mat_intent = (
         any(str(e.get("label") or "") == "HoatChatDuongChat" for e in exact_mats)
-        or any(k in qn for k in ("thuốc", "hoạt chất", "phân bón", "vật tư", "phun", "đặc trị", "cấm", "diệt", "phòng trừ"))
+        or _has_aux_intent_app(query, "material_usage_ask", embed_fn=embed_fn)
     )
 
     q_intents = classify_query_intents_semantic(qn, entities=entities)
@@ -849,7 +886,7 @@ def _resolve_query_focus_entities(
         exact_mats = verified_mats
         has_explicit_mat_intent = bool(
             any(str(e.get("label") or "") == "HoatChatDuongChat" for e in exact_mats)
-            or any(k in qn for k in ("thuốc", "hoạt chất", "phân bón", "vật tư", "phun", "đặc trị", "cấm", "diệt", "phòng trừ"))
+            or _has_aux_intent_app(query, "material_usage_ask", embed_fn=embed_fn)
         )
     is_comparison_q = "comparison" in q_intents
     is_relational_cross_q = "cross_crop_rel" in q_intents
@@ -1306,7 +1343,23 @@ def create_app(
         use_ai = bool(req.use_local_ai)
 
         # Nhận diện thực thể KG trước OOD Gate để áp dụng Entity-Aware Typed-Slot De-lexicalization
+        _local_idx_pre0 = getattr(eng, "local_index", None)
         mentioned_raw = _call_with_neo4j_retry(lambda: exp.find_query_entities(req.query, limit=10))
+        _ent_ood_cands = list(mentioned_raw)
+        if _local_idx_pre0 is not None:
+            _qn_o0 = norm_vi_key(req.query)
+            _qm_o0 = mask_vi_compound_homonyms(_qn_o0)
+            _seen_o0 = {str(e.get("entity_key") or "") for e in _ent_ood_cands if e.get("entity_key")}
+            for _le0 in getattr(_local_idx_pre0, "entities", None) or ():
+                _l0 = str(_le0.get("sub_label") or _le0.get("label") or "")
+                if _l0 not in {"SanPhamVatTu", "SauBenh", "CayTrong", "GiongCay", "DieuKienMoiTruong"}:
+                    continue
+                _ek0 = str(_le0.get("entity_key") or "")
+                if _ek0 in _seen_o0:
+                    continue
+                if _surface_match_in_query(req.query, _qn_o0, _qm_o0, _le0):
+                    _seen_o0.add(_ek0)
+                    _ent_ood_cands.append(_le0)
         _has_vi_diacritics = bool(
             re.search(
                 r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
@@ -1317,7 +1370,11 @@ def create_app(
 
         # Cổng 1: kiểm tra ngoài phạm vi trên câu gốc (với câu không dấu ở auto mode, đợi planner khôi phục dấu rồi kiểm tra ở Cổng 2)
         oos_reason = (
-            _check_out_of_scope_query(req.query, entities=mentioned_raw)
+            _check_out_of_scope_query(
+                req.query,
+                entities=mentioned_raw,
+                biocontrol_entities=_ent_ood_cands,
+            )
             if (_has_vi_diacritics or not _will_run_planner)
             else None
         )
@@ -1352,6 +1409,55 @@ def create_app(
                 "entities_used": [],
                 "communities_used": [],
             }
+
+        # V7.5 F-08 / F-13: Fast deterministic Tier-C / unanchored pre-check BEFORE calling GGUF SLM planner
+        # so out-of-corpus concept queries ("thủy canh là gì", "nhà màng là gì") return NOT_FOUND with slm_used=False!
+        if req.mode == "auto" and req.top_k == 0 and _has_vi_diacritics:
+            _det_q_pre = normalize_vietnamese_input(req.query, entity_accent_map=slm_planner._entity_accent_map)
+            _unanch_pre0 = classify_unanchored_agronomic_query(
+                _det_q_pre,
+                mentioned_entities=_ent_ood_cands,
+                local_index=_local_idx_pre0,
+                explorer=exp,
+            )
+            if _unanch_pre0 is not None and _unanch_pre0.get("kind") in {"open_concept_rag", "banned_bvtv_substance_info"}:
+                _u_res0 = execute_unanchored_agronomic_query(
+                    _unanch_pre0,
+                    _det_q_pre,
+                    explorer=exp,
+                    local_index=_local_idx_pre0,
+                )
+                if _u_res0 is not None:
+                    _u_ref0 = bool(_u_res0.get("refused"))
+                    return {
+                        "query": req.query,
+                        "normalized_query": _det_q_pre,
+                        "mode_used": _u_res0["mode_used"],
+                        "planned_mode": _u_res0["mode_used"],
+                        "scope_tier": "broad" if _u_res0["mode_used"] == "global" else "balanced",
+                        "status": _u_res0["status"],
+                        "use_local_ai": use_ai,
+                        "slm_used": False,
+                        "slm_accepted": False,
+                        "slm_fallback_reason": f"v75_{_unanch_pre0.get('kind', 'concept')}",
+                        "answer": _u_res0["answer"],
+                        "summary_paragraphs": _u_res0["summary_paragraphs"],
+                        "key_specs": _u_res0["key_specs"],
+                        "answer_points": _u_res0["answer_points"],
+                        "refused": _u_ref0,
+                        "citations": _u_res0["citations"],
+                        "source_excerpts": _u_res0["source_excerpts"],
+                        "total_excerpts": len(_u_res0["source_excerpts"]),
+                        "effective_top_k": _resolve_retrieval_budget(_det_q_pre, "local", 0)[0],
+                        "entities": _u_res0["entities"],
+                        "primary_entity_key": _u_res0["primary_entity_key"],
+                        "graph_mode": _u_res0["graph_mode"],
+                        "facts": _u_res0["facts"],
+                        "relationships": _u_res0["relationships"],
+                        "communities": [],
+                        "entities_used": [str(e.get("ten") or "") for e in _u_res0["entities"][:10] if e.get("ten")],
+                        "communities_used": [],
+                    }
 
         # Chuẩn hóa & định tuyến tự động qua AI local (tự fallback tất định nếu thiếu/lỗi hoặc khi người dùng tắt AI)
         if req.mode == "auto" and req.top_k == 0:
@@ -1654,6 +1760,70 @@ def create_app(
                             "communities_used": [],
                         }
 
+        # V7.5 F-08 / F-13: Chạy cổng truy vấn nông học không neo thực thể đơn lẻ TRƯỚC LocalPremiseVerifier SLM
+        _local_idx_live = getattr(eng, "local_index", None)
+        _ents_for_unanchored = list(mentioned_entities)
+        if _local_idx_live is not None:
+            _qn_u = norm_vi_key(effective_query or req.query)
+            _qm_u = mask_vi_compound_homonyms(_qn_u)
+            _seen_u = {str(e.get("entity_key") or "") for e in _ents_for_unanchored if e.get("entity_key")}
+            for _le in getattr(_local_idx_live, "entities", None) or ():
+                _l_lbl = str(_le.get("sub_label") or _le.get("label") or "")
+                if _l_lbl not in {"CayTrong", "GiongCay", "DieuKienMoiTruong", "SanPhamVatTu", "TrieuChung", "SauBenh", "PhanLoaiSinhHoc", "NhomCay"}:
+                    continue
+                _ek_u = str(_le.get("entity_key") or "")
+                if _ek_u in _seen_u:
+                    continue
+                if _surface_match_in_query(effective_query or req.query, _qn_u, _qm_u, _le):
+                    _seen_u.add(_ek_u)
+                    _ents_for_unanchored.append(_le)
+                    if len(_ents_for_unanchored) >= 12:
+                        break
+        _unanchored_plan = classify_unanchored_agronomic_query(
+            effective_query or req.query,
+            mentioned_entities=_ents_for_unanchored,
+            local_index=_local_idx_live,
+            explorer=exp,
+        )
+        if _unanchored_plan is not None and req.top_k == 0:
+            _unanchored_res = execute_unanchored_agronomic_query(
+                _unanchored_plan,
+                effective_query or req.query,
+                explorer=exp,
+                local_index=_local_idx_live,
+            )
+            if _unanchored_res is not None:
+                _u_ref = bool(_unanchored_res.get("refused"))
+                return {
+                    "query": req.query,
+                    "normalized_query": effective_query,
+                    "mode_used": _unanchored_res["mode_used"],
+                    "planned_mode": _unanchored_res["mode_used"],
+                    "scope_tier": "broad" if _unanchored_res["mode_used"] == "global" else "balanced",
+                    "status": _unanchored_res["status"],
+                    "use_local_ai": use_ai,
+                    "slm_used": False if _u_ref else planner_used_slm,
+                    "slm_accepted": False,
+                    "slm_fallback_reason": f"v75_{_unanchored_plan.get('kind', 'unanchored')}",
+                    "answer": _unanchored_res["answer"],
+                    "summary_paragraphs": _unanchored_res["summary_paragraphs"],
+                    "key_specs": _unanchored_res["key_specs"],
+                    "answer_points": _unanchored_res["answer_points"],
+                    "refused": _u_ref,
+                    "citations": _unanchored_res["citations"],
+                    "source_excerpts": _unanchored_res["source_excerpts"],
+                    "total_excerpts": len(_unanchored_res["source_excerpts"]),
+                    "effective_top_k": retrieval_top_k,
+                    "entities": _unanchored_res["entities"],
+                    "primary_entity_key": _unanchored_res["primary_entity_key"],
+                    "graph_mode": _unanchored_res["graph_mode"],
+                    "facts": _unanchored_res["facts"],
+                    "relationships": _unanchored_res["relationships"],
+                    "communities": [],
+                    "entities_used": [str(e.get("ten") or "") for e in _unanchored_res["entities"][:10] if e.get("ten")],
+                    "communities_used": [],
+                }
+
         # Cổng thẩm định tiền đề sinh học/nông học bằng AI cục bộ (không dùng bảng regex cứng)
         slm_verifier: LocalPremiseVerifier = getattr(app.state, "premise_verifier", LocalPremiseVerifier(None))
         is_whole_corpus_global = bool(
@@ -1761,64 +1931,6 @@ def create_app(
                     "relationships": [],
                     "communities": [],
                     "entities_used": [],
-                    "communities_used": [],
-                }
-
-        # V7.4: Cổng truy vấn nông học không neo thực thể đơn lẻ (khái niệm, quan hệ toàn kho,
-        # danh mục BVTV cấm toàn cục, lọc ngưỡng số học toàn kho, mùa vụ nghịch đảo).
-        # Chạy SAU OOD Gate 1 & Gate 2 để bảo toàn 100% rào cản ngoài miền.
-        _local_idx_live = getattr(eng, "local_index", None)
-        _ents_for_unanchored = list(mentioned_entities)
-        if not _ents_for_unanchored and _local_idx_live is not None:
-            _qn_u = norm_vi_key(effective_query or req.query)
-            _qm_u = mask_vi_compound_homonyms(_qn_u)
-            for _le in getattr(_local_idx_live, "entities", None) or ():
-                _l_lbl = str(_le.get("sub_label") or _le.get("label") or "")
-                if _l_lbl not in {"CayTrong", "GiongCay"}:
-                    continue
-                if _surface_match_in_query(effective_query or req.query, _qn_u, _qm_u, _le):
-                    _ents_for_unanchored.append(_le)
-                    if len(_ents_for_unanchored) >= 4:
-                        break
-        _unanchored_plan = classify_unanchored_agronomic_query(
-            effective_query or req.query,
-            mentioned_entities=_ents_for_unanchored,
-        )
-        if _unanchored_plan is not None and req.top_k == 0:
-            _unanchored_res = execute_unanchored_agronomic_query(
-                _unanchored_plan,
-                effective_query or req.query,
-                explorer=exp,
-                local_index=_local_idx_live,
-            )
-            if _unanchored_res is not None:
-                return {
-                    "query": req.query,
-                    "normalized_query": effective_query,
-                    "mode_used": _unanchored_res["mode_used"],
-                    "planned_mode": _unanchored_res["mode_used"],
-                    "scope_tier": "broad" if _unanchored_res["mode_used"] == "global" else "balanced",
-                    "status": _unanchored_res["status"],
-                    "use_local_ai": use_ai,
-                    "slm_used": planner_used_slm,
-                    "slm_accepted": False,
-                    "slm_fallback_reason": f"v74_{_unanchored_plan.get('kind', 'unanchored')}",
-                    "answer": _unanchored_res["answer"],
-                    "summary_paragraphs": _unanchored_res["summary_paragraphs"],
-                    "key_specs": _unanchored_res["key_specs"],
-                    "answer_points": _unanchored_res["answer_points"],
-                    "refused": False,
-                    "citations": _unanchored_res["citations"],
-                    "source_excerpts": _unanchored_res["source_excerpts"],
-                    "total_excerpts": len(_unanchored_res["source_excerpts"]),
-                    "effective_top_k": retrieval_top_k,
-                    "entities": _unanchored_res["entities"],
-                    "primary_entity_key": _unanchored_res["primary_entity_key"],
-                    "graph_mode": _unanchored_res["graph_mode"],
-                    "facts": _unanchored_res["facts"],
-                    "relationships": _unanchored_res["relationships"],
-                    "communities": [],
-                    "entities_used": [str(e.get("ten") or "") for e in _unanchored_res["entities"][:10] if e.get("ten")],
                     "communities_used": [],
                 }
 
@@ -1962,7 +2074,7 @@ def create_app(
         )
         wants_pest_fb = (
             bool({"pest_damage", "pesticide_treatment"} & pre_q_intents)
-            or any(kw in qn_fb for kw in ("sâu", "bệnh", "phòng trừ", "thuốc"))
+            or _has_aux_intent_app(effective_query or req.query, "material_usage_ask")
         )
         if pre_var_keys and hasattr(exp, "get_facts_for_entities"):
             missing_vks: list[str] = []
@@ -3149,7 +3261,11 @@ def create_app(
             # Allow multi-word inverse concept lookup when no single crop asks a regular crop question, OR explicit attribute filter
             _inv_attr_ask = bool(
                 not inv_crop_filter_keys
-                or any(k in qn for k in ("thích hợp", "nhạy cảm", "chịu được", "dùng để", "công dụng", "triệu chứng", "bệnh gì", "là bệnh", "giai đoạn", "bộ phận", "nguồn gen", "tài nguyên gen"))
+                or _has_aux_intent_app(effective_query or req.query, "crop_sensitivity")
+                or _has_aux_intent_app(effective_query or req.query, "pest_symptom")
+                or _has_aux_intent_app(effective_query or req.query, "growth_stage")
+                or _has_aux_intent_app(effective_query or req.query, "genetic_resource")
+                or _has_aux_intent_app(effective_query or req.query, "plant_part")
             )
             if _inv_attr_ask and sym_keys and hasattr(exp, "get_symptom_linked_entities"):
                 symptom_members = _call_with_neo4j_retry(
@@ -3185,6 +3301,13 @@ def create_app(
                 env_members = _call_with_neo4j_retry(
                     lambda: exp.get_environment_member_plants(env_keys, crop_keys=inv_crop_filter_keys or None, limit=150)
                 )
+                if env_members:
+                    # F-04: Environment Polarity Alignment
+                    _env_pol = detect_environment_polarity(effective_query or req.query, embed_fn=embed_fn_ui)
+                    if _env_pol == "positive_tolerance":
+                        env_members = {**env_members, "sensitive_plants": []}
+                    elif _env_pol == "negative_sensitivity":
+                        env_members = {**env_members, "suitable_plants": []}
                 if env_members and (env_members.get("suitable_plants") or env_members.get("sensitive_plants")):
                     e_ents: list[dict[str, Any]] = []
                     e_edges: list[dict[str, Any]] = []
