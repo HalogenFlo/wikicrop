@@ -11,18 +11,20 @@ from wikicrop_kg.core.json_utils import norm_vi_key, strip_json_fences
 from wikicrop_kg.extract.agy_transport import ExtractorPort
 from wikicrop_kg.graph.graphrag_index import (
     _PHASE_KEYWORDS,
+    _TAXON_KEY_PREFIXES,
     _content_tokens,
     _detect_phase_intents,
     _load_ontology_json,
+    _phases_compatible,
     _plain_vi_tokens,
     has_taxonomy_query_intent,
+    score_aux_intents_clause_max,
 )
 from wikicrop_kg.graph.graphrag_query import (
     GraphRAGAnswer,
     _has_global_synthesis_intent,
     classify_query_mode,
 )
-from wikicrop_kg.graph.semantic_router import score_named_prototype_groups
 from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
 from wikicrop_kg.verify.pesticide_safety_gate import format_banned_bvtv_warning
 
@@ -89,9 +91,24 @@ def _split_complete_sentences(text: str, *, max_sent_chars: int = 380) -> list[s
     return out
 
 
+_V60_TOPO_COMM_HEADER_RE = re.compile(
+    r"^Bao\s+gồm\s+\d+\s+nút\s+liên\s+kết\s+quanh:[^.]*\.\s*"
+    r"(?:Cây\s+trồng/giống\s+nổi\s+bật:[^.]*\.\s*)?"
+    r"(?:Quan\s+hệ\s+chính:[^.]*\.\s*)?",
+    re.IGNORECASE,
+)
+
+
 def _compact_community_excerpt(query: str, text: str, max_chars: int = 320) -> str:
-    """Rút trích trọn câu liên quan nhất trong báo cáo cộng đồng theo ngân sách ký tự (không cắt giữa từ)."""
+    """Rút trích trọn câu liên quan nhất trong báo cáo cộng đồng theo ngân sách ký tự (bỏ tiêu đề topo v6.0)."""
     cleaned = re.sub(r"\s+", " ", (text or "")).strip()
+    if cleaned.startswith("Bao gồm ") and "nút liên kết quanh:" in cleaned:
+        stripped = _V60_TOPO_COMM_HEADER_RE.sub("", cleaned).strip()
+        # Also remove standalone "Cây trồng/giống nổi bật: ..." boilerplate if nothing agronomic follows
+        stripped = re.sub(r"^Cây\s+trồng/giống\s+nổi\s+bật:[^.]*\.\s*", "", stripped, flags=re.IGNORECASE).strip()
+        cleaned = stripped
+    if not cleaned:
+        return ""
     if len(cleaned) <= max_chars:
         return cleaned
     q_toks = set(_content_tokens(query))
@@ -177,8 +194,19 @@ _RAW_META_INFOBOX_RE = re.compile(
     r"^(?:TenGiong|TenCayTrong|TenLoai|CacLoai|XuatXu|NguonGoc|TacGia|Ho|Bo|Chi|MaGiong)\s*:",
     re.IGNORECASE,
 )
-_TABLE_ROW_START_RE = re.compile(r"(?:^|\s|\|)\s*(?=STT\s*:\s*\d+|Tên\s+giống(?:\s+lúa)?\s*:)", re.IGNORECASE)
-_TABLE_VAR_NAME_RE = re.compile(r"Tên\s+giống(?:\s+lúa)?\s*:\s*([^|\n;]+)", re.IGNORECASE)
+_TABLE_ROW_START_RE = re.compile(
+    r"(?:^|\s|\|)\s*(?=STT\s*:\s*\d+|Tên\s+giống(?:\s+[^|:\n;]{1,25})?\s*:)",
+    re.IGNORECASE,
+)
+_TABLE_VAR_NAME_RE = re.compile(
+    r"Tên\s+giống(?:\s+[^|:\n;]{1,25})?\s*:\s*([^|\n;]+)",
+    re.IGNORECASE,
+)
+_V60_SEMI_INFOBOX_RE = re.compile(
+    r"^Cây\s+trồng\s+[^;]+;\s*(?:Giới|Bộ|Họ|Chi|Loài|CacLoai)\b",
+    re.IGNORECASE,
+)
+_BINOMIAL_IN_TEXT_RE = re.compile(r"\bLoài\s+([A-Z][a-z]+\s+[a-z]+)\b")
 
 
 def _split_table_aware_units(text: str) -> list[tuple[str, str]]:
@@ -249,11 +277,15 @@ def _score_evidence_text(
             "bao_gom" in t_norm
             and bool(re.search(r"\b(?:[a-z]+(?:aceae|ales)|[A-Z][a-z]{2,}\s+[a-z]{2,})\b", text))
         )
-        or re.search(r"\b[A-Z][a-z]{2,}\s+[a-z]{3,}\b", text)
+        or (
+            not _V60_SEMI_INFOBOX_RE.match(text.strip())
+            and bool(re.search(r"\b[A-Z][a-z]{2,}\s+[a-z]{3,}\b", text))
+        )
+        or _V60_SEMI_INFOBOX_RE.match(text.strip())
     ):
         intent_bonus += 5.5
     if has_origin_intent:
-        if any(k in t_norm for k in ("co_xuat_xu_tu", "co_nguon_goc_tu", "duoc_chon_tao_boi", "xuatxu:", "tacgia:", "xuất xứ", "nguồn gốc", "chọn tạo", "lai tạo", "nhập nội", "công nhận", "tổ hợp lai")):
+        if any(k in t_norm for k in ("co_xuat_xu_tu", "co_nguon_goc_tu", "duoc_chon_tao_boi", "xuatxu:", "tacgia:", "tacgiadonvi:", "xuất xứ", "nguồn gốc", "chọn tạo", "lai tạo", "nhập nội", "công nhận", "tổ hợp lai")):
             intent_bonus += 2.2
         if re.search(r"\b(?:19|20)\d{2}\b", text):
             intent_bonus += 0.6
@@ -362,26 +394,34 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
         q_scoring_norm = norm_vi_key(query_for_scoring)
         raw_q_toks = set(_content_tokens(query_for_scoring))
         q_toks = (raw_q_toks - _SYNTH_SCAFFOLD_TOKS) or raw_q_toks
-        clause_tok_sets = [
+        _clause_extra_scaffold = frozenset({
+            "định", "lượng", "mốc", "áp", "dụng", "thông", "số",
+            "lưu", "ý", "ghi", "nhận", "giá", "trị", "kỹ", "thuật",
+            "thực", "hành", "khâu",
+        })
+        raw_clause_tok_sets = [
             (ct - _SYNTH_SCAFFOLD_TOKS) or ct
             for ct in _split_query_clauses_for_synth(query_for_scoring)
             if (ct - _SYNTH_SCAFFOLD_TOKS)
         ]
-        q_nums = set(re.findall(r"\d+(?:[.,]\d+)?", query_for_scoring))
-        _aux_sc, _aux_dense = score_named_prototype_groups(
+        filtered_clause_tok_sets = [
+            ct for ct in raw_clause_tok_sets if len(ct - _clause_extra_scaffold) >= 2
+        ]
+        clause_tok_sets = filtered_clause_tok_sets if filtered_clause_tok_sets else raw_clause_tok_sets
+        q_nums = set(re.findall(r"(?<![A-Za-zĐđ])\d+(?:[.,]\d+)?(?![A-Za-zĐđ])", query_for_scoring))
+        _aux_sc, _aux_dense = score_aux_intents_clause_max(
             query_for_scoring,
             _SYNTH_AUX_PROTOS,
             cache_namespace="synth_aux_v75",
             embed_fn=self._embed_fn,
-            top_k=1,
-            use_r2=True,
         )
-        _aux_thr = 0.22 if _aux_dense else 0.14
+        _aux_thr = 0.20 if _aux_dense else 0.14
         want_quant = bool(q_nums) or _aux_sc.get("quant_numeric_ask", 0.0) >= _aux_thr
         has_tax_intent = has_taxonomy_query_intent(query_for_scoring)["is_tax"] or _aux_sc.get("taxonomy_lookup", 0.0) >= _aux_thr
         has_origin_intent = _aux_sc.get("origin_pedigree_ask", 0.0) >= _aux_thr
+        has_material_ask_intent = _aux_sc.get("material_usage_ask", 0.0) >= _aux_thr
         has_pest_intent = (
-            _aux_sc.get("material_usage_ask", 0.0) >= _aux_thr
+            has_material_ask_intent
             or _aux_sc.get("pest_damage_or_control", 0.0) >= _aux_thr
         )
         has_cult_intent = bool(_detect_phase_intents(query_for_scoring)) or _aux_sc.get("soil_env_trait", 0.0) >= _aux_thr
@@ -485,7 +525,23 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 for k in ("năng suất", "thời gian sinh trưởng", "khối lượng", "chiều cao", "hàm lượng", "độ ngọt", "brix")
             )
         )
+        has_specific_plant_buckets = any(
+            str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"}
+            and norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or "")) in ordered_entity_buckets
+            for e in (obj.get("entities") or [])
+        )
+        connected_plant_buckets: set[str] = set()
+        for r_conn in obj.get("relationships") or []:
+            if str(r_conn.get("rel_type") or "") in {"BAO_GOM", "LUAN_CANH_VOI", "XEN_CANH_VOI", "CO_NGUON_GOC_TU"}:
+                bs_c = _bucket_for_name(str(r_conn.get("src_name") or ""))
+                bd_c = _bucket_for_name(str(r_conn.get("dst_name") or ""))
+                if bs_c in ordered_entity_buckets and bd_c:
+                    connected_plant_buckets.add(bd_c)
+                if bd_c in ordered_entity_buckets and bs_c:
+                    connected_plant_buckets.add(bs_c)
+
         safe_facts = [f for f in (obj.get("facts") or []) if not f.get("source_quarantined")]
+        emitted_full_bvtv_warn = False
         for idx_f, f in enumerate(safe_facts):
             ftype = f.get("fact_type")
             subj = str(f.get("subject_name") or "").strip()
@@ -517,8 +573,14 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 mats = ", ".join(f.get("materials") or [])
                 dosage = str(f.get("dosage_text") or "").strip()
                 timing = str(f.get("timing_text") or "").strip()
+                tail_dt = _trim_at_word_boundary(f"{dosage} {timing}".strip(), 110)
                 warn = format_banned_bvtv_warning(f)
-                fact_text = f"{subj} phòng trừ {pests} bằng {mats} {dosage} {timing}".strip()
+                if warn:
+                    if not emitted_full_bvtv_warn:
+                        emitted_full_bvtv_warn = True
+                    else:
+                        warn = "[Cảnh báo pháp lý: thuốc BVTV cấm hoặc rút khỏi danh mục]"
+                fact_text = f"{subj} phòng trừ {pests} bằng {mats} {tail_dt}".strip()
                 if warn:
                     fact_text = f"{fact_text} {warn}".strip()
             elif ftype == "BuocCanhTac":
@@ -526,6 +588,11 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 extra = f" (tránh: {avoid})" if avoid else ""
                 summ = str(f.get("summary") or "").strip()
                 warn = format_banned_bvtv_warning(f)
+                if warn:
+                    if not emitted_full_bvtv_warn:
+                        emitted_full_bvtv_warn = True
+                    else:
+                        warn = "[Cảnh báo pháp lý: thuốc BVTV cấm hoặc rút khỏi danh mục]"
                 warn_txt = f" {warn}" if warn else ""
                 if subj and summ and not summ.lower().startswith(subj.lower()):
                     fact_text = f"{subj}: {summ}{extra}{warn_txt}".strip()
@@ -565,12 +632,38 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                     kind_bonus=0.65,
                     orig_idx=idx_f,
                 )
-                if ftype == "BuocCanhTac" and is_pure_cult_phase_q:
-                    fp = str(f.get("phase") or "").strip().lower()
-                    if fp and fp in wanted_phases_synth:
-                        sc = round(sc + 1.5, 4)
-                    elif fp and fp not in wanted_phases_synth:
-                        sc = round(sc - 1.2, 4)
+                if ftype == "QuanSatTinhTrang":
+                    trait_toks_f = set(_content_tokens(str(f.get("trait_name") or "")))
+                    if trait_toks_f and (trait_toks_f & q_toks):
+                        sc = round(sc + 1.6 * (len(trait_toks_f & q_toks) / max(1, len(trait_toks_f))), 4)
+                    elif (has_origin_intent or has_pest_intent) and not want_quant and not (trait_toks_f & q_toks):
+                        sc = round(sc - 1.5, 4)
+                elif ftype == "BuocCanhTac":
+                    if wanted_phases_synth:
+                        fp = str(f.get("phase") or "").strip().lower()
+                        if fp and _phases_compatible(fp, wanted_phases_synth):
+                            sc = round(sc + (1.8 if fp in wanted_phases_synth else 1.4), 4)
+                        elif fp and not _phases_compatible(fp, wanted_phases_synth) and is_pure_cult_phase_q:
+                            sc = round(sc - 1.2, 4)
+                    if len(fact_text) > 220 and not has_cult_intent and not has_pest_intent:
+                        sc = round(sc - 0.8, 4)
+                elif ftype == "HuongDanDacTri":
+                    if has_pest_intent:
+                        sc = round(sc + (2.4 if has_material_ask_intent else 1.4), 4)
+                    mat_hit = any(
+                        len(mn) >= 3 and re.search(rf"(?<!\w){re.escape(mn)}(?!\w)", q_norm)
+                        for mn in (norm_vi_key(str(m or "")) for m in (f.get("materials") or []))
+                        if mn
+                    )
+                    pest_hit = any(
+                        len(pn) >= 3 and re.search(rf"(?<!\w){re.escape(pn)}(?!\w)", q_norm)
+                        for pn in (norm_vi_key(str(p or "")) for p in (f.get("target_pests") or []))
+                        if pn
+                    )
+                    if mat_hit:
+                        sc = round(sc + 3.2, 4)
+                    if pest_hit:
+                        sc = round(sc + 2.2, 4)
                 _add_bucket_item(bkey, sc, fact_text, cit_obj)
 
         # Nhận diện neo mã giống cụ thể trong câu hỏi để khóa phạm vi hàng bảng Wikipedia (chặn OM5451 -> OM19)
@@ -586,6 +679,13 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
             and norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or "")) in q_norm
         ]
         strict_row_filter = bool(queried_variety_codes or variety_anchor_norms)
+        is_global_intent_pre = bool(
+            obj.get("mode_used") == "global"
+            or classify_query_mode(query_str, embed_fn=self._embed_fn) == "global"
+            or _has_global_synthesis_intent(query_str)
+            or norm_vi_key(query_str).startswith(("tổng hợp ", "tong hop ", "tổng quan ", "tong quan "))
+        )
+        explicit_plant_targets = bool(ordered_entity_buckets and has_specific_plant_buckets and not is_global_intent_pre)
 
         raw_units = [u for u in (obj.get("text_units") or []) if not u.get("source_quarantined")]
         for idx_u, u in enumerate(raw_units):
@@ -594,7 +694,7 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 continue
             ptitle = str(u.get("page_title") or u.get("trang_nguon") or "")
             uid = str(u.get("unit_id") or u.get("chunk_id") or "")
-            if strict_row_filter and ptitle:
+            if (strict_row_filter or explicit_plant_targets) and ptitle:
                 ptn_u = norm_vi_key(ptitle)
                 pt_bare_u = re.sub(
                     r"^(?:cây|giống|kỹ thuật trồng và chăm sóc|danh sách giống|các giống)\s+",
@@ -611,14 +711,23 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 ) or any(
                     re.search(rf"(?<!\w){re.escape(vc)}(?!\w)", ptn_u) for vc in queried_variety_codes
                 )
-                if ptn_u and not matches_queried_var and not is_exact_parent_crop and not is_list_or_guide_page:
+                matches_target_or_connected = (
+                    ptn_u in ordered_entity_buckets
+                    or pt_bare_u in ordered_entity_buckets
+                    or ptn_u in connected_plant_buckets
+                    or pt_bare_u in connected_plant_buckets
+                )
+                if ptn_u and not matches_queried_var and not is_exact_parent_crop and not is_list_or_guide_page and not matches_target_or_connected:
                     continue
             bkey = _bucket_for_name(ptitle or uid)
             table_units = _split_table_aware_units(txt)
             if not table_units:
                 table_units = [("", _trim_at_word_boundary(txt, 360))]
             for s_idx, (row_var_norm, sent) in enumerate(table_units):
-                if _RAW_META_INFOBOX_RE.match(sent.strip()):
+                s_strip = sent.strip()
+                if _RAW_META_INFOBOX_RE.match(s_strip):
+                    continue
+                if s_strip.startswith("#") or (len(s_strip) <= 55 and s_strip.endswith(":")) or (len(s_strip.split()) <= 3 and not re.search(r"\d", s_strip)):
                     continue
                 if row_var_norm and strict_row_filter:
                     row_matches_var = any(
@@ -647,7 +756,7 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                     kind_bonus=0.60 - 0.015 * idx_u,
                     orig_idx=s_idx,
                 )
-                if is_pure_cult_phase_q and has_cult_intent:
+                if wanted_phases_synth:
                     s_plain = _plain_vi_tokens(sent)
                     hit_wanted_ph = any(len(s_plain & _PHASE_KEYWORDS.get(wp, set())) >= 1 for wp in wanted_phases_synth)
                     hit_wrong_ph = any(
@@ -655,8 +764,8 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                         for op in _PHASE_KEYWORDS
                     )
                     if hit_wanted_ph:
-                        sc = round(sc + 1.5, 4)
-                    elif hit_wrong_ph:
+                        sc = round(sc + 1.8, 4)
+                    elif hit_wrong_ph and is_pure_cult_phase_q and has_cult_intent:
                         sc = round(sc - 1.2, 4)
                 cit_obj = (
                     {"source_id": uid, "page_title": ptitle, "quote": _trim_at_word_boundary(sent, 220)}
@@ -672,7 +781,7 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 if str(r.get("rel_type") or "") == "THUOC_PHAN_LOAI":
                     dk_r = str(r.get("dst_key") or "")
                     b_s = _bucket_for_name(str(r.get("src_name") or ""))
-                    if dk_r.startswith("taxon:") and (b_s in ordered_entity_buckets or b_s in parent_crop_buckets):
+                    if dk_r.startswith(_TAXON_KEY_PREFIXES) and (b_s in ordered_entity_buckets or b_s in parent_crop_buckets):
                         owner = b_s if b_s in ordered_entity_buckets else ordered_entity_buckets[0]
                         taxon_owner_bucket.setdefault(dk_r, owner)
             for _step in range(4):
@@ -680,7 +789,7 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 for r in raw_rels_list:
                     if str(r.get("rel_type") or "") == "BAO_GOM":
                         sk_r, dk_r = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
-                        if dk_r in taxon_owner_bucket and sk_r.startswith("taxon:") and sk_r not in taxon_owner_bucket:
+                        if dk_r in taxon_owner_bucket and sk_r.startswith(_TAXON_KEY_PREFIXES) and sk_r not in taxon_owner_bucket:
                             taxon_owner_bucket[sk_r] = taxon_owner_bucket[dk_r]
                             changed = True
                 if not changed:
@@ -700,7 +809,7 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
             is_tax_pair = (rt_str == "THUOC_PHAN_LOAI") or (
                 rt_str == "BAO_GOM"
                 and (
-                    (sk_r.startswith("taxon:") and dk_r.startswith("taxon:"))
+                    (sk_r.startswith(_TAXON_KEY_PREFIXES) and dk_r.startswith(_TAXON_KEY_PREFIXES))
                     or (r.get("src_label") == "PhanLoaiSinhHoc" and r.get("dst_label") == "PhanLoaiSinhHoc")
                 )
             )
@@ -748,6 +857,19 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
             )
             if has_tax_intent and is_tax_pair:
                 sc = round(sc + 5.5, 4)
+            has_resist_cue = any(k in q_norm for k in ("kháng", "chống chịu"))
+            if (
+                has_pest_intent
+                or has_resist_cue
+                or any(k in q_norm for k in ("sâu bệnh", "bệnh hại", "sâu hại"))
+            ) and rt_str in {"BI_HAI_BOI", "KHANG", "CHONG_CHIU", "NHIEM"}:
+                if has_material_ask_intent and not has_resist_cue:
+                    rel_pest_bonus = 1.2
+                else:
+                    rel_pest_bonus = 4.2 if rt_str in {"KHANG", "CHONG_CHIU"} else 3.2
+                sc = round(sc + rel_pest_bonus, 4)
+            if has_origin_intent and rt_str in {"CO_XUAT_XU_TU", "CO_NGUON_GOC_TU", "DUOC_CHON_TAO_BOI"}:
+                sc = round(sc + 4.0, 4)
             _add_bucket_item(bkey, sc, r_txt, None)
 
         comm_items: list[tuple[float, str, dict[str, str] | None]] = []
@@ -821,12 +943,34 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
             if deduped:
                 sorted_buckets[bk] = deduped
 
+        # Fail CLOSED when explicit target entities are present but have zero focus buckets
+        has_explicit_target = bool(ordered_entity_buckets or matched_anchor_surfaces)
+        all_crop_surfaces = {
+            norm_vi_key(str(s_c or ""))
+            for ce in crop_entities_by_canon.values()
+            for s_c in (ce.get("ten") or "", *(ce.get("cach_goi") or []))
+            if norm_vi_key(str(s_c or ""))
+        }
+        overshadowed_crop_surfaces = {
+            c_surf
+            for c_surf in all_crop_surfaces
+            if any(
+                va != c_surf and re.search(rf"(?<!\w){re.escape(c_surf)}(?!\w)", va)
+                for va in variety_anchor_norms
+            )
+        }
+
         def _is_focus_bucket(bk: str) -> bool:
             if bk == "chung":
                 return False
             if bk in ordered_entity_buckets or bk in parent_crop_buckets:
                 return True
             if is_global_intent and bk in fact_subject_buckets:
+                if len(ordered_entity_buckets) >= 2 and has_specific_plant_buckets:
+                    return False
+                if len(ordered_entity_buckets) == 1 and has_specific_plant_buckets:
+                    target_b = ordered_entity_buckets[0]
+                    return bk == target_b or bk.startswith(f"{target_b} ") or target_b in bk or bk in connected_plant_buckets
                 return True
             if re.search(r"\b(?:kỹ thuật trồng|trồng và chăm sóc|chăm sóc|quy trình trồng|hướng dẫn trồng)\b", bk) and any(
                 len(surf) >= 2 and re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", bk)
@@ -834,11 +978,26 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
             ):
                 return True
             if any(
-                len(surf) >= 2 and surf in bk and re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", bk)
+                len(surf) >= 2
+                and (surf not in overshadowed_crop_surfaces or bk == surf)
+                and surf in bk
+                and re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", bk)
                 for surf in matched_anchor_surfaces
             ):
                 return True
-            return sorted_buckets[bk][0][0] >= 2.8
+            if re.match(r"^(?:danh sách|các giống|kỹ thuật trồng)\b", bk) and any(
+                len(surf) >= 2 and re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", norm_vi_key(t_str))
+                for _s, t_str, _c in sorted_buckets[bk]
+                for surf in matched_anchor_surfaces
+            ):
+                return True
+            if not has_specific_plant_buckets and matched_anchor_surfaces and any(
+                len(surf) >= 2 and re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", norm_vi_key(t_str))
+                for _s, t_str, _c in sorted_buckets[bk]
+                for surf in matched_anchor_surfaces
+            ):
+                return True
+            return (not has_explicit_target) and sorted_buckets[bk][0][0] >= 2.8
 
         active_buckets = sorted(
             sorted_buckets.keys(),
@@ -848,27 +1007,79 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 bucket_order.index(bk),
             ),
         )
-        # Fail CLOSED when explicit target entities are present but have zero focus buckets
-        has_explicit_target = bool(ordered_entity_buckets or matched_anchor_surfaces)
         raw_focus_buckets = [bk for bk in active_buckets if _is_focus_bucket(bk)]
         focus_buckets = raw_focus_buckets if (raw_focus_buckets or has_explicit_target) else active_buckets
+        needs_equal_parent_crop = bool(
+            has_tax_intent
+            or has_pest_intent
+            or any(
+                k in q_norm
+                for k in (
+                    "loài cây", "cây gốc", "cây trồng gốc", "trang hướng dẫn",
+                    "quy trình chung", "tài liệu kỹ thuật canh tác loài", "hướng dẫn canh tác của loài",
+                )
+            )
+        )
+        has_explicit_variety_bucket = any(
+            str(e.get("label") or "") in {"GiongCay", "PhanNhomGiong"}
+            and norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or "")) in ordered_entity_buckets
+            for e in (obj.get("entities") or [])
+        )
+        secondary_parent_buckets = (
+            [bk for bk in focus_buckets if bk in (parent_crop_buckets - set(ordered_entity_buckets))]
+            if (has_explicit_variety_bucket and not needs_equal_parent_crop)
+            else []
+        )
+        primary_focus_buckets = (
+            [bk for bk in focus_buckets if bk not in secondary_parent_buckets]
+            if secondary_parent_buckets
+            else focus_buckets
+        )
 
         selected_snippets: list[str] = []
         selected_cits: list[dict[str, str]] = []
         seen_cits: set[str] = set()
         seen_snippet_norms: set[str] = set()
+        seen_infobox_binomials: set[str] = set()
+        tax_lines_emitted = 0
+        is_pure_tax_ranks_q = any(k in q_norm for k in ("thuộc bộ", "họ, chi", "bộ, họ", "chi và loài", "phân loại của"))
+        is_mixed_tax_query = has_tax_intent and not is_pure_tax_ranks_q and (has_pest_intent or has_cult_intent or has_origin_intent or want_quant)
         sep_len = 3
         used_chars = 0
 
+        def _is_tax_boilerplate(txt_chk: str) -> bool:
+            s_chk = txt_chk.strip()
+            if _V60_SEMI_INFOBOX_RE.match(s_chk):
+                return True
+            if "THUOC_PHAN_LOAI" in s_chk:
+                return True
+            return "BAO_GOM" in s_chk and bool(re.search(r"\b[A-Z][a-z]+(?:aceae|ales)?\b", s_chk))
+
         def _try_append(txt: str, cit: dict[str, str] | None, *, cap_limit: int = MAX_OFFLINE_ANSWER_CHARS) -> bool:
-            nonlocal used_chars
+            nonlocal used_chars, tax_lines_emitted
             tn = norm_vi_key(txt)
             if not tn or tn in seen_snippet_norms:
                 return False
+            is_tax_line = _is_tax_boilerplate(txt)
+            if is_mixed_tax_query and is_tax_line and tax_lines_emitted >= 2:
+                return False
+            # RC-6c: Avoid repeating identical semicolon botanical infoboxes across sibling varieties
+            if len(focus_buckets) >= 2 and _V60_SEMI_INFOBOX_RE.match(txt.strip()):
+                m_bin = _BINOMIAL_IN_TEXT_RE.search(txt)
+                if m_bin:
+                    bin_k = norm_vi_key(m_bin.group(1))
+                    if bin_k in seen_infobox_binomials:
+                        return False
             add_cost = len(txt) + (sep_len if selected_snippets else 0)
             if used_chars + add_cost > cap_limit:
                 return False
             seen_snippet_norms.add(tn)
+            if is_tax_line:
+                tax_lines_emitted += 1
+            if _V60_SEMI_INFOBOX_RE.match(txt.strip()):
+                m_bin = _BINOMIAL_IN_TEXT_RE.search(txt)
+                if m_bin:
+                    seen_infobox_binomials.add(norm_vi_key(m_bin.group(1)))
             selected_snippets.append(txt)
             used_chars += add_cost
             if cit and cit.get("source_id") and cit["source_id"] not in seen_cits:
@@ -879,9 +1090,15 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
         def _fill_entity_buckets(total_cap: int) -> None:
             if not active_buckets or total_cap <= used_chars:
                 return
-            rem_budget = total_cap - used_chars
-            n_b = len(focus_buckets)
-            per_bucket_target = max(140 if is_global_intent else 220, rem_budget // max(1, n_b))
+            fill_tiers: list[tuple[list[str], int]]
+            if secondary_parent_buckets and primary_focus_buckets:
+                fill_tiers = [
+                    (primary_focus_buckets, min(total_cap, max(used_chars + 1, 1350))),
+                    (secondary_parent_buckets, total_cap),
+                ]
+            else:
+                fill_tiers = [(focus_buckets, total_cap)]
+
             bucket_used: dict[str, int] = {bk: 0 for bk in active_buckets}
             bucket_pos: dict[str, int] = {bk: 0 for bk in active_buckets}
             picked_idxs_by_bk: dict[str, set[int]] = {bk: set() for bk in active_buckets}
@@ -931,55 +1148,66 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                             bucket_used[bk_p] += len(txt_p) + sep_len
                             picked_idxs_by_bk[bk_p].add(idx_p)
 
-            for bk in focus_buckets:
-                if used_chars >= total_cap:
-                    break
-                items = sorted_buckets[bk]
-                chosen_idx: int | None = None
-                if is_global_intent:
-                    for idx_it, (_sc, txt, _cit) in enumerate(items):
-                        if idx_it in picked_idxs_by_bk[bk] or norm_vi_key(txt) in seen_snippet_norms:
-                            continue
-                        if len(txt) <= 220:
+            for tier_buckets, tier_cap in fill_tiers:
+                if not tier_buckets or used_chars >= tier_cap:
+                    continue
+                rem_budget = tier_cap - used_chars
+                n_b = len(tier_buckets)
+                per_bucket_target = max(140 if is_global_intent else 220, rem_budget // max(1, n_b))
+                for bk in tier_buckets:
+                    if used_chars >= tier_cap:
+                        break
+                    items = sorted_buckets[bk]
+                    chosen_idx: int | None = None
+                    if is_global_intent:
+                        for idx_it, (_sc, txt, _cit) in enumerate(items):
+                            if idx_it in picked_idxs_by_bk[bk] or norm_vi_key(txt) in seen_snippet_norms:
+                                continue
+                            if len(txt) <= 220:
+                                chosen_idx = idx_it
+                                break
+                    if chosen_idx is None:
+                        for idx_it, (_sc, txt, _cit) in enumerate(items):
+                            if idx_it in picked_idxs_by_bk[bk] or norm_vi_key(txt) in seen_snippet_norms:
+                                continue
                             chosen_idx = idx_it
                             break
-                if chosen_idx is None:
-                    for idx_it, (_sc, txt, _cit) in enumerate(items):
-                        if idx_it in picked_idxs_by_bk[bk] or norm_vi_key(txt) in seen_snippet_norms:
-                            continue
-                        chosen_idx = idx_it
-                        break
-                if chosen_idx is not None:
-                    _sc, txt, cit = items[chosen_idx]
-                    if _try_append(txt, cit, cap_limit=total_cap):
-                        bucket_used[bk] += len(txt) + sep_len
-                        picked_idxs_by_bk[bk].add(chosen_idx)
-
-            while used_chars < total_cap:
-                progressed = False
-                for bk in focus_buckets:
-                    if bucket_used[bk] >= per_bucket_target:
-                        continue
-                    items = sorted_buckets[bk]
-                    pos = bucket_pos[bk]
-                    while pos < len(items):
-                        cur_idx = pos
-                        _sc, txt, cit = items[pos]
-                        pos += 1
-                        if cur_idx in picked_idxs_by_bk[bk]:
-                            continue
-                        if bucket_used[bk] + len(txt) > per_bucket_target and bucket_used[bk] > 0:
-                            continue
-                        if _try_append(txt, cit, cap_limit=total_cap):
+                    if chosen_idx is not None:
+                        _sc, txt, cit = items[chosen_idx]
+                        if _try_append(txt, cit, cap_limit=tier_cap):
                             bucket_used[bk] += len(txt) + sep_len
-                            picked_idxs_by_bk[bk].add(cur_idx)
-                            progressed = True
-                            break
-                    bucket_pos[bk] = pos
-                if not progressed:
-                    break
+                            picked_idxs_by_bk[bk].add(chosen_idx)
 
-            for pool_buckets in ((focus_buckets,) if has_explicit_target else (focus_buckets, [b for b in active_buckets if b not in focus_buckets])):
+                while used_chars < tier_cap:
+                    progressed = False
+                    for bk in tier_buckets:
+                        if bucket_used[bk] >= per_bucket_target:
+                            continue
+                        items = sorted_buckets[bk]
+                        pos = bucket_pos[bk]
+                        while pos < len(items):
+                            cur_idx = pos
+                            _sc, txt, cit = items[pos]
+                            pos += 1
+                            if cur_idx in picked_idxs_by_bk[bk]:
+                                continue
+                            if bucket_used[bk] + len(txt) > per_bucket_target and bucket_used[bk] > 0:
+                                continue
+                            if _try_append(txt, cit, cap_limit=tier_cap):
+                                bucket_used[bk] += len(txt) + sep_len
+                                picked_idxs_by_bk[bk].add(cur_idx)
+                                progressed = True
+                                break
+                        bucket_pos[bk] = pos
+                    if not progressed:
+                        break
+
+            tail_pools = (
+                (primary_focus_buckets, secondary_parent_buckets)
+                if secondary_parent_buckets
+                else ((focus_buckets,) if has_explicit_target else (focus_buckets, [b for b in active_buckets if b not in focus_buckets]))
+            )
+            for pool_buckets in tail_pools:
                 if not pool_buckets:
                     continue
                 for bk in pool_buckets:
@@ -1040,8 +1268,10 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 and any(re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", norm_vi_key(it[1])) for surf in comm_match_surfs)
             ]
             other_comms = [it for it in comm_items_sorted if it not in matching_comms and not _is_compound_crop_conflict(it[1])]
-            for _sc, ex, cit_c in matching_comms[:1]:
-                _try_append(ex, cit_c, cap_limit=340)
+            is_multi_entity_global = len(ordered_entity_buckets) >= 2 or len(variety_anchor_norms) >= 2
+            if not is_multi_entity_global:
+                for _sc, ex, cit_c in matching_comms[:1]:
+                    _try_append(ex, cit_c, cap_limit=340)
             # Bảo vệ tối đa 2 cạnh phân loại THUOC_PHAN_LOAI (loài / họ) của cây đích trong câu tổng hợp đa trang
             tax_added = 0
             for r_tax in obj.get("relationships") or []:
@@ -1049,14 +1279,18 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                     continue
                 dk_tax = str(r_tax.get("dst_key") or "")
                 b_src_tax = _bucket_for_name(str(r_tax.get("src_name") or ""))
-                if b_src_tax in ordered_entity_buckets and dk_tax.startswith(("taxon:loai:", "taxon:ho:")):
+                if b_src_tax in ordered_entity_buckets and (
+                    dk_tax.startswith(("taxon:loai:", "taxon:ho:"))
+                    or str(r_tax.get("dst_label") or "") == "PhanLoaiSinhHoc"
+                ):
                     r_tax_txt = f"{r_tax.get('src_name', '')} THUOC_PHAN_LOAI {r_tax.get('dst_name', '')}".strip()
                     if _try_append(r_tax_txt, None, cap_limit=MAX_OFFLINE_ANSWER_CHARS):
                         tax_added += 1
                         if tax_added >= 3:
                             break
             _fill_entity_buckets(MAX_OFFLINE_ANSWER_CHARS)
-            for _sc, ex, cit_c in other_comms:
+            tail_comms = [*matching_comms[:1], *other_comms] if is_multi_entity_global else other_comms
+            for _sc, ex, cit_c in tail_comms:
                 if used_chars >= MAX_OFFLINE_ANSWER_CHARS - 140:
                     break
                 _try_append(ex, cit_c, cap_limit=MAX_OFFLINE_ANSWER_CHARS)

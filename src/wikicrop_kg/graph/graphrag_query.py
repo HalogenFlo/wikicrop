@@ -26,8 +26,13 @@ from wikicrop_kg.graph.global_analytics import (
     execute_global_analytics_neo4j,
 )
 from wikicrop_kg.graph.graphrag_index import (
+    _AUTHOR_KEY_PREFIXES,
     _CASE_SENSITIVE_ABBREV_RE,
+    _GROUP_KEY_PREFIXES,
+    _MEGA_PLANTAE_KEYS,
     _PHASE_KEYWORDS,
+    _SUBGROUP_KEY_PREFIXES,
+    _TAXON_KEY_PREFIXES,
     GENERIC_SINGLE_WORD_ALIAS_NOISE,
     LocalGraphRAGIndex,
     _content_tokens,
@@ -433,11 +438,12 @@ def _get_parent_crops_for_variety(index: Any, var_key: str) -> list[str]:
     return parents
 
 
-def _has_specific_plant_anchor(entities: list[dict[str, Any]]) -> bool:
+def _has_specific_plant_anchor(entities: list[dict[str, Any]], generic_subgroup_keys: set[str] | None = None) -> bool:
     """Kiểm tra có ít nhất 1 anchor cụ thể thuộc CayTrong/GiongCay/PhanNhomGiong/PhanLoaiSinhHoc không."""
+    gen_sg = generic_subgroup_keys or set()
     for ent in entities:
         ek = str(ent.get("entity_key") or "")
-        if not ek or ek == "taxon:plantae":
+        if not ek or ek in _MEGA_PLANTAE_KEYS or ek in gen_sg:
             continue
         ten_n = norm_vi_key(str(ent.get("ten") or ent.get("ten_chinh") or ""))
         if ten_n in _NOISY_GENERIC_ENTITY_NAMES or ten_n in _GENERIC_DOMAIN_NOISE_NAMES:
@@ -490,15 +496,16 @@ def _has_specific_author_or_variety_anchor(entities: list[dict[str, Any]]) -> bo
     return False
 
 
-def _select_distinct_query_anchors(query: str, entities: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _select_distinct_query_anchors(query: str, entities: list[dict[str, Any]], generic_subgroup_keys: set[str] | None = None) -> list[dict[str, Any]]:
     """Chọn các thực thể neo phân biệt thực sự khớp độc lập trong câu hỏi."""
     q_norm = norm_vi_key(query)
-    has_specific_plant = _has_specific_plant_anchor(entities)
+    gen_sg = generic_subgroup_keys or set()
+    has_specific_plant = _has_specific_plant_anchor(entities, gen_sg)
     primary: list[dict[str, Any]] = []
     fallback: list[dict[str, Any]] = []
     for ent in entities:
         ek = str(ent.get("entity_key") or "")
-        if not ek or ek == "taxon:plantae":
+        if not ek or ek in _MEGA_PLANTAE_KEYS or ek in gen_sg:
             continue
         ten_n = norm_vi_key(str(ent.get("ten") or ent.get("ten_chinh") or ""))
         if ten_n in _NOISY_GENERIC_ENTITY_NAMES:
@@ -679,13 +686,13 @@ def _expand_local_bridge_context(
     direct_luan_canh_nodes: set[str] = set()
 
     for ak in anchor_keys:
-        if ak == "taxon:plantae":
+        if ak in _MEGA_PLANTAE_KEYS:
             continue
         hop1_nodes: list[str] = []
         seen_hop1: set[str] = {ak}
 
         def _register_node(dst: str, depth: int, _ak: str = ak) -> None:
-            if not dst or dst == "taxon:plantae" or dst in anchor_key_set:
+            if not dst or dst in _MEGA_PLANTAE_KEYS or dst in anchor_key_set:
                 return
             reach_anchors.setdefault(dst, set()).add(_ak)
             prev_d = min_depth.get(dst)
@@ -710,7 +717,7 @@ def _expand_local_bridge_context(
                 continue
             sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
             nb = dk if sk == ak else sk
-            if not nb or nb == "taxon:plantae" or nb == ak:
+            if not nb or nb in _MEGA_PLANTAE_KEYS or nb == ak:
                 continue
             if ak.startswith(("crop:", "caytrong:")) and nb.startswith(("variety:", "giongcay:")) and not ask_list_varieties and not has_non_crop_anchor:
                 continue
@@ -755,7 +762,7 @@ def _expand_local_bridge_context(
                 "SauBenh", "DiaDanh", "SanPhamVatTu",
             }
             is_high_degree_generic_hub = is_generic_hub and (len(mid_rels) > 20 or (len(anchors) < 2 and not explicit_cross_crop_cue and not has_non_crop_anchor))
-            is_super_hub = len(mid_rels) > 35 and not mid.startswith("taxon:")
+            is_super_hub = len(mid_rels) > 35 and not mid.startswith(_TAXON_KEY_PREFIXES)
             if is_high_degree_generic_hub:
                 continue
             for r2 in mid_rels:
@@ -766,7 +773,7 @@ def _expand_local_bridge_context(
                     continue
                 sk2, dk2 = str(r2.get("src_key") or ""), str(r2.get("dst_key") or "")
                 nb2 = dk2 if sk2 == mid else sk2
-                if not nb2 or nb2 == "taxon:plantae" or nb2 == mid or nb2 == ak:
+                if not nb2 or nb2 in _MEGA_PLANTAE_KEYS or nb2 == mid or nb2 == ak:
                     continue
                 # Không bung ngược từ cây gốc sang hàng loạt giống anh em nếu không hỏi danh sách giống
                 if mid.startswith(("crop:", "caytrong:")) and rt2 == "BAO_GOM" and nb2.startswith(("variety:", "giongcay:")) and not ask_list_varieties:
@@ -775,7 +782,7 @@ def _expand_local_bridge_context(
                     continue
                 candidate_rels.append(r2)
                 _register_node(nb2, 2)
-            if mid.startswith(("hoatchatduongchat:", "taxon:", "tacgia:")) or (
+            if mid.startswith(("hoatchatduongchat:", *_TAXON_KEY_PREFIXES, *_AUTHOR_KEY_PREFIXES)) or (
                 mid.startswith(("sanphamvattu:", "saubenh:")) and len(mid_rels) <= 20 and (has_non_crop_anchor or len(anchors) >= 2)
             ):
                 for f2 in _filter_quarantined_facts(index.facts_by_concept.get(mid, []))[:12]:
@@ -827,7 +834,7 @@ def _expand_local_bridge_context(
             sc += 0.4
         if blabel == "SauBenh" and ask_mat_or_pest:
             sc += 0.4
-        if not bk.startswith("taxon:") and len(index.rels_by_key.get(bk, [])) > 20 and len(rak) < 2:
+        if not bk.startswith(_TAXON_KEY_PREFIXES) and len(index.rels_by_key.get(bk, [])) > 20 and len(rak) < 2:
             sc -= 0.8
         if bk in forced_parent_crops:
             sc += 3.0
@@ -874,7 +881,7 @@ def _expand_local_bridge_context(
             for r in index.rels_by_key.get(crop_root, []):
                 if r.get("rel_type") == "THUOC_PHAN_LOAI" and r.get("src_key") == crop_root:
                     dk = str(r.get("dst_key") or "")
-                    if dk.startswith("taxon:") and dk != "taxon:plantae":
+                    if dk.startswith(_TAXON_KEY_PREFIXES) and dk not in _MEGA_PLANTAE_KEYS:
                         sig = (crop_root, "THUOC_PHAN_LOAI", dk)
                         merged_rels_by_sig[sig] = {**r, "_hop_boost": 4.9}
                         taxa_queue.append(dk)
@@ -887,7 +894,7 @@ def _expand_local_bridge_context(
                     for r2 in index.rels_by_key.get(tx, []):
                         if r2.get("rel_type") == "BAO_GOM" and r2.get("dst_key") == tx:
                             pk = str(r2.get("src_key") or "")
-                            if pk.startswith("taxon:") and pk != "taxon:plantae":
+                            if pk.startswith(_TAXON_KEY_PREFIXES) and pk not in _MEGA_PLANTAE_KEYS:
                                 sig2 = (pk, "BAO_GOM", tx)
                                 merged_rels_by_sig[sig2] = {**r2, "_hop_boost": 4.9}
                                 if pk not in seen_tx:
@@ -1182,11 +1189,17 @@ def _balance_units_across_pages(
 
 def _has_global_synthesis_intent(query: str) -> bool:
     low = norm_vi_key(query)
+    # RC-6b: "hệ thống phân loại" (botanical taxonomy lookup of a specific entity) is NOT a global synthesis query
+    low_clean = re.sub(r"\bhệ\s+thống\s+phân\s+loại\b", "phân loại", low)
+    if "hệ thống phân loại" in low and not any(
+        k in low_clean for k in ("tổng quan", "tổng hợp", "khái quát", "nhiều nhóm", "đa dạng", "từng nhóm", "các nhóm cây", "bức tranh", "toàn diện")
+    ):
+        return False
     intents = classify_query_intents_semantic(query)
     return (
         "broad_overview" in intents
         or "global_multi_page" in intents
-        or any(k in low for k in ("nhiều nhóm", "đa dạng", "từng nhóm", "các nhóm cây", "bức tranh"))
+        or any(k in low_clean for k in ("nhiều nhóm", "đa dạng", "từng nhóm", "các nhóm cây", "bức tranh"))
     )
 
 
@@ -1283,7 +1296,7 @@ def _get_subject_to_crop_groups(index: LocalGraphRAGIndex) -> dict[str, str]:
         sk = str(r.get("src_key") or "")
         dk = str(r.get("dst_key") or "")
         sl = str(r.get("src_label") or "")
-        if sl == "NhomCay" or sk.startswith("group:"):
+        if sl == "NhomCay" or sk.startswith(_GROUP_KEY_PREFIXES):
             crop_to_group.setdefault(dk, str(r.get("src_name") or sk))
         elif sk.startswith(("crop:", "caytrong:")) and dk.startswith(("variety:", "giongcay:")):
             var_to_crop.setdefault(dk, sk)
@@ -1322,7 +1335,7 @@ def _gather_global_representative_facts(
     for e in getattr(index, "entities", []) or []:
         ek = str(e.get("entity_key") or "")
         lbl = str(e.get("label") or "")
-        if not ek or ek == "taxon:plantae" or lbl not in {"PhanLoaiSinhHoc", "CayTrong"}:
+        if not ek or ek in _MEGA_PLANTAE_KEYS or lbl not in {"PhanLoaiSinhHoc", "CayTrong"}:
             continue
         # Nếu câu hỏi có trích dẫn đích danh cây/taxon trong ngoặc kép, ưu tiên tên chính trước tránh khớp nhầm alias ghép
         surfaces_src = (e.get("ten", ""), *(e.get("cach_goi") or []))
@@ -1330,7 +1343,7 @@ def _gather_global_representative_facts(
             sn = norm_vi_key(str(s or ""))
             if len(sn) >= 2 and sn not in _GENERIC_DOMAIN_NOISE_NAMES:
                 surf_candidates.append((len(sn), sn, ek, lbl))
-    surf_candidates.sort(key=lambda x: (-x[0], 0 if x[2].startswith(("crop:", "caytrong:", "taxon:")) else 1, x[2]))
+    surf_candidates.sort(key=lambda x: (-x[0], 0 if x[2].startswith(("crop:", "caytrong:", *_TAXON_KEY_PREFIXES)) else 1, x[2]))
     if quoted_targets_raw:
         # Khớp chính xác theo tên trong ngoặc kép (vd "lúa" -> chỉ crop:lua:oryza_sativa, KHÔNG kéo lúa miến/lúa mì)
         for qt in quoted_targets_raw:
@@ -1371,9 +1384,9 @@ def _gather_global_representative_facts(
                 rt = r.get("rel_type")
                 sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
                 sl, dl = str(r.get("src_label") or ""), str(r.get("dst_label") or "")
-                if rt == "BAO_GOM" and (sl == "PhanLoaiSinhHoc" or sk.startswith("taxon:")) and (dl == "PhanLoaiSinhHoc" or dk.startswith("taxon:")):
+                if rt == "BAO_GOM" and (sl == "PhanLoaiSinhHoc" or sk.startswith(_TAXON_KEY_PREFIXES)) and (dl == "PhanLoaiSinhHoc" or dk.startswith(_TAXON_KEY_PREFIXES)):
                     tax_children.setdefault(sk, []).append(dk)
-                elif rt == "THUOC_PHAN_LOAI" and (dl == "PhanLoaiSinhHoc" or dk.startswith("taxon:")):
+                elif rt == "THUOC_PHAN_LOAI" and (dl == "PhanLoaiSinhHoc" or dk.startswith(_TAXON_KEY_PREFIXES)):
                     if sk.startswith(("crop:", "variety:", "caytrong:", "giongcay:")) or sl in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
                         taxon_to_subjects.setdefault(dk, set()).add(sk)
                 elif rt == "BAO_GOM" and (sk.startswith(("crop:", "caytrong:")) or sl == "CayTrong") and (dk.startswith(("variety:", "giongcay:")) or dl == "GiongCay"):
@@ -1392,7 +1405,7 @@ def _gather_global_representative_facts(
         stack = list(matched_taxa_keys)
         while stack:
             tk = stack.pop()
-            if tk in subtree_taxa or tk == "taxon:plantae":
+            if tk in subtree_taxa or tk in _MEGA_PLANTAE_KEYS:
                 continue
             subtree_taxa.add(tk)
             for ch in kg_adj["tax_children"].get(tk, []):
@@ -1420,7 +1433,7 @@ def _gather_global_representative_facts(
                     k in tn for k in ("phòng trừ", "thuốc", "kháng", "chống chịu", "bón phân", "mật độ", "khoảng cách", "thời vụ", "làm đất", "sâu bệnh")
                 ):
                     return "pest_tech"
-                if any(k in tn for k in ("xuatxu:", "nguongoc:", "tacgia:", "xuất xứ", "nguồn gốc", "chọn tạo", "lai tạo", "nhập nội")):
+                if any(k in tn for k in ("xuatxu:", "nguongoc:", "tacgia:", "tacgiadonvi:", "xuất xứ", "nguồn gốc", "chọn tạo", "lai tạo", "nhập nội")):
                     return "origin"
                 if any(k in tn for k in ("tenloai:", "loai:", "ho:", "chi:", "bo:", "danh pháp")) or re.search(r"\b[A-Z][a-z]{2,}\s+[a-z]{3,}\b", txt):
                     return "tax_sci"
@@ -1687,19 +1700,29 @@ def _build_kg_agronomic_catalog(index: LocalGraphRAGIndex) -> dict[str, Any]:
         "taxon:chi:oryza", "taxon:chi:zea", "taxon:chi:triticum", "taxon:chi:hordeum",
         "taxon:chi:sorghum", "taxon:chi:setaria", "taxon:chi:eleusine", "taxon:chi:panicum",
         "taxon:chi:echinochloa", "taxon:chi:secale", "taxon:chi:coix",
+        "phanloaisinhhoc:oryza", "phanloaisinhhoc:zea", "phanloaisinhhoc:triticum", "phanloaisinhhoc:hordeum",
+        "phanloaisinhhoc:sorghum", "phanloaisinhhoc:setaria", "phanloaisinhhoc:eleusine", "phanloaisinhhoc:panicum",
+        "phanloaisinhhoc:echinochloa", "phanloaisinhhoc:secale", "phanloaisinhhoc:coix",
     }
     _woody_families = {
         "taxon:ho:rutaceae", "taxon:ho:sapindaceae", "taxon:ho:anacardiaceae", "taxon:ho:moraceae",
         "taxon:ho:myrtaceae", "taxon:ho:clusiaceae", "taxon:ho:lauraceae", "taxon:ho:rosaceae",
         "taxon:ho:rubiaceae", "taxon:ho:theaceae", "taxon:ho:arecaceae", "taxon:ho:oxalicaceae",
+        "phanloaisinhhoc:rutaceae", "phanloaisinhhoc:sapindaceae", "phanloaisinhhoc:anacardiaceae", "phanloaisinhhoc:moraceae",
+        "phanloaisinhhoc:myrtaceae", "phanloaisinhhoc:clusiaceae", "phanloaisinhhoc:lauraceae", "phanloaisinhhoc:rosaceae",
+        "phanloaisinhhoc:rubiaceae", "phanloaisinhhoc:theaceae", "phanloaisinhhoc:arecaceae", "phanloaisinhhoc:oxalicaceae",
     }
     _tuber_species = {
         "taxon:loai:solanum_tuberosum", "taxon:loai:ipomoea_batatas",
         "taxon:loai:manihot_esculenta", "taxon:chi:dioscorea", "taxon:chi:manihot",
+        "phanloaisinhhoc:solanum_tuberosum", "phanloaisinhhoc:ipomoea_batatas",
+        "phanloaisinhhoc:manihot_esculenta", "phanloaisinhhoc:dioscorea", "phanloaisinhhoc:manihot",
     }
     _monocot_fruit_taxa = {
         "taxon:ho:musaceae", "taxon:chi:musa",
         "taxon:ho:bromeliaceae", "taxon:chi:ananas",
+        "phanloaisinhhoc:musaceae", "phanloaisinhhoc:musa",
+        "phanloaisinhhoc:bromeliaceae", "phanloaisinhhoc:ananas",
     }
 
     entity_growth_forms: dict[str, set[str]] = {}
@@ -1715,9 +1738,9 @@ def _build_kg_agronomic_catalog(index: LocalGraphRAGIndex) -> dict[str, Any]:
         for tk in crop_taxa.get(ekey, set()):
             tset |= taxon_ancestors.get(tk, {tk})
         grps = crop_groups.get(ekey, set())
-        if (tset & _grain_genera) or "taxon:loai:fagopyrum_esculentum" in tset:
+        if (tset & _grain_genera) or "taxon:loai:fagopyrum_esculentum" in tset or "phanloaisinhhoc:fagopyrum_esculentum" in tset:
             forms.add("annual_graminoid")
-        if "taxon:ho:fabaceae" in tset and "bình linh" not in tn:
+        if ("taxon:ho:fabaceae" in tset or "phanloaisinhhoc:fabaceae" in tset) and "bình linh" not in tn:
             forms.add("herb_legume")
         if (tset & _tuber_species) or re.search(r"\b(?:khoai tây|khoai lang|khoai mỡ|sắn)\b", tn):
             forms.add("root_tuber")
@@ -1732,6 +1755,9 @@ def _build_kg_agronomic_catalog(index: LocalGraphRAGIndex) -> dict[str, Any]:
                 or "taxon:chi:durio" in tset
                 or "taxon:chi:theobroma" in tset
                 or "taxon:chi:hevea" in tset
+                or "phanloaisinhhoc:durio" in tset
+                or "phanloaisinhhoc:theobroma" in tset
+                or "phanloaisinhhoc:hevea" in tset
             )
             and "chuối" not in tn
             and "dứa" not in tn
@@ -1754,7 +1780,7 @@ def _build_kg_agronomic_catalog(index: LocalGraphRAGIndex) -> dict[str, Any]:
                 sn = norm_vi_key(str(s or ""))
                 if len(sn) >= 2:
                     known_variety_surfaces.add(sn)
-        elif lbl == "PhanLoaiSinhHoc" and ek != "taxon:plantae":
+        elif lbl == "PhanLoaiSinhHoc" and ek not in _MEGA_PLANTAE_KEYS:
             for s in (ten, *(e.get("cach_goi") or [])):
                 sn = norm_vi_key(str(s or ""))
                 if len(sn) >= 2:
@@ -1999,10 +2025,11 @@ class WikiCropGraphRAG:
                 merged_entities = _merge_entities_preserve_best(
                     ent_lists, limit=max(top_k, 8)
                 )
+                _gen_sg_keys = getattr(self.local_index, "_generic_metadata_subgroup_keys", set())
                 merged_entities = _filter_compound_noise_entities(query, merged_entities)
-                distinct_anchors = _select_distinct_query_anchors(query, merged_entities)
+                distinct_anchors = _select_distinct_query_anchors(query, merged_entities, _gen_sg_keys)
                 # Đảm bảo mọi anchor phân biệt đều nằm trong top_entities và loại thực thể chung chung khi đã có neo thực vật cụ thể
-                if _has_specific_plant_anchor(distinct_anchors):
+                if _has_specific_plant_anchor(distinct_anchors, _gen_sg_keys):
                     merged_entities = [
                         e for e in merged_entities
                         if norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or "")) not in _GENERIC_DOMAIN_NOISE_NAMES
@@ -2033,6 +2060,10 @@ class WikiCropGraphRAG:
                     for a in distinct_anchors
                     if a.get("entity_key") and str(a.get("entity_key")).startswith(("crop:", "variety:", "caytrong:", "giongcay:", "sanphamvattu:", "hoatchatduongchat:"))
                 } | {bk for bk in bridge_keys if bk.startswith(("crop:", "variety:", "caytrong:", "giongcay:"))}
+                for a_p in distinct_anchors:
+                    ak_p = str(a_p.get("entity_key") or "")
+                    if ak_p.startswith(("variety:", "giongcay:")):
+                        focus_crop_keys.update(_get_parent_crops_for_variety(self.local_index, ak_p))
                 ranked_facts = score_and_filter_facts(
                     query,
                     safe_facts,
@@ -2064,7 +2095,7 @@ class WikiCropGraphRAG:
                         seen_bkeys.add(ak)
                         primary_subject_buckets.append((ak, norm_vi_key(str(a.get("ten") or a.get("ten_chinh") or ""))))
                 has_bridge_hub_anchor = any(
-                    str(a.get("entity_key") or "").startswith(("group:", "subgroup:", "tacgia:", "sanphamvattu:", "hoatchatduongchat:", "taxon:"))
+                    str(a.get("entity_key") or "").startswith((*_GROUP_KEY_PREFIXES, *_SUBGROUP_KEY_PREFIXES, *_AUTHOR_KEY_PREFIXES, "sanphamvattu:", "hoatchatduongchat:", *_TAXON_KEY_PREFIXES))
                     for a in distinct_anchors
                 )
                 luan_canh_bridge_keys = {
@@ -2092,6 +2123,40 @@ class WikiCropGraphRAG:
                     final_facts = _balance_facts_across_buckets(
                         ranked_facts, primary_subject_buckets, top_k_facts=20
                     )
+                    # Preserve top HuongDanDacTri recommendations returned by score_and_filter_facts
+                    # when round-robin balancing trims 24 -> 20 slots on multi-hop variety+crop queries.
+                    q_norm_bal = norm_vi_key(query)
+                    if any(
+                        k in q_norm_bal
+                        for k in ("thuốc", "bvtv", "hoạt chất", "phòng trừ", "đặc trị", "phun")
+                    ):
+                        present_fids_bal = {str(f.get("fact_id") or "") for f in final_facts if f.get("fact_id")}
+                        existing_pest_bal = sum(1 for f in final_facts if f.get("fact_type") == "HuongDanDacTri")
+                        need_pest_bal = max(0, 2 - existing_pest_bal)
+                        if need_pest_bal > 0:
+                            pest_cands_bal = [
+                                f for f in ranked_facts
+                                if f.get("fact_type") == "HuongDanDacTri"
+                                and str(f.get("fact_id") or "") not in present_fids_bal
+                            ]
+                            pest_cands_bal.sort(
+                                key=lambda f_o: (
+                                    0
+                                    if (
+                                        f_o.get("product_keys")
+                                        or any(any(ch.isdigit() for ch in str(m)) for m in (f_o.get("materials") or []))
+                                    )
+                                    else 1,
+                                )
+                            )
+                            for p_f in pest_cands_bal[:need_pest_bal]:
+                                if len(final_facts) < 20:
+                                    final_facts.append(p_f)
+                                    continue
+                                for idx_rep in range(len(final_facts) - 1, -1, -1):
+                                    if final_facts[idx_rep].get("fact_type") != "HuongDanDacTri":
+                                        final_facts[idx_rep] = p_f
+                                        break
                 else:
                     final_facts = ranked_facts[:20]
 
@@ -2147,7 +2212,13 @@ class WikiCropGraphRAG:
                     for e in _exact_domain_ents
                     if str(e.get("coverage_status") or "").strip() in {"mention_only", "stub_empty"}
                 ]
-                if _exact_stub_ents and not _has_exact_full_domain:
+                _catalog_preview = _build_kg_agronomic_catalog(self.local_index)
+                _stub_is_ood_partial = bool(
+                    _exact_stub_ents
+                    and not _has_exact_full_domain
+                    and self._stub_is_partial_match_of_ood_plant(query, _exact_stub_ents, {"_kg_catalog": _catalog_preview})
+                )
+                if _exact_stub_ents and not _has_exact_full_domain and not _stub_is_ood_partial:
                     _stub_keys = {str(e.get("entity_key") or "") for e in _exact_stub_ents if e.get("entity_key")}
                     _stub_norms = {
                         norm_vi_key(str(nm or ""))
@@ -2301,17 +2372,34 @@ class WikiCropGraphRAG:
                             ]
                             global_res = non_compound_comms
                 elif resolved_mode == "hybrid" and _has_global_synthesis_intent(query):
-                    rep_facts = _gather_global_representative_facts(
-                        self.local_index, query, global_res, limit=max(12, top_k * 2)
-                    )
-                    seen_hf = {str(f.get("fact_id") or "") for f in rep_facts}
-                    merged_hf = list(rep_facts)
-                    for lf in local_res["facts"]:
-                        lfid = str(lf.get("fact_id") or "")
-                        if lfid and lfid not in seen_hf:
-                            seen_hf.add(lfid)
-                            merged_hf.append(lf)
-                    local_res["facts"] = merged_hf[:24]
+                    specific_plant_anchors = [
+                        e
+                        for e in (local_res.get("entities") or [])
+                        if bool(e.get("exact_match"))
+                        and str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"}
+                    ]
+                    if len(specific_plant_anchors) < 2:
+                        rep_facts = _gather_global_representative_facts(
+                            self.local_index, query, global_res, limit=max(12, top_k * 2)
+                        )
+                        if len(specific_plant_anchors) == 1 and local_res["facts"]:
+                            seen_hf = {str(f.get("fact_id") or "") for f in local_res["facts"]}
+                            merged_hf = list(local_res["facts"])
+                            for rf in rep_facts:
+                                rfid = str(rf.get("fact_id") or "")
+                                if rfid and rfid not in seen_hf:
+                                    seen_hf.add(rfid)
+                                    merged_hf.append(rf)
+                            local_res["facts"] = merged_hf[:24]
+                        else:
+                            seen_hf = {str(f.get("fact_id") or "") for f in rep_facts}
+                            merged_hf = list(rep_facts)
+                            for lf in local_res["facts"]:
+                                lfid = str(lf.get("fact_id") or "")
+                                if lfid and lfid not in seen_hf:
+                                    seen_hf.add(lfid)
+                                    merged_hf.append(lf)
+                            local_res["facts"] = merged_hf[:24]
             else:
                 global_res = []
 
@@ -3406,6 +3494,70 @@ class WikiCropGraphRAG:
         return bool(res.is_false_premise)
 
     @staticmethod
+    def _stub_is_partial_match_of_ood_plant(
+        query: str,
+        stub_ents: list[dict[str, Any]],
+        retrieved: dict[str, Any],
+    ) -> bool:
+        """Return True when every matched mention_only/stub_empty entity is a 1-word sub-token inside an unknown compound plant name (RC-5)."""
+        if not stub_ents:
+            return False
+        catalog = retrieved.get("_kg_catalog") if isinstance(retrieved, dict) else None
+        if not isinstance(catalog, dict):
+            return False
+        known_surfaces: set[str] = (
+            set(catalog.get("known_crop_surfaces") or ())
+            | set(catalog.get("known_variety_surfaces") or ())
+            | set(catalog.get("known_taxon_surfaces") or ())
+        )
+        if not known_surfaces:
+            return False
+        # Require all stub entities to be short 1-word partial names (e.g. "Đậu", "Táo", "Chanh")
+        stub_word_norms: list[str] = []
+        for se in stub_ents:
+            tn = norm_vi_key(str(se.get("ten") or se.get("ten_chinh") or ""))
+            if not tn or len(tn.split()) != 1:
+                return False
+            stub_word_norms.append(tn)
+        raw_q = str(query or "")
+        # Extract explicit plant noun phrases after "cây"/"giống" (stop at predicate/preposition boundaries)
+        cand_phrases: list[str] = []
+        for m in re.finditer(
+            r"\b(?:[Cc]ây|[Gg]iống)\s+(?:cây\s+)?"
+            r"([A-ZĐÁÀẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬÉÈẺẼẸÊẾỀỂỄỆÍÌỈĨỊÓÒỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÚÙỦŨỤƯỨỪỬỮỰÝỲỶỸỴ]"
+            r"[^\s,;?!()\"“”]+(?:\s+[^\s,;?!()\"“”]+){1,4})",
+            raw_q,
+        ):
+            ph = re.sub(
+                r"\s+(?:là|có|thuộc|được|ở|tại|trên|trong|cho|với|và|hoặc|hay|khi|nên|cần|để|như|thế|nào|gì|bao|nhiêu|bị|phòng|trừ|thích|chịu|năng|mật|cách|đặc|quy|hướng).*$",
+                "",
+                m.group(1).strip(),
+                flags=re.IGNORECASE,
+            ).strip()
+            if ph and len(ph.split()) >= 2:
+                cand_phrases.append(ph)
+        if not cand_phrases:
+            return False
+        matched_any_ood_compound = False
+        for sw in stub_word_norms:
+            inside_unknown_compound = False
+            for ph in cand_phrases:
+                ph_n = norm_vi_key(ph)
+                toks = ph_n.split()
+                if len(toks) < 2 or sw not in toks:
+                    continue
+                if ph_n in known_surfaces:
+                    return False
+                head2 = " ".join(toks[:2])
+                if head2 in known_surfaces:
+                    return False
+                inside_unknown_compound = True
+            if not inside_unknown_compound:
+                return False
+            matched_any_ood_compound = True
+        return matched_any_ood_compound
+
+    @staticmethod
     def _is_stub_entity_without_evidence(retrieved: dict[str, Any]) -> tuple[bool, bool]:
         """Return (is_stub_only, has_verified_direct_rel) for matched exact entities with 0 scoped facts/mentions."""
         entities = retrieved.get("entities") or []
@@ -4066,6 +4218,15 @@ class WikiCropGraphRAG:
             return out_ref
 
         is_stub_only, has_direct_rel = self._is_stub_entity_without_evidence(retrieved)
+        if is_stub_only:
+            _stub_check_ents = [
+                e
+                for e in (retrieved.get("entities") or [])
+                if bool(e.get("exact_match"))
+                and any(lbl in {"CayTrong", "GiongCay", "PhanNhomGiong"} for lbl in _entity_labels(e))
+            ]
+            if self._stub_is_partial_match_of_ood_plant(query, _stub_check_ents, retrieved):
+                is_stub_only = False
         if is_stub_only:
             exact_stub = [
                 e

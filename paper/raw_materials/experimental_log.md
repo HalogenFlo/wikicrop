@@ -405,3 +405,72 @@ Nguồn: `data/runs/eval_v65_convergence_snapshot.json` (mốc `v6.5` trước r
   - `format_bvtv_legality_lead()` phân tách chính xác câu kết luận pháp lý 3 trạng thái (*Captan* Phụ lục II, *Carbosulfan* chuyển tiếp đến `2028-02-10`, *Paraquat* rút đăng ký).
   - Kiểm chứng live: **`76/76`** đạt (chất lượng truy xuất + độ sạch sơ đồ tri thức).
   - `pytest -m "not integration"`: **`464 passed, 1 deselected, 0 failed`**.
+
+
+---
+
+## Mốc Đồng bộ Schema `graphrag_index_v60`, Sửa Gốc Rễ `RC-1`..`RC-11` & Chấm Mù 8 Worker `gpt-6-luna` (2026-12-27)
+
+- **Bối cảnh:** Lần chạy đầu tiên của `eval_v70_benchmark_v2_1_deterministic.json` và `eval_v70_benchmark_v2_1_codex_judge.json` trên `data/graphrag_index_v60` tụt điểm mạnh so với mốc `v5.4` (`hybrid` chấm mù: `55,00% -> 38,33%`, McNemar `p = 0,000008 -> 0,5114`; 300 câu quy tắc cố định: `ctx_pass 82,33% -> 63,00%`, `ans_pass 46,67% -> 34,00%`).
+- **Nguyên nhân gốc rễ (`RC-1`–`RC-11`) & bản vá không whitelist/không regex tên miền:**
+  - `RC-1`/`RC-2` (`build_v60.py`, `graphrag_index.py`, `graphrag_query.py`): hydrate `target_pests`, `stage_names`/`condition_names`/`location_names`, `concept_keys -> facts_by_concept`, `unit_id -> facts_by_unit`, `evidence[]`; thống nhất tiền tố `phanloaisinhhoc:`/`nhomcay:`/`phannhomgiong:`/`tacgiadonvi:` và `_MEGA_PLANTAE_KEYS`.
+  - `RC-3`/`RC-7` (`graphrag_index.py`, `synthesizer.py`, `agronomic_concepts.json`): `score_aux_intents_clause_max()` bảo vệ số thập phân, `_resolve_fact_trait_family()`, `_phases_compatible()`.
+  - `RC-4`/`RC-5`/`RC-11` (`graphrag_index.py`, `graphrag_query.py`, `vi_normalization_lexicon.json`): hydrate alias `dedicated_page_id` & `BT/GT -> BT GT`, loại `_generic_metadata_subgroup_keys`, `_stub_is_partial_match_of_ood_plant()`, che đồng âm phi giải phẫu `(?:cây(?:\s+trồng)?|nguồn)\s+gốc`.
+  - `RC-6`/`RC-10` (`graphrag_index.py`, `synthesizer.py`): làm giàu tóm tắt cộng đồng topo v6.0 (`TacGiaDonVi`, `SauBenh`, `HuongDanDacTri` có liều/mã thuốc, `QuanSatTinhTrang` định lượng), lọc header topo, khử lặp infobox chấm phẩy, tổng quát hóa tách hàng bảng giống.
+  - `RC-9` (`graphrag_index.py`, `graphrag_query.py`): gỡ điều kiện `and not wanted_phases` chặn `HuongDanDacTri` ở truy vấn đa bước, ưu tiên chế phẩm cụ thể và giữ tối thiểu 2 slot `HuongDanDacTri` qua vòng cân bằng bucket.
+  - `RC-8` (`eval_benchmark_300.py`, `eval_independent_judge_codex.py`): gắn `LocalPremiseVerifier` qua `_PooledGGUFBackend`, batch-encode `build_fast_threadsafe_embed_fn()`, đa luồng `--workers 16 --slm-pool-size 6`.
+- **Kết quả kiểm chứng hậu sửa:**
+  - `ruff check src scripts tests paper/scripts/plot_v7_figures.py`: **`All checks passed!`**.
+  - `pytest -m "not integration" -q`: **`541 passed, 1 deselected, 0 failed`** (`679,68 s`).
+  - **300 câu quy tắc cố định (`data/runs/eval_v70_benchmark_v2_1_deterministic.json`, `798,26 s`):**
+    - `vector_only`: `ctx_pass = 40,00%`, `ans_pass = 30,00%`, `TRR = 73,33%`, `FRR = 24,81%`, `F1 = 0,3697`.
+    - `local`: `ctx_pass = 80,67%`, `ans_pass = 48,33%`, `TRR = 96,67%`, `FRR = 0,00%`, `F1 = 0,9831`.
+    - `hybrid`: **`ctx_pass = 87,67% [83,67; 91,67]`** (**+5,34 điểm %** so với `v5.4`), **`ans_pass = 48,67% [42,67; 54,33]`** (**+2,00 điểm %** so với `v5.4`), **`held_out_120 ctx = 91,67%`**, `TRR = 96,67% (29/30)`, `FRR = 0,00%`, `F1 = 0,9831`, `citation_valid = 1,0000`, `quote_match = 0,9994`. Đóng góp Louvain: **`+7,00 điểm %`** (`global`: `30,00% -> 65,00%`).
+  - **Chấm mù độc lập 8 worker `gpt-6-luna` (`data/runs/eval_v70_benchmark_v2_1_codex_judge.json`, `240/240`, `44 s`):**
+    - `vector_only`: `36,67% [27,50; 45,83]` (trong kho `30,48%`), điểm đúng `3,017/5`, bám sát nguồn `0,5142`, `TRR = 80,00%`, `FRR = 25,71%`, `F1_ref = 0,4444` / `F1_bal = 0,7704`.
+    - `hybrid`: **`51,67% [42,50; 60,83]`** (trong kho **`44,76%`**), điểm đúng **`3,850/5`** (+0,358 so với `v5.4`), bám sát nguồn **`0,7334`** (+0,0313 so với `v5.4`), `1-hop = 74,29%`, **`2-hop = 50,00%`**, `3-hop = 20,00%`, **`TRR = 100,00% (15/15)`**, **`FRR = 0,00% (0/105)`**, **`F1_ref = 1,0000 / F1_bal = 1,0000`**, McNemar **`26 thắng – 8 thua (p = 0,002935)`** (trong kho `23–8`, `p = 0,010674`). Ghi nhận `61/120` câu `hybrid` chạm trần 1.800 ký tự của `OfflineEvidenceSynthesizer`.
+  - Đúc kết NotebookLM CDP (`v70-post-fix`, notebook `876f5075-c486-49f2-b188-ce72f3d48e59`): `ok = true`.
+
+
+---
+
+## Mốc Tinh chỉnh Tổng hợp `S-1`..`S-6` & Chạy Toàn bộ Ma trận Benchmark (2026-12-27)
+
+- **Bản vá (`synthesizer.py`, `graphrag_query.py`, `eval_v60_convergence.py`, `eval_v7_postpatch_readonly.py`):**
+  - `S-1`: chặn bucket ngoại lai chiếm slot `focus_buckets` khi có `explicit_plant_targets`.
+  - `S-2`: phân tầng ưu tiên giống (`GiongCay`/`PhanNhomGiong`) trước cây cha ở câu 1 bước, giữ round-robin công bằng ở câu đa bước/sâu bệnh/phân loại.
+  - `S-3`: bật boost pha canh tác trên câu đa mệnh đề và lọc vế rỗng scaffold.
+  - `S-4`: cộng điểm khớp tên tính trạng `QuanSatTinhTrang`, phạt tính trạng không được hỏi khi hỏi xuất xứ/sâu bệnh.
+  - `S-5`: cắt đuôi liều/thời điểm `<= 110` ký tự, rút gọn cảnh báo BVTV trùng lặp (bỏ số `75/2025` lặp gây đánh cờ nhầm ở `_compute_ungrounded_sentence_rate`), lọc tiêu đề rỗng, giới hạn dòng phân loại trùng ở câu hỗn hợp, boost `KHANG`/`CHONG_CHIU` (`+4,2`), `BI_HAI_BOI` (`+3,2`), `CO_XUAT_XU_TU`/`CO_NGUON_GOC_TU`/`DUOC_CHON_TAO_BOI` (`+4,0`).
+  - `S-6`: không chèn `rep_facts` toàn cục lên trước fact cục bộ trên câu so sánh 2 thực thể.
+- **Kết quả toàn bộ ma trận benchmark:**
+  - **300 câu quy tắc cố định (`eval_v70_benchmark_v2_1_deterministic.json`, `938,95 s`):** `hybrid` **`ctx_pass = 87,67% [83,67; 91,67]`**, **`ans_pass = 50,33% [44,33; 56,00]`** (`local`: `80,67% / 49,67%`, Louvain `+7,00 điểm %`), `unit_recall = 71,06%`, `ungrounded = 0,0145`, `held_out_120 = 91,67% / 50,83%`, `TRR = 96,67% (29/30)`, `FRR = 0,00%`, `F1 = 0,9831`, `citation_valid = 1,0000`, `quote_match = 0,9994`.
+  - **Chấm mù 8 worker `gpt-6-luna` (`eval_v70_benchmark_v2_1_codex_judge.json`, `240/240`, `38 s`, `invariant_a=0, invariant_b=0`):**
+    - `vector_only`: `35,83% [27,50; 45,00]` (trong kho `28,57%`), điểm đúng `2,975/5`, bám sát nguồn `0,5133`, `TRR = 80,00%`, `FRR = 29,52%`, `F1_ref = 0,4138 / F1_bal = 0,7494`.
+    - `hybrid`: **`60,83% [52,50; 69,17]`** (trong kho **`55,24%`**), điểm đúng **`4,000/5`**, bám sát nguồn **`0,7925`**, `1-hop = 82,86%`, **`2-hop = 63,33%`**, **`3-hop = 33,33%`**, **`TRR = 100,00% (15/15)`**, **`FRR = 0,00% (0/105)`**, **`F1_ref = F1_bal = 1,0000`**, McNemar **`36 thắng – 6 thua (p = 0,000003)`** (trong kho `34–6`, `p = 0,000008`), `at_offline_char_cap_count = 44` (giảm từ `61`).
+  - **620 câu niêm phong chỉ đọc (`eval_v70_postpatch_620.json`, `532,17 s`):** **`ID FRR = 0,00% (0/310, cận trên 95% = 0,96%)`**, **`OOD TRR = 70,65% (219/310)`**, **`Near OOD = 74,58% (176/236)`**, **`Far OOD = 58,11% (43/74)`**, `0` lệch đối xứng, `p50 = 800,61 ms`, `p95 = 1.815,25 ms`.
+  - **Hội tụ 3 trụ cột (`eval_v70_convergence.json`, `627,33 s`):** `SHACL = PASS (0 violations)`, `bench300`: `ctx = 84,00%`, `unit_pass = 63,00%` (`global = 25,00%`), `TRR = 96,67%`, `FRR = 0,00%`, `F1 = 0,9831`; `unseen_ood_v60`: `TRR = 97,37% (37/38)`; `unseen_60`: `TRR = 90,00% (36/40)`, `FRR = 0,00%`; `p4_ui`: `16/16` hubs, `0` dangling, `0` orphan, `3/3` banned warnings.
+  - Đúc kết NotebookLM CDP (`v70-synth-polish`): `ok = true`.
+
+
+---
+
+## Mốc Khóa Cuối Sau Sửa Xếp hạng Đặc trị `HuongDanDacTri` & Chặn Giống Anh em (`541/541` Tests Passed, 2026-12-27)
+
+- **Chỉnh sửa tối thiểu (`src/wikicrop_kg/graph/synthesizer.py`):**
+  1. Bổ sung `has_material_ask_intent` (`_aux_sc["material_usage_ask"] >= _aux_thr`); cộng bonus cho dữ kiện `HuongDanDacTri` khi hỏi thuốc/sâu bệnh (`+2,4` nếu hỏi vật tư, `+1,4` nếu hỏi sâu bệnh, `+3,2` khi khớp tên vật tư, `+2,2` khi khớp tên sâu bệnh) và hạ bonus cạnh `KHANG`/`CHONG_CHIU`/`BI_HAI_BOI` xuống `+1,2` khi hỏi vật tư mà không hỏi kháng (khôi phục hoàn toàn `WC300V21_140` / `test_rc4_hq2000_and_nk7328_retrieval_recovery`).
+  2. Bổ sung `overshadowed_crop_surfaces` trong `_is_focus_bucket` để tên cây cha trần (`lạc`, `lúa`, `ngô`) không khớp rộng sang bucket các giống anh em khác khi truy vấn đã nêu đích danh một giống con (`Lạc MD9`), vẫn giữ nguyên bucket cây cha đúng tên (`bk == surf`), trang hướng dẫn/danh sách và câu hỏi không nêu giống.
+- **Kiểm tra chất lượng mã & toàn bộ 541 kiểm thử:**
+  - `ruff check src scripts tests paper/scripts/plot_v7_figures.py`: **`All checks passed!`**
+  - `pytest -m "not integration" -q`: **`541 passed, 1 deselected, 0 failed` (`713,54 s`)**.
+- **Chạy lại toàn bộ 4 benchmark trên đúng mã nguồn cuối cùng không sửa thêm:**
+  - **300 câu quy tắc cố định (`eval_v70_benchmark_v2_1_deterministic.json`, `875,75 s`):**
+    - `vector_only`: `ctx_pass = 40,00%`, `ans_pass = 29,00%`, `unit_recall = 42,00%`, `ungrounded = 0,0268`, `TRR = 73,33%`, `FRR = 26,30%`, `F1 = 0,3577`.
+    - `local`: `ctx_pass = 80,67%`, `ans_pass = 51,67%`, `unit_recall = 71,89%`, `ungrounded = 0,0161`, `TRR = 96,67%`, `FRR = 0,00%`, `F1 = 0,9831`.
+    - `hybrid`: **`ctx_pass = 87,67% [83,67; 91,67]`**, **`ans_pass = 52,33% [46,00; 58,00]`**, **`unit_recall = 72,50%`**, **`ungrounded = 0,0159`**, `held_out_120`: `ctx = 91,67% / ans = 50,83%`, `local global ctx = 30,00% -> hybrid global ctx = 65,00%` (Louvain `+7,00 điểm %`), `TRR = 96,67% (29/30)`, `FRR = 0,00%`, `F1 = 0,9831`, `citation_valid = 1,0000`, `quote_match = 0,9994`.
+  - **Chấm mù độc lập 8 worker `gpt-6-luna` (`eval_v70_benchmark_v2_1_codex_judge.json`, `240/240`, `46 s`, `invariant_a=0, invariant_b=0`):**
+    - `vector_only`: `33,33% [25,00; 42,50]` (trong kho `26,67% [18,10; 35,24]`), điểm đúng `2,917/5` (trong kho `2,724/5`), bám sát nguồn `0,5075`, `1-hop = 65,71%`, `2-hop = 13,33%`, `3-hop = 3,33%`, `global = 0,00% (1,900/5)`, `TRR = 80,00% (12/15)`, `FRR = 26,67% (28/105)`, `F1_ref = 0,4364 / F1_bal = 0,7652`, `mean_chars = 797,3`, `at_offline_char_cap_count = 9`.
+    - `hybrid`: **`62,50% [53,33; 70,83]`** (trong kho **`57,14% [47,62; 66,67]`**), điểm đúng **`3,992/5`** (trong kho **`3,848/5`**), bám sát nguồn **`0,7883`**, `1-hop = 82,86%`, **`2-hop = 70,00%`** (`sau_benh_trieu_chung_thuoc = 81,82%`), **`3-hop = 33,33%`**, `global = 0,00% (2,300/5)`, **`TRR = 100,00% (15/15)`**, **`FRR = 0,00% (0/105)`**, **`F1_ref = F1_bal = 1,0000`**, `mean_chars = 1.576,8`, `at_offline_char_cap_count = 40`.
+    - McNemar chính xác (`hybrid` vs `vector_only`): toàn tập 120 câu **`39 thắng – 4 thua`** (`Δ = +29,17% [+20,00; +38,33]`, **`p = 3,11 × 10⁻⁸`**); trong kho 105 câu **`36 thắng – 4 thua`** (`Δ = +30,48% [+20,00; +40,00]`, **`p = 1,86 × 10⁻⁷`**).
+  - **620 câu niêm phong chỉ đọc (`eval_v70_postpatch_620.json`, `--workers 1`, `520,09 s`):** `Layer-1 E5 only`: `ID FRR = 0,00% (0/310)`, `OOD TRR = 53,87% (167/310)`, `Near = 60,59% (143/236)`, `Far = 32,43% (24/74)`; đầy đủ 2 tầng: **`ID FRR = 0,00% (0/310, cận trên 95% = 0,96%)`**, **`OOD TRR = 68,39% (212/310)`**, **`Near OOD = 72,03% (170/236)`**, **`Far OOD = 56,76% (42/74)`**, `0` lệch đối xứng `AI=0`/`AI=1`, **`p50 = 808,01 ms`**, **`p95 = 1.505,13 ms`**.
+  - **Hội tụ 3 trụ cột (`eval_v70_convergence.json`, `545,65 s`):** `SHACL = PASS (0 violations)`, `bench300`: `ctx = 84,00%`, `unit_pass = 63,00%` (`global = 25,00%`), `TRR = 96,67% (29/30)`, `FRR = 0,00%`, `F1 = 0,9831`; `unseen_ood_v60`: `TRR = 97,37% (37/38, F1 = 0,9867)`; `unseen_60`: `TRR = 90,00% (36/40), FRR = 0,00% (F1 = 0,9474)`; `p4_ui`: `16/16` hubs, `0` dangling, `0` orphan, `3/3` banned warnings.

@@ -1,0 +1,95 @@
+\begin{tikzpicture}[
+  x=1cm, y=1cm,
+  >=Stealth,
+  font=\rmfamily\fontsize{8}{9.4}\selectfont,
+  phase/.style={font=\rmfamily\fontsize{9.2}{10.6}\selectfont\bfseries, text=accentnavy, anchor=west},
+  stitle/.style={font=\rmfamily\fontsize{8.0}{9.2}\selectfont\bfseries, text=inkdark, align=center, anchor=north, inner sep=1pt},
+  ssub/.style={font=\rmfamily\fontsize{6.65}{7.8}\selectfont, text=inkmuted, align=center, anchor=north, inner sep=0.5pt},
+  flow/.style={-{Stealth[length=2.1mm,width=1.6mm,round]}, line width=0.95pt, draw=slate},
+  dataflow/.style={-{Stealth[length=2.2mm,width=1.65mm,round]}, line width=1.0pt, draw=accentteal},
+  checkflow/.style={-{Stealth[length=1.9mm,width=1.45mm,round]}, line width=0.8pt, densely dashed, draw=accentblue},
+  rejectflow/.style={-{Stealth[length=1.7mm,width=1.3mm,round]}, line width=0.75pt, draw=accentcoral},
+  flbl/.style={font=\rmfamily\fontsize{6.45}{7.4}\selectfont\itshape, inner sep=1.6pt, fill=white, rounded corners=1.5pt},
+]
+  \definecolor{inkdark}{HTML}{1E293B}
+  \definecolor{inkmuted}{HTML}{475569}
+  \definecolor{slate}{HTML}{475569}
+  \definecolor{accentnavy}{HTML}{1B365D}
+  \definecolor{accentteal}{HTML}{0F766E}
+  \definecolor{accentblue}{HTML}{3B82F6}
+  \definecolor{accentcoral}{HTML}{DC2626}
+  \definecolor{dividergray}{HTML}{94A3B8}
+
+  % Base hand-crafted 2D editorial scientific illustration (4x4, text-free, arrow-free)
+  \node[anchor=south west, inner sep=0] at (0, 0) {%
+    \includegraphics[width=15.6cm]{fig0_pipeline_artwork.png}%
+  };
+
+  % ==========================================================
+  % (a) Offline Knowledge Graph Construction
+  % ==========================================================
+  \node[phase] at (0.30, 8.22)
+    {(a) Xây dựng đồ thị tri thức từ bài viết WikiCrop};
+
+  % Gentle curved arrows between top row stations
+  \draw[flow] (3.86, 6.47) to[out=20,in=160] (4.59, 6.47);
+  \draw[flow] (7.30, 6.47) to[out=20,in=160] (8.41, 6.47);
+  \draw[flow] (10.87, 6.47) to[out=20,in=160] (11.93, 6.47);
+
+  \node[stitle, text width=3.2cm] (a1t) at (2.33, 5.28) {Bài viết WikiCrop};
+  \node[ssub,   text width=3.2cm]       at (a1t.south) {435 bài $\rightarrow$ 5.130 đoạn văn};
+
+  \node[stitle, text width=3.3cm] (a2t) at (5.95, 5.28) {Chuẩn hóa dữ liệu};
+  \node[ssub,   text width=3.4cm]       at (a2t.south) {Đơn vị đo $\cdot$ Tên cây\\Thuốc BVTV (TT 75/2025)};
+
+  \node[stitle, text width=4.1cm] (a3t) at (9.64, 5.28) {Liên kết cây trồng \& Dữ kiện};
+  \node[ssub,   text width=3.8cm]       at (a3t.south) {Phân loại, giống, sâu bệnh\\\& điều kiện canh tác};
+
+  \node[stitle, text width=3.4cm] (a4t) at (13.36, 5.28) {Đồ thị tri thức Neo4j};
+  \node[ssub,   text width=3.5cm]       at (a4t.south) {29.618 nút $\cdot$ 106.830 cạnh\\241 cụm chủ đề};
+
+  % ==========================================================
+  % Soft horizontal dashed separator between offline & online
+  % ==========================================================
+  \draw[dashed, line width=0.65pt, dash pattern=on 3.5pt off 3pt, draw=dividergray]
+    (0.25, 4.18) -- (15.35, 4.18);
+
+  % TRUE data-feed arrows from Neo4j (A4) down to online retrieval (B3) & filter (B2)
+  \draw[dataflow] (13.45, 4.18) to[out=250,in=40]
+    (10.22, 3.44);
+  \draw[checkflow] (12.35, 4.18) to[out=200,in=56]
+    (6.48, 3.26);
+
+  \node[flbl, text=accentblue!85!black] at (9.05, 3.92)
+    {kiểm tra cây trồng trong đồ thị};
+  \node[flbl, text=accentteal] at (12.22, 3.68)
+    {truy xuất đồ thị con \& đoạn văn gốc};
+
+  % ==========================================================
+  % (b) Online Question Answering on the Knowledge Graph
+  % ==========================================================
+  \node[phase] at (0.30, 3.78)
+    {(b) Hỏi đáp trực tuyến trên đồ thị tri thức};
+
+  % Gentle curved arrows between bottom row stations
+  \draw[flow] (3.71, 2.22) to[out=16,in=164] (4.56, 2.22);
+  \draw[flow] (7.37, 2.22) to[out=16,in=164] (8.46, 2.22);
+  \draw[flow] (10.83, 2.22) to[out=16,in=164] (12.01, 2.22);
+
+  \node[stitle, text width=3.1cm] (b1t) at (2.33, 0.80) {Câu hỏi người dùng};
+  \node[ssub,   text width=3.1cm]       at (b1t.south) {Tiếng Việt tự nhiên};
+
+  \node[stitle, text width=4.2cm] (b2t) at (5.97, 0.80) {Nhận diện chủ đề \& Lọc câu hỏi};
+  \node[ssub,   text width=3.9cm] (b2s) at (b2t.south) {Xác định cây trồng\\Chặn câu hỏi ngoài phạm vi};
+
+  % Clean coral rejection note directly beneath B2
+  \node[font=\rmfamily\fontsize{6.3}{7.3}\selectfont\itshape, text=accentcoral!85!black, anchor=north, inner sep=1pt]
+    (rej) at (5.97, -0.26) {Từ chối câu hỏi ngoài phạm vi};
+  \draw[rejectflow] (b2s.south) -- (rej.north);
+
+  \node[stitle, text width=3.3cm] (b3t) at (9.65, 0.80) {Truy xuất GraphRAG};
+  \node[ssub,   text width=3.6cm]       at (b3t.south) {Đồ thị con, cụm chủ đề\\\& đoạn văn nguồn};
+
+  \node[stitle, text width=3.4cm] (b4t) at (13.34, 0.80) {Câu trả lời có trích dẫn};
+  \node[ssub,   text width=3.5cm]       at (b4t.south) {Câu trích gốc, sơ đồ\\\& cảnh báo BVTV};
+\end{tikzpicture}

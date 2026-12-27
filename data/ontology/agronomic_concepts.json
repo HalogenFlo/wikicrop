@@ -761,13 +761,15 @@
     "taxonomy_lookup": {
       "prototypes_vi": [
         "cây thuộc họ bộ chi loài thực vật nào phân loại khoa học",
-        "các loài cây thuộc họ thực vật này gồm những cây nào"
+        "các loài cây thuộc họ thực vật này gồm những cây nào",
+        "danh pháp loài khoa học tên khoa học hai phần của loài cây gốc"
       ]
     },
     "material_usage_ask": {
       "prototypes_vi": [
         "dùng thuốc hoạt chất phân bón vật tư gì để phun đặc trị phòng trừ diệt sâu bệnh",
-        "hoạt chất bảo vệ thực vật nào bị cấm hoặc hạn chế sử dụng"
+        "hoạt chất bảo vệ thực vật nào bị cấm hoặc hạn chế sử dụng",
+        "thuốc bảo vệ thực vật khuyến cáo sử dụng trong quy trình chăm sóc và hướng dẫn kỹ thuật canh tác"
       ]
     },
     "quality_trait": {

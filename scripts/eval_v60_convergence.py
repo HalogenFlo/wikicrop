@@ -16,6 +16,8 @@ from wikicrop_kg.retrieval.bm25 import fold_vi_ascii
 from wikicrop_kg.retrieval.engine import UnifiedRetrievalEngine
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
@@ -157,10 +159,25 @@ def _eval_retrieval_set(
     rows: list[dict[str, Any]],
     *,
     top_k: int = 10,
+    workers: int = 1,
 ) -> dict[str, Any]:
     total = len(rows)
     if total == 0:
         return {"n": 0}
+
+    def _run_one(row: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], float]:
+        q = str(row.get("query") or "")
+        t0 = time.perf_counter()
+        res = engine.ask(q, top_k=top_k)
+        return row, res, (time.perf_counter() - t0) * 1000.0
+
+    if workers > 1:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            row_results = list(pool.map(_run_one, rows))
+    else:
+        row_results = [_run_one(row) for row in rows]
 
     ctx_hits = 0
     ans_unit_recalls: list[float] = []
@@ -173,16 +190,14 @@ def _eval_retrieval_set(
     max_ctx_chars = 0
     miss_examples: list[dict[str, Any]] = []
 
-    for row in rows:
+    for row, res, lat_ms in row_results:
         q = str(row.get("query") or "")
         expected = str(row.get("expected_behavior") or "answer")
         split = str(row.get("split") or row.get("group") or "all")
         hop = str(row.get("hop") or "unknown")
         rtype = str(row.get("refusal_type") or "")
 
-        t0 = time.perf_counter()
-        res = engine.ask(q, top_k=top_k)
-        latencies_ms.append((time.perf_counter() - t0) * 1000.0)
+        latencies_ms.append(lat_ms)
         max_ctx_chars = max(max_ctx_chars, len(str(res.get("composed_context") or "")))
 
         refused = bool(res.get("refused"))
@@ -425,6 +440,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="WikiCrop-KG v6.5 3-pillar convergence evaluation.")
     parser.add_argument("--gguf", default="models/wikicrop_slm_active.gguf")
     parser.add_argument("--threads", type=int, default=6)
+    parser.add_argument("--workers", type=int, default=12)
+    parser.add_argument("--slm-pool-size", type=int, default=6)
+    parser.add_argument("--output", type=Path, default=ROOT / "data/runs/eval_v60_convergence.json")
     parser.add_argument("--no-premise-verifier", action="store_true")
     args = parser.parse_args()
 
@@ -436,19 +454,19 @@ def main() -> int:
     premise_verifier = None
     gguf_p = ROOT / args.gguf
     if not args.no_premise_verifier and gguf_p.is_file():
-        from wikicrop_kg.local_ai.gguf_runner import LocalGGUFRunner
+        from scripts.eval_benchmark_300 import _PooledGGUFBackend
+
         from wikicrop_kg.local_ai.premise_verifier import LocalPremiseVerifier
 
-        slm_backend = LocalGGUFRunner(
-            enabled=True,
-            model_path=gguf_p,
-            n_threads=int(args.threads),
+        slm_backend = _PooledGGUFBackend(
+            gguf_p,
+            pool_size=max(1, min(int(args.slm_pool_size), max(1, int(args.workers)))),
+            n_threads=3 if int(args.slm_pool_size) > 1 else int(args.threads),
             n_ctx=2048,
-            timeout_s=20.0,
-            n_gpu_layers=0,
+            timeout_s=25.0,
         )
         if slm_backend.is_available():
-            premise_verifier = LocalPremiseVerifier(slm_backend)
+            premise_verifier = LocalPremiseVerifier(slm_backend, cache_size=1024)
 
     try:
         engine = UnifiedRetrievalEngine.from_index_dir(ROOT / "data/graphrag_index_v60")
@@ -457,9 +475,9 @@ def main() -> int:
         ood_v60 = _read_jsonl(ROOT / "data/benchmark/unseen_ood_v60.jsonl")
         unseen60 = _read_jsonl(ROOT / "data/benchmark/adversarial_generalization_unseen_60.jsonl")
 
-        p2_bench300 = _eval_retrieval_set(engine, bench300, top_k=10)
-        p2_ood_v60 = _eval_retrieval_set(engine, ood_v60, top_k=10)
-        p2_unseen60 = _eval_retrieval_set(engine, unseen60, top_k=10)
+        p2_bench300 = _eval_retrieval_set(engine, bench300, top_k=10, workers=max(1, int(args.workers)))
+        p2_ood_v60 = _eval_retrieval_set(engine, ood_v60, top_k=10, workers=max(1, int(args.workers)))
+        p2_unseen60 = _eval_retrieval_set(engine, unseen60, top_k=10, workers=max(1, int(args.workers)))
 
         v57_eval_ref_path = ROOT / "data/runs/eval_v57_benchmark_v2_1_deterministic.json"
         v57_retrieval_ref: dict[str, Any] = {}
@@ -498,7 +516,7 @@ def main() -> int:
         "pillar_4_ui_graph_and_safety": p4_ui,
     }
 
-    out_path = ROOT / "data/runs/eval_v60_convergence.json"
+    out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 

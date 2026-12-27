@@ -543,6 +543,13 @@ def _extract_bundle_from_blocks(
                     "evidence": all_evs_pg,
                 })
             else:
+                tp_keys = [_resolve_key("SauBenh", n) for n in pest_names]
+                concept_keys_pg = list(dict.fromkeys([
+                    *tp_keys,
+                    *pg_prod_keys,
+                    *pg_act_keys,
+                    *avoid_keys_pg,
+                ]))
                 facts.append({
                     "fact_id": str(pg.get("fact_id") or f"pg:{block_id}:{idx}"),
                     "fact_type": "HuongDanDacTri",
@@ -551,7 +558,9 @@ def _extract_bundle_from_blocks(
                     "subject_label": subj_label,
                     "subject_name": subj_name,
                     "generic_untargeted": bool(pg.get("generic_untargeted", False)),
-                    "target_pest_keys": [_resolve_key("SauBenh", n) for n in pest_names],
+                    "target_pests": pest_names,
+                    "target_pest_keys": tp_keys,
+                    "concept_keys": concept_keys_pg,
                     "product_keys": pg_prod_keys,
                     "active_ingredient_keys": pg_act_keys,
                     "materials": all_mats,

@@ -17,8 +17,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 FIG_DIR = REPO_ROOT / "paper" / "figures"
 CREDS_FILE = REPO_ROOT / "Neo4j-99ccf254-Created-2026-12-14.txt"
 
-VIEWPORT_W = 1200
-VIEWPORT_H = 740
+VIEWPORT_W = 1400
+VIEWPORT_H = 820
 DPR = 3
 
 PRIORITY_ORDER = [
@@ -50,6 +50,25 @@ PRIORITY_ORDER = [
     "DuKienNongHoc",
     "KhaiNiemMien",
     "ThucTheCayTrong",
+    "BacGioi",
+    "BacNganh",
+    "BacLop",
+    "BacBo",
+    "BacHo",
+    "BacPhanHo",
+    "BacChi",
+    "BacLoai",
+    "BacDuoiLoai",
+    "V_NhomCay",
+    "V_CayTrong",
+    "V_PhanNhom",
+    "V_GiongCay",
+    "V_DuKien",
+    "V_SauBenh",
+    "V_MoiTruong",
+    "V_DiaDanh",
+    "V_DoanVan",
+    "V_BaiViet",
 ]
 
 
@@ -64,6 +83,7 @@ def _style(color: str, caption_prop: str, size: int = 37) -> dict[str, Any]:
 REL_TYPES = [
     "BAO_GOM",
     "THUOC_PHAN_LOAI",
+    "PHAN_LOAI_CAY",
     "TOM_TAT",
     "KHANG",
     "DUOC_CHON_TAO_BOI",
@@ -74,6 +94,7 @@ REL_TYPES = [
     "CO_BUOC_CANH_TAC",
     "CHUNG_MINH_BOI",
     "CO_DOAN_VAN",
+    "THUOC_BAI_VIET",
     "TAO_BOI",
 ]
 
@@ -111,6 +132,25 @@ NODE_STYLES: dict[str, dict[str, Any]] = {
     "DuKienNongHoc": _style("#FDE68A", "fact_id", 33),
     "KhaiNiemMien": _style("#BAE6FD", "ten", 33),
     "ThucTheCayTrong": _style("#A7F3D0", "ten", 34),
+    "BacGioi": _style("#2563EB", "hien_thi", 88),
+    "BacNganh": _style("#60A5FA", "hien_thi", 84),
+    "BacLop": _style("#93C5FD", "hien_thi", 84),
+    "BacBo": _style("#2DD4BF", "hien_thi", 80),
+    "BacHo": _style("#5EEAD4", "hien_thi", 80),
+    "BacPhanHo": _style("#99F6E4", "hien_thi", 80),
+    "BacChi": _style("#A7F3D0", "hien_thi", 80),
+    "BacLoai": _style("#FDE68A", "hien_thi", 80),
+    "BacDuoiLoai": _style("#FED7AA", "hien_thi", 80),
+    "V_NhomCay": _style("#60A5FA", "hien_thi", 84),
+    "V_CayTrong": _style("#6EE7B7", "hien_thi", 82),
+    "V_PhanNhom": _style("#C7D2FE", "hien_thi", 82),
+    "V_GiongCay": _style("#7DD3FC", "hien_thi", 80),
+    "V_DuKien": _style("#FDE047", "hien_thi", 84),
+    "V_SauBenh": _style("#FDA4AF", "hien_thi", 80),
+    "V_MoiTruong": _style("#BEF264", "hien_thi", 80),
+    "V_DiaDanh": _style("#A5F3FC", "hien_thi", 80),
+    "V_DoanVan": _style("#CBD5E1", "hien_thi", 80),
+    "V_BaiViet": _style("#FDBA74", "hien_thi", 80),
 }
 
 QUERIES: list[dict[str, Any]] = [
@@ -166,6 +206,108 @@ QUERIES: list[dict[str, Any]] = [
             "RETURN p1, p2, p3"
         ),
     },
+    {
+        "name": "shot_4_taxonomy_hierarchy",
+        "layout": "hierarchical",
+        "open_nang_suat_details": False,
+        "cypher": (
+            "MATCH (g:PhanLoaiSinhHoc {rank: 'gioi', ten: 'Plantae'}) "
+            "MATCH (g)-[:BAO_GOM]->(ng:PhanLoaiSinhHoc {rank: 'nganh', ten: 'Magnoliophyta'})"
+            "-[:BAO_GOM]->(lp:PhanLoaiSinhHoc {rank: 'lop', ten: 'Dicotyledonae'})"
+            "<-[:THUOC_PHAN_LOAI]-(kl:CayTrong {ten: 'Khoai lang'}) "
+            "MATCH (g)-[:BAO_GOM]->(b1:PhanLoaiSinhHoc {rank: 'bo', ten: 'Solanales'})"
+            "-[:BAO_GOM]->(h1:PhanLoaiSinhHoc {rank: 'ho', ten: 'Convolvulaceae'})"
+            "-[:BAO_GOM]->(c1:PhanLoaiSinhHoc {rank: 'chi', ten: 'Ipomoea'})"
+            "-[:BAO_GOM]->(sp1:PhanLoaiSinhHoc {rank: 'loai', ten: 'Ipomoea batatas'})"
+            "<-[:THUOC_PHAN_LOAI]-(kl) "
+            "MATCH (g)-[:BAO_GOM]->(b2:PhanLoaiSinhHoc {rank: 'bo', ten: 'Poales'})"
+            "-[:BAO_GOM]->(h2:PhanLoaiSinhHoc {rank: 'ho', ten: 'Poaceae'})"
+            "-[:BAO_GOM]->(c2:PhanLoaiSinhHoc {rank: 'chi', ten: 'Oryza'})"
+            "-[:BAO_GOM]->(sp2:PhanLoaiSinhHoc {rank: 'loai', ten: 'Oryza sativa'})"
+            "-[:BAO_GOM]->(dl2:PhanLoaiSinhHoc {rank: 'duoi_loai', ten: 'Oryza sativa subsp. indica'}) "
+            "MATCH (lua:CayTrong {ten: 'Lúa'})-[:THUOC_PHAN_LOAI]->(sp2) "
+            "MATCH (g)-[:BAO_GOM]->(b3:PhanLoaiSinhHoc {rank: 'bo', ten: 'Fabales'})"
+            "-[:BAO_GOM]->(h3:PhanLoaiSinhHoc {rank: 'ho', ten: 'Fabaceae'})"
+            "-[:BAO_GOM]->(ph3:PhanLoaiSinhHoc {rank: 'phan_ho', ten: 'Faboideae'})"
+            "-[:BAO_GOM]->(c3:PhanLoaiSinhHoc {rank: 'chi', ten: 'Arachis'})"
+            "-[:BAO_GOM]->(sp3:PhanLoaiSinhHoc {rank: 'loai', ten: 'Arachis hypogaea'})"
+            "<-[:THUOC_PHAN_LOAI]-(lac:CayTrong {ten: 'Lạc'}) "
+            "WITH g, ng, lp, kl, b1, h1, c1, sp1, b2, h2, c2, sp2, dl2, lua, b3, h3, ph3, c3, sp3, lac LIMIT 1 "
+            "WITH apoc.create.vNode(['BacGioi'], {hien_thi: 'Giới: Plantae'}) AS vg, "
+            "apoc.create.vNode(['BacNganh'], {hien_thi: 'Ngành: Ngọc lan'}) AS vng, "
+            "apoc.create.vNode(['BacLop'], {hien_thi: 'Lớp: 2 lá mầm'}) AS vlp, "
+            "apoc.create.vNode(['BacBo'], {hien_thi: 'Bộ: Solanales'}) AS vb1, "
+            "apoc.create.vNode(['BacHo'], {hien_thi: 'Họ: Bìm bìm'}) AS vh1, "
+            "apoc.create.vNode(['BacChi'], {hien_thi: 'Chi: Ipomoea'}) AS vc1, "
+            "apoc.create.vNode(['BacLoai'], {hien_thi: 'Loài: I. batatas'}) AS vsp1, "
+            "apoc.create.vNode(['V_CayTrong'], {hien_thi: 'Cây: Khoai lang'}) AS vkl, "
+            "apoc.create.vNode(['BacBo'], {hien_thi: 'Bộ: Poales'}) AS vb2, "
+            "apoc.create.vNode(['BacHo'], {hien_thi: 'Họ: Poaceae'}) AS vh2, "
+            "apoc.create.vNode(['BacChi'], {hien_thi: 'Chi: Oryza'}) AS vc2, "
+            "apoc.create.vNode(['BacLoai'], {hien_thi: 'Loài: O. sativa'}) AS vsp2, "
+            "apoc.create.vNode(['BacDuoiLoai'], {hien_thi: 'Dưới loài: indica'}) AS vdl2, "
+            "apoc.create.vNode(['V_CayTrong'], {hien_thi: 'Cây: Lúa'}) AS vlua, "
+            "apoc.create.vNode(['BacBo'], {hien_thi: 'Bộ: Fabales'}) AS vb3, "
+            "apoc.create.vNode(['BacHo'], {hien_thi: 'Họ: Fabaceae'}) AS vh3, "
+            "apoc.create.vNode(['BacPhanHo'], {hien_thi: 'Phân họ: Faboideae'}) AS vph3, "
+            "apoc.create.vNode(['BacChi'], {hien_thi: 'Chi: Arachis'}) AS vc3, "
+            "apoc.create.vNode(['BacLoai'], {hien_thi: 'Loài: A. hypogaea'}) AS vsp3, "
+            "apoc.create.vNode(['V_CayTrong'], {hien_thi: 'Cây: Lạc'}) AS vlac "
+            "RETURN [vg, vng, vlp, vb1, vh1, vc1, vsp1, vkl, vb2, vh2, vc2, vsp2, vdl2, vlua, vb3, vh3, vph3, vc3, vsp3, vlac] AS nodes, "
+            "[apoc.create.vRelationship(vg,'BAO_GOM',{},vng), apoc.create.vRelationship(vng,'BAO_GOM',{},vlp), "
+            "apoc.create.vRelationship(vlp,'PHAN_LOAI_CAY',{},vkl), "
+            "apoc.create.vRelationship(vg,'BAO_GOM',{},vb1), apoc.create.vRelationship(vb1,'BAO_GOM',{},vh1), "
+            "apoc.create.vRelationship(vh1,'BAO_GOM',{},vc1), apoc.create.vRelationship(vc1,'BAO_GOM',{},vsp1), "
+            "apoc.create.vRelationship(vsp1,'PHAN_LOAI_CAY',{},vkl), "
+            "apoc.create.vRelationship(vg,'BAO_GOM',{},vb2), apoc.create.vRelationship(vb2,'BAO_GOM',{},vh2), "
+            "apoc.create.vRelationship(vh2,'BAO_GOM',{},vc2), apoc.create.vRelationship(vc2,'BAO_GOM',{},vsp2), "
+            "apoc.create.vRelationship(vsp2,'BAO_GOM',{},vdl2), apoc.create.vRelationship(vsp2,'PHAN_LOAI_CAY',{},vlua), "
+            "apoc.create.vRelationship(vg,'BAO_GOM',{},vb3), apoc.create.vRelationship(vb3,'BAO_GOM',{},vh3), "
+            "apoc.create.vRelationship(vh3,'BAO_GOM',{},vph3), apoc.create.vRelationship(vph3,'BAO_GOM',{},vc3), "
+            "apoc.create.vRelationship(vc3,'BAO_GOM',{},vsp3), apoc.create.vRelationship(vsp3,'PHAN_LOAI_CAY',{},vlac)] AS rels"
+        ),
+    },
+    {
+        "name": "shot_5_agronomic_hierarchy",
+        "layout": "hierarchical",
+        "open_nang_suat_details": False,
+        "cypher": (
+            "MATCH (nhom:NhomCay {ten: 'Ngũ cốc'})-[:BAO_GOM]->(lua:CayTrong {ten: 'Lúa'}) "
+            "MATCH (lua)-[:BAO_GOM]->(pn:PhanNhomGiong {ten: 'bộ giống lúa quốc gia'})-[:BAO_GOM]->(st24:GiongCay {ten: 'Lúa ST24'}) "
+            "MATCH (lua)-[:BAO_GOM]->(st25:GiongCay {ten: 'Lúa ST25'}) "
+            "MATCH (lua)-[:BAO_GOM]->(om:GiongCay {ten: 'Lúa OM5451'}) "
+            "MATCH (st25)-[:KHANG]->(sb:SauBenh {ten: 'Bệnh đạo ôn'}) "
+            "MATCH (st25)-[:THICH_HOP_VOI]->(env:DieuKienMoiTruong {ten: 'Mặn'}) "
+            "MATCH (st25)-[:CO_XUAT_XU_TU]->(dd:DiaDanh {ten: 'Sóc Trăng'}) "
+            "MATCH (st25)-[:CO_QUAN_SAT]->(obs:QuanSatTinhTrang {trait_name: 'Năng suất'})"
+            "-[:CHUNG_MINH_BOI]->(u:DoanVanBan {unit_id: 'u:62:0019'})<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon {title: 'Lúa'}) "
+            "WITH nhom, lua, pn, st24, st25, om, sb, env, dd, obs, u, doc LIMIT 1 "
+            "WITH apoc.create.vNode(['V_NhomCay'], {hien_thi: 'Nhóm: Ngũ cốc'}) AS vnhom, "
+            "apoc.create.vNode(['V_CayTrong'], {hien_thi: 'Cây: Lúa'}) AS vlua, "
+            "apoc.create.vNode(['V_PhanNhom'], {hien_thi: 'Phân nhóm: QG'}) AS vpn, "
+            "apoc.create.vNode(['V_GiongCay'], {hien_thi: 'Giống: ST24'}) AS vst24, "
+            "apoc.create.vNode(['V_GiongCay'], {hien_thi: 'Giống: ST25'}) AS vst25, "
+            "apoc.create.vNode(['V_GiongCay'], {hien_thi: 'Giống: OM5451'}) AS vom, "
+            "apoc.create.vNode(['V_SauBenh'], {hien_thi: 'Bệnh: Đạo ôn'}) AS vsb, "
+            "apoc.create.vNode(['V_MoiTruong'], {hien_thi: 'Đất: Mặn'}) AS venv, "
+            "apoc.create.vNode(['V_DiaDanh'], {hien_thi: 'Sóc Trăng'}) AS vdd, "
+            "apoc.create.vNode(['V_DuKien'], {hien_thi: '6,5-7,0 tấn/ha'}) AS vobs, "
+            "apoc.create.vNode(['V_DoanVan'], {hien_thi: 'Đoạn trích gốc'}) AS vu, "
+            "apoc.create.vNode(['V_BaiViet'], {hien_thi: 'Bài: Lúa'}) AS vdoc "
+            "RETURN [vnhom, vlua, vpn, vst24, vst25, vom, vsb, venv, vdd, vobs, vu, vdoc] AS nodes, "
+            "[apoc.create.vRelationship(vnhom,'BAO_GOM',{},vlua), "
+            "apoc.create.vRelationship(vlua,'BAO_GOM',{},vpn), "
+            "apoc.create.vRelationship(vpn,'BAO_GOM',{},vst24), "
+            "apoc.create.vRelationship(vlua,'BAO_GOM',{},vst25), "
+            "apoc.create.vRelationship(vlua,'BAO_GOM',{},vom), "
+            "apoc.create.vRelationship(vst25,'KHANG',{},vsb), "
+            "apoc.create.vRelationship(vst25,'THICH_HOP_VOI',{},venv), "
+            "apoc.create.vRelationship(vst25,'CO_XUAT_XU_TU',{},vdd), "
+            "apoc.create.vRelationship(vst25,'CO_QUAN_SAT',{},vobs), "
+            "apoc.create.vRelationship(vobs,'CHUNG_MINH_BOI',{},vu), "
+            "apoc.create.vRelationship(vu,'THUOC_BAI_VIET',{},vdoc)] AS rels"
+        ),
+    },
 ]
 
 
@@ -190,22 +332,39 @@ def load_neo4j_credentials() -> tuple[str, str, str, str]:
     return s.neo4j_uri, s.neo4j_user, s.neo4j_password, s.neo4j_database
 
 
-def preverify_queries(uri: str, user: str, pwd: str, db: str) -> None:
+def _collect_graph_ids(val: Any, node_ids: set[str], rel_ids: set[str]) -> None:
+    if val is None:
+        return
+    if isinstance(val, (list, tuple)):
+        for sub in val:
+            _collect_graph_ids(sub, node_ids, rel_ids)
+        return
+    if hasattr(val, "nodes") and hasattr(val, "relationships"):
+        for n in val.nodes:
+            node_ids.add(str(n.element_id))
+        for r in val.relationships:
+            rel_ids.add(str(r.element_id))
+        return
+    if hasattr(val, "labels"):
+        node_ids.add(str(val.element_id))
+    elif hasattr(val, "type") and hasattr(val, "element_id"):
+        rel_ids.add(str(val.element_id))
+
+
+def preverify_queries(uri: str, user: str, pwd: str, db: str, *, only: str = "") -> None:
     """Confirm each Cypher query returns expected non-empty subgraphs."""
+    allowed = {x.strip() for x in only.split(",") if x.strip()} if only else set()
     driver = GraphDatabase.driver(uri, auth=(user, pwd))
     try:
         for item in QUERIES:
+            if allowed and item["name"] not in allowed:
+                continue
             res = driver.execute_query(item["cypher"], database_=db)
             node_ids: set[str] = set()
             rel_ids: set[str] = set()
             for rec in res.records:
                 for val in rec.values():
-                    if val is None:
-                        continue
-                    for n in getattr(val, "nodes", []):
-                        node_ids.add(n.element_id)
-                    for r in getattr(val, "relationships", []):
-                        rel_ids.add(r.element_id)
+                    _collect_graph_ids(val, node_ids, rel_ids)
             print(
                 f"[preverify] {item['name']}: rows={len(res.records)}, "
                 f"nodes={len(node_ids)}, rels={len(rel_ids)}"
@@ -358,8 +517,9 @@ def capture_screenshots(uri: str, user: str, pwd: str, *, only: str = "") -> Non
         _dismiss_spotlights(page)
         _collapse_all_left_sidebars(page)
 
+        allowed = {x.strip() for x in only.split(",") if x.strip()} if only else set()
         for item in QUERIES:
-            if only and item["name"] != only:
+            if allowed and item["name"] not in allowed:
                 continue
             _clear_frames(page)
             editor = page.locator(".cm-content").first
@@ -380,6 +540,14 @@ def capture_screenshots(uri: str, user: str, pwd: str, *, only: str = "") -> Non
 
             _select_graph_layout(page, item["layout"])
 
+            # For pure tree shots, collapse the right-hand Results overview panel ONLY if it is currently visible
+            if item["name"] in ("shot_4_taxonomy_hierarchy", "shot_5_agronomic_hierarchy"):
+                if page.get_by_text("Results overview").count() > 0 and page.get_by_text("Results overview").first.is_visible():
+                    b = page.locator('button[aria-label="Toggle graph details panel"]').first
+                    if b.count() > 0 and b.is_visible():
+                        b.click()
+                        page.wait_for_timeout(500)
+
             fs_btn = page.locator('button[aria-label="Enter full screen"]').first
             used_fullscreen = False
             if fs_btn.count() > 0 and fs_btn.is_visible():
@@ -387,12 +555,22 @@ def capture_screenshots(uri: str, user: str, pwd: str, *, only: str = "") -> Non
                 page.wait_for_timeout(700)
                 used_fullscreen = True
 
+            # Dump aria-labels inside frame only once for diagnostics if panel still open
+            if item["name"] in ("shot_4_taxonomy_hierarchy", "shot_5_agronomic_hierarchy"):
+                try:
+                    labels = page.evaluate(
+                        "Array.from(document.querySelectorAll('button[aria-label]')).map(b => b.getAttribute('aria-label'))"
+                    )
+                    print(f"[ui] buttons: {labels[:30]}")
+                except Exception:
+                    pass
+
             fit_btn = page.locator('button[aria-label="Zoom to fit"]').first
             if fit_btn.count() > 0 and fit_btn.is_visible():
                 fit_btn.click()
                 page.wait_for_timeout(1600)
 
-            if item["name"] == "shot_2_upper_taxonomy_tree":
+            if item["name"] in ("shot_2_upper_taxonomy_tree",):
                 zin_btn = page.locator('button[aria-label="Zoom in"]').first
                 if zin_btn.count() > 0 and zin_btn.is_visible():
                     zin_btn.click()
@@ -425,7 +603,7 @@ def main() -> None:
     args = parser.parse_args()
 
     uri, user, pwd, db = load_neo4j_credentials()
-    preverify_queries(uri, user, pwd, db)
+    preverify_queries(uri, user, pwd, db, only=args.only)
     if not args.skip_capture:
         capture_screenshots(uri, user, pwd, only=args.only)
 

@@ -101,6 +101,15 @@ def _percentile(vals: list[float], p: float) -> float:
 
 
 def main() -> int:
+    import argparse
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    parser = argparse.ArgumentParser(description="Read-only post-patch evaluation on sealed_test.jsonl (620 rows).")
+    parser.add_argument("--workers", type=int, default=12)
+    args = parser.parse_args()
+    eff_workers = max(1, int(args.workers))
+
     # 1. Verify sealed_test.jsonl SHA-256 BEFORE doing anything
     manifest = json.loads((EVAL_DIR / "manifest.sha256").read_text(encoding="utf-8"))
     for fname, exp_sha in manifest["sha256"].items():
@@ -146,14 +155,20 @@ def main() -> int:
     for t, v in zip(to_batch, batch_vecs, strict=True):
         emb_cache[t] = v
 
+    _emb_lock = threading.Lock()
+
     def _fast_embed(text: str) -> list[float]:
         s = _canonicalize_for_router(text)
         v = emb_cache.get(s)
         if v is not None:
             return v
-        v_new = embedder.embed_query(s)
-        emb_cache[s] = v_new
-        return v_new
+        with _emb_lock:
+            v = emb_cache.get(s)
+            if v is not None:
+                return v
+            v_new = embedder.embed_query(s)
+            emb_cache[s] = v_new
+            return v_new
 
     register_default_embed_fn(_fast_embed)
     clear_proto_cache()
@@ -164,13 +179,67 @@ def main() -> int:
     rag = WikiCropGraphRAG(
         local_index=local_idx,
         embed_query_fn=_fast_embed,
-        transport=OfflineEvidenceSynthesizer(),
+        transport=OfflineEvidenceSynthesizer(embed_fn=_fast_embed),
         min_cosine=0.80,
     )
 
     # 3. Single read-only evaluation on sealed_test.jsonl
-    print(f"[2/3] Evaluating {len(sealed_rows)} rows on post-patch v7.0 (34ad788)...", flush=True)
+    print(f"[2/3] Evaluating {len(sealed_rows)} rows on post-patch v7.0 (workers={eff_workers})...", flush=True)
     tb = DeterministicTieBreaker()
+
+    def _eval_row(row: dict[str, Any]) -> dict[str, Any]:
+        lbl = row["label"]
+        q = str(row["query"])
+        if lbl == "stub":
+            ctx = rag.retrieve(q, mode="hybrid", top_k=6)
+            return {
+                "kind": "stub",
+                "data": {
+                    "id": row["id"],
+                    "query": q,
+                    "response_status": ctx.get("response_status"),
+                    "n_facts": len(ctx.get("facts") or []),
+                    "n_excerpts": len(ctx.get("text_units") or []),
+                },
+            }
+        if lbl not in {"id", "ood"}:
+            return {"kind": "skip"}
+
+        t0 = time.perf_counter()
+        qv = _fast_embed(q)
+        dom, ood_sc, _in_sc, margin = _score_ood_contrast(qv, ood_vecs, top_k=3)
+        refused_l1 = ood_sc >= ood_min and margin >= ood_marg
+
+        kg_refused = False
+        kg_status = ""
+        if not refused_l1:
+            ans = rag.answer(q, mode="hybrid", top_k=6)
+            kg_refused = bool(ans.get("refused"))
+            kg_status = str(ans.get("response_status") or "")
+
+        refused_ai0 = refused_l1 or kg_refused
+        rd = route_query_v7(q, embed_fn=_fast_embed, tie_breaker=tb)
+        refused_ai1 = refused_ai0 or (rd.status_hint is not None and rd.status_hint.value == "out_of_domain")
+        lat_ms = (time.perf_counter() - t0) * 1000.0
+        return {
+            "kind": lbl,
+            "row": row,
+            "q": q,
+            "dom": dom,
+            "ood_sc": ood_sc,
+            "margin": margin,
+            "refused_l1": refused_l1,
+            "kg_status": kg_status,
+            "refused_ai0": refused_ai0,
+            "refused_ai1": refused_ai1,
+            "lat_ms": lat_ms,
+        }
+
+    if eff_workers > 1:
+        with ThreadPoolExecutor(max_workers=eff_workers) as pool:
+            row_outs = list(pool.map(_eval_row, sealed_rows))
+    else:
+        row_outs = [_eval_row(r) for r in sealed_rows]
 
     l1_id_fr = 0
     l1_ood_tr = 0
@@ -192,42 +261,27 @@ def main() -> int:
     missed_ood_samples: list[dict[str, Any]] = []
     stub_results: list[dict[str, Any]] = []
 
-    for row in sealed_rows:
-        lbl = row["label"]
-        q = str(row["query"])
-        if lbl == "stub":
-            ctx = rag.retrieve(q, mode="hybrid", top_k=6)
-            stub_results.append({
-                "id": row["id"],
-                "query": q,
-                "response_status": ctx.get("response_status"),
-                "n_facts": len(ctx.get("facts") or []),
-                "n_excerpts": len(ctx.get("text_units") or []),
-            })
+    for out in row_outs:
+        kind = out["kind"]
+        if kind == "stub":
+            stub_results.append(out["data"])
             continue
-        if lbl not in {"id", "ood"}:
+        if kind == "skip":
             continue
-
-        t0 = time.perf_counter()
-        qv = _fast_embed(q)
-        dom, ood_sc, _in_sc, margin = _score_ood_contrast(qv, ood_vecs, top_k=3)
-        refused_l1 = ood_sc >= ood_min and margin >= ood_marg
-
-        kg_refused = False
-        kg_status = ""
-        if not refused_l1:
-            ans = rag.answer(q, mode="hybrid", top_k=6)
-            kg_refused = bool(ans.get("refused"))
-            kg_status = str(ans.get("response_status") or "")
-
-        refused_ai0 = refused_l1 or kg_refused
-        rd = route_query_v7(q, embed_fn=_fast_embed, tie_breaker=tb)
-        refused_ai1 = refused_ai0 or (rd.status_hint is not None and rd.status_hint.value == "out_of_domain")
+        row = out["row"]
+        q = out["q"]
+        dom = out["dom"]
+        ood_sc = out["ood_sc"]
+        margin = out["margin"]
+        refused_l1 = out["refused_l1"]
+        kg_status = out["kg_status"]
+        refused_ai0 = out["refused_ai0"]
+        refused_ai1 = out["refused_ai1"]
         if refused_ai0 != refused_ai1:
             symmetry_mismatches += 1
-        latencies_ms.append((time.perf_counter() - t0) * 1000.0)
+        latencies_ms.append(out["lat_ms"])
 
-        if lbl == "id":
+        if kind == "id":
             id_total += 1
             if refused_l1:
                 l1_id_fr += 1

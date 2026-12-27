@@ -1,0 +1,201 @@
+{
+  "template_and_official_sample": [
+    {
+      "path": "c:\\Users\\Admin\\Desktop\\wikicrop\\paper\\ctujs_samples\\ctujs_template_phan_a.docx",
+      "filename": "ctujs_template_phan_a.docx",
+      "bytes": 186425,
+      "content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "content_disposition": "attachment; filename=\"templateA_CTUJoS-OTH (4)-OTH (3)-OTH.docx\"",
+      "magic_hex": "504b030414000600",
+      "final_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/libraryFiles/downloadPublic/128",
+      "label": "Mẫu bản thảo Phần A (CTUJS Official)",
+      "source_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/libraryFiles/downloadPublic/128"
+    },
+    {
+      "path": "c:\\Users\\Admin\\Desktop\\wikicrop\\paper\\ctujs_samples\\ctujs_official_sample_48.pdf",
+      "filename": "ctujs_official_sample_48.pdf",
+      "bytes": 1087194,
+      "content_type": "application/pdf",
+      "content_disposition": "attachment; filename=\"Máº«u bÃ i bÃ¡o-OTH.pdf\"",
+      "magic_hex": "255044462d312e36",
+      "final_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/libraryFiles/downloadPublic/48",
+      "label": "Bài mẫu đã xuất bản (CTUJS Official)",
+      "source_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/libraryFiles/downloadPublic/48"
+    }
+  ],
+  "articles": [
+    {
+      "article_id": "9391",
+      "article_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/view/9391",
+      "title": "Xây dựng ngân hàng tri thức thực vật học phân cấp cho giống cây trồng dựa trên nền tảng mở WikiCrop",
+      "authors": [
+        "Trương Xuân Việt",
+        "Nguyễn Hữu Hòa",
+        "Nguyễn Đỗ Châu Giang",
+        "Huỳnh Quang Nghi",
+        "Trần Thị Minh Thảo",
+        "Lưu Trùng Dương",
+        "Lưu Tiến Đạo"
+      ],
+      "volume": "62",
+      "issue": "CĐ: SDMD",
+      "publication_date": "",
+      "firstpage": "48",
+      "lastpage": "61",
+      "doi": "10.22144/ctujos.2026.251",
+      "section": "Text.Serial.Journal",
+      "language": "vi",
+      "keywords": [
+        "Kiểm duyệt chuyên gia, MediaWiki, phân loại học thực vật, mô hình ngôn ngữ lớn, số hóa cây trồng, WikiCrop"
+      ],
+      "pdf_url_meta": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/download/9391/5339",
+      "galley_download_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/download/9391/5339",
+      "download_info": {
+        "path": "c:\\Users\\Admin\\Desktop\\wikicrop\\paper\\ctujs_samples\\ctujs_2026_wikicrop_sdmd.pdf",
+        "filename": "ctujs_2026_wikicrop_sdmd.pdf",
+        "bytes": 1196693,
+        "content_type": "application/pdf",
+        "content_disposition": "attachment; filename=\"9391-BÃ i bÃ¡o-37227-2-10-20261118.pdf\"",
+        "magic_hex": "255044462d312e36",
+        "final_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/download/9391/5339"
+      }
+    },
+    {
+      "article_id": "8962",
+      "article_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/view/8962",
+      "title": "Mô hình sinh tăng cường tự động truy xuất thủ tục hành chính công Việt Nam: Kiến trúc và đánh giá hiệu năng",
+      "authors": [
+        "Lê Anh Vũ",
+        "Nguyễn Anh Dũng",
+        "Nguyễn Ngọc Nghĩa",
+        "Nguyễn Đình Thuần",
+        "Lê Hải Đăng"
+      ],
+      "volume": "62",
+      "issue": "6",
+      "publication_date": "",
+      "firstpage": "42",
+      "lastpage": "57",
+      "doi": "10.22144/ctujos.2026.272",
+      "section": "Text.Serial.Journal",
+      "language": "vi",
+      "keywords": [
+        "Mô hình nhúng, ngôn ngữ tự nhiên, RAG, truy xuất ngữ nghĩa"
+      ],
+      "pdf_url_meta": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/download/8962/5360",
+      "galley_download_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/download/8962/5360",
+      "download_info": {
+        "path": "c:\\Users\\Admin\\Desktop\\wikicrop\\paper\\ctujs_samples\\ctujs_rag_hanh_chinh_cong.pdf",
+        "filename": "ctujs_rag_hanh_chinh_cong.pdf",
+        "bytes": 1429745,
+        "content_type": "application/pdf",
+        "content_disposition": "attachment; filename=\"8962-BÃ i bÃ¡o-37855-1-10-20261225.pdf\"",
+        "magic_hex": "255044462d312e36",
+        "final_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/download/8962/5360"
+      }
+    },
+    {
+      "article_id": "9151",
+      "article_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/view/9151",
+      "title": "Quy trình xử lý và khôi phục dữ liệu thực nghiệm nhiệt dung zeolite với sự hỗ trợ của mô hình ngôn ngữ lớn",
+      "authors": [
+        "Trần Thái Bảo",
+        "Lê Thị Thuý My",
+        "Mai Ngọc Qúi",
+        "Phạm Thị Bích Thảo",
+        "Nguyễn Thành Tiên"
+      ],
+      "volume": "62",
+      "issue": "",
+      "publication_date": "",
+      "firstpage": "190",
+      "lastpage": "205",
+      "doi": "10.22144/ctujos.2026.196",
+      "section": "Text.Serial.Journal",
+      "language": "vi",
+      "keywords": [
+        "Dữ liệu khuyết, dữ liệu sai lệch, nhiệt dung, tác nhân, zeolite"
+      ],
+      "pdf_url_meta": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/download/9151/5245",
+      "galley_download_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/download/9151/5245",
+      "download_info": {
+        "path": "c:\\Users\\Admin\\Desktop\\wikicrop\\paper\\ctujs_samples\\ctujs_llm_zeolite.pdf",
+        "filename": "ctujs_llm_zeolite.pdf",
+        "bytes": 2233610,
+        "content_type": "application/pdf",
+        "content_disposition": "attachment; filename=\"9151-BÃ i bÃ¡o-35547-1-10-20260822.pdf\"",
+        "magic_hex": "255044462d312e36",
+        "final_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/download/9151/5245"
+      }
+    },
+    {
+      "article_id": "6658",
+      "article_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/view/6658",
+      "title": "Giải pháp phát hiện xâm nhập mạng sử dụng mô hình học sâu",
+      "authors": [
+        "Lê Anh Quân",
+        "Trần Minh Quang",
+        "Lý Phương Khải",
+        "Trần Trung Nguyễn",
+        "Phan Thượng Cang"
+      ],
+      "volume": "61",
+      "issue": "3",
+      "publication_date": "",
+      "firstpage": "42",
+      "lastpage": "56",
+      "doi": "10.22144/ctujos.2025.093",
+      "section": "Text.Serial.Journal",
+      "language": "vi",
+      "keywords": [
+        "BiLSTM, GRU, học sâu, UNSW-NB15, phát hiện xâm nhập mạng, Transformer"
+      ],
+      "pdf_url_meta": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/download/6658/4930",
+      "galley_download_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/download/6658/4930",
+      "download_info": {
+        "path": "c:\\Users\\Admin\\Desktop\\wikicrop\\paper\\ctujs_samples\\ctujs_2025_ids_deep_learning.pdf",
+        "filename": "ctujs_2025_ids_deep_learning.pdf",
+        "bytes": 1078930,
+        "content_type": "application/pdf",
+        "content_disposition": "attachment; filename=\"6658-BÃ i bÃ¡o-26013-4-10-20250626.pdf\"",
+        "magic_hex": "255044462d312e36",
+        "final_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/download/6658/4930"
+      }
+    },
+    {
+      "article_id": "8798",
+      "article_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/view/8798",
+      "title": "Suy luận trạng thái cảm xúc tiềm ẩn dựa trên biểu cảm khuôn mặt cầu thủ bằng mô hình chuỗi thời gian tích hợp chất lượng ảnh",
+      "authors": [
+        "Trần Hùng Cường",
+        "Nguyễn Quang Huy",
+        "Trần Hồng Sơn",
+        "Trần Thu Phương",
+        "Nguyễn Mạnh Quân",
+        "Phan Trường Giang"
+      ],
+      "volume": "62",
+      "issue": "5",
+      "publication_date": "",
+      "firstpage": "43",
+      "lastpage": "54",
+      "doi": "10.22144/ctujos.2026.215",
+      "section": "Text.Serial.Journal",
+      "language": "vi",
+      "keywords": [
+        "Biểu cảm khuôn mặt, đánh giá chất lượng ảnh, mô hình chuỗi thời gian, phân tích tâm lý cầu thủ, trạng thái cảm xúc tiềm ẩn"
+      ],
+      "pdf_url_meta": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/download/8798/5303",
+      "galley_download_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/download/8798/5303",
+      "download_info": {
+        "path": "c:\\Users\\Admin\\Desktop\\wikicrop\\paper\\ctujs_samples\\ctujs_2026_emotion_fiqa.pdf",
+        "filename": "ctujs_2026_emotion_fiqa.pdf",
+        "bytes": 1057649,
+        "content_type": "application/pdf",
+        "content_disposition": "attachment; filename=\"8798-BÃ i bÃ¡o-36921-2-10-20261102.pdf\"",
+        "magic_hex": "255044462d312e36",
+        "final_url": "https://ctujsvn.ctu.edu.vn/index.php/ctujsvn/article/download/8798/5303"
+      }
+    }
+  ]
+}

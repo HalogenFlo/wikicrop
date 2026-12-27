@@ -15,7 +15,11 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from scripts.eval_benchmark_200 import _get_or_build_query_vectors
-from scripts.eval_benchmark_300 import _safe_refusal_summary
+from scripts.eval_benchmark_300 import (
+    _PooledGGUFBackend,
+    _safe_refusal_summary,
+    build_fast_threadsafe_embed_fn,
+)
 from scripts.eval_thesis_benchmark import OfflineEvidenceSynthesizer, _run_vector_only, bootstrap_ci
 from scripts.run_v54_eval_matrix import paired_comparison
 
@@ -107,6 +111,8 @@ def prepare_codex_judge_batches(
     version_tag: str = "v53",
     reuse_existing_v53: bool = False,
     skip_bias: bool = False,
+    workers: int = 12,
+    slm_pool_size: int = 4,
 ) -> dict[str, Any]:
     """Chuẩn bị các lô JSON gọn nhẹ cho GPT-6.2-Sol chấm độc lập (hỗ trợ cả v5.3/v2 và v5.4/v2.1)."""
     batch_dir.mkdir(parents=True, exist_ok=True)
@@ -220,63 +226,110 @@ def prepare_codex_judge_batches(
     bench_items = [json.loads(ln) for ln in eff_bench_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
     held_out = [it for it in bench_items if it.get("split") == "held_out_test"]
     idx = LocalGraphRAGIndex(eff_index_dir)
+    emb_cfg = idx.manifest.get("embeddings") if isinstance(idx.manifest.get("embeddings"), dict) else {}
+    emb_backend = str(idx.manifest.get("embedding_backend") or emb_cfg.get("backend") or "hash")
+    emb_model = str(idx.manifest.get("embedding_model") or (emb_backend.split(":", 1)[1] if ":" in emb_backend else ""))
+    emb_dim = int(idx.manifest.get("embedding_dim") or emb_cfg.get("dim") or 384)
     q_vecs, used_backend = _get_or_build_query_vectors(
         [it["query"] for it in bench_items],
-        str(idx.manifest.get("embedding_backend", "hash")),
-        str(idx.manifest.get("embedding_model") or ""),
-        int(idx.manifest.get("embedding_dim", 384)),
+        emb_backend,
+        emb_model,
+        emb_dim,
         eff_qvec_cache,
     )
-    eff_transport = OfflineEvidenceSynthesizer()
+    eff_embed_fn, _fast_used = build_fast_threadsafe_embed_fn(
+        [it["query"] for it in bench_items],
+        q_vecs,
+        emb_backend,
+        emb_model,
+        emb_dim,
+    )
+    if _fast_used:
+        used_backend = _fast_used
+
+    slm_backend = None
+    premise_verifier = None
+    gguf_p = _ROOT / "models" / "wikicrop_slm_active.gguf"
+    if gguf_p.is_file():
+        from wikicrop_kg.local_ai.premise_verifier import LocalPremiseVerifier
+
+        slm_backend = _PooledGGUFBackend(
+            gguf_p,
+            pool_size=max(1, min(slm_pool_size, workers)),
+            n_threads=3,
+            n_ctx=2048,
+            timeout_s=25.0,
+        )
+        if slm_backend.is_available():
+            premise_verifier = LocalPremiseVerifier(slm_backend, cache_size=1024)
+
+    eff_transport = OfflineEvidenceSynthesizer(embed_fn=eff_embed_fn)
     rag = WikiCropGraphRAG(
         local_index=idx,
-        embed_query_fn=lambda q: q_vecs[q],
+        embed_query_fn=eff_embed_fn,
         transport=eff_transport,
+        premise_verifier=premise_verifier,
     )
     rag._backend_name = used_backend
 
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _run_one_blind(sys_name: str, it: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any]]:
+        q = it["query"]
+        if sys_name == "vector_only":
+            q_vec = q_vecs[q]
+            res = _run_vector_only(idx, q, lambda _q, _v=q_vec: _v, eff_transport, 8)
+        else:
+            res = rag.answer(q, mode="hybrid", top_k=8)
+        uid_key = f"{sys_name}::{it['id']}"
+        raw_ans = str(res.get("answer") or "")
+        ans_for_judge = raw_ans
+        meta_row = {
+            "system": sys_name,
+            "item_id": it["id"],
+            "category": it["category"],
+            "hop": it["hop"],
+            "expected_behavior": it["expected_behavior"],
+            "refusal_type": it.get("refusal_type", ""),
+            "candidate_refused": bool(res.get("refused")),
+            "generator_backend": f"offline-evidence-synthesizer-{version_tag}",
+            "answer_chars": len(raw_ans),
+            "judge_prompt_truncated": len(ans_for_judge) < len(raw_ans),
+            "at_offline_char_cap": len(raw_ans) >= 1795,
+        }
+        rec_row = {
+            "uid_key": uid_key,
+            "system": sys_name,
+            "item_id": it["id"],
+            "category": it["category"],
+            "hop": it["hop"],
+            "expected_behavior": it["expected_behavior"],
+            "refusal_type": it.get("refusal_type", ""),
+            "query": q,
+            "reference_ground_truth": str(it.get("ground_truth") or "")[:1200],
+            "required_answer_units": it.get("required_answer_units") or [],
+            "reference_evidence_quotes": [str(qt)[:320] for qt in (it.get("evidence_quotes") or [])[:6]],
+            "candidate_refused": bool(res.get("refused")),
+            "candidate_answer": ans_for_judge,
+        }
+        return uid_key, meta_row, rec_row
+
     eval_records: list[dict[str, Any]] = []
     eval_meta_map: dict[str, Any] = {}
-    for sys_name in ("vector_only", "hybrid"):
-        for it in held_out:
-            q = it["query"]
-            if sys_name == "vector_only":
-                q_vec = q_vecs[q]
-                res = _run_vector_only(idx, q, lambda _q, _v=q_vec: _v, eff_transport, 8)
+    try:
+        eff_workers = max(1, int(workers))
+        for sys_name in ("vector_only", "hybrid"):
+            if eff_workers > 1 and sys_name != "vector_only":
+                with ThreadPoolExecutor(max_workers=eff_workers) as pool:
+                    out_rows = list(pool.map(lambda it, _sn=sys_name: _run_one_blind(_sn, it), held_out))
             else:
-                res = rag.answer(q, mode="hybrid", top_k=8)
-
-            uid_key = f"{sys_name}::{it['id']}"
-            raw_ans = str(res.get("answer") or "")
-            ans_for_judge = raw_ans
-            eval_meta_map[uid_key] = {
-                "system": sys_name,
-                "item_id": it["id"],
-                "category": it["category"],
-                "hop": it["hop"],
-                "expected_behavior": it["expected_behavior"],
-                "refusal_type": it.get("refusal_type", ""),
-                "candidate_refused": bool(res.get("refused")),
-                "generator_backend": f"offline-evidence-synthesizer-{version_tag}",
-                "answer_chars": len(raw_ans),
-                "judge_prompt_truncated": len(ans_for_judge) < len(raw_ans),
-                "at_offline_char_cap": len(raw_ans) >= 1795,
-            }
-            eval_records.append({
-                "uid_key": uid_key,
-                "system": sys_name,
-                "item_id": it["id"],
-                "category": it["category"],
-                "hop": it["hop"],
-                "expected_behavior": it["expected_behavior"],
-                "refusal_type": it.get("refusal_type", ""),
-                "query": q,
-                "reference_ground_truth": str(it.get("ground_truth") or "")[:1200],
-                "required_answer_units": it.get("required_answer_units") or [],
-                "reference_evidence_quotes": [str(qt)[:320] for qt in (it.get("evidence_quotes") or [])[:6]],
-                "candidate_refused": bool(res.get("refused")),
-                "candidate_answer": ans_for_judge,
-            })
+                out_rows = [_run_one_blind(sys_name, it) for it in held_out]
+            for uid_key, meta_row, rec_row in out_rows:
+                eval_meta_map[uid_key] = meta_row
+                eval_records.append(rec_row)
+    finally:
+        if slm_backend is not None:
+            slm_backend.close()
 
     # Xáo trộn ngẫu nhiên cố định seed và gắn blind_id ẩn danh hoàn toàn hệ thống/uid_key/digest
     rng_blind = random.Random(42)
@@ -809,6 +862,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--audit-xlsx", type=Path, default=None)
     parser.add_argument("--audit-sheet", default="Human_Judge_Audit_50_Blind")
     parser.add_argument("--skip-bias", action="store_true")
+    parser.add_argument("--workers", type=int, default=12)
+    parser.add_argument("--slm-pool-size", type=int, default=4)
     args = parser.parse_args(argv)
 
     if args.prepare_batches:
@@ -819,6 +874,8 @@ def main(argv: list[str] | None = None) -> int:
             qvec_cache=args.qvec_cache,
             version_tag=args.version_tag,
             skip_bias=args.skip_bias,
+            workers=args.workers,
+            slm_pool_size=args.slm_pool_size,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
     elif args.aggregate:
