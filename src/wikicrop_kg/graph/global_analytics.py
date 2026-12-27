@@ -362,6 +362,13 @@ def classify_global_analytical_intent(
     has_non_group_anchor = False
     for ent in entities or ():
         lbl = str(ent.get("sub_label") or ent.get("label") or "").strip()
+        if not lbl:
+            nhan_list = [
+                str(x).strip()
+                for x in (ent.get("nhan") or [])
+                if str(x).strip() and str(x).strip() not in {"ThucTheCayTrong", "KhaiNiemMien"}
+            ]
+            lbl = nhan_list[0] if nhan_list else ""
         ek = str(ent.get("entity_key") or "").strip()
         nm = str(ent.get("ten") or ent.get("ten_chinh") or "").strip()
         if not ek or not lbl:

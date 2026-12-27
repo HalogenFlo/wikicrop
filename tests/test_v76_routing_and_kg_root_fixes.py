@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import numpy as np
 import pytest
@@ -28,7 +28,7 @@ from wikicrop_kg.graph.semantic_router import (
 from wikicrop_kg.graph.synthesizer import OfflineEvidenceSynthesizer
 from wikicrop_kg.retrieval.engine import UnifiedRetrievalEngine
 from wikicrop_kg.verify.shacl_gate import validate_graph_shacl_v60
-from wikicrop_kg.web.answer_formatter import _is_subject_in_scope
+from wikicrop_kg.web.answer_formatter import _extract_ordered_target_subjects, _is_subject_in_scope
 from wikicrop_kg.web.app import _check_kg_taxonomy_premise_contradiction, create_app
 from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
 
@@ -258,3 +258,111 @@ def test_f_rt_15_unified_engine_homonym_mask_and_not_found_status() -> None:
     res_absent = eng.ask("Giống lúa ST999 có năng suất bao nhiêu?")
     assert res_absent["refused"] is True
     assert res_absent["response_status"] == ResponseStatus.NOT_FOUND.value
+
+
+def test_neo4j_global_mode_recovers_target_crop_key_for_extrema(monkeypatch: pytest.MonkeyPatch) -> None:
+    import wikicrop_kg.graph.graphrag_query as gq_mod
+
+    captured: dict[str, Any] = {}
+
+    class _FakeResult:
+        def __init__(self, rows: list[dict[str, Any]]) -> None:
+            self._rows = rows
+
+        def data(self) -> list[dict[str, Any]]:
+            return self._rows
+
+        def single(self) -> dict[str, Any] | None:
+            return self._rows[0] if self._rows else None
+
+    class _FakeSession:
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def run(self, cypher: str, **kwargs: Any) -> _FakeResult:
+            if "n:CayTrong OR n:NhomCay" in cypher:
+                return _FakeResult([
+                    {
+                        "entity_key": "caytrong:lua",
+                        "nhan": ["ThucTheCayTrong", "CayTrong"],
+                        "ten_chinh": "Lúa",
+                        "cach_goi": ["cây lúa", "lúa nước"],
+                    }
+                ])
+            if "wikicrop_vietnamese_ft" in cypher:
+                # Reproduces AuraDB crowding: 24 variety/trait hits without caytrong:lua
+                return _FakeResult([
+                    {
+                        "entity_key": "tinhtrang:nang_suat_mia_cay",
+                        "nhan": ["KhaiNiemMien", "TinhTrang"],
+                        "ten_chinh": "Năng suất mía",
+                        "cach_goi": [],
+                        "match_score": 17.7,
+                    },
+                    *[
+                        {
+                            "entity_key": f"giongcay:lua_v{i}",
+                            "nhan": ["ThucTheCayTrong", "GiongCay"],
+                            "ten_chinh": f"Lúa V{i}",
+                            "cach_goi": [],
+                            "match_score": 8.0,
+                        }
+                        for i in range(23)
+                    ],
+                ])
+            return _FakeResult([])
+
+    class _FakeDriver:
+        def session(self, database: str | None = None) -> _FakeSession:
+            return _FakeSession()
+
+    def _fake_exec_neo4j(_driver: Any, _db: Any, intent: Any, _q: str, limit: int = 10) -> dict[str, Any]:
+        captured["intent"] = intent
+        return {
+            "entities": [{"entity_key": "giongcay:lua_vt404", "label": "GiongCay", "ten": "Lúa VT404"}],
+            "facts": [],
+            "relationships": [],
+            "source_unit_ids": [],
+            "answer_summary": "Lúa VT404",
+        }
+
+    monkeypatch.setattr(gq_mod, "execute_global_analytics_neo4j", _fake_exec_neo4j)
+    rag = WikiCropGraphRAG(
+        neo4j_driver=_FakeDriver(),
+        neo4j_database="neo4j",
+        local_index=None,
+        embed_query_fn=lambda _q: [0.0] * 384,
+    )
+    ctx = rag.retrieve("Giống lúa nào có năng suất cao nhất?", mode="global", top_k=10)
+    assert ctx["source"] == "neo4j"
+    intent = captured.get("intent")
+    assert intent is not None
+    assert intent.kind == "quantitative_extrema"
+    assert intent.target_crop_key == "caytrong:lua"
+
+
+def test_l6_target_subjects_matches_slash_variety_and_drops_subgroup_prefix() -> None:
+    query = (
+        "Thuốc bảo vệ thực vật Anvil 5SC trừ sâu bệnh gì trên "
+        "Ngô lai đơn F1 biến đổi gen NK66 Bt GT, và trên Lạc MD9?"
+    )
+    entities = [
+        {"entity_key": "phannhomgiong:ngo_lai_don", "label": "PhanNhomGiong", "ten": "Ngô lai đơn", "cach_goi": []},
+        {
+            "entity_key": "giongcay:ngo_lai_don_f1_bien_doi_gen_nk66_bt_gt",
+            "label": "GiongCay",
+            "ten": "Ngô lai đơn F1 biến đổi gen NK66 Bt/GT",
+            "cach_goi": [],
+        },
+        {"entity_key": "giongcay:lac_md9", "label": "GiongCay", "ten": "Lạc MD9", "cach_goi": []},
+        {"entity_key": "caytrong:ngo", "label": "CayTrong", "ten": "Ngô", "cach_goi": []},
+        {"entity_key": "caytrong:lac", "label": "CayTrong", "ten": "Lạc", "cach_goi": []},
+    ]
+    targets = _extract_ordered_target_subjects(query, entities, {"parent_crop_noise": {"ngô", "lạc"}})
+    assert [t["entity_key"] for t in targets] == [
+        "giongcay:ngo_lai_don_f1_bien_doi_gen_nk66_bt_gt",
+        "giongcay:lac_md9",
+    ]

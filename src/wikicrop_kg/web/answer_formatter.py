@@ -1197,7 +1197,12 @@ def _extract_ordered_target_subjects(
             if len(sn) < 2:
                 continue
             hay = q_masked if len(sn.split()) == 1 else qn
-            m = re.search(rf"(?<!\w){re.escape(sn)}(?!\w)", hay)
+            if "/" in sn or "-" in sn:
+                sn_parts = [re.escape(p) for p in re.split(r"[\s/\-]+", sn) if p]
+                sn_pat = r"[\s/\-]+".join(sn_parts)
+            else:
+                sn_pat = re.escape(sn)
+            m = re.search(rf"(?<!\w){sn_pat}(?!\w)", hay)
             if m:
                 if best_pos < 0 or len(sn) > best_len or (len(sn) == best_len and m.start() < best_pos):
                     best_pos = m.start()
@@ -1230,6 +1235,7 @@ def _extract_ordered_target_subjects(
                 {
                     "entity_key": ek,
                     "label": "GiongCay" if is_var else "CayTrong",
+                    "raw_label": lbl,
                     "is_var": is_var,
                     "is_fuzzy": is_fuzzy_match,
                     "ten": ten,
@@ -1265,6 +1271,26 @@ def _extract_ordered_target_subjects(
             kept_vars.append(info)
         else:
             kept_crops.append(info)
+
+    # Nếu đã có >= 1 giống cụ thể (GiongCay thực thụ) thì loại bỏ PhanNhomGiong là tiền tố/bao hàm trong tên giống
+    true_vars = [
+        v for v in kept_vars
+        if v.get("raw_label") == "GiongCay" or str(v.get("entity_key") or "").startswith(("variety:", "giongcay:"))
+    ]
+    if true_vars:
+        tv_norms = [norm_vi_key(v["ten"]) for v in true_vars]
+        kept_vars = [
+            v for v in kept_vars
+            if (
+                v.get("raw_label") == "GiongCay"
+                or str(v.get("entity_key") or "").startswith(("variety:", "giongcay:"))
+                or not any(
+                    (pn := norm_vi_key(v["ten"]))
+                    and (tvn.startswith(pn + " ") or pn in tvn)
+                    for tvn in tv_norms
+                )
+            )
+        ]
 
     # Nếu đã có >= 1 giống cụ thể thì loại bỏ cây cha bị bao hàm (vd bỏ "Lúa" khi đã có "Lúa ST25", "Lúa OM5451")
     if kept_vars:

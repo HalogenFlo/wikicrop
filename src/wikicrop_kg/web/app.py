@@ -4379,7 +4379,11 @@ def create_app(
                     )
                 ]
                 communities = scoped_comms
-        global_intent_ui = classify_global_analytical_intent(effective_query) if resolved_mode == "global" else None
+        global_intent_ui = (
+            classify_global_analytical_intent(effective_query, entities=entities or mentioned_entities)
+            if resolved_mode == "global"
+            else None
+        )
         crop_groups: list[dict[str, Any]] = []
         if (
             resolved_mode == "global"
@@ -4401,7 +4405,7 @@ def create_app(
             and not group_members
             and not has_active_mat
         ):
-            ga_fb = classify_global_analytical_intent(effective_query)
+            ga_fb = classify_global_analytical_intent(effective_query, entities=entities or mentioned_entities)
             if ga_fb.kind == "crop_groups_overview":
                 crop_groups = _call_with_neo4j_retry(lambda: exp.get_crop_groups_overview())
                 if crop_groups:

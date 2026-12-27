@@ -1868,6 +1868,7 @@ class WikiCropGraphRAG:
         self.premise_verifier = premise_verifier
         self.min_cosine = min_cosine
         self._neo4j_kg_catalog: dict[str, Any] | None = None
+        self._neo4j_crop_group_cache: list[dict[str, Any]] | None = None
 
         if embed_query_fn is not None:
             self.embed_query_fn = embed_query_fn
@@ -1906,6 +1907,27 @@ class WikiCropGraphRAG:
             fn, used = build_query_embedder(eb, em, ed)
             self.embed_query_fn = fn
             self._backend_name = used
+
+    def _get_neo4j_crop_group_anchors(self, sess: Any) -> list[dict[str, Any]]:
+        """Nạp & cache toàn bộ nút :CayTrong và :NhomCay để không bao giờ bị Lucene limit đẩy rớt khi phân loại global intent."""
+        if self._neo4j_crop_group_cache is not None:
+            return self._neo4j_crop_group_cache
+        try:
+            rows = sess.run(
+                """
+                MATCH (n)
+                WHERE (n:CayTrong OR n:NhomCay)
+                  AND coalesce(n.source_quarantined, false) = false
+                RETURN labels(n) AS nhan,
+                       coalesce(n.crop_key, n.key) AS entity_key,
+                       n.ten AS ten_chinh,
+                       coalesce(n.cach_goi, []) AS cach_goi
+                """
+            ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+        self._neo4j_crop_group_cache = list(rows or [])
+        return self._neo4j_crop_group_cache
 
     def _get_neo4j_kg_catalog(self, sess: Any) -> dict[str, Any]:
         """Nạp & cache danh mục bề mặt cây/giống/taxon từ Neo4j để bật catalog OOD guards."""
@@ -3395,12 +3417,59 @@ class WikiCropGraphRAG:
                             dedup_rels[idx_ex] = r
                 relationships = score_and_sort_relationships(query, dedup_rels, entities, top_k_rels=None)
             global_analytics_neo: dict[str, Any] | None = None
-            global_intent_neo = classify_global_analytical_intent(query, entities=entities)
+            _ga_ents_neo = list(entities)
+            if not _ga_ents_neo:
+                _q_norm_ga = norm_vi_key(query)
+                _q_masked_ga = mask_vi_compound_homonyms(_EXTRA_COMPOUND_MASK_RE.sub(" ", _q_norm_ga))
+                _ga_anchor_lbls = {
+                    "CayTrong", "NhomCay", "GiongCay", "PhanNhomGiong",
+                    "SauBenh", "HoatChatDuongChat", "SanPhamVatTu",
+                    "DiaDanh", "TacGiaDonVi", "PhanLoaiSinhHoc",
+                }
+                _ga_cand_rows: list[dict[str, Any]] = list(self._get_neo4j_crop_group_anchors(sess))
+                _ft_terms_ga = [
+                    t for t in _content_tokens(query)
+                    if t.upper() not in {"AND", "OR", "NOT"}
+                ]
+                _ft_q_ga = " ".join(_LUCENE_ESC_RE.sub(r"\\\1", t) for t in _ft_terms_ga)
+                if _ft_q_ga:
+                    _ga_cand_rows.extend(sess.run(QUERY_FIND_CROP_BY_ANY_NAME, search_text=_ft_q_ga, limit=24).data())
+                _seen_ga_neo: set[str] = set()
+                for _er in _ga_cand_rows:
+                    _ek_ga = str(_er.get("entity_key") or "").strip()
+                    if not _ek_ga or _ek_ga in _seen_ga_neo:
+                        continue
+                    _nhan_ga = [
+                        str(lbl) for lbl in (_er.get("nhan") or [])
+                        if lbl not in {"ThucTheCayTrong", "KhaiNiemMien"}
+                    ]
+                    _lbl_ga = str(_er.get("sub_label") or _er.get("label") or (_nhan_ga[0] if _nhan_ga else "")).strip()
+                    if _lbl_ga not in _ga_anchor_lbls:
+                        continue
+                    _surfs_ga = [
+                        str(_er.get("ten_chinh") or _er.get("ten") or ""),
+                        *(str(a) for a in (_er.get("cach_goi") or _er.get("aliases") or [])),
+                    ]
+                    for _sf_raw in _surfs_ga:
+                        _sf_n = norm_vi_key(_sf_raw)
+                        if len(_sf_n) < 2:
+                            continue
+                        _hay_ga = _q_masked_ga if " " not in _sf_n else _q_norm_ga
+                        if re.search(rf"(?<!\w){re.escape(_sf_n)}(?!\w)", _hay_ga):
+                            _seen_ga_neo.add(_ek_ga)
+                            _norm_er = dict(_er)
+                            if not _norm_er.get("label"):
+                                _norm_er["label"] = _lbl_ga
+                            if not _norm_er.get("ten") and _norm_er.get("ten_chinh"):
+                                _norm_er["ten"] = _norm_er["ten_chinh"]
+                            _ga_ents_neo.append(_norm_er)
+                            break
+            global_intent_neo = classify_global_analytical_intent(query, entities=_ga_ents_neo)
             _ga_kinds_neo = {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
             _ga_blocked_neo = (
-                (global_intent_neo.kind == "material_ranking" and (_has_specific_material_anchor(entities) or _has_specific_plant_anchor(entities)))
-                or (global_intent_neo.kind == "author_origin_ranking" and (_has_specific_author_or_variety_anchor(entities) or _has_specific_plant_anchor(entities)))
-                or (global_intent_neo.kind not in {"material_ranking", "author_origin_ranking", "quantitative_extrema"} and _has_specific_plant_anchor(entities))
+                (global_intent_neo.kind == "material_ranking" and (_has_specific_material_anchor(_ga_ents_neo) or _has_specific_plant_anchor(_ga_ents_neo)))
+                or (global_intent_neo.kind == "author_origin_ranking" and (_has_specific_author_or_variety_anchor(_ga_ents_neo) or _has_specific_plant_anchor(_ga_ents_neo)))
+                or (global_intent_neo.kind not in {"material_ranking", "author_origin_ranking", "quantitative_extrema"} and _has_specific_plant_anchor(_ga_ents_neo))
             )
             if (
                 global_intent_neo.kind in _ga_kinds_neo
