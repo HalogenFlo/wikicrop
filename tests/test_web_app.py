@@ -474,9 +474,9 @@ def test_ask_returns_answer_points_and_source_excerpts_priority() -> None:
     assert "6,5 - 7,0 tấn/ha" in data["answer_points"][0]
 
     excerpts = data["source_excerpts"]
-    # Thứ tự ưu tiên: citation -> fact_evidence -> retrieved_passage, không trùng unit_id
-    assert [e["unit_id"] for e in excerpts] == ["page:10:0001", "page:10:0002", "page:11:0003"]
-    assert [e["excerpt_origin"] for e in excerpts] == ["citation", "fact_evidence", "retrieved_passage"]
+    # Thứ tự ưu tiên: citation -> fact_evidence (lọc sạch trang loài cha Lúa không nhắc ST25 ở v7.6 F-RT-11)
+    assert [e["unit_id"] for e in excerpts] == ["page:10:0001", "page:10:0002"]
+    assert [e["excerpt_origin"] for e in excerpts] == ["citation", "fact_evidence"]
     assert "chống chịu khá với bệnh đạo ôn" in excerpts[0]["full_text"]
     assert excerpts[0]["page_title"] == "Lúa ST25"
     assert excerpts[1]["related_facts"] == ["Lúa ST25 — Tác giả: Hồ Quang Cua"]

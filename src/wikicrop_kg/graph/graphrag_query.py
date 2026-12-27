@@ -67,6 +67,35 @@ _NON_CULTIVAR_CODE_SUFFIXES = (
 )
 
 
+_CHEMICAL_ELEMENT_SYMBOLS = frozenset({
+    "H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne",
+    "Na", "Mg", "Al", "Si", "P", "S", "Cl", "Ar",
+    "K", "Ca", "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn",
+    "Ga", "Ge", "As", "Se", "Br", "Kr", "Mo", "Ag", "Cd", "Sn", "I", "Ba", "Hg", "Pb",
+})
+_IUPAC_TOKEN_RE = re.compile(r"([A-Z][a-z]?)(\d*)")
+_STAGE_OR_VIT_RE = re.compile(r"^(?:[vVrR]\d{1,2}|[bB](?:1|2|3|5|6|7|9|12)|[kK][12]|[dD][23]|[qQ]cvn\d*|[tT]cvn\d*|[iI]so\d*)$")
+
+
+def _is_iupac_chemical_formula(token: str) -> bool:
+    """Return True for valid chemical/fertilizer formulas like CuSO4, MgSO4, K2SO4, KH2PO4, CaCl2, H2O2."""
+    raw = str(token or "").strip()
+    if len(raw) < 2 or not any(ch.isdigit() for ch in raw):
+        return False
+    pos = 0
+    matched_elems = 0
+    while pos < len(raw):
+        m = _IUPAC_TOKEN_RE.match(raw, pos)
+        if not m or not m.group(1):
+            return False
+        sym = m.group(1)
+        if sym not in _CHEMICAL_ELEMENT_SYMBOLS:
+            return False
+        matched_elems += 1
+        pos = m.end()
+    return matched_elems >= 2
+
+
 def _has_unmatched_cultivar_code(query: str, entities: list[dict[str, Any]]) -> bool:
     """Return True if the query names an alphanumeric cultivar code (e.g. KM94, ST99) not matched by any retrieved entity."""
     raw_q = str(query or "")
@@ -75,13 +104,16 @@ def _has_unmatched_cultivar_code(query: str, entities: list[dict[str, Any]]) -> 
     cands: list[str] = []
     seen_c: set[str] = set()
     for m in _CULTIVAR_CODE_CAND_RE.finditer(raw_q):
+        raw_full = m.group(0)
         prefix_raw, tail_raw = m.group(1), m.group(2)
         p_fold = prefix_raw.replace("Đ", "D").replace("đ", "d").lower()
         t_low = tail_raw.lower()
         if not t_low or not any(ch.isdigit() for ch in t_low):
             continue
-        # Exclude units/formulations/fertilizers/chemical formulas/short stage markers (F1, R5, V3, NPK, pH, 100g, 25EC)
-        if p_fold in {"npk", "ph"}:
+        # Exclude chemical/fertilizer formulas (CuSO4, MgSO4, K2SO4, KH2PO4, CaCl2, H2O2), vitamins (B12), stages (V10, R2), standards
+        if _is_iupac_chemical_formula(raw_full) or _STAGE_OR_VIT_RE.fullmatch(raw_full.replace("-", "")):
+            continue
+        if p_fold in {"npk", "ph", "qcvn", "tcvn", "iso"}:
             continue
         if len(p_fold) == 1 and len(t_low) <= 1:
             continue
@@ -106,10 +138,8 @@ def _has_unmatched_cultivar_code(query: str, entities: list[dict[str, Any]]) -> 
 
     matched_blobs: list[str] = []
     for e in entities or []:
-        lbls = _entity_labels(e)
-        if lbls and not any(lbl in {"GiongCay", "PhanNhomGiong", "CayTrong"} for lbl in lbls):
-            continue
-        for raw_nm in [str(e.get("ten") or e.get("ten_chinh") or ""), *(str(a or "") for a in (e.get("cach_goi") or []))]:
+        # Match against ALL entity labels (so active ingredients, materials, growth stages, gene accessions are never flagged as unknown cultivars)
+        for raw_nm in [str(e.get("ten") or e.get("ten_chinh") or ""), *(str(a or "") for a in (e.get("cach_goi") or e.get("aliases") or []))]:
             if not raw_nm:
                 continue
             folded = fold_code_tokens_d_stroke(norm_vi_key(raw_nm))
@@ -2276,17 +2306,43 @@ class WikiCropGraphRAG:
                 local_res = {"entities": [], "text_units": [], "facts": [], "relationships": []}
 
             global_analytics_out: dict[str, Any] | None = None
-            global_intent = classify_global_analytical_intent(query)
-            _ga_kinds = {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
             _ga_ents = local_res.get("entities") or []
+            _ga_ents_for_intent = list(_ga_ents)
+            if not _ga_ents_for_intent and self.local_index is not None:
+                _qn_ga = norm_vi_key(query)
+                _qm_ga = mask_vi_compound_homonyms(_qn_ga)
+                _ga_anchor_lbls = {
+                    "CayTrong", "GiongCay", "PhanNhomGiong", "NhomCay",
+                    "SauBenh", "DiaDanh", "TacGiaDonVi", "PhanLoaiSinhHoc",
+                }
+                _seen_ga_ek: set[str] = set()
+                for _le_ga in getattr(self.local_index, "entities", None) or ():
+                    _ek_ga = str(_le_ga.get("entity_key") or "").strip()
+                    _lbl_ga = str(_le_ga.get("sub_label") or _le_ga.get("label") or "").strip()
+                    if not _ek_ga or _ek_ga in _seen_ga_ek or _lbl_ga not in _ga_anchor_lbls:
+                        continue
+                    for _sf_raw in [str(_le_ga.get("ten") or ""), *(str(a) for a in (_le_ga.get("cach_goi") or _le_ga.get("aliases") or []))]:
+                        _sf_n = norm_vi_key(_sf_raw)
+                        if len(_sf_n) < 2:
+                            continue
+                        _hay_ga = _qm_ga if " " not in _sf_n else _qn_ga
+                        if re.search(rf"(?<!\w){re.escape(_sf_n)}(?!\w)", _hay_ga):
+                            _seen_ga_ek.add(_ek_ga)
+                            _ga_ents_for_intent.append(_le_ga)
+                            break
+            global_intent = classify_global_analytical_intent(query, entities=_ga_ents_for_intent)
+            _ga_kinds = {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
             _ga_blocked_by_anchor = (
-                (global_intent.kind == "material_ranking" and _has_specific_material_anchor(_ga_ents))
-                or (global_intent.kind == "author_origin_ranking" and _has_specific_author_or_variety_anchor(_ga_ents))
-                or (global_intent.kind not in {"material_ranking", "author_origin_ranking"} and _has_specific_plant_anchor(_ga_ents))
+                (global_intent.kind == "material_ranking" and (_has_specific_material_anchor(_ga_ents_for_intent) or _has_specific_plant_anchor(_ga_ents_for_intent)))
+                or (global_intent.kind == "author_origin_ranking" and (_has_specific_author_or_variety_anchor(_ga_ents_for_intent) or _has_specific_plant_anchor(_ga_ents_for_intent)))
+                or (
+                    global_intent.kind not in {"material_ranking", "author_origin_ranking", "quantitative_extrema"}
+                    and _has_specific_plant_anchor(_ga_ents_for_intent)
+                )
             )
             if (
                 global_intent.kind in _ga_kinds
-                and not (global_intent.kind == "material_ranking" and _has_specific_material_anchor(_ga_ents))
+                and not _ga_blocked_by_anchor
                 and (
                     resolved_mode == "global"
                     or (resolved_mode == "hybrid" and not _ga_blocked_by_anchor)
@@ -3339,16 +3395,16 @@ class WikiCropGraphRAG:
                             dedup_rels[idx_ex] = r
                 relationships = score_and_sort_relationships(query, dedup_rels, entities, top_k_rels=None)
             global_analytics_neo: dict[str, Any] | None = None
-            global_intent_neo = classify_global_analytical_intent(query)
+            global_intent_neo = classify_global_analytical_intent(query, entities=entities)
             _ga_kinds_neo = {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
             _ga_blocked_neo = (
-                (global_intent_neo.kind == "material_ranking" and _has_specific_material_anchor(entities))
-                or (global_intent_neo.kind == "author_origin_ranking" and _has_specific_author_or_variety_anchor(entities))
-                or (global_intent_neo.kind not in {"material_ranking", "author_origin_ranking"} and _has_specific_plant_anchor(entities))
+                (global_intent_neo.kind == "material_ranking" and (_has_specific_material_anchor(entities) or _has_specific_plant_anchor(entities)))
+                or (global_intent_neo.kind == "author_origin_ranking" and (_has_specific_author_or_variety_anchor(entities) or _has_specific_plant_anchor(entities)))
+                or (global_intent_neo.kind not in {"material_ranking", "author_origin_ranking", "quantitative_extrema"} and _has_specific_plant_anchor(entities))
             )
             if (
                 global_intent_neo.kind in _ga_kinds_neo
-                and not (global_intent_neo.kind == "material_ranking" and _has_specific_material_anchor(entities))
+                and not _ga_blocked_neo
                 and (
                     resolved_mode == "global"
                     or (resolved_mode == "hybrid" and not _ga_blocked_neo)

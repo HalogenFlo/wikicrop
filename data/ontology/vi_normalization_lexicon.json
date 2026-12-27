@@ -1011,7 +1011,9 @@
       "giống lai f1",
       "giống mới",
       "giống địa phương",
-      "giống bản địa"
+      "giống bản địa",
+      "giống cũ",
+      "cây trồng"
     ],
     "umbrella_pest": [
       "sâu bệnh",
@@ -1046,7 +1048,11 @@
       "sâu rầy",
       "nấm bệnh",
       "hại",
-      "bệnh nào"
+      "bệnh nào",
+      "côn trùng",
+      "cỏ dại",
+      "cỏ",
+      "sâu bệnh gây hại"
     ],
     "generic_code_ignore": [
       "2d",

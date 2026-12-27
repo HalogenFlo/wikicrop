@@ -24,6 +24,7 @@ import numpy as np
 
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.graph.graphrag_index import (
+    GENERIC_SINGLE_WORD_ALIAS_NOISE,
     evaluate_fact_constraints_strict,
     mask_vi_compound_homonyms,
     parse_numeric_constraints,
@@ -77,6 +78,18 @@ def load_agronomic_concepts() -> dict[str, Any]:
         return data if isinstance(data, dict) else {}
     except (OSError, json.JSONDecodeError, ValueError):
         return {}
+
+
+def _get_umbrella_profile_norms() -> frozenset[str]:
+    """Load generic umbrella class nouns dynamically from vi_normalization_lexicon.json (zero-whitelist)."""
+    umb = load_vi_normalization_lexicon().get("generic_umbrella_terms") or {}
+    out = {norm_vi_key(str(x)) for x in GENERIC_SINGLE_WORD_ALIAS_NOISE if str(x).strip()}
+    for grp in ("breeding_phan_nhom", "umbrella_pest", "generic_pest_focus_terms", "umbrella_material"):
+        for term in umb.get(grp) or ():
+            nt = norm_vi_key(str(term))
+            if nt:
+                out.add(nt)
+    return frozenset(out)
 
 
 def _get_scaffold_cfg() -> dict[str, Any]:
@@ -467,8 +480,17 @@ def classify_unanchored_agronomic_query(
     # Guardrail 1 (F-13): Banned BVTV active ingredients (even with 0 text_units) MUST never become Tier C NOT_FOUND
     banned_hits = detect_banned_bvtv_materials(summary=raw)
     is_def = _is_definitional_query(raw, embed_fn=embed_fn)
+    exact_ents = _match_exact_kg_entities(raw, mentioned_entities, local_index=local_index, explorer=explorer)
+    umbrella_norms = _get_umbrella_profile_norms()
+    profile_ents = [
+        e for e in exact_ents
+        if str(e.get("label") or "") in _ANCHORED_PROFILE_LABELS
+        and norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or "")) not in umbrella_norms
+    ]
+    has_anchored_profile = bool(profile_ents)
+
     if banned_hits:
-        if is_def:
+        if is_def and not has_anchored_profile:
             return {"kind": "banned_bvtv_substance_info", "materials": banned_hits}
         return None
 
@@ -476,24 +498,22 @@ def classify_unanchored_agronomic_query(
     if is_banned_bvtv_catalog_query(raw, embed_fn=embed_fn):
         return {"kind": "banned_bvtv_catalog"}
 
-    exact_ents = _match_exact_kg_entities(raw, mentioned_entities, local_index=local_index, explorer=explorer)
-    has_plant = any(str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"} for e in exact_ents)
     is_open = _is_open_enumeration_query(raw, embed_fn=embed_fn)
 
     # 2) Metric definitions (độ Brix, độ pH đất, độ bền gel, amylose...)
-    if is_def and not has_plant:
+    if is_def and not has_anchored_profile:
         for mdef in metric_defs:
             if any(_word_bounded_hit(norm_vi_key(str(ph)), qn) for ph in (mdef.get("phrases") or ())):
                 return {"kind": "concept_definition", "subtype": "metric", "metric": mdef}
 
     # 3) Relation concept definitions (xen canh, luân canh, gốc ghép, chắn gió...)
-    if is_def and not has_plant:
+    if is_def and not has_anchored_profile:
         for rtype, rspec in rel_specs.items():
             if any(_word_bounded_hit(norm_vi_key(str(ph)), qn) for ph in (rspec.get("phrases") or ())):
                 return {"kind": "concept_definition", "subtype": "relation", "rel_types": [rtype], "spec": rspec}
 
     # 4) Practice concept definitions / comparisons (IPM, thời gian cách ly, bón lót vs bón thúc...)
-    if is_def and not has_plant:
+    if is_def and not has_anchored_profile:
         matched_practices = [
             spec
             for spec in practice_defs.values()
@@ -503,7 +523,7 @@ def classify_unanchored_agronomic_query(
             return {"kind": "concept_definition", "subtype": "practice", "practices": matched_practices}
 
     # 5) Open relation-centric enumeration across corpus
-    if is_open and not has_plant:
+    if is_open and not has_anchored_profile:
         for rtype in (
             "CO_KY_CHU_PHU",
             "HO_TRO_CHAN_GIO",
@@ -528,11 +548,11 @@ def classify_unanchored_agronomic_query(
 
     # 6) Open numeric corpus filter
     constraints = parse_numeric_constraints(raw)
-    if is_open and constraints and not has_plant:
+    if is_open and constraints and not has_anchored_profile:
         return {"kind": "numeric_corpus_filter", "constraints": constraints}
 
     # 7) Open season inverse enumeration
-    if is_open and not has_plant:
+    if is_open and not has_anchored_profile:
         matched_seasons = [
             (str(s.get("label") or ""), tuple(str(t) for t in (s.get("terms") or ())))
             for s in season_defs
@@ -542,7 +562,7 @@ def classify_unanchored_agronomic_query(
             return {"kind": "season_inverse", "seasons": matched_seasons}
 
     # 8) Open environment polarity enumeration ("cây nào chịu được đất phèn?", `F-04`)
-    if is_open and not has_plant:
+    if is_open and not has_anchored_profile:
         env_ents = [e for e in exact_ents if str(e.get("label") or "") == "DieuKienMoiTruong"]
         if env_ents:
             pol = detect_environment_polarity(raw, embed_fn=embed_fn)
@@ -555,8 +575,7 @@ def classify_unanchored_agronomic_query(
         if not subjects:
             return None
         # Guardrail 2 (F-06) & Guardrail 3 (F-13): Check anchored profile entities across ALL extracted subjects
-        # (so cultivar comparisons like "so sánh lúa ST24 và ST25" stay in Anchored GraphRAG comparison mode!)
-        profile_ents = [e for e in exact_ents if str(e.get("label") or "") in _ANCHORED_PROFILE_LABELS]
+        # (so cultivar comparisons like "so sánh lúa ST24 và ST25" and attribute queries stay in Anchored GraphRAG!)
         if profile_ents:
             if not _has_explicit_def_marker(raw):
                 return None
@@ -566,13 +585,35 @@ def classify_unanchored_agronomic_query(
                 return None
             if len(subjects) == 1 and residuals[0]:
                 residual = residuals[0]
-                if not _has_corpus_hit(residual, local_index=local_index, explorer=explorer):
-                    return {
-                        "kind": "open_concept_rag",
-                        "subjects": [residual],
-                        "tier_override": "tier_c_not_found",
-                    }
-                return None
+                known_concept_phrases: list[str] = []
+                for mdef in metric_defs:
+                    known_concept_phrases.extend(str(ph) for ph in (mdef.get("phrases") or ()))
+                for rspec in rel_specs.values():
+                    known_concept_phrases.extend(str(ph) for ph in (rspec.get("phrases") or ()))
+                for pspec in practice_defs.values():
+                    known_concept_phrases.extend(str(ph) for ph in (pspec.get("phrases") or ()))
+                for sdef in season_defs:
+                    known_concept_phrases.extend(str(t) for t in (sdef.get("terms") or ()))
+                in_ontology_concepts = any(
+                    _word_bounded_hit(norm_vi_key(ph), residual)
+                    for ph in known_concept_phrases
+                    if norm_vi_key(ph)
+                )
+                if in_ontology_concepts:
+                    return None
+                if _has_corpus_hit(residual, local_index=local_index, explorer=explorer):
+                    return None
+                # Attribute-ownership queries ("<thuộc tính X> của <thực thể neo> là gì?") must stay in Anchored GraphRAG
+                # when at least one content token of the attribute phrase exists in the corpus (avoids false Tier-C refusals).
+                if re.search(r"(?<!\w)(?:của|cua)(?!\w)", qn):
+                    res_toks = [t for t in re.findall(r"[^\W\d_]{3,}", residual) if t != residual]
+                    if any(_has_corpus_hit(tok, local_index=local_index, explorer=explorer) for tok in res_toks[:5]):
+                        return None
+                return {
+                    "kind": "open_concept_rag",
+                    "subjects": [residual],
+                    "tier_override": "tier_c_not_found",
+                }
             # Multi-clause entity-anchored queries (e.g. "Bưởi da xanh thuộc họ thực vật nào và danh pháp khoa học là gì?")
             # must stay in Anchored GraphRAG rather than falling through to open concept definition lookup.
             return None

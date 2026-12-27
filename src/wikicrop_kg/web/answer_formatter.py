@@ -683,7 +683,7 @@ def _is_subject_in_scope(
     if (
         subj_key
         and ":" in subj_key
-        and (_is_crop_key(subj_key) or _is_variety_key(subj_key))
+        and _is_variety_key(subj_key)
         and any(
             subj_key.split(":")[1] == slug or subj_key.split(":")[1].startswith(f"{slug}_")
             for slug in scope["allowed_crop_slugs"]
@@ -1111,14 +1111,14 @@ def filter_excerpts_by_plant_scope(
             and not any(slugify_vi(cs) == slugify_vi(pt_bare) and cs != pt_bare for cs in c_surfs)
         )
         is_generic_hub_page = ptn in {"main page", "trang chính", "trang chủ"} or ptn.startswith(("danh sách", "các giống"))
-        if is_exact_crop_page and not is_generic_hub_page:
-            kept.append(_narrow_stt_table_excerpt(ex, v_surfs))
-            continue
         if v_surfs:
             if _text_mentions_scope_exact(ptn, v_surfs) or (
                 (is_exact_crop_page or is_generic_hub_page) and _text_mentions_scope_exact(body_n, v_surfs)
             ):
                 kept.append(_narrow_stt_table_excerpt(ex, v_surfs))
+            continue
+        if is_exact_crop_page and not is_generic_hub_page:
+            kept.append(_narrow_stt_table_excerpt(ex, v_surfs))
             continue
         # Crop-only scope: require exact crop page / verified cultivar page (no compound-crop collision)
         # OR non-MainPage list page whose body mentions the crop directly.

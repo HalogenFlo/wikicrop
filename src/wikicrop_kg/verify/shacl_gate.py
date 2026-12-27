@@ -272,6 +272,22 @@ def validate_graph_shacl_v60(
                 "message": f"Fact {fid} has ocr_temp_suspect=True with non-null canonical numeric values",
             })
 
+        if (
+            disallow_dangling
+            and ent_by_key
+            and str(fact.get("fact_type") or "") == "HuongDanDacTri"
+            and (fact.get("target_pest_keys") or [])
+            and not (fact.get("target_pests") or [])
+            and any(str(k or "").strip() in ent_by_key and ent_by_key[str(k or "").strip()].get("ten") for k in (fact.get("target_pest_keys") or []))
+            and str(fact.get("fact_id") or "").startswith("pg:")
+            and bool(fact.get("concept_keys"))
+        ):
+            violations.append({
+                "code": "PESTICIDE_MISSING_TARGET_PEST_NAMES",
+                "target": fid,
+                "message": f"Fact {fid} has target_pest_keys but empty target_pests display names",
+            })
+
         if require_fact_key_labels:
             for ak in fact.get("active_ingredient_keys") or []:
                 aks = str(ak or "")

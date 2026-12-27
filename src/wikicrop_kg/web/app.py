@@ -391,10 +391,403 @@ def _get_taxonomy_for_entities_local(local_index: Any, entity_keys: list[str]) -
     return out
 
 
+def _find_query_entities_local(local_index: Any, query: str, limit: int = 10) -> list[dict[str, Any]]:
+    """Fallback liên kết thực thể trên LocalGraphRAGIndex khi Neo4j offline (`F-RT-04`)."""
+    raw_q = (query or "").strip()
+    if local_index is None or not raw_q:
+        return []
+    qn = norm_vi_key(raw_q)
+    if not qn:
+        return []
+    q_masked = mask_vi_compound_homonyms(qn)
+    allowed_labels = {
+        "CayTrong", "GiongCay", "PhanNhomGiong", "SauBenh", "HoatChatDuongChat",
+        "SanPhamVatTu", "PhanLoaiSinhHoc", "NhomCay", "DiaDanh", "TacGiaDonVi",
+    }
+    label_prio = {
+        "GiongCay": 6,
+        "CayTrong": 5,
+        "PhanNhomGiong": 4,
+        "SauBenh": 4,
+        "HoatChatDuongChat": 3,
+        "SanPhamVatTu": 3,
+        "PhanLoaiSinhHoc": 3,
+        "TacGiaDonVi": 3,
+        "DiaDanh": 2,
+        "NhomCay": 2,
+    }
+    cands: list[tuple[tuple[int, int, int, int, str], tuple[int, int], dict[str, Any]]] = []
+    seen_ek: set[str] = set()
+    for ent in getattr(local_index, "entities", None) or ():
+        ek = str(ent.get("entity_key") or "").strip()
+        if not ek or ek in seen_ek or ek in {"taxon:plantae", "phanloaisinhhoc:plantae"}:
+            continue
+        lbl = str(ent.get("sub_label") or ent.get("label") or "").strip()
+        if lbl not in allowed_labels:
+            continue
+        ten = str(ent.get("ten") or ent.get("ten_chinh") or "").strip()
+        if not ten:
+            continue
+        aliases = [str(a).strip() for a in (ent.get("cach_goi") or ent.get("aliases") or []) if str(a or "").strip()]
+        best_span: tuple[int, int] | None = None
+        best_len = 0
+        best_exact_canon = 0
+        for raw_sf in [ten, *aliases]:
+            sf = norm_vi_key(raw_sf)
+            if len(sf) < 2:
+                continue
+            if " " not in sf and sf in GENERIC_SINGLE_WORD_ALIAS_NOISE:
+                continue
+            if _CASE_SENSITIVE_ABBREV_RE.fullmatch(raw_sf) and not re.search(rf"(?<![A-Za-z0-9_]){re.escape(raw_sf)}(?![A-Za-z0-9_])", raw_q):
+                continue
+            hay = q_masked if " " not in sf else qn
+            m = re.search(rf"(?<!\w){re.escape(sf)}(?!\w)", hay)
+            if not m:
+                continue
+            if len(sf) > best_len:
+                best_len = len(sf)
+                best_span = (m.start(), m.end())
+                best_exact_canon = 1 if sf == norm_vi_key(ten) else 0
+        if best_span is None:
+            continue
+        seen_ek.add(ek)
+        out_ent = {
+            **ent,
+            "entity_key": ek,
+            "label": lbl,
+            "ten": ten,
+            "cach_goi": aliases,
+        }
+        sort_k = (
+            -(best_span[1] - best_span[0]),
+            -best_exact_canon,
+            -label_prio.get(lbl, 0),
+            -int(ent.get("fact_count") or 0),
+            ek,
+        )
+        cands.append((sort_k, best_span, out_ent))
+    cands.sort(key=lambda x: x[0])
+    chosen: list[dict[str, Any]] = []
+    accepted_spans: list[tuple[int, int, str]] = []
+    for _sk, (st, en), ent_obj in cands:
+        e_lbl = str(ent_obj["label"])
+        overlaps = any(
+            (not (en <= a_st or st >= a_en))
+            and not (a_lbl == "NhomCay" and e_lbl != "NhomCay")
+            for a_st, a_en, a_lbl in accepted_spans
+        )
+        if overlaps:
+            continue
+        accepted_spans.append((st, en, e_lbl))
+        chosen.append(ent_obj)
+        if len(chosen) >= limit:
+            break
+    return chosen
+
+
+def _get_taxon_member_crops_local(local_index: Any, taxon_keys: list[str]) -> list[dict[str, Any]]:
+    """Fallback tra cứu cây trồng/giống/sâu hại thuộc :PhanLoaiSinhHoc trên LocalGraphRAGIndex."""
+    keys = [str(k).strip() for k in (taxon_keys or []) if str(k or "").strip()]
+    if local_index is None or not keys:
+        return []
+    ent_by_key = getattr(local_index, "_entity_by_key", None) or getattr(local_index, "entity_by_key", None) or {}
+    rels_by_key = getattr(local_index, "rels_by_key", None) or {}
+    out: list[dict[str, Any]] = []
+    for tk in keys:
+        t_ent = ent_by_key.get(tk) or {}
+        if not t_ent:
+            continue
+        t_name = str(t_ent.get("ten") or tk)
+        t_rank = str(t_ent.get("rank") or infer_taxon_rank(t_name))
+        t_aliases = list(t_ent.get("cach_goi") or t_ent.get("aliases") or [])
+        # Collect descendant taxa via BAO_GOM
+        subtaxa: list[dict[str, Any]] = []
+        desc_taxa: set[str] = {tk}
+        frontier = [tk]
+        for depth in range(6):
+            nxt: list[str] = []
+            for cur in frontier:
+                for r in rels_by_key.get(cur) or ():
+                    if r.get("rel_type") != "BAO_GOM" or r.get("src_key") != cur:
+                        continue
+                    dk = str(r.get("dst_key") or "")
+                    de = ent_by_key.get(dk) or {}
+                    if str(de.get("sub_label") or de.get("label") or "") != "PhanLoaiSinhHoc":
+                        continue
+                    if dk not in desc_taxa:
+                        desc_taxa.add(dk)
+                        nxt.append(dk)
+                        if depth == 0:
+                            subtaxa.append({"taxon_key": dk, "ten": str(de.get("ten") or dk), "rank": str(de.get("rank") or "")})
+            if not nxt:
+                break
+            frontier = nxt
+        crops_found: dict[str, dict[str, Any]] = {}
+        direct_vars: list[dict[str, Any]] = []
+        pest_mems: list[dict[str, Any]] = []
+        seen_dv: set[str] = set()
+        seen_pm: set[str] = set()
+        for dtk in desc_taxa:
+            for r in rels_by_key.get(dtk) or ():
+                if r.get("rel_type") != "THUOC_PHAN_LOAI" or r.get("dst_key") != dtk:
+                    continue
+                sk = str(r.get("src_key") or "")
+                se = ent_by_key.get(sk) or {}
+                sl = str(se.get("sub_label") or se.get("label") or "")
+                sn = str(se.get("ten") or sk)
+                if sl == "CayTrong":
+                    v_cnt = sum(
+                        1 for vr in (rels_by_key.get(sk) or ())
+                        if vr.get("rel_type") == "BAO_GOM" and vr.get("src_key") == sk
+                        and str((ent_by_key.get(str(vr.get("dst_key") or "")) or {}).get("sub_label") or "") == "GiongCay"
+                    )
+                    crops_found[sk] = {"crop_key": sk, "crop_name": sn, "variety_count": v_cnt}
+                elif sl in {"GiongCay", "PhanNhomGiong"} and sk not in seen_dv:
+                    seen_dv.add(sk)
+                    direct_vars.append({"variety_key": sk, "variety_name": sn, "label": sl})
+                elif sl == "SauBenh" and sk not in seen_pm:
+                    seen_pm.add(sk)
+                    pest_mems.append({"pest_key": sk, "pest_name": sn})
+        if crops_found:
+            for ck, cinfo in crops_found.items():
+                out.append({
+                    "taxon_key": tk,
+                    "taxon_name": t_name,
+                    "taxon_rank": t_rank,
+                    "taxon_aliases": t_aliases,
+                    "crop_key": ck,
+                    "crop_name": cinfo["crop_name"],
+                    "variety_count": cinfo["variety_count"],
+                    "subtaxa": subtaxa,
+                    "direct_varieties": direct_vars[:40],
+                    "pest_members": pest_mems[:30],
+                })
+        elif direct_vars or subtaxa or pest_mems:
+            out.append({
+                "taxon_key": tk,
+                "taxon_name": t_name,
+                "taxon_rank": t_rank,
+                "taxon_aliases": t_aliases,
+                "crop_key": "",
+                "crop_name": "",
+                "variety_count": len(direct_vars),
+                "subtaxa": subtaxa,
+                "direct_varieties": direct_vars[:40],
+                "pest_members": pest_mems[:30],
+            })
+    return out
+
+
+def _get_crop_group_members_local(local_index: Any, group_keys: list[str]) -> list[dict[str, Any]]:
+    """Fallback tra cứu cây trồng thuộc :NhomCay trên LocalGraphRAGIndex."""
+    keys = [str(k).strip() for k in (group_keys or []) if str(k or "").strip()]
+    if local_index is None or not keys:
+        return []
+    ent_by_key = getattr(local_index, "_entity_by_key", None) or getattr(local_index, "entity_by_key", None) or {}
+    rels_by_key = getattr(local_index, "rels_by_key", None) or {}
+    out: list[dict[str, Any]] = []
+    for gk in keys:
+        ge = ent_by_key.get(gk) or {}
+        g_name = str(ge.get("ten") or gk)
+        for r in rels_by_key.get(gk) or ():
+            if r.get("rel_type") != "BAO_GOM" or r.get("src_key") != gk:
+                continue
+            ck = str(r.get("dst_key") or "")
+            ce = ent_by_key.get(ck) or {}
+            if str(ce.get("sub_label") or ce.get("label") or "") != "CayTrong":
+                continue
+            v_cnt = sum(
+                1 for vr in (rels_by_key.get(ck) or ())
+                if vr.get("rel_type") == "BAO_GOM" and vr.get("src_key") == ck
+                and str((ent_by_key.get(str(vr.get("dst_key") or "")) or {}).get("sub_label") or "") == "GiongCay"
+            )
+            out.append({
+                "group_key": gk,
+                "group_name": g_name,
+                "crop_key": ck,
+                "crop_name": str(ce.get("ten") or ck),
+                "variety_count": v_cnt,
+            })
+    out.sort(key=lambda x: (-int(x["variety_count"]), x["crop_name"]))
+    return out
+
+
+def _get_location_member_plants_local(
+    local_index: Any,
+    location_keys: list[str],
+    *,
+    crop_keys: list[str] | None = None,
+    limit: int = 200,
+) -> dict[str, Any] | None:
+    """Fallback tra cứu cây/giống theo :DiaDanh trên LocalGraphRAGIndex."""
+    keys = [str(k).strip() for k in (location_keys or []) if str(k or "").strip()]
+    if local_index is None or not keys:
+        return None
+    ent_by_key = getattr(local_index, "_entity_by_key", None) or getattr(local_index, "entity_by_key", None) or {}
+    rels_by_key = getattr(local_index, "rels_by_key", None) or {}
+    allowed_plants: set[str] | None = None
+    if crop_keys:
+        allowed_plants = set(crop_keys)
+        for ck in crop_keys:
+            for r in rels_by_key.get(ck) or ():
+                if r.get("rel_type") == "BAO_GOM" and r.get("src_key") == ck:
+                    allowed_plants.add(str(r.get("dst_key") or ""))
+    locs_out: list[dict[str, Any]] = []
+    origin_plants: list[dict[str, Any]] = []
+    adapted_plants: list[dict[str, Any]] = []
+    seen_orig: set[tuple[str, str]] = set()
+    seen_adap: set[tuple[str, str]] = set()
+    for lk in keys:
+        le = ent_by_key.get(lk) or {}
+        ln = str(le.get("ten") or lk)
+        locs_out.append({"location_key": lk, "location_name": ln})
+        # Include child locations (e.g. ĐBSCL -> Bến Tre, Sóc Trăng)
+        loc_scope: dict[str, str] = {lk: ln}
+        for r in rels_by_key.get(lk) or ():
+            if r.get("rel_type") == "BAO_GOM" and r.get("src_key") == lk:
+                slk = str(r.get("dst_key") or "")
+                sle = ent_by_key.get(slk) or {}
+                if str(sle.get("sub_label") or sle.get("label") or "") == "DiaDanh":
+                    loc_scope[slk] = str(sle.get("ten") or slk)
+        for sub_k, sub_n in loc_scope.items():
+            for r in rels_by_key.get(sub_k) or ():
+                rt = str(r.get("rel_type") or "")
+                if rt not in {"CO_XUAT_XU_TU", "THICH_NGHI_TAI"} or r.get("dst_key") != sub_k:
+                    continue
+                pk = str(r.get("src_key") or "")
+                if allowed_plants is not None and pk not in allowed_plants:
+                    continue
+                pe = ent_by_key.get(pk) or {}
+                pl = str(pe.get("sub_label") or pe.get("label") or "")
+                if pl not in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
+                    continue
+                item = {
+                    "plant_key": pk,
+                    "plant_name": str(pe.get("ten") or pk),
+                    "plant_label": pl,
+                    "loc_key": lk,
+                    "loc_name": ln,
+                    "sub_location_key": sub_k,
+                    "sub_location_name": sub_n,
+                }
+                if rt == "CO_XUAT_XU_TU" and (pk, sub_k) not in seen_orig and len(origin_plants) < limit:
+                    seen_orig.add((pk, sub_k))
+                    origin_plants.append(item)
+                elif rt == "THICH_NGHI_TAI" and (pk, sub_k) not in seen_adap and len(adapted_plants) < limit:
+                    seen_adap.add((pk, sub_k))
+                    adapted_plants.append(item)
+    if not origin_plants and not adapted_plants:
+        return None
+    return {"locations": locs_out, "origin_plants": origin_plants, "adapted_plants": adapted_plants, "pest_occurrences": []}
+
+
+def _get_pest_host_plants(
+    explorer: Any,
+    local_index: Any,
+    pest_keys: list[str],
+    *,
+    limit: int = 40,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Tra cứu nghịch đảo các cây trồng/giống bị hại hoặc kháng một :SauBenh (hỗ trợ cả Neo4j & Local-Index)."""
+    keys = [str(k).strip() for k in (pest_keys or []) if str(k or "").strip()]
+    if not keys:
+        return [], []
+    ents_out: list[dict[str, Any]] = []
+    edges_out: list[dict[str, Any]] = []
+    seen_e: set[str] = set()
+    seen_r: set[tuple[str, str, str]] = set()
+    rel_allow = {"BI_HAI_BOI", "NHIEM", "KHANG", "CHONG_CHIU", "DAC_TRI_CHO"}
+    if local_index is not None:
+        ent_by_key = getattr(local_index, "_entity_by_key", None) or getattr(local_index, "entity_by_key", None) or {}
+        rels_by_key = getattr(local_index, "rels_by_key", None) or {}
+        for pk in keys:
+            pe = ent_by_key.get(pk) or {}
+            pn = str(pe.get("ten") or pk)
+            if pk not in seen_e:
+                seen_e.add(pk)
+                ents_out.append({"entity_key": pk, "label": "SauBenh", "ten": pn, "cach_goi": list(pe.get("cach_goi") or [])})
+            for r in rels_by_key.get(pk) or ():
+                rt = str(r.get("rel_type") or "")
+                if rt not in rel_allow:
+                    continue
+                sk = str(r.get("src_key") or "")
+                dk = str(r.get("dst_key") or "")
+                other_k = sk if dk == pk else dk
+                oe = ent_by_key.get(other_k) or {}
+                ol = str(oe.get("sub_label") or oe.get("label") or "")
+                if ol not in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
+                    continue
+                on = str(oe.get("ten") or other_k)
+                if other_k not in seen_e:
+                    seen_e.add(other_k)
+                    ents_out.append({"entity_key": other_k, "label": ol, "ten": on, "cach_goi": []})
+                sig = (other_k, rt, pk)
+                if sig not in seen_r and len(edges_out) < limit:
+                    seen_r.add(sig)
+                    edges_out.append({
+                        "src_key": other_k,
+                        "src_name": on,
+                        "src_labels": [ol],
+                        "rel_type": rt,
+                        "dst_key": pk,
+                        "dst_name": pn,
+                        "dst_labels": ["SauBenh"],
+                        "unit_id": str(r.get("unit_id") or ""),
+                        "quote": str(r.get("quote") or ""),
+                    })
+    if not edges_out and getattr(explorer, "driver", None) is not None:
+        try:
+            with explorer.driver.session(database=explorer.database) as sess:
+                rows = sess.run(
+                    """
+                    MATCH (p:ThucTheCayTrong)-[r:BI_HAI_BOI|NHIEM|KHANG|CHONG_CHIU]->(sb:SauBenh)
+                    WHERE sb.concept_key IN $keys
+                    RETURN coalesce(p.crop_key, p.variety_key, p.key) AS plant_key,
+                           labels(p)[0] AS plant_label,
+                           p.ten AS plant_name,
+                           type(r) AS rel_type,
+                           sb.concept_key AS pest_key,
+                           sb.ten AS pest_name,
+                           coalesce(r.unit_id, '') AS unit_id,
+                           coalesce(r.quote, '') AS quote
+                    LIMIT $lim
+                    """,
+                    keys=keys[:5],
+                    lim=limit,
+                ).data()
+                for row in rows:
+                    pk_r = str(row.get("pest_key") or "")
+                    pn_r = str(row.get("pest_name") or pk_r)
+                    ck_r = str(row.get("plant_key") or "")
+                    cn_r = str(row.get("plant_name") or ck_r)
+                    cl_r = str(row.get("plant_label") or "CayTrong")
+                    rt_r = str(row.get("rel_type") or "BI_HAI_BOI")
+                    if pk_r and pk_r not in seen_e:
+                        seen_e.add(pk_r)
+                        ents_out.append({"entity_key": pk_r, "label": "SauBenh", "ten": pn_r, "cach_goi": []})
+                    if ck_r and ck_r not in seen_e:
+                        seen_e.add(ck_r)
+                        ents_out.append({"entity_key": ck_r, "label": cl_r, "ten": cn_r, "cach_goi": []})
+                    if ck_r and pk_r and (ck_r, rt_r, pk_r) not in seen_r:
+                        seen_r.add((ck_r, rt_r, pk_r))
+                        edges_out.append({
+                            "src_key": ck_r, "src_name": cn_r, "src_labels": [cl_r],
+                            "rel_type": rt_r,
+                            "dst_key": pk_r, "dst_name": pn_r, "dst_labels": ["SauBenh"],
+                            "unit_id": str(row.get("unit_id") or ""),
+                            "quote": str(row.get("quote") or ""),
+                        })
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            pass
+    return ents_out, edges_out
+
+
 def _check_kg_taxonomy_premise_contradiction(
     query: str,
     mentioned_entities: list[dict[str, Any]],
     explorer: Any,
+    *,
+    local_index: Any = None,
 ) -> str | None:
     """Chặn tất định câu hỏi chứa tiền đề sai về họ/bộ/chi/loài thực vật đối chiếu trực tiếp với Neo4j."""
     qn = norm_vi_key(query or "")
@@ -426,12 +819,30 @@ def _check_kg_taxonomy_premise_contradiction(
     )
     if is_open_tax or not has_assert_tax:
         return None
-    if not hasattr(explorer, "get_taxonomy_for_entities"):
+    if not hasattr(explorer, "get_taxonomy_for_entities") and local_index is None:
         return None
 
-    rank_vi = m_rank.group(1)
+    # Clause-scoped extraction so 2-clause truthful comparisons ("Cây lúa thuộc họ Hòa thảo còn cây bưởi da xanh cần đất gì?")
+    # only check the plant subject belonging to the SAME clause as the taxonomy assertion.
+    clauses = [c.strip() for c in re.split(r"\b(?:còn|trong\s+khi|nhưng|và)\b|[;,]", qn) if c.strip()]
+    target_clause = next(
+        (
+            c for c in clauses
+            if re.search(
+                r"\b(?:thuộc|(?:được\s+)?xếp\s+vào|nằm\s+trong|là(?:\s+cây|\s+loại)?)\s+(họ|bộ|chi|loài)\s+([a-zà-ỹđ].+)",
+                c,
+            )
+        ),
+        qn,
+    )
+    m_clause = re.search(
+        r"\b(?:thuộc|(?:được\s+)?xếp\s+vào|nằm\s+trong|là(?:\s+cây|\s+loại)?)\s+(họ|bộ|chi|loài)\s+(.+)",
+        target_clause,
+    )
+    rank_vi = m_clause.group(1) if m_clause else m_rank.group(1)
     rank_key = _PREMISE_RANK_MAP.get(rank_vi, "ho")
-    fam_span = m_rank.group(2)
+    fam_span = m_clause.group(2) if m_clause else m_rank.group(2)
+    subject_clause_before = target_clause[: m_clause.start()] if m_clause else qn
     asserted_fam_keys: set[str] = set()
     asserted_fam_names: set[str] = set()
     asserted_disp_parts: list[str] = []
@@ -462,18 +873,18 @@ def _check_kg_taxonomy_premise_contradiction(
     if not asserted_fam_keys and not asserted_fam_names:
         return None
 
-    q_masked = mask_vi_compound_homonyms(qn)
+    q_masked = mask_vi_compound_homonyms(subject_clause_before)
     plant_hits: list[tuple[dict[str, Any], str]] = []
     for e in mentioned_entities:
         lbl = str(e.get("label") or "")
         if lbl not in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
             continue
-        surf = _surface_match_in_query(query, qn, q_masked, e)
+        surf = _surface_match_in_query(subject_clause_before, subject_clause_before, q_masked, e)
         if not surf:
             continue
         # Loại bỏ tên cây chỉ xuất hiện ngay sau "họ/bộ/chi/loài " (vd "Đậu" trong "họ Đậu")
-        occs = list(re.finditer(rf"(?<!\w){re.escape(surf)}(?!\w)", qn))
-        if occs and all(bool(re.search(r"(?<!\w)(?:họ|bộ|chi|loài)\s+$", qn[: m.start()])) for m in occs):
+        occs = list(re.finditer(rf"(?<!\w){re.escape(surf)}(?!\w)", subject_clause_before))
+        if occs and all(bool(re.search(r"(?<!\w)(?:họ|bộ|chi|loài)\s+$", subject_clause_before[: m.start()])) for m in occs):
             continue
         plant_hits.append((e, surf))
     if not plant_hits:
@@ -488,7 +899,7 @@ def _check_kg_taxonomy_premise_contradiction(
             if len(ls) > len(surf) and re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", ls)
         ]
         if covering:
-            residual = q_masked if len(surf.split()) == 1 else qn
+            residual = q_masked if len(surf.split()) == 1 else subject_clause_before
             for ls in covering:
                 residual = re.sub(rf"(?<!\w){re.escape(ls)}(?!\w)", " ", residual)
             if not re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", residual):
@@ -500,10 +911,14 @@ def _check_kg_taxonomy_premise_contradiction(
     if not kept_plant_keys:
         return None
 
-    try:
-        tax_rows = _call_with_neo4j_retry(lambda: explorer.get_taxonomy_for_entities(kept_plant_keys[:4]))
-    except (OSError, RuntimeError, ValueError):
-        return None
+    tax_rows: list[dict[str, Any]] = []
+    if hasattr(explorer, "get_taxonomy_for_entities"):
+        try:
+            tax_rows = _call_with_neo4j_retry(lambda: explorer.get_taxonomy_for_entities(kept_plant_keys[:4])) or []
+        except (OSError, RuntimeError, ValueError):
+            tax_rows = []
+    if not tax_rows and local_index is not None:
+        tax_rows = _get_taxonomy_for_entities_local(local_index, kept_plant_keys[:4])
     if not tax_rows:
         return None
 
@@ -756,6 +1171,7 @@ def _asks_specific_crop_attr(query: str, q_intents: set[str] | frozenset[str] = 
             "tài nguyên gen", "tai nguyen gen", "nguồn gen", "nguon gen", "gen kháng",
             "bộ phận", "bo phan", "giai đoạn", "giai doan", "vòng đời",
             "chắn gió", "đối chứng", "kế nhiệm", "ký chủ phụ", "phát sinh", "triệu chứng",
+            "thời gian cách ly", "thoi gian cach ly", "cách ly", "xen canh", "luân canh",
         )
     )
 
@@ -771,20 +1187,26 @@ def _should_run_location_inverse(
         return True
     intents = set(q_intents or ())
     qn = norm_vi_key(query or "")
-    _explicit_loc_var_phrases = (
+    _strict_loc_var_phrases = (
         "giống nào", "giong nao", "những giống", "nhung giong", "các giống", "cac giong",
-        "loài nào", "loai nao", "cây nào", "cay nao", "xuất xứ", "xuat xu", "nguồn gốc", "nguon goc",
-        "thích nghi", "thich nghi", "phổ biến", "pho bien", "trồng nhiều", "trong nhieu",
+        "loài nào", "loai nao", "cây nào", "cay nao",
     )
-    if any(k in qn for k in _explicit_loc_var_phrases):
+    if any(k in qn for k in _strict_loc_var_phrases):
         return True
     _cultivation_or_control_cues = (
         "kỹ thuật", "ky thuat", "cách trồng", "cach trong", "làm đất", "lam dat",
         "lên liếp", "len liep", "bón phân", "bon phan", "phòng trừ", "phong tru",
         "trị bệnh", "tri benh", "phun thuốc", "phun thuoc",
+        "sâu bệnh", "sau benh", "bệnh hại", "benh hai", "dịch hại", "dich hai",
     )
     if _asks_specific_crop_attr(query, intents) or any(k in qn for k in _cultivation_or_control_cues):
         return False
+    _soft_loc_var_phrases = (
+        "xuất xứ", "xuat xu", "nguồn gốc", "nguon goc",
+        "thích nghi", "thich nghi", "phổ biến", "pho bien", "trồng nhiều", "trong nhieu",
+    )
+    if any(k in qn for k in _soft_loc_var_phrases):
+        return True
     if intents & {"variety_list", "variety_catalog", "origin_author", "pedigree_origin", "broad_overview"}:
         return True
     return bool(
@@ -1488,6 +1910,8 @@ def create_app(
         # Nhận diện thực thể KG trước OOD Gate để áp dụng Entity-Aware Typed-Slot De-lexicalization
         _local_idx_pre0 = getattr(eng, "local_index", None)
         mentioned_raw = _call_with_neo4j_retry(lambda: exp.find_query_entities(req.query, limit=10))
+        if not mentioned_raw and _local_idx_pre0 is not None:
+            mentioned_raw = _find_query_entities_local(_local_idx_pre0, req.query, limit=10)
         _ent_ood_cands = list(mentioned_raw)
         if _local_idx_pre0 is not None:
             _qn_o0 = norm_vi_key(req.query)
@@ -1660,6 +2084,8 @@ def create_app(
             # khi chỉ là sửa chính tả tất định (not used_slm), bỏ thực thể cũ không còn khớp trong câu đã sửa (vd "Lan" từ "khoai lan" -> "Khoai lang")
             if effective_query != req.query:
                 mentioned_norm = _call_with_neo4j_retry(lambda: exp.find_query_entities(effective_query, limit=10))
+                if not mentioned_norm and _local_idx_pre0 is not None:
+                    mentioned_norm = _find_query_entities_local(_local_idx_pre0, effective_query, limit=10)
                 if pre_route.used_slm:
                     seen_m = {str(e.get("entity_key") or "") for e in mentioned_raw if e.get("entity_key")}
                     mentioned_entities = [
@@ -1765,17 +2191,29 @@ def create_app(
                 and norm_vi_key(str(e.get("ten") or "")) in GENERIC_SINGLE_WORD_ALIAS_NOISE
             )
         ]
-        ga_pre = classify_global_analytical_intent(effective_query) if req.mode == "auto" else None
+        ga_pre = (
+            classify_global_analytical_intent(effective_query, entities=non_group_entities or mentioned_entities)
+            if req.mode == "auto"
+            else None
+        )
         _ga_author_rank_ok = bool(
             ga_pre is not None
             and ga_pre.kind == "author_origin_ranking"
-            and not any(str(e.get("label") or "") in {"GiongCay", "TacGiaDonVi"} for e in non_group_entities)
+            and not any(
+                str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong", "TacGiaDonVi", "DiaDanh", "SauBenh"}
+                for e in non_group_entities
+            )
+        )
+        _ga_crop_extrema_ok = bool(
+            ga_pre is not None
+            and ga_pre.kind == "quantitative_extrema"
+            and bool(ga_pre.target_crop_key)
         )
         _ga_promote = bool(
             ga_pre is not None
             and ga_pre.kind != "thematic_community"
-            and not ga_pre.target_entity_hint
-            and (not non_group_entities or _ga_author_rank_ok)
+            and (not ga_pre.target_entity_hint or _ga_crop_extrema_ok)
+            and (not non_group_entities or _ga_author_rank_ok or _ga_crop_extrema_ok)
         )
         if _ga_promote:
             planned_mode = "global"
@@ -1803,9 +2241,19 @@ def create_app(
         is_explicit_legality_q = bool(pre_query_banned and "bvtv_legality" in pre_q_intents)
         is_any_legality_q = "bvtv_legality" in pre_q_intents
         # Cổng thẩm định tiền đề phân loại thực vật tất định đối chiếu trực tiếp KG (chạy cho cả AI ON & AI OFF)
-        tax_contra = _check_kg_taxonomy_premise_contradiction(effective_query, mentioned_entities, exp)
+        tax_contra = _check_kg_taxonomy_premise_contradiction(
+            effective_query,
+            mentioned_entities,
+            exp,
+            local_index=_local_idx_pre0,
+        )
         if tax_contra is None and effective_query != req.query:
-            tax_contra = _check_kg_taxonomy_premise_contradiction(req.query, mentioned_entities, exp)
+            tax_contra = _check_kg_taxonomy_premise_contradiction(
+                req.query,
+                mentioned_entities,
+                exp,
+                local_index=_local_idx_pre0,
+            )
         if tax_contra:
             return {
                 "query": req.query,
@@ -1843,7 +2291,7 @@ def create_app(
             r"\bcó\s+(?:thuộc|(?:được\s+)?xếp\s+vào|nằm\s+trong)\s+(họ|bộ|chi|loài)\s+(.+?)\s+không\s*\??$",
             norm_vi_key(req.query or ""),
         )
-        if _yn_tax_match and hasattr(exp, "get_taxonomy_for_entities"):
+        if _yn_tax_match and (hasattr(exp, "get_taxonomy_for_entities") or _local_idx_pre0 is not None):
             _yn_rank_vi = _yn_tax_match.group(1)
             _yn_rank_k = _PREMISE_RANK_MAP.get(_yn_rank_vi, "ho")
             _yn_span = _yn_tax_match.group(2)
@@ -1878,7 +2326,13 @@ def create_app(
                     and re.search(rf"(?<!\w){re.escape(norm_vi_key(str(e.get('ten') or '')))}(?!\w)", _yn_span)
                 ]
                 if _span_crop_keys:
-                    _span_tax_rows = _call_with_neo4j_retry(lambda: exp.get_taxonomy_for_entities(_span_crop_keys[:2])) or []
+                    _span_tax_rows = (
+                        _call_with_neo4j_retry(lambda: exp.get_taxonomy_for_entities(_span_crop_keys[:2])) or []
+                        if hasattr(exp, "get_taxonomy_for_entities")
+                        else []
+                    )
+                    if not _span_tax_rows and _local_idx_pre0 is not None:
+                        _span_tax_rows = _get_taxonomy_for_entities_local(_local_idx_pre0, _span_crop_keys[:2])
                     for _str_row in _span_tax_rows:
                         for _tk in _str_row.get("taxa") or []:
                             if norm_vi_key(str(_tk.get("rank") or "")) == _yn_rank_k and _tk.get("ten"):
@@ -1887,7 +2341,13 @@ def create_app(
                                 _yn_taxa.append({"entity_key": str(_tk.get("taxon_key") or ""), "ten": str(_tk.get("ten") or "")})
             if _yn_plants and (_yn_tax_keys or _yn_tax_names):
                 _subj_ent_yn = _yn_plants[0]
-                _subj_tax_rows = _call_with_neo4j_retry(lambda: exp.get_taxonomy_for_entities([str(_subj_ent_yn["entity_key"])])) or []
+                _subj_tax_rows = (
+                    _call_with_neo4j_retry(lambda: exp.get_taxonomy_for_entities([str(_subj_ent_yn["entity_key"])])) or []
+                    if hasattr(exp, "get_taxonomy_for_entities")
+                    else []
+                )
+                if not _subj_tax_rows and _local_idx_pre0 is not None:
+                    _subj_tax_rows = _get_taxonomy_for_entities_local(_local_idx_pre0, [str(_subj_ent_yn["entity_key"])])
                 if _subj_tax_rows:
                     _actual_tk = [
                         tk for tk in (_subj_tax_rows[0].get("taxa") or [])
@@ -3039,6 +3499,8 @@ def create_app(
             raw_taxon_members = _call_with_neo4j_retry(
                 lambda: exp.get_taxon_member_crops(taxon_focus_keys)
             )
+            if not raw_taxon_members and _local_idx_live is not None:
+                raw_taxon_members = _get_taxon_member_crops_local(_local_idx_live, taxon_focus_keys)
             tk_order = {tk: i for i, tk in enumerate(taxon_focus_keys)}
             taxon_members = sorted(
                 raw_taxon_members,
@@ -3193,6 +3655,8 @@ def create_app(
             group_members = _call_with_neo4j_retry(
                 lambda: exp.get_crop_group_members(group_focus_keys)
             )
+            if not group_members and _local_idx_live is not None:
+                group_members = _get_crop_group_members_local(_local_idx_live, group_focus_keys)
             if group_members:
                 g_key = str(group_members[0].get("group_key") or group_focus_keys[0])
                 g_name = str(group_members[0].get("group_name") or g_key)
@@ -3233,6 +3697,38 @@ def create_app(
 
         # Inverse-Entity Handlers: TacGiaDonVi (with optional Crop x Author x Pest) & DiaDanh (with optional Crop x Location)
         inv_crop_filter_keys = [k for k in plant_keys if k.startswith(("crop:", "caytrong:"))]
+        _pest_host_inv_summary = ""
+        _ph_edges: list[dict[str, Any]] = []
+        _asks_pest_hosts_inv = bool(
+            ga_ctx is None
+            and not plant_keys
+            and focus_pest_keys
+            and not focus_mat_keys
+            and any(k in qn for k in ("cây nào", "giống nào", "những cây", "các cây", "cây trồng nào", "cây gì", "gây hại trên những", "gây hại trên cây"))
+        )
+        if _asks_pest_hosts_inv:
+            _ordered_pest_keys = [
+                str(e["entity_key"]) for e in focus_info["exact_pests"] if e.get("entity_key")
+            ] or sorted(focus_pest_keys)
+            _ph_ents, _ph_edges = _get_pest_host_plants(exp, _local_idx_live, _ordered_pest_keys, limit=40)
+            if _ph_edges:
+                entities = _ph_ents
+                relationships = _ph_edges
+                primary_entity_key = _ordered_pest_keys[0]
+                graph_mode = "entity_focus"
+                _pest_nm_disp = next((str(e.get("ten") or "") for e in _ph_ents if e.get("entity_key") == _ordered_pest_keys[0]), "Sâu bệnh này")
+                _aff_hosts = list(dict.fromkeys(
+                    str(r["src_name"]) for r in _ph_edges if str(r.get("rel_type") or "") in {"BI_HAI_BOI", "NHIEM", "DAC_TRI_CHO"}
+                ))
+                _res_hosts = list(dict.fromkeys(
+                    str(r["src_name"]) for r in _ph_edges if str(r.get("rel_type") or "") in {"KHANG", "CHONG_CHIU"}
+                ))
+                _ph_parts: list[str] = []
+                if _aff_hosts:
+                    _ph_parts.append(f"Theo đồ thị WikiCrop, {_pest_nm_disp} được ghi nhận gây hại/nhiễm trên: {', '.join(_aff_hosts[:15])}.")
+                if _res_hosts:
+                    _ph_parts.append(f"Các cây/giống ghi nhận kháng hoặc chống chịu {_pest_nm_disp}: {', '.join(_res_hosts[:15])}.")
+                _pest_host_inv_summary = " ".join(_ph_parts)
         author_focus_keys = (
             [
                 str(e.get("entity_key") or "")
@@ -3324,10 +3820,21 @@ def create_app(
             else []
         )
         location_members: dict[str, Any] | None = None
-        if location_focus_keys and hasattr(exp, "get_location_member_plants"):
-            location_members = _call_with_neo4j_retry(
-                lambda: exp.get_location_member_plants(location_focus_keys, crop_keys=inv_crop_filter_keys or None, limit=200)
+        if location_focus_keys and (hasattr(exp, "get_location_member_plants") or _local_idx_live is not None):
+            location_members = (
+                _call_with_neo4j_retry(
+                    lambda: exp.get_location_member_plants(location_focus_keys, crop_keys=inv_crop_filter_keys or None, limit=200)
+                )
+                if hasattr(exp, "get_location_member_plants")
+                else None
             )
+            if not location_members and _local_idx_live is not None:
+                location_members = _get_location_member_plants_local(
+                    _local_idx_live,
+                    location_focus_keys,
+                    crop_keys=inv_crop_filter_keys or None,
+                    limit=200,
+                )
             has_loc_data = bool(
                 location_members
                 and (
@@ -3445,7 +3952,7 @@ def create_app(
         # Allow CongDungSanPham ("làm thức ăn chăn nuôi") when NhomCay matched the same phrase
         if _already_claimed is False and group_members and not _inv_concepts_pre:
             _already_claimed = True
-        if not _already_claimed and hasattr(exp, "find_inverse_concept_entities"):
+        if not _already_claimed and not _asks_pest_hosts_inv and hasattr(exp, "find_inverse_concept_entities"):
             inv_concepts = _inv_concepts_pre or _call_with_neo4j_retry(
                 lambda: exp.find_inverse_concept_entities(effective_query or req.query, limit=4)
             )
@@ -3617,6 +4124,7 @@ def create_app(
             or use_members
             or symptom_members
             or concept_members
+            or (_asks_pest_hosts_inv and _ph_edges)
         )
         if refused and not _has_any_inv_result:
             return {
@@ -4484,7 +4992,7 @@ def create_app(
                     for c in re.findall(r"\b[A-Za-z]{1,6}[-.]?\d{1,5}[A-Za-z0-9]*\b", target_var_name)
                 }
                 foreign_cultivar_re = re.compile(
-                    r"\b(?:OM|ST|DT|ĐT|HP|TBR|VNR|KL|KT|LD|ROC|IR|LH|CK|TC|HD|VT|ĐS|DS|AGPPS|HT|VD|VN|BC|Q|N|R)[-.]?\d{1,5}[A-Za-z0-9]*\b|\bSHT\b",
+                    r"\b(?:OM|ST|DT|ĐT|HP|TBR|VNR|KL|KT|LD|ROC|IR|LH|CK|TC|HD|VT|ĐS|DS|AGPPS|HT|VD|VN|BC)[-.]?\d{1,5}[A-Za-z0-9]*\b|\bSHT\b",
                     re.IGNORECASE,
                 )
                 cleaned_pts = []
@@ -4507,6 +5015,9 @@ def create_app(
                 det_summary = cleaned_pts
             else:
                 det_summary = raw_sum_pts
+
+        if _pest_host_inv_summary and _pest_host_inv_summary not in " ".join(det_summary):
+            det_summary = [_pest_host_inv_summary, *det_summary]
 
         if is_crop_variety_catalog_q and not crop_varieties_overview:
             _cv_crop_ent = next(

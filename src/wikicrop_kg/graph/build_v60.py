@@ -694,11 +694,115 @@ def _extract_bundle_from_blocks(
     return list(entities_by_key.values()), facts, relationships
 
 
+def finalize_canonical_facts_v60(
+    entities: list[dict[str, Any]],
+    facts: list[dict[str, Any]],
+) -> dict[str, int]:
+    """Hydrate deterministic display names (`target_pests`, `*_names`) and `concept_keys` on facts before writing JSONL."""
+    ent_name_by_key: dict[str, str] = {
+        str(e.get("entity_key") or "").strip(): str(e.get("ten") or "").strip()
+        for e in entities
+        if str(e.get("entity_key") or "").strip()
+    }
+    hydrated_target_pests = 0
+    hydrated_concept_keys = 0
+    hydrated_aux_names = 0
+    list_key_fields = (
+        "target_pest_keys",
+        "product_keys",
+        "active_ingredient_keys",
+        "avoid_material_keys",
+        "condition_keys",
+        "location_keys",
+    )
+    single_key_fields = ("stage_key", "trait_key", "part_key", "baseline_subject_key")
+
+    for fact in facts:
+        if not isinstance(fact, dict):
+            continue
+        if str(fact.get("fact_type") or "") == "HuongDanDacTri":
+            tp_keys = [
+                str(k).strip()
+                for k in (fact.get("target_pest_keys") or [])
+                if str(k or "").strip() in ent_name_by_key
+            ]
+            fact["target_pest_keys"] = list(dict.fromkeys(tp_keys))
+            if fact["target_pest_keys"] and not (fact.get("target_pests") or []):
+                tp_names = list(
+                    dict.fromkeys(
+                        ent_name_by_key[k]
+                        for k in fact["target_pest_keys"]
+                        if ent_name_by_key.get(k)
+                    )
+                )
+                if tp_names:
+                    fact["target_pests"] = tp_names
+                    hydrated_target_pests += 1
+
+        if not (fact.get("condition_names") or []) and (fact.get("condition_keys") or []):
+            cn = list(
+                dict.fromkeys(
+                    ent_name_by_key[str(k)]
+                    for k in (fact.get("condition_keys") or [])
+                    if ent_name_by_key.get(str(k))
+                )
+            )
+            if cn:
+                fact["condition_names"] = cn
+                hydrated_aux_names += 1
+
+        if not (fact.get("location_names") or []) and (fact.get("location_keys") or []):
+            ln = list(
+                dict.fromkeys(
+                    ent_name_by_key[str(k)]
+                    for k in (fact.get("location_keys") or [])
+                    if ent_name_by_key.get(str(k))
+                )
+            )
+            if ln:
+                fact["location_names"] = ln
+                hydrated_aux_names += 1
+
+        if not (fact.get("stage_names") or []):
+            st_nm = str(fact.get("stage_name") or "").strip()
+            if not st_nm and fact.get("stage_key"):
+                st_nm = ent_name_by_key.get(str(fact["stage_key"]), "")
+            if st_nm:
+                fact["stage_names"] = [st_nm]
+                hydrated_aux_names += 1
+
+        merged_ck: list[str] = []
+        for k in fact.get("concept_keys") or []:
+            ks = str(k or "").strip()
+            if ks and ks in ent_name_by_key:
+                merged_ck.append(ks)
+        for lf in list_key_fields:
+            for k in fact.get(lf) or []:
+                ks = str(k or "").strip()
+                if ks and ks in ent_name_by_key:
+                    merged_ck.append(ks)
+        for sf in single_key_fields:
+            ks = str(fact.get(sf) or "").strip()
+            if ks and ks in ent_name_by_key:
+                merged_ck.append(ks)
+        dedup_ck = list(dict.fromkeys(merged_ck))
+        if dedup_ck != list(fact.get("concept_keys") or []):
+            fact["concept_keys"] = dedup_ck
+            hydrated_concept_keys += 1
+
+    return {
+        "hydrated_target_pests": hydrated_target_pests,
+        "hydrated_concept_keys": hydrated_concept_keys,
+        "hydrated_aux_names": hydrated_aux_names,
+    }
+
+
 def build_communities_v60(
     entities: list[dict[str, Any]],
     relationships: list[dict[str, Any]],
+    facts: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Build strictly nested, connected hierarchical Louvain communities (L0 ⊆ L1) downweighting generic hubs."""
+    """Build strictly nested, connected hierarchical Louvain communities (L0 ⊆ L1) with grounded agronomic summaries."""
     ent_map = {str(e.get("entity_key") or ""): e for e in entities if e.get("entity_key")}
     g = nx.Graph()
 
@@ -741,6 +845,14 @@ def build_communities_v60(
     if g.number_of_nodes() == 0:
         return []
 
+    facts_by_subject: dict[str, list[dict[str, Any]]] = {}
+    for f in facts or ():
+        if not isinstance(f, dict) or f.get("source_quarantined") or f.get("ocr_temp_suspect"):
+            continue
+        sk = str(f.get("subject_key") or "").strip()
+        if sk:
+            facts_by_subject.setdefault(sk, []).append(f)
+
     def _split_connected(graph: nx.Graph, raw_comms: list[set[str]]) -> list[set[str]]:
         parts: list[set[str]] = []
         for comm in raw_comms:
@@ -752,27 +864,104 @@ def build_communities_v60(
         parts.sort(key=lambda s: (-len(s), min(s)))
         return parts
 
-    def _summarize(level: int, nodes: set[str]) -> tuple[str, str]:
+    def _ent_lbl(ek: str) -> str:
+        e = ent_map.get(ek) or {}
+        return str(e.get("sub_label") or e.get("label") or "")
+
+    def _fmt_obs_snippet(obs: dict[str, Any]) -> str:
+        subj = str(obs.get("subject_name") or ent_map.get(str(obs.get("subject_key") or ""), {}).get("ten") or "").strip()
+        trait = str(obs.get("trait_name") or "").strip()
+        c_unit = str(obs.get("canonical_unit") or "").strip()
+        cmin = obs.get("canonical_value_min")
+        cmax = obs.get("canonical_value_max")
+        if c_unit and (cmin is not None or cmax is not None):
+            if cmin is not None and cmax is not None and cmin != cmax:
+                val_txt = f"{cmin:g}-{cmax:g} {c_unit}"
+            else:
+                v = cmin if cmin is not None else cmax
+                val_txt = f"{v:g} {c_unit}"
+        else:
+            rv = str(obs.get("raw_value") or "").strip()
+            ur = str(obs.get("unit_raw") or "").strip()
+            val_txt = f"{rv} {ur}".strip() if (ur and ur.lower() not in rv.lower()) else rv
+        if not trait or not val_txt:
+            return ""
+        return f"{subj}: {trait} {val_txt}" if subj else f"{trait} {val_txt}"
+
+    def _summarize(level: int, nodes: set[str]) -> tuple[str, str, list[str], list[str], list[str]]:
         ordered = sorted(nodes, key=lambda k: (-deg_counter[k], k))
-        crop_var_names = [
+        crops = [str(ent_map[n].get("ten") or n) for n in ordered if _ent_lbl(n) == "CayTrong"]
+        varieties = [str(ent_map[n].get("ten") or n) for n in ordered if _ent_lbl(n) in {"GiongCay", "PhanNhomGiong"}]
+        crop_var_names = list(dict.fromkeys([*crops, *varieties]))
+        taxa_names = [
             str(ent_map[n].get("ten") or n)
             for n in ordered
-            if str(ent_map[n].get("sub_label") or ent_map[n].get("label") or "")
-            in {"CayTrong", "GiongCay", "PhanNhomGiong"}
+            if _ent_lbl(n) == "PhanLoaiSinhHoc"
+            and str(ent_map[n].get("rank") or "") in {"ho", "chi", "loai"}
         ]
-        top_names = [str(ent_map[n].get("ten") or n) for n in ordered[:8]]
-        rel_counts: Counter[str] = Counter()
-        for _u, _v, edata in g.subgraph(nodes).edges(data=True):
-            rel_counts.update(edata.get("rel_counts") or {})
-        top_rels = [f"{rt} ({cnt})" for rt, cnt in rel_counts.most_common(4)]
-        title_names = (crop_var_names or top_names)[:3]
+        group_names = [str(ent_map[n].get("ten") or n) for n in ordered if _ent_lbl(n) == "NhomCay"]
+        pest_names = [str(ent_map[n].get("ten") or n) for n in ordered if _ent_lbl(n) == "SauBenh"]
+        author_names = [str(ent_map[n].get("ten") or n) for n in ordered if _ent_lbl(n) == "TacGiaDonVi"]
+        loc_names = [str(ent_map[n].get("ten") or n) for n in ordered if _ent_lbl(n) == "DiaDanh"]
+        mat_names = [
+            str(ent_map[n].get("ten") or n)
+            for n in ordered
+            if _ent_lbl(n) in {"HoatChatDuongChat", "SanPhamVatTu"}
+        ]
+        top_names = [str(ent_map[n].get("ten") or n) for n in ordered[:6]]
+
+        obs_highlights: list[str] = []
+        pest_from_facts: list[str] = []
+        safe_mats: list[str] = []
+        tech_highlights: list[str] = []
+        for n in ordered:
+            for f in facts_by_subject.get(n) or ():
+                ft = str(f.get("fact_type") or "")
+                if ft == "QuanSatTinhTrang" and len(obs_highlights) < 4:
+                    sn = _fmt_obs_snippet(f)
+                    if sn and len(sn) <= 85 and sn not in obs_highlights:
+                        obs_highlights.append(sn)
+                elif ft == "HuongDanDacTri":
+                    for tp in f.get("target_pests") or []:
+                        tps = str(tp or "").strip()
+                        if tps and tps not in pest_from_facts:
+                            pest_from_facts.append(tps)
+                    if str(f.get("regulatory_status") or "standard") != "banned_or_withdrawn_vn":
+                        for m in f.get("materials") or []:
+                            ms = str(m or "").strip()
+                            if ms and ms not in safe_mats and len(safe_mats) < 4:
+                                safe_mats.append(ms)
+                elif ft == "BuocCanhTac" and len(tech_highlights) < 2:
+                    summ = re.sub(r"\s+", " ", str(f.get("summary") or "")).strip()
+                    if 20 <= len(summ) <= 110 and summ not in tech_highlights:
+                        tech_highlights.append(summ)
+
+        all_pests = list(dict.fromkeys([*pest_names[:4], *pest_from_facts[:4]]))[:5]
+        all_mats = list(dict.fromkeys([*safe_mats[:4], *mat_names[:4]]))[:4]
+        title_names = (crop_var_names or taxa_names or all_pests or top_names)[:3]
         tieu_de = _scrub_ocr_text(f"Cộng đồng L{level}: {', '.join(title_names)}")
-        pieces = [f"Bao gồm {len(nodes)} nút liên kết quanh: {', '.join(top_names)}."]
-        if crop_var_names:
-            pieces.append(f"Cây trồng/giống nổi bật: {', '.join(crop_var_names[:5])}.")
-        if top_rels:
-            pieces.append(f"Quan hệ chính: {', '.join(top_rels)}.")
-        return tieu_de, _scrub_ocr_text(" ".join(pieces))
+
+        pieces: list[str] = []
+        focus_label = ", ".join(crop_var_names[:5]) if crop_var_names else ", ".join(top_names[:5])
+        tax_ctx = list(dict.fromkeys([*taxa_names[:3], *group_names[:2]]))
+        if tax_ctx:
+            pieces.append(f"Cụm tri thức nông học về {focus_label} (liên kết phân loại/nhóm: {', '.join(tax_ctx)}).")
+        else:
+            pieces.append(f"Cụm tri thức nông học về {focus_label}.")
+        if obs_highlights:
+            pieces.append(f"Chỉ tiêu ghi nhận: {'; '.join(obs_highlights[:3])}.")
+        if all_pests:
+            pieces.append(f"Sâu bệnh liên quan: {', '.join(all_pests[:4])}.")
+        if all_mats:
+            pieces.append(f"Vật tư/hoạt chất ghi nhận: {', '.join(all_mats[:4])}.")
+        if author_names:
+            pieces.append(f"Đơn vị/tác giả chọn tạo: {', '.join(author_names[:3])}.")
+        if loc_names:
+            pieces.append(f"Địa danh/vùng sinh thái: {', '.join(loc_names[:3])}.")
+        if not obs_highlights and not all_pests and not all_mats and tech_highlights:
+            pieces.append(f"Kỹ thuật tiêu biểu: {tech_highlights[0]}")
+        tom_tat = _scrub_ocr_text(" ".join(pieces))
+        return tieu_de, tom_tat, obs_highlights[:4], all_pests[:5], tech_highlights[:3]
 
     raw_l1 = list(nx.community.louvain_communities(g, weight="weight", resolution=0.5, seed=42))
     l1_comms = _split_connected(g, raw_l1)
@@ -781,13 +970,16 @@ def build_communities_v60(
     l0_pending: list[tuple[str, set[str]]] = []
     for idx, nodes in enumerate(l1_comms):
         ck = f"comm:L1:{idx:03d}"
-        tieu_de, tom_tat = _summarize(1, nodes)
+        tieu_de, tom_tat, highlights, pests_c, techs_c = _summarize(1, nodes)
         communities.append({
             "community_key": ck,
             "level": 1,
             "parent_community_key": "",
             "tieu_de": tieu_de,
             "tom_tat": tom_tat,
+            "diem_noi_bat": highlights,
+            "sau_benh_chinh": pests_c,
+            "ky_thuat_chinh": techs_c,
             "member_keys": sorted(nodes),
         })
         sub_l1 = g.subgraph(nodes)
@@ -797,13 +989,16 @@ def build_communities_v60(
 
     for l0_idx, (parent_key, nodes) in enumerate(l0_pending):
         ck = f"comm:L0:{l0_idx:03d}"
-        tieu_de, tom_tat = _summarize(0, nodes)
+        tieu_de, tom_tat, highlights, pests_c, techs_c = _summarize(0, nodes)
         communities.append({
             "community_key": ck,
             "level": 0,
             "parent_community_key": parent_key,
             "tieu_de": tieu_de,
             "tom_tat": tom_tat,
+            "diem_noi_bat": highlights,
+            "sau_benh_chinh": pests_c,
+            "ky_thuat_chinh": techs_c,
             "member_keys": sorted(nodes),
         })
 
@@ -2609,7 +2804,9 @@ def build_v60_index(
         _dedup_rels.append(_rel)
     relationships = _dedup_rels
 
-    communities = build_communities_v60(entities, relationships)
+    fact_hydration_stats = finalize_canonical_facts_v60(entities, facts)
+    hygiene_stats.update(fact_hydration_stats)
+    communities = build_communities_v60(entities, relationships, facts)
     shacl = validate_graph_shacl_v60(entities, facts, relationships, communities)
 
     out.mkdir(parents=True, exist_ok=True)

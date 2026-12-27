@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from pathlib import Path
@@ -470,6 +471,7 @@ class UnifiedRetrievalEngine:
         self._dense_model_name = dense_model_name
         self._query_embedder: Any = None
         self._dense_load_attempted = False
+        self._embedder_lock = threading.Lock()
         self._unit_emb_mat: np.ndarray | None = None
         self._unit_emb_row_by_id: dict[str, int] = {}
         if unit_embeddings is not None and unit_ids is not None and len(unit_ids) > 0:
@@ -490,17 +492,21 @@ class UnifiedRetrievalEngine:
             return None
         if self._dense_load_attempted:
             return self._query_embedder
-        self._dense_load_attempted = True
-        try:
-            from wikicrop_kg.graph.embeddings import LocalTransformersEmbedder
+        with self._embedder_lock:
+            if self._dense_load_attempted:
+                return self._query_embedder
+            try:
+                from wikicrop_kg.graph.embeddings import LocalTransformersEmbedder
 
-            self._query_embedder = LocalTransformersEmbedder(
-                self._dense_model_name,
-                local_files_only=True,
-                device="cpu",
-            )
-        except (ImportError, OSError, RuntimeError, ValueError, AttributeError):
-            self._query_embedder = None
+                self._query_embedder = LocalTransformersEmbedder(
+                    self._dense_model_name,
+                    local_files_only=True,
+                    device="cpu",
+                )
+            except (ImportError, OSError, RuntimeError, ValueError, AttributeError):
+                self._query_embedder = None
+            finally:
+                self._dense_load_attempted = True
         return self._query_embedder
 
     @classmethod
@@ -868,14 +874,16 @@ class UnifiedRetrievalEngine:
         q_has_accents = bool(_VI_ACCENT_CHAR_RE.search(query or ""))
         q_norm_tokens = re.findall(r"\w+", q_norm)
         q_ascii_tokens = [fold_vi_ascii(t) for t in q_norm_tokens]
-        # Mask compound "nguồn gốc" so "gốc" never falsely links to BoPhanCay:goc
-        q_norm_masked = re.sub(r"\bnguồn\s+gốc\b", "nguồn ___", q_norm)
+        # Mask Vietnamese compound homonyms (nguồn gốc, danh pháp, điều kiện, tiêu chuẩn, lưu ý...)
+        from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
+
+        q_norm_masked = mask_vi_compound_homonyms(q_norm)
         q_ascii_masked = re.sub(r"\bnguon\s+goc\b", "nguon ___", q_ascii)
         best_by_key: dict[str, tuple[float, int, str]] = {}
         for ekey, sn, sa, is_code in candidates:
             ent = self.entity_by_key[ekey]
-            hay_norm = q_norm_masked if sn == "gốc" else q_norm
-            hay_ascii = q_ascii_masked if sa == "goc" else q_ascii
+            hay_norm = q_norm_masked if (sn and " " not in sn) else q_norm
+            hay_ascii = q_ascii_masked if (sa and " " not in sa) else q_ascii
             exact_hit = bool(sn and re.search(rf"(?<!\w){re.escape(sn)}(?!\w)", hay_norm))
             ascii_hit = bool(re.search(rf"(?<!\w){re.escape(sa)}(?!\w)", hay_ascii))
             if not exact_hit and not ascii_hit:
@@ -1453,10 +1461,20 @@ class UnifiedRetrievalEngine:
         # 1. Dual OOD / false-premise check (chạy trên cả raw unaccented query và normalized query)
         refused, refusal_reason = self._is_ood_or_false_premise(orig_q, norm_q, linked, max_bm25)
         if refused:
+            _not_found_reasons = {
+                "ood_absent_crop",
+                "no_matching_entities_or_evidence",
+                "unmatched_cultivar_code",
+            }
+            _ref_status = (
+                ResponseStatus.NOT_FOUND.value
+                if str(refusal_reason or "") in _not_found_reasons
+                else ResponseStatus.OUT_OF_DOMAIN.value
+            )
             return {
                 "refused": True,
                 "refusal_reason": refusal_reason,
-                "response_status": ResponseStatus.OUT_OF_DOMAIN.value,
+                "response_status": _ref_status,
                 "query": norm_q,
                 "primary_entity_key": None,
                 "linked_entities": [],
