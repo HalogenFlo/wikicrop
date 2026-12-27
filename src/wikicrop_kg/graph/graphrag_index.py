@@ -18,6 +18,31 @@ if TYPE_CHECKING:
     from wikicrop_kg.graph.neo4j_loader import GraphBundle
 
 _MEGA_PLANTAE_KEYS = frozenset({"taxon:plantae", "phanloaisinhhoc:plantae"})
+
+
+def resolve_manifest_embedding_config(
+    manifest: dict[str, Any] | None,
+    *,
+    default_backend: str = "",
+    default_model: str = "",
+    default_dim: int = 384,
+) -> tuple[str, str, int]:
+    """Đọc cấu hình embedding nhất quán từ manifest v5.x (top-level) và v6.0 (`embeddings`)."""
+    m = manifest if isinstance(manifest, dict) else {}
+    emb_cfg = m.get("embeddings") if isinstance(m.get("embeddings"), dict) else {}
+    backend = str(m.get("embedding_backend") or emb_cfg.get("backend") or default_backend)
+    model_from_backend = (
+        backend.split(":", 1)[1]
+        if ":" in backend and backend.lower().startswith("transformers:")
+        else ""
+    )
+    model = str(m.get("embedding_model") or emb_cfg.get("model") or model_from_backend or default_model)
+    raw_dim = m.get("embedding_dim") or emb_cfg.get("dim")
+    try:
+        dim = int(raw_dim) if raw_dim not in (None, "") else int(default_dim)
+    except (TypeError, ValueError):
+        dim = int(default_dim)
+    return backend, model, dim
 _TAXON_KEY_PREFIXES = ("taxon:", "phanloaisinhhoc:")
 _GROUP_KEY_PREFIXES = ("group:", "nhomcay:")
 _SUBGROUP_KEY_PREFIXES = ("subgroup:", "phannhomgiong:")
@@ -2001,7 +2026,7 @@ class LocalGraphRAGIndex:
         q_tok_set = set(q_tokens)
         q_single_tok_set = set(_content_tokens(q_norm_single))
         q_lookup_toks = q_tok_set | {t for t in re.findall(r"\w+", q_norm) if t not in _VI_STOPWORDS}
-        backend_lower = str(self.manifest.get("embedding_backend", "")).lower()
+        backend_lower = resolve_manifest_embedding_config(self.manifest)[0].lower()
         is_transformers = backend_lower.startswith("transformers")
 
         # 1) Rank candidate entities via inverted token index (O(|matched|) instead of O(|entities|))
@@ -2688,7 +2713,7 @@ class LocalGraphRAGIndex:
             return []
         l1_count = sum(1 for c in self.communities if c.get("level") == 1)
         eff_level = 1 if (level is None and l1_count >= top_k_communities) else level
-        backend_lower = str(self.manifest.get("embedding_backend", "")).lower()
+        backend_lower = resolve_manifest_embedding_config(self.manifest)[0].lower()
         is_transformers = backend_lower.startswith("transformers")
         q_toks = set(_content_tokens(query))
         cos_hits = self._cosine_top_k(self.community_embeddings, query_vec, len(self.communities))

@@ -11,22 +11,22 @@
 \ctudoi{10.22144/ctujos.20xx.xxx}
 
 \ctutitlevi{XÂY DỰNG ĐỒ THỊ TRI THỨC NÔNG NGHIỆP TRÊN NỀN TẢNG BÁCH KHOA TRI THỨC WIKICROP}
-\ctuauthorsvi{Nguyễn Tiến Phát$^{1,*}$ và [Điền họ tên các đồng tác giả]$^{1}$}
-\ctuaffilvi{$^{1}$Trường Công nghệ Thông tin và Truyền thông, Đại học Cần Thơ, Việt Nam}
-\ctucorresponding{[điền email liên hệ]}
+\ctuauthorsvi{Lưu Tiến Đạo$^{1}$, Nguyễn Tiến Phát$^{1}$, Trương Xuân Việt$^{1,2}$, Nguyễn Đỗ Châu Giang$^{3}$ và Nguyễn Hữu Hòa$^{1,*}$}
+\ctuaffilvi{$^{1}$Trường Công nghệ Thông tin và Truyền thông, Đại học Cần Thơ, Việt Nam\\$^{2}$Trung tâm Công nghệ Phần mềm, Đại học Cần Thơ, Việt Nam\\$^{3}$Trường Nông nghiệp, Đại học Cần Thơ, Việt Nam}
+\ctucorresponding{nhhoa@ctu.edu.vn}
 
 \ctureceived{dd/mm/yyyy}
 \cturevised{dd/mm/yyyy}
 \ctuaccepted{dd/mm/yyyy}
 
 \ctutitleen{Building an agricultural knowledge graph on the WikiCrop knowledge platform}
-\ctuauthorsen{Nguyen Tien Phat$^{1,*}$ and [Co-authors' full names]$^{1}$}
-\ctuaffilen{$^{1}$College of Information and Communication Technology, Can Tho University, Viet Nam}
+\ctuauthorsen{Luu Tien Dao$^{1}$, Nguyen Tien Phat$^{1}$, Truong Xuan Viet$^{1,2}$, Nguyen Do Chau Giang$^{3}$ and Nguyen Huu Hoa$^{1,*}$}
+\ctuaffilen{$^{1}$College of Information and Communication Technology, Can Tho University, Viet Nam; $^{2}$Cantho University Software Center, Can Tho University, Viet Nam; $^{3}$College of Agriculture, Can Tho University, Viet Nam}
 
-\ctuabstractvi{Trong nông nghiệp, thông tin về giống cây trồng, kỹ thuật canh tác và các vấn đề sâu bệnh thường nằm phân tán ở nhiều nguồn khác nhau, khiến các công cụ hỏi đáp theo đoạn văn khó tổng hợp đầy đủ và dễ bỏ sót điều kiện đi kèm. Nghiên cứu này xây dựng đồ thị tri thức nông nghiệp trên nền tảng WikiCrop nhằm kết nối dữ liệu cây trồng và hỗ trợ hỏi đáp tiếng Việt có trích dẫn rõ ràng. Từ 435 bài viết, dữ liệu được chuẩn hóa thành đồ thị sáu tầng trên Neo4j với 9.603 khái niệm, 14.204 dữ kiện và 13.760 quan hệ gắn liền câu trích gốc. Khi tiếp nhận câu hỏi, hệ thống tự nhận diện chủ đề để truy xuất đồ thị và trả lời các truy vấn về các giống cây được hỗ trợ. Thử nghiệm trên 300 câu hỏi nông nghiệp cho thấy hệ thống đạt độ phủ ngữ cảnh 87,67\%, chặn đúng 96,67\% câu hỏi ngoài phạm vi và sai giả định mà không từ chối nhầm câu hợp lệ, đồng thời đạt tỷ lệ trả lời đạt 62,50\% khi chấm mù trên 120 câu hỏi kiểm tra không trùng trang.}
+\ctuabstractvi{Trong nông nghiệp, thông tin về giống cây trồng, kỹ thuật canh tác và các vấn đề sâu bệnh thường nằm phân tán ở nhiều nguồn khác nhau, khiến các công cụ hỏi đáp theo đoạn văn khó tổng hợp đầy đủ và dễ bỏ sót điều kiện đi kèm. Nghiên cứu này xây dựng đồ thị tri thức nông nghiệp trên nền tảng WikiCrop nhằm kết nối dữ liệu cây trồng và hỗ trợ hỏi đáp tiếng Việt có trích dẫn rõ ràng. Từ 435 bài viết, dữ liệu được chuẩn hóa thành đồ thị sáu tầng trên Neo4j với 9.603 khái niệm, 14.204 dữ kiện và 13.760 quan hệ gắn liền câu trích gốc. Khi tiếp nhận câu hỏi, hệ thống tự nhận diện chủ đề để truy xuất đồ thị và trả lời các truy vấn về các giống cây được hỗ trợ. Thử nghiệm trên 300 câu hỏi nông nghiệp cho thấy độ phủ ngữ cảnh truy xuất thống nhất đạt 95,00\% (86,67\% ở cấu hình ghép ngoại tuyến 1.800 ký tự), chặn đúng 96,67\% câu hỏi ngoài phạm vi và sai giả định mà không từ chối nhầm câu hợp lệ, đồng thời đạt tỷ lệ trả lời đạt 60,00\% khi chấm mù trên 120 câu hỏi kiểm tra không trùng trang.}
 \ctukeywordsvi{Cây trồng, đồ thị tri thức nông nghiệp, GraphRAG, hỏi đáp tiếng Việt, WikiCrop}
 
-\ctuabstracten{In agriculture, information on crop varieties, cultivation practices, and pest and disease issues is often scattered across separate sources, making it difficult for passage-based question-answering tools to synthesize complete answers and easily miss accompanying conditions. This study builds an agricultural knowledge graph on the WikiCrop platform to link crop data and support Vietnamese question answering with clear source citations. From 435 articles, the data are standardized into a six-tier Neo4j graph comprising 9,603 concepts, 14,204 facts, and 13,760 relationships anchored directly to verbatim source quotes. Upon receiving a question, the system automatically identifies the topic to query the graph and answer questions about supported crop varieties. Evaluation on 300 agricultural test questions shows that the system achieves 87.67\% context retrieval coverage, accurately blocks 96.67\% of out-of-domain and false-premise queries with zero false refusals, and reaches a 62.50\% blind-judged pass rate on 120 held-out questions.}
+\ctuabstracten{In agriculture, information on crop varieties, cultivation practices, and pest and disease issues is often scattered across separate sources, making it difficult for passage-based question-answering tools to synthesize complete answers and easily miss accompanying conditions. This study builds an agricultural knowledge graph on the WikiCrop platform to link crop data and support Vietnamese question answering with clear source citations. From 435 articles, the data are standardized into a six-tier Neo4j graph comprising 9,603 concepts, 14,204 facts, and 13,760 relationships anchored directly to verbatim source quotes. Upon receiving a question, the system automatically identifies the topic to query the graph and answer questions about supported crop varieties. Evaluation on 300 agricultural test questions shows that the system achieves 95.00\% unified context retrieval coverage (86.67\% under the 1,800-character offline synthesizer), accurately blocks 96.67\% of out-of-domain and false-premise queries with zero false refusals, and reaches a 60.00\% blind-judged pass rate on 120 held-out questions.}
 \ctukeywordsen{Agricultural knowledge graph, crops, GraphRAG, Vietnamese question answering, WikiCrop}
 
 \begin{document}
@@ -76,7 +76,7 @@ Nhìn chung, các công trình trước mới tập trung riêng lẻ vào chu�
 
 \subsection{Nguồn dữ liệu và kiến trúc đồ thị tri thức sáu tầng}
 
-Nghiên cứu sử dụng nguồn dữ liệu từ nền tảng bách khoa tri thức WikiCrop \citep{viet2026wikicrop}, gồm 435 bài viết với 5.130 đoạn văn bản sau khi loại bỏ 672 đoạn danh mục tài liệu tham khảo và 28 đoạn trang chủ nhằm giảm nhiễu khi truy xuất. Quy trình tổng thể từ bước xây dựng đồ thị tri thức đến bước truy xuất GraphRAG trả lời câu hỏi được minh họa ở \figref{fig:v7_arch}. Toàn bộ đồ thị sau khi chuẩn hóa được lưu trữ trên Neo4j AuraDB với 29.618 nút và 106.830 cạnh liên kết.
+Nghiên cứu sử dụng nguồn dữ liệu từ nền tảng bách khoa tri thức WikiCrop \citep{viet2026wikicrop}, gồm 435 bài viết với 5.130 đoạn văn bản sau khi loại bỏ 672 đoạn danh mục tài liệu tham khảo và 28 đoạn trang chủ nhằm giảm nhiễu khi truy xuất. Quy trình tổng thể từ bước xây dựng đồ thị tri thức đến bước truy xuất GraphRAG trả lời câu hỏi được minh họa ở \figref{fig:v7_arch}. Toàn bộ đồ thị sau khi chuẩn hóa được lưu trữ trên Neo4j AuraDB với 29.642 nút và 106.831 cạnh liên kết.
 
 \end{multicols}
 \noindent\begin{minipage}{\textwidth}
@@ -169,7 +169,7 @@ Nhằm ngăn ngừa suy diễn không có căn cứ, cơ chế từ chối hai b
 
 Tiếp cận theo hướng đánh giá nhiều vòng độc lập của \citet{vu2026raghcc}, nghiên cứu tổ chức bốn bộ kiểm thử tách biệt hoàn toàn giữa dữ liệu hiệu chỉnh ngưỡng và dữ liệu đo kiểm:
 \begin{enumerate}[leftmargin=1.3em,itemsep=2pt,topsep=2pt]
-  \item \textbf{Bộ 300 câu hỏi nông nghiệp:} biên soạn trực tiếp từ 231 bài viết gốc của WikiCrop, chia tách thành 180 câu phát triển và 120 câu kiểm tra không trùng bài viết. Bộ đề gồm các câu hỏi tra cứu trực tiếp, câu hỏi nối nhiều thông tin, câu hỏi tổng quát và 30 câu hỏi bẫy ngoài phạm vi hoặc sai giả định. Trên 120 câu kiểm tra, kết quả được chấm mù \citep{zheng2023llmjudge} về độ chính xác và mức độ bám sát nguồn \citep{es2024ragas}, kết hợp kiểm định \textit{McNemar} và khoảng tin cậy 95\% \textit{Bootstrap}.
+  \item \textbf{Bộ 300 câu hỏi nông nghiệp:} biên soạn trực tiếp từ 231 bài viết gốc của WikiCrop, chia tách thành 180 câu phát triển và 120 câu kiểm tra không trùng bài viết. Bộ đề gồm các câu hỏi tra cứu trực tiếp, câu hỏi nối nhiều thông tin, câu hỏi tổng quát và 30 câu hỏi bẫy ngoài phạm vi hoặc sai giả định. Trên 120 câu kiểm tra, kết quả được chấm mù \citep{zheng2023llmjudge} về độ chính xác và mức độ bám sát nguồn \citep{es2024ragas}, kết hợp kiểm định \textit{McNemar}.
   \item \textbf{Đánh giá mô hình ngôn ngữ cục bộ trên CPU:} đối chiếu giữa cấu hình quy tắc cố định, \textit{Qwen2.5-0.5B} và các biến thể tinh chỉnh của \textit{Qwen3-1.7B} trên 120 câu kiểm tra cùng 60 câu bẫy mới (40 câu bắt buộc từ chối), chấm mù theo thang 1--5.
   \item \textbf{Kiểm tra bộ lọc câu hỏi ngoài phạm vi:} chia thành ba tập riêng gồm 390 câu phát triển, 385 câu chọn ngưỡng và 620 câu kiểm tra độc lập (310 câu về cây trồng và 310 câu ngoài phạm vi, gồm 236 câu gần chủ đề nông nghiệp và 74 câu khác lĩnh vực). Tập kiểm tra này được giữ cố định để so sánh công bằng trước và sau khi áp dụng phép chiếu R2.
   \item \textbf{Kiểm thử hỏi đáp tự do và vận hành trực tuyến:} đánh giá 40 câu hỏi tự do thuộc 12 tình huống thực tế qua năm vòng cải tiến, bổ sung 50 câu mở rộng và 76 lượt kiểm tra trực tuyến (38 câu ở cả hai chế độ tắt và bật AI) trực tiếp trên Neo4j AuraDB.
@@ -193,7 +193,7 @@ trong đó $F_{1,\text{từ chối}}$ là điểm $F_1$ của quyết định t�
 
 \subsection{Quy mô và chất lượng đồ thị tri thức}
 
-Sau khi nạp lên Neo4j AuraDB, đồ thị \textit{WikiCrop-KG} đạt quy mô 29.618 nút và 106.830 cạnh liên kết mà không ghi nhận cạnh lỗi. Như thể hiện ở \figref{fig:v7_graph}, ba nhóm khái niệm có mật độ lớn nhất là \textit{Tính trạng} (2.608 nút), \textit{Giai đoạn sinh trưởng} (1.013 nút) và \textit{Điều kiện môi trường} (875 nút). Xét theo mức độ đầy đủ dữ liệu, chỉ 655 khái niệm (6,8\%) có hồ sơ chi tiết, trong khi 4.707 khái niệm (49,0\%) ở trạng thái chỉ nhắc tên và 4.241 khái niệm (44,2\%) là nút rỗng. Phân bố này cho thấy tầm quan trọng của việc theo dõi độ phủ dữ liệu nhằm hạn chế tình trạng hệ thống suy diễn lan man đối với các loài cây chỉ xuất hiện thoáng qua trong bài viết khác như \textit{vú sữa}, \textit{nhãn} hay \textit{đu đủ}.
+Sau khi nạp lên Neo4j AuraDB, đồ thị \textit{WikiCrop-KG} đạt quy mô 29.642 nút và 106.831 cạnh liên kết mà không ghi nhận cạnh lỗi. Như thể hiện ở \figref{fig:v7_graph}, ba nhóm khái niệm có mật độ lớn nhất là \textit{Tính trạng} (2.608 nút), \textit{Giai đoạn sinh trưởng} (1.013 nút) và \textit{Điều kiện môi trường} (875 nút). Xét theo mức độ đầy đủ dữ liệu, chỉ 655 khái niệm (6,8\%) có hồ sơ chi tiết, trong khi 4.707 khái niệm (49,0\%) ở trạng thái chỉ nhắc tên và 4.241 khái niệm (44,2\%) là nút rỗng. Phân bố này cho thấy tầm quan trọng của việc theo dõi độ phủ dữ liệu nhằm hạn chế tình trạng hệ thống suy diễn lan man đối với các loài cây chỉ xuất hiện thoáng qua trong bài viết khác như \textit{vú sữa}, \textit{nhãn} hay \textit{đu đủ}.
 
 \end{multicols}
 \noindent\begin{minipage}{\textwidth}
@@ -221,8 +221,8 @@ Quá trình cải thiện chất lượng đồ thị qua bốn giai đoạn đ�
     \quad Bài viết / Đoạn văn bản & 422 / 4.932 & 435 / 5.130 & 435 / 5.130 & \textbf{435 / 5.130} \\
     \quad Khái niệm (cục bộ) & 9.445 & 10.077 & 9.606 & \textbf{9.603} \\
     \quad Dữ kiện có ngữ cảnh (Tầng 5) & 13.816 & 14.328 & 14.204 & \textbf{14.204} \\
-    \quad Quan hệ ngữ nghĩa / Cụm Louvain & 12.424 / 147 & 13.546 / 163 & 13.551 / 282 & \textbf{13.760 / 241} \\
-    \quad Tổng nút / Cạnh trên Neo4j AuraDB & 28.763 / 101.373 & 30.134 / 107.721 & 29.658 / 106.536 & \textbf{29.618 / 106.830} \\
+    \quad Quan hệ ngữ nghĩa / Cụm Louvain & 12.424 / 147 & 13.546 / 163 & 13.551 / 282 & \textbf{13.760 / 265} \\
+    \quad Tổng nút / Cạnh trên Neo4j AuraDB & 28.763 / 101.373 & 30.134 / 107.721 & 29.658 / 106.536 & \textbf{29.642 / 106.831} \\
     \cmidrule(lr){1-5}
     \multicolumn{5}{l}{\textit{Chỉ số chất lượng và kiểm soát lỗi}} \\
     \quad Lỗi nghiêm trọng / Thiếu liên kết phân loại & -- & 965 / 669 & 0 / 145 & \textbf{0 / 36} \\
@@ -239,20 +239,20 @@ Quá trình cải thiện chất lượng đồ thị qua bốn giai đoạn đ�
 \end{multicols}
 \noindent\begin{minipage}{\textwidth}
   \centering\captionsetup{type=figure}
-  \begin{subfigure}[t]{0.48\textwidth}
+  \begin{subfigure}[t]{0.45\textwidth}
     \centering
     \setlength{\fboxsep}{2pt}\setlength{\fboxrule}{0.5pt}%
-    \fcolorbox{gray!35}{white}{\includegraphics[width=0.98\textwidth,height=0.38\textheight,keepaspectratio]{fig_neo4j_taxonomy_hierarchy.pdf}}
+    \fcolorbox{gray!35}{white}{\includegraphics[width=0.98\textwidth,height=0.42\textheight,keepaspectratio]{fig_neo4j_taxonomy_real.png}}
     \caption{Cây phân cấp thực vật học từ Giới xuống Ngành, Lớp, Bộ, Họ, Phân họ, Chi, Loài, Dưới loài và Cây trồng}
   \end{subfigure}
   \hfill
-  \begin{subfigure}[t]{0.49\textwidth}
+  \begin{subfigure}[t]{0.525\textwidth}
     \centering
     \setlength{\fboxsep}{2pt}\setlength{\fboxrule}{0.5pt}%
-    \fcolorbox{gray!35}{white}{\includegraphics[width=0.98\textwidth,height=0.38\textheight,keepaspectratio]{fig_neo4j_agronomic_hierarchy.pdf}}
+    \fcolorbox{gray!35}{white}{\includegraphics[width=0.98\textwidth,height=0.42\textheight,keepaspectratio]{fig_neo4j_agronomic_real.png}}
     \caption{Cây phân cấp nông học từ Nhóm cây xuống Cây trồng, Phân nhóm, Giống cây, dữ kiện năng suất và nguồn trích}
   \end{subfigure}
-  \caption{Hai cây phân cấp thực tế của WikiCrop-KG trích xuất theo bố cục phân tầng từ Neo4j AuraDB}
+  \caption{Hai cây phân cấp thực tế của WikiCrop-KG chụp trực tiếp trên Neo4j Browser (AuraDB) ở chế độ bố cục phân tầng}
   \label{fig:neo4j_views}
 \end{minipage}
 \vspace{6pt}
@@ -260,7 +260,7 @@ Quá trình cải thiện chất lượng đồ thị qua bốn giai đoạn đ�
 
 \subsection{Hiệu quả truy xuất và trả lời câu hỏi suy luận nhiều bước}
 
-Kết quả đánh giá chấm mù độc lập (8 luồng giám khảo \textit{gpt-6-luna}, 240/240 câu hỏi bị ẩn nhãn phương pháp) trên 120 câu hỏi kiểm tra không trùng trang được trình bày ở \tabref{tab:blind_eval} và \figref{fig:v7_bench}(a). Trên chỉ mục \textit{WikiCrop-KG} hoàn thiện (bộ ghép trích dẫn tất định giới hạn 1.800 ký tự, không dùng LLM tổng hợp câu trả lời), truy xuất lai kết hợp đồ thị đạt tỷ lệ trả lời đạt 62,50\%, vượt xa mức 33,33\% của truy xuất thuần vector (tăng 29,17 điểm phần trăm; kiểm định \textit{McNemar} ghi nhận 39 cặp thắng so với 4 cặp thua, $p < 0,000001$, chính xác $p = 3,11 \times 10^{-8}$). Trên nhóm 105 câu hỏi trong kho, truy xuất lai đạt 57,14\% so với 26,67\% (36 thắng so với 4 thua, $p = 1,86 \times 10^{-7}$). Lợi thế của đồ thị tăng mạnh theo độ phức tạp suy luận: truy vấn 1 bước tăng từ 65,71\% lên 82,86\%, truy vấn 2 bước tăng từ 13,33\% lên 70,00\% (nhóm sâu bệnh--thuốc đạt 81,82\%), và truy vấn 3 bước tăng gấp mười lần từ 3,33\% lên 33,33\%. Nhờ ưu tiên dữ kiện đặc trị theo vật tư, khử lặp thông tin phân loại và rút gọn cảnh báo trùng lặp trong giới hạn 1.800 ký tự (số câu chạm trần giảm từ 61 xuống 40/120), điểm chính xác trung bình đạt 3,992/5 và độ bám sát nguồn đạt 0,7883, vượt trội so với truy xuất thuần vector (2,917/5 và 0,5075).
+Kết quả đánh giá chấm mù độc lập (8 luồng giám khảo \textit{gpt-6-luna}, 240/240 câu hỏi bị ẩn nhãn phương pháp) trên 120 câu hỏi kiểm tra không trùng trang được trình bày ở \tabref{tab:blind_eval} và \figref{fig:v7_bench}(a). Trên chỉ mục \textit{WikiCrop-KG} hoàn thiện (bộ ghép trích dẫn tất định giới hạn 1.800 ký tự, không dùng LLM tổng hợp câu trả lời), truy xuất lai kết hợp đồ thị đạt tỷ lệ trả lời đạt 60,00\%, vượt xa mức 35,00\% của truy xuất thuần vector (tăng 25,00 điểm phần trăm; kiểm định \textit{McNemar} ghi nhận 35 cặp thắng so với 5 cặp thua, $p = 1,0 \times 10^{-6}$). Trên nhóm 105 câu hỏi trong kho, truy xuất lai đạt 54,29\% so với 28,57\% (32 thắng so với 5 thua, $p = 7,0 \times 10^{-6}$). Lợi thế của đồ thị tăng mạnh theo độ phức tạp suy luận: truy vấn 1 bước tăng từ 68,57\% lên 82,86\%, truy vấn 2 bước tăng từ 16,67\% lên 63,33\% (nhóm sâu bệnh--thuốc đạt 90,91\%), và truy vấn 3 bước tăng chín lần từ 3,33\% lên 30,00\%. Nhờ ưu tiên dữ kiện đặc trị theo vật tư, khử lặp thông tin phân loại và rút gọn cảnh báo trùng lặp trong giới hạn 1.800 ký tự (44/120 câu chạm trần), điểm chính xác trung bình đạt 3,900/5 và độ bám sát nguồn đạt 0,7729, vượt trội so với truy xuất thuần vector (2,942/5 và 0,5017).
 
 Ở khía cạnh an toàn, truy xuất lai chặn đúng tuyệt đối 100,00\% câu hỏi bẫy (15/15) mà không từ chối nhầm bất kỳ câu hỏi hợp lệ nào (0/105), nâng điểm $F_{1,\text{từ chối}}$ và $F_{1,\text{cân bằng}}$ lên 1,0000. Ngược lại, tìm kiếm thuần vector chỉ chặn được 80,00\% câu hỏi bẫy theo cờ từ chối (12/15) và từ chối nhầm 28/105 câu hợp lệ (26,67\%) do thiếu độ khớp bề mặt từ ngữ, khiến $F_{1,\text{từ chối}}$ chỉ đạt 0,4364.
 
@@ -274,32 +274,31 @@ Kết quả đánh giá chấm mù độc lập (8 luồng giám khảo \textit{
     \toprule
     \textbf{Chỉ số đánh giá} & \textbf{Thuần vector} & \textbf{Truy xuất lai} & \textbf{Chênh lệch} \\
     \midrule
-    Tỷ lệ đạt toàn tập ($n = 120$, CI 95\%) & 33,33\% {\scriptsize[25,00; 42,50]} & \textbf{62,50\%} {\scriptsize[53,33; 70,83]} & +29,17 điểm \% ($p < 10^{-6}$) \\
-    Nhóm câu hỏi trong kho ($n = 105$, CI 95\%) & 26,67\% {\scriptsize[18,10; 35,24]} & \textbf{57,14\%} {\scriptsize[47,62; 66,67]} & +30,48 điểm \% ($p < 10^{-6}$) \\
+    Tỷ lệ đạt toàn tập & 35,00\% & \textbf{60,00\%} & +25,00 điểm \% ($p = 1,0 \times 10^{-6}$) \\
+    Nhóm câu hỏi trong kho & 28,57\% & \textbf{54,29\%} & +25,71 điểm \% ($p = 7,0 \times 10^{-6}$) \\
     \cmidrule(lr){1-4}
-    Truy vấn 1 bước ($n = 35$) & 65,71\% & \textbf{82,86\%} & +17,15 điểm \% \\
-    Truy vấn 2 bước ($n = 30$) & 13,33\% & \textbf{70,00\%} & +56,67 điểm \% \\
-    Truy vấn 3 bước ($n = 30$) & 3,33\% & \textbf{33,33\%} & +30,00 điểm \% \\
+    Truy vấn 1 bước & 68,57\% & \textbf{82,86\%} & +14,29 điểm \% \\
+    Truy vấn 2 bước & 16,67\% & \textbf{63,33\%} & +46,66 điểm \% \\
+    Truy vấn 3 bước & 3,33\% & \textbf{30,00\%} & +26,67 điểm \% \\
     \cmidrule(lr){1-4}
-    Điểm chính xác trung bình (thang 1--5) & 2,917 & \textbf{3,992} & +1,075 điểm \\
-    Độ bám sát nguồn & 0,5075 & \textbf{0,7883} & +0,2808 \\
-    Tỷ lệ chặn đúng câu hỏi bẫy ($n = 15$) & 80,00\% & \textbf{100,00\%} & +20,00 điểm \% \\
-    Tỷ lệ từ chối nhầm ($n = 105$) & 26,67\% & \textbf{0,00\%} & Loại bỏ từ chối nhầm \\
+    Điểm chính xác trung bình (thang 1--5) & 2,942 & \textbf{3,900} & +0,958 điểm \\
+    Độ bám sát nguồn & 0,5017 & \textbf{0,7729} & +0,2712 \\
+    Tỷ lệ chặn đúng câu hỏi bẫy & 80,00\% & \textbf{100,00\%} & +20,00 điểm \% \\
     Điểm $F_{1,\text{từ chối}}$ / $F_{1,\text{cân bằng}}$ & 0,4364 / 0,7652 & \textbf{1,0000 / 1,0000} & +0,5636 / +0,2348 \\
     \bottomrule
   \end{tabularx}
-  \ctunote{Khoảng tin cậy (CI) 95\% ước lượng bằng Bootstrap 1.000 lần lặp; kiểm định McNemar chính xác trên 120 cặp cho 39 thắng -- 4 thua ($p = 3,11 \times 10^{-8}$) và trên 105 câu trong kho cho 36 thắng -- 4 thua ($p = 1,86 \times 10^{-7}$). Bộ ghép trích dẫn ngoại tuyến giới hạn 1.800 ký tự, có 40/120 câu lai chạm trần độ dài.}
+  \ctunote{Kiểm định McNemar chính xác trên 120 cặp cho 35 thắng -- 5 thua ($p = 1,0 \times 10^{-6}$) và trên 105 câu trong kho cho 32 thắng -- 5 thua ($p = 7,0 \times 10^{-6}$). Bộ ghép trích dẫn ngoại tuyến giới hạn 1.800 ký tự, có 44/120 câu lai chạm trần độ dài.}
 \end{minipage}
 \vspace{6pt}
 \begin{multicols}{2}
 
-Xét trên toàn bộ 300 câu hỏi đánh giá bằng quy tắc cố định (cùng bộ ghép trích dẫn ngoại tuyến giới hạn 1.800 ký tự), truy xuất lai nâng tỷ lệ trả lời đạt từ 29,00\% lên 52,33\% (chế độ cục bộ đạt 51,67\%), độ phủ đơn vị đáp án từ 42,00\% lên 72,50\% và độ phủ ngữ cảnh từ 40,00\% lên 87,67\% (tăng từ 80,67\% của chế độ cục bộ; riêng tầng cộng đồng Louvain đóng góp thêm 7,00 điểm phần trăm, giúp nhóm câu hỏi toàn cục tăng từ 30,00\% lên 65,00\%). Đồng thời, tỷ lệ câu thiếu căn cứ giảm còn 1,59\% (so với 2,68\% của thuần vector), tỷ lệ chặn đúng câu hỏi bẫy đạt 96,67\% (29/30), 0,00\% từ chối nhầm ($F_{1,\text{từ chối}} = 0,9831$), 100,00\% mã trích dẫn hợp lệ và 99,94\% khớp nguyên văn câu trích. Ở bộ kiểm chứng hội tụ toàn hệ thống kèm mô hình ngôn ngữ cục bộ trên CPU, độ phủ ngữ cảnh đạt 84,00\%, tỷ lệ đạt đơn vị đạt 63,00\% (nhóm toàn cục đạt 25,00\%), tỷ lệ chặn đúng câu hỏi bẫy đạt 96,67\% (29/30) với 0,00\% từ chối nhầm ($F_{1,\text{từ chối}} = 0,9831$). Trên hai bộ câu bẫy mở rộng (38 câu và 60 câu), hệ thống chặn đúng lần lượt 97,37\% và 90,00\% mà không phát sinh từ chối nhầm; kiểm tra sơ đồ trực quan trên 18 tình huống giữ đúng 16/16 nút trung tâm, 0 cạnh treo, 0 nút mồ côi và 3/3 cảnh báo thuốc cấm.
+Xét trên toàn bộ 300 câu hỏi đánh giá bằng quy tắc cố định (cùng bộ ghép trích dẫn ngoại tuyến giới hạn 1.800 ký tự), truy xuất lai nâng tỷ lệ trả lời đạt từ 29,00\% lên 52,33\% (chế độ cục bộ đạt 51,67\%), độ phủ đơn vị đáp án từ 42,00\% lên 72,44\% và độ phủ ngữ cảnh từ 40,00\% lên 86,67\% (tăng từ 80,67\% của chế độ cục bộ; tập kiểm tra 120 câu đạt 92,50\%; riêng tầng cộng đồng Louvain đóng góp thêm 6,00 điểm phần trăm, giúp nhóm câu hỏi toàn cục tăng từ 30,00\% lên 70,00\%). Đồng thời, tỷ lệ câu thiếu căn cứ giảm còn 1,60\% (so với 2,68\% của thuần vector), tỷ lệ chặn đúng câu hỏi bẫy đạt 96,67\% (29/30), 0,00\% từ chối nhầm ($F_{1,\text{từ chối}} = 0,9831$), 100,00\% mã trích dẫn hợp lệ và 99,94\% khớp nguyên văn câu trích. Ở bộ kiểm chứng hội tụ toàn hệ thống (\textit{UnifiedRetrievalEngine} không cắt trần 1.800 ký tự, kèm mô hình ngôn ngữ cục bộ trên CPU), độ phủ ngữ cảnh đạt 95,00\% (1 bước: 93,68\%, 2 bước: 98,80\%, 3 bước: 97,22\%, toàn cục: 75,00\%), tỷ lệ đạt đơn vị đạt 63,67\%, tỷ lệ chặn đúng câu hỏi bẫy đạt 96,67\% (29/30) với 0,00\% từ chối nhầm ($F_{1,\text{từ chối}} = 0,9831$). Trên hai bộ câu bẫy mở rộng (38 câu và 60 câu), hệ thống chặn đúng lần lượt 97,37\% và 87,50\% mà không phát sinh từ chối nhầm; kiểm tra sơ đồ trực quan trên 18 tình huống giữ đúng 16/16 nút trung tâm, 0 cạnh treo, 0 nút mồ côi và 3/3 cảnh báo thuốc cấm.
 
 \end{multicols}
 \noindent\begin{minipage}{\textwidth}
   \centering\captionsetup{type=figure}
   \includegraphics[width=0.98\textwidth]{fig2_v7_retrieval_benchmark.pdf}
-  \caption{Kết quả thực nghiệm: (a) tỷ lệ trả lời đạt chấm mù ($n = 120$); và (b) cổng từ chối hai bước trên tập niêm phong ($n = 620$)}
+  \caption{Kết quả thực nghiệm: (a) tỷ lệ trả lời đạt chấm mù trên 120 câu hỏi; và (b) cổng từ chối hai bước trên 620 câu hỏi niêm phong}
   \label{fig:v7_bench}
 \end{minipage}
 \vspace{6pt}
@@ -311,7 +310,7 @@ Xét trên toàn bộ 300 câu hỏi đánh giá bằng quy tắc cố định (
 
 Khi tích hợp phép chiếu R2 và hiệu chỉnh lại ngưỡng chỉ trên tập chọn ngưỡng (0,86 / 0,005; 0 trường hợp từ chối nhầm trong 206 câu trong miền), phép đo chỉ đọc trên tập niêm phong ghi nhận tỷ lệ từ chối nhầm giảm tuyệt đối về 0,00\% (0/310, cận trên tin cậy 95\% là 0,96\%) ở cả bước 1 lẫn khi kết hợp hai bước. Tỷ lệ chặn nhóm câu cận ngoài miền đạt 72,03\% (170/236; tăng 11,44 điểm phần trăm so với mức 60,59\% khi tách riêng bước 1), nhóm xa ngoài miền đạt 56,76\% (42/74; tổng ngoài miền 68,39\%, 212/310), với độ trễ trung vị 808,01 ms (p95 đạt 1.505,13 ms). Đáng chú ý, quyết định từ chối hoàn toàn trùng khớp giữa hai chế độ tắt và bật AI cục bộ.
 
-Trong bài kiểm thử 40 câu hỏi tự do thuộc 12 tình huống thực tế (\figref{fig:v7_qa_conv}), tỷ lệ đạt tăng từ 29/40 (72,5\%) ở vòng 1 lên 34/40 (85,0\%) ở vòng 2 và ổn định ở mức 40/40 trong cả ba vòng tiếp theo. Khi mở rộng thêm 50 câu truy vấn mới trực tiếp trên Neo4j AuraDB, hệ thống đạt 50/50 câu với độ trễ trung vị 3,93 s. Tương tự, toàn bộ 76 lượt kiểm tra trực tuyến (38 câu ở cả hai chế độ tắt và bật AI) đều đáp ứng tiêu chí đánh giá: bài toán so sánh chất lượng giữ đầy đủ 84/84 giống lúa, truy vấn về cây bông chỉ trả đúng 62 liên kết trực tiếp, danh mục toàn hệ thống gọn trong 12 nhóm cây (67 liên kết cây, 717 liên kết giống) và cảnh báo thuốc BVTV hiển thị chính xác theo ba mức pháp lý của Thông tư 75/2025/TT-BNNMT.
+Trong bài kiểm thử 40 câu hỏi tự do thuộc 12 tình huống thực tế (\figref{fig:v7_qa_conv}), tỷ lệ đạt tăng từ 29/40 (72,5\%) ở vòng 1 lên 34/40 (85,0\%) ở vòng 2 và ổn định ở mức 40/40 trong cả ba vòng tiếp theo. Khi mở rộng thêm 50 câu truy vấn mới trực tiếp trên Neo4j AuraDB, hệ thống đạt 50/50 câu với độ trễ trung vị 3,93 s. Tương tự, toàn bộ 76 lượt kiểm tra trực tuyến (38 câu ở cả hai chế độ tắt và bật AI) đều đáp ứng tiêu chí đánh giá: bài toán so sánh chất lượng giữ đầy đủ 84/84 giống lúa, truy vấn về cây bông chỉ trả đúng 62 liên kết trực tiếp, danh mục toàn hệ thống gọn trong 12 nhóm cây (67 liên kết cây, 717 liên kết giống) và cảnh báo thuốc BVTV hiển thị chính xác theo ba mức pháp lý của Thông tư 75/2025/TT-BNNMT. Minh họa giao diện hệ thống web vận hành thực tế khi xử lý câu hỏi so sánh nhiều bước ở chế độ bật AI cục bộ được trình bày trong \figref{fig:web_ui_demo}, hiển thị đồng thời câu trả lời có dẫn chứng gốc, bảng thông số nông học và sơ đồ quan hệ trực quan.
 
 \end{multicols}
 \noindent\begin{minipage}{\textwidth}
@@ -319,6 +318,15 @@ Trong bài kiểm thử 40 câu hỏi tự do thuộc 12 tình huống thực t�
   \includegraphics[width=0.94\textwidth]{fig3_v7_qa_convergence.pdf}
   \caption{Kết quả kiểm thử 40 câu hỏi tự do qua năm vòng: (a) tỷ lệ đạt; và (b) độ trễ phản hồi trên CPU}
   \label{fig:v7_qa_conv}
+\end{minipage}
+\vspace{8pt}
+
+\noindent\begin{minipage}{\textwidth}
+  \centering\captionsetup{type=figure}
+  \setlength{\fboxsep}{2pt}\setlength{\fboxrule}{0.5pt}%
+  \fcolorbox{gray!35}{white}{\includegraphics[width=0.97\textwidth]{fig_ui_wikicrop_v7.png}}
+  \caption{Giao diện vận hành thực tế của hệ thống WikiCrop-KG khi xử lý câu hỏi so sánh nhiều bước giữa hai giống lúa ST25 và OM5451}
+  \label{fig:web_ui_demo}
 \end{minipage}
 \vspace{6pt}
 \begin{multicols}{2}
@@ -355,7 +363,7 @@ Hai thực nghiệm bổ sung hỗ trợ xác định cấu hình triển khai t
 
 \subsection{Thảo luận chung và hạn chế của nghiên cứu}
 
-Kết quả thực nghiệm khẳng định nhận định của \citet{vu2026raghcc} trong bối cảnh tri thức cây trồng: tổ chức không gian truy xuất và khoanh vùng đúng thực thể mang lại hiệu quả vượt trội hơn so với việc mở rộng quy mô mô hình ngôn ngữ đơn thuần. Sự kết hợp giữa đồ thị sáu tầng, phép chiếu R2 và cơ chế kiểm tra khóa số liệu cho phép một mô hình cục bộ cỡ nhỏ vẫn đạt độ tin cậy cao ở các truy vấn nhiều bước. Toàn bộ 541 kịch bản kiểm thử tự động (bao gồm kiểm thử giao diện web) đều vượt qua trên cơ sở dữ liệu Neo4j AuraDB thực tế.
+Kết quả thực nghiệm khẳng định nhận định của \citet{vu2026raghcc} trong bối cảnh tri thức cây trồng: tổ chức không gian truy xuất và khoanh vùng đúng thực thể mang lại hiệu quả vượt trội hơn so với việc mở rộng quy mô mô hình ngôn ngữ đơn thuần. Sự kết hợp giữa đồ thị sáu tầng, phép chiếu R2 và cơ chế kiểm tra khóa số liệu cho phép một mô hình cục bộ cỡ nhỏ vẫn đạt độ tin cậy cao ở các truy vấn nhiều bước. Toàn bộ 549 kịch bản kiểm thử tự động (bao gồm kiểm thử giao diện web) đều vượt qua trên cơ sở dữ liệu Neo4j AuraDB thực tế.
 
 Tuy vậy, nghiên cứu vẫn tồn tại bốn hạn chế chính. Thứ nhất, đồ thị còn 20 loài nằm ngoài nhóm cây canh tác phổ biến (cỏ dại, cây lâm nghiệp, loài xâm hại), 16 mục chưa được ánh xạ vào 13 nhóm chuẩn và khoảng 91--92 đoạn văn dài chưa được trích xuất lại bằng AI. Thứ hai, bộ phiếu thẩm định dành cho chuyên gia nông nghiệp (108 khối dữ liệu và 50 câu chấm mù) hiện mới hoàn tất thiết kế mẫu phiếu, chưa có kết quả chấm chính thức. Thứ ba, tại ngưỡng ưu tiên triệt tiêu từ chối nhầm (0,00\%), tỷ lệ chặn nhóm câu hỏi xa ngoài miền (56,76\%) còn thấp hơn nhóm cận ngoài miền (72,03\%). Thứ tư, với quy mô 1,7 tỷ tham số, mô hình ngôn ngữ cục bộ đôi khi vẫn chưa phát hiện trọn vẹn một số câu hỏi bẫy có cấu trúc diễn đạt tinh vi.
 
@@ -371,7 +379,7 @@ Nhờ vận hành ổn định trên máy tính phổ thông không đòi hỏi 
 % ============================================================
 % LỜI CẢM TẠ (KHÔNG ĐÁNH SỐ)
 % ============================================================
-\ctuacknowledgments{Nghiên cứu này được thực hiện trong khuôn khổ đề tài khoa học và công nghệ cấp cơ sở mã số CTCS2025-01-01 (``Xây dựng nền tảng Bách khoa tri thức mở về giống cây trồng'') do Đại học Cần Thơ tài trợ. Nhóm tác giả trân trọng cảm ơn nhóm phát triển nền tảng bách khoa tri thức WikiCrop, các giảng viên và cộng tác viên đã hỗ trợ rà soát dữ liệu cây trồng, kiểm thử hệ thống và đóng góp ý kiến chuyên môn cho nghiên cứu.}
+\ctuacknowledgments{Nghiên cứu này được tài trợ bởi Đại học Cần Thơ, mã số: CTCS2025-01-02. Nhóm tác giả trân trọng cảm ơn nhóm phát triển nền tảng bách khoa tri thức WikiCrop, các giảng viên và cộng tác viên đã hỗ trợ rà soát dữ liệu cây trồng, kiểm thử hệ thống và đóng góp ý kiến chuyên môn cho nghiên cứu.}
 
 % ============================================================
 % TÀI LIỆU THAM KHẢO (KHÔNG ĐÁNH SỐ, APA 7)

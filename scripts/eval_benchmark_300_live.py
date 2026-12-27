@@ -31,7 +31,7 @@ from scripts.eval_thesis_benchmark import bootstrap_ci
 
 from wikicrop_kg.config import settings
 from wikicrop_kg.extract.agy_transport import AgyTransport, ExtractorPort
-from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex
+from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, resolve_manifest_embedding_config
 from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
 
 _SYSTEM_LLM_JUDGE_300 = """Bạn là Giám khảo Độc lập Đánh giá Hệ thống Hỏi đáp Nông học trên Bộ Benchmark 300 câu (WikiCrop-Benchmark-300).
@@ -432,12 +432,17 @@ def run_live_300_evaluation(
     if limit > 0:
         items = items[:limit]
 
-    m = index.manifest
+    eb, em, ed = resolve_manifest_embedding_config(
+        index.manifest,
+        default_backend="hash",
+        default_model=settings.embedding_model,
+        default_dim=settings.embedding_dim,
+    )
     q_vecs, used_backend = _get_or_build_query_vectors(
         [it["query"] for it in items],
-        str(m.get("embedding_backend", "hash")),
-        str(m.get("embedding_model") or settings.embedding_model),
-        int(m.get("embedding_dim", settings.embedding_dim)),
+        eb,
+        em,
+        ed,
         qvec_cache,
     )
     source_lookup = _build_source_text_lookup(index)
@@ -650,7 +655,7 @@ def run_live_300_evaluation(
     report = {
         "dataset": str(dataset_path),
         "total_questions": len(items),
-        "embedding_backend": m.get("embedding_backend"),
+        "embedding_backend": eb,
         "used_query_backend": used_backend,
         "generator_model": getattr(eff_gen, "model_name", settings.agy_model_pass1),
         "judge_model": judge_model_name,

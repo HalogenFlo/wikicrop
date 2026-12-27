@@ -16,14 +16,14 @@ WHERE t.concept_key = $trait_key
   AND q.unit_conversion_status = 'canonical'
   AND coalesce(q.ocr_temp_suspect, false) = false
   AND coalesce(q.source_quarantined, false) = false
-  AND coalesce(q.gia_tri_max, q.gia_tri_min) >= $min_val
+  AND coalesce(q.canonical_value_max, q.canonical_value_min, q.gia_tri_max, q.gia_tri_min) >= $min_val
   AND (($canonical_unit <> '' AND q.canonical_unit = $canonical_unit)
        OR ($canonical_unit = '' AND (t.canonical_unit IS NULL OR t.canonical_unit = '' OR q.canonical_unit = t.canonical_unit)))
   AND ($season = '' OR toLower(q.season) = toLower($season))
 RETURN v.ten AS giong, c.ten AS cay_trong, q.raw_value AS gia_tri_goc,
        q.canonical_unit AS don_vi, q.season AS mua_vu, q.conflict_flag AS mau_thuan,
        ev.quote AS trich_dan, coalesce(ev.evidence_quotes, [ev.quote]) AS cac_trich_dan, doc.title AS trang_nguon
-ORDER BY coalesce(q.gia_tri_max, q.gia_tri_min) DESC
+ORDER BY coalesce(q.canonical_value_max, q.canonical_value_min, q.gia_tri_max, q.gia_tri_min) DESC
 LIMIT $limit
 """
 

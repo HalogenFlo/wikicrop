@@ -44,6 +44,7 @@ from wikicrop_kg.graph.graphrag_index import (
     has_taxonomy_query_intent,
     mask_vi_compound_homonyms,
     parse_numeric_constraints,
+    resolve_manifest_embedding_config,
     score_and_filter_facts,
     score_and_sort_relationships,
 )
@@ -1840,17 +1841,18 @@ class WikiCropGraphRAG:
 
         if embed_query_fn is not None:
             self.embed_query_fn = embed_query_fn
-            self._backend_name = (
-                str((local_index.manifest if local_index is not None else {}).get("embedding_backend", ""))
-                or settings.embedding_backend
+            m_backend, _, _ = resolve_manifest_embedding_config(
+                local_index.manifest if local_index is not None else None
             )
+            self._backend_name = m_backend or settings.embedding_backend
         elif local_index is not None:
-            m = local_index.manifest
-            fn, used = build_query_embedder(
-                m.get("embedding_backend", "hash"),
-                m.get("embedding_model") or settings.embedding_model,
-                int(m.get("embedding_dim", settings.embedding_dim)),
+            eb, em, ed = resolve_manifest_embedding_config(
+                local_index.manifest,
+                default_backend="hash",
+                default_model=settings.embedding_model,
+                default_dim=settings.embedding_dim,
             )
+            fn, used = build_query_embedder(eb, em, ed)
             self.embed_query_fn = fn
             self._backend_name = used
         else:
@@ -2809,6 +2811,7 @@ class WikiCropGraphRAG:
                                    '' AS dosage_text, '' AS timing_text,
                                    '' AS phase, 0 AS step_order, '' AS summary,
                                    q.gia_tri_min AS gia_tri_min, q.gia_tri_max AS gia_tri_max,
+                                   q.canonical_value_min AS canonical_value_min, q.canonical_value_max AS canonical_value_max,
                                    q.canonical_unit AS canonical_unit, q.raw_value AS raw_value,
                                    q.unit_raw AS unit_raw, q.unit_conversion_status AS unit_conversion_status,
                                    q.season AS season, q.conflict_flag AS conflict_flag, false AS generic_untargeted,
@@ -2834,6 +2837,7 @@ class WikiCropGraphRAG:
                                    '' AS dosage_text, '' AS timing_text,
                                    '' AS phase, 0 AS step_order, '' AS summary,
                                    q.gia_tri_min AS gia_tri_min, q.gia_tri_max AS gia_tri_max,
+                                   q.canonical_value_min AS canonical_value_min, q.canonical_value_max AS canonical_value_max,
                                    q.canonical_unit AS canonical_unit, q.raw_value AS raw_value,
                                    q.unit_raw AS unit_raw, q.unit_conversion_status AS unit_conversion_status,
                                    q.season AS season, q.conflict_flag AS conflict_flag, false AS generic_untargeted,
@@ -2846,13 +2850,13 @@ class WikiCropGraphRAG:
                         }
                         WITH DISTINCT fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
                                materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
-                               gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
+                               gia_tri_min, gia_tri_max, canonical_value_min, canonical_value_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
                                season, conflict_flag, generic_untargeted, comparison_type, trait_family,
                                ocr_temp_suspect, evidence, evidence_quotes, _subj_prio
                         ORDER BY _subj_prio ASC, fact_id ASC
                         RETURN fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
                                materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
-                               gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
+                               gia_tri_min, gia_tri_max, canonical_value_min, canonical_value_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
                                season, conflict_flag, generic_untargeted, comparison_type, trait_family,
                                ocr_temp_suspect, evidence, evidence_quotes
                         LIMIT 250
@@ -3170,7 +3174,7 @@ class WikiCropGraphRAG:
                     # hoặc ý định xuyên cây/cùng họ/luân canh — tránh kéo giống anh em không liên quan như Lúa HD16/OM8)
                     non_parent_focus_neo = [
                         k for k in entity_keys
-                        if k not in parent_crop_set_neo and not str(k).startswith("trait:")
+                        if k not in parent_crop_set_neo and not str(k).startswith(("trait:", "tinhtrang:"))
                     ]
                     explicit_bridge_intent_neo = bool(
                         sem_aspects_neo & {"cropping_system", "taxonomy", "origin_author"}
@@ -3300,7 +3304,7 @@ class WikiCropGraphRAG:
                         q_str = re.sub(r"\s+", " ", re.sub(r"\*{1,2}", " ", str(linked.get("quote") or ""))).strip()
                         facts.append({
                             "fact_id": lfid,
-                            "fact_type": "BuocCanhTac" if str(lfid).startswith("step:") else "QuanSatTinhTrang",
+                            "fact_type": "BuocCanhTac" if ("BuocCanhTac" in f_labels or str(lfid).startswith("step:")) else "QuanSatTinhTrang",
                             "subject_key": linked_subj_key,
                             "subject_name": linked_subj_raw,
                             "summary": q_str,
@@ -4188,10 +4192,10 @@ class WikiCropGraphRAG:
             return ga_ans
 
         refusal_msg = "Không tìm thấy dữ kiện có căn cứ trong WikiCrop để trả lời câu hỏi này."
-        backend = str(
-            (self.local_index.manifest if self.local_index is not None else {}).get("embedding_backend", "")
-            or getattr(self, "_backend_name", settings.embedding_backend)
+        m_backend, _, _ = resolve_manifest_embedding_config(
+            self.local_index.manifest if self.local_index is not None else None
         )
+        backend = str(m_backend or getattr(self, "_backend_name", settings.embedding_backend))
         comms = retrieved.get("communities", [])
         is_grounded = self._has_grounding_evidence(retrieved, query, backend)
         domain_q_toks = set(_content_tokens(query)) - _GLOBAL_META_TOKENS

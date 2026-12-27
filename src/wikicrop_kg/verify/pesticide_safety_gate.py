@@ -474,7 +474,11 @@ def assess_pesticide_regulatory_status(fact: dict[str, Any]) -> dict[str, Any]:
         if isinstance(val, list):
             avoid_mats.extend(str(x) for x in val if x)
     if not mats and not avoid_mats:
-        for ck in (fact.get("concept_keys") or []):
+        for ck in (
+            *(fact.get("concept_keys") or []),
+            *(fact.get("active_ingredient_keys") or []),
+            *(fact.get("product_keys") or []),
+        ):
             if isinstance(ck, str) and ck.startswith(("hoatchatduongchat:", "sanphamvattu:")):
                 mats.append(ck.split(":", 1)[1].replace("_", " "))
     # Không gắn cờ thuốc BVTV cấm cho quan sát tính trạng (vd giống biến đổi gen chống chịu thuốc cỏ) khi không gắn vật tư cụ thể.
@@ -667,10 +671,28 @@ def check_pesticide_safety(guidance: dict[str, Any]) -> tuple[bool, list[dict[st
     Mọi :HuongDanDacTri phải có >= 1 :SauBenh (DAC_TRI_CHO) và >= 1 vật tư/hoạt chất (SU_DUNG_VAT_TU).
     """
     raw_pests = list(guidance.get("target_pest_names") or guidance.get("target_pests") or [])
+    if not raw_pests and guidance.get("target_pest_keys"):
+        raw_pests = [
+            str(k).split(":", 1)[-1].replace("_", " ").strip()
+            for k in (guidance.get("target_pest_keys") or [])
+            if str(k or "").strip()
+        ]
     raw_products = list(guidance.get("product_names") or [])
     raw_actives = list(guidance.get("active_ingredient_names") or [])
     if not raw_products and not raw_actives and guidance.get("materials"):
         raw_products = list(guidance.get("materials") or [])
+    if not raw_products and guidance.get("product_keys"):
+        raw_products = [
+            str(k).split(":", 1)[-1].replace("_", " ").strip()
+            for k in (guidance.get("product_keys") or [])
+            if str(k or "").strip()
+        ]
+    if not raw_actives and guidance.get("active_ingredient_keys"):
+        raw_actives = [
+            str(k).split(":", 1)[-1].replace("_", " ").strip()
+            for k in (guidance.get("active_ingredient_keys") or [])
+            if str(k or "").strip()
+        ]
     pests, products, actives = filter_pesticide_terms(raw_pests, raw_products, raw_actives)
     # Tôn trọng cờ generic_untargeted tường minh nếu truyền True; chỉ giữ False khi có đủ pest + vật tư/hoạt chất cụ thể
     generic_untargeted = (

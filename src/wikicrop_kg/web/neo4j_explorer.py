@@ -246,7 +246,7 @@ class Neo4jExplorer:
         # 1) Ưu tiên trích dẫn trực tiếp trong câu trả lời
         for cit in citations or []:
             uid = str(cit.get("source_id") or "").strip()
-            if not uid or uid.startswith(("comm:", "obs:", "step:", "pest:")):
+            if not uid or uid.startswith(("comm:", "obs:", "step:", "pest:", "pg:")):
                 continue
             _ensure_entry(
                 uid,
@@ -3354,6 +3354,8 @@ class Neo4jExplorer:
                            coalesce(f.unit_raw, '') AS unit_raw,
                            f.gia_tri_min AS gia_tri_min,
                            f.gia_tri_max AS gia_tri_max,
+                           f.canonical_value_min AS canonical_value_min,
+                           f.canonical_value_max AS canonical_value_max,
                            coalesce(f.canonical_unit, '') AS canonical_unit,
                            coalesce(f.season, '') AS season,
                            coalesce(f.phase, '') AS phase,

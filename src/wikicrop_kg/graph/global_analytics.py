@@ -35,6 +35,20 @@ GlobalIntentKind = Literal[
 PestSubFilter = Literal["disease_only", "pest_only", "all"]
 
 
+def _extract_extrema_value_and_unit(row: dict[str, Any], *, want_min: bool) -> tuple[float | None, str]:
+    """Ưu tiên canonical_value_min/max khi đi kèm canonical_unit; fallback sang gia_tri_min/max + unit_raw."""
+    canon_unit = str(row.get("canonical_unit") or "").strip()
+    cmin = row.get("canonical_value_min")
+    cmax = row.get("canonical_value_max")
+    if canon_unit and (cmin is not None or cmax is not None):
+        val = cmin if want_min else (cmax if cmax is not None else cmin)
+        return val, canon_unit
+    gmin = row.get("gia_tri_min")
+    gmax = row.get("gia_tri_max")
+    val = gmin if want_min else (gmax if gmax is not None else gmin)
+    return val, str(row.get("unit_raw") or canon_unit or "")
+
+
 @dataclass(frozen=True)
 class GlobalAnalyticalIntent:
     """Ý định phân tích toàn kho đã chuẩn hóa."""
@@ -874,8 +888,8 @@ def execute_global_analytics_local(
                     "dst_name": normalize_display_name(sb_name),
                     "dst_labels": ["SauBenh"],
                 })
-            uid = str(props.get("unit_id") or "")
-            q = str(props.get("quote") or "")
+            uid = str(r.get("unit_id") or props.get("unit_id") or "")
+            q = str(r.get("quote") or props.get("quote") or "")
             if uid and q and len(rec["evidence_quotes"]) < 5:
                 rec["evidence_quotes"].append({"unit_id": uid, "page_title": sname, "quote": q})
 
@@ -1055,7 +1069,7 @@ def execute_global_analytics_local(
                 "sample_seen": set(),
                 "evidence": [],
             })
-            sname = str(r.get("src_name") or "")
+            sname = str(r.get("src_name") or (ent_by_key.get(sk) or {}).get("ten") or "")
             if sl == "CayTrong":
                 rec["crops"].add(sk)
                 if sname and sname not in rec["sample_seen"]:
@@ -1064,11 +1078,12 @@ def execute_global_analytics_local(
             else:
                 rec["vars"].add(sk)
             props = r.get("props") or {}
-            if props.get("unit_id") and len(rec["evidence"]) < 2:
+            uid = str(r.get("unit_id") or props.get("unit_id") or "")
+            if uid and len(rec["evidence"]) < 2:
                 rec["evidence"].append({
-                    "unit_id": str(props["unit_id"]),
+                    "unit_id": uid,
                     "page_title": sname,
-                    "quote": str(props.get("quote") or ""),
+                    "quote": str(r.get("quote") or props.get("quote") or ""),
                 })
         rank_vi = {"ho": "họ thực vật", "chi": "chi thực vật", "bo": "bộ thực vật", "loai": "loài thực vật"}.get(target_rank, "nhóm phân loại")
         rows = sorted(
@@ -1162,7 +1177,7 @@ def execute_global_analytics_local(
             dk = str(r.get("dst_key") or "")
             dn = str(r.get("dst_name") or (ent_by_key.get(dk) or {}).get("ten") or dk)
             sk = str(r.get("src_key") or "")
-            sname = str(r.get("src_name") or "")
+            sname = str(r.get("src_name") or (ent_by_key.get(sk) or {}).get("ten") or "")
             rec = by_node.setdefault(dk, {
                 "entity_key": dk,
                 "label": "TacGiaDonVi" if is_author else "DiaDanh",
@@ -1178,11 +1193,12 @@ def execute_global_analytics_local(
                 rec["sample_seen"].add(sname)
                 rec["samples"].append(sname)
             props = r.get("props") or {}
-            if props.get("unit_id") and len(rec["evidence"]) < 2:
+            uid = str(r.get("unit_id") or props.get("unit_id") or "")
+            if uid and len(rec["evidence"]) < 2:
                 rec["evidence"].append({
-                    "unit_id": str(props["unit_id"]),
+                    "unit_id": uid,
                     "page_title": sname,
-                    "quote": str(props.get("quote") or ""),
+                    "quote": str(r.get("quote") or props.get("quote") or ""),
                 })
         rows = sorted(
             (
@@ -1216,7 +1232,7 @@ def execute_global_analytics_local(
                 continue
             if str(f.get("trait_family") or "") != metric:
                 continue
-            val = f.get("gia_tri_min") if want_min else (f.get("gia_tri_max") if f.get("gia_tri_max") is not None else f.get("gia_tri_min"))
+            val, unit_str = _extract_extrema_value_and_unit(f, want_min=want_min)
             if val is None:
                 continue
             try:
@@ -1225,7 +1241,7 @@ def execute_global_analytics_local(
                 continue
             if num <= 0:
                 continue
-            cu = norm_vi_key(str(f.get("canonical_unit") or f.get("unit_raw") or ""))
+            cu = norm_vi_key(unit_str)
             if metric == "nang_suat" and cu not in {"tấn/ha", "tan/ha", "kg/ha", "tạ/ha", "ta/ha"}:
                 continue
             norm_num = num / 1000.0 if ("kg/ha" in cu) else (num / 10.0 if "tạ/ha" in cu or "ta/ha" in cu else num)
@@ -1461,17 +1477,22 @@ def execute_global_analytics_neo4j(
                 prefix = f"taxon:{target_rank}:"
                 rows = sess.run(
                     """
-                    MATCH (s:CayTrong)-[r:THUOC_PHAN_LOAI]->(:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
+                    MATCH (s:CayTrong|GiongCay)-[r:THUOC_PHAN_LOAI]->(:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
                     WHERE (coalesce(t.rank, '') = $rank OR coalesce(t.taxon_key, '') STARTS WITH $prefix)
                       AND coalesce(t.is_plant, true) = true
+                      AND coalesce(s.source_quarantined, false) = false
                     WITH t,
-                         collect(DISTINCT s.crop_key) AS crops,
-                         collect(DISTINCT s.ten)[..5] AS samples,
+                         [x IN collect(DISTINCT CASE WHEN s:CayTrong THEN coalesce(s.crop_key, s.key, s.ten) ELSE null END) WHERE x IS NOT NULL] AS crops,
+                         [x IN collect(DISTINCT CASE WHEN s:GiongCay THEN coalesce(s.variety_key, s.key, s.ten) ELSE null END) WHERE x IS NOT NULL] AS vars,
+                         [x IN collect(DISTINCT CASE WHEN s:CayTrong THEN s.ten ELSE null END) WHERE x IS NOT NULL][..5] AS crop_samples,
+                         collect(DISTINCT s.ten)[..5] AS any_samples,
                          collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(s.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..2] AS evs
                     RETURN t.taxon_key AS entity_key, 'PhanLoaiSinhHoc' AS label, t.ten AS ten,
-                           size(crops) AS cnt, samples,
+                           size(crops) AS crop_cnt,
+                           size(vars) AS var_cnt,
+                           CASE WHEN size(crop_samples) > 0 THEN crop_samples ELSE any_samples END AS samples,
                            [x IN evs WHERE x IS NOT NULL] AS evidence
-                    ORDER BY cnt DESC, ten ASC
+                    ORDER BY (CASE WHEN size(crops) > 0 THEN size(crops) ELSE size(vars) END) DESC, ten ASC
                     LIMIT $lim
                     """,
                     rank=target_rank,
@@ -1484,8 +1505,8 @@ def execute_global_analytics_neo4j(
                         "entity_key": str(r.get("entity_key") or ""),
                         "label": "PhanLoaiSinhHoc",
                         "ten": str(r.get("ten") or ""),
-                        "count": int(r.get("cnt") or 0),
-                        "unit_label": "cây trồng",
+                        "count": int(r.get("crop_cnt") or 0) or int(r.get("var_cnt") or 0),
+                        "unit_label": f"cây trồng ({int(r.get('var_cnt') or 0)} giống)" if int(r.get("crop_cnt") or 0) else "giống cây",
                         "samples": list(r.get("samples") or []),
                         "evidence": list(r.get("evidence") or []),
                     }
@@ -1580,7 +1601,12 @@ def execute_global_analytics_neo4j(
                     WHERE coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
                       AND q.trait_family = $metric
-                      AND (q.gia_tri_min IS NOT NULL OR q.gia_tri_max IS NOT NULL)
+                      AND (
+                        q.canonical_value_min IS NOT NULL
+                        OR q.canonical_value_max IS NOT NULL
+                        OR q.gia_tri_min IS NOT NULL
+                        OR q.gia_tri_max IS NOT NULL
+                      )
                     OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
                     RETURN coalesce(s.variety_key, s.crop_key, '') AS entity_key,
                            labels(s)[0] AS label,
@@ -1588,6 +1614,8 @@ def execute_global_analytics_neo4j(
                            t.ten AS trait_name,
                            q.gia_tri_min AS gia_tri_min,
                            q.gia_tri_max AS gia_tri_max,
+                           q.canonical_value_min AS canonical_value_min,
+                           q.canonical_value_max AS canonical_value_max,
                            coalesce(q.canonical_unit, q.unit_raw, '') AS canonical_unit,
                            coalesce(q.raw_value, '') AS raw_value,
                            coalesce(q.unit_raw, '') AS unit_raw,
@@ -1598,7 +1626,7 @@ def execute_global_analytics_neo4j(
                 ).data()
                 cands_q: list[tuple[float, dict[str, Any]]] = []
                 for r in rows:
-                    val = r.get("gia_tri_min") if want_min else (r.get("gia_tri_max") if r.get("gia_tri_max") is not None else r.get("gia_tri_min"))
+                    val, unit_str = _extract_extrema_value_and_unit(r, want_min=want_min)
                     if val is None:
                         continue
                     try:
@@ -1607,7 +1635,7 @@ def execute_global_analytics_neo4j(
                         continue
                     if num <= 0:
                         continue
-                    cu = norm_vi_key(str(r.get("canonical_unit") or r.get("unit_raw") or ""))
+                    cu = norm_vi_key(unit_str)
                     if metric == "nang_suat" and cu not in {"tấn/ha", "tan/ha", "kg/ha", "tạ/ha", "ta/ha"}:
                         continue
                     norm_num = num / 1000.0 if ("kg/ha" in cu) else (num / 10.0 if ("tạ/ha" in cu or "ta/ha" in cu) else num)

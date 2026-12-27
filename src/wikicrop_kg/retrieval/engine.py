@@ -250,6 +250,14 @@ def _render_fact_summary(fact: dict[str, Any], entity_by_key: dict[str, dict[str
     return str(fact.get("quote") or "").strip()
 
 
+def _fmt_num_compact(val: Any) -> str:
+    try:
+        fv = float(val)
+        return str(int(fv)) if fv.is_integer() else f"{fv:g}"
+    except (TypeError, ValueError):
+        return str(val).strip()
+
+
 def _fact_text(fact: dict[str, Any], entity_by_key: dict[str, dict[str, Any]]) -> str:
     parts: list[str] = []
     summary = _render_fact_summary(fact, entity_by_key)
@@ -268,6 +276,16 @@ def _fact_text(fact: dict[str, Any], entity_by_key: dict[str, dict[str, Any]]) -
         val = str(fact.get(field) or "").strip()
         if val and val not in parts:
             parts.append(val)
+    cunit = str(fact.get("canonical_unit") or "").strip()
+    cmin = fact.get("canonical_value_min")
+    cmax = fact.get("canonical_value_max")
+    if cunit and (cmin is not None or cmax is not None):
+        if cmin is not None and cmax is not None and cmin != cmax:
+            canon_txt = f"{_fmt_num_compact(cmin)}-{_fmt_num_compact(cmax)} {cunit}"
+        else:
+            canon_txt = f"{_fmt_num_compact(cmin if cmin is not None else cmax)} {cunit}"
+        if canon_txt not in parts:
+            parts.append(canon_txt)
     subj = str(fact.get("subject_key") or "")
     if subj in entity_by_key:
         parts.append(entity_by_key[subj]["ten"])
@@ -397,14 +415,16 @@ class UnifiedRetrievalEngine:
             {"id": str(f.get("fact_id") or f"fact_{i}"), "idx": i, "text": _fact_text(f, self.entity_by_key)}
             for i, f in enumerate(self.facts)
         ]
-        unit_docs = [
-            {
+        unit_docs = []
+        for i, u in enumerate(self.text_units):
+            hp = str(u.get("heading_path") or "").strip()
+            pt = str(u.get("page_title") or "").strip()
+            head_prefix = f"{pt} > {hp}".strip(" >") if (pt and pt.lower() not in hp.lower()) else (hp or pt)
+            unit_docs.append({
                 "id": str(u.get("unit_id") or f"unit_{i}"),
                 "idx": i,
-                "text": f"{str(u.get('heading_path') or '').strip()}\n{_unit_text(u)}".strip(),
-            }
-            for i, u in enumerate(self.text_units)
-        ]
+                "text": f"{head_prefix}\n{_unit_text(u)}".strip(),
+            })
         self._fact_bm25 = VietnameseBM25Plus(fact_docs)
         self._unit_bm25 = VietnameseBM25Plus(unit_docs)
 
@@ -513,12 +533,102 @@ class UnifiedRetrievalEngine:
                 c_emb = data["community_embeddings"]
                 c_keys = [str(x) for x in data["community_keys"].tolist()]
 
+        entities = _load_jsonl("entities.jsonl")
+        relationships = _load_jsonl("relationships.jsonl")
+        facts = _load_jsonl("facts.jsonl")
+        text_units = _load_jsonl("text_units.jsonl")
+        communities = _load_jsonl("communities.jsonl")
+
+        # Hydrate page_title/page_type from pages_meta/pages.jsonl so v6.0 title anchoring matches 100%
+        page_title_by_id: dict[int, str] = {}
+        page_type_by_id: dict[int, str] = {}
+        for meta_cand in (
+            idx / "pages_meta.jsonl",
+            idx / "pages.jsonl",
+            idx.parent / "stage1_v60" / "pages.jsonl",
+            idx.parent / "stage1_v60" / "pages_meta.jsonl",
+            idx.parent / "stage1" / "pages_meta.jsonl",
+        ):
+            if not meta_cand.is_file():
+                continue
+            with meta_cand.open("r", encoding="utf-8") as fh:
+                for line in fh:
+                    if not line.strip():
+                        continue
+                    pm = json.loads(line)
+                    pid_pm = pm.get("page_id")
+                    if pid_pm is None:
+                        continue
+                    pid_i = int(pid_pm)
+                    t_pm = str(pm.get("title") or pm.get("page_title") or "").strip()
+                    if t_pm and pid_i not in page_title_by_id:
+                        page_title_by_id[pid_i] = t_pm
+                    pt_pm = str(pm.get("page_type") or "").strip()
+                    if pt_pm and pid_i not in page_type_by_id:
+                        page_type_by_id[pid_i] = pt_pm
+            if page_title_by_id:
+                break
+
+        if page_title_by_id:
+            for u in text_units:
+                pid_u = u.get("page_id")
+                if pid_u is None:
+                    uid_s = str(u.get("unit_id") or "")
+                    parts_u = uid_s.split(":")
+                    if uid_s.startswith("u:") and len(parts_u) >= 2 and parts_u[1].isdigit():
+                        pid_u = int(parts_u[1])
+                if pid_u is not None:
+                    pid_i = int(pid_u)
+                    if not u.get("page_title") and pid_i in page_title_by_id:
+                        u["page_title"] = page_title_by_id[pid_i]
+                    if not u.get("page_type") and pid_i in page_type_by_id:
+                        u["page_type"] = page_type_by_id[pid_i]
+
+            for ent in entities:
+                ded_pid = ent.get("dedicated_page_id")
+                if ded_pid is None:
+                    continue
+                ded_t = page_title_by_id.get(int(ded_pid))
+                if not ded_t:
+                    continue
+                raw_al = ent.get("aliases")
+                if raw_al is None:
+                    raw_al = ent.get("cach_goi")
+                al_list = [str(a).strip() for a in (raw_al or []) if str(a or "").strip()]
+                al_norms = {norm_vi_key(a) for a in [str(ent.get("ten") or ""), *al_list] if a}
+                extra_titles = [ded_t]
+                if "/" in ded_t:
+                    extra_titles.append(re.sub(r"\s*/\s*", " ", ded_t).strip())
+                changed = False
+                for et in extra_titles:
+                    if et and norm_vi_key(et) not in al_norms:
+                        al_list.append(et)
+                        al_norms.add(norm_vi_key(et))
+                        changed = True
+                if changed:
+                    ent["aliases"] = al_list
+                    if "cach_goi" in ent:
+                        ent["cach_goi"] = list(al_list)
+
+        dense_model = "intfloat/multilingual-e5-small"
+        manifest_path = idx / "manifest.json"
+        if manifest_path.is_file():
+            try:
+                from wikicrop_kg.graph.graphrag_index import resolve_manifest_embedding_config
+
+                m_obj = json.loads(manifest_path.read_text(encoding="utf-8"))
+                _, m_model, _ = resolve_manifest_embedding_config(m_obj, default_model=dense_model)
+                if m_model:
+                    dense_model = m_model
+            except (OSError, json.JSONDecodeError, ValueError):
+                pass
+
         return cls(
-            entities=_load_jsonl("entities.jsonl"),
-            relationships=_load_jsonl("relationships.jsonl"),
-            facts=_load_jsonl("facts.jsonl"),
-            text_units=_load_jsonl("text_units.jsonl"),
-            communities=_load_jsonl("communities.jsonl"),
+            entities=entities,
+            relationships=relationships,
+            facts=facts,
+            text_units=text_units,
+            communities=communities,
             cross_encoder_model=cross_encoder_model,
             cross_encoder_timeout_s=cross_encoder_timeout_s,
             unit_embeddings=u_emb,
@@ -526,6 +636,7 @@ class UnifiedRetrievalEngine:
             community_embeddings=c_emb,
             community_keys=c_keys,
             use_dense=use_dense,
+            dense_model_name=dense_model,
         )
 
     def _build_graph_indices(self) -> None:
@@ -544,7 +655,7 @@ class UnifiedRetrievalEngine:
             if pid_u is not None:
                 pid_int = int(pid_u)
                 self._page_to_unit_idxs[pid_int].append(idx_u)
-                raw_title = str(u.get("heading_path") or "").split(">")[0].strip()
+                raw_title = str(u.get("page_title") or str(u.get("heading_path") or "").split(">")[0]).strip()
                 t_norm = norm_vi_key(raw_title)
                 if t_norm:
                     page_title_to_pids[t_norm].add(pid_int)
@@ -570,6 +681,12 @@ class UnifiedRetrievalEngine:
                         page_title_to_pids[t_stripped].add(pid_int)
         for ent in self.entities:
             ek = ent["entity_key"]
+            ded_pid = ent.get("dedicated_page_id")
+            if ded_pid is not None:
+                try:
+                    self._title_page_ids[ek].add(int(ded_pid))
+                except (TypeError, ValueError):
+                    pass
             for nm in [ent["ten"], *ent["aliases"]]:
                 nm_n = norm_vi_key(nm)
                 if nm_n and nm_n in page_title_to_pids:
@@ -1093,7 +1210,7 @@ class UnifiedRetrievalEngine:
                     elif plbl == "NhomCay":
                         group_names.append(pe["ten"])
                         has_bio_info = True
-                    elif plbl == "PhanLoaiSinhHoc" and pk.startswith("taxon:ho:") and not item.get("family"):
+                    elif plbl == "PhanLoaiSinhHoc" and (str(pe.get("rank") or "").lower() == "ho" or pk.startswith("taxon:ho:")) and not item.get("family"):
                         item["family"] = pe["ten"]
                         has_bio_info = True
                     nxt_p.extend(self._parents_by_key.get(pk, ()))
@@ -1592,7 +1709,7 @@ class UnifiedRetrievalEngine:
                     exact_title_pids.update(self._title_page_ids.get(ent["entity_key"], set()))
                     mention_primary_pids.update(self._entity_page_ids.get(ent["entity_key"], set()))
             for u in self.text_units:
-                raw_t = str(u.get("heading_path") or "").split(">")[0].strip()
+                raw_t = str(u.get("page_title") or str(u.get("heading_path") or "").split(">")[0]).strip()
                 hp = norm_vi_key(raw_t)
                 g_hp = _GUIDE_TITLE_PREFIX_RE.sub("", hp).strip()
                 if (hp == q_ent_norm or g_hp == q_ent_norm) and u.get("page_id") is not None:

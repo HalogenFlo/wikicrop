@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from wikicrop_kg.config import settings
 from wikicrop_kg.extract.agy_transport import AgyTransport, ExtractorPort
 from wikicrop_kg.graph.embeddings import build_query_embedder
-from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex
+from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, resolve_manifest_embedding_config
 from wikicrop_kg.graph.graphrag_query import (
     _SYSTEM_GRAPHRAG_ANSWER,
     CitationItem,
@@ -512,7 +512,7 @@ def _answer_vector_only_live(
         "text_units": units,
         "communities": [],
     }
-    backend = str(index.manifest.get("embedding_backend", "hash"))
+    backend = resolve_manifest_embedding_config(index.manifest, default_backend="hash")[0]
     if not units or not WikiCropGraphRAG._has_grounding_evidence(retrieved, query, backend):
         return (
             GraphRAGAnswer(
@@ -832,12 +832,13 @@ def main(argv: list[str] | None = None) -> int:
     args.cache.parent.mkdir(parents=True, exist_ok=True)
 
     index = LocalGraphRAGIndex(args.index_dir)
-    m = index.manifest
-    embed_fn, used_backend = build_query_embedder(
-        m.get("embedding_backend", "hash"),
-        m.get("embedding_model") or settings.embedding_model,
-        int(m.get("embedding_dim", settings.embedding_dim)),
+    eb, em, ed = resolve_manifest_embedding_config(
+        index.manifest,
+        default_backend="hash",
+        default_model=settings.embedding_model,
+        default_dim=settings.embedding_dim,
     )
+    embed_fn, used_backend = build_query_embedder(eb, em, ed)
     source_lookup = _build_source_text_lookup(index)
 
     gen_port = _RetryingAgyPort(AgyTransport(), retries=2)

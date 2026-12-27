@@ -2077,10 +2077,20 @@ def _format_obs_val(fact: dict[str, Any]) -> str:
 
 
 def _numeric_yield_score(fact: dict[str, Any]) -> float:
+    cu_norm = norm_vi_key(str(fact.get("canonical_unit") or ""))
+    cval = fact.get("canonical_value_max")
+    if cval is None:
+        cval = fact.get("canonical_value_min")
+    if cu_norm in {"tấn/ha", "tan/ha"} and cval is not None:
+        try:
+            cnum = float(cval)
+            if cnum > 0:
+                return cnum if cnum <= 120.0 else -0.5
+        except (TypeError, ValueError):
+            pass
     val = fact.get("gia_tri_max")
     if val is None:
         val = fact.get("gia_tri_min")
-    cu_norm = norm_vi_key(str(fact.get("canonical_unit") or ""))
     ur_norm = norm_vi_key(str(fact.get("unit_raw") or ""))
     rv_norm = norm_vi_key(str(fact.get("raw_value") or ""))
     u_all = f"{cu_norm} {ur_norm} {rv_norm}"

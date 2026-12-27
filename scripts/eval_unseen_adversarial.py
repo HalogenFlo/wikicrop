@@ -18,7 +18,7 @@ from scripts.eval_benchmark_300 import _safe_refusal_summary, build_eval_alias_m
 from scripts.eval_thesis_benchmark import OfflineEvidenceSynthesizer, _run_vector_only, bootstrap_ci
 
 from wikicrop_kg.core.json_utils import norm_vi_key
-from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex
+from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, resolve_manifest_embedding_config
 from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
 
 _UNSEEN_FALSE_PREMISE_SPECS: list[tuple[str, str]] = [
@@ -172,12 +172,12 @@ def evaluate_unseen_60(
     items = [json.loads(ln) for ln in dataset_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
     idx = LocalGraphRAGIndex(index_dir)
     alias_map = build_eval_alias_map(idx)
-    m = idx.manifest
+    eb, em, ed = resolve_manifest_embedding_config(idx.manifest, default_backend="hash", default_dim=384)
     q_vecs, backend = _get_or_build_query_vectors(
         [it["query"] for it in items],
-        str(m.get("embedding_backend", "hash")),
-        str(m.get("embedding_model") or ""),
-        int(m.get("embedding_dim", 384)),
+        eb,
+        em,
+        ed,
         qvec_cache,
     )
     eff_transport = OfflineEvidenceSynthesizer()
@@ -231,7 +231,8 @@ def evaluate_unseen_60(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Chạy bộ kiểm định đối kháng mới hoàn toàn (60 câu)")
-    parser.add_argument("--index-dir", type=Path, default=Path("data/graphrag_index_v53"))
+    default_idx = Path("data/graphrag_index_v60") if Path("data/graphrag_index_v60").exists() else Path("data/graphrag_index_v53")
+    parser.add_argument("--index-dir", type=Path, default=default_idx)
     args = parser.parse_args(argv)
     build_unseen_60(index_dir=args.index_dir)
     out = evaluate_unseen_60(index_dir=args.index_dir)

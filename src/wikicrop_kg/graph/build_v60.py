@@ -706,7 +706,7 @@ def build_communities_v60(
     for rel in relationships:
         s = str(rel.get("src_key") or "")
         d = str(rel.get("dst_key") or "")
-        if s in ent_map and d in ent_map and s != d and s != "taxon:plantae" and d != "taxon:plantae":
+        if s in ent_map and d in ent_map and s != d and s not in {"taxon:plantae", "phanloaisinhhoc:plantae"} and d not in {"taxon:plantae", "phanloaisinhhoc:plantae"}:
             deg_counter[s] += 1
             deg_counter[d] += 1
 

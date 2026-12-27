@@ -1273,6 +1273,11 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 for _sc, ex, cit_c in matching_comms[:1]:
                     _try_append(ex, cit_c, cap_limit=340)
             # Bảo vệ tối đa 2 cạnh phân loại THUOC_PHAN_LOAI (loài / họ) của cây đích trong câu tổng hợp đa trang
+            ent_rank_by_key = {
+                str(e.get("entity_key") or ""): str(e.get("rank") or "").lower()
+                for e in (obj.get("entities") or [])
+                if isinstance(e, dict)
+            }
             tax_added = 0
             for r_tax in obj.get("relationships") or []:
                 if str(r_tax.get("rel_type") or "") != "THUOC_PHAN_LOAI":
@@ -1281,7 +1286,10 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 b_src_tax = _bucket_for_name(str(r_tax.get("src_name") or ""))
                 if b_src_tax in ordered_entity_buckets and (
                     dk_tax.startswith(("taxon:loai:", "taxon:ho:"))
-                    or str(r_tax.get("dst_label") or "") == "PhanLoaiSinhHoc"
+                    or (
+                        str(r_tax.get("dst_label") or "") == "PhanLoaiSinhHoc"
+                        and ent_rank_by_key.get(dk_tax, "") in {"loai", "ho", ""}
+                    )
                 ):
                     r_tax_txt = f"{r_tax.get('src_name', '')} THUOC_PHAN_LOAI {r_tax.get('dst_name', '')}".strip()
                     if _try_append(r_tax_txt, None, cap_limit=MAX_OFFLINE_ANSWER_CHARS):

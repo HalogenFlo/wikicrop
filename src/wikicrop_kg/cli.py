@@ -22,7 +22,11 @@ from wikicrop_kg.extract.checkpoint_store import CheckpointStore
 from wikicrop_kg.extract.extractor import BlockExtractor, compute_block_input_hash
 from wikicrop_kg.graph.community_builder import build_and_attach_communities
 from wikicrop_kg.graph.embeddings import build_passage_embedder
-from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, export_graphrag_index
+from wikicrop_kg.graph.graphrag_index import (
+    LocalGraphRAGIndex,
+    export_graphrag_index,
+    resolve_manifest_embedding_config,
+)
 from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
 from wikicrop_kg.graph.neo4j_loader import (
     Neo4jV51Loader,
@@ -329,10 +333,11 @@ def _build_indexed_bundle(
     )
 
     cached_by_text_hash: dict[str, list[float]] = {}
+    v60_default_dir = settings.data_dir / "graphrag_index_v60"
     fallback_index_dir = settings.data_dir / "graphrag_index"
     fallback_v53_dir = settings.data_dir / "graphrag_index_v53"
     cache_dirs = [
-        p for p in (index_dir, v54_default_dir, fallback_v53_dir, fallback_index_dir)
+        p for p in (index_dir, v60_default_dir, v54_default_dir, fallback_v53_dir, fallback_index_dir)
         if p == index_dir or p.resolve() != index_dir.resolve()
     ]
     for cand_dir in cache_dirs:
@@ -343,8 +348,7 @@ def _build_indexed_bundle(
             continue
         try:
             prev_manifest = json.loads(cached_manifest_path.read_text(encoding="utf-8"))
-            prev_backend = str(prev_manifest.get("embedding_backend") or "")
-            prev_dim = int(prev_manifest.get("embedding_dim") or 0)
+            prev_backend, _, prev_dim = resolve_manifest_embedding_config(prev_manifest, default_dim=0)
             target_backend = f"transformers:{embed_model}" if embed_backend in {"auto", "transformers"} else str(embed_backend)
             if prev_backend == target_backend and prev_dim == embed_dim:
                 import numpy as np
@@ -710,6 +714,7 @@ def _cmd_load_neo4j(args: argparse.Namespace) -> int:
 def _cmd_ask(args: argparse.Namespace) -> int:
     from wikicrop_kg.local_ai import LocalGGUFRunner, LocalQueryPlanner, LockedFactRewriter, run_planned_ask
 
+    v60_default_dir = settings.data_dir / "graphrag_index_v60"
     v57_default_dir = settings.data_dir / "graphrag_index_v57"
     v56_default_dir = settings.data_dir / "graphrag_index_v56"
     v55_default_dir = settings.data_dir / "graphrag_index_v55"
@@ -721,10 +726,12 @@ def _cmd_ask(args: argparse.Namespace) -> int:
 
     if args.source == "local-index":
         index_dir = Path(args.index_dir) if args.index_dir else (
-            v57_default_dir if v57_default_dir.exists() else (
-                v56_default_dir if v56_default_dir.exists() else (
-                    v55_default_dir if v55_default_dir.exists() else (
-                        v54_default_dir if v54_default_dir.exists() else (settings.data_dir / "graphrag_index")
+            v60_default_dir if v60_default_dir.exists() else (
+                v57_default_dir if v57_default_dir.exists() else (
+                    v56_default_dir if v56_default_dir.exists() else (
+                        v55_default_dir if v55_default_dir.exists() else (
+                            v54_default_dir if v54_default_dir.exists() else (settings.data_dir / "graphrag_index")
+                        )
                     )
                 )
             )

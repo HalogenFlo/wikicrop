@@ -342,7 +342,7 @@ def validate_graph_shacl_v60(
                 continue
             sk = str(rel.get("src_key") or "")
             dk = str(rel.get("dst_key") or "")
-            if sk and dk and sk != dk and sk != "taxon:plantae" and dk != "taxon:plantae":
+            if sk and dk and sk != dk and sk not in {"taxon:plantae", "phanloaisinhhoc:plantae"} and dk not in {"taxon:plantae", "phanloaisinhhoc:plantae"}:
                 rel_graph.add_edge(sk, dk)
 
         for ck, comm in comm_by_key.items():

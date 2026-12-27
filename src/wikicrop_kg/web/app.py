@@ -1031,7 +1031,14 @@ def _synthesize_material_edges(
             if f.get("fact_type") != "HuongDanDacTri":
                 continue
             mats_f = [norm_vi_key(str(x or "")) for x in (f.get("materials") or [])]
-            ckeys_f = {str(x or "") for x in (f.get("concept_keys") or [])}
+            ckeys_f = {
+                str(x or "")
+                for x in (
+                    *(f.get("concept_keys") or []),
+                    *(f.get("active_ingredient_keys") or []),
+                    *(f.get("product_keys") or []),
+                )
+            }
             if mk not in ckeys_f and not any(mn_norm in m_str or m_str == mn_norm for m_str in mats_f if m_str):
                 continue
             for pest in (f.get("target_pests") or []):
