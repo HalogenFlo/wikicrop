@@ -481,7 +481,7 @@ def classify_unanchored_agronomic_query(
     is_open = _is_open_enumeration_query(raw, embed_fn=embed_fn)
 
     # 2) Metric definitions (độ Brix, độ pH đất, độ bền gel, amylose...)
-    if is_def:
+    if is_def and not has_plant:
         for mdef in metric_defs:
             if any(_word_bounded_hit(norm_vi_key(str(ph)), qn) for ph in (mdef.get("phrases") or ())):
                 return {"kind": "concept_definition", "subtype": "metric", "metric": mdef}
@@ -573,6 +573,9 @@ def classify_unanchored_agronomic_query(
                         "tier_override": "tier_c_not_found",
                     }
                 return None
+            # Multi-clause entity-anchored queries (e.g. "Bưởi da xanh thuộc họ thực vật nào và danh pháp khoa học là gì?")
+            # must stay in Anchored GraphRAG rather than falling through to open concept definition lookup.
+            return None
         return {
             "kind": "open_concept_rag",
             "subjects": subjects,

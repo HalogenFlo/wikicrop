@@ -34,6 +34,7 @@ from wikicrop_kg.graph.graphrag_index import (
 )
 from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG, _has_unmatched_cultivar_code
 from wikicrop_kg.graph.neo4j_loader import Neo4jV51Loader
+from wikicrop_kg.graph.neo4j_loader_v60 import infer_taxon_rank
 from wikicrop_kg.graph.semantic_router import (
     classify_out_of_scope_semantic,
     classify_query_intents_semantic,
@@ -265,6 +266,129 @@ def _format_pest_transmission_answer(
         names = ", ".join(str(p.get("ten") or p["entity_key"]).strip() for p in unique_pests)
         return f"Trong WikiCrop hiện chưa ghi nhận thông tin môi giới truyền bệnh cho {names}."
     return " ".join(parts_all)
+
+
+def _get_taxonomy_for_entities_local(local_index: Any, entity_keys: list[str]) -> list[dict[str, Any]]:
+    """Fallback tra cứu chuỗi phân loại sinh học từ LocalGraphRAGIndex (parity với Neo4jExplorer.get_taxonomy_for_entities)."""
+    keys = [str(k).strip() for k in (entity_keys or []) if str(k or "").strip()]
+    if local_index is None or not keys:
+        return []
+    entity_by_key: dict[str, dict[str, Any]] = (
+        getattr(local_index, "_entity_by_key", None)
+        or getattr(local_index, "entity_by_key", None)
+        or {}
+    )
+    rels_by_key: dict[str, list[dict[str, Any]]] = getattr(local_index, "rels_by_key", None) or {}
+    if not entity_by_key or not rels_by_key:
+        return []
+
+    plant_labels = {"CayTrong", "GiongCay", "PhanNhomGiong"}
+    skip_taxa = {"taxon:plantae", "phanloaisinhhoc:plantae"}
+
+    def _ent_label(ent: dict[str, Any] | None) -> str:
+        if not ent:
+            return ""
+        return str(ent.get("sub_label") or ent.get("label") or "").strip()
+
+    def _is_noisy_taxon_name(nm: str) -> int:
+        low_n = (nm or "").strip().lower()
+        if low_n.startswith(("họ ", "bộ ", "chi ", "loài ")) or low_n.endswith((" (họ)", " (bộ)", " (chi)", " (loài)")):
+            return 1
+        return 0
+
+    out: list[dict[str, Any]] = []
+    for ek in keys[:10]:
+        start_ent = entity_by_key.get(ek)
+        subj_name = str((start_ent or {}).get("ten") or "").strip()
+        # Leo ngược tối đa 3 bậc BAO_GOM để lấy cây cha (CayTrong/GiongCay) và NhomCay
+        roots: dict[str, int] = {ek: 0}
+        frontier: list[tuple[str, int]] = [(ek, 0)]
+        crop_name = ""
+        groups_set: list[str] = []
+        while frontier:
+            cur, depth = frontier.pop(0)
+            cur_ent = entity_by_key.get(cur)
+            if _ent_label(cur_ent) == "CayTrong" and not crop_name:
+                crop_name = str((cur_ent or {}).get("ten") or "").strip()
+            for r in rels_by_key.get(cur) or ():
+                if str(r.get("rel_type") or "") != "BAO_GOM" or str(r.get("dst_key") or "") != cur:
+                    continue
+                parent_k = str(r.get("src_key") or "").strip()
+                if not parent_k:
+                    continue
+                parent_ent = entity_by_key.get(parent_k)
+                p_lbl = _ent_label(parent_ent)
+                if p_lbl == "NhomCay":
+                    gn = str((parent_ent or {}).get("ten") or r.get("src_name") or "").strip()
+                    if gn and gn not in groups_set:
+                        groups_set.append(gn)
+                elif p_lbl in plant_labels and depth < 3:
+                    if parent_k not in roots or depth + 1 < roots[parent_k]:
+                        roots[parent_k] = depth + 1
+                        frontier.append((parent_k, depth + 1))
+
+        if not crop_name:
+            crop_name = subj_name
+
+        # Thu tập taxon trực tiếp (THUOC_PHAN_LOAI) và leo ngược tối đa 8 bậc BAO_GOM giữa các PhanLoaiSinhHoc
+        taxa_by_tk: dict[str, dict[str, Any]] = {}
+        tax_queue: list[tuple[str, int]] = []
+        for root_k, root_hop in roots.items():
+            for r in rels_by_key.get(root_k) or ():
+                if str(r.get("rel_type") or "") != "THUOC_PHAN_LOAI" or str(r.get("src_key") or "") != root_k:
+                    continue
+                tk = str(r.get("dst_key") or "").strip()
+                if not tk or tk.lower() in skip_taxa:
+                    continue
+                t_ent = entity_by_key.get(tk)
+                ten_t = str((t_ent or {}).get("ten") or r.get("dst_name") or "").strip()
+                if not ten_t:
+                    continue
+                rank = str((t_ent or {}).get("rank") or "").strip() or infer_taxon_rank(ten_t)
+                prev = taxa_by_tk.get(tk)
+                if prev is None or root_hop < int(prev["hop"]):
+                    taxa_by_tk[tk] = {"taxon_key": tk, "ten": ten_t, "rank": rank, "hop": root_hop}
+                    tax_queue.append((tk, 0))
+
+        seen_depth: dict[str, int] = {tk: 0 for tk, _ in tax_queue}
+        while tax_queue:
+            cur_tk, t_depth = tax_queue.pop(0)
+            if t_depth >= 8:
+                continue
+            base_hop = int(taxa_by_tk[cur_tk]["hop"])
+            for r in rels_by_key.get(cur_tk) or ():
+                if str(r.get("rel_type") or "") != "BAO_GOM" or str(r.get("dst_key") or "") != cur_tk:
+                    continue
+                pk = str(r.get("src_key") or "").strip()
+                if not pk or pk.lower() in skip_taxa:
+                    continue
+                p_ent = entity_by_key.get(pk)
+                if _ent_label(p_ent) != "PhanLoaiSinhHoc":
+                    continue
+                ten_p = str((p_ent or {}).get("ten") or r.get("src_name") or "").strip()
+                if not ten_p:
+                    continue
+                rank_p = str((p_ent or {}).get("rank") or "").strip() or infer_taxon_rank(ten_p)
+                prev = taxa_by_tk.get(pk)
+                if prev is None or base_hop < int(prev["hop"]):
+                    taxa_by_tk[pk] = {"taxon_key": pk, "ten": ten_p, "rank": rank_p, "hop": base_hop}
+                if pk not in seen_depth or t_depth + 1 < seen_depth[pk]:
+                    seen_depth[pk] = t_depth + 1
+                    tax_queue.append((pk, t_depth + 1))
+
+        taxa = sorted(
+            taxa_by_tk.values(),
+            key=lambda x: (int(x["hop"]), _is_noisy_taxon_name(str(x.get("ten") or "")), str(x.get("ten") or "")),
+        )
+        if taxa or groups_set:
+            out.append({
+                "entity_key": ek,
+                "subject_name": subj_name,
+                "crop_name": crop_name,
+                "taxa": taxa,
+                "crop_groups": groups_set,
+            })
+    return out
 
 
 def _check_kg_taxonomy_premise_contradiction(
@@ -1911,6 +2035,8 @@ def create_app(
                     tax_pre = _call_with_neo4j_retry(lambda: exp.get_taxonomy_for_entities(plant_keys_pre[:3]))
                 except (OSError, RuntimeError, ValueError):
                     tax_pre = []
+            if not tax_pre and plant_keys_pre and _local_idx_live is not None:
+                tax_pre = _get_taxonomy_for_entities_local(_local_idx_live, plant_keys_pre[:3])
             plant_profile_pre = build_plant_profile_text(mentioned_entities, taxonomy_rows=tax_pre)
             _has_non_plant_only_ent = bool(
                 not plant_keys_pre
@@ -2792,12 +2918,11 @@ def create_app(
             a for a, _sc in detect_query_aspects_semantic(effective_query or req.query, embed_fn=embed_fn_ui, entities=entities)
         }
         taxonomy_rows: list[dict[str, Any]] = []
-        if (
-            plant_keys
-            and (({"taxonomy_query", "pedigree_origin", "graft_action"} & q_intents_live) or "taxonomy" in q_aspects_live)
-            and hasattr(exp, "get_taxonomy_for_entities")
-        ):
-            taxonomy_rows = _call_with_neo4j_retry(lambda: exp.get_taxonomy_for_entities(plant_keys))
+        if plant_keys and (({"taxonomy_query", "pedigree_origin", "graft_action"} & q_intents_live) or "taxonomy" in q_aspects_live):
+            if hasattr(exp, "get_taxonomy_for_entities"):
+                taxonomy_rows = _call_with_neo4j_retry(lambda: exp.get_taxonomy_for_entities(plant_keys))
+            if not taxonomy_rows and _local_idx_live is not None:
+                taxonomy_rows = _get_taxonomy_for_entities_local(_local_idx_live, plant_keys)
 
         material_rows: list[dict[str, Any]] = []
         has_active_mat = any(str(e.get("label") or "") == "HoatChatDuongChat" for e in focus_info["exact_mats"])

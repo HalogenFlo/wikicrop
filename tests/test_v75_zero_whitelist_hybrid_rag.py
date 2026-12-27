@@ -554,3 +554,49 @@ def test_cultivation_queries_with_crop_not_hijacked_by_open_concept_rag(v60_env:
     r_nm = client.post("/api/ask", json={"query": "trồng dưa lưới trong nhà màng là gì", "use_local_ai": False}).json()
     assert r_nm["status"] == "not_found"
     assert r_nm["refused"] is True
+
+
+def test_multi_clause_anchored_entity_la_gi_not_hijacked_by_concept_qa(v60_env: Any) -> None:
+    from wikicrop_kg.web.concept_qa import classify_unanchored_agronomic_query
+
+    client, idx, rag = v60_env
+    for q in (
+        "Bưởi da xanh thuộc họ thực vật nào và danh pháp khoa học là gì?",
+        "Giống ngô HQ2000 do cơ quan nào chọn tạo và đặc điểm là gì?",
+        "Độ Brix của bưởi da xanh là gì?",
+    ):
+        assert (
+            classify_unanchored_agronomic_query(
+                q,
+                local_index=idx,
+                embed_fn=rag.embed_query_fn,
+            )
+            is None
+        ), f"Expected Anchored GraphRAG (None) for {q!r}"
+
+    r_buoi = client.post(
+        "/api/ask",
+        json={"query": "Bưởi da xanh thuộc họ thực vật nào và danh pháp khoa học là gì?", "use_local_ai": False},
+    ).json()
+    assert r_buoi["status"] == "answered"
+    assert r_buoi["refused"] is False
+    ans_buoi = r_buoi["answer"].lower()
+    assert "chưa có mục định nghĩa" not in ans_buoi
+    assert "rutaceae" in ans_buoi
+    assert "citrus maxima" in ans_buoi
+    assert len(r_buoi.get("relationships") or []) >= 1
+    assert r_buoi.get("graph_mode") != "empty"
+
+    r_hq = client.post(
+        "/api/ask",
+        json={"query": "Giống ngô HQ2000 do cơ quan nào chọn tạo và đặc điểm là gì?", "use_local_ai": False},
+    ).json()
+    assert r_hq["refused"] is False
+    ans_hq = r_hq["answer"].lower()
+    assert "hq2000" in ans_hq
+    assert "chưa có mục định nghĩa" not in ans_hq
+
+    # F-06 guardrail must remain intact for out-of-corpus residual concepts
+    r_nm = client.post("/api/ask", json={"query": "trồng dưa lưới trong nhà màng là gì", "use_local_ai": False}).json()
+    assert r_nm["status"] == "not_found"
+    assert r_nm["refused"] is True
