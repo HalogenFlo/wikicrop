@@ -1742,6 +1742,23 @@
     "banned_warning_phrases": [
       "cấm hoặc rút khỏi danh mục",
       "đã bị cấm sử dụng tại việt nam"
+    ],
+    "non_eating_sensory_traits": [
+      "cứng cây",
+      "cứng thân",
+      "độ cứng cây",
+      "độ cứng thân",
+      "chống đổ",
+      "đổ ngã",
+      "dễ chuyển màu",
+      "màu vỏ",
+      "màu lá",
+      "màu hoa",
+      "hình dạng",
+      "dạng hạt",
+      "dạng quả",
+      "vỏ quả",
+      "vỏ củ"
     ]
   },
   "typing_shorthand": {

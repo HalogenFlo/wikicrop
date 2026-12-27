@@ -36,13 +36,18 @@ PestSubFilter = Literal["disease_only", "pest_only", "all"]
 
 
 def _normalize_extrema_metric_value(num: float, unit_str: str, metric: str) -> tuple[float | None, str]:
-    """Normalize yield (tấn/ha), growth duration (ngày), and plant height (cm) before ranking extrema."""
+    """Normalize quantitative metrics (yield, duration, height, brix, oil, protein, starch, mass) before ranking extrema."""
     cu = norm_vi_key(unit_str)
     if metric == "nang_suat":
-        if cu not in {"tấn/ha", "tan/ha", "kg/ha", "tạ/ha", "ta/ha"}:
+        cu_base = re.sub(r"\s*/\s*(?:năm|nam|vụ|vu)\s*$", "", cu).strip()
+        if cu_base not in {"tấn/ha", "tan/ha", "kg/ha", "tạ/ha", "ta/ha"}:
             return None, ""
-        norm_num = num / 1000.0 if ("kg/ha" in cu) else (num / 10.0 if ("tạ/ha" in cu or "ta/ha" in cu) else num)
-        return (norm_num, "tấn/ha") if norm_num <= 200 else (None, "")
+        norm_num = (
+            num / 1000.0
+            if ("kg/ha" in cu_base)
+            else (num / 10.0 if ("tạ/ha" in cu_base or "ta/ha" in cu_base) else num)
+        )
+        return (norm_num, "tấn/ha") if norm_num <= 250 else (None, "")
     if metric == "thoi_gian_sinh_truong":
         if "ngày" in cu or "ngay" in cu:
             return num, "ngày"
@@ -61,6 +66,22 @@ def _normalize_extrema_metric_value(num: float, unit_str: str, metric: str) -> t
         if cu == "m" or cu.startswith("m "):
             return num * 100.0, "cm"
         return None, ""
+    if metric == "do_ngot":
+        if any(tok in cu for tok in ("brix", "%")):
+            return (num, "°Brix" if "brix" in cu else "%") if 0 < num <= 40 else (None, "")
+        return None, ""
+    if metric in {"ham_luong_dau", "ham_luong_protein", "ham_luong_tinh_bot"}:
+        if "%" in cu or "g/100" in cu:
+            return (num, "%") if 0 < num <= 100 else (None, "")
+        return None, ""
+    if metric == "khoi_luong":
+        if cu in {"kg", "kilogam", "kilogram"}:
+            norm_g = num * 1000.0
+        elif cu in {"g", "gam", "gr", "gram"}:
+            norm_g = num
+        else:
+            return None, ""
+        return (norm_g, "g") if 0 < norm_g <= 50000 else (None, "")
     return num, unit_str
 
 
@@ -122,7 +143,7 @@ _SUBJECTIVE_SUPERLATIVE_RE = re.compile(
     re.IGNORECASE | re.UNICODE,
 )
 _PEST_DISEASE_GLOBAL_RE = re.compile(
-    r"\b(?:bệnh|nấm\s+bệnh|dịch\s+bệnh|sâu\s+hại|sâu\s+bệnh|dịch\s+hại|"
+    r"(?<!rễ\s)(?<!đào\s)(?<!cày\s)(?<!ăn\s)(?<!xuống\s)\b(?:bệnh|nấm\s+bệnh|dịch\s+bệnh|sâu\s+hại|sâu\s+bệnh|sâu|dịch\s+hại|"
     r"côn\s+trùng|rầy|rệp|sinh\s+vật\s+gây\s+hại|tác\s+nhân\s+gây\s+bệnh)\b",
     re.IGNORECASE | re.UNICODE,
 )
@@ -173,12 +194,120 @@ _LOCATION_RANK_RE = re.compile(
     r"\b(?:vùng\s+nào|địa\s+danh\s+nào|tỉnh\s+nào|địa\s+phương\s+nào|khu\s+vực\s+nào)\b",
     re.IGNORECASE | re.UNICODE,
 )
-_QUANT_EXTREMA_RE = re.compile(
-    r"(?:năng\s+suất\s+(?:cao|lớn)\s+nhất|thời\s+gian\s+sinh\s+trưởng\s+ngắn\s+nhất|"
-    r"ngắn\s+ngày\s+nhất|hàm\s+lượng\s+đường\s+cao\s+nhất|độ\s+ngọt\s+cao\s+nhất|brix\s+cao\s+nhất|"
-    r"chiều\s+cao\s+(?:cao|lớn|thấp)\s+nhất|hàm\s+lượng\s+dầu\s+cao\s+nhất)",
+_SUPERLATIVE_CUE_RE = re.compile(
+    r"\b(?:nhất|hàng\s+đầu|dẫn\s+đầu|kỷ\s+lục|top\s*\d*)\b",
     re.IGNORECASE | re.UNICODE,
 )
+_DUAL_SENSORY_CUE_RE = re.compile(
+    r"\b(?:ngon|thơm|dẻo|mùi\s+vị|hương\s+vị|cơm\s+ngon|phẩm\s+chất\s+gạo)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_EXTREMA_METRIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("nang_suat", re.compile(r"\b(?:năng\s+suất|sản\s+lượng|cho\s+thu\s+hoạch\s+(?:cao|nhiều|tốt))\b", re.IGNORECASE | re.UNICODE)),
+    (
+        "thoi_gian_sinh_truong",
+        re.compile(
+            r"\b(?:thời\s+gian\s+sinh\s+trưởng|tgst|ngắn\s+ngày|dài\s+ngày|sinh\s+trưởng\s+(?:ngắn|dài)|"
+            r"thu\s+hoạch\s+(?:nhanh|sớm|muộn|lâu)|chín\s+(?:sớm|muộn))\b",
+            re.IGNORECASE | re.UNICODE,
+        ),
+    ),
+    (
+        "do_ngot",
+        re.compile(
+            r"\b(?:độ\s+ngọt|brix|ngọt\s+nhất|hàm\s+lượng\s+đường|tỷ\s+lệ\s+đường|chữ\s+đường|"
+            r"nhiều\s+đường|giàu\s+đường)\b",
+            re.IGNORECASE | re.UNICODE,
+        ),
+    ),
+    (
+        "ham_luong_dau",
+        re.compile(r"\b(?:hàm\s+lượng\s+dầu|tỷ\s+lệ\s+dầu|nhiều\s+dầu|giàu\s+dầu)\b", re.IGNORECASE | re.UNICODE),
+    ),
+    (
+        "ham_luong_protein",
+        re.compile(
+            r"\b(?:hàm\s+lượng\s+(?:protein|đạm)|tỷ\s+lệ\s+(?:protein|đạm)|giàu\s+(?:protein|đạm)|nhiều\s+(?:protein|đạm))\b",
+            re.IGNORECASE | re.UNICODE,
+        ),
+    ),
+    (
+        "ham_luong_tinh_bot",
+        re.compile(
+            r"\b(?:hàm\s+lượng\s+tinh\s+bột|tỷ\s+lệ\s+tinh\s+bột|nhiều\s+tinh\s+bột|giàu\s+tinh\s+bột)\b",
+            re.IGNORECASE | re.UNICODE,
+        ),
+    ),
+    (
+        "chieu_cao_cay",
+        re.compile(r"\b(?:chiều\s+cao|thân\s+cao|thân\s+thấp|cây\s+lùn|thấp\s+cây|cây\s+cao|cây\s+thấp)\b", re.IGNORECASE | re.UNICODE),
+    ),
+    (
+        "khoi_luong",
+        re.compile(
+            r"\b(?:khối\s+lượng\s+(?:quả|trái|củ|hạt|1000\s*hạt)|trọng\s+lượng\s+(?:quả|trái|củ|hạt)|"
+            r"p1000|(?:quả|trái|củ)\s+(?:to|nặng)\s+nhất)\b",
+            re.IGNORECASE | re.UNICODE,
+        ),
+    ),
+)
+_MIN_POLARITY_RE = re.compile(
+    r"\b(?:ngắn|nhanh|sớm|thấp|nhỏ|bé|ít|lùn|nhẹ|tối\s+thiểu)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_MAX_POLARITY_RE = re.compile(
+    r"\b(?:dài|lâu|muộn|cao|lớn|tốt|nhiều|giàu|to|nặng|ngọt|khá|vượt\s+trội|tối\s+đa|kỷ\s+lục|hàng\s+đầu|dẫn\s+đầu)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_METRIC_COLLISION_WORDS = frozenset({
+    "protein", "đạm", "đường", "tinh bột", "dầu", "brix", "độ ngọt",
+    "quả", "trái", "hạt", "củ", "cây", "thân", "chiều cao", "năng suất", "sản lượng",
+})
+_QUANT_EXTREMA_RE = re.compile(
+    r"(?:(?:năng\s+suất|sản\s+lượng)\s+(?:cao|lớn|tốt|nhiều)\s+nhất|thời\s+gian\s+sinh\s+trưởng\s+(?:ngắn|dài)\s+nhất|"
+    r"(?:ngắn|dài)\s+ngày\s+nhất|thu\s+hoạch\s+(?:nhanh|sớm|muộn|lâu)\s+nhất|"
+    r"(?:hàm\s+lượng|tỷ\s+lệ)\s+(?:đường|dầu|protein|đạm|tinh\s+bột)\s+(?:cao|lớn|tốt|nhiều)\s+nhất|"
+    r"độ\s+ngọt\s+(?:cao|tốt)\s+nhất|ngọt\s+nhất|brix\s+cao\s+nhất|"
+    r"chiều\s+cao\s+(?:cao|lớn|thấp)\s+nhất)",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def _detect_quant_extrema_query(qn: str) -> tuple[str, bool] | None:
+    """Compositional Metric × Superlative Polarity detector for single-axis quantitative extrema queries."""
+    if not qn or not _SUPERLATIVE_CUE_RE.search(qn):
+        return None
+    # Skip definitional queries unless they explicitly ask ranking/selection ("nào", "đâu", "top", "xếp hạng")
+    if "là gì" in qn and not re.search(r"\b(?:nào|đâu|top|xếp\s+hạng)\b", qn):
+        return None
+    # Yield + pure sensory quality ("ngon nhất và năng suất cao nhất") stays in hybrid dual-superlative recommender
+    if _DUAL_SENSORY_CUE_RE.search(qn) and re.search(r"\b(?:năng\s+suất|sản\s+lượng)\b", qn):
+        return None
+    matched_metric = ""
+    for metric_name, pat in _EXTREMA_METRIC_PATTERNS:
+        if pat.search(qn):
+            matched_metric = metric_name
+            break
+    if not matched_metric:
+        return None
+    # Check polarity token directly attached to the superlative first (e.g. "chiều cao thấp nhất" -> min)
+    m_adj_min = re.search(
+        r"\b(?:ngắn|nhanh|sớm|thấp|nhỏ|bé|ít|lùn|nhẹ|tối\s+thiểu)(?:\s+ngày)?\s+nhất\b",
+        qn,
+    )
+    m_adj_max = re.search(
+        r"\b(?:dài|lâu|muộn|cao|lớn|tốt|nhiều|giàu|to|nặng|ngọt|khá|vượt\s+trội|tối\s+đa)(?:\s+ngày)?\s+nhất\b",
+        qn,
+    )
+    if m_adj_min and not m_adj_max:
+        return matched_metric, True
+    if m_adj_max and not m_adj_min:
+        return matched_metric, False
+    # Fallback: strip metric noun phrases ("chiều cao", "độ cao", "chiều dài", "độ dài") before polarity scan
+    qn_pol = re.sub(r"\b(?:chiều\s+cao|độ\s+cao|chiều\s+dài|độ\s+dài|cao\s+độ)\b", " ", qn)
+    has_min = bool(_MIN_POLARITY_RE.search(qn_pol))
+    has_max = bool(_MAX_POLARITY_RE.search(qn_pol))
+    return matched_metric, (has_min and not has_max)
 
 # Phân loại nút :SauBenh tách bạch bệnh hại thực vật vs sâu/côn trùng/nhện
 _DISEASE_PREFIX_RE = re.compile(
@@ -272,20 +401,27 @@ def _has_specific_quoted_or_named_crop(query: str) -> str:
 
 
 def _detect_quant_extrema_params(qn: str) -> tuple[str, bool]:
+    res = _detect_quant_extrema_query(qn)
+    if res is not None:
+        return res
+    has_min = bool(_MIN_POLARITY_RE.search(qn))
+    has_max = bool(_MAX_POLARITY_RE.search(qn))
     metric = "nang_suat"
-    if "ngắn" in qn or "sinh trưởng" in qn or "ngày" in qn:
+    if any(k in qn for k in ("ngắn", "dài ngày", "sinh trưởng", "ngày", "tgst", "thu hoạch")):
         metric = "thoi_gian_sinh_truong"
     elif "đường" in qn or "ngọt" in qn or "brix" in qn:
         metric = "do_ngot"
     elif "dầu" in qn:
         metric = "ham_luong_dau"
-    elif "chiều cao" in qn:
+    elif "protein" in qn or "đạm" in qn:
+        metric = "ham_luong_protein"
+    elif "tinh bột" in qn:
+        metric = "ham_luong_tinh_bot"
+    elif "chiều cao" in qn or "thân thấp" in qn or "cây lùn" in qn:
         metric = "chieu_cao_cay"
-    want_min = (
-        metric == "thoi_gian_sinh_truong"
-        or any(tok in qn for tok in ("thấp nhất", "ngắn nhất", "nhỏ nhất", "bé nhất", "ít nhất"))
-    )
-    return metric, want_min
+    elif "khối lượng" in qn or "trọng lượng" in qn or "p1000" in qn:
+        metric = "khoi_luong"
+    return metric, (has_min and not has_max)
 
 
 def _matches_quant_metric(trait_family: str, trait_name: str, metric: str) -> bool:
@@ -299,9 +435,19 @@ def _matches_quant_metric(trait_family: str, trait_name: str, metric: str) -> bo
         return tf in {"ham_luong_dinh_duong", "ham_luong_dau"} and any(
             k in tn for k in ("dầu", "lipid", "béo")
         )
+    if metric == "ham_luong_protein":
+        return tf in {"ham_luong_dinh_duong", "ham_luong_protein"} and any(
+            k in tn for k in ("protein", "đạm", "prôtêin")
+        )
+    if metric == "ham_luong_tinh_bot":
+        return tf in {"ham_luong_dinh_duong", "ham_luong_tinh_bot"} and "tinh bột" in tn
+    if metric == "khoi_luong":
+        return tf in {"khoi_luong", "kich_thuoc_hinh_thai", "nang_suat"} and any(
+            k in tn for k in ("khối lượng", "trọng lượng", "1000 hạt", "p1000", "cân nặng")
+        )
     if metric == "thoi_gian_sinh_truong":
         tn_l = norm_vi_key(str(trait_name or ""))
-        if not any(k in tn_l for k in ("thời gian sinh trưởng", "thoi gian sinh truong", "tgst", "thu hoạch", "ngắn ngày", "chín")):
+        if not any(k in tn_l for k in ("thời gian sinh trưởng", "thoi gian sinh truong", "tgst", "thu hoạch", "ngắn ngày", "dài ngày", "chín")):
             return False
         return tf == metric
     return tf == metric
@@ -351,6 +497,7 @@ def classify_global_analytical_intent(
 
     is_subj_sup = bool(_SUBJECTIVE_SUPERLATIVE_RE.search(qn))
     specific_hint = _has_specific_quoted_or_named_crop(raw)
+    quant_extrema_hit = _detect_quant_extrema_query(qn)
 
     non_group_anchor_labels = {
         "GiongCay", "PhanNhomGiong", "SauBenh", "HoatChatDuongChat",
@@ -379,6 +526,23 @@ def classify_global_analytical_intent(
             matched_crop_key = ek
             matched_crop_name = nm
         elif lbl in non_group_anchor_labels:
+            nm_n = norm_vi_key(nm)
+            # Generic umbrella SauBenh nodes (e.g. "Sâu", "Bệnh", "Sâu bệnh") are category words,
+            # NOT specific pest anchors — they must NOT block pest_disease_ranking.
+            if lbl == "SauBenh" and nm_n in _GENERIC_SAUBENH_NAMES:
+                continue
+            # Metric-colliding nutrient/part/trait nodes (e.g. "protein", "đạm", "đường", "dầu")
+            # must NOT abort quantitative extrema routing.
+            if quant_extrema_hit is not None and lbl in {"HoatChatDuongChat", "BoPhanCay", "TinhTrang"} and nm_n in _METRIC_COLLISION_WORDS:
+                continue
+            # Trait-naming variety subgroups (e.g. "giống lúa dài ngày") must NOT abort extrema ranking
+            if (
+                quant_extrema_hit is not None
+                and quant_extrema_hit[0] == "thoi_gian_sinh_truong"
+                and lbl == "PhanNhomGiong"
+                and any(k in nm_n for k in ("dài ngày", "ngắn ngày", "trung ngày"))
+            ):
+                continue
             has_non_group_anchor = True
             if not specific_hint:
                 specific_hint = nm
@@ -388,13 +552,42 @@ def classify_global_analytical_intent(
     if has_non_group_anchor:
         return GlobalAnalyticalIntent(kind="thematic_community", target_entity_hint=specific_hint)
 
+    has_explicit_pest_early = bool(_PEST_DISEASE_GLOBAL_RE.search(qn))
     if matched_crop_key:
-        if _QUANT_EXTREMA_RE.search(qn):
-            metric, want_min = _detect_quant_extrema_params(qn)
+        if quant_extrema_hit is not None:
+            metric, want_min = quant_extrema_hit
             return GlobalAnalyticalIntent(
                 kind="quantitative_extrema",
                 metric_focus=metric,
                 want_min=want_min,
+                target_crop_key=matched_crop_key,
+                target_entity_hint=matched_crop_name,
+            )
+        _is_multi_facet_crop_overview = bool(
+            re.search(
+                r"(?:tổng\s+hợp|bức\s+tranh\s+đa\s+trang|các\s+giống\s+tiêu\s+biểu|"
+                r"chỉ\s+tiêu\s+sinh\s+trưởng|khuyến\s+cáo\s+canh\s+tác|kỹ\s+thuật\s+canh\s+tác)",
+                qn,
+            )
+        )
+        _has_single_crop_pest_rank_cue = bool(
+            is_subj_sup
+            or re.search(r"\b(?:nhất|phổ\s+biến|thường\s+gặp|nguy\s+hiểm|nghiêm\s+trọng|xếp\s+hạng|top\s*\d*)\b", qn)
+        )
+        if has_explicit_pest_early and _has_single_crop_pest_rank_cue and not _is_multi_facet_crop_overview:
+            if _BOTH_PEST_AND_DISEASE_RE.search(qn):
+                sub_f_c = "all"
+            elif _DISEASE_ONLY_RE.search(qn) and not _PEST_ONLY_RE.search(qn):
+                sub_f_c = "disease_only"
+            elif _PEST_ONLY_RE.search(qn) and not _DISEASE_ONLY_RE.search(qn):
+                sub_f_c = "pest_only"
+            else:
+                sub_f_c = "all"
+            return GlobalAnalyticalIntent(
+                kind="pest_disease_ranking",
+                sub_filter=sub_f_c,
+                is_subjective_superlative=is_subj_sup,
+                metric_focus="danger_severity" if is_subj_sup else "prevalence",
                 target_crop_key=matched_crop_key,
                 target_entity_hint=matched_crop_name,
             )
@@ -503,8 +696,8 @@ def classify_global_analytical_intent(
         return GlobalAnalyticalIntent(kind="author_origin_ranking", sub_filter="location")
 
     # 6) Cực trị định lượng toàn kho (hoặc lọc theo NhomCay)
-    if _QUANT_EXTREMA_RE.search(qn) and not specific_hint:
-        metric, want_min = _detect_quant_extrema_params(qn)
+    if quant_extrema_hit is not None and not specific_hint:
+        metric, want_min = quant_extrema_hit
         return GlobalAnalyticalIntent(
             kind="quantitative_extrema",
             metric_focus=metric,
@@ -521,7 +714,7 @@ def classify_global_analytical_intent(
         and not has_explicit_tax
         and not has_explicit_author
         and not _CROP_VARIETY_RANK_RE.search(qn)
-        and not _QUANT_EXTREMA_RE.search(qn)
+        and quant_extrema_hit is None
         and "global_multi_page" not in sem_intents
     ):
         intent_scores, _used_d = _score_groups(raw, "query_intents", top_k=2, use_r2=True)
@@ -573,7 +766,7 @@ def _extract_severity_evidence_for_term(
     seen_q: set[str] = set()
     short_term = re.sub(r"^(?:bệnh|sâu|rầy|rệp|bọ|nhện|nấm)\s+", "", term_norm).strip()
     pats = [re.compile(rf"(?<!\w){re.escape(term_norm)}(?!\w)")]
-    if len(short_term) >= 4 and short_term != term_norm:
+    if len(short_term) >= 4 and len(short_term.split()) >= 2 and short_term != term_norm:
         pats.append(re.compile(rf"(?<!\w){re.escape(short_term)}(?!\w)"))
     for qobj in quotes_pool:
         qtxt = str(qobj.get("quote") or "").strip()
@@ -691,7 +884,12 @@ def _build_pest_disease_response(
     group_label_map: dict[str, str] = {}
     for gk, ph in _CROP_GROUP_HINTS:
         group_label_map.setdefault(gk, ph)
-    scope_phrase = f" trên nhóm {group_label_map[intent.crop_group_hint]}" if intent.crop_group_hint in group_label_map else ""
+    if intent.target_crop_key and intent.target_entity_hint:
+        scope_phrase = f" trên cây {intent.target_entity_hint}"
+    elif intent.crop_group_hint in group_label_map:
+        scope_phrase = f" trên nhóm {group_label_map[intent.crop_group_hint]}"
+    else:
+        scope_phrase = ""
     paras: list[str] = []
     if intent.is_subjective_superlative:
         paras.append(
@@ -960,7 +1158,6 @@ def execute_global_analytics_local(
     limit: int = 10,
 ) -> dict[str, Any] | None:
     """Thực thi truy vấn phân tích toàn kho trên LocalGraphRAGIndex (JSONL)."""
-    del query
     if intent.kind in {"crop_groups_overview", "thematic_community"}:
         return None
 
@@ -978,7 +1175,23 @@ def execute_global_analytics_local(
     if intent.kind == "pest_disease_ranking":
         sev_pool = _collect_local_severity_pool(index)
         allowed_host_keys: set[str] | None = None
-        if intent.crop_group_hint:
+        if intent.target_crop_key:
+            allowed_host_keys = _collect_local_scope_keys(
+                rels, [intent.target_crop_key], max_depth=2, allow_subgroup_hops=False
+            )
+            _allowed_page_titles = {
+                norm_vi_key(str((ent_by_key.get(hk) or {}).get("ten") or ""))
+                for hk in allowed_host_keys
+            } - {""}
+            sev_pool = [
+                sq for sq in sev_pool
+                if norm_vi_key(str(sq.get("page_title") or "")) in _allowed_page_titles
+                or any(
+                    len(pt_n) >= 3 and re.search(rf"(?<!\w){re.escape(pt_n)}(?!\w)", norm_vi_key(str(sq.get("page_title") or "")))
+                    for pt_n in _allowed_page_titles
+                )
+            ]
+        elif intent.crop_group_hint:
             allowed_host_keys = _collect_local_scope_keys(rels, [intent.crop_group_hint], max_depth=3)
         by_sb: dict[str, dict[str, Any]] = {}
 
@@ -1381,7 +1594,12 @@ def execute_global_analytics_local(
 
     if intent.kind == "quantitative_extrema":
         metric = intent.metric_focus or "nang_suat"
-        want_min = bool(intent.want_min or metric == "thoi_gian_sinh_truong")
+        q_ext_override = _detect_quant_extrema_query(norm_vi_key(query or ""))
+        want_min = (
+            q_ext_override[1]
+            if (not intent.want_min and q_ext_override is not None and q_ext_override[0] == metric)
+            else bool(intent.want_min)
+        )
         scope_roots = [k for k in (intent.target_crop_key, intent.crop_group_hint) if k]
         allowed_subj_keys = (
             _collect_local_scope_keys(
@@ -1445,6 +1663,8 @@ def execute_global_analytics_local(
             })
             if len(rows_q) >= limit:
                 break
+        if not rows_q and (intent.target_crop_key or intent.crop_group_hint):
+            return None
         scope_label = f"thuộc {intent.target_entity_hint}" if intent.target_entity_hint else "theo chỉ tiêu định lượng"
         return _build_simple_ranking_response(
             intent=intent,
@@ -1467,14 +1687,50 @@ def execute_global_analytics_neo4j(
     limit: int = 10,
 ) -> dict[str, Any] | None:
     """Thực thi truy vấn phân tích toàn kho trực tiếp trên Neo4j 5 (đồng nhất schema với bản local)."""
-    del query
     if driver is None or intent.kind in {"crop_groups_overview", "thematic_community"}:
         return None
 
     try:
         with driver.session(database=database) as sess:
             if intent.kind == "pest_disease_ranking":
-                if intent.crop_group_hint:
+                if intent.target_crop_key:
+                    rows = sess.run(
+                        """
+                        MATCH (mc:CayTrong)
+                        WHERE coalesce(mc.crop_key, mc.key) = $crop_key
+                        OPTIONAL MATCH (mc)-[:BAO_GOM]->(mv:GiongCay)
+                        WITH collect(DISTINCT mc) + collect(DISTINCT mv) AS host_pool
+                        UNWIND host_pool AS h
+                        WITH DISTINCT h
+                        WHERE h IS NOT NULL
+                        MATCH (h)-[r:BI_HAI_BOI]->(sb:SauBenh)
+                        WHERE coalesce(r.source_quarantined, false) = false
+                        OPTIONAL MATCH (p:CayTrong)-[:BAO_GOM]->(h)
+                        WHERE h:GiongCay
+                        WITH sb,
+                             collect(DISTINCT CASE WHEN h:CayTrong THEN h.crop_key WHEN p IS NOT NULL THEN p.crop_key ELSE null END) AS crops,
+                             collect(DISTINCT CASE WHEN h:GiongCay THEN h.variety_key ELSE null END) AS vars,
+                             collect(DISTINCT CASE WHEN h:CayTrong THEN h.ten WHEN p IS NOT NULL THEN p.ten ELSE null END)[..8] AS host_names,
+                             collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(h.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..6] AS evs,
+                             collect(DISTINCT {src_key: coalesce(h.crop_key, h.variety_key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']})[..3] AS srels
+                        OPTIONAL MATCH (gd:HuongDanDacTri)-[:DAC_TRI_CHO]->(sb)
+                        WHERE coalesce(gd.source_quarantined, false) = false
+                          AND coalesce(gd.generic_untargeted, false) = false
+                        WITH sb, crops, vars, host_names, evs, srels, count(DISTINCT gd) AS guidance_cnt
+                        RETURN sb.concept_key AS entity_key,
+                               sb.ten AS ten,
+                               size([x IN crops WHERE x IS NOT NULL]) AS host_crop_count,
+                               size([x IN vars WHERE x IS NOT NULL]) AS host_variety_count,
+                               guidance_cnt,
+                               [x IN host_names WHERE x IS NOT NULL] AS sample_hosts,
+                               [x IN evs WHERE x IS NOT NULL] AS evidence_quotes,
+                               srels AS sample_rels
+                        ORDER BY host_crop_count DESC, host_variety_count DESC, guidance_cnt DESC
+                        LIMIT 120
+                        """,
+                        crop_key=intent.target_crop_key,
+                    ).data()
+                elif intent.crop_group_hint:
                     rows = sess.run(
                         """
                         MATCH (g:NhomCay {key: $group_key})-[:BAO_GOM]->(mc:CayTrong)
@@ -1553,14 +1809,18 @@ def execute_global_analytics_neo4j(
                     """
                 ).data()
                 sev_pool: list[dict[str, str]] = []
+                _neo_scope_hint_n = norm_vi_key(intent.target_entity_hint or "") if intent.target_crop_key else ""
                 for sr in sev_rows:
+                    pt_neo = str(sr.get("page_title") or "")
+                    if _neo_scope_hint_n and not re.search(rf"(?<!\w){re.escape(_neo_scope_hint_n)}(?!\w)", norm_vi_key(pt_neo)):
+                        continue
                     txt = str(sr.get("clean_text") or "")
                     for sent in re.split(r"(?<=[.!?])\s+|\n+", txt):
                         s = sent.strip()
                         if len(s) >= 15 and _SEVERITY_KW_RE.search(s):
                             sev_pool.append({
                                 "unit_id": str(sr.get("unit_id") or ""),
-                                "page_title": str(sr.get("page_title") or ""),
+                                "page_title": pt_neo,
                                 "quote": s,
                             })
                 candidates: list[dict[str, Any]] = []
@@ -1607,7 +1867,7 @@ def execute_global_analytics_neo4j(
                          collect(DISTINCT subj.ten)[..5] AS samples,
                          collect(DISTINCT CASE WHEN u IS NOT NULL THEN {unit_id: u.unit_id, page_title: coalesce(doc.title, ''), quote: coalesce(ev.quote, '')} ELSE null END)[..2] AS evs
                     RETURN m.concept_key AS entity_key,
-                           labels(m)[0] AS label,
+                           coalesce([l IN labels(m) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(m)[0]) AS label,
                            m.ten AS ten,
                            size(subjs) AS cnt,
                            samples,
@@ -1737,7 +1997,7 @@ def execute_global_analytics_neo4j(
                     WHERE coalesce(r.source_quarantined, false) = false
                     WITH d, collect(DISTINCT coalesce(s.variety_key, s.crop_key, s.ten)) AS items,
                          collect(DISTINCT s.ten)[..5] AS samples
-                    RETURN d.concept_key AS entity_key, labels(d)[0] AS label, d.ten AS ten,
+                    RETURN d.concept_key AS entity_key, coalesce([l IN labels(d) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(d)[0]) AS label, d.ten AS ten,
                            size(items) AS cnt, samples
                     ORDER BY cnt DESC, ten ASC
                     LIMIT $lim
@@ -1766,12 +2026,20 @@ def execute_global_analytics_neo4j(
 
             if intent.kind == "quantitative_extrema":
                 metric = intent.metric_focus or "nang_suat"
-                want_min = bool(intent.want_min or metric == "thoi_gian_sinh_truong")
-                fam_list = (
-                    ["pham_chat_cam_quan", "ham_luong_dinh_duong", "do_ngot"]
-                    if metric == "do_ngot"
-                    else (["ham_luong_dinh_duong", "ham_luong_dau"] if metric == "ham_luong_dau" else [metric])
+                q_ext_override_neo = _detect_quant_extrema_query(norm_vi_key(query or ""))
+                want_min = (
+                    q_ext_override_neo[1]
+                    if (not intent.want_min and q_ext_override_neo is not None and q_ext_override_neo[0] == metric)
+                    else bool(intent.want_min)
                 )
+                _fam_map = {
+                    "do_ngot": ["pham_chat_cam_quan", "ham_luong_dinh_duong", "do_ngot"],
+                    "ham_luong_dau": ["ham_luong_dinh_duong", "ham_luong_dau"],
+                    "ham_luong_protein": ["ham_luong_dinh_duong", "ham_luong_protein"],
+                    "ham_luong_tinh_bot": ["ham_luong_dinh_duong", "ham_luong_tinh_bot"],
+                    "khoi_luong": ["khoi_luong", "kich_thuoc_hinh_thai", "nang_suat"],
+                }
+                fam_list = _fam_map.get(metric, [metric])
                 order_expr = (
                     "coalesce(q.canonical_value_min, q.gia_tri_min) ASC"
                     if want_min
@@ -1815,7 +2083,7 @@ def execute_global_analytics_neo4j(
                          collect(DISTINCT CASE WHEN u IS NOT NULL THEN {{unit_id: u.unit_id, page_title: coalesce(doc.title, ''), quote: coalesce(ev.quote, '')}} ELSE null END)[..1] AS evidence
                     ORDER BY {order_expr}
                     RETURN coalesce(s.variety_key, s.crop_key, '') AS entity_key,
-                           labels(s)[0] AS label,
+                           coalesce([l IN labels(s) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(s)[0]) AS label,
                            s.ten AS ten,
                            t.ten AS trait_name,
                            q.trait_family AS trait_family,
@@ -1873,6 +2141,8 @@ def execute_global_analytics_neo4j(
                     })
                     if len(rows_q) >= limit:
                         break
+                if not rows_q and (intent.target_crop_key or intent.crop_group_hint):
+                    return None
                 scope_label = f"thuộc {intent.target_entity_hint}" if intent.target_entity_hint else "theo chỉ tiêu định lượng"
                 return _build_simple_ranking_response(
                     intent=intent,

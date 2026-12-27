@@ -263,11 +263,20 @@ def _score_evidence_text(
 
     t_norm = norm_vi_key(text)
     anchor_bonus = 0.0
+    anchor_toks: set[str] = set()
     if anchor_surfaces:
         for surf in anchor_surfaces:
+            anchor_toks.update(_content_tokens(surf))
             if len(surf) >= 2 and surf in t_norm and re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", t_norm):
                 anchor_bonus = 2.4
                 break
+    generic_q_toks = {"cây", "giống", "vườn", "trồng", "nào", "gì", "loại", "loài", "bao", "nhiêu"}
+    non_anchor_q_toks = {tok for tok in (q_toks - anchor_toks) if tok not in generic_q_toks and len(tok) >= 2}
+    specific_tok_bonus = (
+        2.2 * (len(non_anchor_q_toks & t_toks) / len(non_anchor_q_toks))
+        if non_anchor_q_toks
+        else 0.0
+    )
 
     intent_bonus = 0.0
     if has_tax_intent and (
@@ -316,6 +325,16 @@ def _score_evidence_text(
         )
         if has_cult_quant and has_cult_op:
             intent_bonus += 2.6
+        elif (
+            non_anchor_q_toks
+            and (non_anchor_q_toks & t_toks)
+            and re.search(
+                r"\b(?:không\s+trồng\s+xen|hạn\s+chế\s+trồng\s+xen|trồng\s+xen|xen\s+canh|luân\s+canh|gốc\s+ghép|"
+                r"tỉa\s+cành|tạo\s+tán|xử\s+lý\s+ra\s+hoa|bao\s+trái)\b",
+                t_norm,
+            )
+        ):
+            intent_bonus += 2.2
     if not has_num and not _BVTV_FORMULATION_RE.search(text) and any(
         k in t_norm for k in ("theo khuyến cáo", "đúng kỹ thuật", "tùy điều kiện")
     ):
@@ -324,7 +343,7 @@ def _score_evidence_text(
         intent_bonus -= 2.4
 
     return round(
-        ov * 3.5 + clause_hits * 0.9 + quant_bonus + anchor_bonus + intent_bonus + kind_bonus - 0.01 * orig_idx,
+        ov * 3.5 + clause_hits * 0.9 + quant_bonus + anchor_bonus + specific_tok_bonus + intent_bonus + kind_bonus - 0.01 * orig_idx,
         4,
     )
 

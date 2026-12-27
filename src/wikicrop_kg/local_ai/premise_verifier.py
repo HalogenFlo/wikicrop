@@ -64,7 +64,12 @@ def build_plant_profile_text(
     lines: list[str] = []
     seen: set[str] = set()
     for ent in entities:
-        lbl = str(ent.get("sub_label") or ent.get("label") or ((ent.get("nhan") or [""])[0]))
+        _lbl_cands = [
+            str(x).strip()
+            for x in (ent.get("sub_label"), ent.get("label"), *(ent.get("nhan") or ent.get("labels") or ()))
+            if str(x or "").strip() and str(x).strip() not in {"ThucTheCayTrong", "KhaiNiemMien"}
+        ]
+        lbl = _lbl_cands[0] if _lbl_cands else str(ent.get("sub_label") or ent.get("label") or ((ent.get("nhan") or [""])[0]))
         if lbl and lbl not in _PLANT_LABELS and lbl not in {"PhanLoaiSinhHoc", "NhomCay"}:
             continue
         name = str(ent.get("ten") or ent.get("ten_chinh") or ent.get("name") or "").strip()

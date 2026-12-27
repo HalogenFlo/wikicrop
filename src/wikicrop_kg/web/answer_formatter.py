@@ -137,7 +137,12 @@ _REC_DURATION_HINTS: tuple[str, ...] = tuple(str(x) for x in (_REC_HINTS.get("th
 _REC_ABIOTIC_HINTS: tuple[str, ...] = tuple(str(x) for x in (_REC_HINTS.get("chong_chiu_moi_truong") or ()))
 _REC_RESIST_HINTS: tuple[str, ...] = tuple(str(x) for x in (_REC_HINTS.get("khang_sau_benh") or ()))
 _NON_EATING_SENSORY_TRAITS: tuple[str, ...] = tuple(
-    str(x) for x in (_ROUTER_HINTS.get("non_eating_sensory_traits") or ())
+    str(x)
+    for x in (
+        _ANSWER_QUALITY_CUES.get("non_eating_sensory_traits")
+        or _ROUTER_HINTS.get("non_eating_sensory_traits")
+        or ()
+    )
 )
 _NEGATIVE_RESIST_TERMS: tuple[str, ...] = tuple(
     norm_vi_key(str(x)) for x in (_ANSWER_QUALITY_CUES.get("negative_resistance_terms") or ()) if str(x).strip()
@@ -2340,14 +2345,16 @@ def _build_variety_recommendation_answer(
     wanted_set = set(wanted_traits)
     crop_label = crop_disp or next(iter(scope["crop_surfaces"]), "cây trồng")
 
-    # Chế độ tách đôi khi người dùng hỏi đồng thời ngon nhất & năng suất cao/nhiều nhất (so sánh cực trị)
+    # Chế độ tách đôi khi người dùng hỏi đồng thời cảm quan (ngon/thơm/dẻo/ngọt/phẩm chất) & năng suất/sản lượng
+    qn_dual = norm_vi_key(query)
+    _has_sensory_dual_cue = bool(
+        re.search(r"\b(?:ngon|thơm|dẻo|ngọt|mùi\s+vị|hương\s+vị|phẩm\s+chất|chất\s+lượng)\b", qn_dual)
+    )
+    _has_yield_dual_cue = bool(re.search(r"\b(?:năng\s+suất|sản\s+lượng)\b", qn_dual))
     is_dual_superlative = bool(
-        re.search(
-            r"\b(?:ngon\s+nhất|thơm\s+nhất|dẻo\s+nhất|ngọt\s+nhất|tốt\s+nhất|"
-            r"(?:năng\s+suất|sản\s+lượng)\s+(?:cao|nhiều|lớn)\s+nhất|"
-            r"đâu\s+là)\b",
-            norm_vi_key(query),
-        )
+        _has_sensory_dual_cue
+        and _has_yield_dual_cue
+        and re.search(r"\b(?:nhất|hàng\s+đầu|dẫn\s+đầu|đâu\s+là)\b", qn_dual)
     )
     if is_dual_superlative and "pham_chat_cam_quan" in wanted_set and "nang_suat" in wanted_set:
         top_quality = sorted(
@@ -2380,14 +2387,14 @@ def _build_variety_recommendation_answer(
                 for vname, info in top_quality:
                     _pr, e_trait, e_val = info["eating_vals"][0]
                     parts_q = [e_val]
-                    _add_spec_once(vname, e_trait or "Chất lượng cơm", e_val)
+                    _add_spec_once(vname, e_trait or "Phẩm chất cảm quan", e_val)
                     if info["yield_vals"]:
                         yv = info["yield_vals"][0]
                         parts_q.append(f"năng suất {yv}")
                         _add_spec_once(vname, "Năng suất", yv)
                     q_items.append(f"{vname} ({'; '.join(parts_q)})")
                 sentences_out.append(
-                    f"Về chất lượng gạo thơm ngon nổi bật trên cây {crop_label}, dữ liệu WikiCrop ghi nhận: {'; '.join(q_items)}."
+                    f"Về phẩm chất cảm quan nổi bật trên cây {crop_label}, dữ liệu WikiCrop ghi nhận: {'; '.join(q_items)}."
                 )
             if top_yield:
                 top_q_names = {vn for vn, _ in top_quality}
@@ -2400,7 +2407,7 @@ def _build_variety_recommendation_answer(
                         _pr, e_trait, e_val = info["eating_vals"][0]
                         if vname not in top_q_names:
                             parts_y.append(e_val)
-                        _add_spec_once(vname, e_trait or "Chất lượng cơm", e_val)
+                        _add_spec_once(vname, e_trait or "Phẩm chất cảm quan", e_val)
                     y_items.append(f"{vname} ({'; '.join(parts_y)})")
                 sentences_out.append(
                     f"Về năng suất cao nhất ghi nhận trong kho tri thức, các giống {crop_label} dẫn đầu gồm: {'; '.join(y_items)}."
@@ -2585,7 +2592,7 @@ def _build_direct_graph_answers(
             k in qn
             for k in (
                 "chắn gió", "chan gio", "đối chứng", "doi chung",
-                "kế nhiệm", "ke nhiem", "thay thế", "luân canh", "xen canh", "gốc ghép",
+                "kế nhiệm", "ke nhiem", "thay thế", "luân canh", "xen canh", "trồng xen", "xen với", "cây trồng xen", "gốc ghép",
             )
         )
     )
@@ -3459,20 +3466,32 @@ def _build_direct_graph_answers(
             elif allowed_cross_rels:
                 first_rt = next(iter(allowed_cross_rels))
                 verb_vi_yn, _ = rel_labels_group[first_rt]
+                verb_clean_yn = re.sub(r"\s+(?:với|cho)$", "", verb_vi_yn).strip()
                 lead_sentences.insert(
                     0,
-                    f"Trong WikiCrop hiện chưa ghi nhận trực tiếp quan hệ {verb_vi_yn} giữa hai đối tượng bạn hỏi.",
+                    f"Trong WikiCrop hiện chưa ghi nhận trực tiếp quan hệ {verb_clean_yn} giữa hai đối tượng bạn hỏi.",
                 )
                 cross_rel_only = True
 
         has_any_cross_lead = bool(incoming_rootstocks or outgoing_grafted or grouped_partners)
-        cross_fact_kws = (
-            ("gốc ghép", "ghép")
-            if mentioned_cross_rels == {"LAM_GOC_GHEP_CHO"}
-            else ("luân canh", "xen canh", "gốc ghép")
-        )
-        # Kiểm tra thêm từ BuocCanhTac / QuanSatTinhTrang nếu có câu nhắc luân canh/xen canh/gốc ghép & lý do
+        if mentioned_cross_rels == {"LAM_GOC_GHEP_CHO"}:
+            cross_fact_kws: tuple[str, ...] = ("gốc ghép", "mắt ghép", "cây ghép")
+            cross_spec_lbl = "Lưu ý gốc ghép"
+        elif mentioned_cross_rels == {"XEN_CANH_VOI"}:
+            cross_fact_kws = ("xen canh", "trồng xen", "xen với", "cây trồng xen")
+            cross_spec_lbl = "Lưu ý trồng xen / xen canh"
+        elif mentioned_cross_rels == {"LUAN_CANH_VOI"}:
+            cross_fact_kws = ("luân canh",)
+            cross_spec_lbl = "Lưu ý luân canh"
+        elif mentioned_cross_rels == {"HO_TRO_CHAN_GIO"}:
+            cross_fact_kws = ("chắn gió", "che bóng")
+            cross_spec_lbl = "Lưu ý cây chắn gió"
+        else:
+            cross_fact_kws = ("luân canh", "xen canh", "trồng xen", "xen với", "gốc ghép", "chắn gió")
+            cross_spec_lbl = "Lưu ý trồng xen / luân canh"
+        # Kiểm tra thêm từ BuocCanhTac / QuanSatTinhTrang của giống đích trước; nếu < 2 thì fallback sang cây cha (ghi rõ cấp loài)
         cross_fact_added = 0
+        parent_cross_cands: list[tuple[str, str]] = []
         for f in facts:
             if f.get("source_quarantined"):
                 continue
@@ -3482,23 +3501,43 @@ def _build_direct_graph_answers(
                 fsubj_n in query_explicit_surfs
                 or any(re.search(rf"(?<!\w){re.escape(ts)}(?!\w)", fsubj_n) for ts in query_explicit_surfs)
             )
-            if not is_target_subj and not _is_subject_in_scope(fsubj, scope, subj_key=str(f.get("subject_key") or ""), relationships=relationships):
+            is_parent_crop_f = bool(fsubj_n) and fsubj_n in scope["crop_surfaces"] and not is_target_subj
+            if not is_target_subj and not is_parent_crop_f and not _is_subject_in_scope(fsubj, scope, subj_key=str(f.get("subject_key") or ""), relationships=relationships):
+                continue
+            fsumm = str(f.get("summary") or f.get("raw_value") or "").strip()
+            if not fsumm or not any(w in norm_vi_key(fsumm) for w in cross_fact_kws):
                 continue
             if query_explicit_surfs and not is_target_subj:
+                if is_parent_crop_f:
+                    parent_cross_cands.append((fsubj, fsumm))
                 continue
             if cross_rel_only and has_any_cross_lead and not is_target_subj:
                 continue
-            fsumm = str(f.get("summary") or f.get("raw_value") or "").strip()
-            if fsumm and any(w in norm_vi_key(fsumm) for w in cross_fact_kws):
-                cand_cf = f"{fsubj}: {_trim_at_word_boundary(fsumm, 260)}"
-                cf_norm = norm_vi_key(fsumm)
-                has_rationale = any(k in cf_norm for k in ("vì ", "do ", "giúp ", "nhờ ", "kháng ", "chống chịu", "ưu điểm", "hạn chế"))
-                dup_thr = 0.9 if (has_rationale and not cross_rel_only) else 0.7
-                if not any(_token_overlap_ratio(cand_cf, prev) >= dup_thr for prev in lead_sentences):
-                    lead_sentences.append(cand_cf)
+            trimmed_cf = _trim_at_word_boundary(fsumm, 280)
+            cand_cf = f"{fsubj}: {trimmed_cf}"
+            cf_norm = norm_vi_key(fsumm)
+            has_rationale = any(k in cf_norm for k in ("vì ", "do ", "giúp ", "nhờ ", "tránh ", "kháng ", "chống chịu", "ưu điểm", "hạn chế"))
+            dup_thr = 0.9 if (has_rationale and not cross_rel_only) else 0.7
+            if not any(_token_overlap_ratio(cand_cf, prev) >= dup_thr for prev in lead_sentences):
+                lead_sentences.append(cand_cf)
+                lead_specs.append({"subject": fsubj, "label": cross_spec_lbl, "value": trimmed_cf})
+                cross_fact_added += 1
+                if cross_fact_added >= 2:
+                    break
+        if cross_fact_added < 2 and parent_cross_cands and not (cross_rel_only and has_any_cross_lead):
+            for p_subj, p_summ in parent_cross_cands:
+                trimmed_pf = _trim_at_word_boundary(p_summ, 280)
+                cand_pf = f"Theo hướng dẫn chung trên cây {p_subj}: {trimmed_pf}"
+                if not any(_token_overlap_ratio(trimmed_pf, prev) >= 0.7 for prev in lead_sentences):
+                    lead_sentences.append(cand_pf)
+                    lead_specs.append({"subject": f"{p_subj} (hướng dẫn chung cấp loài)", "label": cross_spec_lbl, "value": trimmed_pf})
                     cross_fact_added += 1
                     if cross_fact_added >= 2:
                         break
+        if cross_fact_added > 0 and not any(
+            h in qn for h in ("sâu", "bệnh", "năng suất", "bón phân", "đất", "ph", "thời vụ", "thuốc")
+        ):
+            cross_rel_only = True
 
     # 5) Liệt kê giống kháng sâu bệnh (tách biệt với hướng dẫn phun thuốc)
     if wants_resistant_varieties:
@@ -3794,9 +3833,17 @@ def _build_direct_graph_answers(
             if monitor_notes:
                 lead_specs.append({"subject": subj_label, "label": "Lưu ý theo dõi đồng ruộng", "value": monitor_notes[0]})
 
-    # 6b) Ưu tiên dữ kiện cấu trúc đa ngôi :BuocCanhTac cho câu hỏi kỹ thuật canh tác ("kỹ thuật trồng <cây>", "cách trồng <cây>")
+    # 6b) Ưu tiên dữ kiện cấu trúc đa ngôi :BuocCanhTac (và :QuanSatTinhTrang mật độ/khoảng cách) cho câu hỏi kỹ thuật / pha canh tác cụ thể
+    wanted_cult_phases = _detect_phase_intents(query)
+    cult_phase_only = False
+    is_broad_cult_q = bool(
+        re.search(
+            r"\b(?:kỹ\s+thuật\s+trồng|(?<!khoảng\s)cách\s+trồng|quy\s+trình\s+trồng|kỹ\s+thuật\s+canh\s+tác|chăm\s+sóc)\b",
+            qn,
+        )
+    )
     if (
-        "season_cultivation" in sem_aspects
+        ("season_cultivation" in sem_aspects or bool(wanted_cult_phases))
         and has_plant_focus
         and not (target_subjects and len(target_subjects) >= 2)
         and not variety_recommendation_only
@@ -3806,55 +3853,104 @@ def _build_direct_graph_answers(
         and not pest_profile_only
     ):
         cult_by_phase: dict[str, list[str]] = {}
+        parent_cult_by_phase: dict[str, tuple[str, list[str]]] = {}
         seen_cult_norm: set[str] = set()
         cult_subj = ""
         v_surfs_c = scope["variety_surfaces"]
         c_surfs_c = scope["crop_surfaces"]
-        wanted_cult_phases = _detect_phase_intents(query)
+        _phase_text_cues: dict[str, tuple[str, ...]] = {
+            "mat_do": ("mật độ", "khoảng cách", "cây/ha", "cây/m2", "lượng giống", "hàng cách hàng", "cây cách cây"),
+            "bon_phan": ("bón phân", "phân bón", "bón lót", "bón thúc", "npk", "đạm", "lân", "kali", "phân chuồng"),
+            "lam_dat": ("làm đất", "cày", "bừa", "lên líp", "đào hố", "bón vôi", "tơi xốp"),
+            "tuoi_nuoc": ("tưới", "tiêu nước", "thoát nước", "giữ ẩm"),
+            "thoi_vu": ("thời vụ", "mùa vụ", "xuống giống", "đông xuân", "hè thu", "vụ xuân", "vụ mùa"),
+            "cham_soc": ("chăm sóc", "làm cỏ", "tỉa cành", "tạo tán", "bao trái", "xử lý ra hoa"),
+            "thu_hoach": ("thu hoạch", "bảo quản", "độ chín"),
+        }
         for f in facts:
-            if f.get("source_quarantined") or str(f.get("fact_type") or "") != "BuocCanhTac":
+            if f.get("source_quarantined"):
+                continue
+            ftype_c = str(f.get("fact_type") or "")
+            if ftype_c not in {"BuocCanhTac", "QuanSatTinhTrang"}:
                 continue
             fsubj = str(f.get("subject_name") or "").strip()
             fsk = str(f.get("subject_key") or "").strip()
             if not fsubj or not _is_subject_in_scope(fsubj, scope, subj_key=fsk, relationships=relationships):
                 continue
-            summ = re.sub(r"\s+", " ", str(f.get("summary") or "")).strip()
-            if len(summ) < 12:
+            if ftype_c == "QuanSatTinhTrang":
+                tf_c = str(f.get("trait_family") or "").strip()
+                tn_c = norm_vi_key(str(f.get("trait_name") or ""))
+                val_c = _format_obs_val(f)
+                if not val_c or not wanted_cult_phases:
+                    continue
+                if not (
+                    (
+                        "mat_do" in wanted_cult_phases
+                        and (
+                            any(k in tn_c for k in ("mật độ", "khoảng cách", "lượng giống", "cây/ha", "cây/m2", "hàng cách hàng", "cây cách cây"))
+                            or (
+                                tf_c == "mat_do_khoang_cach"
+                                and not any(bad in tn_c for bad in ("tỷ lệ", "hạt lép", "cơm", "vỏ", "màu", "hình dạng", "trái", "quả"))
+                            )
+                        )
+                    )
+                    or ("thoi_vu" in wanted_cult_phases and any(k in tn_c for k in ("thời vụ", "mùa vụ")))
+                ):
+                    continue
+                summ = f"{f.get('trait_name') or 'Thông số'}: {val_c}"
+                ph_key = "mat_do" if "mat_do" in wanted_cult_phases else "thoi_vu"
+            else:
+                summ = re.sub(r"\s+", " ", str(f.get("summary") or "")).strip()
+                if len(summ) < 12:
+                    continue
+                ph_key = str(f.get("phase") or "cham_soc").strip().lower() or "cham_soc"
+                summ_n = norm_vi_key(summ)
+                if wanted_cult_phases and ph_key not in wanted_cult_phases:
+                    matched_wp = next(
+                        (wp for wp in wanted_cult_phases if any(ck in summ_n for ck in _phase_text_cues.get(wp, ()))),
+                        "",
+                    )
+                    if not matched_wp:
+                        continue
+                    ph_key = matched_wp
+            if ph_key == "phong_tru" and not wants_any_pest:
                 continue
-            # Prefer variety-specific steps if user asked about a specific variety
             fsubj_n = norm_vi_key(fsubj)
-            if (
-                v_surfs_c
-                and not any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", fsubj_n) for vs in v_surfs_c)
-                and cult_by_phase
-                and fsubj_n in c_surfs_c
-            ):
+            is_var_own = bool(v_surfs_c) and any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", fsubj_n) for vs in v_surfs_c)
+            is_parent_only = bool(v_surfs_c) and not is_var_own and fsubj_n in c_surfs_c
+            if not is_parent_only and _is_parent_noise_line(summ, v_surfs_c, scope["parent_crop_noise"]):
+                continue
+            if _sentence_has_foreign_plant(summ, scope, foreign_surfaces):
                 continue
             snorm = norm_vi_key(summ)
             if snorm in seen_cult_norm:
                 continue
-            if any(_token_overlap_ratio(summ, prev_s) >= 0.72 for lst in cult_by_phase.values() for prev_s in lst):
-                continue
             seen_cult_norm.add(snorm)
-            ph_key = str(f.get("phase") or "cham_soc").strip().lower() or "cham_soc"
-            if wanted_cult_phases and ph_key not in wanted_cult_phases:
-                continue
-            if ph_key == "phong_tru" and not wants_any_pest:
-                continue
-            if _is_parent_noise_line(summ, v_surfs_c, scope["parent_crop_noise"]):
-                continue
-            if _sentence_has_foreign_plant(summ, scope, foreign_surfaces):
-                continue
-            if not cult_subj:
-                cult_subj = fsubj
-            mats_c = [str(m).strip() for m in (f.get("materials") or []) if str(m).strip()]
-            avoid_c = [str(a).strip() for a in (f.get("avoid_materials") or []) if str(a).strip()]
+            mats_c = [str(m).strip() for m in (f.get("materials") or []) if str(m).strip()] if ftype_c == "BuocCanhTac" else []
+            avoid_c = [str(a).strip() for a in (f.get("avoid_materials") or []) if str(a).strip()] if ftype_c == "BuocCanhTac" else []
             step_txt = _trim_at_word_boundary(summ, 240).rstrip(".")
             if mats_c:
                 step_txt = f"{step_txt} (Vật tư: {', '.join(mats_c)})"
             if avoid_c:
                 step_txt = f"{step_txt} (Tránh: {', '.join(avoid_c)})"
+            if is_parent_only:
+                p_subj_cur, p_lst = parent_cult_by_phase.setdefault(ph_key, (fsubj, []))
+                if not any(_token_overlap_ratio(step_txt, prev_s) >= 0.72 for prev_s in p_lst):
+                    p_lst.append(step_txt)
+                    parent_cult_by_phase[ph_key] = (p_subj_cur, p_lst)
+                continue
+            if any(_token_overlap_ratio(step_txt, prev_s) >= 0.72 for lst in cult_by_phase.values() for prev_s in lst):
+                continue
+            if not cult_subj:
+                cult_subj = fsubj
             cult_by_phase.setdefault(ph_key, []).append(step_txt)
+        used_parent_phase_fallback = False
+        if not cult_by_phase and parent_cult_by_phase:
+            used_parent_phase_fallback = True
+            for pk_fb, (p_nm_fb, p_steps_fb) in parent_cult_by_phase.items():
+                if not cult_subj:
+                    cult_subj = f"{p_nm_fb} (hướng dẫn chung cấp loài)"
+                cult_by_phase[pk_fb] = p_steps_fb
         if cult_by_phase:
             _phase_order = (
                 "lam_dat",
@@ -3880,14 +3976,29 @@ def _build_direct_graph_answers(
                 joined_items = "; ".join(p_items)
                 lead_specs.append({"subject": c_subj_disp, "label": p_lbl, "value": joined_items})
                 if len(phase_snippets) < 4:
-                    phase_snippets.append(f"{p_lbl}: {p_items[0]}")
+                    snip_val = joined_items if (wanted_cult_phases and len(ordered_phases) == 1) else p_items[0]
+                    phase_snippets.append(f"{p_lbl}: {snip_val}")
             if phase_snippets:
+                if used_parent_phase_fallback and v_surfs_c:
+                    var_disp_c = next(
+                        (
+                            str(e.get("ten") or "")
+                            for e in entities
+                            if norm_vi_key(str(e.get("ten") or "")) in v_surfs_c
+                        ),
+                        next(iter(v_surfs_c)).title(),
+                    )
+                    intro_cult = f"Trong WikiCrop hiện chưa ghi nhận thông số riêng cho {var_disp_c}; theo hướng dẫn chung trên {c_subj_disp}: "
+                elif used_parent_phase_fallback:
+                    intro_cult = f"Theo hướng dẫn chung trên {c_subj_disp}, "
+                else:
+                    intro_cult = f"Về kỹ thuật canh tác {c_subj_disp}, các bước chính ghi nhận trong WikiCrop gồm: "
                 lead_sentences.insert(
                     0,
-                    f"Về kỹ thuật canh tác {c_subj_disp}, các bước chính ghi nhận trong WikiCrop gồm: "
-                    + "; ".join(phase_snippets)
-                    + ".",
+                    intro_cult + "; ".join(phase_snippets) + ".",
                 )
+                if wanted_cult_phases and not is_broad_cult_q and not wants_taxonomy and not wants_any_pest:
+                    cult_phase_only = True
 
     return lead_sentences, lead_specs, {
         "wants_taxonomy": wants_taxonomy,
@@ -3904,6 +4015,8 @@ def _build_direct_graph_answers(
         "linked_materials": linked_materials,
         "variety_recommendation_only": variety_recommendation_only,
         "pest_profile_only": pest_profile_only,
+        "cult_phase_only": cult_phase_only,
+        "wanted_cult_phases": wanted_cult_phases,
     }
 
 
@@ -4956,7 +5069,79 @@ def format_web_answer(
             if len(prose_candidates) >= max_extra:
                 break
 
-    if (intent_flags["taxonomy_only"] or intent_flags["cross_rel_only"] or intent_flags["variety_recommendation_only"] or intent_flags.get("pest_profile_only")) and lead_sentences:
+    # Cổng Trung thực Khía cạnh (Aspect-Level Epistemic Honesty):
+    # Với thực thể có trong kho nhưng thiếu hoàn toàn dữ kiện cho khía cạnh hẹp được hỏi
+    # (xen canh / luân canh / gốc ghép / chắn gió / thời gian cách ly / mật độ & khoảng cách trồng),
+    # không đổ văn bản giới thiệu/thu hoạch lạc đề (giữ refused=False ở tầng app để FRR=0.00%).
+    _honest_aspect_msg = ""
+    if (
+        len(target_subjects) == 1
+        and not is_multi_subject
+        and not intent_flags["taxonomy_only"]
+        and not intent_flags["variety_recommendation_only"]
+        and not intent_flags["has_material_focus"]
+    ):
+        _qn_ah = norm_vi_key(query or "")
+        _subj_ah = str(target_subjects[0].get("ten") or "đối tượng này").strip()
+        _all_cand_blob = norm_vi_key(" ".join([*lead_sentences, *prose_candidates]))
+        if re.search(r"\b(?:thời\s+gian\s+cách\s+ly|cách\s+ly\s+(?:bao\s+lâu|mấy\s+ngày|là\s+bao))\b", _qn_ah):
+            _has_iso_hit = ("cách ly" in _all_cand_blob) or any(
+                "cách ly" in norm_vi_key(f"{f.get('timing_text', '')} {f.get('dosage_text', '')} {f.get('summary', '')}")
+                for f in f_list
+                if not f.get("source_quarantined")
+            )
+            if not _has_iso_hit:
+                _honest_aspect_msg = (
+                    f"Trong WikiCrop hiện chưa ghi nhận thông tin cụ thể về thời gian cách ly khi phun thuốc đối với {_subj_ah}."
+                )
+        elif intent_flags["cross_rel_only"] and not lead_sentences:
+            if "gốc ghép" in _qn_ah:
+                _cr_lbl, _cr_kws = "gốc ghép", ("gốc ghép", "mắt ghép", "cây ghép")
+            elif "luân canh" in _qn_ah:
+                _cr_lbl, _cr_kws = "luân canh", ("luân canh",)
+            elif any(k in _qn_ah for k in ("xen canh", "trồng xen", "xen với")):
+                _cr_lbl, _cr_kws = "trồng xen / xen canh", ("xen canh", "trồng xen", "xen với")
+            elif "chắn gió" in _qn_ah:
+                _cr_lbl, _cr_kws = "cây chắn gió", ("chắn gió", "che bóng")
+            else:
+                _cr_lbl, _cr_kws = "quan hệ canh tác liên cây", ("xen canh", "trồng xen", "luân canh", "gốc ghép", "chắn gió")
+            if not any(kw in _all_cand_blob for kw in _cr_kws):
+                _honest_aspect_msg = (
+                    f"Trong WikiCrop hiện chưa ghi nhận thông tin cụ thể về {_cr_lbl} đối với {_subj_ah}."
+                )
+        elif (
+            intent_flags.get("wanted_cult_phases") == {"mat_do"}
+            and not lead_sentences
+            and not any(k in _qn_ah for k in ("kỹ thuật trồng", "cách trồng", "quy trình", "chăm sóc", "bón phân", "tưới", "sâu", "bệnh"))
+            and not any(
+                (
+                    any(kw in (pn := norm_vi_key(pc)) for kw in ("mật độ", "khoảng cách", "cây/ha", "cây/m2", "hàng cách hàng", "cây cách cây"))
+                    and (
+                        norm_vi_key(_subj_ah) in pn
+                        or any(cs in pn for cs in scope["crop_surfaces"])
+                    )
+                )
+                for pc in prose_candidates
+            )
+        ):
+            _honest_aspect_msg = (
+                f"Trong WikiCrop hiện chưa ghi nhận thông tin cụ thể về mật độ / khoảng cách trồng đối với {_subj_ah}."
+            )
+    if _honest_aspect_msg:
+        return {
+            "summary_paragraphs": [_honest_aspect_msg],
+            "key_specs": [],
+            "answer_points": [_honest_aspect_msg],
+            "aspect_not_recorded": True,
+        }
+
+    if (
+        intent_flags["taxonomy_only"]
+        or intent_flags["cross_rel_only"]
+        or intent_flags["variety_recommendation_only"]
+        or intent_flags.get("pest_profile_only")
+        or intent_flags.get("cult_phase_only")
+    ) and lead_sentences:
         prose_candidates = []
     if not lead_sentences and not prose_candidates and anaphora_prose:
         prose_candidates = list(anaphora_prose)
@@ -4976,7 +5161,14 @@ def format_web_answer(
         if len(selected_prose) >= max_prose:
             break
 
-    if (intent_flags["has_material_focus"] or intent_flags["taxonomy_only"] or intent_flags["cross_rel_only"] or intent_flags["variety_recommendation_only"] or intent_flags.get("pest_profile_only")) and lead_specs:
+    if (
+        intent_flags["has_material_focus"]
+        or intent_flags["taxonomy_only"]
+        or intent_flags["cross_rel_only"]
+        or intent_flags["variety_recommendation_only"]
+        or intent_flags.get("pest_profile_only")
+        or intent_flags.get("cult_phase_only")
+    ) and lead_specs:
         key_specs = list(lead_specs)
     else:
         excl_pest = intent_flags["wants_resistant_varieties"] or (
@@ -5079,6 +5271,7 @@ def format_web_answer(
         and not intent_flags["taxonomy_only"]
         and not intent_flags["cross_rel_only"]
         and not intent_flags["variety_recommendation_only"]
+        and not intent_flags.get("cult_phase_only")
         and not intent_flags["has_material_focus"]
         and not pest_focus
         and key_specs

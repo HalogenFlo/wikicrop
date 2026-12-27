@@ -1060,6 +1060,24 @@ def _distinct_matched_crop_subjects(query: str, top_entities: list[dict[str, Any
     return kept
 
 
+_SUPERCLASS_LABELS = frozenset({"ThucTheCayTrong", "KhaiNiemMien"})
+
+
+def _concrete_entity_label(e: dict[str, Any]) -> str:
+    """Return the most specific non-superclass Neo4j/index label for an entity dict."""
+    sub = str(e.get("sub_label") or "").strip()
+    if sub and sub not in _SUPERCLASS_LABELS:
+        return sub
+    lbl = str(e.get("label") or "").strip()
+    if lbl and lbl not in _SUPERCLASS_LABELS:
+        return lbl
+    for cand in (e.get("nhan") or e.get("labels") or ()):
+        cs = str(cand or "").strip()
+        if cs and cs not in _SUPERCLASS_LABELS:
+            return cs
+    return lbl or sub or str((e.get("nhan") or e.get("labels") or [""])[0] or "")
+
+
 def score_and_filter_facts(
     query: str,
     facts: list[dict[str, Any]],
@@ -1129,7 +1147,7 @@ def score_and_filter_facts(
         safe_facts = focused_facts
 
     has_plant_subj_ent = any(
-        (e.get("label") or (e.get("nhan") or [""])[0]) in {"CayTrong", "GiongCay", "PhanNhomGiong"}
+        _concrete_entity_label(e) in {"CayTrong", "GiongCay", "PhanNhomGiong"}
         and e.get("exact_match")
         for e in top_entities
     )
@@ -1142,7 +1160,7 @@ def score_and_filter_facts(
         str(e.get("entity_key") or "")
         for e in top_entities
         if e.get("exact_match")
-        and (e.get("label") or (e.get("nhan") or [""])[0]) in allowed_exact_subj_labels
+        and _concrete_entity_label(e) in allowed_exact_subj_labels
         and e.get("entity_key")
     }
     has_exact_variety = any(k.startswith(("variety:", "giongcay:")) for k in exact_subj_keys)
@@ -1303,7 +1321,23 @@ def score_and_filter_facts(
             ):
                 type_boost += 0.8 if not has_exact_variety else -1.5
             elif has_exact_variety and subj_key:
-                type_boost -= 1.8
+                _is_parent_bct_aspect = (
+                    ftype == "BuocCanhTac"
+                    and subj_key.startswith(("crop:", "caytrong:"))
+                    and (
+                        has_cultivation_intent
+                        or bool(wanted_phases)
+                        or bool(q_tok_set & {"xen", "luân", "ghép", "chắn"})
+                    )
+                    and (
+                        bool(wanted_phases and _phases_compatible(str(fact.get("phase") or "").strip().lower(), wanted_phases))
+                        or bool(q_tok_set & set(_content_tokens(str(fact.get("summary") or ""))) - {"cây", "giống", "trồng"})
+                    )
+                )
+                if _is_parent_bct_aspect:
+                    type_boost += 0.6
+                else:
+                    type_boost -= 1.8
         elif focus_keys:
             if subj_key in focus_keys:
                 type_boost += 2.4
@@ -1441,7 +1475,7 @@ def score_and_sort_relationships(
     parent_map = parent_crops_by_variety or {}
 
     has_plant_subj_ent = any(
-        (e.get("label") or (e.get("nhan") or [""])[0]) in {"CayTrong", "GiongCay", "PhanNhomGiong"}
+        _concrete_entity_label(e) in {"CayTrong", "GiongCay", "PhanNhomGiong"}
         and e.get("exact_match")
         for e in top_entities
     )
@@ -1454,7 +1488,7 @@ def score_and_sort_relationships(
         str(e.get("entity_key") or "")
         for e in top_entities
         if e.get("exact_match")
-        and (e.get("label") or (e.get("nhan") or [""])[0]) in allowed_exact_subj_labels
+        and _concrete_entity_label(e) in allowed_exact_subj_labels
         and e.get("entity_key")
     }
     anchor_all_keys: set[str] = set()
@@ -1463,7 +1497,7 @@ def score_and_sort_relationships(
         ek = str(e.get("entity_key") or "")
         if not ek or ek in _MEGA_PLANTAE_KEYS:
             continue
-        elabel = str(e.get("label") or (e.get("nhan") or [""])[0])
+        elabel = _concrete_entity_label(e)
         if elabel in generic_labels:
             continue
         if bool(e.get("exact_match")) or float(e.get("match_score", 0.0) or 0.0) >= 0.75:

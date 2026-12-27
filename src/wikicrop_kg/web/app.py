@@ -22,12 +22,16 @@ from wikicrop_kg.config import settings
 from wikicrop_kg.core.contracts_v7 import ResponseStatus
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.graph.global_analytics import (
+    _METRIC_COLLISION_WORDS,
+    _detect_quant_extrema_query,
     classify_global_analytical_intent,
     classify_saubenh_kind,
 )
 from wikicrop_kg.graph.graphrag_index import (
     _CASE_SENSITIVE_ABBREV_RE,
     GENERIC_SINGLE_WORD_ALIAS_NOISE,
+    _concrete_entity_label,
+    _detect_phase_intents,
     fold_code_tokens_d_stroke,
     mask_vi_compound_homonyms,
     parse_numeric_constraints,
@@ -743,7 +747,7 @@ def _get_pest_host_plants(
                     MATCH (p:ThucTheCayTrong)-[r:BI_HAI_BOI|NHIEM|KHANG|CHONG_CHIU]->(sb:SauBenh)
                     WHERE sb.concept_key IN $keys
                     RETURN coalesce(p.crop_key, p.variety_key, p.key) AS plant_key,
-                           labels(p)[0] AS plant_label,
+                           coalesce([l IN labels(p) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(p)[0]) AS plant_label,
                            p.ten AS plant_name,
                            type(r) AS rel_type,
                            sb.concept_key AS pest_key,
@@ -1447,7 +1451,23 @@ def _resolve_query_focus_entities(
             or _has_aux_intent_app(query, "material_usage_ask", embed_fn=embed_fn)
         )
     is_comparison_q = "comparison" in q_intents
-    is_relational_cross_q = "cross_crop_rel" in q_intents
+    is_relational_cross_q = ("cross_crop_rel" in q_intents) or any(
+        k in qn
+        for k in (
+            "xen canh",
+            "trồng xen",
+            "xen với",
+            "cây trồng xen",
+            "luân canh",
+            "gốc ghép",
+            "chắn gió",
+            "chan gio",
+            "đối chứng",
+            "doi chung",
+            "kế nhiệm",
+            "ke nhiem",
+        )
+    )
     is_variety_list_q = "variety_list" in q_intents
     if len(exact_vars) == 1 and not exact_crops:
         # Single specific variety focus (e.g. "Giống lúa ST25 có năng suất...?") is not a broad comparison/list
@@ -2196,6 +2216,7 @@ def create_app(
             if req.mode == "auto"
             else None
         )
+        _ga_ext_hit_pre = _detect_quant_extrema_query(norm_vi_key(effective_query))
         _ga_author_rank_ok = bool(
             ga_pre is not None
             and ga_pre.kind == "author_origin_ranking"
@@ -2204,16 +2225,30 @@ def create_app(
                 for e in non_group_entities
             )
         )
-        _ga_crop_extrema_ok = bool(
+        _ga_crop_scoped_ok = bool(
             ga_pre is not None
-            and ga_pre.kind == "quantitative_extrema"
+            and ga_pre.kind in {"quantitative_extrema", "pest_disease_ranking"}
             and bool(ga_pre.target_crop_key)
         )
+        _blocking_non_group = [
+            e for e in non_group_entities
+            if not (
+                _ga_ext_hit_pre is not None
+                and str(e.get("label") or "") in {"HoatChatDuongChat", "BoPhanCay", "TinhTrang"}
+                and norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or "")) in _METRIC_COLLISION_WORDS
+            )
+            and not (
+                _ga_ext_hit_pre is not None
+                and _ga_ext_hit_pre[0] == "thoi_gian_sinh_truong"
+                and str(e.get("label") or "") == "PhanNhomGiong"
+                and any(k in norm_vi_key(str(e.get("ten") or "")) for k in ("dài ngày", "ngắn ngày", "trung ngày"))
+            )
+        ]
         _ga_promote = bool(
             ga_pre is not None
             and ga_pre.kind != "thematic_community"
-            and (not ga_pre.target_entity_hint or _ga_crop_extrema_ok)
-            and (not non_group_entities or _ga_author_rank_ok or _ga_crop_extrema_ok)
+            and (not ga_pre.target_entity_hint or _ga_crop_scoped_ok)
+            and (not _blocking_non_group or _ga_author_rank_ok or _ga_crop_scoped_ok)
         )
         if _ga_promote:
             planned_mode = "global"
@@ -2882,7 +2917,7 @@ def create_app(
         entities_raw = [
             {
                 "entity_key": e.get("entity_key"),
-                "label": e.get("label") or ((e.get("nhan") or [""])[0]),
+                "label": _concrete_entity_label(e),
                 "ten": e.get("ten") or e.get("ten_chinh") or "",
                 "cach_goi": e.get("cach_goi") or [],
                 "coverage_status": e.get("coverage_status") or "",
@@ -2905,7 +2940,7 @@ def create_app(
             ek = str(e.get("entity_key") or "").strip()
             if ek and ek in seen_ekeys:
                 continue
-            lbl_e = str(e.get("label") or ((e.get("nhan") or [""])[0]))
+            lbl_e = _concrete_entity_label(e)
             ten_e = str(e.get("ten") or e.get("ten_chinh") or "")
             aliases_e = list(e.get("cach_goi") or [])
             if lbl_e in noisy_chip_labels:
@@ -3053,6 +3088,16 @@ def create_app(
                 rt for rt in semantic_rel_allow
                 if rt not in {"BAO_GOM", "CHUA_HOAT_CHAT", "CUNG_CAP_DUONG_CHAT"}
             }
+        # In pure planting-density / spacing queries, don't leak pesticides, diseases, or vitamins
+        if (
+            ga_ctx is None
+            and _detect_phase_intents(effective_query or req.query) == {"mat_do"}
+            and not focus_pest_keys
+            and not (focus_mat_keys - {"sanphamvattu:dat"})
+            and "pesticide_treatment" not in q_intents_ui
+            and "pest_damage" not in q_intents_ui
+        ):
+            semantic_rel_allow = {"CO_GIAI_DOAN", "THICH_HOP_VOI", "THICH_NGHI_TAI", "BAO_GOM"}
 
         def _prune_hub_noise_edges(edge_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if not edge_list or not semantic_rel_allow:
@@ -3119,14 +3164,32 @@ def create_app(
                     )
                 )
                 pruned = pruned[:50]
-            # Fail closed when intent-scoped pruning removes hub noise; only keep direct non-pest/non-mat
-            # 1-hop edges of a single focused variety/entity on small subgraphs (<=25 edges) when query asks general profile.
+            # Fail closed when intent-scoped pruning removes hub noise; only keep direct 1-hop edges
+            # of a single focused entity on genuinely OPEN general-profile queries (never dump medical/vitamin
+            # hub edges when an aspect-specific query like intercropping/rootstock/density has 0 matching edges).
+            _is_narrow_aspect_q = (
+                is_relational_cross_q
+                or bool(
+                    q_aspects_ui
+                    & {
+                        "cropping_system",
+                        "taxonomy",
+                        "origin_author",
+                        "pest_treatment",
+                        "pest_resistance",
+                        "season_cultivation",
+                    }
+                )
+                or bool(_detect_phase_intents(effective_query or req.query))
+                or ("cách ly" in qn)
+            )
             if (
                 not pruned
                 and primary_entity_key
                 and not focus_pest_keys
                 and not focus_mat_keys
                 and not is_comparison_q
+                and not _is_narrow_aspect_q
                 and len(edge_list) <= 25
             ):
                 return [
@@ -3209,9 +3272,23 @@ def create_app(
                 "HO_TRO_CHAN_GIO",
                 "KE_NHIEM",
                 "THAY_THE_CHO",
-                "DOI_CHUNG_VOI",
-                "THUOC_PHAN_LOAI",
             }
+            _specific_cross_rels: set[str] = set()
+            if any(k in qn for k in ("xen canh", "trồng xen", "xen với", "cây trồng xen")):
+                _specific_cross_rels.add("XEN_CANH_VOI")
+            if "luân canh" in qn:
+                _specific_cross_rels.add("LUAN_CANH_VOI")
+            if "gốc ghép" in qn:
+                _specific_cross_rels.add("LAM_GOC_GHEP_CHO")
+            if "chắn gió" in qn or "chan gio" in qn:
+                _specific_cross_rels.add("HO_TRO_CHAN_GIO")
+            if "đối chứng" in qn or "doi chung" in qn:
+                _specific_cross_rels.add("DOI_CHUNG_VOI")
+            if "kế nhiệm" in qn or "ke nhiem" in qn:
+                _specific_cross_rels.add("KE_NHIEM")
+            if "thay thế" in qn:
+                _specific_cross_rels.add("THAY_THE_CHO")
+            _active_cross_rels = _specific_cross_rels or _CROSS_CROP_REL_SET
             parent_crop_keys_ui: set[str] = set()
             if focus_var_keys:
                 child_frontier = set(focus_var_keys)
@@ -3254,9 +3331,8 @@ def create_app(
                     connected_to_focus.add(sk_r)
                     connected_to_focus.add(dk_r)
             if is_relational_cross_q:
-                cross_direct = [r for r in filtered_rels if str(r.get("rel_type") or "") in _CROSS_CROP_REL_SET]
-                if cross_direct:
-                    filtered_rels = cross_direct
+                cross_direct = [r for r in filtered_rels if str(r.get("rel_type") or "") in _active_cross_rels]
+                filtered_rels = cross_direct
             filtered_rels.sort(
                 key=lambda r: (
                     0 if (str(r.get("src_key") or "") == primary_entity_key or str(r.get("dst_key") or "") == primary_entity_key) else (
@@ -4275,11 +4351,56 @@ def create_app(
             "DUNG_DE",
             "CUNG_CAP_DUONG_CHAT",
         ]
-        if ga_ctx is None and not _has_any_inv_result and not is_crop_variety_catalog_q and hasattr(exp, "get_direct_typed_edges"):
+        if (
+            ga_ctx is None
+            and not _has_any_inv_result
+            and not is_crop_variety_catalog_q
+            and hasattr(exp, "get_direct_typed_edges")
+        ):
+            _rare_allow: set[str] | None = None
+            if is_relational_cross_q:
+                _rare_allow = set()
+                if any(k in qn for k in ("xen canh", "trồng xen", "xen với", "cây trồng xen")):
+                    _rare_allow.add("XEN_CANH_VOI")
+                if "luân canh" in qn:
+                    _rare_allow.add("LUAN_CANH_VOI")
+                if "gốc ghép" in qn:
+                    _rare_allow.add("LAM_GOC_GHEP_CHO")
+                if "chắn gió" in qn or "chan gio" in qn:
+                    _rare_allow.add("HO_TRO_CHAN_GIO")
+                if "đối chứng" in qn or "doi chung" in qn:
+                    _rare_allow.add("DOI_CHUNG_VOI")
+                if "kế nhiệm" in qn or "ke nhiem" in qn:
+                    _rare_allow.add("KE_NHIEM")
+                if "thay thế" in qn:
+                    _rare_allow.add("THAY_THE_CHO")
+            elif semantic_rel_allow is not None:
+                _rare_allow = set(semantic_rel_allow)
+            elif (
+                bool(
+                    q_aspects_ui
+                    & {
+                        "cropping_system",
+                        "taxonomy",
+                        "origin_author",
+                        "pest_treatment",
+                        "pest_resistance",
+                        "season_cultivation",
+                    }
+                )
+                or bool(_detect_phase_intents(effective_query or req.query))
+                or ("cách ly" in qn)
+            ):
+                _rare_allow = set()
+            _rare_types_req = (
+                [rt for rt in _RARE_TYPED_RELS if rt in _rare_allow]
+                if _rare_allow is not None
+                else _RARE_TYPED_RELS
+            )
             _ensure_keys = list(dict.fromkeys([*focus_pest_keys, *focus_var_keys, *crop_only_keys]))[:4]
-            if _ensure_keys:
+            if _ensure_keys and _rare_types_req:
                 _extra_edges = _call_with_neo4j_retry(
-                    lambda: exp.get_direct_typed_edges(_ensure_keys, _RARE_TYPED_RELS, limit=40)
+                    lambda: exp.get_direct_typed_edges(_ensure_keys, _rare_types_req, limit=40)
                 )
                 if _extra_edges:
                     _seen_sig_x = {
@@ -4300,7 +4421,7 @@ def create_app(
                                 _seen_ent_x.add(_ek_x)
                                 entities.append({
                                     "entity_key": _ek_x,
-                                    "label": _el_x[0] if _el_x else "Concept",
+                                    "label": _concrete_entity_label({"nhan": _el_x}) if _el_x else "Concept",
                                     "ten": _en_x,
                                     "cach_goi": [],
                                 })
@@ -4707,6 +4828,16 @@ def create_app(
             for v in ((crop_varieties_overview or {}).get("varieties") or [])
             if v.get("evidence")
         ]
+        _summary_norm_blob = norm_vi_key(" ".join(str(p or "") for p in (formatted_web.get("summary_paragraphs") or [])))
+        _aspect_matched_facts: list[dict[str, Any]] = []
+        _other_excerpt_facts: list[dict[str, Any]] = []
+        for _ef_item in (scoped_safe_facts or []):
+            _ef_sum_n = norm_vi_key(str(_ef_item.get("summary") or _ef_item.get("raw_value") or ""))
+            if _ef_sum_n and len(_ef_sum_n) >= 18 and _ef_sum_n[:45] in _summary_norm_blob:
+                _aspect_matched_facts.append(_ef_item)
+            else:
+                _other_excerpt_facts.append(_ef_item)
+        _ordered_scoped_facts = [*_aspect_matched_facts, *_other_excerpt_facts] if _aspect_matched_facts else scoped_safe_facts
         excerpt_facts = (
             safe_facts
             if (banned_legal_q and direct_banned_facts)
@@ -4716,11 +4847,11 @@ def create_app(
                 else (
                     cv_ev_proxies
                     if cv_ev_proxies
-                    else (prioritized_rec_ev_facts if rec_mode_active and prioritized_rec_ev_facts else scoped_safe_facts)
+                    else (prioritized_rec_ev_facts if rec_mode_active and prioritized_rec_ev_facts else _ordered_scoped_facts)
                 )
             )
         )
-        excerpt_units = [] if ((banned_legal_q and direct_banned_facts) or mat_fact_proxies or cv_ev_proxies or (rec_mode_active and prioritized_rec_ev_facts)) else safe_units
+        excerpt_units = [] if ((banned_legal_q and direct_banned_facts) or mat_fact_proxies or cv_ev_proxies or (rec_mode_active and prioritized_rec_ev_facts) or _aspect_matched_facts) else safe_units
         overview_crop_keys = [
             str(m.get("crop_key") or "")
             for m in (group_members or taxon_members)
@@ -4856,7 +4987,7 @@ def create_app(
         else:
             excerpts = _call_with_neo4j_retry(
                 lambda: exp.enrich_source_excerpts(
-                    citations=[] if ((banned_legal_q and direct_banned_facts) or mat_fact_proxies or cv_ev_proxies or (rec_mode_active and prioritized_rec_ev_facts)) else (res.get("citations") or []),
+                    citations=[] if ((banned_legal_q and direct_banned_facts) or mat_fact_proxies or cv_ev_proxies or (rec_mode_active and prioritized_rec_ev_facts) or _aspect_matched_facts) else (res.get("citations") or []),
                     facts=excerpt_facts,
                     text_units=excerpt_units,
                     max_excerpts=max_excerpts,
@@ -4987,7 +5118,7 @@ def create_app(
                     raw_sum_pts.extend(split_answer_points(str(p_raw)))
                 elif str(p_raw or "").strip():
                     raw_sum_pts.append(str(p_raw).strip())
-            if len(focus_var_keys) == 1 and not is_comparison_q:
+            if ga_ctx is None and len(focus_var_keys) == 1 and not is_comparison_q:
                 target_var_ent = focus_info["exact_vars"][0]
                 target_var_name = str(target_var_ent.get("ten") or "")
                 target_var_norm = norm_vi_key(target_var_name)
@@ -5023,7 +5154,28 @@ def create_app(
         if _pest_host_inv_summary and _pest_host_inv_summary not in " ".join(det_summary):
             det_summary = [_pest_host_inv_summary, *det_summary]
 
-        if is_crop_variety_catalog_q and not crop_varieties_overview:
+        _has_any_child_var_in_graph = bool(focus_var_keys) or any(
+            str(r.get("rel_type") or "") == "BAO_GOM"
+            and str(r.get("src_key") or "") in set(crop_only_keys)
+            and (
+                str(r.get("dst_key") or "").startswith(("giongcay:", "variety:", "phannhomgiong:"))
+                or bool(set(r.get("dst_labels") or []) & {"GiongCay", "PhanNhomGiong"})
+            )
+            for r in (res.get("relationships") or [])
+        )
+        if formatted_web.get("aspect_not_recorded"):
+            relationships = []
+            if primary_focus_keys:
+                entities = [
+                    e for e in entities
+                    if str(e.get("entity_key") or "") in primary_focus_keys
+                ] or entities[:1]
+        if (
+            is_crop_variety_catalog_q
+            and not crop_varieties_overview
+            and not _has_any_child_var_in_graph
+            and _detect_quant_extrema_query(qn) is None
+        ):
             _cv_crop_ent = next(
                 (e for e in entities if str(e.get("entity_key") or "") in crop_only_keys),
                 None,

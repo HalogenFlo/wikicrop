@@ -2358,7 +2358,12 @@ class WikiCropGraphRAG:
                 (global_intent.kind == "material_ranking" and (_has_specific_material_anchor(_ga_ents_for_intent) or _has_specific_plant_anchor(_ga_ents_for_intent)))
                 or (global_intent.kind == "author_origin_ranking" and (_has_specific_author_or_variety_anchor(_ga_ents_for_intent) or _has_specific_plant_anchor(_ga_ents_for_intent)))
                 or (
-                    global_intent.kind not in {"material_ranking", "author_origin_ranking", "quantitative_extrema"}
+                    global_intent.kind not in {"material_ranking", "author_origin_ranking", "quantitative_extrema", "pest_disease_ranking"}
+                    and _has_specific_plant_anchor(_ga_ents_for_intent)
+                )
+                or (
+                    global_intent.kind == "pest_disease_ranking"
+                    and not global_intent.target_crop_key
                     and _has_specific_plant_anchor(_ga_ents_for_intent)
                 )
             )
@@ -2944,6 +2949,10 @@ class WikiCropGraphRAG:
                         use_keys=use_keys,
                     ).data()
 
+                    step_pest_entity_keys = [
+                        *entity_keys,
+                        *(k for k in parent_crop_keys_neo if k not in entity_keys),
+                    ]
                     pest_rows = sess.run(
                         """
                         CALL () {
@@ -3013,7 +3022,7 @@ class WikiCropGraphRAG:
                                ocr_temp_suspect, evidence, evidence_quotes
                         LIMIT 120
                         """,
-                        entity_keys=entity_keys,
+                        entity_keys=step_pest_entity_keys,
                         names=entity_names,
                         use_keys=use_keys,
                     ).data()
@@ -3089,7 +3098,7 @@ class WikiCropGraphRAG:
                                ocr_temp_suspect, evidence, evidence_quotes
                         LIMIT 120
                         """,
-                        entity_keys=entity_keys,
+                        entity_keys=step_pest_entity_keys,
                         names=entity_names,
                         use_keys=use_keys,
                     ).data()
@@ -3393,13 +3402,28 @@ class WikiCropGraphRAG:
             if facts:
                 multi_subj_cnt = len(_distinct_matched_crop_subjects(query, entities))
                 top_k_eff = max(30, multi_subj_cnt * 15) if multi_subj_cnt >= 2 else 30
+                _q_wants_parent_bct_neo = bool(parent_crop_keys_neo) and (
+                    bool(_detect_phase_intents(query))
+                    or any(
+                        k in q_norm_br_neo
+                        for k in (
+                            "trồng xen", "xen canh", "xen với", "luân canh",
+                            "gốc ghép", "chắn gió", "sâu", "bệnh", "phòng trừ",
+                        )
+                    )
+                )
+                eff_focus_keys_neo = (
+                    (focus_subj_keys_neo | set(parent_crop_keys_neo))
+                    if _q_wants_parent_bct_neo
+                    else focus_subj_keys_neo
+                )
                 facts = score_and_filter_facts(
                     query,
                     facts,
                     entities,
                     text_units,
                     top_k_facts=top_k_eff,
-                    focus_subj_keys=focus_subj_keys_neo if scope_to_focus_neo else None,
+                    focus_subj_keys=eff_focus_keys_neo if scope_to_focus_neo else None,
                     scope_to_focus=scope_to_focus_neo,
                 )
                 facts = _filter_quarantined_facts(facts)
@@ -3469,7 +3493,15 @@ class WikiCropGraphRAG:
             _ga_blocked_neo = (
                 (global_intent_neo.kind == "material_ranking" and (_has_specific_material_anchor(_ga_ents_neo) or _has_specific_plant_anchor(_ga_ents_neo)))
                 or (global_intent_neo.kind == "author_origin_ranking" and (_has_specific_author_or_variety_anchor(_ga_ents_neo) or _has_specific_plant_anchor(_ga_ents_neo)))
-                or (global_intent_neo.kind not in {"material_ranking", "author_origin_ranking", "quantitative_extrema"} and _has_specific_plant_anchor(_ga_ents_neo))
+                or (
+                    global_intent_neo.kind not in {"material_ranking", "author_origin_ranking", "quantitative_extrema", "pest_disease_ranking"}
+                    and _has_specific_plant_anchor(_ga_ents_neo)
+                )
+                or (
+                    global_intent_neo.kind == "pest_disease_ranking"
+                    and not global_intent_neo.target_crop_key
+                    and _has_specific_plant_anchor(_ga_ents_neo)
+                )
             )
             if (
                 global_intent_neo.kind in _ga_kinds_neo
