@@ -49,15 +49,19 @@ def _normalize_extrema_metric_value(num: float, unit_str: str, metric: str) -> t
         )
         return (norm_num, "tấn/ha") if norm_num <= 250 else (None, "")
     if metric == "thoi_gian_sinh_truong":
+        days: float | None = None
         if "ngày" in cu or "ngay" in cu:
-            return num, "ngày"
-        if "tuần" in cu or "tuan" in cu:
-            return num * 7.0, "ngày"
-        if "tháng" in cu or "thang" in cu:
-            return num * 30.0, "ngày"
-        if "năm" in cu or "nam" in cu:
-            return num * 365.0, "ngày"
-        return None, ""
+            days = num
+        elif "tuần" in cu or "tuan" in cu:
+            days = num * 7.0
+        elif "tháng" in cu or "thang" in cu:
+            days = num * 30.0
+        elif "năm" in cu or "nam" in cu:
+            days = num * 365.0
+        # F-05a: reject implausible full-cycle crop growth durations (< 25 days)
+        if days is None or days < 25.0:
+            return None, ""
+        return days, "ngày"
     if metric == "chieu_cao_cay":
         if "cm" in cu:
             return num, "cm"
@@ -447,10 +451,33 @@ def _matches_quant_metric(trait_family: str, trait_name: str, metric: str) -> bo
         )
     if metric == "thoi_gian_sinh_truong":
         tn_l = norm_vi_key(str(trait_name or ""))
-        if not any(k in tn_l for k in ("thời gian sinh trưởng", "thoi gian sinh truong", "tgst", "thu hoạch", "ngắn ngày", "dài ngày", "chín")):
+        if any(
+            bad in tn_l
+            for bad in (
+                "rút ngắn", "rut ngan", "mức rút ngắn", "sớm hơn", "muộn hơn",
+                "nhanh hơn", "chậm hơn", "chênh lệch", "tăng thêm", "giảm ",
+                "thời gian thu hoạch", "sau khi thu hoạch", "chín sau",
+                "từ trổ đến", "nảy mầm", "ra hoa", "tồn trữ", "bảo quản",
+            )
+        ):
+            return False
+        if not any(k in tn_l for k in ("thời gian sinh trưởng", "thoi gian sinh truong", "tgst", "chu kỳ sinh trưởng", "ngắn ngày", "dài ngày")):
             return False
         return tf == metric
     return tf == metric
+
+
+_REL_DELTA_TEXT_RE = re.compile(
+    r"\b(?:rút\s+ngắn|mức\s+rút\s+ngắn|sớm\s+hơn|muộn\s+hơn|nhanh\s+hơn|chậm\s+hơn|chênh\s+lệch|tăng\s+thêm|giảm\s+đi|kéo\s+dài\s+hơn)\b"
+)
+
+
+def _is_relative_delta_obs(row: dict[str, Any]) -> bool:
+    """Return True if an observation row expresses a relative delta rather than an absolute metric value."""
+    if str(row.get("comparison_type") or "").strip().lower() == "relative_delta":
+        return True
+    txt = norm_vi_key(f"{row.get('trait_name') or ''} {row.get('raw_value') or ''}")
+    return bool(_REL_DELTA_TEXT_RE.search(txt))
 
 
 def _collect_local_scope_keys(
@@ -604,12 +631,20 @@ def classify_global_analytical_intent(
     has_explicit_pest = bool(_PEST_DISEASE_GLOBAL_RE.search(qn))
 
     # 1) Nếu hỏi rõ ràng về các nhóm cây trồng / cấu trúc tổng quan WikiCrop -> crop_groups_overview
+    _has_specific_group_ent = bool(effective_group_hint) or any(
+        str(e.get("label") or "") == "NhomCay" for e in (entities or ())
+    )
+    _asks_metric_synthesis = bool(
+        re.search(r"\b(?:năng\s+suất|sinh\s+trưởng|phẩm\s+chất|kháng\s+bệnh)\b", qn)
+    )
     if (
         _CROP_GROUP_OVERVIEW_RE.search(qn)
         and not has_explicit_pest
         and not has_explicit_mat
         and not has_explicit_tax
         and not specific_hint
+        and not _has_specific_group_ent
+        and not _asks_metric_synthesis
     ):
         return GlobalAnalyticalIntent(kind="crop_groups_overview")
 
@@ -1158,7 +1193,7 @@ def execute_global_analytics_local(
     limit: int = 10,
 ) -> dict[str, Any] | None:
     """Thực thi truy vấn phân tích toàn kho trên LocalGraphRAGIndex (JSONL)."""
-    if intent.kind in {"crop_groups_overview", "thematic_community"}:
+    if intent.kind == "thematic_community":
         return None
 
     entities = getattr(index, "entities", []) or []
@@ -1592,6 +1627,107 @@ def execute_global_analytics_local(
             limit=limit,
         )
 
+    if intent.kind == "crop_groups_overview":
+        groups_by_key: dict[str, dict[str, Any]] = {}
+        for e_obj in entities:
+            if str(e_obj.get("sub_label") or e_obj.get("label") or "") == "NhomCay":
+                gk = str(e_obj.get("entity_key") or "").strip()
+                if gk:
+                    groups_by_key[gk] = {
+                        "key": gk,
+                        "ten": str(e_obj.get("ten") or gk),
+                        "crops": set(),
+                        "vars": set(),
+                    }
+        crop_to_groups: dict[str, set[str]] = {}
+        for r in rels:
+            if r.get("rel_type") != "BAO_GOM":
+                continue
+            sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
+            if sk in groups_by_key:
+                de = ent_by_key.get(dk) or {}
+                dl = str(de.get("sub_label") or de.get("label") or "")
+                if dl == "CayTrong":
+                    groups_by_key[sk]["crops"].add(dk)
+                    crop_to_groups.setdefault(dk, set()).add(sk)
+                elif dl == "GiongCay":
+                    groups_by_key[sk]["vars"].add(dk)
+        for r in rels:
+            if r.get("rel_type") != "BAO_GOM":
+                continue
+            sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
+            if sk in crop_to_groups:
+                de = ent_by_key.get(dk) or {}
+                if str(de.get("sub_label") or de.get("label") or "") == "GiongCay":
+                    for gk in crop_to_groups[sk]:
+                        groups_by_key[gk]["vars"].add(dk)
+        g_rows = sorted(
+            [
+                {
+                    "entity_key": g["key"],
+                    "label": "NhomCay",
+                    "ten": g["ten"],
+                    "crop_count": len(g["crops"]),
+                    "variety_count": len(g["vars"]),
+                    "count": len(g["crops"]),
+                    "unit_label": f"cây trồng, {len(g['vars'])} giống",
+                    "samples": [],
+                    "evidence": [],
+                }
+                for g in groups_by_key.values()
+            ],
+            key=lambda x: (-x["variety_count"], -x["crop_count"], x["ten"]),
+        )
+        if not g_rows:
+            return None
+        total_crops_g = sum(x["crop_count"] for x in g_rows)
+        total_vars_g = sum(x["variety_count"] for x in g_rows)
+        g_names = ", ".join(x["ten"] for x in g_rows)
+        paras_g = [
+            (
+                f"Kho tri thức WikiCrop phân loại hệ thống cây trồng thành {len(g_rows)} nhóm canh tác chính "
+                f"({total_crops_g} lượt cây trồng và {total_vars_g} lượt giống cây liên kết): {g_names}."
+            )
+        ]
+        # F-06: Compound question asking BOTH crop groups AND which species has most varieties
+        if _CROP_VARIETY_RANK_RE.search(norm_vi_key(query or "")):
+            cv_res = execute_global_analytics_local(
+                index,
+                GlobalAnalyticalIntent(kind="crop_variety_ranking"),
+                query,
+                limit=min(limit, 8),
+            )
+            if cv_res and cv_res.get("summary_paragraphs"):
+                paras_g.extend(cv_res["summary_paragraphs"][:1])
+        g_rels_local: list[dict[str, Any]] = []
+        for r in rels:
+            if r.get("rel_type") != "BAO_GOM":
+                continue
+            sk_r, dk_r = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
+            if sk_r in groups_by_key and dk_r in crop_to_groups:
+                de_r = ent_by_key.get(dk_r) or {}
+                g_rels_local.append({
+                    "src_key": sk_r,
+                    "src_name": groups_by_key[sk_r]["ten"],
+                    "rel_type": "BAO_GOM",
+                    "dst_key": dk_r,
+                    "dst_name": str(de_r.get("ten") or dk_r),
+                })
+                if len(g_rels_local) >= 36:
+                    break
+        return {
+            "kind": "crop_groups_overview",
+            "summary_paragraphs": paras_g,
+            "key_specs": [
+                {"subject": x["ten"], "label": "Quy mô nhóm", "value": f"{x['crop_count']} cây trồng, {x['variety_count']} giống"}
+                for x in g_rows[:limit]
+            ],
+            "entities": [{"entity_key": x["entity_key"], "label": "NhomCay", "ten": x["ten"]} for x in g_rows[:limit]],
+            "facts": [],
+            "relationships": g_rels_local,
+            "source_unit_ids": [],
+        }
+
     if intent.kind == "quantitative_extrema":
         metric = intent.metric_focus or "nang_suat"
         q_ext_override = _detect_quant_extrema_query(norm_vi_key(query or ""))
@@ -1614,6 +1750,8 @@ def execute_global_analytics_local(
         cands_q: list[tuple[float, dict[str, Any]]] = []
         for f in facts:
             if f.get("fact_type") != "QuanSatTinhTrang" or f.get("ocr_temp_suspect"):
+                continue
+            if _is_relative_delta_obs(f):
                 continue
             sk_f = str(f.get("subject_key") or "").strip()
             if allowed_subj_keys is not None and sk_f not in allowed_subj_keys:
@@ -1687,7 +1825,7 @@ def execute_global_analytics_neo4j(
     limit: int = 10,
 ) -> dict[str, Any] | None:
     """Thực thi truy vấn phân tích toàn kho trực tiếp trên Neo4j 5 (đồng nhất schema với bản local)."""
-    if driver is None or intent.kind in {"crop_groups_overview", "thematic_community"}:
+    if driver is None or intent.kind == "thematic_community":
         return None
 
     try:
@@ -2024,6 +2162,108 @@ def execute_global_analytics_neo4j(
                     limit=limit,
                 )
 
+            if intent.kind == "crop_groups_overview":
+                g_rows_n = sess.run(
+                    """
+                    MATCH (g:NhomCay)
+                    OPTIONAL MATCH (g)-[:BAO_GOM]->(c:CayTrong)
+                    OPTIONAL MATCH (c)-[:BAO_GOM*1..3]->(v_sub:GiongCay)
+                    WHERE NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v_sub) WHERE oc <> c }
+                    OPTIONAL MATCH (g)-[:BAO_GOM]->(v_dir:GiongCay)
+                    WITH g, collect(DISTINCT c) AS crops, collect(DISTINCT v_sub) + collect(DISTINCT v_dir) AS vars_all
+                    UNWIND CASE WHEN size(vars_all) = 0 THEN [null] ELSE vars_all END AS v
+                    WITH g, crops, collect(DISTINCT v) AS vars_uniq
+                    RETURN g.key AS entity_key,
+                           g.ten AS ten,
+                           size(crops) AS crop_count,
+                           size([x IN vars_uniq WHERE x IS NOT NULL]) AS variety_count
+                    ORDER BY variety_count DESC, crop_count DESC, g.ten ASC
+                    LIMIT 100
+                    """
+                ).data()
+                if not g_rows_n:
+                    return None
+                seen_gn: set[str] = set()
+                uniq_gn: list[dict[str, Any]] = []
+                for gr in g_rows_n:
+                    gn = str(gr.get("ten") or "").strip()
+                    gnk = norm_vi_key(gn)
+                    if not gn or gnk in seen_gn:
+                        continue
+                    seen_gn.add(gnk)
+                    uniq_gn.append({
+                        "entity_key": str(gr.get("entity_key") or ""),
+                        "label": "NhomCay",
+                        "ten": gn,
+                        "crop_count": int(gr.get("crop_count") or 0),
+                        "variety_count": int(gr.get("variety_count") or 0),
+                    })
+                total_cn = sum(x["crop_count"] for x in uniq_gn)
+                total_vn = sum(x["variety_count"] for x in uniq_gn)
+                paras_gn = [
+                    (
+                        f"Kho tri thức WikiCrop phân loại hệ thống cây trồng thành {len(uniq_gn)} nhóm canh tác chính "
+                        f"({total_cn} lượt cây trồng và {total_vn} lượt giống cây liên kết): "
+                        f"{', '.join(x['ten'] for x in uniq_gn)}."
+                    )
+                ]
+                ent_out_gn = [
+                    {"entity_key": x["entity_key"], "label": "NhomCay", "ten": x["ten"]}
+                    for x in uniq_gn[:limit]
+                ]
+                specs_gn = [
+                    {"subject": x["ten"], "label": "Quy mô nhóm", "value": f"{x['crop_count']} cây trồng, {x['variety_count']} giống"}
+                    for x in uniq_gn[:limit]
+                ]
+                # F-06: Compound question asking BOTH crop groups AND species with most varieties
+                if _CROP_VARIETY_RANK_RE.search(norm_vi_key(query or "")):
+                    cv_rows_n = sess.run(
+                        """
+                        MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)
+                        WHERE coalesce(c.source_quarantined, false) = false
+                          AND coalesce(v.source_quarantined, false) = false
+                          AND NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }
+                        WITH c, collect(DISTINCT coalesce(v.variety_key, v.key, v.ten)) AS vars
+                        RETURN coalesce(c.crop_key, c.key, '') AS entity_key, c.ten AS ten, size(vars) AS cnt
+                        ORDER BY cnt DESC, ten ASC
+                        LIMIT 5
+                        """
+                    ).data()
+                    if cv_rows_n:
+                        top_cv_str = "; ".join(f"{r['ten']} ({int(r['cnt'])} giống)" for r in cv_rows_n if r.get("ten"))
+                        paras_gn.append(f"Các loài cây trồng có nhiều giống nhất trong WikiCrop gồm: {top_cv_str}.")
+                        for r_cv in cv_rows_n:
+                            if r_cv.get("ten"):
+                                ent_out_gn.append({"entity_key": str(r_cv.get("entity_key") or ""), "label": "CayTrong", "ten": str(r_cv["ten"])})
+                g_rel_rows_n = sess.run(
+                    """
+                    MATCH (g:NhomCay)-[:BAO_GOM]->(c:CayTrong)
+                    RETURN g.key AS src_key, g.ten AS src_name,
+                           coalesce(c.crop_key, c.key, '') AS dst_key, c.ten AS dst_name
+                    ORDER BY g.ten ASC, c.ten ASC
+                    LIMIT 36
+                    """
+                ).data()
+                g_rels_neo = [
+                    {
+                        "src_key": str(rr.get("src_key") or ""),
+                        "src_name": str(rr.get("src_name") or ""),
+                        "rel_type": "BAO_GOM",
+                        "dst_key": str(rr.get("dst_key") or ""),
+                        "dst_name": str(rr.get("dst_name") or ""),
+                    }
+                    for rr in g_rel_rows_n
+                ]
+                return {
+                    "kind": "crop_groups_overview",
+                    "summary_paragraphs": paras_gn,
+                    "key_specs": specs_gn,
+                    "entities": ent_out_gn,
+                    "facts": [],
+                    "relationships": g_rels_neo,
+                    "source_unit_ids": [],
+                }
+
             if intent.kind == "quantitative_extrema":
                 metric = intent.metric_focus or "nang_suat"
                 q_ext_override_neo = _detect_quant_extrema_query(norm_vi_key(query or ""))
@@ -2071,6 +2311,7 @@ def execute_global_analytics_neo4j(
                     {match_clause}
                     WHERE coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
+                      AND coalesce(q.comparison_type, 'absolute') <> 'relative_delta'
                       AND q.trait_family IN $fam_list
                       AND (
                         q.canonical_value_min IS NOT NULL
@@ -2094,6 +2335,7 @@ def execute_global_analytics_neo4j(
                            coalesce(q.canonical_unit, q.unit_raw, '') AS canonical_unit,
                            coalesce(q.raw_value, '') AS raw_value,
                            coalesce(q.unit_raw, '') AS unit_raw,
+                           coalesce(q.comparison_type, 'absolute') AS comparison_type,
                            evidence
                     LIMIT 500
                     """,
@@ -2102,6 +2344,8 @@ def execute_global_analytics_neo4j(
                 ).data()
                 cands_q: list[tuple[float, dict[str, Any]]] = []
                 for r in rows:
+                    if _is_relative_delta_obs(r):
+                        continue
                     if not _matches_quant_metric(str(r.get("trait_family") or ""), str(r.get("trait_name") or ""), metric):
                         continue
                     if metric == "thoi_gian_sinh_truong" and intent.target_crop_key and str(r.get("entity_key") or "").strip() == intent.target_crop_key:

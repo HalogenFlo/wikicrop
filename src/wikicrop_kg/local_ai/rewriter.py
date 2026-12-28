@@ -746,7 +746,7 @@ class ShortSummaryPolisher:
         required_entities: list[str] | None = None,
     ) -> RewriteResult:
         clean_bullets = [re.sub(r"\s+", " ", str(b or "")).strip().lstrip("-•* ").strip() for b in (bullets or [])]
-        clean_bullets = [b for b in clean_bullets if b][: self.MAX_BULLETS]
+        clean_bullets = [b for b in clean_bullets if b]
         warnings = list(dict.fromkeys(str(w).strip() for w in (banned_warnings or []) if str(w or "").strip()))
 
         if not clean_bullets:
@@ -760,6 +760,15 @@ class ShortSummaryPolisher:
         verbalized_bullets = [verbalize_kg_relations(b) for b in clean_bullets]
         deterministic_body = _join_clean_sentences(verbalized_bullets)
         fallback_text = _rejoin_with_warnings(deterministic_body, warnings)
+
+        # Never silently truncate bullets past MAX_BULLETS — return full deterministic text intact.
+        if len(clean_bullets) > self.MAX_BULLETS:
+            return RewriteResult(
+                text=fallback_text,
+                used_slm=False,
+                accepted=False,
+                fallback_reason="too_many_bullets",
+            )
 
         if self.backend is None or not self.backend.is_available():
             reason = "no_backend"

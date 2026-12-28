@@ -486,7 +486,43 @@ def _find_query_entities_local(local_index: Any, query: str, limit: int = 10) ->
         chosen.append(ent_obj)
         if len(chosen) >= limit:
             break
-    return chosen
+    # F-02: Promote canonical GiongCay (fact_count > 0) when a zero-fact stub shadows exact surface
+    all_local_ents = getattr(local_index, "entities", None) or ()
+    promoted_chosen: list[dict[str, Any]] = []
+    seen_prom_ek: set[str] = set()
+    for ch in chosen:
+        if (
+            str(ch.get("label") or "") == "GiongCay"
+            and ch.get("fact_count") is not None
+            and int(ch.get("fact_count") or 0) == 0
+            and not bool(ch.get("has_dedicated_page"))
+        ):
+            tn_l = str(ch.get("ten") or "").strip().lower()
+            if tn_l and (len(tn_l) >= 4 or (len(tn_l) >= 3 and any(c.isdigit() for c in tn_l))):
+                st_re = re.compile(rf"(?<!\w){re.escape(tn_l)}(?!\w)", re.IGNORECASE)
+                sib_cands = []
+                for le in all_local_ents:
+                    if str(le.get("sub_label") or le.get("label") or "") != "GiongCay":
+                        continue
+                    l_fc = int(le.get("fact_count") or 0)
+                    if l_fc <= 0:
+                        continue
+                    surfs_l = [str(le.get("ten") or ""), *(str(a) for a in (le.get("cach_goi") or le.get("aliases") or []))]
+                    if any(st_re.search(sf) for sf in surfs_l):
+                        sib_cands.append((0 if le.get("has_dedicated_page") else 1, -l_fc, len(str(le.get("ten") or "")), le))
+                if sib_cands:
+                    sib_cands.sort(key=lambda x: (x[0], x[1], x[2]))
+                    best_le = sib_cands[0][3]
+                    b_ek = str(best_le.get("entity_key") or "").strip()
+                    if b_ek and b_ek not in seen_prom_ek:
+                        seen_prom_ek.add(b_ek)
+                        promoted_chosen.append({**best_le, "entity_key": b_ek, "label": "GiongCay", "ten": str(best_le.get("ten") or b_ek)})
+                    continue
+        c_ek = str(ch.get("entity_key") or "")
+        if c_ek not in seen_prom_ek:
+            seen_prom_ek.add(c_ek)
+            promoted_chosen.append(ch)
+    return promoted_chosen
 
 
 def _get_taxon_member_crops_local(local_index: Any, taxon_keys: list[str]) -> list[dict[str, Any]]:
@@ -1187,14 +1223,25 @@ def _should_run_location_inverse(
     q_intents: set[str] | frozenset[str] = (),
 ) -> bool:
     """Run location inverse lookup unless the query targets a specific crop for cultivation/traits/pests."""
-    if not crop_only_keys:
-        return True
-    intents = set(q_intents or ())
     qn = norm_vi_key(query or "")
     _strict_loc_var_phrases = (
         "giống nào", "giong nao", "những giống", "nhung giong", "các giống", "cac giong",
-        "loài nào", "loai nao", "cây nào", "cay nao",
+        "loài nào", "loai nao", "cây nào", "cay nao", "đặc sản nào", "dac san nao",
+        "những cây", "nhung cay", "các cây", "cac cay",
     )
+    # Q48 root fix: cultivation/pest query naming a specific unindexed plant ("kỹ thuật trồng cây nho Mẫu Đơn ở Nhật Bản")
+    # must NOT fall back to listing unrelated crops from that country/location.
+    if (
+        not any(k in qn for k in _strict_loc_var_phrases)
+        and re.search(
+            r"\b(?:kỹ\s+thuật\s+trồng|cách\s+trồng|chăm\s+sóc|bón\s+phân|thu\s+hoạch|sâu\s+bệnh\s+(?:trên|hại))\s+(?:cây|giống)\s+(?!nào\b|gì\b|trồng\s+nào\b|đặc\s+sản\b|ăn\s+quả\b|công\s+nghiệp\b|lương\s+thực\b)",
+            qn,
+        )
+    ):
+        return False
+    if not crop_only_keys:
+        return True
+    intents = set(q_intents or ())
     if any(k in qn for k in _strict_loc_var_phrases):
         return True
     _cultivation_or_control_cues = (
@@ -2015,6 +2062,49 @@ def create_app(
                 "communities_used": [],
             }
 
+        # F-07: Hoist impossible biological riddle guard ABOVE unanchored concept/environment handlers
+        # (so "không cần ánh sáng, không cần nước và không cần đất" never routes to environment enumeration).
+        _qn_riddle_pre = norm_vi_key(req.query or "")
+        _has_concrete_plant_riddle = any(
+            str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"}
+            for e in mentioned_raw
+        )
+        if len(re.findall(r"\bkhông\s+cần\b", _qn_riddle_pre)) >= 2 and not _has_concrete_plant_riddle:
+            _riddle_msg = (
+                "Kho tri thức nông học WikiCrop không ghi nhận loài cây trồng nào có thể sinh trưởng "
+                "khi thiếu đồng thời các điều kiện sinh tồn cơ bản (như ánh sáng, nước hoặc đất/giá thể)."
+            )
+            _riddle_k, _ = _resolve_retrieval_budget(req.query, req.mode, req.top_k)
+            return {
+                "query": req.query,
+                "normalized_query": req.query,
+                "mode_used": "local",
+                "planned_mode": "local",
+                "scope_tier": "narrow",
+                "status": ResponseStatus.NOT_FOUND.value,
+                "use_local_ai": use_ai,
+                "slm_used": False,
+                "slm_accepted": False,
+                "slm_fallback_reason": "impossible_riddle",
+                "answer": _riddle_msg,
+                "summary_paragraphs": [_riddle_msg],
+                "key_specs": [],
+                "answer_points": [_riddle_msg],
+                "refused": True,
+                "citations": [],
+                "source_excerpts": [],
+                "total_excerpts": 0,
+                "effective_top_k": _riddle_k,
+                "entities": [],
+                "primary_entity_key": "",
+                "graph_mode": "empty",
+                "facts": [],
+                "relationships": [],
+                "communities": [],
+                "entities_used": [],
+                "communities_used": [],
+            }
+
         # V7.5 F-08 / F-13: Fast deterministic Tier-C / unanchored pre-check BEFORE calling GGUF SLM planner
         # so out-of-corpus concept queries ("thủy canh là gì", "nhà màng là gì") return NOT_FOUND with slm_used=False!
         if req.mode == "auto" and req.top_k == 0 and _has_vi_diacritics:
@@ -2680,7 +2770,12 @@ def create_app(
                 else set()
             )
             _has_ag_or_geo_signal = bool((pre_q_intents - {"_general_profile"}) or _refused_q_aspects)
-            _has_inv_candidate = _has_non_loc_inv or (_has_loc_inv and _has_ag_or_geo_signal)
+            _loc_inv_allowed = _has_loc_inv and _has_ag_or_geo_signal and _should_run_location_inverse(
+                effective_query or req.query,
+                crop_only_keys=[],
+                q_intents=pre_q_intents | _refused_q_aspects,
+            )
+            _has_inv_candidate = _has_non_loc_inv or _loc_inv_allowed
         _refused_inv_concepts: list[dict[str, Any]] = []
         if refused and not (is_explicit_legality_q and pre_query_banned) and not _has_inv_candidate and hasattr(exp, "find_inverse_concept_entities"):
             _refused_inv_concepts = _call_with_neo4j_retry(
@@ -3230,8 +3325,13 @@ def create_app(
             interleaved_cmp: list[dict[str, Any]] = []
             seen_cmp_sig: set[tuple[str, str, str]] = set()
             max_bucket_len = max((len(b) for b in buckets.values()), default=0)
+            _CMP_REL_CAP = 40
             for idx_b in range(max_bucket_len):
+                if len(interleaved_cmp) >= _CMP_REL_CAP:
+                    break
                 for fk in ordered_focus_keys:
+                    if len(interleaved_cmp) >= _CMP_REL_CAP:
+                        break
                     b = buckets[fk]
                     if idx_b >= len(b):
                         continue
@@ -3342,12 +3442,12 @@ def create_app(
                 )
             )
             filtered_rels = _prune_hub_noise_edges(filtered_rels)
-            if (
-                semantic_rel_allow is None
-                and not is_variety_list_q
-                and len(filtered_rels) > 32
-            ):
-                filtered_rels = _cap_open_profile_hub_edges(filtered_rels, primary_entity_key)
+            if not is_variety_list_q and len(filtered_rels) > (32 if semantic_rel_allow is None else 40):
+                filtered_rels = _cap_open_profile_hub_edges(
+                    filtered_rels,
+                    primary_entity_key,
+                    max_total=32 if semantic_rel_allow is None else 40,
+                )
             relationships = filtered_rels
             # Rebuild connected node set strictly from surviving edges + primary anchors
             connected_to_focus = set(primary_focus_keys) | parent_crop_keys_ui
@@ -4698,11 +4798,24 @@ def create_app(
             mk for mk in focus_mat_keys
             if mk not in {"sanphamvattu:dat"}
         )
+        _has_explicit_legal_cue = any(
+            k in qn
+            for k in (
+                "cấm", "cam ", "được phép", "duoc phep", "hợp pháp", "hop phap",
+                "loại bỏ", "rút khỏi", "danh mục", "lưu hành", "pháp lý", "75/2025",
+            )
+        )
+        _asks_target_pest_only = (
+            not _has_explicit_legal_cue
+            and any(k in qn for k in ("bệnh gì", "sâu gì", "trị bệnh gì", "phòng trừ bệnh gì", "dùng để trị", "đặc trị", "diệt sâu"))
+        )
         if (
             not query_banned
             and not nutrient_members
             and not _asks_nutrient_inv
             and "bvtv_legality" in q_intents_live
+            and _has_explicit_legal_cue
+            and not _asks_target_pest_only
             and legality_mat_keys
             and hasattr(exp, "get_material_active_ingredients")
         ):
@@ -5039,19 +5152,20 @@ def create_app(
         # Hợp nhất cảnh báo pháp lý BVTV bị cấm CHỈ cho hoạt chất xuất hiện trong câu hỏi
         # hoặc thực sự nằm trong nội dung đã hiển thị (`summary_paragraphs` / `key_specs`),
         # tránh gắn nhầm cảnh báo Fipronil/Cartap cho câu hỏi thuốc hợp lệ như Bactocide/Hexaconazole.
-        specs_for_warn = filtered_key_specs if query_banned else (formatted_web.get("key_specs") or [])
-        rendered_blob_low = (
-            " ".join(str(p or "") for p in (formatted_web.get("summary_paragraphs") or []))
-            + " "
-            + " ".join(f"{sp.get('label', '')} {sp.get('value', '')}" for sp in specs_for_warn)
-        ).lower()
+        # F-13: Scope summary-level consolidated BVTV warnings strictly to query + summary_paragraphs
+        # (never pull warnings from buried key_specs rows that aren't displayed in the summary;
+        # individual key_specs rows already carry inline warnings in answer_formatter.py).
+        _is_household_chem_q = has_household_non_ag_chemical(qn) and any(
+            w in qn for w in ("phun", "tưới", "xịt", "rải", "bôi", "pha", "trị", "diệt", "phòng trừ", "lên cây", "cho cây")
+        )
+        rendered_blob_low = " ".join(str(p or "") for p in (formatted_web.get("summary_paragraphs") or [])).lower()
         rendered_blob_nosc = re.sub(r"\s*\[cảnh báo pháp lý:[^\]]+\]\s*", " ", rendered_blob_low)
         all_banned_mats: list[str] = []
         for src_m in (query_banned or []):
             ms = str(src_m or "").strip()
             if ms and ms not in all_banned_mats:
                 all_banned_mats.append(ms)
-        if not query_banned:
+        if not query_banned and not _is_household_chem_q:
             for f_b in safe_facts:
                 for bm in (f_b.get("banned_materials") or []):
                     ms = str(bm or "").strip()
@@ -5399,6 +5513,9 @@ def create_app(
             if household_warn not in " ".join(final_summary):
                 final_summary = [household_warn, *final_summary]
                 final_answer_text = " ".join(final_summary)
+            # F-09: cap unrelated graph edges on household chemical misuse warnings
+            if len(relationships) > 16:
+                relationships = relationships[:16]
 
         # Kiểm tra tiền đề ghép hai loài khác họ thực vật không tương thích (W08)
         graft_reject_msg = ""
@@ -5443,6 +5560,15 @@ def create_app(
                         {"subject": nb, "label": "Họ thực vật", "value": fb},
                     ]
                     formatted_web["answer_points"] = [graft_reject_msg]
+                    # F-09: keep only taxonomy/graft edges touching the compared pair (<= 12)
+                    relationships = [
+                        r for r in relationships
+                        if str(r.get("rel_type") or "") in {"THUOC_PHAN_LOAI", "LAM_GOC_GHEP_CHO"}
+                        and (
+                            norm_vi_key(str(r.get("src_name") or "")) in pair_names
+                            or norm_vi_key(str(r.get("dst_name") or "")) in pair_names
+                        )
+                    ][:12]
 
         # Từ chối trung thực câu đố/câu không có bất kỳ thực thể miền nông học nào (W13)
         def _is_non_placeholder_domain_ent(e: dict[str, Any]) -> bool:

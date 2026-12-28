@@ -1053,6 +1053,91 @@ class Neo4jExplorer:
             kept_items.append(clean_item)
             if len(kept_items) >= limit:
                 break
+        # F-02: Promote canonical GiongCay (fact_count > 0) when a zero-fact stub shadows exact surface (e.g. 'NK66' -> 'NK66 Bt/GT')
+        stub_vars = [
+            it for it in kept_items
+            if str(it.get("label") or "") == "GiongCay"
+            and (it.get("fact_count") is not None and int(it.get("fact_count") or 0) == 0)
+            and not bool(it.get("has_dedicated_page"))
+            and (
+                len(str(it.get("ten") or "").strip()) >= 4
+                or (len(str(it.get("ten") or "").strip()) >= 3 and any(ch.isdigit() for ch in str(it.get("ten") or "")))
+            )
+        ]
+        if stub_vars:
+            stub_terms = list(dict.fromkeys(str(it.get("ten") or "").strip().lower() for it in stub_vars))
+            try:
+                with self.driver.session(database=self.database) as sess:
+                    sib_rows = sess.run(
+                        """
+                        MATCH (n:GiongCay)
+                        WHERE coalesce(n.fact_count, 0) > 0
+                          AND (
+                            any(t IN $stub_terms WHERE toLower(coalesce(n.ten, '')) CONTAINS t)
+                            OR any(t IN $stub_terms WHERE any(a IN coalesce(n.cach_goi, []) WHERE toLower(a) CONTAINS t))
+                          )
+                        RETURN labels(n) AS nhan,
+                               coalesce(n.variety_key, n.key) AS entity_key,
+                               n.ten AS ten_chinh,
+                               coalesce(n.cach_goi, []) + coalesce(n.aliases, []) AS cach_goi,
+                               coalesce(n.mo_ta, '') AS mo_ta,
+                               n.has_dedicated_page AS has_dedicated_page,
+                               n.dedicated_page_id AS dedicated_page_id,
+                               coalesce(n.dedicated_page_type, '') AS dedicated_page_type,
+                               n.fact_count AS fact_count,
+                               n.degree AS degree,
+                               n.coverage_status AS coverage_status
+                        ORDER BY CASE WHEN n.has_dedicated_page = true THEN 0 ELSE 1 END,
+                                 coalesce(n.fact_count, 0) DESC,
+                                 size(coalesce(n.ten, '')) ASC
+                        LIMIT 20
+                        """,
+                        stub_terms=stub_terms[:8],
+                    ).data()
+            except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                sib_rows = []
+            if sib_rows:
+                repl_map: dict[str, dict[str, Any]] = {}
+                for st_t in stub_terms:
+                    st_re = re.compile(rf"(?<!\w){re.escape(st_t)}(?!\w)", re.IGNORECASE)
+                    for sr in sib_rows:
+                        surfs_sr = [str(sr.get("ten_chinh") or ""), *(str(a) for a in (sr.get("cach_goi") or []))]
+                        if any(st_re.search(sf) for sf in surfs_sr):
+                            sr_ek = str(sr.get("entity_key") or "").strip()
+                            if not sr_ek:
+                                continue
+                            repl_map[st_t] = {
+                                "entity_key": sr_ek,
+                                "label": "GiongCay",
+                                "labels": sr.get("nhan") or ["ThucTheCayTrong", "GiongCay"],
+                                "ten": str(sr.get("ten_chinh") or sr_ek),
+                                "cach_goi": list(dict.fromkeys(str(a).strip() for a in (sr.get("cach_goi") or []) if str(a or "").strip()))[:12],
+                                "mo_ta": str(sr.get("mo_ta") or ""),
+                                "has_dedicated_page": bool(sr.get("has_dedicated_page")),
+                                "dedicated_page_id": sr.get("dedicated_page_id"),
+                                "dedicated_page_type": str(sr.get("dedicated_page_type") or ""),
+                                "fact_count": int(sr.get("fact_count") or 0),
+                                "degree": int(sr.get("degree") or 0),
+                                "coverage_status": str(sr.get("coverage_status") or "full"),
+                                "score": 10.0,
+                            }
+                            break
+                if repl_map:
+                    final_kept: list[dict[str, Any]] = []
+                    seen_final: set[str] = set()
+                    for it in kept_items:
+                        it_tn = str(it.get("ten") or "").strip().lower()
+                        if str(it.get("label") or "") == "GiongCay" and int(it.get("fact_count") or 0) == 0 and not bool(it.get("has_dedicated_page")) and it_tn in repl_map:
+                            rep = repl_map[it_tn]
+                            if rep["entity_key"] not in seen_final:
+                                seen_final.add(rep["entity_key"])
+                                final_kept.append(rep)
+                            continue
+                        it_ek = str(it.get("entity_key") or "")
+                        if it_ek not in seen_final:
+                            seen_final.add(it_ek)
+                            final_kept.append(it)
+                    kept_items = final_kept
         return kept_items
 
     def get_crop_varieties_by_traits(

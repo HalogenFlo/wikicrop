@@ -892,11 +892,11 @@ def classify_out_of_scope_semantic(
     cfg = load_router_config()
     cal = cfg.get("calibration") or {}
 
-    scores, used_dense = _score_groups(qn, "ood_domains", embed_fn=embed_fn, top_k=1)
+    scores, used_dense = _score_groups(qn, "ood_domains", embed_fn=embed_fn, top_k=2)
     if not used_dense and _did_mask:
         raw_qn = norm_vi_key(query or "")
         if raw_qn and raw_qn != qn:
-            scores, used_dense = _score_groups(raw_qn, "ood_domains", embed_fn=embed_fn, top_k=1)
+            scores, used_dense = _score_groups(raw_qn, "ood_domains", embed_fn=embed_fn, top_k=2)
     if not scores:
         return None
     in_domain_sc = float(scores.get("in_domain_agronomy", 0.0))
@@ -978,13 +978,28 @@ def is_asking_if_banned_semantic(
     qn = norm_vi_key(query or "")
     if not qn:
         return False
+    # F-03: Explicit positive-permission phrasing without banned markers asks if permitted (NOT if banned).
+    _has_perm_cue = bool(
+        re.search(
+            r"\b(?:còn\s+được\s+phép|được\s+phép\s+(?:sử\s+dụng|dùng|lưu\s+hành|phun)|có\s+thể\s+(?:dùng|phun|xịt)|có\s+dùng\s+được|con\s+duoc\s+phep|duoc\s+phep\s+(?:su\s+dung|dung))\b",
+            qn,
+        )
+    )
+    _has_ban_cue = bool(
+        re.search(
+            r"\b(?:bị\s+cấm|cấm\s+dùng|cấm\s+sử\s+dụng|cấm\s+lưu\s+hành|loại\s+bỏ|rút\s+khỏi|bi\s+cam|cam\s+dung)\b",
+            qn,
+        )
+    )
+    if _has_perm_cue and not _has_ban_cue:
+        return False
     scores, used_dense = _score_groups(qn, "query_intents", embed_fn=embed_fn, top_k=2, use_r2=True)
     if not scores:
         return False
     sc_perm = float(scores.get("bvtv_ask_permitted", 0.0))
     sc_ban = float(scores.get("bvtv_ask_if_banned", 0.0))
     if used_dense:
-        if sc_perm >= 0.42 and sc_perm >= sc_ban:
+        if sc_perm >= sc_ban:
             return False
         return bool(sc_ban >= 0.45 and sc_ban > sc_perm + 0.08)
     # Sparse fallback: contrastive margin between banned vs permitted prototypes

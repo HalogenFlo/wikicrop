@@ -31,6 +31,11 @@ _DANGLING_ANAPHORA_RE = re.compile(
     r"^(?:kỹ thuật này|phương pháp này|cách này|cách làm này|biện pháp này|quy trình này|điều này)\b",
     re.IGNORECASE,
 )
+# F-10: standalone demonstrative/negation table comments (e.g. "Không phải một giống riêng.") without an explicit entity subject
+_DANGLING_NEG_FRAGMENT_RE = re.compile(
+    r"^(?:không\s+phải|chưa\s+phải|đây\s+không\s+phải|chỉ\s+là)\b",
+    re.IGNORECASE,
+)
 
 _VI_LEXICON = load_vi_normalization_lexicon()
 _ROUTER_HINTS = load_router_config().get("query_hint_groups") or {}
@@ -1818,30 +1823,46 @@ def _collect_key_specs(
         cells = [c.strip() for c in tp.split(" — ") if ":" in c]
         if not cells:
             continue
+        # F-12: Split flattened multi-row table lines strictly on STT / Tên giống boundaries
+        # so attributes from one variety (e.g. OM5451) never spill into the last row's subject (e.g. ST25).
+        logical_rows: list[tuple[str, str, list[tuple[str, str]]]] = []
         row_subj = ""
         row_crop_hint = ""
         pairs: list[tuple[str, str]] = []
         for c in cells:
             k, v = c.split(":", 1)
             k, v = k.strip(), v.strip()
-            if re.match(r"^Tên giống(?:\s+lúa)?$", k, re.IGNORECASE):
+            if re.match(r"^(?:STT|TT)$", k, re.IGNORECASE):
+                if row_subj or pairs:
+                    logical_rows.append((row_subj, row_crop_hint, pairs))
+                row_subj = ""
+                row_crop_hint = ""
+                pairs = []
+            elif re.match(r"^Tên giống(?:\s+lúa)?$", k, re.IGNORECASE):
+                if row_subj and pairs:
+                    logical_rows.append((row_subj, row_crop_hint, pairs))
+                    pairs = []
                 row_subj = v
                 row_crop_hint = norm_vi_key(k)
             elif not _PLACEHOLDER_VAL_RE.match(v):
                 pairs.append((k, v))
-        c_surfs_k = scope["crop_surfaces"] if scope else set()
-        col_matches_crop = bool(
-            scope
-            and not scope["variety_surfaces"]
-            and any(re.search(rf"(?<!\w){re.escape(cs)}(?!\w)", row_crop_hint) for cs in c_surfs_k)
-        )
-        if scope is not None and row_subj and not (
-            _is_subject_in_scope(row_subj, scope, relationships=relationships) or col_matches_crop
-        ):
-            continue
         if row_subj or pairs:
-            for k, v in pairs:
-                _add_spec(row_subj or "Giống cây", k, v)
+            logical_rows.append((row_subj, row_crop_hint, pairs))
+
+        c_surfs_k = scope["crop_surfaces"] if scope else set()
+        for r_subj, r_crop_hint, r_pairs in logical_rows:
+            col_matches_crop = bool(
+                scope
+                and not scope["variety_surfaces"]
+                and any(re.search(rf"(?<!\w){re.escape(cs)}(?!\w)", r_crop_hint) for cs in c_surfs_k)
+            )
+            if scope is not None and r_subj and not (
+                _is_subject_in_scope(r_subj, scope, relationships=relationships) or col_matches_crop
+            ):
+                continue
+            if r_subj or r_pairs:
+                for k, v in r_pairs:
+                    _add_spec(r_subj or "Giống cây", k, v)
 
     ordered_keys = merged_order
     if target_subjects and len(target_subjects) >= 2 and len(merged_order) > 1:
@@ -4931,6 +4952,21 @@ def format_web_answer(
         else:
             cleaned_pt = _clean_prose_sentence(pt)
             if cleaned_pt:
+                _pt_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned_pt) if s.strip()]
+                _kept_sents = [
+                    s for s in _pt_sents
+                    if not (
+                        _DANGLING_NEG_FRAGMENT_RE.match(s)
+                        and not any(
+                            re.search(rf"(?<!\w){re.escape(sf)}(?!\w)", norm_vi_key(s))
+                            for sf in (variety_surfaces or scope["crop_surfaces"])
+                            if len(sf) >= 2
+                        )
+                    )
+                ]
+                cleaned_pt = " ".join(_kept_sents).strip()
+                if not cleaned_pt:
+                    continue
                 cleaned_pt = annotate_agronomic_scale(cleaned_pt, cleaned_pt) if re.search(r"\b(?:cấp|điểm|mức\s+độ)\b", cleaned_pt, re.IGNORECASE) else cleaned_pt
                 if _DANGLING_ANAPHORA_RE.match(cleaned_pt):
                     anaphora_prose.append(cleaned_pt)
@@ -5055,6 +5091,12 @@ def format_web_answer(
                 var_bonus = 2.5 if any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", sn) for vs in variety_surfaces) else 0.0
                 score_s = ov + var_bonus
                 if score_s <= 0:
+                    continue
+                if _DANGLING_NEG_FRAGMENT_RE.match(cleaned_s) and not any(
+                    re.search(rf"(?<!\w){re.escape(sf)}(?!\w)", norm_vi_key(cleaned_s))
+                    for sf in (variety_surfaces or scope["crop_surfaces"])
+                    if len(sf) >= 2
+                ):
                     continue
                 if _DANGLING_ANAPHORA_RE.match(cleaned_s):
                     extra_fallback_pool.append((score_s, cleaned_s))
@@ -5331,8 +5373,10 @@ def format_web_answer(
                     and _subject_matches_target(sp.get("subject", ""), "", target_subjects[0])
                     for sp in key_specs
                 )
-                has_in_prose = any(lk in prose_joined_n for lk in spec_label_kws) or (
-                    bool(prose_num_pat) and bool(re.search(prose_num_pat, prose_joined_n))
+                has_in_prose = (
+                    bool(re.search(prose_num_pat, prose_joined_n))
+                    if prose_num_pat
+                    else any(lk in prose_joined_n for lk in spec_label_kws)
                 )
                 if has_metric_spec and not has_in_prose:
                     missing_requested_spec = True

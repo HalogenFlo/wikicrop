@@ -494,8 +494,25 @@ def classify_unanchored_agronomic_query(
             return {"kind": "banned_bvtv_substance_info", "materials": banned_hits}
         return None
 
-    # 1) Global banned BVTV catalog
-    if is_banned_bvtv_catalog_query(raw, embed_fn=embed_fn):
+    # 1) Global banned BVTV catalog — F-04: NEVER dump the 49-item catalog when the user names
+    # concrete non-banned active ingredient / product entities (e.g. Validamycin, vôi bột).
+    _reg_cqa = load_bvtv_registry()
+    _generic_mat_norms = {
+        norm_vi_key(str(x))
+        for _gk in ("generic_materials", "vague_agro_materials", "non_mat_bare_generic")
+        for x in (_reg_cqa.get(_gk) or ())
+        if str(x or "").strip()
+    } | {
+        "thuoc", "hoat chat", "thuoc bvtv", "thuoc bao ve thuc vat", "vat tu", "phan bon",
+        "thuốc", "hoạt chất", "thuốc bvtv", "thuốc bảo vệ thực vật", "vật tư", "phân bón",
+    }
+    _has_concrete_named_material = any(
+        str(e.get("label") or "") in {"SanPhamVatTu", "HoatChatDuongChat"}
+        and norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or "")) not in _generic_mat_norms
+        and len(norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or ""))) >= 3
+        for e in exact_ents
+    )
+    if not _has_concrete_named_material and is_banned_bvtv_catalog_query(raw, embed_fn=embed_fn):
         return {"kind": "banned_bvtv_catalog"}
 
     is_open = _is_open_enumeration_query(raw, embed_fn=embed_fn)

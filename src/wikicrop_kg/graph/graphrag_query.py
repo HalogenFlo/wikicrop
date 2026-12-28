@@ -2353,7 +2353,7 @@ class WikiCropGraphRAG:
                             _ga_ents_for_intent.append(_le_ga)
                             break
             global_intent = classify_global_analytical_intent(query, entities=_ga_ents_for_intent)
-            _ga_kinds = {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
+            _ga_kinds = {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema", "crop_groups_overview"}
             _ga_blocked_by_anchor = (
                 (global_intent.kind == "material_ranking" and (_has_specific_material_anchor(_ga_ents_for_intent) or _has_specific_plant_anchor(_ga_ents_for_intent)))
                 or (global_intent.kind == "author_origin_ranking" and (_has_specific_author_or_variety_anchor(_ga_ents_for_intent) or _has_specific_plant_anchor(_ga_ents_for_intent)))
@@ -2617,6 +2617,86 @@ class WikiCropGraphRAG:
                                 seen_ekeys_raw.add(ek_er)
                                 entities.append(er)
 
+                    # F-02: Promote canonical GiongCay (has_dedicated_page / fact_count > 0) when a zero-fact stub shadows exact surface (e.g. 'NK66' -> 'NK66 Bt/GT')
+                    _stub_var_terms: list[str] = []
+                    _stub_var_keys: set[str] = set()
+                    for _er_s in list(entities):
+                        _lbls_s = _entity_labels(_er_s)
+                        if "GiongCay" not in _lbls_s:
+                            continue
+                        _fc_s = int(_er_s.get("fact_count") or 0) if _er_s.get("fact_count") is not None else -1
+                        _hdp_s = bool(_er_s.get("has_dedicated_page"))
+                        if _fc_s == 0 and not _hdp_s:
+                            _tn_s = str(_er_s.get("ten_chinh") or _er_s.get("ten") or "").strip()
+                            _tn_l = _tn_s.lower()
+                            if _tn_s and (len(_tn_l) >= 4 or (len(_tn_l) >= 3 and any(ch.isdigit() for ch in _tn_l))):
+                                _stub_var_keys.add(str(_er_s.get("entity_key") or ""))
+                                if _tn_l not in _stub_var_terms:
+                                    _stub_var_terms.append(_tn_l)
+                    if _stub_var_terms:
+                        _sib_rows = sess.run(
+                            """
+                            MATCH (n:GiongCay)
+                            WHERE coalesce(n.fact_count, 0) > 0
+                              AND (
+                                any(t IN $stub_terms WHERE toLower(coalesce(n.ten, '')) CONTAINS t)
+                                OR any(t IN $stub_terms WHERE any(a IN coalesce(n.cach_goi, []) WHERE toLower(a) CONTAINS t))
+                              )
+                            RETURN labels(n) AS nhan,
+                                   coalesce(n.variety_key, n.key) AS entity_key,
+                                   n.ten AS ten_chinh,
+                                   coalesce(n.cach_goi, []) AS cach_goi,
+                                   coalesce(n.mo_ta, '') AS mo_ta,
+                                   n.coverage_status AS coverage_status,
+                                   n.has_dedicated_page AS has_dedicated_page,
+                                   n.fact_count AS fact_count,
+                                   n.degree AS degree,
+                                   10.0 AS match_score
+                            ORDER BY CASE WHEN n.has_dedicated_page = true THEN 0 ELSE 1 END,
+                                     coalesce(n.fact_count, 0) DESC,
+                                     size(coalesce(n.ten, '')) ASC
+                            LIMIT 20
+                            """,
+                            stub_terms=_stub_var_terms[:8],
+                        ).data()
+                        _promoted_stubs: set[str] = set()
+                        for _st_t in _stub_var_terms:
+                            _st_re = re.compile(rf"(?<!\w){re.escape(_st_t)}(?!\w)", re.IGNORECASE)
+                            for _sr in _sib_rows:
+                                _sr_surfs = [str(_sr.get("ten_chinh") or ""), *(str(a) for a in (_sr.get("cach_goi") or []))]
+                                if any(_st_re.search(sf) for sf in _sr_surfs):
+                                    _sr_ek = str(_sr.get("entity_key") or "")
+                                    if _sr_ek and _sr_ek not in seen_ekeys_raw:
+                                        seen_ekeys_raw.add(_sr_ek)
+                                        _sr_copy = dict(_sr)
+                                        _sr_copy["exact_match"] = True
+                                        _sr_copy["_stub_promoted"] = True
+                                        _cg_sr = list(_sr_copy.get("cach_goi") or [])
+                                        if _st_t not in {str(x).strip().lower() for x in _cg_sr}:
+                                            _cg_sr.append(_st_t)
+                                        _sr_copy["cach_goi"] = _cg_sr
+                                        entities.append(_sr_copy)
+                                    elif _sr_ek:
+                                        for _ex_e in entities:
+                                            if str(_ex_e.get("entity_key") or "") == _sr_ek:
+                                                _ex_e["exact_match"] = True
+                                                _ex_e["_stub_promoted"] = True
+                                                _cg_ex = list(_ex_e.get("cach_goi") or [])
+                                                if _st_t not in {str(x).strip().lower() for x in _cg_ex}:
+                                                    _cg_ex.append(_st_t)
+                                                _ex_e["cach_goi"] = _cg_ex
+                                                break
+                                    _promoted_stubs.add(_st_t)
+                                    break
+                        if _promoted_stubs:
+                            entities = [
+                                _e_keep for _e_keep in entities
+                                if not (
+                                    str(_e_keep.get("entity_key") or "") in _stub_var_keys
+                                    and str(_e_keep.get("ten_chinh") or _e_keep.get("ten") or "").strip().lower() in _promoted_stubs
+                                )
+                            ]
+
                     rescored_raw: list[tuple[int, float, float, dict[str, Any], str]] = []
                     for e in entities:
                         nhan = [lbl for lbl in (e.get("nhan") or []) if lbl not in {"ThucTheCayTrong", "KhaiNiemMien"}]
@@ -2781,7 +2861,7 @@ class WikiCropGraphRAG:
 
                         is_mentioned_s = any(_sf_mentioned_s(sf) for sf in surfaces_s)
                         if any(lbl in {"GiongCay", "PhanNhomGiong"} for lbl in lbls_s):
-                            if is_mentioned_s or (is_cross_rel_q and (has_exact_var or has_exact_crop)):
+                            if is_mentioned_s or bool(e.get("_stub_promoted")) or (is_cross_rel_q and (has_exact_var or has_exact_crop)):
                                 scoped_ents.append(e)
                         elif "SauBenh" in lbls_s or "SanPhamVatTu" in lbls_s or "HoatChatDuongChat" in lbls_s:
                             if any(
@@ -2878,6 +2958,11 @@ class WikiCropGraphRAG:
                                     "exact_match": False,
                                 })
                 if entity_keys or entity_names:
+                    plant_entity_keys = [
+                        k for k in entity_keys
+                        if str(k).startswith(("giongcay:", "variety:", "caytrong:", "crop:", "phannhomgiong:", "subgroup:"))
+                    ]
+                    has_plant_keys = bool(plant_entity_keys)
                     obs_rows = sess.run(
                         """
                         CALL () {
@@ -2903,11 +2988,13 @@ class WikiCropGraphRAG:
                                    coalesce(q.ocr_temp_suspect, false) AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
                                    reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   0 AS _branch_prio,
                                    CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                             UNION ALL
                             MATCH (q:QuanSatTinhTrang)-[:DO_TINH_TRANG|AP_DUNG_TAI|TRONG_DIEU_KIEN|O_GIAI_DOAN]->(c:KhaiNiemMien)
                             WHERE (($use_keys AND c.concept_key IN $entity_keys)
                                    OR (NOT $use_keys AND c.ten IN $names))
+                              AND (NOT $has_plant_keys OR NOT c:TinhTrang)
                               AND coalesce(q.ocr_temp_suspect, false) = false
                               AND coalesce(q.source_quarantined, false) = false
                             OPTIONAL MATCH (subj:ThucTheCayTrong|KhaiNiemMien)-[:CO_QUAN_SAT]->(q)
@@ -2929,14 +3016,15 @@ class WikiCropGraphRAG:
                                    coalesce(q.ocr_temp_suspect, false) AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
                                    reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   1 AS _branch_prio,
                                    CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                         }
                         WITH DISTINCT fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
                                materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
                                gia_tri_min, gia_tri_max, canonical_value_min, canonical_value_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
                                season, conflict_flag, generic_untargeted, comparison_type, trait_family,
-                               ocr_temp_suspect, evidence, evidence_quotes, _subj_prio
-                        ORDER BY _subj_prio ASC, fact_id ASC
+                               ocr_temp_suspect, evidence, evidence_quotes, _branch_prio, _subj_prio
+                        ORDER BY _branch_prio ASC, _subj_prio ASC, fact_id ASC
                         RETURN fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
                                materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
                                gia_tri_min, gia_tri_max, canonical_value_min, canonical_value_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
@@ -2947,6 +3035,7 @@ class WikiCropGraphRAG:
                         entity_keys=entity_keys,
                         names=entity_names,
                         use_keys=use_keys,
+                        has_plant_keys=has_plant_keys,
                     ).data()
 
                     step_pest_entity_keys = [
@@ -2979,6 +3068,7 @@ class WikiCropGraphRAG:
                                    false AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
                                    reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   0 AS _branch_prio,
                                    CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                             UNION ALL
                             MATCH (p:HuongDanDacTri)-[:DAC_TRI_CHO|SU_DUNG_VAT_TU|TRONG_DIEU_KIEN|AP_DUNG_TAI]->(c:KhaiNiemMien)
@@ -3005,6 +3095,7 @@ class WikiCropGraphRAG:
                                    false AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
                                    reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   1 AS _branch_prio,
                                    CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                         }
                         WITH DISTINCT fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
@@ -3012,8 +3103,8 @@ class WikiCropGraphRAG:
                                gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
                                season, conflict_flag, generic_untargeted, regulatory_status, banned_materials,
                                comparison_type, trait_family,
-                               ocr_temp_suspect, evidence, evidence_quotes, _subj_prio
-                        ORDER BY _subj_prio ASC, fact_id ASC
+                               ocr_temp_suspect, evidence, evidence_quotes, _branch_prio, _subj_prio
+                        ORDER BY _branch_prio ASC, _subj_prio ASC, fact_id ASC
                         RETURN fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
                                materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
                                gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
@@ -3054,6 +3145,7 @@ class WikiCropGraphRAG:
                                    coalesce(s.ocr_temp_suspect, false) AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
                                    reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   0 AS _branch_prio,
                                    CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                             UNION ALL
                             MATCH (s:BuocCanhTac)-[:SU_DUNG_VAT_TU|TRANH_VAT_TU|AP_DUNG_TAI|TRONG_DIEU_KIEN|O_GIAI_DOAN]->(c:KhaiNiemMien)
@@ -3081,6 +3173,7 @@ class WikiCropGraphRAG:
                                    coalesce(s.ocr_temp_suspect, false) AS ocr_temp_suspect,
                                    collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
                                    reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   1 AS _branch_prio,
                                    CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                         }
                         WITH DISTINCT fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
@@ -3088,8 +3181,8 @@ class WikiCropGraphRAG:
                                gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
                                season, conflict_flag, generic_untargeted, regulatory_status, banned_materials,
                                comparison_type, trait_family,
-                               ocr_temp_suspect, evidence, evidence_quotes, _subj_prio
-                        ORDER BY _subj_prio ASC, fact_id ASC
+                               ocr_temp_suspect, evidence, evidence_quotes, _branch_prio, _subj_prio
+                        ORDER BY _branch_prio ASC, _subj_prio ASC, fact_id ASC
                         RETURN fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
                                materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
                                gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
@@ -3489,7 +3582,7 @@ class WikiCropGraphRAG:
                             _ga_ents_neo.append(_norm_er)
                             break
             global_intent_neo = classify_global_analytical_intent(query, entities=_ga_ents_neo)
-            _ga_kinds_neo = {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema"}
+            _ga_kinds_neo = {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema", "crop_groups_overview"}
             _ga_blocked_neo = (
                 (global_intent_neo.kind == "material_ranking" and (_has_specific_material_anchor(_ga_ents_neo) or _has_specific_plant_anchor(_ga_ents_neo)))
                 or (global_intent_neo.kind == "author_origin_ranking" and (_has_specific_author_or_variety_anchor(_ga_ents_neo) or _has_specific_plant_anchor(_ga_ents_neo)))

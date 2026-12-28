@@ -330,6 +330,18 @@ def _replace_quoted_span_inplace(
     return text, False
 
 
+def _vi_phonetic_fold(word: str) -> str:
+    """Fold common Vietnamese phonetic confusions (tr/ch, gi/d, ng/n) for in-place entity restoration."""
+    w = _strip_vi_accents_plain(word).lower()
+    if w.startswith("tr") and len(w) >= 3:
+        w = "ch" + w[2:]
+    elif w.startswith("gi") and len(w) >= 3:
+        w = "d" + w[2:]
+    if w.endswith("ng") and len(w) >= 4:
+        w = w[:-1]
+    return w
+
+
 def _levenshtein_le(a: str, b: str, limit: int = 2) -> bool:
     """Kiểm tra khoảng cách Levenshtein giữa hai token ngắn có <= limit không."""
     if a == b:
@@ -475,7 +487,11 @@ def restore_kg_entities_from_raw(
                             # Không cho phép fuzzy ghi đè khi mã số giống khác nhau (vd ĐX14 != ĐX21, ST24 != ST25)
                             if (re.search(r"\d", w_diff) or re.search(r"\d", c_diff)) and re.findall(r"\d+", w_diff) != re.findall(r"\d+", c_diff):
                                 continue
-                            if _levenshtein_le(w_diff, c_diff, limit=2):
+                            if _levenshtein_le(w_diff, c_diff, limit=2) or (
+                                len(w_diff) >= 4
+                                and len(c_diff) >= 4
+                                and _levenshtein_le(_vi_phonetic_fold(w_diff), _vi_phonetic_fold(c_diff), limit=1)
+                            ):
                                 best_span = (spans[j][0], spans[j + w_len - 1][1])
                                 break
                     if best_span is not None:
@@ -1020,6 +1036,16 @@ class LocalQueryPlanner:
                         safe_norm_q = f"{safe_norm_q} ({cap_code})"
                 else:
                     safe_norm_q = f"{safe_norm_q} ({cap_code})"
+        # F-05b: Bảo toàn từ cực trị "nhất" (vd "ngắn ngày nhất?" không được rơi thành "ngắn ngày?")
+        _orig_has_nhat = bool(re.search(r"(?<!\w)(?:nhất|nhat)(?!\w)", f"{orig} || {pre_norm or ''}", re.IGNORECASE))
+        _norm_has_nhat = bool(re.search(r"(?<!\w)nhất(?!\w)", safe_norm_q, re.IGNORECASE))
+        if _orig_has_nhat and not _norm_has_nhat:
+            if re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", orig.lower()):
+                safe_norm_q = orig
+            elif pre_norm and re.search(r"(?<!\w)nhất(?!\w)", pre_norm, re.IGNORECASE):
+                safe_norm_q = pre_norm
+            else:
+                safe_norm_q = re.sub(r"(\s*\?+\s*)$", "", safe_norm_q).rstrip() + " nhất" + ("?" if safe_norm_q.strip().endswith("?") else "")
         # Bảo toàn các cụm ý định tiếng Việt tổng quát nếu SLM làm rơi hoặc đổi nghĩa sai
         # (tên thực thể cây/giống/sâu bệnh/địa danh đã được restore_kg_entities_from_raw khôi phục động từ KG)
         for must_term in _MUST_PRESERVE_INTENT_TERMS:
