@@ -3250,15 +3250,14 @@ def create_app(
                     ):
                         continue
                 pruned.append(r)
-            # Cap oversized pest-treatment / resistance graphs cleanly (prioritize direct pest edges)
-            if focus_pest_keys and len(pruned) > 50:
+            # Keep all direct valid pest edges, prioritizing direct focus-pest edges first
+            if focus_pest_keys and pruned:
                 pruned.sort(
                     key=lambda r_p: (
                         0 if (str(r_p.get("src_key") or "") in focus_pest_keys or str(r_p.get("dst_key") or "") in focus_pest_keys) else 1,
                         0 if str(r_p.get("rel_type") or "") in {"TRUYEN_BOI", "DAC_TRI_CHO", "BI_HAI_BOI", "KHANG", "CHONG_CHIU"} else 1,
                     )
                 )
-                pruned = pruned[:50]
             # Fail closed when intent-scoped pruning removes hub noise; only keep direct 1-hop edges
             # of a single focused entity on genuinely OPEN general-profile queries (never dump medical/vitamin
             # hub edges when an aspect-specific query like intercropping/rootstock/density has 0 matching edges).
@@ -3300,6 +3299,17 @@ def create_app(
         elif len(primary_focus_keys) >= 2:
             graph_mode = "comparison"
             # Giữ cạnh chạm ít nhất một thực thể đích (bỏ giống ngoài) và xen kẽ round-robin để không sót thực thể nào
+            def _is_crop_child_variety_bao_gom(rel_obj: dict[str, Any]) -> bool:
+                if str(rel_obj.get("rel_type") or "") != "BAO_GOM":
+                    return False
+                sk_v = str(rel_obj.get("src_key") or "")
+                dk_v = str(rel_obj.get("dst_key") or "")
+                sl_v = set(rel_obj.get("src_labels") or [])
+                dl_v = set(rel_obj.get("dst_labels") or [])
+                src_is_crop = ("CayTrong" in sl_v) or sk_v.startswith(("caytrong:", "crop:"))
+                dst_is_var = bool(dl_v & {"GiongCay", "PhanNhomGiong"}) or dk_v.startswith(("giongcay:", "variety:", "phannhomgiong:"))
+                return src_is_crop and dst_is_var
+
             raw_cmp_rels = [
                 r for r in relationships
                 if (
@@ -3307,6 +3317,7 @@ def create_app(
                     or str(r.get("dst_key") or "") in primary_focus_keys
                 )
                 and (wants_pedigree_q or r.get("rel_type") != "CO_NGUON_GOC_TU" or str(r.get("src_key") or "") in focus_var_keys)
+                and (is_variety_list_q or focus_var_keys or not _is_crop_child_variety_bao_gom(r))
             ]
             if focus_pest_keys or focus_mat_keys or len(raw_cmp_rels) > 12:
                 raw_cmp_rels = _prune_hub_noise_edges(raw_cmp_rels)
@@ -3325,13 +3336,8 @@ def create_app(
             interleaved_cmp: list[dict[str, Any]] = []
             seen_cmp_sig: set[tuple[str, str, str]] = set()
             max_bucket_len = max((len(b) for b in buckets.values()), default=0)
-            _CMP_REL_CAP = 40
             for idx_b in range(max_bucket_len):
-                if len(interleaved_cmp) >= _CMP_REL_CAP:
-                    break
                 for fk in ordered_focus_keys:
-                    if len(interleaved_cmp) >= _CMP_REL_CAP:
-                        break
                     b = buckets[fk]
                     if idx_b >= len(b):
                         continue
@@ -3442,12 +3448,18 @@ def create_app(
                 )
             )
             filtered_rels = _prune_hub_noise_edges(filtered_rels)
-            if not is_variety_list_q and len(filtered_rels) > (32 if semantic_rel_allow is None else 40):
-                filtered_rels = _cap_open_profile_hub_edges(
-                    filtered_rels,
-                    primary_entity_key,
-                    max_total=32 if semantic_rel_allow is None else 40,
-                )
+            if not is_variety_list_q and not focus_var_keys and primary_entity_key.startswith(("caytrong:", "crop:")):
+                filtered_rels = [
+                    r for r in filtered_rels
+                    if not (
+                        str(r.get("rel_type") or "") == "BAO_GOM"
+                        and str(r.get("src_key") or "") == primary_entity_key
+                        and (
+                            bool(set(r.get("dst_labels") or []) & {"GiongCay", "PhanNhomGiong"})
+                            or str(r.get("dst_key") or "").startswith(("giongcay:", "variety:", "phannhomgiong:"))
+                        )
+                    )
+                ]
             relationships = filtered_rels
             # Rebuild connected node set strictly from surviving edges + primary anchors
             connected_to_focus = set(primary_focus_keys) | parent_crop_keys_ui
@@ -4362,7 +4374,7 @@ def create_app(
                 if e.get("entity_key")
             ]
             grp_rt_rels = _call_with_neo4j_retry(
-                lambda: exp.get_rootstock_relations_for_group_keys(grp_keys_rt, limit=30)
+                lambda: exp.get_rootstock_relations_for_group_keys(grp_keys_rt, limit=None)
             )
             if grp_rt_rels:
                 seen_rel_sig = {

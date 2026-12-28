@@ -987,3 +987,447 @@ def test_v659_ood_weather_cooking_global_author_multipest_and_xen_canh() -> None
     d24_txt = " ".join(fmt_d24["summary_paragraphs"])
     assert "Sầu riêng" in d24_txt and "Chuối" in d24_txt
     assert "Cam mật không hạt" in d24_txt and "quýt" in d24_txt
+
+
+def test_crop_groups_overview_local_no_truncation() -> None:
+    from types import SimpleNamespace
+
+    from wikicrop_kg.graph.global_analytics import GlobalAnalyticalIntent
+
+    groups = [
+        {"entity_key": f"nhomcay:g{i:02d}", "label": "NhomCay", "ten": f"Nhóm {i:02d}"}
+        for i in range(13)
+    ]
+    crops = [
+        {"entity_key": f"caytrong:c{i:02d}_{j}", "label": "CayTrong", "ten": f"Cây {i:02d}-{j}"}
+        for i in range(13)
+        for j in range(4)
+    ]
+    rels = [
+        {
+            "src_key": f"nhomcay:g{i:02d}",
+            "rel_type": "BAO_GOM",
+            "dst_key": f"caytrong:c{i:02d}_{j}",
+        }
+        for i in range(13)
+        for j in range(4)
+    ]
+    # Duplicate edge should be deduplicated
+    rels.append(dict(rels[0]))
+    fake_index = SimpleNamespace(entities=groups + crops, relationships=rels, facts=[])
+
+    out = execute_global_analytics_local(
+        fake_index,
+        GlobalAnalyticalIntent(kind="crop_groups_overview"),
+        "Tổng hợp các nhóm cây trồng chính trong WikiCrop?",
+        limit=5,
+    )
+    assert out is not None
+    assert len(out["entities"]) == 13
+    assert len(out["key_specs"]) == 13
+    assert len(out["relationships"]) == 52
+    assert all(r.get("src_labels") == ["NhomCay"] and r.get("dst_labels") == ["CayTrong"] for r in out["relationships"])
+    assert {r["src_key"] for r in out["relationships"]} == {g["entity_key"] for g in groups}
+
+
+def test_crop_groups_overview_neo4j_no_truncation() -> None:
+    from wikicrop_kg.graph.global_analytics import (
+        GlobalAnalyticalIntent,
+        execute_global_analytics_neo4j,
+    )
+
+    group_rows = [
+        {
+            "entity_key": f"nhomcay:g{i:02d}",
+            "ten": f"Nhóm {i:02d}",
+            "crop_count": 4,
+            "variety_count": 10 - (i % 5),
+        }
+        for i in range(13)
+    ]
+    rel_rows = [
+        {
+            "src_key": f"nhomcay:g{i:02d}",
+            "src_name": f"Nhóm {i:02d}",
+            "src_labels": ["NhomCay"],
+            "dst_key": f"caytrong:c{i:02d}_{j}",
+            "dst_name": f"Cây {i:02d}-{j}",
+            "dst_labels": ["CayTrong"],
+        }
+        for i in range(13)
+        for j in range(4)
+    ]
+    rel_rows.append(dict(rel_rows[0]))
+    captured_queries: list[str] = []
+
+    class _FakeRes:
+        def __init__(self, rows: list[dict[str, Any]]) -> None:
+            self._rows = rows
+
+        def data(self) -> list[dict[str, Any]]:
+            return self._rows
+
+    class _FakeSess:
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def run(self, cypher: str, **_kwargs: object) -> _FakeRes:
+            captured_queries.append(cypher)
+            if "MATCH (g:NhomCay)-[:BAO_GOM]->(c:CayTrong)" in cypher:
+                return _FakeRes(rel_rows)
+            return _FakeRes(group_rows)
+
+    class _FakeDriver:
+        def session(self, **_kwargs: object) -> _FakeSess:
+            return _FakeSess()
+
+    out = execute_global_analytics_neo4j(
+        _FakeDriver(),
+        "test",
+        GlobalAnalyticalIntent(kind="crop_groups_overview"),
+        "Tổng hợp các nhóm cây trồng chính trong WikiCrop?",
+        limit=5,
+    )
+    assert out is not None
+    rel_queries = [q for q in captured_queries if "MATCH (g:NhomCay)-[:BAO_GOM]->(c:CayTrong)" in q]
+    assert len(rel_queries) == 1
+    assert "LIMIT" not in rel_queries[0].upper()
+    assert len(out["entities"]) == 13
+    assert len(out["key_specs"]) == 13
+    assert len(out["relationships"]) == 52
+    assert all(r.get("src_labels") == ["NhomCay"] and r.get("dst_labels") == ["CayTrong"] for r in out["relationships"])
+    assert {r["src_key"] for r in out["relationships"]} == {g["entity_key"] for g in group_rows}
+
+
+def test_explorer_crop_groups_overview_keeps_all_crop_nodes() -> None:
+    captured_queries: list[str] = []
+    crop_nodes = [{"key": f"caytrong:c{i}", "ten": f"Cây {i}"} for i in range(9)]
+    crop_nodes.append(dict(crop_nodes[0]))  # duplicate should be deduped
+
+    class _FakeRes:
+        def data(self) -> list[dict[str, Any]]:
+            return [
+                {
+                    "key": "nhomcay:test",
+                    "ten": "Nhóm kiểm thử",
+                    "crop_count": 9,
+                    "variety_count": 20,
+                    "sample_crops": [c["ten"] for c in crop_nodes],
+                    "sample_crop_nodes": crop_nodes,
+                }
+            ]
+
+    class _FakeSess:
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def run(self, cypher: str, **_kwargs: object) -> _FakeRes:
+            captured_queries.append(cypher)
+            return _FakeRes()
+
+    class _FakeDriver:
+        def session(self, **_kwargs: object) -> _FakeSess:
+            return _FakeSess()
+
+    explorer = Neo4jExplorer(_FakeDriver(), "test")
+    groups = explorer.get_crop_groups_overview()
+    assert len(captured_queries) == 1
+    assert "[..6]" not in captured_queries[0]
+    assert len(groups) == 1
+    assert len(groups[0]["sample_crop_nodes"]) == 9
+
+    edges = explorer.get_global_graph_relationships([], groups, limit=None)
+    assert len(edges) == 9
+    assert {e["dst_key"] for e in edges} == {f"caytrong:c{i}" for i in range(9)}
+
+
+def test_pest_disease_ranking_uncapped_and_lifts_varieties_to_species() -> None:
+    from types import SimpleNamespace
+
+    from wikicrop_kg.graph.global_analytics import (
+        GlobalAnalyticalIntent,
+        execute_global_analytics_neo4j,
+    )
+
+    crops = [
+        {"entity_key": f"caytrong:c{i}", "label": "CayTrong", "ten": f"Cây {i}"}
+        for i in range(5)
+    ]
+    vars_ = [
+        {"entity_key": "giongcay:v0", "label": "GiongCay", "ten": "Giống 0"},
+        {"entity_key": "giongcay:v1", "label": "GiongCay", "ten": "Giống 1"},
+    ]
+    pests = [{"entity_key": "saubenh:dao_on", "label": "SauBenh", "ten": "Bệnh đạo ôn"}]
+    rels = [
+        {"src_key": "caytrong:c0", "src_label": "CayTrong", "src_name": "Cây 0", "rel_type": "BAO_GOM", "dst_key": "giongcay:v0", "dst_label": "GiongCay", "dst_name": "Giống 0"},
+        {"src_key": "caytrong:c1", "src_label": "CayTrong", "src_name": "Cây 1", "rel_type": "BAO_GOM", "dst_key": "giongcay:v1", "dst_label": "GiongCay", "dst_name": "Giống 1"},
+        *[
+            {"src_key": f"caytrong:c{i}", "src_label": "CayTrong", "src_name": f"Cây {i}", "rel_type": "BI_HAI_BOI", "dst_key": "saubenh:dao_on", "dst_label": "SauBenh", "dst_name": "Bệnh đạo ôn"}
+            for i in range(5)
+        ],
+        {"src_key": "giongcay:v0", "src_label": "GiongCay", "src_name": "Giống 0", "rel_type": "BI_HAI_BOI", "dst_key": "saubenh:dao_on", "dst_label": "SauBenh", "dst_name": "Bệnh đạo ôn"},
+        {"src_key": "giongcay:v1", "src_label": "GiongCay", "src_name": "Giống 1", "rel_type": "BI_HAI_BOI", "dst_key": "saubenh:dao_on", "dst_label": "SauBenh", "dst_name": "Bệnh đạo ôn"},
+    ]
+    fake_index = SimpleNamespace(entities=crops + vars_ + pests, relationships=rels, facts=[], text_units=[])
+    out_local = execute_global_analytics_local(
+        fake_index,
+        GlobalAnalyticalIntent(kind="pest_disease_ranking", sub_filter="disease_only"),
+        "bệnh nào nguy hiểm nhất đối với cây trồng",
+        limit=5,
+    )
+    assert out_local is not None
+    assert len(out_local["relationships"]) == 5
+    assert all(r["src_labels"] == ["CayTrong"] for r in out_local["relationships"])
+    assert all(not r["src_key"].startswith("giongcay:") for r in out_local["relationships"])
+
+    # Neo4j mock verifies no [..3] slice in Cypher and all 5 edges returned
+    captured_queries: list[str] = []
+
+    class _FakeRes:
+        def __init__(self, rows: list[dict[str, Any]]) -> None:
+            self._rows = rows
+
+        def data(self) -> list[dict[str, Any]]:
+            return self._rows
+
+        def single(self) -> dict[str, Any]:
+            return {"cnt": 400}
+
+    class _FakeSess:
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def run(self, cypher: str, **_kwargs: object) -> _FakeRes:
+            captured_queries.append(cypher)
+            if "MATCH (h:ThucTheCayTrong)-[r:BI_HAI_BOI]->(sb:SauBenh)" in cypher:
+                return _FakeRes([
+                    {
+                        "entity_key": "saubenh:dao_on",
+                        "ten": "Bệnh đạo ôn",
+                        "host_crop_count": 5,
+                        "host_variety_count": 2,
+                        "guidance_cnt": 3,
+                        "sample_hosts": [f"Cây {i}" for i in range(5)],
+                        "evidence_quotes": [],
+                        "sample_rels": [
+                            {
+                                "src_key": f"caytrong:c{i}",
+                                "src_name": f"Cây {i}",
+                                "src_labels": ["CayTrong"],
+                                "rel_type": "BI_HAI_BOI",
+                                "dst_key": "saubenh:dao_on",
+                                "dst_name": "Bệnh đạo ôn",
+                                "dst_labels": ["SauBenh"],
+                            }
+                            for i in range(5)
+                        ],
+                    }
+                ])
+            return _FakeRes([])
+
+    class _FakeDriver:
+        def session(self, **_kwargs: object) -> _FakeSess:
+            return _FakeSess()
+
+    out_neo = execute_global_analytics_neo4j(
+        _FakeDriver(),
+        "test",
+        GlobalAnalyticalIntent(kind="pest_disease_ranking", sub_filter="disease_only"),
+        "bệnh nào nguy hiểm nhất đối với cây trồng",
+        limit=5,
+    )
+    assert out_neo is not None
+    pest_q = [q for q in captured_queries if "MATCH (h:ThucTheCayTrong)-[r:BI_HAI_BOI]->(sb:SauBenh)" in q]
+    assert len(pest_q) == 1
+    assert "[..3]" not in pest_q[0]
+    assert len(out_neo["relationships"]) == 5
+
+
+def test_taxonomy_and_author_rankings_return_uncapped_1hop_relationships() -> None:
+    from types import SimpleNamespace
+
+    from wikicrop_kg.graph.global_analytics import GlobalAnalyticalIntent
+
+    entities = [
+        {"entity_key": "taxon:ho:poaceae", "label": "PhanLoaiSinhHoc", "ten": "Poaceae", "rank": "ho", "is_plant": True},
+        {"entity_key": "tacgia:vientl", "label": "TacGiaDonVi", "ten": "Viện Lúa"},
+        *[{"entity_key": f"caytrong:c{i}", "label": "CayTrong", "ten": f"Cây {i}"} for i in range(6)],
+        *[{"entity_key": f"giongcay:v{i}", "label": "GiongCay", "ten": f"Giống {i}"} for i in range(6)],
+    ]
+    rels = [
+        *[
+            {"src_key": f"caytrong:c{i}", "src_label": "CayTrong", "src_name": f"Cây {i}", "rel_type": "THUOC_PHAN_LOAI", "dst_key": "taxon:ho:poaceae", "dst_label": "PhanLoaiSinhHoc", "dst_name": "Poaceae"}
+            for i in range(6)
+        ],
+        *[
+            {"src_key": f"giongcay:v{i}", "src_label": "GiongCay", "src_name": f"Giống {i}", "rel_type": "THUOC_PHAN_LOAI", "dst_key": "taxon:ho:poaceae", "dst_label": "PhanLoaiSinhHoc", "dst_name": "Poaceae"}
+            for i in range(6)
+        ],
+        *[
+            {"src_key": f"giongcay:v{i}", "src_label": "GiongCay", "src_name": f"Giống {i}", "rel_type": "DUOC_CHON_TAO_BOI", "dst_key": "tacgia:vientl", "dst_label": "TacGiaDonVi", "dst_name": "Viện Lúa"}
+            for i in range(6)
+        ],
+    ]
+    fake_index = SimpleNamespace(entities=entities, relationships=rels, facts=[])
+
+    tax_out = execute_global_analytics_local(
+        fake_index,
+        GlobalAnalyticalIntent(kind="taxonomy_ranking", sub_filter="ho"),
+        "họ thực vật nào có nhiều cây trồng nhất trong WikiCrop",
+        limit=5,
+    )
+    assert tax_out is not None
+    assert len(tax_out["relationships"]) == 6
+    assert all(r["src_labels"] == ["CayTrong"] and r["rel_type"] == "THUOC_PHAN_LOAI" for r in tax_out["relationships"])
+
+    auth_out = execute_global_analytics_local(
+        fake_index,
+        GlobalAnalyticalIntent(kind="author_origin_ranking", sub_filter="author"),
+        "viện nào chọn tạo nhiều giống nhất",
+        limit=5,
+    )
+    assert auth_out is not None
+    assert len(auth_out["relationships"]) == 6
+    assert all(r["rel_type"] == "DUOC_CHON_TAO_BOI" and r["dst_key"] == "tacgia:vientl" for r in auth_out["relationships"])
+
+
+def test_entity_focus_and_comparison_uncapped_without_descendant_variety_bloat() -> None:
+    def _build_engine(mode_res: dict[str, Any]) -> Any:
+        class _FakeEng:
+            def answer(self, *_args: object, **_kwargs: object) -> dict[str, Any]:
+                return mode_res
+
+        return _FakeEng()
+
+    # 1) Entity focus: >40 valid species-level pest edges are NOT capped,
+    #    while child GiongCay BAO_GOM edges are excluded on a general species profile.
+    rice_ent = {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa", "exact_match": True, "cach_goi": []}
+    pest_ents = [{"entity_key": f"saubenh:b{i}", "label": "SauBenh", "ten": f"Bệnh {i}", "cach_goi": []} for i in range(45)]
+    var_ents = [{"entity_key": f"giongcay:v{i}", "label": "GiongCay", "ten": f"Giống lúa V{i}", "cach_goi": []} for i in range(10)]
+    focus_rels = [
+        *[
+            {"src_key": "caytrong:lua", "src_name": "Lúa", "src_labels": ["CayTrong"], "rel_type": "BI_HAI_BOI", "dst_key": f"saubenh:b{i}", "dst_name": f"Bệnh {i}", "dst_labels": ["SauBenh"]}
+            for i in range(45)
+        ],
+        *[
+            {"src_key": "caytrong:lua", "src_name": "Lúa", "src_labels": ["CayTrong"], "rel_type": "BAO_GOM", "dst_key": f"giongcay:v{i}", "dst_name": f"Giống lúa V{i}", "dst_labels": ["GiongCay"]}
+            for i in range(10)
+        ],
+    ]
+    app_focus = create_app(
+        engine=_build_engine({
+            "mode_used": "hybrid",
+            "refused": False,
+            "answer": "Thông tin tổng quan về cây Lúa.",
+            "citations": [],
+            "context": {"entities": [rice_ent, *pest_ents, *var_ents], "relationships": focus_rels, "facts": [], "text_units": [], "communities": []},
+        }),
+        explorer=Neo4jExplorer(_EmptyDriver(), "test"),
+        local_ai_backend=_OfflineSLM(),
+    )
+    resp_gen = TestClient(app_focus).post("/api/ask", json={"query": "Tổng quan về cây lúa", "mode": "hybrid", "top_k": 5})
+    assert resp_gen.status_code == 200
+    rels_gen = resp_gen.json()["relationships"]
+    assert sum(1 for r in rels_gen if r["rel_type"] == "BI_HAI_BOI") == 45
+    assert not any(r["rel_type"] == "BAO_GOM" and r["dst_key"].startswith("giongcay:") for r in rels_gen)
+
+    # Variety list query MUST still keep all descendant varieties
+    resp_vars = TestClient(app_focus).post("/api/ask", json={"query": "Cây lúa gồm những giống nào?", "mode": "hybrid", "top_k": 5})
+    assert resp_vars.status_code == 200
+    rels_vars = resp_vars.json()["relationships"]
+    assert sum(1 for r in rels_vars if r["rel_type"] == "BAO_GOM" and r["dst_key"].startswith("giongcay:")) == 10
+
+    # 2) Comparison: >40 valid species-level edges are NOT capped and child varieties are excluded
+    corn_ent = {"entity_key": "caytrong:ngo", "label": "CayTrong", "ten": "Ngô", "exact_match": True, "cach_goi": []}
+    cmp_rels = [
+        *[
+            {"src_key": "caytrong:lua", "src_name": "Lúa", "src_labels": ["CayTrong"], "rel_type": "BI_HAI_BOI", "dst_key": f"saubenh:b{i}", "dst_name": f"Bệnh {i}", "dst_labels": ["SauBenh"]}
+            for i in range(25)
+        ],
+        *[
+            {"src_key": "caytrong:ngo", "src_name": "Ngô", "src_labels": ["CayTrong"], "rel_type": "BI_HAI_BOI", "dst_key": f"saubenh:b{i}", "dst_name": f"Bệnh {i}", "dst_labels": ["SauBenh"]}
+            for i in range(25)
+        ],
+        *[
+            {"src_key": "caytrong:lua", "src_name": "Lúa", "src_labels": ["CayTrong"], "rel_type": "BAO_GOM", "dst_key": f"giongcay:v{i}", "dst_name": f"Giống lúa V{i}", "dst_labels": ["GiongCay"]}
+            for i in range(10)
+        ],
+    ]
+    app_cmp = create_app(
+        engine=_build_engine({
+            "mode_used": "hybrid",
+            "refused": False,
+            "answer": "So sánh cây Lúa và cây Ngô.",
+            "citations": [],
+            "context": {"entities": [rice_ent, corn_ent, *pest_ents, *var_ents], "relationships": cmp_rels, "facts": [], "text_units": [], "communities": []},
+        }),
+        explorer=Neo4jExplorer(_EmptyDriver(), "test"),
+        local_ai_backend=_OfflineSLM(),
+    )
+    resp_cmp = TestClient(app_cmp).post("/api/ask", json={"query": "So sánh sâu bệnh của lúa và ngô", "mode": "hybrid", "top_k": 5})
+    assert resp_cmp.status_code == 200
+    rels_cmp = resp_cmp.json()["relationships"]
+    assert len(rels_cmp) == 50
+    assert not any(r["rel_type"] == "BAO_GOM" and r["dst_key"].startswith("giongcay:") for r in rels_cmp)
+
+
+def test_concept_qa_relation_and_env_polarity_return_all_edges_over_45() -> None:
+    from types import SimpleNamespace
+
+    from wikicrop_kg.web.concept_qa import (
+        _run_environment_polarity_enum,
+        _run_relation_centric,
+    )
+
+    rel_edges = [
+        {
+            "src_key": f"caytrong:a{i}",
+            "src_name": f"Cây A{i}",
+            "src_labels": ["CayTrong"],
+            "rel_type": "XEN_CANH_VOI",
+            "dst_key": f"caytrong:b{i}",
+            "dst_name": f"Cây B{i}",
+            "dst_labels": ["CayTrong"],
+        }
+        for i in range(55)
+    ]
+    env_edges = [
+        {
+            "src_key": f"caytrong:e{i}",
+            "src_name": f"Cây E{i}",
+            "src_labels": ["CayTrong"],
+            "rel_type": "CHIU_DUOC",
+            "dst_key": "dieukienmoitruong:dat_phen",
+            "dst_name": "đất phèn",
+            "dst_labels": ["DieuKienMoiTruong"],
+        }
+        for i in range(55)
+    ]
+    fake_index = SimpleNamespace(
+        entities=[{"entity_key": "dieukienmoitruong:dat_phen", "label": "DieuKienMoiTruong", "ten": "đất phèn"}],
+        relationships=rel_edges + env_edges,
+        facts=[],
+        text_units=[],
+    )
+
+    rel_out = _run_relation_centric({"rel_types": ["XEN_CANH_VOI"], "target_filter": ""}, local_index=fake_index)
+    assert rel_out is not None
+    assert len(rel_out["relationships"]) == 55
+    assert len(rel_out["entities"]) == 110
+
+    env_out = _run_environment_polarity_enum(
+        {"env_entities": [{"entity_key": "dieukienmoitruong:dat_phen", "ten": "đất phèn"}], "polarity": "positive_tolerance"},
+        local_index=fake_index,
+    )
+    assert env_out is not None
+    assert len(env_out["relationships"]) == 55
+    assert len(env_out["entities"]) == 56

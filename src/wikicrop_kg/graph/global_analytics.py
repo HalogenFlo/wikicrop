@@ -974,6 +974,7 @@ def _build_pest_disease_response(
     specs: list[dict[str, str]] = []
     entities_out: list[dict[str, Any]] = []
     rels_out: list[dict[str, Any]] = []
+    seen_rels: set[tuple[str, str, str]] = set()
     cits_out: list[dict[str, str]] = []
     src_uids: list[str] = []
     seen_uids: set[str] = set()
@@ -1006,7 +1007,19 @@ def _build_pest_disease_response(
             "match_score": round(float(it["display_score"]), 3),
             "exact_match": True,
         })
-        rels_out.extend((it.get("sample_rels") or [])[:2])
+        for sr in it.get("sample_rels") or []:
+            if not isinstance(sr, dict):
+                continue
+            sk_s = str(sr.get("src_key") or "").strip()
+            rt_s = str(sr.get("rel_type") or "").strip()
+            dk_s = str(sr.get("dst_key") or "").strip()
+            if not sk_s or not dk_s or not rt_s:
+                continue
+            sig_s = (sk_s, rt_s, dk_s)
+            if sig_s in seen_rels:
+                continue
+            seen_rels.add(sig_s)
+            rels_out.append(sr)
         for qobj in [*(it.get("severity_quotes") or []), *(it.get("evidence_quotes") or [])]:
             uid = str(qobj.get("unit_id") or "").strip()
             if not uid:
@@ -1107,6 +1120,8 @@ def _build_simple_ranking_response(
 
     specs: list[dict[str, str]] = []
     ents: list[dict[str, Any]] = []
+    rels_out: list[dict[str, Any]] = []
+    seen_rels: set[tuple[str, str, str]] = set()
     cits: list[dict[str, str]] = []
     uids: list[str] = []
     seen_u: set[str] = set()
@@ -1129,6 +1144,19 @@ def _build_simple_ranking_response(
             "match_score": float(r["count"]),
             "exact_match": True,
         })
+        for sr in r.get("sample_rels") or []:
+            if not isinstance(sr, dict):
+                continue
+            sk_s = str(sr.get("src_key") or "").strip()
+            rt_s = str(sr.get("rel_type") or "").strip()
+            dk_s = str(sr.get("dst_key") or "").strip()
+            if not sk_s or not dk_s or not rt_s:
+                continue
+            sig_s = (sk_s, rt_s, dk_s)
+            if sig_s in seen_rels:
+                continue
+            seen_rels.add(sig_s)
+            rels_out.append(sr)
         for ev in r.get("evidence") or []:
             uid = str(ev.get("unit_id") or "").strip()
             if uid and uid not in seen_u:
@@ -1154,7 +1182,7 @@ def _build_simple_ranking_response(
         "ranked_items": top,
         "entities": ents,
         "facts": [],
-        "relationships": [],
+        "relationships": rels_out,
         "citations": cits,
         "source_unit_ids": uids[:20],
     }
@@ -1243,6 +1271,7 @@ def execute_global_analytics_local(
                     "host_names_seen": set(),
                     "guidance_ids": set(),
                     "sample_rels": [],
+                    "sample_rels_seen": set(),
                     "sample_facts": [],
                     "evidence_quotes": [],
                 }
@@ -1266,11 +1295,15 @@ def execute_global_analytics_local(
             sk = str(r.get("src_key") or "")
             sl = str(r.get("src_label") or "")
             sname = str(r.get("src_name") or (ent_by_key.get(sk) or {}).get("ten") or "")
+            edge_src_key = sk
+            edge_src_name = sname
+            edge_src_labels = [sl] if sl else []
             if sl == "CayTrong" or sk.startswith(("crop:", "caytrong:")):
                 rec["crops"].add(sk)
                 if sname and sname not in rec["host_names_seen"]:
                     rec["host_names_seen"].add(sname)
                     rec["host_names"].append(sname)
+                edge_src_labels = ["CayTrong"]
             elif sl == "GiongCay" or sk.startswith(("variety:", "giongcay:")):
                 rec["varieties"].add(sk)
                 parent_ck = var_to_crop.get(sk)
@@ -1280,11 +1313,17 @@ def execute_global_analytics_local(
                     if pn and pn not in rec["host_names_seen"]:
                         rec["host_names_seen"].add(pn)
                         rec["host_names"].append(pn)
-            if len(rec["sample_rels"]) < 3:
+                    if not intent.target_crop_key:
+                        edge_src_key = parent_ck
+                        edge_src_name = pn or parent_ck
+                        edge_src_labels = ["CayTrong"]
+            rel_sig = (edge_src_key, "BI_HAI_BOI", sb_key)
+            if edge_src_key and rel_sig not in rec["sample_rels_seen"]:
+                rec["sample_rels_seen"].add(rel_sig)
                 rec["sample_rels"].append({
-                    "src_key": sk,
-                    "src_name": sname,
-                    "src_labels": [sl] if sl else [],
+                    "src_key": edge_src_key,
+                    "src_name": edge_src_name,
+                    "src_labels": edge_src_labels,
                     "rel_type": "BI_HAI_BOI",
                     "dst_key": sb_key,
                     "dst_name": normalize_display_name(sb_name),
@@ -1380,9 +1419,32 @@ def execute_global_analytics_local(
                     "crop_seen": set(),
                     "warning": "",
                     "evidence": [],
+                    "sample_rels": [],
+                    "sample_rels_seen": set(),
                 })
                 if sk:
                     rec["subjects"].add(sk)
+                    e_sk = sk
+                    e_sname = sname or str((ent_by_key.get(sk) or {}).get("ten") or sk)
+                    e_ent = ent_by_key.get(sk) or {}
+                    e_lbl = str(e_ent.get("sub_label") or e_ent.get("label") or ("GiongCay" if sk.startswith(("variety:", "giongcay:")) else "CayTrong"))
+                    if sk.startswith(("variety:", "giongcay:")) and sk in var_to_crop:
+                        parent_ck_m = var_to_crop[sk]
+                        e_sk = parent_ck_m
+                        e_sname = str((ent_by_key.get(parent_ck_m) or {}).get("ten") or parent_ck_m)
+                        e_lbl = "CayTrong"
+                    sig_m = (e_sk, "SU_DUNG_VAT_TU", rec["entity_key"])
+                    if e_sk and sig_m not in rec["sample_rels_seen"]:
+                        rec["sample_rels_seen"].add(sig_m)
+                        rec["sample_rels"].append({
+                            "src_key": e_sk,
+                            "src_name": e_sname,
+                            "src_labels": [e_lbl],
+                            "rel_type": "SU_DUNG_VAT_TU",
+                            "dst_key": rec["entity_key"],
+                            "dst_name": mname,
+                            "dst_labels": [rec["label"]],
+                        })
                 if sname and sname not in rec["crop_seen"]:
                     rec["crop_seen"].add(sname)
                     rec["crops"].append(sname)
@@ -1416,6 +1478,7 @@ def execute_global_analytics_local(
                     "samples": r["crops"][:5],
                     "warning": r["warning"],
                     "evidence": r["evidence"],
+                    "sample_rels": r["sample_rels"],
                 }
                 for r in by_mat.values()
             ),
@@ -1472,6 +1535,10 @@ def execute_global_analytics_local(
                 "samples": [],
                 "sample_seen": set(),
                 "evidence": [],
+                "crop_rels": [],
+                "crop_rels_seen": set(),
+                "var_rels": [],
+                "var_rels_seen": set(),
             })
             sname = str(r.get("src_name") or (ent_by_key.get(sk) or {}).get("ten") or "")
             if sl == "CayTrong":
@@ -1479,8 +1546,32 @@ def execute_global_analytics_local(
                 if sname and sname not in rec["sample_seen"]:
                     rec["sample_seen"].add(sname)
                     rec["samples"].append(sname)
+                sig_t = (sk, "THUOC_PHAN_LOAI", anc)
+                if sk and sig_t not in rec["crop_rels_seen"]:
+                    rec["crop_rels_seen"].add(sig_t)
+                    rec["crop_rels"].append({
+                        "src_key": sk,
+                        "src_name": sname or sk,
+                        "src_labels": ["CayTrong"],
+                        "rel_type": "THUOC_PHAN_LOAI",
+                        "dst_key": anc,
+                        "dst_name": tname,
+                        "dst_labels": ["PhanLoaiSinhHoc"],
+                    })
             else:
                 rec["vars"].add(sk)
+                sig_tv = (sk, "THUOC_PHAN_LOAI", anc)
+                if sk and sig_tv not in rec["var_rels_seen"]:
+                    rec["var_rels_seen"].add(sig_tv)
+                    rec["var_rels"].append({
+                        "src_key": sk,
+                        "src_name": sname or sk,
+                        "src_labels": ["GiongCay"],
+                        "rel_type": "THUOC_PHAN_LOAI",
+                        "dst_key": anc,
+                        "dst_name": tname,
+                        "dst_labels": ["PhanLoaiSinhHoc"],
+                    })
             props = r.get("props") or {}
             uid = str(r.get("unit_id") or props.get("unit_id") or "")
             if uid and len(rec["evidence"]) < 2:
@@ -1500,6 +1591,7 @@ def execute_global_analytics_local(
                     "unit_label": f"cây trồng ({len(r['vars'])} giống)" if r["crops"] else "giống cây",
                     "samples": r["samples"][:5],
                     "evidence": r["evidence"],
+                    "sample_rels": r["crop_rels"] if r["crops"] else r["var_rels"],
                 }
                 for r in by_tax.values()
             ),
@@ -1553,14 +1645,27 @@ def execute_global_analytics_local(
                 str((ent_by_key.get(vk) or {}).get("ten") or vk)
                 for vk in var_keys_found
             )[:5]
+            crop_name_cv = str(e_obj.get("ten") or ek_c)
             crop_rows_cv.append({
                 "entity_key": ek_c,
                 "label": "CayTrong",
-                "ten": str(e_obj.get("ten") or ek_c),
+                "ten": crop_name_cv,
                 "count": len(var_keys_found),
                 "unit_label": "giống cây",
                 "samples": samples_v,
                 "evidence": [],
+                "sample_rels": [
+                    {
+                        "src_key": ek_c,
+                        "src_name": crop_name_cv,
+                        "src_labels": ["CayTrong"],
+                        "rel_type": "BAO_GOM",
+                        "dst_key": vk,
+                        "dst_name": str((ent_by_key.get(vk) or {}).get("ten") or vk),
+                        "dst_labels": ["GiongCay"],
+                    }
+                    for vk in sorted(var_keys_found)
+                ],
             })
         crop_rows_cv.sort(key=lambda x: (-x["count"], x["ten"]))
         return _build_simple_ranking_response(
@@ -1590,9 +1695,24 @@ def execute_global_analytics_local(
                 "samples": [],
                 "sample_seen": set(),
                 "evidence": [],
+                "sample_rels": [],
+                "sample_rels_seen": set(),
             })
             if sk:
                 rec["items"].add(sk)
+                sl_a = str(r.get("src_label") or (ent_by_key.get(sk) or {}).get("sub_label") or (ent_by_key.get(sk) or {}).get("label") or ("GiongCay" if sk.startswith(("variety:", "giongcay:")) else "CayTrong"))
+                sig_a = (sk, rel_type, dk)
+                if dk and sig_a not in rec["sample_rels_seen"]:
+                    rec["sample_rels_seen"].add(sig_a)
+                    rec["sample_rels"].append({
+                        "src_key": sk,
+                        "src_name": sname or sk,
+                        "src_labels": [sl_a],
+                        "rel_type": rel_type,
+                        "dst_key": dk,
+                        "dst_name": dn,
+                        "dst_labels": [rec["label"]],
+                    })
             if sname and sname not in rec["sample_seen"]:
                 rec["sample_seen"].add(sname)
                 rec["samples"].append(sname)
@@ -1614,6 +1734,7 @@ def execute_global_analytics_local(
                     "unit_label": "giống/cây",
                     "samples": r["samples"][:5],
                     "evidence": r["evidence"],
+                    "sample_rels": r["sample_rels"],
                 }
                 for r in by_node.values()
             ),
@@ -1700,29 +1821,35 @@ def execute_global_analytics_local(
             if cv_res and cv_res.get("summary_paragraphs"):
                 paras_g.extend(cv_res["summary_paragraphs"][:1])
         g_rels_local: list[dict[str, Any]] = []
+        seen_g_rels_local: set[tuple[str, str, str]] = set()
         for r in rels:
             if r.get("rel_type") != "BAO_GOM":
                 continue
             sk_r, dk_r = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
             if sk_r in groups_by_key and dk_r in crop_to_groups:
+                sig_r = (sk_r, "BAO_GOM", dk_r)
+                if sig_r in seen_g_rels_local:
+                    continue
+                seen_g_rels_local.add(sig_r)
                 de_r = ent_by_key.get(dk_r) or {}
                 g_rels_local.append({
                     "src_key": sk_r,
                     "src_name": groups_by_key[sk_r]["ten"],
+                    "src_labels": ["NhomCay"],
                     "rel_type": "BAO_GOM",
                     "dst_key": dk_r,
                     "dst_name": str(de_r.get("ten") or dk_r),
+                    "dst_labels": ["CayTrong"],
                 })
-                if len(g_rels_local) >= 36:
-                    break
+        g_rels_local.sort(key=lambda x: (x["src_name"], x["dst_name"]))
         return {
             "kind": "crop_groups_overview",
             "summary_paragraphs": paras_g,
             "key_specs": [
                 {"subject": x["ten"], "label": "Quy mô nhóm", "value": f"{x['crop_count']} cây trồng, {x['variety_count']} giống"}
-                for x in g_rows[:limit]
+                for x in g_rows
             ],
-            "entities": [{"entity_key": x["entity_key"], "label": "NhomCay", "ten": x["ten"]} for x in g_rows[:limit]],
+            "entities": [{"entity_key": x["entity_key"], "label": "NhomCay", "ten": x["ten"]} for x in g_rows],
             "facts": [],
             "relationships": g_rels_local,
             "source_unit_ids": [],
@@ -1850,7 +1977,7 @@ def execute_global_analytics_neo4j(
                              collect(DISTINCT CASE WHEN h:GiongCay THEN h.variety_key ELSE null END) AS vars,
                              collect(DISTINCT CASE WHEN h:CayTrong THEN h.ten WHEN p IS NOT NULL THEN p.ten ELSE null END)[..8] AS host_names,
                              collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(h.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..6] AS evs,
-                             collect(DISTINCT {src_key: coalesce(h.crop_key, h.variety_key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']})[..3] AS srels
+                             collect(DISTINCT {src_key: coalesce(h.crop_key, h.variety_key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}) AS srels
                         OPTIONAL MATCH (gd:HuongDanDacTri)-[:DAC_TRI_CHO]->(sb)
                         WHERE coalesce(gd.source_quarantined, false) = false
                           AND coalesce(gd.generic_untargeted, false) = false
@@ -1886,7 +2013,11 @@ def execute_global_analytics_neo4j(
                              collect(DISTINCT CASE WHEN h:GiongCay THEN h.variety_key ELSE null END) AS vars,
                              collect(DISTINCT CASE WHEN h:CayTrong THEN h.ten WHEN p IS NOT NULL THEN p.ten ELSE null END)[..8] AS host_names,
                              collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(h.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..6] AS evs,
-                             collect(DISTINCT {src_key: coalesce(h.crop_key, h.variety_key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']})[..3] AS srels
+                             collect(DISTINCT CASE
+                                 WHEN h:CayTrong THEN {src_key: coalesce(h.crop_key, h.key, ''), src_name: coalesce(h.ten, ''), src_labels: ['CayTrong'], rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}
+                                 WHEN p IS NOT NULL THEN {src_key: coalesce(p.crop_key, p.key, ''), src_name: coalesce(p.ten, ''), src_labels: ['CayTrong'], rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}
+                                 ELSE {src_key: coalesce(h.variety_key, h.key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}
+                             END) AS srels
                         OPTIONAL MATCH (gd:HuongDanDacTri)-[:DAC_TRI_CHO]->(sb)
                         WHERE coalesce(gd.source_quarantined, false) = false
                           AND coalesce(gd.generic_untargeted, false) = false
@@ -1916,7 +2047,11 @@ def execute_global_analytics_neo4j(
                              collect(DISTINCT CASE WHEN h:GiongCay THEN h.variety_key ELSE null END) AS vars,
                              collect(DISTINCT CASE WHEN h:CayTrong THEN h.ten WHEN p IS NOT NULL THEN p.ten ELSE null END)[..6] AS host_names,
                              collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(h.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..6] AS evs,
-                             collect(DISTINCT {src_key: coalesce(h.crop_key, h.variety_key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']})[..3] AS srels
+                             collect(DISTINCT CASE
+                                 WHEN h:CayTrong THEN {src_key: coalesce(h.crop_key, h.key, ''), src_name: coalesce(h.ten, ''), src_labels: ['CayTrong'], rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}
+                                 WHEN p IS NOT NULL THEN {src_key: coalesce(p.crop_key, p.key, ''), src_name: coalesce(p.ten, ''), src_labels: ['CayTrong'], rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}
+                                 ELSE {src_key: coalesce(h.variety_key, h.key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}
+                             END) AS srels
                         OPTIONAL MATCH (gd:HuongDanDacTri)-[:DAC_TRI_CHO]->(sb)
                         WHERE coalesce(gd.source_quarantined, false) = false
                           AND coalesce(gd.generic_untargeted, false) = false
@@ -1977,7 +2112,10 @@ def execute_global_analytics_neo4j(
                         "host_variety_count": int(r.get("host_variety_count") or 0),
                         "guidance_count": int(r.get("guidance_cnt") or 0),
                         "sample_hosts": list(r.get("sample_hosts") or []),
-                        "sample_rels": list(r.get("sample_rels") or []),
+                        "sample_rels": [
+                            sr for sr in (r.get("sample_rels") or [])
+                            if isinstance(sr, dict) and str(sr.get("src_key") or "").strip()
+                        ],
                         "sample_facts": [],
                         "evidence_quotes": ev_q,
                         "severity_quotes": sev_hits,
@@ -1999,17 +2137,25 @@ def execute_global_analytics_neo4j(
                     MATCH (subj:ThucTheCayTrong)-[:CO_HUONG_DAN_DAC_TRI]->(gd:HuongDanDacTri)-[:SU_DUNG_VAT_TU]->(m:HoatChatDuongChat|SanPhamVatTu)
                     WHERE coalesce(gd.source_quarantined, false) = false
                       AND coalesce(gd.generic_untargeted, false) = false
+                    OPTIONAL MATCH (p_m:CayTrong)-[:BAO_GOM]->(subj)
+                    WHERE subj:GiongCay
                     OPTIONAL MATCH (gd)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
                     WITH m,
                          collect(DISTINCT coalesce(subj.crop_key, subj.variety_key, subj.ten)) AS subjs,
                          collect(DISTINCT subj.ten)[..5] AS samples,
-                         collect(DISTINCT CASE WHEN u IS NOT NULL THEN {unit_id: u.unit_id, page_title: coalesce(doc.title, ''), quote: coalesce(ev.quote, '')} ELSE null END)[..2] AS evs
+                         collect(DISTINCT CASE WHEN u IS NOT NULL THEN {unit_id: u.unit_id, page_title: coalesce(doc.title, ''), quote: coalesce(ev.quote, '')} ELSE null END)[..2] AS evs,
+                         collect(DISTINCT CASE
+                             WHEN subj:CayTrong THEN {src_key: coalesce(subj.crop_key, subj.key, ''), src_name: coalesce(subj.ten, ''), src_labels: ['CayTrong'], rel_type: 'SU_DUNG_VAT_TU', dst_key: m.concept_key, dst_name: m.ten, dst_labels: [coalesce([l IN labels(m) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(m)[0])]}
+                             WHEN p_m IS NOT NULL THEN {src_key: coalesce(p_m.crop_key, p_m.key, ''), src_name: coalesce(p_m.ten, ''), src_labels: ['CayTrong'], rel_type: 'SU_DUNG_VAT_TU', dst_key: m.concept_key, dst_name: m.ten, dst_labels: [coalesce([l IN labels(m) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(m)[0])]}
+                             ELSE {src_key: coalesce(subj.variety_key, subj.key, ''), src_name: coalesce(subj.ten, ''), src_labels: labels(subj), rel_type: 'SU_DUNG_VAT_TU', dst_key: m.concept_key, dst_name: m.ten, dst_labels: [coalesce([l IN labels(m) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(m)[0])]}
+                         END) AS srels
                     RETURN m.concept_key AS entity_key,
                            coalesce([l IN labels(m) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(m)[0]) AS label,
                            m.ten AS ten,
                            size(subjs) AS cnt,
                            samples,
-                           [x IN evs WHERE x IS NOT NULL] AS evidence
+                           [x IN evs WHERE x IS NOT NULL] AS evidence,
+                           srels AS sample_rels
                     ORDER BY cnt DESC, ten ASC
                     LIMIT $lim
                     """,
@@ -2033,6 +2179,10 @@ def execute_global_analytics_neo4j(
                         "samples": list(r.get("samples") or []),
                         "warning": warn,
                         "evidence": list(r.get("evidence") or []),
+                        "sample_rels": [
+                            sr for sr in (r.get("sample_rels") or [])
+                            if isinstance(sr, dict) and str(sr.get("src_key") or "").strip() and str(sr.get("dst_key") or "").strip()
+                        ],
                     })
                 return _build_simple_ranking_response(
                     intent=intent,
@@ -2056,12 +2206,15 @@ def execute_global_analytics_neo4j(
                          [x IN collect(DISTINCT CASE WHEN s:GiongCay THEN coalesce(s.variety_key, s.key, s.ten) ELSE null END) WHERE x IS NOT NULL] AS vars,
                          [x IN collect(DISTINCT CASE WHEN s:CayTrong THEN s.ten ELSE null END) WHERE x IS NOT NULL][..5] AS crop_samples,
                          collect(DISTINCT s.ten)[..5] AS any_samples,
-                         collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(s.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..2] AS evs
+                         collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(s.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..2] AS evs,
+                         [x IN collect(DISTINCT CASE WHEN s:CayTrong THEN {src_key: coalesce(s.crop_key, s.key, ''), src_name: coalesce(s.ten, ''), src_labels: ['CayTrong'], rel_type: 'THUOC_PHAN_LOAI', dst_key: t.taxon_key, dst_name: t.ten, dst_labels: ['PhanLoaiSinhHoc']} ELSE null END) WHERE x IS NOT NULL] AS crop_rels,
+                         collect(DISTINCT {src_key: coalesce(s.crop_key, s.variety_key, s.key, ''), src_name: coalesce(s.ten, ''), src_labels: labels(s), rel_type: 'THUOC_PHAN_LOAI', dst_key: t.taxon_key, dst_name: t.ten, dst_labels: ['PhanLoaiSinhHoc']}) AS any_rels
                     RETURN t.taxon_key AS entity_key, 'PhanLoaiSinhHoc' AS label, t.ten AS ten,
                            size(crops) AS crop_cnt,
                            size(vars) AS var_cnt,
                            CASE WHEN size(crop_samples) > 0 THEN crop_samples ELSE any_samples END AS samples,
-                           [x IN evs WHERE x IS NOT NULL] AS evidence
+                           [x IN evs WHERE x IS NOT NULL] AS evidence,
+                           CASE WHEN size(crop_rels) > 0 THEN crop_rels ELSE any_rels END AS sample_rels
                     ORDER BY (CASE WHEN size(crops) > 0 THEN size(crops) ELSE size(vars) END) DESC, ten ASC
                     LIMIT $lim
                     """,
@@ -2079,6 +2232,10 @@ def execute_global_analytics_neo4j(
                         "unit_label": f"cây trồng ({int(r.get('var_cnt') or 0)} giống)" if int(r.get("crop_cnt") or 0) else "giống cây",
                         "samples": list(r.get("samples") or []),
                         "evidence": list(r.get("evidence") or []),
+                        "sample_rels": [
+                            sr for sr in (r.get("sample_rels") or [])
+                            if isinstance(sr, dict) and str(sr.get("src_key") or "").strip() and str(sr.get("dst_key") or "").strip()
+                        ],
                     }
                     for r in rows
                 ]
@@ -2098,9 +2255,10 @@ def execute_global_analytics_neo4j(
                       AND coalesce(v.source_quarantined, false) = false
                       AND NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }
                     WITH c, collect(DISTINCT coalesce(v.variety_key, v.key, v.ten)) AS vars,
-                         collect(DISTINCT v.ten)[..5] AS samples
+                         collect(DISTINCT v.ten)[..5] AS samples,
+                         collect(DISTINCT {src_key: coalesce(c.crop_key, c.key, ''), src_name: coalesce(c.ten, ''), src_labels: ['CayTrong'], rel_type: 'BAO_GOM', dst_key: coalesce(v.variety_key, v.key, ''), dst_name: coalesce(v.ten, ''), dst_labels: ['GiongCay']}) AS srels
                     RETURN coalesce(c.crop_key, c.key, '') AS entity_key, 'CayTrong' AS label, c.ten AS ten,
-                           size(vars) AS cnt, samples
+                           size(vars) AS cnt, samples, srels AS sample_rels
                     ORDER BY cnt DESC, ten ASC
                     LIMIT $lim
                     """,
@@ -2115,6 +2273,10 @@ def execute_global_analytics_neo4j(
                         "unit_label": "giống cây",
                         "samples": list(r.get("samples") or []),
                         "evidence": [],
+                        "sample_rels": [
+                            sr for sr in (r.get("sample_rels") or [])
+                            if isinstance(sr, dict) and str(sr.get("src_key") or "").strip() and str(sr.get("dst_key") or "").strip()
+                        ],
                     }
                     for r in rows
                 ]
@@ -2134,9 +2296,10 @@ def execute_global_analytics_neo4j(
                     MATCH (s:ThucTheCayTrong)-[r:{rel_t}]->(d)
                     WHERE coalesce(r.source_quarantined, false) = false
                     WITH d, collect(DISTINCT coalesce(s.variety_key, s.crop_key, s.ten)) AS items,
-                         collect(DISTINCT s.ten)[..5] AS samples
+                         collect(DISTINCT s.ten)[..5] AS samples,
+                         collect(DISTINCT {{src_key: coalesce(s.variety_key, s.crop_key, s.key, ''), src_name: coalesce(s.ten, ''), src_labels: labels(s), rel_type: '{rel_t}', dst_key: coalesce(d.concept_key, d.key, ''), dst_name: coalesce(d.ten, ''), dst_labels: labels(d)}}) AS srels
                     RETURN d.concept_key AS entity_key, coalesce([l IN labels(d) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(d)[0]) AS label, d.ten AS ten,
-                           size(items) AS cnt, samples
+                           size(items) AS cnt, samples, srels AS sample_rels
                     ORDER BY cnt DESC, ten ASC
                     LIMIT $lim
                     """,
@@ -2151,6 +2314,10 @@ def execute_global_analytics_neo4j(
                         "unit_label": "giống/cây",
                         "samples": list(r.get("samples") or []),
                         "evidence": [],
+                        "sample_rels": [
+                            sr for sr in (r.get("sample_rels") or [])
+                            if isinstance(sr, dict) and str(sr.get("src_key") or "").strip() and str(sr.get("dst_key") or "").strip()
+                        ],
                     }
                     for r in rows
                 ]
@@ -2209,11 +2376,11 @@ def execute_global_analytics_neo4j(
                 ]
                 ent_out_gn = [
                     {"entity_key": x["entity_key"], "label": "NhomCay", "ten": x["ten"]}
-                    for x in uniq_gn[:limit]
+                    for x in uniq_gn
                 ]
                 specs_gn = [
                     {"subject": x["ten"], "label": "Quy mô nhóm", "value": f"{x['crop_count']} cây trồng, {x['variety_count']} giống"}
-                    for x in uniq_gn[:limit]
+                    for x in uniq_gn
                 ]
                 # F-06: Compound question asking BOTH crop groups AND species with most varieties
                 if _CROP_VARIETY_RANK_RE.search(norm_vi_key(query or "")):
@@ -2238,22 +2405,31 @@ def execute_global_analytics_neo4j(
                 g_rel_rows_n = sess.run(
                     """
                     MATCH (g:NhomCay)-[:BAO_GOM]->(c:CayTrong)
-                    RETURN g.key AS src_key, g.ten AS src_name,
-                           coalesce(c.crop_key, c.key, '') AS dst_key, c.ten AS dst_name
+                    RETURN DISTINCT g.key AS src_key, g.ten AS src_name,
+                           labels(g) AS src_labels,
+                           coalesce(c.crop_key, c.key, '') AS dst_key, c.ten AS dst_name,
+                           labels(c) AS dst_labels
                     ORDER BY g.ten ASC, c.ten ASC
-                    LIMIT 36
                     """
                 ).data()
-                g_rels_neo = [
-                    {
-                        "src_key": str(rr.get("src_key") or ""),
+                g_rels_neo: list[dict[str, Any]] = []
+                seen_g_rels_neo: set[tuple[str, str, str]] = set()
+                for rr in g_rel_rows_n:
+                    sk_n = str(rr.get("src_key") or "")
+                    dk_n = str(rr.get("dst_key") or "")
+                    sig_n = (sk_n, "BAO_GOM", dk_n)
+                    if sig_n in seen_g_rels_neo:
+                        continue
+                    seen_g_rels_neo.add(sig_n)
+                    g_rels_neo.append({
+                        "src_key": sk_n,
                         "src_name": str(rr.get("src_name") or ""),
+                        "src_labels": list(rr.get("src_labels") or ["NhomCay"]),
                         "rel_type": "BAO_GOM",
-                        "dst_key": str(rr.get("dst_key") or ""),
+                        "dst_key": dk_n,
                         "dst_name": str(rr.get("dst_name") or ""),
-                    }
-                    for rr in g_rel_rows_n
-                ]
+                        "dst_labels": list(rr.get("dst_labels") or ["CayTrong"]),
+                    })
                 return {
                     "kind": "crop_groups_overview",
                     "summary_paragraphs": paras_gn,

@@ -776,7 +776,7 @@ def _collect_edges(
     target_keys: set[str] | None = None,
     explorer: Any = None,
     local_index: Any = None,
-    limit: int = 80,
+    limit: int | None = None,
 ) -> list[dict[str, Any]]:
     edges: list[dict[str, Any]] = []
     if explorer is not None and getattr(explorer, "driver", None) is not None and hasattr(explorer, "get_edges_by_rel_types"):
@@ -833,7 +833,7 @@ def _collect_edges(
                 "unit_id": str(r.get("unit_id") or ""),
                 "quote": str(r.get("quote") or ""),
             })
-            if len(edges) >= limit:
+            if limit is not None and len(edges) >= limit:
                 break
     return edges
 
@@ -1024,7 +1024,7 @@ def _run_relation_centric(
     rel_types = list(plan.get("rel_types") or [])
     spec = plan.get("spec") or rel_specs.get(rel_types[0] if rel_types else "", {})
     target_filter = str(plan.get("target_filter") or "")
-    edges = _collect_edges(rel_types, target_filter=target_filter, explorer=explorer, local_index=local_index, limit=80)
+    edges = _collect_edges(rel_types, target_filter=target_filter, explorer=explorer, local_index=local_index, limit=None)
     if not edges:
         return None
 
@@ -1091,10 +1091,10 @@ def _run_relation_centric(
             "dst_name": e["dst_name"],
             "dst_labels": e.get("dst_labels") or [],
         }
-        for e in edges[:45]
+        for e in edges
     ]
     used_keys = {k for e in draw_edges for k in (e["src_key"], e["dst_key"])}
-    draw_ents = [ents_map[k] for k in ents_map if k in used_keys][:45]
+    draw_ents = [ents_map[k] for k in ents_map if k in used_keys]
 
     return {
         "status": "answered",
@@ -1155,7 +1155,7 @@ def _run_environment_polarity_enum(
     else:
         want_rts = [*pos_rts, *neg_rts]
 
-    edges = _collect_edges(want_rts, target_keys=env_keys, explorer=explorer, local_index=local_index, limit=120)
+    edges = _collect_edges(want_rts, target_keys=env_keys, explorer=explorer, local_index=local_index, limit=None)
     if not edges:
         return None
 
@@ -1226,8 +1226,8 @@ def _run_environment_polarity_enum(
         "mode_used": "global",
         "graph_mode": "analytical_ranking",
         "primary_entity_key": "",
-        "entities": list(ents_map.values())[:45],
-        "relationships": draw_edges[:45],
+        "entities": list(ents_map.values()),
+        "relationships": draw_edges,
         "facts": [],
         "summary_paragraphs": summary_paras,
         "key_specs": key_specs,
@@ -1772,7 +1772,7 @@ def _run_open_concept_hybrid_rag(
                 target_keys=exact_kg_keys,
                 explorer=explorer,
                 local_index=None,
-                limit=80,
+                limit=None,
             )
         for r in branch_a_edges:
             sk = str(r.get("src_key") or "")
@@ -2027,8 +2027,8 @@ def _run_open_concept_hybrid_rag(
         "mode_used": "local",
         "graph_mode": "entity_focus" if (all_ents and all_rels) else "empty",
         "primary_entity_key": str(all_ents[0]["entity_key"]) if (all_ents and all_rels) else "",
-        "entities": all_ents[:30],
-        "relationships": all_rels[:35],
+        "entities": all_ents,
+        "relationships": all_rels,
         "facts": [],
         "summary_paragraphs": summary_paras,
         "key_specs": key_specs[:20],

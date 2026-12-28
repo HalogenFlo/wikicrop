@@ -725,7 +725,7 @@ class Neo4jExplorer:
                            size(crops) AS crop_count,
                            size([x IN vars_uniq WHERE x IS NOT NULL]) AS variety_count,
                            [c IN crops | c.ten] AS sample_crops,
-                           [c IN crops | {key: coalesce(c.crop_key, c.key, ''), ten: c.ten}][..6] AS sample_crop_nodes
+                           [c IN crops | {key: coalesce(c.crop_key, c.key, ''), ten: c.ten}] AS sample_crop_nodes
                     ORDER BY variety_count DESC, crop_count DESC, g.ten ASC
                     LIMIT $raw_limit
                     """,
@@ -750,18 +750,27 @@ class Neo4jExplorer:
                 if sn not in seen_s:
                     seen_s.add(sn)
                     samples.append(s)
-            sample_nodes = [
-                {"key": str(nd.get("key") or "").strip(), "ten": str(nd.get("ten") or "").strip()}
-                for nd in (r.get("sample_crop_nodes") or [])
-                if isinstance(nd, dict) and str(nd.get("ten") or "").strip()
-            ]
+            sample_nodes: list[dict[str, str]] = []
+            seen_nodes: set[tuple[str, str]] = set()
+            for nd in (r.get("sample_crop_nodes") or []):
+                if not isinstance(nd, dict):
+                    continue
+                nd_key = str(nd.get("key") or "").strip()
+                nd_ten = str(nd.get("ten") or "").strip()
+                if not nd_ten:
+                    continue
+                nd_sig = (nd_key, nd_ten)
+                if nd_sig in seen_nodes:
+                    continue
+                seen_nodes.add(nd_sig)
+                sample_nodes.append({"key": nd_key, "ten": nd_ten})
             item = {
                 "key": str(r.get("key") or ""),
                 "ten": ten,
                 "crop_count": crop_cnt,
                 "variety_count": var_cnt,
                 "sample_crops": samples,
-                "sample_crop_nodes": sample_nodes[:5],
+                "sample_crop_nodes": sample_nodes,
             }
             prev = deduped.get(nk)
             if prev is None or (var_cnt * 100 + crop_cnt) > (prev["variety_count"] * 100 + prev["crop_count"]):
@@ -2966,13 +2975,17 @@ class Neo4jExplorer:
         self,
         group_keys: list[str],
         *,
-        limit: int = 30,
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
         """Lấy các cạnh LAM_GOC_GHEP_CHO trỏ tới cây trồng hoặc giống trực thuộc :NhomCay."""
         keys = [str(k).strip() for k in (group_keys or []) if str(k or "").strip()]
         if self.driver is None or not keys:
             return []
-        cap = max(1, min(int(limit), 100))
+        has_cap = limit is not None and int(limit) > 0
+        limit_clause = "LIMIT $lim" if has_cap else ""
+        params: dict[str, Any] = {"gkeys": keys}
+        if has_cap:
+            params["lim"] = int(limit)
         try:
             with self.driver.session(database=self.database) as sess:
                 rows = sess.run(
@@ -2990,10 +3003,9 @@ class Neo4jExplorer:
                            coalesce(t.crop_key, t.variety_key, t.key, '') AS dst_key,
                            coalesce(t.ten, '') AS dst_name,
                            labels(t) AS dst_labels
-                    LIMIT $lim
+                    {limit_clause}
                     """,
-                    gkeys=keys[:6],
-                    lim=cap,
+                    **params,
                 ).data()
         except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
             return []
@@ -3869,7 +3881,7 @@ class Neo4jExplorer:
         *,
         target_filter: str = "",
         target_keys: list[str] | set[str] | None = None,
-        limit: int = 80,
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
         """Lấy trực tiếp các cạnh hợp lệ thuộc danh sách `rel_types` toàn kho (phục vụ truy vấn quan hệ không neo cây)."""
         rtypes = [str(r).strip() for r in (rel_types or []) if str(r or "").strip() and str(r).isidentifier()]
@@ -3878,7 +3890,11 @@ class Neo4jExplorer:
         rt_expr = "|".join(rtypes)
         tf = str(target_filter or "").strip().lower()
         tkeys = [str(k).strip() for k in (target_keys or []) if str(k or "").strip()]
-        cap = max(1, min(int(limit), 200))
+        has_cap = limit is not None and int(limit) > 0
+        limit_clause = "LIMIT $cap" if has_cap else ""
+        params: dict[str, Any] = {"tf": tf, "tkeys": tkeys}
+        if has_cap:
+            params["cap"] = int(limit)
         try:
             with self.driver.session(database=self.database) as sess:
                 rows = sess.run(
@@ -3901,11 +3917,9 @@ class Neo4jExplorer:
                            labels(t) AS dst_labels,
                            coalesce(r.unit_id, '') AS unit_id,
                            coalesce(r.quote, '') AS quote
-                    LIMIT $cap
+                    {limit_clause}
                     """,
-                    tf=tf,
-                    tkeys=tkeys[:60],
-                    cap=cap,
+                    **params,
                 ).data()
         except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
             return []
