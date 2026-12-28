@@ -198,7 +198,7 @@ def plot_fig2_v7_retrieval_benchmark() -> None:
     hyb_h = hyb_sec.get("by_hop", {})
 
     hops = ["1-hop", "2-hop", "3-hop", "adversarial"]
-    hop_labels = ["1 bước\n(n=35)", "2 bước\n(n=30)", "3 bước\n(n=30)", "Câu bẫy\n(n=15)", "Toàn tập\n(n=120)"]
+    hop_labels = ["1 bước", "2 bước", "3 bước", "Câu bẫy", "Toàn tập"]
     vec_vals = [float(vec_h[h]["judge_pass_rate"]) * 100 for h in hops] + [float(vec_sec["judge_pass_rate_ci"]["mean"]) * 100]
     hyb_vals = [float(hyb_h[h]["judge_pass_rate"]) * 100 for h in hops] + [float(hyb_sec["judge_pass_rate_ci"]["mean"]) * 100]
 
@@ -213,7 +213,7 @@ def plot_fig2_v7_retrieval_benchmark() -> None:
     ax1.set_xticklabels(hop_labels, fontsize=8.3)
     ax1.set_ylim(0, 108)
     ax1.set_ylabel("Tỷ lệ trả lời đạt (%)")
-    ax1.set_title("(a) Tỷ lệ trả lời đạt chấm mù (n = 120)", pad=20)
+    ax1.set_title("(a) Tỷ lệ trả lời đạt chấm mù", pad=20)
     ax1.legend(
         frameon=False,
         loc="lower center",
@@ -244,14 +244,13 @@ def plot_fig2_v7_retrieval_benchmark() -> None:
 
     # Order bottom-to-top so "Tổng ngoài miền" sits at the top
     cats_h = [
-        "Từ chối nhầm\n(n=310)",
-        "Xa ngoài miền\n(n=74)",
-        "Cận ngoài miền\n(n=236)",
-        "Tổng ngoài miền\n(n=310)",
+        "Xa ngoài miền",
+        "Cận ngoài miền",
+        "Tổng ngoài miền",
     ]
-    l1_vals = [l1["id_frr"] * 100, 43 / 74 * 100, 180 / 236 * 100, l1["ood_trr"] * 100]
-    full_vals = [full["id_frr"] * 100, full["far_ood_trr"] * 100, full["near_ood_trr"] * 100, full["ood_trr"] * 100]
-    post_vals = [pf["id_frr"] * 100, pf["far_ood_trr"] * 100, pf["near_ood_trr"] * 100, pf["ood_trr"] * 100]
+    l1_vals = [43 / 74 * 100, 180 / 236 * 100, l1["ood_trr"] * 100]
+    full_vals = [full["far_ood_trr"] * 100, full["near_ood_trr"] * 100, full["ood_trr"] * 100]
+    post_vals = [pf["far_ood_trr"] * 100, pf["near_ood_trr"] * 100, pf["ood_trr"] * 100]
 
     y = np.arange(len(cats_h))
     bh = 0.255
@@ -262,7 +261,7 @@ def plot_fig2_v7_retrieval_benchmark() -> None:
     ax2.set_yticklabels(cats_h, fontsize=8.3)
     ax2.set_xlim(0, 108)
     ax2.set_xlabel("Tỷ lệ (%)")
-    ax2.set_title("(b) Cổng từ chối hai bước trên tập niêm phong (n = 620)", pad=28)
+    ax2.set_title("(b) Cổng từ chối hai bước trên tập niêm phong", pad=28)
     ax2.legend(
         frameon=False,
         loc="lower center",

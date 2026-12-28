@@ -495,3 +495,25 @@ Nguồn: `data/runs/eval_v65_convergence_snapshot.json` (mốc `v6.5` trước r
   - **300 câu tất định (`eval_v70_benchmark_v2_1_deterministic.json`, `916,93 s`):** `vector_only`: `40,00% / 29,00%`, `local`: `80,67% / 51,67%`, `hybrid`: **`86,67% [82,67; 90,33] / 52,33% [46,00; 58,00]`** (`held_out_120 ctx = 92,50%`, `global ctx = 30,00% -> 70,00%`), `unit_recall = 72,44%`, `ungrounded = 0,0160`, `TRR = 96,67% (29/30)`, `FRR = 0,00%`, `F1 = 0,9831`, `citation_valid = 1,0000`, `quote_match = 0,9994`.
   - **Chấm mù 8 luồng `gpt-6-luna` (`eval_v70_benchmark_v2_1_codex_judge.json`, `240/240`, `40 s`):** `vector_only`: `35,00%` (trong kho `28,57%`), `2,942/5`, `0,5017`, `TRR = 80,00%`, `FRR = 26,67%`, `F1_ref = 0,4364 / F1_bal = 0,7652`; `hybrid`: **`60,00% [50,83; 68,33]`** (trong kho **`54,29% [44,76; 63,81]`**), **`3,900/5`**, **`0,7729`**, `1-hop = 82,86%`, `2-hop = 63,33%` (`sau_benh_trieu_chung_thuoc = 90,91%`), `3-hop = 30,00%`, **`TRR = 100,00% (15/15)`**, **`FRR = 0,00% (0/105)`**, **`F1_ref = F1_bal = 1,0000`**, `at_cap = 44/120`, McNemar **`35 thắng – 5 thua (p = 1,0 × 10⁻⁶)`** (trong kho **`32 thắng – 5 thua, p = 7,0 × 10⁻⁶`**).
   - **620 câu niêm phong chỉ đọc (`eval_v70_postpatch_620.json`, `528,42 s`):** **`ID FRR = 0,00% (0/310, cận trên 95% = 0,96%)`**, **`OOD TRR = 68,39% (212/310; Near 72,03% [170/236], Far 56,76% [42/74])`**, `0` lệch đối xứng `AI=0`/`AI=1`.
+
+
+---
+
+## Mốc Vá Gốc Rễ Định tuyến, KG Canonicalization & Neo4j Live (`a491683` + `029547c`, `559/559` Tests, 2026-12-28)
+
+- **Chuẩn hóa KG & SHACL (`build_v60.py`, `shacl_gate.py`):**
+  - Thêm `finalize_canonical_facts_v60`: điền đủ `target_pests` cho `351/351` `HuongDanDacTri`, `13.050` `concept_keys` và các tên phụ trợ.
+  - Nâng cấp `build_communities_v60(entities, relationships, facts)`: sinh **`263`** cụm Louvain liên thông (`59` L1, `204` L0, `0` cộng đồng vỏ rỗng `"Bao gồm X nút..."`, `SHACL = PASS [0 violations]`, loại `phanloaisinhhoc:plantae`).
+  - Neo4j AuraDB `99ccf254`: **`29.640` nút**, **`106.831` cạnh**, **`263/263`** `:CongDong` có vector 384d, `0` nút cô lập.
+- **Sửa lỗi định tuyến & live Neo4j (`0cc8a5e`, `a491683`, `029547c`):**
+  - `concept_qa.py` + `vi_normalization_lexicon.json`: giữ câu nhiều vế có thực thể cụ thể kết thúc bằng `"là gì?"` (như *Bưởi da xanh*) ở Anchored GraphRAG.
+  - `global_analytics.py` + `graphrag_query.py`: hỗ trợ `want_min`, `target_crop_key`, `allow_subgroup_hops=False`, và nạp trực tiếp/cache ~167 nút `:CayTrong`/`:NhomCay` (`_get_neo4j_crop_group_anchors`) tránh Lucene `limit=24` đẩy rớt `caytrong:lua` ở `mode="global"`.
+  - `app.py` + `answer_formatter.py`: bổ sung local fallback đồng đẳng Neo4j, khớp linh hoạt `[\s/\-]+` cho tên giống (`NK66 Bt/GT`) và loại `PhanNhomGiong` bị bao hàm trong `GiongCay` thực thụ.
+  - `retrieval/engine.py`: thêm `mask_vi_compound_homonyms`, tách `NOT_FOUND`/`OUT_OF_DOMAIN`, khóa `threading.Lock()` cho lazy-load E5 đa luồng.
+- **Kiểm chứng tự động, benchmark & live server `sv@Gemini` (`POST=029547c`, `PID=95892`):**
+  - `ruff check src scripts tests`: **`All checks passed!`**.
+  - `pytest -m "not integration" -q`: **`559 passed, 1 deselected, 0 failed`**.
+  - **Hội tụ 3 trụ cột (`eval_v70_convergence.json`, `936,51 s`):** `ctx_recall_pass = 95,33%` (`1-hop: 94,74%`, `2-hop: 98,80%`, `3-hop: 97,22%`, `global: 75,00%`), `unit_pass = 64,67%`, `TRR = 96,67% (29/30)`, `FRR = 0,00%`, `F1 = 0,9831`.
+  - **300 câu tất định (`eval_v70_benchmark_v2_1_deterministic.json`):** `hybrid`: **`ctx = 85,00%`** (`held_out_120: 87,50%`, `global: 30,00% -> 45,00%`, Louvain `+4,33 điểm %`), **`answer = 52,00%`**, `unit_recall = 72,33%`, `ungrounded = 0,0160`, `TRR = 96,67%`, `FRR = 0,00%`, `F1 = 0,9831`, `citation_valid = 1,0000`, `quote_match = 1,0000`.
+  - **Live `sv@Gemini` (`9/9`):** `L2b` *Bưởi da xanh* (`Rutaceae / Citrus maxima`, `R=27`), `L11` *Giống lúa năng suất cao nhất* (`Lúa VT404 / CK92`, hết `Mía`), `L6` *NK66 Bt/GT* (sạch tiền tố nhiễu), `L12` *Bệnh đạo ôn* (`R=40`).
+  - *(Lưu ý: Bảng 3 chấm mù `gpt-6-luna` `eval_v70_benchmark_v2_1_codex_judge.json` giữ nguyên kết quả 14:12 ngày 27/12.)*
