@@ -196,5 +196,39 @@
     "subsp": "duoi_loai",
     "ssp": "duoi_loai",
     "forma": "duoi_loai"
-  }
+  },
+  "biological_premise_incompatibilities": [
+    {
+      "id": "poaceae_branch_pruning",
+      "taxon_families": ["poaceae", "gramineae"],
+      "fallback_crop_terms": ["lúa", "ngô", "bắp", "mía", "lúa mì", "kê"],
+      "action_patterns": [
+        "cắt\\s+tỉa\\s+cành\\s+tạo\\s+tán",
+        "tỉa\\s+cành\\s+tạo\\s+tán",
+        "tạo\\s+tán\\s+cho\\s+cây"
+      ],
+      "exclude_crop_terms": ["tre", "nứa", "trúc", "lồ ô", "tầm vông", "luồng", "măng"],
+      "reason_vi": "Câu hỏi chứa tiền đề sinh học chưa phù hợp: {subject} thuộc họ Lúa (Poaceae), là cây thân thảo/ngắn ngày không có cành tán gỗ để cắt tỉa tạo tán như cây ăn quả. Bạn có thể hỏi về quản lý mật độ gieo sạ, đẻ nhánh hoặc chăm sóc sau thu hoạch."
+    },
+    {
+      "id": "arecaceae_underground_tuber",
+      "taxon_families": ["arecaceae", "palmae"],
+      "fallback_crop_terms": ["dừa", "cau", "cọ"],
+      "action_patterns": [
+        "(?:đào|thu\\s+hoạch|lấy)\\s+(?:được\\s+)?củ\\s+(?:dưới\\s+đất|ngầm)",
+        "trồng\\s+(?:mấy|bao\\s+nhiêu)\\s+năm\\s+thì\\s+(?:đào|thu\\s+hoạch)\\s+(?:được\\s+)?củ"
+      ],
+      "exclude_crop_terms": ["củ hủ", "đọt non", "củ hũ"],
+      "reason_vi": "Câu hỏi chứa tiền đề sinh học chưa phù hợp: {subject} thuộc họ Cau/Dừa (Arecaceae), không phải cây lấy củ ngầm dưới đất (bộ phận thu hoạch chính là quả/nước/thân tùy loài)."
+    },
+    {
+      "id": "plant_animal_grafting",
+      "taxon_families": ["*"],
+      "action_patterns": [
+        "(?:ghép|lai\\s+ghép|chiết\\s+ghép|lai\\s+tạo)\\s+.{0,30}\\b(?:với|cùng|lên)\\s+(?:con\\s+)?(?:cá|gà|lợn|heo|bò|tôm|vịt|chó|mèo|ếch|rắn|cua)\\b"
+      ],
+      "exclude_crop_terms": ["trứng gà", "lê ki ma", "lekima", "mồng gà", "tai tượng", "đuôi chồn", "mắt mèo", "chân chim", "lưỡi hổ", "cá cảnh", "cây cá"],
+      "reason_vi": "Câu hỏi chứa tiền đề sinh học chưa phù hợp: không thể ghép hoặc lai ghép cơ học trực tiếp giữa thực vật và động vật do khác biệt hoàn toàn về cấu trúc mô dẫn và hệ gen. Kỹ thuật ghép cây nông học khác hoàn toàn với công nghệ chuyển gen trong phòng thí nghiệm (vốn đòi hỏi can thiệp ở mức phân tử và không thực hiện được bằng ghép cành/ghép mô thông thường)."
+    }
+  ]
 }

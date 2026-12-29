@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
@@ -40,12 +41,85 @@ _GENERIC_IGNORE_CODES = frozenset({
     "m2", "cm2", "p2o5", "k2o", "n", "p", "k",
 })
 
+# CJK / foreign-script artifact regex (blocks Qwen3 Chinese/Japanese/Korean bleed)
+_CJK_BLEED_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+
+# Small fixed Vietnamese function/connector word set allowed when polishing prose
+_VN_SAFE_CONNECTOR_TOKS: frozenset[str] = frozenset({
+    "va", "cua", "cho", "voi", "duoc", "trong", "ngoai", "ben", "canh", "dong",
+    "thoi", "tuy", "nhien", "theo", "ghi", "nhan", "thay", "muc", "tu", "den",
+    "khoang", "la", "co", "gom", "bao", "tren", "duoi", "tai", "khi", "neu",
+    "nhung", "ma", "con", "lai", "cac", "mot", "so", "nay", "do", "nhu", "sau",
+    "cu", "the", "ve", "phan", "tiep", "doi", "rieng", "cung", "de", "thuong",
+    "dat", "nhat", "hon", "hoac", "hay", "thi", "rat", "kha", "nen",
+    "can", "chinh", "noi", "bat", "nguoc", "nha", "su",
+    "mang", "thuoc", "vao", "ra", "len", "xuong", "vua", "deu",
+    "nho", "lon", "cao", "thap", "ngan", "dai", "tot", "manh", "yeu", "nhe",
+    "du", "lieu", "thong", "tin", "ket", "qua", "hien", "luu", "y",
+    "dang", "chu", "biet", "loai", "nhom", "cay", "giong", "benh",
+    "trieu", "chung", "hoat", "chat", "vat", "gia", "tri",
+    "lua", "sinh", "truong", "gian", "giup", "dung", "com", "gao", "hat",
+    "trai", "phu", "hop", "trung", "binh", "vu", "nam", "vung",
+    "nang", "suat", "chi", "tieu", "dac", "diem", "nguon", "goc", "on", "dinh",
+})
+
+# F-09 Modality, epistemic hedging & conditionality lock groups (diacritic-preserving + safe ASCII aliases)
+_EPISTEMIC_UNKNOWN_PHRASES: tuple[str, ...] = (
+    "chưa ghi nhận", "chưa được ghi nhận", "chưa thấy ghi nhận",
+    "chưa có dữ liệu", "chưa tìm thấy", "chưa có thông tin",
+    "chưa rõ", "không rõ", "chưa xác nhận",
+    "chưa xác định", "chưa được xác định", "chưa có kết luận",
+)
+_EPISTEMIC_UNKNOWN_ASCII: tuple[str, ...] = (
+    "chua ghi nhan", "chua duoc ghi nhan", "chua thay ghi nhan",
+    "chua co du lieu", "chua tim thay", "chua co thong tin",
+    "chua ro", "khong ro", "chua xac nhan",
+    "chua xac dinh", "chua duoc xac dinh", "chua co ket luan",
+)
+_CAPABILITY_HEDGE_PHRASES: tuple[str, ...] = (
+    "có thể", "có khả năng",
+)
+_LIMITATION_CAVEAT_PHRASES: tuple[str, ...] = (
+    "hạn chế", "đối chiếu nhãn", "kiểm tra đối tượng",
+)
+_LIMITATION_CAVEAT_ASCII: tuple[str, ...] = (
+    "han che", "doi chieu nhan", "kiem tra doi tuong",
+)
+_HEDGED_CAPABILITY_PHRASES: tuple[str, ...] = (
+    "khuyến cáo", "đề xuất", "tham khảo",
+    "tùy thuộc", "phụ thuộc", "trung bình", "nhẹ", "vừa",
+)
+_CONDITIONAL_SCOPE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("condition_if", ("nếu", "trong trường hợp")),
+    ("condition_when", ("khi",)),
+    ("exception_scope", ("ngoại trừ", "trừ khi", "trừ trường hợp")),
+    ("caveat_note", ("lưu ý", "cần lưu ý", "cần chú ý")),
+)
+_RESTRICTIVE_ONLY_RE = re.compile(
+    r"(?<!địa\s)(?<!\w)(?:chỉ(?!\s+(?:tiêu|số|dẫn|định|đạo|huy|trích|thị))|duy\s+nhất)(?!\w)"
+)
+_ABSOLUTIST_CLAIM_PHRASES: tuple[str, ...] = (
+    "trị dứt điểm", "chắc chắn", "hoàn toàn", "tất cả", "luôn luôn", "chữa khỏi hoàn toàn", "tuyệt đối",
+)
+_ABSOLUTIST_CLAIM_ASCII: tuple[str, ...] = (
+    "tri dut diem", "chac chan", "hoan toan", "tat ca", "luon luon", "chua khoi hoan toan", "tuyet doi",
+)
+
 # Nhóm phân cực phủ định & phản ứng sâu bệnh/môi trường nông học (F-57, nạp từ ontology JSON)
 _POLARITY_GROUPS: dict[str, tuple[str, ...]] = {
     str(k): tuple(str(x) for x in v)
     for k, v in (load_vi_normalization_lexicon().get("fidelity_polarity_groups") or {}).items()
     if isinstance(v, list)
 }
+
+
+def is_materially_changed(source_text: str, candidate_text: str) -> bool:
+    """F-10: True khi bản làm mượt thực sự thay đổi diễn đạt so với bản nháp (không chỉ chép nguyên văn)."""
+    def _cmp_norm(txt: str) -> str:
+        t = re.sub(r"\s+", " ", (txt or "").strip())
+        t = re.sub(r"[\s.,;:!?–—\-•*]+", " ", t).strip().casefold()
+        return t
+    return bool(candidate_text and _cmp_norm(source_text) != _cmp_norm(candidate_text))
 
 
 @dataclass(frozen=True)
@@ -117,9 +191,27 @@ def extract_units(text: str) -> set[str]:
     return found
 
 
+def _fold_ascii(text: str) -> str:
+    s = (text or "").replace("đ", "d").replace("Đ", "D")
+    s = unicodedata.normalize("NFD", s)
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    return norm_vi_key(s)
+
+
 def _has_polarity(norm_text: str, phrases: tuple[str, ...]) -> bool:
     padded = f" {norm_text} "
     return any(ph in padded for ph in phrases)
+
+
+def _norm_phrase_surface(norm_text: str) -> str:
+    cleaned = re.sub(r"[.,;:!?–—()\[\]{}\"'/]+", " ", norm_text or "")
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _has_phrase_word_bound(surface_text: str, phrases: tuple[str, ...]) -> bool:
+    if not surface_text:
+        return False
+    return any(re.search(rf"(?<!\w){re.escape(ph)}(?!\w)", surface_text) for ph in phrases)
 
 
 def _query_content_tokens(text: str) -> set[str]:
@@ -141,6 +233,7 @@ def verify_rewrite_fidelity(
     query: str = "",
     max_length_ratio: float = 1.65,
     min_length_ratio: float = 0.45,
+    require_material_change: bool = False,
 ) -> FidelityCheckResult:
     """Kiểm chứng bản viết lại tuyệt đối KHÔNG sửa đổi sự thật, số liệu, đơn vị, mã giống hay cực tính."""
     src = (source_text or "").strip()
@@ -152,11 +245,13 @@ def verify_rewrite_fidelity(
     if not cand:
         return FidelityCheckResult(ok=False, reasons=["empty_candidate"])
 
-    # Chặn rò rỉ thẻ suy nghĩ hoặc prompt meta / prompt echo
+    # Chặn rò rỉ thẻ suy nghĩ, ký tự CJK, hoặc prompt meta / prompt echo
     low_cand = cand.lower()
     low_src = src.lower()
     if "<think>" in low_cand or "</think>" in low_cand:
         reasons.append("leaked_thinking_tag")
+    if _CJK_BLEED_RE.search(cand) and not _CJK_BLEED_RE.search(src):
+        reasons.append("non_vi_cjk_artifact")
     if re.search(r"^\s*(?:dưới đây là|sau đây là|tôi xin|dựa trên dữ kiện|bản viết lại)", low_cand):
         reasons.append("meta_preamble_detected")
     _echo_hdr_re = re.compile(r"(?:^|\s)(?:bằng\s+chứng|câu\s+hỏi|dữ\s+kiện)\s*:")
@@ -197,8 +292,10 @@ def verify_rewrite_fidelity(
     # Cho phép gộp hai mệnh đề trùng cùng con số nhưng tuyệt đối cấm thêm/sửa/bớt bất kỳ giá trị nào
     src_num_sig = extract_numbers_canonical(src)
     cand_num_sig = extract_numbers_canonical(cand)
-    src_val_set = {k[0] for k in src_num_sig}
-    cand_val_set = {k[0] for k in cand_num_sig}
+    src_num_values = extract_number_values(src)
+    cand_num_values = extract_number_values(cand)
+    src_val_set = set(src_num_values)
+    cand_val_set = set(cand_num_values)
 
     extra_vals = [str(v) for v in sorted(cand_val_set - src_val_set)]
     missing_vals = [str(v) for v in sorted(src_val_set - cand_val_set)]
@@ -206,10 +303,16 @@ def verify_rewrite_fidelity(
         reasons.append(f"extra_numbers:{extra_vals[:5]}")
     if missing_vals:
         reasons.append(f"missing_numbers:{missing_vals[:5]}")
+    if not extra_vals and not missing_vals and src_num_values != cand_num_values:
+        reasons.append("number_multiplicity_changed")
+    src_order = [sig[0] for match in _NUMBER_TOKEN_RE.finditer(src) if (sig := _parse_vi_number_sig(match.group(1))) is not None]
+    cand_order = [sig[0] for match in _NUMBER_TOKEN_RE.finditer(cand) if (sig := _parse_vi_number_sig(match.group(1))) is not None]
+    if src_order != cand_order:
+        reasons.append("number_order_changed")
     if not extra_vals and not missing_vals:
-        # Kiểm tra không làm mất số 0 thập phân có nghĩa (vd 7,0 -> 7)
-        for (val, frac) in src_num_sig:
-            if frac > 0 and cand_num_sig.get((val, frac), 0) < 1:
+        # Kiểm tra không làm mất số 0 thập phân có nghĩa (vd 7,0 -> 7) theo đúng số lượng
+        for (val, frac), cnt in src_num_sig.items():
+            if frac > 0 and cand_num_sig.get((val, frac), 0) != cnt:
                 reasons.append(f"decimal_precision_changed:{val}_frac{frac}")
                 break
 
@@ -223,27 +326,103 @@ def verify_rewrite_fidelity(
     if extra_units:
         reasons.append(f"extra_units:{extra_units}")
 
-    # 3. Khóa mã giống, hoạt chất/mã thuốc BVTV (EC/WP/WG/SC/SL...)
+    # 3. Khóa mã giống, hoạt chất/mã thuốc BVTV (EC/WP/WG/SC/SL...) — chặn cả missing lẫn extra (hallucinated)
     src_codes = extract_codes(src)
+    cand_codes = extract_codes(cand)
+    src_comp = re.sub(r"[-_.\s]+", "", norm_vi_key(src))
     cand_comp = re.sub(r"[-_.\s]+", "", norm_vi_key(cand))
     missing_codes = sorted(c for c in src_codes if c not in cand_comp)
     if missing_codes:
         reasons.append(f"missing_codes:{missing_codes[:5]}")
+    q_comp = re.sub(r"[-_.\s]+", "", norm_vi_key(query or ""))
+    extra_codes = sorted(
+        c for c in cand_codes
+        if c not in src_codes and c not in src_comp and (not q_comp or c not in q_comp)
+    )
+    if extra_codes:
+        reasons.append(f"extra_codes:{extra_codes[:5]}")
+
+    # 3b. Chặn tên riêng viết hoa giữa câu hoặc tỷ lệ từ nội dung lạ quá cao (bịa đặt mệnh đề/thực thể)
+    src_norm = norm_vi_key(src)
+    cand_norm = norm_vi_key(cand)
+    src_surface = _norm_phrase_surface(src_norm)
+    cand_surface = _norm_phrase_surface(cand_norm)
+    src_ascii_surface = _norm_phrase_surface(_fold_ascii(src_norm))
+    cand_ascii_surface = _norm_phrase_surface(_fold_ascii(cand_norm))
+
+    src_has_epistemic = _has_phrase_word_bound(src_surface, _EPISTEMIC_UNKNOWN_PHRASES) or _has_phrase_word_bound(
+        src_ascii_surface, _EPISTEMIC_UNKNOWN_ASCII
+    )
+    cand_has_epistemic = _has_phrase_word_bound(cand_surface, _EPISTEMIC_UNKNOWN_PHRASES) or _has_phrase_word_bound(
+        cand_ascii_surface, _EPISTEMIC_UNKNOWN_ASCII
+    )
+    src_has_cap = _has_phrase_word_bound(src_surface, _CAPABILITY_HEDGE_PHRASES)
+    cand_has_cap = _has_phrase_word_bound(cand_surface, _CAPABILITY_HEDGE_PHRASES)
+    src_has_if = _has_phrase_word_bound(src_surface, ("nếu", "trong trường hợp"))
+    cand_has_if = _has_phrase_word_bound(cand_surface, ("nếu", "trong trường hợp"))
+
+    f09_allowed_paraphrase_toks: set[str] = set()
+    if src_has_epistemic and cand_has_epistemic:
+        f09_allowed_paraphrase_toks.update(
+            token
+            for ph in (*_EPISTEMIC_UNKNOWN_PHRASES, *_EPISTEMIC_UNKNOWN_ASCII)
+            for token in ph.split()
+        )
+    if src_has_cap and cand_has_cap:
+        f09_allowed_paraphrase_toks.update({"có", "thể", "khả", "năng", "co", "the", "kha", "nang"})
+    if src_has_if and cand_has_if:
+        f09_allowed_paraphrase_toks.update({"nếu", "trong", "trường", "hợp", "neu", "truong", "hop"})
+
+    src_toks = _query_content_tokens(f"{src} {query}")
+    cand_toks = _query_content_tokens(cand)
+    novel_toks = {
+        t for t in (cand_toks - src_toks)
+        if _fold_ascii(t) not in _VN_SAFE_CONNECTOR_TOKS and t not in f09_allowed_paraphrase_toks
+    }
+    src_low_words = {w.casefold() for w in re.findall(r"[A-Za-zÀ-ỹĐđ0-9]+", f"{src} {query}")}
+    mid_caps_novel: list[str] = []
+    for s_c in cand_sents:
+        words_sc = re.findall(r"[A-Za-zÀ-ỹĐđ0-9]+", s_c)
+        for w_sc in words_sc[1:]:
+            if (
+                len(w_sc) >= 3
+                and w_sc[0].isupper()
+                and w_sc.casefold() not in src_low_words
+                and norm_vi_key(w_sc) not in _VN_SAFE_CONNECTOR_TOKS
+                and w_sc.casefold() not in {"bên", "cạnh", "đồng", "thời", "tuy", "nhiên", "ngoài", "đặc", "biệt", "lưu"}
+            ):
+                mid_caps_novel.append(w_sc)
+    if mid_caps_novel:
+        reasons.append(f"hallucinated_proper_noun:{sorted(set(mid_caps_novel))[:3]}")
+    elif len(cand_toks) >= 6 and (len(novel_toks) / len(cand_toks)) > 0.22:
+        reasons.append(f"hallucinated_novel_terms:{sorted(novel_toks)[:4]}")
 
     # 4. Bảo toàn tên thực thể bắt buộc và tên hoạt chất/thuốc BVTV cấm (nếu có)
-    cand_norm = norm_vi_key(cand)
     for ent in required_entities or []:
         en = norm_vi_key(ent)
-        if len(en) >= 2 and en in norm_vi_key(src) and en not in cand_norm:
+        if len(en) >= 2 and en in src_norm and en not in cand_norm:
             reasons.append(f"missing_entity:{ent}")
             break
+    if required_entities and len(required_entities) >= 2 and len(src_order) >= 2:
+        src_ent_pos: list[tuple[int, str]] = []
+        cand_ent_pos: list[tuple[int, str]] = []
+        for ent in required_entities:
+            en = norm_vi_key(ent)
+            if len(en) < 2:
+                continue
+            sp = src_norm.find(en)
+            cp = cand_norm.find(en)
+            if sp >= 0 and cp >= 0:
+                src_ent_pos.append((sp, en))
+                cand_ent_pos.append((cp, en))
+        if len(src_ent_pos) >= 2 and [e for _, e in sorted(src_ent_pos)] != [e for _, e in sorted(cand_ent_pos)]:
+            reasons.append("entity_number_slot_swapped")
     for mat in banned_materials or []:
         mn = norm_vi_key(mat)
         if mn and mn not in cand_norm:
             reasons.append(f"missing_banned_material:{mat}")
 
     # 5. Khóa cực tính phủ định / kháng-nhiễm / nhạy cảm-chịu được (F-57)
-    src_norm = norm_vi_key(src)
     for grp_name, phrases in _POLARITY_GROUPS.items():
         s_has = _has_polarity(src_norm, phrases)
         c_has = _has_polarity(cand_norm, phrases)
@@ -251,5 +430,74 @@ def verify_rewrite_fidelity(
             reasons.append(f"dropped_polarity:{grp_name}")
         elif grp_name in {"resistant_pest", "susceptible_pest", "sensitive_env", "tolerant_env"} and c_has and not s_has:
             reasons.append(f"inverted_or_added_polarity:{grp_name}")
+
+    # 6. F-09 Modality, epistemic hedging & conditionality lock (normalized synonym groups)
+    modality_drift = False
+    if src_has_epistemic and not cand_has_epistemic:
+        reasons.append("dropped_epistemic_unknown")
+        modality_drift = True
+    elif cand_has_epistemic and not src_has_epistemic:
+        reasons.append("invented_modality_marker:epistemic_unknown")
+        modality_drift = True
+
+    if src_has_cap and not cand_has_cap:
+        reasons.append("dropped_capability_hedge")
+        modality_drift = True
+    elif cand_has_cap and not src_has_cap:
+        reasons.append("invented_modality_marker:co_the")
+        modality_drift = True
+
+    src_has_lim = _has_phrase_word_bound(src_surface, _LIMITATION_CAVEAT_PHRASES) or _has_phrase_word_bound(
+        src_ascii_surface, _LIMITATION_CAVEAT_ASCII
+    )
+    cand_has_lim = _has_phrase_word_bound(cand_surface, _LIMITATION_CAVEAT_PHRASES) or _has_phrase_word_bound(
+        cand_ascii_surface, _LIMITATION_CAVEAT_ASCII
+    )
+    if src_has_lim and not cand_has_lim:
+        reasons.append("dropped_limitation_caveat")
+        modality_drift = True
+    elif cand_has_lim and not src_has_lim:
+        modality_drift = True
+
+    for ph in _HEDGED_CAPABILITY_PHRASES:
+        if _has_phrase_word_bound(src_surface, (ph,)) != _has_phrase_word_bound(cand_surface, (ph,)):
+            modality_drift = True
+
+    for cond_name, cond_phrases in _CONDITIONAL_SCOPE_GROUPS:
+        s_cond = _has_phrase_word_bound(src_surface, cond_phrases)
+        c_cond = _has_phrase_word_bound(cand_surface, cond_phrases)
+        if s_cond and not c_cond:
+            reasons.append(f"dropped_conditional_scope:{cond_name}")
+            modality_drift = True
+        elif c_cond and not s_cond:
+            reasons.append(f"added_conditional_scope:{cond_name}")
+            modality_drift = True
+
+    s_only = bool(_RESTRICTIVE_ONLY_RE.search(src_surface))
+    c_only = bool(_RESTRICTIVE_ONLY_RE.search(cand_surface))
+    if s_only and not c_only:
+        reasons.append("dropped_conditional_scope:restrictive_only")
+        modality_drift = True
+    elif c_only and not s_only:
+        reasons.append("added_conditional_scope:restrictive_only")
+        modality_drift = True
+
+    s_abs = _has_phrase_word_bound(src_surface, _ABSOLUTIST_CLAIM_PHRASES) or _has_phrase_word_bound(
+        src_ascii_surface, _ABSOLUTIST_CLAIM_ASCII
+    )
+    c_abs = _has_phrase_word_bound(cand_surface, _ABSOLUTIST_CLAIM_PHRASES) or _has_phrase_word_bound(
+        cand_ascii_surface, _ABSOLUTIST_CLAIM_ASCII
+    )
+    if c_abs and not s_abs:
+        reasons.append("invented_absolutist_claim")
+        modality_drift = True
+    elif s_abs and not c_abs:
+        modality_drift = True
+
+    if modality_drift:
+        reasons.append("modality_or_hedge_drift")
+
+    if require_material_change and not is_materially_changed(src, cand):
+        reasons.append("unchanged_copy")
 
     return FidelityCheckResult(ok=not reasons, reasons=reasons)

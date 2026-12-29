@@ -379,6 +379,19 @@ def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
         hint = infer_metric_hint_semantic(raw, m.span(), unit)
         constraints.append({"op": "<", "min_val": val, "max_val": val, "unit": unit, "metric_hint": hint})
 
+    # Q45: single-value approximate pH queries (e.g. "pH khoảng 4,5") not captured by range/inequality
+    for m_ph in re.finditer(
+        r"\bph\s*(?:đất\s*)?(?:khoảng|tầm|cỡ|khoang|=|là)?\s*(\d+(?:[.,]\d+)?)",
+        raw,
+        flags=re.IGNORECASE,
+    ):
+        if _overlaps(m_ph.span()):
+            continue
+        used_spans.append(m_ph.span())
+        ph_val = float(m_ph.group(1).replace(",", "."))
+        if 0.0 <= ph_val <= 14.0:
+            constraints.append({"op": "contains_point", "min_val": ph_val, "max_val": ph_val, "unit": "ph", "metric_hint": "ph"})
+
     return constraints
 
 
@@ -441,6 +454,7 @@ def evaluate_fact_constraints_strict(fact: dict[str, Any], constraints: list[dic
         q_unit = str(c.get("unit") or "")
         q_lo_raw = float(c["min_val"])
         q_hi_raw = float(c["max_val"])
+        is_salinity_ctx = False
         if q_unit == "brix" and f_unit in {"%", "brix", "°brix", ""}:
             if hint == "brix" or "brix" in tn_low or "độ ngọt" in tn_low:
                 q_lo, q_hi = q_lo_raw, q_hi_raw
@@ -452,35 +466,58 @@ def evaluate_fact_constraints_strict(fact: dict[str, Any], constraints: list[dic
             if not f_unit:
                 has_other_dim = True
                 continue
-            q_canon_lo = _canonicalize_unit_value(q_lo_raw, q_unit)
-            q_canon_hi = _canonicalize_unit_value(q_hi_raw, q_unit)
-            f_canon_lo = _canonicalize_unit_value(f_min, f_unit)
-            f_canon_hi = _canonicalize_unit_value(f_max, f_unit)
-            if q_canon_lo is not None and f_canon_lo is not None and q_canon_hi is not None and f_canon_hi is not None:
-                if q_canon_lo[0] != f_canon_lo[0]:
-                    has_other_dim = True
-                    continue
-                q_lo, q_hi = q_canon_lo[1], q_canon_hi[1]
-                v_lo, v_hi = f_canon_lo[1], f_canon_hi[1]
-            elif q_unit == f_unit:
+            # F-12: Salinity-scoped g/l <-> permille equivalence (1 g/l == 1 ‰ for salt concentration only)
+            is_salinity_ctx = hint == "salinity" or "mặn" in tn_low or "salinity" in tn_low
+            _sal_permille_units = {"g/l", "g/lít", "g/lit", "‰", "phần nghìn", "phan nghin", "ppt"}
+            if is_salinity_ctx and q_unit in _sal_permille_units and f_unit in _sal_permille_units:
                 q_lo, q_hi = q_lo_raw, q_hi_raw
                 v_lo, v_hi = f_min, f_max
+            elif is_salinity_ctx and q_unit in _sal_permille_units and f_unit == "%":
+                q_lo, q_hi = q_lo_raw, q_hi_raw
+                v_lo, v_hi = f_min * 10.0, f_max * 10.0
+            elif is_salinity_ctx and q_unit == "%" and f_unit in _sal_permille_units:
+                q_lo, q_hi = q_lo_raw * 10.0, q_hi_raw * 10.0
+                v_lo, v_hi = f_min, f_max
             else:
-                has_other_dim = True
-                continue
+                q_canon_lo = _canonicalize_unit_value(q_lo_raw, q_unit)
+                q_canon_hi = _canonicalize_unit_value(q_hi_raw, q_unit)
+                f_canon_lo = _canonicalize_unit_value(f_min, f_unit)
+                f_canon_hi = _canonicalize_unit_value(f_max, f_unit)
+                if q_canon_lo is not None and f_canon_lo is not None and q_canon_hi is not None and f_canon_hi is not None:
+                    if q_canon_lo[0] != f_canon_lo[0]:
+                        has_other_dim = True
+                        continue
+                    q_lo, q_hi = q_canon_lo[1], q_canon_hi[1]
+                    v_lo, v_hi = f_canon_lo[1], f_canon_hi[1]
+                elif q_unit == f_unit:
+                    q_lo, q_hi = q_lo_raw, q_hi_raw
+                    v_lo, v_hi = f_min, f_max
+                else:
+                    has_other_dim = True
+                    continue
         else:
             q_lo, q_hi = q_lo_raw, q_hi_raw
             v_lo, v_hi = f_min, f_max
 
         op = c["op"]
+        is_sal_upper_bound = bool(
+            is_salinity_ctx
+            and (
+                f_min == 0.0
+                or re.search(
+                    r"\b(?:lên\s+đến|tối\s+đa|đến|tới|dưới)\b",
+                    norm_vi_key(str(fact.get("raw_value") or "")),
+                )
+            )
+        )
         if op == ">":
-            if v_lo > q_lo:
+            if v_lo > q_lo or (is_sal_upper_bound and v_hi > q_lo):
                 return "contained"
             if v_hi > q_lo:
                 return "overlap"
             return "mismatch"
         if op == ">=":
-            if v_lo >= q_lo:
+            if v_lo >= q_lo or (is_sal_upper_bound and v_hi >= q_lo):
                 return "contained"
             if v_hi >= q_lo:
                 return "overlap"
@@ -496,6 +533,10 @@ def evaluate_fact_constraints_strict(fact: dict[str, Any], constraints: list[dic
                 return "contained"
             if v_lo <= q_hi:
                 return "overlap"
+            return "mismatch"
+        if op == "contains_point":
+            if v_lo <= q_lo <= v_hi:
+                return "contained"
             return "mismatch"
         # between [q_lo, q_hi]
         if v_lo >= q_lo and v_hi <= q_hi:
@@ -959,11 +1000,24 @@ _PHASE_PROTOS_CFG: dict[str, tuple[str, ...]] = {
 def _detect_phase_intents(query: str) -> set[str]:
     """Nhận diện giai đoạn canh tác từ `agronomic_concepts.json` (trigger chính xác + fallback E5+R2)."""
     q_norm = norm_vi_key(query or "")
+    # Q04 fix: do not lock onto harvest-only phase when "thu hoạch" is just asking growth duration ("mấy ngày thì thu hoạch")
+    q_for_triggers = re.sub(
+        r"\b(?:mấy|bao\s+nhiêu)\s+ngày\s+(?:thì\s+)?thu\s+hoạch\b",
+        " ",
+        q_norm,
+    )
     matched: set[str] = set()
     for ph, triggers in _PHASE_TRIGGERS_CFG.items():
-        if any(re.search(rf"(?<!\w){re.escape(tr)}(?!\w)", q_norm) for tr in triggers):
+        if any(re.search(rf"(?<!\w){re.escape(tr)}(?!\w)", q_for_triggers) for tr in triggers):
             matched.add(ph)
-    if not matched and _PHASE_PROTOS_CFG:
+    if (
+        not matched
+        and _PHASE_PROTOS_CFG
+        and not (
+            re.search(r"\b(?:mấy|bao\s+nhiêu)\s+ngày\s+(?:thì\s+)?thu\s+hoạch\b", q_norm)
+            and any(k in q_norm for k in ("năng suất", "sinh trưởng"))
+        )
+    ):
         scores, used_dense = score_named_prototype_groups(
             q_norm,
             _PHASE_PROTOS_CFG,

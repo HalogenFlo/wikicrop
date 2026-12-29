@@ -452,7 +452,19 @@ def main() -> int:
 
     slm_backend = None
     premise_verifier = None
-    gguf_p = ROOT / args.gguf
+    if str(args.gguf).strip().lower() == "auto":
+        from wikicrop_kg.local_ai.gguf_runner import (
+            resolve_active_slm_config,
+            resolve_premise_specialist_config,
+        )
+
+        spec_cfg = resolve_premise_specialist_config()
+        if spec_cfg is not None:
+            gguf_p = spec_cfg[0]
+        else:
+            gguf_p = resolve_active_slm_config(ROOT / "models" / "wikicrop_slm_active.gguf")[0]
+    else:
+        gguf_p = ROOT / args.gguf
     if not args.no_premise_verifier and gguf_p.is_file():
         from scripts.eval_benchmark_300 import _PooledGGUFBackend
 

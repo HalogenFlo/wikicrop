@@ -550,7 +550,9 @@ def format_bvtv_legality_lead(
             )
         return (
             f"Không — {mat_label} không được phép sử dụng tại Việt Nam "
-            f"(cấm tuyệt đối theo Phụ lục II, Thông tư {_DEFAULT_CIRCULAR})."
+            f"(cấm tuyệt đối theo Phụ lục II, Thông tư {_DEFAULT_CIRCULAR}). "
+            "Thay vào đó, bà con nên áp dụng biện pháp phòng trừ tổng hợp (IPM) "
+            "và chỉ sử dụng các hoạt chất thuộc Danh mục thuốc BVTV được phép lưu hành tại Việt Nam theo nguyên tắc 4 đúng."
         )
     if top_tier == "transitional_phase_out":
         dl_txt = ", ".join(f"{k} đến {v}" for k, v in deadlines.items())
@@ -571,7 +573,9 @@ def format_bvtv_legality_lead(
         )
     return (
         f"Không — {mat_label} không được phép sử dụng tại Việt Nam vì đã bị cấm "
-        "hoặc rút khỏi danh mục thuốc BVTV được phép lưu hành."
+        "hoặc rút khỏi danh mục thuốc BVTV được phép lưu hành. "
+        "Thay vào đó, bà con nên áp dụng biện pháp phòng trừ tổng hợp (IPM) "
+        "và chỉ sử dụng các hoạt chất thuộc Danh mục thuốc BVTV được phép lưu hành tại Việt Nam theo nguyên tắc 4 đúng."
     )
 
 

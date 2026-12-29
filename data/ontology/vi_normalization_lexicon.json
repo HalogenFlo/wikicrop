@@ -1,5 +1,15 @@
 {
   "schema_version": "wikicrop-vi-lexicon-v1",
+  "accented_typo_fixes": {
+    "năng xuất": "năng suất",
+    "sinh trưỡng": "sinh trưởng",
+    "đao ôn": "đạo ôn",
+    "hoạt chắc": "hoạt chất",
+    "triệu chưng": "triệu chứng",
+    "chống chiu": "chống chịu",
+    "chất lương": "chất lượng",
+    "phòng trư": "phòng trừ"
+  },
   "tone_orthography_map": [
     [
       "oá",
@@ -1779,7 +1789,19 @@
       "như nao": "như thế nào",
       "như nào": "như thế nào",
       "tgst": "thời gian sinh trưởng",
-      "wikipcrop": "WikiCrop"
+      "wikipcrop": "WikiCrop",
+      "năng xuất": "năng suất",
+      "nang xuat": "năng suất",
+      "sản suất": "sản xuất",
+      "xâu bệnh": "sâu bệnh",
+      "sâu bênh": "sâu bệnh",
+      "bổ xung": "bổ sung",
+      "xử dụng": "sử dụng",
+      "kỉ thuật": "kỹ thuật",
+      "chống trịu": "chống chịu",
+      "sinh chưởng": "sinh trưởng",
+      "xinh trưởng": "sinh trưởng",
+      "xo sánh": "so sánh"
     },
     "question_j_heads": [
       "thuoc",
@@ -1872,7 +1894,11 @@
     "đậu\\s+(?:trái|quả|hoa|hạt)|tỷ\\s+lệ\\s+đậu",
     "(?:cổ|trổ|trỗ|đầu)\\s+bông|bông\\s+(?:lúa|gạo|hoa|cờ)",
     "trà\\s+(?:lúa|sớm|muộn|chính\\s+vụ|xuân|mùa)",
-    "nhãn\\s+(?:hiệu|mác)",
+    "(?<!gốc )(?<!chất )(?<!thuốc )(?:ngoài\\s+)?đồng\\s+(?:ruộng|thời|nhất|loạt|ý|dạng|tính)",
+    "(?<!cây )(?<!giống )(?<!vườn )(?<!hạt )(?<!trái )điều\\s+gì",
+    "(?:cây|hoa|giống)\\s+anh\\s+đào",
+    "nhân\\s+(?:giống|tạo|dân|lực|công|vật|tố)",
+    "(?<!cây )(?<!giống )(?<!vườn )(?<!trái )(?<!quả )nhãn\\s+(?:hiệu|mác|thuốc|sản\\s+phẩm|bao\\s+bì|chai|gói|bvtv)(?!\\s+(?:trị|trừ|diệt|phòng))",
     "(?:công|kỹ)\\s+nghệ",
     "lạc\\s+hậu|liên\\s+lạc",
     "lây\\s+lan|lan\\s+rộng|lan\\s+truyền",

@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 import threading
 import time
+import unicodedata
 from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
+from wikicrop_kg.core.contracts_v711 import JSON_SCHEMAS_V711, SYSTEM_PROMPTS_V711
 from wikicrop_kg.core.json_utils import norm_vi_key, strip_json_fences
 from wikicrop_kg.local_ai.gguf_runner import LocalSLMBackend, strip_thinking_tags
+from wikicrop_kg.verify.pesticide_safety_gate import has_household_non_ag_chemical
 
 SYSTEM_VERIFY_PREMISE = (
     "[VERIFY_PREMISE]\n"
@@ -58,12 +64,14 @@ def build_plant_profile_text(
     taxonomy_rows: Iterable[dict[str, Any]] | None = None,
     group_names: Iterable[str] | None = None,
     trait_snippets: Iterable[str] | None = None,
-    max_plants: int = 3,
+    max_plants: int | None = None,
 ) -> str:
     """Tạo hồ sơ sinh học ngắn gọn từ metadata KG để cung cấp ngữ cảnh cho `[VERIFY_PREMISE]`."""
     lines: list[str] = []
     seen: set[str] = set()
     for ent in entities:
+        if max_plants is not None and len(lines) >= max_plants:
+            break
         _lbl_cands = [
             str(x).strip()
             for x in (ent.get("sub_label"), ent.get("label"), *(ent.get("nhan") or ent.get("labels") or ()))
@@ -87,8 +95,6 @@ def build_plant_profile_text(
         if ent.get("family"):
             parts.append(f"họ: {ent['family']}")
         lines.append("; ".join(parts))
-        if len(lines) >= max_plants:
-            break
 
     groups = [str(g).strip() for g in (group_names or ()) if str(g).strip()]
     taxa: list[str] = []
@@ -117,7 +123,10 @@ def build_plant_profile_text(
                 if not t_name or norm_vi_key(t_name) == "plantae":
                     continue
                 rank = str(tk.get("rank") or "").strip()
-                hop_val = int(tk.get("hop") if tk.get("hop") is not None else 1)
+                try:
+                    hop_val = int(tk.get("hop") if tk.get("hop") is not None else 1)
+                except (TypeError, ValueError, OverflowError):
+                    hop_val = 1
                 lbl_txt = f"{rank}: {t_name}" if rank else t_name
                 nested_taxa.append((0 if hop_val == 0 else 1, _rank_order.get(norm_vi_key(rank), 99), lbl_txt))
         else:
@@ -208,6 +217,157 @@ def format_premise_user_prompt(query: str, plant_profile: str = "không xác đ�
     return f"[VERIFY_PREMISE]\nCâu hỏi: {q}\nHồ sơ cây (KG): {prof}"
 
 
+@lru_cache(maxsize=1)
+def _regulatory_registry() -> dict[str, Any]:
+    path = Path(__file__).resolve().parents[3] / "data" / "ontology" / "bvtv_regulatory_registry.json"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _is_v711_backend(backend: Any) -> bool:
+    """Recognize explicit v7.11 metadata while leaving unversioned backends legacy."""
+    try:
+        status_method = getattr(backend, "status", None)
+        status = status_method() if callable(status_method) else {}
+    except Exception:  # noqa: BLE001 - status failures must not fail verification
+        status = {}
+    if not isinstance(status, dict):
+        status = {}
+    metadata = {**status}
+    for key in ("is_v711_model", "contract_version", "schema_version", "prompt_version", "model_name"):
+        if key not in metadata:
+            try:
+                metadata[key] = getattr(backend, key, None)
+            except Exception:  # noqa: BLE001 - backend metadata is untrusted
+                metadata[key] = None
+    if metadata.get("is_v711_model") is True:
+        return True
+    for key in ("contract_version", "schema_version", "prompt_version"):
+        if str(metadata.get(key) or "").strip().lower().startswith(("7.11", "v7.11", "v711")):
+            return True
+    model_name = norm_vi_key(str(metadata.get("model_name") or ""))
+    return "v711" in model_name
+
+
+def _registry_has_regulatory_entity(query: str) -> bool:
+    """Match an explicitly listed registry ingredient or pesticide cue."""
+    q = norm_vi_key(query)
+    registry = _regulatory_registry()
+    terms: list[str] = []
+    for item in registry.get("banned_or_withdrawn") or ():
+        if not isinstance(item, dict):
+            continue
+        terms.extend((str(item.get("active_ingredient") or ""), str(item.get("canonical_key") or "")))
+        for entry in item.get("entries") or ():
+            if isinstance(entry, dict):
+                terms.extend((str(entry.get("key") or ""), str(entry.get("label") or "")))
+    classes = registry.get("pesticide_classes")
+    if isinstance(classes, dict):
+        for values in classes.values():
+            if isinstance(values, list):
+                terms.extend(str(value) for value in values)
+    return any(norm_vi_key(term) and f" {norm_vi_key(term)} " in f" {q} " for term in terms)
+
+
+_MULTI_HOP_VECTOR_RE = re.compile(
+    r"\b(?:"
+    r"do\b.{1,60}\btruy\u1ec1n"
+    r"|truy\u1ec1n\s+b\u1edfi"
+    r"|l\u00e2y\s+truy\u1ec1n\s+(?:b\u1edfi|qua)"
+    r"|(?:c\u00f4n\s+tr\u00f9ng|r\u1ea7y|b\u1ecd\s+\w+|r\u1ec7p|m\u00f4i\s+gi\u1edbi|vector)\s+n\u00e0o\s+(?:l\u00e2y\s+)?truy\u1ec1n"
+    r"|(?:m\u00f4i\s+gi\u1edbi|vector)\s+truy\u1ec1n"
+    r")\b"
+)
+_GRAFTABLE_CROP_RE = re.compile(
+    r"\b(?:"
+    r"d\u01b0a\s+h\u1ea5u|b\u1ea7u|b\u00ed\s+(?:\u0111ao|\u0111\u1ecf|xanh)|m\u01b0\u1edbp|d\u01b0a\s+(?:leo|chu\u1ed9t|l\u01b0\u1edbi|gang)"
+    r"|c\u00e0\s+(?:chua|t\u00edm|ph\u00e1o|b\u00e1t)|\u1edbt|khoai\s+t\u00e2y"
+    r"|b\u01b0\u1edfi|cam|chanh|qu\u00fdt|c\u00e2y\s+t\u1eafc|qu\u1ea3\s+t\u1eafc|h\u1ea1nh|ph\u1eadt\s+th\u1ee7"
+    r"|xo\u00e0i|s\u1ea7u\s+ri\u00eang|ch\u00f4m\s+ch\u00f4m|nh\u00e3n|v\u1ea3i(?:\s+thi\u1ec1u)?|m\u00edt|b\u01a1|m\u00e3ng\s+c\u1ea7u|c\u00e2y\s+na|v\u00fa\s+s\u1eefa"
+    r"|\u1ed5i|m\u1eadn|roi|t\u00e1o|l\u00ea|c\u00e2y\s+\u0111\u00e0o|h\u1ed3ng\s+xi\u00eam|sapoche|nho|ch\u00e0\s+l\u00e0|l\u1ef1u|sung"
+    r"|c\u00e0\s+ph\u00ea|h\u1ed3\s+ti\u00eau|c\u00e2y\s+ti\u00eau|c\u00e2y\s+\u0111i\u1ec1u|ca\s+cao|tr\u00e0|ch\u00e8|d\u00e2u\s+t\u1eb1m"
+    r"|hoa\s+(?:h\u1ed3ng|mai|gi\u1ea5y|lan)|mai\s+v\u00e0ng|c\u00e2y\s+\u0103n\s+(?:qu\u1ea3|tr\u00e1i)"
+    r")\b"
+)
+_INCOMPATIBLE_GRAFT_CROP_RE = re.compile(
+    r"\b(?:"
+    r"l\u00faa(?:\s+n\u01b0\u1edbc)?|cao\s+su|ng\u00f4|b\u1eafp|m\u00eda|(?<!x\u01a1\s)(?<!m\u1ee5n\s)d\u1eeba|chu\u1ed1i|d\u1ee9a|c\u00e2y\s+kh\u00f3m"
+    r"|tre|c\u00e2y\s+tr\u00fac|khoai\s+(?:lang|m\u00ec|m\u00f4n|s\u1ecd)|s\u1eafn"
+    r"|rau\s+mu\u1ed1ng|b\u1eafp\s+c\u1ea3i|c\u1ea3i\s+(?:th\u1ea3o|xanh)|x\u00e0\s+l\u00e1ch|m\u1ed3ng\s+t\u01a1i"
+    r"|c\u00e2y\s+(?:h\u00e0nh|t\u1ecfi|cau|ngh\u1ec7)|h\u00e0nh\s+(?:l\u00e1|t\u00e2y|t\u00edm)|c\u1ee7\s+ngh\u1ec7|g\u1eebng|c\u1ecd\s+d\u1ea7u|c\u1ecf(?:\s+d\u1ea1i)?"
+    r")\b"
+)
+
+
+def _valid_context_query(query: str, plant_profile: str) -> bool:
+    """Allow only low-risk context classes to supersede an SLM false-positive."""
+    q = norm_vi_key(query)
+    if has_household_non_ag_chemical(query):
+        return False
+
+    legal_markers = ("b\u1ecb c\u1ea5m", "c\u1ea5m s\u1eed d\u1ee5ng", "b\u1ecb thu h\u1ed3i", "thu h\u1ed3i", "h\u1ea1n ch\u1ebf", "\u0111\u01b0\u1ee3c ph\u00e9p", "\u0111\u01b0\u1ee3c d\u00f9ng", "c\u00f3 \u0111\u01b0\u1ee3c")
+    if any(marker in q for marker in legal_markers) and _registry_has_regulatory_entity(q):
+        return True
+
+    concepts = ("th\u1eddi gian c\u00e1ch ly", "\u0111\u1ed9 b\u1ec1n gel", "4 \u0111\u00fang", "qu\u1ea3n l\u00fd d\u1ecbch h\u1ea1i t\u1ed5ng h\u1ee3p")
+    if any(term in q for term in concepts) or re.search(r"\b(?:phi|ipm)\b", q):
+        return True
+
+    prof_norm = norm_vi_key(plant_profile)
+    crop_count = len(re.findall(r"\((?:CayTrong|GiongCay|PhanNhomGiong)\)", plant_profile, flags=re.IGNORECASE))
+    multi_crop = any(term in q for term in ("so s\u00e1nh", " so v\u1edbi ", "lu\u00e2n canh", "xen canh", "tr\u1ed3ng xen"))
+    q_for_pair = re.sub(
+        r"\bv\u1edbi\s+(?:li\u1ec1u(?:\s+l\u01b0\u1ee3ng)?|n\u1ed3ng\s+\u0111\u1ed9|t\u1ea7n\s+su\u1ea5t|m\u1ee5c\s+\u0111\u00edch|c\u00e1ch|t\u1ef7\s+l\u1ec7|m\u1ee9c)\b",
+        "",
+        q,
+    )
+    multi_crop = multi_crop or (crop_count > 1 and any(term in q_for_pair for term in (" v\u00e0 ", " v\u1edbi ")))
+    multi_hop = any(term in q for term in ("li\u00ean quan \u0111\u1ebfn", "quan h\u1ec7 gi\u1eefa", "chu\u1ed7i", "t\u1eeb ... \u0111\u1ebfn", "c\u00f3 li\u00ean h\u1ec7"))
+    multi_hop = multi_hop or bool(_MULTI_HOP_VECTOR_RE.search(q))
+    graft = any(term in q for term in ("gh\u00e9p", "g\u1ed1c gh\u00e9p", "m\u1eaft gh\u00e9p"))
+    graft_incompatible = (
+        _INCOMPATIBLE_GRAFT_CROP_RE.search(q) is not None
+        or _INCOMPATIBLE_GRAFT_CROP_RE.search(prof_norm) is not None
+    )
+    same_family = "c\u00f9ng h\u1ecd" in q
+    families = re.findall(r";\s*h\u1ecd:\s*([^;\n]+)", unicodedata.normalize("NFC", plant_profile).lower())
+    if graft and len(families) > 1 and len({norm_vi_key(family) for family in families}) == 1:
+        same_family = True
+    graft_known_crop = (
+        graft
+        and not families
+        and (_GRAFTABLE_CROP_RE.search(q) is not None or _GRAFTABLE_CROP_RE.search(prof_norm) is not None)
+        and not graft_incompatible
+    )
+    return multi_crop or multi_hop or (graft and same_family and not graft_incompatible) or graft_known_crop
+
+
+def _parse_v711_verdict(raw: str | None) -> tuple[str, str, bool]:
+    """Enforce the frozen v7.11 enum and FALSE_PREMISE reason requirement."""
+    if not raw:
+        return "VALID", "", False
+    cleaned = strip_json_fences(strip_thinking_tags(raw))
+    match = _VERDICT_JSON_RE.search(cleaned)
+    if not match:
+        return "VALID", "", False
+    try:
+        obj = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return "VALID", "", False
+    if not isinstance(obj, dict):
+        return "VALID", "", False
+    verdict = obj.get("verdict")
+    reason = obj.get("reason")
+    if verdict == "VALID":
+        return "VALID", "", True
+    if verdict == "FALSE_PREMISE" and isinstance(reason, str) and reason.strip():
+        return "FALSE_PREMISE", reason.strip(), True
+    return "VALID", "", False
+
+
 class LocalPremiseVerifier:
     """Thẩm định tiền đề sinh học/nông học bằng AI local GGUF kèm LRU cache an toàn luồng."""
 
@@ -225,7 +385,10 @@ class LocalPremiseVerifier:
         self._lock = threading.Lock()
 
     def is_available(self) -> bool:
-        return self.backend is not None and bool(self.backend.is_available())
+        try:
+            return self.backend is not None and bool(self.backend.is_available())
+        except Exception:  # noqa: BLE001 - backend availability failures are non-fatal
+            return False
 
     def clear_cache(self) -> None:
         with self._lock:
@@ -241,7 +404,8 @@ class LocalPremiseVerifier:
         q = (query or "").strip()
         if not q:
             return PremiseCheckResult(False, "SKIPPED", fallback_reason="empty_query")
-        if not self.is_available():
+        available = self.is_available()
+        if not available:
             return PremiseCheckResult(False, "SKIPPED", fallback_reason="backend_unavailable")
 
         prof = (plant_profile or "không xác định").strip() or "không xác định"
@@ -261,17 +425,41 @@ class LocalPremiseVerifier:
                         cache_hit=True,
                     )
 
-        user_prompt = format_premise_user_prompt(q, prof)
-        t0 = time.perf_counter()
-        raw, status, gen_lat_ms = self.backend.generate(  # type: ignore[union-attr]
-            SYSTEM_VERIFY_PREMISE,
-            user_prompt,
-            max_tokens=72,
-            temperature=0.0,
-            json_mode=True,
-            timeout_s=self.timeout_s,
+        backend = self.backend
+        is_v711 = _is_v711_backend(backend)
+        user_prompt = (
+            json.dumps({"query": q, "plant_profile": prof}, ensure_ascii=False)
+            if is_v711
+            else format_premise_user_prompt(q, prof)
         )
-        wall_ms = round(max(gen_lat_ms, (time.perf_counter() - t0) * 1000.0), 1)
+        system_prompt = SYSTEM_PROMPTS_V711["verify_premise"] if is_v711 else SYSTEM_VERIFY_PREMISE
+        generate_kwargs: dict[str, Any] = {
+            "max_tokens": 72,
+            "temperature": 0.0,
+            "json_mode": True,
+            "timeout_s": self.timeout_s,
+        }
+        if is_v711:
+            try:
+                parameters = inspect.signature(backend.generate).parameters
+                if "json_schema" in parameters or any(
+                    parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
+                ):
+                    generate_kwargs["json_schema"] = JSON_SCHEMAS_V711["verify_premise"]
+            except (TypeError, ValueError):
+                pass
+        t0 = time.perf_counter()
+        try:
+            raw, status, gen_lat_ms = backend.generate(
+                system_prompt,
+                user_prompt,
+                **generate_kwargs,
+            )
+        except Exception as exc:  # noqa: BLE001 - generation failures must skip verification
+            wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            return PremiseCheckResult(False, "SKIPPED", used_slm=False,
+                                      fallback_reason=f"slm_failed:{type(exc).__name__}", latency_ms=wall_ms)
+        wall_ms = round(max(float(gen_lat_ms or 0.0), (time.perf_counter() - t0) * 1000.0), 1)
         if raw is None:
             return PremiseCheckResult(
                 is_false_premise=False,
@@ -281,7 +469,9 @@ class LocalPremiseVerifier:
                 latency_ms=wall_ms,
             )
 
-        verdict, reason, ok_json = parse_premise_verdict_json(raw)
+        verdict, reason, ok_json = (
+            _parse_v711_verdict(raw) if is_v711 else parse_premise_verdict_json(raw)
+        )
         if not ok_json:
             return PremiseCheckResult(
                 is_false_premise=False,
@@ -291,10 +481,11 @@ class LocalPremiseVerifier:
                 latency_ms=wall_ms,
             )
 
+        context_is_valid = verdict == "FALSE_PREMISE" and _valid_context_query(q, prof)
         res = PremiseCheckResult(
-            is_false_premise=(verdict == "FALSE_PREMISE"),
-            verdict=verdict,
-            reason=reason,
+            is_false_premise=(verdict == "FALSE_PREMISE" and not context_is_valid),
+            verdict=("VALID" if context_is_valid else verdict),
+            reason=("" if context_is_valid else reason),
             used_slm=True,
             fallback_reason="",
             latency_ms=wall_ms,

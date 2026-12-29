@@ -1560,6 +1560,16 @@
       "scale": 1.0,
       "in_query_regex": true
     },
+    "g/l": {
+      "dim": "salinity_gl",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
+    "g/lít": {
+      "dim": "salinity_gl",
+      "scale": 1.0,
+      "in_query_regex": true
+    },
     "ph": {
       "dim": "ph",
       "scale": 1.0,
@@ -1617,6 +1627,9 @@
       "brix"
     ],
     "permille": [
+      "salinity"
+    ],
+    "salinity_gl": [
       "salinity"
     ],
     "temp_c": [

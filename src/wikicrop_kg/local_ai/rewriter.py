@@ -5,17 +5,19 @@ from __future__ import annotations
 import json
 import re
 import threading
+import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
 from wikicrop_kg.config import settings
+from wikicrop_kg.core.contracts_v711 import JSON_SCHEMAS_V711, SYSTEM_PROMPTS_V711
 from wikicrop_kg.core.json_utils import norm_vi_key, strip_json_fences
 from wikicrop_kg.graph.semantic_router import (
     classify_query_intents_semantic,
     match_clauses_to_query_semantic,
 )
-from wikicrop_kg.local_ai.fidelity_verifier import verify_rewrite_fidelity
+from wikicrop_kg.local_ai.fidelity_verifier import is_materially_changed, verify_rewrite_fidelity
 from wikicrop_kg.local_ai.gguf_runner import LocalSLMBackend, strip_thinking_tags
 from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
 
@@ -112,6 +114,10 @@ class RewriteResult:
     latency_ms: float = 0.0
     selected_ids: list[str] = field(default_factory=list)
     dropped_count: int = 0
+    accepted_changed: bool = False
+    blocks_polished: int = 0
+    blocks_total: int = 0
+    reject_reasons: list[str] = field(default_factory=list)
 
 
 def _split_candidate_facts(text: str, separator: str = " | ", *, max_facts: int = 10) -> list[str]:
@@ -204,6 +210,25 @@ def split_banned_warnings(text: str, separator: str = " | ") -> tuple[str, list[
     return separator.join(body).strip(), warnings
 
 
+def _is_v711_backend(backend: Any) -> bool:
+    """Recognize explicit v7.11 metadata while leaving unversioned backends legacy."""
+    if backend is None:
+        return False
+    status_fn = getattr(backend, "status", None)
+    status = status_fn() if callable(status_fn) else {}
+    metadata: dict[str, Any] = dict(status) if isinstance(status, dict) else {}
+    for key in ("is_v711_model", "contract_version", "schema_version", "prompt_version", "model_name"):
+        if key not in metadata and hasattr(backend, key):
+            metadata[key] = getattr(backend, key)
+    if metadata.get("is_v711_model") is True:
+        return True
+    for key in ("contract_version", "schema_version", "prompt_version"):
+        if str(metadata.get(key) or "").strip().lower().startswith(("7.11", "v7.11", "v711")):
+            return True
+    model_name = str(metadata.get("model_name") or metadata.get("model_path") or "").lower()
+    return "v711" in model_name
+
+
 def _rejoin_with_warnings(body: str, warnings: list[str]) -> str:
     parts = [p.strip() for p in [body, *warnings] if p and p.strip()]
     return " ".join(parts).strip()
@@ -216,7 +241,6 @@ class LockedFactRewriter:
     MAX_REWRITE_CLAUSES = 4
     MAX_REWRITE_CHARS = 380
     MAX_SINGLE_CLAUSE_CHARS = 460
-    MAX_SELECT_CHARS = 1800
 
     def __init__(
         self,
@@ -697,11 +721,92 @@ def _polish_vn_punctuation_and_connectors(
     return s
 
 
+_REWRITE_SENT_SPLIT_RE = re.compile(r"(?<!\d)(?<=[.!?])\s+|\n+")
+_REWRITE_LEAD_PRONOUN_RE = re.compile(
+    r"^\s*(?:giống\s+này|cây\s+này|cái\s+này|loại\s+này|loài\s+này|bệnh\s+này|sâu\s+này|thuốc\s+này|hoạt\s+chất\s+này|sản\s+phẩm\s+này|nó)\b",
+    re.IGNORECASE,
+)
+
+
+def _max_polish_block_chars(backend: Any, query: str = "") -> int:
+    """Tính kích thước tối đa mỗi tiểu khối gửi polish_block để input + output nằm gọn trong n_ctx."""
+    ctx = int(getattr(backend, "n_ctx", 4096) or 4096) if backend is not None else 4096
+    sys_tokens = max(180, (len(SYSTEM_PROMPTS_V711["polish_block"]) + len(query or "") + 160) // 3)
+    avail_input_tokens = max(96, int((ctx - sys_tokens - 160) / 2.2))
+    return max(240, min(2400, avail_input_tokens * 3))
+
+
+def _max_polish_output_tokens(backend: Any, query: str, chunk_text: str) -> int:
+    """Khóa max_tokens an toàn theo phần dư thực của n_ctx để llama-server không báo tràn context."""
+    ctx = int(getattr(backend, "n_ctx", 4096) or 4096) if backend is not None else 4096
+    prompt_chars = len(SYSTEM_PROMPTS_V711["polish_block"]) + len(query or "") + len(chunk_text) + 160
+    est_prompt_tokens = max(128, prompt_chars // 3 + 32)
+    room = max(96, ctx - est_prompt_tokens - 32)
+    desired = max(160, int(len(chunk_text) * 0.8) + 80)
+    return min(desired, room)
+
+
+def _split_text_for_polish(text: str, entity: str, max_chars: int) -> list[str]:
+    """Tách khối đơn vượt ngân sách n_ctx theo câu hoàn chỉnh KHÔNG chồng thân; thế đại từ đầu tiểu khối sau."""
+    raw = (text or "").strip()
+    if not raw or len(raw) <= max_chars:
+        return [raw] if raw else []
+    sents = [s.strip() for s in _REWRITE_SENT_SPLIT_RE.split(raw) if s and s.strip()]
+    units: list[str] = []
+    for sent in sents:
+        if len(sent) <= max_chars:
+            units.append(sent)
+            continue
+        sub_parts = [sp.strip() for sp in re.split(r"(?<=;)\s+", sent) if sp and sp.strip()]
+        for sp in sub_parts:
+            if len(sp) <= max_chars:
+                units.append(sp)
+                continue
+            words = sp.split()
+            cur_w: list[str] = []
+            cur_l = 0
+            for w in words:
+                add_l = len(w) + (1 if cur_w else 0)
+                if cur_w and cur_l + add_l > max_chars:
+                    units.append(" ".join(cur_w))
+                    cur_w = [w]
+                    cur_l = len(w)
+                else:
+                    cur_w.append(w)
+                    cur_l += add_l
+            if cur_w:
+                units.append(" ".join(cur_w))
+    chunks: list[str] = []
+    cur_c: list[str] = []
+    cur_len = 0
+    for u in units:
+        add_len = len(u) + (1 if cur_c else 0)
+        if cur_c and cur_len + add_len > max_chars:
+            chunks.append(" ".join(cur_c))
+            cur_c = [u]
+            cur_len = len(u)
+        else:
+            cur_c.append(u)
+            cur_len += add_len
+    if cur_c:
+        chunks.append(" ".join(cur_c))
+    ent = (entity or "").strip()
+    if ent and len(chunks) > 1:
+        resolved: list[str] = [chunks[0]]
+        for ch in chunks[1:]:
+            if _REWRITE_LEAD_PRONOUN_RE.match(ch):
+                resolved.append(_REWRITE_LEAD_PRONOUN_RE.sub(ent, ch, count=1))
+            else:
+                resolved.append(ch)
+        return resolved
+    return chunks
+
+
 class ShortSummaryPolisher:
     """Trau chuốt tóm tắt ngắn từ bằng chứng đã lọc (`[POLISH_SHORT_SUMMARY]`) với khóa hậu kiểm tất định."""
 
-    MAX_BULLETS = 8
-    MAX_SOURCE_CHARS = 900
+    MAX_BULLETS = 12
+    MAX_SOURCE_CHARS = 1250
     CACHE_MAX_SIZE = 256
 
     def __init__(self, backend: LocalSLMBackend | None = None) -> None:
@@ -761,15 +866,6 @@ class ShortSummaryPolisher:
         deterministic_body = _join_clean_sentences(verbalized_bullets)
         fallback_text = _rejoin_with_warnings(deterministic_body, warnings)
 
-        # Never silently truncate bullets past MAX_BULLETS — return full deterministic text intact.
-        if len(clean_bullets) > self.MAX_BULLETS:
-            return RewriteResult(
-                text=fallback_text,
-                used_slm=False,
-                accepted=False,
-                fallback_reason="too_many_bullets",
-            )
-
         if self.backend is None or not self.backend.is_available():
             reason = "no_backend"
             if self.backend is not None:
@@ -785,7 +881,16 @@ class ShortSummaryPolisher:
                 fallback_reason=reason,
             )
 
-        if len(deterministic_body) > self.MAX_SOURCE_CHARS:
+        is_v711 = _is_v711_backend(self.backend)
+        if not is_v711 and len(clean_bullets) > self.MAX_BULLETS:
+            return RewriteResult(
+                text=fallback_text,
+                used_slm=False,
+                accepted=False,
+                fallback_reason="too_many_bullets",
+            )
+
+        if not is_v711 and len(deterministic_body) > self.MAX_SOURCE_CHARS:
             return RewriteResult(
                 text=fallback_text,
                 used_slm=False,
@@ -804,7 +909,68 @@ class ShortSummaryPolisher:
                     accepted=cached.accepted,
                     fallback_reason="",
                     latency_ms=0.0,
+                    accepted_changed=cached.accepted_changed,
                 )
+
+        if is_v711:
+            primary_entity = required_entities[0] if required_entities else ""
+            max_chars = _max_polish_block_chars(self.backend, query)
+            grouped_bullets: list[list[str]] = []
+            cur_group: list[str] = []
+            cur_g_len = 0
+            for vb in verbalized_bullets:
+                add_len = len(vb) + (2 if cur_group else 0)
+                if cur_group and cur_g_len + add_len > max_chars:
+                    grouped_bullets.append(cur_group)
+                    cur_group = [vb]
+                    cur_g_len = len(vb)
+                else:
+                    cur_group.append(vb)
+                    cur_g_len += add_len
+            if cur_group:
+                grouped_bullets.append(cur_group)
+            v711_blocks = [
+                {
+                    "block_id": f"B{idx_g}",
+                    "entity": primary_entity,
+                    "aspect": "",
+                    "text": _join_clean_sentences(grp),
+                    "locked_facts": grp,
+                    "entity_count": 1,
+                    "locked_verbatim": False,
+                }
+                for idx_g, grp in enumerate(grouped_bullets, start=1)
+            ]
+            res_v711 = self.polish_blocks(
+                query,
+                v711_blocks,
+                banned_warnings=warnings,
+                banned_materials=banned_materials,
+            )
+            if len(v711_blocks) > 1 and res_v711.text:
+                body_only, _ = split_banned_warnings(res_v711.text, separator="\n")
+                joined_single = re.sub(r"\s+", " ", body_only.replace("\n", " ")).strip()
+                res_v711 = RewriteResult(
+                    text=_rejoin_with_warnings(joined_single, warnings),
+                    used_slm=res_v711.used_slm,
+                    accepted=res_v711.accepted,
+                    fallback_reason=res_v711.fallback_reason,
+                    verify_reasons=res_v711.verify_reasons,
+                    latency_ms=res_v711.latency_ms,
+                    selected_ids=res_v711.selected_ids,
+                    dropped_count=res_v711.dropped_count,
+                    accepted_changed=res_v711.accepted_changed,
+                    blocks_polished=res_v711.blocks_polished,
+                    blocks_total=res_v711.blocks_total,
+                    reject_reasons=res_v711.reject_reasons,
+                )
+            if res_v711.accepted:
+                with self._cache_lock:
+                    self._cache[cache_key] = res_v711
+                    self._cache.move_to_end(cache_key)
+                    while len(self._cache) > self.CACHE_MAX_SIZE:
+                        self._cache.popitem(last=False)
+            return res_v711
 
         bullet_block = "\n".join(f"- {b}" for b in verbalized_bullets)
         user_prompt = f"Câu hỏi: {(query or '').strip()}\nBằng chứng:\n{bullet_block}"
@@ -922,6 +1088,7 @@ class ShortSummaryPolisher:
             accepted=True,
             fallback_reason="",
             latency_ms=lat_ms,
+            accepted_changed=is_materially_changed(deterministic_body, final_body),
         )
         with self._cache_lock:
             self._cache[cache_key] = res_out
@@ -929,3 +1096,230 @@ class ShortSummaryPolisher:
             while len(self._cache) > self.CACHE_MAX_SIZE:
                 self._cache.popitem(last=False)
         return res_out
+
+    def polish_blocks(
+        self,
+        query: str,
+        blocks: list[dict[str, Any]],
+        *,
+        banned_warnings: list[str] | None = None,
+        banned_materials: list[str] | None = None,
+        deadline_s: float = 12.0,
+    ) -> RewriteResult:
+        """Polish eligible single-entity blocks independently, preserving every failed block verbatim."""
+        import time
+
+        warnings = list(dict.fromkeys(str(w).strip() for w in (banned_warnings or []) if str(w or "").strip()))
+        total = len(blocks)
+        if not blocks:
+            return RewriteResult(text=_rejoin_with_warnings("", warnings), used_slm=False, accepted=False)
+        backend = self.backend
+        if backend is None or not backend.is_available():
+            originals = [str(b.get("text", b.get("prose", "")) or "") for b in blocks]
+            body = "\n".join(originals)
+            return RewriteResult(
+                text=_rejoin_with_warnings(body, warnings), used_slm=False, accepted=False,
+                fallback_reason="no_backend", blocks_total=total,
+            )
+
+        deadline = time.monotonic() + max(0.0, deadline_s)
+        max_block_chars = _max_polish_block_chars(backend, query)
+        is_v711 = _is_v711_backend(backend)
+        output: list[str] = []
+        polished = 0
+        rejects: list[str] = []
+        total_latency = 0.0
+        for idx, block in enumerate(blocks):
+            original = ""
+            block_id = f"B{idx + 1}"
+            try:
+                if not isinstance(block, dict):
+                    raise TypeError("block_not_dict")
+                original = str(block.get("text", block.get("prose", "")) or "")
+                block_id = str(block.get("block_id") or f"B{idx + 1}")
+                is_explicit_locked = bool(
+                    block.get("is_epistemic")
+                    or block.get("protected_verbatim")
+                    or block.get("locked_verbatim")
+                    or block.get("is_safety")
+                )
+                orig_nfc_low = unicodedata.normalize("NFC", original).casefold()
+                folded = norm_vi_key(original).casefold()
+                lock_markers = (
+                    "[cảnh báo pháp lý",
+                    "lưu ý đánh đổi",
+                    "lưu ý phạm vi",
+                    "lưu ý dữ liệu",
+                    "lưu ý suy luận",
+                    "liều lượng",
+                    "liều dùng",
+                    "liều phun",
+                    "dosage",
+                    "thời gian cách ly",
+                    "thông tin cá nhân",
+                    "bệnh nhân",
+                    "người bệnh",
+                )
+                is_phi_locked = bool(
+                    re.search(r"\bPHI\b", original)
+                    or re.search(
+                        r"(?:pre[- ]harvest(?:\s+interval)?|cách\s+ly(?:\s+thu\s+hoạch)?|cach\s+ly(?:\s+thu\s+hoach)?)\s*[:=\-(]*\s*\bphi\b"
+                        r"|\bphi\b\s*(?:[:=]|\(\s*(?:ngày|ngay)\s*\)|\d+\s*(?:ngày|ngay)\b)",
+                        orig_nfc_low,
+                    )
+                )
+                is_dosage_locked = bool(re.search(r"(?<!\w)liều(?!\w)", orig_nfc_low))
+                is_marker_locked = is_phi_locked or is_dosage_locked or any(
+                    marker in orig_nfc_low or norm_vi_key(marker).casefold() in folded
+                    for marker in lock_markers
+                )
+                if is_explicit_locked or is_marker_locked:
+                    output.append(original)
+                    continue
+
+                entity_val = block.get("entity", "")
+                raw_entities = block.get("entities")
+                if raw_entities is not None and not isinstance(raw_entities, (list, tuple, set)):
+                    raise TypeError("entities_not_collection")
+                entities_list: list[str] = []
+                if isinstance(entity_val, (list, tuple, set)):
+                    entities_list.extend(str(v).strip() for v in entity_val if str(v).strip())
+                elif str(entity_val or "").strip():
+                    entities_list.append(str(entity_val).strip())
+                if raw_entities is not None:
+                    entities_list.extend(str(v).strip() for v in raw_entities if str(v).strip())
+                entities_list_len = (
+                    len(raw_entities)
+                    if raw_entities is not None
+                    else (len(entity_val) if isinstance(entity_val, (list, tuple, set)) else len(entities_list))
+                )
+
+                raw_ec = block.get("entity_count")
+                if raw_ec is None or raw_ec == "":
+                    caller_entity_count = 0
+                    caller_ec_explicit = False
+                elif isinstance(raw_ec, bool):
+                    raise ValueError("entity_count_bool")
+                else:
+                    caller_entity_count = int(raw_ec)
+                    if caller_entity_count < 0:
+                        raise ValueError("entity_count_negative")
+                    caller_ec_explicit = True
+
+                detected_distinct_entities = len({e.casefold() for e in entities_list})
+                entity_count = max(caller_entity_count, entities_list_len, detected_distinct_entities)
+                has_count_mismatch = (
+                    caller_ec_explicit
+                    and detected_distinct_entities > 0
+                    and caller_entity_count != detected_distinct_entities
+                )
+                numbers = re.findall(
+                    r"(?<![A-Za-zÀ-ỹĐđ0-9])(?:\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)(?![A-Za-zÀ-ỹĐđ0-9])",
+                    original,
+                )
+                if entity_count >= 2 and len(numbers) >= 2:
+                    output.append(original)
+                    continue
+                if has_count_mismatch or entity_count > 1:
+                    output.append(original)
+                    rejects.append(f"{block_id}:{'entity_count_mismatch' if has_count_mismatch else 'not_single_entity'}")
+                    continue
+
+                entity = entities_list[0] if entities_list else ""
+                aspect_str = str(block.get("aspect") or "")
+                sub_texts = _split_text_for_polish(original, entity, max_block_chars)
+                if not sub_texts:
+                    output.append(original)
+                    continue
+                sub_outputs: list[str] = []
+                block_any_polished = False
+                for sub_idx, sub_text in enumerate(sub_texts, start=1):
+                    sub_id = block_id if len(sub_texts) == 1 else f"{block_id}_p{sub_idx}"
+                    remaining_s = deadline - time.monotonic()
+                    if remaining_s < 0.35:
+                        sub_outputs.append(sub_text)
+                        rejects.append(f"{sub_id}:deadline")
+                        continue
+                    user_obj = {
+                        "block_id": sub_id,
+                        "query": query,
+                        "entity": entity,
+                        "aspect": aspect_str,
+                        "locked_facts": [sub_text],
+                    }
+                    call_timeout = remaining_s
+                    max_tok = _max_polish_output_tokens(backend, query, sub_text)
+                    if is_v711:
+                        raw_result = backend.generate(
+                            SYSTEM_PROMPTS_V711["polish_block"],
+                            json.dumps(user_obj, ensure_ascii=False),
+                            max_tokens=max_tok,
+                            temperature=0.0,
+                            json_mode=True,
+                            timeout_s=call_timeout,
+                            json_schema=JSON_SCHEMAS_V711["polish_block"],
+                        )
+                    else:
+                        legacy_prompt = (
+                            f"Câu hỏi: {query}\nThực thể: {entity}\nKhía cạnh: {aspect_str}\n"
+                            f"Dữ kiện đã khóa: {sub_text}"
+                        )
+                        raw_result = backend.generate(
+                            SYSTEM_POLISH_SHORT_SUMMARY,
+                            legacy_prompt,
+                            max_tokens=max_tok,
+                            temperature=0.0,
+                            json_mode=False,
+                            timeout_s=call_timeout,
+                        )
+                    candidate_raw, status, latency = self._unpack_backend_output(raw_result)
+                    total_latency += latency
+                    candidate = (candidate_raw or "").strip()
+                    if is_v711 and candidate:
+                        try:
+                            parsed = json.loads(strip_json_fences(strip_thinking_tags(candidate)))
+                            if (
+                                not isinstance(parsed, dict)
+                                or parsed.get("block_id") != sub_id
+                                or not isinstance(parsed.get("prose"), str)
+                            ):
+                                raise ValueError("invalid_block_payload")
+                            candidate = parsed["prose"].strip()
+                        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+                            sub_outputs.append(sub_text)
+                            rejects.append(f"{sub_id}:invalid_json:{type(exc).__name__}")
+                            continue
+                    if status != "ok" or not candidate:
+                        sub_outputs.append(sub_text)
+                        rejects.append(f"{sub_id}:{status or 'empty_output'}")
+                        continue
+                    check = verify_rewrite_fidelity(
+                        sub_text,
+                        candidate,
+                        required_entities=[entity] if entity else None,
+                        banned_materials=banned_materials,
+                        query=query,
+                        require_material_change=True,
+                    )
+                    if not check.ok:
+                        sub_outputs.append(sub_text)
+                        rejects.extend(f"{sub_id}:{reason}" for reason in check.reasons)
+                        continue
+                    sub_outputs.append(candidate)
+                    block_any_polished = True
+                output.append(" ".join(sub_outputs))
+                if block_any_polished:
+                    polished += 1
+            except (OSError, RuntimeError, ValueError, TypeError, OverflowError, TimeoutError) as exc:
+                output.append(original)
+                rejects.append(f"{block_id}:block_error:{type(exc).__name__}")
+                continue
+
+        text = _rejoin_with_warnings("\n".join(output), warnings)
+        return RewriteResult(
+            text=text, used_slm=polished > 0, accepted=polished > 0,
+            fallback_reason="" if polished else "no_blocks_accepted", latency_ms=total_latency,
+            accepted_changed=polished > 0, blocks_polished=polished, blocks_total=total,
+            reject_reasons=rejects,
+        )
+

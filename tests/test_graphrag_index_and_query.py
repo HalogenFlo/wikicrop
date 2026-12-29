@@ -1844,7 +1844,7 @@ def test_v54_controlled_bridge_expansion_and_quarantine_filter(tmp_path: Path):
 def test_v54_offline_synthesizer_fair_slots_complete_sentences_and_caps():
     from scripts.eval_thesis_benchmark import MAX_OFFLINE_ANSWER_CHARS, OfflineEvidenceSynthesizer
 
-    synth = OfflineEvidenceSynthesizer()
+    synth = OfflineEvidenceSynthesizer(max_answer_chars=MAX_OFFLINE_ANSWER_CHARS)
     long_intro = "Đây là phần mở đầu rất dài mô tả lịch sử canh tác và bối cảnh sinh thái của vùng đồng bằng sông Cửu Long với nhiều thông tin nền tảng. " * 3
     assert len(long_intro) > 300
     payload = {
@@ -2501,7 +2501,7 @@ def test_v54_regression_quoted_cultivar_1b_guard_and_synthesizer_intents():
     ) is False
 
     # 3) OfflineEvidenceSynthesizer: Vòng 1a phủ >= 8 focus buckets khi is_global_intent=True + ưu tiên thuốc BVTV & kích thước làm đất
-    synth = OfflineEvidenceSynthesizer()
+    synth = OfflineEvidenceSynthesizer(max_answer_chars=MAX_OFFLINE_ANSWER_CHARS)
     global_facts = []
     for i in range(1, 10):
         # Mỗi giống có 1 snippet dài (>260 ký tự) điểm hơi cao và 1 snippet gọn (<=220 ký tự)

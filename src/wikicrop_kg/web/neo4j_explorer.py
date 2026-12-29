@@ -47,10 +47,15 @@ _UNIT_SAFE_FILTER_NXT = (
     "AND NOT toLower(coalesce(nxt.heading_path, nxt.section_path, '')) CONTAINS 'tham khảo' "
     "AND NOT coalesce(nxt.clean_text, '') CONTAINS 'Truy cập ngày'"
 )
-_REL_SAFE_FILTER = (
-    "coalesce(r.source_quarantined, false) = false "
-    "AND coalesce(r.inferred_page_context, false) = false"
-)
+def _rel_safe_filter(alias: str = "r") -> str:
+    """Return Cypher safety predicate for a relationship alias."""
+    return (
+        f"coalesce({alias}.source_quarantined, false) = false "
+        f"AND coalesce({alias}.inferred_page_context, false) = false"
+    )
+
+
+_REL_SAFE_FILTER = _rel_safe_filter("r")
 _INTERNAL_REL_TYPES = frozenset({
     "MO_TA_TRONG",
     "TOM_TAT",
@@ -837,6 +842,18 @@ class Neo4jExplorer:
                         if term_sp not in seen_cands:
                             seen_cands.add(term_sp)
                             cand_terms.append(term_sp)
+        # F-05/F-06: Formulation-preserving product core candidates (e.g. "Prevathon 5SC" -> match "DuPontTM Prevathon® 5SC")
+        _form_code_re = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:sc|wg|wp|wsg|sl|ec|ew|gr|sp|nd|df|cs|wdg|btn|br|fs)\b", re.IGNORECASE)
+        prod_core_terms = [
+            re.sub(r"[®™©]", "", t).strip()
+            for t in cand_terms
+            if _form_code_re.search(t) and len(t.split()) >= 2
+        ]
+        # Strip trailing brand suffix like "DuPontTM" -> "dupont"
+        for t in list(prod_core_terms):
+            t_clean = re.sub(r"(?<=[a-z])tm\b", "", t, flags=re.IGNORECASE).strip()
+            if t_clean and t_clean not in prod_core_terms:
+                prod_core_terms.append(t_clean)
 
         rows_by_key: dict[str, dict[str, Any]] = {}
         ft_q = _escape_lucene(re.sub(r"\s+", " ", query).strip())
@@ -908,6 +925,36 @@ class Neo4jExplorer:
                             terms=cand_terms[:240],
                         ).data()
                         for r in exact_rows:
+                            ek = str(r.get("entity_key") or "").strip()
+                            if ek and ek not in rows_by_key:
+                                rows_by_key[ek] = r
+                    except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                        pass
+                if prod_core_terms:
+                    try:
+                        # Strip trademark glyphs ®/™/© before matching formulation-bearing product names (F-05/F-06)
+                        prod_rows = sess.run(
+                            """
+                            MATCH (n:SanPhamVatTu)
+                            WITH n, replace(replace(replace(toLower(coalesce(n.ten, '')), '®', ''), '™', ''), '©', '') AS clean_ten
+                            WHERE any(pt IN $pterms WHERE clean_ten CONTAINS pt)
+                            RETURN labels(n) AS nhan,
+                                   coalesce(n.concept_key, n.key) AS entity_key,
+                                   n.ten AS ten_chinh,
+                                   coalesce(n.cach_goi, []) + coalesce(n.aliases, []) AS cach_goi,
+                                   coalesce(n.mo_ta, '') AS mo_ta,
+                                   n.has_dedicated_page AS has_dedicated_page,
+                                   n.dedicated_page_id AS dedicated_page_id,
+                                   coalesce(n.dedicated_page_type, '') AS dedicated_page_type,
+                                   n.fact_count AS fact_count,
+                                   n.degree AS degree,
+                                   n.coverage_status AS coverage_status,
+                                   9.5 AS match_score
+                            LIMIT 12
+                            """,
+                            pterms=prod_core_terms[:16],
+                        ).data()
+                        for r in prod_rows:
                             ek = str(r.get("entity_key") or "").strip()
                             if ek and ek not in rows_by_key:
                                 rows_by_key[ek] = r
@@ -3408,6 +3455,9 @@ class Neo4jExplorer:
         if self.driver is None or not keys:
             return []
         cap = max(1, min(int(limit), 120))
+        keys_sliced = keys[:8]
+        per_bucket_limit = max(30, cap)
+        fetch_limit = max(cap * 4, 180 * max(1, len(keys_sliced)))
         try:
             with self.driver.session(database=self.database) as sess:
                 rows = sess.run(
@@ -3429,69 +3479,115 @@ class Neo4jExplorer:
                          collect(DISTINCT m.ten) AS materials,
                          collect(DISTINCT am.ten) AS avoid_materials,
                          [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
-                    WITH s, f, t, target_pests, materials, avoid_materials, evidence,
+                    WITH coalesce(s.variety_key, s.crop_key, s.key, s.entity_key, '') AS subject_key,
                          CASE
-                           WHEN f:HuongDanDacTri THEN 0
+                           WHEN f:QuanSatTinhTrang THEN 0
                            WHEN f:BuocCanhTac THEN 1
-                           ELSE 2
-                         END AS ft_prio
-                    ORDER BY ft_prio ASC, f.fact_id ASC
-                    RETURN f.fact_id AS fact_id,
-                           CASE
+                           WHEN f:HuongDanDacTri THEN 2
+                           ELSE 3
+                         END AS ft_prio,
+                         s, f, t, target_pests, materials, avoid_materials, evidence
+                    ORDER BY subject_key ASC, ft_prio ASC, f.fact_id ASC
+                    WITH subject_key, ft_prio,
+                         collect({{
+                           fact_id: f.fact_id,
+                           fact_type: CASE
                              WHEN f:QuanSatTinhTrang THEN 'QuanSatTinhTrang'
                              WHEN f:HuongDanDacTri THEN 'HuongDanDacTri'
                              WHEN f:BuocCanhTac THEN 'BuocCanhTac'
                              ELSE 'DuKienNongHoc'
-                           END AS fact_type,
-                           coalesce(s.variety_key, s.crop_key, s.key, s.entity_key, '') AS subject_key,
-                           coalesce(s.ten, '') AS subject_name,
-                           coalesce(t.ten, '') AS trait_name,
-                           coalesce(f.trait_family, '') AS trait_family,
-                           coalesce(f.raw_value, '') AS raw_value,
-                           coalesce(f.unit_raw, '') AS unit_raw,
-                           f.gia_tri_min AS gia_tri_min,
-                           f.gia_tri_max AS gia_tri_max,
-                           f.canonical_value_min AS canonical_value_min,
-                           f.canonical_value_max AS canonical_value_max,
-                           coalesce(f.canonical_unit, '') AS canonical_unit,
-                           coalesce(f.season, '') AS season,
-                           coalesce(f.phase, '') AS phase,
-                           coalesce(f.summary, '') AS summary,
-                           coalesce(f.dosage_text, '') AS dosage_text,
-                           coalesce(f.timing_text, '') AS timing_text,
-                           coalesce(f.regulatory_status, 'standard') AS regulatory_status,
-                           coalesce(f.banned_materials, []) AS banned_materials,
-                           target_pests,
-                           materials,
-                           avoid_materials,
-                           evidence
+                           END,
+                           subject_key: subject_key,
+                           subject_name: coalesce(s.ten, ''),
+                           trait_name: coalesce(t.ten, ''),
+                           trait_family: coalesce(f.trait_family, ''),
+                           raw_value: coalesce(f.raw_value, ''),
+                           unit_raw: coalesce(f.unit_raw, ''),
+                           gia_tri_min: f.gia_tri_min,
+                           gia_tri_max: f.gia_tri_max,
+                           canonical_value_min: f.canonical_value_min,
+                           canonical_value_max: f.canonical_value_max,
+                           canonical_unit: coalesce(f.canonical_unit, ''),
+                           season: coalesce(f.season, ''),
+                           phase: coalesce(f.phase, ''),
+                           summary: coalesce(f.summary, ''),
+                           dosage_text: coalesce(f.dosage_text, ''),
+                           timing_text: coalesce(f.timing_text, ''),
+                           regulatory_status: coalesce(f.regulatory_status, 'standard'),
+                           banned_materials: coalesce(f.banned_materials, []),
+                           target_pests: target_pests,
+                           materials: materials,
+                           avoid_materials: avoid_materials,
+                           evidence: evidence
+                         }})[0..$per_bucket_limit] AS bucket_rows
+                    UNWIND bucket_rows AS _r
+                    RETURN _r.fact_id AS fact_id,
+                           _r.fact_type AS fact_type,
+                           _r.subject_key AS subject_key,
+                           _r.subject_name AS subject_name,
+                           _r.trait_name AS trait_name,
+                           _r.trait_family AS trait_family,
+                           _r.raw_value AS raw_value,
+                           _r.unit_raw AS unit_raw,
+                           _r.gia_tri_min AS gia_tri_min,
+                           _r.gia_tri_max AS gia_tri_max,
+                           _r.canonical_value_min AS canonical_value_min,
+                           _r.canonical_value_max AS canonical_value_max,
+                           _r.canonical_unit AS canonical_unit,
+                           _r.season AS season,
+                           _r.phase AS phase,
+                           _r.summary AS summary,
+                           _r.dosage_text AS dosage_text,
+                           _r.timing_text AS timing_text,
+                           _r.regulatory_status AS regulatory_status,
+                           _r.banned_materials AS banned_materials,
+                           _r.target_pests AS target_pests,
+                           _r.materials AS materials,
+                           _r.avoid_materials AS avoid_materials,
+                           _r.evidence AS evidence
                     LIMIT $fetch_limit
                     """,
-                    keys=keys[:8],
-                    fetch_limit=max(cap * 3, 120),
+                    keys=keys_sliced,
+                    per_bucket_limit=per_bucket_limit,
+                    fetch_limit=fetch_limit,
                 ).data()
         except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
             return []
-        # Round-robin across fact types so HuongDanDacTri/BuocCanhTac never starve QuanSatTinhTrang
-        buckets_by_type: dict[str, list[dict[str, Any]]] = {}
+        # 2-level round-robin across (subject_key, fact_type) so no entity or fact type starves another
+        buckets_by_subj: dict[str, dict[str, list[dict[str, Any]]]] = {}
         for r in rows:
+            sk_k = str(r.get("subject_key") or "")
             ft_k = str(r.get("fact_type") or "DuKienNongHoc")
-            buckets_by_type.setdefault(ft_k, []).append(r)
-        ordered_types = [t for t in ("HuongDanDacTri", "BuocCanhTac", "QuanSatTinhTrang") if t in buckets_by_type]
-        for t in sorted(buckets_by_type):
-            if t not in ordered_types:
-                ordered_types.append(t)
+            buckets_by_subj.setdefault(sk_k, {}).setdefault(ft_k, []).append(r)
+        ordered_subjects = [k for k in keys_sliced if k in buckets_by_subj] + [
+            k for k in sorted(buckets_by_subj) if k not in keys_sliced
+        ]
+        type_priority = ("QuanSatTinhTrang", "BuocCanhTac", "HuongDanDacTri")
+        ordered_types_by_subj: dict[str, list[str]] = {}
+        for sk_k in ordered_subjects:
+            s_map = buckets_by_subj[sk_k]
+            o_types = [t for t in type_priority if t in s_map]
+            for t in sorted(s_map):
+                if t not in o_types:
+                    o_types.append(t)
+            ordered_types_by_subj[sk_k] = o_types
         balanced_rows: list[dict[str, Any]] = []
         idx_t = 0
         while len(balanced_rows) < cap:
             progressed = False
-            for ft_k in ordered_types:
-                lst = buckets_by_type[ft_k]
-                if idx_t < len(lst):
-                    balanced_rows.append(lst[idx_t])
-                    progressed = True
-                    if len(balanced_rows) >= cap:
-                        break
+            for ft_slot in range(max((len(v) for v in ordered_types_by_subj.values()), default=0)):
+                for sk_k in ordered_subjects:
+                    o_types = ordered_types_by_subj[sk_k]
+                    if ft_slot >= len(o_types):
+                        continue
+                    lst = buckets_by_subj[sk_k][o_types[ft_slot]]
+                    if idx_t < len(lst):
+                        balanced_rows.append(lst[idx_t])
+                        progressed = True
+                        if len(balanced_rows) >= cap:
+                            break
+                if len(balanced_rows) >= cap:
+                    break
             if not progressed:
                 break
             idx_t += 1
@@ -3603,6 +3699,71 @@ class Neo4jExplorer:
             for r in rows
             if str(r.get("material_name") or "").strip()
         ]
+
+    def get_pest_symptoms_bulk(
+        self,
+        pest_keys: list[str],
+        *,
+        limit_per_pest: int = 12,
+    ) -> list[dict[str, Any]]:
+        """Fetch symptom descriptions and safe source evidence for multiple pests in one query (Q18-Q20)."""
+        keys = list(dict.fromkeys(str(k).strip() for k in (pest_keys or []) if str(k or "").strip()))
+        if self.driver is None or not keys:
+            return []
+        cap = max(1, int(limit_per_pest))
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    f"""
+                    UNWIND $pest_keys AS requested_key
+                    MATCH (p:SauBenh)
+                    WHERE coalesce(p.concept_key, p.key, p.entity_key) = requested_key
+                    OPTIONAL MATCH (p)-[r:CO_TRIEU_CHUNG]->(s:TrieuChung)
+                    WHERE {_rel_safe_filter("r")}
+                    OPTIONAL MATCH (s)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    WHERE {_DOC_SAFE_FILTER}
+                      AND {_UNIT_SAFE_FILTER}
+                      AND {_rel_safe_filter("ev")}
+                    WITH requested_key, p, s,
+                         collect(DISTINCT CASE WHEN u IS NOT NULL THEN {{unit_id: u.unit_id, page_title: coalesce(doc.title, ''), quote: coalesce(ev.quote, '')}} ELSE null END) AS evidence
+                    WITH requested_key, p, s, evidence
+                    ORDER BY coalesce(s.ten, '')
+                    WITH requested_key, p, collect(CASE WHEN s IS NULL THEN null ELSE {{
+                      symptom_key: coalesce(s.concept_key, s.key, s.entity_key, ''),
+                      symptom_name: coalesce(s.ten, ''),
+                      description: coalesce(s.mo_ta, s.description, s.summary, ''),
+                      evidence: [item IN evidence WHERE item IS NOT NULL]
+                    }} END)[..$cap] AS symptoms
+                    RETURN requested_key AS pest_key, coalesce(p.ten, '') AS pest_name, symptoms
+                    """,
+                    pest_keys=keys,
+                    cap=cap,
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+        by_key = {str(row.get("pest_key") or ""): row for row in rows}
+        out: list[dict[str, Any]] = []
+        for key in keys:
+            row = by_key.get(key)
+            if row is None:
+                continue
+            symptoms = []
+            for symptom in row.get("symptoms") or []:
+                if not isinstance(symptom, dict) or not str(symptom.get("symptom_key") or "").strip():
+                    continue
+                evidence = [
+                    {"unit_id": str(ev.get("unit_id") or "").strip(), "page_title": str(ev.get("page_title") or "").strip(), "quote": str(ev.get("quote") or "").strip()}
+                    for ev in (symptom.get("evidence") or [])
+                    if isinstance(ev, dict) and str(ev.get("unit_id") or "").strip()
+                ]
+                symptoms.append({
+                    "symptom_key": str(symptom.get("symptom_key") or "").strip(),
+                    "symptom_name": str(symptom.get("symptom_name") or "").strip(),
+                    "description": str(symptom.get("description") or "").strip(),
+                    "evidence": evidence,
+                })
+            out.append({"pest_key": key, "pest_name": str(row.get("pest_name") or "").strip(), "symptoms": symptoms})
+        return out
 
     def get_pest_transmission_info(self, pest_keys: list[str]) -> dict[str, Any]:
         """Tra cứu quan hệ môi giới truyền bệnh (TRUYEN_BOI) và tác nhân gây bệnh (CO_NGUON_GOC_TU) trên :SauBenh."""
@@ -4325,3 +4486,64 @@ class Neo4jExplorer:
             return None
         plants.sort(key=lambda x: (0 if x["plant_label"] == "CayTrong" else 1, norm_vi_key(x["plant_name"])))
         return {"plants": plants}
+
+    def get_dual_stress_varieties(
+        self,
+        stress_terms: list[str],
+        *,
+        limit: int = 15,
+    ) -> list[dict[str, Any]]:
+        """Q52: Find varieties whose observations collectively cover every stress term."""
+        terms = list(dict.fromkeys(str(t).strip().lower() for t in (stress_terms or []) if str(t or "").strip()))
+        if self.driver is None or len(terms) < 2:
+            return []
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    f"""
+                    MATCH (v:GiongCay)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
+                    WHERE coalesce(q.source_quarantined, false) = false
+                      AND coalesce(q.ocr_temp_suspect, false) = false
+                    WITH v, collect(DISTINCT {{q: q, trait_name: coalesce(t.ten, '')}}) AS observations, $terms AS terms
+                    WHERE all(st IN terms WHERE any(obs IN observations
+                      WHERE toLower(obs.trait_name + ' ' + coalesce(obs.q.raw_value, '')) CONTAINS st))
+                    WITH v, observations
+                    UNWIND observations AS obs
+                    WITH v, obs.q AS q, obs.trait_name AS trait_name
+                    OPTIONAL MATCH (v)-[:CO_QUAN_SAT]->(qy:QuanSatTinhTrang)
+                    WHERE coalesce(qy.source_quarantined, false) = false
+                      AND coalesce(qy.ocr_temp_suspect, false) = false
+                      AND qy.trait_family = 'nang_suat'
+                    OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    WHERE {_DOC_SAFE_FILTER}
+                      AND {_UNIT_SAFE_FILTER}
+                      AND {_rel_safe_filter("ev")}
+                    WITH v,
+                         [x IN collect(DISTINCT CASE WHEN any(st IN $terms WHERE toLower(trait_name + ' ' + coalesce(q.raw_value, '')) CONTAINS st) THEN trait_name + ': ' + coalesce(q.raw_value, '') ELSE null END) WHERE x IS NOT NULL] AS tolerance_vals,
+                         collect(DISTINCT CASE WHEN coalesce(qy.raw_value, '') <> '' THEN coalesce(qy.raw_value, '') + CASE WHEN coalesce(qy.unit_raw, '') <> '' AND NOT toLower(coalesce(qy.raw_value, '')) CONTAINS toLower(coalesce(qy.unit_raw, '')) THEN ' ' + qy.unit_raw ELSE '' END ELSE null END) AS yield_vals,
+                         collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: coalesce(doc.title, v.ten, ''), quote: coalesce(ev.quote, '')}} END) AS all_evidence
+                    RETURN coalesce(v.variety_key, v.key, '') AS variety_key,
+                           coalesce(v.ten, '') AS variety_name,
+                           tolerance_vals,
+                           yield_vals,
+                           [ev_i IN all_evidence WHERE ev_i IS NOT NULL] AS evidence
+                    LIMIT $cap
+                    """,
+                    terms=terms,
+                    cap=max(1, int(limit)),
+                ).data()
+        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            return []
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            vn = str(r.get("variety_name") or "").strip()
+            if not vn:
+                continue
+            out.append({
+                "variety_key": str(r.get("variety_key") or "").strip(),
+                "variety_name": vn,
+                "tolerance_vals": [str(x).strip() for x in (r.get("tolerance_vals") or []) if str(x or "").strip()],
+                "yield_vals": [str(x).strip() for x in (r.get("yield_vals") or []) if str(x or "").strip()],
+                "evidence": [ev for ev in (r.get("evidence") or []) if isinstance(ev, dict) and str(ev.get("unit_id") or "").strip()],
+            })
+        return out

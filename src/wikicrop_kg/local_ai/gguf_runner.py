@@ -16,12 +16,11 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FuturesTimeoutError
 from pathlib import Path
 from typing import Any, Protocol
 
 from wikicrop_kg.config import settings
+from wikicrop_kg.core.contracts_v711 import SCHEMA_VERSION, schema_hash_v711
 
 _THINK_TAG_RE = re.compile(r"<think>[\s\S]*?(?:</think>|$)", re.IGNORECASE)
 _GGUF_MAGIC = b"GGUF"
@@ -81,6 +80,87 @@ def detect_model_family(model_path: str | Path, explicit_family: str = "auto") -
     return "generic"
 
 
+def resolve_active_slm_config(default_path: Path, default_sha256: str = "") -> tuple[Path, str, dict[str, Any]]:
+    """Resolve the atomic active-model pointer, falling back to the configured GGUF."""
+    fallback_path = Path(default_path)
+    metadata: dict[str, Any] = {"schema_version": "", "schema_hash": "", "is_v711_model": False}
+    pointer_path = settings.project_root / "models" / "active_slm.json"
+    try:
+        pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
+        if not isinstance(pointer, dict):
+            raise TypeError("pointer_not_object")
+        rel_path = pointer.get("path")
+        if not isinstance(rel_path, str) or not rel_path.strip():
+            raise TypeError("pointer_path_missing")
+        models_root = (settings.project_root / "models").resolve()
+        target = Path(rel_path.strip())
+        if not target.is_absolute():
+            target = settings.project_root / target
+        target = target.resolve()
+        target.relative_to(models_root)
+        if target == models_root or not target.is_file():
+            raise ValueError("pointer_target_missing")
+        sha = pointer.get("sha256", "")
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha.strip()):
+            raise TypeError("pointer_sha_invalid")
+        digest = hashlib.sha256()
+        with target.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest().lower() != sha.strip().lower():
+            raise ValueError("pointer_sha_mismatch")
+        schema_version = str(pointer.get("schema_version") or "")
+        schema_hash = str(pointer.get("schema_hash") or "")
+        metadata = {
+            "schema_version": schema_version,
+            "schema_hash": schema_hash,
+            "is_v711_model": schema_version == SCHEMA_VERSION and schema_hash == schema_hash_v711(),
+        }
+        return target, sha.strip().lower(), metadata
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return fallback_path, (default_sha256 or "").strip().lower(), metadata
+
+
+def resolve_premise_specialist_config() -> tuple[Path, str, dict[str, Any]] | None:
+    """Resolve optional dedicated premise_specialist GGUF from models/active_slm.json."""
+    pointer_path = settings.project_root / "models" / "active_slm.json"
+    try:
+        pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
+        if not isinstance(pointer, dict):
+            return None
+        spec = pointer.get("premise_specialist")
+        if not isinstance(spec, dict):
+            return None
+        rel_path = spec.get("path")
+        if not isinstance(rel_path, str) or not rel_path.strip():
+            return None
+        models_root = (settings.project_root / "models").resolve()
+        target = Path(rel_path.strip())
+        if not target.is_absolute():
+            target = settings.project_root / target
+        target = target.resolve()
+        target.relative_to(models_root)
+        if target == models_root or not target.is_file():
+            return None
+        sha = spec.get("sha256", "")
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha.strip()):
+            return None
+        digest = hashlib.sha256()
+        with target.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest().lower() != sha.strip().lower():
+            return None
+        metadata = {
+            "schema_version": str(spec.get("schema_version") or ""),
+            "schema_hash": str(spec.get("schema_hash") or ""),
+            "is_v711_model": bool(spec.get("is_v711_model", False)),
+        }
+        return target, sha.strip().lower(), metadata
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return None
+
+
 def verify_gguf_file(path: Path, expected_sha256: str = "", min_bytes: int = 1024 * 1024) -> tuple[bool, str]:
     """Security Gate: xác thực file GGUF tồn tại, đúng magic header `b'GGUF'`, đủ kích thước và khớp SHA-256."""
     if not path.is_file():
@@ -125,6 +205,7 @@ class LocalSLMBackend(Protocol):
         temperature: float = 0.0,
         json_mode: bool = False,
         timeout_s: float | None = None,
+        json_schema: dict[str, Any] | None = None,
     ) -> tuple[str | None, str, float]:
         """Trả về `(output_text_or_none, status_reason, latency_ms)`."""
 
@@ -176,12 +257,23 @@ class LocalGGUFRunner:
         llama_server_bin: Path | str | None = None,
     ) -> None:
         self.enabled = settings.local_ai_enabled if enabled is None else bool(enabled)
-        self.model_path = Path(model_path) if model_path is not None else settings.local_ai_gguf_path
-        self.expected_sha256 = (
-            settings.local_ai_sha256 if expected_sha256 is None else expected_sha256
-        ).strip().lower()
+        self.schema_version = ""
+        self.schema_hash = ""
+        self.is_v711_model = False
+        if model_path is None:
+            self.model_path, resolved_sha, model_metadata = resolve_active_slm_config(
+                settings.local_ai_gguf_path,
+                settings.local_ai_sha256 if expected_sha256 is None else expected_sha256,
+            )
+            self.schema_version = model_metadata["schema_version"]
+            self.schema_hash = model_metadata["schema_hash"]
+            self.is_v711_model = model_metadata["is_v711_model"]
+        else:
+            self.model_path = Path(model_path)
+            resolved_sha = settings.local_ai_sha256 if expected_sha256 is None else expected_sha256
+        self.expected_sha256 = resolved_sha.strip().lower()
         self.n_threads = max(1, min(8, int(n_threads if n_threads is not None else settings.local_ai_threads)))
-        self.n_ctx = max(512, int(n_ctx if n_ctx is not None else settings.local_ai_ctx))
+        self.n_ctx = max(512, int(n_ctx if n_ctx is not None else max(4096, settings.local_ai_ctx)))
         self.timeout_s = float(timeout_s if timeout_s is not None else settings.local_ai_timeout_s)
         self.family = detect_model_family(self.model_path, family or settings.local_ai_family)
         self.n_gpu_layers = int(n_gpu_layers)
@@ -407,6 +499,9 @@ class LocalGGUFRunner:
             "model_name": self.model_name if avail else None,
             "model_path": str(self.model_path) if self.enabled else None,
             "family": self.family,
+            "schema_version": self.schema_version,
+            "schema_hash": self.schema_hash,
+            "is_v711_model": self.is_v711_model,
             "n_threads": self.n_threads,
             "fallback_reason": "" if avail else (self._unavailable_reason or "unavailable"),
         }
@@ -444,25 +539,41 @@ class LocalGGUFRunner:
         stop_tokens: list[str],
         json_mode: bool,
         timeout_s: float,
+        json_schema: dict[str, Any] | None = None,
     ) -> str:
-        payload = {
+        eff_temp = 0.0 if json_mode else min(0.35, max(0.0, float(temperature)))
+        payload: dict[str, Any] = {
             "prompt": prompt_str,
             "n_predict": int(max_tokens),
-            "temperature": 0.0 if json_mode else float(temperature),
-            "top_p": 0.9,
+            "temperature": eff_temp,
+            "top_p": 0.85,
             "repeat_penalty": 1.05,
             "cache_prompt": True,
             "stop": stop_tokens,
             "stream": False,
         }
+        if json_mode and isinstance(json_schema, dict) and json_schema:
+            payload["json_schema"] = json_schema
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self._server_api_key}",
         }
         req = urllib.request.Request(f"{self._server_url}/completion", data=data, headers=headers, method="POST")
-        with _NO_PROXY_OPENER.open(req, timeout=timeout_s) as resp:
-            body = json.loads(resp.read().decode("utf-8", errors="replace"))
+        try:
+            with _NO_PROXY_OPENER.open(req, timeout=timeout_s) as resp:
+                body = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as exc:
+            if not (json_mode and json_schema and exc.code in {400, 422, 500}):
+                raise
+            fallback_payload = dict(payload)
+            fallback_payload.pop("json_schema", None)
+            fallback_data = json.dumps(fallback_payload, ensure_ascii=False).encode("utf-8")
+            fallback_req = urllib.request.Request(
+                f"{self._server_url}/completion", data=fallback_data, headers=headers, method="POST"
+            )
+            with _NO_PROXY_OPENER.open(fallback_req, timeout=timeout_s) as resp:
+                body = json.loads(resp.read().decode("utf-8", errors="replace"))
         return str(body.get("content") or "")
 
     def generate(
@@ -474,6 +585,7 @@ class LocalGGUFRunner:
         temperature: float = 0.0,
         json_mode: bool = False,
         timeout_s: float | None = None,
+        json_schema: dict[str, Any] | None = None,
     ) -> tuple[str | None, str, float]:
         t0 = time.perf_counter()
         if not self._ensure_loaded():
@@ -498,6 +610,7 @@ class LocalGGUFRunner:
                         stop_tokens=stop_tokens,
                         json_mode=json_mode,
                         timeout_s=limit,
+                        json_schema=json_schema,
                     )
                 except TimeoutError:
                     return None, "timeout_fallback", (time.perf_counter() - t0) * 1000.0
@@ -506,23 +619,39 @@ class LocalGGUFRunner:
                 return strip_thinking_tags(raw), "ok", (time.perf_counter() - t0) * 1000.0
 
             def _call() -> str:
+                eff_temp = 0.0 if json_mode else min(0.35, max(0.0, float(temperature)))
                 kwargs: dict[str, Any] = {
                     "max_tokens": int(max_tokens),
-                    "temperature": 0.0 if json_mode else float(temperature),
-                    "top_p": 0.9,
+                    "temperature": eff_temp,
+                    "top_p": 0.85,
                     "repeat_penalty": 1.05,
                     "stop": stop_tokens,
                 }
                 resp = self._llm(prompt_str, **kwargs)
                 return str((resp.get("choices") or [{}])[0].get("text") or "")
 
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                fut = pool.submit(_call)
+            done_event = threading.Event()
+            result_box: list[str] = []
+            err_box: list[Exception] = []
+
+            def _worker() -> None:
                 try:
-                    raw = fut.result(timeout=limit)
-                except FuturesTimeoutError:
-                    return None, "timeout_fallback", (time.perf_counter() - t0) * 1000.0
+                    result_box.append(_call())
+                except (OSError, RuntimeError, ValueError, TypeError, TimeoutError) as exc:
+                    err_box.append(exc)
+                finally:
+                    done_event.set()
+
+            worker_thread = threading.Thread(target=_worker, name="gguf-llama-call", daemon=True)
+            worker_thread.start()
+            if not done_event.wait(timeout=limit):
+                return None, "timeout_fallback", (time.perf_counter() - t0) * 1000.0
+            if err_box:
+                raise err_box[0]
+            raw = result_box[0] if result_box else ""
             return strip_thinking_tags(raw), "ok", (time.perf_counter() - t0) * 1000.0
+        except TimeoutError:
+            return None, "timeout_fallback", (time.perf_counter() - t0) * 1000.0
         except (OSError, RuntimeError, ValueError, TypeError) as exc:
             return None, f"inference_error:{type(exc).__name__}", (time.perf_counter() - t0) * 1000.0
         finally:

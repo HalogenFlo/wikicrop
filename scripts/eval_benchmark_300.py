@@ -281,6 +281,17 @@ class _PooledGGUFBackend:
     def is_available(self) -> bool:
         return bool(self._runners and self._runners[0].is_available())
 
+    @property
+    def is_v711_model(self) -> bool:
+        return bool(self._runners and getattr(self._runners[0], "is_v711_model", False))
+
+    @property
+    def model_path(self) -> Path | None:
+        return self._runners[0].model_path if self._runners else None
+
+    def status(self) -> dict[str, Any]:
+        return self._runners[0].status() if self._runners else {}
+
     def generate(self, system_prompt: str, user_prompt: str, **kwargs: Any) -> tuple[str | None, str, float]:
         runner = self._queue.get()
         try:
@@ -450,7 +461,13 @@ def evaluate_benchmark_300(
 
     slm_backend = None
     premise_verifier = None
-    gguf_p = _ROOT / "models" / "wikicrop_slm_active.gguf"
+    from wikicrop_kg.local_ai.gguf_runner import resolve_active_slm_config, resolve_premise_specialist_config
+
+    spec_cfg = resolve_premise_specialist_config()
+    if spec_cfg is not None:
+        gguf_p = spec_cfg[0]
+    else:
+        gguf_p = resolve_active_slm_config(_ROOT / "models" / "wikicrop_slm_active.gguf")[0]
     if gguf_p.is_file():
         from wikicrop_kg.local_ai.premise_verifier import LocalPremiseVerifier
 

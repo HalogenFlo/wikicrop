@@ -1065,6 +1065,7 @@ def _narrow_stt_table_excerpt(ex: dict[str, Any], v_surfs: set[str]) -> dict[str
 
 def _excerpt_body_text(ex: dict[str, Any]) -> str:
     parts = [
+        str(ex.get("entity_name") or "") if ex.get("carried_over_entity") else "",
         str(ex.get("full_text") or ""),
         str(ex.get("clean_text") or ""),
         str(ex.get("noi_dung") or ""),
@@ -1335,19 +1336,164 @@ def _subject_matches_target(text: str, subj_key: str, target: dict[str, Any]) ->
     return False
 
 
-def _query_trait_priority(query: str, label: str, kind: str) -> int:
+_ASKED_TRAIT_GROUPS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
+    ("năng suất", ("năng suất", "sản lượng"), ("năng suất", "sản lượng")),
+    (
+        "thời gian sinh trưởng",
+        (
+            "sinh trưởng", "tgst", "ngắn ngày", "dài ngày", "mới thu hoạch",
+            "mấy năm", "mấy tháng", "mấy ngày", "bao nhiêu ngày", "bao lâu",
+            "thời gian cho thu hoạch", "cho thu hoạch", "thời điểm thu hoạch",
+            "ngày thu hoạch", "thời gian thu hoạch", "có trái", "ra trái", "cho trái", "ra quả",
+        ),
+        (
+            "sinh trưởng", "vòng đời", "ra trái", "có trái", "cho trái",
+            "đến chín", "đến thu hoạch", "từ trồng đến", "thu hoạch",
+        ),
+    ),
+    ("chiều cao", ("chiều cao", "cao cây", "độ cao"), ("chiều cao",)),
+    (
+        "khối lượng & kích thước",
+        ("khối lượng", "trọng lượng", "chiều dài hạt", "kích thước", "cỡ quả", "cỡ củ"),
+        ("khối lượng", "trọng lượng", "chiều dài", "chiều rộng", "đường kính", "kích thước", "cỡ"),
+    ),
+    (
+        "chất lượng & phẩm chất",
+        (
+            "chất lượng", "phẩm chất", "cơm", "gạo", "thơm", "dẻo", "ngon",
+            "hương vị", "mùi vị", "ngọt", "brix", "amylose", "độ bền gel",
+            "hóa hồ", "tỷ lệ gạo", "dinh dưỡng", "protein", "hàm lượng",
+        ),
+        (
+            "chất lượng", "phẩm chất", "cơm", "gạo", "thơm", "dẻo",
+            "hương", "mùi", "vị", "brix", "đường", "amylose",
+            "gel", "hóa hồ", "tỷ lệ gạo", "dinh dưỡng", "protein", "hàm lượng",
+        ),
+    ),
+    (
+        "kháng sâu bệnh",
+        ("kháng", "sâu", "bệnh", "rầy", "đạo ôn", "bạc lá", "dịch hại"),
+        ("kháng", "chống chịu", "sâu", "bệnh", "rầy", "đạo ôn", "bạc lá", "phòng trừ", "nhiễm"),
+    ),
+    (
+        "chống chịu môi trường",
+        ("chống chịu", "chịu mặn", "chịu phèn", "chịu hạn", "chịu lạnh", "chịu ngập", "chịu úng", "đổ ngã", "mặn", "phèn", "hạn"),
+        ("chống chịu", "chịu", "mặn", "phèn", "hạn", "lạnh", "ngập", "úng", "đổ ngã", "nhạy cảm"),
+    ),
+    (
+        "nguồn gốc & tác giả",
+        ("xuất xứ", "nguồn gốc", "tác giả", "chọn tạo", "lai tạo"),
+        ("xuất xứ", "nguồn gốc", "tác giả", "chọn tạo", "lai tạo"),
+    ),
+    (
+        "đặc điểm quả & trái",
+        ("đặc điểm quả", "đặc điểm trái", "hình dáng quả", "hình dạng trái", "màu vỏ", "kích cỡ quả", "kích thước quả", "cỡ quả", "múi", "tép"),
+        ("quả", "trái", "vỏ", "múi", "tép", "hình dáng", "trọng lượng", "khối lượng", "brix", "hương vị", "màu"),
+    ),
+    (
+        "đất & kỹ thuật canh tác",
+        ("đất", "ph", "kỹ thuật trồng", "kỹ thuật canh tác", "canh tác", "cách trồng", "môi trường", "thời vụ", "mùa vụ"),
+        ("đất", "ph", "môi trường", "kỹ thuật canh tác", "làm đất", "thời vụ", "vùng thích nghi"),
+    ),
+    (
+        "mật độ & gieo trồng",
+        ("mật độ", "khoảng cách", "lượng giống", "gieo sạ", "gieo trồng"),
+        ("mật độ", "khoảng cách", "lượng giống", "gieo"),
+    ),
+    (
+        "bón phân",
+        ("bón phân", "phân bón", "lượng phân"),
+        ("bón phân", "phân"),
+    ),
+)
+
+_GROUP_REL_TYPES: dict[str, frozenset[str]] = {
+    "kháng sâu bệnh": frozenset({"KHANG", "CHONG_CHIU", "BI_HAI_BOI"}),
+    "chống chịu môi trường": frozenset({"CHONG_CHIU", "THICH_HOP_VOI", "THICH_NGHI_TAI"}),
+    "nguồn gốc & tác giả": frozenset({"CO_XUAT_XU_TU", "DUOC_CHON_TAO_BOI"}),
+    "đất & kỹ thuật canh tác": frozenset({"THICH_HOP_VOI", "THICH_NGHI_TAI"}),
+}
+
+
+def _has_word_cue(text_norm: str, cues: tuple[str, ...] | list[str]) -> bool:
+    if not text_norm:
+        return False
+    for cue in cues:
+        cn = norm_vi_key(cue)
+        if not cn:
+            continue
+        if re.search(rf"(?<!\w){re.escape(cn)}(?!\w)", text_norm):
+            return True
+    return False
+
+
+def _lower_label_keep_acronym(label: str) -> str:
+    s = (label or "").strip()
+    if not s:
+        return ""
+    if s.startswith("pH") and (len(s) == 2 or not s[2].isalpha()):
+        return s
+    first_tok = s.split(None, 1)[0].rstrip(":,;.")
+    if len(first_tok) >= 2 and first_tok.isupper():
+        return s
+    return s[0].lower() + s[1:] if len(s) > 1 else s.lower()
+
+
+_STRIP_ENTITY_LABELS_FOR_TRAIT: frozenset[str] = frozenset({
+    "GiongCay", "PhanNhomGiong", "CayTrong", "SanPhamVatTu",
+    "HoatChatDuongChat", "DiaDanh", "TacGiaDonVi", "NhomCay", "PhanLoaiSinhHoc",
+})
+
+
+def _strip_target_names_for_trait_detect(
+    query: str,
+    target_subjects: list[dict[str, Any]] | None = None,
+    entities: list[dict[str, Any]] | None = None,
+) -> str:
     qn = norm_vi_key(query or "")
+    if not target_subjects and not entities:
+        return qn
+    surfaces: list[str] = []
+    for ts in (target_subjects or ()):
+        for nm in (ts.get("match_surf"), ts.get("ten"), *(ts.get("aliases") or ())):
+            sn = norm_vi_key(str(nm or ""))
+            if len(sn) >= 2:
+                surfaces.append(sn)
+    for ent in (entities or ()):
+        if not isinstance(ent, dict):
+            continue
+        lbl = str(ent.get("label") or "")
+        if lbl and lbl not in _STRIP_ENTITY_LABELS_FOR_TRAIT:
+            continue
+        for nm in (ent.get("ten"), ent.get("match_surf"), *(ent.get("cach_goi") or ()), *(ent.get("aliases") or ())):
+            sn = norm_vi_key(str(nm or ""))
+            if len(sn) >= 2:
+                surfaces.append(sn)
+    for sn in sorted(set(surfaces), key=len, reverse=True):
+        qn = re.sub(rf"(?<!\w){re.escape(sn)}(?!\w)", " ", qn)
+    return re.sub(r"\s+", " ", qn).strip()
+
+
+def _active_asked_trait_groups(
+    query: str,
+    target_subjects: list[dict[str, Any]] | None = None,
+    entities: list[dict[str, Any]] | None = None,
+) -> list[tuple[str, tuple[str, ...], tuple[str, ...]]]:
+    qn = _strip_target_names_for_trait_detect(query, target_subjects, entities=entities)
+    return [grp for grp in _ASKED_TRAIT_GROUPS if _has_word_cue(qn, grp[1])]
+
+
+def _query_trait_priority(
+    query: str,
+    label: str,
+    kind: str,
+    target_subjects: list[dict[str, Any]] | None = None,
+    entities: list[dict[str, Any]] | None = None,
+) -> int:
+    qn = _strip_target_names_for_trait_detect(query, target_subjects, entities=entities)
     ln = norm_vi_key(label or "")
-    asked_map = [
-        (("năng suất", "sản lượng"), ("năng suất", "sản lượng")),
-        (("sinh trưởng", "tgst", "ngắn ngày", "dài ngày", "mới thu hoạch", "mấy năm", "mấy tháng", "mấy ngày", "bao nhiêu ngày", "bao lâu", "ngày thu hoạch", "có trái", "ra trái", "cho trái", "ra quả"), ("sinh trưởng", "vòng đời", "ra trái", "có trái", "cho trái", "đến chín", "đến thu hoạch", "từ trồng đến")),
-        (("chiều cao",), ("chiều cao",)),
-        (("kháng", "chống chịu", "bệnh", "sâu"), ("kháng", "chống chịu", "sâu", "bệnh", "phòng trừ")),
-        (("xuất xứ", "nguồn gốc", "tác giả"), ("xuất xứ", "nguồn gốc", "tác giả")),
-        (("đất", "ph", "kỹ thuật trồng", "kỹ thuật canh tác", "canh tác", "cách trồng", "môi trường"), ("đất", "ph", "môi trường", "kỹ thuật canh tác", "làm đất", "bón phân")),
-    ]
-    for q_hints, l_hints in asked_map:
-        if any(h in qn for h in q_hints) and any(h in ln for h in l_hints):
+    for _name, q_hints, l_hints in _ASKED_TRAIT_GROUPS:
+        if _has_word_cue(qn, q_hints) and _has_word_cue(ln, l_hints):
             return 0
     if kind != "BuocCanhTac":
         return 1
@@ -1365,9 +1511,23 @@ def _build_multi_subject_summary_paragraphs(
     prose_candidates: list[str],
     scope: dict[str, Any],
     foreign_surfaces: set[str],
+    entities: list[dict[str, Any]] | None = None,
 ) -> list[str]:
-    """Tạo đoạn tóm tắt cân bằng, ghi rõ tên cho TỪNG đối tượng được hỏi (2, 3, 4+ đối tượng)."""
+    """Tạo đoạn tóm tắt cân bằng, ghi rõ tên cho TỪNG đối tượng được hỏi (1, 2, 3, 4+ đối tượng)."""
     paragraphs: list[str] = []
+    qn_multi = norm_vi_key(query or "")
+    active_groups = _active_asked_trait_groups(query, target_subjects, entities=entities)
+    has_broad_compare_cue = bool(
+        re.search(
+            r"\b(?:toàn\s+diện|tổng\s+quan|khác\s+nhau\s+(?:gì|như\s+thế\s+nào|thế\s+nào|ra\s+sao))\b",
+            qn_multi,
+        )
+    )
+    focused_aspect = len(target_subjects) >= 1 and bool(active_groups) and not has_broad_compare_cue
+    allowed_focused_rels: set[str] = set()
+    if focused_aspect:
+        for g_name, _qh, _lh in active_groups:
+            allowed_focused_rels.update(_GROUP_REL_TYPES.get(g_name, ()))
     other_codes_by_idx: dict[int, set[str]] = {}
     for i, ts in enumerate(target_subjects):
         codes: set[str] = set()
@@ -1400,7 +1560,15 @@ def _build_multi_subject_summary_paragraphs(
 
         # 1) Thông số đã chuẩn hóa cho đối tượng này từ key_specs
         subj_specs = [sp for sp in key_specs if _subject_matches_target(sp.get("subject", ""), "", ts)]
-        subj_specs.sort(key=lambda sp: _query_trait_priority(query, sp.get("label", ""), ""))
+        if focused_aspect:
+            subj_specs = [
+                sp for sp in subj_specs
+                if _query_trait_priority(query, sp.get("label", ""), "", target_subjects, entities=entities) == 0
+            ]
+        else:
+            subj_specs.sort(
+                key=lambda sp: _query_trait_priority(query, sp.get("label", ""), "", target_subjects, entities=entities)
+            )
         for sp in subj_specs[:10]:
             lbl = str(sp.get("label") or "").strip()
             val = str(sp.get("value") or "").strip(" .;")
@@ -1420,8 +1588,6 @@ def _build_multi_subject_summary_paragraphs(
                 val_core = val[: m_scale_tail.start()].strip(" .;")
             else:
                 val_core = val
-            if len(val_core) > 180:
-                val_core = _trim_at_word_boundary(val_core, 180).rstrip(" .;")
             val = f"{val_core} {trailing_scale}".strip() if trailing_scale else val_core
             if inline_warns:
                 closed_w = [w if w.endswith("]") else f"{w}]" for w in inline_warns if "cấm" in w.lower() or "rút khỏi" in w.lower()]
@@ -1430,7 +1596,7 @@ def _build_multi_subject_summary_paragraphs(
             if ("kháng" in lbl_low or "chống chịu" in lbl_low) and val_low.startswith(("kháng ", "chống chịu ")):
                 _push_clause(val)
             else:
-                _push_clause(f"{lbl[0].lower() + lbl[1:] if len(lbl) > 1 else lbl.lower()} {val}")
+                _push_clause(f"{_lower_label_keep_acronym(lbl)} {val}")
 
         # 2) Bổ sung QuanSatTinhTrang trực tiếp nếu key_specs của đối tượng còn mỏng (< 3 mục)
         if len(clauses) < 3:
@@ -1444,11 +1610,13 @@ def _build_multi_subject_summary_paragraphs(
                 val = _format_obs_val(f)
                 if not trait or not val:
                     continue
-                prio = _query_trait_priority(query, trait, "QuanSatTinhTrang")
+                prio = _query_trait_priority(query, trait, "QuanSatTinhTrang", target_subjects, entities=entities)
+                if focused_aspect and prio != 0:
+                    continue
                 if norm_vi_key(val).startswith(("kháng ", "chống chịu ")) and "kháng" in norm_vi_key(trait):
                     extra_obs.append((prio, val))
                 else:
-                    lbl_d = trait[0].lower() + trait[1:] if len(trait) > 1 else trait.lower()
+                    lbl_d = _lower_label_keep_acronym(trait)
                     extra_obs.append((prio, f"{lbl_d} {val}"))
             extra_obs.sort(key=lambda it: it[0])
             for _pr, txt in extra_obs:
@@ -1476,6 +1644,8 @@ def _build_multi_subject_summary_paragraphs(
             rt = str(r.get("rel_type") or "")
             if rt not in rel_lbl_short:
                 continue
+            if focused_aspect and rt not in allowed_focused_rels:
+                continue
             sk = str(r.get("src_key") or "")
             sn = str(r.get("src_name") or "")
             dn = str(r.get("dst_name") or "").strip()
@@ -1494,18 +1664,26 @@ def _build_multi_subject_summary_paragraphs(
             if fresh_vals:
                 _push_clause(f"{rel_lbl_short[rt]} {', '.join(fresh_vals)}")
 
-        # 4) Nếu thông tin có cấu trúc vẫn ít (< 2 ý), bổ sung 1 câu sạch từ văn bản gốc nêu đúng đối tượng này
-        if len(clauses) < 2:
+        # 4) Nếu thông tin có cấu trúc vẫn ít (< 2 ý) hoặc thiếu nhóm đang hỏi, bổ sung câu sạch từ văn bản gốc nêu đúng đối tượng này
+        missing_groups: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = []
+        if focused_aspect:
+            cur_blob = norm_vi_key(" ; ".join(clauses))
+            for grp in active_groups:
+                if not _has_word_cue(cur_blob, grp[2]):
+                    missing_groups.append(grp)
+        need_prose_fallback = (len(clauses) < 2 and not focused_aspect) or (focused_aspect and bool(missing_groups))
+        if need_prose_fallback:
             oth_codes = other_codes_by_idx.get(idx_t, set())
             sent_pool: list[str] = list(prose_candidates)
             for u in text_units[:10]:
                 if u.get("source_quarantined"):
                     continue
-                txt_u = str(u.get("clean_text") or u.get("noi_dung") or "")
-                for s_u in _split_complete_sentences(txt_u, max_sent_chars=260):
+                txt_u = str(u.get("resolved_clean_text") or u.get("clean_text") or u.get("noi_dung") or "")
+                for s_u in _split_complete_sentences(txt_u):
                     cs = _clean_prose_sentence(s_u)
                     if cs and not _sentence_has_foreign_plant(cs, scope, foreign_surfaces):
                         sent_pool.append(cs)
+            remaining_groups = list(missing_groups)
             for cand in sent_pool:
                 cn = norm_vi_key(cand)
                 if not (
@@ -1522,12 +1700,25 @@ def _build_multi_subject_summary_paragraphs(
                 cand_codes = {c for c in _VARIETY_CODE_TOKEN_RE.findall(cn) if c not in _GENERIC_CODE_IGNORE}
                 if oth_codes and (cand_codes & oth_codes):
                     continue
+                if focused_aspect:
+                    matched_grps = [g for g in remaining_groups if _has_word_cue(cn, g[2])]
+                    if not matched_grps:
+                        continue
+                    remaining_groups = [g for g in remaining_groups if g not in matched_grps]
                 _push_clause(re.sub(rf"^{re.escape(ent_name)}\s*(?::|có|là)\s*", "", cand, flags=re.IGNORECASE))
-                if len(clauses) >= 2:
+                if focused_aspect:
+                    if not remaining_groups:
+                        break
+                elif len(clauses) >= 2:
                     break
 
         if clauses:
             paragraphs.append(_ensure_period(f"{ent_name}: {'; '.join(clauses[:5])}"))
+        elif focused_aspect:
+            asked_names = ", ".join(g_name for g_name, _qh, _lh in active_groups)
+            paragraphs.append(
+                f"{ent_name}: chưa ghi nhận thông tin về {asked_names} trong WikiCrop."
+            )
         else:
             paragraphs.append(
                 f"{ent_name}: chưa ghi nhận thông số phù hợp với câu hỏi trong các đoạn trích xuất hiện có."
@@ -1867,7 +2058,7 @@ def _collect_key_specs(
     ordered_keys = merged_order
     if target_subjects and len(target_subjects) >= 2 and len(merged_order) > 1:
         def _multi_prio(pair: tuple[str, str], idx_o: int) -> tuple[int, int]:
-            return (_query_trait_priority(query, pair[1], spec_kind.get(pair, "")), idx_o)
+            return (_query_trait_priority(query, pair[1], spec_kind.get(pair, ""), target_subjects), idx_o)
 
         prio_keys = [
             p for _, p in sorted(
@@ -1891,6 +2082,27 @@ def _collect_key_specs(
             grouped_keys.extend(t_buckets[i])
         grouped_keys.extend(other_keys)
         ordered_keys = grouped_keys
+    elif target_subjects and len(target_subjects) == 1 and query and len(merged_order) > 1:
+        def _single_prio(pair: tuple[str, str], idx_o: int) -> tuple[int, int, int]:
+            if pair in parent_fallback_spec_keys or pair[0].endswith("(hướng dẫn chung loài gốc)"):
+                return (3, 0, idx_o)
+            tp = _query_trait_priority(query, pair[1], spec_kind.get(pair, ""), target_subjects)
+            if tp == 0:
+                return (0, 0, idx_o)
+            if prioritize_soil_cultivation:
+                lbl_n = norm_vi_key(pair[1])
+                if spec_kind.get(pair) == "BuocCanhTac" or _SOIL_ENV_DENSITY_SPEC_RE.search(lbl_n):
+                    return (1, 0, idx_o)
+                if _MORPHOLOGY_SPEC_RE.search(lbl_n):
+                    return (2, 1, idx_o)
+            return (1, tp, idx_o)
+
+        ordered_keys = [
+            p for _, p in sorted(
+                enumerate(merged_order),
+                key=lambda item: _single_prio(item[1], item[0]),
+            )
+        ]
     elif prioritize_soil_cultivation and len(merged_order) > 1:
         def _spec_prio(pair: tuple[str, str], idx_o: int) -> tuple[int, int]:
             if pair in parent_fallback_spec_keys or pair[0].endswith("(hướng dẫn chung loài gốc)"):
@@ -2527,7 +2739,9 @@ def _build_variety_recommendation_answer(
         summary_items.append(f"{vname} ({'; '.join(highlights)})" if highlights else vname)
 
     sentences_out = []
-    if len(summary_items) <= 15:
+    if (
+        len(summary_items) <= 15
+    ):
         sentences_out.append(
             f"Theo dữ liệu WikiCrop, các giống {crop_label} đáp ứng {trait_phrase} ({len(summary_items)} giống) gồm: {'; '.join(summary_items)}."
         )
@@ -2539,6 +2753,14 @@ def _build_variety_recommendation_answer(
             sentences_out.append(
                 f"Các giống {crop_label} đáp ứng {trait_phrase} ({start_i + 1}–{end_i}/{total_si}): {'; '.join(chunk)}."
             )
+    if (
+        "pham_chat_cam_quan" in wanted_set
+        and "khang_sau_benh" in wanted_set
+        and any(kw in qn_rec for kw in ("đánh đổi", "danh doi", "ưu nhược", "uu nhuoc", "trade-off"))
+    ):
+        sentences_out.append(
+            "Lưu ý đánh đổi: không có giống nào kháng tuyệt đối mọi sâu bệnh; các giống ưu tiên hương thơm và độ dẻo cao thường chỉ đạt mức kháng trung bình đến khá với một số bệnh hại chính, cần kết hợp quản lý đồng ruộng (mật độ, phân bón cân đối, IPM) để giữ cả chất lượng và an toàn mùa vụ."
+        )
     return sentences_out, specs_out
 
 
@@ -2570,6 +2792,18 @@ def _build_direct_graph_answers(
     sem_intents = classify_query_intents_semantic(query, entities=entities)
     sem_aspects = {a for a, _s in detect_query_aspects_semantic(query, entities=entities)}
     wants_taxonomy = ("taxonomy_query" in sem_intents) or ("taxonomy" in sem_aspects)
+    wants_cultivation_steps = (
+        bool({"season_cultivation", "ecology_adaptation"} & sem_aspects)
+        or _has_word_cue(
+            qn,
+            (
+                "canh tác", "kỹ thuật trồng", "kỹ thuật canh tác", "cách trồng",
+                "chăm sóc", "bón phân", "tưới", "mật độ", "khoảng cách",
+                "thời vụ", "mùa vụ", "gieo sạ", "gieo trồng", "làm đất",
+                "thu hoạch", "bảo quản", "đào hố", "lên líp", "cắt tỉa", "nhân giống",
+            ),
+        )
+    )
     wants_cultivation_or_trait = bool(
         {
             "quality_trait",
@@ -2583,8 +2817,9 @@ def _build_direct_graph_answers(
     ) or any(
         w in qn for w in ("canh tác", "kỹ thuật", "trồng", "chăm sóc", "bón phân", "tưới", "mật độ", "thời vụ", "năng suất", "sinh trưởng")
     )
-    wants_soil_env = any(
-        w in qn for w in ("đất", "ph", "môi trường", "khí hậu", "nhiệt độ", "độ ẩm", "mặn", "phèn", "thủy cấp", "điều kiện")
+    wants_soil_env = _has_word_cue(
+        qn,
+        ("đất", "ph", "môi trường", "khí hậu", "nhiệt độ", "độ ẩm", "mặn", "phèn", "thủy cấp", "điều kiện"),
     )
     wants_origin = ("pedigree_origin" in sem_intents) or ("origin_author" in sem_aspects)
     wants_uses = any(h in qn for h in ("công dụng", "tác dụng", "sử dụng để", "dùng để", "dung de", "làm gì")) or bool(
@@ -3164,8 +3399,8 @@ def _build_direct_graph_answers(
                     )
                     if not is_own_page:
                         continue
-                txt = str(u.get("clean_text") or u.get("noi_dung") or "")
-                for s in _split_complete_sentences(txt, max_sent_chars=320):
+                txt = str(u.get("resolved_clean_text") or u.get("clean_text") or u.get("noi_dung") or "")
+                for s in _split_complete_sentences(txt):
                     cleaned = _clean_prose_sentence(s)
                     if not cleaned or _sentence_has_foreign_plant(cleaned, scope, foreign_surfaces):
                         continue
@@ -3284,7 +3519,13 @@ def _build_direct_graph_answers(
 
     # 3c) Chủ đề sâu bệnh: tóm tắt cây ký chủ bị hại (BI_HAI_BOI), vật tư đặc trị (DAC_TRI_CHO),
     # triệu chứng (CO_TRIEU_CHUNG), vùng phát sinh (PHAT_SINH_TAI), ký chủ phụ (CO_KY_CHU_PHU)
-    if not has_plant_focus or any(k in qn for k in ("triệu chứng", "trieu chung", "phát sinh", "phat sinh", "ký chủ phụ", "ky chu phu")):
+    if not has_plant_focus or any(
+        k in qn
+        for k in (
+            "triệu chứng", "trieu chung", "dấu hiệu", "dau hieu", "biểu hiện", "bieu hien",
+            "phát sinh", "phat sinh", "ký chủ phụ", "ky chu phu",
+        )
+    ):
         pest_entities_lead: list[tuple[str, str]] = []
         seen_pest_keys_lead: set[str] = set()
         for e in entities:
@@ -4025,6 +4266,7 @@ def _build_direct_graph_answers(
         "wants_taxonomy": wants_taxonomy,
         "taxonomy_only": taxonomy_only,
         "wants_cultivation_or_trait": wants_cultivation_or_trait,
+        "wants_cultivation_steps": wants_cultivation_steps,
         "wants_soil_env": wants_soil_env,
         "wants_origin": wants_origin,
         "wants_cross_rel": wants_cross_rel,
@@ -4624,29 +4866,82 @@ def _format_crop_varieties_overview(
                 return trimmed[:open_idx].rstrip(" ;,")
         return trimmed
 
+    def _detect_overview_requested_fields(q_raw: str) -> tuple[str, set[str]]:
+        from wikicrop_kg.graph.semantic_router import detect_recommendation_traits_semantic
+
+        qn_ov = norm_vi_key(q_raw or "")
+        asks_general_compare = bool(
+            re.search(
+                r"\b(?:so\s+sánh|khác\s+nhau|thông\s+số|đặc\s+điểm|chi\s+tiết|tổng\s+quan|mô\s+tả)\b",
+                qn_ov,
+            )
+        )
+        sem_traits = set(detect_recommendation_traits_semantic(q_raw))
+        fields: set[str] = set()
+        if "thoi_gian_sinh_truong" in sem_traits or re.search(
+            r"\b(?:thời\s+gian\s+sinh\s+trưởng|tgst|ngắn\s+ngày|dài\s+ngày|mấy\s+ngày|bao\s+nhiêu\s+ngày)\b",
+            qn_ov,
+        ):
+            fields.add("duration")
+        if "nang_suat" in sem_traits or re.search(
+            r"\b(?:năng\s+suất|sản\s+lượng|tấn/ha|tạ/ha)\b",
+            qn_ov,
+        ):
+            fields.add("yield_val")
+        if re.search(r"\b(?:chiều\s+cao|cao\s+cây|độ\s+cao)\b", qn_ov):
+            fields.add("height")
+        if "khang_sau_benh" in sem_traits or re.search(
+            r"\b(?:kháng|chống\s+chịu|chịu\s+mặn|chịu\s+phèn|chịu\s+hạn|sâu\s+bệnh)\b",
+            qn_ov,
+        ):
+            fields.add("resistance")
+        if "chat_luong" in sem_traits or re.search(
+            r"\b(?:chất\s+lượng|phẩm\s+chất|thơm|dẻo|ngon|hương\s+vị|dài\s+hạt|gạo)\b",
+            qn_ov,
+        ):
+            fields.add("quality")
+        if fields and not asks_general_compare:
+            return "selected_fields", fields
+        asks_name_only = bool(
+            re.search(
+                r"\b(?:liệt\s+kê|danh\s+sách|tên\s+(?:các\s+)?giống|gồm\s+những\s+giống|có\s+những\s+giống\s+nào|các\s+giống\s+.*\s+là\s+gì)\b",
+                qn_ov,
+            )
+        )
+        if asks_name_only and not asks_general_compare and not fields:
+            return "name_only", set()
+        return "full", {"duration", "yield_val", "height", "resistance", "quality"}
+
+    overview_mode, requested_fields = _detect_overview_requested_fields(query)
+
     for v in varieties:
         vn = str(v.get("variety_name") or "").strip()
         if not vn:
             continue
         vn_key = norm_vi_key(vn)
         bits: list[str] = []
-        if v.get("duration"):
+        if "duration" in requested_fields and v.get("duration"):
             bits.append(f"TGST: {_safe_trim_overview_val(str(v['duration']), 60)}")
-        if v.get("yield_val"):
+        if "yield_val" in requested_fields and v.get("yield_val"):
             bits.append(f"Năng suất: {_safe_trim_overview_val(str(v['yield_val']), 60)}")
-        if v.get("height"):
+        if "height" in requested_fields and v.get("height"):
             bits.append(f"Cao: {_safe_trim_overview_val(str(v['height']), 40)}")
-        if v.get("resistance"):
+        if "resistance" in requested_fields and v.get("resistance"):
             res_ann = annotate_agronomic_scale("khả năng kháng sâu bệnh", str(v["resistance"]))
             bits.append(f"Kháng/chịu: {_safe_trim_overview_val(res_ann, 240)}")
-        if v.get("quality"):
+        if "quality" in requested_fields and v.get("quality"):
             qual_ann = annotate_agronomic_scale("chất lượng", str(v["quality"]))
             bits.append(f"Đặc tính: {_safe_trim_overview_val(qual_ann, 240)}")
-        if not bits and v.get("other_traits"):
+        if overview_mode == "full" and not bits and v.get("other_traits"):
             bits.extend(_safe_trim_overview_val(annotate_agronomic_scale("", str(x)), 160) for x in list(v["other_traits"])[:2])
-        if bits:
+        if overview_mode == "name_only":
+            detailed_names_seen.add(vn_key)
+            prose_items.append(vn)
+            specs.append({"subject": vn, "label": "Giống cây", "value": "Có dữ liệu chi tiết" if (v.get("duration") or v.get("yield_val") or v.get("height") or v.get("resistance") or v.get("quality")) else "Ghi nhận trong danh mục"})
+        elif bits:
             val_str = " · ".join(bits)
-            specs.append({"subject": vn, "label": "Thông số so sánh", "value": val_str})
+            spec_label = "Thông số so sánh" if overview_mode == "full" else "Thông số theo yêu cầu"
+            specs.append({"subject": vn, "label": spec_label, "value": val_str})
             prose_items.append(f"{vn} ({val_str})")
             detailed_names_seen.add(vn_key)
         elif vn_key not in no_spec_seen:
@@ -4659,38 +4954,49 @@ def _format_crop_varieties_overview(
             no_spec_seen.add(nm_key)
             no_spec_names.append(nm)
 
-    if prose_items:
-        total_detailed = len(prose_items)
-        if total_detailed <= 15:
+    if overview_mode == "name_only":
+        all_names = list(dict.fromkeys([*prose_items, *no_spec_names]))
+        if all_names:
             summary_parts.append(
-                f"So sánh chi tiết toàn bộ {total_detailed} giống {crop_name} có thông số nông học: "
-                + "; ".join(prose_items)
+                f"Danh sách {len(all_names)} giống {crop_name} trong WikiCrop: "
+                + ", ".join(all_names)
                 + "."
             )
+    elif prose_items:
+        total_detailed = len(prose_items)
+        heading_prefix = (
+            f"So sánh chi tiết toàn bộ {total_detailed} giống {crop_name} có thông số nông học: "
+            if overview_mode == "full"
+            else f"Thông số được hỏi của {total_detailed} giống {crop_name}: "
+        )
+        if total_detailed <= 15:
+            summary_parts.append(heading_prefix + "; ".join(prose_items) + ".")
         else:
             chunk_size = 15
             for start_idx in range(0, total_detailed, chunk_size):
                 chunk = prose_items[start_idx:start_idx + chunk_size]
                 end_idx = start_idx + len(chunk)
-                summary_parts.append(
+                chunk_hdr = (
                     f"So sánh chi tiết giống {crop_name} ({start_idx + 1}–{end_idx}/{total_detailed}): "
-                    + "; ".join(chunk)
-                    + "."
+                    if overview_mode == "full"
+                    else f"Thông số được hỏi của giống {crop_name} ({start_idx + 1}–{end_idx}/{total_detailed}): "
                 )
+                summary_parts.append(chunk_hdr + "; ".join(chunk) + ".")
 
-    if no_spec_names:
-        summary_parts.append(
-            f"Các giống {crop_name} khác đã ghi nhận trong WikiCrop ({len(no_spec_names)} giống, chưa có bảng thông số định lượng chi tiết trong tài liệu gốc): {', '.join(no_spec_names)}."
-        )
-        specs.append({
-            "subject": f"Các giống {crop_name} khác ({len(no_spec_names)} giống)",
-            "label": "Chưa có thông số định lượng",
-            "value": ", ".join(no_spec_names),
-        })
-    elif not prose_items and all_samples:
-        summary_parts.append(
-            f"Các giống {crop_name} ghi nhận trong kho gồm: {', '.join(all_samples)}."
-        )
+    if overview_mode != "name_only":
+        if no_spec_names:
+            summary_parts.append(
+                f"Các giống {crop_name} khác đã ghi nhận trong WikiCrop ({len(no_spec_names)} giống, chưa có bảng thông số định lượng chi tiết trong tài liệu gốc): {', '.join(no_spec_names)}."
+            )
+            specs.append({
+                "subject": f"Các giống {crop_name} khác ({len(no_spec_names)} giống)",
+                "label": "Chưa có thông số định lượng",
+                "value": ", ".join(no_spec_names),
+            })
+        elif not prose_items and all_samples:
+            summary_parts.append(
+                f"Các giống {crop_name} ghi nhận trong kho gồm: {', '.join(all_samples)}."
+            )
     return summary_parts, specs
 
 
@@ -4987,7 +5293,7 @@ def format_web_answer(
         foreign_surfaces=foreign_surfaces,
         variety_trait_facts=variety_trait_facts,
         wanted_rec_traits=wanted_rec_traits,
-        target_subjects=target_subjects if is_multi_subject else None,
+        target_subjects=target_subjects or None,
     )
 
     if intent_flags.get("variety_recommendation_only") and lead_sentences and lead_specs:
@@ -5017,6 +5323,31 @@ def format_web_answer(
         if pest_prose or any(_matches_pest_focus(" ".join(str(x) for x in (f.get("target_pests") or [])), pest_focus) for f in f_list):
             prose_candidates = pest_prose
 
+    active_groups_fmt = _active_asked_trait_groups(query, target_subjects, entities=ents)
+    has_broad_fmt = bool(
+        re.search(
+            r"\b(?:toàn\s+diện|tổng\s+quan|khác\s+nhau\s+(?:gì|như\s+thế\s+nào|thế\s+nào|ra\s+sao))\b",
+            norm_vi_key(query or ""),
+        )
+    )
+    is_focused_single_trait = (
+        len(target_subjects) == 1
+        and not is_multi_subject
+        and bool(active_groups_fmt)
+        and not has_broad_fmt
+        and not intent_flags["taxonomy_only"]
+        and not intent_flags["cross_rel_only"]
+        and not intent_flags["variety_recommendation_only"]
+        and not intent_flags["has_material_focus"]
+        and not pest_focus
+    )
+    focused_l_hints: list[str] = [lh for _gn, _qh, lhs in active_groups_fmt for lh in lhs]
+    if is_focused_single_trait and focused_l_hints:
+        prose_candidates = [
+            p for p in prose_candidates
+            if _has_word_cue(norm_vi_key(p), focused_l_hints)
+        ]
+
     aspect_count = _count_query_aspects(query)
     max_prose = 5 if aspect_count <= 1 else (9 if aspect_count == 2 else min(14, 4 + aspect_count * 2))
     max_extra = max(4, aspect_count * 3)
@@ -5024,7 +5355,9 @@ def format_web_answer(
     # Nếu chưa có đủ câu văn tự nhiên (hoặc câu hỏi nhiều khía cạnh), bổ sung câu sạch đúng phạm vi từ đoạn văn gốc
     q_toks = set(_content_tokens(query))
     need_extra = (
-        len(lead_sentences) + len(prose_candidates) < max(2, max_prose if aspect_count >= 2 else 2)
+        (
+            len(lead_sentences) + len(prose_candidates) < (1 if is_focused_single_trait else max(2, max_prose if aspect_count >= 2 else 2))
+        )
         and not intent_flags["taxonomy_only"]
         and not (intent_flags["cross_rel_only"] and bool(lead_sentences))
         and not (intent_flags["has_material_focus"] and bool(lead_sentences))
@@ -5034,7 +5367,7 @@ def format_web_answer(
         extra_fallback_pool: list[tuple[float, str]] = []
         if mode_used == "global":
             for c in comms[:4]:
-                for s in _split_complete_sentences(str(c.get("tom_tat") or ""), max_sent_chars=420):
+                for s in _split_complete_sentences(str(c.get("tom_tat") or "")):
                     cleaned_c = _clean_prose_sentence(s)
                     if cleaned_c and not _sentence_has_foreign_plant(cleaned_c, scope, foreign_surfaces):
                         ov = len(q_toks & set(_content_tokens(cleaned_c)))
@@ -5064,7 +5397,7 @@ def format_web_answer(
                         continue
                     is_general_list_page = is_list_page and not is_exact_crop_page
             txt = str(u.get("clean_text") or u.get("noi_dung") or "")
-            for s in _split_complete_sentences(txt, max_sent_chars=420):
+            for s in _split_complete_sentences(txt):
                 cleaned_s = _clean_prose_sentence(s)
                 if not cleaned_s:
                     continue
@@ -5086,9 +5419,11 @@ def format_web_answer(
                 sn = norm_vi_key(cleaned_s)
                 if "stt:" in sn or _PLACEHOLDER_VAL_RE.match(cleaned_s):
                     continue
+                if is_focused_single_trait and focused_l_hints and not _has_word_cue(sn, focused_l_hints):
+                    continue
                 s_toks = set(_content_tokens(cleaned_s))
                 ov = len(q_toks & s_toks)
-                var_bonus = 2.5 if any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", sn) for vs in variety_surfaces) else 0.0
+                var_bonus = 2.5 if (ov > 0 and any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", sn) for vs in variety_surfaces)) else 0.0
                 score_s = ov + var_bonus
                 if score_s <= 0:
                     continue
@@ -5189,9 +5524,9 @@ def format_web_answer(
         prose_candidates = list(anaphora_prose)
 
     selected_prose: list[str] = []
-    lead_set = {_clean_display_text(_trim_at_word_boundary(ls, 1400)) for ls in lead_sentences if ls and ls.strip()}
+    lead_set = {_clean_display_text(ls) for ls in lead_sentences if ls and ls.strip()}
     for cand in [*lead_sentences, *prose_candidates]:
-        c_clean = _clean_display_text(_trim_at_word_boundary(cand, 1400))
+        c_clean = _clean_display_text(cand)
         if not c_clean:
             continue
         is_direct_lead = c_clean in lead_set
@@ -5217,7 +5552,7 @@ def format_web_answer(
             not intent_flags["wants_any_pest"] and not intent_flags["has_material_focus"]
         )
         prio_soil_cult = (
-            (intent_flags["wants_soil_env"] or intent_flags["wants_cultivation_or_trait"])
+            (intent_flags["wants_soil_env"] or intent_flags["wants_cultivation_steps"])
             and not intent_flags["wants_any_pest"]
         )
         collected_specs = _collect_key_specs(
@@ -5233,7 +5568,7 @@ def format_web_answer(
             exclude_pesticide_specs=excl_pest,
             prioritize_soil_cultivation=prio_soil_cult,
             pest_profile_only=bool(intent_flags.get("pest_profile_only")),
-            target_subjects=target_subjects if is_multi_subject else None,
+            target_subjects=target_subjects or None,
             query=query,
             max_specs=None,
         )
@@ -5258,8 +5593,14 @@ def format_web_answer(
             merged_specs = regrouped
         key_specs = merged_specs
 
+    _qn_sym_fmt = norm_vi_key(query or "")
+    _ask_sym_only_fmt = (
+        any(k in _qn_sym_fmt for k in ("triệu chứng", "trieu chung", "dấu hiệu", "dau hieu", "biểu hiện", "bieu hien"))
+        and not any(k in _qn_sym_fmt for k in ("thuốc", "phun", "xịt", "phòng trừ", "trị ", "xử lý", "biện pháp", "đặc trị"))
+    )
     if (
         pest_focus
+        and not _ask_sym_only_fmt
         and not intent_flags["wants_resistant_varieties"]
         and not intent_flags["has_material_focus"]
         and any("Phòng trừ" in sp["label"] or "Hướng dẫn đặc trị" in sp["label"] for sp in key_specs)
@@ -5386,7 +5727,7 @@ def format_web_answer(
                     absent_metric_notes.append(f"Trong WikiCrop hiện chưa ghi nhận số liệu về {metric_kw} cho {subj_lbl_m}.")
         if absent_metric_notes and len(selected_prose) <= 2 and not lead_sentences:
             selected_prose = [*absent_metric_notes[:1], *selected_prose]
-        if not has_grounded_prose or len(selected_prose) < 2 or missing_requested_spec:
+        if is_focused_single_trait or not has_grounded_prose or missing_requested_spec:
             single_paras = _build_multi_subject_summary_paragraphs(
                 query,
                 [target_subjects[0]],
@@ -5397,9 +5738,21 @@ def format_web_answer(
                 prose_candidates=prose_candidates,
                 scope=scope,
                 foreign_surfaces=foreign_surfaces,
+                entities=ents,
             )
             if single_paras:
-                if missing_requested_spec:
+                if is_focused_single_trait:
+                    merged_single = list(single_paras)
+                    for sp in selected_prose:
+                        if (
+                            focused_l_hints
+                            and _has_word_cue(norm_vi_key(sp), focused_l_hints)
+                            and (not single_name_n or single_name_n in norm_vi_key(sp))
+                            and not any(_token_overlap_ratio(sp, m) >= 0.65 for m in merged_single)
+                        ):
+                            merged_single.append(sp)
+                    selected_prose = merged_single[:max_prose]
+                elif missing_requested_spec:
                     merged_single = list(single_paras)
                     for sp in selected_prose:
                         if not any(_token_overlap_ratio(sp, m) >= 0.65 for m in merged_single):
@@ -5437,6 +5790,7 @@ def format_web_answer(
             prose_candidates=prose_candidates,
             scope=scope,
             foreign_surfaces=foreign_surfaces,
+            entities=ents,
         )
         if multi_paras:
             selected_prose = multi_paras
@@ -5444,7 +5798,7 @@ def format_web_answer(
     if (
         len(target_subjects) == 1
         and not is_multi_subject
-        and (intent_flags["wants_cultivation_or_trait"] or intent_flags["wants_any_pest"])
+        and (intent_flags["wants_cultivation_steps"] or intent_flags["wants_any_pest"])
         and not intent_flags["taxonomy_only"]
     ):
         fb_specs = [

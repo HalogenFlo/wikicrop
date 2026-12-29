@@ -2829,10 +2829,25 @@ class WikiCropGraphRAG:
                 if exact_plant_ents or exact_domain_ents:
                     has_exact_var = any("GiongCay" in _entity_labels(e) for e in exact_plant_ents)
                     has_exact_crop = any("CayTrong" in _entity_labels(e) for e in exact_plant_ents)
-                    is_cross_rel_q = any(
+                    _exact_var_or_sub = [
+                        e for e in exact_plant_ents
+                        if any(lbl in {"GiongCay", "PhanNhomGiong"} for lbl in _entity_labels(e))
+                    ]
+                    _distinct_exact_plant_keys = {
+                        str(e.get("entity_key") or "")
+                        for e in (_exact_var_or_sub if _exact_var_or_sub else exact_plant_ents)
+                        if e.get("entity_key")
+                    }
+                    _has_open_cross_cue = any(
                         k in q_norm_scope
-                        for k in ("luân canh", "xen canh", "cùng họ", "cùng chi", "so sánh", "đối chiếu", "kế nhiệm", "thay thế", "giống nào", "những giống", "các giống")
+                        for k in (
+                            "luân canh", "xen canh", "cùng họ", "cùng chi",
+                            "kế nhiệm", "thay thế", "đối chứng",
+                            "giống nào", "những giống", "các giống",
+                        )
                     )
+                    _has_compare_cue = any(k in q_norm_scope for k in ("so sánh", "đối chiếu"))
+                    is_cross_rel_q = _has_open_cross_cue or (_has_compare_cue and len(_distinct_exact_plant_keys) < 2)
                     scoped_ents: list[dict[str, Any]] = []
                     for e in entities:
                         lbls_s = _entity_labels(e)
@@ -2926,6 +2941,83 @@ class WikiCropGraphRAG:
                         or float(tu.get("score") or 0.0) >= eff_min_cosine
                     )
                 ]
+                exact_focus_for_units = [
+                    e for e in entities
+                    if e.get("exact_match")
+                    and e.get("entity_key")
+                    and any(lbl in {"GiongCay", "CayTrong", "PhanNhomGiong", "SauBenh"} for lbl in _entity_labels(e))
+                ][:4]
+                if exact_focus_for_units:
+                    covered_titles_norm = {
+                        norm_vi_key(str(tu.get("trang_nguon") or tu.get("page_title") or ""))
+                        for tu in text_units
+                    }
+                    seen_chunk_ids = {
+                        str(tu.get("chunk_id") or tu.get("unit_id") or "")
+                        for tu in text_units
+                        if (tu.get("chunk_id") or tu.get("unit_id"))
+                    }
+                    uncovered_ekeys: list[str] = []
+                    for _ef in exact_focus_for_units:
+                        _ef_surfs = [
+                            norm_vi_key(str(s or ""))
+                            for s in [_ef.get("ten_chinh"), _ef.get("ten"), *(_ef.get("cach_goi") or [])]
+                            if len(norm_vi_key(str(s or ""))) >= 2
+                        ]
+                        _is_cov = any(
+                            any(sf == ct or re.search(rf"(?<!\w){re.escape(sf)}(?!\w)", ct) for sf in _ef_surfs)
+                            for ct in covered_titles_norm
+                            if ct
+                        )
+                        if not _is_cov:
+                            uncovered_ekeys.append(str(_ef["entity_key"]))
+                    if uncovered_ekeys:
+                        _kw_terms_u = [t.lower() for t in ft_terms[:10] if t]
+                        _backfill_u_rows = sess.run(
+                            """
+                            MATCH (e:ThucTheCayTrong|KhaiNiemMien)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
+                            WHERE coalesce(e.crop_key, e.variety_key, e.concept_key, e.key, e.taxon_key) IN $ekeys
+                              AND coalesce(doc.source_quarantined, false) = false
+                              AND coalesce(doc.page_type, '') <> 'main_page'
+                              AND coalesce(doc.exclude_from_retrieval, false) = false
+                              AND coalesce(u.source_quarantined, false) = false
+                              AND coalesce(u.is_reference_section, false) = false
+                              AND coalesce(u.exclude_from_retrieval, false) = false
+                              AND NOT toLower(coalesce(u.heading_path, u.section_path, '')) CONTAINS 'tham khảo'
+                              AND NOT coalesce(u.clean_text, '') CONTAINS 'Truy cập ngày'
+                              AND size(coalesce(u.clean_text, '')) >= 20
+                            WITH coalesce(e.crop_key, e.variety_key, e.concept_key, e.key, e.taxon_key) AS ekey,
+                                 doc, u,
+                                 size([kt IN $kw_terms WHERE toLower(coalesce(u.clean_text, '')) CONTAINS kt]) AS kw_score
+                            ORDER BY ekey ASC, kw_score DESC, coalesce(u.order_index, 0) ASC
+                            WITH ekey, collect({
+                                chunk_id: u.unit_id,
+                                trang_nguon: doc.title,
+                                noi_dung: u.clean_text,
+                                source_quarantined: false
+                            })[0..2] AS units
+                            UNWIND units AS item
+                            RETURN item.chunk_id AS chunk_id,
+                                   item.trang_nguon AS trang_nguon,
+                                   item.noi_dung AS noi_dung,
+                                   item.source_quarantined AS source_quarantined
+                            """,
+                            ekeys=uncovered_ekeys,
+                            kw_terms=_kw_terms_u,
+                        ).data()
+                        for _bu in _backfill_u_rows or ():
+                            _cid = str(_bu.get("chunk_id") or "").strip()
+                            if not _cid or _cid in seen_chunk_ids:
+                                continue
+                            seen_chunk_ids.add(_cid)
+                            text_units.append({
+                                "chunk_id": _cid,
+                                "score": eff_min_cosine,
+                                "trang_nguon": str(_bu.get("trang_nguon") or ""),
+                                "noi_dung": str(_bu.get("noi_dung") or ""),
+                                "source_quarantined": False,
+                                "du_kien_lien_ket": [],
+                            })
                 entity_keys = [e["entity_key"] for e in entities if e.get("entity_key")]
                 entity_names = [e.get("ten_chinh") or e.get("ten") for e in entities if e.get("ten_chinh") or e.get("ten")]
                 use_keys = bool(entity_keys)
@@ -2963,6 +3055,16 @@ class WikiCropGraphRAG:
                         if str(k).startswith(("giongcay:", "variety:", "caytrong:", "crop:", "phannhomgiong:", "subgroup:"))
                     ]
                     has_plant_keys = bool(plant_entity_keys)
+                    exact_entity_keys = [
+                        str(e["entity_key"])
+                        for e in entities
+                        if e.get("entity_key") and e.get("exact_match")
+                    ]
+                    n_exact_buckets = max(1, len(exact_entity_keys))
+                    per_subj_obs_cap = 250 if n_exact_buckets <= 1 else max(60, 300 // n_exact_buckets)
+                    obs_total_limit = 250 if n_exact_buckets <= 1 else 300
+                    per_subj_step_pest_cap = 120 if n_exact_buckets <= 1 else max(40, 160 // n_exact_buckets)
+                    step_pest_total_limit = 120 if n_exact_buckets <= 1 else 160
                     obs_rows = sess.run(
                         """
                         CALL () {
@@ -3023,19 +3125,41 @@ class WikiCropGraphRAG:
                                materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
                                gia_tri_min, gia_tri_max, canonical_value_min, canonical_value_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
                                season, conflict_flag, generic_untargeted, comparison_type, trait_family,
-                               ocr_temp_suspect, evidence, evidence_quotes, _branch_prio, _subj_prio
-                        ORDER BY _branch_prio ASC, _subj_prio ASC, fact_id ASC
-                        RETURN fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
-                               materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
-                               gia_tri_min, gia_tri_max, canonical_value_min, canonical_value_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
-                               season, conflict_flag, generic_untargeted, comparison_type, trait_family,
-                               ocr_temp_suspect, evidence, evidence_quotes
-                        LIMIT 250
+                               ocr_temp_suspect, evidence, evidence_quotes, _branch_prio, _subj_prio,
+                               CASE WHEN subject_key IN $exact_entity_keys THEN 0 ELSE 1 END AS _exact_prio
+                        ORDER BY _exact_prio ASC, _branch_prio ASC, _subj_prio ASC, fact_id ASC
+                        WITH _exact_prio, _subj_prio, subject_key,
+                             collect({
+                                 fact_id: fact_id, fact_type: fact_type, subject_key: subject_key, subject_name: subject_name,
+                                 trait_name: trait_name, target_pests: target_pests, materials: materials, avoid_materials: avoid_materials,
+                                 dosage_text: dosage_text, timing_text: timing_text, phase: phase, step_order: step_order, summary: summary,
+                                 gia_tri_min: gia_tri_min, gia_tri_max: gia_tri_max, canonical_value_min: canonical_value_min,
+                                 canonical_value_max: canonical_value_max, canonical_unit: canonical_unit, raw_value: raw_value,
+                                 unit_raw: unit_raw, unit_conversion_status: unit_conversion_status, season: season,
+                                 conflict_flag: conflict_flag, generic_untargeted: generic_untargeted, comparison_type: comparison_type,
+                                 trait_family: trait_family, ocr_temp_suspect: ocr_temp_suspect, evidence: evidence,
+                                 evidence_quotes: evidence_quotes
+                             })[0..$per_subj_cap] AS _subj_rows
+                        ORDER BY _exact_prio ASC, _subj_prio ASC, subject_key ASC
+                        UNWIND _subj_rows AS _r
+                        RETURN _r.fact_id AS fact_id, _r.fact_type AS fact_type, _r.subject_key AS subject_key, _r.subject_name AS subject_name,
+                               _r.trait_name AS trait_name, _r.target_pests AS target_pests, _r.materials AS materials, _r.avoid_materials AS avoid_materials,
+                               _r.dosage_text AS dosage_text, _r.timing_text AS timing_text, _r.phase AS phase, _r.step_order AS step_order, _r.summary AS summary,
+                               _r.gia_tri_min AS gia_tri_min, _r.gia_tri_max AS gia_tri_max, _r.canonical_value_min AS canonical_value_min,
+                               _r.canonical_value_max AS canonical_value_max, _r.canonical_unit AS canonical_unit, _r.raw_value AS raw_value,
+                               _r.unit_raw AS unit_raw, _r.unit_conversion_status AS unit_conversion_status, _r.season AS season,
+                               _r.conflict_flag AS conflict_flag, _r.generic_untargeted AS generic_untargeted, _r.comparison_type AS comparison_type,
+                               _r.trait_family AS trait_family, _r.ocr_temp_suspect AS ocr_temp_suspect, _r.evidence AS evidence,
+                               _r.evidence_quotes AS evidence_quotes
+                        LIMIT $total_limit
                         """,
                         entity_keys=entity_keys,
+                        exact_entity_keys=exact_entity_keys,
                         names=entity_names,
                         use_keys=use_keys,
                         has_plant_keys=has_plant_keys,
+                        per_subj_cap=per_subj_obs_cap,
+                        total_limit=obs_total_limit,
                     ).data()
 
                     step_pest_entity_keys = [
@@ -3103,19 +3227,40 @@ class WikiCropGraphRAG:
                                gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
                                season, conflict_flag, generic_untargeted, regulatory_status, banned_materials,
                                comparison_type, trait_family,
-                               ocr_temp_suspect, evidence, evidence_quotes, _branch_prio, _subj_prio
-                        ORDER BY _branch_prio ASC, _subj_prio ASC, fact_id ASC
-                        RETURN fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
-                               materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
-                               gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
-                               season, conflict_flag, generic_untargeted, regulatory_status, banned_materials,
-                               comparison_type, trait_family,
-                               ocr_temp_suspect, evidence, evidence_quotes
-                        LIMIT 120
+                               ocr_temp_suspect, evidence, evidence_quotes, _branch_prio, _subj_prio,
+                               CASE WHEN subject_key IN $exact_entity_keys THEN 0 ELSE 1 END AS _exact_prio
+                        ORDER BY _exact_prio ASC, _branch_prio ASC, _subj_prio ASC, fact_id ASC
+                        WITH _exact_prio, _subj_prio, subject_key,
+                             collect({
+                                 fact_id: fact_id, fact_type: fact_type, subject_key: subject_key, subject_name: subject_name,
+                                 trait_name: trait_name, target_pests: target_pests, materials: materials, avoid_materials: avoid_materials,
+                                 dosage_text: dosage_text, timing_text: timing_text, phase: phase, step_order: step_order, summary: summary,
+                                 gia_tri_min: gia_tri_min, gia_tri_max: gia_tri_max, canonical_unit: canonical_unit, raw_value: raw_value,
+                                 unit_raw: unit_raw, unit_conversion_status: unit_conversion_status, season: season,
+                                 conflict_flag: conflict_flag, generic_untargeted: generic_untargeted,
+                                 regulatory_status: regulatory_status, banned_materials: banned_materials,
+                                 comparison_type: comparison_type, trait_family: trait_family, ocr_temp_suspect: ocr_temp_suspect,
+                                 evidence: evidence, evidence_quotes: evidence_quotes
+                             })[0..$per_subj_cap] AS _subj_rows
+                        ORDER BY _exact_prio ASC, _subj_prio ASC, subject_key ASC
+                        UNWIND _subj_rows AS _r
+                        RETURN _r.fact_id AS fact_id, _r.fact_type AS fact_type, _r.subject_key AS subject_key, _r.subject_name AS subject_name,
+                               _r.trait_name AS trait_name, _r.target_pests AS target_pests, _r.materials AS materials, _r.avoid_materials AS avoid_materials,
+                               _r.dosage_text AS dosage_text, _r.timing_text AS timing_text, _r.phase AS phase, _r.step_order AS step_order, _r.summary AS summary,
+                               _r.gia_tri_min AS gia_tri_min, _r.gia_tri_max AS gia_tri_max, _r.canonical_unit AS canonical_unit, _r.raw_value AS raw_value,
+                               _r.unit_raw AS unit_raw, _r.unit_conversion_status AS unit_conversion_status, _r.season AS season,
+                               _r.conflict_flag AS conflict_flag, _r.generic_untargeted AS generic_untargeted,
+                               _r.regulatory_status AS regulatory_status, _r.banned_materials AS banned_materials,
+                               _r.comparison_type AS comparison_type, _r.trait_family AS trait_family, _r.ocr_temp_suspect AS ocr_temp_suspect,
+                               _r.evidence AS evidence, _r.evidence_quotes AS evidence_quotes
+                        LIMIT $total_limit
                         """,
                         entity_keys=step_pest_entity_keys,
+                        exact_entity_keys=exact_entity_keys,
                         names=entity_names,
                         use_keys=use_keys,
+                        per_subj_cap=per_subj_step_pest_cap,
+                        total_limit=step_pest_total_limit,
                     ).data()
 
                     step_rows = sess.run(
@@ -3181,19 +3326,40 @@ class WikiCropGraphRAG:
                                gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
                                season, conflict_flag, generic_untargeted, regulatory_status, banned_materials,
                                comparison_type, trait_family,
-                               ocr_temp_suspect, evidence, evidence_quotes, _branch_prio, _subj_prio
-                        ORDER BY _branch_prio ASC, _subj_prio ASC, fact_id ASC
-                        RETURN fact_id, fact_type, subject_key, subject_name, trait_name, target_pests,
-                               materials, avoid_materials, dosage_text, timing_text, phase, step_order, summary,
-                               gia_tri_min, gia_tri_max, canonical_unit, raw_value, unit_raw, unit_conversion_status,
-                               season, conflict_flag, generic_untargeted, regulatory_status, banned_materials,
-                               comparison_type, trait_family,
-                               ocr_temp_suspect, evidence, evidence_quotes
-                        LIMIT 120
+                               ocr_temp_suspect, evidence, evidence_quotes, _branch_prio, _subj_prio,
+                               CASE WHEN subject_key IN $exact_entity_keys THEN 0 ELSE 1 END AS _exact_prio
+                        ORDER BY _exact_prio ASC, _branch_prio ASC, _subj_prio ASC, fact_id ASC
+                        WITH _exact_prio, _subj_prio, subject_key,
+                             collect({
+                                 fact_id: fact_id, fact_type: fact_type, subject_key: subject_key, subject_name: subject_name,
+                                 trait_name: trait_name, target_pests: target_pests, materials: materials, avoid_materials: avoid_materials,
+                                 dosage_text: dosage_text, timing_text: timing_text, phase: phase, step_order: step_order, summary: summary,
+                                 gia_tri_min: gia_tri_min, gia_tri_max: gia_tri_max, canonical_unit: canonical_unit, raw_value: raw_value,
+                                 unit_raw: unit_raw, unit_conversion_status: unit_conversion_status, season: season,
+                                 conflict_flag: conflict_flag, generic_untargeted: generic_untargeted,
+                                 regulatory_status: regulatory_status, banned_materials: banned_materials,
+                                 comparison_type: comparison_type, trait_family: trait_family, ocr_temp_suspect: ocr_temp_suspect,
+                                 evidence: evidence, evidence_quotes: evidence_quotes
+                             })[0..$per_subj_cap] AS _subj_rows
+                        ORDER BY _exact_prio ASC, _subj_prio ASC, subject_key ASC
+                        UNWIND _subj_rows AS _r
+                        RETURN _r.fact_id AS fact_id, _r.fact_type AS fact_type, _r.subject_key AS subject_key, _r.subject_name AS subject_name,
+                               _r.trait_name AS trait_name, _r.target_pests AS target_pests, _r.materials AS materials, _r.avoid_materials AS avoid_materials,
+                               _r.dosage_text AS dosage_text, _r.timing_text AS timing_text, _r.phase AS phase, _r.step_order AS step_order, _r.summary AS summary,
+                               _r.gia_tri_min AS gia_tri_min, _r.gia_tri_max AS gia_tri_max, _r.canonical_unit AS canonical_unit, _r.raw_value AS raw_value,
+                               _r.unit_raw AS unit_raw, _r.unit_conversion_status AS unit_conversion_status, _r.season AS season,
+                               _r.conflict_flag AS conflict_flag, _r.generic_untargeted AS generic_untargeted,
+                               _r.regulatory_status AS regulatory_status, _r.banned_materials AS banned_materials,
+                               _r.comparison_type AS comparison_type, _r.trait_family AS trait_family, _r.ocr_temp_suspect AS ocr_temp_suspect,
+                               _r.evidence AS evidence, _r.evidence_quotes AS evidence_quotes
+                        LIMIT $total_limit
                         """,
                         entity_keys=step_pest_entity_keys,
+                        exact_entity_keys=exact_entity_keys,
                         names=entity_names,
                         use_keys=use_keys,
+                        per_subj_cap=per_subj_step_pest_cap,
+                        total_limit=step_pest_total_limit,
                     ).data()
 
                     facts_by_id: dict[str, dict[str, Any]] = {}
@@ -3209,11 +3375,19 @@ class WikiCropGraphRAG:
                     sem_aspects_neo = {
                         a for a, _s in detect_query_aspects_semantic(query, embed_fn=self.embed_query_fn)
                     }
-                    is_list_or_cross_neo = bool(
+                    _has_open_list_or_cross_neo = bool(
                         sem_aspects_neo & {"cropping_system", "taxonomy", "origin_author", "variety_catalog"}
                     ) or any(
                         k in q_norm_br_neo
-                        for k in ("luân canh", "xen canh", "cùng họ", "cùng chi", "cùng nguồn gốc", "cùng xuất xứ", "kế nhiệm", "thay thế", "so sánh", "đối chiếu", "giống nào", "những giống", "các giống")
+                        for k in (
+                            "luân canh", "xen canh", "cùng họ", "cùng chi",
+                            "cùng nguồn gốc", "cùng xuất xứ", "kế nhiệm",
+                            "thay thế", "đối chứng", "giống nào", "những giống", "các giống",
+                        )
+                    )
+                    _has_compare_neo = any(k in q_norm_br_neo for k in ("so sánh", "đối chiếu"))
+                    is_list_or_cross_neo = _has_open_list_or_cross_neo or (
+                        _has_compare_neo and len(primary_var_keys_neo) < 2
                     )
                     wants_pedigree_neo = any(
                         k in q_norm_br_neo

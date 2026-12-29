@@ -34,6 +34,53 @@ GlobalIntentKind = Literal[
 ]
 PestSubFilter = Literal["disease_only", "pest_only", "all"]
 
+_EXCLUDED_DOC_PAGE_TYPES = frozenset({"main_page", "list", "variety_list"})
+_DOC_SAFE_FILTER = (
+    "coalesce(doc.source_quarantined, false) = false "
+    "AND NOT coalesce(doc.page_type, '') IN ['main_page', 'list', 'variety_list'] "
+    "AND coalesce(doc.exclude_from_retrieval, false) = false"
+)
+
+
+def _unit_safe_filter(alias: str = "u") -> str:
+    """Return Cypher safety predicate for a DoanVanBan node alias."""
+    return (
+        f"coalesce({alias}.source_quarantined, false) = false "
+        f"AND coalesce({alias}.is_reference_section, false) = false "
+        f"AND coalesce({alias}.exclude_from_retrieval, false) = false "
+        f"AND coalesce({alias}.chunk_kind, '') <> 'reference_section' "
+        f"AND NOT toLower(coalesce({alias}.heading_path, {alias}.section_path, '')) CONTAINS 'tham khảo' "
+        f"AND NOT coalesce({alias}.clean_text, '') CONTAINS 'Truy cập ngày'"
+    )
+
+
+def _rel_safe_filter(alias: str = "r") -> str:
+    """Return Cypher safety predicate for a relationship alias."""
+    return (
+        f"coalesce({alias}.source_quarantined, false) = false "
+        f"AND coalesce({alias}.inferred_page_context, false) = false"
+    )
+
+
+def _is_safe_local_text_unit(unit: dict[str, Any]) -> bool:
+    """Return True if a local text_unit passes all v7 safety and retrieval exclusion checks."""
+    if not isinstance(unit, dict):
+        return False
+    if unit.get("source_quarantined") or unit.get("is_reference_section") or unit.get("exclude_from_retrieval"):
+        return False
+    if unit.get("doc_quarantined") or unit.get("doc_exclude_from_retrieval"):
+        return False
+    if str(unit.get("chunk_kind") or "").strip().lower() == "reference_section":
+        return False
+    if str(unit.get("page_type") or "").strip().lower() in _EXCLUDED_DOC_PAGE_TYPES:
+        return False
+    if norm_vi_key(str(unit.get("page_title") or "")) in {"main page", "trang chinh"}:
+        return False
+    heading = str(unit.get("heading_path") or unit.get("section_path") or "").lower()
+    if "tham khảo" in heading:
+        return False
+    return "Truy cập ngày" not in str(unit.get("clean_text") or "")
+
 
 def _normalize_extrema_metric_value(num: float, unit_str: str, metric: str) -> tuple[float | None, str]:
     """Normalize quantitative metrics (yield, duration, height, brix, oil, protein, starch, mass) before ranking extrema."""
@@ -695,6 +742,10 @@ def classify_global_analytical_intent(
             crop_group_hint=effective_group_hint,
         )
 
+    # 4b) Cây trồng nào có nhiều giống nhất toàn kho (ưu tiên trên taxonomy_ranking tránh bị aspect taxonomy chiếm quyền)
+    if _CROP_VARIETY_RANK_RE.search(qn) and not specific_hint and not has_explicit_tax and not has_explicit_author:
+        return GlobalAnalyticalIntent(kind="crop_variety_ranking", crop_group_hint=effective_group_hint)
+
     # 4) Họ / bộ / chi có nhiều cây trồng/giống nhất
     has_tax_signal = has_explicit_tax or (
         not (specific_hint or has_explicit_mat or has_explicit_author or has_explicit_pest)
@@ -714,10 +765,6 @@ def classify_global_analytical_intent(
         elif "loài nào" in qn:
             rank_filter = "loai"
         return GlobalAnalyticalIntent(kind="taxonomy_ranking", sub_filter=rank_filter)
-
-    # 4b) Cây trồng nào có nhiều giống nhất toàn kho
-    if _CROP_VARIETY_RANK_RE.search(qn) and not specific_hint and not has_explicit_tax and not has_explicit_author:
-        return GlobalAnalyticalIntent(kind="crop_variety_ranking", crop_group_hint=effective_group_hint)
 
     # 5) Tác giả / đơn vị chọn tạo hoặc vùng/địa danh có nhiều giống nhất
     has_author_signal = has_explicit_author or (
@@ -881,15 +928,26 @@ def _build_pest_disease_response(
                 + min(it["guidance_count"], 15) * 0.3
             )
 
-    filtered.sort(
-        key=lambda x: (
-            -float(x["display_score"]),
-            -int(x["host_crop_count"]),
-            -int(x["severity_mentions_count"]),
-            -int(x["host_variety_count"]),
-            x["display_name"],
+    if intent.is_subjective_superlative:
+        filtered.sort(
+            key=lambda x: (
+                -float(x["display_score"]),
+                -int(x["host_crop_count"]),
+                -int(x["severity_mentions_count"]),
+                -int(x["host_variety_count"]),
+                x["display_name"],
+            )
         )
-    )
+    else:
+        filtered.sort(
+            key=lambda x: (
+                -int(x["host_crop_count"]),
+                -int(x["host_variety_count"]),
+                -int(x["severity_mentions_count"]),
+                -float(x["display_score"]),
+                x["display_name"],
+            )
+        )
     top_items = filtered[:limit]
     pareto_dims = ("host_crop_count", "host_variety_count", "severity_mentions_count")
     frontier = _compute_pareto_frontier(filtered[: max(limit * 2, 25)], pareto_dims)
@@ -948,9 +1006,21 @@ def _build_pest_disease_response(
                 "Tùy tiêu chí ưu tiên: " + "; ".join(axis_bits) + "."
             )
     else:
-        paras.append(
-            f"Theo thống kê toàn đồ thị WikiCrop (loại trừ dữ liệu cách ly), các {target_noun} phổ biến nhất{scope_phrase} xét theo số loài cây trồng và giống bị hại gồm: {top_names_summary}."
-        )
+        max_crops = int(top_items[0]["host_crop_count"]) if top_items else 0
+        tied_leaders = [
+            it["display_name"]
+            for it in top_items
+            if int(it["host_crop_count"]) == max_crops
+        ]
+        if len(tied_leaders) >= 2 and max_crops > 0:
+            paras.append(
+                f"Xét theo số loài cây trồng bị hại trong WikiCrop{scope_phrase}, hiện có {len(tied_leaders)} {target_noun} đồng hạng cao nhất ({max_crops} loài cây): {', '.join(tied_leaders)}. "
+                f"Chi tiết các {target_noun} phổ biến nhất (xếp theo số loài cây trồng, sau đó là số giống bị hại) gồm: {top_names_summary}."
+            )
+        else:
+            paras.append(
+                f"Theo thống kê toàn đồ thị WikiCrop (loại trừ dữ liệu cách ly), các {target_noun} phổ biến nhất{scope_phrase} xét theo số loài cây trồng và giống bị hại gồm: {top_names_summary}."
+            )
 
     # Thêm trích dẫn mức độ nghiêm trọng thực tế từ nguồn cho top items
     sev_lines: list[str] = []
@@ -1112,6 +1182,13 @@ def _build_simple_ranking_response(
 
     top_str = "; ".join(f"{r['ten']} ({r['count']} {r['unit_label']})" for r in top[:5])
     paras = [f"Theo thống kê toàn đồ thị WikiCrop (loại trừ dữ liệu cách ly), các {heading_plural} nổi bật nhất gồm: {top_str}."]
+    if intent.kind == "author_origin_ranking" and top[0].get("samples"):
+        lead_samples = [str(s).strip() for s in (top[0].get("samples") or []) if str(s).strip()][:15]
+        if lead_samples:
+            tail_s = "..." if int(top[0].get("count") or 0) > len(lead_samples) else "."
+            paras.append(
+                f"Các giống/cây tiêu biểu ghi nhận của {top[0]['ten']} gồm: {', '.join(lead_samples)}{tail_s}"
+            )
     if any(r.get("warning") for r in top):
         warn_names = ", ".join(r["ten"] for r in top if r.get("warning"))
         paras.append(f"Lưu ý an toàn pháp lý: một số mục ({warn_names}) có gắn cờ hoạt chất/sản phẩm đã bị cấm hoặc rút khỏi danh mục sử dụng tại Việt Nam trong tài liệu nguồn — tuyệt đối không khuyến cáo sử dụng.")
@@ -1653,7 +1730,6 @@ def execute_global_analytics_local(
                 "count": len(var_keys_found),
                 "unit_label": "giống cây",
                 "samples": samples_v,
-                "evidence": [],
                 "sample_rels": [
                     {
                         "src_key": ek_c,
@@ -1679,9 +1755,21 @@ def execute_global_analytics_local(
     if intent.kind == "author_origin_ranking":
         is_author = intent.sub_filter == "author"
         rel_type = "DUOC_CHON_TAO_BOI" if is_author else "THICH_NGHI_TAI"
+        safe_unit_by_id: dict[str, dict[str, Any]] = {}
+        for u in getattr(index, "text_units", []) or []:
+            if not _is_safe_local_text_unit(u):
+                continue
+            u_id = str(u.get("unit_id") or "").strip()
+            if u_id:
+                safe_unit_by_id[u_id] = u
         by_node: dict[str, dict[str, Any]] = {}
         for r in rels:
             if r.get("rel_type") != rel_type:
+                continue
+            props = r.get("props") or {}
+            if r.get("source_quarantined") or props.get("source_quarantined"):
+                continue
+            if r.get("inferred_page_context") or props.get("inferred_page_context"):
                 continue
             dk = str(r.get("dst_key") or "")
             dn = str(r.get("dst_name") or (ent_by_key.get(dk) or {}).get("ten") or dk)
@@ -1716,13 +1804,15 @@ def execute_global_analytics_local(
             if sname and sname not in rec["sample_seen"]:
                 rec["sample_seen"].add(sname)
                 rec["samples"].append(sname)
-            props = r.get("props") or {}
-            uid = str(r.get("unit_id") or props.get("unit_id") or "")
-            if uid and len(rec["evidence"]) < 2:
+            uid = str(r.get("unit_id") or props.get("unit_id") or "").strip()
+            quote = str(r.get("quote") or props.get("quote") or "").strip()
+            safe_u = safe_unit_by_id.get(uid) if uid else None
+            page_title = str((safe_u or {}).get("page_title") or (safe_u or {}).get("doc_title") or "").strip()
+            if uid and quote and page_title and len(rec["evidence"]) < 2:
                 rec["evidence"].append({
                     "unit_id": uid,
-                    "page_title": sname,
-                    "quote": str(r.get("quote") or props.get("quote") or ""),
+                    "page_title": page_title,
+                    "quote": quote,
                 })
         rows = sorted(
             (
@@ -1732,7 +1822,7 @@ def execute_global_analytics_local(
                     "ten": r["ten"],
                     "count": len(r["items"]),
                     "unit_label": "giống/cây",
-                    "samples": r["samples"][:5],
+                    "samples": r["samples"][:15],
                     "evidence": r["evidence"],
                     "sample_rels": r["sample_rels"],
                 }
@@ -1746,6 +1836,11 @@ def execute_global_analytics_local(
             metric_label="Số giống / cây ghi nhận",
             rows=rows,
             limit=limit,
+            extra_note=(
+                "Lưu ý phạm vi: thống kê chỉ tính các giống có ghi nhận tường minh đơn vị/tác giả chọn tạo trong WikiCrop; nhiều giống khác trong kho chưa có thông tin tác giả nên danh sách có thể chưa đầy đủ tuyệt đối."
+                if is_author
+                else ""
+            ),
         )
 
     if intent.kind == "crop_groups_overview":
@@ -1770,6 +1865,7 @@ def execute_global_analytics_local(
                 dl = str(de.get("sub_label") or de.get("label") or "")
                 if dl == "CayTrong":
                     groups_by_key[sk]["crops"].add(dk)
+                    groups_by_key[sk].setdefault("crop_names", set()).add(str(de.get("ten") or dk))
                     crop_to_groups.setdefault(dk, set()).add(sk)
                 elif dl == "GiongCay":
                     groups_by_key[sk]["vars"].add(dk)
@@ -1790,6 +1886,7 @@ def execute_global_analytics_local(
                     "ten": g["ten"],
                     "crop_count": len(g["crops"]),
                     "variety_count": len(g["vars"]),
+                    "sample_crops": sorted(g.get("crop_names") or set())[:6],
                     "count": len(g["crops"]),
                     "unit_label": f"cây trồng, {len(g['vars'])} giống",
                     "samples": [],
@@ -1810,6 +1907,19 @@ def execute_global_analytics_local(
                 f"({total_crops_g} lượt cây trồng và {total_vars_g} lượt giống cây liên kết): {g_names}."
             )
         ]
+        detail_bits_g = [
+            f"{x['ten']} ({x['crop_count']} cây trồng, {x['variety_count']} giống"
+            + (f" — gồm: {', '.join(x['sample_crops'])}" if x.get("sample_crops") else "")
+            + ")"
+            for x in g_rows
+        ]
+        for start_i in range(0, len(detail_bits_g), 5):
+            chunk_g = detail_bits_g[start_i : start_i + 5]
+            paras_g.append(
+                f"Chi tiết từng nhóm ({start_i + 1}–{start_i + len(chunk_g)}/{len(detail_bits_g)}): "
+                + "; ".join(chunk_g)
+                + "."
+            )
         # F-06: Compound question asking BOTH crop groups AND which species has most varieties
         if _CROP_VARIETY_RANK_RE.search(norm_vi_key(query or "")):
             cv_res = execute_global_analytics_local(
@@ -1846,7 +1956,12 @@ def execute_global_analytics_local(
             "kind": "crop_groups_overview",
             "summary_paragraphs": paras_g,
             "key_specs": [
-                {"subject": x["ten"], "label": "Quy mô nhóm", "value": f"{x['crop_count']} cây trồng, {x['variety_count']} giống"}
+                {
+                    "subject": x["ten"],
+                    "label": "Quy mô nhóm",
+                    "value": f"{x['crop_count']} cây trồng, {x['variety_count']} giống"
+                    + (f" — Gồm: {', '.join(x['sample_crops'])}" if x.get("sample_crops") else ""),
+                }
                 for x in g_rows
             ],
             "entities": [{"entity_key": x["entity_key"], "label": "NhomCay", "ten": x["ten"]} for x in g_rows],
@@ -2069,10 +2184,10 @@ def execute_global_analytics_neo4j(
                         """
                     ).data()
                 sev_rows = sess.run(
-                    """
+                    f"""
                     MATCH (doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
-                    WHERE coalesce(doc.source_quarantined, false) = false
-                      AND coalesce(u.source_quarantined, false) = false
+                    WHERE {_DOC_SAFE_FILTER}
+                      AND {_unit_safe_filter("u")}
                       AND (u.clean_text CONTAINS 'nguy hiểm' OR u.clean_text CONTAINS 'nghiêm trọng'
                            OR u.clean_text CONTAINS 'thiệt hại nặng' OR u.clean_text CONTAINS 'mất trắng'
                            OR u.clean_text CONTAINS 'chết rũ' OR u.clean_text CONTAINS 'giảm năng suất'
@@ -2133,28 +2248,31 @@ def execute_global_analytics_neo4j(
 
             if intent.kind == "material_ranking":
                 rows = sess.run(
-                    """
+                    f"""
                     MATCH (subj:ThucTheCayTrong)-[:CO_HUONG_DAN_DAC_TRI]->(gd:HuongDanDacTri)-[:SU_DUNG_VAT_TU]->(m:HoatChatDuongChat|SanPhamVatTu)
                     WHERE coalesce(gd.source_quarantined, false) = false
                       AND coalesce(gd.generic_untargeted, false) = false
                     OPTIONAL MATCH (p_m:CayTrong)-[:BAO_GOM]->(subj)
                     WHERE subj:GiongCay
                     OPTIONAL MATCH (gd)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    WHERE {_DOC_SAFE_FILTER}
+                      AND {_unit_safe_filter("u")}
+                      AND {_rel_safe_filter("ev")}
                     WITH m,
                          collect(DISTINCT coalesce(subj.crop_key, subj.variety_key, subj.ten)) AS subjs,
                          collect(DISTINCT subj.ten)[..5] AS samples,
-                         collect(DISTINCT CASE WHEN u IS NOT NULL THEN {unit_id: u.unit_id, page_title: coalesce(doc.title, ''), quote: coalesce(ev.quote, '')} ELSE null END)[..2] AS evs,
+                         [x IN collect(DISTINCT CASE WHEN u IS NOT NULL AND doc IS NOT NULL AND trim(coalesce(u.unit_id, '')) <> '' THEN {{unit_id: u.unit_id, page_title: coalesce(doc.title, ''), quote: coalesce(ev.quote, '')}} ELSE null END) WHERE x IS NOT NULL][..2] AS evs,
                          collect(DISTINCT CASE
-                             WHEN subj:CayTrong THEN {src_key: coalesce(subj.crop_key, subj.key, ''), src_name: coalesce(subj.ten, ''), src_labels: ['CayTrong'], rel_type: 'SU_DUNG_VAT_TU', dst_key: m.concept_key, dst_name: m.ten, dst_labels: [coalesce([l IN labels(m) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(m)[0])]}
-                             WHEN p_m IS NOT NULL THEN {src_key: coalesce(p_m.crop_key, p_m.key, ''), src_name: coalesce(p_m.ten, ''), src_labels: ['CayTrong'], rel_type: 'SU_DUNG_VAT_TU', dst_key: m.concept_key, dst_name: m.ten, dst_labels: [coalesce([l IN labels(m) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(m)[0])]}
-                             ELSE {src_key: coalesce(subj.variety_key, subj.key, ''), src_name: coalesce(subj.ten, ''), src_labels: labels(subj), rel_type: 'SU_DUNG_VAT_TU', dst_key: m.concept_key, dst_name: m.ten, dst_labels: [coalesce([l IN labels(m) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(m)[0])]}
+                             WHEN subj:CayTrong THEN {{src_key: coalesce(subj.crop_key, subj.key, ''), src_name: coalesce(subj.ten, ''), src_labels: ['CayTrong'], rel_type: 'SU_DUNG_VAT_TU', dst_key: m.concept_key, dst_name: m.ten, dst_labels: [coalesce([l IN labels(m) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(m)[0])]}}
+                             WHEN p_m IS NOT NULL THEN {{src_key: coalesce(p_m.crop_key, p_m.key, ''), src_name: coalesce(p_m.ten, ''), src_labels: ['CayTrong'], rel_type: 'SU_DUNG_VAT_TU', dst_key: m.concept_key, dst_name: m.ten, dst_labels: [coalesce([l IN labels(m) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(m)[0])]}}
+                             ELSE {{src_key: coalesce(subj.variety_key, subj.key, ''), src_name: coalesce(subj.ten, ''), src_labels: labels(subj), rel_type: 'SU_DUNG_VAT_TU', dst_key: m.concept_key, dst_name: m.ten, dst_labels: [coalesce([l IN labels(m) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(m)[0])]}}
                          END) AS srels
                     RETURN m.concept_key AS entity_key,
                            coalesce([l IN labels(m) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(m)[0]) AS label,
                            m.ten AS ten,
                            size(subjs) AS cnt,
                            samples,
-                           [x IN evs WHERE x IS NOT NULL] AS evidence,
+                           evs AS evidence,
                            srels AS sample_rels
                     ORDER BY cnt DESC, ten ASC
                     LIMIT $lim
@@ -2178,7 +2296,10 @@ def execute_global_analytics_neo4j(
                         "unit_label": "đối tượng cây/giống",
                         "samples": list(r.get("samples") or []),
                         "warning": warn,
-                        "evidence": list(r.get("evidence") or []),
+                        "evidence": [
+                            ev for ev in (r.get("evidence") or [])
+                            if isinstance(ev, dict) and str(ev.get("unit_id") or "").strip()
+                        ],
                         "sample_rels": [
                             sr for sr in (r.get("sample_rels") or [])
                             if isinstance(sr, dict) and str(sr.get("src_key") or "").strip() and str(sr.get("dst_key") or "").strip()
@@ -2272,7 +2393,6 @@ def execute_global_analytics_neo4j(
                         "count": int(r.get("cnt") or 0),
                         "unit_label": "giống cây",
                         "samples": list(r.get("samples") or []),
-                        "evidence": [],
                         "sample_rels": [
                             sr for sr in (r.get("sample_rels") or [])
                             if isinstance(sr, dict) and str(sr.get("src_key") or "").strip() and str(sr.get("dst_key") or "").strip()
@@ -2294,12 +2414,25 @@ def execute_global_analytics_neo4j(
                 rows = sess.run(
                     f"""
                     MATCH (s:ThucTheCayTrong)-[r:{rel_t}]->(d)
-                    WHERE coalesce(r.source_quarantined, false) = false
+                    WHERE coalesce(s.source_quarantined, false) = false
+                      AND {_rel_safe_filter("r")}
+                    OPTIONAL MATCH (unit:DoanVanBan {{unit_id: r.unit_id}})<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    WHERE {_DOC_SAFE_FILTER}
+                      AND {_unit_safe_filter("unit")}
                     WITH d, collect(DISTINCT coalesce(s.variety_key, s.crop_key, s.ten)) AS items,
-                         collect(DISTINCT s.ten)[..5] AS samples,
-                         collect(DISTINCT {{src_key: coalesce(s.variety_key, s.crop_key, s.key, ''), src_name: coalesce(s.ten, ''), src_labels: labels(s), rel_type: '{rel_t}', dst_key: coalesce(d.concept_key, d.key, ''), dst_name: coalesce(d.ten, ''), dst_labels: labels(d)}}) AS srels
+                         collect(DISTINCT s.ten)[..15] AS samples,
+                         collect(DISTINCT {{src_key: coalesce(s.variety_key, s.crop_key, s.key, ''), src_name: coalesce(s.ten, ''), src_labels: labels(s), rel_type: '{rel_t}', dst_key: coalesce(d.concept_key, d.key, ''), dst_name: coalesce(d.ten, ''), dst_labels: labels(d)}}) AS srels,
+                         collect(DISTINCT CASE
+                             WHEN unit IS NOT NULL AND doc IS NOT NULL
+                                  AND trim(coalesce(unit.unit_id, '')) <> ''
+                                  AND trim(coalesce(r.quote, '')) <> ''
+                                  AND trim(coalesce(doc.title, '')) <> ''
+                             THEN {{unit_id: unit.unit_id, quote: r.quote, page_title: doc.title}}
+                             ELSE null
+                         END) AS evidence
                     RETURN d.concept_key AS entity_key, coalesce([l IN labels(d) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(d)[0]) AS label, d.ten AS ten,
-                           size(items) AS cnt, samples, srels AS sample_rels
+                           size(items) AS cnt, samples, srels AS sample_rels,
+                           [ev IN evidence WHERE ev IS NOT NULL] AS evidence
                     ORDER BY cnt DESC, ten ASC
                     LIMIT $lim
                     """,
@@ -2313,7 +2446,18 @@ def execute_global_analytics_neo4j(
                         "count": int(r.get("cnt") or 0),
                         "unit_label": "giống/cây",
                         "samples": list(r.get("samples") or []),
-                        "evidence": [],
+                        "evidence": [
+                            {
+                                "unit_id": str(ev.get("unit_id") or "").strip(),
+                                "quote": str(ev.get("quote") or "").strip(),
+                                "page_title": str(ev.get("page_title") or "").strip(),
+                            }
+                            for ev in (r.get("evidence") or [])
+                            if isinstance(ev, dict)
+                            and str(ev.get("unit_id") or "").strip()
+                            and str(ev.get("quote") or "").strip()
+                            and str(ev.get("page_title") or "").strip()
+                        ],
                         "sample_rels": [
                             sr for sr in (r.get("sample_rels") or [])
                             if isinstance(sr, dict) and str(sr.get("src_key") or "").strip() and str(sr.get("dst_key") or "").strip()
@@ -2327,6 +2471,11 @@ def execute_global_analytics_neo4j(
                     metric_label="Số giống / cây ghi nhận",
                     rows=out_rows,
                     limit=limit,
+                    extra_note=(
+                        "Lưu ý phạm vi: thống kê chỉ tính các giống có ghi nhận tường minh đơn vị/tác giả chọn tạo trong WikiCrop; nhiều giống khác trong kho chưa có thông tin tác giả nên danh sách có thể chưa đầy đủ tuyệt đối."
+                        if is_author
+                        else ""
+                    ),
                 )
 
             if intent.kind == "crop_groups_overview":
@@ -2343,7 +2492,8 @@ def execute_global_analytics_neo4j(
                     RETURN g.key AS entity_key,
                            g.ten AS ten,
                            size(crops) AS crop_count,
-                           size([x IN vars_uniq WHERE x IS NOT NULL]) AS variety_count
+                           size([x IN vars_uniq WHERE x IS NOT NULL]) AS variety_count,
+                           [x IN crops WHERE x IS NOT NULL | x.ten][..6] AS sample_crops
                     ORDER BY variety_count DESC, crop_count DESC, g.ten ASC
                     LIMIT 100
                     """
@@ -2364,6 +2514,7 @@ def execute_global_analytics_neo4j(
                         "ten": gn,
                         "crop_count": int(gr.get("crop_count") or 0),
                         "variety_count": int(gr.get("variety_count") or 0),
+                        "sample_crops": [str(s).strip() for s in (gr.get("sample_crops") or []) if str(s or "").strip()][:6],
                     })
                 total_cn = sum(x["crop_count"] for x in uniq_gn)
                 total_vn = sum(x["variety_count"] for x in uniq_gn)
@@ -2374,12 +2525,30 @@ def execute_global_analytics_neo4j(
                         f"{', '.join(x['ten'] for x in uniq_gn)}."
                     )
                 ]
+                detail_bits_gn = [
+                    f"{x['ten']} ({x['crop_count']} cây trồng, {x['variety_count']} giống"
+                    + (f" — gồm: {', '.join(x['sample_crops'])}" if x.get("sample_crops") else "")
+                    + ")"
+                    for x in uniq_gn
+                ]
+                for start_i in range(0, len(detail_bits_gn), 5):
+                    chunk_gn = detail_bits_gn[start_i : start_i + 5]
+                    paras_gn.append(
+                        f"Chi tiết từng nhóm ({start_i + 1}–{start_i + len(chunk_gn)}/{len(detail_bits_gn)}): "
+                        + "; ".join(chunk_gn)
+                        + "."
+                    )
                 ent_out_gn = [
                     {"entity_key": x["entity_key"], "label": "NhomCay", "ten": x["ten"]}
                     for x in uniq_gn
                 ]
                 specs_gn = [
-                    {"subject": x["ten"], "label": "Quy mô nhóm", "value": f"{x['crop_count']} cây trồng, {x['variety_count']} giống"}
+                    {
+                        "subject": x["ten"],
+                        "label": "Quy mô nhóm",
+                        "value": f"{x['crop_count']} cây trồng, {x['variety_count']} giống"
+                        + (f" — Gồm: {', '.join(x['sample_crops'])}" if x.get("sample_crops") else ""),
+                    }
                     for x in uniq_gn
                 ]
                 # F-06: Compound question asking BOTH crop groups AND species with most varieties
@@ -2496,8 +2665,11 @@ def execute_global_analytics_neo4j(
                         OR q.gia_tri_max IS NOT NULL
                       )
                     OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    WHERE {_DOC_SAFE_FILTER}
+                      AND {_unit_safe_filter("u")}
+                      AND {_rel_safe_filter("ev")}
                     WITH s, q, t,
-                         collect(DISTINCT CASE WHEN u IS NOT NULL THEN {{unit_id: u.unit_id, page_title: coalesce(doc.title, ''), quote: coalesce(ev.quote, '')}} ELSE null END)[..1] AS evidence
+                         [x IN collect(DISTINCT CASE WHEN u IS NOT NULL AND doc IS NOT NULL AND trim(coalesce(u.unit_id, '')) <> '' THEN {{unit_id: u.unit_id, page_title: coalesce(doc.title, ''), quote: coalesce(ev.quote, '')}} ELSE null END) WHERE x IS NOT NULL][..1] AS evidence
                     ORDER BY {order_expr}
                     RETURN coalesce(s.variety_key, s.crop_key, '') AS entity_key,
                            coalesce([l IN labels(s) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(s)[0]) AS label,
@@ -2557,7 +2729,10 @@ def execute_global_analytics_neo4j(
                         "count": round(num_v, 2),
                         "unit_label": f"({disp})" if disp else str(r.get("canonical_unit") or ""),
                         "samples": [str(r.get("trait_name") or "")],
-                        "evidence": [ev for ev in (r.get("evidence") or []) if isinstance(ev, dict)],
+                        "evidence": [
+                            ev for ev in (r.get("evidence") or [])
+                            if isinstance(ev, dict) and str(ev.get("unit_id") or "").strip()
+                        ],
                     })
                     if len(rows_q) >= limit:
                         break

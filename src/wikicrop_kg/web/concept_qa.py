@@ -912,6 +912,7 @@ def _run_banned_bvtv_catalog(
     circ = str(reg.get("default_circular") or "75/2025/TT-BNNMT")
     eff = str(reg.get("default_effective_date") or "2026-02-10")
 
+    prohibited_names: list[str] = []
     withdrawn_names: list[str] = []
     phase_out_names: list[str] = []
     key_specs: list[dict[str, str]] = []
@@ -936,12 +937,15 @@ def _run_banned_bvtv_catalog(
                 if bs and bs not in brands:
                     brands.append(bs)
         disp = f"{active} ({', '.join(brands[:2])})" if brands else active
-        if tier == "phase_out_scheduled" or deadline:
+        if tier in {"phase_out_scheduled", "transitional_phase_out"} or deadline:
             phase_out_names.append(active)
             status_val = f"Lộ trình loại bỏ (hạn sử dụng: {deadline or 'theo quy định'}) — {g_circ}"
+        elif tier == "prohibited_annex2":
+            prohibited_names.append(active)
+            status_val = f"Cấm sử dụng tuyệt đối — {g_circ}" + (f" ({annex})" if annex else " (Phụ lục II)")
         else:
             withdrawn_names.append(active)
-            status_val = f"Cấm / đã loại bỏ khỏi danh mục được phép tại Việt Nam — {g_circ}" + (f" ({annex})" if annex else "")
+            status_val = f"Đã loại bỏ / rút khỏi danh mục được phép tại Việt Nam — {g_circ}" + (f" ({annex})" if annex else "")
         key_specs.append({"subject": disp, "label": "Tình trạng pháp lý", "value": status_val})
 
     kg_facts: list[dict[str, Any]] = []
@@ -970,9 +974,13 @@ def _run_banned_bvtv_catalog(
     summary_paras = [
         f"Theo danh mục pháp lý thuốc BVTV cập nhật trong WikiCrop (căn cứ {circ}, hiệu lực {eff}), hiện ghi nhận {len(seen_active)} hoạt chất bị cấm, đã loại bỏ hoặc đang trong lộ trình loại bỏ khỏi lưu hành tại Việt Nam.",
     ]
+    if prohibited_names:
+        summary_paras.append(
+            f"Các hoạt chất cấm sử dụng tuyệt đối — Phụ lục II ({len(prohibited_names)} hoạt chất): {', '.join(prohibited_names)}."
+        )
     if withdrawn_names:
         summary_paras.append(
-            f"Các hoạt chất bị cấm / rút khỏi danh mục được phép ({len(withdrawn_names)} hoạt chất) gồm: {', '.join(withdrawn_names)}."
+            f"Các hoạt chất đã loại bỏ / rút khỏi danh mục được phép ({len(withdrawn_names)} hoạt chất): {', '.join(withdrawn_names)}."
         )
     if phase_out_names:
         summary_paras.append(
@@ -982,6 +990,9 @@ def _run_banned_bvtv_catalog(
         summary_paras.append(
             f"Trên đồ thị tri thức WikiCrop hiện có {len(kg_facts)} hướng dẫn tài liệu gốc liên quan đến các hoạt chất trên đã được gắn cảnh báo pháp lý (không khuyến nghị sử dụng)."
         )
+    summary_paras.append(
+        "Lưu ý phạm vi: danh sách trên phản ánh các hoạt chất đã được số hóa trong WikiCrop và có thể chưa bao quát toàn bộ văn bản pháp quy; vui lòng đối chiếu phụ lục chính thức của Thông tư 75/2025/TT-BNNMT khi tra cứu pháp lý."
+    )
 
     formatted_facts = [
         {

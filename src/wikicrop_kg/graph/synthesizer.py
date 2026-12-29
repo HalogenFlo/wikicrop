@@ -28,8 +28,6 @@ from wikicrop_kg.graph.graphrag_query import (
 from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
 from wikicrop_kg.verify.pesticide_safety_gate import format_banned_bvtv_warning
 
-MAX_OFFLINE_ANSWER_CHARS = 1800
-
 _SYNTH_LEX = load_vi_normalization_lexicon()
 _SYNTH_AUX_PROTOS: dict[str, tuple[str, ...]] = {
     str(k): tuple(str(p) for p in (v.get("prototypes_vi") or ()) if str(p).strip())
@@ -52,22 +50,38 @@ def _trim_at_word_boundary(text: str, max_chars: int) -> str:
     if max_chars <= 0:
         return ""
     window = s[: max_chars + 1]
+    out = ""
     for sep in (". ", "; ", " | "):
         pos = window.rfind(sep)
         if pos >= max(20, int(max_chars * 0.5)):
-            return window[: pos + (1 if sep == ". " else 0)].strip()
-    ws = window.rfind(" ")
-    if ws > 0:
-        return window[:ws].strip(" ,;|")
-    return s[:max_chars].strip()
+            out = window[: pos + (1 if sep == ". " else 0)].strip()
+            break
+    if not out:
+        ws = window.rfind(" ")
+        out = window[:ws].strip(" ,;|") if ws > 0 else s[:max_chars].strip()
+    # Balance dangling unmatched '(' introduced by truncation (e.g. "(Lần 1: ...;").
+    if out.count("(") > out.count(")"):
+        stack: list[int] = []
+        for idx, ch in enumerate(out):
+            if ch == "(":
+                stack.append(idx)
+            elif ch == ")" and stack:
+                stack.pop()
+        if stack:
+            trimmed_p = out[: stack[0]].rstrip(" -—;,:.")
+            if trimmed_p:
+                out = trimmed_p
+    return out
 
 
-def _split_complete_sentences(text: str, *, max_sent_chars: int = 380) -> list[str]:
+def _split_complete_sentences(text: str, *, max_sent_chars: int | None = None) -> list[str]:
     """Tách đoạn văn / bảng thành các câu hoàn chỉnh (không làm gãy số thập phân như 7.5 hay EC 2.5)."""
     raw = (text or "").strip()
     if not raw:
         return []
     parts = [re.sub(r"\s+", " ", p).strip() for p in _SENT_SPLIT_RE.split(raw) if len(p.strip()) >= 8]
+    if max_sent_chars is None or max_sent_chars <= 0:
+        return parts
     out: list[str] = []
     for p in parts:
         if len(p) <= max_sent_chars:
@@ -349,12 +363,15 @@ def _score_evidence_text(
 
 
 class OfflineEvidenceSynthesizer(ExtractorPort):
-    """Bộ tổng hợp tất định offline từ evidence_context với phân bổ slot công bằng (<= 1800 ký tự)."""
+    """Bộ tổng hợp tất định offline từ evidence_context (mặc định không đặt trần ký tự)."""
 
     model_name = "offline-deterministic-bench"
 
-    def __init__(self, embed_fn: Any = None) -> None:
+    def __init__(self, embed_fn: Any = None, *, max_answer_chars: int | None = None) -> None:
         self._embed_fn = embed_fn
+        self.max_answer_chars: int | None = (
+            int(max_answer_chars) if (max_answer_chars is not None and int(max_answer_chars) > 0) else None
+        )
 
     def synthesize(self, query: str, facts: list[dict[str, Any]]) -> str:
         """Tạo nhanh câu trả lời tổng hợp từ danh sách facts cho một truy vấn."""
@@ -1074,7 +1091,9 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 return True
             return "BAO_GOM" in s_chk and bool(re.search(r"\b[A-Z][a-z]+(?:aceae|ales)?\b", s_chk))
 
-        def _try_append(txt: str, cit: dict[str, str] | None, *, cap_limit: int = MAX_OFFLINE_ANSWER_CHARS) -> bool:
+        eff_cap: int | None = self.max_answer_chars
+
+        def _try_append(txt: str, cit: dict[str, str] | None, *, cap_limit: int | None = eff_cap) -> bool:
             nonlocal used_chars, tax_lines_emitted
             tn = norm_vi_key(txt)
             if not tn or tn in seen_snippet_norms:
@@ -1090,7 +1109,7 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                     if bin_k in seen_infobox_binomials:
                         return False
             add_cost = len(txt) + (sep_len if selected_snippets else 0)
-            if used_chars + add_cost > cap_limit:
+            if cap_limit is not None and used_chars + add_cost > cap_limit:
                 return False
             seen_snippet_norms.add(tn)
             if is_tax_line:
@@ -1106,13 +1125,35 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 selected_cits.append(cit)
             return True
 
-        def _fill_entity_buckets(total_cap: int) -> None:
-            if not active_buckets or total_cap <= used_chars:
+        anchor_toks_synth: set[str] = set()
+        for _as in matched_anchor_surfaces:
+            anchor_toks_synth.update(_content_tokens(_as))
+        q_aspect_toks = q_toks - anchor_toks_synth
+
+        def _is_uncapped_relevant(txt: str) -> bool:
+            if is_global_intent or not q_aspect_toks:
+                return True
+            t_toks = set(_content_tokens(txt))
+            if q_aspect_toks & t_toks:
+                return True
+            t_low = norm_vi_key(txt)
+            if has_tax_intent and ("thuoc_phan_loai" in t_low or "bao_gom" in t_low or _is_tax_boilerplate(txt)):
+                return True
+            if has_origin_intent and any(k in t_low for k in ("co_xuat_xu_tu", "co_nguon_goc_tu", "duoc_chon_tao_boi", "xuat xu", "tac gia", "chon tao")):
+                return True
+            return bool(
+                has_pest_intent
+                and any(k in t_low for k in ("bi_hai_boi", "khang", "chong_chiu", "nhiem", "phong tru", "trieu chung"))
+            )
+
+        def _fill_entity_buckets(total_cap: int | None) -> None:
+            if not active_buckets or (total_cap is not None and total_cap <= used_chars):
                 return
-            fill_tiers: list[tuple[list[str], int]]
+            fill_tiers: list[tuple[list[str], int | None]]
             if secondary_parent_buckets and primary_focus_buckets:
+                primary_cap: int | None = min(total_cap, max(used_chars + 1, 1350)) if total_cap is not None else None
                 fill_tiers = [
-                    (primary_focus_buckets, min(total_cap, max(used_chars + 1, 1350))),
+                    (primary_focus_buckets, primary_cap),
                     (secondary_parent_buckets, total_cap),
                 ]
             else:
@@ -1167,14 +1208,40 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                             bucket_used[bk_p] += len(txt_p) + sep_len
                             picked_idxs_by_bk[bk_p].add(idx_p)
 
+            if total_cap is None:
+                primary_had_hit = False
+                for tier_idx, (tier_buckets, _tier_cap) in enumerate(fill_tiers):
+                    if not tier_buckets:
+                        continue
+                    if tier_idx > 0 and primary_had_hit and not (has_cult_intent or has_pest_intent):
+                        continue
+                    for bk in tier_buckets:
+                        items = sorted_buckets[bk]
+                        bk_picked = 0
+                        for idx_it, (_sc, txt, cit) in enumerate(items):
+                            if idx_it in picked_idxs_by_bk[bk] or norm_vi_key(txt) in seen_snippet_norms:
+                                continue
+                            if _is_uncapped_relevant(txt) and _try_append(txt, cit, cap_limit=None):
+                                bucket_used[bk] += len(txt) + sep_len
+                                picked_idxs_by_bk[bk].add(idx_it)
+                                bk_picked += 1
+                                if tier_idx == 0:
+                                    primary_had_hit = True
+                        if bk_picked == 0 and not picked_idxs_by_bk[bk] and items:
+                            _sc0, txt0, cit0 = items[0]
+                            if _try_append(txt0, cit0, cap_limit=None):
+                                bucket_used[bk] += len(txt0) + sep_len
+                                picked_idxs_by_bk[bk].add(0)
+                return
+
             for tier_buckets, tier_cap in fill_tiers:
-                if not tier_buckets or used_chars >= tier_cap:
+                if not tier_buckets or (tier_cap is not None and used_chars >= tier_cap):
                     continue
-                rem_budget = tier_cap - used_chars
+                rem_budget = (tier_cap - used_chars) if tier_cap is not None else 0
                 n_b = len(tier_buckets)
                 per_bucket_target = max(140 if is_global_intent else 220, rem_budget // max(1, n_b))
                 for bk in tier_buckets:
-                    if used_chars >= tier_cap:
+                    if tier_cap is not None and used_chars >= tier_cap:
                         break
                     items = sorted_buckets[bk]
                     chosen_idx: int | None = None
@@ -1197,7 +1264,7 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                             bucket_used[bk] += len(txt) + sep_len
                             picked_idxs_by_bk[bk].add(chosen_idx)
 
-                while used_chars < tier_cap:
+                while tier_cap is not None and used_chars < tier_cap:
                     progressed = False
                     for bk in tier_buckets:
                         if bucket_used[bk] >= per_bucket_target:
@@ -1231,7 +1298,7 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                     continue
                 for bk in pool_buckets:
                     bucket_pos[bk] = 0
-                while used_chars < total_cap:
+                while total_cap is not None and used_chars < total_cap:
                     progressed = False
                     for bk in pool_buckets:
                         items = sorted_buckets[bk]
@@ -1257,14 +1324,14 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
             bk in ordered_entity_buckets for bk in active_buckets
         )
         if is_global_intent and comm_items_sorted and not has_named_entity_in_global:
-            comm_cap = min(MAX_OFFLINE_ANSWER_CHARS, 1150 if active_buckets else MAX_OFFLINE_ANSWER_CHARS)
+            comm_cap: int | None = (min(eff_cap, 1150 if active_buckets else eff_cap) if eff_cap is not None else None)
             for _sc, ex, cit_c in comm_items_sorted:
                 _try_append(ex, cit_c, cap_limit=comm_cap)
-            _fill_entity_buckets(MAX_OFFLINE_ANSWER_CHARS)
+            _fill_entity_buckets(eff_cap)
             for _sc, ex, cit_c in comm_items_sorted:
-                if used_chars >= MAX_OFFLINE_ANSWER_CHARS - 20:
+                if eff_cap is not None and used_chars >= eff_cap - 20:
                     break
-                _try_append(ex, cit_c, cap_limit=MAX_OFFLINE_ANSWER_CHARS)
+                _try_append(ex, cit_c, cap_limit=eff_cap)
         elif is_global_intent and comm_items_sorted and has_named_entity_in_global:
             comm_match_surfs = list(dict.fromkeys([*matched_anchor_surfaces, *focus_buckets]))
             quoted_targets_syn = [
@@ -1290,7 +1357,7 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
             is_multi_entity_global = len(ordered_entity_buckets) >= 2 or len(variety_anchor_norms) >= 2
             if not is_multi_entity_global:
                 for _sc, ex, cit_c in matching_comms[:1]:
-                    _try_append(ex, cit_c, cap_limit=340)
+                    _try_append(ex, cit_c, cap_limit=340 if eff_cap is not None else None)
             # Bảo vệ tối đa 2 cạnh phân loại THUOC_PHAN_LOAI (loài / họ) của cây đích trong câu tổng hợp đa trang
             ent_rank_by_key = {
                 str(e.get("entity_key") or ""): str(e.get("rank") or "").lower()
@@ -1311,18 +1378,18 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                     )
                 ):
                     r_tax_txt = f"{r_tax.get('src_name', '')} THUOC_PHAN_LOAI {r_tax.get('dst_name', '')}".strip()
-                    if _try_append(r_tax_txt, None, cap_limit=MAX_OFFLINE_ANSWER_CHARS):
+                    if _try_append(r_tax_txt, None, cap_limit=eff_cap):
                         tax_added += 1
                         if tax_added >= 3:
                             break
-            _fill_entity_buckets(MAX_OFFLINE_ANSWER_CHARS)
+            _fill_entity_buckets(eff_cap)
             tail_comms = [*matching_comms[:1], *other_comms] if is_multi_entity_global else other_comms
             for _sc, ex, cit_c in tail_comms:
-                if used_chars >= MAX_OFFLINE_ANSWER_CHARS - 140:
+                if eff_cap is not None and used_chars >= eff_cap - 140:
                     break
-                _try_append(ex, cit_c, cap_limit=MAX_OFFLINE_ANSWER_CHARS)
+                _try_append(ex, cit_c, cap_limit=eff_cap)
         else:
-            _fill_entity_buckets(MAX_OFFLINE_ANSWER_CHARS)
+            _fill_entity_buckets(eff_cap)
 
         if not selected_snippets and not has_explicit_target:
             fallback_candidates = [
@@ -1330,11 +1397,12 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
                 *(ex for _sc, ex, _c in comm_items_sorted[:1]),
             ]
             if fallback_candidates:
-                selected_snippets.append(_trim_at_word_boundary(fallback_candidates[0], MAX_OFFLINE_ANSWER_CHARS))
+                fc0 = fallback_candidates[0]
+                selected_snippets.append(_trim_at_word_boundary(fc0, eff_cap) if eff_cap is not None else fc0)
 
         ans_text = " | ".join(s for s in selected_snippets if s).strip()
-        if len(ans_text) > MAX_OFFLINE_ANSWER_CHARS:
-            ans_text = _trim_at_word_boundary(ans_text, MAX_OFFLINE_ANSWER_CHARS)
+        if eff_cap is not None and len(ans_text) > eff_cap:
+            ans_text = _trim_at_word_boundary(ans_text, eff_cap)
 
         # Only pad citations from units/facts matching focus scope; never pad unrelated citations when target has no evidence
         if selected_snippets and len(selected_cits) < 6:

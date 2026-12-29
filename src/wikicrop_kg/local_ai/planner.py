@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 import threading
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from wikicrop_kg.config import settings
+from wikicrop_kg.core.contracts_v711 import JSON_SCHEMAS_V711, SYSTEM_PROMPTS_V711
 from wikicrop_kg.core.json_utils import norm_vi_key, strip_json_fences
 from wikicrop_kg.graph.graphrag_query import classify_query_mode
 from wikicrop_kg.local_ai.gguf_runner import LocalSLMBackend, strip_thinking_tags
@@ -47,6 +49,38 @@ _DEFAULT_SINGLE_CROP_CACHE: dict[str, str] | None = None
 def _strip_vi_accents_plain(text: str) -> str:
     s = (text or "").replace("đ", "d").replace("Đ", "D")
     return "".join(ch for ch in unicodedata.normalize("NFD", s) if unicodedata.category(ch) != "Mn")
+
+
+def _get_accented_typo_fixes() -> dict[str, str]:
+    raw = load_vi_normalization_lexicon().get("accented_typo_fixes")
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k).strip(): str(v).strip() for k, v in raw.items() if str(k).strip() and str(v).strip()}
+
+
+def _apply_accented_typo_fixes(text: str) -> str:
+    out = unicodedata.normalize("NFC", text or "")
+    fixes = _get_accented_typo_fixes()
+    if not out or not fixes:
+        return out
+    for src in sorted(fixes, key=len, reverse=True):
+        dst = fixes[src]
+        pat = re.compile(rf"(?<!\w){re.escape(src)}(?!\w)", re.IGNORECASE)
+        out = pat.sub(
+            lambda m, d=dst: (d[:1].upper() + d[1:]) if m.group(0)[:1].isupper() else d,
+            out,
+        )
+    return out
+
+
+def _strip_redundant_lua_prefix(out: str, match_start: int, canon: str) -> str:
+    if canon.lower().startswith("lúa ") and re.search(r"(?<!\w)lúa\s+$", out[:match_start], re.IGNORECASE):
+        return canon[4:]
+    return canon
+
+
+def _dedup_adjacent_lua(text: str) -> str:
+    return re.sub(r"(?<!\w)(lúa)\s+lúa(?=\s+\S)", r"\1", text, flags=re.IGNORECASE)
 
 
 _GENERIC_BREEDING_GUARD_SKIP: frozenset[str] = frozenset(
@@ -455,12 +489,47 @@ def restore_kg_entities_from_raw(
                 if [sp[2] for sp in spans[j : j + w_len]] == c_words:
                     start_c = spans[j][0]
                     end_c = spans[j + w_len - 1][1]
-                    out = out[:start_c] + canon + out[end_c:]
+                    rep_canon = _strip_redundant_lua_prefix(out, start_c, canon)
+                    if (
+                        rep_canon == canon
+                        and j > 0
+                        and canon.lower().startswith("lúa ")
+                        and out[spans[j][0] : spans[j][1]].islower()
+                    ):
+                        rep_canon = "lúa " + canon[4:]
+                    out = out[:start_c] + rep_canon + out[end_c:]
                     span_replaced = True
                     break
             if not span_replaced:
                 c_pat = r"\s+".join(re.escape(t) for t in canon.split())
-                out = re.sub(c_pat, canon, out, flags=re.IGNORECASE)
+                out = re.sub(
+                    c_pat,
+                    lambda m, c=canon: _strip_redundant_lua_prefix(m.string, m.start(), c),
+                    out,
+                    flags=re.IGNORECASE,
+                )
+        elif canon.lower().startswith("lúa ") and len(c_ascii.split()) >= 3:
+            c_tail = c_ascii.split()[1:]
+            spans = [
+                (m.start(), m.end(), _strip_vi_accents_plain(m.group(0)).lower())
+                for m in re.finditer(r"[A-Za-zÀ-ỹĐđ0-9.-]+", out)
+            ]
+            t_len = len(c_tail)
+            tail_replaced = False
+            for j in range(len(spans) - t_len + 1):
+                if [sp[2] for sp in spans[j : j + t_len]] == c_tail:
+                    start_c = spans[j][0]
+                    end_c = spans[j + t_len - 1][1]
+                    rep_canon = _strip_redundant_lua_prefix(out, start_c, canon)
+                    out = out[:start_c] + rep_canon + out[end_c:]
+                    tail_replaced = True
+                    break
+            if not tail_replaced:
+                out_new, did = _replace_quoted_span_inplace(out, canon, preferred_idx=None)
+                if did:
+                    out = out_new
+                else:
+                    out = f"{out} ({canon})".strip()
         else:
             out_new, did = _replace_quoted_span_inplace(out, canon, preferred_idx=None)
             if did:
@@ -495,7 +564,8 @@ def restore_kg_entities_from_raw(
                                 best_span = (spans[j][0], spans[j + w_len - 1][1])
                                 break
                     if best_span is not None:
-                        out = out[: best_span[0]] + canon + out[best_span[1] :]
+                        rep_canon = _strip_redundant_lua_prefix(out, best_span[0], canon)
+                        out = out[: best_span[0]] + rep_canon + out[best_span[1] :]
                         replaced_fuzzy = True
                 # Nếu mã giống có chữ số (vd "ST25" trong "Lúa ST25") đã nằm trong câu,
                 # mở rộng tại chỗ thành tên chuẩn KG (tránh biến "lá xanh" -> "lá Bưởi da xanh").
@@ -511,7 +581,11 @@ def restore_kg_entities_from_raw(
                                 re.IGNORECASE,
                             )
                             if not pat_already_full.search(out):
-                                out = pat_short.sub(canon, out, count=1)
+                                out = pat_short.sub(
+                                    lambda m, c=canon: _strip_redundant_lua_prefix(m.string, m.start(), c),
+                                    out,
+                                    count=1,
+                                )
                             replaced_short = True
                 if not replaced_fuzzy and not replaced_short:
                     out = f"{out} ({canon})".strip()
@@ -565,8 +639,9 @@ class PlannedRoute:
 def deterministic_plan_query(query: str, *, embed_fn: Any = None) -> PlannedRoute:
     """Luồng định tuyến tất định dự phòng (chỉ dùng khi không có AI local hoặc AI lỗi/quá tải)."""
     q = (query or "").strip()
-    mode = classify_query_mode(q, embed_fn=embed_fn)
-    qn = norm_vi_key(q)
+    q_norm = _apply_accented_typo_fixes(_dedup_adjacent_lua(q)) if q else ""
+    mode = classify_query_mode(q_norm or q, embed_fn=embed_fn)
+    qn = norm_vi_key(q_norm or q)
     is_broad = mode == "global" or len(q.split()) >= 18 or any(c in qn for c in _BROAD_CUES)
     if is_broad:
         tier: Literal["narrow", "balanced", "broad"] = "broad"
@@ -575,7 +650,7 @@ def deterministic_plan_query(query: str, *, embed_fn: Any = None) -> PlannedRout
     top_k, max_excerpts = SCOPE_TIER_BUDGET[tier]
     return PlannedRoute(
         original_query=q,
-        normalized_query=q,
+        normalized_query=q_norm,
         mode=mode,
         scope_tier=tier,
         top_k=top_k,
@@ -585,7 +660,9 @@ def deterministic_plan_query(query: str, *, embed_fn: Any = None) -> PlannedRout
     )
 
 
-def preserve_query_anchors(original_query: str, normalized_query: str) -> str:
+def preserve_query_anchors(
+    original_query: str, normalized_query: str, *, trusted_query: str | None = None
+) -> str:
     """Anchor-Union (F-49): giữ lại 100% mã giống, con số, tên riêng viết hoa và cụm ngoặc kép từ câu gốc nếu SLM làm rơi/hạ chữ."""
     orig = (original_query or "").strip()
     norm_q = (normalized_query or "").strip()
@@ -594,7 +671,8 @@ def preserve_query_anchors(original_query: str, normalized_query: str) -> str:
 
     # Khôi phục chữ hoa đầu cho tên riêng/tên giống và giữ nguyên chữ hoa cho mã giống (PN1, KT7, ĐX14, VN35...)
     orig_words = re.findall(r"[A-Za-zÀ-ỹĐđ0-9.-]+", orig)
-    for w in orig_words[1:]:
+    allow_original_casing = not trusted_query or norm_vi_key(trusted_query) == norm_vi_key(orig)
+    for w in orig_words[1:] if allow_original_casing else ():
         if len(w) >= 2 and w[0].isupper() and w.lower() != w:
             norm_q = re.sub(rf"(?<!\w){re.escape(w.lower())}(?!\w)", w, norm_q)
     for code_m in re.finditer(r"(?<![A-Za-zÀ-ỹĐđ0-9])([A-ZĐ]{1,5}[-.]?\d+[A-Za-z0-9.-]*)(?![A-Za-zÀ-ỹĐđ0-9])", orig):
@@ -902,13 +980,22 @@ class LocalQueryPlanner:
 
         orig = (query or "").strip()
         pre_norm = normalize_vietnamese_input(orig, self._entity_accent_map) if orig else ""
+        if pre_norm:
+            pre_norm = _apply_accented_typo_fixes(_dedup_adjacent_lua(pre_norm))
         fallback = deterministic_plan_query(pre_norm or orig, embed_fn=self._embed_fn)
-        if not orig or self.backend is None or not self.backend.is_available():
-            reason = (
-                "no_backend"
-                if self.backend is None
-                else str((self.backend.status() or {}).get("fallback_reason") or "unavailable")
-            )
+        backend_status: dict[str, Any] = {}
+        backend_ready = False
+        reason = "no_backend" if self.backend is None else "unavailable"
+        if orig and self.backend is not None:
+            try:
+                if hasattr(self.backend, "status"):
+                    raw_status = self.backend.status()
+                    backend_status = raw_status if isinstance(raw_status, dict) else {}
+                backend_ready = bool(self.backend.is_available())
+                reason = str(backend_status.get("fallback_reason") or reason)
+            except Exception as exc:  # noqa: BLE001 - backend implementations may raise arbitrary runtime errors
+                reason = f"backend_status_error:{type(exc).__name__}"
+        if not orig or self.backend is None or not backend_ready:
             return PlannedRoute(
                 original_query=orig,
                 normalized_query=pre_norm or fallback.normalized_query,
@@ -937,13 +1024,55 @@ class LocalQueryPlanner:
                     latency_ms=0.0,
                 )
 
-        raw, status, latency_ms = self.backend.generate(
-            SYSTEM_NORMALIZE_AND_ROUTE,
-            pre_norm or orig,
-            max_tokens=128,
-            temperature=0.0,
-            json_mode=True,
+        version_values = (
+            backend_status.get("contract_version"),
+            backend_status.get("schema_version"),
+            backend_status.get("prompt_version"),
         )
+        model_name = str(
+            backend_status.get("model_name")
+            or getattr(self.backend, "model_name", "")
+            or ""
+        ).lower()
+        explicit_v711 = (
+            backend_status.get("is_v711_model") is True
+            or any(
+                str(value or "").strip().lower().startswith(("7.11", "v7.11", "v711"))
+                for value in version_values
+            )
+            or "v711" in model_name
+        )
+        legacy = not explicit_v711
+        query_for_model = pre_norm or orig
+        gen_kwargs: dict[str, Any] = {
+            "max_tokens": max(128, int(len(query_for_model) * 1.2) + 128),
+            "temperature": 0.0,
+            "json_mode": True,
+        }
+        if legacy:
+            system_prompt = SYSTEM_NORMALIZE_AND_ROUTE
+            user_prompt = query_for_model
+        else:
+            system_prompt = SYSTEM_PROMPTS_V711["normalize_and_route"]
+            user_prompt = json.dumps({"query": query_for_model}, ensure_ascii=False)
+            try:
+                if "json_schema" in inspect.signature(self.backend.generate).parameters:
+                    gen_kwargs["json_schema"] = JSON_SCHEMAS_V711["normalize_and_route"]
+            except (TypeError, ValueError):
+                pass
+        try:
+            raw, status, latency_ms = self.backend.generate(system_prompt, user_prompt, **gen_kwargs)
+        except Exception as exc:  # noqa: BLE001 - backend implementations may raise arbitrary runtime errors
+            return PlannedRoute(
+                original_query=orig,
+                normalized_query=pre_norm or fallback.normalized_query,
+                mode=fallback.mode,
+                scope_tier=fallback.scope_tier,
+                top_k=fallback.top_k,
+                max_excerpts=fallback.max_excerpts,
+                used_slm=False,
+                fallback_reason=f"backend_generate_error:{type(exc).__name__}",
+            )
         if not raw or status != "ok":
             return PlannedRoute(
                 original_query=orig,
@@ -972,9 +1101,10 @@ class LocalQueryPlanner:
             )
 
         norm_q_raw, mode_str, tier_str, ai_top_k = parsed
-        # Bảo vệ độ dài câu hỏi chuẩn hóa (chặn SLM tự bịa thêm câu trả lời/khía cạnh vào câu ngắn như "cây vú sữa")
-        max_allowed_len = max(28, int(len(orig) * 2.2) + 12)
-        if len(norm_q_raw) > min(180, max_allowed_len):
+        # Bảo vệ độ dài câu hỏi chuẩn hóa (tính theo max(len(orig), len(pre_norm)) để không bác bỏ mở rộng viết tắt hợp lệ)
+        base_ref_len = max(len(orig), len(pre_norm or ""))
+        max_allowed_len = max(48, int(base_ref_len * 1.85) + 28)
+        if len(norm_q_raw) > max_allowed_len:
             return PlannedRoute(
                 original_query=orig,
                 normalized_query=pre_norm or fallback.normalized_query,
@@ -1002,7 +1132,8 @@ class LocalQueryPlanner:
         sci_kept_q = _protect_scientific_and_accented_tokens(orig, accent_kept_q)
         taxon_kept_q = _protect_taxon_phrases(orig, sci_kept_q)
         restored_q = restore_kg_entities_from_raw(pre_norm or orig, taxon_kept_q, self._entity_accent_map)
-        safe_norm_q = preserve_query_anchors(orig, restored_q)
+        safe_norm_q = preserve_query_anchors(orig, restored_q, trusted_query=pre_norm)
+        safe_norm_q = _apply_accented_typo_fixes(_dedup_adjacent_lua(safe_norm_q))
         # Bảo vệ thương hiệu WikiCrop không bị SLM đổi nhầm sang Wikipedia
         if re.search(r"\bwikip?crop\b", orig, re.IGNORECASE) and not re.search(r"\bwikipedia\b", orig, re.IGNORECASE):
             safe_norm_q = re.sub(r"\bwikipedia\b", "WikiCrop", safe_norm_q, flags=re.IGNORECASE)
@@ -1040,12 +1171,28 @@ class LocalQueryPlanner:
         _orig_has_nhat = bool(re.search(r"(?<!\w)(?:nhất|nhat)(?!\w)", f"{orig} || {pre_norm or ''}", re.IGNORECASE))
         _norm_has_nhat = bool(re.search(r"(?<!\w)nhất(?!\w)", safe_norm_q, re.IGNORECASE))
         if _orig_has_nhat and not _norm_has_nhat:
-            if re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", orig.lower()):
-                safe_norm_q = orig
-            elif pre_norm and re.search(r"(?<!\w)nhất(?!\w)", pre_norm, re.IGNORECASE):
-                safe_norm_q = pre_norm
-            else:
-                safe_norm_q = re.sub(r"(\s*\?+\s*)$", "", safe_norm_q).rstrip() + " nhất" + ("?" if safe_norm_q.strip().endswith("?") else "")
+            m_nhat_ctx = re.search(
+                r"([^\s,.;:?!]+\s+(?:nhất|nhat))(?=\s|[?!.,;:]|$)",
+                f"{orig}",
+                re.IGNORECASE,
+            )
+            inserted_nhat = False
+            if m_nhat_ctx:
+                _prev_w = re.sub(r"\s+(?:nhất|nhat)$", "", m_nhat_ctx.group(1), flags=re.IGNORECASE).strip()
+                if _prev_w and re.search(rf"(?<!\w){re.escape(_prev_w)}(?!\w)", safe_norm_q, re.IGNORECASE):
+                    safe_norm_q = re.sub(
+                        rf"(?<!\w)({re.escape(_prev_w)})(?!\w)",
+                        r"\1 nhất",
+                        safe_norm_q,
+                        count=1,
+                        flags=re.IGNORECASE,
+                    )
+                    inserted_nhat = True
+            if not inserted_nhat:
+                if pre_norm and re.search(r"(?<!\w)nhất(?!\w)", pre_norm, re.IGNORECASE) and safe_norm_q == orig:
+                    safe_norm_q = pre_norm
+                else:
+                    safe_norm_q = re.sub(r"(\s*\?+\s*)$", "", safe_norm_q).rstrip() + " nhất" + ("?" if safe_norm_q.strip().endswith("?") else "")
         # Bảo toàn các cụm ý định tiếng Việt tổng quát nếu SLM làm rơi hoặc đổi nghĩa sai
         # (tên thực thể cây/giống/sâu bệnh/địa danh đã được restore_kg_entities_from_raw khôi phục động từ KG)
         for must_term in _MUST_PRESERVE_INTENT_TERMS:
@@ -1067,7 +1214,7 @@ class LocalQueryPlanner:
             top_k = max(4, min(30, ai_top_k))
             if eff_mode == "global" and top_k < 16:
                 top_k = 20
-            max_excerpts = max(12, min(60, top_k * 3))
+            max_excerpts = max(12, top_k * 3)
             eff_tier = "broad" if (eff_mode == "global" or top_k >= 16) else ("narrow" if top_k <= 6 else "balanced")
         else:
             top_k, max_excerpts = SCOPE_TIER_BUDGET[eff_tier]

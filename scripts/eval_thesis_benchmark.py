@@ -207,7 +207,6 @@ from wikicrop_kg.graph.synthesizer import (  # noqa: F401
     _PEST_PHRASE_RE,
     _SENT_SPLIT_RE,
     _SYNTH_SCAFFOLD_TOKS,
-    MAX_OFFLINE_ANSWER_CHARS,
     OfflineEvidenceSynthesizer,
     _compact_community_excerpt,
     _extract_query_pest_phrases,
@@ -216,6 +215,9 @@ from wikicrop_kg.graph.synthesizer import (  # noqa: F401
     _split_query_clauses_for_synth,
     _trim_at_word_boundary,
 )
+
+# Historical v5.3 equal-length benchmark budget (kept strictly inside eval script, not runtime).
+MAX_OFFLINE_ANSWER_CHARS = 1800
 
 
 def _run_vector_only(
@@ -306,7 +308,7 @@ def evaluate_qa_ablation(
     seed: int = 42,
 ) -> dict[str, Any]:
     """Chạy đánh giá Ablation QA trên 4 chế độ với Accuracy, Safe Refusal, Citation Valid-ID, Quote Match và 95% Bootstrap CI."""
-    eff_transport = transport or OfflineEvidenceSynthesizer()
+    eff_transport = transport or OfflineEvidenceSynthesizer(max_answer_chars=MAX_OFFLINE_ANSWER_CHARS)
     rag = WikiCropGraphRAG(local_index=index, transport=eff_transport)
     m = index.manifest
     embed_fn, _ = build_query_embedder(

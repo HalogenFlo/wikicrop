@@ -11,6 +11,7 @@
       "qudt_type": "http://qudt.org/schema/qudt/OrdinalScale",
       "standard": "IRRI SES",
       "name_vi": "Độ bền gel",
+      "description_vi": "Độ bền gel phản ánh độ mềm hay cứng của cơm sau khi nấu và để nguội (gel càng mềm, giá trị độ bền gel càng cao theo mm hoặc cấp IRRI càng thấp thì cơm càng mềm dẻo khi nguội; gel cứng thì cơm dễ khô cứng).",
       "range_label": "thang độ bền gel IRRI 1–5",
       "direction": "LOWER_IS_BETTER",
       "trait_examples": [
@@ -30,6 +31,7 @@
       "qudt_type": "http://qudt.org/schema/qudt/OrdinalScale",
       "standard": "IRRI SES",
       "name_vi": "Độ trở hồ / hóa hồ",
+      "description_vi": "Độ trở hồ phản ánh nhiệt độ hóa hồ của tinh bột gạo, liên quan trực tiếp đến thời gian nấu chín và độ mềm của cơm sau khi nấu.",
       "range_label": "thang độ trở hồ IRRI 1–9",
       "direction": "CATEGORICAL",
       "trait_examples": [
@@ -51,6 +53,7 @@
       "qudt_type": "http://qudt.org/schema/qudt/OrdinalScale",
       "standard": "IRRI SES",
       "name_vi": "Độ cứng cây",
+      "description_vi": "Độ cứng cây đánh giá khả năng đứng vững và chống đổ ngã của thân lúa trên đồng ruộng (cấp càng thấp thân càng cứng, ít đổ ngã).",
       "range_label": "thang độ cứng cây IRRI 1–9",
       "direction": "LOWER_IS_BETTER",
       "trait_examples": [
@@ -72,6 +75,7 @@
       "qudt_type": "http://qudt.org/schema/qudt/OrdinalScale",
       "standard": "IRRI SES",
       "name_vi": "Độ bạc bụng",
+      "description_vi": "Độ bạc bụng đo tỷ lệ diện tích phần trắng đục bên trong hạt gạo xay xát; cấp càng thấp hạt càng trong, ít gãy vụn và giá trị thương phẩm cao hơn.",
       "range_label": "thang độ bạc bụng IRRI 0–9",
       "direction": "LOWER_IS_BETTER",
       "trait_examples": [
@@ -91,6 +95,7 @@
       "qudt_type": "http://qudt.org/schema/qudt/OrdinalScale",
       "standard": "IRRI SES",
       "name_vi": "Kháng / phản ứng sâu bệnh",
+      "description_vi": "Thang phản ứng sâu bệnh IRRI 0–9 đánh giá mức độ chống chịu hoặc nhiễm bệnh của giống lúa (cấp càng thấp càng kháng, cấp càng cao càng nhiễm nặng).",
       "range_label": "thang kháng sâu bệnh IRRI 0–9",
       "direction": "LOWER_IS_BETTER",
       "trait_examples": [
@@ -145,6 +150,7 @@
       "qudt_type": "http://qudt.org/schema/qudt/OrdinalScale",
       "standard": "IRRI SES",
       "name_vi": "Mùi thơm / độ thơm",
+      "description_vi": "Thang mùi thơm phản ánh cường độ hương thơm đặc trưng của hạt gạo và cơm sau khi nấu (điểm càng cao mùi thơm càng rõ).",
       "range_label": "thang mùi thơm 0–5",
       "direction": "HIGHER_IS_BETTER",
       "trait_examples": [

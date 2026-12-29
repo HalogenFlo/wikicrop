@@ -1,0 +1,855 @@
+{
+  "version": "7.11",
+  "max_hops": 5,
+  "hub_degree_percentile": 0.99,
+  "default_hub_cap": 140,
+  "coattr_penalty": 2.5,
+  "degree_penalty_lambda": 1.2,
+  "weak_coattr_relations": [
+    "CO_XUAT_XU_TU",
+    "THICH_NGHI_TAI",
+    "DUOC_CHON_TAO_BOI",
+    "DUNG_DE",
+    "THICH_HOP_VOI"
+  ],
+  "relations": {
+    "BAO_GOM": {
+      "forward_vi": "{src} bao gồm {dst}",
+      "reverse_vi": "{dst} thuộc {src}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.85,
+      "safety_sensitive": false
+    },
+    "THUOC_PHAN_LOAI": {
+      "forward_vi": "{src} thuộc phân loại {dst}",
+      "reverse_vi": "{dst} bao gồm nhóm/loài {src}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 1.0,
+      "safety_sensitive": false
+    },
+    "CO_NGUON_GOC_TU": {
+      "forward_vi": "{src} có nguồn gốc từ {dst}",
+      "reverse_vi": "{dst} là nguồn gốc của {src}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.95,
+      "safety_sensitive": false
+    },
+    "LAI_TAO_TU": {
+      "forward_vi": "{src} được lai tạo từ {dst}",
+      "reverse_vi": "{dst} là giống bố/mẹ lai tạo ra {src}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.9,
+      "safety_sensitive": false
+    },
+    "CHON_LOC_TU": {
+      "forward_vi": "{src} được chọn lọc từ {dst}",
+      "reverse_vi": "{dst} là nguồn chọn lọc ra {src}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.9,
+      "safety_sensitive": false
+    },
+    "KE_NHIEM": {
+      "forward_vi": "{src} kế nhiệm {dst}",
+      "reverse_vi": "{dst} được kế nhiệm bởi {src}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.95,
+      "safety_sensitive": false
+    },
+    "DUOC_CHON_TAO_BOI": {
+      "forward_vi": "{src} được chọn tạo bởi {dst}",
+      "reverse_vi": "{dst} là đơn vị/tác giả chọn tạo {src}",
+      "transit": false,
+      "inherit_traits": false,
+      "weight": 1.2,
+      "safety_sensitive": false
+    },
+    "TRUC_THUOC": {
+      "forward_vi": "{src} trực thuộc {dst}",
+      "reverse_vi": "{dst} quản lý/gồm {src}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 1.0,
+      "safety_sensitive": false
+    },
+    "LUAN_CANH_VOI": {
+      "forward_vi": "{src} luân canh với {dst}",
+      "reverse_vi": "{dst} luân canh với {src}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.8,
+      "safety_sensitive": false
+    },
+    "XEN_CANH_VOI": {
+      "forward_vi": "{src} xen canh với {dst}",
+      "reverse_vi": "{dst} xen canh với {src}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.8,
+      "safety_sensitive": false
+    },
+    "LAM_GOC_GHEP_CHO": {
+      "forward_vi": "{src} làm gốc ghép cho {dst}",
+      "reverse_vi": "{src} được ghép trên gốc ghép {dst}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.75,
+      "safety_sensitive": false
+    },
+    "HO_TRO_CHAN_GIO": {
+      "forward_vi": "{src} hỗ trợ chắn gió cho {dst}",
+      "reverse_vi": "{dst} được chắn gió nhờ {src}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.95,
+      "safety_sensitive": false
+    },
+    "BI_HAI_BOI": {
+      "forward_vi": "{src} bị hại bởi {dst}",
+      "reverse_vi": "{dst} gây hại trên {src}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.8,
+      "safety_sensitive": false
+    },
+    "KHANG": {
+      "forward_vi": "{src} kháng {dst}",
+      "reverse_vi": "{dst} bị kháng bởi {src}",
+      "transit": false,
+      "inherit_traits": false,
+      "weight": 0.9,
+      "safety_sensitive": false
+    },
+    "NHIEM": {
+      "forward_vi": "{src} nhiễm {dst}",
+      "reverse_vi": "{dst} xuất hiện nhiễm trên {src}",
+      "transit": false,
+      "inherit_traits": false,
+      "weight": 0.9,
+      "safety_sensitive": false
+    },
+    "CHONG_CHIU": {
+      "forward_vi": "{src} chống chịu {dst}",
+      "reverse_vi": "{dst} bị chống chịu bởi {src}",
+      "transit": false,
+      "inherit_traits": false,
+      "weight": 0.9,
+      "safety_sensitive": false
+    },
+    "TRUYEN_BOI": {
+      "forward_vi": "{src} truyền bệnh cho {dst}",
+      "reverse_vi": "{src} là môi giới truyền bệnh cho {dst}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.7,
+      "safety_sensitive": false
+    },
+    "CO_KY_CHU_PHU": {
+      "forward_vi": "{src} có ký chủ phụ là {dst}",
+      "reverse_vi": "{dst} là ký chủ phụ của {src}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.9,
+      "safety_sensitive": false
+    },
+    "CO_TRIEU_CHUNG": {
+      "forward_vi": "{src} có triệu chứng {dst}",
+      "reverse_vi": "{dst} là triệu chứng ghi nhận của {src}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.8,
+      "safety_sensitive": false
+    },
+    "GAY_HAI_TREN": {
+      "forward_vi": "{src} gây hại trên bộ phận {dst}",
+      "reverse_vi": "{dst} bị gây hại bởi {src}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.85,
+      "safety_sensitive": false
+    },
+    "DAC_TRI_CHO": {
+      "forward_vi": "{src} đặc trị cho {dst}",
+      "reverse_vi": "{src} có vật tư/hoạt chất đặc trị là {dst}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.75,
+      "safety_sensitive": true
+    },
+    "SU_DUNG_VAT_TU": {
+      "forward_vi": "{src} sử dụng vật tư {dst}",
+      "reverse_vi": "{dst} được dùng trên {src}",
+      "transit": false,
+      "inherit_traits": false,
+      "weight": 1.15,
+      "safety_sensitive": true
+    },
+    "CHUA_HOAT_CHAT": {
+      "forward_vi": "{src} chứa hoạt chất {dst}",
+      "reverse_vi": "{src} là hoạt chất trong {dst}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.7,
+      "safety_sensitive": true
+    },
+    "CUNG_CAP_DUONG_CHAT": {
+      "forward_vi": "{src} cung cấp dưỡng chất {dst}",
+      "reverse_vi": "{dst} được cung cấp bởi {src}",
+      "transit": true,
+      "inherit_traits": false,
+      "weight": 0.9,
+      "safety_sensitive": false
+    },
+    "THICH_HOP_VOI": {
+      "forward_vi": "{src} thích hợp với {dst}",
+      "reverse_vi": "{dst} phù hợp cho {src}",
+      "transit": false,
+      "inherit_traits": false,
+      "weight": 1.25,
+      "safety_sensitive": false
+    },
+    "CHIU_DUOC": {
+      "forward_vi": "{src} chịu được {dst}",
+      "reverse_vi": "{dst} có đối tượng chịu được là {src}",
+      "transit": false,
+      "inherit_traits": false,
+      "weight": 1.1,
+      "safety_sensitive": false
+    },
+    "NHAY_CAM_VOI": {
+      "forward_vi": "{src} nhạy cảm với {dst}",
+      "reverse_vi": "{dst} làm nhạy cảm đối với {src}",
+      "transit": false,
+      "inherit_traits": false,
+      "weight": 1.1,
+      "safety_sensitive": false
+    },
+    "THICH_NGHI_TAI": {
+      "forward_vi": "{src} thích nghi tại {dst}",
+      "reverse_vi": "{dst} có cây/giống thích nghi là {src}",
+      "transit": false,
+      "inherit_traits": false,
+      "weight": 1.4,
+      "safety_sensitive": false
+    },
+    "CO_XUAT_XU_TU": {
+      "forward_vi": "{src} có xuất xứ từ {dst}",
+      "reverse_vi": "{dst} là nơi xuất xứ của {src}",
+      "transit": false,
+      "inherit_traits": false,
+      "weight": 1.45,
+      "safety_sensitive": false
+    },
+    "DUNG_DE": {
+      "forward_vi": "{src} dùng để {dst}",
+      "reverse_vi": "{dst} dùng {src}",
+      "transit": false,
+      "inherit_traits": false,
+      "weight": 1.4,
+      "safety_sensitive": false
+    },
+    "CO_TAI_NGUYEN_GEN": {
+      "forward_vi": "{src} có tài nguyên gen {dst}",
+      "reverse_vi": "{dst} là tài nguyên gen của {src}",
+      "transit": false,
+      "inherit_traits": false,
+      "weight": 1.1,
+      "safety_sensitive": false
+    },
+    "DOI_CHUNG_VOI": {
+      "forward_vi": "{src} đối chứng với {dst}",
+      "reverse_vi": "{dst} đối chứng với {src}",
+      "transit": false,
+      "inherit_traits": false,
+      "weight": 1.0,
+      "safety_sensitive": false
+    },
+    "CO_GIAI_DOAN": {
+      "forward_vi": "{src} có giai đoạn {dst}",
+      "reverse_vi": "{dst} là giai đoạn của {src}",
+      "transit": false,
+      "inherit_traits": false,
+      "weight": 1.1,
+      "safety_sensitive": false
+    },
+    "CO_BO_PHAN": {
+      "forward_vi": "{src} có bộ phận {dst}",
+      "reverse_vi": "{dst} là bộ phận của {src}",
+      "transit": false,
+      "inherit_traits": false,
+      "weight": 1.1,
+      "safety_sensitive": false
+    },
+    "PHAT_SINH_TAI": {
+      "forward_vi": "{src} phát sinh tại {dst}",
+      "reverse_vi": "{dst} ghi nhận phát sinh {src}",
+      "transit": false,
+      "inherit_traits": false,
+      "weight": 1.35,
+      "safety_sensitive": false
+    }
+  },
+  "canonical_metapaths": [
+    {
+      "id": "MP_PLANT_PEST_VECTOR_TREAT_AI",
+      "name_vi": "Cây/Giống -> Bệnh -> Môi giới truyền -> Vật tư đặc trị -> Hoạt chất",
+      "intent_tags": [
+        "pesticide",
+        "vector",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "BI_HAI_BOI",
+          "dir": "out"
+        },
+        {
+          "rel": "TRUYEN_BOI",
+          "dir": "out"
+        },
+        {
+          "rel": "DAC_TRI_CHO",
+          "dir": "in"
+        },
+        {
+          "rel": "CHUA_HOAT_CHAT",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chuỗi liên kết chỉ chứng minh từng mắt xích riêng biệt trong đồ thị; không tự suy ra vật tư/hoạt chất được phép dùng trên mọi giống nếu chưa đối chiếu nhãn và danh mục BVTV hiện hành."
+    },
+    {
+      "id": "MP_PEST_VECTOR_TREAT_AI",
+      "name_vi": "Bệnh -> Môi giới truyền -> Vật tư đặc trị -> Hoạt chất",
+      "intent_tags": [
+        "pesticide",
+        "vector",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "TRUYEN_BOI",
+          "dir": "out"
+        },
+        {
+          "rel": "DAC_TRI_CHO",
+          "dir": "in"
+        },
+        {
+          "rel": "CHUA_HOAT_CHAT",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Hoạt chất được ghi nhận cho vật tư đặc trị môi giới truyền; cần đối chiếu đúng đối tượng cây trồng đăng ký và danh mục BVTV hiện hành."
+    },
+    {
+      "id": "MP_PLANT_PEST_TREAT_AI",
+      "name_vi": "Cây/Giống -> Sâu bệnh -> Vật tư đặc trị -> Hoạt chất",
+      "intent_tags": [
+        "pesticide",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "BI_HAI_BOI",
+          "dir": "out"
+        },
+        {
+          "rel": "DAC_TRI_CHO",
+          "dir": "in"
+        },
+        {
+          "rel": "CHUA_HOAT_CHAT",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Kiểm tra đăng ký sản phẩm và thời gian cách ly (PHI) trên nhãn trước khi sử dụng."
+    },
+    {
+      "id": "MP_PLANT_PEST_SYMPTOM",
+      "name_vi": "Cây/Giống -> Sâu bệnh -> Triệu chứng",
+      "intent_tags": [
+        "symptoms",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "BI_HAI_BOI",
+          "dir": "out"
+        },
+        {
+          "rel": "CO_TRIEU_CHUNG",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Triệu chứng ngoài đồng ruộng cần kết hợp kiểm tra giai đoạn sinh trưởng và bộ phận bị hại."
+    },
+    {
+      "id": "MP_VARIETY_ORIGIN_AUTHOR",
+      "name_vi": "Giống -> Nguồn gốc/Kế nhiệm -> Đơn vị chọn tạo",
+      "intent_tags": [
+        "origin_author",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "CO_NGUON_GOC_TU",
+          "dir": "out"
+        },
+        {
+          "rel": "DUOC_CHON_TAO_BOI",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Quan hệ nguồn gốc/lai tạo/kế nhiệm không tự động chứng minh giống con kế thừa toàn bộ tính trạng kháng bệnh hay chịu stress của giống bố/mẹ."
+    },
+    {
+      "id": "MP_CROP_SYSTEM_BRIDGE",
+      "name_vi": "Cây -> Luân canh/Xen canh/Gốc ghép -> Cây liên kết -> Sâu bệnh",
+      "intent_tags": [
+        "cultivation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "LAM_GOC_GHEP_CHO",
+          "dir": "both"
+        },
+        {
+          "rel": "BI_HAI_BOI",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Gốc ghép kháng bệnh hoặc thích nghi đất không đồng nghĩa cành ghép chắc chắn kháng cùng bệnh đó."
+    },
+    {
+      "id": "MP_VECTOR_DISEASE_HOST",
+      "name_vi": "Môi giới -> Bệnh được truyền -> Cây/Giống bị hại",
+      "intent_tags": [
+        "vector",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "TRUYEN_BOI",
+          "dir": "in"
+        },
+        {
+          "rel": "BI_HAI_BOI",
+          "dir": "in"
+        }
+      ],
+      "epistemic_note_vi": "Danh sách cây ký chủ theo các cạnh ghi nhận trong WikiCrop."
+    },
+    {
+      "id": "MP_REL_BAO_GOM",
+      "name_vi": "Chuỗi quan hệ BAO_GOM",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "BAO_GOM",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_THUOC_PHAN_LOAI",
+      "name_vi": "Chuỗi quan hệ THUOC_PHAN_LOAI",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "THUOC_PHAN_LOAI",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_LAI_TAO_TU",
+      "name_vi": "Chuỗi quan hệ LAI_TAO_TU",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "LAI_TAO_TU",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_CHON_LOC_TU",
+      "name_vi": "Chuỗi quan hệ CHON_LOC_TU",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "CHON_LOC_TU",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_KE_NHIEM",
+      "name_vi": "Chuỗi quan hệ KE_NHIEM",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "KE_NHIEM",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_TRUC_THUOC",
+      "name_vi": "Chuỗi quan hệ TRUC_THUOC",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "TRUC_THUOC",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_LUAN_CANH_VOI",
+      "name_vi": "Chuỗi quan hệ LUAN_CANH_VOI",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "LUAN_CANH_VOI",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_XEN_CANH_VOI",
+      "name_vi": "Chuỗi quan hệ XEN_CANH_VOI",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "XEN_CANH_VOI",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_HO_TRO_CHAN_GIO",
+      "name_vi": "Chuỗi quan hệ HO_TRO_CHAN_GIO",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "HO_TRO_CHAN_GIO",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_KHANG",
+      "name_vi": "Chuỗi quan hệ KHANG",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "KHANG",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_NHIEM",
+      "name_vi": "Chuỗi quan hệ NHIEM",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "NHIEM",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_CHONG_CHIU",
+      "name_vi": "Chuỗi quan hệ CHONG_CHIU",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "CHONG_CHIU",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_CO_KY_CHU_PHU",
+      "name_vi": "Chuỗi quan hệ CO_KY_CHU_PHU",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "CO_KY_CHU_PHU",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_GAY_HAI_TREN",
+      "name_vi": "Chuỗi quan hệ GAY_HAI_TREN",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "GAY_HAI_TREN",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_SU_DUNG_VAT_TU",
+      "name_vi": "Chuỗi quan hệ SU_DUNG_VAT_TU",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "SU_DUNG_VAT_TU",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_CUNG_CAP_DUONG_CHAT",
+      "name_vi": "Chuỗi quan hệ CUNG_CAP_DUONG_CHAT",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "CUNG_CAP_DUONG_CHAT",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_THICH_HOP_VOI",
+      "name_vi": "Chuỗi quan hệ THICH_HOP_VOI",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "THICH_HOP_VOI",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_CHIU_DUOC",
+      "name_vi": "Chuỗi quan hệ CHIU_DUOC",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "CHIU_DUOC",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_NHAY_CAM_VOI",
+      "name_vi": "Chuỗi quan hệ NHAY_CAM_VOI",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "NHAY_CAM_VOI",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_THICH_NGHI_TAI",
+      "name_vi": "Chuỗi quan hệ THICH_NGHI_TAI",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "THICH_NGHI_TAI",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_CO_XUAT_XU_TU",
+      "name_vi": "Chuỗi quan hệ CO_XUAT_XU_TU",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "CO_XUAT_XU_TU",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_DUNG_DE",
+      "name_vi": "Chuỗi quan hệ DUNG_DE",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "DUNG_DE",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_CO_TAI_NGUYEN_GEN",
+      "name_vi": "Chuỗi quan hệ CO_TAI_NGUYEN_GEN",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "CO_TAI_NGUYEN_GEN",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_DOI_CHUNG_VOI",
+      "name_vi": "Chuỗi quan hệ DOI_CHUNG_VOI",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "DOI_CHUNG_VOI",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_CO_GIAI_DOAN",
+      "name_vi": "Chuỗi quan hệ CO_GIAI_DOAN",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "CO_GIAI_DOAN",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_CO_BO_PHAN",
+      "name_vi": "Chuỗi quan hệ CO_BO_PHAN",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "CO_BO_PHAN",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    },
+    {
+      "id": "MP_REL_PHAT_SINH_TAI",
+      "name_vi": "Chuỗi quan hệ PHAT_SINH_TAI",
+      "intent_tags": [
+        "relation",
+        "multihop"
+      ],
+      "steps": [
+        {
+          "rel": "PHAT_SINH_TAI",
+          "dir": "out"
+        }
+      ],
+      "epistemic_note_vi": "Chỉ xác nhận quan hệ có hướng được ghi nhận; không tự suy diễn đặc tính hoặc quan hệ nhân quả khác."
+    }
+  ]
+}

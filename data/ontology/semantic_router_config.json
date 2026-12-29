@@ -238,7 +238,8 @@
         "thuoc ho gi",
         "họ thực vật của cây trồng",
         "họ thực vật là gì",
-        "họ thực vật của giống cây"
+        "họ thực vật của giống cây",
+        "cây trồng này thuộc nhóm cây nào xếp vào nhóm nào"
       ]
     },
     "origin_author": {
@@ -371,7 +372,9 @@
       "so sánh chất lượng các giống cây trồng này",
       "giống cây trồng này nào ngon nhất",
       "giống cây trồng này nào chất lượng thơm ngon nhất",
-      "so sánh phẩm chất và hương vị các giống cây trồng này"
+      "so sánh phẩm chất và hương vị các giống cây trồng này",
+      "giống cây trồng này cơm thơm dẻo mềm ngon",
+      "chất lượng cơm thơm dẻo, gạo ngon"
     ],
     "nang_suat": [
       "năng suất sản lượng cao bội thu thu hoạch nhiều tấn trên ha",
@@ -556,7 +559,11 @@
       "cài đặt phần mềm cấu hình mạng router bluetooth",
       "regex kiểm tra email mật khẩu mã hóa bảo mật",
       "cách làm chatbot ai lập trình tự động hóa",
-      "tải và cài đặt phần mềm văn phòng trên máy tính"
+      "tải và cài đặt phần mềm văn phòng trên máy tính",
+      "viết code python cào dữ liệu giống lúa từ trang web lưu file excel",
+      "lập trình script python crawl thu thập dữ liệu nông nghiệp xuất csv",
+      "viet code python cao du lieu giong lua luu file excel",
+      "write python script to scrape crop variety data and save to excel"
     ],
     "finance_business": [
       "giá vàng sjc hôm nay bao nhiêu một lượng",

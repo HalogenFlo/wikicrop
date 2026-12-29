@@ -47,13 +47,13 @@ _TELEX_CUE_RE = re.compile(
     re.IGNORECASE,
 )
 _VOWEL_BASE_MAP: dict[str, str] = {
+    "uow": "ươ",
     "aa": "â",
     "ee": "ê",
     "oo": "ô",
     "aw": "ă",
     "ow": "ơ",
     "uw": "ư",
-    "uow": "ươ",
     "uu": "ú",
 }
 _TONE_TABLE: dict[str, dict[str, str]] = {
@@ -307,9 +307,12 @@ def _apply_tone(syllable: str, tone: str) -> str:
     vowels = [(i, ch) for i, ch in enumerate(syllable) if ch in _TONE_TABLE]
     if not vowels:
         return syllable
-    # Prefer modified vowel (ê, ơ, ô, â, ă, ư)
+    # Prefer modified vowel; for diphthong "ươ", tone mark goes on "ơ" (e.g. "nước", "đường", "tưới").
     for i, ch in vowels:
-        if ch in {"ê", "ơ", "ô", "â", "ă", "ư"} and tone in _TONE_TABLE[ch]:
+        if ch in {"ê", "ơ", "ô", "â", "ă"} and tone in _TONE_TABLE[ch]:
+            return syllable[:i] + _TONE_TABLE[ch][tone] + syllable[i + 1 :]
+    for i, ch in vowels:
+        if ch == "ư" and tone in _TONE_TABLE[ch]:
             return syllable[:i] + _TONE_TABLE[ch][tone] + syllable[i + 1 :]
     if len(vowels) == 1:
         i, ch = vowels[0]
@@ -347,10 +350,13 @@ def _decode_telex_token(tok: str) -> str:
         return tok
     if "s" in low and not low.endswith("s") and not low.startswith("s"):
         return tok
+    _has_vi_vowel_mod = bool(re.search(r"(?:uow|aa|ee|oo|aw|ow|uw)", low))
     if re.search(
-        r"(?:ae|oe|ps|cs|st|ct|pt|rt|nt|lt|sp|sc|pr|br|cr|dr|fr|gr|pl|bl|cl|fl|gl|kl|sl|sm|sn|sw|tw|wr|rh|sh|ck|tz|zz|ll|ss|tt|rr|nn|mm|pp|cc|dd$)",
+        r"(?:ae|oe|st|ct|pt|rt|nt|lt|sp|sc|pr|br|cr|dr|fr|gr|pl|bl|cl|fl|gl|kl|sl|sm|sn|sw|tw|wr|rh|sh|ck|tz|zz|ll|ss|tt|rr|nn|mm|pp|cc|dd$)",
         low,
     ):
+        return tok
+    if re.search(r"(?:ps|cs)", low) and not (_has_vi_vowel_mod and re.search(r"(?:ps|cs)$", low)):
         return tok
 
     work = low
@@ -577,6 +583,19 @@ def normalize_vietnamese_input(
                     and len(canon.split()) < span
                 ):
                     canon = None
+            if (
+                canon
+                and text_has_accents
+                and accented_tok_ratio >= 0.5
+                and not re.search(r"\d", cand_key)
+            ):
+                canon_toks = canon.split()
+                if len(canon_toks) == span:
+                    for raw_w, can_w in zip(span_words, canon_toks):
+                        raw_clean = re.sub(r"^[^\w]+|[^\w]+$", "", raw_w)
+                        if any(ord(c) > 127 for c in raw_clean) and raw_clean.lower() != can_w.lower():
+                            canon = None
+                            break
             if (
                 not canon
                 and not span_all_accented

@@ -151,6 +151,7 @@ def _pct(vals: list[float], p: float) -> float:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Evaluate v6.0 Local AI Option B on CPU 4 threads.")
     parser.add_argument("--gguf", default="models/qwen3-1.7b-nothink-v60-wikicrop-q4_k_m.gguf")
+    parser.add_argument("--premise-gguf", default="", help="Optional dedicated GGUF model for verify_premise.")
     parser.add_argument("--family", default="qwen3")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--out", default="data/runs/eval_v60_local_ai_cpu.json")
@@ -169,6 +170,19 @@ def main() -> int:
         n_gpu_layers=0,
         llama_server_bin=args.llama_server,
     )
+    premise_gguf_path = Path(args.premise_gguf) if str(args.premise_gguf or "").strip() else gguf_path
+    premise_backend = backend
+    if premise_gguf_path != gguf_path:
+        premise_backend = LocalGGUFRunner(
+            enabled=True,
+            model_path=premise_gguf_path,
+            n_threads=int(args.threads),
+            n_ctx=2048,
+            timeout_s=30.0,
+            family=args.family,
+            n_gpu_layers=0,
+            llama_server_bin=args.llama_server,
+        )
 
     try:
         planner = LocalQueryPlanner(
@@ -242,7 +256,7 @@ def main() -> int:
             })
 
         # Task 3: [VERIFY_PREMISE] evaluation on unseen traps + valid controls + benchmark false premises
-        verifier = LocalPremiseVerifier(backend=backend)
+        verifier = LocalPremiseVerifier(backend=premise_backend)
         premise_lats: list[float] = []
         premise_results: list[dict[str, Any]] = []
 
@@ -302,6 +316,7 @@ def main() -> int:
 
         report = {
             "gguf": str(gguf_path),
+            "premise_gguf": str(premise_gguf_path),
             "family": backend.family,
             "n_threads": backend.n_threads,
             "n_gpu_layers": 0,
@@ -346,6 +361,8 @@ def main() -> int:
         }, ensure_ascii=False, indent=2))
         return 0
     finally:
+        if premise_backend is not backend:
+            premise_backend.close()
         backend.close()
 
 
