@@ -80,11 +80,52 @@ def detect_model_family(model_path: str | Path, explicit_family: str = "auto") -
     return "generic"
 
 
+def _find_active_slm_pointer(default_path: Path | None = None) -> tuple[Path, Path] | None:
+    """Locate (pointer_path, models_root) across local (<repo>/models) and server (<WIKICROP_HOME>/models) layouts."""
+    candidates: list[Path] = [Path(settings.project_root) / "models"]
+    if default_path is not None:
+        candidates.append(Path(default_path).parent)
+    cfg_gguf = getattr(settings, "local_ai_gguf_path", None)
+    if cfg_gguf is not None:
+        candidates.append(Path(cfg_gguf).parent)
+    candidates.append(Path(settings.project_root).parent / "models")
+    seen: set[Path] = set()
+    for mdir in candidates:
+        try:
+            mroot = mdir.resolve()
+        except OSError:
+            continue
+        if mroot in seen:
+            continue
+        seen.add(mroot)
+        pfile = mroot / "active_slm.json"
+        if pfile.is_file():
+            return pfile, mroot
+    return None
+
+
+def _resolve_model_target(rel_path: str, models_root: Path) -> Path:
+    """Resolve a GGUF path inside models_root while enforcing anti-traversal containment."""
+    raw = Path(rel_path.strip())
+    if raw.is_absolute():
+        target = raw.resolve()
+    else:
+        base = models_root.parent if (raw.parts and raw.parts[0] == models_root.name) else models_root
+        target = (base / raw).resolve()
+    target.relative_to(models_root)
+    if target == models_root or not target.is_file():
+        raise ValueError("pointer_target_missing")
+    return target
+
+
 def resolve_active_slm_config(default_path: Path, default_sha256: str = "") -> tuple[Path, str, dict[str, Any]]:
     """Resolve the atomic active-model pointer, falling back to the configured GGUF."""
     fallback_path = Path(default_path)
     metadata: dict[str, Any] = {"schema_version": "", "schema_hash": "", "is_v711_model": False}
-    pointer_path = settings.project_root / "models" / "active_slm.json"
+    found = _find_active_slm_pointer(fallback_path)
+    if found is None:
+        return fallback_path, (default_sha256 or "").strip().lower(), metadata
+    pointer_path, models_root = found
     try:
         pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
         if not isinstance(pointer, dict):
@@ -92,14 +133,7 @@ def resolve_active_slm_config(default_path: Path, default_sha256: str = "") -> t
         rel_path = pointer.get("path")
         if not isinstance(rel_path, str) or not rel_path.strip():
             raise TypeError("pointer_path_missing")
-        models_root = (settings.project_root / "models").resolve()
-        target = Path(rel_path.strip())
-        if not target.is_absolute():
-            target = settings.project_root / target
-        target = target.resolve()
-        target.relative_to(models_root)
-        if target == models_root or not target.is_file():
-            raise ValueError("pointer_target_missing")
+        target = _resolve_model_target(rel_path, models_root)
         sha = pointer.get("sha256", "")
         if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha.strip()):
             raise TypeError("pointer_sha_invalid")
@@ -123,7 +157,10 @@ def resolve_active_slm_config(default_path: Path, default_sha256: str = "") -> t
 
 def resolve_premise_specialist_config() -> tuple[Path, str, dict[str, Any]] | None:
     """Resolve optional dedicated premise_specialist GGUF from models/active_slm.json."""
-    pointer_path = settings.project_root / "models" / "active_slm.json"
+    found = _find_active_slm_pointer()
+    if found is None:
+        return None
+    pointer_path, models_root = found
     try:
         pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
         if not isinstance(pointer, dict):
@@ -134,14 +171,7 @@ def resolve_premise_specialist_config() -> tuple[Path, str, dict[str, Any]] | No
         rel_path = spec.get("path")
         if not isinstance(rel_path, str) or not rel_path.strip():
             return None
-        models_root = (settings.project_root / "models").resolve()
-        target = Path(rel_path.strip())
-        if not target.is_absolute():
-            target = settings.project_root / target
-        target = target.resolve()
-        target.relative_to(models_root)
-        if target == models_root or not target.is_file():
-            return None
+        target = _resolve_model_target(rel_path, models_root)
         sha = spec.get("sha256", "")
         if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha.strip()):
             return None

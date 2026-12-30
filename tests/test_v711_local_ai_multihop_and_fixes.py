@@ -3880,3 +3880,89 @@ def test_attach_wiki_links_uses_neo4j_catalog_and_fallbacks() -> None:
     assert "caytrong:dua" in wlink_keys
     assert "phannhomgiong:nhom_indica" not in wlink_keys
     assert "giongcay:sau_rieng_chuong_bo" not in wlink_keys
+
+
+def test_resolve_active_slm_and_premise_server_parent_models_layout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wikicrop_kg.local_ai.gguf_runner import resolve_premise_specialist_config
+
+    src_dir = tmp_path / "src"
+    src_dir.mkdir(parents=True)
+    models_dir = tmp_path / "models"
+    models_dir.mkdir(parents=True)
+
+    v711_file = models_dir / "v711.gguf"
+    v711_bytes = b"GGUF" + b"a" * 128
+    v711_file.write_bytes(v711_bytes)
+    v711_sha = hashlib.sha256(v711_bytes).hexdigest()
+
+    premise_file = models_dir / "wikicrop_slm_active.gguf"
+    premise_bytes = b"GGUF" + b"b" * 128
+    premise_file.write_bytes(premise_bytes)
+    premise_sha = hashlib.sha256(premise_bytes).hexdigest()
+
+    outside_file = tmp_path / "outside.gguf"
+    outside_file.write_bytes(v711_bytes)
+
+    pointer_path = models_dir / "active_slm.json"
+    pointer_path.write_text(
+        json.dumps(
+            {
+                "path": "models/v711.gguf",
+                "sha256": v711_sha,
+                "schema_version": SCHEMA_VERSION,
+                "schema_hash": schema_hash_v711(),
+                "premise_specialist": {
+                    "path": "models/wikicrop_slm_active.gguf",
+                    "sha256": premise_sha,
+                    "schema_version": "6.6.0",
+                    "is_v711_model": False,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        gguf_runner,
+        "settings",
+        dataclasses.replace(
+            gguf_runner.settings,
+            project_root=src_dir,
+            local_ai_gguf_path=premise_file,
+        ),
+    )
+
+    p_main, s_main, m_main = resolve_active_slm_config(premise_file)
+    assert p_main == v711_file.resolve()
+    assert s_main == v711_sha
+    assert m_main["schema_version"] == SCHEMA_VERSION
+    assert m_main["schema_hash"] == schema_hash_v711()
+    assert m_main["is_v711_model"] is True
+
+    premise_res = resolve_premise_specialist_config()
+    assert premise_res is not None
+    p_prem, s_prem, m_prem = premise_res
+    assert p_prem == premise_file.resolve()
+    assert s_prem == premise_sha
+    assert m_prem["schema_version"] == "6.6.0"
+    assert m_prem["is_v711_model"] is False
+
+    # Anti-traversal still blocks ../outside.gguf in server layout
+    pointer_path.write_text(
+        json.dumps(
+            {
+                "path": "models/../outside.gguf",
+                "sha256": v711_sha,
+                "premise_specialist": {
+                    "path": "models/../outside.gguf",
+                    "sha256": v711_sha,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    p_fb, _, m_fb = resolve_active_slm_config(premise_file, "fallback_sha")
+    assert p_fb == premise_file and m_fb["is_v711_model"] is False
+    assert resolve_premise_specialist_config() is None
