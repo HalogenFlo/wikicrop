@@ -1256,6 +1256,21 @@ class LocalQueryPlanner:
             _w_head = _m_stutter.group(2)
             _w_cap = (_w_head[0].upper() + _w_head[1:]) if _m_stutter.group(1)[0].isupper() else _w_head
             safe_norm_q = f"{_w_cap}{_m_stutter.group(4)}".strip()
+        # Bảo vệ động từ truy vấn mở đầu (vd "Liệt kê" bị SLM 1.7B đổi nhầm thành "Lịch sự")
+        _lead_query_verbs = ("liệt kê", "kể tên", "so sánh", "tổng hợp", "phân biệt")
+        _src_lead_src = (orig or pre_norm or "").strip()
+        for _lv in _lead_query_verbs:
+            if re.match(rf"^{re.escape(_lv)}\b", _src_lead_src, re.IGNORECASE):
+                if not re.match(rf"^{re.escape(_lv)}\b", safe_norm_q.strip(), re.IGNORECASE):
+                    _m_two = re.match(r"^\s*([A-Za-zÀ-ỹĐđ]+\s+[A-Za-zÀ-ỹĐđ]+)\b(.*)$", safe_norm_q)
+                    if _m_two:
+                        _bad_head = _m_two.group(1)
+                        _bad_plain = _strip_vi_accents_plain(_bad_head).lower()
+                        _src_plain = _strip_vi_accents_plain(_src_lead_src).lower()
+                        if _bad_plain not in _src_plain:
+                            _lv_cap = (_lv[:1].upper() + _lv[1:]) if _src_lead_src[:1].isupper() else _lv
+                            safe_norm_q = f"{_lv_cap}{_m_two.group(2)}".strip()
+                break
         # Tin tưởng quyết định ngữ nghĩa mode, scope_tier & top_k của AI local; chỉ giữ bất biến ngân sách cấu trúc cho global
         eff_tier: Literal["narrow", "balanced", "broad"] = tier_str  # type: ignore[assignment]
         eff_mode: Literal["local", "global", "hybrid"] = mode_str  # type: ignore[assignment]

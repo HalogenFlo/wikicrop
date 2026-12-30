@@ -935,7 +935,7 @@ _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 
 
 def _clean_display_text(text: str) -> str:
-    """Chuẩn hóa lỗi OCR nhiệt độ (vd 330C -> 33°C) và bỏ câu tham khảo 'Truy cập ngày...' / URL."""
+    """Chuẩn hóa lỗi OCR nhiệt độ (vd 330C -> 33°C), khoảng số bị dính chữ 'từ' và bỏ URL/tham khảo."""
     s = str(text or "")
     if not s:
         return ""
@@ -943,6 +943,7 @@ def _clean_display_text(text: str) -> str:
     s = _URL_RE.sub("", s)
     s = _OCR_TEMP_ZERO_RE.sub(r"\1°C", s)
     s = _OCR_HEADING_PREFIX_RE.sub("", s)
+    s = re.sub(r"(\d)\s*[–—-]\s*từ\s+(\d)", r"\1 – \2", s, flags=re.IGNORECASE)
     s = re.sub(r"\s{2,}", " ", s).strip()
     return s
 
@@ -2039,6 +2040,7 @@ def _collect_key_specs(
             ):
                 continue
             if val and trait:
+                val = re.sub(r"(\d)\s*[–—-]\s*từ\s+(\d)", r"\1 – \2", val, flags=re.IGNORECASE)
                 val = annotate_agronomic_scale(trait, val)
                 if season and season.lower() not in val.lower():
                     val = f"{val} ({season})"
@@ -5496,9 +5498,8 @@ def format_web_answer(
             )
         )
     )
-    is_focused_single_trait = (
-        len(target_subjects) == 1
-        and not is_multi_subject
+    is_focused_trait_query = (
+        bool(target_subjects)
         and bool(active_groups_fmt)
         and not has_broad_fmt
         and not _single_is_broad_cult
@@ -5508,15 +5509,26 @@ def format_web_answer(
         and not intent_flags["has_material_focus"]
         and not pest_focus
     )
+    is_focused_single_trait = is_focused_trait_query and len(target_subjects) == 1 and not is_multi_subject
+    _asked_group_names = {gn for gn, _qh, _lhs in active_groups_fmt}
+    _unasked_cult_noise_re = re.compile(
+        r"\b(?:ngâm\s+ủ|ủ\s+ngâm|ngâm\s+giống|bón\s+lót|phân\s+phân|quản\s+lý\s+nước)\b",
+        re.IGNORECASE,
+    )
     focused_l_hints: list[str] = [lh for _gn, _qh, lhs in active_groups_fmt for lh in lhs]
-    if is_focused_single_trait and focused_l_hints:
+    if is_focused_trait_query and focused_l_hints:
         prose_candidates = [
             p for p in prose_candidates
             if _has_word_cue(norm_vi_key(p), focused_l_hints)
+            and not (
+                "đất & kỹ thuật canh tác" not in _asked_group_names
+                and _unasked_cult_noise_re.search(p)
+                and not re.search(r"\d+(?:[.,]\d+)?\s*(?:tấn/ha|ngày|tháng)\b", p, re.IGNORECASE)
+            )
         ]
 
     _BROAD_CULT_HIST_NOISE_RE = re.compile(
-        r"\b(?:thuần\s+hóa|tiến\s+h[oó]a|tổ\s+tiên|lúa\s+dại|lúa\s+hoang|bản\s+đồ\s+genome|di\s+thực|phát\s+tán|et\s+al\.|cho\s+rằng|cách\s+đây\s+\d+|lúa\s+châu\s+phi|oryza\s+(?:glaberrima|rufipogon|nivara))\b|\(\d{4}[a-z]?\)",
+        r"\b(?:thuần\s+hóa|tiến\s+h[oó]a|tổ\s+tiên|lúa\s+dại|lúa\s+hoang|lúa\s+gié\s+hoang|lúa\s+ma|lúa\s+trời|xuất\s+hiện\s+sớm\s+và\s+tồn\s+tại\s+lâu\s+đời|\bgdp\b|hoa\s+kỳ\s+hay\s+australia|gây\s+nhiều\s+tranh\s+luận|bản\s+đồ\s+genome|di\s+thực|phát\s+tán|et\s+al\.|cho\s+rằng|cách\s+đây\s+\d+|lúa\s+châu\s+phi|oryza\s+(?:glaberrima|rufipogon|nivara))\b|\(\d{4}[a-z]?\)",
         re.IGNORECASE,
     )
     _BROAD_CULT_ACTION_CUES = (
@@ -5524,19 +5536,25 @@ def format_web_answer(
         "khoảng cách", "chăm sóc", "làm cỏ", "sục bùn", "thu hoạch", "thời vụ", "ngâm ủ",
     )
     if _single_is_broad_cult and prose_candidates:
-        _non_hist_prose = [p for p in prose_candidates if not _BROAD_CULT_HIST_NOISE_RE.search(p)]
+        _non_hist_prose = [
+            p for p in prose_candidates
+            if not _BROAD_CULT_HIST_NOISE_RE.search(p)
+            and not re.match(r"^\s*đóng\s+vai\s+trò\b", p, re.IGNORECASE)
+        ]
         if _non_hist_prose or lead_sentences or units:
             prose_candidates = _non_hist_prose
 
     aspect_count = _count_query_aspects(query)
     max_prose = 5 if aspect_count <= 1 else (9 if aspect_count == 2 else min(14, 4 + aspect_count * 2))
+    if is_multi_subject and is_focused_trait_query and len(lead_sentences) >= len(target_subjects):
+        max_prose = min(max_prose, len(lead_sentences) + 2)
     max_extra = max(4, aspect_count * 3)
 
     # Nếu chưa có đủ câu văn tự nhiên (hoặc câu hỏi nhiều khía cạnh), bổ sung câu sạch đúng phạm vi từ đoạn văn gốc
     q_toks = set(_content_tokens(query))
     need_extra = (
         (
-            len(lead_sentences) + len(prose_candidates) < (1 if is_focused_single_trait else max(2, max_prose if aspect_count >= 2 else 2))
+            len(lead_sentences) + len(prose_candidates) < (1 if is_focused_trait_query else max(2, max_prose if aspect_count >= 2 else 2))
         )
         and not intent_flags["taxonomy_only"]
         and not (intent_flags["cross_rel_only"] and bool(lead_sentences))
@@ -5577,6 +5595,10 @@ def format_web_answer(
                         continue
                     is_general_list_page = is_list_page and not is_exact_crop_page
             txt = str(u.get("resolved_clean_text") or u.get("clean_text") or u.get("noi_dung") or "")
+            _u_heading_matches_pest = bool(pest_focus) and _matches_pest_focus(
+                f"{u.get('heading_path') or u.get('section_path') or ''} {u.get('page_title') or u.get('trang_nguon') or ''}",
+                pest_focus,
+            )
             for s in _split_complete_sentences(txt):
                 cleaned_s = _clean_prose_sentence(s)
                 if not cleaned_s:
@@ -5592,19 +5614,37 @@ def format_web_answer(
                     continue
                 if _is_from_foreign_provenance(cleaned_s, foreign_blobs, in_scope_blobs):
                     continue
-                if pest_focus and not _matches_pest_focus(cleaned_s, pest_focus):
-                    continue
+                if pest_focus:
+                    _other_pf_re = re.compile(
+                        r"\b(?:đạo\s+ôn|vàng\s+lùn|lùn\s+xoắn\s+lá|khô\s+vằn|lùn\s+sọc\s+đen|bạc\s+lá|rầy\s+nâu|sâu\s+cuốn\s+lá|sâu\s+đục\s+thân)\b",
+                        re.IGNORECASE,
+                    )
+                    _cs_matches_pf = _matches_pest_focus(cleaned_s, pest_focus)
+                    if not _cs_matches_pf:
+                        if not _u_heading_matches_pest:
+                            continue
+                        if _other_pf_re.search(cleaned_s):
+                            continue
                 if re.search(r"\b(?:cấp|điểm|mức\s+độ)\b", cleaned_s, re.IGNORECASE):
                     cleaned_s = annotate_agronomic_scale(cleaned_s, cleaned_s)
                 sn = norm_vi_key(cleaned_s)
                 if "stt:" in sn or _PLACEHOLDER_VAL_RE.match(cleaned_s):
                     continue
-                if is_focused_single_trait and focused_l_hints and not _has_word_cue(sn, focused_l_hints):
+                if is_focused_trait_query and focused_l_hints and not _has_word_cue(sn, focused_l_hints):
+                    continue
+                if (
+                    is_focused_trait_query
+                    and "đất & kỹ thuật canh tác" not in _asked_group_names
+                    and _unasked_cult_noise_re.search(cleaned_s)
+                    and not re.search(r"\d+(?:[.,]\d+)?\s*(?:tấn/ha|ngày|tháng)\b", cleaned_s, re.IGNORECASE)
+                ):
                     continue
                 s_toks = set(_content_tokens(cleaned_s))
                 ov = len(q_toks & s_toks)
                 var_bonus = 2.5 if (ov > 0 and any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", sn) for vs in variety_surfaces)) else 0.0
                 score_s = ov + var_bonus
+                if _u_heading_matches_pest and any(kw in sn for kw in ("triệu chứng", "bệnh hại trên", "vết bệnh", "hình thoi", "thời tiết")):
+                    score_s += 3.0
                 if score_s <= 0:
                     continue
                 if _DANGLING_NEG_FRAGMENT_RE.match(cleaned_s) and not any(
@@ -5617,6 +5657,7 @@ def format_web_answer(
                     extra_fallback_pool.append((score_s, cleaned_s))
                 elif _single_is_broad_cult and (
                     _BROAD_CULT_HIST_NOISE_RE.search(cleaned_s)
+                    or re.match(r"^\s*đóng\s+vai\s+trò\b", cleaned_s, re.IGNORECASE)
                     or (lead_sentences and not any(cw in sn for cw in _BROAD_CULT_ACTION_CUES))
                 ):
                     continue
@@ -5886,6 +5927,18 @@ def format_web_answer(
             pest_sentences.append(
                 f"Ở mức giống cụ thể có ghi nhận hướng dẫn riêng cho: {'; '.join(v_parts)}."
             )
+        _asks_sym_too = any(k in _qn_sym_fmt for k in ("triệu chứng", "trieu chung", "dấu hiệu", "dau hieu", "biểu hiện", "bieu hien"))
+        _sym_prefix_sents: list[str] = []
+        if _asks_sym_too:
+            for sp_sent in selected_prose:
+                if (
+                    not re.match(r"^\s*(?:phun|xịt|sử\s+dụng)\s+thuốc\b", sp_sent, re.IGNORECASE)
+                    and any(kw in norm_vi_key(sp_sent) for kw in ("triệu chứng", "bệnh hại trên", "vết bệnh", "hình thoi", "dấu hiệu", "biểu hiện", "thời tiết"))
+                ):
+                    _sym_prefix_sents.append(sp_sent)
+                    if len(_sym_prefix_sents) >= 2:
+                        break
+        pest_sentences = [*_sym_prefix_sents, *pest_sentences]
         for sp_sent in selected_prose[:4]:
             if not any(_token_overlap_ratio(sp_sent, ps) >= 0.65 for ps in pest_sentences):
                 pest_sentences.append(sp_sent)

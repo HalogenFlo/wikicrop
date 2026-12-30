@@ -84,6 +84,42 @@
       .replace(/'/g, "&#39;");
   }
 
+  function safeExternalHttpUrl(raw) {
+    const s = String(raw || "").trim();
+    if (/^https?:\/\/[^\s<>"]+$/i.test(s)) return s;
+    return "";
+  }
+
+  function renderWikiLinksSection(wikiLinks, expanded) {
+    const links = (wikiLinks || []).filter((it) => it && safeExternalHttpUrl(it.url));
+    if (!links.length) return "";
+    const limit = expanded ? links.length : Math.min(links.length, 8);
+    const pills = links
+      .slice(0, limit)
+      .map((it) => {
+        const href = safeExternalHttpUrl(it.url);
+        const cls = it.kind === "section" ? "wiki-link-pill is-section" : "wiki-link-pill";
+        const tip = it.section
+          ? `Mở mục «${it.section}» trên WikiCrop`
+          : `Mở bài viết «${it.title}» trên WikiCrop`;
+        return `<a class="${cls}" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(tip)}">${escapeHtml(it.title)} <span aria-hidden="true">↗</span></a>`;
+      })
+      .join("");
+    const toggleBtn =
+      links.length > 8
+        ? `<button type="button" class="btn-ghost wiki-toggle-btn" data-wiki-toggle="1">${expanded ? "Thu gọn" : `Xem tất cả ${links.length} trang`}</button>`
+        : "";
+    return `
+      <div class="wiki-links-box">
+        <div class="wiki-links-header">
+          <span>Xem chi tiết trên WikiCrop (${links.length} trang)</span>
+          ${toggleBtn}
+        </div>
+        <div class="wiki-links-list">${pills}</div>
+      </div>
+    `;
+  }
+
   function normGraphSearch(raw) {
     return String(raw || "")
       .normalize("NFD")
@@ -154,19 +190,31 @@
           : escapeHtml(quotes[0] || "");
         const titleRaw = ex.page_title || "Tài liệu gốc";
         const displayTitle = /wikicrop/i.test(titleRaw) ? titleRaw : `${titleRaw} — WikiCrop`;
+        const wikiHref = safeExternalHttpUrl(ex.wiki_url || ex.wiki_page_url || "");
+        const titleHtml = wikiHref
+          ? `<a class="excerpt-title-link" href="${escapeHtml(wikiHref)}" target="_blank" rel="noopener noreferrer" title="Mở trên WikiCrop">${escapeHtml(displayTitle)} ↗</a>`
+          : escapeHtml(displayTitle);
+        const sectionLine = ex.section_path
+          ? `<div class="excerpt-section-line">Mục: ${escapeHtml(ex.section_path)}</div>`
+          : "";
+        const wikiBtn = wikiHref
+          ? `<a class="btn-wiki-link" href="${escapeHtml(wikiHref)}" target="_blank" rel="noopener noreferrer">Mở trên WikiCrop ↗</a>`
+          : "";
 
         return `
           <div class="excerpt-card" id="excerpt-card-${idx}" data-excerpt-idx="${idx}">
             <div class="excerpt-top">
-              <div class="excerpt-title">${escapeHtml(displayTitle)}</div>
+              <div class="excerpt-title">${titleHtml}</div>
               <div class="excerpt-meta">
                 <span class="badge ${originMeta.cls}">${escapeHtml(originMeta.text)}</span>
                 ${scorePart}
               </div>
             </div>
+            ${sectionLine}
             <div class="excerpt-full-text">${bodyText}</div>
             ${factsPart}
             <div class="excerpt-actions">
+              ${wikiBtn}
               <button type="button" class="btn-ghost btn-view-passage" data-unit-id="${escapeHtml(ex.unit_id)}">
                 Xem đoạn trước / sau
               </button>
@@ -1454,6 +1502,8 @@
   let serverAiAvailable = true;
   let isAskingInFlight = false;
   let currentExcerpts = [];
+  let currentWikiLinks = [];
+  let wikiLinksExpanded = false;
   let visibleExcerptCount = 0;
 
   function loadAiPref() {
@@ -1678,7 +1728,13 @@
       const doc = await res.json();
       modalTitle.textContent = doc.page_title || "Tài liệu gốc WikiCrop";
       modalSubtitle.textContent = doc.section_path ? `Mục: ${doc.section_path}` : "";
+      const docWikiHref = safeExternalHttpUrl(doc.wiki_url || doc.wiki_page_url || "");
       const blocks = [];
+      if (docWikiHref) {
+        blocks.push(
+          `<div style="margin-bottom:10px;display:flex;justify-content:flex-end"><a class="btn-wiki-link" href="${escapeHtml(docWikiHref)}" target="_blank" rel="noopener noreferrer">Mở bài viết trên WikiCrop ↗</a></div>`
+        );
+      }
       if (doc.prev_unit) {
         blocks.push(`
           <div class="passage-block">
@@ -1744,6 +1800,13 @@
       openPassageModal(passBtn.dataset.unitId || "");
       return;
     }
+    const wikiToggle = ev.target.closest("[data-wiki-toggle]");
+    if (wikiToggle) {
+      wikiLinksExpanded = !wikiLinksExpanded;
+      const box = document.getElementById("answer-wiki-links-slot");
+      if (box) box.innerHTML = renderWikiLinksSection(currentWikiLinks, wikiLinksExpanded);
+      return;
+    }
     const entTarget = ev.target.closest("[data-entity-key]");
     if (entTarget && !entTarget.closest(".svg-node")) {
       const ek = entTarget.dataset.entityKey || "";
@@ -1799,8 +1862,22 @@
       }
 
       answerEntities.innerHTML = (data.entities || [])
-        .map((e) => `<button type="button" class="chip chip-clickable" data-entity-key="${escapeHtml(e.entity_key || "")}">${escapeHtml(e.ten || e.entity_key)}</button>`)
+        .map((e) => {
+          const nm = e.ten || e.entity_key;
+          const ek = e.entity_key || "";
+          const wUrl = safeExternalHttpUrl(e.wiki_url || "");
+          if (wUrl) {
+            return `<span class="chip-group"><button type="button" class="chip chip-clickable" data-entity-key="${escapeHtml(ek)}">${escapeHtml(nm)}</button><a class="chip-ext-link" href="${escapeHtml(wUrl)}" target="_blank" rel="noopener noreferrer" title="Mở trang «${escapeHtml(nm)}» trên WikiCrop">↗</a></span>`;
+          }
+          return `<button type="button" class="chip chip-clickable" data-entity-key="${escapeHtml(ek)}">${escapeHtml(nm)}</button>`;
+        })
         .join("");
+
+      currentWikiLinks = data.wiki_links || [];
+      wikiLinksExpanded = false;
+      const wikiLinksSlotHtml = currentWikiLinks.length
+        ? `<div id="answer-wiki-links-slot">${renderWikiLinksSection(currentWikiLinks, false)}</div>`
+        : "";
 
       if (data.refused) {
         answerBody.innerHTML = `<div class="refusal-box"><strong>Từ chối an toàn:</strong> ${escapeHtml(data.answer)}</div>`;
@@ -1819,8 +1896,8 @@
             : "";
         answerBody.innerHTML =
           proseHtml || specsHtml
-            ? `${normNotice}${proseHtml}${specsHtml}`
-            : `${normNotice}<p class="answer-para">${escapeHtml(data.answer || "Chưa tìm thấy thông tin phù hợp trong kho tri thức.")}</p>`;
+            ? `${normNotice}${proseHtml}${specsHtml}${wikiLinksSlotHtml}`
+            : `${normNotice}<p class="answer-para">${escapeHtml(data.answer || "Chưa tìm thấy thông tin phù hợp trong kho tri thức.")}</p>${wikiLinksSlotHtml}`;
       }
 
       currentExcerpts = data.source_excerpts || [];
@@ -1940,11 +2017,18 @@
         .map((f) => `<div class="fact-row">${escapeHtml(f.formatted || "")}</div>`)
         .join("");
 
+      const entWikiHref = safeExternalHttpUrl(ent.wiki_url || "");
+      const entWikiBtn = entWikiHref
+        ? `<a class="btn-wiki-link" href="${escapeHtml(entWikiHref)}" target="_blank" rel="noopener noreferrer">Mở trên WikiCrop ↗</a>`
+        : "";
       exploreDetail.innerHTML = `
         <div class="panel-header">
           <div class="panel-title-row">
             <h2>${escapeHtml(ent.ten || entityKey)}</h2>
-            <span class="badge badge-emerald">${escapeHtml(ent.label || "")}</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="badge badge-emerald">${escapeHtml(ent.label || "")}</span>
+              ${entWikiBtn}
+            </div>
           </div>
           <div class="panel-hint"><code>${escapeHtml(ent.entity_key || "")}</code>${ent.cach_goi && ent.cach_goi.length ? ` · Đồng nghĩa: ${escapeHtml(ent.cach_goi.join(", "))}` : ""}</div>
           ${ent.mo_ta ? `<p style="margin:8px 0 0">${escapeHtml(ent.mo_ta)}</p>` : ""}

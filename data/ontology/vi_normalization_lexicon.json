@@ -875,7 +875,8 @@
     "đạo ôn",
     "bạc lá",
     "vàng lá thối rễ",
-    "đốm lá vi khuẩn"
+    "đốm lá vi khuẩn",
+    "liệt kê"
   ],
   "must_preserve_intent_terms": [
     "bị cấm",
@@ -1089,11 +1090,18 @@
   "phase_labels_vi": {
     "lam_dat": "Làm đất",
     "chon_giong": "Chọn & xử lý giống",
+    "xu_ly_giong": "Chọn & xử lý giống",
+    "nhan_giong": "Nhân giống",
     "thoi_vu": "Thời vụ & gieo trồng",
+    "gieo_trong": "Gieo trồng",
     "mat_do": "Mật độ & khoảng cách",
     "bon_phan": "Bón phân",
     "tuoi_tieu": "Tưới tiêu",
+    "tuoi_nuoc": "Tưới & quản lý nước",
+    "nuoc": "Tưới & quản lý nước",
+    "ra_hoa": "Ra hoa & đậu quả",
     "thu_hoach": "Thu hoạch & bảo quản",
+    "bao_quan": "Bảo quản",
     "cham_soc": "Chăm sóc",
     "phong_tru": "Phòng trừ sâu bệnh"
   },

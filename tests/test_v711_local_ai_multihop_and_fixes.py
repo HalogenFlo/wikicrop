@@ -3704,3 +3704,82 @@ def test_live_neo4j_t01_no_duplicate_lua_refusal_and_t14_unrecorded_pest_clean()
     assert "chưa ghi nhận chi tiết triệu chứng" in joined_t14.lower()
     assert out_t14["key_specs"] == []
     assert is_protected_caveat_paragraph(out_t14["summary_paragraphs"][0]) is True
+
+
+def test_wikicrop_urls_and_five_live_polish_fixes() -> None:
+    from wikicrop_kg.local_ai.planner import LocalQueryPlanner
+    from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
+    from wikicrop_kg.web.answer_formatter import _clean_display_text, format_web_answer
+    from wikicrop_kg.web.app import _attach_wiki_links
+    from wikicrop_kg.web.neo4j_explorer import build_wikicrop_url
+
+    # 1. MediaWiki URL builder matches verified wikicrop.lab.io.vn patterns
+    u_st25 = build_wikicrop_url("Lúa ST25", page_id=66)
+    assert u_st25 == "https://wikicrop.lab.io.vn/wikicrop/index.php/L%C3%BAa_ST25"
+    u_sec = build_wikicrop_url("Lúa Đài Thơm 8", page_id=67, section_path="Giới thiệu > Đặc điểm")
+    assert u_sec == "https://wikicrop.lab.io.vn/wikicrop/index.php/L%C3%BAa_%C4%90%C3%A0i_Th%C6%A1m_8#%C4%90%E1%BA%B7c_%C4%91i%E1%BB%83m"
+    u_curid = build_wikicrop_url("", unit_id="u:62:0005")
+    assert u_curid == "https://wikicrop.lab.io.vn/wikicrop/index.php?curid=62"
+    assert build_wikicrop_url("Main Page", page_id=1) == ""
+
+    ents_l = [{"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25", "has_dedicated_page": True, "dedicated_page_id": 66}]
+    exs_l = [{"unit_id": "u:66:0001", "page_id": 66, "page_title": "Lúa ST25", "section_path": "Đặc điểm"}]
+    cits_l = [{"source_id": "u:66:0001", "page_title": "Lúa ST25", "quote": "test"}]
+    wlinks = _attach_wiki_links(ents_l, exs_l, cits_l)
+    assert ents_l[0]["wiki_url"] == u_st25
+    assert exs_l[0]["wiki_url"].startswith(u_st25 + "#")
+    assert cits_l[0]["wiki_url"] == u_st25
+    assert len(wlinks) == 2
+
+    # 2. Lexicon phase labels include nuoc / nhan_giong / ra_hoa
+    load_vi_normalization_lexicon.cache_clear()
+    phases_vi = load_vi_normalization_lexicon().get("phase_labels_vi") or {}
+    assert phases_vi.get("nuoc") == "Tưới & quản lý nước"
+    assert phases_vi.get("nhan_giong") == "Nhân giống"
+    assert phases_vi.get("ra_hoa") == "Ra hoa & đậu quả"
+
+    # 3. Planner restores leading "Liệt kê" corrupted by SLM to "Lịch sự"
+    bad_lead_slm = _FakeSLMBackend(
+        lambda s, u, kw: (
+            json.dumps(
+                {
+                    "normalized_query": "Lịch sự các giống lúa thơm phổ biến?",
+                    "mode": "hybrid",
+                    "scope_tier": "broad",
+                    "top_k": 20,
+                },
+                ensure_ascii=False,
+            ),
+            "ok",
+            1.0,
+        ),
+        status_dict=_v711_status(),
+        model_name="qwen3-1.7b-v711",
+    )
+    route_t06 = LocalQueryPlanner(bad_lead_slm).plan("Liệt kê các giống lúa thơm phổ biến")
+    assert route_t06.normalized_query.startswith("Liệt kê ")
+
+    # 4. Formatter strips "105 – từ 115 ngày" OCR glitch
+    assert _clean_display_text("105 – từ 115 ngày") == "105 – 115 ngày"
+
+    # 5. Focused comparison drops unasked soaking instructions and caps redundant prose
+    out_t05 = format_web_answer(
+        "So sánh năng suất và thời gian sinh trưởng của lúa ST25 và OM5451",
+        "Ngâm ủ giống là công đoạn quan trọng nhất của lúa ST25, cần ủ ngâm từ 36 - 48 tiếng.",
+        mode_used="local",
+        entities=[
+            {"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25", "cach_goi": ["ST25"]},
+            {"entity_key": "giongcay:lua_om5451", "label": "GiongCay", "ten": "Lúa OM5451", "cach_goi": ["OM5451"]},
+        ],
+        facts=[
+            {"fact_id": "o1", "fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:lua_st25", "subject_name": "Lúa ST25", "trait_name": "Năng suất", "raw_value": "6,5-7,0", "unit_raw": "tấn/ha"},
+            {"fact_id": "o2", "fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:lua_om5451", "subject_name": "Lúa OM5451", "trait_name": "Năng suất", "raw_value": "6-8", "unit_raw": "tấn/ha"},
+            {"fact_id": "o3", "fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:lua_st25", "subject_name": "Lúa ST25", "trait_name": "Thời gian sinh trưởng", "raw_value": "95-115", "unit_raw": "ngày"},
+            {"fact_id": "o4", "fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:lua_om5451", "subject_name": "Lúa OM5451", "trait_name": "Thời gian sinh trưởng", "raw_value": "90-105", "unit_raw": "ngày"},
+        ],
+        relationships=[],
+        text_units=[],
+    )
+    joined_t05 = " ".join(out_t05["summary_paragraphs"])
+    assert "6,5-7,0 tấn/ha" in joined_t05 and "6-8 tấn/ha" in joined_t05
+    assert "ngâm ủ" not in joined_t05.lower()

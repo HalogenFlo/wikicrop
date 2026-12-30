@@ -84,7 +84,12 @@ from wikicrop_kg.web.concept_qa import (
     is_banned_bvtv_catalog_query,
     load_agronomic_concepts,
 )
-from wikicrop_kg.web.neo4j_explorer import _NEO4J_SAFE_ERRORS, Neo4jExplorer, format_fact_summary
+from wikicrop_kg.web.neo4j_explorer import (
+    _NEO4J_SAFE_ERRORS,
+    Neo4jExplorer,
+    build_wikicrop_url,
+    format_fact_summary,
+)
 from wikicrop_kg.web.v711_ai_orchestrator import V711AIOrchestrator
 from wikicrop_kg.web.v711_pipeline_fixes import (
     backfill_single_cultivar_missing_specs,
@@ -147,6 +152,107 @@ _TRANSIENT_NEO4J_ERR_NAMES = frozenset({
 _GENERIC_BREEDING_PHAN_NHOM = frozenset(str(x) for x in (_APP_UMBRELLA.get("breeding_phan_nhom") or ()))
 _GENERIC_UMBRELLA_PEST = frozenset(str(x) for x in (_APP_UMBRELLA.get("umbrella_pest") or ()))
 _GENERIC_UMBRELLA_MAT = frozenset(str(x) for x in (_APP_UMBRELLA.get("umbrella_material") or ()))
+
+
+def _attach_wiki_links(
+    entities: list[dict[str, Any]] | None,
+    excerpts: list[dict[str, Any]] | None,
+    citations: list[dict[str, Any]] | None = None,
+    *,
+    text_units: list[dict[str, Any]] | None = None,
+    local_index: Any = None,
+) -> list[dict[str, Any]]:
+    """Gắn `wiki_url` cho thực thể/trích dẫn/excerpt và trả về danh sách `wiki_links` đã khử trùng."""
+    ents_l = [e for e in (entities or []) if isinstance(e, dict)]
+    ex_l = [x for x in (excerpts or []) if isinstance(x, dict)]
+    cit_l = [c for c in (citations or []) if isinstance(c, dict)]
+    tu_l = [u for u in (text_units or []) if isinstance(u, dict)]
+
+    # 1) Bảng tra cứu page_id / page_title từ excerpts, text_units và local_index entities
+    page_by_title: dict[str, tuple[str, Any]] = {}
+    for src in (*ex_l, *tu_l):
+        pt = str(src.get("page_title") or src.get("trang_nguon") or "").strip()
+        pid = src.get("page_id")
+        if pt and norm_vi_key(pt) not in {"main page", "main_page", "trang chinh"}:
+            page_by_title.setdefault(norm_vi_key(pt), (pt, pid))
+
+    ded_by_key: dict[str, Any] = {}
+    if local_index is not None:
+        for le in getattr(local_index, "entities", ()) or ():
+            lek = str(le.get("entity_key") or "").strip()
+            lpid = le.get("dedicated_page_id")
+            if lek and lpid:
+                ded_by_key[lek] = lpid
+
+    # 2) Gắn wiki_url vào từng excerpt & citation
+    for ex in ex_l:
+        pt = str(ex.get("page_title") or "").strip()
+        pid = ex.get("page_id")
+        uid = str(ex.get("unit_id") or "").strip()
+        sp = str(ex.get("section_path") or "").strip()
+        if not ex.get("wiki_page_url"):
+            ex["wiki_page_url"] = build_wikicrop_url(pt, page_id=pid, unit_id=uid)
+        if not ex.get("wiki_url"):
+            ex["wiki_url"] = build_wikicrop_url(pt, page_id=pid, section_path=sp, unit_id=uid)
+
+    for cit in cit_l:
+        if cit.get("wiki_url"):
+            continue
+        pt = str(cit.get("page_title") or "").strip()
+        sid = str(cit.get("source_id") or cit.get("unit_id") or "").strip()
+        if not sid.startswith(("bvtv_registry:", "comm:", "obs:", "step:", "pest:", "pg:")):
+            pid = page_by_title.get(norm_vi_key(pt), (pt, None))[1] if pt else None
+            u = build_wikicrop_url(pt, page_id=pid, unit_id=sid)
+            if u:
+                cit["wiki_url"] = u
+
+    # 3) Gắn wiki_url vào từng thực thể có trang bài viết trên WikiCrop + dựng danh sách `wiki_links`
+    wiki_links: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    _linkable_ent_labels = {"GiongCay", "CayTrong", "PhanNhomGiong", "SauBenh", "NhomCay", "HoatChatDuongChat", "SanPhamVatTu"}
+
+    def _push_link(title: str, url: str, *, kind: str, section: str = "", entity_key: str = "") -> None:
+        if not url or not title or url in seen_urls:
+            return
+        seen_urls.add(url)
+        item: dict[str, Any] = {"title": title, "url": url, "kind": kind}
+        if section:
+            item["section"] = section
+        if entity_key:
+            item["entity_key"] = entity_key
+        wiki_links.append(item)
+
+    for e in ents_l:
+        ek = str(e.get("entity_key") or "").strip()
+        ten = str(e.get("ten") or e.get("ten_chinh") or "").strip()
+        lbl = str(e.get("label") or "").strip()
+        ten_n = norm_vi_key(ten)
+        pid = e.get("dedicated_page_id") or ded_by_key.get(ek)
+        has_ded = bool(e.get("has_dedicated_page")) or bool(pid)
+        url_e = ""
+        if ten and (has_ded or ten_n in page_by_title):
+            use_title = page_by_title[ten_n][0] if ten_n in page_by_title else ten
+            use_pid = pid if pid is not None else page_by_title.get(ten_n, (ten, None))[1]
+            url_e = build_wikicrop_url(use_title, page_id=use_pid)
+        elif ten and lbl in _linkable_ent_labels and str(e.get("coverage_status") or "") == "full":
+            url_e = build_wikicrop_url(ten)
+        if url_e:
+            e["wiki_url"] = url_e
+            if lbl in _linkable_ent_labels:
+                _push_link(ten, url_e, kind="entity", entity_key=ek)
+
+    for ex in ex_l:
+        pt = str(ex.get("page_title") or "").strip()
+        sp = str(ex.get("section_path") or "").strip()
+        leaf = sp.split(">")[-1].strip() if sp else ""
+        if leaf and norm_vi_key(leaf) in {"giới thiệu", "gioi thieu", "tham khảo", "tham khao"}:
+            leaf = ""
+        u = str(ex.get("wiki_url") or ex.get("wiki_page_url") or "").strip()
+        if pt and u:
+            disp = f"{pt} › {leaf}" if leaf else pt
+            _push_link(disp, u, kind="section" if leaf else "page", section=leaf)
+
+    return wiki_links
 
 
 def _call_with_neo4j_retry[T](fn: Callable[[], T]) -> T:
@@ -3447,6 +3553,16 @@ def create_app(
                 )
                 if _u_res0 is not None:
                     _u_ref0 = bool(_u_res0.get("refused"))
+                    _u_wiki_links0 = (
+                        []
+                        if _u_ref0
+                        else _attach_wiki_links(
+                            _u_res0["entities"],
+                            _u_res0["source_excerpts"],
+                            _u_res0["citations"],
+                            local_index=_local_idx_pre0,
+                        )
+                    )
                     return {
                         "query": req.query,
                         "normalized_query": _det_q_pre,
@@ -3468,6 +3584,7 @@ def create_app(
                         "total_excerpts": len(_u_res0["source_excerpts"]),
                         "effective_top_k": _resolve_retrieval_budget(_det_q_pre, "local", 0)[0],
                         "entities": _u_res0["entities"],
+                        "wiki_links": _u_wiki_links0,
                         "primary_entity_key": _u_res0["primary_entity_key"],
                         "graph_mode": _u_res0["graph_mode"],
                         "facts": _u_res0["facts"],
@@ -3918,6 +4035,16 @@ def create_app(
             )
             if _unanchored_res is not None:
                 _u_ref = bool(_unanchored_res.get("refused"))
+                _u_wiki_links = (
+                    []
+                    if _u_ref
+                    else _attach_wiki_links(
+                        _unanchored_res["entities"],
+                        _unanchored_res["source_excerpts"],
+                        _unanchored_res["citations"],
+                        local_index=_local_idx_live,
+                    )
+                )
                 return {
                     "query": req.query,
                     "normalized_query": effective_query,
@@ -3939,6 +4066,7 @@ def create_app(
                     "total_excerpts": len(_unanchored_res["source_excerpts"]),
                     "effective_top_k": retrieval_top_k,
                     "entities": _unanchored_res["entities"],
+                    "wiki_links": _u_wiki_links,
                     "primary_entity_key": _unanchored_res["primary_entity_key"],
                     "graph_mode": _unanchored_res["graph_mode"],
                     "facts": _unanchored_res["facts"],
@@ -7686,24 +7814,62 @@ def create_app(
                 )
                 if _asks_res_only:
                     _var_res_lines: list[str] = []
+                    _var_res_pest_match_lines: list[str] = []
+                    _var_stress_lines: list[str] = []
+                    _var_ek_r = str(focus_info["exact_vars"][0].get("entity_key") or "").strip()
+                    _p_asked_n = (
+                        norm_vi_key(str(focus_info["exact_pests"][0].get("ten") or ""))
+                        if focus_pest_keys and focus_info.get("exact_pests")
+                        else ""
+                    )
+                    _has_qual_edge_for_pest = False
+                    # Đồng bộ các cạnh KHANG/CHONG_CHIU/NHIEM trực tiếp từ đồ thị (tránh lệch với bảng thông số)
+                    for _r_res in relationships or ():
+                        if (
+                            str(_r_res.get("src_key") or "") == _var_ek_r
+                            and str(_r_res.get("rel_type") or "") in {"KHANG", "CHONG_CHIU", "NHIEM"}
+                        ):
+                            _rt_r = str(_r_res.get("rel_type") or "")
+                            _dn_r = str(_r_res.get("dst_name") or "").strip()
+                            if not _dn_r:
+                                continue
+                            _lbl_r = "Kháng" if _rt_r == "KHANG" else ("Chống chịu" if _rt_r == "CHONG_CHIU" else "Nhiễm")
+                            _line_r = f"Kháng sâu bệnh: {_lbl_r} {_dn_r}"
+                            if _p_asked_n and _p_asked_n in norm_vi_key(_dn_r):
+                                _has_qual_edge_for_pest = True
+                                _var_res_pest_match_lines.append(_line_r)
+                            else:
+                                _var_res_lines.append(_line_r)
                     for _f_r in safe_facts or ():
                         if str(_f_r.get("fact_type") or "") != "QuanSatTinhTrang":
                             continue
                         _tf_r = str(_f_r.get("trait_family") or "")
                         _tn_r = norm_vi_key(str(_f_r.get("trait_name") or ""))
-                        if _tf_r in {"khang_sau_benh", "khang_sau_benh_stress", "chong_chiu_moi_truong"} or any(
+                        if _tf_r in {"khang_sau_benh", "khang_sau_benh_stress"} or any(
                             k in _tn_r for k in ("kháng", "nhiễm", "chống chịu", "chống đổ", "phản ứng")
                         ):
                             _rv_r = str(_f_r.get("raw_value") or "").strip()
                             if _rv_r:
-                                _var_res_lines.append(f"{_f_r.get('trait_name')}: {_rv_r}")
-                    if _var_res_lines:
+                                _entry_r = f"{_f_r.get('trait_name')}: {_rv_r}"
+                                if _p_asked_n and _p_asked_n in norm_vi_key(_entry_r):
+                                    _var_res_pest_match_lines.append(_entry_r)
+                                else:
+                                    _var_res_lines.append(_entry_r)
+                        elif _tf_r == "chong_chiu_moi_truong" or "chịu " in _tn_r:
+                            _rv_s = str(_f_r.get("raw_value") or "").strip()
+                            if _rv_s:
+                                _var_stress_lines.append(f"{_f_r.get('trait_name')}: {_rv_s}")
+                    _merged_res_lines = list(dict.fromkeys([*_var_res_pest_match_lines, *_var_res_lines]))
+                    if not (focus_pest_keys and _merged_res_lines):
+                        _merged_res_lines = list(dict.fromkeys([*_merged_res_lines, *_var_stress_lines]))
+                    if _merged_res_lines:
                         _vname_r = str(focus_info["exact_vars"][0].get("ten") or "Giống này").strip()
-                        _res_txt = f"Theo dữ liệu WikiCrop về khả năng kháng/chống chịu của {_vname_r}: " + "; ".join(list(dict.fromkeys(_var_res_lines))[:6]) + "."
+                        _res_txt = f"Theo dữ liệu WikiCrop về khả năng kháng/chống chịu của {_vname_r}: " + "; ".join(_merged_res_lines[:6]) + "."
                         _res_caveat = ""
                         if focus_pest_keys:
                             _p_asked = str(focus_info["exact_pests"][0].get("ten") or "").strip()
-                            if _p_asked and norm_vi_key(_p_asked) not in norm_vi_key(_res_txt):
+                            _has_numeric_irri = bool(re.search(r"\bcấp\s*(?:bệnh\s*)?\d|\d\s*/\s*9\b", _res_txt, re.IGNORECASE))
+                            if _p_asked and (norm_vi_key(_p_asked) not in norm_vi_key(_res_txt) or (_has_qual_edge_for_pest and not _has_numeric_irri)):
                                 _rice_cands = [
                                     _vname_r,
                                     str(focus_info["exact_vars"][0].get("entity_key") or ""),
@@ -7723,7 +7889,10 @@ def create_app(
                                     for c in _rice_cands
                                 )
                                 if _is_rice_res:
-                                    _res_caveat = f"Lưu ý dữ liệu: hiện chưa có điểm cấp IRRI riêng biệt cho {_p_asked} trên {_vname_r}."
+                                    if _has_qual_edge_for_pest:
+                                        _res_caveat = f"Lưu ý dữ liệu: đồ thị ghi nhận quan hệ kháng {_p_asked} ở mức định tính, hiện chưa có điểm cấp IRRI (0–9) chi tiết trên {_vname_r}."
+                                    else:
+                                        _res_caveat = f"Lưu ý dữ liệu: hiện chưa có điểm cấp IRRI riêng biệt cho {_p_asked} trên {_vname_r}."
                                 else:
                                     _res_caveat = f"Lưu ý dữ liệu: hiện chưa có mức đánh giá kháng bệnh riêng biệt trong WikiCrop cho {_p_asked} trên {_vname_r}."
                         final_summary = [_res_txt, _res_caveat] if _res_caveat else [_res_txt]
@@ -8147,6 +8316,19 @@ def create_app(
                     or bool({"pesticide_treatment", "pest_damage"} & q_intents_live)
                     or bool(focus_mat_keys)
                 )
+                _has_legal_hd = any(
+                    str(f_ok.get("fact_type") or "") == "HuongDanDacTri"
+                    and not f_ok.get("source_quarantined")
+                    for f_ok in safe_facts
+                )
+                _rendered_low_supp = norm_vi_key(" ".join(str(p or "") for p in final_summary))
+                _supp_still_mentioned = any(
+                    (
+                        len(_bm_base := norm_vi_key(re.sub(r"\s*\(.*?\)\s*", "", str(bm_s or "")).strip())) >= 3
+                        and re.search(rf"(?<!\w){re.escape(_bm_base)}(?!\w)", _rendered_low_supp)
+                    )
+                    for bm_s in _suppressed_banned_mats
+                )
                 if (
                     _suppressed_banned_mats
                     and not query_banned
@@ -8155,6 +8337,7 @@ def create_app(
                     and not rec_mode_active
                     and not _cc_replace
                     and not (_is_sym_only_q and not focus_mat_keys)
+                    and (not _has_legal_hd or _supp_still_mentioned)
                 ):
                     _supp_warn = format_banned_bvtv_warning({
                         "regulatory_status": "banned_or_withdrawn_vn",
@@ -8654,7 +8837,7 @@ def create_app(
                 )
                 _carried_trait_groups = (
                     _app_active_trait_groups(effective_query, entities=entities)
-                    if len(primary_focus_keys) == 1 and final_summary
+                    if len(primary_focus_keys) >= 1 and final_summary
                     else []
                 )
                 _existing_sum_n = norm_vi_key(" ".join(final_summary))
@@ -8664,11 +8847,31 @@ def create_app(
                         if not re.search(r"chưa\s+ghi\s+nhận|chưa\s+có\s+dữ\s+liệu", str(p or ""), re.IGNORECASE)
                     )
                 )
-                _missing_carried_groups = (
-                    [g for g in _carried_trait_groups if not _app_has_word_cue(_existing_answered_n, g[2])]
-                    if _carried_trait_groups
-                    else []
-                )
+                if len(primary_focus_keys) >= 2 and _carried_trait_groups:
+                    _missing_carried_groups = []
+                    for _cg in _carried_trait_groups:
+                        _cg_covered_all = True
+                        for _pfk in primary_focus_keys:
+                            _pf_ent = next((e for e in entities if str(e.get("entity_key") or "") == _pfk), None)
+                            _pf_nm = norm_vi_key(str((_pf_ent or {}).get("ten") or ""))
+                            _pf_blob = norm_vi_key(
+                                " ".join(
+                                    str(p or "") for p in final_summary
+                                    if _pf_nm and _pf_nm in norm_vi_key(str(p or ""))
+                                    and not re.search(r"chưa\s+ghi\s+nhận|chưa\s+có\s+dữ\s+liệu", str(p or ""), re.IGNORECASE)
+                                )
+                            )
+                            if not _app_has_word_cue(_pf_blob, _cg[2]):
+                                _cg_covered_all = False
+                                break
+                        if not _cg_covered_all:
+                            _missing_carried_groups.append(_cg)
+                else:
+                    _missing_carried_groups = (
+                        [g for g in _carried_trait_groups if not _app_has_word_cue(_existing_answered_n, g[2])]
+                        if _carried_trait_groups
+                        else []
+                    )
                 # If every asked trait group is already answered in final_summary, skip carried-over prose completely.
                 _should_add_carried = not (_carried_trait_groups and not _missing_carried_groups)
                 if _should_add_carried:
@@ -8842,11 +9045,18 @@ def create_app(
                             _sid_cur = f"SUM{_idx_sr}"
                             _sid_to_para_idx[_sid_cur] = _para_i
                             _row_is_semicolon_list[_sid_cur] = False
+                            _asks_sym_pin = bool(focus_pest_keys) and any(
+                                k in qn for k in ("triệu chứng", "trieu chung", "dấu hiệu", "dau hieu", "biểu hiện")
+                            )
+                            _is_sym_sent_pin = _asks_sym_pin and any(
+                                kw in norm_vi_key(_sent)
+                                for kw in ("triệu chứng", "bệnh hại trên", "vết bệnh", "hình thoi", "dấu hiệu", "biểu hiện")
+                            )
                             _s_row: dict[str, Any] = {
                                 "sid": _sid_cur,
                                 "text": _sent,
                                 "is_safety": False,
-                                "pinned": False,
+                                "pinned": _is_sym_sent_pin,
                             }
                             if _para_hdr_ek:
                                 _s_row["entity_key"] = _para_hdr_ek
@@ -8914,10 +9124,20 @@ def create_app(
                                 if _flushed:
                                     _regrouped_sum.append(_flushed)
                             if _regrouped_sum:
+                                # Giữ các đoạn mở đầu so sánh nhiều giống (`Lúa ST25: ...`, `Lúa OM5451: ...`) cố định ở đầu
+                                if len(primary_focus_keys) >= 2 and _focus_hdr_norms:
+                                    _lead_ent_pins = [
+                                        _rs for _rs in _regrouped_sum
+                                        if ":" in _rs and norm_vi_key(_rs.split(":", 1)[0].strip()) in _focus_hdr_norms
+                                    ]
+                                    if _lead_ent_pins:
+                                        _rest_ent_sum = [_rs for _rs in _regrouped_sum if _rs not in _lead_ent_pins]
+                                        _regrouped_sum = [*_lead_ent_pins, *_rest_ent_sum]
                                 final_summary = _regrouped_sum
             except (RuntimeError, ValueError, TypeError, AttributeError, KeyError, OSError):
                 pass
         try:
+            _polish_max_blocks = 4 if len(primary_focus_keys) >= 2 else None
             final_summary, slm_tel = v711_orch.polish_final_summary(
                 effective_query,
                 final_summary,
@@ -8927,7 +9147,7 @@ def create_app(
                 skip_polish=_skip_polish,
                 required_entities=req_ents,
                 entities=entities,
-                max_editable_blocks=None,
+                max_editable_blocks=_polish_max_blocks,
             )
         except (RuntimeError, ValueError, TypeError, AttributeError, KeyError, OSError):
             slm_tel = {
@@ -9276,6 +9496,21 @@ def create_app(
         # Q62: Regulatory fallback citation when banned legal query has no citations
         if banned_legal_q and not out_citations:
             out_citations = [build_regulatory_fallback_citation()]
+        for _sp_fix in filtered_key_specs:
+            if isinstance(_sp_fix, dict) and _sp_fix.get("value"):
+                _sp_fix["value"] = re.sub(
+                    r"(\d)\s*[–—-]\s*từ\s+(\d)",
+                    r"\1 – \2",
+                    str(_sp_fix["value"]),
+                    flags=re.IGNORECASE,
+                )
+        _out_wiki_links = _attach_wiki_links(
+            entities,
+            excerpts,
+            out_citations,
+            text_units=scoped_units,
+            local_index=_local_idx_live,
+        )
 
         return {
             "query": req.query,
@@ -9304,6 +9539,7 @@ def create_app(
             "total_excerpts": len(excerpts),
             "effective_top_k": retrieval_top_k,
             "entities": entities,
+            "wiki_links": _out_wiki_links,
             "primary_entity_key": primary_entity_key,
             "graph_mode": graph_mode,
             "facts": formatted_facts,

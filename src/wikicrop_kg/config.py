@@ -81,6 +81,10 @@ class Settings:
     embedding_dim: int = int(os.getenv("WIKICROP_EMBED_DIM", "384"))
     embedding_backend: str = os.getenv("WIKICROP_EMBED_BACKEND", "auto")
     embedding_model: str = os.getenv("WIKICROP_EMBED_MODEL", "intfloat/multilingual-e5-small")
+    wiki_base_url: str = os.getenv(
+        "WIKICROP_WIKI_BASE_URL",
+        "https://wikicrop.lab.io.vn/wikicrop/index.php",
+    ).strip().rstrip("/")
 
     # Cấu hình AI Local (SLM GGUF qua llama-cpp-python; tự fallback tất định nếu thiếu/lỗi)
     local_ai_enabled: bool = _parse_bool_env("WIKICROP_LOCAL_AI_ENABLED", True)

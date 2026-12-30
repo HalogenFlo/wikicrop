@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
+from urllib.parse import quote
 
+from wikicrop_kg.config import settings
 from wikicrop_kg.core.contracts_v7 import classify_coverage_status
 from wikicrop_kg.core.json_utils import norm_vi_key, slugify_vi
 from wikicrop_kg.graph.graphrag_index import (
@@ -57,6 +59,55 @@ _UNIT_SAFE_FILTER_NXT = (
     "AND NOT toLower(coalesce(nxt.heading_path, nxt.section_path, '')) CONTAINS 'tham khảo' "
     "AND NOT toLower(coalesce(nxt.clean_text, '')) CONTAINS 'truy cập ngày'"
 )
+
+_MAIN_PAGE_TITLE_KEYS = frozenset({"main page", "main_page", "trang chinh", "trang chính"})
+
+
+def _extract_page_id_from_unit_id(unit_id: str) -> int | None:
+    m = re.match(r"^u:(\d+):", str(unit_id or "").strip())
+    if m:
+        val = int(m.group(1))
+        return val if val > 0 else None
+    return None
+
+
+def build_wikicrop_url(
+    page_title: str = "",
+    *,
+    page_id: int | str | None = None,
+    section_path: str = "",
+    unit_id: str = "",
+    base_url: str | None = None,
+) -> str:
+    """Tạo URL bài viết MediaWiki gốc trên wikicrop.lab.io.vn (hỗ trợ deep-link #section UTF-8)."""
+    base = (base_url or settings.wiki_base_url or "https://wikicrop.lab.io.vn/wikicrop/index.php").strip().rstrip("/")
+    title_clean = re.sub(r"\s+", " ", str(page_title or "").strip())
+    pid: int | None = None
+    if isinstance(page_id, int) and page_id > 0:
+        pid = page_id
+    elif isinstance(page_id, str) and page_id.strip().isdigit() and int(page_id.strip()) > 0:
+        pid = int(page_id.strip())
+    if pid is None and unit_id:
+        pid = _extract_page_id_from_unit_id(unit_id)
+
+    url = ""
+    if title_clean and norm_vi_key(title_clean) in _MAIN_PAGE_TITLE_KEYS:
+        return ""
+    if title_clean:
+        slug = title_clean.replace(" ", "_")
+        url = f"{base}/{quote(slug, safe='/():,-.')}"
+    elif pid is not None and pid > 0:
+        url = f"{base}?curid={pid}"
+    if not url:
+        return ""
+
+    sec_raw = str(section_path or "").strip()
+    if sec_raw:
+        leaf = sec_raw.split(">")[-1].strip()
+        if leaf and norm_vi_key(leaf) not in {"giới thiệu", "gioi thieu", "tham khảo", "tham khao"}:
+            anchor_slug = re.sub(r"\s+", "_", leaf)
+            url = f"{url}#{quote(anchor_slug, safe='/-():,.')}"
+    return url
 def _rel_safe_filter(alias: str = "r") -> str:
     """Return Cypher safety predicate for a relationship alias."""
     return (
@@ -376,7 +427,15 @@ class Neo4jExplorer:
             and "tham khảo" not in str(ex.get("section_path") or "").lower()
             and "truy cập ngày" not in str(ex.get("full_text") or "").lower()
         ]
-        return non_ref[:max_excerpts]
+        out_trimmed = non_ref[:max_excerpts]
+        for ex in out_trimmed:
+            pt = str(ex.get("page_title") or "")
+            pid = ex.get("page_id")
+            uid = str(ex.get("unit_id") or "")
+            sp = str(ex.get("section_path") or "")
+            ex["wiki_page_url"] = build_wikicrop_url(pt, page_id=pid, unit_id=uid)
+            ex["wiki_url"] = build_wikicrop_url(pt, page_id=pid, section_path=sp, unit_id=uid)
+        return out_trimmed
 
     def get_document_passage(self, unit_id: str) -> dict[str, Any] | None:
         """Lấy chi tiết một đoạn văn gốc trên Neo4j kèm đoạn liền trước và liền sau."""
@@ -418,7 +477,21 @@ class Neo4jExplorer:
                 """,
                 unit_id=unit_id.strip(),
             ).single()
-        return dict(row) if row else None
+        if not row:
+            return None
+        doc = dict(row)
+        doc["wiki_page_url"] = build_wikicrop_url(
+            str(doc.get("page_title") or ""),
+            page_id=doc.get("page_id"),
+            unit_id=str(doc.get("unit_id") or ""),
+        )
+        doc["wiki_url"] = build_wikicrop_url(
+            str(doc.get("page_title") or ""),
+            page_id=doc.get("page_id"),
+            section_path=str(doc.get("section_path") or ""),
+            unit_id=str(doc.get("unit_id") or ""),
+        )
+        return doc
 
     def search_entities(self, query: str, *, limit: int = 12) -> list[dict[str, Any]]:
         """Tìm kiếm thực thể trên Neo4j qua Fulltext Index + CONTAINS kèm xếp hạng khớp chính xác cụm từ."""
@@ -542,7 +615,9 @@ class Neo4jExplorer:
                        coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
                        n.ten AS ten,
                        coalesce(n.cach_goi, []) AS cach_goi,
-                       coalesce(n.mo_ta, '') AS mo_ta
+                       coalesce(n.mo_ta, '') AS mo_ta,
+                       coalesce(n.has_dedicated_page, false) AS has_dedicated_page,
+                       n.dedicated_page_id AS dedicated_page_id
                 LIMIT 1
                 """,
                 entity_key=ek,
@@ -712,14 +787,27 @@ class Neo4jExplorer:
             lbl for lbl in (node_row.get("labels") or [])
             if lbl not in {"ThucTheCayTrong", "KhaiNiemMien"}
         ]
+        ent_ten = str(node_row.get("ten") or node_row["entity_key"])
+        ent_wiki_url = ""
+        if node_row.get("has_dedicated_page") or node_row.get("dedicated_page_id"):
+            ent_wiki_url = build_wikicrop_url(ent_ten, page_id=node_row.get("dedicated_page_id"))
+        if not ent_wiki_url:
+            ent_ten_n = norm_vi_key(ent_ten)
+            for ex_e in excerpts:
+                if norm_vi_key(str(ex_e.get("page_title") or "")) == ent_ten_n and ex_e.get("wiki_page_url"):
+                    ent_wiki_url = str(ex_e["wiki_page_url"])
+                    break
         return {
             "entity": {
                 "entity_key": node_row["entity_key"],
                 "label": labels_list[0] if labels_list else ((node_row.get("labels") or ["ThucThe"])[0]),
                 "labels": node_row.get("labels") or [],
-                "ten": node_row.get("ten") or node_row["entity_key"],
+                "ten": ent_ten,
                 "cach_goi": list(node_row.get("cach_goi") or []),
                 "mo_ta": str(node_row.get("mo_ta") or ""),
+                "has_dedicated_page": bool(node_row.get("has_dedicated_page", False)),
+                "dedicated_page_id": node_row.get("dedicated_page_id"),
+                "wiki_url": ent_wiki_url,
             },
             "taxonomy": [t for t in tax_rows if t.get("taxon_key")],
             "relationships": rel_rows,
