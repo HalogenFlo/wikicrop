@@ -4261,3 +4261,231 @@ def test_live_audit_fixes_d03_d04_d06_d09_and_lock_wait(tmp_path: Path) -> None:
     finally:
         runner._lock.release()
     assert out_busy is None and st_busy == "busy_lock_fallback"
+
+
+def test_async_ask_job_progress_skeleton_and_cancel() -> None:
+    import threading
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.local_ai.rewriter import ShortSummaryPolisher
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.v711_ai_orchestrator import V711AIOrchestrator
+
+    # 1. ShortSummaryPolisher.polish_blocks emits start/done callbacks & obeys cancel_event
+    events: list[tuple[str, int, str, bool]] = []
+    seen_deadlines: list[float] = []
+
+    class _CallbackBackend:
+        is_v711_model = True
+        schema_version = SCHEMA_VERSION
+        schema_hash = schema_hash_v711()
+        n_ctx = 4096
+
+        def __init__(self, gate: threading.Event | None = None, started: threading.Event | None = None) -> None:
+            self.gate = gate
+            self.started = started
+
+        def is_available(self) -> bool:
+            return True
+
+        def status(self) -> dict[str, Any]:
+            return {"enabled": True, "available": True, "is_v711_model": True, "schema_version": SCHEMA_VERSION}
+
+        def generate(
+            self,
+            system_prompt: str,
+            user_prompt: str,
+            *,
+            max_tokens: int = 256,
+            temperature: float = 0.0,
+            json_mode: bool = False,
+            timeout_s: float | None = None,
+            json_schema: dict[str, Any] | None = None,
+            lock_wait_s: float | None = None,
+            cancel_event: threading.Event | None = None,
+        ) -> tuple[str | None, str, float]:
+            if timeout_s is not None:
+                seen_deadlines.append(float(timeout_s))
+            try:
+                payload = json.loads(user_prompt)
+            except (json.JSONDecodeError, TypeError):
+                return json.dumps({"mode": "local", "normalized_query": ""}), "ok", 1.0
+            if "block_id" in payload:
+                if self.started is not None:
+                    self.started.set()
+                if self.gate is not None:
+                    while not self.gate.wait(timeout=0.02):
+                        if cancel_event is not None and cancel_event.is_set():
+                            return None, "cancelled", 5.0
+                bid = payload["block_id"]
+                src = (payload.get("locked_facts") or [""])[0]
+                if "ST25" in src:
+                    prose = "Lúa ST25 cho năng suất đạt mức 7-9 tấn/ha."
+                else:
+                    prose = f"Ghi nhận: {src}"
+                return json.dumps({"block_id": bid, "prose": prose}, ensure_ascii=False), "ok", 2.0
+            return "{}", "ok", 1.0
+
+    pol = ShortSummaryPolisher(_CallbackBackend())
+    blks = [
+        {"block_id": "B1", "entity": "Lúa ST25", "entities": ["Lúa ST25"], "entity_count": 1, "text": "[Cảnh báo pháp lý: ví dụ khóa]", "locked_verbatim": True, "is_safety": True},
+        {"block_id": "B2", "entity": "Lúa ST25", "entities": ["Lúa ST25"], "entity_count": 1, "text": "Lúa ST25: năng suất 7-9 tấn/ha.", "locked_verbatim": False},
+    ]
+    res_p = pol.polish_blocks(
+        "Năng suất lúa ST25?",
+        blks,
+        on_block_start=lambda i, bid: events.append(("start", i, bid, False)),
+        on_block_done=lambda i, bid, txt, ok: events.append(("done", i, bid, ok)),
+    )
+    assert res_p.accepted is True
+    assert ("done", 0, "B1", False) in events
+    assert ("start", 1, "B2", False) in events
+    assert any(ev[0] == "done" and ev[1] == 1 and ev[2] == "B2" for ev in events)
+
+    # Cancel before starting polish_blocks stops immediately
+    cancel_now = threading.Event()
+    cancel_now.set()
+    res_cancel = pol.polish_blocks("Năng suất lúa ST25?", blks, cancel_event=cancel_now)
+    assert res_cancel.fallback_reason == "cancelled"
+
+    # 2. Orchestrator fires on_blocks_init (locked has text, editable empty "") and enforces 300s ceiling
+    init_snapshots: list[list[dict[str, Any]]] = []
+    seen_deadlines.clear()
+    orch = V711AIOrchestrator(backend=_CallbackBackend(), polisher=pol)
+    orch.polish_final_summary(
+        "Năng suất lúa ST25?",
+        ["[Cảnh báo pháp lý: kiểm tra]", "Lúa ST25: năng suất 7-9 tấn/ha."],
+        use_ai=True,
+        entities=[{"ten": "Lúa ST25", "label": "GiongCay"}],
+        deadline_s=999.0,
+        lock_wait_cap_s=300.0,
+        on_blocks_init=lambda bs: init_snapshots.append(bs),
+    )
+    assert len(init_snapshots) == 1
+    assert init_snapshots[0][0]["status"] == "locked" and init_snapshots[0][0]["text"] != ""
+    assert init_snapshots[0][1]["status"] == "pending" and init_snapshots[0][1]["text"] == ""
+    assert seen_deadlines and all(d <= 300.05 for d in seen_deadlines)
+
+    # 3. FastAPI /api/ask/start -> partial_ready -> progressive reveal -> done, plus cancel & 404 & asset versions
+    class _AsyncTestEngine:
+        _backend_name = "mock"
+
+        def answer(self, query: str, **kwargs: Any) -> dict[str, Any]:
+            return {
+                "query": query,
+                "mode_used": "local",
+                "answer": "Lúa ST25: năng suất 7-9 tấn/ha. Lúa ST25 sinh trưởng tốt tại ĐBSCL.",
+                "refused": False,
+                "citations": [{"source_id": "u1", "page_title": "Lúa ST25", "quote": "năng suất 7-9 tấn/ha"}],
+                "context": {
+                    "entities": [{"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25"}],
+                    "facts": [
+                        {
+                            "fact_id": "f1",
+                            "subject_key": "giongcay:lua_st25",
+                            "subject_name": "Lúa ST25",
+                            "fact_type": "QuanSatTinhTrang",
+                            "trait_name": "Năng suất",
+                            "raw_value": "7-9",
+                            "unit_raw": "tấn/ha",
+                        }
+                    ],
+                    "relationships": [
+                        {
+                            "src_key": "giongcay:lua_st25",
+                            "src_name": "Lúa ST25",
+                            "rel_type": "THUOC_CAY",
+                            "dst_key": "caytrong:lua",
+                            "dst_name": "Lúa",
+                        }
+                    ],
+                    "text_units": [{"unit_id": "u1", "page_id": 10, "page_title": "Lúa ST25", "text": "Lúa ST25 có năng suất 7-9 tấn/ha."}],
+                },
+            }
+
+    class _AsyncTestExplorer:
+        driver = None
+
+        def health_and_stats(self) -> dict[str, Any]:
+            return {"ok": True}
+
+        def find_query_entities(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
+            return [{"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25"}]
+
+        def enrich_source_excerpts(self, **kwargs: Any) -> list[dict[str, Any]]:
+            return [{"unit_id": "u1", "page_id": 10, "page_title": "Lúa ST25", "quotes": ["năng suất 7-9 tấn/ha"], "clean_text": "Lúa ST25 có năng suất 7-9 tấn/ha."}]
+
+        def get_wiki_page_catalog(self) -> dict[str, Any]:
+            return {"by_id": {10: "Lúa ST25"}, "by_norm": {"lua st25": (10, "Lúa ST25")}, "by_ekey": {"giongcay:lua_st25": (10, "Lúa ST25")}}
+
+        def get_taxonomy_for_entities(self, keys: list[str]) -> list[dict[str, Any]]:
+            return []
+
+        def get_crop_varieties(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+            return []
+
+    gate = threading.Event()
+    started = threading.Event()
+    gated_backend = _CallbackBackend(gate=gate, started=started)
+    app_async = create_app(engine=_AsyncTestEngine(), explorer=_AsyncTestExplorer(), local_ai_backend=gated_backend)
+
+    with TestClient(app_async) as client:
+        # Static cache-bust versions updated
+        r_idx = client.get("/")
+        assert r_idx.status_code == 200
+        assert "/static/styles.css?v=16" in r_idx.text
+        assert "/static/app.js?v=24" in r_idx.text
+
+        # Missing job returns 404
+        assert client.get("/api/ask/status/nonexistent").status_code == 404
+        assert client.post("/api/ask/cancel/nonexistent").status_code == 404
+
+        # Start async job
+        r_start = client.post("/api/ask/start", json={"query": "Năng suất lúa ST25?", "use_local_ai": True})
+        assert r_start.status_code == 200
+        snap0 = r_start.json()
+        job_id = snap0["job_id"]
+        assert snap0["status"] == "running"
+        assert len(snap0["steps"]) == 4
+        assert snap0["stage_label"]
+
+        # Wait until polisher hits gate (partial should be ready with pending empty skeleton block)
+        assert started.wait(timeout=5.0), "Polisher did not start within 5s"
+        snap_mid = client.get(f"/api/ask/status/{job_id}").json()
+        assert snap_mid["partial_ready"] is True
+        assert snap_mid["partial"]["entities"][0]["ten"] == "Lúa ST25"
+        assert snap_mid["partial"]["wiki_links"]
+        assert snap_mid["partial"]["relationships"]
+        assert snap_mid["blocks"]
+        assert any(b["text"] == "" and b["status"] in {"pending", "polishing"} for b in snap_mid["blocks"])
+        assert "biên tập khối" in snap_mid["stage_label"]
+
+        # Release gate -> wait for completion
+        gate.set()
+        snap_done: dict[str, Any] = {}
+        for _ in range(100):
+            snap_done = client.get(f"/api/ask/status/{job_id}").json()
+            if snap_done["status"] == "done":
+                break
+            time.sleep(0.05)
+        assert snap_done["status"] == "done"
+        assert snap_done["result"]["answer"]
+        assert snap_done["result"]["wiki_links"]
+        assert all(b["status"] in {"done", "locked"} and b["text"] for b in snap_done["blocks"])
+
+        # Cancel flow on a gated job
+        gate2 = threading.Event()
+        started2 = threading.Event()
+        gated_pol2 = ShortSummaryPolisher(_CallbackBackend(gate=gate2, started=started2))
+        app_async.state.local_polisher = gated_pol2
+        app_async.state.v711_orchestrator.polisher = gated_pol2
+        r_start2 = client.post("/api/ask/start", json={"query": "Năng suất lúa ST25?", "use_local_ai": True})
+        job_id2 = r_start2.json()["job_id"]
+        assert started2.wait(timeout=5.0)
+        r_cancel = client.post(f"/api/ask/cancel/{job_id2}")
+        assert r_cancel.status_code == 200 and r_cancel.json()["cancelled"] is True
+        snap_c = client.get(f"/api/ask/status/{job_id2}").json()
+        assert snap_c["status"] == "cancelled"
+        gate2.set()

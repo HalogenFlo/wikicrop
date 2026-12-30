@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import inspect
 import re
+import threading
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -1009,6 +1011,11 @@ class V711AIOrchestrator:
         entities: Sequence[Mapping[str, Any]] | None = None,
         deadline_s: float = 12.0,
         max_editable_blocks: int | None = None,
+        on_blocks_init: Callable[[list[dict[str, Any]]], None] | None = None,
+        on_block_start: Callable[[int, str], None] | None = None,
+        on_block_done: Callable[[int, str, str, bool], None] | None = None,
+        cancel_event: threading.Event | None = None,
+        lock_wait_cap_s: float = 5.0,
     ) -> tuple[list[str], dict[str, Any]]:
         """Polish eligible single-entity paragraphs while locking caveats, legal warnings, and F-08 multi-number blocks."""
         raw_paragraphs = [str(p).strip() for p in (paragraphs or ()) if str(p or "").strip()]
@@ -1108,7 +1115,7 @@ class V711AIOrchestrator:
         if all(bool(b["locked_verbatim"]) for b in blocks):
             return _early_return("all_blocks_locked")
         editable_count = sum(1 for b in blocks if not b["locked_verbatim"])
-        eff_deadline_s = max(24.0, float(deadline_s), editable_count * 10.0)
+        eff_deadline_s = min(300.0, max(24.0, float(deadline_s), editable_count * 10.0))
 
         has_polish_blocks = callable(getattr(self.polisher, "polish_blocks", None))
         has_legacy_polish = callable(getattr(self.polisher, "polish", None))
@@ -1118,15 +1125,39 @@ class V711AIOrchestrator:
             if not backend_ok:
                 return _early_return(backend_reason)
 
+            if callable(on_blocks_init):
+                init_blocks = [
+                    {
+                        "index": i,
+                        "block_id": b["block_id"],
+                        "status": "locked" if b["locked_verbatim"] else "pending",
+                        "text": b["text"] if b["locked_verbatim"] else "",
+                        "locked": bool(b["locked_verbatim"]),
+                        "polished": False,
+                    }
+                    for i, b in enumerate(blocks)
+                ]
+                with suppress(Exception):
+                    on_blocks_init(init_blocks)
+
             missing_warnings = [w for w in clean_warnings if not any(w in p for p in raw_paragraphs)]
             try:
+                pb_params = inspect.signature(self.polisher.polish_blocks).parameters
                 _pb_kwargs: dict[str, Any] = {
                     "banned_warnings": missing_warnings,
                     "banned_materials": list(banned_materials or ()),
                     "deadline_s": eff_deadline_s,
                 }
-                if "max_sub_block_chars" in inspect.signature(self.polisher.polish_blocks).parameters:
+                if "max_sub_block_chars" in pb_params:
                     _pb_kwargs["max_sub_block_chars"] = 650
+                if "on_block_start" in pb_params and on_block_start is not None:
+                    _pb_kwargs["on_block_start"] = on_block_start
+                if "on_block_done" in pb_params and on_block_done is not None:
+                    _pb_kwargs["on_block_done"] = on_block_done
+                if "cancel_event" in pb_params and cancel_event is not None:
+                    _pb_kwargs["cancel_event"] = cancel_event
+                if "lock_wait_cap_s" in pb_params:
+                    _pb_kwargs["lock_wait_cap_s"] = lock_wait_cap_s
                 res = self.polisher.polish_blocks(query, blocks, **_pb_kwargs)
             except Exception as exc:  # noqa: BLE001 - polishing must never break answer delivery
                 return _early_return(f"polisher_error:{type(exc).__name__}")

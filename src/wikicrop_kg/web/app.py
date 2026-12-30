@@ -7,6 +7,7 @@ import re
 import threading
 import time
 import unicodedata
+import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -3331,6 +3332,264 @@ class AskRequest(BaseModel):
         return cleaned
 
 
+class _AskJobCancelled(Exception):
+    """Internal signal raised when an async /api/ask/start job is cancelled by the user."""
+
+
+class _AskJobStore:
+    """In-memory thread-safe store for async /api/ask/start polling jobs."""
+
+    def __init__(self, *, ttl_s: float = 600.0, max_jobs: int = 64) -> None:
+        self.ttl_s = float(ttl_s)
+        self.max_jobs = int(max_jobs)
+        self._lock = threading.Lock()
+        self._jobs: dict[str, dict[str, Any]] = {}
+
+    def _prune_locked(self, now: float) -> None:
+        expired = [
+            jid
+            for jid, job in self._jobs.items()
+            if job["status"] != "running" and (now - job["updated_at"]) > self.ttl_s
+        ]
+        for jid in expired:
+            self._jobs.pop(jid, None)
+        if len(self._jobs) > self.max_jobs:
+            finished = sorted(
+                ((jid, job["updated_at"]) for jid, job in self._jobs.items() if job["status"] != "running"),
+                key=lambda x: x[1],
+            )
+            excess = len(self._jobs) - self.max_jobs
+            for jid, _ in finished[: max(0, excess)]:
+                self._jobs.pop(jid, None)
+
+    @staticmethod
+    def _set_step_states(steps: list[dict[str, str]], active_step: str | None) -> None:
+        if not active_step:
+            return
+        ids = [s["id"] for s in steps]
+        if active_step not in ids:
+            return
+        active_i = ids.index(active_step)
+        for i, step in enumerate(steps):
+            if i < active_i:
+                step["status"] = "done"
+            elif i == active_i:
+                step["status"] = "active"
+            else:
+                step["status"] = "pending"
+
+    def create(self, query: str, use_local_ai: bool) -> dict[str, Any]:
+        now = time.monotonic()
+        job_id = uuid.uuid4().hex[:16]
+        steps: list[dict[str, str]] = [
+            {"id": "analyze", "label": "Phân tích & chuẩn hóa câu hỏi", "status": "active"},
+            {"id": "retrieve", "label": "Truy vấn đồ thị Neo4j & dẫn chứng", "status": "pending"},
+            {"id": "synthesize", "label": "Tổng hợp dữ kiện & bảng thông số", "status": "pending"},
+        ]
+        if use_local_ai:
+            steps.append({"id": "polish", "label": "AI biên tập câu trả lời", "status": "pending"})
+        job: dict[str, Any] = {
+            "job_id": job_id,
+            "query": query,
+            "use_local_ai": bool(use_local_ai),
+            "status": "running",
+            "stage": "queued",
+            "stage_label": "Đang khởi tạo truy vấn...",
+            "steps": steps,
+            "partial_ready": False,
+            "partial": None,
+            "blocks": [],
+            "blocks_done": 0,
+            "blocks_editable_total": 0,
+            "result": None,
+            "error": None,
+            "started_at": now,
+            "updated_at": now,
+            "cancel_event": threading.Event(),
+        }
+        with self._lock:
+            self._prune_locked(now)
+            self._jobs[job_id] = job
+            return self._snapshot_locked(job, now)
+
+    def get_cancel_event(self, job_id: str) -> threading.Event | None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            return job["cancel_event"] if job is not None else None
+
+    def set_stage(self, job_id: str, stage: str, stage_label: str, active_step: str | None = None) -> None:
+        now = time.monotonic()
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None or job["status"] != "running":
+                return
+            job["stage"] = stage
+            job["stage_label"] = stage_label
+            job["updated_at"] = now
+            self._set_step_states(job["steps"], active_step)
+
+    def set_partial_and_blocks(
+        self,
+        job_id: str,
+        partial: dict[str, Any],
+        init_blocks: list[dict[str, Any]],
+    ) -> None:
+        now = time.monotonic()
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None or job["status"] != "running":
+                return
+            copied_blocks = [
+                {
+                    "index": int(b.get("index", i)),
+                    "block_id": str(b.get("block_id") or f"B{i + 1}"),
+                    "status": str(b.get("status") or ("locked" if b.get("locked") else "pending")),
+                    "text": str(b.get("text") or ""),
+                    "locked": bool(b.get("locked")),
+                    "polished": bool(b.get("polished")),
+                    "_counted": False,
+                }
+                for i, b in enumerate(init_blocks)
+            ]
+            editable_total = sum(1 for b in copied_blocks if not b["locked"])
+            job["partial"] = partial
+            job["partial_ready"] = True
+            job["blocks"] = copied_blocks
+            job["blocks_editable_total"] = editable_total
+            job["blocks_done"] = 0
+            job["stage"] = "polish"
+            job["stage_label"] = (
+                f"Đã tải xong đồ thị & dẫn chứng — AI đang biên tập khối 1/{editable_total}..."
+                if editable_total > 0
+                else "Đang hoàn tất câu trả lời..."
+            )
+            job["updated_at"] = now
+            self._set_step_states(job["steps"], "polish")
+
+    def mark_block_start(self, job_id: str, idx: int, block_id: str) -> None:
+        del block_id
+        now = time.monotonic()
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None or job["status"] != "running":
+                return
+            blocks = job["blocks"]
+            if 0 <= idx < len(blocks) and not blocks[idx]["locked"]:
+                blocks[idx]["status"] = "polishing"
+                ordinal = sum(1 for b in blocks[: idx + 1] if not b["locked"])
+                total = int(job["blocks_editable_total"] or ordinal)
+                job["stage"] = "polish"
+                job["stage_label"] = f"AI đang biên tập khối {ordinal}/{total}..."
+                job["updated_at"] = now
+
+    def mark_block_done(self, job_id: str, idx: int, block_id: str, text: str, polished: bool) -> None:
+        del block_id
+        now = time.monotonic()
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None or job["status"] != "running":
+                return
+            blocks = job["blocks"]
+            if 0 <= idx < len(blocks):
+                blk = blocks[idx]
+                blk["status"] = "locked" if blk["locked"] else "done"
+                blk["text"] = str(text or "")
+                blk["polished"] = bool(polished)
+                if not blk["locked"] and not blk["_counted"]:
+                    blk["_counted"] = True
+                    job["blocks_done"] = int(job["blocks_done"]) + 1
+                done_n = int(job["blocks_done"])
+                total_n = int(job["blocks_editable_total"])
+                if total_n > 0:
+                    job["stage_label"] = (
+                        f"AI đã biên tập xong {done_n}/{total_n} khối..."
+                        if done_n < total_n
+                        else "Đang hoàn tất câu trả lời..."
+                    )
+                job["updated_at"] = now
+
+    def complete(self, job_id: str, result: dict[str, Any]) -> None:
+        now = time.monotonic()
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None or job["status"] != "running":
+                return
+            job["status"] = "done"
+            job["stage"] = "done"
+            job["stage_label"] = "Hoàn tất"
+            for step in job["steps"]:
+                step["status"] = "done"
+            job["result"] = result
+            job["updated_at"] = now
+            self._prune_locked(now)
+
+    def fail(self, job_id: str, error_msg: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None or job["status"] != "running":
+                return
+            job["status"] = "error"
+            job["stage"] = "error"
+            job["stage_label"] = "Có lỗi xảy ra"
+            job["error"] = str(error_msg or "Lỗi không xác định.")
+            job["updated_at"] = now
+            self._prune_locked(now)
+
+    def cancel(self, job_id: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return False
+            job["cancel_event"].set()
+            if job["status"] == "running":
+                job["status"] = "cancelled"
+                job["stage"] = "cancelled"
+                job["stage_label"] = "Đã hủy yêu cầu"
+                job["updated_at"] = now
+            return True
+
+    @staticmethod
+    def _snapshot_locked(job: dict[str, Any], now: float) -> dict[str, Any]:
+        end_ts = now if job["status"] == "running" else job["updated_at"]
+        return {
+            "job_id": job["job_id"],
+            "query": job["query"],
+            "use_local_ai": job["use_local_ai"],
+            "status": job["status"],
+            "stage": job["stage"],
+            "stage_label": job["stage_label"],
+            "steps": [dict(s) for s in job["steps"]],
+            "partial_ready": bool(job["partial_ready"]),
+            "partial": job["partial"],
+            "blocks": [
+                {
+                    "index": b["index"],
+                    "block_id": b["block_id"],
+                    "status": b["status"],
+                    "text": b["text"],
+                    "locked": b["locked"],
+                    "polished": b["polished"],
+                }
+                for b in job["blocks"]
+            ],
+            "blocks_done": int(job["blocks_done"]),
+            "blocks_editable_total": int(job["blocks_editable_total"]),
+            "result": job["result"],
+            "error": job["error"],
+            "elapsed_ms": max(0, int((end_ts - job["started_at"]) * 1000)),
+        }
+
+    def get_snapshot(self, job_id: str) -> dict[str, Any] | None:
+        now = time.monotonic()
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return None
+            return self._snapshot_locked(job, now)
+
+
 def create_app(
     engine: Any = None,
     explorer: Neo4jExplorer | None = None,
@@ -3498,6 +3757,7 @@ def create_app(
     app.state.local_polisher = _slm_pol
     app.state.premise_verifier = _slm_ver
     app.state.v711_orchestrator = V711AIOrchestrator(backend=_slm_b, polisher=_slm_pol)
+    app.state.ask_jobs = _AskJobStore()
     app.mount("/static", _RevalidatingStaticFiles(directory=str(STATIC_DIR)), name="static")
 
     @app.get("/", include_in_schema=False)
@@ -3528,8 +3788,21 @@ def create_app(
     def api_suggestions() -> dict[str, list[dict[str, str]]]:
         return {"suggestions": _SUGGESTED_QUERIES}
 
-    @app.post("/api/ask")
-    def api_ask(req: AskRequest) -> dict[str, Any]:
+    def _execute_ask(
+        req: AskRequest,
+        *,
+        job_hooks: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        _cancel_ev: threading.Event | None = job_hooks.get("cancel_event") if job_hooks else None
+
+        def _emit_stage(stage: str, label: str, active_step: str | None = None) -> None:
+            if job_hooks and callable(job_hooks.get("on_stage")):
+                job_hooks["on_stage"](stage, label, active_step)
+
+        def _check_cancelled() -> None:
+            if _cancel_ev is not None and _cancel_ev.is_set():
+                raise _AskJobCancelled()
+
         eng = getattr(app.state, "engine", None)
         if eng is None:
             detail = getattr(app.state, "init_error", None) or "Chưa kết nối được cơ sở dữ liệu Neo4j."
@@ -3538,6 +3811,7 @@ def create_app(
         slm_planner: LocalQueryPlanner = getattr(app.state, "local_planner", LocalQueryPlanner(None))
         slm_rewriter: LockedFactRewriter = getattr(app.state, "local_rewriter", LockedFactRewriter(None))
         use_ai = bool(req.use_local_ai)
+        _emit_stage("entity_detect", "Đang nhận diện thực thể & chuẩn hóa câu hỏi...", "analyze")
 
         # Nhận diện thực thể KG trước OOD Gate để áp dụng Entity-Aware Typed-Slot De-lexicalization
         _local_idx_pre0 = getattr(eng, "local_index", None)
@@ -3736,6 +4010,8 @@ def create_app(
 
         # Chuẩn hóa & định tuyến tự động qua AI local (tự fallback tất định nếu thiếu/lỗi hoặc khi người dùng tắt AI)
         if req.mode == "auto" and req.top_k == 0:
+            if use_ai:
+                _emit_stage("plan", "AI đang phân tích ý định & chọn chiến lược truy xuất...", "analyze")
             pre_route = (
                 slm_planner.plan(req.query)
                 if use_ai
@@ -4478,6 +4754,8 @@ def create_app(
                     "communities_used": [],
                 }
 
+        _check_cancelled()
+        _emit_stage("retrieve", "Đang truy vấn đồ thị tri thức Neo4j & dẫn chứng gốc...", "retrieve")
         try:
             pipe = _call_with_neo4j_retry(
                 lambda: run_planned_ask(
@@ -6615,6 +6893,8 @@ def create_app(
                                 _pest_supp_mats.append(_bms_r)
                 _suppressed_banned_mats = _pest_supp_mats
 
+        _check_cancelled()
+        _emit_stage("synthesize", "Đang tổng hợp dữ kiện, bảng thông số & liên kết WikiCrop...", "synthesize")
         formatted_web = format_web_answer(
             effective_query,
             answer_text,
@@ -9033,6 +9313,9 @@ def create_app(
                         entities=entities,
                     )
                     if _carried_secs:
+                        _check_cancelled()
+                        if use_ai:
+                            _emit_stage("synthesize", "AI đang sàng lọc trích đoạn tài liệu liên quan...", "synthesize")
                         _carried_res = v711_orch.process_sections_sequentially(
                             effective_query,
                             _plan_obj,
@@ -9218,6 +9501,9 @@ def create_app(
                 if len(_sum_rows) >= 2:
                     _sum_secs = v711_orch.build_micro_sections(_sum_rows, None, entities=entities)
                     if _sum_secs:
+                        _check_cancelled()
+                        if use_ai:
+                            _emit_stage("synthesize", "AI đang sàng lọc trích đoạn tài liệu liên quan...", "synthesize")
                         _sum_res = v711_orch.process_sections_sequentially(
                             effective_query,
                             _plan_obj,
@@ -9288,8 +9574,165 @@ def create_app(
                                 final_summary = _regrouped_sum
             except (RuntimeError, ValueError, TypeError, AttributeError, KeyError, OSError):
                 pass
+        def _build_citations_and_wiki_links() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+            raw_citations = list(res.get("citations") or [])
+            excerpt_uid_set = {str(ex.get("unit_id") or "").strip() for ex in excerpts if ex.get("unit_id")}
+            kept_raw_cites = [
+                c for c in raw_citations
+                if isinstance(c, dict)
+                and str(c.get("source_id") or c.get("unit_id") or c.get("chunk_id") or "").strip() in excerpt_uid_set
+            ]
+            if (
+                inv_excerpts_used
+                or overview_crop_keys
+                or bool(cv_ev_proxies)
+                or rec_mode_active
+                or bool(mat_fact_proxies)
+                or (excerpts and not kept_raw_cites)
+            ):
+                _seen_cids_l: set[str] = set()
+                _cites_l: list[dict[str, Any]] = []
+                for ex in excerpts:
+                    _cid = str(ex.get("unit_id") or "").strip()
+                    if not _cid or _cid in _seen_cids_l:
+                        continue
+                    _seen_cids_l.add(_cid)
+                    _cites_l.append({
+                        "source_id": _cid,
+                        "page_title": str(ex.get("page_title") or ""),
+                        "quote": str(((ex.get("quotes") or [""])[0]) or ""),
+                    })
+            else:
+                _seen_cids_l = set()
+                _cites_l = []
+                for c in kept_raw_cites:
+                    _cid = str(c.get("source_id") or c.get("unit_id") or c.get("chunk_id") or "").strip()
+                    if _cid and _cid not in _seen_cids_l:
+                        _seen_cids_l.add(_cid)
+                        _cites_l.append(c)
+            # Q50: Populate citations from global analytics evidence units when excerpts is empty
+            if not _cites_l and ga_ctx is not None:
+                _ga_cites: list[dict[str, str]] = []
+                _seen_ga_cids: set[str] = set()
+                for _cit in ga_ctx.get("citations") or ():
+                    if not isinstance(_cit, dict):
+                        continue
+                    _ga_uid = str(_cit.get("source_id") or _cit.get("unit_id") or "").strip()
+                    if _ga_uid and _ga_uid not in _seen_ga_cids:
+                        _seen_ga_cids.add(_ga_uid)
+                        _ga_cites.append({
+                            "source_id": _ga_uid,
+                            "page_title": str(_cit.get("page_title") or ""),
+                            "quote": str(_cit.get("quote") or ""),
+                        })
+                for _row in ga_ctx.get("ranked_items") or ():
+                    if not isinstance(_row, dict):
+                        continue
+                    for _ev in _row.get("evidence") or ():
+                        if not isinstance(_ev, dict):
+                            continue
+                        _ga_uid = str(_ev.get("unit_id") or _ev.get("source_id") or "").strip()
+                        if _ga_uid and _ga_uid not in _seen_ga_cids:
+                            _seen_ga_cids.add(_ga_uid)
+                            _ga_cites.append({
+                                "source_id": _ga_uid,
+                                "page_title": str(_ev.get("page_title") or _row.get("ten") or ""),
+                                "quote": str(_ev.get("quote") or ""),
+                            })
+                if _ga_cites:
+                    _cites_l = _ga_cites
+            # Q62: Regulatory fallback citation when banned legal query has no citations
+            if banned_legal_q and not _cites_l:
+                _cites_l = [build_regulatory_fallback_citation()]
+            for _sp_fix in filtered_key_specs:
+                if isinstance(_sp_fix, dict) and _sp_fix.get("value"):
+                    _sp_fix["value"] = re.sub(
+                        r"(\d)\s*[–—-]\s*từ\s+(\d)",
+                        r"\1 – \2",
+                        str(_sp_fix["value"]),
+                        flags=re.IGNORECASE,
+                    )
+            _wlinks_l = _attach_wiki_links(
+                entities,
+                excerpts,
+                _cites_l,
+                text_units=scoped_units,
+                local_index=_local_idx_live,
+                explorer=exp,
+                facts=safe_facts,
+                relationships=relationships,
+            )
+            return _cites_l, _wlinks_l
+
+        _check_cancelled()
+        _cached_cites_wlinks: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None = None
         try:
-            _polish_max_blocks = 4 if len(primary_focus_keys) >= 2 else None
+            _polish_max_blocks = None if job_hooks is not None else (4 if len(primary_focus_keys) >= 2 else None)
+            _polish_extra_kwargs: dict[str, Any] = {}
+            if job_hooks is not None:
+                _polish_extra_kwargs["deadline_s"] = 300.0
+                _polish_extra_kwargs["lock_wait_cap_s"] = 300.0
+                _polish_extra_kwargs["cancel_event"] = _cancel_ev
+                _polish_extra_kwargs["on_block_start"] = job_hooks.get("on_block_start")
+                _polish_extra_kwargs["on_block_done"] = job_hooks.get("on_block_done")
+                _target_ent_pre_p = (
+                    next((e for e in entities if str(e.get("entity_key") or "") == primary_entity_key), None)
+                    if primary_entity_key
+                    else None
+                )
+                _target_cov_pre_p = str((_target_ent_pre_p or {}).get("coverage_status") or "").strip()
+                _code_match_ents_p = [
+                    *entities,
+                    *(
+                        {"label": "GiongCay", "ten": str(f.get("subject_name") or ""), "cach_goi": []}
+                        for f in safe_facts
+                        if str(f.get("subject_name") or "").strip()
+                    ),
+                ]
+                _likely_early_exit = bool(
+                    (not final_summary and not filtered_key_specs)
+                    or (
+                        _has_unmatched_cultivar_code(effective_query or req.query, _code_match_ents_p)
+                        and not is_comparison_q
+                        and not banned_legal_q
+                        and not non_banned_legality_lead
+                        and not household_warn
+                        and not graft_reject_msg
+                        and not _suppressed_banned_mats
+                        and resolved_mode != "global"
+                    )
+                    or (
+                        len(primary_focus_keys) == 1
+                        and _target_cov_pre_p in {"mention_only", "stub_empty"}
+                        and resolved_mode != "global"
+                        and ga_ctx is None
+                        and not rec_mode_active
+                        and not _has_any_inv_result
+                        and not group_members
+                        and not taxon_members
+                        and not crop_groups
+                    )
+                )
+                if use_ai and not _skip_polish and not _likely_early_exit and callable(job_hooks.get("on_partial_ready")):
+                    _cached_cites_wlinks = _build_citations_and_wiki_links()
+                    _p_cites, _p_wlinks = _cached_cites_wlinks
+                    _partial_payload: dict[str, Any] = {
+                        "query": req.query,
+                        "normalized_query": effective_query,
+                        "entities": entities,
+                        "wiki_links": _p_wlinks,
+                        "primary_entity_key": primary_entity_key,
+                        "graph_mode": graph_mode,
+                        "relationships": relationships,
+                        "facts": formatted_facts,
+                        "source_excerpts": excerpts,
+                        "total_excerpts": len(excerpts),
+                        "citations": _p_cites,
+                        "key_specs": filtered_key_specs,
+                        "refused": False,
+                    }
+                    _on_partial = job_hooks["on_partial_ready"]
+                    _polish_extra_kwargs["on_blocks_init"] = lambda init_blks: _on_partial(_partial_payload, init_blks)
             final_summary, slm_tel = v711_orch.polish_final_summary(
                 effective_query,
                 final_summary,
@@ -9300,7 +9743,11 @@ def create_app(
                 required_entities=req_ents,
                 entities=entities,
                 max_editable_blocks=_polish_max_blocks,
+                **_polish_extra_kwargs,
             )
+            _check_cancelled()
+        except _AskJobCancelled:
+            raise
         except (RuntimeError, ValueError, TypeError, AttributeError, KeyError, OSError):
             slm_tel = {
                 "slm_used": False,
@@ -9603,93 +10050,10 @@ def create_app(
         elif not formatted_facts and not ga_ctx and not _has_any_inv_result and not crop_groups and not crop_varieties_overview and not banned_legal_q and not non_banned_legality_lead:
             resp_status = ResponseStatus.PARTIAL.value
 
-        raw_citations = list(res.get("citations") or [])
-        excerpt_uid_set = {str(ex.get("unit_id") or "").strip() for ex in excerpts if ex.get("unit_id")}
-        kept_raw_cites = [
-            c for c in raw_citations
-            if isinstance(c, dict)
-            and str(c.get("source_id") or c.get("unit_id") or c.get("chunk_id") or "").strip() in excerpt_uid_set
-        ]
-        if (
-            inv_excerpts_used
-            or overview_crop_keys
-            or bool(cv_ev_proxies)
-            or rec_mode_active
-            or bool(mat_fact_proxies)
-            or (excerpts and not kept_raw_cites)
-        ):
-            _seen_cids: set[str] = set()
-            out_citations = []
-            for ex in excerpts:
-                _cid = str(ex.get("unit_id") or "").strip()
-                if not _cid or _cid in _seen_cids:
-                    continue
-                _seen_cids.add(_cid)
-                out_citations.append({
-                    "source_id": _cid,
-                    "page_title": str(ex.get("page_title") or ""),
-                    "quote": str(((ex.get("quotes") or [""])[0]) or ""),
-                })
+        if _cached_cites_wlinks is not None:
+            out_citations, _out_wiki_links = _cached_cites_wlinks
         else:
-            _seen_cids = set()
-            out_citations = []
-            for c in kept_raw_cites:
-                _cid = str(c.get("source_id") or c.get("unit_id") or c.get("chunk_id") or "").strip()
-                if _cid and _cid not in _seen_cids:
-                    _seen_cids.add(_cid)
-                    out_citations.append(c)
-        # Q50: Populate citations from global analytics evidence units when excerpts is empty
-        if not out_citations and ga_ctx is not None:
-            _ga_cites: list[dict[str, str]] = []
-            _seen_ga_cids: set[str] = set()
-            for _cit in ga_ctx.get("citations") or ():
-                if not isinstance(_cit, dict):
-                    continue
-                _ga_uid = str(_cit.get("source_id") or _cit.get("unit_id") or "").strip()
-                if _ga_uid and _ga_uid not in _seen_ga_cids:
-                    _seen_ga_cids.add(_ga_uid)
-                    _ga_cites.append({
-                        "source_id": _ga_uid,
-                        "page_title": str(_cit.get("page_title") or ""),
-                        "quote": str(_cit.get("quote") or ""),
-                    })
-            for _row in ga_ctx.get("ranked_items") or ():
-                if not isinstance(_row, dict):
-                    continue
-                for _ev in _row.get("evidence") or ():
-                    if not isinstance(_ev, dict):
-                        continue
-                    _ga_uid = str(_ev.get("unit_id") or _ev.get("source_id") or "").strip()
-                    if _ga_uid and _ga_uid not in _seen_ga_cids:
-                        _seen_ga_cids.add(_ga_uid)
-                        _ga_cites.append({
-                            "source_id": _ga_uid,
-                            "page_title": str(_ev.get("page_title") or _row.get("ten") or ""),
-                            "quote": str(_ev.get("quote") or ""),
-                        })
-            if _ga_cites:
-                out_citations = _ga_cites
-        # Q62: Regulatory fallback citation when banned legal query has no citations
-        if banned_legal_q and not out_citations:
-            out_citations = [build_regulatory_fallback_citation()]
-        for _sp_fix in filtered_key_specs:
-            if isinstance(_sp_fix, dict) and _sp_fix.get("value"):
-                _sp_fix["value"] = re.sub(
-                    r"(\d)\s*[–—-]\s*từ\s+(\d)",
-                    r"\1 – \2",
-                    str(_sp_fix["value"]),
-                    flags=re.IGNORECASE,
-                )
-        _out_wiki_links = _attach_wiki_links(
-            entities,
-            excerpts,
-            out_citations,
-            text_units=scoped_units,
-            local_index=_local_idx_live,
-            explorer=exp,
-            facts=safe_facts,
-            relationships=relationships,
-        )
+            out_citations, _out_wiki_links = _build_citations_and_wiki_links()
 
         return {
             "query": req.query,
@@ -9727,6 +10091,58 @@ def create_app(
             "entities_used": res.get("entities_used") or [],
             "communities_used": res.get("communities_used") or [],
         }
+
+    @app.post("/api/ask")
+    def api_ask(req: AskRequest) -> dict[str, Any]:
+        return _execute_ask(req)
+
+    @app.post("/api/ask/start")
+    def api_ask_start(req: AskRequest) -> dict[str, Any]:
+        if getattr(app.state, "engine", None) is None:
+            detail = getattr(app.state, "init_error", None) or "Chưa kết nối được cơ sở dữ liệu Neo4j."
+            raise HTTPException(status_code=503, detail=detail)
+        store: _AskJobStore = app.state.ask_jobs
+        snap = store.create(req.query, bool(req.use_local_ai))
+        job_id = str(snap["job_id"])
+        cancel_ev = store.get_cancel_event(job_id)
+        hooks: dict[str, Any] = {
+            "cancel_event": cancel_ev,
+            "on_stage": lambda stg, lbl, step=None: store.set_stage(job_id, stg, lbl, step),
+            "on_partial_ready": lambda partial, init_blks: store.set_partial_and_blocks(job_id, partial, init_blks),
+            "on_block_start": lambda idx, bid: store.mark_block_start(job_id, idx, bid),
+            "on_block_done": lambda idx, bid, txt, pol: store.mark_block_done(job_id, idx, bid, txt, pol),
+        }
+
+        def _run_job() -> None:
+            try:
+                result = _execute_ask(req, job_hooks=hooks)
+                if cancel_ev is not None and cancel_ev.is_set():
+                    return
+                store.complete(job_id, result)
+            except _AskJobCancelled:
+                return
+            except HTTPException as exc:
+                store.fail(job_id, str(exc.detail or "Lỗi xử lý truy vấn."))
+            except Exception as exc:  # noqa: BLE001 - background thread must report errors into job state
+                store.fail(job_id, str(exc) or type(exc).__name__)
+
+        threading.Thread(target=_run_job, name=f"wikicrop-ask-{job_id}", daemon=True).start()
+        return snap
+
+    @app.get("/api/ask/status/{job_id}")
+    def api_ask_status(job_id: str) -> dict[str, Any]:
+        store: _AskJobStore = app.state.ask_jobs
+        snap = store.get_snapshot(job_id)
+        if snap is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên truy vấn hoặc phiên đã hết hạn.")
+        return snap
+
+    @app.post("/api/ask/cancel/{job_id}")
+    def api_ask_cancel(job_id: str) -> dict[str, Any]:
+        store: _AskJobStore = app.state.ask_jobs
+        if not store.cancel(job_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên truy vấn hoặc phiên đã hết hạn.")
+        return {"job_id": job_id, "cancelled": True}
 
     @app.get("/api/document/passage/{unit_id:path}")
     def api_document_passage(unit_id: str) -> dict[str, Any]:

@@ -8,6 +8,8 @@ import re
 import threading
 import unicodedata
 from collections import OrderedDict
+from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -1113,9 +1115,23 @@ class ShortSummaryPolisher:
         banned_materials: list[str] | None = None,
         deadline_s: float = 12.0,
         max_sub_block_chars: int | None = None,
+        on_block_start: Callable[[int, str], None] | None = None,
+        on_block_done: Callable[[int, str, str, bool], None] | None = None,
+        cancel_event: threading.Event | None = None,
+        lock_wait_cap_s: float = 5.0,
     ) -> RewriteResult:
         """Polish eligible single-entity blocks independently, preserving every failed block verbatim."""
         import time
+
+        def _notify_start(b_idx: int, b_id: str) -> None:
+            if callable(on_block_start):
+                with suppress(Exception):
+                    on_block_start(b_idx, b_id)
+
+        def _notify_done(b_idx: int, b_id: str, b_text: str, is_polished: bool) -> None:
+            if callable(on_block_done):
+                with suppress(Exception):
+                    on_block_done(b_idx, b_id, b_text, bool(is_polished))
 
         warnings = list(dict.fromkeys(str(w).strip() for w in (banned_warnings or []) if str(w or "").strip()))
         total = len(blocks)
@@ -1124,6 +1140,9 @@ class ShortSummaryPolisher:
         backend = self.backend
         if backend is None or not backend.is_available():
             originals = [str(b.get("text", b.get("prose", "")) or "") for b in blocks]
+            for i_o, orig_o in enumerate(originals):
+                b_raw = blocks[i_o] if isinstance(blocks[i_o], dict) else {}
+                _notify_done(i_o, str(b_raw.get("block_id") or f"B{i_o + 1}"), orig_o, False)
             body = "\n".join(originals)
             return RewriteResult(
                 text=_rejoin_with_warnings(body, warnings), used_slm=False, accepted=False,
@@ -1136,15 +1155,24 @@ class ShortSummaryPolisher:
             max_block_chars = min(max_block_chars, int(max_sub_block_chars))
         is_v711 = _is_v711_backend(backend)
         try:
-            _supports_lock_wait = "lock_wait_s" in inspect.signature(backend.generate).parameters
+            _gen_params = inspect.signature(backend.generate).parameters
+            _supports_lock_wait = "lock_wait_s" in _gen_params
+            _supports_cancel = "cancel_event" in _gen_params
         except (TypeError, ValueError):
             _supports_lock_wait = False
+            _supports_cancel = False
         output: list[str] = []
         polished = 0
         slm_invoked = False
+        cancelled = False
         rejects: list[str] = []
         total_latency = 0.0
         for idx, block in enumerate(blocks):
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+                for rem_b in blocks[idx:]:
+                    output.append(str(rem_b.get("text", rem_b.get("prose", "")) or "") if isinstance(rem_b, dict) else "")
+                break
             original = ""
             block_id = f"B{idx + 1}"
             try:
@@ -1190,6 +1218,7 @@ class ShortSummaryPolisher:
                 )
                 if is_explicit_locked or is_marker_locked:
                     output.append(original)
+                    _notify_done(idx, block_id, original, False)
                     continue
 
                 entity_val = block.get("entity", "")
@@ -1234,10 +1263,12 @@ class ShortSummaryPolisher:
                 )
                 if entity_count >= 2 and len(numbers) >= 2:
                     output.append(original)
+                    _notify_done(idx, block_id, original, False)
                     continue
                 if has_count_mismatch or entity_count > 1:
                     output.append(original)
                     rejects.append(f"{block_id}:{'entity_count_mismatch' if has_count_mismatch else 'not_single_entity'}")
+                    _notify_done(idx, block_id, original, False)
                     continue
 
                 entity = entities_list[0] if entities_list else ""
@@ -1245,10 +1276,17 @@ class ShortSummaryPolisher:
                 sub_texts = _split_text_for_polish(original, entity, max_block_chars)
                 if not sub_texts:
                     output.append(original)
+                    _notify_done(idx, block_id, original, False)
                     continue
+                _notify_start(idx, block_id)
                 sub_outputs: list[str] = []
                 block_any_polished = False
                 for sub_idx, sub_text in enumerate(sub_texts, start=1):
+                    if cancel_event is not None and cancel_event.is_set():
+                        cancelled = True
+                        sub_outputs.append(sub_text)
+                        sub_outputs.extend(sub_texts[sub_idx:])
+                        break
                     sub_id = block_id if len(sub_texts) == 1 else f"{block_id}_p{sub_idx}"
                     remaining_s = deadline - time.monotonic()
                     if remaining_s < 0.35:
@@ -1266,7 +1304,12 @@ class ShortSummaryPolisher:
                     max_tok = _max_polish_output_tokens(backend, query, sub_text)
                     _gen_extra: dict[str, Any] = {}
                     if _supports_lock_wait:
-                        _gen_extra["lock_wait_s"] = min(5.0, max(0.3, remaining_s * 0.25))
+                        if float(lock_wait_cap_s) > 5.0:
+                            _gen_extra["lock_wait_s"] = min(float(lock_wait_cap_s), max(0.3, remaining_s))
+                        else:
+                            _gen_extra["lock_wait_s"] = min(float(lock_wait_cap_s), max(0.3, remaining_s * 0.25))
+                    if _supports_cancel and cancel_event is not None:
+                        _gen_extra["cancel_event"] = cancel_event
                     if is_v711:
                         raw_result = backend.generate(
                             SYSTEM_PROMPTS_V711["polish_block"],
@@ -1295,6 +1338,12 @@ class ShortSummaryPolisher:
                     slm_invoked = True
                     candidate_raw, status, latency = self._unpack_backend_output(raw_result)
                     total_latency += latency
+                    if status == "cancelled":
+                        cancelled = True
+                        sub_outputs.append(sub_text)
+                        sub_outputs.extend(sub_texts[sub_idx:])
+                        rejects.append(f"{sub_id}:cancelled")
+                        break
                     candidate = (candidate_raw or "").strip()
                     if is_v711 and candidate:
                         try:
@@ -1341,18 +1390,26 @@ class ShortSummaryPolisher:
                         continue
                     sub_outputs.append(candidate)
                     block_any_polished = True
-                output.append(" ".join(sub_outputs))
+                joined_block = " ".join(sub_outputs)
+                output.append(joined_block)
                 if block_any_polished:
                     polished += 1
+                if cancelled:
+                    for rem_b in blocks[idx + 1 :]:
+                        output.append(str(rem_b.get("text", rem_b.get("prose", "")) or "") if isinstance(rem_b, dict) else "")
+                    break
+                _notify_done(idx, block_id, joined_block, block_any_polished)
             except (OSError, RuntimeError, ValueError, TypeError, OverflowError, TimeoutError) as exc:
                 output.append(original)
                 rejects.append(f"{block_id}:block_error:{type(exc).__name__}")
+                _notify_done(idx, block_id, original, False)
                 continue
 
         text = _rejoin_with_warnings("\n".join(output), warnings)
         return RewriteResult(
-            text=text, used_slm=(slm_invoked or polished > 0), accepted=polished > 0,
-            fallback_reason="" if polished else "no_blocks_accepted", latency_ms=total_latency,
+            text=text, used_slm=(slm_invoked or polished > 0), accepted=(polished > 0 and not cancelled),
+            fallback_reason=("cancelled" if cancelled else ("" if polished else "no_blocks_accepted")),
+            latency_ms=total_latency,
             accepted_changed=polished > 0, blocks_polished=polished, blocks_total=total,
             reject_reasons=rejects,
         )

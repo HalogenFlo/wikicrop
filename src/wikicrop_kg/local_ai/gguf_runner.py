@@ -633,6 +633,7 @@ class LocalGGUFRunner:
         timeout_s: float | None = None,
         json_schema: dict[str, Any] | None = None,
         lock_wait_s: float | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> tuple[str | None, str, float]:
         t0 = time.perf_counter()
         if not self._ensure_loaded():
@@ -640,7 +641,21 @@ class LocalGGUFRunner:
 
         # Tầng 3a: Non-blocking short-wait lock tránh xếp hàng gây treo CPU khi có nhiều request đồng thời
         eff_lock_wait = self.lock_wait_s if lock_wait_s is None else max(0.0, float(lock_wait_s))
-        acquired = self._lock.acquire(timeout=eff_lock_wait)
+        if cancel_event is None:
+            acquired = self._lock.acquire(timeout=eff_lock_wait)
+        else:
+            lock_deadline = time.monotonic() + eff_lock_wait
+            acquired = False
+            while True:
+                if cancel_event.is_set():
+                    return None, "cancelled", (time.perf_counter() - t0) * 1000.0
+                rem_lock = lock_deadline - time.monotonic()
+                if rem_lock <= 0.0:
+                    acquired = self._lock.acquire(blocking=False)
+                    break
+                if self._lock.acquire(timeout=min(0.25, rem_lock)):
+                    acquired = True
+                    break
         if not acquired:
             return None, "busy_lock_fallback", (time.perf_counter() - t0) * 1000.0
 
@@ -695,7 +710,31 @@ class LocalGGUFRunner:
 
             worker_thread = threading.Thread(target=_worker, name="gguf-llama-call", daemon=True)
             worker_thread.start()
-            if not done_event.wait(timeout=limit):
+            if cancel_event is None:
+                finished = done_event.wait(timeout=limit)
+                was_cancelled = False
+            else:
+                wait_deadline = time.monotonic() + max(0.0, limit)
+                finished = False
+                was_cancelled = False
+                while True:
+                    if cancel_event.is_set():
+                        was_cancelled = True
+                        break
+                    rem_wait = wait_deadline - time.monotonic()
+                    if rem_wait <= 0.0:
+                        finished = done_event.is_set()
+                        break
+                    if done_event.wait(timeout=min(0.25, rem_wait)):
+                        finished = True
+                        break
+            if was_cancelled:
+                # Giữ lock cho đến khi worker C++ thực sự thoát để tránh đua luồng corrupt context llama.cpp
+                lock_handed_to_worker = True
+                if not worker_thread.is_alive():
+                    lock_handed_to_worker = False
+                return None, "cancelled", (time.perf_counter() - t0) * 1000.0
+            if not finished:
                 # Giữ lock cho đến khi worker C++ thực sự thoát để tránh đua luồng corrupt context llama.cpp
                 lock_handed_to_worker = True
                 if not worker_thread.is_alive():

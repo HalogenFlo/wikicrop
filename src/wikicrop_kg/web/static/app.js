@@ -1509,6 +1509,360 @@
   let currentWikiLinks = [];
   let wikiLinksExpanded = false;
   let visibleExcerptCount = 0;
+  let activeJobId = null;
+  let activePollTimer = null;
+  let activeTickTimer = null;
+  let activeJobStartMs = 0;
+  let activeRunToken = 0;
+  let lastProgressRenderKey = "";
+  let lastRenderedEntityCount = -1;
+  let renderedBlockKeys = [];
+  const origAskBtnText = askSubmit ? askSubmit.textContent : "Hỏi & Truy vết nguồn";
+
+  function clearJobTimers() {
+    if (activePollTimer !== null) {
+      window.clearTimeout(activePollTimer);
+      activePollTimer = null;
+    }
+    if (activeTickTimer !== null) {
+      window.clearInterval(activeTickTimer);
+      activeTickTimer = null;
+    }
+  }
+
+  function finishAskUiState() {
+    clearJobTimers();
+    activeJobId = null;
+    isAskingInFlight = false;
+    syncAiToggleUi(serverAiAvailable);
+    askSubmit.disabled = false;
+    askSubmit.textContent = origAskBtnText;
+    qaResults.style.opacity = "1";
+  }
+
+  function cancelActiveJob({ silent = false } = {}) {
+    const jobIdToCancel = activeJobId;
+    activeRunToken += 1;
+    finishAskUiState();
+    if (jobIdToCancel) {
+      fetch(`/api/ask/cancel/${encodeURIComponent(jobIdToCancel)}`, { method: "POST" }).catch(() => {});
+    }
+    if (!silent) {
+      qaStatus.className = "status-banner";
+      qaStatus.textContent = "Đã hủy truy vấn.";
+      qaStatus.classList.remove("hidden");
+    }
+  }
+
+  if (qaStatus) {
+    qaStatus.addEventListener("click", (ev) => {
+      if (ev.target.closest("#qa-cancel-btn")) {
+        cancelActiveJob({ silent: false });
+      }
+    });
+  }
+
+  function formatElapsedSec(ms) {
+    const s = Math.max(0, Math.floor((ms || 0) / 1000));
+    if (s < 60) return `${s}s`;
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${m}p ${String(rem).padStart(2, "0")}s`;
+  }
+
+  function buildNormNotice(data, query) {
+    const cleanCmp = (s) => String(s || "").trim().toLowerCase().replace(/[?!.,;]+$/g, "").replace(/\s+/g, " ");
+    return data && data.normalized_query && cleanCmp(data.normalized_query) !== cleanCmp(query)
+      ? `<p class="panel-hint" style="margin:0 0 8px">Câu hỏi chuẩn hóa: <em>${escapeHtml(data.normalized_query)}</em></p>`
+      : "";
+  }
+
+  function renderProgressBanner(snapshot, elapsedMs) {
+    if (!qaStatus) return;
+    const steps = Array.isArray(snapshot && snapshot.steps) ? snapshot.steps : [];
+    const label = String((snapshot && snapshot.stage_label) || "Đang xử lý truy vấn...");
+    const renderKey = `${label}|${steps.map((s) => `${s.id}:${s.status}`).join(",")}`;
+    qaStatus.className = "status-banner progress-banner";
+    qaStatus.classList.remove("hidden");
+    const elapsedText = formatElapsedSec(elapsedMs);
+    const existingTimerEl = document.getElementById("qa-elapsed-val");
+    if (existingTimerEl && renderKey === lastProgressRenderKey) {
+      existingTimerEl.textContent = elapsedText;
+      return;
+    }
+    lastProgressRenderKey = renderKey;
+    const stepsHtml = steps.length
+      ? `<div class="progress-steps">${steps
+          .map((st, idx) => {
+            const stStatus = st.status === "done" || st.status === "active" ? st.status : "pending";
+            const mark =
+              stStatus === "done"
+                ? "✓"
+                : stStatus === "active"
+                  ? '<span class="step-spinner" aria-hidden="true"></span>'
+                  : String(idx + 1);
+            return `<span class="progress-step is-${stStatus}"><span class="progress-step-icon">${mark}</span><span>${escapeHtml(st.label || st.id)}</span></span>`;
+          })
+          .join("")}</div>`
+      : "";
+    qaStatus.innerHTML = `
+      <div class="progress-head">
+        <div class="progress-main">
+          <span class="progress-dot" aria-hidden="true"></span>
+          <span class="progress-label">${escapeHtml(label)}</span>
+        </div>
+        <div class="progress-actions">
+          <span class="progress-timer">Đã chạy <strong id="qa-elapsed-val">${elapsedText}</strong></span>
+          <button type="button" id="qa-cancel-btn" class="progress-cancel-btn">Hủy</button>
+        </div>
+      </div>
+      ${stepsHtml}
+    `;
+  }
+
+  function renderInitialSkeletons() {
+    qaResults.classList.remove("hidden");
+    qaResults.style.opacity = "1";
+    answerModeBadge.textContent = "";
+    answerModeBadge.classList.add("hidden");
+    answerEntities.innerHTML =
+      '<span class="skeleton-pill w-28"></span><span class="skeleton-pill w-20"></span><span class="skeleton-pill w-24"></span>';
+    answerBody.innerHTML = `
+      <div class="block-skeleton is-polishing">
+        <div class="block-skeleton-tag">Đang phân tích &amp; truy vấn đồ thị tri thức...</div>
+        <div class="skeleton-line w-92"></div>
+        <div class="skeleton-line w-78"></div>
+        <div class="skeleton-line w-60"></div>
+      </div>
+      <div class="block-skeleton">
+        <div class="skeleton-line w-85"></div>
+        <div class="skeleton-line w-68"></div>
+      </div>
+      <div class="block-skeleton">
+        <div class="skeleton-line w-78"></div>
+        <div class="skeleton-line w-52"></div>
+      </div>
+    `;
+    excerptsCount.textContent = "Đang đối chiếu...";
+    excerptsList.innerHTML = `
+      <div class="skeleton-card"><div class="skeleton-line w-45"></div><div class="skeleton-line w-92"></div><div class="skeleton-line w-78"></div></div>
+      <div class="skeleton-card"><div class="skeleton-line w-38"></div><div class="skeleton-line w-85"></div><div class="skeleton-line w-60"></div></div>
+    `;
+    qaGraphLegend.innerHTML = "";
+    qaGraphCanvas.innerHTML = `
+      <div class="graph-skeleton" aria-label="Đang dựng sơ đồ quan hệ">
+        <div class="graph-skeleton-nodes">
+          <span class="graph-sk-node lg"></span>
+          <span class="graph-sk-node"></span>
+          <span class="graph-sk-node"></span>
+          <span class="graph-sk-node sm"></span>
+        </div>
+        <span class="graph-skeleton-label">Đang dựng sơ đồ quan hệ...</span>
+      </div>
+    `;
+    qaFactsList.innerHTML = `
+      <div class="skeleton-card"><div class="skeleton-line w-78"></div></div>
+      <div class="skeleton-card"><div class="skeleton-line w-68"></div></div>
+      <div class="skeleton-card"><div class="skeleton-line w-52"></div></div>
+    `;
+  }
+
+  function renderSharedPanels(data) {
+    const distinctPages = new Set(
+      (data.source_excerpts || [])
+        .map((ex) => String((ex && (ex.page_title || ex.trang_nguon)) || "").trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const srcCount = distinctPages.size || (data.source_excerpts || []).length;
+    if (srcCount > 0) {
+      answerModeBadge.textContent = `${srcCount} nguồn`;
+      answerModeBadge.classList.remove("hidden");
+    } else {
+      answerModeBadge.textContent = "";
+      answerModeBadge.classList.add("hidden");
+    }
+
+    const entList = data.entities || [];
+    lastRenderedEntityCount = entList.length;
+    const extLabel = entList.length <= 8 ? "Mở trang web" : "Trang web";
+    answerEntities.innerHTML = entList
+      .map((e) => {
+        const nm = e.ten || e.entity_key;
+        const ek = e.entity_key || "";
+        const wUrl = safeExternalHttpUrl(e.wiki_url || "");
+        if (wUrl) {
+          const wTip =
+            e.wiki_is_parent_page && e.wiki_page_title
+              ? `Mở trang «${e.wiki_page_title}» trên wikicrop.lab.io.vn (chứa thông tin về «${nm}») — tab mới`
+              : `Chuyển sang trang web wikicrop.lab.io.vn để đọc bài «${nm}» (tab mới)`;
+          return `<span class="chip-group"><button type="button" class="chip chip-clickable" data-entity-key="${escapeHtml(ek)}" title="Xem hồ sơ &amp; sơ đồ quan hệ của «${escapeHtml(nm)}»"><span class="chip-icon" aria-hidden="true">◎</span>${escapeHtml(nm)}</button><a class="chip-ext-link" href="${escapeHtml(wUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(wTip)}">${WEB_LINK_ICON_SVG} ${extLabel} <span aria-hidden="true">↗</span></a></span>`;
+        }
+        return `<button type="button" class="chip chip-clickable" data-entity-key="${escapeHtml(ek)}" title="Xem hồ sơ &amp; sơ đồ quan hệ của «${escapeHtml(nm)}»">${escapeHtml(nm)}</button>`;
+      })
+      .join("");
+
+    currentWikiLinks = data.wiki_links || [];
+    wikiLinksExpanded = false;
+
+    currentExcerpts = data.source_excerpts || [];
+    visibleExcerptCount = Math.min(currentExcerpts.length, 6);
+    renderVisibleExcerpts();
+
+    const rels = data.relationships || [];
+    const primaryKey = data.primary_entity_key || (data.entities && data.entities[0] && data.entities[0].entity_key) || "";
+    const focusKeys = (data.graph_mode === "comparison"
+      ? (data.entities || []).filter((e) => e.exact_match || e.entity_key === primaryKey)
+      : (data.entities || []).slice(0, 1)
+    )
+      .map((e) => e.entity_key)
+      .filter(Boolean);
+    const graphStats = renderGraphSvg(qaGraphCanvas, rels, primaryKey, {
+      graphMode: data.graph_mode || "entity_focus",
+      focusKeys,
+      legendEl: qaGraphLegend,
+      viewId: "qa",
+    }) || { renderedNodes: 0, renderedEdges: 0 };
+
+    const allFacts = data.facts || [];
+    const activeEntityNorms = new Set(
+      (data.entities || [])
+        .map((e) => String((e && (e.ten || e.ten_chinh)) || "").trim().toLowerCase())
+        .filter(Boolean)
+    );
+    for (const r of rels) {
+      if (r && r.src_name) activeEntityNorms.add(String(r.src_name).trim().toLowerCase());
+      if (r && r.dst_name) activeEntityNorms.add(String(r.dst_name).trim().toLowerCase());
+    }
+    const facts =
+      data.graph_mode === "entity_focus" && activeEntityNorms.size && primaryKey
+        ? allFacts.filter((f) => {
+            const sn = String((f && f.subject_name) || "").trim().toLowerCase();
+            return Boolean(sn) && activeEntityNorms.has(sn);
+          })
+        : allFacts;
+    const graphTabBtn = document.querySelector('.subtab[data-subtab="graph"]');
+    const factsTabBtn = document.querySelector('.subtab[data-subtab="facts"]');
+    if (graphTabBtn) {
+      graphTabBtn.textContent = graphStats.renderedEdges
+        ? `Sơ đồ quan hệ (${graphStats.renderedNodes} nút · ${graphStats.renderedEdges} cạnh)`
+        : "Sơ đồ quan hệ";
+    }
+    if (factsTabBtn) {
+      factsTabBtn.textContent = facts.length
+        ? `Dữ liệu trích xuất (${facts.length})`
+        : "Dữ liệu trích xuất";
+    }
+    qaFactsList.innerHTML = facts.length
+      ? facts.map((f) => `<div class="fact-row">${escapeHtml(f.formatted || f.fact_id)}</div>`).join("")
+      : '<p class="panel-hint">Không có dữ liệu trích xuất trực tiếp trong kết quả này.</p>';
+
+    const autoSubtab = graphStats.renderedEdges ? "graph" : facts.length ? "facts" : "graph";
+    document.querySelectorAll(".subtab").forEach((b) => {
+      b.classList.toggle("is-active", b.dataset.subtab === autoSubtab);
+    });
+    document.querySelectorAll(".subtab-body").forEach((p) => {
+      p.classList.toggle("is-active", p.id === `subtab-${autoSubtab}`);
+    });
+  }
+
+  function renderBlockSlotHtml(block, idx, excerpts, citations, editableTotal, editableOrdinal) {
+    const status = String((block && block.status) || "pending");
+    const txt = String((block && block.text) || "").trim();
+    if ((status === "locked" || status === "done") && txt) {
+      return `<p class="answer-para is-revealed">${renderParagraphWithCites(txt, idx, excerpts || [], citations || [])}</p>`;
+    }
+    const isPolishing = status === "polishing";
+    const tagText = isPolishing
+      ? `AI đang biên tập khối ${editableOrdinal}/${editableTotal}...`
+      : "Đang chờ AI biên tập...";
+    return `
+      <div class="block-skeleton${isPolishing ? " is-polishing" : ""}">
+        <div class="block-skeleton-tag">${escapeHtml(tagText)}</div>
+        <div class="skeleton-line w-92"></div>
+        <div class="skeleton-line w-78"></div>
+        <div class="skeleton-line w-60"></div>
+      </div>
+    `;
+  }
+
+  function renderPartialPhase1(partial, blocks, query) {
+    renderSharedPanels(partial);
+    const wikiLinksSlotHtml = currentWikiLinks.length
+      ? `<div id="answer-wiki-links-slot">${renderWikiLinksSection(currentWikiLinks, false)}</div>`
+      : "";
+    const specsHtml = renderSpecsSection(partial.key_specs || []);
+    const normNotice = buildNormNotice(partial, query);
+    const blkList = Array.isArray(blocks) ? blocks : [];
+    const editableTotal = blkList.filter((b) => !b.locked).length;
+    let editableOrd = 0;
+    renderedBlockKeys = [];
+    const slotsHtml = blkList
+      .map((blk, idx) => {
+        if (!blk.locked) editableOrd += 1;
+        const inner = renderBlockSlotHtml(
+          blk,
+          idx,
+          partial.source_excerpts || [],
+          partial.citations || [],
+          editableTotal,
+          editableOrd
+        );
+        renderedBlockKeys[idx] = `${blk.status}|${blk.text || ""}`;
+        return `<div class="answer-block-slot" data-block-idx="${idx}">${inner}</div>`;
+      })
+      .join("");
+    answerBody.innerHTML = `${normNotice}<div id="answer-blocks-live">${slotsHtml}</div>${specsHtml}${wikiLinksSlotHtml}`;
+  }
+
+  function updateProgressiveBlocks(blocks, partial) {
+    const container = document.getElementById("answer-blocks-live");
+    if (!container || !Array.isArray(blocks)) return;
+    const editableTotal = blocks.filter((b) => !b.locked).length;
+    let editableOrd = 0;
+    blocks.forEach((blk, idx) => {
+      if (!blk.locked) editableOrd += 1;
+      const key = `${blk.status}|${blk.text || ""}`;
+      if (renderedBlockKeys[idx] === key) return;
+      const slotEl = container.querySelector(`.answer-block-slot[data-block-idx="${idx}"]`);
+      if (!slotEl) return;
+      slotEl.innerHTML = renderBlockSlotHtml(
+        blk,
+        idx,
+        (partial && partial.source_excerpts) || currentExcerpts || [],
+        (partial && partial.citations) || [],
+        editableTotal,
+        editableOrd
+      );
+      renderedBlockKeys[idx] = key;
+    });
+  }
+
+  function renderFinalAnswer(data, query, { alreadyRenderedPanels = false } = {}) {
+    const needShared =
+      !alreadyRenderedPanels ||
+      Boolean(data.refused) ||
+      (data.entities || []).length !== lastRenderedEntityCount;
+    if (needShared) {
+      renderSharedPanels(data);
+    }
+    const wikiLinksSlotHtml = currentWikiLinks.length
+      ? `<div id="answer-wiki-links-slot">${renderWikiLinksSection(currentWikiLinks, false)}</div>`
+      : "";
+    if (data.refused) {
+      answerBody.innerHTML = `<div class="refusal-box"><strong>Từ chối an toàn:</strong> ${escapeHtml(data.answer)}</div>${wikiLinksSlotHtml}`;
+      return;
+    }
+    const paras = data.summary_paragraphs && data.summary_paragraphs.length ? data.summary_paragraphs : (data.answer_points || []);
+    const proseHtml = paras
+      .map((p, idx) => `<p class="answer-para is-revealed">${renderParagraphWithCites(p, idx, data.source_excerpts || [], data.citations || [])}</p>`)
+      .join("");
+    const specsHtml = renderSpecsSection(data.key_specs || []);
+    const normNotice = buildNormNotice(data, query);
+    answerBody.innerHTML =
+      proseHtml || specsHtml
+        ? `${normNotice}${proseHtml}${specsHtml}${wikiLinksSlotHtml}`
+        : `${normNotice}<p class="answer-para is-revealed">${escapeHtml(data.answer || "Chưa tìm thấy thông tin phù hợp trong kho tri thức.")}</p>${wikiLinksSlotHtml}`;
+  }
 
   function loadAiPref() {
     try {
@@ -1826,160 +2180,124 @@
     const query = queryInput.value.trim();
     if (!query) return;
 
+    if (activeJobId) {
+      cancelActiveJob({ silent: true });
+    }
+    const runToken = (activeRunToken += 1);
     const useLocalAi = Boolean(useAiToggle && !useAiToggle.disabled && useAiToggle.checked);
-    const origBtnText = askSubmit.textContent;
     isAskingInFlight = true;
+    lastProgressRenderKey = "";
+    lastRenderedEntityCount = -1;
+    renderedBlockKeys = [];
+    activeJobStartMs = Date.now();
     if (useAiToggle) useAiToggle.disabled = true;
     askSubmit.disabled = true;
     askSubmit.textContent = "Đang tìm...";
-    qaResults.style.opacity = "0.5";
-    qaStatus.className = "status-banner";
-    qaStatus.textContent = useLocalAi
-      ? "Đang chuẩn hóa, thẩm định tiền đề bằng AI và truy vấn đồ thị tri thức..."
-      : "Đang truy vấn đồ thị tri thức và đối chiếu trích xuất tài liệu gốc...";
-    qaStatus.classList.remove("hidden");
+    renderInitialSkeletons();
+    renderProgressBanner(
+      {
+        stage_label: useLocalAi
+          ? "Đang khởi tạo & chuẩn hóa câu hỏi bằng AI..."
+          : "Đang khởi tạo truy vấn đồ thị tri thức...",
+        steps: [
+          { id: "analyze", label: "Phân tích & chuẩn hóa câu hỏi", status: "active" },
+          { id: "retrieve", label: "Truy vấn đồ thị Neo4j & dẫn chứng", status: "pending" },
+          { id: "synthesize", label: "Tổng hợp dữ kiện & bảng thông số", status: "pending" },
+          ...(useLocalAi ? [{ id: "polish", label: "AI biên tập câu trả lời", status: "pending" }] : []),
+        ],
+      },
+      0
+    );
+
+    activeTickTimer = window.setInterval(() => {
+      if (runToken !== activeRunToken) return;
+      const timerEl = document.getElementById("qa-elapsed-val");
+      if (timerEl) timerEl.textContent = formatElapsedSec(Date.now() - activeJobStartMs);
+    }, 1000);
 
     try {
-      const res = await fetch("/api/ask", {
+      const startRes = await fetch("/api/ask/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query, use_local_ai: useLocalAi }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      const startSnap = await startRes.json();
+      if (!startRes.ok) throw new Error(startSnap.detail || `HTTP ${startRes.status}`);
+      if (runToken !== activeRunToken) return;
 
-      qaStatus.classList.add("hidden");
-      qaResults.classList.remove("hidden");
+      activeJobId = startSnap.job_id;
+      let phase1Rendered = false;
+      let transientErrors = 0;
+      const jobId = startSnap.job_id;
 
-      const distinctPages = new Set(
-        (data.source_excerpts || [])
-          .map((ex) => String((ex && (ex.page_title || ex.trang_nguon)) || "").trim().toLowerCase())
-          .filter(Boolean)
-      );
-      const srcCount = distinctPages.size || (data.source_excerpts || []).length;
-      if (srcCount > 0) {
-        answerModeBadge.textContent = `${srcCount} nguồn`;
-        answerModeBadge.classList.remove("hidden");
-      } else {
-        answerModeBadge.textContent = "";
-        answerModeBadge.classList.add("hidden");
-      }
+      renderProgressBanner(startSnap, Date.now() - activeJobStartMs);
 
-      const entList = data.entities || [];
-      const extLabel = entList.length <= 8 ? "Mở trang web" : "Trang web";
-      answerEntities.innerHTML = entList
-        .map((e) => {
-          const nm = e.ten || e.entity_key;
-          const ek = e.entity_key || "";
-          const wUrl = safeExternalHttpUrl(e.wiki_url || "");
-          if (wUrl) {
-            const wTip =
-              e.wiki_is_parent_page && e.wiki_page_title
-                ? `Mở trang «${e.wiki_page_title}» trên wikicrop.lab.io.vn (chứa thông tin về «${nm}») — tab mới`
-                : `Chuyển sang trang web wikicrop.lab.io.vn để đọc bài «${nm}» (tab mới)`;
-            return `<span class="chip-group"><button type="button" class="chip chip-clickable" data-entity-key="${escapeHtml(ek)}" title="Xem hồ sơ &amp; sơ đồ quan hệ của «${escapeHtml(nm)}»"><span class="chip-icon" aria-hidden="true">◎</span>${escapeHtml(nm)}</button><a class="chip-ext-link" href="${escapeHtml(wUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(wTip)}">${WEB_LINK_ICON_SVG} ${extLabel} <span aria-hidden="true">↗</span></a></span>`;
+      const pollOnce = async () => {
+        if (runToken !== activeRunToken || activeJobId !== jobId) return;
+        try {
+          const stRes = await fetch(`/api/ask/status/${encodeURIComponent(jobId)}`, {
+            cache: "no-store",
+          });
+          if (stRes.status === 404) {
+            throw new Error("Phiên truy vấn đã hết hạn trên máy chủ. Vui lòng thử lại.");
           }
-          return `<button type="button" class="chip chip-clickable" data-entity-key="${escapeHtml(ek)}" title="Xem hồ sơ &amp; sơ đồ quan hệ của «${escapeHtml(nm)}»">${escapeHtml(nm)}</button>`;
-        })
-        .join("");
+          const snap = await stRes.json();
+          if (!stRes.ok) throw new Error(snap.detail || `HTTP ${stRes.status}`);
+          if (runToken !== activeRunToken || activeJobId !== jobId) return;
+          transientErrors = 0;
 
-      currentWikiLinks = data.wiki_links || [];
-      wikiLinksExpanded = false;
-      const wikiLinksSlotHtml = currentWikiLinks.length
-        ? `<div id="answer-wiki-links-slot">${renderWikiLinksSection(currentWikiLinks, false)}</div>`
-        : "";
+          if (snap.partial_ready && snap.partial && !phase1Rendered) {
+            renderPartialPhase1(snap.partial, snap.blocks || [], query);
+            phase1Rendered = true;
+          } else if (phase1Rendered && snap.status === "running") {
+            updateProgressiveBlocks(snap.blocks || [], snap.partial);
+          }
 
-      if (data.refused) {
-        answerBody.innerHTML = `<div class="refusal-box"><strong>Từ chối an toàn:</strong> ${escapeHtml(data.answer)}</div>`;
-      } else {
-        const paras = data.summary_paragraphs && data.summary_paragraphs.length ? data.summary_paragraphs : (data.answer_points || []);
-        const proseHtml = paras
-          .map((p, idx) => `<p class="answer-para">${renderParagraphWithCites(p, idx, data.source_excerpts || [], data.citations || [])}</p>`)
-          .join("");
+          if (snap.status === "done") {
+            finishAskUiState();
+            qaStatus.classList.add("hidden");
+            renderFinalAnswer(snap.result || {}, query, { alreadyRenderedPanels: phase1Rendered });
+            return;
+          }
+          if (snap.status === "cancelled") {
+            finishAskUiState();
+            qaStatus.className = "status-banner";
+            qaStatus.textContent = "Đã hủy truy vấn.";
+            qaStatus.classList.remove("hidden");
+            return;
+          }
+          if (snap.status === "error") {
+            throw new Error(snap.error || "Có lỗi xảy ra khi xử lý truy vấn.");
+          }
 
-        const specsHtml = renderSpecsSection(data.key_specs || []);
-        const cleanCmp = (s) => String(s || "").trim().toLowerCase().replace(/[?!.,;]+$/g, "").replace(/\s+/g, " ");
-        const normNotice =
-          data.normalized_query &&
-          cleanCmp(data.normalized_query) !== cleanCmp(query)
-            ? `<p class="panel-hint" style="margin:0 0 8px">Câu hỏi chuẩn hóa: <em>${escapeHtml(data.normalized_query)}</em></p>`
-            : "";
-        answerBody.innerHTML =
-          proseHtml || specsHtml
-            ? `${normNotice}${proseHtml}${specsHtml}${wikiLinksSlotHtml}`
-            : `${normNotice}<p class="answer-para">${escapeHtml(data.answer || "Chưa tìm thấy thông tin phù hợp trong kho tri thức.")}</p>${wikiLinksSlotHtml}`;
-      }
+          renderProgressBanner(snap, Math.max(snap.elapsed_ms || 0, Date.now() - activeJobStartMs));
+          activePollTimer = window.setTimeout(pollOnce, 1000);
+        } catch (pollErr) {
+          if (runToken !== activeRunToken || activeJobId !== jobId) return;
+          const isFatal =
+            /hết hạn|Có lỗi|HTTP 4\d\d|HTTP 500/i.test(String(pollErr && pollErr.message)) ||
+            transientErrors >= 5;
+          if (!isFatal) {
+            transientErrors += 1;
+            activePollTimer = window.setTimeout(pollOnce, 1500);
+            return;
+          }
+          finishAskUiState();
+          if (!phase1Rendered) qaResults.classList.add("hidden");
+          qaStatus.className = "status-banner is-error";
+          qaStatus.textContent = `Lỗi: ${pollErr.message}`;
+          qaStatus.classList.remove("hidden");
+        }
+      };
 
-      currentExcerpts = data.source_excerpts || [];
-      visibleExcerptCount = Math.min(currentExcerpts.length, 6);
-      renderVisibleExcerpts();
-
-      const rels = data.relationships || [];
-      const primaryKey = data.primary_entity_key || (data.entities && data.entities[0] && data.entities[0].entity_key) || "";
-      const focusKeys = (data.graph_mode === "comparison"
-        ? (data.entities || []).filter((e) => e.exact_match || e.entity_key === primaryKey)
-        : (data.entities || []).slice(0, 1)
-      )
-        .map((e) => e.entity_key)
-        .filter(Boolean);
-      const graphStats = renderGraphSvg(qaGraphCanvas, rels, primaryKey, {
-        graphMode: data.graph_mode || "entity_focus",
-        focusKeys,
-        legendEl: qaGraphLegend,
-        viewId: "qa",
-      }) || { renderedNodes: 0, renderedEdges: 0 };
-
-      const allFacts = data.facts || [];
-      const activeEntityNorms = new Set(
-        (data.entities || [])
-          .map((e) => String((e && (e.ten || e.ten_chinh)) || "").trim().toLowerCase())
-          .filter(Boolean)
-      );
-      for (const r of rels) {
-        if (r && r.src_name) activeEntityNorms.add(String(r.src_name).trim().toLowerCase());
-        if (r && r.dst_name) activeEntityNorms.add(String(r.dst_name).trim().toLowerCase());
-      }
-      const facts =
-        data.graph_mode === "entity_focus" && activeEntityNorms.size && primaryKey
-          ? allFacts.filter((f) => {
-              const sn = String((f && f.subject_name) || "").trim().toLowerCase();
-              return Boolean(sn) && activeEntityNorms.has(sn);
-            })
-          : allFacts;
-      const graphTabBtn = document.querySelector('.subtab[data-subtab="graph"]');
-      const factsTabBtn = document.querySelector('.subtab[data-subtab="facts"]');
-      if (graphTabBtn) {
-        graphTabBtn.textContent = graphStats.renderedEdges
-          ? `Sơ đồ quan hệ (${graphStats.renderedNodes} nút · ${graphStats.renderedEdges} cạnh)`
-          : "Sơ đồ quan hệ";
-      }
-      if (factsTabBtn) {
-        factsTabBtn.textContent = facts.length
-          ? `Dữ liệu trích xuất (${facts.length})`
-          : "Dữ liệu trích xuất";
-      }
-      qaFactsList.innerHTML = facts.length
-        ? facts.map((f) => `<div class="fact-row">${escapeHtml(f.formatted || f.fact_id)}</div>`).join("")
-        : '<p class="panel-hint">Không có dữ liệu trích xuất trực tiếp trong kết quả này.</p>';
-
-      const autoSubtab = graphStats.renderedEdges ? "graph" : facts.length ? "facts" : "graph";
-      document.querySelectorAll(".subtab").forEach((b) => {
-        b.classList.toggle("is-active", b.dataset.subtab === autoSubtab);
-      });
-      document.querySelectorAll(".subtab-body").forEach((p) => {
-        p.classList.toggle("is-active", p.id === `subtab-${autoSubtab}`);
-      });
+      activePollTimer = window.setTimeout(pollOnce, 450);
     } catch (err) {
+      if (runToken !== activeRunToken) return;
+      finishAskUiState();
       qaResults.classList.add("hidden");
       qaStatus.className = "status-banner is-error";
       qaStatus.textContent = `Lỗi: ${err.message}`;
       qaStatus.classList.remove("hidden");
-    } finally {
-      isAskingInFlight = false;
-      syncAiToggleUi(serverAiAvailable);
-      askSubmit.disabled = false;
-      askSubmit.textContent = origBtnText;
-      qaResults.style.opacity = "1";
     }
   });
 
