@@ -4007,6 +4007,41 @@ def test_live_audit_fixes_d03_d04_d06_d09_and_lock_wait(tmp_path: Path) -> None:
     assert "bệnh vàng lá chín sớm" in joined_d03.lower()
     assert "vàng lá di động" not in joined_d03.lower()
 
+    # D03 Neo4jExplorer: masked "chín sớm" must NOT match PhanNhomGiong "Chín sớm"
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    class _FakeRes:
+        def __init__(self, rows: list[dict[str, Any]]) -> None:
+            self._rows = rows
+
+        def data(self) -> list[dict[str, Any]]:
+            return self._rows
+
+    class _FakeSess:
+        def __enter__(self) -> Any:
+            return self
+
+        def __exit__(self, *args: object) -> bool:
+            return False
+
+        def run(self, cypher: str, **params: Any) -> _FakeRes:
+            return _FakeRes(
+                [
+                    {"nhan": ["ThucTheCayTrong", "CayTrong"], "entity_key": "caytrong:lua", "ten_chinh": "Lúa", "cach_goi": [], "match_score": 10.0},
+                    {"nhan": ["KhaiNiemMien", "SauBenh"], "entity_key": "saubenh:vang_la", "ten_chinh": "vàng lá", "cach_goi": [], "match_score": 9.0},
+                    {"nhan": ["ThucTheCayTrong", "PhanNhomGiong"], "entity_key": "phannhomgiong:chin_som", "ten_chinh": "Chín sớm", "cach_goi": [], "match_score": 8.0},
+                ]
+            )
+
+    class _FakeDrv:
+        def session(self, database: str = "neo4j") -> _FakeSess:
+            return _FakeSess()
+
+    found_d03 = Neo4jExplorer(_FakeDrv()).find_query_entities("Triệu chứng và cách phòng trừ bệnh vàng lá chín sớm trên lúa")
+    found_keys_d03 = {e["entity_key"] for e in found_d03}
+    assert "phannhomgiong:chin_som" not in found_keys_d03
+    assert "caytrong:lua" in found_keys_d03 and "saubenh:vang_la" in found_keys_d03
+
     # 2. D09: canonical phase mapping tuoi_tieu/tuoi_nuoc -> nuoc puts irrigation steps first in paragraph 1
     assert _canon_cult_phase("tuoi_tieu") == "nuoc"
     assert _canon_cult_phase("tuoi_nuoc") == "nuoc"

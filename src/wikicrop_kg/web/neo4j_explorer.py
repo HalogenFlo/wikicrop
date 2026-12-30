@@ -1308,7 +1308,7 @@ class Neo4jExplorer:
                 )
                 if is_chem_symbol and not re.search(rf"(?<![A-Za-z0-9_]){re.escape(raw_s.strip())}(?![A-Za-z0-9_])", query or ""):
                     continue
-                hay = q_masked if len(sn.split()) == 1 else qn
+                hay = q_masked if (len(sn.split()) == 1 or lbl == "PhanNhomGiong") else qn
                 m_obj = re.search(rf"(?<!\w){re.escape(sn)}(?!\w)", hay)
                 if not m_obj and (any(ch.isdigit() for ch in sn) or any(ch.isdigit() for ch in hay)):
                     sn_fold = fold_code_tokens_d_stroke(sn)

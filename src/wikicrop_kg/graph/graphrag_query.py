@@ -2759,7 +2759,8 @@ class WikiCropGraphRAG:
                                     and nm_n in GENERIC_SINGLE_WORD_ALIAS_NOISE
                                 ):
                                     continue
-                                hay_neo = q_masked_neo if is_single_w else q_norm_neo
+                                is_png_neo = elbl_neo == "PhanNhomGiong"
+                                hay_neo = q_masked_neo if (is_single_w or is_png_neo) else q_norm_neo
                                 nm_c = _norm_surface_compact(nm_raw_s)
                                 nm_n_code = fold_code_tokens_d_stroke(nm_n)
                                 hay_code = fold_code_tokens_d_stroke(hay_neo)
@@ -2773,6 +2774,7 @@ class WikiCropGraphRAG:
                                     )
                                     or (
                                         not is_single_w
+                                        and not is_png_neo
                                         and len(nm_c) >= 3
                                         and (
                                             re.search(rf"(?<!\w){re.escape(nm_c)}(?!\w)", q_compact_neo)
@@ -2789,9 +2791,10 @@ class WikiCropGraphRAG:
                                         best_surf = nm_n
                             e["exact_match"] = ex_hit
                         else:
+                            is_png_cand = "PhanNhomGiong" in _entity_labels(e)
                             for nm in surfaces:
                                 nm_n = norm_vi_key(nm)
-                                if nm_n and re.search(rf"(?<!\w){re.escape(nm_n)}(?!\w)", q_masked_neo if len(nm_n.split()) == 1 else q_norm_neo) and len(nm_n) > len(best_surf):
+                                if nm_n and re.search(rf"(?<!\w){re.escape(nm_n)}(?!\w)", q_masked_neo if (len(nm_n.split()) == 1 or is_png_cand) else q_norm_neo) and len(nm_n) > len(best_surf):
                                     best_surf = nm_n
                         best_f1 = 0.0
                         for nm in surfaces:
@@ -2825,7 +2828,8 @@ class WikiCropGraphRAG:
                                 if len(ls) > len(core_surf) and re.search(rf"(?<!\w){re.escape(core_surf)}(?!\w)", ls)
                             ]
                             if covering:
-                                residual = q_masked_neo if len(core_surf.split()) == 1 else q_norm_neo
+                                is_png_res = "PhanNhomGiong" in _entity_labels(e_i)
+                                residual = q_masked_neo if (len(core_surf.split()) == 1 or is_png_res) else q_norm_neo
                                 for ls in covering:
                                     residual = re.sub(rf"(?<!\w){re.escape(ls)}(?!\w)", " ", residual)
                                 if not re.search(rf"(?<!\w){re.escape(core_surf)}(?!\w)", residual):
@@ -2883,7 +2887,7 @@ class WikiCropGraphRAG:
                         lbls_s = _entity_labels(e)
                         canon_s = norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or ""))
                         surfaces_s = [str(e.get("ten") or e.get("ten_chinh") or ""), *(str(a) for a in (e.get("cach_goi") or []))]
-                        def _sf_mentioned_s(sf: str, _canon_s: str = canon_s) -> bool:
+                        def _sf_mentioned_s(sf: str, _canon_s: str = canon_s, _is_png_s: bool = ("PhanNhomGiong" in lbls_s)) -> bool:
                             sf_n = norm_vi_key(sf)
                             if len(sf_n) < 2:
                                 return False
@@ -2894,7 +2898,7 @@ class WikiCropGraphRAG:
                                 query or "",
                             ):
                                 return False
-                            hay_s = q_masked_scope if len(sf_n.split()) == 1 else q_norm_scope
+                            hay_s = q_masked_scope if (len(sf_n.split()) == 1 or _is_png_s) else q_norm_scope
                             if re.search(rf"(?<!\w){re.escape(sf_n)}(?!\w)", hay_s):
                                 return True
                             if any(ch.isdigit() for ch in sf_n) or any(ch.isdigit() for ch in hay_s):
