@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
@@ -11,10 +12,23 @@ from typing import Any
 from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
 from wikicrop_kg.retrieval.bm25 import fold_vi_ascii, tokenize_vi_bm25
 
-_CODE_TOKEN_RE = re.compile(r"\b(?:[A-Za-zĐđ]{1,8}[-.]?\d+[A-Za-z0-9.-]*|\d+[A-Za-zĐđ]{1,6})\b")
-_CE_LEX = (load_vi_normalization_lexicon().get("cross_encoder_tokens") or {})
+_CODE_TOKEN_RE = re.compile(
+    r"(?<![A-Za-zÀ-ỹĐđ0-9])(?:\d+[,.]\d+-[A-Za-z0-9]+|[A-Za-zĐđ]{1,6}[-.\s]?\d{1,5}[A-Za-z0-9.-]*|\d{1,5}[A-Za-zĐđ]{1,4})(?![A-Za-zÀ-ỹĐđ0-9])"
+)
+_LEX_ALL = load_vi_normalization_lexicon()
+_CE_LEX = (_LEX_ALL.get("cross_encoder_tokens") or {})
 _NEGATION_TOKENS = frozenset(str(x) for x in (_CE_LEX.get("negation_tokens") or ()))
+_NEGATION_ACCENTED = frozenset(str(x) for x in (_LEX_ALL.get("cross_encoder_negation_accented") or ()))
 _STOP_TOKENS = frozenset(str(x) for x in (_CE_LEX.get("stop_tokens") or ()))
+
+
+def _extract_codes_set(text: str) -> set[str]:
+    out: set[str] = set()
+    for raw_c in _CODE_TOKEN_RE.findall(text or ""):
+        comp = re.sub(r"[-_.,\s]+", "", fold_vi_ascii(raw_c))
+        if len(comp) >= 2 and any(ch.isdigit() for ch in comp) and any(ch.isalpha() for ch in comp):
+            out.add(comp)
+    return out
 
 
 def _extract_doc_text(doc: Any, text_key: str) -> str:
@@ -58,26 +72,32 @@ def _score_pair_deterministic(query: str, text: str) -> float:
     accent_cov = accent_hit / max(1, len(q_accent_set))
     folded_cov = folded_hit / max(1, len(q_folded_set))
 
-    # 2. Exact alphanumeric entity/code match (ST25, OM5451, 50EC...)
-    q_codes = {re.sub(r"[-_.\s]+", "", fold_vi_ascii(c)) for c in _CODE_TOKEN_RE.findall(q_raw)}
-    d_comp = re.sub(r"[-_.\s]+", "", fold_vi_ascii(d_raw))
+    # 2. Exact boundary-bounded alphanumeric entity/code match (ST25, OM 5451, 2,4-D, 50EC...)
+    q_codes = _extract_codes_set(q_raw)
     code_bonus = 0.0
     if q_codes:
-        matched_codes = sum(1 for c in q_codes if c and c in d_comp)
+        d_codes = _extract_codes_set(d_raw)
+        matched_codes = len(q_codes & d_codes)
         code_bonus = 0.45 * (matched_codes / len(q_codes))
 
-    # 3. Contiguous bigram/phrase overlap bonus (accent-folded)
+    # 3. Exact token bigram overlap bonus (accent-folded)
     q_f_seq = tokenize_vi_bm25(q_raw, folded=True)
-    d_f_norm = " ".join(tokenize_vi_bm25(d_raw, folded=True))
+    d_f_seq = tokenize_vi_bm25(d_raw, folded=True)
     bigram_bonus = 0.0
-    if len(q_f_seq) >= 2:
-        bigrams = [f"{q_f_seq[i]} {q_f_seq[i + 1]}" for i in range(len(q_f_seq) - 1)]
-        bg_hits = sum(1 for bg in bigrams if bg in d_f_norm)
-        bigram_bonus = 0.25 * (bg_hits / len(bigrams))
+    if len(q_f_seq) >= 2 and len(d_f_seq) >= 2:
+        q_bigrams = {(q_f_seq[i], q_f_seq[i + 1]) for i in range(len(q_f_seq) - 1)}
+        d_bigrams = {(d_f_seq[i], d_f_seq[i + 1]) for i in range(len(d_f_seq) - 1)}
+        bg_hits = len(q_bigrams & d_bigrams)
+        bigram_bonus = 0.25 * (bg_hits / max(1, len(q_bigrams)))
 
-    # 4. Negation / polarity alignment
-    q_neg = q_folded_set & _NEGATION_TOKENS
-    d_neg = d_folded & _NEGATION_TOKENS
+    # 4. Negation / polarity alignment (accent-aware when diacritics exist)
+    q_has_acc = any(ord(ch) > 127 for ch in q_raw)
+    if q_has_acc and _NEGATION_ACCENTED:
+        q_neg = q_accent_set & _NEGATION_ACCENTED
+        d_neg = d_accent & _NEGATION_ACCENTED
+    else:
+        q_neg = q_folded_set & _NEGATION_TOKENS
+        d_neg = d_folded & _NEGATION_TOKENS
     neg_bonus = 0.12 * (len(q_neg & d_neg) / max(1, len(q_neg))) if q_neg else 0.0
 
     # 5. Small length normalization tie-breaker (prefer concise high-density docs on ties)
@@ -94,6 +114,7 @@ class LocalCrossEncoderReranker:
         self.timeout_s = max(0.1, float(timeout_s))
         self._tokenizer: Any = None
         self._model: Any = None
+        self._load_lock = threading.Lock()
         self._load_attempted = False
         self._load_error = ""
         self.backend_name = "deterministic_fallback"
@@ -107,30 +128,33 @@ class LocalCrossEncoderReranker:
             return False
         if self.is_neural_loaded:
             return True
-        if self._load_attempted:
-            return False
-        self._load_attempted = True
-        try:
-            import torch
-            from transformers import AutoModelForSequenceClassification, AutoTokenizer
+        with self._load_lock:
+            if self.is_neural_loaded:
+                return True
+            if self._load_attempted:
+                return False
+            self._load_attempted = True
+            try:
+                import torch
+                from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-            tokenizer = AutoTokenizer.from_pretrained(self.model_name, local_files_only=True)
-            model = AutoModelForSequenceClassification.from_pretrained(
-                self.model_name,
-                local_files_only=True,
-            )
-            model.eval()
-            torch.set_num_threads(max(1, min(4, torch.get_num_threads())))
-            self._tokenizer = tokenizer
-            self._model = model
-            self.backend_name = "transformers_cross_encoder"
-            return True
-        except (ImportError, OSError, RuntimeError, ValueError, TypeError) as exc:
-            self._load_error = f"{type(exc).__name__}: {exc}"
-            self._tokenizer = None
-            self._model = None
-            self.backend_name = "deterministic_fallback"
-            return False
+                tokenizer = AutoTokenizer.from_pretrained(self.model_name, local_files_only=True)
+                model = AutoModelForSequenceClassification.from_pretrained(
+                    self.model_name,
+                    local_files_only=True,
+                )
+                model.eval()
+                torch.set_num_threads(max(1, min(4, torch.get_num_threads())))
+                self._tokenizer = tokenizer
+                self._model = model
+                self.backend_name = "transformers_cross_encoder"
+                return True
+            except (ImportError, OSError, RuntimeError, ValueError, TypeError) as exc:
+                self._load_error = f"{type(exc).__name__}: {exc}"
+                self._tokenizer = None
+                self._model = None
+                self.backend_name = "deterministic_fallback"
+                return False
 
     def _score_neural(self, query: str, texts: list[str]) -> list[float] | None:
         if not self._try_lazy_load():
@@ -152,18 +176,29 @@ class LocalCrossEncoderReranker:
             if logits.ndim == 2 and logits.shape[1] == 1:
                 scores = logits.squeeze(-1).tolist()
             elif logits.ndim == 2 and logits.shape[1] >= 2:
-                probs = torch.softmax(logits, dim=-1)[:, -1].tolist()
+                pos_idx = logits.shape[1] - 1
+                id2label = getattr(getattr(self._model, "config", None), "id2label", None)
+                if isinstance(id2label, dict):
+                    for k_i, lbl_v in id2label.items():
+                        lbl_s = str(lbl_v or "").lower()
+                        if any(tag in lbl_s for tag in ("entail", "relevant", "positive")):
+                            pos_idx = int(k_i)
+                            break
+                probs = torch.softmax(logits, dim=-1)[:, pos_idx].tolist()
                 scores = probs
             else:
                 scores = logits.view(-1).tolist()
             return [float(s) for s in scores]
 
+        pool = ThreadPoolExecutor(max_workers=1)
+        fut = pool.submit(_infer)
         try:
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                fut = pool.submit(_infer)
-                return fut.result(timeout=self.timeout_s)
+            return fut.result(timeout=self.timeout_s)
         except (FuturesTimeoutError, ImportError, OSError, RuntimeError, ValueError, TypeError):
+            fut.cancel()
             return None
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def rerank(
         self,

@@ -32,6 +32,9 @@
     "r2_normalization": "refined_renormalization_ren2026",
     "intent_min_tfidf": 0.175,
     "clause_sim_min_e5": 0.77,
+    "clause_sim_min_e5_r2": 0.24,
+    "mode_min_e5_r2": 0.22,
+    "mode_margin_e5_r2": 0.03,
     "clause_sim_min_tfidf": 0.14,
     "gray_margin_tfidf": 0.05,
     "v7_ltt_measured": {
@@ -277,7 +280,7 @@
         "cây nào dùng làm gốc ghép cho cây ăn quả",
         "trồng xen để chắn gió hoặc cắt đứt nguồn sâu bệnh",
         "giống nào thay thế hoặc kế nhiệm giống cũ",
-        "cay trong nayn canh xen canh goc ghep cay chan gio",
+        "luân canh xen canh gốc ghép cây chắn gió",
         "crop rotation intercropping rootstock grafting companion crop",
         "mô hình luân canh tăng vụ cải tạo đất"
       ]
@@ -374,7 +377,16 @@
       "giống cây trồng này nào chất lượng thơm ngon nhất",
       "so sánh phẩm chất và hương vị các giống cây trồng này",
       "giống cây trồng này cơm thơm dẻo mềm ngon",
-      "chất lượng cơm thơm dẻo, gạo ngon"
+      "chất lượng cơm thơm dẻo, gạo ngon",
+      "hương thơm đặc trưng",
+      "mùi thơm tự nhiên",
+      "thơm",
+      "giống thơm",
+      "gạo thơm",
+      "lúa thơm",
+      "cơm thơm",
+      "thơm ngon",
+      "thơm dẻo"
     ],
     "nang_suat": [
       "năng suất sản lượng cao bội thu thu hoạch nhiều tấn trên ha",
@@ -714,7 +726,7 @@
       "contrast agronomic traits of rice cultivars",
       "comparison of maturity duration and grain quality",
       "which variety differs in aroma and yield",
-      "side by side evacay trong naytion of two plant varieties"
+      "side by side evaluation of two plant varieties"
     ],
     "variety_list": [
       "giống cây này nào năng suất cao",
@@ -798,7 +810,7 @@
       "cây trồng nào có cùng xuất xứ nguồn gốc",
       "luân canh xen canh giữa hai loài cây",
       "mô hình kết hợp đa cây trồng trong vườn",
-      "cay trong nayn canh xen canh cay trong",
+      "luân canh xen canh cây trồng",
       "cay nao lam goc ghep",
       "giong nao ke nhiem thay the",
       "nhung cay nao cung ho cung chi",

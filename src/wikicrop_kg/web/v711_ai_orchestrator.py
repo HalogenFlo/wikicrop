@@ -49,11 +49,11 @@ _NEO4J_CLASS_LABELS = frozenset({
 })
 _SPECIFIC_ENTITY_TYPES = frozenset({"GiongCay", "PhanNhomGiong", "SauBenh", "SanPhamVatTu", "HoatChatDuongChat"})
 _COMPARATIVE_CUE_RE = re.compile(
-    r"\b(?:so\s+với|so\s+sánh|khác\s+với|khác\s+nhau|trong\s+khi|đối\s+với|hơn\s+so)\b",
+    r"\b(?:so\s+với|so\s+sánh|khác\s+với|khác\s+nhau|trong\s+khi|hơn\s+so)\b",
     re.IGNORECASE,
 )
 _UNIT_ID_RE = re.compile(r"u:(-?\d+):(-?\d+)")
-_CODE_ENTITY_RE = re.compile(r"\b[A-ZĐ]{2,6}[-.]?\d+[A-Z0-9.-]*\b")
+_CODE_ENTITY_RE = re.compile(r"\b(?!K2O\b|P2O5\b|CO2\b|H2O\b|NPK\b|TT-?BNNMT\b|BNNMT\b)[A-ZĐ]{2,6}[-.]?\d+[A-Z0-9.-]*\b")
 _NUMBER_RE = re.compile(
     r"(?<![A-Za-zÀ-ỹĐđ0-9])(?:\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)(?![A-Za-zÀ-ỹĐđ0-9])"
 )
@@ -451,8 +451,7 @@ def _match_entities_in_text(text: str, candidate_names: Sequence[str]) -> list[s
 
 
 _SUBJECT_ENTITY_TYPES_FOR_POLISH: frozenset[str] = frozenset({
-    "giongcay", "phannhomgiong", "caytrong", "sanphamvattu",
-    "saubenh", "hoatchatduongchat", "variety", "crop", "product",
+    "giongcay", "phannhomgiong", "caytrong", "variety", "crop",
 })
 
 
@@ -1014,6 +1013,17 @@ class V711AIOrchestrator:
         """Polish eligible single-entity paragraphs while locking caveats, legal warnings, and F-08 multi-number blocks."""
         raw_paragraphs = [str(p).strip() for p in (paragraphs or ()) if str(p or "").strip()]
         clean_warnings = list(dict.fromkeys(str(w or "").strip() for w in (banned_warnings or ()) if str(w or "").strip()))
+        known_ent_types: dict[str, str] = {}
+        for e in entities or ():
+            if not isinstance(e, Mapping):
+                continue
+            et_n = norm_vi_key(_extract_entity_type(e)).replace(" ", "")
+            if not et_n:
+                continue
+            for nm_e in (_extract_display_name(e), *(e.get("cach_goi") or ()), *(e.get("aliases") or ())):
+                nk = norm_vi_key(str(nm_e or ""))
+                if nk:
+                    known_ent_types.setdefault(nk, et_n)
         subject_entities = [
             e for e in (entities or ())
             if isinstance(e, Mapping)
@@ -1023,14 +1033,29 @@ class V711AIOrchestrator:
             )
         ]
         _, _, entity_names_from_meta = _build_entity_lookups(subject_entities)
-        candidate_entities = list(
-            dict.fromkeys(
-                [
-                    *(str(e).strip() for e in (required_entities or ()) if str(e or "").strip()),
-                    *entity_names_from_meta,
-                ]
+        filtered_req_entities = [
+            str(e).strip()
+            for e in (required_entities or ())
+            if str(e or "").strip()
+            and (
+                known_ent_types.get(norm_vi_key(str(e)), "") == ""
+                or known_ent_types.get(norm_vi_key(str(e)), "") in _SUBJECT_ENTITY_TYPES_FOR_POLISH
             )
+        ]
+        candidate_entities = list(
+            dict.fromkeys([*filtered_req_entities, *entity_names_from_meta])
         )
+
+        # F-12: Pre-detach trailing caveat / legal-warning sentences glued onto prose paragraphs
+        detached_raw: list[str] = []
+        _inline_caveat_split_re = re.compile(
+            r"(?<=[.!?])\s+(?=(?:Lưu\s+ý(?:\s+dữ\s+liệu|\s+phạm\s+vi|\s+đánh\s+đổi|\s+suy\s+luận)?\s*:|\[Cảnh\s+báo\s+pháp\s+lý))",
+            re.IGNORECASE,
+        )
+        for _rp in raw_paragraphs:
+            _parts_rp = [x.strip() for x in _inline_caveat_split_re.split(_rp) if x and x.strip()]
+            detached_raw.extend(_parts_rp if _parts_rp else [_rp])
+        raw_paragraphs = detached_raw
 
         blocks: list[dict[str, Any]] = []
         editable_seen = 0
@@ -1083,7 +1108,7 @@ class V711AIOrchestrator:
         if all(bool(b["locked_verbatim"]) for b in blocks):
             return _early_return("all_blocks_locked")
         editable_count = sum(1 for b in blocks if not b["locked_verbatim"])
-        eff_deadline_s = max(float(deadline_s), editable_count * 4.0)
+        eff_deadline_s = max(24.0, float(deadline_s), editable_count * 10.0)
 
         has_polish_blocks = callable(getattr(self.polisher, "polish_blocks", None))
         has_legacy_polish = callable(getattr(self.polisher, "polish", None))
@@ -1095,13 +1120,14 @@ class V711AIOrchestrator:
 
             missing_warnings = [w for w in clean_warnings if not any(w in p for p in raw_paragraphs)]
             try:
-                res = self.polisher.polish_blocks(
-                    query,
-                    blocks,
-                    banned_warnings=missing_warnings,
-                    banned_materials=list(banned_materials or ()),
-                    deadline_s=eff_deadline_s,
-                )
+                _pb_kwargs: dict[str, Any] = {
+                    "banned_warnings": missing_warnings,
+                    "banned_materials": list(banned_materials or ()),
+                    "deadline_s": eff_deadline_s,
+                }
+                if "max_sub_block_chars" in inspect.signature(self.polisher.polish_blocks).parameters:
+                    _pb_kwargs["max_sub_block_chars"] = 650
+                res = self.polisher.polish_blocks(query, blocks, **_pb_kwargs)
             except Exception as exc:  # noqa: BLE001 - polishing must never break answer delivery
                 return _early_return(f"polisher_error:{type(exc).__name__}")
 

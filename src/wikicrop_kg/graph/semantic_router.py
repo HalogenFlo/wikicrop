@@ -11,6 +11,7 @@ This module passes raw text directly to `embed_fn` and NEVER prepends `"query: "
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -70,19 +71,23 @@ def _fold_vi_accents(text: str) -> str:
 
 def _needs_folded_space(canon_q: str) -> bool:
     """Return True when a post-slot query has unaccented Vietnamese words needing folded prototype space."""
+    from wikicrop_kg.local_ai.vi_input_norm import parse_vi_syllable_5slot
+
     toks = [
         t for t in re.findall(r"[^\W_]+", canon_q or "", re.UNICODE)
         if len(t) >= 2 and not any(ch.isdigit() for ch in t) and t not in _FOLDED_SKIP_TOKS
     ]
-    if len(toks) < 2:
+    # Exclude non-Vietnamese Latin scientific names so accented queries with binomials stay accented
+    vi_toks = [t for t in toks if any(ord(ch) > 127 for ch in t) or parse_vi_syllable_5slot(t) is not None]
+    if len(vi_toks) < 2:
         return False
-    accented_n = sum(1 for t in toks if any(ord(ch) > 127 for ch in t))
-    ratio = accented_n / len(toks)
+    accented_n = sum(1 for t in vi_toks if any(ord(ch) > 127 for ch in t))
+    ratio = accented_n / len(vi_toks)
     if ratio < 0.35:
         return True
     cur = 0
     max_consec_ascii = 0
-    for t in toks:
+    for t in vi_toks:
         if all("a" <= ch <= "z" for ch in t):
             cur += 1
             max_consec_ascii = max(max_consec_ascii, cur)
@@ -201,8 +206,8 @@ def _apply_idf(feats: Counter[str], idf: dict[str, float] | None, default_idf: f
     return Counter({k: v * idf.get(k, default_idf) for k, v in feats.items()})
 
 
-@lru_cache(maxsize=8)
-def _get_section_idf(section: str) -> tuple[dict[str, float], float]:
+@lru_cache(maxsize=16)
+def _get_section_idf(section: str, folded: bool = False) -> tuple[dict[str, float], float]:
     """Compute smooth IDF weights dynamically across all prototypes of a config section (zero word lists)."""
     cfg = load_router_config()
     sec = cfg.get(section) or {}
@@ -219,7 +224,7 @@ def _get_section_idf(section: str) -> tuple[dict[str, float], float]:
             if not s:
                 continue
             n_docs += 1
-            for k in _sparse_features(s):
+            for k in _sparse_features(_fold_vi_accents(s) if folded else s):
                 df[k] += 1
     if n_docs == 0:
         return {}, 1.0
@@ -368,7 +373,13 @@ def score_named_prototype_groups(
             if _vec_norm(q_vec_raw) <= 1e-12:
                 raise ValueError("zero-vector embedding")
             ek_s, ek_f = _embed_cache_key(eff_embed)
-            ckey = (ek_s, ek_f, cache_namespace)
+            g_sig = hashlib.sha1(
+                json.dumps(
+                    sorted((str(k), [str(p) for p in v]) for k, v in groups.items()),
+                    ensure_ascii=False,
+                ).encode("utf-8")
+            ).hexdigest()[:12]
+            ckey = (ek_s, ek_f, f"{cache_namespace}:{g_sig}")
             cached = _CUSTOM_PROTO_VEC_CACHE.get(ckey)
             if cached is None:
                 raw_map: dict[str, list[list[float]]] = {}
@@ -487,7 +498,7 @@ def _score_groups(
     q_sp_raw = _sparse_features(q_sp_src)
     if not q_sp_raw:
         return {}, False
-    idf_map, def_idf = _get_section_idf(section)
+    idf_map, def_idf = _get_section_idf(section, folded=use_folded)
     q_sp = _apply_idf(q_sp_raw, idf_map, def_idf)
     scores_sp: dict[str, float] = {}
     for g_name, val in sec.items():
@@ -510,6 +521,42 @@ def _score_groups(
             # Sparse n-gram fallback thresholds are calibrated on max prototype cosine (top_k=1)
             scores_sp[g_name] = max(sims_sp)
     return scores_sp, False
+
+
+def _score_groups_sparse_only(query: str, section: str) -> dict[str, float]:
+    """Score a query strictly via sparse Unicode n-gram IDF cosine, bypassing `_DEFAULT_EMBED_FN`."""
+    canon_q = _canonicalize_for_router(query)
+    if not canon_q:
+        return {}
+    cfg = load_router_config()
+    sec = cfg.get(section) or {}
+    use_folded = _needs_folded_space(canon_q)
+    q_sp_src = _fold_vi_accents(canon_q) if use_folded else canon_q
+    q_sp_raw = _sparse_features(q_sp_src)
+    if not q_sp_raw:
+        return {}
+    idf_map, def_idf = _get_section_idf(section, folded=use_folded)
+    q_sp = _apply_idf(q_sp_raw, idf_map, def_idf)
+    scores_sp: dict[str, float] = {}
+    for g_name, val in sec.items():
+        protos = val.get("prototypes_vi") if isinstance(val, dict) else val
+        if not isinstance(protos, list) or not protos:
+            continue
+        sims_sp = [
+            _cosine_sparse(
+                q_sp,
+                _apply_idf(
+                    _sparse_features(_fold_vi_accents(str(p)) if use_folded else str(p)),
+                    idf_map,
+                    def_idf,
+                ),
+            )
+            for p in protos
+            if str(p).strip()
+        ]
+        if sims_sp:
+            scores_sp[g_name] = max(sims_sp)
+    return scores_sp
 
 
 _TYPED_SLOT_MAP: dict[str, str] = {
@@ -586,16 +633,20 @@ def delexicalize_query_with_entities(
             *(str(a or "").strip() for a in (ent.get("cach_goi") or [])),
             *(str(a or "").strip() for a in (ent.get("aliases") or [])),
         ]
+        canon_ent_n = _canonicalize_for_router(str(ent.get("ten") or ent.get("ten_chinh") or "").strip())
         for rs in raw_surfs:
             sn = _canonicalize_for_router(rs)
             if len(sn) < 2 or sn in _SKIP_DELEX_SURFACES or sn in seen_surf:
+                continue
+            # Never consume the verb "trồng" via a CayTrong alias like "lúa trồng" when canonical "lúa" exists
+            if lbl == "CayTrong" and canon_ent_n and sn == f"{canon_ent_n} trồng":
                 continue
             is_chem_sym = bool(
                 lbl in {"HoatChatDuongChat", "SanPhamVatTu"}
                 and len(rs) <= 6
                 and " " not in rs
                 and re.fullmatch(r"[A-Za-z0-9]+", rs)
-                and sum(1 for ch in rs if ch.isupper()) >= 2
+                and (sum(1 for ch in rs if ch.isupper()) >= 2 or bool(re.fullmatch(r"[A-Z][a-z]?", rs)))
             )
             if is_chem_sym and not re.search(rf"(?<![A-Za-z0-9_]){re.escape(rs)}(?![A-Za-z0-9_])", raw):
                 continue
@@ -738,15 +789,17 @@ def classify_mode_semantic(
     entities: list[dict[str, Any]] | None = None,
 ) -> tuple[str, dict[str, float]]:
     """Classify query mode (`local` | `global` | `hybrid`) semantically from ontology prototypes."""
+    cfg = load_router_config()
+    cal = cfg.get("calibration") or {}
     eff_q, _ = _prepare_router_query(query, entities, embed_fn=embed_fn)
-    scores, used_dense = _score_groups(eff_q, "mode_prototypes", embed_fn=embed_fn)
+    scores, used_dense = _score_groups(eff_q, "mode_prototypes", embed_fn=embed_fn, top_k=2, use_r2=True)
     if not scores:
         return "hybrid", {}
     ordered = sorted(scores.items(), key=lambda x: -x[1])
     best_mode, best_sc = ordered[0]
     second_sc = ordered[1][1] if len(ordered) > 1 else 0.0
-    min_top = 0.78 if used_dense else 0.15
-    margin = 0.015 if used_dense else 0.025
+    min_top = float(cal.get("mode_min_e5_r2", 0.22)) if used_dense else 0.15
+    margin = float(cal.get("mode_margin_e5_r2", 0.03)) if used_dense else 0.025
     if best_sc < min_top or best_sc - second_sc < margin:
         return "hybrid", scores
     return best_mode, scores
@@ -795,12 +848,18 @@ def detect_recommendation_traits_semantic(
     *,
     embed_fn: EmbedFn | None = None,
     entities: list[dict[str, Any]] | None = None,
+    allow_default_embed: bool = True,
 ) -> list[str]:
     """Detect variety trait families with R2 anisotropy correction and contrastive null-class gate."""
     cfg = load_router_config()
     cal = cfg.get("calibration") or {}
-    eff_q, _ = _prepare_router_query(query, entities, embed_fn=embed_fn)
-    scores, used_dense = _score_groups(eff_q, "trait_groups", embed_fn=embed_fn, top_k=2, use_r2=True)
+    if not allow_default_embed and embed_fn is None:
+        scores = _score_groups_sparse_only(query, "trait_groups")
+        used_dense = False
+        eff_q = query
+    else:
+        eff_q, _ = _prepare_router_query(query, entities, embed_fn=embed_fn)
+        scores, used_dense = _score_groups(eff_q, "trait_groups", embed_fn=embed_fn, top_k=2, use_r2=True)
     if not scores:
         return []
     has_null = "_neutral_no_trait" in scores
@@ -816,16 +875,49 @@ def detect_recommendation_traits_semantic(
     min_top = float(cal.get("trait_min_e5_r2", 0.18) if used_dense else cal.get("trait_min_tfidf", 0.14))
     min_sec = float(cal.get("trait_secondary_min_e5_r2", 0.13) if used_dense else cal.get("trait_min_tfidf", 0.14))
     rel_margin = float(cal.get("trait_rel_margin_e5_r2", 0.13) if used_dense else cal.get("trait_rel_margin_tfidf", 0.07))
-    if top_sc < min_top:
-        return []
-    if has_null and (top_sc - null_sc) < null_margin:
-        return []
-    return [
-        g
-        for g, sc in ordered
-        if (sc >= min_top if not used_dense else (sc >= min_top and (top_sc - sc) <= rel_margin))
-        or (sc >= min_sec and (top_sc - sc) <= rel_margin)
-    ]
+    hits: list[str] = []
+    if top_sc >= min_top and (not has_null or (top_sc - null_sc) >= null_margin):
+        hits = [
+            g
+            for g, sc in ordered
+            if (not has_null or (sc - null_sc) >= null_margin)
+            and (
+                (sc >= min_top if not used_dense else (sc >= min_top and (top_sc - sc) <= rel_margin))
+                or (sc >= min_sec and (top_sc - sc) <= rel_margin)
+                or (used_dense and sc >= min_top)
+            )
+        ]
+    elif used_dense and top_sc >= min_top:
+        # Borderline dense gray-zone confirmation via sparse lexical scoring:
+        # only fires when top positive trait strongly beats #2 (>=0.15) AND strictly clears null (>=0.04)
+        # AND sparse lexical scoring independently ranks the exact same trait #1 above threshold & null.
+        top_g = ordered[0][0]
+        second_sc = ordered[1][1] if len(ordered) > 1 else 0.0
+        if (top_sc - second_sc) >= 0.15 and (not has_null or (top_sc - null_sc) >= 0.04):
+            sp_scores = _score_groups_sparse_only(query, "trait_groups")
+            sp_pos = sorted(((g, float(v)) for g, v in sp_scores.items() if not g.startswith("_")), key=lambda x: -x[1])
+            sp_null = float(sp_scores.get("_neutral_no_trait", -1.0)) if "_neutral_no_trait" in sp_scores else -1.0
+            sp_min = float(cal.get("trait_min_tfidf", 0.14))
+            sp_nm = float(cal.get("trait_null_margin_tfidf", 0.04))
+            if sp_pos and sp_pos[0][0] == top_g and sp_pos[0][1] >= sp_min and (sp_pos[0][1] - sp_null) >= sp_nm:
+                hits = [top_g]
+    # Clause-level max scoring for conjunctive multi-trait queries ("ngắn ngày và năng suất cao")
+    clauses = [c.strip() for c in re.split(r"[,;]+|\s+(?:và|với|kết\s+hợp|đồng\s+thời|vừa)\s+", eff_q, flags=re.IGNORECASE) if len(c.strip()) >= 4]
+    if len(clauses) >= 2:
+        for cl in clauses:
+            cl_scores, cl_dense = _score_groups(cl, "trait_groups", embed_fn=embed_fn, top_k=2, use_r2=True)
+            if not cl_scores:
+                continue
+            cl_null = float(cl_scores.get("_neutral_no_trait", -1.0)) if "_neutral_no_trait" in cl_scores else -1.0
+            cl_nm = float(cal.get("trait_null_margin_e5_r2", 0.08) if cl_dense else cal.get("trait_null_margin_tfidf", 0.04))
+            cl_min = float(cal.get("trait_min_e5_r2", 0.18) if cl_dense else cal.get("trait_min_tfidf", 0.14))
+            cl_pos = [(g, float(sc)) for g, sc in cl_scores.items() if not g.startswith("_")]
+            if not cl_pos:
+                continue
+            bg, bsc = max(cl_pos, key=lambda x: x[1])
+            if bsc >= cl_min and (cl_null < -0.5 or (bsc - cl_null) >= cl_nm) and bg not in hits:
+                hits.append(bg)
+    return hits
 
 
 def select_relevant_rel_types_semantic(
@@ -1043,12 +1135,30 @@ def match_clauses_to_query_semantic(
     eff_embed = _resolve_embed_fn(embed_fn)
     if eff_embed is not None:
         try:
-            ref_vecs = [eff_embed(t) for t in ref_texts if t.strip()]
-            if not ref_vecs or all(_vec_norm(rv) <= 1e-12 for rv in ref_vecs):
+            canon_refs = [_canonicalize_for_router(t) for t in ref_texts if t.strip()]
+            ref_vecs_raw = [_l2_normalize(eff_embed(t)) for t in canon_refs if t]
+            if not ref_vecs_raw or all(_vec_norm(rv) <= 1e-12 for rv in ref_vecs_raw):
                 raise ValueError("zero-vector embedding")
-            thr = float(min_score if min_score is not None else cal.get("clause_sim_min_e5", 0.77))
+            mu_hat: list[float] = []
+            try:
+                pv_store = _get_proto_vectors(eff_embed)
+                mu_hat = list((pv_store.get("relation_groups") or {}).get("mu_hat") or [])
+            except (OSError, RuntimeError, TypeError, ValueError):
+                mu_hat = []
+            if min_score is not None:
+                thr = float(min_score)
+                use_r2_cl = False
+            elif mu_hat:
+                thr = float(cal.get("clause_sim_min_e5_r2", 0.24))
+                use_r2_cl = True
+            else:
+                thr = float(cal.get("clause_sim_min_e5", 0.77))
+                use_r2_cl = False
+            ref_vecs = [_r2_project(rv, mu_hat) for rv in ref_vecs_raw] if use_r2_cl else ref_vecs_raw
             for idx, cl in enumerate(clauses):
-                cl_vec = eff_embed(cl)
+                cl_c = _canonicalize_for_router(cl)
+                cl_raw = _l2_normalize(eff_embed(cl_c))
+                cl_vec = _r2_project(cl_raw, mu_hat) if use_r2_cl else cl_raw
                 if any(_cosine_dense(cl_vec, rv) >= thr for rv in ref_vecs):
                     matched_idxs.add(idx)
             return matched_idxs

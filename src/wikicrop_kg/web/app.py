@@ -252,22 +252,25 @@ def _sanitize_safe_facts_for_general_query(
         for bm in bms:
             if bm not in removed_banned:
                 removed_banned.append(bm)
-        # Drop completely banned facts when permitted guidance exists; strip banned actives from ALL material fields (F-03)
+        # Drop completely banned facts when permitted guidance exists; strip banned actives from ALL material fields (F-03 / A-04)
+        kept_mats = [m for m in raw_mats if not detect_banned_bvtv_materials(materials=[m])]
+        kept_prods = [m for m in raw_prods if not detect_banned_bvtv_materials(materials=[m])]
+        kept_ais = [m for m in raw_ais if not detect_banned_bvtv_materials(materials=[m])]
+        if (kept_mats or kept_prods or kept_ais) and (
+            len(kept_mats) < len(raw_mats) or len(kept_prods) < len(raw_prods) or len(kept_ais) < len(raw_ais)
+        ):
+            f_copy = dict(f)
+            f_copy["materials"] = kept_mats
+            f_copy["product_names"] = kept_prods
+            f_copy["active_ingredient_names"] = kept_ais
+            f_copy["banned_materials"] = []
+            f_copy["regulatory_status"] = "standard"
+            f_copy["summary"] = _strip_banned_materials_from_text(raw_sum, bms)
+            f_copy["dosage_text"] = ""
+            f_copy["evidence"] = []
+            clean_out.append(f_copy)
+            continue
         if has_permitted_tx:
-            kept_mats = [m for m in raw_mats if not detect_banned_bvtv_materials(materials=[m])]
-            kept_prods = [m for m in raw_prods if not detect_banned_bvtv_materials(materials=[m])]
-            kept_ais = [m for m in raw_ais if not detect_banned_bvtv_materials(materials=[m])]
-            if (kept_mats or kept_prods or kept_ais) and (len(kept_mats) < len(raw_mats) or len(kept_prods) < len(raw_prods) or len(kept_ais) < len(raw_ais)):
-                f_copy = dict(f)
-                f_copy["materials"] = kept_mats
-                f_copy["product_names"] = kept_prods
-                f_copy["active_ingredient_names"] = kept_ais
-                f_copy["banned_materials"] = []
-                f_copy["regulatory_status"] = "standard"
-                f_copy["summary"] = _strip_banned_materials_from_text(raw_sum, bms)
-                f_copy["dosage_text"] = ""
-                f_copy["evidence"] = []
-                clean_out.append(f_copy)
             continue
     return clean_out, removed_banned
 
@@ -1360,6 +1363,132 @@ def _format_pest_transmission_answer(
     return " ".join(parts_all)
 
 
+def _get_dual_stress_varieties_local(
+    local_index: Any,
+    terms: list[str],
+    *,
+    crop_keys: list[str] | None = None,
+    limit: int = 40,
+) -> list[dict[str, Any]]:
+    """Fallback cục bộ tìm các giống chống chịu đồng thời nhiều stress (vd phèn + mặn) khi không có Neo4j."""
+    if local_index is None or not terms:
+        return []
+    term_norms = [norm_vi_key(t) for t in terms if norm_vi_key(t)]
+    if not term_norms:
+        return []
+    ent_by_key: dict[str, dict[str, Any]] = (
+        getattr(local_index, "_entity_by_key", None)
+        or getattr(local_index, "entity_by_key", None)
+        or {}
+    )
+    allowed_keys: set[str] | None = None
+    if crop_keys:
+        ck_set = {str(k).strip() for k in crop_keys if str(k or "").strip()}
+        pmap = getattr(local_index, "_parent_crops_by_variety", None) or {}
+        allowed_keys = {
+            str(vk)
+            for vk, pcks in pmap.items()
+            if any(str(pc) in ck_set for pc in (pcks or ()))
+        }
+        if not allowed_keys:
+            return []
+
+    _neg_tol_re = re.compile(
+        r"\b(?:kém|nhạy\s+cảm|mẫn\s+cảm|không\s+chịu|chịu\s+kém|yếu|dễ\s+bị)\b",
+        re.IGNORECASE,
+    )
+    by_var: dict[str, dict[str, Any]] = {}
+    for fact in getattr(local_index, "facts", None) or ():
+        if not isinstance(fact, dict):
+            continue
+        if fact.get("source_quarantined") or fact.get("ocr_temp_suspect"):
+            continue
+        sk = str(fact.get("subject_key") or "").strip()
+        if not sk:
+            continue
+        if allowed_keys is not None:
+            if sk not in allowed_keys:
+                continue
+        else:
+            lbl = str((ent_by_key.get(sk) or {}).get("sub_label") or (ent_by_key.get(sk) or {}).get("label") or fact.get("subject_label") or "")
+            if lbl not in {"GiongCay", "PhanNhomGiong"} and not sk.startswith(("giongcay:", "variety:", "phannhomgiong:")):
+                continue
+
+        trait_nm = str(fact.get("trait_name") or fact.get("attribute_canonical") or "").strip()
+        raw_val = str(fact.get("raw_value") or fact.get("value") or fact.get("value_text") or "").strip()
+        quote_txt = str(fact.get("quote") or "").strip()
+        val_blob_cf = unicodedata.normalize("NFC", f"{raw_val} {quote_txt}").casefold()
+        match_blob_n = norm_vi_key(f"{trait_nm} {raw_val} {quote_txt}")
+        rec = by_var.setdefault(
+            sk,
+            {
+                "variety_key": sk,
+                "variety_name": str(fact.get("subject_name") or (ent_by_key.get(sk) or {}).get("ten") or sk).strip(),
+                "matched_terms": set(),
+                "tolerance_vals": [],
+                "yield_vals": [],
+                "evidence": [],
+                "_seen_tol": set(),
+                "_seen_yld": set(),
+                "_seen_ev": set(),
+            },
+        )
+        matched_here = [
+            tn for tn in term_norms
+            if re.search(rf"(?<!\w){re.escape(tn)}(?!\w)", match_blob_n)
+        ]
+        if matched_here:
+            is_tol_trait = bool(
+                str(fact.get("trait_family") or "") == "chong_chiu_moi_truong"
+                or any(kw in norm_vi_key(trait_nm) for kw in ("chịu", "kháng", "chống chịu", "phèn", "mặn", "hạn", "ngập"))
+            )
+            if is_tol_trait and raw_val and not _neg_tol_re.search(raw_val or val_blob_cf):
+                for tn in matched_here:
+                    rec["matched_terms"].add(tn)
+                disp = f"{trait_nm}: {raw_val}" if (trait_nm and raw_val) else (raw_val or trait_nm)
+                dn = norm_vi_key(disp)
+                if disp and dn not in rec["_seen_tol"]:
+                    rec["_seen_tol"].add(dn)
+                    rec["tolerance_vals"].append(disp)
+                for ev in fact.get("evidence") or ():
+                    if isinstance(ev, dict):
+                        uid = str(ev.get("unit_id") or "").strip()
+                        if uid and uid not in rec["_seen_ev"]:
+                            rec["_seen_ev"].add(uid)
+                            rec["evidence"].append(ev)
+                if not fact.get("evidence") and fact.get("unit_id"):
+                    uid = str(fact["unit_id"]).strip()
+                    if uid and uid not in rec["_seen_ev"]:
+                        rec["_seen_ev"].add(uid)
+                        rec["evidence"].append({"unit_id": uid, "page_title": rec["variety_name"], "quote": quote_txt})
+        is_yld = (
+            str(fact.get("trait_family") or "") == "nang_suat"
+            or "năng suất" in norm_vi_key(trait_nm)
+        )
+        if is_yld and raw_val:
+            yn = norm_vi_key(raw_val)
+            if yn not in rec["_seen_yld"]:
+                rec["_seen_yld"].add(yn)
+                unit_raw = str(fact.get("unit_raw") or fact.get("canonical_unit") or "").strip()
+                yv = f"{raw_val} {unit_raw}".strip() if (unit_raw and unit_raw.lower() not in raw_val.lower()) else raw_val
+                rec["yield_vals"].append(yv)
+
+    out_rows: list[dict[str, Any]] = []
+    req_set = set(term_norms)
+    for rec in by_var.values():
+        if not req_set.issubset(rec["matched_terms"]):
+            continue
+        out_rows.append({
+            "variety_key": rec["variety_key"],
+            "variety_name": rec["variety_name"],
+            "tolerance_vals": rec["tolerance_vals"][:4],
+            "yield_vals": rec["yield_vals"][:3],
+            "evidence": rec["evidence"][:3],
+        })
+    out_rows.sort(key=lambda r: (-len(r["yield_vals"]), -len(r["tolerance_vals"]), str(r["variety_name"])))
+    return out_rows[:limit]
+
+
 def _get_taxonomy_for_entities_local(local_index: Any, entity_keys: list[str]) -> list[dict[str, Any]]:
     """Fallback tra cứu chuỗi phân loại sinh học từ LocalGraphRAGIndex (parity với Neo4jExplorer.get_taxonomy_for_entities)."""
     keys = [str(k).strip() for k in (entity_keys or []) if str(k or "").strip()]
@@ -1567,17 +1696,25 @@ def _find_query_entities_local(local_index: Any, query: str, limit: int = 10) ->
         cands.append((sort_k, best_span, out_ent))
     cands.sort(key=lambda x: x[0])
     chosen: list[dict[str, Any]] = []
-    accepted_spans: list[tuple[int, int, str]] = []
+    accepted_spans: list[tuple[int, int, str, bool]] = []
     for _sk, (st, en), ent_obj in cands:
         e_lbl = str(ent_obj["label"])
+        is_stub_pn = (
+            e_lbl == "PhanNhomGiong"
+            and (
+                str(ent_obj.get("coverage_status") or "").strip() in {"mention_only", "stub_empty"}
+                or int(ent_obj.get("fact_count") or 0) == 0
+            )
+        )
         overlaps = any(
             (not (en <= a_st or st >= a_en))
             and not (a_lbl == "NhomCay" and e_lbl != "NhomCay")
-            for a_st, a_en, a_lbl in accepted_spans
+            and not (a_stub_pn and e_lbl == "CayTrong")
+            for a_st, a_en, a_lbl, a_stub_pn in accepted_spans
         )
         if overlaps:
             continue
-        accepted_spans.append((st, en, e_lbl))
+        accepted_spans.append((st, en, e_lbl, is_stub_pn))
         chosen.append(ent_obj)
         if len(chosen) >= limit:
             break
@@ -2475,7 +2612,17 @@ def _resolve_query_focus_entities(
     accepted_spans: list[tuple[int, int, bool]] = []
     for e, surf, (st, en), _is_fz in sorted(hits_with_span, key=_focus_sort_key):
         e_lbl = str(e.get("label") or "")
-        is_stub_pn = e_lbl == "PhanNhomGiong" and str(e.get("coverage_status") or "") == "mention_only"
+        is_stub_pn = (
+            e_lbl == "PhanNhomGiong"
+            and (
+                str(e.get("coverage_status") or "").strip() in {"mention_only", "stub_empty"}
+                or (
+                    e.get("fact_count") is not None
+                    and int(e.get("fact_count") or 0) == 0
+                    and not bool(e.get("has_dedicated_page"))
+                )
+            )
+        )
         overlaps = any(
             (not (a_stub and e_lbl == "CayTrong")) and (not (en <= a_st or st >= a_en))
             for a_st, a_en, a_stub in accepted_spans
@@ -2579,19 +2726,38 @@ def _resolve_query_focus_entities(
     )
 
     q_intents = classify_query_intents_semantic(qn, entities=entities)
-    # Descriptive mention-only PhanNhomGiong stubs (e.g. "giống lúa ngắn ngày", 0 facts) must NOT hijack
-    # a trait-based recommendation/comparison away from its real CayTrong anchor ("Lúa").
-    if any(
-        str(e.get("label") or "") == "PhanNhomGiong"
-        and str(e.get("coverage_status") or "") == "mention_only"
-        for e in exact_vars
-    ) and exact_crops:
+    # Descriptive mention-only / zero-fact PhanNhomGiong stubs (e.g. "giống lúa thơm", "giống lúa ngắn ngày")
+    # must NOT hijack a trait-based recommendation/comparison away from its real CayTrong anchor ("Lúa").
+    def _is_thin_subgroup(ev_obj: dict[str, Any]) -> bool:
+        return (
+            str(ev_obj.get("label") or "") == "PhanNhomGiong"
+            and (
+                str(ev_obj.get("coverage_status") or "").strip() in {"mention_only", "stub_empty"}
+                or (
+                    ev_obj.get("fact_count") is not None
+                    and int(ev_obj.get("fact_count") or 0) == 0
+                    and not bool(ev_obj.get("has_dedicated_page"))
+                )
+            )
+        )
+
+    if any(_is_thin_subgroup(e) for e in exact_vars) and exact_crops:
         from wikicrop_kg.graph.semantic_router import detect_recommendation_traits_semantic
 
-        if detect_recommendation_traits_semantic(query, embed_fn=embed_fn, entities=entities):
+        _ents_no_thin_pn = [e for e in entities if not _is_thin_subgroup(e)]
+        if (
+            detect_recommendation_traits_semantic(query, embed_fn=embed_fn, entities=_ents_no_thin_pn)
+            or detect_recommendation_traits_semantic(
+                query,
+                embed_fn=None,
+                entities=_ents_no_thin_pn,
+                allow_default_embed=False,
+            )
+            or ("variety_list" in q_intents)
+        ):
             kept_ev: list[dict[str, Any]] = []
             for ev in exact_vars:
-                if str(ev.get("label") or "") == "PhanNhomGiong" and str(ev.get("coverage_status") or "") == "mention_only":
+                if _is_thin_subgroup(ev):
                     if ev.get("entity_key"):
                         generic_dropped.add(str(ev["entity_key"]))
                 else:
@@ -3590,9 +3756,10 @@ def create_app(
 
         # Trả lời tất định câu hỏi Có/Không về phân loại thực vật (vd "cây bưởi có thuộc họ Lúa không?")
         # đảm bảo AI=0 và AI=1 đồng nhất 100% dựa trên Neo4j KG (không đổi hợp đồng _check_kg_taxonomy_premise_contradiction).
+        _yn_tax_q = norm_vi_key(effective_query or req.query or "")
         _yn_tax_match = re.search(
             r"\bcó\s+(?:thuộc|(?:được\s+)?xếp\s+vào|nằm\s+trong)\s+(họ|bộ|chi|loài)\s+(.+?)\s+không\s*\??$",
-            norm_vi_key(req.query or ""),
+            _yn_tax_q,
         )
         if _yn_tax_match and (hasattr(exp, "get_taxonomy_for_entities") or _local_idx_pre0 is not None):
             _yn_rank_vi = _yn_tax_match.group(1)
@@ -3616,7 +3783,7 @@ def create_app(
                 and e.get("entity_key")
                 and not (
                     norm_vi_key(str(e.get("ten") or "")) in _yn_span
-                    and norm_vi_key(str(e.get("ten") or "")) not in norm_vi_key(req.query or "").split(" có ")[0]
+                    and norm_vi_key(str(e.get("ten") or "")) not in _yn_tax_q.split(" có ")[0]
                 )
             ]
             # Handle "họ Lúa" where user references Poaceae via its member crop "Lúa"
@@ -4164,9 +4331,13 @@ def create_app(
         pre_focus_check = _resolve_query_focus_entities(effective_query or req.query, [
             {
                 "entity_key": e.get("entity_key"),
-                "label": e.get("label") or "",
+                "label": _concrete_entity_label(e),
                 "ten": e.get("ten") or e.get("ten_chinh") or "",
                 "cach_goi": list(e.get("cach_goi") or e.get("aliases") or []),
+                "coverage_status": e.get("coverage_status") or "",
+                "has_dedicated_page": e.get("has_dedicated_page"),
+                "fact_count": e.get("fact_count"),
+                "degree": e.get("degree"),
             }
             for e in (ctx.get("entities") or []) + (mentioned_entities or [])
         ])
@@ -4299,6 +4470,29 @@ def create_app(
             ]
             if missing_cks:
                 direct_c_facts = _call_with_neo4j_retry(lambda: exp.get_facts_for_entities(missing_cks, limit=40 * len(missing_cks)))
+                if not direct_c_facts and _local_idx_live is not None:
+                    _mck_set = set(missing_cks)
+                    _local_c_cands: list[dict[str, Any]] = []
+                    for _lf_c in getattr(_local_idx_live, "facts", None) or ():
+                        if (
+                            str(_lf_c.get("subject_key") or "") in _mck_set
+                            and not _lf_c.get("source_quarantined")
+                            and not _lf_c.get("ocr_temp_suspect")
+                        ):
+                            _local_c_cands.append(_lf_c)
+                    def _c_fact_prio(_cf_i: dict[str, Any]) -> tuple[int, int]:
+                        _ft_i = str(_cf_i.get("fact_type") or "")
+                        if wants_cult_fb and _ft_i == "BuocCanhTac":
+                            return (0, 0)
+                        if wants_pest_fb and _ft_i == "HuongDanDacTri":
+                            return (0, 1)
+                        if _ft_i == "QuanSatTinhTrang":
+                            return (1, 0)
+                        return (2, 0)
+                    _local_c_cands.sort(key=_c_fact_prio)
+                    direct_c_facts = _local_c_cands[: 40 * len(missing_cks)]
+                    if not pre_query_banned and not is_any_legality_q:
+                        direct_c_facts, _ = _sanitize_safe_facts_for_general_query(direct_c_facts)
                 seen_cfids = {str(sf.get("fact_id") or "") for sf in safe_facts}
                 for cf in direct_c_facts:
                     cfid = str(cf.get("fact_id") or "")
@@ -4417,15 +4611,19 @@ def create_app(
         ga_ctx = ctx.get("global_analytics") if isinstance(ctx.get("global_analytics"), dict) else None
         eng_live = getattr(app.state, "engine", None) or engine
         _raw_embed_ui = getattr(eng_live, "embed_query_fn", None)
-        _eng_backend = str(getattr(eng_live, "embed_backend", "") or "").lower()
+        _eng_backend = str(
+            getattr(eng_live, "_backend_name", "")
+            or getattr(eng_live, "embed_backend", "")
+            or ""
+        ).lower()
         _is_dense_ui = _raw_embed_ui is not None and (
             _eng_backend.startswith("transformers")
             or bool(getattr(getattr(_raw_embed_ui, "__self__", None), "is_e5", False))
         )
         embed_fn_ui = _raw_embed_ui if _is_dense_ui else None
         _reg_default = getattr(_semantic_router_mod, "register_default_embed_fn", None)
-        if callable(_reg_default):
-            _reg_default(embed_fn_ui if _is_dense_ui else None)
+        if callable(_reg_default) and _is_dense_ui and embed_fn_ui is not None:
+            _reg_default(embed_fn_ui)
         focus_info = _resolve_query_focus_entities(effective_query or req.query, entities, embed_fn=embed_fn_ui)
         focus_var_keys = {str(e["entity_key"]) for e in focus_info["exact_vars"]}
         focus_mat_keys = {str(e["entity_key"]) for e in focus_info["exact_mats"]}
@@ -6093,6 +6291,50 @@ def create_app(
                         f"cho đối tượng bạn hỏi; vui lòng tuân thủ hướng dẫn trên nhãn sản phẩm."
                     )
 
+        if focus_pest_keys and not focus_mat_keys and not pre_query_banned and not wanted_rec_traits:
+            _pm_surfs: set[str] = set()
+            for _pe in focus_info["exact_pests"]:
+                _pn_p = norm_vi_key(str(_pe.get("ten") or ""))
+                if _pn_p:
+                    _pm_surfs.add(_pn_p)
+                    _pb_p = re.sub(r"^(?:bệnh|sâu|rầy|rệp)\s+", "", _pn_p).strip()
+                    if len(_pb_p) >= 4:
+                        _pm_surfs.add(_pb_p)
+            if _pm_surfs:
+                _scoped_pest_facts: list[dict[str, Any]] = []
+                for _pf_item in safe_facts:
+                    if str(_pf_item.get("fact_type") or "") != "HuongDanDacTri":
+                        _scoped_pest_facts.append(_pf_item)
+                        continue
+                    _tps_item = [norm_vi_key(str(tp)) for tp in (_pf_item.get("target_pests") or ()) if str(tp or "").strip()]
+                    _sum_item_n = norm_vi_key(str(_pf_item.get("summary") or ""))
+                    if not _tps_item:
+                        if any(re.search(rf"(?<!\w){re.escape(ps)}(?!\w)", _sum_item_n) for ps in _pm_surfs):
+                            _scoped_pest_facts.append(_pf_item)
+                        continue
+                    if any(
+                        ps in tp_n or tp_n in ps
+                        for ps in _pm_surfs
+                        for tp_n in _tps_item
+                    ) or any(re.search(rf"(?<!\w){re.escape(ps)}(?!\w)", _sum_item_n) for ps in _pm_surfs):
+                        _scoped_pest_facts.append(_pf_item)
+                safe_facts = _scoped_pest_facts
+                _pest_supp_mats: list[str] = []
+                for _rf_b in _raw_safe_facts:
+                    _rf_bms = _rf_b.get("banned_materials") or ()
+                    if not _rf_bms:
+                        continue
+                    _rf_tps = [norm_vi_key(str(tp)) for tp in (_rf_b.get("target_pests") or ()) if str(tp or "").strip()]
+                    _rf_sum = norm_vi_key(str(_rf_b.get("summary") or ""))
+                    if any(ps in tp_n or tp_n in ps for ps in _pm_surfs for tp_n in _rf_tps) or any(
+                        re.search(rf"(?<!\w){re.escape(ps)}(?!\w)", _rf_sum) for ps in _pm_surfs
+                    ):
+                        for _bm_r in _rf_bms:
+                            _bms_r = str(_bm_r or "").strip()
+                            if _bms_r and _bms_r not in _pest_supp_mats:
+                                _pest_supp_mats.append(_bms_r)
+                _suppressed_banned_mats = _pest_supp_mats
+
         formatted_web = format_web_answer(
             effective_query,
             answer_text,
@@ -6730,7 +6972,7 @@ def create_app(
                     raw_sum_pts.extend(split_answer_points(str(p_raw)))
                 elif str(p_raw or "").strip():
                     raw_sum_pts.append(str(p_raw).strip())
-            if ga_ctx is None and len(focus_var_keys) >= 1:
+            if ga_ctx is None and len(focus_var_keys) >= 1 and not wants_pedigree_q:
                 target_var_norms = {
                     norm_vi_key(str(ev.get("ten") or ""))
                     for ev in focus_info["exact_vars"]
@@ -7458,6 +7700,7 @@ def create_app(
                     if _var_res_lines:
                         _vname_r = str(focus_info["exact_vars"][0].get("ten") or "Giống này").strip()
                         _res_txt = f"Theo dữ liệu WikiCrop về khả năng kháng/chống chịu của {_vname_r}: " + "; ".join(list(dict.fromkeys(_var_res_lines))[:6]) + "."
+                        _res_caveat = ""
                         if focus_pest_keys:
                             _p_asked = str(focus_info["exact_pests"][0].get("ten") or "").strip()
                             if _p_asked and norm_vi_key(_p_asked) not in norm_vi_key(_res_txt):
@@ -7480,10 +7723,10 @@ def create_app(
                                     for c in _rice_cands
                                 )
                                 if _is_rice_res:
-                                    _res_txt += f" Lưu ý: hiện chưa có điểm cấp IRRI riêng biệt cho {_p_asked} trên {_vname_r}."
+                                    _res_caveat = f"Lưu ý dữ liệu: hiện chưa có điểm cấp IRRI riêng biệt cho {_p_asked} trên {_vname_r}."
                                 else:
-                                    _res_txt += f" Lưu ý: hiện chưa có mức đánh giá kháng bệnh riêng biệt trong WikiCrop cho {_p_asked} trên {_vname_r}."
-                        final_summary = [_res_txt]
+                                    _res_caveat = f"Lưu ý dữ liệu: hiện chưa có mức đánh giá kháng bệnh riêng biệt trong WikiCrop cho {_p_asked} trên {_vname_r}."
+                        final_summary = [_res_txt, _res_caveat] if _res_caveat else [_res_txt]
                         _suppressed_banned_mats.clear()
                 # Q35/Q36: Prioritize LAM_GOC_GHEP_CHO & grafting facts
                 if ("graft_action" in q_intents_live or "gốc ghép" in qn or "phương pháp ghép" in qn):
@@ -7549,9 +7792,22 @@ def create_app(
                 if (
                     _q52_has_phen
                     and _q52_has_man
-                    and hasattr(exp, "get_dual_stress_varieties")
+                    and (hasattr(exp, "get_dual_stress_varieties") or _local_idx_live is not None)
                 ):
-                    _ds_rows = _call_with_neo4j_retry(lambda: exp.get_dual_stress_varieties(["phèn", "mặn"]))
+                    _ds_rows: list[dict[str, Any]] = []
+                    if hasattr(exp, "get_dual_stress_varieties"):
+                        try:
+                            _ds_rows = _call_with_neo4j_retry(
+                                lambda: exp.get_dual_stress_varieties(["phèn", "mặn"], crop_keys=crop_only_keys or None)
+                            )
+                        except TypeError:
+                            _ds_rows = _call_with_neo4j_retry(lambda: exp.get_dual_stress_varieties(["phèn", "mặn"]))
+                    if not _ds_rows and _local_idx_live is not None:
+                        _ds_rows = _get_dual_stress_varieties_local(
+                            _local_idx_live,
+                            ["phèn", "mặn"],
+                            crop_keys=crop_only_keys or None,
+                        )
                     _ds_norm_rows = []
                     for _dr in _ds_rows or ():
                         if not isinstance(_dr, dict):
@@ -7589,7 +7845,7 @@ def create_app(
                             or ";" in _q52_src
                             or "m06" in _q52_fold
                         )
-                        if _q52_multi_ask and final_summary:
+                        if (_q52_multi_ask or bool(_num_lead)) and final_summary:
                             _already_has_ds_list = bool(
                                 rec_mode_active
                                 and any("đáp ứng chống chịu môi trường" in norm_vi_key(p) for p in final_summary)
@@ -8241,7 +8497,7 @@ def create_app(
                     if _enote_s:
                         _mh_epistemic_lines.append(f"Lưu ý suy luận đồ thị: {_enote_s}")
                         break
-                if "BANNED_OR_WITHDRAWN_VN_PESTICIDE" in (_mh_pkt.safety_flags or ()) or _mh_banned_mats:
+                if _asks_chem_or_control and ("BANNED_OR_WITHDRAWN_VN_PESTICIDE" in (_mh_pkt.safety_flags or ()) or _mh_banned_mats):
                     _mh_warn = format_banned_bvtv_warning({
                         "regulatory_status": "banned_or_withdrawn_vn",
                         "banned_materials": _mh_banned_mats[:4] or ["hoạt chất thuộc danh mục cấm"],
@@ -8368,11 +8624,21 @@ def create_app(
                 continue
             if _ck_c:
                 _seen_carried_keys.add(_ck_c)
-            _row_copy = dict(_row_c)
-            _resolved_txt = str(_row_copy.get("resolved_clean_text") or "").strip()
-            if _resolved_txt:
-                _row_copy["text"] = _resolved_txt
-            _carried_sources.append(_row_copy)
+            _resolved_txt = str(_row_c.get("resolved_clean_text") or _row_c.get("clean_text") or _row_c.get("text") or "").strip()
+            _split_paras = [p.strip() for p in re.split(r"\n{2,}", _resolved_txt) if p and p.strip()] if _resolved_txt else []
+            if len(_split_paras) <= 1:
+                _row_copy = dict(_row_c)
+                if _resolved_txt:
+                    _row_copy["text"] = _resolved_txt
+                _carried_sources.append(_row_copy)
+            else:
+                _base_sid_c = str(_row_c.get("sid") or _row_c.get("unit_id") or _row_c.get("source_id") or "CARRIED")
+                for _pi, _ptxt in enumerate(_split_paras, start=1):
+                    _row_copy = dict(_row_c)
+                    _row_copy["sid"] = f"{_base_sid_c}_para{_pi}"
+                    _row_copy["text"] = _ptxt
+                    _row_copy["resolved_clean_text"] = _ptxt
+                    _carried_sources.append(_row_copy)
         if (
             _carried_sources
             and not _skip_polish
@@ -8380,55 +8646,74 @@ def create_app(
             and not _is_sym_only_q
         ):
             try:
-                _carried_secs = v711_orch.build_micro_sections(
-                    _carried_sources,
-                    None,
-                    entities=entities,
+                from wikicrop_kg.web.answer_formatter import (
+                    _active_asked_trait_groups as _app_active_trait_groups,
                 )
-                if _carried_secs:
-                    _carried_res = v711_orch.process_sections_sequentially(
-                        effective_query,
-                        _plan_obj,
-                        _carried_secs,
-                        use_ai=use_ai,
-                        stitch_discourse=False,
+                from wikicrop_kg.web.answer_formatter import (
+                    _has_word_cue as _app_has_word_cue,
+                )
+                _carried_trait_groups = (
+                    _app_active_trait_groups(effective_query, entities=entities)
+                    if len(primary_focus_keys) == 1 and final_summary
+                    else []
+                )
+                _existing_sum_n = norm_vi_key(" ".join(final_summary))
+                _existing_answered_n = norm_vi_key(
+                    " ".join(
+                        p for p in final_summary
+                        if not re.search(r"chưa\s+ghi\s+nhận|chưa\s+có\s+dữ\s+liệu", str(p or ""), re.IGNORECASE)
                     )
-                    _chunk_used_slm = _chunk_used_slm or bool(_carried_res.used_slm)
-                    _focus_ent_keys_l = {str(k).lower() for k in primary_focus_keys if k}
-                    _focus_ent_norms_l = {
-                        norm_vi_key(str(e.get("ten") or ""))
-                        for e in entities
-                        if str(e.get("entity_key") or "") in primary_focus_keys and e.get("ten")
-                    }
-                    from wikicrop_kg.web.answer_formatter import (
-                        _active_asked_trait_groups as _app_active_trait_groups,
+                )
+                _missing_carried_groups = (
+                    [g for g in _carried_trait_groups if not _app_has_word_cue(_existing_answered_n, g[2])]
+                    if _carried_trait_groups
+                    else []
+                )
+                # If every asked trait group is already answered in final_summary, skip carried-over prose completely.
+                _should_add_carried = not (_carried_trait_groups and not _missing_carried_groups)
+                if _should_add_carried:
+                    _carried_secs = v711_orch.build_micro_sections(
+                        _carried_sources,
+                        None,
+                        entities=entities,
                     )
-                    from wikicrop_kg.web.answer_formatter import (
-                        _has_word_cue as _app_has_word_cue,
-                    )
-                    _carried_trait_groups = (
-                        _app_active_trait_groups(effective_query, entities=entities)
-                        if len(primary_focus_keys) == 1 and final_summary
-                        else []
-                    )
-                    _carried_focused_hints = [
-                        lh for _gn, _qh, lhs in _carried_trait_groups for lh in lhs
-                    ]
-                    _existing_sum_n = norm_vi_key(" ".join(final_summary))
-                    for _sec_c in _carried_res.kept_sections:
-                        _sec_txt = str(_sec_c.text or "").strip()
-                        if not _sec_txt:
-                            continue
-                        _sec_ek_ok = (not _focus_ent_keys_l) or (str(_sec_c.entity_key or "").lower() in _focus_ent_keys_l)
-                        _sec_en_ok = (not _focus_ent_norms_l) or (norm_vi_key(_sec_c.entity_name) in _focus_ent_norms_l)
-                        if not (_sec_ek_ok or _sec_en_ok):
-                            continue
-                        if _carried_focused_hints and not _app_has_word_cue(norm_vi_key(_sec_txt), _carried_focused_hints):
-                            continue
-                        _sec_n = norm_vi_key(_sec_txt.rstrip("."))
-                        if _sec_n and _sec_n not in _existing_sum_n:
-                            final_summary.append(_sec_txt)
-                            _existing_sum_n = norm_vi_key(" ".join(final_summary))
+                    if _carried_secs:
+                        _carried_res = v711_orch.process_sections_sequentially(
+                            effective_query,
+                            _plan_obj,
+                            _carried_secs,
+                            use_ai=use_ai,
+                            stitch_discourse=False,
+                        )
+                        _chunk_used_slm = _chunk_used_slm or bool(_carried_res.used_slm)
+                        _focus_ent_keys_l = {str(k).lower() for k in primary_focus_keys if k}
+                        _focus_ent_norms_l = {
+                            norm_vi_key(str(e.get("ten") or ""))
+                            for e in entities
+                            if str(e.get("entity_key") or "") in primary_focus_keys and e.get("ten")
+                        }
+                        _missing_hints = [
+                            lh for _gn, _qh, lhs in _missing_carried_groups for lh in lhs
+                        ]
+                        for _sec_c in _carried_res.kept_sections:
+                            _sec_txt = str(_sec_c.text or "").strip()
+                            if not _sec_txt:
+                                continue
+                            _sec_ek_ok = (not _focus_ent_keys_l) or (str(_sec_c.entity_key or "").lower() in _focus_ent_keys_l)
+                            _sec_en_ok = (not _focus_ent_norms_l) or (norm_vi_key(_sec_c.entity_name) in _focus_ent_norms_l)
+                            if not (_sec_ek_ok or _sec_en_ok):
+                                continue
+                            if _missing_hints:
+                                _sec_norm_c = norm_vi_key(_sec_txt)
+                                _m_hdr = re.match(r"^([^:\n]{2,35}):\s", _sec_txt)
+                                if _m_hdr and not _app_has_word_cue(norm_vi_key(_m_hdr.group(1)), _missing_hints):
+                                    continue
+                                if not _app_has_word_cue(_sec_norm_c, _missing_hints):
+                                    continue
+                            _sec_n = norm_vi_key(_sec_txt.rstrip("."))
+                            if _sec_n and _sec_n not in _existing_sum_n:
+                                final_summary.append(_sec_txt)
+                                _existing_sum_n = norm_vi_key(" ".join(final_summary))
             except (RuntimeError, ValueError, TypeError, AttributeError, KeyError, OSError):
                 pass
         if (
@@ -8442,14 +8727,24 @@ def create_app(
             and final_summary
         ):
             try:
-                _single_ek = primary_focus_keys[0] if len(primary_focus_keys) == 1 else ""
+                _single_ek = next(iter(primary_focus_keys)) if len(primary_focus_keys) == 1 else ""
                 _single_en = next(
                     (str(e.get("ten") or "") for e in entities if str(e.get("entity_key") or "") == _single_ek and e.get("ten")),
                     "",
                 ) if _single_ek else ""
                 _sum_rows: list[dict[str, Any]] = []
                 _sid_to_para_idx: dict[str, int] = {}
+                _row_is_semicolon_list: dict[str, bool] = {}
+                _para_kv_intro: dict[int, str] = {}
                 _idx_sr = 0
+                _sum_sent_split_re = re.compile(r"(?<!\bal\.)(?<!\b[A-ZĐ]\.)(?<!\d)(?<=[.!?])\s+")
+                _kv_clause_re = re.compile(r"^[^:]{2,70}:\s+.+$")
+                _broken_frag_re = re.compile(r"^\(\d{4}[a-z]?\)")
+                _focus_hdr_norms = {
+                    norm_vi_key(str(e.get("ten") or ""))
+                    for e in entities
+                    if str(e.get("entity_key") or "") in primary_focus_keys and str(e.get("ten") or "").strip()
+                }
                 for _para_i, _p_s in enumerate(final_summary):
                     _p_clean = str(_p_s or "").strip()
                     if not _p_clean:
@@ -8463,6 +8758,7 @@ def create_app(
                         _idx_sr += 1
                         _sid_cur = f"SUM{_idx_sr}"
                         _sid_to_para_idx[_sid_cur] = _para_i
+                        _row_is_semicolon_list[_sid_cur] = False
                         _sum_rows.append({
                             "sid": _sid_cur,
                             "text": _p_clean,
@@ -8481,26 +8777,82 @@ def create_app(
                                     _para_hdr_en = _eh_ten
                                     _para_hdr_ek = str(_ent_h.get("entity_key") or "")
                                     break
-                        _clauses = [
-                            cl.strip()
-                            for cl in re.split(r"(?<!\d)(?<=[.!?])\s+|\s*;\s+", _p_clean)
-                            if cl.strip()
+                        _sentences = [
+                            st.strip()
+                            for st in _sum_sent_split_re.split(_p_clean)
+                            if st and st.strip()
                         ] or [_p_clean]
-                        for _cl in _clauses:
+                        for _sent in _sentences:
+                            if _broken_frag_re.match(_sent):
+                                continue
+                            # Case A: multi-trait `Label: Value; Label2: Value2` list (with optional intro prefix)
+                            _semi_body = _sent
+                            _intro_m = re.match(r"^(Theo\s+dữ\s+liệu\s+WikiCrop[^:]{0,120}):\s+(.+)$", _sent, re.IGNORECASE)
+                            if _intro_m:
+                                _semi_body = _intro_m.group(2).strip()
+                            _semi_parts = [sp.strip() for sp in re.split(r"\s*;\s+", _semi_body) if sp.strip()]
+                            _is_kv_list = len(_semi_parts) >= 2 and all(_kv_clause_re.match(sp) for sp in _semi_parts)
+                            if _is_kv_list:
+                                if _intro_m:
+                                    _para_kv_intro[_para_i] = _intro_m.group(1).strip()
+                                for _cl in _semi_parts:
+                                    _idx_sr += 1
+                                    _sid_cur = f"SUM{_idx_sr}"
+                                    _sid_to_para_idx[_sid_cur] = _para_i
+                                    _row_is_semicolon_list[_sid_cur] = True
+                                    _cl_row: dict[str, Any] = {
+                                        "sid": _sid_cur,
+                                        "text": _cl,
+                                        "is_safety": False,
+                                        "pinned": False,
+                                    }
+                                    if _para_hdr_ek:
+                                        _cl_row["entity_key"] = _para_hdr_ek
+                                    if _para_hdr_en:
+                                        _cl_row["entity_name"] = _para_hdr_en
+                                    _sum_rows.append(_cl_row)
+                                continue
+                            # Case B: structured entity-lead spec sentence (`Lúa ST25: năng suất ...; thời gian ...`)
+                            _is_ent_lead_spec = False
+                            if ":" in _sent and _focus_hdr_norms:
+                                _lead_h = norm_vi_key(_sent.split(":", 1)[0].strip())
+                                if _lead_h in _focus_hdr_norms:
+                                    _is_ent_lead_spec = True
+                            if _is_ent_lead_spec:
+                                _idx_sr += 1
+                                _sid_cur = f"SUM{_idx_sr}"
+                                _sid_to_para_idx[_sid_cur] = _para_i
+                                _row_is_semicolon_list[_sid_cur] = False
+                                _el_row: dict[str, Any] = {
+                                    "sid": _sid_cur,
+                                    "text": _sent,
+                                    "is_safety": False,
+                                    "pinned": True,
+                                }
+                                if _para_hdr_ek:
+                                    _el_row["entity_key"] = _para_hdr_ek
+                                if _para_hdr_en:
+                                    _el_row["entity_name"] = _para_hdr_en
+                                _sum_rows.append(_el_row)
+                                continue
+                            # Case C: ordinary full prose sentence
+                            if _sent[0].islower():
+                                continue
                             _idx_sr += 1
                             _sid_cur = f"SUM{_idx_sr}"
                             _sid_to_para_idx[_sid_cur] = _para_i
-                            _cl_row: dict[str, Any] = {
+                            _row_is_semicolon_list[_sid_cur] = False
+                            _s_row: dict[str, Any] = {
                                 "sid": _sid_cur,
-                                "text": _cl,
+                                "text": _sent,
                                 "is_safety": False,
                                 "pinned": False,
                             }
                             if _para_hdr_ek:
-                                _cl_row["entity_key"] = _para_hdr_ek
+                                _s_row["entity_key"] = _para_hdr_ek
                             if _para_hdr_en:
-                                _cl_row["entity_name"] = _para_hdr_en
-                            _sum_rows.append(_cl_row)
+                                _s_row["entity_name"] = _para_hdr_en
+                            _sum_rows.append(_s_row)
                 if len(_sum_rows) >= 2:
                     _sum_secs = v711_orch.build_micro_sections(_sum_rows, None, entities=entities)
                     if _sum_secs:
@@ -8516,26 +8868,51 @@ def create_app(
                         _kept_items = [s for s in _sum_res.kept_sections if str(s.text or "").strip()]
                         if _kept_items:
                             _regrouped_sum: list[str] = []
-                            _cur_body: list[str] = []
+                            _cur_body: list[tuple[str, bool]] = []
                             _cur_para_i: int | None = None
+
+                            def _flush_cur_body(_items_fb: list[tuple[str, bool]], _p_idx_fb: int | None = None) -> str:
+                                _out_parts: list[str] = []
+                                _kv_buf: list[str] = []
+                                _kv_pref = _para_kv_intro.get(_p_idx_fb, "") if _p_idx_fb is not None else ""
+                                for _txt_fb, _is_kv_fb in _items_fb:
+                                    if _is_kv_fb:
+                                        _kv_buf.append(_txt_fb.rstrip(".;"))
+                                    else:
+                                        if _kv_buf:
+                                            _kv_joined = "; ".join(_kv_buf) + "."
+                                            _out_parts.append(f"{_kv_pref}: {_kv_joined}" if _kv_pref else _kv_joined)
+                                            _kv_buf = []
+                                        _t_s = _txt_fb.strip()
+                                        _out_parts.append(_t_s if _t_s.endswith((".", "!", "?")) else f"{_t_s}.")
+                                if _kv_buf:
+                                    _kv_joined = "; ".join(_kv_buf) + "."
+                                    _out_parts.append(f"{_kv_pref}: {_kv_joined}" if _kv_pref else _kv_joined)
+                                return " ".join(_out_parts).strip()
+
                             for _ks in _kept_items:
                                 _kt = str(_ks.text or "").strip()
                                 _base_sid = str(_ks.sid or "").split("_p", 1)[0]
                                 _p_idx_k = _sid_to_para_idx.get(_base_sid)
+                                _is_kv_k = bool(_row_is_semicolon_list.get(_base_sid, False))
                                 _is_p = bool(_ks.pinned or _ks.is_safety or is_protected_caveat_paragraph(_kt))
+                                if not _is_p and not _is_kv_k and _kt and _kt[0].islower():
+                                    continue
                                 if _cur_body and (_is_p or _p_idx_k != _cur_para_i):
-                                    _joined_cb = "; ".join(c.rstrip(".") for c in _cur_body).strip()
-                                    _regrouped_sum.append(_joined_cb if _joined_cb.endswith((".", "!", "?")) else f"{_joined_cb}.")
+                                    _flushed = _flush_cur_body(_cur_body, _cur_para_i)
+                                    if _flushed:
+                                        _regrouped_sum.append(_flushed)
                                     _cur_body = []
                                     _cur_para_i = None
                                 if _is_p:
                                     _regrouped_sum.append(_kt)
                                 else:
-                                    _cur_body.append(_kt)
+                                    _cur_body.append((_kt, _is_kv_k))
                                     _cur_para_i = _p_idx_k
                             if _cur_body:
-                                _joined_cb = "; ".join(c.rstrip(".") for c in _cur_body).strip()
-                                _regrouped_sum.append(_joined_cb if _joined_cb.endswith((".", "!", "?")) else f"{_joined_cb}.")
+                                _flushed = _flush_cur_body(_cur_body, _cur_para_i)
+                                if _flushed:
+                                    _regrouped_sum.append(_flushed)
                             if _regrouped_sum:
                                 final_summary = _regrouped_sum
             except (RuntimeError, ValueError, TypeError, AttributeError, KeyError, OSError):
@@ -8676,6 +9053,8 @@ def create_app(
             and _target_cov_pre in {"mention_only", "stub_empty"}
             and resolved_mode != "global"
             and ga_ctx is None
+            and not rec_mode_active
+            and not _has_any_inv_result
             and not group_members
             and not taxon_members
             and not crop_groups
@@ -8683,6 +9062,7 @@ def create_app(
             and not non_banned_legality_lead
             and not household_warn
             and not graft_reject_msg
+            and not (final_summary and "đáp ứng" in norm_vi_key(" ".join(final_summary)))
         )
         is_single_plant_target = (
             is_explicit_stub_single_target

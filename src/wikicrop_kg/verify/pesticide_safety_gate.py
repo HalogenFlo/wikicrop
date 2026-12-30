@@ -177,7 +177,7 @@ for _grp in _REG.get("banned_or_withdrawn") or []:
         _FUZZY_BANNED_TARGETS.append((_canon_tok, _active))
 
 _FORMULATION_SUFFIX_LOOKAHEAD = (
-    r"(?:(?![a-z0-9])|(?=\d{1,3}(?:wp|wg|wdg|sc|sl|ec|ew|gr|g|br|sp|nd|btn|hp|df|fs|cs)(?![a-z0-9])))"
+    r"(?:(?![a-z0-9])|(?=\d{1,3}%?(?:wp|wg|wdg|sc|sl|ec|ew|gr|g|br|sp|nd|btn|hp|df|fs|cs|h|fl)(?![a-z0-9])))"
 )
 
 _BANNED_KEY_REGEXES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(

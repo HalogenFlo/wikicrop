@@ -29,6 +29,22 @@ _EXCLUDED_PAGE_TYPES = frozenset({"main_page", "list", "variety_list"})
 _EXCLUDED_PAGE_TITLES = frozenset({"main page", "trang chinh"})
 
 
+def _extract_unit_pid(unit: dict[str, Any]) -> int | None:
+    """Trích page_id an toàn (kể cả page_id=0 hoặc suy từ unit_id 'u:<pid>:...')."""
+    pid = unit.get("page_id")
+    if pid is not None:
+        try:
+            return int(pid)
+        except (TypeError, ValueError):
+            pass
+    uid = str(unit.get("unit_id") or "")
+    if uid.startswith("u:"):
+        parts = uid.split(":")
+        if len(parts) >= 2 and parts[1].isdigit():
+            return int(parts[1])
+    return None
+
+
 def _is_excluded_unit(unit: dict[str, Any]) -> bool:
     """Return True if a text unit must be excluded from retrieval & corpus OOD checks."""
     if (
@@ -42,13 +58,13 @@ def _is_excluded_unit(unit: dict[str, Any]) -> bool:
     if ptype in _EXCLUDED_PAGE_TYPES:
         return True
     ptitle = str(unit.get("page_title") or "").strip()
-    if ptitle and norm_vi_key(ptitle) in _EXCLUDED_PAGE_TITLES:
+    if ptitle and fold_vi_ascii(ptitle).strip() in _EXCLUDED_PAGE_TITLES:
         return True
     heading = str(unit.get("heading_path") or unit.get("section_path") or "")
-    if "tham khảo" in heading.lower():
+    if "tham khảo" in norm_vi_key(heading):
         return True
     # Catch Main Page units whose page_title wasn't attached by checking heading root
-    h_root = norm_vi_key(heading.split(">")[0].strip()) if heading else ""
+    h_root = fold_vi_ascii(heading.split(">")[0].strip()).strip() if heading else ""
     return h_root in _EXCLUDED_PAGE_TITLES
 
 _PLANT_LABELS = frozenset({"CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc"})
@@ -99,7 +115,9 @@ _TAXONOMY_ORIGIN_CUE_RE = re.compile(
     re.IGNORECASE,
 )
 _QUOTED_ENTITY_RE = re.compile(r'"([^"]{2,60})"|“([^”]{2,60})”')
-_STRICT_CODE_RE = re.compile(r"\b([A-Za-z]{2,6}[- ]?\d{1,5}[A-Za-z0-9-]*|[A-Za-z]\d{2,5}[A-Za-z0-9-]*)\b")
+_STRICT_CODE_RE = re.compile(
+    r"\b([A-Z]{2,6}\s\d{1,5}[A-Za-z0-9-]*|[A-Za-z]{2,6}[-]?\d{1,5}[A-Za-z0-9-]*|[A-Za-z]\d{2,5}[A-Za-z0-9-]*)\b"
+)
 _IGNORE_CODE_UNITS = frozenset(str(x) for x in (_RET_SW.get("ignore_code_units") or ()))
 _GUIDE_TITLE_PREFIX_RE = re.compile(
     r"^(?:quy trình trồng và chăm sóc(?: cây)?|hướng dẫn kỹ thuật(?: trồng)?(?: cây)?|tài liệu hướng dẫn canh tác(?: cây)?|kỹ thuật trồng(?: và chăm sóc)?(?: cây)?)\s+",
@@ -382,6 +400,8 @@ class UnifiedRetrievalEngine:
         self._children_by_key: dict[str, set[str]] = defaultdict(set)
         self._pests_by_host: dict[str, set[str]] = defaultdict(set)
         self._remedies_by_pest: dict[str, set[str]] = defaultdict(set)
+        self._actives_by_product: dict[str, set[str]] = defaultdict(set)
+        self._materials_by_host: dict[str, set[str]] = defaultdict(set)
         self._entity_page_ids: dict[str, set[int]] = defaultdict(set)
         self._entity_page_fact_counts: dict[str, Counter[int]] = defaultdict(Counter)
         self._title_page_ids: dict[str, set[int]] = defaultdict(set)
@@ -448,7 +468,7 @@ class UnifiedRetrievalEngine:
                     self._corpus_norm_tokens.update(toks_n)
                     norm_chunks.append(" ".join(toks_n))
                 for cm in _STRICT_CODE_RE.findall(nm):
-                    self._corpus_codes.add(re.sub(r"[-_.\s]+", "", cm.lower()))
+                    self._corpus_codes.add(re.sub(r"[-_.\s]+", "", fold_vi_ascii(cm)))
         for u in self.text_units:
             txt = f"{str(u.get('heading_path') or '').strip()} {_unit_text(u)}".strip()
             fa = fold_vi_ascii(txt)
@@ -462,7 +482,7 @@ class UnifiedRetrievalEngine:
                 self._corpus_norm_tokens.update(toks_n)
                 norm_chunks.append(" ".join(toks_n))
             for cm in _STRICT_CODE_RE.findall(txt):
-                self._corpus_codes.add(re.sub(r"[-_.\s]+", "", cm.lower()))
+                self._corpus_codes.add(re.sub(r"[-_.\s]+", "", fold_vi_ascii(cm)))
         self._corpus_folded_text: str = " | ".join(folded_chunks)
         self._corpus_norm_text: str = " | ".join(norm_chunks)
 
@@ -529,15 +549,31 @@ class UnifiedRetrievalEngine:
                 return [json.loads(line) for line in fh if line.strip()]
 
         u_emb = u_ids = c_emb = c_keys = None
+        dense_model = "intfloat/multilingual-e5-small"
+        eff_use_dense = bool(use_dense)
+        manifest_path = idx / "manifest.json"
+        if manifest_path.is_file():
+            try:
+                from wikicrop_kg.graph.graphrag_index import resolve_manifest_embedding_config
+
+                m_obj = json.loads(manifest_path.read_text(encoding="utf-8"))
+                m_backend, m_model, _m_dim = resolve_manifest_embedding_config(m_obj, default_model=dense_model)
+                if m_model:
+                    dense_model = m_model
+                if str(m_backend or "").lower().startswith("hash"):
+                    eff_use_dense = False
+            except (OSError, json.JSONDecodeError, ValueError):
+                pass
+
         npz_path = idx / "embeddings.npz"
-        if use_dense and npz_path.is_file():
-            data = np.load(npz_path, allow_pickle=True)
-            if "unit_embeddings" in data and "unit_ids" in data:
-                u_emb = data["unit_embeddings"]
-                u_ids = [str(x) for x in data["unit_ids"].tolist()]
-            if "community_embeddings" in data and "community_keys" in data:
-                c_emb = data["community_embeddings"]
-                c_keys = [str(x) for x in data["community_keys"].tolist()]
+        if eff_use_dense and npz_path.is_file():
+            with np.load(npz_path, allow_pickle=False) as data:
+                if "unit_embeddings" in data and "unit_ids" in data:
+                    u_emb = np.array(data["unit_embeddings"])
+                    u_ids = [str(x) for x in data["unit_ids"].tolist()]
+                if "community_embeddings" in data and "community_keys" in data:
+                    c_emb = np.array(data["community_embeddings"])
+                    c_keys = [str(x) for x in data["community_keys"].tolist()]
 
         entities = _load_jsonl("entities.jsonl")
         relationships = _load_jsonl("relationships.jsonl")
@@ -616,19 +652,6 @@ class UnifiedRetrievalEngine:
                     if "cach_goi" in ent:
                         ent["cach_goi"] = list(al_list)
 
-        dense_model = "intfloat/multilingual-e5-small"
-        manifest_path = idx / "manifest.json"
-        if manifest_path.is_file():
-            try:
-                from wikicrop_kg.graph.graphrag_index import resolve_manifest_embedding_config
-
-                m_obj = json.loads(manifest_path.read_text(encoding="utf-8"))
-                _, m_model, _ = resolve_manifest_embedding_config(m_obj, default_model=dense_model)
-                if m_model:
-                    dense_model = m_model
-            except (OSError, json.JSONDecodeError, ValueError):
-                pass
-
         return cls(
             entities=entities,
             relationships=relationships,
@@ -641,7 +664,7 @@ class UnifiedRetrievalEngine:
             unit_ids=u_ids,
             community_embeddings=c_emb,
             community_keys=c_keys,
-            use_dense=use_dense,
+            use_dense=eff_use_dense,
             dense_model_name=dense_model,
         )
 
@@ -728,8 +751,10 @@ class UnifiedRetrievalEngine:
             elif rtype in _REMEDY_RELS:
                 if rtype == "DAC_TRI_CHO":
                     self._remedies_by_pest[dst].add(src)
+                elif rtype == "CHUA_HOAT_CHAT":
+                    self._actives_by_product[src].add(dst)
                 else:
-                    self._remedies_by_pest[src].add(dst)
+                    self._materials_by_host[src].add(dst)
 
         # Chiếu cạnh N-ary từ HuongDanDacTri vào chỉ mục PPR & tra cứu 3-hop + map entity -> page_id
         for fact in self.facts:
@@ -827,6 +852,14 @@ class UnifiedRetrievalEngine:
                     continue
                 seen.add((ekey, sa))
                 entries.append((ekey, sn, sa, is_code))
+                # Also register spaced/compact code variants (OM5451 <-> OM 5451)
+                if is_code:
+                    sa_sp = re.sub(r"([a-z]+)(\d+)", r"\1 \2", sa)
+                    sa_cp = re.sub(r"([a-z]+)\s+(\d+)", r"\1\2", sa)
+                    for alt in (sa_sp, sa_cp):
+                        if alt != sa and len(alt) >= 2 and (ekey, alt) not in seen:
+                            seen.add((ekey, alt))
+                            entries.append((ekey, alt, alt, True))
         entries.sort(key=lambda x: (len(x[2].split()), len(x[2])), reverse=True)
         return entries
 
@@ -876,15 +909,26 @@ class UnifiedRetrievalEngine:
         q_ascii_tokens = [fold_vi_ascii(t) for t in q_norm_tokens]
         # Mask Vietnamese compound homonyms (nguồn gốc, danh pháp, điều kiện, tiêu chuẩn, lưu ý...)
         from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
+        from wikicrop_kg.local_ai.vi_input_norm import normalize_vi_tone_placement
 
-        q_norm_masked = mask_vi_compound_homonyms(q_norm)
-        q_ascii_masked = re.sub(r"\bnguon\s+goc\b", "nguon ___", q_ascii)
+        q_norm_ortho = normalize_vi_tone_placement(q_norm)
+        q_norm_masked = mask_vi_compound_homonyms(q_norm_ortho)
+        q_ascii_masked = fold_vi_ascii(mask_vi_compound_homonyms(q_norm_ortho))
+        if not q_has_accents:
+            _hom_pats = (_VI_LEX_ENG.get("compound_homonym_patterns") or ())
+            for _hp in _hom_pats:
+                try:
+                    _hp_ascii = fold_vi_ascii(str(_hp))
+                    q_ascii_masked = re.sub(_hp_ascii, lambda m: " " * len(m.group(0)), q_ascii_masked, flags=re.IGNORECASE)
+                except re.error:
+                    continue
         best_by_key: dict[str, tuple[float, int, str]] = {}
         for ekey, sn, sa, is_code in candidates:
             ent = self.entity_by_key[ekey]
-            hay_norm = q_norm_masked if (sn and " " not in sn) else q_norm
+            sn_ortho = normalize_vi_tone_placement(sn) if sn else ""
+            hay_norm = q_norm_masked if (sn_ortho and " " not in sn_ortho) else q_norm_ortho
             hay_ascii = q_ascii_masked if (sa and " " not in sa) else q_ascii
-            exact_hit = bool(sn and re.search(rf"(?<!\w){re.escape(sn)}(?!\w)", hay_norm))
+            exact_hit = bool(sn_ortho and re.search(rf"(?<!\w){re.escape(sn_ortho)}(?!\w)", hay_norm))
             ascii_hit = bool(re.search(rf"(?<!\w){re.escape(sa)}(?!\w)", hay_ascii))
             if not exact_hit and not ascii_hit:
                 continue
@@ -1008,13 +1052,21 @@ class UnifiedRetrievalEngine:
             return False
 
         # 1) Mã giống/mã dòng chữ-số tường minh (RRIV 106, TRS1, TD1...) không tồn tại trong toàn kho
+        linked_code_set = {
+            re.sub(r"[-_.\s]+", "", fold_vi_ascii(nm))
+            for e in linked
+            for nm in [e.get("ten") or "", *(e.get("aliases") or [])]
+            if nm
+        }
         for m in _STRICT_CODE_RE.finditer(raw):
             code_raw = m.group(1)
             prefix = re.sub(r"[^A-Za-z]", "", code_raw).lower()
-            compact = re.sub(r"[-_.\s]+", "", code_raw.lower())
-            if prefix in _IGNORE_CODE_UNITS or len(compact) < 3:
+            compact = re.sub(r"[-_.\s]+", "", fold_vi_ascii(code_raw))
+            if compact in _IGNORE_CODE_UNITS or prefix in _IGNORE_CODE_UNITS or len(compact) < 3:
                 continue
             if re.fullmatch(r"\d+(?:g|kg|cm|mm|m|ha|l|ml)", compact):
+                continue
+            if compact in linked_code_set or any(compact in lc for lc in linked_code_set if len(lc) >= len(compact)):
                 continue
             if compact not in self._corpus_codes:
                 return True
@@ -1052,7 +1104,7 @@ class UnifiedRetrievalEngine:
         for m in target_matches:
             prefix_word = fold_vi_ascii(m.group(0).split()[0])
             phrase = m.group(1).strip()
-            raw_words = phrase.split()
+            raw_words = re.findall(r"\w+", phrase)
             p_norm = norm_vi_key(phrase) if has_accents else fold_vi_ascii(phrase)
             toks = re.findall(r"\w+" if has_accents else r"[a-z0-9]+", p_norm)
             if len(toks) < 2:
@@ -1070,7 +1122,6 @@ class UnifiedRetrievalEngine:
             trimmed_raw: list[str] = []
             for idx_t, t in enumerate(toks):
                 orig_w = raw_words[idx_t] if idx_t < len(raw_words) else t
-                orig_t_low = orig_w.lower()
                 if has_accents:
                     if t == "là" and idx_t == 1 and raw_words and raw_words[0][:1].isupper():
                         trimmed.append(t)
@@ -1093,10 +1144,6 @@ class UnifiedRetrievalEngine:
                     if t in _ACCENTED_OOD_STOPS or (t == "hoa" and idx_t > 0 and not keep_hoa):
                         break
                 else:
-                    if orig_t_low in {"trắng", "hồ", "bó", "bơ", "mới", "mối", "đỏ", "đồ", "đá", "nấm", "năm", "lớn", "lợn", "cao", "cào"} and idx_t > 0:
-                        trimmed.append(t)
-                        trimmed_raw.append(orig_w)
-                        continue
                     if t in stop_after or (t == "hoa" and idx_t > 0):
                         break
                 trimmed.append(t)
@@ -1235,6 +1282,8 @@ class UnifiedRetrievalEngine:
         normalized_query: str,
         linked: list[dict[str, Any]],
         max_bm25: float,
+        *,
+        embed_fn: Any = None,
     ) -> tuple[bool, str]:
         """Dual OOD / semantic false-premise check (OOD bằng KG + tiền đề sai bằng LocalPremiseVerifier)."""
         candidates = [raw_query]
@@ -1243,7 +1292,7 @@ class UnifiedRetrievalEngine:
 
         # Kiểm tra câu hỏi tổng quát (global) — tránh từ chối oan các câu hỏi toàn kho,
         # nhưng vẫn chặn các câu hỏi nêu đích danh loài/giống ngoài kho (vd "Cây Bạch đậu khấu thuộc họ thực vật nào?")
-        is_global_q = _is_global_multi_page_query(normalized_query or raw_query)
+        is_global_q = _is_global_multi_page_query(normalized_query or raw_query, embed_fn=embed_fn)
 
         for cand in candidates:
             if self._has_zero_hit_named_target(cand, linked):
@@ -1276,10 +1325,11 @@ class UnifiedRetrievalEngine:
         linked: list[dict[str, Any]],
         *,
         query_banned: list[str] | None = None,
+        embed_fn: Any = None,
     ) -> dict[str, Any]:
         """Xây dựng Typed Query IR: kế thừa species->variety 3-hop và bật slot `HuongDanDacTri`."""
         q_raw = query or ""
-        q_intents = classify_query_intents_semantic(q_raw)
+        q_intents = classify_query_intents_semantic(q_raw, embed_fn=embed_fn)
         is_pesticide = "pesticide_treatment" in q_intents
         is_pest = "pest_damage" in q_intents
         is_comparison = "comparison" in q_intents
@@ -1319,6 +1369,11 @@ class UnifiedRetrievalEngine:
         remedy_keys: set[str] = set()
         for pk in inherited_pest_keys:
             remedy_keys |= self._remedies_by_pest.get(pk, set())
+        # Expand products -> active ingredients (1-hop CHUA_HOAT_CHAT)
+        expanded_actives: set[str] = set()
+        for rk in remedy_keys:
+            expanded_actives |= self._actives_by_product.get(rk, set())
+        remedy_keys |= expanded_actives
 
         return {
             "primary_entity_key": primary_key,
@@ -1336,39 +1391,29 @@ class UnifiedRetrievalEngine:
     def _collect_banned_warnings(self, selected_facts: list[dict[str, Any]]) -> list[str]:
         warnings: list[str] = []
         for fact in selected_facts:
-            status = str(fact.get("regulatory_status") or "").strip().lower()
-            summary = str(fact.get("summary") or "").strip()
-            if status in _BANNED_STATUS_VALUES:
-                mats = ", ".join(
-                    str(m)
-                    for m in (fact.get("banned_materials") or fact.get("materials") or [])
-                    if m
-                )
-                msg = (
-                    f"Cảnh báo pháp lý: {mats} đã bị cấm hoặc rút khỏi danh mục sử dụng tại Việt Nam."
-                    if mats
-                    else "Cảnh báo pháp lý: Vật tư/hoạt chất trong hướng dẫn này đã bị cấm sử dụng tại Việt Nam."
-                )
-                if msg not in warnings:
-                    warnings.append(msg)
-            elif any(ph in norm_vi_key(summary) for ph in _BANNED_WARN_PHRASES) and summary not in warnings:
-                warnings.append(summary)
+            msg = format_banned_bvtv_warning(fact)
+            if msg and msg not in warnings:
+                warnings.append(msg)
+            elif not msg:
+                summary = str(fact.get("summary") or "").strip()
+                if summary and any(ph in norm_vi_key(summary) for ph in _BANNED_WARN_PHRASES) and summary not in warnings:
+                    warnings.append(summary)
         return warnings
 
     def _fact_matches_ir_remedy(self, fact: dict[str, Any], ir: dict[str, Any]) -> bool:
         if fact.get("fact_type") != "HuongDanDacTri":
             return False
         scope_hosts = set(ir["direct_entity_keys"]) | set(ir["inherited_parent_keys"])
+        has_plant_host = any(
+            self.entity_by_key.get(hk, {}).get("sub_label") in _PLANT_LABELS
+            for hk in scope_hosts
+        )
         scope_pests = set(ir["inherited_pest_keys"])
-        scope_acts = set(ir["remedy_keys"])
         subj = str(fact.get("subject_key") or "")
         pests = set(fact.get("target_pest_keys") or [])
-        acts = set(fact.get("active_ingredient_keys") or []) | set(fact.get("product_keys") or [])
-        return bool(
-            (subj and subj in scope_hosts)
-            or (pests & scope_pests)
-            or (acts & scope_acts)
-        )
+        if has_plant_host:
+            return bool(subj and subj in scope_hosts)
+        return bool(pests & scope_pests)
 
     def _build_ui_subgraph(
         self,
@@ -1458,8 +1503,17 @@ class UnifiedRetrievalEngine:
             max(unit_bm25_scores, default=0.0),
         )
 
+        emb_model = self._get_query_embedder()
+        emb_fn = emb_model.embed_query if emb_model is not None else None
+
+        # 0. Detect banned BVTV materials BEFORE OOD gate (F-13: 0-hit banned queries must warn, not refuse)
+        query_banned = detect_banned_bvtv_materials(summary=norm_q) or detect_banned_bvtv_materials(summary=orig_q)
+
         # 1. Dual OOD / false-premise check (chạy trên cả raw unaccented query và normalized query)
-        refused, refusal_reason = self._is_ood_or_false_premise(orig_q, norm_q, linked, max_bm25)
+        if not query_banned:
+            refused, refusal_reason = self._is_ood_or_false_premise(orig_q, norm_q, linked, max_bm25, embed_fn=emb_fn)
+        else:
+            refused, refusal_reason = False, ""
         if refused:
             _not_found_reasons = {
                 "ood_absent_crop",
@@ -1489,8 +1543,7 @@ class UnifiedRetrievalEngine:
             }
 
         # 2. Typed Query IR & 3-hop species->variety inheritance
-        query_banned = detect_banned_bvtv_materials(summary=norm_q) or detect_banned_bvtv_materials(summary=orig_q)
-        ir = self._build_typed_query_ir(norm_q, linked, query_banned=query_banned)
+        ir = self._build_typed_query_ir(norm_q, linked, query_banned=query_banned, embed_fn=emb_fn)
         primary_key = ir["primary_entity_key"]
 
         # 3. Personalized PageRank (bidirectional multi-hop, NEVER seed mega-hubs like taxon:plantae)
@@ -1616,10 +1669,15 @@ class UnifiedRetrievalEngine:
         fact_candidates.sort(key=lambda d: d["rrf_score"], reverse=True)
         pool = fact_candidates[:pool_size]
         pool_idxs = {d["_idx"] for d in pool}
+        extra_remedy_cap = max(k_limit, 12)
+        extra_remedy_added = 0
         for fc in fact_candidates:
             if fc["_idx"] in reserved_remedy_ids and fc["_idx"] not in pool_idxs:
                 pool.append(fc)
                 pool_idxs.add(fc["_idx"])
+                extra_remedy_added += 1
+                if extra_remedy_added >= extra_remedy_cap:
+                    break
 
         reranked_facts = self.reranker.rerank(norm_q, pool, top_k=len(pool), text_key="text")
         selected_facts: list[dict[str, Any]] = []
@@ -1671,8 +1729,6 @@ class UnifiedRetrievalEngine:
 
         # 6. Select & rerank source excerpts with BM25+ + Dense E5 RRF + Community retrieval (NO character truncation!)
         q_vec: np.ndarray | None = None
-        emb_model = self._get_query_embedder()
-        emb_fn = emb_model.embed_query if emb_model is not None else None
         is_global_q = _is_global_multi_page_query(norm_q, embed_fn=emb_fn)
         if emb_model is not None:
             raw_v = np.asarray(emb_model.embed_query(norm_q), dtype=np.float32)
@@ -1681,11 +1737,20 @@ class UnifiedRetrievalEngine:
                 q_vec = raw_v / vn
 
         unit_dense_scores: list[float] = [-1.0] * len(self.text_units)
-        unit_fused_scores = list(unit_bm25_scores)
-        if q_vec is not None and self._unit_emb_mat is not None and self._unit_emb_row_by_id:
+        bm25_u_order = sorted(range(len(self.text_units)), key=lambda i: unit_bm25_scores[i], reverse=True)
+        bm25_u_rank = {idx: r + 1 for r, idx in enumerate(bm25_u_order)}
+        # Always normalize unit BM25 scores into RRF scale so boosts remain calibrated when dense is off
+        unit_fused_scores = [
+            (1.0 / (60.0 + bm25_u_rank[i]) if unit_bm25_scores[i] > 0.0 else 0.0)
+            for i in range(len(self.text_units))
+        ]
+        if (
+            q_vec is not None
+            and self._unit_emb_mat is not None
+            and self._unit_emb_row_by_id
+            and self._unit_emb_mat.shape[1] == len(q_vec)
+        ):
             dense_sims = self._unit_emb_mat @ q_vec
-            bm25_u_order = sorted(range(len(self.text_units)), key=lambda i: unit_bm25_scores[i], reverse=True)
-            bm25_u_rank = {idx: r + 1 for r, idx in enumerate(bm25_u_order)}
             dense_pairs = []
             for idx, u in enumerate(self.text_units):
                 uid = str(u.get("unit_id") or "")
@@ -1696,10 +1761,8 @@ class UnifiedRetrievalEngine:
             dense_pairs.sort(key=lambda x: x[0], reverse=True)
             dense_u_rank = {idx: r + 1 for r, (_sc, idx) in enumerate(dense_pairs)}
             unit_fused_scores = [
-                (
-                    (1.0 / (60.0 + bm25_u_rank[i]) if unit_bm25_scores[i] > 0.0 else 0.0)
-                    + (1.0 / (60.0 + dense_u_rank[i]) if unit_dense_scores[i] >= dense_tau_lo else 0.0)
-                )
+                unit_fused_scores[i]
+                + (1.0 / (60.0 + dense_u_rank[i]) if unit_dense_scores[i] >= dense_tau_lo else 0.0)
                 for i in range(len(self.text_units))
             ]
 
@@ -2118,7 +2181,7 @@ class UnifiedRetrievalEngine:
         reranked_excerpts = self.reranker.rerank(norm_q, excerpt_pool, top_k=max(k_limit, 10), text_key="text")
         if not is_global_q and (pinned_head_uids or primary_page_ids):
             pinned_ex = [dict(self.unit_by_id[u]) for u in pinned_head_uids[:3] if u in self.unit_by_id]
-            anchored_top = [ex for ex in reranked_excerpts if int(ex.get("page_id") or -1) in primary_page_ids]
+            anchored_top = [ex for ex in reranked_excerpts if (_extract_unit_pid(ex) in primary_page_ids)]
             extra_p = [
                 dict(self.text_units[idx])
                 for idx in sorted(primary_unit_idxs, key=lambda i: unit_fused_scores[i], reverse=True)
@@ -2197,7 +2260,11 @@ class UnifiedRetrievalEngine:
                 "regulatory_status": "banned_or_withdrawn_vn",
                 "banned_materials": query_banned,
             })
-            if direct_warn and not any(base in w.lower() for w in banned_warnings for base in query_banned_bases) or direct_warn and direct_warn not in banned_warnings:
+            if (
+                direct_warn
+                and direct_warn not in banned_warnings
+                and not any(base in w.lower() for w in banned_warnings for base in query_banned_bases)
+            ):
                 banned_warnings = [direct_warn, *banned_warnings]
         answer_parts: list[str] = []
         for f in clean_facts:

@@ -25,7 +25,7 @@ _SAFETY_TEXT_RE = re.compile(
     re.IGNORECASE,
 )
 _CAVEAT_TEXT_RE = re.compile(
-    r"lưu\s+ý\s+(?:đánh\s+đổi|phạm\s+vi|dữ\s+liệu|suy\s+luận)",
+    r"^\s*lưu\s+ý\s*:|lưu\s+ý\s+(?:đánh\s+đổi|phạm\s+vi|dữ\s+liệu|suy\s+luận)",
     re.IGNORECASE,
 )
 _DOSAGE_TEXT_RE = re.compile(
@@ -250,22 +250,29 @@ def _section_entity_type(section: MicroSection, *, pronoun_target: bool = False)
 
 
 def _overlap_score(text: str, query: str) -> float:
-    q_toks = {t for t in re.findall(r"[a-z0-9]+", norm_vi_key(query)) if len(t) >= 2}
-    t_toks = {t for t in re.findall(r"[a-z0-9]+", norm_vi_key(text)) if len(t) >= 2}
+    q_toks = {t for t in re.findall(r"[a-zà-ỹđ0-9]+", norm_vi_key(query)) if len(t) >= 2}
+    t_toks = {t for t in re.findall(r"[a-zà-ỹđ0-9]+", norm_vi_key(text)) if len(t) >= 2}
     if not q_toks or not t_toks:
         return 0.0
     return len(q_toks & t_toks) / len(q_toks)
 
 
-_SENTENCE_BOUNDARY_RE = re.compile(r"(?<!\d)(?<=[.!?])\s+|\n+")
+_SENTENCE_BOUNDARY_RE = re.compile(
+    r"(?<!\bal\.)(?<!\b[A-ZĐ]\.)(?<!\d)(?<=[.!?])\s+|\n+"
+)
+_BROKEN_YEAR_OPENER_RE = re.compile(r"^\(\d{4}[a-z]?\)")
 
 
 def _split_sentences_safe(text: str, *, max_chars: int = 0) -> list[str]:
-    """Tách đoạn văn thành câu hoàn chỉnh (bảo toàn số thập phân); fallback `; ` / khoảng trắng nếu câu đơn quá dài."""
+    """Tách đoạn văn thành câu hoàn chỉnh (bảo toàn số thập phân, tên viết tắt và et al.); fallback `; ` / khoảng trắng nếu câu đơn quá dài."""
     raw = (text or "").strip()
     if not raw:
         return []
-    parts = [p.strip() for p in _SENTENCE_BOUNDARY_RE.split(raw) if p and p.strip()]
+    parts = [
+        p.strip()
+        for p in _SENTENCE_BOUNDARY_RE.split(raw)
+        if p and p.strip() and not _BROKEN_YEAR_OPENER_RE.match(p.strip())
+    ]
     if not max_chars or max_chars <= 0:
         return parts
     out: list[str] = []
@@ -303,7 +310,7 @@ class SequentialChunkProcessor:
         backend: LocalSLMBackend | None = None,
         *,
         char_threshold: int = 0,
-        deadline_s: float = 12.0,
+        deadline_s: float = 20.0,
     ) -> None:
         self.backend = backend
         self.char_threshold = int(char_threshold)
@@ -787,7 +794,7 @@ class SequentialChunkProcessor:
                         asks_text,
                         batch,
                         ledger.compact_state(len(asks_text)),
-                        timeout_s=min(2.8, rem_s),
+                        timeout_s=min(8.0, rem_s),
                         ask_ids=ask_ids,
                     )
                     used_slm = used_slm or b_used

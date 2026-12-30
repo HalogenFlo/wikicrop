@@ -197,6 +197,8 @@
 
   function renderParagraphWithCites(text, idx, excerpts, citations) {
     const safe = escapeHtml(text);
+    const trimmed = String(text || "").trim();
+    if (/^(?:Lưu ý|\[Cảnh báo pháp lý)/i.test(trimmed)) return safe;
     const { unitToIdx, orderedUids } = buildCitationUnitMap(excerpts, citations);
     if (!orderedUids.length) return safe;
     const uid = orderedUids[idx];

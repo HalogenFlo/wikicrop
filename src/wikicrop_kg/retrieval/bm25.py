@@ -9,7 +9,13 @@ from collections import Counter
 from collections.abc import Sequence
 from typing import Any
 
-_TOKEN_RE = re.compile(r"[A-Za-zÀ-ỹĐđ0-9]+(?:[-./][A-Za-zÀ-ỹĐđ0-9]+)*", re.UNICODE)
+from wikicrop_kg.local_ai.vi_input_norm import normalize_vi_tone_placement
+
+# Exclude multiplication/division symbols (U+00D7 ×, U+00F7 ÷) inside the Latin-1 range
+_TOKEN_RE = re.compile(
+    r"(?:[^\W_×÷]+(?:[-./,][^\W_×÷]+)*)",
+    re.UNICODE,
+)
 
 
 def fold_vi_ascii(text: str) -> str:
@@ -19,18 +25,38 @@ def fold_vi_ascii(text: str) -> str:
 
 
 def tokenize_vi_bm25(text: str, *, folded: bool = False) -> list[str]:
-    """Tách token cho BM25+ tiếng Việt, giữ nguyên mã giống/mã thuốc (`st25`, `k84-200`, `50ec`)."""
-    raw = fold_vi_ascii(text) if folded else unicodedata.normalize("NFC", (text or "")).lower()
+    """Tách token cho BM25+ tiếng Việt, giữ nguyên mã giống/mã thuốc (`st25`, `k84-200`, `2,4-d`, `50ec`)."""
+    if folded:
+        raw = fold_vi_ascii(text)
+    else:
+        raw = normalize_vi_tone_placement(unicodedata.normalize("NFC", (text or "")).lower())
     tokens: list[str] = []
+    raw_seq: list[str] = []
     for m in _TOKEN_RE.finditer(raw):
-        tok = m.group(0).strip(".-/")
+        tok = m.group(0).strip(".-/,")
         if not tok:
             continue
+        raw_seq.append(tok)
         tokens.append(tok)
+        if "," in tok and re.search(r"\d,\d", tok):
+            dot_tok = tok.replace(",", ".")
+            tokens.append(dot_tok)
+            if "-" in tok:
+                tokens.append(re.sub(r"[-.,/]+", "", tok))
         if "-" in tok or "." in tok or "/" in tok:
-            for part in re.split(r"[-./]+", tok):
-                if len(part) >= 2:
+            parts = [p for p in re.split(r"[-./,]+", tok) if p]
+            has_code_mix = any(p.isdigit() for p in parts) and any(p.isalpha() for p in parts)
+            for part in parts:
+                if len(part) >= 2 or (has_code_mix and len(part) == 1):
                     tokens.append(part)
+    # Emit joined alphanumeric code tokens for spaced codes (e.g. "OM 5451" -> "om5451", "50 EC" -> "50ec")
+    for idx in range(len(raw_seq) - 1):
+        a, b = raw_seq[idx], raw_seq[idx + 1]
+        if a.isascii() and b.isascii() and (
+            (a.isalpha() and 1 <= len(a) <= 5 and b[:1].isdigit())
+            or (a.isdigit() and 1 <= len(a) <= 4 and b.isalpha() and 1 <= len(b) <= 4)
+        ):
+            tokens.append(a + b)
     return tokens
 
 
@@ -62,13 +88,17 @@ class _BM25PlusIndex:
         if self.avgdl <= 0.0:
             self.avgdl = 1.0
 
-        df: Counter[str] = Counter()
-        for tf in self.doc_freqs:
-            for term in tf:
-                df[term] += 1
+        self.postings: dict[str, list[tuple[int, int]]] = {}
+        for doc_idx, tf in enumerate(self.doc_freqs):
+            for term, cnt in tf.items():
+                self.postings.setdefault(term, []).append((doc_idx, cnt))
+        self.norm_lens: list[float] = [
+            self.k1 * (1.0 - self.b + self.b * (dl / self.avgdl))
+            for dl in self.doc_lens
+        ]
         self.idf: dict[str, float] = {
-            term: math.log((self.n_docs + 1.0) / float(freq))
-            for term, freq in df.items()
+            term: math.log((self.n_docs + 1.0) / float(len(plist)))
+            for term, plist in self.postings.items()
         }
 
     def score(self, query_tokens: list[str]) -> list[float]:
@@ -76,23 +106,21 @@ class _BM25PlusIndex:
         if not query_tokens or self.n_docs == 0:
             return scores
         k1 = self.k1
-        b = self.b
+        k1_plus_1 = k1 + 1.0
         delta = self.delta
-        avgdl = self.avgdl
-        unique_q = list(dict.fromkeys(query_tokens))
+        norm_lens = self.norm_lens
+        postings = self.postings
+        idf_map = self.idf
 
-        for i in range(self.n_docs):
-            tf_map = self.doc_freqs[i]
-            dl = self.doc_lens[i]
-            norm_len = k1 * (1.0 - b + b * (dl / avgdl))
-            total = 0.0
-            for term in unique_q:
-                tf = tf_map.get(term, 0)
-                if tf <= 0:
-                    continue
-                idf = self.idf.get(term, 0.0)
-                total += idf * (((tf * (k1 + 1.0)) / (tf + norm_len)) + delta)
-            scores[i] = total
+        for term in dict.fromkeys(query_tokens):
+            plist = postings.get(term)
+            if not plist:
+                continue
+            idf = idf_map.get(term, 0.0)
+            if idf == 0.0:
+                continue
+            for doc_idx, tf in plist:
+                scores[doc_idx] += idf * (((tf * k1_plus_1) / (tf + norm_lens[doc_idx])) + delta)
         return scores
 
 
@@ -131,7 +159,11 @@ class VietnameseBM25Plus:
         if not self.docs or top_k <= 0:
             return []
         scores = self.score(query)
-        order = sorted(range(len(self.docs)), key=lambda idx: scores[idx], reverse=True)[:top_k]
+        order = sorted(
+            (idx for idx in range(len(self.docs)) if scores[idx] > 0.0),
+            key=lambda idx: scores[idx],
+            reverse=True,
+        )[:top_k]
         results: list[dict[str, Any]] = []
         for idx in order:
             item = dict(self.docs[idx])

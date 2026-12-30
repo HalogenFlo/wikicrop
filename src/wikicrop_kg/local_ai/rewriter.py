@@ -719,7 +719,10 @@ def _polish_vn_punctuation_and_connectors(
     return s
 
 
-_REWRITE_SENT_SPLIT_RE = re.compile(r"(?<!\d)(?<=[.!?])\s+|\n+")
+_REWRITE_SENT_SPLIT_RE = re.compile(
+    r"(?<!\d)(?<!\bal\.)(?<!\bTS\.)(?<!\bThS\.)(?<!\bPGS\.)(?<!\bGS\.)(?<!\bTP\.)(?<!\bsp\.)(?<!\bvar\.)(?<!\bsubsp\.)(?<!\bcv\.)(?<!\b[A-ZĐ]\.)(?<=[.!?])\s+(?!\(\d{4}[a-z]?\))|\n+",
+    re.UNICODE,
+)
 _REWRITE_LEAD_PRONOUN_RE = re.compile(
     r"^\s*(?:giống\s+này|cây\s+này|cái\s+này|loại\s+này|loài\s+này|bệnh\s+này|sâu\s+này|thuốc\s+này|hoạt\s+chất\s+này|sản\s+phẩm\s+này|nó)\b",
     re.IGNORECASE,
@@ -1108,6 +1111,7 @@ class ShortSummaryPolisher:
         banned_warnings: list[str] | None = None,
         banned_materials: list[str] | None = None,
         deadline_s: float = 12.0,
+        max_sub_block_chars: int | None = None,
     ) -> RewriteResult:
         """Polish eligible single-entity blocks independently, preserving every failed block verbatim."""
         import time
@@ -1127,6 +1131,8 @@ class ShortSummaryPolisher:
 
         deadline = time.monotonic() + max(0.0, deadline_s)
         max_block_chars = _max_polish_block_chars(backend, query)
+        if max_sub_block_chars is not None and max_sub_block_chars > 0:
+            max_block_chars = min(max_block_chars, int(max_sub_block_chars))
         is_v711 = _is_v711_backend(backend)
         output: list[str] = []
         polished = 0

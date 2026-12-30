@@ -289,7 +289,7 @@ def infer_metric_hint_semantic(
     scores, used_dense = score_named_prototype_groups(
         window,
         cand_protos,
-        cache_namespace="query_metric_hints_v75",
+        cache_namespace=f"query_metric_hints_v75:{','.join(sorted(cand_protos))}",
         embed_fn=embed_fn,
         top_k=1,
         use_r2=True,
@@ -331,11 +331,26 @@ def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
         if _overlaps(m.span()):
             continue
         used_spans.append(m.span())
-        lo = float(m.group(1).replace(",", "."))
-        hi = float(m.group(3).replace(",", "."))
+        lo_raw = float(m.group(1).replace(",", "."))
+        hi_raw = float(m.group(3).replace(",", "."))
+        u1 = _norm_unit_str(m.group(2) or "")
+        u2 = _norm_unit_str(m.group(4) or "")
+        if u1 and u2 and u1 != u2:
+            c1 = _canonicalize_unit_value(lo_raw, u1)
+            c2 = _canonicalize_unit_value(hi_raw, u2)
+            if c1 is not None and c2 is not None and c1[0] == c2[0]:
+                scale_u2 = _UNIT_SCALE.get(u2, (c2[0], 1.0))[1]
+                lo = c1[1] / scale_u2 if scale_u2 else lo_raw
+                hi = c2[1] / scale_u2 if scale_u2 else hi_raw
+                unit = u2
+            else:
+                lo, hi = lo_raw, hi_raw
+                unit = _infer_unit(m.group(4) or m.group(2), m.start())
+        else:
+            lo, hi = lo_raw, hi_raw
+            unit = _infer_unit(m.group(4) or m.group(2), m.start())
         if lo > hi:
             lo, hi = hi, lo
-        unit = _infer_unit(m.group(4) or m.group(2), m.start())
         hint = infer_metric_hint_semantic(raw, m.span(), unit)
         constraints.append({"op": "between", "min_val": lo, "max_val": hi, "unit": unit, "metric_hint": hint})
 
@@ -361,23 +376,66 @@ def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
         hint = infer_metric_hint_semantic(raw, m.span(), unit)
         constraints.append({"op": "<=", "min_val": val, "max_val": val, "unit": unit, "metric_hint": hint})
 
+    # Negated inequality bounds: "không dưới X" -> >= X, "không vượt quá/không trên X" -> <= X
+    for m_neg_ge in re.finditer(r"không\s+dưới\s+(\d+(?:[.,]\d+)?)\s*([%‰a-zà-ỹđ°/]+)?", raw, flags=re.IGNORECASE):
+        if _overlaps(m_neg_ge.span()):
+            continue
+        used_spans.append(m_neg_ge.span())
+        val = float(m_neg_ge.group(1).replace(",", "."))
+        unit = _infer_unit(m_neg_ge.group(2), m_neg_ge.start())
+        hint = infer_metric_hint_semantic(raw, m_neg_ge.span(), unit)
+        constraints.append({"op": ">=", "min_val": val, "max_val": val, "unit": unit, "metric_hint": hint})
+    for m_neg_le in re.finditer(r"không\s+(?:vượt\s+quá|trên)\s+(\d+(?:[.,]\d+)?)\s*([%‰a-zà-ỹđ°/]+)?", raw, flags=re.IGNORECASE):
+        if _overlaps(m_neg_le.span()):
+            continue
+        used_spans.append(m_neg_le.span())
+        val = float(m_neg_le.group(1).replace(",", "."))
+        unit = _infer_unit(m_neg_le.group(2), m_neg_le.start())
+        hint = infer_metric_hint_semantic(raw, m_neg_le.span(), unit)
+        constraints.append({"op": "<=", "min_val": val, "max_val": val, "unit": unit, "metric_hint": hint})
+
     for m in _GT_RE.finditer(raw):
         if _overlaps(m.span()):
             continue
-        used_spans.append(m.span())
+        pre_txt = norm_vi_key(raw[max(0, m.start() - 28) : m.start()])
         val = float(m.group(1).replace(",", "."))
         unit = _infer_unit(m.group(2), m.start())
+        # Ignore rate preposition "trên 1 ha" (means "per 1 ha", NOT "> 1 ha")
+        if unit == "ha" and (val == 1.0 or re.search(r"(?:mật\s+độ|năng\s+suất|sản\s+lượng|liều\s+lượng|bón|cây|kg|tấn|tạ)\s*$", pre_txt)):
+            continue
+        if re.search(r"\bkhông\s+$", pre_txt):
+            continue
+        used_spans.append(m.span())
         hint = infer_metric_hint_semantic(raw, m.span(), unit)
         constraints.append({"op": ">", "min_val": val, "max_val": val, "unit": unit, "metric_hint": hint})
 
     for m in _LT_RE.finditer(raw):
         if _overlaps(m.span()):
             continue
+        pre_txt = norm_vi_key(raw[max(0, m.start() - 12) : m.start()])
+        if re.search(r"\bkhông\s+$", pre_txt):
+            continue
         used_spans.append(m.span())
         val = float(m.group(1).replace(",", "."))
         unit = _infer_unit(m.group(2), m.start())
         hint = infer_metric_hint_semantic(raw, m.span(), unit)
         constraints.append({"op": "<", "min_val": val, "max_val": val, "unit": unit, "metric_hint": hint})
+
+    # pH interval without "từ ... đến" (e.g. "pH đất 5,5 - 6,5")
+    for m_ph_r in re.finditer(
+        r"\bph\s*(?:đất\s*)?(?:khoảng|tầm|từ|=|là)?\s*(\d+(?:[.,]\d+)?)\s*(?:[-–—]|đến|tới)\s*(\d+(?:[.,]\d+)?)",
+        raw,
+        flags=re.IGNORECASE,
+    ):
+        if _overlaps(m_ph_r.span()):
+            continue
+        lo_p = float(m_ph_r.group(1).replace(",", "."))
+        hi_p = float(m_ph_r.group(2).replace(",", "."))
+        if 0.0 <= lo_p <= 14.0 and 0.0 <= hi_p <= 14.0:
+            used_spans.append(m_ph_r.span())
+            if lo_p > hi_p:
+                lo_p, hi_p = hi_p, lo_p
+            constraints.append({"op": "between", "min_val": lo_p, "max_val": hi_p, "unit": "ph", "metric_hint": "ph"})
 
     # Q45: single-value approximate pH queries (e.g. "pH khoảng 4,5") not captured by range/inequality
     for m_ph in re.finditer(
@@ -417,6 +475,18 @@ def _fact_matches_metric_hint(fact: dict[str, Any], hint: str) -> bool:
         return tf == "nhiet_do" or "nhiệt độ" in tn
     if hint == "do_am_luong_mua":
         return tf == "do_am_luong_mua" or "lượng mưa" in tn or "độ ẩm" in tn
+    if hint == "ham_luong_dinh_duong":
+        if any(k in tn for k in ("độ ẩm", "lượng mưa", "brix", "mặn", "tỷ lệ nảy mầm")):
+            return False
+        return tf == "ham_luong_dinh_duong" or any(
+            k in tn for k in ("protein", "đạm", "dầu", "béo", "tinh bột", "đường", "vitamin", "khoáng", "dinh dưỡng", "amylose")
+        )
+    if hint == "storage_phi_days":
+        if tf == "thoi_gian_sinh_truong":
+            return False
+        return any(k in tn for k in ("bảo quản", "cách ly", "phi", "hạn sử dụng", "lưu trữ"))
+    if hint == "dosage_conc":
+        return any(k in tn for k in ("nồng độ", "liều lượng", "pha", "phun"))
     return True
 
 
@@ -424,14 +494,15 @@ def evaluate_fact_constraints_strict(fact: dict[str, Any], constraints: list[dic
     """Đánh giá chặt 1 QuanSatTinhTrang: 'contained' | 'overlap' | 'mismatch' | 'other_dim' | 'uncomparable'."""
     if not constraints or fact.get("fact_type") != "QuanSatTinhTrang":
         return "uncomparable"
-    if fact.get("canonical_value_min") is not None or fact.get("canonical_value_max") is not None:
+    canon_unit_raw = str(fact.get("canonical_unit") or "").strip()
+    if canon_unit_raw and (fact.get("canonical_value_min") is not None or fact.get("canonical_value_max") is not None):
         raw_min = fact.get("canonical_value_min")
         raw_max = fact.get("canonical_value_max")
-        f_unit = _norm_unit_str(str(fact.get("canonical_unit") or fact.get("unit_raw") or ""))
+        f_unit = _norm_unit_str(canon_unit_raw)
     else:
         raw_min = fact.get("gia_tri_min")
         raw_max = fact.get("gia_tri_max")
-        f_unit = _norm_unit_str(str(fact.get("unit_raw") or fact.get("canonical_unit") or ""))
+        f_unit = _norm_unit_str(str(fact.get("unit_raw") or canon_unit_raw or ""))
     if raw_min is None and raw_max is None:
         return "uncomparable"
     try:
@@ -446,6 +517,8 @@ def evaluate_fact_constraints_strict(fact: dict[str, Any], constraints: list[dic
     if not f_unit and re.search(r"\bph\b", tn_low):
         f_unit = "ph"
     has_other_dim = False
+    comparable_statuses: list[str] = []
+    _yield_dims = {"yield", "yield_yr"}
     for c in constraints:
         hint = str(c.get("metric_hint") or "")
         if hint and not _fact_matches_metric_hint(fact, hint):
@@ -479,17 +552,22 @@ def evaluate_fact_constraints_strict(fact: dict[str, Any], constraints: list[dic
                 q_lo, q_hi = q_lo_raw * 10.0, q_hi_raw * 10.0
                 v_lo, v_hi = f_min, f_max
             else:
-                q_canon_lo = _canonicalize_unit_value(q_lo_raw, q_unit)
-                q_canon_hi = _canonicalize_unit_value(q_hi_raw, q_unit)
-                f_canon_lo = _canonicalize_unit_value(f_min, f_unit)
-                f_canon_hi = _canonicalize_unit_value(f_max, f_unit)
+                q_unit_norm = re.sub(r"/\s*(?:vụ|vu)$", "", q_unit).strip()
+                f_unit_norm = re.sub(r"/\s*(?:vụ|vu)$", "", f_unit).strip()
+                q_canon_lo = _canonicalize_unit_value(q_lo_raw, q_unit_norm)
+                q_canon_hi = _canonicalize_unit_value(q_hi_raw, q_unit_norm)
+                f_canon_lo = _canonicalize_unit_value(f_min, f_unit_norm)
+                f_canon_hi = _canonicalize_unit_value(f_max, f_unit_norm)
                 if q_canon_lo is not None and f_canon_lo is not None and q_canon_hi is not None and f_canon_hi is not None:
-                    if q_canon_lo[0] != f_canon_lo[0]:
+                    dims_ok = q_canon_lo[0] == f_canon_lo[0] or (
+                        q_canon_lo[0] in _yield_dims and f_canon_lo[0] in _yield_dims
+                    )
+                    if not dims_ok:
                         has_other_dim = True
                         continue
                     q_lo, q_hi = q_canon_lo[1], q_canon_hi[1]
                     v_lo, v_hi = f_canon_lo[1], f_canon_hi[1]
-                elif q_unit == f_unit:
+                elif q_unit_norm == f_unit_norm:
                     q_lo, q_hi = q_lo_raw, q_hi_raw
                     v_lo, v_hi = f_min, f_max
                 else:
@@ -510,40 +588,41 @@ def evaluate_fact_constraints_strict(fact: dict[str, Any], constraints: list[dic
                 )
             )
         )
+        c_status = "mismatch"
         if op == ">":
             if v_lo > q_lo or (is_sal_upper_bound and v_hi > q_lo):
-                return "contained"
-            if v_hi > q_lo:
-                return "overlap"
-            return "mismatch"
-        if op == ">=":
+                c_status = "contained"
+            elif v_hi > q_lo:
+                c_status = "overlap"
+        elif op == ">=":
             if v_lo >= q_lo or (is_sal_upper_bound and v_hi >= q_lo):
-                return "contained"
-            if v_hi >= q_lo:
-                return "overlap"
-            return "mismatch"
-        if op == "<":
+                c_status = "contained"
+            elif v_hi >= q_lo:
+                c_status = "overlap"
+        elif op == "<":
             if v_hi < q_hi:
-                return "contained"
-            if v_lo < q_hi:
-                return "overlap"
-            return "mismatch"
-        if op == "<=":
+                c_status = "contained"
+            elif v_lo < q_hi:
+                c_status = "overlap"
+        elif op == "<=":
             if v_hi <= q_hi:
-                return "contained"
-            if v_lo <= q_hi:
-                return "overlap"
-            return "mismatch"
-        if op == "contains_point":
+                c_status = "contained"
+            elif v_lo <= q_hi:
+                c_status = "overlap"
+        elif op == "contains_point":
             if v_lo <= q_lo <= v_hi:
-                return "contained"
+                c_status = "contained"
+        else:
+            # between [q_lo, q_hi]
+            if v_lo >= q_lo and v_hi <= q_hi:
+                c_status = "contained"
+            elif v_hi >= q_lo and v_lo <= q_hi:
+                c_status = "overlap"
+        if c_status == "mismatch":
             return "mismatch"
-        # between [q_lo, q_hi]
-        if v_lo >= q_lo and v_hi <= q_hi:
-            return "contained"
-        if v_hi >= q_lo and v_lo <= q_hi:
-            return "overlap"
-        return "mismatch"
+        comparable_statuses.append(c_status)
+    if comparable_statuses:
+        return "overlap" if "overlap" in comparable_statuses else "contained"
     return "other_dim" if has_other_dim else "uncomparable"
 
 
@@ -1704,15 +1783,18 @@ class LocalGraphRAGIndex:
             keep_unit_idxs.append(idx_u)
             filtered_units.append(u)
         self.text_units = filtered_units
-        if len(keep_unit_idxs) == len(raw_text_units) or raw_unit_embs.shape[0] != len(raw_text_units):
+        if len(keep_unit_idxs) == len(raw_text_units) and raw_unit_embs.shape[0] == len(raw_text_units):
             self.unit_embeddings = raw_unit_embs
-        elif keep_unit_idxs:
+        elif raw_unit_embs.shape[0] == len(raw_text_units) and keep_unit_idxs:
             self.unit_embeddings = raw_unit_embs[keep_unit_idxs]
         else:
             self.unit_embeddings = np.zeros((0, raw_unit_embs.shape[1] if raw_unit_embs.ndim == 2 else 0), dtype=np.float32)
 
         self._entity_by_key: dict[str, dict[str, Any]] = {
             str(e.get("entity_key") or ""): e for e in self.entities if e.get("entity_key")
+        }
+        self._entity_idx_by_key: dict[str, int] = {
+            str(e.get("entity_key") or ""): i for i, e in enumerate(self.entities) if e.get("entity_key")
         }
 
         # Hydrate page_title cho text_units khi tệp index chưa kèm sẵn (vd graphrag_index_v60)
@@ -1937,6 +2019,24 @@ class LocalGraphRAGIndex:
                 for cn in _crop_names_norm
             )
         }
+        # Endogenous thin/mention-only PhanNhomGiong nodes (0 facts, no dedicated page, <=2 child varieties)
+        # must NEVER suppress or demote their parent CayTrong (e.g. "Lúa chịu phèn", "Giống lúa thơm").
+        self._thin_subgroup_keys: set[str] = set()
+        for e in self.entities:
+            if str(e.get("label") or "") != "PhanNhomGiong":
+                continue
+            ek_sg = str(e.get("entity_key") or "")
+            if not ek_sg or bool(e.get("has_dedicated_page")) or int(e.get("fact_count") or 0) > 0:
+                continue
+            child_var_cnt = sum(
+                1
+                for r_sg in self.rels_by_key.get(ek_sg, ())
+                if r_sg.get("rel_type") == "BAO_GOM"
+                and str(r_sg.get("src_key") or "") == ek_sg
+                and str(r_sg.get("dst_key") or "").startswith(("variety:", "giongcay:"))
+            )
+            if child_var_cnt <= 2:
+                self._thin_subgroup_keys.add(ek_sg)
 
         # RC-6a: Enrich v6.0 topology-only communities with target_entities, sau_benh_chinh & grounded agronomic digest
         for c in self.communities:
@@ -2219,12 +2319,35 @@ class LocalGraphRAGIndex:
                     exact_matched = False
                 scored_entities.append((round(best, 4), exact_matched, best_overlap, ent, matched_surface))
 
-        # Chống nhiễu thực thể con nằm trọn bên trong thực thể dài hơn đã exact-match
+        # Chống nhiễu thực thể con nằm trọn bên trong thực thể dài hơn đã exact-match.
+        # Chỉ dùng các nhãn thực thể cấu trúc (không dùng TinhTrang/GiaiDoanSinhTruong/thin PhanNhomGiong).
+        _struct_suppress_labels = {
+            "CayTrong", "GiongCay", "PhanNhomGiong", "SauBenh",
+            "SanPhamVatTu", "HoatChatDuongChat", "DiaDanh",
+            "TacGiaDonVi", "PhanLoaiSinhHoc", "NhomCay",
+        }
+        _protected_anchor_labels = {"SauBenh", "HoatChatDuongChat", "SanPhamVatTu", "DiaDanh"}
+        _thin_sgs = getattr(self, "_thin_subgroup_keys", set())
+        has_exact_crop_match = any(
+            ex and ent.get("label") == "CayTrong"
+            for _sc, ex, _ov, ent, _surf in scored_entities
+        )
+        if has_exact_crop_match and _thin_sgs:
+            scored_entities = [
+                (round(sc * 0.35, 4), False, ov, ent, surf)
+                if (ent.get("entity_key") in _thin_sgs)
+                else (sc, ex, ov, ent, surf)
+                for sc, ex, ov, ent, surf in scored_entities
+            ]
         longer_exact_surfaces = sorted(
             {
                 surf
                 for _sc, ex, _ov, ent, surf in scored_entities
-                if ex and surf and (len(surf.split()) >= 2 or ent.get("label") in {"CayTrong", "GiongCay", "SauBenh", "SanPhamVatTu"})
+                if ex
+                and surf
+                and ent.get("label") in _struct_suppress_labels
+                and ent.get("entity_key") not in _thin_sgs
+                and (len(surf.split()) >= 2 or ent.get("label") in {"CayTrong", "GiongCay", "SauBenh", "SanPhamVatTu"})
             },
             key=lambda s: (-len(s), s),
         )
@@ -2235,13 +2358,24 @@ class LocalGraphRAGIndex:
             suppressed: list[tuple[float, bool, int, dict[str, Any], str]] = []
             for sc, ex, ov, ent, surf in scored_entities:
                 if ex and surf:
-                    covering = [ls for ls in longer_exact_surfaces if len(ls) > len(surf) and re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", ls)]
-                    if covering:
+                    ent_lbl = str(ent.get("label") or "")
+                    covering_entries = [
+                        ls
+                        for _sc2, ex2, _ov2, ent2, ls in scored_entities
+                        if ex2
+                        and ls
+                        and len(ls) > len(surf)
+                        and ent2.get("label") in _struct_suppress_labels
+                        and ent2.get("entity_key") not in _thin_sgs
+                        and re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", ls)
+                        and (ent_lbl not in _protected_anchor_labels or ent2.get("label") == ent_lbl)
+                    ]
+                    if covering_entries:
                         residual = q_norm_single if len(surf.split()) == 1 else q_norm
-                        for ls in covering:
+                        for ls in covering_entries:
                             residual = re.sub(rf"(?<!\w){re.escape(ls)}(?!\w)", " ", residual)
                         if not re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", residual):
-                            if ent.get("label") not in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
+                            if ent_lbl not in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
                                 continue
                             sc = round(sc * 0.2, 4)
                             ex = False
@@ -2339,17 +2473,30 @@ class LocalGraphRAGIndex:
                 if not ak.startswith(("crop:", "caytrong:")):
                     continue
                 added_vars = 0
+                want_var_expand = bool(q_tok_set & {"giống", "liệt", "kê"} or has_concept_bridge_anchor)
                 for r in self.rels_by_key.get(ak, []):
                     if r.get("rel_type") == "BAO_GOM" and r.get("src_key") == ak:
                         dk = str(r.get("dst_key") or "")
                         if dk.startswith(("variety:", "giongcay:")):
                             expanded_anchor_keys.add(dk)
                             _add_rel(r, hop_boost=pure_list_boost)
-                            if (q_tok_set & {"giống", "liệt", "kê"} or has_concept_bridge_anchor) and added_vars < 25:
+                            if want_var_expand:
+                                matched_any_anchor = False
                                 for vr in self.rels_by_key.get(dk, []):
-                                    if vr.get("rel_type") in variety_rel_types:
+                                    if vr.get("rel_type") not in variety_rel_types:
+                                        continue
+                                    dst_v = str(vr.get("dst_key") or "")
+                                    dst_v_name = norm_vi_key(str(vr.get("dst_name") or ""))
+                                    is_anchored_vr = dst_v in anchor_keys or bool(
+                                        dst_v_name and (set(_content_tokens(dst_v_name)) & q_tok_set)
+                                    )
+                                    if is_anchored_vr:
+                                        _add_rel(vr, hop_boost=2.0)
+                                        matched_any_anchor = True
+                                    elif added_vars < 25:
                                         _add_rel(vr, hop_boost=1.2)
-                                added_vars += 1
+                                if not matched_any_anchor and added_vars < 25:
+                                    added_vars += 1
 
         extra_2hop: list[str] = []
         extra_drug_unit_ids: set[str] = set()
@@ -2633,9 +2780,14 @@ class LocalGraphRAGIndex:
             if str(nm).strip()
         }
         focus_titles_norm = {
-            norm_vi_key(str(self._entity_by_key[fk].get("ten") or ""))
+            norm_vi_key(str(nm))
             for fk in focus_subj_keys
             if fk in self._entity_by_key
+            for nm in [
+                self._entity_by_key[fk].get("ten") or "",
+                *(self._entity_by_key[fk].get("cach_goi") or []),
+            ]
+            if str(nm).strip()
         } | matched_titles_norm
 
         q_vec_arr = np.asarray(query_vec, dtype=np.float32)

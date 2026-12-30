@@ -109,8 +109,12 @@ _INTERROGATIVE_CUE_RE = re.compile(
 )
 _NUM_UNIT_PAIR_RE = re.compile(
     r"(?<![A-Za-zÀ-ỹĐđ0-9])(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)"
-    r"(?:\s*[–—\-]\s*(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?))?"
-    r"\s*(‰|phần\s+nghìn|%|phần\s+trăm|°\s*c\b|độ\s+c\b|°?\s*brix\b|tấn\s*/\s*ha|tạ\s*/\s*ha|kg\s*/\s*ha|g\s*/\s*(?:l|lít)\b|ml\s*/\s*(?:l|lít)\b|dS\s*/\s*m\b|cm\s*2\b|cm²|m\s*2\b|m²|ppm\b|ngày\b|tháng\b|năm\b|cm\b|mm\b|kg\b|gam\b|lít\b|ml\b|g\b)",
+    r"(?:\s*(?:[–—\-]|đến|tới)\s*(?:từ\s+)?(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?))?"
+    r"\s*(‰|phần\s+nghìn|%|phần\s+trăm|°\s*c\b|độ\s+c\b|°?\s*brix\b|tấn\s*/\s*(?:ha|sào)\b|tạ\s*/\s*ha|kg\s*/\s*(?:ha|sào)\b|g\s*/\s*(?:l|lít)\b|ml\s*/\s*(?:l|lít)\b|dS\s*/\s*m\b|cm\s*2\b|cm²|m\s*2\b|m²|ppm\b|ngày\b|tháng\b|năm\b|cm\b|mm\b|kg\b|gam\b|lít\b|ml\b|g\b)",
+    re.IGNORECASE,
+)
+_ATTACHED_UNIT_SPACE_RE = re.compile(
+    r"(?<=\d)(?=(?:m2|m²|cm2|cm²|mm2|ha|kg|g|ml|lít|tấn/sào|kg/sào|tấn/ha|kg/ha|tạ/ha)\b)",
     re.IGNORECASE,
 )
 _UNIT_ALIAS_MAP: dict[str, str] = {
@@ -119,6 +123,7 @@ _UNIT_ALIAS_MAP: dict[str, str] = {
     "°c": "deg_c", "độ c": "deg_c",
     "brix": "brix", "°brix": "brix",
     "tấn/ha": "tan_ha", "tạ/ha": "ta_ha", "kg/ha": "kg_ha",
+    "tấn/sào": "tan_sao", "kg/sào": "kg_sao",
     "g/l": "g_l", "g/lít": "g_l", "ml/l": "ml_l", "ml/lít": "ml_l",
     "ds/m": "ds_m", "cm2": "cm2", "cm²": "cm2", "m2": "m2", "m²": "m2",
     "ppm": "ppm", "ngày": "ngay", "tháng": "thang", "năm": "nam_u",
@@ -253,7 +258,8 @@ def _has_phrase_word_bound(surface_text: str, phrases: tuple[str, ...]) -> bool:
 def extract_number_unit_pairs(text: str) -> Counter[tuple[Decimal, str]]:
     """Trích xuất cặp (giá trị số, đơn vị chuẩn hóa) để chặn tráo đổi đơn vị (vd 95-100 cm -> 95-100 ngày)."""
     pairs: Counter[tuple[Decimal, str]] = Counter()
-    for m in _NUM_UNIT_PAIR_RE.finditer(text or ""):
+    normed_text = _ATTACHED_UNIT_SPACE_RE.sub(" ", text or "")
+    for m in _NUM_UNIT_PAIR_RE.finditer(normed_text):
         raw_u = re.sub(r"\s+", "", m.group(3).lower())
         if raw_u in {"phầnnghìn", "phầntrăm", "độc"}:
             raw_u = re.sub(r"\s+", " ", m.group(3).lower()).strip()
@@ -401,8 +407,29 @@ def verify_rewrite_fidelity(
         reasons.append("number_multiplicity_changed")
     src_order = [sig[0] for match in _NUMBER_TOKEN_RE.finditer(src_masked) if (sig := _parse_vi_number_sig(match.group(1))) is not None]
     cand_order = [sig[0] for match in _NUMBER_TOKEN_RE.finditer(cand_masked) if (sig := _parse_vi_number_sig(match.group(1))) is not None]
+    # F-24: Cho phép đảo thứ tự mệnh đề trên câu đơn thực thể (required_entities có đúng 1 thực thể)
+    # miễn là mọi cặp (số, đơn vị) giữ nguyên và không đảo ngược thứ tự bên trong từng khoảng số (a - b -> b - a).
+    is_single_ent_rewrite = bool(required_entities) and len(required_entities) == 1
     if src_order != cand_order:
-        reasons.append("number_order_changed")
+        if not is_single_ent_rewrite:
+            reasons.append("number_order_changed")
+        else:
+            _rng_pat = re.compile(
+                r"(?<![A-Za-zÀ-ỹĐđ0-9])(\d+(?:[.,]\d+)?)\s*(?:[–—\-]|đến|tới)\s*(\d+(?:[.,]\d+)?)(?![A-Za-zÀ-ỹĐđ0-9])",
+                re.IGNORECASE,
+            )
+            src_rngs = {
+                (p1[0], p2[0])
+                for rm in _rng_pat.finditer(src_masked)
+                if (p1 := _parse_vi_number_sig(rm.group(1))) and (p2 := _parse_vi_number_sig(rm.group(2)))
+            }
+            cand_rngs = {
+                (p1[0], p2[0])
+                for rm in _rng_pat.finditer(cand_masked)
+                if (p1 := _parse_vi_number_sig(rm.group(1))) and (p2 := _parse_vi_number_sig(rm.group(2)))
+            }
+            if any((b, a) in src_rngs and (a, b) not in src_rngs for a, b in cand_rngs):
+                reasons.append("number_order_changed")
     if not extra_vals and not missing_vals:
         # Kiểm tra không làm mất số 0 thập phân có nghĩa (vd 7,0 -> 7) theo đúng số lượng
         for (val, frac), cnt in src_num_sig.items():
@@ -458,6 +485,7 @@ def verify_rewrite_fidelity(
     )
     src_has_cap = _has_phrase_word_bound(src_surface, _CAPABILITY_HEDGE_PHRASES)
     cand_has_cap = _has_phrase_word_bound(cand_surface, _CAPABILITY_HEDGE_PHRASES)
+    src_has_kha_nang = _has_phrase_word_bound(src_surface, ("khả năng",))
     src_has_if = _has_phrase_word_bound(src_surface, ("nếu", "trong trường hợp"))
     cand_has_if = _has_phrase_word_bound(cand_surface, ("nếu", "trong trường hợp"))
 
@@ -544,7 +572,7 @@ def verify_rewrite_fidelity(
     if src_has_cap and not cand_has_cap:
         reasons.append("dropped_capability_hedge")
         modality_drift = True
-    elif cand_has_cap and not src_has_cap:
+    elif cand_has_cap and not src_has_cap and not (src_has_kha_nang and _has_phrase_word_bound(cand_surface, ("có khả năng",))):
         reasons.append("invented_modality_marker:co_the")
         modality_drift = True
 

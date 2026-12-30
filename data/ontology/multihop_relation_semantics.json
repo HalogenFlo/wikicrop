@@ -15,7 +15,7 @@
   "relations": {
     "BAO_GOM": {
       "forward_vi": "{src} bao gồm {dst}",
-      "reverse_vi": "{dst} thuộc {src}",
+      "reverse_vi": "{src} thuộc {dst}",
       "transit": true,
       "inherit_traits": false,
       "weight": 0.85,
@@ -23,7 +23,7 @@
     },
     "THUOC_PHAN_LOAI": {
       "forward_vi": "{src} thuộc phân loại {dst}",
-      "reverse_vi": "{dst} bao gồm nhóm/loài {src}",
+      "reverse_vi": "{src} bao gồm nhóm/loài {dst}",
       "transit": true,
       "inherit_traits": false,
       "weight": 1.0,
@@ -31,7 +31,7 @@
     },
     "CO_NGUON_GOC_TU": {
       "forward_vi": "{src} có nguồn gốc từ {dst}",
-      "reverse_vi": "{dst} là nguồn gốc của {src}",
+      "reverse_vi": "{src} là nguồn gốc của {dst}",
       "transit": true,
       "inherit_traits": false,
       "weight": 0.95,
@@ -39,7 +39,7 @@
     },
     "LAI_TAO_TU": {
       "forward_vi": "{src} được lai tạo từ {dst}",
-      "reverse_vi": "{dst} là giống bố/mẹ lai tạo ra {src}",
+      "reverse_vi": "{src} là giống bố/mẹ lai tạo ra {dst}",
       "transit": true,
       "inherit_traits": false,
       "weight": 0.9,
@@ -47,7 +47,7 @@
     },
     "CHON_LOC_TU": {
       "forward_vi": "{src} được chọn lọc từ {dst}",
-      "reverse_vi": "{dst} là nguồn chọn lọc ra {src}",
+      "reverse_vi": "{src} là nguồn chọn lọc ra {dst}",
       "transit": true,
       "inherit_traits": false,
       "weight": 0.9,
@@ -55,7 +55,7 @@
     },
     "KE_NHIEM": {
       "forward_vi": "{src} kế nhiệm {dst}",
-      "reverse_vi": "{dst} được kế nhiệm bởi {src}",
+      "reverse_vi": "{src} được kế nhiệm bởi {dst}",
       "transit": true,
       "inherit_traits": false,
       "weight": 0.95,
@@ -63,7 +63,7 @@
     },
     "DUOC_CHON_TAO_BOI": {
       "forward_vi": "{src} được chọn tạo bởi {dst}",
-      "reverse_vi": "{dst} là đơn vị/tác giả chọn tạo {src}",
+      "reverse_vi": "{src} là đơn vị/tác giả chọn tạo {dst}",
       "transit": false,
       "inherit_traits": false,
       "weight": 1.2,
@@ -71,7 +71,7 @@
     },
     "TRUC_THUOC": {
       "forward_vi": "{src} trực thuộc {dst}",
-      "reverse_vi": "{dst} quản lý/gồm {src}",
+      "reverse_vi": "{src} quản lý/gồm {dst}",
       "transit": true,
       "inherit_traits": false,
       "weight": 1.0,
@@ -79,7 +79,7 @@
     },
     "LUAN_CANH_VOI": {
       "forward_vi": "{src} luân canh với {dst}",
-      "reverse_vi": "{dst} luân canh với {src}",
+      "reverse_vi": "{src} luân canh với {dst}",
       "transit": true,
       "inherit_traits": false,
       "weight": 0.8,
@@ -87,7 +87,7 @@
     },
     "XEN_CANH_VOI": {
       "forward_vi": "{src} xen canh với {dst}",
-      "reverse_vi": "{dst} xen canh với {src}",
+      "reverse_vi": "{src} xen canh với {dst}",
       "transit": true,
       "inherit_traits": false,
       "weight": 0.8,
@@ -103,7 +103,7 @@
     },
     "HO_TRO_CHAN_GIO": {
       "forward_vi": "{src} hỗ trợ chắn gió cho {dst}",
-      "reverse_vi": "{dst} được chắn gió nhờ {src}",
+      "reverse_vi": "{src} được chắn gió nhờ {dst}",
       "transit": true,
       "inherit_traits": false,
       "weight": 0.95,
@@ -111,7 +111,7 @@
     },
     "BI_HAI_BOI": {
       "forward_vi": "{src} bị hại bởi {dst}",
-      "reverse_vi": "{dst} gây hại trên {src}",
+      "reverse_vi": "{src} gây hại trên {dst}",
       "transit": true,
       "inherit_traits": false,
       "weight": 0.8,
@@ -119,7 +119,7 @@
     },
     "KHANG": {
       "forward_vi": "{src} kháng {dst}",
-      "reverse_vi": "{dst} bị kháng bởi {src}",
+      "reverse_vi": "{src} bị kháng bởi {dst}",
       "transit": false,
       "inherit_traits": false,
       "weight": 0.9,
@@ -127,7 +127,7 @@
     },
     "NHIEM": {
       "forward_vi": "{src} nhiễm {dst}",
-      "reverse_vi": "{dst} xuất hiện nhiễm trên {src}",
+      "reverse_vi": "{src} xuất hiện nhiễm trên {dst}",
       "transit": false,
       "inherit_traits": false,
       "weight": 0.9,
@@ -135,7 +135,7 @@
     },
     "CHONG_CHIU": {
       "forward_vi": "{src} chống chịu {dst}",
-      "reverse_vi": "{dst} bị chống chịu bởi {src}",
+      "reverse_vi": "{src} bị chống chịu bởi {dst}",
       "transit": false,
       "inherit_traits": false,
       "weight": 0.9,
@@ -151,7 +151,7 @@
     },
     "CO_KY_CHU_PHU": {
       "forward_vi": "{src} có ký chủ phụ là {dst}",
-      "reverse_vi": "{dst} là ký chủ phụ của {src}",
+      "reverse_vi": "{src} là ký chủ phụ của {dst}",
       "transit": true,
       "inherit_traits": false,
       "weight": 0.9,
@@ -159,7 +159,7 @@
     },
     "CO_TRIEU_CHUNG": {
       "forward_vi": "{src} có triệu chứng {dst}",
-      "reverse_vi": "{dst} là triệu chứng ghi nhận của {src}",
+      "reverse_vi": "{src} là triệu chứng ghi nhận của {dst}",
       "transit": true,
       "inherit_traits": false,
       "weight": 0.8,
@@ -167,7 +167,7 @@
     },
     "GAY_HAI_TREN": {
       "forward_vi": "{src} gây hại trên bộ phận {dst}",
-      "reverse_vi": "{dst} bị gây hại bởi {src}",
+      "reverse_vi": "{src} bị gây hại bởi {dst}",
       "transit": true,
       "inherit_traits": false,
       "weight": 0.85,
@@ -183,7 +183,7 @@
     },
     "SU_DUNG_VAT_TU": {
       "forward_vi": "{src} sử dụng vật tư {dst}",
-      "reverse_vi": "{dst} được dùng trên {src}",
+      "reverse_vi": "{src} được dùng trên {dst}",
       "transit": false,
       "inherit_traits": false,
       "weight": 1.15,
@@ -199,7 +199,7 @@
     },
     "CUNG_CAP_DUONG_CHAT": {
       "forward_vi": "{src} cung cấp dưỡng chất {dst}",
-      "reverse_vi": "{dst} được cung cấp bởi {src}",
+      "reverse_vi": "{src} được cung cấp bởi {dst}",
       "transit": true,
       "inherit_traits": false,
       "weight": 0.9,
@@ -207,7 +207,7 @@
     },
     "THICH_HOP_VOI": {
       "forward_vi": "{src} thích hợp với {dst}",
-      "reverse_vi": "{dst} phù hợp cho {src}",
+      "reverse_vi": "{src} phù hợp cho {dst}",
       "transit": false,
       "inherit_traits": false,
       "weight": 1.25,
@@ -215,7 +215,7 @@
     },
     "CHIU_DUOC": {
       "forward_vi": "{src} chịu được {dst}",
-      "reverse_vi": "{dst} có đối tượng chịu được là {src}",
+      "reverse_vi": "{src} có đối tượng chịu được là {dst}",
       "transit": false,
       "inherit_traits": false,
       "weight": 1.1,
@@ -223,7 +223,7 @@
     },
     "NHAY_CAM_VOI": {
       "forward_vi": "{src} nhạy cảm với {dst}",
-      "reverse_vi": "{dst} làm nhạy cảm đối với {src}",
+      "reverse_vi": "{src} làm nhạy cảm đối với {dst}",
       "transit": false,
       "inherit_traits": false,
       "weight": 1.1,
@@ -231,7 +231,7 @@
     },
     "THICH_NGHI_TAI": {
       "forward_vi": "{src} thích nghi tại {dst}",
-      "reverse_vi": "{dst} có cây/giống thích nghi là {src}",
+      "reverse_vi": "{src} có cây/giống thích nghi là {dst}",
       "transit": false,
       "inherit_traits": false,
       "weight": 1.4,
@@ -239,7 +239,7 @@
     },
     "CO_XUAT_XU_TU": {
       "forward_vi": "{src} có xuất xứ từ {dst}",
-      "reverse_vi": "{dst} là nơi xuất xứ của {src}",
+      "reverse_vi": "{src} là nơi xuất xứ của {dst}",
       "transit": false,
       "inherit_traits": false,
       "weight": 1.45,
@@ -247,7 +247,7 @@
     },
     "DUNG_DE": {
       "forward_vi": "{src} dùng để {dst}",
-      "reverse_vi": "{dst} dùng {src}",
+      "reverse_vi": "{src} dùng {dst}",
       "transit": false,
       "inherit_traits": false,
       "weight": 1.4,
@@ -255,7 +255,7 @@
     },
     "CO_TAI_NGUYEN_GEN": {
       "forward_vi": "{src} có tài nguyên gen {dst}",
-      "reverse_vi": "{dst} là tài nguyên gen của {src}",
+      "reverse_vi": "{src} là tài nguyên gen của {dst}",
       "transit": false,
       "inherit_traits": false,
       "weight": 1.1,
@@ -263,7 +263,7 @@
     },
     "DOI_CHUNG_VOI": {
       "forward_vi": "{src} đối chứng với {dst}",
-      "reverse_vi": "{dst} đối chứng với {src}",
+      "reverse_vi": "{src} đối chứng với {dst}",
       "transit": false,
       "inherit_traits": false,
       "weight": 1.0,
@@ -271,7 +271,7 @@
     },
     "CO_GIAI_DOAN": {
       "forward_vi": "{src} có giai đoạn {dst}",
-      "reverse_vi": "{dst} là giai đoạn của {src}",
+      "reverse_vi": "{src} là giai đoạn của {dst}",
       "transit": false,
       "inherit_traits": false,
       "weight": 1.1,
@@ -279,7 +279,7 @@
     },
     "CO_BO_PHAN": {
       "forward_vi": "{src} có bộ phận {dst}",
-      "reverse_vi": "{dst} là bộ phận của {src}",
+      "reverse_vi": "{src} là bộ phận của {dst}",
       "transit": false,
       "inherit_traits": false,
       "weight": 1.1,
@@ -287,7 +287,7 @@
     },
     "PHAT_SINH_TAI": {
       "forward_vi": "{src} phát sinh tại {dst}",
-      "reverse_vi": "{dst} ghi nhận phát sinh {src}",
+      "reverse_vi": "{src} ghi nhận phát sinh {dst}",
       "transit": false,
       "inherit_traits": false,
       "weight": 1.35,

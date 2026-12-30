@@ -1610,7 +1610,22 @@
     "phần nghìn": {
       "dim": "permille",
       "scale": 1.0,
-      "in_query_regex": false
+      "in_query_regex": true
+    },
+    "tấn/ha/vụ": {
+      "dim": "yield",
+      "scale": 1000.0,
+      "in_query_regex": true
+    },
+    "tấn trên ha": {
+      "dim": "yield",
+      "scale": 1000.0,
+      "in_query_regex": true
+    },
+    "tấn trên hecta": {
+      "dim": "yield",
+      "scale": 1000.0,
+      "in_query_regex": true
     }
   },
   "unit_dimension_to_metric_hints": {
@@ -1630,7 +1645,8 @@
       "salinity"
     ],
     "salinity_gl": [
-      "salinity"
+      "salinity",
+      "dosage_conc"
     ],
     "temp_c": [
       "nhiet_do"

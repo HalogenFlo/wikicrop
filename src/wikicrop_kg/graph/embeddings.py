@@ -14,29 +14,25 @@ from typing import Any
 def deterministic_local_embedding(text: str, dim: int = 384, *, nonzero_fallback: bool = False) -> list[float]:
     """Tạo vector nhúng hashing n-gram chuẩn L2 (nhanh, offline, dùng cho test & fallback)."""
     vec = [0.0] * dim
-    raw_txt = (text or "").strip()
-    norm_txt = re.sub(r"[^\w\s]", " ", (text or "").lower(), flags=re.UNICODE)
+    raw_txt = unicodedata.normalize("NFC", (text or "").strip())
+    norm_txt = re.sub(r"[^\w\s]", " ", raw_txt.lower(), flags=re.UNICODE)
     norm_txt = re.sub(r"\s+", " ", norm_txt).strip()
     if not norm_txt and not nonzero_fallback:
         return vec
     fallback_tokens = [t for t in norm_txt.split(" ") if t] if norm_txt else ([ch for ch in raw_txt if not ch.isspace()] or ["__empty__"])
-    stopwords = {"la", "gi", "cua", "va", "cac", "nhung", "co", "duoc", "khong", "cho", "voi", "tren", "tai", "khi", "de", "ve", "nhu", "the", "nao", "bao", "nhieu", "cay", "can", "nen", "hay", "hoac", "bang", "tu", "den", "mot", "duoi", "sau", "truoc"}
+    has_accents = any(ord(ch) > 127 for ch in norm_txt)
+    stopwords = {"la", "gi", "cua", "va", "cac", "nhung", "co", "duoc", "cho", "voi", "tren", "tai", "khi", "de", "ve", "nhu", "the", "nao", "bao", "nhieu", "cay", "can", "nen", "hay", "hoac", "bang", "tu", "den", "mot", "duoi", "sau", "truoc"}
     accented_stopwords = {
-        "\u006c\u00e0", "\u0067\u00ec", "\u0063\u1ee7\u0061", "\u0076\u00e0", "\u0063\u00e1\u0063", "\u006e\u0068\u1eef\u006e\u0067", "\u0063\u00f3", "\u0111\u01b0\u1ee3\u0063", "\u006b\u0068\u00f4\u006e\u0067", "\u0074\u0072\u006f\u006e\u0067",
-        "\u0063\u0068\u006f", "\u0076\u1edb\u0069", "\u0074\u0072\u00ea\u006e", "\u0074\u1ea1\u0069", "\u006b\u0068\u0069", "\u0111\u1ec3", "\u0076\u1ec1", "\u006e\u0068\u01b0", "\u0074\u0068\u1ebf", "\u006e\u00e0\u006f",
-        "\u0062\u0061\u006f", "\u006e\u0068\u0069\u00ea\u0075", "\u0063\u1ea7\u006e", "\u006e\u00ea\u006e", "\u0068\u0061\u0079", "\u0068\u006f\u1eb7\u0063", "\u0062\u1eb1\u006e\u0067", "\u0074\u1eeb", "\u0111\u1ebf\u006e",
-        "\u006d\u1ed9\u0074", "\u0064\u01b0\u1edb\u0069", "\u0073\u0061\u0075", "\u0074\u0072\u01b0\u1edb\u0063",
+        "là", "gì", "của", "và", "các", "những", "có", "được", "trong",
+        "cho", "với", "trên", "tại", "khi", "để", "về", "như", "thế", "nào",
+        "bao", "nhiêu", "cần", "nên", "hay", "hoặc", "bằng", "từ", "đến",
+        "một", "dưới", "sau", "trước",
     }
 
-    def unaccent(token: str) -> str:
-        normalized = "".join(char for char in unicodedata.normalize("NFD", token) if not unicodedata.combining(char))
-        return normalized.replace("\u0111", "d").replace("\u0110", "d")
-
-    tokens = [
-        token
-        for token in norm_txt.split(" ")
-        if token not in accented_stopwords and (token != "\u0074\u0072\u1ed3\u006e\u0067" and unaccent(token) not in stopwords)
-    ]
+    if has_accents:
+        tokens = [token for token in norm_txt.split(" ") if token and token not in accented_stopwords]
+    else:
+        tokens = [token for token in norm_txt.split(" ") if token and token not in stopwords]
     if not tokens:
         if not nonzero_fallback:
             return vec
@@ -156,6 +152,22 @@ class LocalTransformersEmbedder:
         return vecs[0] if vecs else [0.0] * self.dim
 
 
+_EMBEDDER_CACHE: dict[tuple[str, str], LocalTransformersEmbedder] = {}
+
+
+def _get_or_load_embedder(model_name: str, *, local_files_only: bool, device: str | None = None) -> LocalTransformersEmbedder:
+    key = (model_name, device or "auto")
+    cached = _EMBEDDER_CACHE.get(key)
+    if cached is not None:
+        return cached
+    if device is not None:
+        emb = LocalTransformersEmbedder(model_name, local_files_only=local_files_only, device=device)
+    else:
+        emb = LocalTransformersEmbedder(model_name, local_files_only=local_files_only)
+    _EMBEDDER_CACHE[key] = emb
+    return emb
+
+
 def build_passage_embedder(
     backend: str = "auto",
     model_name: str | None = None,
@@ -177,9 +189,12 @@ def build_passage_embedder(
         embedder = None
         for local_only in (True, False):
             try:
-                embedder = LocalTransformersEmbedder(mdl, local_files_only=local_only)
+                embedder = _get_or_load_embedder(mdl, local_files_only=local_only)
                 break
-            except (ImportError, OSError, RuntimeError, ValueError, AttributeError) as exc:
+            except ImportError as exc:
+                last_exc = exc
+                break
+            except (OSError, RuntimeError, ValueError, AttributeError) as exc:
                 last_exc = exc
         if embedder is None:
             raise RuntimeError(
@@ -189,11 +204,15 @@ def build_passage_embedder(
         return embedder.embed_passages, f"transformers:{mdl}", embedder.dim
 
     if mode == "auto":
+        last_exc = None
         for local_only in (True, False):
             try:
-                embedder = LocalTransformersEmbedder(mdl, local_files_only=local_only)
+                embedder = _get_or_load_embedder(mdl, local_files_only=local_only)
                 return embedder.embed_passages, f"transformers:{mdl}", embedder.dim
-            except (ImportError, OSError, RuntimeError, ValueError, AttributeError) as exc:
+            except ImportError as exc:
+                last_exc = exc
+                break
+            except (OSError, RuntimeError, ValueError, AttributeError) as exc:
                 last_exc = exc
         print(
             f"[CẢNH BÁO] Không tải được model ngữ nghĩa '{mdl}' ({last_exc}); "
@@ -221,29 +240,41 @@ def build_query_embedder(
         mode = raw_backend.lower()
 
     if mode in {"hash", "hash_fallback"}:
-        return (lambda q: deterministic_local_embedding(q, target_dim)), mode
+        return (lambda q: deterministic_local_embedding(q, target_dim, nonzero_fallback=True)), mode
 
     if mode == "transformers":
         last_exc_q: Exception | None = None
         for local_only in (True, False):
             try:
-                embedder = LocalTransformersEmbedder(mdl, local_files_only=local_only)
+                embedder = _get_or_load_embedder(mdl, local_files_only=local_only)
                 _auto_register_router_embedder(embedder.embed_query)
                 return embedder.embed_query, f"transformers:{mdl}"
-            except (ImportError, OSError, RuntimeError, ValueError, AttributeError) as exc:
+            except ImportError as exc:
+                last_exc_q = exc
+                break
+            except (OSError, RuntimeError, ValueError, AttributeError) as exc:
                 last_exc_q = exc
         assert last_exc_q is not None
         raise last_exc_q
 
     if mode == "auto":
+        last_exc_a: Exception | None = None
         for local_only in (True, False):
             try:
-                embedder = LocalTransformersEmbedder(mdl, local_files_only=local_only)
+                embedder = _get_or_load_embedder(mdl, local_files_only=local_only)
                 _auto_register_router_embedder(embedder.embed_query)
                 return embedder.embed_query, f"transformers:{mdl}"
-            except (ImportError, OSError, RuntimeError, ValueError, AttributeError):
-                pass
-        return (lambda q: deterministic_local_embedding(q, target_dim)), "hash_fallback"
+            except ImportError as exc:
+                last_exc_a = exc
+                break
+            except (OSError, RuntimeError, ValueError, AttributeError) as exc:
+                last_exc_a = exc
+        print(
+            f"[CẢNH BÁO] Không tải được model embedding '{mdl}' ({last_exc_a}); "
+            "đang lùi về vector hashing cục bộ (n-gram).",
+            file=sys.stderr,
+        )
+        return (lambda q: deterministic_local_embedding(q, target_dim, nonzero_fallback=True)), "hash_fallback"
 
     raise ValueError(f"Unsupported query embedding backend: {backend}")
 

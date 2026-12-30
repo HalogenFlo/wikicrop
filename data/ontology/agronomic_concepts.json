@@ -36,7 +36,10 @@
         "kỹ thuật canh tác và quy trình chăm sóc làm đất bón phân cho một giống cây trồng",
         "quy trình canh tác gieo trồng tưới nước thu hoạch đối với loài cây cụ thể",
         "hoạt chất thuốc phòng trừ sâu bệnh hại trên một giống cây trồng",
-        "cây trồng cụ thể này thuộc họ thực vật nào và có nguồn gốc ở đâu"
+        "cây trồng cụ thể này thuộc họ thực vật nào và có nguồn gốc ở đâu",
+        "hoạt chất này có bị cấm không",
+        "thuốc này có được phép dùng không",
+        "danh sách thuốc bị cấm ở nước ngoài châu phi mỹ châu âu"
       ]
     }
   },
@@ -49,10 +52,11 @@
         "KHANG"
       ],
       "prototypes_vi": [
-        "cây trồng nào chịu được đất phèn đất mặn hạn úng tốt",
+        "cây trồng nào chịu được điều kiện đất đai bất lợi hạn úng tốt",
         "giống cây nào thích hợp với điều kiện môi trường này",
         "các loài cây trồng được trên loại đất này sinh trưởng tốt",
-        "những giống có khả năng chống chịu hoặc kháng tốt"
+        "những giống có khả năng chống chịu hoặc kháng tốt",
+        "cây nào chịu mặn tốt chịu phèn tốt"
       ]
     },
     "negative_sensitivity": {
@@ -62,9 +66,10 @@
       ],
       "prototypes_vi": [
         "cây trồng nào nhạy cảm mẫn cảm hoặc kỵ loại đất này",
-        "giống cây nào không chịu được ngập úng phèn mặn chua",
+        "giống cây nào không chịu được điều kiện bất lợi đất chua",
         "những cây dễ bị tổn thương chết cây kém thích nghi điều kiện này",
-        "các loài cây trồng dễ nhiễm hoặc chịu kém yếu tố bất lợi"
+        "các loài cây trồng dễ nhiễm hoặc chịu kém yếu tố bất lợi",
+        "cây nào kỵ hoặc không trồng được trên loại đất này"
       ]
     },
     "neutral_info": {

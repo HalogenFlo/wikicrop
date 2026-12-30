@@ -238,7 +238,7 @@ def is_banned_bvtv_catalog_query(query: str, *, embed_fn: EmbedFn | None = None)
     return ban_sc >= 0.34 and ban_sc >= other_max + 0.05
 
 
-def detect_environment_polarity(query: str, *, embed_fn: EmbedFn | None = None) -> str:
+def detect_environment_polarity(query: str, *, embed_fn: EmbedFn | None = None, env_surfaces: list[str] | None = None) -> str:
     """Phân cực ngữ nghĩa E5+R2: 'positive_tolerance' | 'negative_sensitivity' | 'neutral_info' (`F-04`)."""
     pol_cfg = load_agronomic_concepts().get("polarity_prototypes") or {}
     groups = {
@@ -248,8 +248,13 @@ def detect_environment_polarity(query: str, *, embed_fn: EmbedFn | None = None) 
     }
     if not groups:
         return "neutral_info"
+    q_for_pol = norm_vi_key(query or "")
+    for sf in sorted((norm_vi_key(str(x)) for x in (env_surfaces or ()) if str(x or "").strip()), key=len, reverse=True):
+        if len(sf) >= 2:
+            q_for_pol = re.sub(rf"(?<!\w){re.escape(sf)}(?!\w)", " ", q_for_pol)
+    q_for_pol = re.sub(r"\s+", " ", q_for_pol).strip() or norm_vi_key(query or "")
     scores, used_dense = score_named_prototype_groups(
-        query,
+        q_for_pol,
         groups,
         cache_namespace="env_polarity_v75",
         embed_fn=embed_fn,
@@ -275,6 +280,14 @@ def _extract_concept_subjects(query: str) -> list[str]:
     sc_cfg = _get_scaffold_cfg()
     s = norm_vi_key(query or "")
     s = re.sub(r"[?!.]+$", "", s).strip()
+    # N-20: Khi câu hỏi có dạng "<X> là gì và cách/làm sao/biện pháp <Y>", chỉ lấy <X> làm chủ thể định nghĩa
+    m_def_and_action = re.match(
+        r"^(.+?)\s+(?:là\s+gì|nghĩa\s+là\s+gì|được\s+hiểu\s+(?:là|như\s+thế\s+nào))\s+(?:và|với|cũng\s+như)\s+(?:cách|biện\s+pháp|làm\s+sao|như\s+thế\s+nào|quy\s+trình|hướng\s+dẫn|phương\s+pháp)\b",
+        s,
+        flags=re.IGNORECASE | re.UNICODE,
+    )
+    if m_def_and_action:
+        s = m_def_and_action.group(1).strip()
     for pat in sc_cfg.get("def_tail_patterns") or []:
         s = re.sub(str(pat), "", s, flags=re.IGNORECASE | re.UNICODE).strip()
     for pat in sc_cfg.get("def_lead_patterns") or []:
@@ -285,8 +298,9 @@ def _extract_concept_subjects(query: str) -> list[str]:
     parts = [p.strip(" ,;:") for p in re.split(conn_pat, s, flags=re.IGNORECASE | re.UNICODE) if p.strip(" ,;:")]
     out: list[str] = []
     for p in parts:
-        # Strip redundant leading frame words once more (e.g. "kỹ thuật bón lót")
         p_clean = p
+        for pat in sc_cfg.get("def_tail_patterns") or []:
+            p_clean = re.sub(str(pat), "", p_clean, flags=re.IGNORECASE | re.UNICODE).strip()
         for pat in sc_cfg.get("def_lead_patterns") or []:
             p_clean = re.sub(str(pat), "", p_clean, flags=re.IGNORECASE | re.UNICODE).strip()
         if len(p_clean) >= 2 and p_clean not in out:
@@ -468,8 +482,6 @@ def classify_unanchored_agronomic_query(
     qn = norm_vi_key(raw)
     if not qn:
         return None
-    if _has_unmatched_cultivar_code(raw, mentioned_entities or []):
-        return None
 
     concepts = load_agronomic_concepts()
     rel_specs: dict[str, dict[str, Any]] = concepts.get("relation_concepts") or {}
@@ -477,7 +489,7 @@ def classify_unanchored_agronomic_query(
     practice_defs: dict[str, dict[str, Any]] = concepts.get("practice_concepts") or {}
     season_defs: list[dict[str, Any]] = list(concepts.get("season_concepts") or [])
 
-    # Guardrail 1 (F-13): Banned BVTV active ingredients (even with 0 text_units) MUST never become Tier C NOT_FOUND
+    # Guardrail 1 (F-13 / N-19): Banned BVTV active ingredients MUST run ABOVE _has_unmatched_cultivar_code
     banned_hits = detect_banned_bvtv_materials(summary=raw)
     is_def = _is_definitional_query(raw, embed_fn=embed_fn)
     exact_ents = _match_exact_kg_entities(raw, mentioned_entities, local_index=local_index, explorer=explorer)
@@ -494,8 +506,11 @@ def classify_unanchored_agronomic_query(
             return {"kind": "banned_bvtv_substance_info", "materials": banned_hits}
         return None
 
-    # 1) Global banned BVTV catalog — F-04: NEVER dump the 49-item catalog when the user names
-    # concrete non-banned active ingredient / product entities (e.g. Validamycin, vôi bột).
+    if _has_unmatched_cultivar_code(raw, mentioned_entities or []):
+        return None
+
+    # 1) Global banned BVTV catalog — F-04 / N-18: NEVER dump the VN catalog when the user names
+    # concrete non-banned material entities, plant/pest anchors, or a foreign jurisdiction (non-VN DiaDanh / region).
     _reg_cqa = load_bvtv_registry()
     _generic_mat_norms = {
         norm_vi_key(str(x))
@@ -512,25 +527,61 @@ def classify_unanchored_agronomic_query(
         and len(norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or ""))) >= 3
         for e in exact_ents
     )
-    if not _has_concrete_named_material and is_banned_bvtv_catalog_query(raw, embed_fn=embed_fn):
+    _has_foreign_jurisdiction = bool(
+        re.search(
+            r"\b(?:châu\s+(?:âu|phi|mỹ|úc|á)|hoa\s+kỳ|nhật\s+bản|trung\s+quốc|hàn\s+quốc|thái\s+lan|ấn\s+độ|úc|nga|eu|usa|fda|epa|who|fao|brazil|canada|indonesia|malaysia|philippines|campuchia|lào)\b",
+            qn,
+        )
+    ) or any(
+        str(e.get("label") or "") == "DiaDanh"
+        and norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or "")) not in {"việt nam", "vn", "viet nam"}
+        and not any(
+            norm_vi_key(str(al)) in {"việt nam", "vn", "viet nam"}
+            for al in (e.get("cach_goi") or ())
+        )
+        for e in profile_ents
+    )
+    _has_plant_or_pest_anchor = any(
+        str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong", "SauBenh", "PhanLoaiSinhHoc", "NhomCay"}
+        for e in profile_ents
+    )
+    if (
+        not _has_concrete_named_material
+        and not _has_foreign_jurisdiction
+        and not _has_plant_or_pest_anchor
+        and is_banned_bvtv_catalog_query(raw, embed_fn=embed_fn)
+    ):
         return {"kind": "banned_bvtv_catalog"}
+    if (
+        not _has_concrete_named_material
+        and _has_foreign_jurisdiction
+        and not _has_plant_or_pest_anchor
+        and (
+            is_banned_bvtv_catalog_query(raw, embed_fn=embed_fn)
+            or (
+                bool(re.search(r"\b(?:thuốc|hoạt\s+chất|bvtv|bảo\s+vệ\s+thực\s+vật)\b", qn))
+                and bool(re.search(r"\b(?:cấm|bị\s+cấm|loại\s+bỏ|rút\s+khỏi|danh\s+mục\s+cấm)\b", qn))
+            )
+        )
+    ):
+        return {"kind": "banned_bvtv_foreign_jurisdiction"}
 
     is_open = _is_open_enumeration_query(raw, embed_fn=embed_fn)
 
     # 2) Metric definitions (độ Brix, độ pH đất, độ bền gel, amylose...)
-    if is_def and not has_anchored_profile:
+    if is_def and not has_anchored_profile and not _has_concrete_named_material:
         for mdef in metric_defs:
             if any(_word_bounded_hit(norm_vi_key(str(ph)), qn) for ph in (mdef.get("phrases") or ())):
                 return {"kind": "concept_definition", "subtype": "metric", "metric": mdef}
 
     # 3) Relation concept definitions (xen canh, luân canh, gốc ghép, chắn gió...)
-    if is_def and not has_anchored_profile:
+    if is_def and not has_anchored_profile and not _has_concrete_named_material:
         for rtype, rspec in rel_specs.items():
             if any(_word_bounded_hit(norm_vi_key(str(ph)), qn) for ph in (rspec.get("phrases") or ())):
                 return {"kind": "concept_definition", "subtype": "relation", "rel_types": [rtype], "spec": rspec}
 
     # 4) Practice concept definitions / comparisons (IPM, thời gian cách ly, bón lót vs bón thúc...)
-    if is_def and not has_anchored_profile:
+    if is_def and not has_anchored_profile and not _has_concrete_named_material:
         matched_practices = [
             spec
             for spec in practice_defs.values()
@@ -582,7 +633,8 @@ def classify_unanchored_agronomic_query(
     if is_open and not has_anchored_profile:
         env_ents = [e for e in exact_ents if str(e.get("label") or "") == "DieuKienMoiTruong"]
         if env_ents:
-            pol = detect_environment_polarity(raw, embed_fn=embed_fn)
+            env_surfs = [str(e.get("ten") or "") for e in env_ents]
+            pol = detect_environment_polarity(raw, embed_fn=embed_fn, env_surfaces=env_surfs)
             return {"kind": "environment_polarity_enumeration", "env_entities": env_ents, "polarity": pol}
 
     # 9) General Dual-Path Hybrid GraphRAG for definitional queries ("đất phèn là gì", "biochar là gì",
@@ -968,7 +1020,7 @@ def _run_banned_bvtv_catalog(
     excerpts: list[dict[str, Any]] = []
     if explorer is not None and getattr(explorer, "driver", None) is not None and kg_facts:
         excerpts = explorer.enrich_source_excerpts([], kg_facts[:10], [], max_excerpts=8)
-    elif local_index is not None and ex_uids:
+    if not excerpts and local_index is not None and ex_uids:
         excerpts = _build_local_excerpts(local_index, unit_ids=ex_uids, limit=8)
 
     summary_paras = [
@@ -1089,7 +1141,7 @@ def _run_relation_centric(
             [],
             max_excerpts=8,
         )
-    elif local_index is not None:
+    if not excerpts and local_index is not None:
         excerpts = _build_local_excerpts(local_index, unit_ids=list(dict.fromkeys(edge_uids[:10])), keywords=doc_kws, limit=8)
 
     draw_edges = [
@@ -1464,13 +1516,30 @@ def _run_numeric_corpus_filter(
     if not constraints:
         return None
     fam_map = load_agronomic_concepts().get("metric_trait_family_map") or {}
-    hint = str(constraints[0].get("metric_hint") or "")
-    trait_fams = [str(x) for x in (fam_map.get(hint) or [])] or None
-    trait_kws = [hint] if hint in {"ph", "brix"} else []
+    all_fams: list[str] = []
+    all_kws: list[str] = []
+    for c_item in constraints:
+        h = str(c_item.get("metric_hint") or "")
+        for fm in fam_map.get(h) or []:
+            if str(fm) not in all_fams:
+                all_fams.append(str(fm))
+        if h in {"ph", "brix"} and h not in all_kws:
+            all_kws.append(h)
 
     cand_facts: list[dict[str, Any]] = []
     if explorer is not None and getattr(explorer, "driver", None) is not None and hasattr(explorer, "get_trait_metric_examples"):
-        cand_facts = list(explorer.get_trait_metric_examples(trait_kws, trait_families=trait_fams, limit=250) or [])
+        if len(constraints) == 1:
+            cand_facts = list(
+                explorer.get_trait_metric_examples(all_kws, trait_families=all_fams or None, limit=250) or []
+            )
+        else:
+            for c_item in constraints:
+                h = str(c_item.get("metric_hint") or "")
+                c_fams = [str(x) for x in (fam_map.get(h) or [])] or None
+                c_kws = [h] if h in {"ph", "brix"} else []
+                cand_facts.extend(
+                    list(explorer.get_trait_metric_examples(c_kws, trait_families=c_fams, limit=250) or [])
+                )
     if not cand_facts and local_index is not None:
         cand_facts = [
             f
@@ -1478,22 +1547,52 @@ def _run_numeric_corpus_filter(
             if f.get("fact_type") == "QuanSatTinhTrang"
             and not f.get("source_quarantined")
             and (
-                not trait_fams
-                or str(f.get("trait_family") or "") in trait_fams
-                or (hint == "ph" and _word_bounded_hit("ph", norm_vi_key(str(f.get("trait_name") or ""))))
+                not all_fams
+                or str(f.get("trait_family") or "") in all_fams
+                or any(_word_bounded_hit(kw, norm_vi_key(str(f.get("trait_name") or ""))) for kw in all_kws)
             )
         ]
 
-    contained: list[dict[str, Any]] = []
-    overlap: list[dict[str, Any]] = []
+    # N-21: Group observations by subject_key and require AND across ALL constraints (e.g. yield AND duration)
+    by_subj: dict[str, list[dict[str, Any]]] = {}
     for f in cand_facts:
-        verdict = evaluate_fact_constraints_strict(f, constraints)
-        if verdict == "contained":
-            contained.append(f)
-        elif verdict == "overlap":
-            overlap.append(f)
+        sk = str(f.get("subject_key") or f.get("subject_name") or "").strip()
+        if not sk:
+            continue
+        by_subj.setdefault(sk, []).append(f)
 
-    hits = [*contained, *overlap]
+    contained_hits: list[dict[str, Any]] = []
+    overlap_hits: list[dict[str, Any]] = []
+    for s_facts in by_subj.values():
+        all_ok = True
+        any_overlap = False
+        matched_facts: list[dict[str, Any]] = []
+        for c_item in constraints:
+            best_v = ""
+            best_f: dict[str, Any] | None = None
+            for f in s_facts:
+                v = evaluate_fact_constraints_strict(f, [c_item])
+                if v == "contained":
+                    best_v = "contained"
+                    best_f = f
+                    break
+                if v == "overlap" and not best_v:
+                    best_v = "overlap"
+                    best_f = f
+            if not best_v or best_f is None:
+                all_ok = False
+                break
+            if best_v == "overlap":
+                any_overlap = True
+            if best_f not in matched_facts:
+                matched_facts.append(best_f)
+        if all_ok and matched_facts:
+            if any_overlap:
+                overlap_hits.extend(matched_facts)
+            else:
+                contained_hits.extend(matched_facts)
+
+    hits = [*contained_hits, *overlap_hits]
     if not hits:
         return None
 
@@ -1502,6 +1601,7 @@ def _run_numeric_corpus_filter(
     ents: list[dict[str, Any]] = []
     sample_bits: list[str] = []
     ex_uids: list[str] = []
+    grouped_vals: dict[str, tuple[str, str, list[str], list[str]]] = {}
     for f in hits:
         sn = str(f.get("subject_name") or "").strip()
         sk = str(f.get("subject_key") or "").strip()
@@ -1509,16 +1609,27 @@ def _run_numeric_corpus_filter(
         rv = str(f.get("raw_value") or "").strip()
         ur = str(f.get("unit_raw") or "").strip()
         val = f"{rv} {ur}".strip() if (ur and ur.lower() not in rv.lower()) else rv
-        if not sn or not val or sn.lower() in seen_subj:
+        if not sn or not val:
             continue
-        seen_subj.add(sn.lower())
-        key_specs.append({"subject": sn, "label": tn or "Thông số", "value": val})
-        sample_bits.append(f"{sn} ({val})")
-        if sk:
-            ents.append({"entity_key": sk, "label": str(f.get("subject_label") or "CayTrong"), "ten": sn, "cach_goi": []})
+        sl = sn.lower()
+        entry = grouped_vals.setdefault(sl, (sn, sk, [], []))
+        lbl_str = f"{tn}: {val}" if (tn and len(constraints) > 1) else val
+        if lbl_str not in entry[2]:
+            entry[2].append(lbl_str)
+        if tn and tn not in entry[3]:
+            entry[3].append(tn)
         for ev in f.get("evidence") or []:
             if isinstance(ev, dict) and ev.get("unit_id"):
                 ex_uids.append(str(ev["unit_id"]))
+    for sl, (sn, sk, vals, tns) in grouped_vals.items():
+        if sl in seen_subj:
+            continue
+        seen_subj.add(sl)
+        joined_v = "; ".join(vals[:3])
+        key_specs.append({"subject": sn, "label": (tns[0] if len(tns) == 1 else "Thông số"), "value": joined_v})
+        sample_bits.append(f"{sn} ({joined_v})")
+        if sk:
+            ents.append({"entity_key": sk, "label": "CayTrong", "ten": sn, "cach_goi": []})
         if len(key_specs) >= 25:
             break
 
@@ -1530,7 +1641,7 @@ def _run_numeric_corpus_filter(
     excerpts: list[dict[str, Any]] = []
     if explorer is not None and getattr(explorer, "driver", None) is not None and hits:
         excerpts = explorer.enrich_source_excerpts([], hits[:8], [], max_excerpts=6)
-    elif local_index is not None:
+    if not excerpts and local_index is not None:
         excerpts = _build_local_excerpts(local_index, unit_ids=ex_uids[:10], limit=6)
 
     return {
@@ -1623,7 +1734,7 @@ def _run_season_inverse(
             [],
             max_excerpts=6,
         )
-    elif local_index is not None:
+    if not excerpts and local_index is not None:
         excerpts = _build_local_excerpts(local_index, unit_ids=list(dict.fromkeys(uids[:8])), keywords=season_terms, limit=6)
 
     return {
@@ -1943,6 +2054,8 @@ def _run_open_concept_hybrid_rag(
 
         subj_sentences.sort(key=lambda x: (-x[0], len(x[2])))
         if not subj_sentences and not pos_plants and not neg_plants and not other_links:
+            if len(subjects) >= 2:
+                summary_paras.append(f"Kho tri thức WikiCrop hiện chưa có dữ liệu trực tiếp cho «{subj}».")
             continue
 
         any_grounded = True
@@ -2028,6 +2141,24 @@ def _run_open_concept_hybrid_rag(
         if not key_specs and picked_texts:
             key_specs.append({"subject": subj, "label": "Ngữ cảnh ghi nhận", "value": picked_texts[0][:240]})
 
+    # N-25: Ensure endpoints referenced in all_rels appear in all_ents so graph rendering never drops edges
+    for rel_i in all_rels:
+        for side_k, side_n, side_l in (
+            ("src_key", "src_name", "src_labels"),
+            ("dst_key", "dst_name", "dst_labels"),
+        ):
+            rk = str(rel_i.get(side_k) or "").strip()
+            rn = str(rel_i.get(side_n) or "").strip()
+            if rk and rn and rk not in seen_ek:
+                seen_ek.add(rk)
+                lbls_i = list(rel_i.get(side_l) or [])
+                all_ents.append({
+                    "entity_key": rk,
+                    "label": lbls_i[0] if lbls_i else "ThucThe",
+                    "ten": rn,
+                    "cach_goi": [],
+                })
+
     if not any_grounded:
         # Tier C hard gate: NEVER return None!
         return _tier_c_not_found_payload(subjects)
@@ -2069,6 +2200,28 @@ def execute_unanchored_agronomic_query(
         return _run_banned_bvtv_substance_info(plan, explorer=explorer, local_index=local_index)
     if kind == "banned_bvtv_catalog":
         return _run_banned_bvtv_catalog(explorer=explorer, local_index=local_index)
+    if kind == "banned_bvtv_foreign_jurisdiction":
+        msg = (
+            "Kho tri thức WikiCrop chỉ lưu trữ Danh mục thuốc bảo vệ thực vật cấm sử dụng tại Việt Nam "
+            "(Phụ lục II, Thông tư 75/2025/TT-BNNMT) và không có dữ liệu quy định pháp lý về thuốc BVTV "
+            "cấm tại quốc gia hoặc khu vực ngoài Việt Nam."
+        )
+        return {
+            "status": "not_found",
+            "refused": True,
+            "mode_used": "local",
+            "graph_mode": "empty",
+            "primary_entity_key": "",
+            "entities": [],
+            "relationships": [],
+            "facts": [],
+            "summary_paragraphs": [msg],
+            "key_specs": [],
+            "answer_points": [msg],
+            "answer": msg,
+            "source_excerpts": [],
+            "citations": [],
+        }
     if kind == "relation_centric":
         return _run_relation_centric(plan, explorer=explorer, local_index=local_index, as_definition=False)
     if kind == "environment_polarity_enumeration":

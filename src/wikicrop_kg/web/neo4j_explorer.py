@@ -20,6 +20,14 @@ from wikicrop_kg.web.scale_explainer import annotate_agronomic_scale
 
 _LUCENE_ESCAPE_RE = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
 
+try:
+    from neo4j.exceptions import DriverError as _Neo4jDriverError
+    from neo4j.exceptions import Neo4jError as _Neo4jError
+
+    _NEO4J_RUNTIME_ERRORS: tuple[type[BaseException], ...] = (OSError, RuntimeError, _Neo4jDriverError, _Neo4jError)
+except ImportError:
+    _NEO4J_RUNTIME_ERRORS = (OSError, RuntimeError)
+
 # Shared Cypher safety predicates (v7 fail-closed: zero query drift)
 _DOC_SAFE_FILTER = (
     "coalesce(doc.source_quarantined, false) = false "
@@ -31,21 +39,21 @@ _UNIT_SAFE_FILTER = (
     "AND coalesce(u.is_reference_section, false) = false "
     "AND coalesce(u.exclude_from_retrieval, false) = false "
     "AND NOT toLower(coalesce(u.heading_path, u.section_path, '')) CONTAINS 'tham khảo' "
-    "AND NOT coalesce(u.clean_text, '') CONTAINS 'Truy cập ngày'"
+    "AND NOT toLower(coalesce(u.clean_text, '')) CONTAINS 'truy cập ngày'"
 )
 _UNIT_SAFE_FILTER_PREV = (
     "coalesce(prev.source_quarantined, false) = false "
     "AND coalesce(prev.is_reference_section, false) = false "
     "AND coalesce(prev.exclude_from_retrieval, false) = false "
     "AND NOT toLower(coalesce(prev.heading_path, prev.section_path, '')) CONTAINS 'tham khảo' "
-    "AND NOT coalesce(prev.clean_text, '') CONTAINS 'Truy cập ngày'"
+    "AND NOT toLower(coalesce(prev.clean_text, '')) CONTAINS 'truy cập ngày'"
 )
 _UNIT_SAFE_FILTER_NXT = (
     "coalesce(nxt.source_quarantined, false) = false "
     "AND coalesce(nxt.is_reference_section, false) = false "
     "AND coalesce(nxt.exclude_from_retrieval, false) = false "
     "AND NOT toLower(coalesce(nxt.heading_path, nxt.section_path, '')) CONTAINS 'tham khảo' "
-    "AND NOT coalesce(nxt.clean_text, '') CONTAINS 'Truy cập ngày'"
+    "AND NOT toLower(coalesce(nxt.clean_text, '')) CONTAINS 'truy cập ngày'"
 )
 def _rel_safe_filter(alias: str = "r") -> str:
     """Return Cypher safety predicate for a relationship alias."""
@@ -186,7 +194,7 @@ class Neo4jExplorer:
                 "run_info": dict(run_row) if run_row else {},
                 "stats": dict(stats_row) if stats_row else {},
             }
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+        except _NEO4J_RUNTIME_ERRORS as exc:
             return {
                 "status": "degraded",
                 "neo4j_connected": False,
@@ -251,7 +259,7 @@ class Neo4jExplorer:
         # 1) Ưu tiên trích dẫn trực tiếp trong câu trả lời
         for cit in citations or []:
             uid = str(cit.get("source_id") or "").strip()
-            if not uid or uid.startswith(("comm:", "obs:", "step:", "pest:", "pg:")):
+            if not uid or uid.startswith(("comm:", "obs:", "step:", "pest:", "pg:", "bvtv_registry:")):
                 continue
             _ensure_entry(
                 uid,
@@ -678,11 +686,20 @@ class Neo4jExplorer:
             ).data()
 
         facts_all = [*obs_rows, *pest_rows, *step_rows]
-        facts_formatted = [
-            {**f, "formatted": format_fact_summary(f)}
-            for f in facts_all
-            if f.get("fact_id")
-        ]
+        facts_formatted: list[dict[str, Any]] = []
+        for f in facts_all:
+            if not f.get("fact_id"):
+                continue
+            f_copy = dict(f)
+            sm_raw = str(f_copy.get("scale_json") or "").strip()
+            if sm_raw and not isinstance(f_copy.get("scale_meta"), dict):
+                try:
+                    parsed_sm = json.loads(sm_raw)
+                    if isinstance(parsed_sm, dict):
+                        f_copy["scale_meta"] = parsed_sm
+                except (json.JSONDecodeError, ValueError):
+                    pass
+            facts_formatted.append({**f_copy, "formatted": format_fact_summary(f_copy)})
         excerpts = self.enrich_source_excerpts(
             citations=[],
             facts=facts_all,
@@ -842,6 +859,12 @@ class Neo4jExplorer:
                         if term_sp not in seen_cands:
                             seen_cands.add(term_sp)
                             cand_terms.append(term_sp)
+                    m_code_joined = re.fullmatch(r"([a-z]+)\s+(\d+[a-z0-9]*)", term_fold)
+                    if m_code_joined:
+                        term_jn = f"{m_code_joined.group(1)}{m_code_joined.group(2)}"
+                        if term_jn not in seen_cands:
+                            seen_cands.add(term_jn)
+                            cand_terms.append(term_jn)
         # F-05/F-06: Formulation-preserving product core candidates (e.g. "Prevathon 5SC" -> match "DuPontTM Prevathon® 5SC")
         _form_code_re = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:sc|wg|wp|wsg|sl|ec|ew|gr|sp|nd|df|cs|wdg|btn|br|fs)\b", re.IGNORECASE)
         prod_core_terms = [
@@ -1078,14 +1101,28 @@ class Neo4jExplorer:
                 if m_cls and (s_en - (s_st + m_cls.end())) >= 2:
                     core_st = s_st + m_cls.end()
                 core_len = core_en - core_st
+                cov_rank = 1 if (bool(item.get("has_dedicated_page")) or int(item.get("fact_count") or 0) > 0) else 0
+                rich_score = float(item.get("fact_count") or 0) * 10.0 + float(item.get("degree") or 0) * 0.1
                 enriched = {
                     **item,
                     "_match_span": (s_st, s_en),
                     "_core_span": (core_st, core_en),
                     "_core_len": core_len,
+                    "_cov_rank": cov_rank,
+                    "_rich_score": rich_score,
                 }
                 matched.append((core_len, best_len, lbl_prio, float(item.get("score") or 0.0), s_st, enriched))
-        matched.sort(key=lambda tup: (-tup[0], -tup[1], -tup[2], -tup[3], str(tup[5].get("entity_key") or "")))
+        matched.sort(
+            key=lambda tup: (
+                -tup[0],
+                -tup[1],
+                -tup[2],
+                -int(tup[5].get("_cov_rank") or 0),
+                -float(tup[5].get("_rich_score") or 0.0),
+                -tup[3],
+                str(tup[5].get("entity_key") or ""),
+            )
+        )
         # Longest-Span Non-Overlapping Decoding: drop any shorter candidate whose full OR classifier-stripped
         # core span overlaps (fully OR partially) an already-accepted longer span. Eliminates cross-phrase
         # boundary collisions (e.g. "gốc đồng" inside "nguồn gốc đồng bằng sông cửu long") with zero whitelists.
@@ -1105,7 +1142,7 @@ class Neo4jExplorer:
             ):
                 continue
             accepted_spans.append((st, en, is_stub_pn))
-            clean_item = {k: v for k, v in enriched.items() if k not in {"_match_span", "_core_span", "_core_len"}}
+            clean_item = {k: v for k, v in enriched.items() if k not in {"_match_span", "_core_span", "_core_len", "_cov_rank", "_rich_score"}}
             kept_items.append(clean_item)
             if len(kept_items) >= limit:
                 break
@@ -1443,6 +1480,8 @@ class Neo4jExplorer:
                            collect(DISTINCT mat.ten) AS matched_products,
                            coalesce(gd.dosage_text, '') AS dosage_text,
                            coalesce(gd.timing_text, '') AS timing_text,
+                           coalesce(gd.regulatory_status, 'standard') AS regulatory_status,
+                           coalesce(gd.banned_materials, []) AS banned_materials,
                            [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
                     LIMIT 25
                     """,
@@ -1498,6 +1537,8 @@ class Neo4jExplorer:
                 "target_pests": [str(x).strip() for x in (gr.get("target_pests") or []) if str(x or "").strip()],
                 "dosage_text": str(gr.get("dosage_text") or ""),
                 "timing_text": str(gr.get("timing_text") or ""),
+                "regulatory_status": str(gr.get("regulatory_status") or "standard"),
+                "banned_materials": list(gr.get("banned_materials") or []),
                 "evidence": evs,
             })
 
@@ -1837,8 +1878,8 @@ class Neo4jExplorer:
                          }} END) WHERE ev_i IS NOT NULL] AS evidence
                     RETURN f.fact_id AS fact_id,
                            coalesce(f.fact_type, [lbl IN labels(f) WHERE lbl <> 'DuKienNongHoc'][0], 'HuongDanDacTri') AS fact_type,
-                           coalesce(nullif(f.subject_name, ''), subj_n.ten, '') AS subject_name,
-                           coalesce(nullif(f.subject_key, ''), subj_n.variety_key, subj_n.crop_key, subj_n.key, '') AS subject_key,
+                           coalesce(CASE WHEN coalesce(f.subject_name, '') <> '' THEN f.subject_name ELSE null END, subj_n.ten, '') AS subject_name,
+                           coalesce(CASE WHEN coalesce(f.subject_key, '') <> '' THEN f.subject_key ELSE null END, subj_n.variety_key, subj_n.crop_key, subj_n.key, '') AS subject_key,
                            coalesce(f.summary, '') AS summary,
                            coalesce(f.dosage_text, '') AS dosage_text,
                            coalesce(f.timing_text, '') AS timing_text,
@@ -2747,6 +2788,7 @@ class Neo4jExplorer:
                         coalesce(s.variety_key, s.crop_key, s.concept_key, s.key, s.entity_key, '') IN $ekeys
                         OR coalesce(t.variety_key, t.crop_key, t.concept_key, t.key, t.entity_key, '') IN $ekeys
                     )
+                      AND {_rel_safe_filter("r")}
                     RETURN coalesce(s.variety_key, s.crop_key, s.concept_key, s.key, s.entity_key, '') AS src_key,
                            coalesce(s.ten, '') AS src_name,
                            labels(s) AS src_labels,
@@ -2754,6 +2796,7 @@ class Neo4jExplorer:
                            coalesce(t.variety_key, t.crop_key, t.concept_key, t.key, t.entity_key, '') AS dst_key,
                            coalesce(t.ten, '') AS dst_name,
                            labels(t) AS dst_labels
+                    ORDER BY src_key ASC, rel_type ASC, dst_key ASC
                     LIMIT $cap
                     """,
                     ekeys=ekeys[:6],
@@ -3361,7 +3404,7 @@ class Neo4jExplorer:
                 fallback_budget = min(6, cap - len(excerpts))
                 for nm in missing_names[: max(0, fallback_budget)]:
                     nm_low = nm.lower()
-                    if len(nm_low) < 3:
+                    if len(nm_low) < 2:
                         continue
                     f_rows: list[dict[str, Any]] = []
                     if p_crop_keys:
@@ -3462,8 +3505,8 @@ class Neo4jExplorer:
             with self.driver.session(database=self.database) as sess:
                 rows = sess.run(
                     f"""
-                    MATCH (s:ThucTheCayTrong)-[r:CO_QUAN_SAT|CO_HUONG_DAN_DAC_TRI|CO_BUOC_CANH_TAC]->(f:DuKienNongHoc)
-                    WHERE coalesce(s.variety_key, s.crop_key, s.key, s.entity_key) IN $keys
+                    MATCH (s:ThucTheCayTrong|KhaiNiemMien)-[r:CO_QUAN_SAT|CO_HUONG_DAN_DAC_TRI|CO_BUOC_CANH_TAC]->(f:DuKienNongHoc)
+                    WHERE coalesce(s.variety_key, s.crop_key, s.concept_key, s.key, s.entity_key) IN $keys
                       AND coalesce(f.generic_untargeted, false) = false
                       AND coalesce(f.source_quarantined, false) = false
                       AND coalesce(f.ocr_temp_suspect, false) = false
@@ -3479,15 +3522,16 @@ class Neo4jExplorer:
                          collect(DISTINCT m.ten) AS materials,
                          collect(DISTINCT am.ten) AS avoid_materials,
                          [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
-                    WITH coalesce(s.variety_key, s.crop_key, s.key, s.entity_key, '') AS subject_key,
+                    WITH coalesce(s.variety_key, s.crop_key, s.concept_key, s.key, s.entity_key, '') AS subject_key,
                          CASE
                            WHEN f:QuanSatTinhTrang THEN 0
                            WHEN f:BuocCanhTac THEN 1
                            WHEN f:HuongDanDacTri THEN 2
                            ELSE 3
                          END AS ft_prio,
+                         CASE WHEN coalesce(f.raw_value, '') =~ '.*\\d.*' THEN 0 ELSE 1 END AS num_prio,
                          s, f, t, target_pests, materials, avoid_materials, evidence
-                    ORDER BY subject_key ASC, ft_prio ASC, f.fact_id ASC
+                    ORDER BY subject_key ASC, ft_prio ASC, num_prio ASC, f.fact_id ASC
                     WITH subject_key, ft_prio,
                          collect({{
                            fact_id: f.fact_id,
@@ -3720,12 +3764,26 @@ class Neo4jExplorer:
                     WHERE coalesce(p.concept_key, p.key, p.entity_key) = requested_key
                     OPTIONAL MATCH (p)-[r:CO_TRIEU_CHUNG]->(s:TrieuChung)
                     WHERE {_rel_safe_filter("r")}
+                    OPTIONAL MATCH (doc_r:TaiLieuNguon)-[:CO_DOAN_VAN]->(u_r:DoanVanBan {{unit_id: r.unit_id}})
+                    WHERE r.unit_id IS NOT NULL
+                      AND coalesce(doc_r.source_quarantined, false) = false
+                      AND coalesce(doc_r.page_type, '') <> 'main_page'
+                      AND coalesce(doc_r.exclude_from_retrieval, false) = false
+                      AND coalesce(u_r.source_quarantined, false) = false
+                      AND coalesce(u_r.is_reference_section, false) = false
+                      AND coalesce(u_r.exclude_from_retrieval, false) = false
+                      AND NOT toLower(coalesce(u_r.heading_path, u_r.section_path, '')) CONTAINS 'tham khảo'
+                      AND NOT toLower(coalesce(u_r.clean_text, '')) CONTAINS 'truy cập ngày'
                     OPTIONAL MATCH (s)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
                     WHERE {_DOC_SAFE_FILTER}
                       AND {_UNIT_SAFE_FILTER}
                       AND {_rel_safe_filter("ev")}
                     WITH requested_key, p, s,
-                         collect(DISTINCT CASE WHEN u IS NOT NULL THEN {{unit_id: u.unit_id, page_title: coalesce(doc.title, ''), quote: coalesce(ev.quote, '')}} ELSE null END) AS evidence
+                         collect(DISTINCT CASE
+                           WHEN u_r IS NOT NULL THEN {{unit_id: u_r.unit_id, page_title: coalesce(doc_r.title, ''), quote: coalesce(r.quote, '')}}
+                           WHEN u IS NOT NULL THEN {{unit_id: u.unit_id, page_title: coalesce(doc.title, ''), quote: coalesce(ev.quote, '')}}
+                           ELSE null
+                         END) AS evidence
                     WITH requested_key, p, s, evidence
                     ORDER BY coalesce(s.ten, '')
                     WITH requested_key, p, collect(CASE WHEN s IS NULL THEN null ELSE {{
@@ -4186,9 +4244,10 @@ class Neo4jExplorer:
         trait_keywords: list[str],
         *,
         trait_families: list[str] | None = None,
+        require_numeric: bool = False,
         limit: int = 40,
     ) -> list[dict[str, Any]]:
-        """Lấy các ví dụ `QuanSatTinhTrang` khớp từ khóa tên chỉ tiêu hoặc nhóm `trait_family`."""
+        """Lấy các ví dụ `QuanSatTinhTrang` khớp từ khóa tên chỉ tiêu và/hoặc nhóm `trait_family`."""
         if self.driver is None:
             return []
         kws = [str(k).strip().lower() for k in (trait_keywords or []) if str(k or "").strip()]
@@ -4204,9 +4263,11 @@ class Neo4jExplorer:
                     WHERE coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
                       AND (
-                        (size($kws) > 0 AND any(k IN $kws WHERE toLower(coalesce(t.ten, '')) CONTAINS k))
-                        OR (size($fams) > 0 AND coalesce(q.trait_family, '') IN $fams)
+                        (size($kws) > 0 AND size($fams) > 0 AND any(k IN $kws WHERE toLower(coalesce(t.ten, '')) CONTAINS k) AND coalesce(q.trait_family, '') IN $fams)
+                        OR (size($kws) > 0 AND size($fams) = 0 AND any(k IN $kws WHERE toLower(coalesce(t.ten, '')) CONTAINS k))
+                        OR (size($kws) = 0 AND size($fams) > 0 AND coalesce(q.trait_family, '') IN $fams)
                       )
+                      AND (NOT $req_num OR q.gia_tri_min IS NOT NULL OR q.gia_tri_max IS NOT NULL OR coalesce(q.raw_value, '') =~ '.*\\d.*')
                     OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
                     WHERE {_DOC_SAFE_FILTER}
                       AND {_UNIT_SAFE_FILTER}
@@ -4229,6 +4290,7 @@ class Neo4jExplorer:
                     """,
                     kws=kws[:8],
                     fams=fams[:8],
+                    req_num=bool(require_numeric),
                     cap=cap,
                 ).data()
         except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
@@ -4320,7 +4382,7 @@ class Neo4jExplorer:
                     OPTIONAL MATCH (subj_n:ThucTheCayTrong)-[:CO_QUAN_SAT|CO_BUOC_CANH_TAC|CO_HUONG_DAN_DAC_TRI]->(f)
                     RETURN f.fact_id AS fact_id,
                            coalesce(f.fact_type, [lbl IN labels(f) WHERE lbl <> 'DuKienNongHoc'][0], 'HuongDanDacTri') AS fact_type,
-                           coalesce(nullif(f.subject_name, ''), subj_n.ten, '') AS subject_name,
+                           coalesce(CASE WHEN coalesce(f.subject_name, '') <> '' THEN f.subject_name ELSE null END, subj_n.ten, '') AS subject_name,
                            coalesce(f.summary, '') AS summary,
                            coalesce(f.regulatory_status, 'banned_or_withdrawn_vn') AS regulatory_status,
                            coalesce(f.banned_materials, []) AS banned_materials,
@@ -4491,10 +4553,12 @@ class Neo4jExplorer:
         self,
         stress_terms: list[str],
         *,
+        crop_keys: list[str] | None = None,
         limit: int = 15,
     ) -> list[dict[str, Any]]:
-        """Q52: Find varieties whose observations collectively cover every stress term."""
+        """Q52: Find varieties whose positive observations collectively cover every stress term."""
         terms = list(dict.fromkeys(str(t).strip().lower() for t in (stress_terms or []) if str(t or "").strip()))
+        ckeys = [str(k).strip() for k in (crop_keys or []) if str(k or "").strip()]
         if self.driver is None or len(terms) < 2:
             return []
         try:
@@ -4504,11 +4568,19 @@ class Neo4jExplorer:
                     MATCH (v:GiongCay)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
                     WHERE coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
-                    WITH v, collect(DISTINCT {{q: q, trait_name: coalesce(t.ten, '')}}) AS observations, $terms AS terms
-                    WHERE all(st IN terms WHERE any(obs IN observations
+                      AND (
+                        size($ckeys) = 0
+                        OR EXISTS {{
+                          MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v)
+                          WHERE coalesce(c.crop_key, c.key, '') IN $ckeys
+                        }}
+                      )
+                      AND any(st IN $terms WHERE toLower(coalesce(t.ten, '') + ' ' + coalesce(q.raw_value, '')) CONTAINS st)
+                      AND NOT (toLower(coalesce(t.ten, '') + ' ' + coalesce(q.raw_value, '')) =~ '.*(nhạy cảm|mẫn cảm|không chịu|kém|yếu|nhiễm nặng).*')
+                    WITH v, collect(DISTINCT {{q: q, trait_name: coalesce(t.ten, '')}}) AS stress_obs
+                    WHERE all(st IN $terms WHERE any(obs IN stress_obs
                       WHERE toLower(obs.trait_name + ' ' + coalesce(obs.q.raw_value, '')) CONTAINS st))
-                    WITH v, observations
-                    UNWIND observations AS obs
+                    UNWIND stress_obs AS obs
                     WITH v, obs.q AS q, obs.trait_name AS trait_name
                     OPTIONAL MATCH (v)-[:CO_QUAN_SAT]->(qy:QuanSatTinhTrang)
                     WHERE coalesce(qy.source_quarantined, false) = false
@@ -4527,9 +4599,11 @@ class Neo4jExplorer:
                            tolerance_vals,
                            yield_vals,
                            [ev_i IN all_evidence WHERE ev_i IS NOT NULL] AS evidence
+                    ORDER BY size(tolerance_vals) DESC, size(yield_vals) DESC, variety_name ASC
                     LIMIT $cap
                     """,
                     terms=terms,
+                    ckeys=ckeys[:6],
                     cap=max(1, int(limit)),
                 ).data()
         except (OSError, RuntimeError, AttributeError, TypeError, ValueError):

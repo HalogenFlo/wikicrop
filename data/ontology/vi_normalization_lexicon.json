@@ -1879,6 +1879,16 @@
     "ns_expansion": "năng suất",
     "vs_unaccented_expansion": "và"
   },
+  "cross_encoder_negation_accented": [
+    "không",
+    "chưa",
+    "tránh",
+    "cấm",
+    "nhiễm",
+    "kháng",
+    "nhạy",
+    "chịu"
+  ],
   "compound_homonym_patterns": [
     "điều\\s+(?:kiện|trị|chỉnh|hòa|hoà|tiết|tra|khiển|chế|dưỡng|hành|lệ|khoản|phối|động|độ|này|đó)",
     "đào\\s+(?:hố|rãnh|mương|đất|tạo|bới|xới)",
@@ -1915,7 +1925,8 @@
     "phân\\s+(?:loại|tích|biệt|bố|nhánh|hóa|chia|tách|đoạn|cấp|vùng|họ|chi|loài|bộ)",
     "thành\\s+phần",
     "mối\\s+(?:liên\\s+hệ|quan\\s+hệ|tương\\s+quan|liên\\s+kết)",
-    "(?:trên\\s+|nền\\s+|chân\\s+)đất\\s+(?:trồng\\s+)?lúa|đất\\s+lúa",
+    "(?:trên\\s+(?:(?:nền|chân)\\s+)?|(?:nền|chân)\\s+)đất\\s+(?:trồng\\s+)?lúa",
+    "hạn\\s+chế|giới\\s+hạn|thời\\s+hạn|hạn\\s+sử\\s+dụng",
     "(?:xen|luân|độc|đa|thâm|quảng|chuyên)\\s+canh|canh\\s+tác",
     "(?:quản\\s+lý|dịch\\s+hại|cây\\s+trồng|biện\\s+pháp)\\s+tổng\\s+hợp",
     "thường\\s+(?:xuyên|gặp|thấy|dùng)|(?:thông|bình)\\s+thường",

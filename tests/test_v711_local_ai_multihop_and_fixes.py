@@ -3077,3 +3077,501 @@ def test_cdp_audit_group1_to_group4_regressions() -> None:
     assert "phấn trắng" not in q24_focus
     assert any("bọ phấn" in p for p in q24_focus)
     assert _check_out_of_scope_query("Thuốc Paraquat20SL có được dùng không?") is None
+
+
+def test_daithom8_no_bare_qualitative_and_polish_ignores_non_subject_types() -> None:
+    from wikicrop_kg.web.answer_formatter import _build_multi_subject_summary_paragraphs
+    from wikicrop_kg.web.v711_ai_orchestrator import V711AIOrchestrator
+    from wikicrop_kg.web.v711_pipeline_fixes import backfill_single_cultivar_missing_specs
+
+    # 1. Backfill must NOT append bare qualitative "năng suất cao" when numeric "7-9 tấn/ha" already exists
+    bf_dt8 = backfill_single_cultivar_missing_specs(
+        "Giống lúa Đài Thơm 8 có năng suất bao nhiêu tấn/ha?",
+        ["giongcay:lua_dai_thom_8"],
+        [
+            {"entity_key": "giongcay:lua_dai_thom_8", "subject_name": "Lúa Đài Thơm 8", "predicate": "Năng suất", "value": "7-9 tấn/ha"},
+            {"entity_key": "giongcay:lua_dai_thom_8", "subject_name": "Lúa Đài Thơm 8", "predicate": "Năng suất", "value": "cao"},
+        ],
+        ["Lúa Đài Thơm 8: năng suất 7-9 tấn/ha."],
+        [{"subject": "Lúa Đài Thơm 8", "label": "Năng suất", "value": "7-9 tấn/ha"}],
+    )
+    assert bf_dt8 == []
+
+    # 2. Multi-subject summary builder must NOT append bare qualitative "năng suất cao" from QuanSatTinhTrang
+    paras = _build_multi_subject_summary_paragraphs(
+        "Giống lúa Đài Thơm 8 có năng suất bao nhiêu tấn/ha?",
+        [{"entity_key": "giongcay:lua_dai_thom_8", "ten": "Lúa Đài Thơm 8", "compact": "luadaithom8", "aliases": ["Đài Thơm 8"]}],
+        key_specs=[{"subject": "Lúa Đài Thơm 8", "label": "Năng suất", "value": "7-9 tấn/ha"}],
+        facts=[
+            {"fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:lua_dai_thom_8", "subject_name": "Lúa Đài Thơm 8", "trait_name": "Năng suất", "raw_value": "7-9", "unit_raw": "tấn/ha"},
+            {"fact_type": "QuanSatTinhTrang", "subject_key": "giongcay:lua_dai_thom_8", "subject_name": "Lúa Đài Thơm 8", "trait_name": "Năng suất", "raw_value": "cao", "unit_raw": ""},
+        ],
+        relationships=[],
+        text_units=[],
+        prose_candidates=[],
+        scope={"crop_surfaces": {"lúa"}, "variety_surfaces": {"đài thơm 8"}},
+        foreign_surfaces=set(),
+        entities=[{"entity_key": "giongcay:lua_dai_thom_8", "ten": "Lúa Đài Thơm 8", "label": "GiongCay"}],
+    )
+    assert len(paras) == 1
+    assert "7-9" in paras[0]
+    assert "cao" not in paras[0].lower()
+
+    # 3. polish_final_summary must NOT reject 1 crop + 1 pest / taxon as not_single_entity
+    class _EchoPolishBackend:
+        n_ctx = 4096
+
+        def is_available(self) -> bool:
+            return True
+
+        def status(self) -> dict[str, Any]:
+            return {"is_v711_model": True, "available": True}
+
+        def generate(self, sys_p: str, usr_p: str, **kwargs: Any) -> tuple[str, str, float]:
+            payload = json.loads(usr_p)
+            bid = payload["block_id"]
+            fact = payload["locked_facts"][0]
+            return json.dumps({"block_id": bid, "prose": f"Theo ghi nhận, {fact}"}, ensure_ascii=False), "ok", 1.0
+
+    orch = V711AIOrchestrator(backend=_EchoPolishBackend())
+    _out1, tel1 = orch.polish_final_summary(
+        "Lúa ST25 kháng bệnh đạo ôn?",
+        ["Lúa ST25 kháng bệnh đạo ôn và chịu mặn tốt đạt 6,5 tấn/ha ở độ mặn 4‰."],
+        use_ai=True,
+        required_entities=["Lúa ST25", "Bệnh đạo ôn"],
+        entities=[
+            {"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25"},
+            {"entity_key": "saubenh:dao_on", "label": "SauBenh", "ten": "Bệnh đạo ôn"},
+        ],
+    )
+    assert tel1["slm_accepted"] is True
+    assert all("not_single_entity" not in r for r in tel1["slm_reject_reasons"])
+
+    _out2, tel2 = orch.polish_final_summary(
+        "Cây lúa thuộc họ nào?",
+        ["Lúa thuộc họ Poaceae, chi Oryza, có từ 2 vụ/năm và năng suất 6 tấn/ha."],
+        use_ai=True,
+        required_entities=["Lúa", "Poaceae", "Oryza"],
+        entities=[
+            {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"},
+            {"entity_key": "phanloaisinhhoc:poaceae", "label": "PhanLoaiSinhHoc", "ten": "Poaceae"},
+            {"entity_key": "phanloaisinhhoc:oryza", "label": "PhanLoaiSinhHoc", "ten": "Oryza"},
+        ],
+    )
+    assert tel2["slm_accepted"] is True
+    assert all("not_single_entity" not in r for r in tel2["slm_reject_reasons"])
+
+
+def test_audit_q13_q14_thin_subgroup_does_not_hijack_crop_anchor() -> None:
+    from wikicrop_kg.web.app import _resolve_query_focus_entities
+
+    ents = [
+        {
+            "entity_key": "phannhomgiong:lua_thom",
+            "label": "PhanNhomGiong",
+            "ten": "Lúa thơm",
+            "coverage_status": "mention_only",
+            "fact_count": 0,
+            "has_dedicated_page": False,
+        },
+        {
+            "entity_key": "caytrong:lua",
+            "label": "CayTrong",
+            "ten": "Lúa",
+            "coverage_status": "full",
+            "fact_count": 50,
+            "has_dedicated_page": True,
+        },
+    ]
+    focus = _resolve_query_focus_entities("Liệt kê các giống lúa thơm phổ biến", ents)
+    assert any(str(e.get("entity_key")) == "caytrong:lua" for e in focus["exact_crops"])
+    assert not any(str(e.get("entity_key")) == "phannhomgiong:lua_thom" for e in focus["exact_vars"])
+
+
+def test_audit_q16_fragment_and_citation_splitting() -> None:
+    from wikicrop_kg.graph.synthesizer import _split_complete_sentences
+    from wikicrop_kg.local_ai.rewriter import _REWRITE_SENT_SPLIT_RE
+    from wikicrop_kg.web.answer_formatter import _is_broken_fragment
+
+    assert _is_broken_fragment("(2010) cho rằng lúa trồng được thuần hóa ở Trung Quốc.") is True
+    sample = "Theo D. S. Molina et al. (2010) cho rằng lúa trồng có nguồn gốc cổ xưa. Lúa thích nghi tốt."
+    parts = _split_complete_sentences(sample)
+    assert not any(p.startswith("(2010)") for p in parts)
+    rw_parts = [p.strip() for p in _REWRITE_SENT_SPLIT_RE.split(sample) if p.strip()]
+    assert not any(p.startswith("(2010)") for p in rw_parts)
+
+
+def test_audit_q10_detached_caveat_does_not_lock_polish() -> None:
+    from wikicrop_kg.web.v711_ai_orchestrator import V711AIOrchestrator
+    from wikicrop_kg.web.v711_pipeline_fixes import is_protected_caveat_paragraph
+
+    assert is_protected_caveat_paragraph("Lưu ý: chưa có điểm cấp IRRI cho đạo ôn trên ST25.") is True
+
+    class _EchoBackend:
+        n_ctx = 4096
+
+        def is_available(self) -> bool:
+            return True
+
+        def status(self) -> dict[str, Any]:
+            return {"is_v711_model": True, "available": True}
+
+        def generate(self, sys_p: str, usr_p: str, **kwargs: Any) -> tuple[str, str, float]:
+            payload = json.loads(usr_p)
+            bid = payload["block_id"]
+            fact = payload["locked_facts"][0]
+            return json.dumps({"block_id": bid, "prose": f"Ghi nhận: {fact}"}, ensure_ascii=False), "ok", 1.0
+
+    orch = V711AIOrchestrator(backend=_EchoBackend())
+    out_p, tel = orch.polish_final_summary(
+        "Giống lúa ST25 có kháng bệnh đạo ôn không?",
+        [
+            "Theo dữ liệu WikiCrop về khả năng kháng/chống chịu của Lúa ST25: kháng rầy nâu khá. Lưu ý dữ liệu: hiện chưa có điểm cấp IRRI riêng biệt cho đạo ôn trên Lúa ST25."
+        ],
+        use_ai=True,
+        entities=[{"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25"}],
+    )
+    assert len(out_p) == 2
+    assert out_p[1].startswith("Lưu ý dữ liệu:")
+    assert tel["slm_blocks_polished"] >= 1
+
+
+def test_audit_q03_q46_duration_hints_and_fidelity_verifier() -> None:
+    from wikicrop_kg.local_ai.fidelity_verifier import verify_rewrite_fidelity
+    from wikicrop_kg.web.answer_formatter import _ASKED_TRAIT_GROUPS, _clean_spec_value
+
+    dur_group = next(g for g in _ASKED_TRAIT_GROUPS if g[0] == "thời gian sinh trưởng")
+    assert "thu hoạch" not in dur_group[2]
+    assert _clean_spec_value("105 – từ 115 ngày") == "105 – 115 ngày"
+    assert _clean_spec_value("7 tấn trên hecta tấn/ha") == "7 tấn/ha"
+
+    # Attached unit 360m2, đến/tới range, "khả năng" -> "có khả năng", single-entity clause reorder
+    src = "Lúa ST25 có năng suất 7-9 tấn/ha; thời gian sinh trưởng 105-115 ngày; mật độ gieo 1-1,2 kg/sào (360m2); khả năng chịu mặn tốt."
+    cand = "Lúa ST25 có thời gian sinh trưởng 105 đến 115 ngày; năng suất 7 tới 9 tấn/ha; mật độ gieo 1-1,2 kg/sào (360m2); có khả năng chịu mặn tốt."
+    res = verify_rewrite_fidelity(src, cand, required_entities=["Lúa ST25"])
+    assert res.ok is True, f"Unexpected fidelity failure: {res.reasons}"
+
+
+def test_audit_f19_vietnamese_overlap_and_stage3_set_safe() -> None:
+    from pathlib import Path
+
+    from wikicrop_kg.local_ai.chunk_processor import _is_caveat_text, _overlap_score
+
+    assert _overlap_score("Giống lúa ST25 đạt năng suất cao", "năng suất lúa ST25") > 0.5
+    assert _is_caveat_text("Lưu ý: cần kiểm tra nhãn sản phẩm.") is True
+    app_src = Path("src/wikicrop_kg/web/app.py").read_text(encoding="utf-8")
+    assert "primary_focus_keys[0]" not in app_src
+    assert "next(iter(primary_focus_keys))" in app_src
+
+
+def test_audit_bm25_ppr_and_cross_encoder_fixes() -> None:
+    from wikicrop_kg.retrieval.bm25 import VietnameseBM25Plus
+    from wikicrop_kg.retrieval.cross_encoder import _extract_codes_set
+    from wikicrop_kg.retrieval.ppr import PersonalizedPageRankIndex
+
+    bm = VietnameseBM25Plus(["Lúa ST25 đạt năng suất 7,5 tấn/ha", "Thuốc trừ sâu A 50EC"])
+    hits = bm.search("zzzzunknown", top_k=5)
+    assert hits == []
+    hits2 = bm.search("ST25 7,5", top_k=5)
+    assert hits2 and hits2[0]["id"] == "0"
+
+    ppr = PersonalizedPageRankIndex([("a", "b", 1.0)])
+    scores = ppr.score({"a": 1.0}, max_iter=10)
+    assert abs(sum(scores.values()) - 1.0) < 0.05
+    ppr_zero = PersonalizedPageRankIndex([{"src_key": "a", "dst_key": "b", "weight": 0.0}])
+    scores_zero = ppr_zero.score({"a": 1.0}, max_iter=5)
+    assert abs(sum(scores_zero.values()) - 1.0) < 0.05
+
+    codes = _extract_codes_set("Giống ST25 không nằm trong nhóm ST250")
+    assert "st25" in codes and "st250" in codes
+
+
+def test_audit_concept_qa_foreign_bvtv_and_multi_constraint_and() -> None:
+    from wikicrop_kg.web.concept_qa import (
+        _extract_concept_subjects,
+        _run_numeric_corpus_filter,
+        classify_unanchored_agronomic_query,
+    )
+
+    assert _extract_concept_subjects("Đất phèn là gì và cách cải tạo?") == ["đất phèn"]
+    plan_africa = classify_unanchored_agronomic_query("Danh sách thuốc BVTV bị cấm ở châu Phi?")
+    assert plan_africa is None or plan_africa.get("kind") != "banned_bvtv_catalog"
+
+    class _FakeIdx:
+        def __init__(self) -> None:
+            self.facts = [
+                {"fact_type": "QuanSatTinhTrang", "subject_key": "v1", "subject_name": "Lúa A", "trait_name": "Năng suất", "trait_family": "nang_suat", "raw_value": "8", "unit_raw": "tấn/ha", "canonical_value_min": 8.0, "canonical_value_max": 8.0, "canonical_unit": "tấn/ha"},
+                {"fact_type": "QuanSatTinhTrang", "subject_key": "v1", "subject_name": "Lúa A", "trait_name": "TGST", "trait_family": "thoi_gian_sinh_truong", "raw_value": "100", "unit_raw": "ngày", "canonical_value_min": 100.0, "canonical_value_max": 100.0, "canonical_unit": "ngày"},
+                {"fact_type": "QuanSatTinhTrang", "subject_key": "v2", "subject_name": "Lúa B", "trait_name": "Năng suất", "trait_family": "nang_suat", "raw_value": "8", "unit_raw": "tấn/ha", "canonical_value_min": 8.0, "canonical_value_max": 8.0, "canonical_unit": "tấn/ha"},
+            ]
+            self.text_units: list[dict[str, Any]] = []
+
+    res = _run_numeric_corpus_filter(
+        {
+            "constraints": [
+                {"metric_hint": "yield", "op": ">=", "min_val": 7.0, "max_val": float("inf"), "unit": "tấn/ha"},
+                {"metric_hint": "duration", "op": "<=", "min_val": 0.0, "max_val": 110.0, "unit": "ngày"},
+            ]
+        },
+        "giống lúa năng suất từ 7 tấn/ha trở lên và TGST dưới 110 ngày",
+        local_index=_FakeIdx(),
+    )
+    assert res is not None
+    subjs = [sp["subject"] for sp in res["key_specs"]]
+    assert "Lúa A" in subjs and "Lúa B" not in subjs
+
+
+def test_audit_multihop_skip_self_loop_and_quarantine() -> None:
+    from wikicrop_kg.graph.multihop_engine import MultiHopPathEngine
+
+    class _EmptyGraph:
+        entities: tuple[dict[str, Any], ...] = ()
+        relationships: tuple[dict[str, Any], ...] = ()
+
+    eng = MultiHopPathEngine(_EmptyGraph())
+    eng.nodes = {
+        "a": {"entity_key": "a", "label": "A", "labels": ["CayTrong"]},
+        "b": {"entity_key": "b", "label": "B", "labels": ["SauBenh"]},
+    }
+    eng._add_edge({"src_key": "a", "dst_key": "a", "rel_type": "BI_HAI_BOI"})
+    eng._add_edge({"src_key": "a", "dst_key": "b", "rel_type": "BI_HAI_BOI", "source_quarantined": True})
+    assert not eng.adj.get("a")
+
+
+def test_audit_graphrag_query_premise_order_and_scope_guard() -> None:
+    from pathlib import Path
+
+    gq_src = Path("src/wikicrop_kg/graph/graphrag_query.py").read_text(encoding="utf-8")
+    assert gq_src.index("self._has_agronomic_false_premise(query, retrieved, verifier=self.premise_verifier)") < gq_src.index('ga = retrieved.get("global_analytics")')
+    assert "lbl in {\"GiongCay\", \"CayTrong\", \"PhanNhomGiong\"}" in gq_src
+
+
+def test_audit_semantic_router_cache_sig_and_v711_orchestrator_guards() -> None:
+    from wikicrop_kg.graph.semantic_router import score_named_prototype_groups
+    from wikicrop_kg.web.v711_ai_orchestrator import _COMPARATIVE_CUE_RE, _SUBJECT_ENTITY_TYPES_FOR_POLISH
+
+    assert "sanphamvattu" not in _SUBJECT_ENTITY_TYPES_FOR_POLISH
+    assert _COMPARATIVE_CUE_RE.search("Liều lượng đối với lúa ST25") is None
+    assert _COMPARATIVE_CUE_RE.search("So sánh ST24 với ST25") is not None
+
+    sc1, _ = score_named_prototype_groups("giống lúa thơm", {"g": ("lúa thơm chất lượng",)}, cache_namespace="t_sig")
+    sc2, _ = score_named_prototype_groups("giống lúa thơm", {"g": ("bệnh đạo ôn lá",)}, cache_namespace="t_sig")
+    assert sc1 != sc2
+
+
+def test_live_audit_unaccented_ood_plant_trait_and_verb_truncation() -> None:
+    from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+
+    catalog = {
+        "known_crop_surfaces": {"lúa", "lua", "xoài", "xoai", "mận", "man"},
+        "known_variety_surfaces": {"lúa st25", "mận tam hoa"},
+        "known_taxon_surfaces": set(),
+    }
+    ret = {"_kg_catalog": catalog, "entities": [{"label": "CayTrong", "ten": "Lúa"}]}
+
+    assert WikiCropGraphRAG._has_unaccented_ood_plant("Các giống lúa kháng bệnh đạo ôn?", ret) is False
+    assert WikiCropGraphRAG._has_unaccented_ood_plant("Liệt kê các giống lúa thơm phổ biến", ret) is False
+    assert WikiCropGraphRAG._has_unaccented_ood_plant("Các giống lúa chịu phèn và mặn tốt?", ret) is False
+
+    # Real OOD plants must STILL be rejected
+    assert WikiCropGraphRAG._has_unaccented_ood_plant("Cây chanh dây tím trồng như thế nào?", ret) is True
+    assert WikiCropGraphRAG._has_unaccented_ood_plant("Cây dưa lưới cần bón phân gì?", ret) is True
+    assert WikiCropGraphRAG._has_unaccented_ood_plant("Cây mận tam hoa Bắc Hà có năng suất bao nhiêu?", ret) is True
+
+
+def test_live_audit_q_africa_foreign_bvtv_refusal() -> None:
+    from wikicrop_kg.web.concept_qa import (
+        classify_unanchored_agronomic_query,
+        execute_unanchored_agronomic_query,
+    )
+
+    q = "Danh sách thuốc BVTV bị cấm ở châu Phi?"
+    plan = classify_unanchored_agronomic_query(
+        q,
+        mentioned_entities=[{"entity_key": "diadanh:chau_phi", "label": "DiaDanh", "ten": "châu Phi"}],
+    )
+    assert plan is not None
+    assert plan["kind"] == "banned_bvtv_foreign_jurisdiction"
+    res = execute_unanchored_agronomic_query(plan, q)
+    assert res is not None
+    assert res["refused"] is True
+    assert res["status"] == "not_found"
+    assert "Việt Nam" in res["answer"]
+    assert "75/2025/TT-BNNMT" in res["answer"]
+
+
+def test_live_audit_q03_backfill_cleans_dash_tu_and_dedups() -> None:
+    from wikicrop_kg.web.v711_pipeline_fixes import backfill_single_cultivar_missing_specs
+
+    bf = backfill_single_cultivar_missing_specs(
+        "Năng suất và thời gian sinh trưởng của lúa ST25?",
+        ["giongcay:lua_st25"],
+        [
+            {
+                "entity_key": "giongcay:lua_st25",
+                "subject_name": "Lúa ST25",
+                "predicate": "Thời gian sinh trưởng",
+                "value": "105 – từ 115 ngày",
+            }
+        ],
+        ["Lúa ST25: thời gian sinh trưởng 105 – 115 ngày (Vụ Xuân)."],
+        [{"subject": "Lúa ST25", "label": "Thời gian sinh trưởng", "value": "105 – 115 ngày"}],
+    )
+    assert bf == []
+
+    bf_new = backfill_single_cultivar_missing_specs(
+        "Thời gian sinh trưởng của lúa ST25?",
+        ["giongcay:lua_st25"],
+        [
+            {
+                "entity_key": "giongcay:lua_st25",
+                "subject_name": "Lúa ST25",
+                "predicate": "Thời gian sinh trưởng",
+                "value": "105 – từ 115 ngày",
+            }
+        ],
+        ["Lúa ST25 là giống lúa thơm."],
+        [],
+    )
+    assert bf_new == ["Thời gian sinh trưởng: 105 – 115 ngày"]
+
+
+def test_live_audit_q13_dual_stress_local_filters_crop_and_negative() -> None:
+    from wikicrop_kg.web.app import _get_dual_stress_varieties_local
+
+    class _FakeDualIdx:
+        def __init__(self) -> None:
+            self._entity_by_key = {
+                "giongcay:lua_st25": {"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25"},
+                "giongcay:lua_bad": {"entity_key": "giongcay:lua_bad", "label": "GiongCay", "ten": "Lúa Yếu"},
+                "phannhomgiong:dua_lun": {"entity_key": "phannhomgiong:dua_lun", "label": "PhanNhomGiong", "ten": "Dừa lùn"},
+            }
+            self._parent_crops_by_variety = {
+                "giongcay:lua_st25": ["caytrong:lua"],
+                "giongcay:lua_bad": ["caytrong:lua"],
+                "phannhomgiong:dua_lun": ["caytrong:dua"],
+            }
+            self.facts = [
+                {"subject_key": "giongcay:lua_st25", "subject_name": "Lúa ST25", "trait_family": "chong_chiu_moi_truong", "trait_name": "Khả năng chịu phèn", "raw_value": "rất tốt"},
+                {"subject_key": "giongcay:lua_st25", "subject_name": "Lúa ST25", "trait_family": "chong_chiu_moi_truong", "trait_name": "Khả năng chịu mặn", "raw_value": "tốt"},
+                {"subject_key": "giongcay:lua_st25", "subject_name": "Lúa ST25", "trait_family": "nang_suat", "trait_name": "Năng suất", "raw_value": "6,5-7,0", "unit_raw": "tấn/ha"},
+                {"subject_key": "giongcay:lua_bad", "subject_name": "Lúa Yếu", "trait_family": "chong_chiu_moi_truong", "trait_name": "Khả năng chịu phèn", "raw_value": "kém"},
+                {"subject_key": "giongcay:lua_bad", "subject_name": "Lúa Yếu", "trait_family": "chong_chiu_moi_truong", "trait_name": "Khả năng chịu mặn", "raw_value": "tốt"},
+                {"subject_key": "phannhomgiong:dua_lun", "subject_name": "Dừa lùn", "trait_family": "chong_chiu_moi_truong", "trait_name": "Khả năng chịu phèn", "raw_value": "tốt"},
+                {"subject_key": "phannhomgiong:dua_lun", "subject_name": "Dừa lùn", "trait_family": "chong_chiu_moi_truong", "trait_name": "Khả năng chịu mặn", "raw_value": "tốt"},
+            ]
+
+    rows = _get_dual_stress_varieties_local(_FakeDualIdx(), ["phèn", "mặn"], crop_keys=["caytrong:lua"])
+    names = [r["variety_name"] for r in rows]
+    assert names == ["Lúa ST25"]
+    assert rows[0]["yield_vals"] == ["6,5-7,0 tấn/ha"]
+
+
+def test_live_audit_q27_wrong_pest_suppression_and_honest_note() -> None:
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+
+    out = format_web_answer(
+        "Bệnh bạc lá lúa có triệu chứng và cách phòng trừ như thế nào?",
+        "Do đó trừ các loài cỏ này cũng góp phần hạn chế nguồn bệnh lùn xoắn lá trên đồng ruộng.",
+        mode_used="local",
+        refused=False,
+        entities=[
+            {"entity_key": "saubenh:benh_bac_la", "label": "SauBenh", "ten": "Bệnh bạc lá"},
+            {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"},
+        ],
+        facts=[],
+        relationships=[],
+        text_units=[],
+    )
+    joined = " ".join(out["summary_paragraphs"])
+    assert "lùn xoắn lá" not in joined.lower()
+    assert "cảnh báo pháp lý" not in joined.lower()
+    assert "bệnh bạc lá" in joined.lower()
+    assert "chưa ghi nhận chi tiết triệu chứng" in joined.lower()
+
+
+def test_audit_q16_lua_trong_alias_preserves_cultivation_verb() -> None:
+    from wikicrop_kg.web.answer_formatter import (
+        _active_asked_trait_groups,
+        _strip_target_names_for_trait_detect,
+    )
+
+    ents = [
+        {
+            "entity_key": "caytrong:lua",
+            "label": "CayTrong",
+            "ten": "Lúa",
+            "cach_goi": ["Cây lúa", "lúa nước", "lúa trồng", "Lúa gạo"],
+        }
+    ]
+    stripped = _strip_target_names_for_trait_detect("Cây lúa trồng như thế nào?", entities=ents)
+    assert "trồng" in stripped
+    groups = _active_asked_trait_groups("Cây lúa trồng như thế nào?", entities=ents)
+    assert [g[0] for g in groups] == ["đất & kỹ thuật canh tác"]
+
+
+def test_audit_planner_strips_leading_single_letter_stutter() -> None:
+    from wikicrop_kg.local_ai.planner import LocalQueryPlanner
+
+    stutter_slm = _FakeSLMBackend(
+        lambda s, u, kw: (
+            json.dumps(
+                {
+                    "normalized_query": "L liệt kê các giống lúa thơm phổ biến?",
+                    "mode": "hybrid",
+                    "scope_tier": "broad",
+                    "top_k": 20,
+                },
+                ensure_ascii=False,
+            ),
+            "ok",
+            1.0,
+        ),
+        status_dict=_v711_status(),
+        model_name="qwen3-1.7b-v711",
+    )
+    route = LocalQueryPlanner(stutter_slm).plan("Liệt kê các giống lúa thơm phổ biến")
+    assert route.normalized_query == "Liệt kê các giống lúa thơm phổ biến?"
+
+
+def test_audit_q14_thin_subgroup_demoted_and_sparse_borderline_trait() -> None:
+    from wikicrop_kg.graph import semantic_router as sr
+    from wikicrop_kg.web.app import _resolve_query_focus_entities
+
+    ents = [
+        {
+            "entity_key": "phannhomgiong:giong_lua_thom",
+            "label": "PhanNhomGiong",
+            "ten": "Giống lúa thơm",
+            "cach_goi": [],
+            "coverage_status": "mention_only",
+            "fact_count": 0,
+            "has_dedicated_page": False,
+        },
+        {
+            "entity_key": "caytrong:lua",
+            "label": "CayTrong",
+            "ten": "Lúa",
+            "cach_goi": ["cây lúa"],
+            "coverage_status": "full",
+            "fact_count": 236,
+            "has_dedicated_page": True,
+        },
+    ]
+    # Even when default embedder is registered or None, sparse-only mode detects thơm and catalog stays empty
+    assert sr.detect_recommendation_traits_semantic(
+        "Liệt kê các giống lúa thơm phổ biến",
+        embed_fn=None,
+        entities=[ents[1]],
+        allow_default_embed=False,
+    ) == ["pham_chat_cam_quan"]
+    assert sr.detect_recommendation_traits_semantic(
+        "Liệt kê tên các giống lúa",
+        embed_fn=None,
+        entities=[ents[1]],
+        allow_default_embed=False,
+    ) == []
+
+    focus = _resolve_query_focus_entities("Liệt kê các giống lúa thơm phổ biến", ents, embed_fn=None)
+    assert [e["entity_key"] for e in focus["exact_vars"]] == []
+    assert [e["entity_key"] for e in focus["exact_crops"]] == ["caytrong:lua"]

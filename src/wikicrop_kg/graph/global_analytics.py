@@ -114,7 +114,7 @@ def _normalize_extrema_metric_value(num: float, unit_str: str, metric: str) -> t
             return num, "cm"
         if "mm" in cu:
             return num * 0.1, "cm"
-        if cu == "m" or cu.startswith("m "):
+        if cu in {"m", "mét", "met"} or cu.startswith(("m ", "mét ", "met ")):
             return num * 100.0, "cm"
         return None, ""
     if metric == "do_ngot":
@@ -126,9 +126,13 @@ def _normalize_extrema_metric_value(num: float, unit_str: str, metric: str) -> t
             return (num, "%") if 0 < num <= 100 else (None, "")
         return None, ""
     if metric == "khoi_luong":
-        if cu in {"kg", "kilogam", "kilogram"}:
+        # Strip per-item suffixes like /quả, /trái, /củ while keeping /100 hạt and /1000 hạt separate
+        cu_mass = re.sub(r"/\s*(?:quả|qua|trái|trai|củ|cu|hạt|hat)\s*$", "", cu).strip()
+        if re.search(r"/\s*(?:100|1000)\b", cu):
+            return None, ""
+        if cu_mass in {"kg", "kilogam", "kilogram"}:
             norm_g = num * 1000.0
-        elif cu in {"g", "gam", "gr", "gram"}:
+        elif cu_mass in {"g", "gam", "gr", "gram"}:
             norm_g = num
         else:
             return None, ""
@@ -142,11 +146,11 @@ def _extract_extrema_value_and_unit(row: dict[str, Any], *, want_min: bool) -> t
     cmin = row.get("canonical_value_min")
     cmax = row.get("canonical_value_max")
     if canon_unit and (cmin is not None or cmax is not None):
-        val = cmin if want_min else (cmax if cmax is not None else cmin)
+        val = (cmin if cmin is not None else cmax) if want_min else (cmax if cmax is not None else cmin)
         return val, canon_unit
     gmin = row.get("gia_tri_min")
     gmax = row.get("gia_tri_max")
-    val = gmin if want_min else (gmax if gmax is not None else gmin)
+    val = (gmin if gmin is not None else gmax) if want_min else (gmax if gmax is not None else gmin)
     return val, str(row.get("unit_raw") or canon_unit or "")
 
 
@@ -194,7 +198,7 @@ _SUBJECTIVE_SUPERLATIVE_RE = re.compile(
     re.IGNORECASE | re.UNICODE,
 )
 _PEST_DISEASE_GLOBAL_RE = re.compile(
-    r"(?<!rễ\s)(?<!đào\s)(?<!cày\s)(?<!ăn\s)(?<!xuống\s)\b(?:bệnh|nấm\s+bệnh|dịch\s+bệnh|sâu\s+hại|sâu\s+bệnh|sâu|dịch\s+hại|"
+    r"(?<!rễ\s)(?<!đào\s)(?<!cày\s)(?<!ăn\s)(?<!xuống\s)(?<!nước\s)(?<!ngập\s)(?<!đất\s)(?<!trũng\s)(?<!tầng\s)(?<!tỉa\s)(?<!tưới\s)(?<!chìm\s)(?<!hiểu\s)(?<!tích\s)\b(?:bệnh|nấm\s+bệnh|dịch\s+bệnh|sâu\s+hại|sâu\s+bệnh|sâu|dịch\s+hại|"
     r"côn\s+trùng|rầy|rệp|sinh\s+vật\s+gây\s+hại|tác\s+nhân\s+gây\s+bệnh)\b",
     re.IGNORECASE | re.UNICODE,
 )
@@ -203,7 +207,7 @@ _DISEASE_ONLY_RE = re.compile(
     re.IGNORECASE | re.UNICODE,
 )
 _PEST_ONLY_RE = re.compile(
-    r"\b(?:sâu\s+hại|sâu\b|côn\s+trùng|rầy|rệp|bọ\s+trĩ|bọ\s+hại|nhện)\b",
+    r"(?<!rễ\s)(?<!đào\s)(?<!cày\s)(?<!ăn\s)(?<!xuống\s)(?<!nước\s)(?<!ngập\s)(?<!đất\s)(?<!trũng\s)(?<!tầng\s)(?<!tỉa\s)(?<!tưới\s)(?<!chìm\s)(?<!hiểu\s)(?<!tích\s)\b(?:sâu\s+hại|sâu\b|côn\s+trùng|rầy|rệp|bọ\s+trĩ|bọ\s+hại|nhện)\b",
     re.IGNORECASE | re.UNICODE,
 )
 _BOTH_PEST_AND_DISEASE_RE = re.compile(
@@ -579,8 +583,10 @@ def classify_global_analytical_intent(
     }
     matched_group_key = ""
     matched_crop_key = ""
+    matched_crop_keys: list[str] = []
     matched_crop_name = ""
     has_non_group_anchor = False
+    _corpus_scope_places = {"việt nam", "toàn quốc", "cả nước", "trong nước"}
     for ent in entities or ():
         lbl = str(ent.get("sub_label") or ent.get("label") or "").strip()
         if not lbl:
@@ -596,18 +602,27 @@ def classify_global_analytical_intent(
             continue
         if lbl == "NhomCay" and not matched_group_key:
             matched_group_key = ek
-        elif lbl == "CayTrong" and not matched_crop_key:
-            matched_crop_key = ek
-            matched_crop_name = nm
+        elif lbl == "CayTrong":
+            if ek not in matched_crop_keys:
+                matched_crop_keys.append(ek)
+            if not matched_crop_key:
+                matched_crop_key = ek
+                matched_crop_name = nm
         elif lbl in non_group_anchor_labels:
             nm_n = norm_vi_key(nm)
             # Generic umbrella SauBenh nodes (e.g. "Sâu", "Bệnh", "Sâu bệnh") are category words,
             # NOT specific pest anchors — they must NOT block pest_disease_ranking.
             if lbl == "SauBenh" and nm_n in _GENERIC_SAUBENH_NAMES:
                 continue
+            # Country/corpus-scope DiaDanh must not abort global pest/material/taxonomy rankings.
+            if lbl == "DiaDanh" and nm_n in _corpus_scope_places:
+                continue
             # Metric-colliding nutrient/part/trait nodes (e.g. "protein", "đạm", "đường", "dầu")
             # must NOT abort quantitative extrema routing.
             if quant_extrema_hit is not None and lbl in {"HoatChatDuongChat", "BoPhanCay", "TinhTrang"} and nm_n in _METRIC_COLLISION_WORDS:
+                continue
+            # Mention-only PhanNhomGiong nodes (0 facts, no dedicated page) must not block extrema or crop ranking.
+            if lbl == "PhanNhomGiong" and not bool(ent.get("has_dedicated_page")) and int(ent.get("fact_count") or 0) == 0:
                 continue
             # Trait-naming variety subgroups (e.g. "giống lúa dài ngày") must NOT abort extrema ranking
             if (
@@ -623,7 +638,7 @@ def classify_global_analytical_intent(
 
     effective_group_hint = matched_group_key or _detect_crop_group_hint(qn)
 
-    if has_non_group_anchor:
+    if has_non_group_anchor or len(matched_crop_keys) >= 2:
         return GlobalAnalyticalIntent(kind="thematic_community", target_entity_hint=specific_hint)
 
     has_explicit_pest_early = bool(_PEST_DISEASE_GLOBAL_RE.search(qn))
@@ -1272,7 +1287,7 @@ def _collect_local_severity_pool(index: Any) -> list[dict[str, str]]:
         return cached
     pool: list[dict[str, str]] = []
     for u in getattr(index, "text_units", []) or []:
-        if u.get("source_quarantined"):
+        if not _is_safe_local_text_unit(u):
             continue
         txt = str(u.get("clean_text") or "")
         if not txt or not _SEVERITY_KW_RE.search(txt):
@@ -1359,7 +1374,7 @@ def execute_global_analytics_local(
             if r.get("rel_type") != "BI_HAI_BOI":
                 continue
             props = r.get("props") or {}
-            if props.get("source_quarantined"):
+            if props.get("source_quarantined") or r.get("source_quarantined") or props.get("inferred_page_context") or r.get("inferred_page_context"):
                 continue
             if r.get("dst_label") != "SauBenh" and not str(r.get("dst_key") or "").startswith("saubenh:"):
                 continue
@@ -1475,19 +1490,36 @@ def execute_global_analytics_local(
 
     if intent.kind == "material_ranking":
         by_mat: dict[str, dict[str, Any]] = {}
+        allowed_mat_hosts = (
+            _collect_local_scope_keys(rels, [intent.crop_group_hint], max_depth=3)
+            if intent.crop_group_hint
+            else None
+        )
+        mat_key_by_name: dict[str, tuple[str, str]] = {}
+        for ek_m, e_m in ent_by_key.items():
+            lbl_m = str(e_m.get("sub_label") or e_m.get("label") or "")
+            if lbl_m in {"HoatChatDuongChat", "SanPhamVatTu"}:
+                tn_m = norm_vi_key(str(e_m.get("ten") or ""))
+                if tn_m and tn_m not in mat_key_by_name:
+                    mat_key_by_name[tn_m] = (ek_m, lbl_m)
         for f in facts:
-            if f.get("fact_type") != "HuongDanDacTri" or f.get("generic_untargeted"):
+            if f.get("fact_type") != "HuongDanDacTri" or f.get("generic_untargeted") or f.get("source_quarantined"):
                 continue
             sk = str(f.get("subject_key") or "")
+            if allowed_mat_hosts is not None and sk not in allowed_mat_hosts:
+                continue
+            if (ent_by_key.get(sk) or {}).get("source_quarantined"):
+                continue
             sname = str(f.get("subject_name") or "")
             for m in f.get("materials") or []:
                 mname = str(m or "").strip()
                 if not mname:
                     continue
                 mk = norm_vi_key(mname)
+                real_ek, real_lbl = mat_key_by_name.get(mk, (f"sanphamvattu:{mk.replace(' ', '_')}", "SanPhamVatTu"))
                 rec = by_mat.setdefault(mk, {
-                    "entity_key": f"sanphamvattu:{mk.replace(' ', '_')}",
-                    "label": "HoatChatDuongChat",
+                    "entity_key": real_ek,
+                    "label": real_lbl,
                     "ten": mname,
                     "subjects": set(),
                     "pests": [],
@@ -1690,9 +1722,23 @@ def execute_global_analytics_local(
                 dk_b = str(r.get("dst_key") or "")
                 if sk_b and dk_b:
                     bao_gom_children.setdefault(sk_b, set()).add(dk_b)
+        allowed_group_keys = (
+            _collect_local_scope_keys(rels, [intent.crop_group_hint], max_depth=3)
+            if intent.crop_group_hint
+            else None
+        )
+        # Cross-crop guard: track direct CayTrong parents of each variety
+        direct_crop_parents: dict[str, set[str]] = {}
+        for sk_p, chs in bao_gom_children.items():
+            sk_obj = ent_by_key.get(sk_p) or {}
+            if str(sk_obj.get("label") or "") == "CayTrong" or sk_p.startswith(("crop:", "caytrong:")):
+                for ch_p in chs:
+                    direct_crop_parents.setdefault(ch_p, set()).add(sk_p)
         crop_rows_cv: list[dict[str, Any]] = []
         for ek_c, e_obj in ent_by_key.items():
             if e_obj.get("source_quarantined"):
+                continue
+            if allowed_group_keys is not None and ek_c not in allowed_group_keys:
                 continue
             is_crop = str(e_obj.get("label") or "") == "CayTrong" or ek_c.startswith(("crop:", "caytrong:"))
             if not is_crop:
@@ -1711,6 +1757,9 @@ def execute_global_analytics_local(
                         if ch_obj.get("source_quarantined"):
                             continue
                         if str(ch_obj.get("label") or "") == "GiongCay" or ch_k.startswith(("variety:", "giongcay:")):
+                            parents_of_v = direct_crop_parents.get(ch_k, set())
+                            if parents_of_v and parents_of_v != {ek_c} and ek_c not in parents_of_v:
+                                continue
                             var_keys_found.add(ch_k)
                         nxt.add(ch_k)
                 if not nxt:
@@ -1954,6 +2003,7 @@ def execute_global_analytics_local(
         g_rels_local.sort(key=lambda x: (x["src_name"], x["dst_name"]))
         return {
             "kind": "crop_groups_overview",
+            "intent_kind": "crop_groups_overview",
             "summary_paragraphs": paras_g,
             "key_specs": [
                 {
@@ -2028,9 +2078,11 @@ def execute_global_analytics_local(
             rv = str(f.get("raw_value") or "").strip()
             ur = str(f.get("unit_raw") or "").strip()
             disp = f"{rv} {ur}".strip() if (ur and ur.lower() not in rv.lower()) else rv
+            subj_ent_q = ent_by_key.get(str(f.get("subject_key") or "")) or {}
+            subj_lbl_q = str(subj_ent_q.get("sub_label") or subj_ent_q.get("label") or ("GiongCay" if str(f.get("subject_key") or "").startswith(("variety:", "giongcay:")) else "CayTrong"))
             rows_q.append({
                 "entity_key": str(f.get("subject_key") or ""),
-                "label": "GiongCay",
+                "label": subj_lbl_q,
                 "ten": sn,
                 "count": round(num_v, 2),
                 "unit_label": f"({disp})" if disp else str(f.get("canonical_unit") or ""),
@@ -2078,23 +2130,25 @@ def execute_global_analytics_neo4j(
                         """
                         MATCH (mc:CayTrong)
                         WHERE coalesce(mc.crop_key, mc.key) = $crop_key
-                        OPTIONAL MATCH (mc)-[:BAO_GOM]->(mv:GiongCay)
+                        OPTIONAL MATCH (mc)-[:BAO_GOM*1..3]->(mv:GiongCay)
                         WITH collect(DISTINCT mc) + collect(DISTINCT mv) AS host_pool
                         UNWIND host_pool AS h
-                        WITH DISTINCT h
-                        WHERE h IS NOT NULL
+                        WITH DISTINCT h, host_pool
+                        WHERE h IS NOT NULL AND coalesce(h.source_quarantined, false) = false
                         MATCH (h)-[r:BI_HAI_BOI]->(sb:SauBenh)
                         WHERE coalesce(r.source_quarantined, false) = false
+                          AND coalesce(r.inferred_page_context, false) = false
                         OPTIONAL MATCH (p:CayTrong)-[:BAO_GOM]->(h)
                         WHERE h:GiongCay
-                        WITH sb,
+                        WITH sb, host_pool,
                              collect(DISTINCT CASE WHEN h:CayTrong THEN h.crop_key WHEN p IS NOT NULL THEN p.crop_key ELSE null END) AS crops,
                              collect(DISTINCT CASE WHEN h:GiongCay THEN h.variety_key ELSE null END) AS vars,
                              collect(DISTINCT CASE WHEN h:CayTrong THEN h.ten WHEN p IS NOT NULL THEN p.ten ELSE null END)[..8] AS host_names,
                              collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(h.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..6] AS evs,
                              collect(DISTINCT {src_key: coalesce(h.crop_key, h.variety_key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}) AS srels
-                        OPTIONAL MATCH (gd:HuongDanDacTri)-[:DAC_TRI_CHO]->(sb)
-                        WHERE coalesce(gd.source_quarantined, false) = false
+                        OPTIONAL MATCH (h2)-[:CO_HUONG_DAN_DAC_TRI]->(gd:HuongDanDacTri)-[:DAC_TRI_CHO]->(sb)
+                        WHERE h2 IN host_pool
+                          AND coalesce(gd.source_quarantined, false) = false
                           AND coalesce(gd.generic_untargeted, false) = false
                         WITH sb, crops, vars, host_names, evs, srels, count(DISTINCT gd) AS guidance_cnt
                         RETURN sb.concept_key AS entity_key,
@@ -2113,17 +2167,19 @@ def execute_global_analytics_neo4j(
                 elif intent.crop_group_hint:
                     rows = sess.run(
                         """
-                        MATCH (g:NhomCay {key: $group_key})-[:BAO_GOM]->(mc:CayTrong)
-                        OPTIONAL MATCH (mc)-[:BAO_GOM]->(mv:GiongCay)
+                        MATCH (g:NhomCay {key: $group_key})-[:BAO_GOM*1..3]->(mc:CayTrong)
+                        OPTIONAL MATCH (mc)-[:BAO_GOM*1..3]->(mv:GiongCay)
+                        WHERE NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(mv) WHERE oc <> mc }
                         WITH collect(DISTINCT mc) + collect(DISTINCT mv) AS host_pool
                         UNWIND host_pool AS h
-                        WITH DISTINCT h
-                        WHERE h IS NOT NULL
+                        WITH DISTINCT h, host_pool
+                        WHERE h IS NOT NULL AND coalesce(h.source_quarantined, false) = false
                         MATCH (h)-[r:BI_HAI_BOI]->(sb:SauBenh)
                         WHERE coalesce(r.source_quarantined, false) = false
+                          AND coalesce(r.inferred_page_context, false) = false
                         OPTIONAL MATCH (p:CayTrong)-[:BAO_GOM]->(h)
                         WHERE h:GiongCay
-                        WITH sb,
+                        WITH sb, host_pool,
                              collect(DISTINCT CASE WHEN h:CayTrong THEN h.crop_key WHEN p IS NOT NULL THEN p.crop_key ELSE null END) AS crops,
                              collect(DISTINCT CASE WHEN h:GiongCay THEN h.variety_key ELSE null END) AS vars,
                              collect(DISTINCT CASE WHEN h:CayTrong THEN h.ten WHEN p IS NOT NULL THEN p.ten ELSE null END)[..8] AS host_names,
@@ -2133,8 +2189,9 @@ def execute_global_analytics_neo4j(
                                  WHEN p IS NOT NULL THEN {src_key: coalesce(p.crop_key, p.key, ''), src_name: coalesce(p.ten, ''), src_labels: ['CayTrong'], rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}
                                  ELSE {src_key: coalesce(h.variety_key, h.key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}
                              END) AS srels
-                        OPTIONAL MATCH (gd:HuongDanDacTri)-[:DAC_TRI_CHO]->(sb)
-                        WHERE coalesce(gd.source_quarantined, false) = false
+                        OPTIONAL MATCH (h2)-[:CO_HUONG_DAN_DAC_TRI]->(gd:HuongDanDacTri)-[:DAC_TRI_CHO]->(sb)
+                        WHERE h2 IN host_pool
+                          AND coalesce(gd.source_quarantined, false) = false
                           AND coalesce(gd.generic_untargeted, false) = false
                         WITH sb, crops, vars, host_names, evs, srels, count(DISTINCT gd) AS guidance_cnt
                         RETURN sb.concept_key AS entity_key,
@@ -2247,11 +2304,17 @@ def execute_global_analytics_neo4j(
                 return _build_pest_disease_response(candidates, intent=intent, limit=limit, page_count=dyn_page_count_neo)
 
             if intent.kind == "material_ranking":
+                group_match_m = (
+                    "MATCH (:NhomCay {key: $group_key})-[:BAO_GOM*1..3]->(subj:ThucTheCayTrong)"
+                    if intent.crop_group_hint
+                    else "MATCH (subj:ThucTheCayTrong)"
+                )
                 rows = sess.run(
                     f"""
-                    MATCH (subj:ThucTheCayTrong)-[:CO_HUONG_DAN_DAC_TRI]->(gd:HuongDanDacTri)-[:SU_DUNG_VAT_TU]->(m:HoatChatDuongChat|SanPhamVatTu)
+                    {group_match_m}-[:CO_HUONG_DAN_DAC_TRI]->(gd:HuongDanDacTri)-[:SU_DUNG_VAT_TU]->(m:HoatChatDuongChat|SanPhamVatTu)
                     WHERE coalesce(gd.source_quarantined, false) = false
                       AND coalesce(gd.generic_untargeted, false) = false
+                      AND coalesce(subj.source_quarantined, false) = false
                     OPTIONAL MATCH (p_m:CayTrong)-[:BAO_GOM]->(subj)
                     WHERE subj:GiongCay
                     OPTIONAL MATCH (gd)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
@@ -2277,6 +2340,7 @@ def execute_global_analytics_neo4j(
                     ORDER BY cnt DESC, ten ASC
                     LIMIT $lim
                     """,
+                    group_key=intent.crop_group_hint or "",
                     lim=max(limit, 15),
                 ).data()
                 out_rows = []
@@ -2284,7 +2348,10 @@ def execute_global_analytics_neo4j(
                     m_ten = str(r.get("ten") or "")
                     self_banned = detect_banned_bvtv_materials([m_ten]) if m_ten else []
                     warn = (
-                        f"⚠️ Cảnh báo: {', '.join(self_banned)} đã bị cấm hoặc rút khỏi danh mục tại Việt Nam."
+                        format_banned_bvtv_warning({
+                            "regulatory_status": "banned_or_withdrawn_vn",
+                            "banned_materials": self_banned,
+                        })
                         if self_banned
                         else ""
                     )
@@ -2369,20 +2436,26 @@ def execute_global_analytics_neo4j(
                 )
 
             if intent.kind == "crop_variety_ranking":
+                group_match_cv = (
+                    "MATCH (:NhomCay {key: $group_key})-[:BAO_GOM*1..3]->(c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)"
+                    if intent.crop_group_hint
+                    else "MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)"
+                )
                 rows = sess.run(
-                    """
-                    MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)
+                    f"""
+                    {group_match_cv}
                     WHERE coalesce(c.source_quarantined, false) = false
                       AND coalesce(v.source_quarantined, false) = false
-                      AND NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }
+                      AND NOT EXISTS {{ MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }}
                     WITH c, collect(DISTINCT coalesce(v.variety_key, v.key, v.ten)) AS vars,
                          collect(DISTINCT v.ten)[..5] AS samples,
-                         collect(DISTINCT {src_key: coalesce(c.crop_key, c.key, ''), src_name: coalesce(c.ten, ''), src_labels: ['CayTrong'], rel_type: 'BAO_GOM', dst_key: coalesce(v.variety_key, v.key, ''), dst_name: coalesce(v.ten, ''), dst_labels: ['GiongCay']}) AS srels
+                         collect(DISTINCT {{src_key: coalesce(c.crop_key, c.key, ''), src_name: coalesce(c.ten, ''), src_labels: ['CayTrong'], rel_type: 'BAO_GOM', dst_key: coalesce(v.variety_key, v.key, ''), dst_name: coalesce(v.ten, ''), dst_labels: ['GiongCay']}}) AS srels
                     RETURN coalesce(c.crop_key, c.key, '') AS entity_key, 'CayTrong' AS label, c.ten AS ten,
                            size(vars) AS cnt, samples, srels AS sample_rels
                     ORDER BY cnt DESC, ten ASC
                     LIMIT $lim
                     """,
+                    group_key=intent.crop_group_hint or "",
                     lim=limit,
                 ).data()
                 out_rows = [
@@ -2601,6 +2674,7 @@ def execute_global_analytics_neo4j(
                     })
                 return {
                     "kind": "crop_groups_overview",
+                    "intent_kind": "crop_groups_overview",
                     "summary_paragraphs": paras_gn,
                     "key_specs": specs_gn,
                     "entities": ent_out_gn,
@@ -2654,7 +2728,8 @@ def execute_global_analytics_neo4j(
                 rows = sess.run(
                     f"""
                     {match_clause}
-                    WHERE coalesce(q.source_quarantined, false) = false
+                    WHERE coalesce(s.source_quarantined, false) = false
+                      AND coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
                       AND coalesce(q.comparison_type, 'absolute') <> 'relative_delta'
                       AND q.trait_family IN $fam_list
@@ -2685,7 +2760,7 @@ def execute_global_analytics_neo4j(
                            coalesce(q.unit_raw, '') AS unit_raw,
                            coalesce(q.comparison_type, 'absolute') AS comparison_type,
                            evidence
-                    LIMIT 500
+                    LIMIT 1500
                     """,
                     fam_list=fam_list,
                     scope_key=scope_key,

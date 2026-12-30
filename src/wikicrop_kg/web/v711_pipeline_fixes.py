@@ -194,6 +194,9 @@ def backfill_single_cultivar_missing_specs(
             ("khoi luong qua", "trong luong qua", "khoi luong trai", "trong luong trai", "dac diem trai", "dac diem qua"),
         ),
     )
+    _bare_qualitative_vals = frozenset({
+        "cao", "thap", "tot", "kha", "trung binh", "on dinh", "kha cao", "rat cao", "rat tot",
+    })
     answer: list[str] = []
     for row in facts:
         subject = _get(row, "entity_key", "subject_key", "subject", "variety_key", "key")
@@ -201,7 +204,10 @@ def backfill_single_cultivar_missing_specs(
             continue
         pred = str(_get(row, "predicate", "relation", "trait", "trait_key", "slot"))
         val = str(_get(row, "value", "object", "value_text", "display_value"))
-        if not val.strip():
+        val = re.sub(r"([–—\-])\s+từ\s+(?=\d)", r"\1 ", val, flags=re.IGNORECASE)
+        val = re.sub(r"(?i)(?<!\w)tấn\s+trên\s+(?:hecta|héc-?ta|ha)\s*,?\s*tấn/ha(?!\w)", "tấn/ha", val)
+        val = re.sub(r"\s+", " ", val).strip(" .;")
+        if not val:
             continue
         pn = _norm(pred)
         vn = _norm(val)
@@ -213,6 +219,18 @@ def backfill_single_cultivar_missing_specs(
                     for t in ("khoi luong qua", "trong luong qua", "khoi luong", "trong luong")
                 ) and not _has_term_wb(q_clean, "hat")
             if matched:
+                if not re.search(r"\d", val) and vn.strip(" .;") in _bare_qualitative_vals:
+                    has_num_in_specs = any(
+                        lbl_n
+                        and (pn == lbl_n or any(_has_term_wb(lbl_n, t) for t in pred_terms))
+                        and re.search(r"\d", ex_val_n)
+                        for lbl_n, ex_val_n in spec_pairs
+                    )
+                    has_num_in_summary = bool(
+                        re.search(rf"(?<!\w){re.escape(pn)}\b[^.;\n]{{0,32}}\d", existing)
+                    )
+                    if has_num_in_specs or has_num_in_summary:
+                        break
                 line = f"{pred}: {val}"
                 combined = _norm(line)
                 if not _spec_already_present(pn, vn, existing, spec_pairs) and all(_norm(x) != combined for x in answer):
@@ -455,7 +473,8 @@ def compute_shared_crop_management_intersection(crop_keys: Sequence[str], safe_f
 _SALINITY_CTX_TERMS = ("do man", "salinity", "saline", "phan nghin", "do dan dien")
 _NUM_UNIT_RE = re.compile(
     r"(?P<n1>[-+]?(?:\d+(?:[.,]\d*)?|[.,]\d+))(?P<u1>\s*[%‰])?"
-    r"(?:(?P<sep>\s*(?:–|—|-)\s*)(?P<n2>[-+]?(?:\d+(?:[.,]\d*)?|[.,]\d+))(?P<u2>\s*[%‰])?)?"
+    r"(?:(?P<sep>\s*(?:–|—|-|đến|tới)\s*)(?P<n2>[-+]?(?:\d+(?:[.,]\d*)?|[.,]\d+))(?P<u2>\s*[%‰])?)?",
+    re.IGNORECASE,
 )
 
 
@@ -470,7 +489,8 @@ def _text_of(value: Any) -> str:
 def _has_salinity_context(raw: str, context: Any = "", trait: Any = "") -> bool:
     """Detect genuine salinity context using accented Vietnamese 'mặn' on raw+trait only (never 'mận'/'mẫn' via ASCII folding)."""
     raw_trait_nfc = unicodedata.normalize("NFC", f"{raw} {_text_of(trait)}").casefold()
-    if re.search(r"(?<!\w)mặn(?!\w)", raw_trait_nfc):
+    raw_trait_clean = re.sub(r"\bđỏ\s+mận\b", " ", raw_trait_nfc)
+    if re.search(r"(?<!\w)mặn(?!\w)", raw_trait_clean):
         return True
     ctx = _norm(" ".join((raw, _text_of(context), _text_of(trait))))
     if any(term in ctx for term in _SALINITY_CTX_TERMS):
@@ -541,7 +561,9 @@ def normalize_salinity_and_numeric_bound(
 def is_protected_caveat_paragraph(text: str) -> bool:
     """Identify caveat paragraphs that should survive downstream paragraph filtering."""
     value = _norm(text)
-    return any(x in value for x in ("luu y danh doi", "luu y pham vi", "luu y du lieu", "luu y suy luan", "[canh bao phap ly"))
+    return value.startswith("luu y:") or any(
+        x in value for x in ("luu y danh doi", "luu y pham vi", "luu y du lieu", "luu y suy luan", "[canh bao phap ly")
+    )
 
 
 _DUPLICATE_YIELD_UNIT_RE = re.compile(

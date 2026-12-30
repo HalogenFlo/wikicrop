@@ -1242,6 +1242,20 @@ class LocalQueryPlanner:
             safe_norm_q,
             flags=re.IGNORECASE,
         )
+        # Khử lắp phụ âm đơn đầu câu của SLM 1.7B (vd "L liệt kê..." -> "Liệt kê...")
+        _m_stutter = re.match(
+            r"^\s*([BCDĐGHKLMNPQRSTVXbcdđghklmnpqrstvx])\s+(([A-Za-zÀ-ỹĐđ])[a-zà-ỹđ]{1,})\b(.*)$",
+            safe_norm_q,
+        )
+        if (
+            _m_stutter
+            and _strip_vi_accents_plain(_m_stutter.group(1)).lower()
+            == _strip_vi_accents_plain(_m_stutter.group(3)).lower()
+            and not re.match(r"^\s*[A-Za-zĐđ]\s+[A-Za-zÀ-ỹĐđ]", orig)
+        ):
+            _w_head = _m_stutter.group(2)
+            _w_cap = (_w_head[0].upper() + _w_head[1:]) if _m_stutter.group(1)[0].isupper() else _w_head
+            safe_norm_q = f"{_w_cap}{_m_stutter.group(4)}".strip()
         # Tin tưởng quyết định ngữ nghĩa mode, scope_tier & top_k của AI local; chỉ giữ bất biến ngân sách cấu trúc cho global
         eff_tier: Literal["narrow", "balanced", "broad"] = tier_str  # type: ignore[assignment]
         eff_mode: Literal["local", "global", "hybrid"] = mode_str  # type: ignore[assignment]

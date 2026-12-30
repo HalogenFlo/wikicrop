@@ -388,6 +388,8 @@ def _clean_prose_sentence(text: str) -> str:
     s = humanize_relation_text(re.sub(r"\s+", " ", (text or "")).strip())
     if not s:
         return ""
+    s = re.sub(r"([–—\-])\s+từ\s+(?=\d)", r"\1 ", s, flags=re.IGNORECASE)
+    s = re.sub(r"(?i)(?<!\w)tấn\s+trên\s+(?:hecta|héc-?ta|ha)\s*,?\s*tấn/ha(?!\w)", "tấn/ha", s)
     if _URL_OR_HEADING_RE.search(s):
         return ""
     s = re.sub(r"^[\*\+\-•]+\s+", "", s).strip()
@@ -1362,7 +1364,7 @@ _ASKED_TRAIT_GROUPS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = 
         ),
         (
             "sinh trưởng", "vòng đời", "ra trái", "có trái", "cho trái",
-            "đến chín", "đến thu hoạch", "từ trồng đến", "thu hoạch",
+            "đến chín", "đến thu hoạch", "từ trồng đến", "thời gian thu hoạch", "ngày thu hoạch",
         ),
     ),
     ("chiều cao", ("chiều cao", "cao cây", "độ cao"), ("chiều cao",)),
@@ -1471,20 +1473,30 @@ def _strip_target_names_for_trait_detect(
         return qn
     surfaces: list[str] = []
     for ts in (target_subjects or ()):
+        ts_is_crop = (not ts.get("is_var")) or str(ts.get("label") or "") == "CayTrong"
+        ts_canon_n = norm_vi_key(str(ts.get("ten") or ts.get("ten_chinh") or ""))
         for nm in (ts.get("match_surf"), ts.get("ten"), *(ts.get("aliases") or ())):
             sn = norm_vi_key(str(nm or ""))
-            if len(sn) >= 2:
-                surfaces.append(sn)
+            if len(sn) < 2:
+                continue
+            # Never consume the verb "trồng" via a CayTrong alias like "lúa trồng" when canonical "lúa" exists
+            if ts_is_crop and ts_canon_n and sn == f"{ts_canon_n} trồng":
+                continue
+            surfaces.append(sn)
     for ent in (entities or ()):
         if not isinstance(ent, dict):
             continue
         lbl = str(ent.get("label") or "")
         if lbl and lbl not in _STRIP_ENTITY_LABELS_FOR_TRAIT:
             continue
+        ent_canon_n = norm_vi_key(str(ent.get("ten") or ent.get("ten_chinh") or ""))
         for nm in (ent.get("ten"), ent.get("match_surf"), *(ent.get("cach_goi") or ()), *(ent.get("aliases") or ())):
             sn = norm_vi_key(str(nm or ""))
-            if len(sn) >= 2:
-                surfaces.append(sn)
+            if len(sn) < 2:
+                continue
+            if lbl == "CayTrong" and ent_canon_n and sn == f"{ent_canon_n} trồng":
+                continue
+            surfaces.append(sn)
     for sn in sorted(set(surfaces), key=len, reverse=True):
         qn = re.sub(rf"(?<!\w){re.escape(sn)}(?!\w)", " ", qn)
     return re.sub(r"\s+", " ", qn).strip()
@@ -1585,6 +1597,7 @@ def _build_multi_subject_summary_paragraphs(
             subj_specs.sort(
                 key=lambda sp: _query_trait_priority(query, sp.get("label", ""), "", target_subjects, entities=entities)
             )
+        numeric_traits: set[str] = set()
         for sp in subj_specs[:10]:
             lbl = str(sp.get("label") or "").strip()
             val = str(sp.get("value") or "").strip(" .;")
@@ -1593,6 +1606,8 @@ def _build_multi_subject_summary_paragraphs(
             val = annotate_agronomic_scale(lbl, val)
             val_low = norm_vi_key(val)
             lbl_low = norm_vi_key(lbl)
+            if re.search(r"\d", val):
+                numeric_traits.add(lbl_low)
             # Tách cảnh báo pháp lý và hậu tố thang đo trước khi cắt 180 ký tự để không chém đứt "(...; thang ...)"
             inline_warns = _LEGAL_WARN_ANY_RE.findall(val)
             if inline_warns:
@@ -1616,6 +1631,15 @@ def _build_multi_subject_summary_paragraphs(
 
         # 2) Bổ sung QuanSatTinhTrang trực tiếp nếu key_specs của đối tượng còn mỏng (< 3 mục)
         if len(clauses) < 3:
+            for f_num in facts:
+                if f_num.get("source_quarantined") or str(f_num.get("fact_type") or "") != "QuanSatTinhTrang":
+                    continue
+                if not _subject_matches_target(str(f_num.get("subject_name") or ""), str(f_num.get("subject_key") or ""), ts):
+                    continue
+                t_num = norm_vi_key(str(f_num.get("trait_name") or ""))
+                v_num = _format_obs_val(f_num)
+                if t_num and re.search(r"\d", v_num):
+                    numeric_traits.add(t_num)
             extra_obs: list[tuple[int, str]] = []
             for f in facts:
                 if f.get("source_quarantined") or str(f.get("fact_type") or "") != "QuanSatTinhTrang":
@@ -1626,10 +1650,18 @@ def _build_multi_subject_summary_paragraphs(
                 val = _format_obs_val(f)
                 if not trait or not val:
                     continue
+                trait_n = norm_vi_key(trait)
+                val_plain_n = norm_vi_key(val).strip(" .;")
+                if (
+                    not re.search(r"\d", val)
+                    and val_plain_n in _BARE_QUALITATIVE_SPEC_VALUES
+                    and any(nt == trait_n or nt in trait_n or trait_n in nt for nt in numeric_traits)
+                ):
+                    continue
                 prio = _query_trait_priority(query, trait, "QuanSatTinhTrang", target_subjects, entities=entities)
                 if focused_aspect and prio != 0:
                     continue
-                if norm_vi_key(val).startswith(("kháng ", "chống chịu ")) and "kháng" in norm_vi_key(trait):
+                if norm_vi_key(val).startswith(("kháng ", "chống chịu ")) and "kháng" in trait_n:
                     extra_obs.append((prio, val))
                 else:
                     lbl_d = _lower_label_keep_acronym(trait)
@@ -1785,6 +1817,9 @@ def _clean_spec_value(value: str) -> str:
     if not txt:
         return ""
     txt = re.sub(r"\*{1,2}", " ", txt)
+    txt = re.sub(r"([–—\-])\s+từ\s+(?=\d)", r"\1 ", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"(?i)(?<!\w)tấn\s+trên\s+(?:hecta|héc-?ta|ha)\s*,?\s*tấn/ha(?!\w)", "tấn/ha", txt)
+    txt = re.sub(r"(?i)(?<!\w)(tấn/ha)(?:\s+\1)+(?!\w)", r"\1", txt)
     txt = re.sub(r"\s+", " ", txt).strip(" .;")
     return txt
 
@@ -2197,14 +2232,31 @@ def _group_paragraphs(sentences: list[str], *, max_per_para: int = 3) -> list[st
     if not cleaned:
         return []
     paras: list[str] = []
-    for idx in range(0, len(cleaned), max_per_para):
-        paras.append(" ".join(cleaned[idx : idx + max_per_para]))
+    buf: list[str] = []
+    for s in cleaned:
+        is_standalone = bool(
+            re.match(r"^(?:Lưu ý(?:\s+dữ\s+liệu|\s+phạm\s+vi|\s+đánh\s+đổi|\s+suy\s+luận)?\s*:|\[Cảnh báo pháp lý)", s, re.IGNORECASE)
+        )
+        if is_standalone:
+            if buf:
+                paras.append(" ".join(buf))
+                buf = []
+            paras.append(s)
+            continue
+        buf.append(s)
+        if len(buf) >= max_per_para:
+            paras.append(" ".join(buf))
+            buf = []
+    if buf:
+        paras.append(" ".join(buf))
     return paras
 
 
 def _is_broken_fragment(text: str) -> bool:
     s = (text or "").strip()
     if not s:
+        return True
+    if re.match(r"^\(\d{4}[a-z]?\)", s):
         return True
     first = s[0]
     return first.islower()
@@ -4250,11 +4302,38 @@ def _build_direct_graph_answers(
                 step_txt = f"{step_txt} (Tránh: {', '.join(avoid_c)})"
             if is_parent_only:
                 p_subj_cur, p_lst = parent_cult_by_phase.setdefault(ph_key, (fsubj, []))
-                if not any(_token_overlap_ratio(step_txt, prev_s) >= 0.72 for prev_s in p_lst):
+                p_hit_idx = next(
+                    (i_p for i_p, prev_s in enumerate(p_lst) if _token_overlap_ratio(step_txt, prev_s) >= 0.72),
+                    -1,
+                )
+                if p_hit_idx >= 0:
+                    prev_p = p_lst[p_hit_idx]
+                    step_nums_p = set(re.findall(r"\d+(?:[.,]\d+)?", step_txt))
+                    prev_nums_p = set(re.findall(r"\d+(?:[.,]\d+)?", prev_p))
+                    if len(step_txt) > len(prev_p) * 1.35 or bool(step_nums_p - prev_nums_p):
+                        p_lst[p_hit_idx] = step_txt
+                        parent_cult_by_phase[ph_key] = (p_subj_cur, p_lst)
+                else:
                     p_lst.append(step_txt)
                     parent_cult_by_phase[ph_key] = (p_subj_cur, p_lst)
                 continue
-            if any(_token_overlap_ratio(step_txt, prev_s) >= 0.72 for lst in cult_by_phase.values() for prev_s in lst):
+            c_hit_loc: tuple[str, int] | None = None
+            for pk_chk, lst_chk in cult_by_phase.items():
+                for i_c, prev_s in enumerate(lst_chk):
+                    if _token_overlap_ratio(step_txt, prev_s) >= 0.72:
+                        c_hit_loc = (pk_chk, i_c)
+                        break
+                if c_hit_loc is not None:
+                    break
+            if c_hit_loc is not None:
+                pk_h, i_h = c_hit_loc
+                prev_c = cult_by_phase[pk_h][i_h]
+                step_nums_c = set(re.findall(r"\d+(?:[.,]\d+)?", step_txt))
+                prev_nums_c = set(re.findall(r"\d+(?:[.,]\d+)?", prev_c))
+                if len(step_txt) > len(prev_c) * 1.35 or bool(step_nums_c - prev_nums_c):
+                    cult_by_phase[pk_h][i_h] = step_txt
+                    if not cult_subj:
+                        cult_subj = fsubj
                 continue
             if not cult_subj:
                 cult_subj = fsubj
@@ -5376,27 +5455,29 @@ def format_web_answer(
         if pest_prose or any(_matches_pest_focus(" ".join(str(x) for x in (f.get("target_pests") or [])), pest_focus) for f in f_list):
             prose_candidates = pest_prose
         else:
-            # Even when no structured guidance matched, never keep spray sentences targeting a different pest
-            # (only apply when the query actually asks about pest control/treatment and never drop matching topic tokens).
+            # Even when no structured guidance matched, never keep spray sentences or sentences
+            # targeting a different pest/disease or dangling anaphora ("Do đó trừ các loài cỏ này...").
             _qn_pf_else = norm_vi_key(query or "")
-            if any(k in _qn_pf_else for k in ("phòng trừ", "đặc trị", "trị ", "thuốc", "phun", "xịt")):
-                _generic_pf_toks = {
-                    "bệnh", "sâu", "rầy", "rệp", "bọ", "nấm", "lúa", "cây", "trồng",
-                    "trên", "của", "với", "như", "thế", "nào", "cách", "hại", "lá",
-                }
-                _specific_pf_toks = {
-                    t for pf in pest_focus for t in norm_vi_key(pf).split()
-                    if len(t) >= 3 and t not in _generic_pf_toks
-                }
-                prose_candidates = [
-                    p for p in prose_candidates
-                    if (_specific_pf_toks and any(st in norm_vi_key(p) for st in _specific_pf_toks))
-                    or not re.search(
-                        r"\b(?:phun\s+thuốc|sử\s+dụng\s+các\s+l[oọ]ại\s+thuốc|trừ\s+(?:đạo\s+ôn|khô\s+vằn|rầy|sâu\s+cuốn\s+lá|sâu\s+đục\s+thân)|phòng\s+trừ\s+bệnh\s+virus)\b",
-                        p,
-                        re.IGNORECASE,
+            _wrong_pest_mention_re = re.compile(
+                r"\b(?:bệnh|sâu|rầy|rệp|bọ\s+trĩ|nhện|ốc)\s+[a-zà-ỹđ]+",
+                re.IGNORECASE,
+            )
+            prose_candidates = [
+                p for p in prose_candidates
+                if _matches_pest_focus(p, pest_focus)
+                or (
+                    not _DANGLING_ANAPHORA_RE.match(p)
+                    and not _wrong_pest_mention_re.search(p)
+                    and not (
+                        any(k in _qn_pf_else for k in ("phòng trừ", "đặc trị", "trị ", "thuốc", "phun", "xịt"))
+                        and re.search(
+                            r"\b(?:phun\s+thuốc|sử\s+dụng\s+các\s+l[oọ]ại\s+thuốc|trừ\s+(?:đạo\s+ôn|khô\s+vằn|rầy|sâu\s+cuốn\s+lá|sâu\s+đục\s+thân)|phòng\s+trừ\s+bệnh\s+virus)\b",
+                            p,
+                            re.IGNORECASE,
+                        )
                     )
-                ]
+                )
+            ]
 
     active_groups_fmt = _active_asked_trait_groups(query, target_subjects, entities=ents)
     has_broad_fmt = bool(
@@ -5433,6 +5514,19 @@ def format_web_answer(
             p for p in prose_candidates
             if _has_word_cue(norm_vi_key(p), focused_l_hints)
         ]
+
+    _BROAD_CULT_HIST_NOISE_RE = re.compile(
+        r"\b(?:thuần\s+hóa|tiến\s+h[oó]a|tổ\s+tiên|lúa\s+dại|lúa\s+hoang|bản\s+đồ\s+genome|di\s+thực|phát\s+tán|et\s+al\.|cho\s+rằng|cách\s+đây\s+\d+|lúa\s+châu\s+phi|oryza\s+(?:glaberrima|rufipogon|nivara))\b|\(\d{4}[a-z]?\)",
+        re.IGNORECASE,
+    )
+    _BROAD_CULT_ACTION_CUES = (
+        "làm đất", "gieo", "cấy", "bón phân", "tưới", "nước", "mật độ",
+        "khoảng cách", "chăm sóc", "làm cỏ", "sục bùn", "thu hoạch", "thời vụ", "ngâm ủ",
+    )
+    if _single_is_broad_cult and prose_candidates:
+        _non_hist_prose = [p for p in prose_candidates if not _BROAD_CULT_HIST_NOISE_RE.search(p)]
+        if _non_hist_prose or lead_sentences or units:
+            prose_candidates = _non_hist_prose
 
     aspect_count = _count_query_aspects(query)
     max_prose = 5 if aspect_count <= 1 else (9 if aspect_count == 2 else min(14, 4 + aspect_count * 2))
@@ -5521,7 +5615,14 @@ def format_web_answer(
                     continue
                 if _DANGLING_ANAPHORA_RE.match(cleaned_s):
                     extra_fallback_pool.append((score_s, cleaned_s))
+                elif _single_is_broad_cult and (
+                    _BROAD_CULT_HIST_NOISE_RE.search(cleaned_s)
+                    or (lead_sentences and not any(cw in sn for cw in _BROAD_CULT_ACTION_CUES))
+                ):
+                    continue
                 else:
+                    if _single_is_broad_cult and any(cw in sn for cw in _BROAD_CULT_ACTION_CUES):
+                        score_s += 3.0
                     extra_pool.append((score_s, cleaned_s))
         if not extra_pool and extra_fallback_pool:
             extra_pool = extra_fallback_pool
@@ -5623,6 +5724,46 @@ def format_web_answer(
         selected_prose.append(c_clean)
         if len(selected_prose) >= max_prose:
             break
+
+    # Honest pest scope note when user asks symptoms/treatment for a focused pest
+    # but KG has no symptom or HuongDanDacTri guidance for that specific pest.
+    if pest_focus and not intent_flags["wants_resistant_varieties"]:
+        _qn_pn = norm_vi_key(query or "")
+        _asks_sym_or_ctrl = any(
+            k in _qn_pn
+            for k in (
+                "triệu chứng", "dấu hiệu", "biểu hiện",
+                "phòng trừ", "phòng trị", "đặc trị", "thuốc", "cách trị",
+            )
+        )
+        _has_pf_guidance = any(
+            str(f.get("fact_type") or "") == "HuongDanDacTri"
+            and not f.get("source_quarantined")
+            and _matches_pest_focus(
+                " ".join(str(x) for x in (f.get("target_pests") or ())) + " " + str(f.get("summary") or ""),
+                pest_focus,
+            )
+            for f in f_list
+        )
+        _has_pf_symptom_lead = any(
+            _matches_pest_focus(ls, pest_focus)
+            and any(k in norm_vi_key(ls) for k in ("triệu chứng", "dấu hiệu", "biểu hiện", "phòng trừ", "đặc trị", "phun"))
+            for ls in lead_sentences
+        )
+        if _asks_sym_or_ctrl and not _has_pf_guidance and not _has_pf_symptom_lead:
+            _pf_disp = next(
+                (
+                    str(e.get("ten") or "").strip()
+                    for e in ents
+                    if str(e.get("label") or "") == "SauBenh"
+                    and _matches_pest_focus(str(e.get("ten") or ""), pest_focus)
+                ),
+                next((pf for pf in sorted(pest_focus, key=len, reverse=True) if pf), "đối tượng sâu bệnh này"),
+            )
+            _pf_note = (
+                f"Trong WikiCrop hiện chưa ghi nhận chi tiết triệu chứng hoặc hướng dẫn phòng trừ chuyên biệt cho {_pf_disp}."
+            )
+            selected_prose = [_pf_note, *[p for p in selected_prose if norm_vi_key(p) != norm_vi_key(_pf_note)]]
 
     if (
         intent_flags["has_material_focus"]

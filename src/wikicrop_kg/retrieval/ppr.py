@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -67,6 +69,7 @@ class PersonalizedPageRankIndex:
         self._degree_beta = max(0.0, float(degree_beta))
         self._hub_cap_percentile = hub_cap_percentile
         self._excluded_keys = frozenset(excluded)
+        self._masked_cache: OrderedDict[tuple[tuple[str, float], ...], tuple[sparse.csr_matrix | None, np.ndarray, bool]] = OrderedDict()
         self._deg = np.zeros(self.n_nodes, dtype=np.float64)
         for si, di in edge_weights:
             if si != di:
@@ -131,7 +134,7 @@ class PersonalizedPageRankIndex:
         valid_seeds = {
             str(k): float(v)
             for k, v in (seeds or {}).items()
-            if k and str(k) not in self._excluded_keys and float(v) > 0.0
+            if k and str(k) not in self._excluded_keys and math.isfinite(float(v)) and float(v) > 0.0
         }
         if not valid_seeds:
             return {node: 0.0 for node in self.nodes}
@@ -141,18 +144,29 @@ class PersonalizedPageRankIndex:
         dangling_mask = self._dangling_mask
         has_dangling = self._has_dangling
         if intent_mask and self.n_nodes > 0:
-            masked_weights: dict[tuple[int, int], float] = {}
-            for rt_key, bucket in self._edge_weights_by_rel.items():
-                mult = float(intent_mask.get(rt_key, intent_mask.get("*", 1.0)))
-                if mult <= 0.0:
-                    continue
-                for pair, w in bucket.items():
-                    masked_weights[pair] = masked_weights.get(pair, 0.0) + w * mult
-            if masked_weights:
-                mat_t, dangling_mask = self._build_transition(masked_weights)
-                has_dangling = bool(np.any(dangling_mask))
+            cache_key = tuple(sorted((str(k), float(v)) for k, v in intent_mask.items()))
+            cached = self._masked_cache.get(cache_key)
+            if cached is not None:
+                self._masked_cache.move_to_end(cache_key)
+                mat_t, dangling_mask, has_dangling = cached
             else:
-                mat_t = None
+                masked_weights: dict[tuple[int, int], float] = {}
+                for rt_key, bucket in self._edge_weights_by_rel.items():
+                    mult = float(intent_mask.get(rt_key, intent_mask.get("*", 1.0)))
+                    if mult <= 0.0:
+                        continue
+                    for pair, w in bucket.items():
+                        masked_weights[pair] = masked_weights.get(pair, 0.0) + w * mult
+                if masked_weights:
+                    mat_t, dangling_mask = self._build_transition(masked_weights)
+                    has_dangling = bool(np.any(dangling_mask))
+                else:
+                    mat_t = None
+                    dangling_mask = np.zeros(0, dtype=bool)
+                    has_dangling = False
+                self._masked_cache[cache_key] = (mat_t, dangling_mask, has_dangling)
+                while len(self._masked_cache) > 16:
+                    self._masked_cache.popitem(last=False)
 
         if mat_t is None or self.n_nodes == 0:
             return {k: v / total_seed for k, v in valid_seeds.items()}
@@ -166,16 +180,18 @@ class PersonalizedPageRankIndex:
             else:
                 extra_seeds[k] = v / total_seed
 
-        if float(p.sum()) <= 0.0:
+        p_sum = float(p.sum())
+        if p_sum <= 0.0:
             return extra_seeds
 
-        x = p.copy()
+        p_in = p / p_sum
+        x = p_in.copy()
         a = float(alpha)
         one_minus_a = 1.0 - a
-        eff_tol = float(tol) * max(1, self.n_nodes)
-        dangling_scale = p if has_dangling else None
+        eff_tol = float(tol)
+        dangling_scale = p_in if has_dangling else None
         for _ in range(int(max_iter)):
-            x_next = a * (mat_t @ x) + one_minus_a * p
+            x_next = a * (mat_t @ x) + one_minus_a * p_in
             if dangling_scale is not None:
                 dangling_sum = float(x[dangling_mask].sum())
                 if dangling_sum > 0.0:
@@ -185,15 +201,20 @@ class PersonalizedPageRankIndex:
                 break
             x = x_next
 
+        # Re-apply in-graph seed mass share so total (in-graph + extra_seeds) == 1.0
+        x = x * p_sum
+
         if normalize_mode == "lift":
-            # Normalize by target degree prior so hubs cannot dominate raw probability mass.
             total_deg = float(np.maximum(self._deg, 1.0).sum())
             prior = np.maximum(self._deg, 1.0) / max(total_deg, 1e-12)
             x = np.where(x > 0.0, x / np.maximum(prior, 1e-12), 0.0)
+            extra_prior = 1.0 / max(total_deg, 1e-12)
+            extra_seeds = {k: v / extra_prior for k, v in extra_seeds.items()}
         elif normalize_mode == "max":
-            max_v = float(x.max())
+            max_v = max(float(x.max()), max(extra_seeds.values(), default=0.0))
             if max_v > 0.0:
                 x = x / max_v
+                extra_seeds = {k: v / max_v for k, v in extra_seeds.items()}
 
         nz = np.flatnonzero(x > 0.0)
         out = {self.nodes[int(i)]: float(x[int(i)]) for i in nz}
@@ -208,7 +229,8 @@ def _unpack_edge_with_meta(edge: Any) -> tuple[str, str, float, str, bool] | Non
     if isinstance(edge, dict):
         src = str(edge.get("src_key") or edge.get("src") or "").strip()
         dst = str(edge.get("dst_key") or edge.get("dst") or "").strip()
-        weight = float(edge.get("weight", 1.0) or 1.0)
+        raw_w = edge.get("weight")
+        weight = 1.0 if raw_w is None else float(raw_w)
         rel_type = str(edge.get("rel_type") or "").strip()
         inferred = bool(edge.get("inferred_page_context", False))
     elif isinstance(edge, (tuple, list)) and len(edge) >= 2:
@@ -221,7 +243,7 @@ def _unpack_edge_with_meta(edge: Any) -> tuple[str, str, float, str, bool] | Non
             inferred = bool(edge[4])
     else:
         return None
-    if not src or not dst or weight <= 0.0:
+    if not src or not dst or not math.isfinite(weight) or weight <= 0.0:
         return None
     return src, dst, weight, rel_type, inferred
 
