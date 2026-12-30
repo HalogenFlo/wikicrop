@@ -269,7 +269,10 @@ def _registry_has_regulatory_entity(query: str) -> bool:
         for values in classes.values():
             if isinstance(values, list):
                 terms.extend(str(value) for value in values)
-    return any(norm_vi_key(term) and f" {norm_vi_key(term)} " in f" {q} " for term in terms)
+    return any(
+        (nt := norm_vi_key(term)) and re.search(rf"(?<!\w){re.escape(nt)}(?!\w)", q)
+        for term in terms
+    )
 
 
 _MULTI_HOP_VECTOR_RE = re.compile(
@@ -313,7 +316,9 @@ def _valid_context_query(query: str, plant_profile: str) -> bool:
         return True
 
     concepts = ("th\u1eddi gian c\u00e1ch ly", "\u0111\u1ed9 b\u1ec1n gel", "4 \u0111\u00fang", "qu\u1ea3n l\u00fd d\u1ecbch h\u1ea1i t\u1ed5ng h\u1ee3p")
-    if any(term in q for term in concepts) or re.search(r"\b(?:phi|ipm)\b", q):
+    has_phi_acronym = bool(re.search(r"(?<![A-Za-zÀ-ỹĐđ])PHI(?![A-Za-zÀ-ỹĐđ])", query or ""))
+    has_ipm_acronym = bool(re.search(r"(?<!\w)ipm(?!\w)", q))
+    if any(term in q for term in concepts) or has_phi_acronym or has_ipm_acronym:
         return True
 
     prof_norm = norm_vi_key(plant_profile)
@@ -336,13 +341,15 @@ def _valid_context_query(query: str, plant_profile: str) -> bool:
     families = re.findall(r";\s*h\u1ecd:\s*([^;\n]+)", unicodedata.normalize("NFC", plant_profile).lower())
     if graft and len(families) > 1 and len({norm_vi_key(family) for family in families}) == 1:
         same_family = True
-    graft_known_crop = (
-        graft
-        and not families
-        and (_GRAFTABLE_CROP_RE.search(q) is not None or _GRAFTABLE_CROP_RE.search(prof_norm) is not None)
-        and not graft_incompatible
-    )
-    return multi_crop or multi_hop or (graft and same_family and not graft_incompatible) or graft_known_crop
+    # When grafting is asked, block incompatible monocot/root crops and known cross-family pairs,
+    # while allowing valid same-family or unknown-family cucurbit pairs (e.g. dưa hấu trên gốc bầu).
+    if graft:
+        if graft_incompatible:
+            return False
+        if same_family:
+            return True
+        return len(families) < 2
+    return multi_crop or multi_hop
 
 
 def _parse_v711_verdict(raw: str | None) -> tuple[str, str, bool]:

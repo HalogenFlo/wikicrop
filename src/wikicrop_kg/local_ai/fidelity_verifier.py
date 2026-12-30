@@ -36,6 +36,17 @@ _TRACKED_UNITS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("ph", re.compile(r"\bph\b", re.IGNORECASE)),
     ("cm2", re.compile(r"\bcm\s*2\b|cm²", re.IGNORECASE)),
     ("m2", re.compile(r"\bm\s*2\b|m²", re.IGNORECASE)),
+    ("ngay", re.compile(r"\bngày\b", re.IGNORECASE)),
+    ("thang", re.compile(r"\btháng\b", re.IGNORECASE)),
+    ("nam_u", re.compile(r"\bnăm\b", re.IGNORECASE)),
+    ("cm", re.compile(r"(?<![a-zà-ỹđ])cm(?![a-zà-ỹđ0-9²])", re.IGNORECASE)),
+    ("mm", re.compile(r"(?<![a-zà-ỹđ])mm(?![a-zà-ỹđ0-9²])", re.IGNORECASE)),
+    ("kg_u", re.compile(r"(?<![a-zà-ỹđ])kg(?![a-zà-ỹđ/])", re.IGNORECASE)),
+    ("gam_u", re.compile(r"(?<![a-zà-ỹđ])(?:gam|g)(?![a-zà-ỹđ/])", re.IGNORECASE)),
+    ("lit_u", re.compile(r"(?<![a-zà-ỹđ])lít(?![a-zà-ỹđ/])", re.IGNORECASE)),
+    ("ml_u", re.compile(r"(?<![a-zà-ỹđ])ml(?![a-zà-ỹđ/])", re.IGNORECASE)),
+    ("ppm", re.compile(r"\bppm\b", re.IGNORECASE)),
+    ("ds_m", re.compile(r"\bdS\s*/\s*m\b", re.IGNORECASE)),
 )
 _GENERIC_IGNORE_CODES = frozenset({
     "m2", "cm2", "p2o5", "k2o", "n", "p", "k",
@@ -56,11 +67,9 @@ _VN_SAFE_CONNECTOR_TOKS: frozenset[str] = frozenset({
     "mang", "thuoc", "vao", "ra", "len", "xuong", "vua", "deu",
     "nho", "lon", "cao", "thap", "ngan", "dai", "tot", "manh", "yeu", "nhe",
     "du", "lieu", "thong", "tin", "ket", "qua", "hien", "luu", "y",
-    "dang", "chu", "biet", "loai", "nhom", "cay", "giong", "benh",
-    "trieu", "chung", "hoat", "chat", "vat", "gia", "tri",
-    "lua", "sinh", "truong", "gian", "giup", "dung", "com", "gao", "hat",
-    "trai", "phu", "hop", "trung", "binh", "vu", "nam", "vung",
-    "nang", "suat", "chi", "tieu", "dac", "diem", "nguon", "goc", "on", "dinh",
+    "dang", "chu", "biet", "loai", "nhom", "cay", "giong", "vat", "gia", "tri",
+    "gian", "giup", "dung", "phu", "hop", "trung", "binh", "vung",
+    "chi", "tieu", "dac", "diem", "nguon", "goc", "on", "dinh",
 })
 
 # F-09 Modality, epistemic hedging & conditionality lock groups (diacritic-preserving + safe ASCII aliases)
@@ -85,10 +94,37 @@ _LIMITATION_CAVEAT_PHRASES: tuple[str, ...] = (
 _LIMITATION_CAVEAT_ASCII: tuple[str, ...] = (
     "han che", "doi chieu nhan", "kiem tra doi tuong",
 )
-_HEDGED_CAPABILITY_PHRASES: tuple[str, ...] = (
-    "khuyến cáo", "đề xuất", "tham khảo",
-    "tùy thuộc", "phụ thuộc", "trung bình", "nhẹ", "vừa",
+_HEDGED_CAPABILITY_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("recommend", ("khuyến cáo", "đề xuất", "tham khảo")),
+    ("depend", ("tùy thuộc", "phụ thuộc", "tùy theo")),
+    ("medium", ("trung bình",)),
+    ("mild", ("nhẹ",)),
+    ("moderate", ("vừa",)),
 )
+_CORRELATIVE_VUA_RE = re.compile(r"(?<!\w)vừa\b.{1,60}\bvừa(?!\w)", re.IGNORECASE)
+_TRONG_KHI_DO_RE = re.compile(r"(?<!\w)trong\s+khi\s+đó(?!\w)", re.IGNORECASE)
+_INTERROGATIVE_CUE_RE = re.compile(
+    r"(?<!\w)(?:bao\s+nhiêu|mấy|như\s+thế\s+nào|ra\s+sao|ở\s+đâu|khi\s+nào|vì\s+sao|tại\s+sao|làm\s+sao|có\s+phải|được\s+không|có\s+nên)(?!\w)",
+    re.IGNORECASE,
+)
+_NUM_UNIT_PAIR_RE = re.compile(
+    r"(?<![A-Za-zÀ-ỹĐđ0-9])(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)"
+    r"(?:\s*[–—\-]\s*(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?))?"
+    r"\s*(‰|phần\s+nghìn|%|phần\s+trăm|°\s*c\b|độ\s+c\b|°?\s*brix\b|tấn\s*/\s*ha|tạ\s*/\s*ha|kg\s*/\s*ha|g\s*/\s*(?:l|lít)\b|ml\s*/\s*(?:l|lít)\b|dS\s*/\s*m\b|cm\s*2\b|cm²|m\s*2\b|m²|ppm\b|ngày\b|tháng\b|năm\b|cm\b|mm\b|kg\b|gam\b|lít\b|ml\b|g\b)",
+    re.IGNORECASE,
+)
+_UNIT_ALIAS_MAP: dict[str, str] = {
+    "‰": "permille", "phần nghìn": "permille",
+    "%": "percent", "phần trăm": "percent",
+    "°c": "deg_c", "độ c": "deg_c",
+    "brix": "brix", "°brix": "brix",
+    "tấn/ha": "tan_ha", "tạ/ha": "ta_ha", "kg/ha": "kg_ha",
+    "g/l": "g_l", "g/lít": "g_l", "ml/l": "ml_l", "ml/lít": "ml_l",
+    "ds/m": "ds_m", "cm2": "cm2", "cm²": "cm2", "m2": "m2", "m²": "m2",
+    "ppm": "ppm", "ngày": "ngay", "tháng": "thang", "năm": "nam_u",
+    "cm": "cm", "mm": "mm", "kg": "kg_u", "gam": "gam_u", "g": "gam_u",
+    "lít": "lit_u", "ml": "ml_u",
+}
 _CONDITIONAL_SCOPE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("condition_if", ("nếu", "trong trường hợp")),
     ("condition_when", ("khi",)),
@@ -214,14 +250,59 @@ def _has_phrase_word_bound(surface_text: str, phrases: tuple[str, ...]) -> bool:
     return any(re.search(rf"(?<!\w){re.escape(ph)}(?!\w)", surface_text) for ph in phrases)
 
 
+def extract_number_unit_pairs(text: str) -> Counter[tuple[Decimal, str]]:
+    """Trích xuất cặp (giá trị số, đơn vị chuẩn hóa) để chặn tráo đổi đơn vị (vd 95-100 cm -> 95-100 ngày)."""
+    pairs: Counter[tuple[Decimal, str]] = Counter()
+    for m in _NUM_UNIT_PAIR_RE.finditer(text or ""):
+        raw_u = re.sub(r"\s+", "", m.group(3).lower())
+        if raw_u in {"phầnnghìn", "phầntrăm", "độc"}:
+            raw_u = re.sub(r"\s+", " ", m.group(3).lower()).strip()
+        unit = _UNIT_ALIAS_MAP.get(raw_u, raw_u)
+        for grp in (m.group(1), m.group(2)):
+            if not grp:
+                continue
+            parsed = _parse_vi_number_sig(grp)
+            if parsed is not None:
+                pairs[(parsed[0], unit)] += 1
+    return pairs
+
+
+def _mask_repeated_entity_digits(text: str, required_entities: list[str] | None) -> str:
+    """Ẩn các lần xuất hiện thứ 2+ của tên thực thể có chữ số (vd 'Đài Thơm 8') để không gãy đếm bội số/thứ tự."""
+    out = text or ""
+    if not required_entities or not out:
+        return out
+    for ent in sorted(required_entities, key=lambda x: -len(str(x or ""))):
+        ent_s = str(ent or "").strip()
+        if len(ent_s) < 2 or not re.search(r"\d", ent_s):
+            continue
+        pat = re.compile(rf"(?<!\w){re.escape(ent_s)}(?!\w)", re.IGNORECASE)
+        matches = list(pat.finditer(out))
+        if len(matches) <= 1:
+            continue
+        # Keep the 1st occurrence untouched; replace digit(s) only inside 2nd+ occurrences
+        rebuilt: list[str] = []
+        last = 0
+        for idx, m in enumerate(matches):
+            if idx == 0:
+                continue
+            rebuilt.append(out[last:m.start()])
+            rebuilt.append(re.sub(r"\d+", "ENTNUM", m.group(0)))
+            last = m.end()
+        rebuilt.append(out[last:])
+        out = "".join(rebuilt)
+    return out
+
+
 def _query_content_tokens(text: str) -> set[str]:
     stops = {
         "la", "va", "cua", "cho", "co", "o", "tai", "tren", "duoi", "voi", "nhu",
         "cac", "nhung", "mot", "duoc", "bi", "trong", "den", "tu", "hay", "hoac",
         "thi", "ma", "do", "nay", "kia", "nao", "gi", "sao", "nhieu", "bao",
+        "nha", "nhe", "a", "oi", "the",
     }
     toks = re.findall(r"[A-Za-zÀ-ỹĐđ0-9]+", norm_vi_key(text or ""))
-    return {t for t in toks if len(t) >= 2 and t not in stops}
+    return {t for t in toks if len(t) >= 2 and _fold_ascii(t) not in stops}
 
 
 def verify_rewrite_fidelity(
@@ -270,15 +351,24 @@ def verify_rewrite_fidelity(
     if len(q_clean) >= 12:
         q_toks = _query_content_tokens(q_clean)
         if len(q_toks) >= 3:
+            src_all_toks = _query_content_tokens(src)
+            src_num_set = set(extract_number_values(src))
+            q_num_set = set(extract_number_values(q_clean))
             src_has_q = any(
-                len(q_toks & _query_content_tokens(s)) / len(q_toks) >= 0.80
+                len(q_toks & _query_content_tokens(s)) / len(q_toks) >= 0.85
                 for s in src_sents
             )
-            if not src_has_q and any(
-                len(q_toks & _query_content_tokens(s)) / len(q_toks) >= 0.80
-                for s in cand_sents
-            ):
-                reasons.append("prompt_echo_query")
+            if not src_has_q:
+                for s_cand in cand_sents:
+                    c_toks = _query_content_tokens(s_cand)
+                    if len(q_toks & c_toks) / len(q_toks) < 0.85:
+                        continue
+                    has_interrog = bool(_INTERROGATIVE_CUE_RE.search(s_cand))
+                    adds_grounded_tok = bool((c_toks & src_all_toks) - q_toks)
+                    adds_grounded_num = bool((set(extract_number_values(s_cand)) & src_num_set) - q_num_set)
+                    if has_interrog or (not adds_grounded_tok and not adds_grounded_num):
+                        reasons.append("prompt_echo_query")
+                        break
 
     # Kiểm soát độ dài hợp lý (chặn cắt xén dữ kiện hoặc bịa thêm đoạn dài)
     src_len = max(1, len(src))
@@ -289,7 +379,7 @@ def verify_rewrite_fidelity(
         reasons.append(f"too_long_ratio:{ratio:.2f}")
 
     # 1. Khóa chặt tập giá trị số định lượng & độ chính xác thập phân (`7,0` != `7`)
-    # Cho phép gộp hai mệnh đề trùng cùng con số nhưng tuyệt đối cấm thêm/sửa/bớt bất kỳ giá trị nào
+    # Cho phép gộp/lặp tên thực thể có chữ số (vd 'Đài Thơm 8') khi không đổi giá trị định lượng
     src_num_sig = extract_numbers_canonical(src)
     cand_num_sig = extract_numbers_canonical(cand)
     src_num_values = extract_number_values(src)
@@ -303,10 +393,14 @@ def verify_rewrite_fidelity(
         reasons.append(f"extra_numbers:{extra_vals[:5]}")
     if missing_vals:
         reasons.append(f"missing_numbers:{missing_vals[:5]}")
-    if not extra_vals and not missing_vals and src_num_values != cand_num_values:
+    src_masked = _mask_repeated_entity_digits(src, required_entities)
+    cand_masked = _mask_repeated_entity_digits(cand, required_entities)
+    src_masked_vals = extract_number_values(src_masked)
+    cand_masked_vals = extract_number_values(cand_masked)
+    if not extra_vals and not missing_vals and src_masked_vals != cand_masked_vals:
         reasons.append("number_multiplicity_changed")
-    src_order = [sig[0] for match in _NUMBER_TOKEN_RE.finditer(src) if (sig := _parse_vi_number_sig(match.group(1))) is not None]
-    cand_order = [sig[0] for match in _NUMBER_TOKEN_RE.finditer(cand) if (sig := _parse_vi_number_sig(match.group(1))) is not None]
+    src_order = [sig[0] for match in _NUMBER_TOKEN_RE.finditer(src_masked) if (sig := _parse_vi_number_sig(match.group(1))) is not None]
+    cand_order = [sig[0] for match in _NUMBER_TOKEN_RE.finditer(cand_masked) if (sig := _parse_vi_number_sig(match.group(1))) is not None]
     if src_order != cand_order:
         reasons.append("number_order_changed")
     if not extra_vals and not missing_vals:
@@ -316,7 +410,7 @@ def verify_rewrite_fidelity(
                 reasons.append(f"decimal_precision_changed:{val}_frac{frac}")
                 break
 
-    # 2. Khóa chặt ký hiệu đơn vị (đặc biệt ‰ vs %)
+    # 2. Khóa chặt ký hiệu đơn vị (đặc biệt ‰ vs %) và cặp (số, đơn vị)
     src_units = extract_units(src)
     cand_units = extract_units(cand)
     missing_units = sorted(src_units - cand_units)
@@ -325,6 +419,12 @@ def verify_rewrite_fidelity(
         reasons.append(f"missing_units:{missing_units}")
     if extra_units:
         reasons.append(f"extra_units:{extra_units}")
+    if not missing_units and not extra_units:
+        src_nu_pairs = set(extract_number_unit_pairs(src))
+        cand_nu_pairs = set(extract_number_unit_pairs(cand))
+        if src_nu_pairs != cand_nu_pairs:
+            swapped = sorted(f"{v}:{u}" for v, u in (cand_nu_pairs ^ src_nu_pairs))
+            reasons.append(f"number_unit_pair_mismatch:{swapped[:4]}")
 
     # 3. Khóa mã giống, hoạt chất/mã thuốc BVTV (EC/WP/WG/SC/SL...) — chặn cả missing lẫn extra (hallucinated)
     src_codes = extract_codes(src)
@@ -380,15 +480,16 @@ def verify_rewrite_fidelity(
         if _fold_ascii(t) not in _VN_SAFE_CONNECTOR_TOKS and t not in f09_allowed_paraphrase_toks
     }
     src_low_words = {w.casefold() for w in re.findall(r"[A-Za-zÀ-ỹĐđ0-9]+", f"{src} {query}")}
+    cand_clauses = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\s*[;:]\s+|\n+", cand) if s.strip()]
     mid_caps_novel: list[str] = []
-    for s_c in cand_sents:
+    for s_c in cand_clauses:
         words_sc = re.findall(r"[A-Za-zÀ-ỹĐđ0-9]+", s_c)
         for w_sc in words_sc[1:]:
             if (
                 len(w_sc) >= 3
                 and w_sc[0].isupper()
                 and w_sc.casefold() not in src_low_words
-                and norm_vi_key(w_sc) not in _VN_SAFE_CONNECTOR_TOKS
+                and _fold_ascii(w_sc) not in _VN_SAFE_CONNECTOR_TOKS
                 and w_sc.casefold() not in {"bên", "cạnh", "đồng", "thời", "tuy", "nhiên", "ngoài", "đặc", "biệt", "lưu"}
             ):
                 mid_caps_novel.append(w_sc)
@@ -459,13 +560,19 @@ def verify_rewrite_fidelity(
     elif cand_has_lim and not src_has_lim:
         modality_drift = True
 
-    for ph in _HEDGED_CAPABILITY_PHRASES:
-        if _has_phrase_word_bound(src_surface, (ph,)) != _has_phrase_word_bound(cand_surface, (ph,)):
+    src_hedge_surface = _CORRELATIVE_VUA_RE.sub(" ", src_surface)
+    cand_hedge_surface = _CORRELATIVE_VUA_RE.sub(" ", cand_surface)
+    for _grp_name, grp_phrases in _HEDGED_CAPABILITY_GROUPS:
+        s_grp = _has_phrase_word_bound(src_hedge_surface, grp_phrases)
+        c_grp = _has_phrase_word_bound(cand_hedge_surface, grp_phrases)
+        if s_grp != c_grp:
             modality_drift = True
 
+    src_cond_surface = _TRONG_KHI_DO_RE.sub(" ", src_surface)
+    cand_cond_surface = _TRONG_KHI_DO_RE.sub(" ", cand_surface)
     for cond_name, cond_phrases in _CONDITIONAL_SCOPE_GROUPS:
-        s_cond = _has_phrase_word_bound(src_surface, cond_phrases)
-        c_cond = _has_phrase_word_bound(cand_surface, cond_phrases)
+        s_cond = _has_phrase_word_bound(src_cond_surface, cond_phrases)
+        c_cond = _has_phrase_word_bound(cand_cond_surface, cond_phrases)
         if s_cond and not c_cond:
             reasons.append(f"dropped_conditional_scope:{cond_name}")
             modality_drift = True

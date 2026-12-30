@@ -18,6 +18,7 @@ from wikicrop_kg.core.json_utils import strip_json_fences
 from wikicrop_kg.local_ai.gguf_runner import LocalSLMBackend, strip_thinking_tags
 from wikicrop_kg.local_ai.planner import SCOPE_TIER_BUDGET, LocalQueryPlanner, PlannedRoute
 from wikicrop_kg.local_ai.rewriter import LockedFactRewriter, RewriteResult
+from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
 
 _VALID_SLM_TIE_CHOICES: frozenset[str] = frozenset({"A", "B", "BOTH", "U"})
 _TIE_JSON_RE = re.compile(r"\{[\s\S]*\}")
@@ -197,9 +198,10 @@ def run_planned_ask(
     if requested_mode == "auto" and requested_top_k == 0:
         route = active_planner.plan(raw_q)
     else:
+        norm_explicit = normalize_vietnamese_input(raw_q) or raw_q
         base_route = active_planner.plan(raw_q) if requested_mode == "auto" else PlannedRoute(
             original_query=raw_q,
-            normalized_query=raw_q,
+            normalized_query=norm_explicit,
             mode=requested_mode if requested_mode in {"local", "global", "hybrid"} else "hybrid",  # type: ignore[arg-type]
             scope_tier="balanced",
             top_k=requested_top_k if requested_top_k > 0 else 8,

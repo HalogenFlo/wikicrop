@@ -231,7 +231,7 @@ def _is_v711_backend(backend: Any) -> bool:
 
 def _rejoin_with_warnings(body: str, warnings: list[str]) -> str:
     parts = [p.strip() for p in [body, *warnings] if p and p.strip()]
-    return " ".join(parts).strip()
+    return "\n".join(parts).strip()
 
 
 class LockedFactRewriter:
@@ -309,8 +309,8 @@ class LockedFactRewriter:
         if not non_url_ids:
             return list(clauses), all_ids, 0, 0.0, "all_url_headers"
 
-        # Rút gọn preview 160 ký tự khi gửi bộ lọc CPU để tăng tốc ~2x, nhưng giữ nguyên câu đầy đủ trong id_map
-        numbered = "\n".join(f"[{fid}] {id_map[fid][:160]}" for fid in non_url_ids)
+        # Giữ nguyên mệnh đề đầy đủ (không cắt 160 ký tự làm rơi số liệu/khía cạnh ở cuối câu)
+        numbered = "\n".join(f"[{fid}] {id_map[fid]}" for fid in non_url_ids)
         prompt = f"Câu hỏi: {q}\nDữ kiện:\n{numbered}"
 
         raw_out, status, lat_ms = self.backend.generate(
@@ -330,11 +330,9 @@ class LockedFactRewriter:
             tail_ids = [f"F{idx}" for idx in range(len(head) + 1, len(clauses) + 1)]
             return [*kept_head, *tail], [*non_url_ids, *tail_ids], len(url_ids), lat_ms, "invalid_keep_ids_json"
 
-        # Fail CLOSED when SLM explicitly returns {"keep_ids": []} (rejecting all garbage clauses)
+        # Cho phép keep_ids rỗng đi qua các chốt cứu vớt 1..4 (vẫn fail CLOSED nếu thật sự toàn rác)
         kept_set = {fid for fid in parsed_ids if fid not in url_ids}
-        if not kept_set:
-            tail_ids = [f"F{idx}" for idx in range(len(head) + 1, len(clauses) + 1)]
-            return tail, tail_ids, len(head), lat_ms, "all_rejected_closed"
+        initial_empty = not kept_set
 
         # Chốt 1 (Broad-query guard): câu hỏi tổng hợp/so sánh mà cắt quá mạnh -> giữ toàn bộ non-URL
         # Không kích hoạt khi câu hỏi nhắm vào 1 mã giống/sản phẩm cụ thể (vd "Năng suất lúa ST25?")
@@ -390,7 +388,7 @@ class LockedFactRewriter:
         kept_head_ids = [fid for fid in non_url_ids if fid in kept_set]
         if not kept_head_ids:
             tail_ids = [f"F{idx}" for idx in range(len(head) + 1, len(clauses) + 1)]
-            return tail, tail_ids, len(head), lat_ms, "empty_after_guard"
+            return tail, tail_ids, len(head), lat_ms, ("all_rejected_closed" if initial_empty else "empty_after_guard")
 
         kept_head = [id_map[fid] for fid in kept_head_ids]
         tail_ids = [f"F{idx}" for idx in range(len(head) + 1, len(clauses) + 1)]
@@ -762,20 +760,25 @@ def _split_text_for_polish(text: str, entity: str, max_chars: int) -> list[str]:
             if len(sp) <= max_chars:
                 units.append(sp)
                 continue
-            words = sp.split()
-            cur_w: list[str] = []
-            cur_l = 0
-            for w in words:
-                add_l = len(w) + (1 if cur_w else 0)
-                if cur_w and cur_l + add_l > max_chars:
+            comma_parts = [cp.strip() for cp in re.split(r"(?<=,)\s+(?![0-9])", sp) if cp and cp.strip()]
+            for cp in comma_parts:
+                if len(cp) <= max_chars:
+                    units.append(cp)
+                    continue
+                words = cp.split()
+                cur_w: list[str] = []
+                cur_l = 0
+                for w in words:
+                    add_l = len(w) + (1 if cur_w else 0)
+                    if cur_w and cur_l + add_l > max_chars:
+                        units.append(" ".join(cur_w))
+                        cur_w = [w]
+                        cur_l = len(w)
+                    else:
+                        cur_w.append(w)
+                        cur_l += add_l
+                if cur_w:
                     units.append(" ".join(cur_w))
-                    cur_w = [w]
-                    cur_l = len(w)
-                else:
-                    cur_w.append(w)
-                    cur_l += add_l
-            if cur_w:
-                units.append(" ".join(cur_w))
     chunks: list[str] = []
     cur_c: list[str] = []
     cur_len = 0
@@ -1127,6 +1130,7 @@ class ShortSummaryPolisher:
         is_v711 = _is_v711_backend(backend)
         output: list[str] = []
         polished = 0
+        slm_invoked = False
         rejects: list[str] = []
         total_latency = 0.0
         for idx, block in enumerate(blocks):
@@ -1272,6 +1276,7 @@ class ShortSummaryPolisher:
                             json_mode=False,
                             timeout_s=call_timeout,
                         )
+                    slm_invoked = True
                     candidate_raw, status, latency = self._unpack_backend_output(raw_result)
                     total_latency += latency
                     candidate = (candidate_raw or "").strip()
@@ -1293,8 +1298,21 @@ class ShortSummaryPolisher:
                         sub_outputs.append(sub_text)
                         rejects.append(f"{sub_id}:{status or 'empty_output'}")
                         continue
+                    candidate = re.sub(r"\s+", " ", candidate).strip()
+                    candidate = _polish_vn_punctuation_and_connectors(
+                        candidate,
+                        required_entities=[entity] if entity else None,
+                        drop_first_ngoai_ra=True,
+                    )
+                    verify_source = sub_text
+                    if (
+                        entity
+                        and norm_vi_key(entity) in norm_vi_key(candidate)
+                        and norm_vi_key(entity) not in norm_vi_key(sub_text)
+                    ):
+                        verify_source = f"{entity}: {sub_text}"
                     check = verify_rewrite_fidelity(
-                        sub_text,
+                        verify_source,
                         candidate,
                         required_entities=[entity] if entity else None,
                         banned_materials=banned_materials,
@@ -1317,7 +1335,7 @@ class ShortSummaryPolisher:
 
         text = _rejoin_with_warnings("\n".join(output), warnings)
         return RewriteResult(
-            text=text, used_slm=polished > 0, accepted=polished > 0,
+            text=text, used_slm=(slm_invoked or polished > 0), accepted=polished > 0,
             fallback_reason="" if polished else "no_blocks_accepted", latency_ms=total_latency,
             accepted_changed=polished > 0, blocks_polished=polished, blocks_total=total,
             reject_reasons=rejects,

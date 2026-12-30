@@ -618,7 +618,7 @@ def _build_multi_aspect_balanced_summary(
                     if any(k in sn_l for k in ("nguồn gốc", "chọn tạo", "tác giả", "lai tạo")) and (
                         not pn_norm_orig or pn_norm_orig in sn_l or plant_name.split()[-1].lower() in sent_o.lower()
                     ):
-                        clean_o = _trim_clean_clause(sent_o.strip(), 220).rstrip(".")
+                        clean_o = _trim_clean_clause(sent_o.strip()).rstrip(".")
                         if clean_o and clean_o not in origin_bits:
                             origin_bits.append(clean_o)
                         break
@@ -712,7 +712,7 @@ def _build_multi_aspect_balanced_summary(
                     txt = str(ex.get("clean_text") or ex.get("text") or " ".join(ex.get("quotes") or []) or "").strip()
                     tn = norm_vi_key(txt)
                     if txt and (bool(re.search(r"\bph\b", tn)) or any(k in tn for k in ("đất", "khí hậu", "thoát nước", "nhiệt độ"))):
-                        out_paras.append(f"Đất & khí hậu ({plant_name}): {_trim_clean_clause(txt, 240)}")
+                        out_paras.append(f"Đất & khí hậu ({plant_name}): {_trim_clean_clause(txt)}")
                         break
 
     # Slot 3: Kỹ thuật trồng & chăm sóc (ưu tiên vùng sinh thái được hỏi)
@@ -777,10 +777,10 @@ def _build_multi_aspect_balanced_summary(
                     for ex in excerpts or ():
                         tx = str(ex.get("clean_text") or ex.get("text") or " ".join(ex.get("quotes") or []) or "").strip()
                         if p_norm and p_norm in norm_vi_key(tx):
-                            ex_hit = tx[:220].rstrip()
+                            ex_hit = tx.rstrip()
                             break
                     if ex_hit:
-                        pest_lines.append(f"{pn}: {_trim_clean_clause(ex_hit, 220)}")
+                        pest_lines.append(f"{pn}: {_trim_clean_clause(ex_hit)}")
                     elif vec_names:
                         pest_lines.append(f"{pn}: truyền bởi môi giới {', '.join(list(dict.fromkeys(vec_names))[:3])} (cần kiểm soát môi giới truyền bệnh)")
                     else:
@@ -2127,7 +2127,7 @@ def _check_out_of_scope_query(
     biocontrol_entities: list[dict[str, Any]] | None = None,
 ) -> str | None:
     """Từ chối an toàn các câu hỏi ngoài miền qua Semantic Router (không dùng whitelist từ khóa)."""
-    if is_banned_bvtv_catalog_query(query):
+    if is_banned_bvtv_catalog_query(query) or detect_banned_bvtv_materials(summary=query):
         return None
     ood_kind = classify_out_of_scope_semantic(query, entities=entities)
     # F-06: Biocontrol/pathogenic fungus present in KG (e.g. Trichoderma, Phytophthora) is IN-DOMAIN agronomy
@@ -7681,7 +7681,7 @@ def create_app(
                                 continue
                             _sum_n06 = norm_vi_key(_sum_m06)
                             _tr_n06 = norm_vi_key(str(_f_m06.get("trait_name") or ""))
-                            _clean_m06 = _trim_clean_clause(_sum_m06, 220).rstrip(" .;")
+                            _clean_m06 = _trim_clean_clause(_sum_m06).rstrip(" .;")
                             if not _clean_m06:
                                 continue
                             if _ft_m06 == "BuocCanhTac" and (_ph_m06 == "bon_phan" or any(k in _sum_n06 for k in ("bón phân", "bón lót", "bón thúc", "phân đạm", "npk"))):
@@ -8391,6 +8391,7 @@ def create_app(
                         _plan_obj,
                         _carried_secs,
                         use_ai=use_ai,
+                        stitch_discourse=False,
                     )
                     _chunk_used_slm = _chunk_used_slm or bool(_carried_res.used_slm)
                     _focus_ent_keys_l = {str(k).lower() for k in primary_focus_keys if k}
@@ -8399,6 +8400,20 @@ def create_app(
                         for e in entities
                         if str(e.get("entity_key") or "") in primary_focus_keys and e.get("ten")
                     }
+                    from wikicrop_kg.web.answer_formatter import (
+                        _active_asked_trait_groups as _app_active_trait_groups,
+                    )
+                    from wikicrop_kg.web.answer_formatter import (
+                        _has_word_cue as _app_has_word_cue,
+                    )
+                    _carried_trait_groups = (
+                        _app_active_trait_groups(effective_query, entities=entities)
+                        if len(primary_focus_keys) == 1 and final_summary
+                        else []
+                    )
+                    _carried_focused_hints = [
+                        lh for _gn, _qh, lhs in _carried_trait_groups for lh in lhs
+                    ]
                     _existing_sum_n = norm_vi_key(" ".join(final_summary))
                     for _sec_c in _carried_res.kept_sections:
                         _sec_txt = str(_sec_c.text or "").strip()
@@ -8407,6 +8422,8 @@ def create_app(
                         _sec_ek_ok = (not _focus_ent_keys_l) or (str(_sec_c.entity_key or "").lower() in _focus_ent_keys_l)
                         _sec_en_ok = (not _focus_ent_norms_l) or (norm_vi_key(_sec_c.entity_name) in _focus_ent_norms_l)
                         if not (_sec_ek_ok or _sec_en_ok):
+                            continue
+                        if _carried_focused_hints and not _app_has_word_cue(norm_vi_key(_sec_txt), _carried_focused_hints):
                             continue
                         _sec_n = norm_vi_key(_sec_txt.rstrip("."))
                         if _sec_n and _sec_n not in _existing_sum_n:
@@ -8453,6 +8470,17 @@ def create_app(
                             "pinned": True,
                         })
                     else:
+                        _para_hdr_ek = _single_ek
+                        _para_hdr_en = _single_en
+                        if not _para_hdr_en and ":" in _p_clean:
+                            _cand_hdr = _p_clean.split(":", 1)[0].strip()
+                            _cand_hdr_n = norm_vi_key(_cand_hdr)
+                            for _ent_h in entities:
+                                _eh_ten = str(_ent_h.get("ten") or "").strip()
+                                if _eh_ten and norm_vi_key(_eh_ten) == _cand_hdr_n:
+                                    _para_hdr_en = _eh_ten
+                                    _para_hdr_ek = str(_ent_h.get("entity_key") or "")
+                                    break
                         _clauses = [
                             cl.strip()
                             for cl in re.split(r"(?<!\d)(?<=[.!?])\s+|\s*;\s+", _p_clean)
@@ -8468,10 +8496,10 @@ def create_app(
                                 "is_safety": False,
                                 "pinned": False,
                             }
-                            if _single_ek:
-                                _cl_row["entity_key"] = _single_ek
-                            if _single_en:
-                                _cl_row["entity_name"] = _single_en
+                            if _para_hdr_ek:
+                                _cl_row["entity_key"] = _para_hdr_ek
+                            if _para_hdr_en:
+                                _cl_row["entity_name"] = _para_hdr_en
                             _sum_rows.append(_cl_row)
                 if len(_sum_rows) >= 2:
                     _sum_secs = v711_orch.build_micro_sections(_sum_rows, None, entities=entities)
@@ -8482,6 +8510,7 @@ def create_app(
                             _sum_secs,
                             use_ai=use_ai,
                             focus_entity_keys=set(primary_focus_keys) if primary_focus_keys else None,
+                            stitch_discourse=False,
                         )
                         _chunk_used_slm = _chunk_used_slm or bool(_sum_res.used_slm)
                         _kept_items = [s for s in _sum_res.kept_sections if str(s.text or "").strip()]
@@ -8544,7 +8573,13 @@ def create_app(
                     if norm_vi_key(_pl.rstrip(".")) not in _existing_mh_blob
                 ]
                 if _new_proofs:
-                    final_summary.append("Chuỗi suy luận đa chặng (WikiCrop): " + " ".join(_new_proofs))
+                    _proof_str = " ".join(_new_proofs)
+                    if "môi giới" in norm_vi_key(_proof_str):
+                        final_summary = [
+                            _p_mh for _p_mh in final_summary
+                            if "chưa ghi nhận thông tin môi giới truyền bệnh" not in norm_vi_key(str(_p_mh or ""))
+                        ]
+                    final_summary.append("Chuỗi suy luận đa chặng (WikiCrop): " + _proof_str)
                     _existing_mh_blob = norm_vi_key(" ".join(final_summary))
             for _el in _mh_epistemic_lines:
                 if norm_vi_key(_el.rstrip(".")) not in _existing_mh_blob:

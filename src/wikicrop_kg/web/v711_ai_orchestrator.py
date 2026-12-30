@@ -47,7 +47,11 @@ _NEO4J_CLASS_LABELS = frozenset({
     "BuocCanhTac",
     "TrieuChung",
 })
-_SPECIFIC_ENTITY_TYPES = frozenset({"GiongCay", "PhanNhomGiong", "SanPhamVatTu"})
+_SPECIFIC_ENTITY_TYPES = frozenset({"GiongCay", "PhanNhomGiong", "SauBenh", "SanPhamVatTu", "HoatChatDuongChat"})
+_COMPARATIVE_CUE_RE = re.compile(
+    r"\b(?:so\s+với|so\s+sánh|khác\s+với|khác\s+nhau|trong\s+khi|đối\s+với|hơn\s+so)\b",
+    re.IGNORECASE,
+)
 _UNIT_ID_RE = re.compile(r"u:(-?\d+):(-?\d+)")
 _CODE_ENTITY_RE = re.compile(r"\b[A-ZĐ]{2,6}[-.]?\d+[A-Z0-9.-]*\b")
 _NUMBER_RE = re.compile(
@@ -377,10 +381,12 @@ def _is_legal_warning_text(text: str) -> bool:
     return "[cảnh báo pháp lý" in text.casefold() or "[canh bao phap ly" in _fold_ascii(text)
 
 
-def _collapse_nested_subject_entities(matched: list[str]) -> list[str]:
-    """Collapse parent crop names (e.g. 'Lúa') and short aliases ('ST25') when a specific cultivar ('Lúa ST25') is present."""
+def _collapse_nested_subject_entities(matched: list[str], *, context_text: str = "") -> list[str]:
+    """Collapse parent crop names (e.g. 'Lúa') and short aliases ('ST25') when a specific cultivar ('Lúa ST25') is present.
+    Keep parent crop alongside cultivar in comparative sentences so F-08 locks multi-entity numeric claims."""
     if len(matched) <= 1:
         return matched
+    is_comparative = bool(_COMPARATIVE_CUE_RE.search(context_text or ""))
     def _strip_generic_head(s: str) -> str:
         sn = norm_vi_key(s)
         return re.sub(r"^(?:cây|giống|loài|cay|giong|loai)\s+", "", sn).strip()
@@ -395,6 +401,8 @@ def _collapse_nested_subject_entities(matched: list[str]) -> list[str]:
             if idx_i == idx_j or len(nj) <= len(ni):
                 continue
             if re.search(rf"(?<!\w){re.escape(ni)}(?!\w)", nj):
+                if is_comparative and re.search(r"\d", nj) and not re.search(r"\d", ni):
+                    continue
                 is_subsumed = True
                 break
         if not is_subsumed:
@@ -439,11 +447,12 @@ def _match_entities_in_text(text: str, candidate_names: Sequence[str]) -> list[s
             used_spans.append(span)
             matched.append(code)
 
-    return _collapse_nested_subject_entities(matched)
+    return _collapse_nested_subject_entities(matched, context_text=nfc_text)
 
 
 _SUBJECT_ENTITY_TYPES_FOR_POLISH: frozenset[str] = frozenset({
-    "giongcay", "phannhomgiong", "caytrong", "sanphamvattu", "variety", "crop", "product",
+    "giongcay", "phannhomgiong", "caytrong", "sanphamvattu",
+    "saubenh", "hoatchatduongchat", "variety", "crop", "product",
 })
 
 
@@ -453,21 +462,24 @@ def _preserve_banned_warnings(paragraphs: Sequence[str], banned_warnings: Sequen
     if not clean_warnings:
         return out
 
-    # Detach warnings if ShortSummaryPolisher._rejoin_with_warnings glued them with a space onto the last line.
-    if out:
+    # Detach warnings if glued with a space onto ANY paragraph in out (not only out[-1]).
+    detached: list[str] = []
+    for para in out:
+        cur = para
+        trailing_warns: list[str] = []
         changed = True
-        while changed and out:
+        while changed and cur:
             changed = False
-            tail = out[-1]
             for warn in clean_warnings:
-                if tail != warn and tail.endswith(f" {warn}"):
-                    prefix = tail[: -len(warn)].strip()
-                    out.pop()
-                    if prefix:
-                        out.append(prefix)
-                    out.append(warn)
+                if cur != warn and cur.endswith(f" {warn}"):
+                    cur = cur[: -len(warn)].strip()
+                    trailing_warns.insert(0, warn)
                     changed = True
                     break
+        if cur:
+            detached.append(cur)
+        detached.extend(trailing_warns)
+    out = detached
 
     for warn in clean_warnings:
         if not any(warn in p for p in out):
@@ -649,7 +661,11 @@ class V711AIOrchestrator:
                 canon_norm = norm_vi_key(canon_name)
                 if not canon_norm or canon_norm in seen_canon:
                     continue
-                if page_title_norm and (canon_norm == page_title_norm or canon_norm == page_title_bare):
+                if (
+                    page_title_norm
+                    and canon_type not in _SPECIFIC_ENTITY_TYPES
+                    and (canon_norm == page_title_norm or canon_norm == page_title_bare)
+                ):
                     continue
                 seen_canon.add(canon_norm)
                 resolved.append((canon_name, canon_type))
@@ -684,17 +700,33 @@ class V711AIOrchestrator:
                 if is_fact
                 else _infer_entity_mentions(raw_mentions, heading_path, text, page_title)
             )
-            if not is_fact and not entity_name and len(entity_mentions) == 1:
-                only_name = entity_mentions[0]
-                ent_meta = by_name.get(norm_vi_key(only_name))
-                if ent_meta is not None:
-                    entity_name = _extract_display_name(ent_meta) or only_name
-                    if not entity_key:
-                        entity_key = _first_str(ent_meta, "key", "entity_key", "id", "node_id", "local_id")
-                    if not entity_type:
-                        entity_type = _extract_entity_type(ent_meta)
+            if not is_fact and not entity_name and entity_mentions:
+                pick_name = ""
+                if len(entity_mentions) == 1:
+                    pick_name = entity_mentions[0]
                 else:
-                    entity_name = only_name
+                    typed_mentions = [
+                        (mn, _extract_entity_type(by_name.get(norm_vi_key(mn), {}) or {}))
+                        for mn in entity_mentions
+                    ]
+                    plant_specific = [
+                        mn for mn, et in typed_mentions if et in {"GiongCay", "PhanNhomGiong", "SanPhamVatTu"}
+                    ]
+                    plant_generic = [mn for mn, et in typed_mentions if et == "CayTrong"]
+                    if len(plant_specific) == 1:
+                        pick_name = plant_specific[0]
+                    elif not plant_specific and len(plant_generic) == 1:
+                        pick_name = plant_generic[0]
+                if pick_name:
+                    ent_meta = by_name.get(norm_vi_key(pick_name))
+                    if ent_meta is not None:
+                        entity_name = _extract_display_name(ent_meta) or pick_name
+                        if not entity_key:
+                            entity_key = _first_str(ent_meta, "key", "entity_key", "id", "node_id", "local_id")
+                        if not entity_type:
+                            entity_type = _extract_entity_type(ent_meta)
+                    else:
+                        entity_name = pick_name
 
             aspect = _first_str(row, "aspect", "predicate", "relation", "trait", "trait_key", "slot", default="general")
             depends_on = _first_str(row, "depends_on")
@@ -908,7 +940,7 @@ class V711AIOrchestrator:
             if sec.entity_key:
                 out_row["entity_key"] = sec.entity_key
             if raw_body:
-                out_row["resolved_clean_text"] = _ANAPHORA_PRONOUN_RE.sub(sec.entity_name, raw_body, count=1)
+                out_row["resolved_clean_text"] = _ANAPHORA_PRONOUN_RE.sub(sec.entity_name, raw_body)
         return copied_rows
 
     def process_sections_sequentially(
@@ -920,18 +952,21 @@ class V711AIOrchestrator:
         use_ai: bool = True,
         focus_entity_keys: set[str] | None = None,
         deadline_s: float | None = None,
+        stitch_discourse: bool = True,
     ) -> ChunkProcessResult:
         """Run sequential ID-only filtering and discourse stitching over `MicroSection`s."""
         sec_list = list(sections or ())
         try:
-            return self.chunk_processor.process(
-                query,
-                sec_list,
-                plan=plan,
-                focus_entity_keys=focus_entity_keys,
-                use_slm=bool(use_ai),
-                deadline_s=deadline_s,
-            )
+            proc_params = inspect.signature(self.chunk_processor.process).parameters
+            kwargs: dict[str, Any] = {
+                "plan": plan,
+                "focus_entity_keys": focus_entity_keys,
+                "use_slm": bool(use_ai),
+                "deadline_s": deadline_s,
+            }
+            if "stitch_discourse" in proc_params:
+                kwargs["stitch_discourse"] = bool(stitch_discourse)
+            return self.chunk_processor.process(query, sec_list, **kwargs)
         except Exception as exc:  # noqa: BLE001 - fail closed preserving sections
             return ChunkProcessResult(
                 kept_sections=sec_list,
@@ -1091,8 +1126,8 @@ class V711AIOrchestrator:
             }
 
         if has_legacy_polish:
-            editable = [b["text"] for b in blocks if not b["locked_verbatim"]]
-            locked = [b["text"] for b in blocks if b["locked_verbatim"]]
+            editable_indices = [i for i, b in enumerate(blocks) if not b["locked_verbatim"]]
+            editable = [blocks[i]["text"] for i in editable_indices]
             missing_warnings = [w for w in clean_warnings if not any(w in p for p in raw_paragraphs)]
             try:
                 params = inspect.signature(self.polisher.polish).parameters
@@ -1112,7 +1147,16 @@ class V711AIOrchestrator:
 
             if bool(getattr(res, "accepted", False)) and str(getattr(res, "text", "") or "").strip():
                 polished_body = str(res.text).strip()
-                combined = [polished_body, *locked]
+                combined = []
+                replaced = False
+                editable_set = set(editable_indices)
+                for idx_b, b in enumerate(blocks):
+                    if idx_b in editable_set:
+                        if not replaced:
+                            combined.append(polished_body)
+                            replaced = True
+                    else:
+                        combined.append(b["text"])
             else:
                 combined = list(raw_paragraphs)
 

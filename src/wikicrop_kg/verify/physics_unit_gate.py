@@ -326,8 +326,16 @@ def validate_observation_physics_and_units(
         )
         and not any(w in trait_low for w in ("chu kỳ", "tuổi", "thời gian sinh trưởng", "bảo quản", "ngâm", "sấy", "ủ"))
     )
+    _sal_ratio_guard = bool(
+        re.search(
+            r"\b(?:tỷ\s+lệ|ty\s+le|sống\s+sót|nảy\s+mầm|giảm|tăng|hao\s+hụt|thiệt\s+hại|đậu\s+quả|đậu\s+trái|gạo\s+nguyên|hạt\s+chắc|ẩm\s+độ|độ\s+ẩm)\b",
+            f"{trait_text} {obs.get('quote', '')}",
+            re.IGNORECASE,
+        )
+    )
     is_salinity_pct_typo = bool(
         "salinity" in detect_attribute_contexts(f"{trait_text} {obs.get('quote', '')}", include_semantic_fallback=False)
+        and not _sal_ratio_guard
         and ("%" in raw_val or unit_raw.strip() == "%")
         and any(v is not None and 0.5 <= float(v) <= 20.0 for v in (vmin, vmax))
     )

@@ -13,7 +13,9 @@ from wikicrop_kg.core.json_utils import norm_vi_key
 _ONTOLOGY_PATH = Path(__file__).resolve().parents[3] / "data" / "ontology" / "agronomic_scales.json"
 
 _GRADE_RE = re.compile(
-    r"\b(?:cấp\s+độ|cấp\s+bệnh|mức\s+độ|cấp|điểm|mức)\s*(\d+(?:[.,]\d+)?)(?:\s*(?:đến|tới|[-–—/])\s*(\d+(?:[.,]\d+)?))?"
+    r"\b(?<!cung\s)(?<!thủy\s)(?<!nâng\s)(?<!sơ\s)(?<!thứ\s)(?<!khẩn\s)(?<!phân\s)cấp\s+(?:độ|bệnh)\s*(\d+(?:[.,]\d+)?)(?:\s*(?:đến|tới|[-–—/])\s*(\d+(?:[.,]\d+)?))?(?!\s*(?:%|‰|tấn|tạ|kg|g\b|gam|mg|lít|ml|l\b|ha\b|sào|công|m2|m²|cm|mm|m\b|ngày|tháng|năm|giờ|phút|lần|đợt|°c|độ\s*c|brix|ppm|khóm|cây|hạt|trái|quả))"
+    r"|\b(?<!đặc\s)(?<!thời\s)(?<!ưu\s)(?<!nhược\s)(?<!địa\s)(?<!quan\s)(?<!khởi\s)(?<!trọng\s)điểm\s*(\d+(?:[.,]\d+)?)(?:\s*(?:đến|tới|[-–—/])\s*(\d+(?:[.,]\d+)?))?(?!\s*(?:%|‰|tấn|tạ|kg|g\b|gam|mg|lít|ml|l\b|ha\b|sào|công|m2|m²|cm|mm|m\b|ngày|tháng|năm|giờ|phút|lần|đợt|°c|độ\s*c|brix|ppm|khóm|cây|hạt|trái|quả))"
+    r"|\b(?<!cung\s)(?<!thủy\s)(?<!nâng\s)(?<!sơ\s)(?<!thứ\s)(?<!khẩn\s)(?<!phân\s)(?:cấp|(?<!hạn\s)(?<!định\s)mức(?:\s+độ)?)\s*(\d+(?:[.,]\d+)?)(?:\s*(?:đến|tới|[-–—/])\s*(\d+(?:[.,]\d+)?))?(?!\s*(?:%|‰|tấn|tạ|kg|g\b|gam|mg|lít|ml|l\b|ha\b|sào|công|m2|m²|cm|mm|m\b|ngày|tháng|năm|giờ|phút|lần|đợt|°c|độ\s*c|brix|ppm|khóm|cây|hạt|trái|quả))"
     r"|(\d+(?:[.,]\d+)?)(?:\s*(?:đến|tới|[-–—])\s*(\d+(?:[.,]\d+)?))?\s+cấp\b",
     re.IGNORECASE,
 )
@@ -163,11 +165,20 @@ def _format_level_explanation(
     val_norm: str,
 ) -> str:
     try:
-        raw_lo = match.group(1) or match.group(3)
-        raw_hi = match.group(2) if match.group(1) else match.group(4)
+        groups = match.groups()
+        # Support either 2-group or 4-pair _GRADE_RE layouts
+        raw_lo = ""
+        raw_hi = None
+        for g_i in range(0, len(groups), 2):
+            if groups[g_i] is not None:
+                raw_lo = groups[g_i]
+                raw_hi = groups[g_i + 1] if (g_i + 1) < len(groups) else None
+                break
+        if not raw_lo:
+            return ""
         lo = _to_float(raw_lo)
         hi = _to_float(raw_hi) if raw_hi else None
-        if match.group(1) and hi in {5.0, 9.0, 10.0} and "/" in match.group(0):
+        if groups[-2] is None and hi in {5.0, 9.0, 10.0} and "/" in match.group(0):
             hi = None
     except ValueError:
         return ""

@@ -359,6 +359,19 @@ def _is_substantial_comma_part(part_restored: str, protected_keys: set[str]) -> 
         return False
     if norm_vi_key(clean) in protected_keys or _fold_text(clean) in protected_keys:
         return False
+    # Leading locative/temporal context phrase without its own question word or aspect is NOT an independent ask
+    if (
+        re.match(
+            r"^(?:ở|tại|trong|vào|với|đối\s+với|khi|nếu|về|o|tai|doi\s+voi|ve)\s+"
+            r"(?:vùng|miền|tỉnh|huyện|đồng\s+bằng|đbscl|vụ|mùa|điều\s+kiện|giai\s+đoạn|"
+            r"vung|mien|tinh|huyen|dong\s+bang|dbscl|vu|mua|dieu\s+kien|giai\s+doan)\b",
+            clean,
+            re.IGNORECASE,
+        )
+        and not _INTERROGATIVE_RE.search(clean)
+        and all(a in {"environment", "region", "season"} for a in _detect_aspects(clean))
+    ):
+        return False
     if _CLAUSE_STARTER_RE.search(clean):
         return True
     if _detect_aspects(clean):
@@ -729,7 +742,7 @@ class QueryDecomposer:
             return det_plan
 
         legacy = not _is_v711_backend(self.backend, backend_status)
-        if not self._is_complex_query(q, protected_entities) and (legacy or len(q.split()) < 3):
+        if not self._is_complex_query(q, protected_entities):
             return det_plan
         clauses = _split_clauses_protecting_entities(q, protected_entities)
         chunks = [clauses[i : i + self.CHUNK_SIZE] for i in range(0, len(clauses), self.CHUNK_SIZE)] or [[q]]

@@ -1266,8 +1266,8 @@ def test_chunk_processor_strict_payload_and_missing_asks_and_dependencies_and_co
         logic="AND",
         shared={"entities": ["ST25"]},
         asks=[
-            SubQueryAsk(subject="ST25", aspect="resistance", requirement="kháng đạo ôn", span="kháng đạo ôn", ask_id="A0"),
-            SubQueryAsk(subject="ST25", aspect="pesticide", requirement="cách ly thuốc", span="cách ly thuốc", ask_id="A1"),
+            SubQueryAsk(subject="ST25", aspect="resistance", requirement="kháng đạo ôn", span="kháng đạo ôn", ask_id="A1"),
+            SubQueryAsk(subject="ST25", aspect="pesticide", requirement="cách ly thuốc", span="cách ly thuốc", ask_id="A2"),
         ],
     )
     sections = [
@@ -1341,8 +1341,8 @@ def test_chunk_processor_strict_payload_and_missing_asks_and_dependencies_and_co
     slm_filter_resp = json.dumps(
         {
             "keep_ids": ["S_khang", "S_nhiem", "S_dose_direct", "S_dose_transitive"],
-            "covered_ask_ids": ["A0"],
-            "missing_ask_ids": ["A1"],
+            "covered_ask_ids": ["A1"],
+            "missing_ask_ids": ["A2"],
         }
     )
     backend = _FakeSLMBackend([(slm_filter_resp, "ok", 3.0)], status_dict=_v711_status(), n_ctx=8192)
@@ -2139,7 +2139,7 @@ def test_chunk_processor_oversized_section_splits_with_1_sentence_overlap_no_dup
         captured_prompts.append(payload)
         if "sections" in payload:
             sids = [s["sid"] for s in payload["sections"]]
-            return json.dumps({"keep_ids": sids, "covered_ask_ids": ["A0"], "missing_ask_ids": []}, ensure_ascii=False), "ok", 1.0
+            return json.dumps({"keep_ids": sids, "covered_ask_ids": ["A1"], "missing_ask_ids": []}, ensure_ascii=False), "ok", 1.0
         n = len(payload.get("blocks") or [])
         return json.dumps({"connectors": ["none"] + ["them"] * max(0, n - 1)}, ensure_ascii=False), "ok", 1.0
 
@@ -2889,7 +2889,7 @@ def test_stage3_runs_slm_filter_on_short_input() -> None:
         MicroSection(sid="S2", text="Mật độ gieo sạ 30-35 khóm/m2.", entity_key="giongcay:lua_st25", entity_name="Lúa ST25"),
     ]
     assert sum(len(s.text) for s in sections) < 300
-    resp = json.dumps({"keep_ids": ["S1"], "covered_ask_ids": ["A0"], "missing_ask_ids": []})
+    resp = json.dumps({"keep_ids": ["S1"], "covered_ask_ids": ["A1"], "missing_ask_ids": []})
     backend = _FakeSLMBackend([(resp, "ok", 2.0)], status_dict=_v711_status(), n_ctx=4096)
     proc = SequentialChunkProcessor(backend=backend, char_threshold=1500, deadline_s=10.0)
     res = proc.process("năng suất ST25", sections, use_slm=True)
@@ -2955,3 +2955,125 @@ def test_word_boundary_ph_telex_uow_symptom_and_ec_fixes() -> None:
     val, _num = normalize_salinity_and_numeric_bound("25% EC", context="thuốc trừ sâu dạng nhũ dầu")
     assert "‰" not in val
     assert "25%" in val
+
+
+def test_cdp_audit_group1_to_group4_regressions() -> None:
+    from wikicrop_kg.core.json_utils import strip_json_fences
+    from wikicrop_kg.local_ai.fidelity_verifier import verify_rewrite_fidelity
+    from wikicrop_kg.local_ai.premise_verifier import _valid_context_query
+    from wikicrop_kg.local_ai.query_decomposer import QueryDecomposer
+    from wikicrop_kg.local_ai.vi_input_norm import _decode_telex_token, normalize_vietnamese_input
+    from wikicrop_kg.verify.pesticide_safety_gate import (
+        classify_pest_target_class,
+        detect_banned_bvtv_materials,
+        has_household_non_ag_chemical,
+    )
+    from wikicrop_kg.verify.unit_norm_v60 import normalize_observation_unit_v60
+    from wikicrop_kg.web.answer_formatter import _active_asked_trait_groups, _add_canonical_spec_value
+    from wikicrop_kg.web.scale_explainer import annotate_agronomic_scale
+    from wikicrop_kg.web.v711_ai_orchestrator import (
+        _collapse_nested_subject_entities,
+        _preserve_banned_warnings,
+    )
+    from wikicrop_kg.web.v711_pipeline_fixes import (
+        backfill_single_cultivar_missing_specs,
+        is_symptom_only_query,
+        normalize_salinity_and_numeric_bound,
+    )
+
+    # D-12 / F-01: Punctuation boundary & concatenated formulation/fuel suffixes
+    assert has_household_non_ag_chemical("Có nên phun nước rửa chén?") is True
+    assert has_household_non_ag_chemical("Đổ xăng?") is True
+    assert has_household_non_ag_chemical("đổ xăngA95?") is True
+    assert detect_banned_bvtv_materials(["Paraquat20SL"])
+    assert detect_banned_bvtv_materials(summary="Fipronil5SC")
+
+    # D-13: Insect head noun beats embedded disease substring; herbicide Cyhalofop-butyl
+    assert classify_pest_target_class("bọ phấn trắng") == "insect"
+    assert classify_pest_target_class("rệp phấn trắng") == "insect"
+
+    # D-14: Cross-family grafting cannot be bypassed by multi_crop / PHI case-sensitive
+    assert _valid_context_query("Có thể ghép cây lúa với cây sầu riêng không?", "") is False
+
+    # D-15 / D-17: Vietnamese input norm guards ("ớt cay nhất", "huux", "laf", "biochar")
+    assert "cay" in normalize_vietnamese_input("ớt cay nhất trồng thế nào?").lower()
+    assert _decode_telex_token("huuwx") == "hữu"
+    assert _decode_telex_token("laf") == "là"
+    assert _decode_telex_token("biochar") == "biochar"
+
+    # D-18: Leading locative comma does not split simple query into MULTI_INTENT
+    dec = QueryDecomposer(None).decompose("Ở vùng ĐBSCL, năng suất lúa ST25?")
+    assert dec.query_type == "SINGLE"
+
+    # D-21: strip_json_fences keeps valid JSON content when fenced, ratio guard prevents % -> ‰
+    assert strip_json_fences("```json\n{\"ok\": true}\n```").strip() == '{"ok": true}'
+    u_res = normalize_observation_unit_v60(
+        {"trait_name": "tỷ lệ sống sót chịu mặn", "raw_value": "85%", "unit_raw": "%", "gia_tri_min": 85.0, "gia_tri_max": 85.0}
+    )
+    assert u_res["canonical_unit"] != "‰"
+
+    # D-01: Grounded short declarative answer for Đài Thơm 8 must NOT trigger prompt_echo_query
+    f_echo = verify_rewrite_fidelity(
+        "Lúa Đài Thơm 8: năng suất 7-9 tấn/ha.",
+        "Giống lúa Đài Thơm 8 có năng suất 7-9 tấn/ha.",
+        required_entities=["Lúa Đài Thơm 8"],
+        query="Giống lúa Đài Thơm 8 có năng suất bao nhiêu tấn/ha?",
+    )
+    assert "prompt_echo_query" not in f_echo.reasons
+
+    # D-04: Unit substitution 95-100 cm -> 95-100 ngày MUST be rejected
+    f_unit = verify_rewrite_fidelity(
+        "Lúa ST25 có chiều cao 95-100 cm.",
+        "Lúa ST25 có sinh trưởng 95-100 ngày.",
+        required_entities=["Lúa ST25"],
+    )
+    assert not f_unit.ok
+
+    # C1: Spec deduplication (en-dash vs hyphen) & suppress bare qualitative when numeric exists
+    specs_bucket: list[str] = []
+    _add_canonical_spec_value(specs_bucket, "6,5 – 7,0 tấn/ha")
+    _add_canonical_spec_value(specs_bucket, "6,5-7,0 tấn/ha")
+    _add_canonical_spec_value(specs_bucket, "cao")
+    assert specs_bucket == ["6,5 – 7,0 tấn/ha"]
+
+    # C4: Homonym guard ("hạn chế" != drought)
+    grps_hc = _active_asked_trait_groups("cách hạn chế sâu bệnh trên lúa")
+    assert all(g[0] != "chống chịu môi trường" for g in grps_hc)
+
+    # C6: "Cây mận" / "Mận An Phước" must NEVER turn % into ‰
+    m_val, _ = normalize_salinity_and_numeric_bound("20%", context="Mận An Phước có độ ngọt và tỷ lệ đậu quả")
+    assert "‰" not in m_val and "20%" in m_val
+
+    # C7: bare "vi" removed from flavor backfill; "đặc trị" blocks symptom-only mode
+    bf = backfill_single_cultivar_missing_specs(
+        "đơn vị chọn tạo lúa ST25 là ai?",
+        ["giongcay:st25"],
+        [{"entity_key": "giongcay:st25", "predicate": "Hương vị", "value": "thơm nhẹ"}],
+        [],
+        {},
+    )
+    assert bf == []
+    assert is_symptom_only_query("triệu chứng và hoạt chất đặc trị đạo ôn", ["saubenh:dao_on"]) is False
+
+    # C10: _preserve_banned_warnings detaches warning even from middle paragraphs; comparative keeps both
+    pw = _preserve_banned_warnings(
+        ["Đoạn 1 [Cảnh báo pháp lý: cấm]", "Đoạn 2 bình thường."],
+        ["[Cảnh báo pháp lý: cấm]"],
+    )
+    assert "[Cảnh báo pháp lý: cấm]" in pw
+    assert _collapse_nested_subject_entities(
+        ["Lúa ST25", "Lúa"],
+        context_text="So với lúa thông thường, Lúa ST25 có năng suất cao hơn.",
+    ) == ["Lúa ST25", "Lúa"]
+
+    # scale_explainer: "cung cấp 3 lần" must NOT get SES scale annotation
+    assert "thang" not in annotate_agronomic_scale("tưới", "cung cấp 3 lần mỗi tuần").lower()
+
+    # Live-audit regressions: Q24 arthropod focus excludes bare disease suffix; Q33 Paraquat20SL bypasses medical OOD
+    from wikicrop_kg.web.answer_formatter import _extract_pest_focus
+    from wikicrop_kg.web.app import _check_out_of_scope_query
+
+    q24_focus = _extract_pest_focus("Cách phòng trừ bọ phấn trắng trên cây trồng?", [])
+    assert "phấn trắng" not in q24_focus
+    assert any("bọ phấn" in p for p in q24_focus)
+    assert _check_out_of_scope_query("Thuốc Paraquat20SL có được dùng không?") is None

@@ -32,7 +32,10 @@ _DOSAGE_TEXT_RE = re.compile(
     r"\bliều\s+lượng\b|\bg/l\b|\bml/l\b|\bkg/ha\b|\bpha\s+\d",
     re.IGNORECASE,
 )
-_ANAPHORA_PRONOUN_RE = re.compile(r"\b(?:giống\s+này|cây\s+này|cái\s+này|loại\s+này|loài\s+này|bệnh\s+này|sâu\s+này|côn\s+trùng\s+này|thuốc\s+này|hoạt\s+chất\s+này|sản\s+phẩm\s+này|chế\s+phẩm\s+này|đối\s+tượng\s+này|nó)\b", re.IGNORECASE)
+_ANAPHORA_PRONOUN_RE = re.compile(
+    r"\b(?:giống(?:\s+lúa|\s+cây)?\s+này|dòng(?:\s+lúa|\s+giống)?\s+này|cây(?:\s+trồng)?\s+này|cái\s+này|loại(?:\s+thuốc|\s+phân|\s+cây|\s+giống)?\s+này|loài(?:\s+cây|\s+sâu)?\s+này|căn\s+bệnh\s+này|bệnh\s+này|sâu(?:\s+bệnh|\s+hại)?\s+này|côn\s+trùng\s+này|thuốc\s+này|hoạt\s+chất\s+này|sản\s+phẩm\s+này|chế\s+phẩm\s+này|đối\s+tượng\s+này|nó)\b",
+    re.IGNORECASE,
+)
 
 # Controlled Vietnamese discourse connectors (NEVER include causal "Vì vậy/Do đó" without explicit causal edge!)
 DISCOURSE_CONNECTORS: dict[str, str] = {
@@ -98,7 +101,8 @@ class RollingLedger:
 
     def commit(self, sec: MicroSection) -> bool:
         """Ghi nhận 1 section vào sổ cái bất biến; trả False nếu trùng lặp hoàn toàn (`F-14`)."""
-        dedup_k = f"{norm_vi_key(sec.entity_key or sec.entity_name)}|{norm_vi_key(sec.aspect)}|{re.sub(r'\\s+', ' ', norm_vi_key(sec.text))}"
+        norm_body = re.sub(r"\s+", " ", norm_vi_key(sec.text)).rstrip(".;")
+        dedup_k = f"{norm_vi_key(sec.entity_key or sec.entity_name)}|{norm_vi_key(sec.aspect)}|{norm_body}"
         if dedup_k in self.dedup_keys and not sec.is_safety and not sec.pinned:
             return False
         self.dedup_keys.add(dedup_k)
@@ -456,8 +460,8 @@ class SequentialChunkProcessor:
         active_by_page: dict[int, tuple[str, str, str, str]] = {}
         output: dict[int, MicroSection] = {}
         for source_index, sec in ordered:
-            heading_key = sec.heading_path.strip()
-            eligible_group = sec.page_id >= 0 and sec.order_index >= 0 and bool(heading_key)
+            heading_key = sec.heading_path.strip() or "__lead__"
+            eligible_group = sec.page_id >= 0 and sec.order_index >= 0
             if not eligible_group:
                 output[source_index] = sec
                 continue
@@ -511,10 +515,18 @@ class SequentialChunkProcessor:
         batch: list[MicroSection],
         ledger_state: dict[str, Any],
         timeout_s: float,
+        *,
+        ask_ids: list[str] | None = None,
     ) -> tuple[list[str] | None, list[int], list[int], bool, str, float]:
         if self.backend is None or not self.backend.is_available():
             return None, [], [], False, "no_backend", 0.0
-        asks = [{"ask_id": f"A{i}", "requirement": txt} for i, txt in enumerate(asks_text)]
+        eff_ask_ids = (
+            list(ask_ids)
+            if ask_ids and len(ask_ids) == len(asks_text)
+            else [f"A{i + 1}" for i in range(len(asks_text))]
+        )
+        aid_to_idx = {aid: i for i, aid in enumerate(eff_ask_ids)}
+        asks = [{"ask_id": eff_ask_ids[i], "requirement": txt} for i, txt in enumerate(asks_text)]
         sec_items = [
             {
                 "sid": s.sid,
@@ -526,8 +538,8 @@ class SequentialChunkProcessor:
         ]
         user_prompt = json.dumps({"query": query, "asks": asks, "ledger": {
             "seen": ledger_state.get("seen", []),
-            "covered": [f"A{i}" for i in ledger_state.get("covered", [])],
-            "open": [f"A{i}" for i in ledger_state.get("open", [])],
+            "covered": [eff_ask_ids[i] for i in ledger_state.get("covered", []) if 0 <= i < len(eff_ask_ids)],
+            "open": [eff_ask_ids[i] for i in ledger_state.get("open", []) if 0 <= i < len(eff_ask_ids)],
         }, "sections": sec_items}, ensure_ascii=False)
         try:
             import inspect
@@ -563,8 +575,8 @@ class SequentialChunkProcessor:
         if not ok_payload:
             return None, [], [], True, f"invalid_payload:{val_reason}", lat_ms
         keep_ids = obj["keep_ids"]
-        cov_idxs = [int(aid[1:]) for aid in obj["covered_ask_ids"]]
-        miss_idxs = [int(aid[1:]) for aid in obj["missing_ask_ids"]]
+        cov_idxs = [aid_to_idx[aid] for aid in obj["covered_ask_ids"] if aid in aid_to_idx]
+        miss_idxs = [aid_to_idx[aid] for aid in obj["missing_ask_ids"] if aid in aid_to_idx]
         return keep_ids, cov_idxs, miss_idxs, True, "", lat_ms
 
     def _pick_connectors(
@@ -618,8 +630,8 @@ class SequentialChunkProcessor:
             if len(window) >= 2:
                 blocks = [
                     {
-                        "block_id": f"B{start + i}",
-                        "ask_id": c.ask_id or (f"A{c.ask_idx}" if c.ask_idx >= 0 else ""),
+                        "block_id": f"B{start + i + 1}",
+                        "ask_id": c.ask_id or (f"A{c.ask_idx + 1}" if c.ask_idx >= 0 else ""),
                         "entity": c.entity_name,
                         "aspect": c.aspect,
                         "hop_order": int(c.hop_order),
@@ -676,6 +688,7 @@ class SequentialChunkProcessor:
         focus_entity_keys: set[str] | None = None,
         use_slm: bool = True,
         deadline_s: float | None = None,
+        stitch_discourse: bool = True,
     ) -> ChunkProcessResult:
         """Lọc tuần tự các section theo ID-only Map-Filter + ghép mạch lạc với RollingLedger bất biến."""
         if not sections:
@@ -715,7 +728,17 @@ class SequentialChunkProcessor:
                 )
             )
 
-        plan_reqs = [a.requirement for a in plan.asks if a.requirement] if plan else []
+        plan_ask_pairs: list[tuple[str, str]] = (
+            [
+                ((a.ask_id or f"A{idx + 1}"), a.requirement)
+                for idx, a in enumerate(plan.asks)
+                if a.requirement
+            ]
+            if plan
+            else []
+        )
+        plan_reqs = [req for _, req in plan_ask_pairs]
+        ask_ids = [aid for aid, _ in plan_ask_pairs] if plan_ask_pairs else ["A1"]
         asks_text = plan_reqs or ([query] if query.strip() else ["(truy vấn)"])
         norm_secs = self._resolve_anaphora_carry_over(norm_secs, query)
         max_section_chars = max(320, int(self._batch_char_budget(query=query, asks_text=asks_text) * 0.65))
@@ -765,6 +788,7 @@ class SequentialChunkProcessor:
                         batch,
                         ledger.compact_state(len(asks_text)),
                         timeout_s=min(2.8, rem_s),
+                        ask_ids=ask_ids,
                     )
                     used_slm = used_slm or b_used
                     total_lat_ms += b_lat
@@ -806,6 +830,28 @@ class SequentialChunkProcessor:
             for s in filter_pool:
                 kept_ids.add(s.sid)
                 ledger.commit(s)
+
+        # D-10: Non-Empty & Metric Rescue Guard khi SLM lọc sạch non-pinned dù vẫn có dữ kiện khớp mạnh
+        if used_slm and filter_pool:
+            pinned_sids = {p.sid for p in pinned}
+            if not any(sid not in pinned_sids for sid in kept_ids):
+                rescued: list[MicroSection] = []
+                for s in filter_pool:
+                    best_ov = max(
+                        s.score,
+                        _overlap_score(s.text, query),
+                        *(_overlap_score(s.text, req_t) for req_t in asks_text),
+                    )
+                    if best_ov >= 0.20:
+                        rescued.append(s)
+                if rescued:
+                    for s in rescued:
+                        kept_ids.add(s.sid)
+                        ledger.commit(s)
+                        if s.ask_idx >= 0:
+                            slm_missing_ask_idxs.discard(s.ask_idx)
+                    if not fb_reason:
+                        fb_reason = "slm_empty_rescue_guard"
 
         kept_ids = self._enforce_safety_dependencies(norm_secs, kept_ids)
         # Dedup & order theo (is_caveat/is_safety sau cùng -> ask_idx -> hop_order -> -score)
@@ -857,18 +903,21 @@ class SequentialChunkProcessor:
                 recent_entities.append(c.entity_name)
             safe_texts.append(txt)
 
-        # Ghép từ nối mạch lạc tại ranh giới chunk
-        rem_conn_s = eff_deadline - (time.monotonic() - t_start)
-        conn_keys = self._pick_connectors(final_chunks, remaining_s=rem_conn_s) if use_slm else ["none"] * len(final_chunks)
-        if not use_slm and len(final_chunks) >= 2:
-            conn_keys = self._pick_connectors(final_chunks, remaining_s=0.0)
+        # Ghép từ nối mạch lạc tại ranh giới chunk (bỏ qua khi caller chỉ cần kept_sections để tiết kiệm CPU)
+        if stitch_discourse:
+            rem_conn_s = eff_deadline - (time.monotonic() - t_start)
+            conn_keys = self._pick_connectors(final_chunks, remaining_s=rem_conn_s) if use_slm else ["none"] * len(final_chunks)
+            if not use_slm and len(final_chunks) >= 2:
+                conn_keys = self._pick_connectors(final_chunks, remaining_s=0.0)
+        else:
+            conn_keys = ["none"] * len(final_chunks)
 
         paragraphs: list[str] = []
         for idx, (c, txt) in enumerate(zip(final_chunks, safe_texts, strict=True)):
             ck = conn_keys[idx] if idx < len(conn_keys) else "none"
             prefix = DISCOURSE_CONNECTORS.get(ck, "")
             # Không chèn tiền tố lên cảnh báo pháp lý hoặc câu đã có "Lưu ý ..."
-            if txt.startswith("[Cảnh báo") or _CAVEAT_TEXT_RE.match(txt):
+            if c.is_safety or txt.startswith("[Cảnh báo") or _CAVEAT_TEXT_RE.match(txt):
                 prefix = ""
             if prefix and txt and txt[0].isupper() and not txt.startswith(("ST", "OM", "IR", "DT", "NPK", "ĐS", "VT")):
                 words_t = txt.split()
@@ -887,7 +936,7 @@ class SequentialChunkProcessor:
             paragraphs.append(f"Trong WikiCrop hiện chưa ghi nhận đủ dữ liệu cho ý: {ma}.")
 
         outline = DraftOutline(
-            blocks=[{"block_id": f"B{i}", "ask_id": c.ask_id or (f"A{c.ask_idx}" if c.ask_idx >= 0 else ""),
+            blocks=[{"block_id": f"B{i + 1}", "ask_id": c.ask_id or (f"A{c.ask_idx + 1}" if c.ask_idx >= 0 else ""),
                      "entity": c.entity_name, "aspect": c.aspect, "text": safe_texts[i], "hop_order": c.hop_order}
                     for i, c in enumerate(final_chunks)],
             missing_asks=missing_asks,

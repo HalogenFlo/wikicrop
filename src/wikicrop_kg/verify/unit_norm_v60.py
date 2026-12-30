@@ -163,8 +163,14 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         out["unit_conversion_status"] = "canonical"
         return out
 
-    # 5. Salinity (% -> ‰ for mặn/chịu mặn)
-    if "salinity" in attr_ctxs and unit_low in {"%", "‰", "phần nghìn"}:
+    # 5. Salinity (% -> ‰ for mặn/chịu mặn), never converting percentage ratios/changes
+    _sal_ratio_ctx = bool(
+        re.search(
+            r"\b(?:tỷ\s+lệ|ty\s+le|sống\s+sót|nảy\s+mầm|giảm|tăng|hao\s+hụt|thiệt\s+hại|đậu\s+quả|đậu\s+trái|gạo\s+nguyên|hạt\s+chắc|ẩm\s+độ|độ\s+ẩm)\b",
+            f"{attr} {raw_value}".lower(),
+        )
+    )
+    if "salinity" in attr_ctxs and unit_low in {"%", "‰", "phần nghìn"} and not _sal_ratio_ctx:
         out["canonical_unit"] = "‰"
         out["canonical_value_min"] = vmin
         out["canonical_value_max"] = vmax

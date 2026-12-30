@@ -290,6 +290,8 @@ class LocalGGUFRunner:
         self._backend_kind: str = ""
         self._atexit_registered = False
         self._init_attempted = False
+        self._restart_count = 0
+        self._max_restarts = 2
         self._unavailable_reason: str = ""
 
         if not self.enabled:
@@ -412,6 +414,18 @@ class LocalGGUFRunner:
         with self._init_lock:
             if self._is_loaded():
                 return True
+            if self._server_proc is not None and self._server_proc.poll() is not None:
+                # Reap dead/zombie llama-server child before bounded restart
+                try:
+                    self._server_proc.wait(timeout=1.0)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+                self._server_proc = None
+                self._server_url = ""
+                self._server_api_key = ""
+                if self._restart_count < self._max_restarts:
+                    self._restart_count += 1
+                    self._init_attempted = False
             if self._init_attempted:
                 return False
             self._init_attempted = True
@@ -462,6 +476,8 @@ class LocalGGUFRunner:
         if not self.enabled:
             return False
         if self._is_loaded():
+            return True
+        if self._server_proc is not None and self._server_proc.poll() is not None and self._restart_count < self._max_restarts:
             return True
         if self._init_attempted:
             return False
@@ -633,6 +649,7 @@ class LocalGGUFRunner:
             done_event = threading.Event()
             result_box: list[str] = []
             err_box: list[Exception] = []
+            lock_handed_to_worker = False
 
             def _worker() -> None:
                 try:
@@ -641,10 +658,17 @@ class LocalGGUFRunner:
                     err_box.append(exc)
                 finally:
                     done_event.set()
+                    if lock_handed_to_worker:
+                        self._lock.release()
 
             worker_thread = threading.Thread(target=_worker, name="gguf-llama-call", daemon=True)
             worker_thread.start()
             if not done_event.wait(timeout=limit):
+                # Giữ lock cho đến khi worker C++ thực sự thoát để tránh đua luồng corrupt context llama.cpp
+                lock_handed_to_worker = True
+                if not worker_thread.is_alive():
+                    # Trường hợp race hiếm khi worker thoát ngay giữa wait() và gán cờ
+                    lock_handed_to_worker = False
                 return None, "timeout_fallback", (time.perf_counter() - t0) * 1000.0
             if err_box:
                 raise err_box[0]
@@ -655,4 +679,5 @@ class LocalGGUFRunner:
         except (OSError, RuntimeError, ValueError, TypeError) as exc:
             return None, f"inference_error:{type(exc).__name__}", (time.perf_counter() - t0) * 1000.0
         finally:
-            self._lock.release()
+            if not locals().get("lock_handed_to_worker", False):
+                self._lock.release()

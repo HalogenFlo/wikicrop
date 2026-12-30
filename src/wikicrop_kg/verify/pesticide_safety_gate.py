@@ -72,20 +72,29 @@ def get_household_non_ag_chemicals() -> tuple[str, ...]:
 
 
 def has_household_non_ag_chemical(text: str) -> bool:
-    """Phát hiện hóa chất tẩy rửa gia dụng trong văn bản (exact hoặc rapidfuzz ratio >= 88)."""
+    """Phát hiện hóa chất tẩy rửa gia dụng trong văn bản (exact word-bounded hoặc rapidfuzz ratio >= 88)."""
     qn = norm_vi_key(text or "")
     if not qn:
         return False
+    q_ascii = _norm_term(qn)
     for chem in _HOUSEHOLD_NON_AG_CHEMICALS:
         cn = norm_vi_key(chem)
         if not cn:
             continue
-        if f" {cn} " in f" {qn} ":
+        if re.search(rf"(?<!\w){re.escape(cn)}(?:(?!\w)|(?=[ae]?\d{{2,3}}(?!\w)))", qn):
             return True
-    toks = [t for t in re.findall(r"[a-z]{5,}", _norm_term(qn))]
+    toks = [t for t in re.findall(r"[a-z]{5,}", q_ascii)]
     for chem in _HOUSEHOLD_NON_AG_CHEMICALS:
         c_ascii = _norm_term(chem)
-        if " " in c_ascii or len(c_ascii) < 5:
+        if not c_ascii or len(c_ascii) < 4:
+            continue
+        if " " in c_ascii:
+            if re.search(rf"(?<!\w){re.escape(c_ascii)}(?!\w)", q_ascii):
+                return True
+            continue
+        if len(c_ascii) == 4:
+            if re.search(rf"(?<!\w){re.escape(c_ascii)}(?:(?!\w)|(?=[ae]?\d{{2,3}}(?!\w)))", q_ascii):
+                return True
             continue
         for tok in toks:
             if tok[0] == c_ascii[0] and abs(len(tok) - len(c_ascii)) <= 1 and fuzz.ratio(tok, c_ascii) >= 88.0:
@@ -167,15 +176,19 @@ for _grp in _REG.get("banned_or_withdrawn") or []:
     ):
         _FUZZY_BANNED_TARGETS.append((_canon_tok, _active))
 
+_FORMULATION_SUFFIX_LOOKAHEAD = (
+    r"(?:(?![a-z0-9])|(?=\d{1,3}(?:wp|wg|wdg|sc|sl|ec|ew|gr|g|br|sp|nd|btn|hp|df|fs|cs)(?![a-z0-9])))"
+)
+
 _BANNED_KEY_REGEXES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (
         label,
         re.compile(
-            r"(?<![a-z0-9])" + re.escape(k).replace(r"\ ", r"[\s\-]*").replace(r"\-", r"[\s\-]*") + r"(?![a-z0-9])"
+            r"(?<![a-z0-9])" + re.escape(k).replace(r"\ ", r"[\s\-]*").replace(r"\-", r"[\s\-]*") + _FORMULATION_SUFFIX_LOOKAHEAD
             if len(k) <= 5
             else r"(?:(?<![a-z0-9])|(?<=phun)|(?<=dung)|(?<=tuoi)|(?<=rai))"
             + re.escape(k).replace(r"\ ", r"[\s\-]*").replace(r"\-", r"[\s\-]*")
-            + r"(?![a-z0-9])",
+            + _FORMULATION_SUFFIX_LOOKAHEAD,
             re.IGNORECASE,
         ),
     )
@@ -342,8 +355,13 @@ def classify_pest_target_class(pest_name_or_key: str) -> str:
     has_accents = any(ord(ch) > 127 for ch in norm_acc)
 
     if has_accents:
-        # Check nematode first even if prefixed by "bệnh tuyến trùng"
+        # Arthropod/vector head noun takes precedence (e.g. "bọ phấn trắng", "rệp phấn trắng", "rầy nâu truyền bệnh vàng lùn")
         if re.search(r"(?<!\w)tuyến\s*trùng(?!\w)", norm_acc):
+            return "insect"
+        if re.search(
+            r"^(?:con\s+|loài\s+)?(?:bọ|rầy|rệp|sâu|nhện|ruồi|đuông|mọt|côn\s+trùng|ốc|sùng|dế|bướm|ngài|châu\s+chấu|cào\s+cào)\b",
+            norm_acc,
+        ):
             return "insect"
         if _PEST_DISEASE_MULTI_ACCENTED_RE.search(norm_acc):
             return "disease"
@@ -356,6 +374,11 @@ def classify_pest_target_class(pest_name_or_key: str) -> str:
         return ""
 
     if re.search(r"(?<!\w)tuyen\s*trung(?!\w)", norm_ascii):
+        return "insect"
+    if re.search(
+        r"^(?:con\s+|loai\s+)?(?:ray|rep|nhen|ruoi|duong|mot|con\s+trung|bo\s+phan|bo\s+tri|bo\s+nhay|bo\s+xit|sau\b|oc\s+buou|sung\b|buom\b|ngai\b)\b",
+        norm_ascii,
+    ):
         return "insect"
     if _PEST_DISEASE_MULTI_ASCII_RE.search(norm_ascii):
         return "disease"

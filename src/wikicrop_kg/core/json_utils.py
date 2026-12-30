@@ -59,7 +59,7 @@ def strip_json_fences(text: str) -> str:
                         break
                     return candidate
         
-    return cleaned
+    return source.strip() if fenced else cleaned
 
 
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")

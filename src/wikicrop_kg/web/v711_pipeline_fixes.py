@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 def _norm(value: Any) -> str:
     text = unicodedata.normalize("NFKD", str(value or "").casefold())
     cleaned = "".join(c for c in text if not unicodedata.combining(c)).replace("đ", "d")
-    cleaned = re.sub(r"[_-]+", " ", cleaned)
+    cleaned = re.sub(r"[_–—−-]+", " ", cleaned)
     return " ".join(cleaned.split())
 
 
@@ -124,7 +124,12 @@ def _spec_already_present(
     combined = f"{pred_norm}: {val_norm}".strip(": ")
     if combined and combined in existing_summary_norm:
         return True
-    if val_norm and len(val_norm) >= 4 and val_norm in existing_summary_norm and pred_norm in existing_summary_norm:
+    if (
+        val_norm
+        and pred_norm
+        and len(val_norm) >= 4
+        and re.search(rf"(?<!\w){re.escape(pred_norm)}(?:(?:\s+|[:;,—-]){re.escape(val_norm)}|.{0,24}{re.escape(val_norm)})(?!\w)", existing_summary_norm)
+    ):
         return True
     for lbl_n, existing_val_n in spec_pairs:
         if (
@@ -171,9 +176,11 @@ def backfill_single_cultivar_missing_specs(
     asks: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
         ("tgst", ("tgst", "thoi gian sinh truong", "sinh truong"), ("tgst", "thoi gian sinh truong", "sinh truong")),
         ("nang suat", ("nang suat", "yield"), ("nang suat", "yield")),
+        ("chieu cao", ("chieu cao", "cao cay"), ("chieu cao", "cao cay", "do cao")),
+        ("chong do", ("chong do", "do nga", "cung cay"), ("chong do", "do nga", "cung cay")),
         (
             "huong vi",
-            ("huong vi", "mui thom", "vi com", "vi ngot", "vi dam", "chat luong com", "do thom", "thom", "ngon", "vi"),
+            ("huong vi", "mui thom", "vi com", "vi ngot", "vi dam", "chat luong com", "do thom", "thom", "ngon"),
             ("huong vi", "mui thom", "vi com", "vi ngot", "vi dam", "chat luong com", "do thom", "thom ngon", "thom", "ngon"),
         ),
         (
@@ -232,33 +239,53 @@ def build_pure_active_composition_answer(query: str, entities: Any, rels_or_fact
         return None
     if _has_term_wb(q, "phi") and not re.search(r"\b(?:chi|mien|ton)\s+phi\b", q):
         return None
-    ingredients: list[str] = []
+    by_product: dict[str, list[str]] = {}
+    ordered_prods: list[str] = []
     for row in _rows(rels_or_facts):
         pred = _norm(_get(row, "predicate", "relation", "rel_type", "relation_type", "type", "label"))
         if not any(term in pred for term in ("hoat chat", "hoatchat", "active ingredient", "thanh phan")):
             continue
+        subj_key = _get(row, "subject_key", "source_key", "entity_key", "product_key")
+        subj_lbl = _entity_label(subj_key, entities) if subj_key else ""
         value = _get(row, "object_key", "target_key", "value", "object", "ingredient", "active")
         if isinstance(value, Mapping):
             key = _get(value, "key", "id", "entity_key")
             name = _entity_label(key, entities) if key else _pick_entity_name(value, default="")
         else:
             name = _entity_label(value, entities)
-        if name and _norm(name) not in {_norm(x) for x in ingredients}:
-            ingredients.append(name.strip())
-    if not ingredients:
+        if not name:
+            continue
+        pkey = subj_lbl or "__default__"
+        bucket = by_product.setdefault(pkey, [])
+        if pkey not in ordered_prods:
+            ordered_prods.append(pkey)
+        if _norm(name) not in {_norm(x) for x in bucket}:
+            bucket.append(name.strip())
+    if not ordered_prods:
         return None
-    product = next(
-        (_pick_entity_name(r) for r in _rows(entities)
-         if _norm(_get(r, "entity_type", "type", "kind")) in ("thuoc bvtv", "san pham", "product", "sanphamvattu")),
-        "",
-    )
-    if not product and isinstance(entities, Mapping):
+    _prod_types = ("thuoc bvtv", "san pham", "product", "sanphamvattu")
+    if len(ordered_prods) == 1 and ordered_prods[0] == "__default__":
+        ingredients = by_product["__default__"]
         product = next(
-            (_pick_entity_name(v, default=k) for k, v in entities.items()
-             if isinstance(v, Mapping) and _norm(_get(v, "entity_type", "type", "kind")) in ("thuoc bvtv", "san pham", "product", "sanphamvattu")),
+            (_pick_entity_name(r) for r in _rows(entities)
+             if _norm(_get(r, "entity_type", "type", "kind", "sub_label", "label")) in _prod_types),
             "",
         )
-    return f"{product} chứa hoạt chất {', '.join(ingredients)}." if product else f"Thành phần hoạt chất gồm {', '.join(ingredients)}."
+        if not product and isinstance(entities, Mapping):
+            product = next(
+                (_pick_entity_name(v, default=k) for k, v in entities.items()
+                 if isinstance(v, Mapping) and _norm(_get(v, "entity_type", "type", "kind", "sub_label", "label")) in _prod_types),
+                "",
+            )
+        return f"{product} chứa hoạt chất {', '.join(ingredients)}." if product else f"Thành phần hoạt chất gồm {', '.join(ingredients)}."
+    parts: list[str] = []
+    for pkey in ordered_prods:
+        ings = by_product[pkey]
+        if pkey == "__default__":
+            parts.append(f"Thành phần hoạt chất gồm {', '.join(ings)}.")
+        else:
+            parts.append(f"{pkey} chứa hoạt chất {', '.join(ings)}.")
+    return " ".join(parts)
 
 
 def is_symptom_only_query(query: str, focus_pest_keys: Sequence[str]) -> bool:
@@ -267,7 +294,13 @@ def is_symptom_only_query(query: str, focus_pest_keys: Sequence[str]) -> bool:
     q = _norm(query)
     has_accents = any(ord(ch) > 127 for ch in q_nfc)
     symptom = any(x in q for x in ("trieu chung", "dau hieu", "nhan biet", "bieu hien"))
-    other = any(x in q for x in ("phun", "dieu tri", "phong tru", "xu ly", "cach tri"))
+    other = any(
+        x in q
+        for x in (
+            "phun", "xit", "dieu tri", "phong tru", "xu ly", "cach tri",
+            "dac tri", "hoat chat", "diet", "bvtv", "4 dung", "nguyen tac 4",
+        )
+    )
     if not other:
         if has_accents:
             other = bool(re.search(r"(?<!\w)(?:thuốc|liều)(?!\w)", q_nfc)) or (
@@ -321,11 +354,14 @@ def build_symptom_only_summary(focus_pest_keys: Sequence[str], entities: Any, sy
 
 
 def filter_conflicting_region_facts(query: str, facts: Any) -> list[dict[str, Any]]:
-    """Drop northern-region evidence when the explicit target is the Mekong Delta."""
+    """Drop conflicting regional evidence symmetrically (ĐBSCL vs ĐBSH/miền Bắc)."""
     q = _norm(query)
-    if not any(x in q for x in ("dbscl", "dong bang song cuu long", "mien tay")):
+    asks_south = any(x in q for x in ("dbscl", "dong bang song cuu long", "mien tay"))
+    asks_north = any(x in q for x in ("dbsh", "dong bang song hong", "mien bac", "bac bo"))
+    if asks_south == asks_north:
         return [dict(r) for r in _rows(facts)]
-    north = ("dong bang song hong", "mien bac", "bac bo")
+    north = ("dong bang song hong", "dbsh", "mien bac", "bac bo")
+    south = ("dong bang song cuu long", "dbscl", "mien tay", "dong bang cuu long")
     dbscl_or_south_seasons = ("dbscl", "dong bang song cuu long", "dong xuan", "he thu")
     result = []
     for row in _rows(facts):
@@ -333,10 +369,14 @@ def filter_conflicting_region_facts(query: str, facts: Any) -> list[dict[str, An
             str(_get(row, k, default=""))
             for k in ("region", "region_name", "season", "value", "object", "text", "label", "quote")
         ))
-        if any(x in region for x in north):
-            continue
-        if re.search(r"\b(?:vu xuan|vu mua)\b", region) and not any(x in region for x in dbscl_or_south_seasons):
-            continue
+        if asks_south:
+            if any(x in region for x in north) and not any(x in region for x in south):
+                continue
+            if re.search(r"\b(?:vu xuan|vu mua)\b", region) and not any(x in region for x in dbscl_or_south_seasons):
+                continue
+        else:
+            if any(x in region for x in south) and not any(x in region for x in north):
+                continue
         result.append(dict(row))
     return result
 
@@ -366,7 +406,6 @@ def filter_unasked_postharvest_facts(query: str, facts: Any) -> list[dict[str, A
         "ethylen",
         "con 95%",
         "lam mat mau xanh",
-        "chuyen mau vo",
         "dong cua tu",
         "dam chin",
         "giam chin",
@@ -429,10 +468,15 @@ def _text_of(value: Any) -> str:
 
 
 def _has_salinity_context(raw: str, context: Any = "", trait: Any = "") -> bool:
+    """Detect genuine salinity context using accented Vietnamese 'mặn' on raw+trait only (never 'mận'/'mẫn' via ASCII folding)."""
+    raw_trait_nfc = unicodedata.normalize("NFC", f"{raw} {_text_of(trait)}").casefold()
+    if re.search(r"(?<!\w)mặn(?!\w)", raw_trait_nfc):
+        return True
     ctx = _norm(" ".join((raw, _text_of(context), _text_of(trait))))
     if any(term in ctx for term in _SALINITY_CTX_TERMS):
         return True
-    if re.search(r"\bman\b", ctx):
+    # Only trust compound salinity phrases in ASCII-folded text (never bare \bman\b which matches "mận"/"mẫn")
+    if re.search(r"\b(?:chiu man|nhiem man|dat man|nuoc man|phen man|man phen|vung man)\b", ctx):
         return True
     # Avoid matching pesticide formulation "25% EC" / "100EC" as electrical conductivity
     return bool(
@@ -527,10 +571,14 @@ def _row_matches_stress_terms(raw_text: str, norm_text: str, terms: list[str]) -
     return True
 
 
+_LEVEL_RANK: dict[str, int] = {"mild": 0, "weak": 1, "moderate": 2, "fair": 3, "strong": 4}
+_NEG_TOLERANCE_RE = re.compile(r"(?<!\w)(?:không|chưa|kém|yếu|mẫn\s+cảm|nhạy\s+cảm)(?!\w)", re.IGNORECASE)
+
+
 def format_dual_stress_varieties_summary(rows: Any, stress_terms: Sequence[str] = ("phèn", "mặn")) -> tuple[list[str], list[dict[str, Any]]]:
-    """Group varieties with evidence for each stress, with grounded yield/evidence records."""
+    """Group varieties with evidence for each stress, deduplicated with conservative min-level."""
     terms = [_norm(x) for x in stress_terms]
-    groups: dict[str, list[str]] = {"strong": [], "fair": [], "moderate": [], "weak": [], "mild": []}
+    by_var: dict[str, dict[str, Any]] = {}
     evidence: list[dict[str, Any]] = []
     for row in _rows(rows):
         joined = " ".join(_text_of(v) for v in row.values())
@@ -538,12 +586,16 @@ def format_dual_stress_varieties_summary(rows: Any, stress_terms: Sequence[str] 
         text = _norm(joined)
         if not _row_matches_stress_terms(raw_text, text, terms):
             continue
-        name = str(_get(row, "variety", "variety_name", "cultivar", "label", "name", "entity_key", default=""))
+        name = str(_get(row, "variety", "variety_name", "cultivar", "label", "name", "entity_key", default="")).strip()
+        if not name:
+            continue
         raw_strength = unicodedata.normalize(
             "NFC", str(_get(row, "tolerance", "level", "strength", "classification", default=""))
         ).casefold()
         strength = _norm(raw_strength)
-        if any(x in strength for x in ("rat tot", "cao", "manh", "strong")):
+        if _NEG_TOLERANCE_RE.search(raw_strength):
+            bucket = "weak"
+        elif any(x in strength for x in ("rat tot", "cao", "manh", "strong")):
             bucket = "strong"
         elif any(x in strength for x in ("nhe", "mild")):
             bucket = "mild"
@@ -561,9 +613,26 @@ def format_dual_stress_varieties_summary(rows: Any, stress_terms: Sequence[str] 
             bucket = "moderate"
         yield_value = _clean_yield_unit(_get(row, "yield", "yield_value", "nang_suat", "nang_suat_tan_ha"))
         has_yield = yield_value not in (None, "")
-        detail = f"{name}" + (f" — năng suất {yield_value}" if has_yield else "")
-        groups[bucket].append((0 if has_yield else 1, detail))
+        vkey = _norm(name)
+        existing = by_var.get(vkey)
+        if existing is None:
+            by_var[vkey] = {
+                "name": name,
+                "bucket": bucket,
+                "yield_value": yield_value if has_yield else None,
+                "has_yield": has_yield,
+            }
+        else:
+            if _LEVEL_RANK.get(bucket, 2) < _LEVEL_RANK.get(existing["bucket"], 2):
+                existing["bucket"] = bucket
+            if not existing["has_yield"] and has_yield:
+                existing["yield_value"] = yield_value
+                existing["has_yield"] = True
         evidence.append({"variety": name, "stress_terms": list(stress_terms), "level": str(strength), "yield": yield_value, "source": dict(row)})
+    groups: dict[str, list[tuple[int, str]]] = {"strong": [], "fair": [], "moderate": [], "weak": [], "mild": []}
+    for info in by_var.values():
+        detail = f"{info['name']}" + (f" — năng suất {info['yield_value']}" if info["has_yield"] else "")
+        groups[info["bucket"]].append((0 if info["has_yield"] else 1, detail))
     lines = []
     for key, title in (
         ("strong", "Chịu tốt"),

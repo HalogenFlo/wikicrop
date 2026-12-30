@@ -43,10 +43,11 @@ _BN_UNIT_ACCENTS: dict[str, str] = {
 }
 
 _TELEX_CUE_RE = re.compile(
-    r"(?:^dd|aa|ee|oo|aw|ow|uw|[aeiouy][sfrxj]$|[aeiouy][a-z]{0,2}[sfrxj]$)",
+    r"(?:^dd|uuw|uow|aa|ee|oo|aw|ow|uw|[aeiouy][sfrxj]$|[aeiouy][a-z]{0,2}[sfrxj]$)",
     re.IGNORECASE,
 )
 _VOWEL_BASE_MAP: dict[str, str] = {
+    "uuw": "ưu",
     "uow": "ươ",
     "aa": "â",
     "ee": "ê",
@@ -54,7 +55,6 @@ _VOWEL_BASE_MAP: dict[str, str] = {
     "aw": "ă",
     "ow": "ơ",
     "uw": "ư",
-    "uu": "ú",
 }
 _TONE_TABLE: dict[str, dict[str, str]] = {
     "a": {"s": "á", "f": "à", "r": "ả", "x": "ã", "j": "ạ"},
@@ -84,7 +84,7 @@ _VI_5SLOT_TONES: frozenset[str] = frozenset({"\u0300", "\u0301", "\u0303", "\u03
 _VI_5SLOT_VALID_VBASE: frozenset[str] = frozenset({
     "a", "e", "i", "o", "u", "y",
     "ai", "ao", "au", "ay", "eo", "eu", "ia", "ie", "iu", "oa", "oe", "oi",
-    "oo", "ua", "ue", "ui", "uo", "uy", "ya", "ye", "yu",
+    "oo", "ua", "ue", "ui", "uo", "uu", "uy", "ya", "ye", "yu",
     "ieu", "oai", "oao", "oay", "oeo", "uoi", "uou", "uya", "uye", "uyu",
 })
 _ALL_KG_SURFACE_LABELS: frozenset[str] = frozenset({
@@ -371,8 +371,10 @@ def _decode_telex_token(tok: str) -> str:
             work = work.replace(pat, rep, 1)
     if tone:
         work = _apply_tone(work, tone)
-    # Only accept if decoding actually changed the string to valid Vietnamese
-    return work if work != low else tok
+    # Only accept if decoding actually changed the string to a valid 5-slot Vietnamese syllable
+    if work != low and parse_vi_syllable_5slot(work) is not None:
+        return work
+    return tok
 
 
 def normalize_vietnamese_input(
@@ -431,12 +433,25 @@ def normalize_vietnamese_input(
             decoded_tokens.append(tok)
             prev_was_title_ascii = cur_is_title_ascii and not any(ch in ",;.?!)" for ch in trail)
             continue
-        # Inside an already-accented Vietnamese sentence, never blindly decode a single trailing tone key (s/f/r/x/j)
+        # Inside an already-accented Vietnamese sentence, only decode clear Telex digraphs or trailing tone markers that yield valid Vietnamese syllables (e.g. "laf" -> "là", never "virus"/"brix")
         if (
             has_vi_accents
             and core_low not in _TELEX_COMMON_WORDS
-            and not re.search(r"(?:^dd|aa|ee|oo|aw|ow|uw)", core_low)
+            and not re.search(r"(?:^dd|uuw|uow|aa|ee|oo|aw|ow|uw)", core_low)
         ):
+            _is_mixed_telex_tone = (
+                core.isascii()
+                and core.isalpha()
+                and 2 <= len(core) <= 7
+                and core_low.endswith(("f", "j", "x", "r"))
+                and core_low not in _NON_TELEX_WORDS
+            )
+            if _is_mixed_telex_tone:
+                _dec_m = _decode_telex_token(core)
+                if _dec_m != core:
+                    decoded_tokens.append(f"{lead}{_dec_m}{trail}")
+                    prev_was_title_ascii = False
+                    continue
             decoded_tokens.append(tok)
             prev_was_title_ascii = cur_is_title_ascii and not any(ch in ",;.?!)" for ch in trail)
             continue
@@ -788,12 +803,22 @@ def normalize_vietnamese_input(
             if src_p and dst_p:
                 result = re.sub(rf"(?<!\w){re.escape(str(src_p))}(?!\w)", str(dst_p), result, flags=re.IGNORECASE)
         for head_src, head_dst in (sh.get("accented_prefix_pairs") or {}).items():
-            result = re.sub(
-                rf"(?<!\w){re.escape(str(head_src))}\s+(?=[a-zà-ỹđ]*[à-ỹđ])",
-                f"{head_dst} ",
-                result,
-                flags=re.IGNORECASE,
-            )
+            if str(head_src).lower() == "cay":
+                if has_vi_accents:
+                    continue
+                result = re.sub(
+                    r"(?<!\w)(?<!ớt\s)(?<!ot\s)(?<!gừng\s)(?<!gung\s)(?<!tiêu\s)(?<!tieu\s)(?<!vị\s)(?<!vi\s)(?<!độ\s)(?<!do\s)(?<!mùi\s)(?<!mui\s)(?<!rất\s)(?<!rat\s)(?<!khá\s)(?<!kha\s)(?<!ít\s)(?<!it\s)(?<!không\s)(?<!khong\s)(?<!chua\s)cay\s+(?!(?:nhất|nhat|nồng|nong|nhẹ|nhe|vừa|vua|xè|xe)\b)(?=[a-zà-ỹđ]*[à-ỹđ])",
+                    f"{head_dst} ",
+                    result,
+                    flags=re.IGNORECASE,
+                )
+            else:
+                result = re.sub(
+                    rf"(?<!\w){re.escape(str(head_src))}\s+(?=[a-zà-ỹđ]*[à-ỹđ])",
+                    f"{head_dst} ",
+                    result,
+                    flags=re.IGNORECASE,
+                )
         bi_heads = [re.escape(str(x)) for x in (sh.get("bi_problem_heads") or []) if x]
         if bi_heads:
             result = re.sub(

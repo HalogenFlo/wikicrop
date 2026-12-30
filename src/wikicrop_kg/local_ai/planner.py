@@ -707,6 +707,16 @@ def preserve_query_anchors(
             missing.append(span)
 
     for tok in _CODE_ANCHOR_RE.findall(orig):
+        # Skip VNI-typed Vietnamese syllables (e.g. "Giong61", "lua1", "co1", "nang8")
+        m_vni = re.match(r"^([A-Za-z]{2,7})([1-9]{1,2})$", tok)
+        if m_vni:
+            pref_v, _digs_v = m_vni.groups()
+            _cult_prefs = {"ST", "OM", "DT", "IR", "VN", "TH", "BC", "HD", "TBR", "VNR", "NK", "DK", "LVN", "BM", "CS", "VD", "HT", "LD", "KL", "KT"}
+            if pref_v.upper() not in _cult_prefs:
+                from wikicrop_kg.local_ai.vi_input_norm import parse_vi_syllable_5slot
+
+                if parse_vi_syllable_5slot(pref_v.lower()) is not None:
+                    continue
         if not _already_present(tok) and tok not in missing:
             missing.append(tok)
 
@@ -781,6 +791,11 @@ _TAXON_PHRASE_RE = re.compile(
 )
 
 
+_NON_TAXON_AFTER_HEAD: frozenset[str] = frozenset({
+    "re", "la", "phan", "tan", "giong", "may", "ung", "nganh", "nhom", "doi", "cuc", "phi", "chi", "mon",
+})
+
+
 def _protect_taxon_phrases(orig: str, candidate: str) -> str:
     """Bảo vệ cụm phân loại 'họ Cà', 'họ Đậu', 'họ Lúa'... trong câu gốc không bị SLM đổi nhầm ('họ Cà' -> 'họ Cải')."""
     if not orig or not candidate:
@@ -791,18 +806,22 @@ def _protect_taxon_phrases(orig: str, candidate: str) -> str:
         head_word = m.group(2).split()[0]
         if not _VI_DIACRITIC_RE.search(head_word) and not head_word[:1].isupper():
             continue
+        head_plain = _strip_vi_accents_plain(head_word).lower()
+        if rank_tok.lower() in {"bộ", "chi"} and head_plain in _NON_TAXON_AFTER_HEAD:
+            continue
         exact_pair = f"{rank_tok} {head_word}"
         if re.search(rf"(?<!\w){re.escape(exact_pair)}(?!\w)", out, re.IGNORECASE):
             continue
-        head_plain = _strip_vi_accents_plain(head_word).lower()
-        # Tìm cụm "<rank> <word>" tương ứng trong out mà <word> bị đổi dấu/sửa sai (cùng prefix >= 2 ký tự hoặc cùng độ dài ±1)
+        # Tìm cụm "<rank> <word>" tương ứng trong out mà <word> bị rớt dấu hoặc bị đổi sang họ khác (giữ nguyên sửa dấu hợp lệ như "bộ rể" -> "bộ rễ", "họ càm" -> "họ Cam")
         for om in list(re.finditer(rf"(?<!\w){re.escape(rank_tok)}\s+([A-Za-zÀ-ỹĐđ]+)(?!\w)", out, re.IGNORECASE)):
             ow = om.group(1)
             ow_plain = _strip_vi_accents_plain(ow).lower()
-            if (
-                ow_plain == head_plain
-                or (len(head_plain) >= 2 and len(ow_plain) >= 2 and ow_plain[:2] == head_plain[:2] and abs(len(ow_plain) - len(head_plain)) <= 2)
-            ):
+            if ow_plain == head_plain:
+                if _VI_DIACRITIC_RE.search(ow) or (ow[:1].isupper() and not head_word[:1].isupper()):
+                    continue
+                out = out[: om.start()] + exact_pair + out[om.end() :]
+                break
+            if len(head_plain) >= 2 and len(ow_plain) >= 2 and ow_plain[:2] == head_plain[:2] and abs(len(ow_plain) - len(head_plain)) <= 2 and head_word[:1].isupper():
                 out = out[: om.start()] + exact_pair + out[om.end() :]
                 break
     return out
@@ -853,12 +872,13 @@ def _protect_scientific_and_accented_tokens(orig: str, candidate: str) -> str:
     return out
 
 
-def _restore_dropped_accents(source_text: str, slm_text: str) -> str:
+def _restore_dropped_accents(source_text: str, slm_text: str, *, allow_func_word_correction: bool = False) -> str:
     """Restore Vietnamese diacritics from `source_text` ONLY when the SLM actually dropped an accented occurrence (count-conservation invariant: prevents corrupting 'trong' when 'trồng' already appears in the same sentence)."""
     src = (source_text or "").strip()
     out = (slm_text or "").strip()
     if not src or not out:
         return out
+    _plain_func_words = {"do", "cho", "trong", "la", "co", "vao", "ra", "sao", "hay"}
     src_words = re.findall(r"[A-Za-zÀ-ỹĐđ]+", src)
     out_words = re.findall(r"[A-Za-zÀ-ỹĐđ]+", out)
 
@@ -883,6 +903,8 @@ def _restore_dropped_accents(source_text: str, slm_text: str) -> str:
     deficit: dict[str, tuple[str, int]] = {}
     for plain, forms in by_plain_forms.items():
         if len(forms) != 1:
+            continue
+        if allow_func_word_correction and plain in _plain_func_words:
             continue
         acc = next(iter(forms))
         missing = src_accented_counts.get(acc, 0) - out_accented_counts.get(acc, 0)
@@ -1128,7 +1150,13 @@ class LocalQueryPlanner:
 
         # Giữ nguyên cơ chế AI Local sửa chính tả tiếng Việt có dấu ("đau"->"đâu", "năng xuất"->"năng suất"),
         # đồng thời bảo vệ tại chỗ tên khoa học/hóa chất ("Copper", "Solanaceae") và cụm phân loại ("họ Cà", "họ Lúa").
-        accent_kept_q = _restore_dropped_accents(pre_norm or orig, norm_q_raw)
+        _orig_already_accented = bool(_VI_DIACRITIC_RE.search(orig))
+        _norm_has_accents = bool(_VI_DIACRITIC_RE.search(norm_q_raw))
+        accent_kept_q = _restore_dropped_accents(
+            pre_norm or orig,
+            norm_q_raw,
+            allow_func_word_correction=(_orig_already_accented and _norm_has_accents),
+        )
         sci_kept_q = _protect_scientific_and_accented_tokens(orig, accent_kept_q)
         taxon_kept_q = _protect_taxon_phrases(orig, sci_kept_q)
         restored_q = restore_kg_entities_from_raw(pre_norm or orig, taxon_kept_q, self._entity_accent_map)
@@ -1140,9 +1168,18 @@ class LocalQueryPlanner:
         # Bảo vệ các cụm nông học dễ bị SLM 1.7B biến âm tại chỗ trước khi kiểm tra must_term
         orig_and_pre_low = f"{orig} || {pre_norm or ''}".lower()
         safe_norm_q = _restore_corrupted_domain_phrases(orig_and_pre_low, safe_norm_q)
-        # Bảo toàn mã giống viết hoa toàn bộ (vd DONA, RI6, NPK loại trừ) nếu SLM đánh rơi hoặc làm méo thành tên khác
-        for cap_code in re.findall(r"(?<![A-Za-zÀ-ỹĐđ0-9])[A-Z]{3,10}(?![A-Za-zÀ-ỹĐđ0-9])", orig):
-            if cap_code in {"NPK", "BVTV", "GPS", "DNA", "RNA", "ATP", "WHO", "FAO", "ĐBSCL", "TNHH"}:
+        # Bảo toàn mã giống viết hoa toàn bộ (vd DONA, RI6) — bỏ qua nếu cả câu gõ ALL-CAPS hoặc là viết tắt chuẩn
+        _orig_alphas = [c for c in orig if c.isalpha()]
+        _is_all_caps_query = bool(_orig_alphas) and (sum(1 for c in _orig_alphas if c.isupper()) / len(_orig_alphas)) >= 0.60
+        _excl_acronyms = {
+            "NPK", "BVTV", "GPS", "DNA", "RNA", "ATP", "WHO", "FAO", "ĐBSCL", "DBSCL",
+            "TNHH", "TGST", "IPM", "PHI", "GAP", "VIETGAP", "GLOBALGAP", "BNN", "BNNPTNT", "BNNMT", "UBND", "HTX",
+        }
+        _safe_norm_ascii_up = _strip_vi_accents_plain(safe_norm_q).upper()
+        for cap_code in ([] if _is_all_caps_query else re.findall(r"(?<![A-Za-zÀ-ỹĐđ0-9])[A-Z]{3,10}(?![A-Za-zÀ-ỹĐđ0-9])", orig)):
+            if cap_code in _excl_acronyms:
+                continue
+            if re.search(rf"(?<![A-Za-z0-9]){re.escape(_strip_vi_accents_plain(cap_code).upper())}(?![A-Za-z0-9])", _safe_norm_ascii_up):
                 continue
             if not re.search(rf"(?<![A-Za-zÀ-ỹĐđ0-9]){re.escape(cap_code)}(?![A-Za-zÀ-ỹĐđ0-9])", safe_norm_q, re.IGNORECASE):
                 # Nếu SLM ghi đè cụm "<cây> DONA" thành "<cây> Monthrong Thái" -> khôi phục trực tiếp mã gốc

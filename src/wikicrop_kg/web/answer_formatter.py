@@ -256,10 +256,14 @@ def _load_kg_pest_surfaces() -> tuple[str, ...]:
 def _extract_pest_focus(query: str, entities: list[dict[str, Any]]) -> set[str]:
     """Trích xuất tên sâu bệnh trọng tâm trực tiếp từ cụm ngữ pháp câu hỏi, thực thể :SauBenh đã khớp và từ điển KG động."""
     qn = norm_vi_key(query or "")
-    focus: set[str] = {
-        p for p in _extract_query_pest_phrases(query)
-        if len(p) >= 2 and p not in _GENERIC_PEST_FOCUS_TERMS
-    }
+    _trail_stop_re = re.compile(
+        r"\s+(?:như|là|có|gì|nào|không|thế|sao|trên|ở|tại|cho|của|và|hay|hoặc|bằng|để|khi)\b.*$"
+    )
+    focus: set[str] = set()
+    for raw_p in _extract_query_pest_phrases(query):
+        p = _trail_stop_re.sub("", norm_vi_key(raw_p)).strip()
+        if len(p) >= 2 and p not in _GENERIC_PEST_FOCUS_TERMS:
+            focus.add(p)
     if any(k in qn for k in ("bệnh", "sâu", "rầy", "phòng trừ", "thuốc", "phun")):
         for term in _load_kg_pest_surfaces():
             if len(term.split()) >= 2 and re.search(rf"(?<!\w){re.escape(term)}(?!\w)", qn):
@@ -275,6 +279,15 @@ def _extract_pest_focus(query: str, entities: list[dict[str, Any]]) -> set[str]:
                 stripped = re.sub(r"^(?:bệnh|nấm)\s+", "", nmn).strip()
                 if len(stripped) >= 3 and stripped not in _GENERIC_PEST_FOCUS_TERMS:
                     focus.add(stripped)
+    # Remove bare non-arthropod tail substrings subsumed by an arthropod pest phrase (e.g. "phấn trắng" under "bọ phấn trắng")
+    _arthro_head_re = re.compile(r"^(?:bọ|rầy|rệp|sâu|nhện|ruồi|đuông|mọt|sùng|dế|bướm|ngài)\b")
+    arthro_phrases = [p for p in focus if _arthro_head_re.match(p)]
+    if arthro_phrases:
+        focus = {
+            p for p in focus
+            if _arthro_head_re.match(p)
+            or not any(ap != p and ap.endswith(f" {p}") for ap in arthro_phrases)
+        }
     return focus
 
 
@@ -1325,8 +1338,9 @@ def _subject_matches_target(text: str, subj_key: str, target: dict[str, Any]) ->
     tk = str(target.get("entity_key") or "")
     if subj_key and tk and subj_key == tk:
         return True
+    cleaned_text = re.sub(r"\s*\(hướng\s+dẫn\s+chung[^)]*\)\s*$", "", str(text or ""), flags=re.IGNORECASE).strip()
     tc = str(target.get("compact") or "")
-    sc = _compact_alnum_vi(text)
+    sc = _compact_alnum_vi(cleaned_text)
     if tc and sc and tc == sc:
         return True
     for al in target.get("aliases") or []:
@@ -1377,8 +1391,8 @@ _ASKED_TRAIT_GROUPS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = 
     ),
     (
         "chống chịu môi trường",
-        ("chống chịu", "chịu mặn", "chịu phèn", "chịu hạn", "chịu lạnh", "chịu ngập", "chịu úng", "đổ ngã", "mặn", "phèn", "hạn"),
-        ("chống chịu", "chịu", "mặn", "phèn", "hạn", "lạnh", "ngập", "úng", "đổ ngã", "nhạy cảm"),
+        ("chống chịu", "chịu mặn", "chịu phèn", "chịu hạn", "khô hạn", "hạn hán", "chịu lạnh", "chịu ngập", "chịu úng", "đổ ngã", "chống đổ", "cứng cây", "nhiễm mặn", "độ mặn", "nhiễm phèn"),
+        ("chống chịu", "chịu", "mặn", "phèn", "khô hạn", "chịu hạn", "hạn hán", "lạnh", "ngập", "úng", "đổ ngã", "chống đổ", "cứng cây", "nhạy cảm"),
     ),
     (
         "nguồn gốc & tác giả",
@@ -1392,8 +1406,8 @@ _ASKED_TRAIT_GROUPS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = 
     ),
     (
         "đất & kỹ thuật canh tác",
-        ("đất", "ph", "kỹ thuật trồng", "kỹ thuật canh tác", "canh tác", "cách trồng", "môi trường", "thời vụ", "mùa vụ"),
-        ("đất", "ph", "môi trường", "kỹ thuật canh tác", "làm đất", "thời vụ", "vùng thích nghi"),
+        ("đất", "ph", "kỹ thuật trồng", "kỹ thuật canh tác", "canh tác", "cách trồng", "trồng như thế nào", "môi trường", "thời vụ", "mùa vụ", "vụ nào", "xay xát"),
+        ("đất", "ph", "môi trường", "kỹ thuật canh tác", "làm đất", "thời vụ", "vùng thích nghi", "xay xát", "gieo trồng", "chăm sóc", "tưới", "bón phân"),
     ),
     (
         "mật độ & gieo trồng",
@@ -1402,16 +1416,18 @@ _ASKED_TRAIT_GROUPS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = 
     ),
     (
         "bón phân",
-        ("bón phân", "phân bón", "lượng phân"),
-        ("bón phân", "phân"),
+        ("bón phân", "phân bón", "lượng phân", "bón lót", "bón thúc"),
+        ("bón phân", "phân", "bón lót", "bón thúc"),
     ),
 )
 
 _GROUP_REL_TYPES: dict[str, frozenset[str]] = {
     "kháng sâu bệnh": frozenset({"KHANG", "CHONG_CHIU", "BI_HAI_BOI"}),
     "chống chịu môi trường": frozenset({"CHONG_CHIU", "THICH_HOP_VOI", "THICH_NGHI_TAI"}),
-    "nguồn gốc & tác giả": frozenset({"CO_XUAT_XU_TU", "DUOC_CHON_TAO_BOI"}),
-    "đất & kỹ thuật canh tác": frozenset({"THICH_HOP_VOI", "THICH_NGHI_TAI"}),
+    "nguồn gốc & tác giả": frozenset({"CO_XUAT_XU_TU", "DUOC_CHON_TAO_BOI", "CO_NGUON_GOC_TU"}),
+    "đất & kỹ thuật canh tác": frozenset({"THICH_HOP_VOI", "THICH_NGHI_TAI", "DUOC_CHON_TAO_BOI"}),
+    "năng suất": frozenset({"CO_DAC_DIEM"}),
+    "thời gian sinh trưởng": frozenset({"CO_DAC_DIEM"}),
 }
 
 
@@ -1635,6 +1651,7 @@ def _build_multi_subject_summary_paragraphs(
             "CHONG_CHIU": "chống chịu",
             "BI_HAI_BOI": "lưu ý sâu bệnh",
             "CO_XUAT_XU_TU": "xuất xứ từ",
+            "CO_NGUON_GOC_TU": "nguồn gốc từ",
             "DUOC_CHON_TAO_BOI": "chọn tạo bởi",
             "THUOC_PHAN_LOAI": "thuộc phân loại",
             "THICH_HOP_VOI": "thích hợp",
@@ -1726,6 +1743,43 @@ def _build_multi_subject_summary_paragraphs(
     return paragraphs
 
 
+_BARE_QUALITATIVE_SPEC_VALUES: frozenset[str] = frozenset({
+    "cao", "thấp", "tốt", "khá", "trung bình", "ổn định", "khá cao", "rất cao", "rất tốt",
+})
+
+
+def _canonical_spec_value_sig(val: str) -> str:
+    """Chuẩn hóa chữ ký giá trị thông số để khử trùng lặp '6,5 – 7,0 tấn/ha' vs '6.5-7.0 tấn/ha'."""
+    s = norm_vi_key(val or "")
+    s = re.sub(r"[–—−]", "-", s)
+    s = re.sub(r"\s*-\s*", "-", s)
+    s = re.sub(r"(\d),(\d)", r"\1.\2", s)
+    s = re.sub(r"\s+", " ", s).strip(" .;")
+    return s
+
+
+def _add_canonical_spec_value(bucket: list[str], value: str) -> None:
+    v_sig = _canonical_spec_value_sig(value)
+    if not v_sig:
+        return
+    if any(_canonical_spec_value_sig(existing) == v_sig for existing in bucket):
+        return
+    new_has_num = bool(re.search(r"\d", value))
+    v_norm_plain = norm_vi_key(value).strip(" .;")
+    if (
+        not new_has_num
+        and v_norm_plain in _BARE_QUALITATIVE_SPEC_VALUES
+        and any(re.search(r"\d", ex) for ex in bucket)
+    ):
+        return
+    if new_has_num:
+        bucket[:] = [
+            ex for ex in bucket
+            if not (not re.search(r"\d", ex) and norm_vi_key(ex).strip(" .;") in _BARE_QUALITATIVE_SPEC_VALUES)
+        ]
+    bucket.append(value)
+
+
 def _clean_spec_value(value: str) -> str:
     txt = (value or "").strip(" .")
     if not txt:
@@ -1792,8 +1846,7 @@ def _collect_key_specs(
             merged_order.append(key)
             if kind:
                 spec_kind[key] = kind
-        if not any(norm_vi_key(v_clean) == norm_vi_key(existing) for existing in merged_vals[key]):
-            merged_vals[key].append(v_clean)
+        _add_canonical_spec_value(merged_vals[key], v_clean)
 
     has_focused_variety_facts = bool(variety_surfaces) and any(
         any(
@@ -1978,7 +2031,7 @@ def _collect_key_specs(
             inferred_phases = ({step_phase} if step_phase else set()) | _detect_phase_intents(summary)
             if has_matching_phase_steps and not (inferred_phases & w_phases):
                 continue
-            val = _trim_at_word_boundary(summary, 240).rstrip(" .")
+            val = summary.rstrip(" .")
             summ_norm = norm_vi_key(summary)
             extra_mats = [
                 str(m).strip()
@@ -4895,7 +4948,7 @@ def _format_crop_varieties_overview(
             qn_ov,
         ):
             fields.add("resistance")
-        if "chat_luong" in sem_traits or re.search(
+        if "pham_chat_cam_quan" in sem_traits or "chat_luong" in sem_traits or re.search(
             r"\b(?:chất\s+lượng|phẩm\s+chất|thơm|dẻo|ngon|hương\s+vị|dài\s+hạt|gạo)\b",
             qn_ov,
         ):
@@ -5322,6 +5375,28 @@ def format_web_answer(
         pest_prose = [p for p in prose_candidates if _matches_pest_focus(p, pest_focus)]
         if pest_prose or any(_matches_pest_focus(" ".join(str(x) for x in (f.get("target_pests") or [])), pest_focus) for f in f_list):
             prose_candidates = pest_prose
+        else:
+            # Even when no structured guidance matched, never keep spray sentences targeting a different pest
+            # (only apply when the query actually asks about pest control/treatment and never drop matching topic tokens).
+            _qn_pf_else = norm_vi_key(query or "")
+            if any(k in _qn_pf_else for k in ("phòng trừ", "đặc trị", "trị ", "thuốc", "phun", "xịt")):
+                _generic_pf_toks = {
+                    "bệnh", "sâu", "rầy", "rệp", "bọ", "nấm", "lúa", "cây", "trồng",
+                    "trên", "của", "với", "như", "thế", "nào", "cách", "hại", "lá",
+                }
+                _specific_pf_toks = {
+                    t for pf in pest_focus for t in norm_vi_key(pf).split()
+                    if len(t) >= 3 and t not in _generic_pf_toks
+                }
+                prose_candidates = [
+                    p for p in prose_candidates
+                    if (_specific_pf_toks and any(st in norm_vi_key(p) for st in _specific_pf_toks))
+                    or not re.search(
+                        r"\b(?:phun\s+thuốc|sử\s+dụng\s+các\s+l[oọ]ại\s+thuốc|trừ\s+(?:đạo\s+ôn|khô\s+vằn|rầy|sâu\s+cuốn\s+lá|sâu\s+đục\s+thân)|phòng\s+trừ\s+bệnh\s+virus)\b",
+                        p,
+                        re.IGNORECASE,
+                    )
+                ]
 
     active_groups_fmt = _active_asked_trait_groups(query, target_subjects, entities=ents)
     has_broad_fmt = bool(
@@ -5330,11 +5405,22 @@ def format_web_answer(
             norm_vi_key(query or ""),
         )
     )
+    _single_is_broad_cult = (
+        len(active_groups_fmt) == 1
+        and active_groups_fmt[0][0] == "đất & kỹ thuật canh tác"
+        and bool(
+            re.search(
+                r"\b(?:cách\s+trồng|kỹ\s+thuật\s+trồng|trồng\s+như\s+thế\s+nào|quy\s+trình\s+trồng)\b",
+                norm_vi_key(query or ""),
+            )
+        )
+    )
     is_focused_single_trait = (
         len(target_subjects) == 1
         and not is_multi_subject
         and bool(active_groups_fmt)
         and not has_broad_fmt
+        and not _single_is_broad_cult
         and not intent_flags["taxonomy_only"]
         and not intent_flags["cross_rel_only"]
         and not intent_flags["variety_recommendation_only"]
@@ -5396,7 +5482,7 @@ def format_web_answer(
                     if not (is_exact_crop_page or (is_list_page and _text_mentions_scope_exact(norm_vi_key(str(u.get("clean_text") or u.get("noi_dung") or "")), scope["crop_surfaces"]))):
                         continue
                     is_general_list_page = is_list_page and not is_exact_crop_page
-            txt = str(u.get("clean_text") or u.get("noi_dung") or "")
+            txt = str(u.get("resolved_clean_text") or u.get("clean_text") or u.get("noi_dung") or "")
             for s in _split_complete_sentences(txt):
                 cleaned_s = _clean_prose_sentence(s)
                 if not cleaned_s:
@@ -5598,6 +5684,17 @@ def format_web_answer(
         any(k in _qn_sym_fmt for k in ("triệu chứng", "trieu chung", "dấu hiệu", "dau hieu", "biểu hiện", "bieu hien"))
         and not any(k in _qn_sym_fmt for k in ("thuốc", "phun", "xịt", "phòng trừ", "trị ", "xử lý", "biện pháp", "đặc trị"))
     )
+    if _ask_sym_only_fmt and pest_focus and selected_prose:
+        _non_spray_prose = [
+            sp_s for sp_s in selected_prose
+            if not re.match(r"^\s*(?:phun|xịt|sử\s+dụng)\s+thuốc\b", sp_s, re.IGNORECASE)
+        ]
+        if _non_spray_prose:
+            selected_prose = _non_spray_prose
+        else:
+            selected_prose = [
+                f"Trong WikiCrop hiện chưa ghi nhận mô tả triệu chứng cụ thể cho {', '.join(sorted(pest_focus))}."
+            ]
     if (
         pest_focus
         and not _ask_sym_only_fmt
@@ -5609,18 +5706,19 @@ def format_web_answer(
         general_rows = [
             sp for sp in key_specs
             if ("Phòng trừ" in sp["label"] or "Hướng dẫn đặc trị" in sp["label"])
+            and _matches_pest_focus(f"{sp['label']} {sp['value']}", pest_focus)
             and ("(hướng dẫn chung)" in sp["subject"] or norm_vi_key(sp["subject"]) in crop_subjects)
         ]
         variety_rows = [
             sp for sp in key_specs
             if ("Phòng trừ" in sp["label"] or "Hướng dẫn đặc trị" in sp["label"])
+            and _matches_pest_focus(f"{sp['label']} {sp['value']}", pest_focus)
             and sp not in general_rows
         ]
-        if general_rows:
-            g0 = general_rows[0]
-            base_crop = g0["subject"].replace(" (hướng dẫn chung)", "").strip()
+        for g_row in general_rows:
+            base_crop = g_row["subject"].replace(" (hướng dẫn chung)", "").strip()
             pest_sentences.append(
-                f"Theo hướng dẫn chung trên cây {base_crop}, {g0['label'].lower()} sử dụng {g0['value']}."
+                f"Theo hướng dẫn chung trên cây {base_crop}, {g_row['label'].lower()} sử dụng {g_row['value']}."
             )
         if variety_rows:
             v_parts = [f"{vr['subject']} — {vr['label']}: {vr['value']}" for vr in variety_rows[:5]]
@@ -5706,6 +5804,8 @@ def format_web_answer(
             ("lượng giống", ("lượng giống",), ("lượng giống",), ""),
             ("brix", ("brix",), ("brix",), ""),
             ("tỷ lệ gạo nguyên", ("tỷ lệ gạo nguyên",), ("tỷ lệ gạo nguyên",), ""),
+            ("chống đổ", ("chống đổ", "đổ ngã", "cứng cây"), ("chống đổ", "đổ ngã", "cứng cây"), ""),
+            ("xay xát", ("xay xát", "tỷ lệ gạo", "tỷ lệ tấm"), ("xay xát", "tỷ lệ gạo"), ""),
         )
         for metric_kw, spec_label_kws, query_cues, prose_num_pat in _metric_cue_map:
             if any(cue in qn_low for cue in query_cues):
