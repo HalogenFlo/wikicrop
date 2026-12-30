@@ -3783,3 +3783,100 @@ def test_wikicrop_urls_and_five_live_polish_fixes() -> None:
     joined_t05 = " ".join(out_t05["summary_paragraphs"])
     assert "6,5-7,0 tấn/ha" in joined_t05 and "6-8 tấn/ha" in joined_t05
     assert "ngâm ủ" not in joined_t05.lower()
+
+
+def test_attach_wiki_links_uses_neo4j_catalog_and_fallbacks() -> None:
+    from wikicrop_kg.web.app import _attach_wiki_links
+
+    class _FakeWikiCatalogExplorer:
+        def __init__(self) -> None:
+            self.mota_calls: list[list[str]] = []
+
+        def get_wiki_page_catalog(self) -> dict[str, object]:
+            return {
+                "page_title_by_id": {
+                    30: "Dừa",
+                    377: "Ổi",
+                    12: "Lạc",
+                    15: "Mía",
+                    90: "Ngô Bắp",
+                    384: "Khóm / Dứa",
+                    62: "Lúa",
+                },
+                "page_by_norm_title": {
+                    "dua": (30, "Dừa"),
+                    "oi": (377, "Ổi"),
+                    "lac": (12, "Lạc"),
+                    "mia": (15, "Mía"),
+                    "ngo bap": (90, "Ngô Bắp"),
+                    "khom / dua": (384, "Khóm / Dứa"),
+                    "lua": (62, "Lúa"),
+                },
+                "dedicated_by_key": {
+                    "caytrong:dua": (30, "Dừa"),
+                    "caytrong:oi": (377, "Ổi"),
+                    "caytrong:lac": (12, "Lạc"),
+                    "caytrong:mia": (15, "Mía"),
+                    "caytrong:ngo": (90, "Ngô Bắp"),
+                    "caytrong:khom_dua": (384, "Khóm / Dứa"),
+                    "caytrong:chuoi": (9, ""),  # doc_title missing -> ?curid=9 fallback
+                    "caytrong:lua": (62, "Lúa"),
+                },
+            }
+
+        def resolve_entity_describing_pages(self, entity_keys: list[str]) -> dict[str, tuple[int | None, str]]:
+            self.mota_calls.append(list(entity_keys))
+            return {
+                "phannhomgiong:nhom_indica": (62, "Lúa"),
+            }
+
+    exp = _FakeWikiCatalogExplorer()
+    ents = [
+        {"entity_key": "dieukienmoitruong:nhiet_doi", "label": "DieuKienMoiTruong", "ten": "Nhiệt đới"},
+        {"entity_key": "caytrong:chuoi", "label": "CayTrong", "ten": "Chuối"},
+        {"entity_key": "caytrong:dua", "label": "CayTrong", "ten": "Dừa"},
+        {"entity_key": "caytrong:oi", "label": "CayTrong", "ten": "Ổi"},
+        {"entity_key": "caytrong:lac", "label": "CayTrong", "ten": "Lạc"},
+        {"entity_key": "caytrong:mia", "label": "CayTrong", "ten": "Mía"},
+        {"entity_key": "caytrong:ngo", "label": "CayTrong", "ten": "Ngô"},
+        {"entity_key": "caytrong:khom_dua", "label": "CayTrong", "ten": "Dứa"},
+        {"entity_key": "phannhomgiong:nhom_indica", "label": "PhanNhomGiong", "ten": "Nhóm Indica"},
+        {"entity_key": "giongcay:sau_rieng_chuong_bo", "label": "GiongCay", "ten": "Sầu riêng Chuồng bò"},
+    ]
+    rels = [
+        {"src_key": "caytrong:lua", "dst_key": "giongcay:sau_rieng_chuong_bo", "rel_type": "BAO_GOM"},
+    ]
+
+    wlinks = _attach_wiki_links(ents, [], [], explorer=exp, relationships=rels)
+    by_key = {e["entity_key"]: e for e in ents}
+
+    # Non-article descriptor gets NO invented link
+    assert not by_key["dieukienmoitruong:nhiet_doi"].get("wiki_url")
+
+    # Minimal entity dicts get exact Neo4j catalog URLs (including mismatched MediaWiki titles)
+    assert by_key["caytrong:dua"]["wiki_url"] == "https://wikicrop.lab.io.vn/wikicrop/index.php/D%E1%BB%ABa"
+    assert by_key["caytrong:oi"]["wiki_url"] == "https://wikicrop.lab.io.vn/wikicrop/index.php/%E1%BB%94i"
+    assert by_key["caytrong:lac"]["wiki_url"] == "https://wikicrop.lab.io.vn/wikicrop/index.php/L%E1%BA%A1c"
+    assert by_key["caytrong:mia"]["wiki_url"] == "https://wikicrop.lab.io.vn/wikicrop/index.php/M%C3%ADa"
+    assert by_key["caytrong:ngo"]["wiki_url"] == "https://wikicrop.lab.io.vn/wikicrop/index.php/Ng%C3%B4_B%E1%BA%AFp"
+    assert by_key["caytrong:ngo"].get("wiki_is_parent_page") is True
+    assert by_key["caytrong:khom_dua"]["wiki_url"] == "https://wikicrop.lab.io.vn/wikicrop/index.php/Kh%C3%B3m_/_D%E1%BB%A9a"
+
+    # Empty doc_title with dedicated page_id falls back cleanly to ?curid=
+    assert by_key["caytrong:chuoi"]["wiki_url"] == "https://wikicrop.lab.io.vn/wikicrop/index.php?curid=9"
+
+    # Entity without dedicated page resolves via MO_TA_TRONG and BAO_GOM parent crop
+    assert by_key["phannhomgiong:nhom_indica"]["wiki_url"] == "https://wikicrop.lab.io.vn/wikicrop/index.php/L%C3%BAa"
+    assert by_key["phannhomgiong:nhom_indica"]["wiki_page_title"] == "Lúa"
+    assert by_key["phannhomgiong:nhom_indica"]["wiki_is_parent_page"] is True
+    assert exp.mota_calls == [["phannhomgiong:nhom_indica"]]
+
+    assert by_key["giongcay:sau_rieng_chuong_bo"]["wiki_url"] == "https://wikicrop.lab.io.vn/wikicrop/index.php/L%C3%BAa"
+    assert by_key["giongcay:sau_rieng_chuong_bo"]["wiki_is_parent_page"] is True
+
+    # wiki_links contains only exact/dedicated entities (not parent-page fallbacks)
+    wlink_keys = {item.get("entity_key") for item in wlinks}
+    assert "caytrong:ngo" in wlink_keys
+    assert "caytrong:dua" in wlink_keys
+    assert "phannhomgiong:nhom_indica" not in wlink_keys
+    assert "giongcay:sau_rieng_chuong_bo" not in wlink_keys

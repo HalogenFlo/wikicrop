@@ -90,6 +90,12 @@
     return "";
   }
 
+  const WEB_LINK_ICON_SVG =
+    '<svg class="ext-web-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">' +
+    '<circle cx="8" cy="8" r="6.5"/>' +
+    '<path d="M1.8 8h12.4M8 1.5c1.9 2 2.9 4.2 2.9 6.5S9.9 12.5 8 14.5C6.1 12.5 5.1 10.3 5.1 8S6.1 3.5 8 1.5z"/>' +
+    "</svg>";
+
   function renderWikiLinksSection(wikiLinks, expanded) {
     const links = (wikiLinks || []).filter((it) => it && safeExternalHttpUrl(it.url));
     if (!links.length) return "";
@@ -99,9 +105,7 @@
       .map((it) => {
         const href = safeExternalHttpUrl(it.url);
         const cls = it.kind === "section" ? "wiki-link-pill is-section" : "wiki-link-pill";
-        const tip = it.section
-          ? `Mở mục «${it.section}» trên WikiCrop`
-          : `Mở bài viết «${it.title}» trên WikiCrop`;
+        const tip = `Chuyển sang trang web wikicrop.lab.io.vn — ${it.section ? `mục «${it.section}»` : `bài «${it.title}»`} (tab mới)`;
         return `<a class="${cls}" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(tip)}">${escapeHtml(it.title)} <span aria-hidden="true">↗</span></a>`;
       })
       .join("");
@@ -112,7 +116,7 @@
     return `
       <div class="wiki-links-box">
         <div class="wiki-links-header">
-          <span>Xem chi tiết trên WikiCrop (${links.length} trang)</span>
+          <span class="wiki-links-title">${WEB_LINK_ICON_SVG} Mở trang web bài viết gốc (${links.length} trang) <span class="wiki-links-sub">· chuyển sang wikicrop.lab.io.vn (tab mới)</span></span>
           ${toggleBtn}
         </div>
         <div class="wiki-links-list">${pills}</div>
@@ -192,13 +196,13 @@
         const displayTitle = /wikicrop/i.test(titleRaw) ? titleRaw : `${titleRaw} — WikiCrop`;
         const wikiHref = safeExternalHttpUrl(ex.wiki_url || ex.wiki_page_url || "");
         const titleHtml = wikiHref
-          ? `<a class="excerpt-title-link" href="${escapeHtml(wikiHref)}" target="_blank" rel="noopener noreferrer" title="Mở trên WikiCrop">${escapeHtml(displayTitle)} ↗</a>`
+          ? `<a class="excerpt-title-link" href="${escapeHtml(wikiHref)}" target="_blank" rel="noopener noreferrer" title="Chuyển sang trang web wikicrop.lab.io.vn (tab mới)">${escapeHtml(displayTitle)} ↗</a>`
           : escapeHtml(displayTitle);
         const sectionLine = ex.section_path
           ? `<div class="excerpt-section-line">Mục: ${escapeHtml(ex.section_path)}</div>`
           : "";
         const wikiBtn = wikiHref
-          ? `<a class="btn-wiki-link" href="${escapeHtml(wikiHref)}" target="_blank" rel="noopener noreferrer">Mở trên WikiCrop ↗</a>`
+          ? `<a class="btn-wiki-link" href="${escapeHtml(wikiHref)}" target="_blank" rel="noopener noreferrer" title="Chuyển sang trang web wikicrop.lab.io.vn (tab mới)">${WEB_LINK_ICON_SVG} Mở trang web gốc <span aria-hidden="true">↗</span></a>`
           : "";
 
         return `
@@ -1732,7 +1736,7 @@
       const blocks = [];
       if (docWikiHref) {
         blocks.push(
-          `<div style="margin-bottom:10px;display:flex;justify-content:flex-end"><a class="btn-wiki-link" href="${escapeHtml(docWikiHref)}" target="_blank" rel="noopener noreferrer">Mở bài viết trên WikiCrop ↗</a></div>`
+          `<div style="margin-bottom:10px;display:flex;justify-content:flex-end"><a class="btn-wiki-link" href="${escapeHtml(docWikiHref)}" target="_blank" rel="noopener noreferrer" title="Chuyển sang trang web wikicrop.lab.io.vn (tab mới)">${WEB_LINK_ICON_SVG} Mở trang web gốc <span aria-hidden="true">↗</span></a></div>`
         );
       }
       if (doc.prev_unit) {
@@ -1861,15 +1865,21 @@
         answerModeBadge.classList.add("hidden");
       }
 
-      answerEntities.innerHTML = (data.entities || [])
+      const entList = data.entities || [];
+      const extLabel = entList.length <= 8 ? "Mở trang web" : "Trang web";
+      answerEntities.innerHTML = entList
         .map((e) => {
           const nm = e.ten || e.entity_key;
           const ek = e.entity_key || "";
           const wUrl = safeExternalHttpUrl(e.wiki_url || "");
           if (wUrl) {
-            return `<span class="chip-group"><button type="button" class="chip chip-clickable" data-entity-key="${escapeHtml(ek)}">${escapeHtml(nm)}</button><a class="chip-ext-link" href="${escapeHtml(wUrl)}" target="_blank" rel="noopener noreferrer" title="Mở trang «${escapeHtml(nm)}» trên WikiCrop">↗</a></span>`;
+            const wTip =
+              e.wiki_is_parent_page && e.wiki_page_title
+                ? `Mở trang «${e.wiki_page_title}» trên wikicrop.lab.io.vn (chứa thông tin về «${nm}») — tab mới`
+                : `Chuyển sang trang web wikicrop.lab.io.vn để đọc bài «${nm}» (tab mới)`;
+            return `<span class="chip-group"><button type="button" class="chip chip-clickable" data-entity-key="${escapeHtml(ek)}" title="Xem hồ sơ &amp; sơ đồ quan hệ của «${escapeHtml(nm)}»"><span class="chip-icon" aria-hidden="true">◎</span>${escapeHtml(nm)}</button><a class="chip-ext-link" href="${escapeHtml(wUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(wTip)}">${WEB_LINK_ICON_SVG} ${extLabel} <span aria-hidden="true">↗</span></a></span>`;
           }
-          return `<button type="button" class="chip chip-clickable" data-entity-key="${escapeHtml(ek)}">${escapeHtml(nm)}</button>`;
+          return `<button type="button" class="chip chip-clickable" data-entity-key="${escapeHtml(ek)}" title="Xem hồ sơ &amp; sơ đồ quan hệ của «${escapeHtml(nm)}»">${escapeHtml(nm)}</button>`;
         })
         .join("");
 
@@ -2019,7 +2029,7 @@
 
       const entWikiHref = safeExternalHttpUrl(ent.wiki_url || "");
       const entWikiBtn = entWikiHref
-        ? `<a class="btn-wiki-link" href="${escapeHtml(entWikiHref)}" target="_blank" rel="noopener noreferrer">Mở trên WikiCrop ↗</a>`
+        ? `<a class="btn-wiki-link" href="${escapeHtml(entWikiHref)}" target="_blank" rel="noopener noreferrer" title="Chuyển sang trang web wikicrop.lab.io.vn (tab mới)">${WEB_LINK_ICON_SVG} Mở trang web gốc <span aria-hidden="true">↗</span></a>`
         : "";
       exploreDetail.innerHTML = `
         <div class="panel-header">

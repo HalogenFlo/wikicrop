@@ -204,6 +204,136 @@ class Neo4jExplorer:
     def __init__(self, driver: Any, database: str = "neo4j") -> None:
         self.driver = driver
         self.database = database
+        self._wiki_catalog_cache: dict[str, Any] | None = None
+        self._wiki_mota_cache: dict[str, tuple[int | None, str]] = {}
+
+    def get_wiki_page_catalog(self) -> dict[str, Any]:
+        """Lazy-load & cache ánh xạ toàn bộ :TaiLieuNguon và dedicated_page_id từ Neo4j."""
+        if self._wiki_catalog_cache is not None:
+            return self._wiki_catalog_cache
+        empty_cat: dict[str, Any] = {
+            "page_title_by_id": {},
+            "page_by_norm_title": {},
+            "dedicated_by_key": {},
+        }
+        if self.driver is None:
+            return empty_cat
+        page_title_by_id: dict[int, str] = {}
+        page_by_norm_title: dict[str, tuple[int | None, str]] = {}
+        dedicated_by_key: dict[str, tuple[int, str]] = {}
+        try:
+            with self.driver.session(database=self.database) as sess:
+                doc_rows = sess.run(
+                    f"""
+                    MATCH (doc:TaiLieuNguon)
+                    WHERE {_DOC_SAFE_FILTER}
+                    RETURN doc.page_id AS page_id, doc.title AS title
+                    """
+                ).data()
+                for row in doc_rows:
+                    title = str(row.get("title") or "").strip()
+                    if not title or norm_vi_key(title) in _MAIN_PAGE_TITLE_KEYS:
+                        continue
+                    pid_raw = row.get("page_id")
+                    pid = int(pid_raw) if isinstance(pid_raw, (int, float)) or (isinstance(pid_raw, str) and pid_raw.strip().isdigit()) else None
+                    if pid is not None and pid > 0:
+                        page_title_by_id[pid] = title
+                    page_by_norm_title.setdefault(norm_vi_key(title), (pid, title))
+
+                ded_rows = sess.run(
+                    """
+                    MATCH (n)
+                    WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
+                      AND n.dedicated_page_id IS NOT NULL
+                    OPTIONAL MATCH (doc:TaiLieuNguon {page_id: n.dedicated_page_id})
+                    WHERE coalesce(doc.source_quarantined, false) = false
+                      AND coalesce(doc.page_type, '') <> 'main_page'
+                      AND coalesce(doc.exclude_from_retrieval, false) = false
+                    RETURN coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
+                           n.ten AS ten,
+                           n.dedicated_page_id AS page_id,
+                           doc.title AS doc_title
+                    """
+                ).data()
+                for row in ded_rows:
+                    ek = str(row.get("entity_key") or "").strip()
+                    pid_raw = row.get("page_id")
+                    if not ek or pid_raw is None:
+                        continue
+                    try:
+                        pid_val = int(pid_raw)
+                    except (TypeError, ValueError):
+                        continue
+                    if pid_val <= 0:
+                        continue
+                    doc_title = str(row.get("doc_title") or page_title_by_id.get(pid_val) or "").strip()
+                    if doc_title and norm_vi_key(doc_title) in _MAIN_PAGE_TITLE_KEYS:
+                        continue
+                    dedicated_by_key[ek] = (pid_val, doc_title)
+        except _NEO4J_SAFE_ERRORS:
+            return empty_cat
+        catalog = {
+            "page_title_by_id": page_title_by_id,
+            "page_by_norm_title": page_by_norm_title,
+            "dedicated_by_key": dedicated_by_key,
+        }
+        self._wiki_catalog_cache = catalog
+        return catalog
+
+    def resolve_entity_describing_pages(self, entity_keys: list[str]) -> dict[str, tuple[int | None, str]]:
+        """Tra theo lô trang :TaiLieuNguon chứa thông tin (MO_TA_TRONG) cho thực thể chưa có trang riêng."""
+        out: dict[str, tuple[int | None, str]] = {}
+        if self.driver is None or not entity_keys:
+            return out
+        missing: list[str] = []
+        seen: set[str] = set()
+        for raw_k in entity_keys:
+            k = str(raw_k or "").strip()
+            if not k or k in seen:
+                continue
+            seen.add(k)
+            cached = self._wiki_mota_cache.get(k)
+            if cached is not None:
+                if cached[0] or cached[1]:
+                    out[k] = cached
+            else:
+                missing.append(k)
+        if not missing:
+            return out
+        try:
+            with self.driver.session(database=self.database) as sess:
+                rows = sess.run(
+                    f"""
+                    UNWIND $keys AS ek
+                    MATCH (n)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)
+                    WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
+                      AND coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = ek
+                      AND {_DOC_SAFE_FILTER}
+                    WITH ek, n, doc,
+                         CASE WHEN toLower(coalesce(doc.title, '')) = toLower(coalesce(n.ten, '')) THEN 0 ELSE 1 END AS exact_rank
+                    ORDER BY exact_rank ASC, coalesce(doc.page_id, 999999) ASC
+                    WITH ek, collect({{page_id: doc.page_id, title: doc.title}})[0] AS best
+                    RETURN ek AS entity_key, best.page_id AS page_id, best.title AS doc_title
+                    """,
+                    keys=missing[:80],
+                ).data()
+            found: set[str] = set()
+            for r in rows:
+                ek = str(r.get("entity_key") or "").strip()
+                title = str(r.get("doc_title") or "").strip()
+                pid_raw = r.get("page_id")
+                pid = int(pid_raw) if isinstance(pid_raw, (int, float)) or (isinstance(pid_raw, str) and pid_raw.strip().isdigit()) else None
+                if ek and (title or (pid is not None and pid > 0)):
+                    found.add(ek)
+                    val = (pid, title)
+                    self._wiki_mota_cache[ek] = val
+                    out[ek] = val
+            for k in missing[:80]:
+                if k not in found:
+                    self._wiki_mota_cache[k] = (None, "")
+        except _NEO4J_SAFE_ERRORS:
+            return out
+        return out
 
     def health_and_stats(self) -> dict[str, Any]:
         """Kiểm tra kết nối Neo4j và lấy thông tin tổng quan đồ thị."""
@@ -789,8 +919,22 @@ class Neo4jExplorer:
         ]
         ent_ten = str(node_row.get("ten") or node_row["entity_key"])
         ent_wiki_url = ""
-        if node_row.get("has_dedicated_page") or node_row.get("dedicated_page_id"):
-            ent_wiki_url = build_wikicrop_url(ent_ten, page_id=node_row.get("dedicated_page_id"))
+        cat = self.get_wiki_page_catalog()
+        ded_hit = (cat.get("dedicated_by_key") or {}).get(str(node_row["entity_key"]))
+        if ded_hit:
+            d_pid, d_title = ded_hit
+            ent_wiki_url = build_wikicrop_url(d_title, page_id=d_pid)
+        elif node_row.get("has_dedicated_page") or node_row.get("dedicated_page_id"):
+            raw_dpid = node_row.get("dedicated_page_id")
+            d_title_fb = ""
+            if isinstance(raw_dpid, int) or (isinstance(raw_dpid, str) and raw_dpid.strip().isdigit()):
+                d_title_fb = str((cat.get("page_title_by_id") or {}).get(int(raw_dpid)) or "")
+            ent_wiki_url = build_wikicrop_url(d_title_fb or (ent_ten if not raw_dpid else ""), page_id=raw_dpid)
+        if not ent_wiki_url:
+            ent_ten_n = norm_vi_key(ent_ten)
+            title_hit = (cat.get("page_by_norm_title") or {}).get(ent_ten_n)
+            if title_hit:
+                ent_wiki_url = build_wikicrop_url(title_hit[1], page_id=title_hit[0])
         if not ent_wiki_url:
             ent_ten_n = norm_vi_key(ent_ten)
             for ex_e in excerpts:

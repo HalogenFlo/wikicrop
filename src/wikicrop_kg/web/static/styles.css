@@ -535,22 +535,52 @@ body {
   background: transparent;
 }
 
+.chip-icon {
+  color: var(--primary);
+  font-size: 11px;
+  margin-right: 2px;
+  opacity: 0.85;
+}
+
 .chip-ext-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0 8px 0 6px;
-  border-left: 1px solid var(--border);
+  gap: 3px;
+  padding: 3px 10px;
+  border-left: 1px solid var(--primary-border);
+  background: var(--primary-soft);
   color: var(--primary);
   text-decoration: none;
-  font-size: 11.5px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
   transition: background 0.15s, color 0.15s;
 }
 
 .chip-ext-link:hover {
   background: var(--primary);
   color: #ffffff;
+}
+
+.ext-web-icon {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  vertical-align: -1px;
+}
+
+.wiki-links-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.wiki-links-sub {
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .wiki-links-box {
