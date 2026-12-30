@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 import threading
@@ -1134,6 +1135,10 @@ class ShortSummaryPolisher:
         if max_sub_block_chars is not None and max_sub_block_chars > 0:
             max_block_chars = min(max_block_chars, int(max_sub_block_chars))
         is_v711 = _is_v711_backend(backend)
+        try:
+            _supports_lock_wait = "lock_wait_s" in inspect.signature(backend.generate).parameters
+        except (TypeError, ValueError):
+            _supports_lock_wait = False
         output: list[str] = []
         polished = 0
         slm_invoked = False
@@ -1259,6 +1264,9 @@ class ShortSummaryPolisher:
                     }
                     call_timeout = remaining_s
                     max_tok = _max_polish_output_tokens(backend, query, sub_text)
+                    _gen_extra: dict[str, Any] = {}
+                    if _supports_lock_wait:
+                        _gen_extra["lock_wait_s"] = min(5.0, max(0.3, remaining_s * 0.25))
                     if is_v711:
                         raw_result = backend.generate(
                             SYSTEM_PROMPTS_V711["polish_block"],
@@ -1268,6 +1276,7 @@ class ShortSummaryPolisher:
                             json_mode=True,
                             timeout_s=call_timeout,
                             json_schema=JSON_SCHEMAS_V711["polish_block"],
+                            **_gen_extra,
                         )
                     else:
                         legacy_prompt = (
@@ -1281,6 +1290,7 @@ class ShortSummaryPolisher:
                             temperature=0.0,
                             json_mode=False,
                             timeout_s=call_timeout,
+                            **_gen_extra,
                         )
                     slm_invoked = True
                     candidate_raw, status, latency = self._unpack_backend_output(raw_result)

@@ -3966,3 +3966,227 @@ def test_resolve_active_slm_and_premise_server_parent_models_layout(
     p_fb, _, m_fb = resolve_active_slm_config(premise_file, "fallback_sha")
     assert p_fb == premise_file and m_fb["is_v711_model"] is False
     assert resolve_premise_specialist_config() is None
+
+
+def test_live_audit_fixes_d03_d04_d06_d09_and_lock_wait(tmp_path: Path) -> None:
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.graph import graphrag_index as gi_mod
+    from wikicrop_kg.local_ai.gguf_runner import LocalGGUFRunner
+    from wikicrop_kg.web.answer_formatter import _canon_cult_phase, format_web_answer
+    from wikicrop_kg.web.app import create_app
+
+    # 1. D03: mask "chín sớm" inside "bệnh vàng lá chín sớm" while preserving "vàng lá" and offsets
+    gi_mod._VI_COMPOUND_MASK_RE = gi_mod._compile_lexicon_alternation(
+        json.loads((Path("data/ontology/vi_normalization_lexicon.json")).read_text(encoding="utf-8")).get(
+            "compound_homonym_patterns"
+        )
+        or []
+    )
+    q_d03 = "triệu chứng và cách phòng trừ bệnh vàng lá chín sớm trên lúa"
+    masked_d03 = gi_mod.mask_vi_compound_homonyms(q_d03)
+    assert len(masked_d03) == len(q_d03)
+    assert "chín sớm" not in masked_d03
+    assert "vàng lá" in masked_d03
+
+    out_d03 = format_web_answer(
+        "Triệu chứng và cách phòng trừ bệnh vàng lá chín sớm trên lúa",
+        "Bệnh được ghi nhận sớm nhất (1958) còn gọi là bệnh vàng lá di động.",
+        mode_used="hybrid",
+        entities=[
+            {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"},
+            {"entity_key": "saubenh:vang_la", "label": "SauBenh", "ten": "vàng lá"},
+        ],
+        facts=[],
+        relationships=[],
+        text_units=[],
+    )
+    joined_d03 = " ".join(out_d03["summary_paragraphs"])
+    assert "bệnh vàng lá chín sớm" in joined_d03.lower()
+    assert "vàng lá di động" not in joined_d03.lower()
+
+    # 2. D09: canonical phase mapping tuoi_tieu/tuoi_nuoc -> nuoc puts irrigation steps first in paragraph 1
+    assert _canon_cult_phase("tuoi_tieu") == "nuoc"
+    assert _canon_cult_phase("tuoi_nuoc") == "nuoc"
+    assert _canon_cult_phase("chon_giong") == "nhan_giong"
+
+    out_d09 = format_web_answer(
+        "Kỹ thuật tưới nước cho giống lúa Đài Thơm 8",
+        "Lúa Đài Thơm 8 là giống lúa được Vinaseed Group nghiên cứu và lai tạo giữa OM 4900.",
+        mode_used="local",
+        entities=[
+            {"entity_key": "giongcay:lua_dai_thom_8", "label": "GiongCay", "ten": "Lúa Đài Thơm 8", "cach_goi": ["Đài Thơm 8"]},
+        ],
+        facts=[
+            {
+                "fact_id": "step:67:1",
+                "fact_type": "BuocCanhTac",
+                "subject_key": "giongcay:lua_dai_thom_8",
+                "subject_name": "Lúa Đài Thơm 8",
+                "phase": "nuoc",
+                "summary": "Từ 10-15 ngày sau sạ giữ nước trong ruộng 1-3cm; tưới ngập – khô xen kẽ.",
+            },
+            {
+                "fact_id": "step:67:2",
+                "fact_type": "BuocCanhTac",
+                "subject_key": "giongcay:lua_dai_thom_8",
+                "subject_name": "Lúa Đài Thơm 8",
+                "phase": "nuoc",
+                "summary": "Khi bắt đầu trổ bông giữ nước trong ruộng 3 – 5 cm trong vòng 7 – 10 ngày.",
+            },
+            {
+                "fact_id": "step:67:3",
+                "fact_type": "BuocCanhTac",
+                "subject_key": "giongcay:lua_dai_thom_8",
+                "subject_name": "Lúa Đài Thơm 8",
+                "phase": "nuoc",
+                "summary": "Khi lúa vàng đuôi tháo cạn nước để giảm độ ẩm của hạt.",
+            },
+        ],
+        relationships=[],
+        text_units=[],
+    )
+    first_para_d09 = out_d09["summary_paragraphs"][0]
+    assert "tưới & quản lý nước" in first_para_d09.lower()
+    assert "1-3cm" in first_para_d09 and "3 – 5 cm" in first_para_d09 and "tháo cạn nước" in first_para_d09
+
+    # 3. D06: kg_taxonomy_yesno returns wiki_url on Lúa ST25 entity and non-empty wiki_links
+    class _FakeTaxExplorer:
+        def health_and_stats(self) -> dict[str, Any]:
+            return {"status": "ok", "neo4j_connected": True, "database": "test", "stats": {}}
+
+        def get_wiki_page_catalog(self) -> dict[str, Any]:
+            return {
+                "page_title_by_id": {66: "Lúa ST25"},
+                "page_by_norm_title": {"lua st25": (66, "Lúa ST25")},
+                "dedicated_by_key": {"giongcay:lua_st25": (66, "Lúa ST25")},
+            }
+
+        def find_query_entities(self, q: str, limit: int = 10) -> list[dict[str, Any]]:
+            ql = q.lower()
+            out: list[dict[str, Any]] = []
+            if "st25" in ql:
+                out.append({"entity_key": "giongcay:lua_st25", "label": "GiongCay", "ten": "Lúa ST25"})
+            if "fabaceae" in ql or "đậu" in ql:
+                out.append({"entity_key": "ho:fabaceae", "label": "PhanLoaiSinhHoc", "ten": "Fabaceae", "rank": "ho"})
+            return out
+
+        def get_taxonomy_for_entities(self, keys: list[str]) -> list[dict[str, Any]]:
+            return [
+                {
+                    "subject_key": "giongcay:lua_st25",
+                    "subject_name": "Lúa ST25",
+                    "taxa": [{"taxon_key": "ho:poaceae", "ten": "Poaceae", "rank": "ho"}],
+                }
+            ]
+
+    class _FakeTaxEngine:
+        def get_entity_accent_map(self) -> dict[str, str]:
+            return {}
+
+        def answer(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            raise AssertionError("kg_taxonomy_yesno should answer directly without calling engine.answer")
+
+    _off_slm = _FakeSLMBackend(
+        lambda s, u, kw: ("", "disabled", 0.0),
+        status_dict={"enabled": False, "available": False, "loaded": False},
+        model_name="off",
+    )
+    app_d06 = create_app(engine=_FakeTaxEngine(), explorer=_FakeTaxExplorer(), local_ai_backend=_off_slm)
+    with TestClient(app_d06) as client:
+        res_d06 = client.post("/api/ask", json={"query": "Lúa ST25 có thuộc họ Đậu (Fabaceae) không?", "use_local_ai": False})
+    assert res_d06.status_code == 200
+    body_d06 = res_d06.json()
+    assert body_d06["slm_fallback_reason"] == "kg_taxonomy_yesno"
+    assert "Poaceae" in body_d06["answer"]
+    assert body_d06["entities"][0]["wiki_url"] == "https://wikicrop.lab.io.vn/wikicrop/index.php/L%C3%BAa_ST25"
+    assert len(body_d06["wiki_links"]) >= 1
+
+    # 4. D04: when query mentions banned BVTV (Fipronil), [Cảnh báo pháp lý: ...] is hoisted to paragraph 0
+    class _FakeBannedEngine:
+        def get_entity_accent_map(self) -> dict[str, str]:
+            return {}
+
+        def answer(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            return {
+                "answer": "Hoạt chất Fipronil có trong Regent dùng phòng trừ sâu hại trên lúa.",
+                "mode_used": "hybrid",
+                "citations": [],
+                "retrieved": {
+                    "entities": [
+                        {"entity_key": "hoatchat:fipronil", "label": "HoatChatDuongChat", "ten": "Fipronil"},
+                        {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"},
+                    ],
+                    "facts": [
+                        {
+                            "fact_id": "hd:fip:1",
+                            "fact_type": "HuongDanDacTri",
+                            "subject_key": "hoatchat:fipronil",
+                            "subject_name": "Lúa",
+                            "materials": ["Fipronil"],
+                            "target_pests": ["rầy nâu"],
+                            "regulatory_status": "banned_or_withdrawn_vn",
+                            "banned_materials": ["Fipronil (Regent)"],
+                        }
+                    ],
+                    "relationships": [],
+                    "text_units": [],
+                    "communities": [],
+                },
+            }
+
+    class _FakeBannedExplorer:
+        def health_and_stats(self) -> dict[str, Any]:
+            return {"status": "ok", "neo4j_connected": True, "database": "test", "stats": {}}
+
+        def get_wiki_page_catalog(self) -> dict[str, Any]:
+            return {"page_title_by_id": {}, "page_by_norm_title": {}, "dedicated_by_key": {}}
+
+        def find_query_entities(self, q: str, limit: int = 10) -> list[dict[str, Any]]:
+            return [
+                {"entity_key": "hoatchat:fipronil", "label": "HoatChatDuongChat", "ten": "Fipronil"},
+                {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"},
+            ]
+
+        def get_banned_material_facts(self, names: list[str], limit: int = 8) -> list[dict[str, Any]]:
+            return []
+
+        def enrich_source_excerpts(self, **kwargs: Any) -> list[dict[str, Any]]:
+            return []
+
+        def get_taxonomy_for_entities(self, keys: list[str]) -> list[dict[str, Any]]:
+            return []
+
+        def get_crop_varieties(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+            return []
+
+    app_d04 = create_app(engine=_FakeBannedEngine(), explorer=_FakeBannedExplorer(), local_ai_backend=_off_slm)
+    with TestClient(app_d04) as client:
+        res_d04 = client.post(
+            "/api/ask",
+            json={"query": "Có thể dùng thuốc chứa hoạt chất Fipronil để phun lúa không?", "use_local_ai": False},
+        )
+    assert res_d04.status_code == 200
+    body_d04 = res_d04.json()
+    assert body_d04["summary_paragraphs"][0].startswith("[Cảnh báo pháp lý:")
+
+    # 5. Lock wait override allows polish_blocks to wait briefly for an in-flight lock without busy_lock_fallback
+    runner = LocalGGUFRunner(tmp_path / "missing.gguf", enabled=True, lock_wait_s=0.05)
+    runner._llm = lambda *a, **kw: {"choices": [{"text": "ok"}]}  # type: ignore[assignment]
+    runner._lock.acquire()
+    t_rel = threading.Timer(0.15, runner._lock.release)
+    t_rel.start()
+    try:
+        out_ok, st_ok, _ = runner.generate("sys", "user", lock_wait_s=0.6)
+    finally:
+        t_rel.join(timeout=1.0)
+    assert st_ok == "ok" and out_ok == "ok"
+
+    runner._lock.acquire()
+    try:
+        out_busy, st_busy, _ = runner.generate("sys", "user", lock_wait_s=0.05)
+    finally:
+        runner._lock.release()
+    assert out_busy is None and st_busy == "busy_lock_fallback"

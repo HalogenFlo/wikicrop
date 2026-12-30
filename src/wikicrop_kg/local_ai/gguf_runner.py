@@ -632,13 +632,15 @@ class LocalGGUFRunner:
         json_mode: bool = False,
         timeout_s: float | None = None,
         json_schema: dict[str, Any] | None = None,
+        lock_wait_s: float | None = None,
     ) -> tuple[str | None, str, float]:
         t0 = time.perf_counter()
         if not self._ensure_loaded():
             return None, self._unavailable_reason or "unavailable", (time.perf_counter() - t0) * 1000.0
 
         # Tầng 3a: Non-blocking short-wait lock tránh xếp hàng gây treo CPU khi có nhiều request đồng thời
-        acquired = self._lock.acquire(timeout=self.lock_wait_s)
+        eff_lock_wait = self.lock_wait_s if lock_wait_s is None else max(0.0, float(lock_wait_s))
+        acquired = self._lock.acquire(timeout=eff_lock_wait)
         if not acquired:
             return None, "busy_lock_fallback", (time.perf_counter() - t0) * 1000.0
 

@@ -4093,6 +4093,14 @@ def create_app(
                             if _is_match
                             else f"Không — theo WikiCrop, {_subj_nm} thuộc {_yn_rank_vi} {_act_nm}, không thuộc {_yn_rank_vi} {_assert_nm}."
                         )
+                        _yn_ents = [_subj_ent_yn]
+                        _yn_wlinks = _attach_wiki_links(
+                            _yn_ents,
+                            [],
+                            [],
+                            local_index=_local_idx_pre0,
+                            explorer=exp,
+                        )
                         return {
                             "query": req.query,
                             "normalized_query": effective_query,
@@ -4113,7 +4121,8 @@ def create_app(
                             "source_excerpts": [],
                             "total_excerpts": 0,
                             "effective_top_k": retrieval_top_k,
-                            "entities": [_subj_ent_yn],
+                            "entities": _yn_ents,
+                            "wiki_links": _yn_wlinks,
                             "primary_entity_key": str(_subj_ent_yn["entity_key"]),
                             "graph_mode": "entity_focus",
                             "facts": [],
@@ -9337,6 +9346,11 @@ def create_app(
                 _joined_after_polish = " ".join(final_summary)
         if _supp_warn and "[Cảnh báo pháp lý:" not in _joined_after_polish:
             final_summary = [*final_summary, _supp_warn] if final_summary else [_supp_warn]
+        if query_banned and final_summary:
+            _lead_legal = [p for p in final_summary if "[Cảnh báo pháp lý:" in str(p or "")]
+            _non_legal = [p for p in final_summary if "[Cảnh báo pháp lý:" not in str(p or "")]
+            if _lead_legal and _non_legal:
+                final_summary = [*_lead_legal, *_non_legal]
         if final_summary:
             final_answer_text = " ".join(final_summary)
         if final_summary != _summary_before_wave2:
@@ -9504,6 +9518,15 @@ def create_app(
                                 f"Trong WikiCrop hiện chưa có trang hồ sơ chi tiết hoặc dữ kiện kỹ thuật trực tiếp cho {target_name}. "
                                 f"Dữ liệu đã xác minh trên đồ thị chỉ ghi nhận quan hệ trực tiếp: {rel_summary}."
                             )
+                            _cov_ents_1 = [target_ent] if target_ent else entities[:1]
+                            _cov_wlinks_1 = _attach_wiki_links(
+                                _cov_ents_1,
+                                non_mainpage_excerpts,
+                                [],
+                                local_index=_local_idx_live,
+                                explorer=exp,
+                                relationships=direct_rels_only,
+                            )
                             return {
                                 "query": req.query,
                                 "normalized_query": effective_query,
@@ -9524,7 +9547,8 @@ def create_app(
                                 "source_excerpts": non_mainpage_excerpts,
                                 "total_excerpts": len(non_mainpage_excerpts),
                                 "effective_top_k": retrieval_top_k,
-                                "entities": [target_ent] if target_ent else entities[:1],
+                                "entities": _cov_ents_1,
+                                "wiki_links": _cov_wlinks_1,
                                 "primary_entity_key": primary_entity_key,
                                 "graph_mode": "entity_focus",
                                 "facts": [],
@@ -9535,6 +9559,14 @@ def create_app(
                             }
                         stub_msg = (
                             f"Trong WikiCrop hiện chưa có dữ liệu chi tiết hoặc quan hệ trực tiếp đã xác minh cho {target_name}."
+                        )
+                        _cov_ents_2 = [target_ent] if target_ent else []
+                        _cov_wlinks_2 = _attach_wiki_links(
+                            _cov_ents_2,
+                            [],
+                            [],
+                            local_index=_local_idx_live,
+                            explorer=exp,
                         )
                         return {
                             "query": req.query,
@@ -9556,7 +9588,8 @@ def create_app(
                             "source_excerpts": [],
                             "total_excerpts": 0,
                             "effective_top_k": retrieval_top_k,
-                            "entities": [target_ent] if target_ent else [],
+                            "entities": _cov_ents_2,
+                            "wiki_links": _cov_wlinks_2,
                             "primary_entity_key": primary_entity_key,
                             "graph_mode": "empty",
                             "facts": [],

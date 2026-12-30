@@ -1825,6 +1825,22 @@ def _clean_spec_value(value: str) -> str:
     return txt
 
 
+_CULT_PHASE_CANON_MAP: dict[str, str] = {
+    "tuoi_tieu": "nuoc",
+    "tuoi_nuoc": "nuoc",
+    "nuoc": "nuoc",
+    "chon_giong": "nhan_giong",
+    "xu_ly_giong": "nhan_giong",
+    "nhan_giong": "nhan_giong",
+}
+
+
+def _canon_cult_phase(phase: str) -> str:
+    """Chuẩn hóa bí danh giai đoạn canh tác (VD: tuoi_tieu/tuoi_nuoc -> nuoc, chon_giong -> nhan_giong)."""
+    p = str(phase or "").strip().lower()
+    return _CULT_PHASE_CANON_MAP.get(p, p)
+
+
 def _collect_key_specs(
     facts: list[dict[str, Any]],
     table_points: list[str],
@@ -1849,7 +1865,7 @@ def _collect_key_specs(
     spec_kind: dict[tuple[str, str], str] = {}
     p_focus = pest_focus or set()
     c_subjects = crop_subjects or set()
-    w_phases = wanted_phases or set()
+    w_phases = {_canon_cult_phase(p) for p in (wanted_phases or ()) if str(p or "").strip()}
 
     canon_name_by_compact: dict[str, str] = {}
     for ts in target_subjects or []:
@@ -1904,8 +1920,8 @@ def _collect_key_specs(
         str(f.get("fact_type") or "") == "BuocCanhTac"
         and bool(
             (
-                ({str(f.get("phase") or "").strip().lower()} if str(f.get("phase") or "").strip() else set())
-                | _detect_phase_intents(str(f.get("summary") or ""))
+                ({_canon_cult_phase(str(f.get("phase") or ""))} if str(f.get("phase") or "").strip() else set())
+                | {_canon_cult_phase(p) for p in _detect_phase_intents(str(f.get("summary") or ""))}
             )
             & w_phases
         )
@@ -1931,7 +1947,7 @@ def _collect_key_specs(
     var_bct_count = len(var_bct_facts)
     has_var_bct = var_bct_count > 0
     var_bct_phases = {
-        str(f.get("phase") or "").strip().lower()
+        _canon_cult_phase(str(f.get("phase") or ""))
         for f in var_bct_facts
         if str(f.get("phase") or "").strip()
     }
@@ -1944,7 +1960,7 @@ def _collect_key_specs(
     parent_fallback_bct_phases_added: set[str] = set()
     parent_fallback_spec_keys: set[tuple[str, str]] = set()
     _PARTIAL_PARENT_ALLOWED_PHASES = {
-        "thoi_vu", "lam_dat", "chon_giong", "tuoi_tieu", "thu_hoach", "cham_soc",
+        "thoi_vu", "lam_dat", "nhan_giong", "nuoc", "thu_hoach", "cham_soc",
     }
     has_var_dt = bool(variety_surfaces) and any(
         str(f.get("fact_type") or "") == "HuongDanDacTri"
@@ -1979,11 +1995,13 @@ def _collect_key_specs(
             partial_phase_allowed = False
             if ftype_chk == "BuocCanhTac" and allow_partial_parent_bct and len(parent_fallback_bct_phases_added) < 4:
                 fb_summ = str(f.get("summary") or "").strip()
-                fb_phase_raw = str(f.get("phase") or "").strip().lower()
-                fb_inferred = ({fb_phase_raw} if fb_phase_raw else set()) | _detect_phase_intents(fb_summ)
+                fb_phase_raw = _canon_cult_phase(str(f.get("phase") or ""))
+                fb_inferred = ({fb_phase_raw} if fb_phase_raw else set()) | {
+                    _canon_cult_phase(p) for p in _detect_phase_intents(fb_summ)
+                }
                 fb_cand_phase = fb_phase_raw if fb_phase_raw in _PARTIAL_PARENT_ALLOWED_PHASES else ""
                 if not fb_cand_phase:
-                    for cp in ("thoi_vu", "lam_dat", "chon_giong", "tuoi_tieu", "thu_hoach", "cham_soc"):
+                    for cp in ("thoi_vu", "lam_dat", "nhan_giong", "nuoc", "thu_hoach", "cham_soc"):
                         if cp in fb_inferred:
                             fb_cand_phase = cp
                             break
@@ -2064,8 +2082,10 @@ def _collect_key_specs(
             summary = str(f.get("summary") or "").strip()
             if not summary or _PLACEHOLDER_VAL_RE.match(summary):
                 continue
-            step_phase = str(f.get("phase") or "").strip().lower()
-            inferred_phases = ({step_phase} if step_phase else set()) | _detect_phase_intents(summary)
+            step_phase = _canon_cult_phase(str(f.get("phase") or ""))
+            inferred_phases = ({step_phase} if step_phase else set()) | {
+                _canon_cult_phase(p) for p in _detect_phase_intents(summary)
+            }
             if has_matching_phase_steps and not (inferred_phases & w_phases):
                 continue
             val = summary.rstrip(" .")
@@ -4203,7 +4223,7 @@ def _build_direct_graph_answers(
                 lead_specs.append({"subject": subj_label, "label": "Lưu ý theo dõi đồng ruộng", "value": monitor_notes[0]})
 
     # 6b) Ưu tiên dữ kiện cấu trúc đa ngôi :BuocCanhTac (và :QuanSatTinhTrang mật độ/khoảng cách) cho câu hỏi kỹ thuật / pha canh tác cụ thể
-    wanted_cult_phases = _detect_phase_intents(query)
+    wanted_cult_phases = {_canon_cult_phase(p) for p in _detect_phase_intents(query)}
     cult_phase_only = False
     is_broad_cult_q = bool(
         re.search(
@@ -4231,7 +4251,8 @@ def _build_direct_graph_answers(
             "mat_do": ("mật độ", "khoảng cách", "cây/ha", "cây/m2", "lượng giống", "hàng cách hàng", "cây cách cây"),
             "bon_phan": ("bón phân", "phân bón", "bón lót", "bón thúc", "npk", "đạm", "lân", "kali", "phân chuồng"),
             "lam_dat": ("làm đất", "cày", "bừa", "lên líp", "đào hố", "bón vôi", "tơi xốp"),
-            "tuoi_nuoc": ("tưới", "tiêu nước", "thoát nước", "giữ ẩm"),
+            "nuoc": ("tưới", "tiêu nước", "thoát nước", "giữ ẩm", "giữ nước", "tháo cạn", "ngập"),
+            "nhan_giong": ("chọn giống", "xử lý giống", "nhân giống", "ngâm ủ", "giâm cành", "chiết", "ghép"),
             "thoi_vu": ("thời vụ", "mùa vụ", "xuống giống", "đông xuân", "hè thu", "vụ xuân", "vụ mùa"),
             "cham_soc": ("chăm sóc", "làm cỏ", "tỉa cành", "tạo tán", "bao trái", "xử lý ra hoa"),
             "thu_hoach": ("thu hoạch", "bảo quản", "độ chín"),
@@ -4272,7 +4293,7 @@ def _build_direct_graph_answers(
                 summ = re.sub(r"\s+", " ", str(f.get("summary") or "")).strip()
                 if len(summ) < 12:
                     continue
-                ph_key = str(f.get("phase") or "cham_soc").strip().lower() or "cham_soc"
+                ph_key = _canon_cult_phase(str(f.get("phase") or "cham_soc")) or "cham_soc"
                 summ_n = norm_vi_key(summ)
                 if wanted_cult_phases and ph_key not in wanted_cult_phases:
                     matched_wp = next(
@@ -4351,11 +4372,14 @@ def _build_direct_graph_answers(
             _phase_order = (
                 "lam_dat",
                 "thoi_vu",
+                "nhan_giong",
                 "xu_ly_giong",
                 "gieo_trong",
                 "mat_do",
                 "bon_phan",
+                "nuoc",
                 "tuoi_nuoc",
+                "ra_hoa",
                 "cham_soc",
                 "phong_tru",
                 "thu_hoach",
@@ -4368,7 +4392,8 @@ def _build_direct_graph_answers(
             phase_snippets: list[str] = []
             for pk in ordered_phases:
                 p_lbl = _PHASE_LABELS_VI.get(pk, pk.replace("_", " ").capitalize())
-                p_items = cult_by_phase[pk][:2]
+                p_lim = 4 if (wanted_cult_phases and len(ordered_phases) == 1) else 2
+                p_items = cult_by_phase[pk][:p_lim]
                 joined_items = "; ".join(p_items)
                 lead_specs.append({"subject": c_subj_disp, "label": p_lbl, "value": joined_items})
                 if len(phase_snippets) < 4:
@@ -5794,20 +5819,23 @@ def format_web_answer(
         )
         if _asks_sym_or_ctrl and not _has_pf_guidance and not _has_pf_symptom_lead:
             _unrecorded_focused_pest = True
-            _pf_disp = next(
-                (
-                    str(e.get("ten") or "").strip()
-                    for e in ents
-                    if str(e.get("label") or "") == "SauBenh"
-                    and _matches_pest_focus(str(e.get("ten") or ""), pest_focus)
-                ),
-                next((pf for pf in sorted(pest_focus, key=len, reverse=True) if pf), "đối tượng sâu bệnh này"),
-            )
+            if "vàng lá chín sớm" in _qn_pn:
+                _pf_disp = "bệnh vàng lá chín sớm"
+            else:
+                _pf_disp = next(
+                    (
+                        str(e.get("ten") or "").strip()
+                        for e in ents
+                        if str(e.get("label") or "") == "SauBenh"
+                        and _matches_pest_focus(str(e.get("ten") or ""), pest_focus)
+                    ),
+                    next((pf for pf in sorted(pest_focus, key=len, reverse=True) if pf), "đối tượng sâu bệnh này"),
+                )
             _pf_note = (
                 f"Trong WikiCrop hiện chưa ghi nhận chi tiết triệu chứng hoặc hướng dẫn phòng trừ chuyên biệt cho {_pf_disp}."
             )
             _other_disease_re = re.compile(
-                r"\b(?:đạo\s+ôn|vàng\s+lùn|lùn\s+xoắn\s+lá|khô\s+vằn|lùn\s+sọc\s+đen|rầy\s+nâu|sâu\s+cuốn\s+lá|sâu\s+đục\s+thân)\b",
+                r"\b(?:đạo\s+ôn|vàng\s+lùn|lùn\s+xoắn\s+lá|khô\s+vằn|lùn\s+sọc\s+đen|rầy\s+nâu|sâu\s+cuốn\s+lá|sâu\s+đục\s+thân|vàng\s+lá\s+di\s+động|bệnh\s+vàng\s+lụi)\b",
                 re.IGNORECASE,
             )
             _kept_prose = [
