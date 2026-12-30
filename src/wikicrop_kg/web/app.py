@@ -84,7 +84,7 @@ from wikicrop_kg.web.concept_qa import (
     is_banned_bvtv_catalog_query,
     load_agronomic_concepts,
 )
-from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer, format_fact_summary
+from wikicrop_kg.web.neo4j_explorer import _NEO4J_SAFE_ERRORS, Neo4jExplorer, format_fact_summary
 from wikicrop_kg.web.v711_ai_orchestrator import V711AIOrchestrator
 from wikicrop_kg.web.v711_pipeline_fixes import (
     backfill_single_cultivar_missing_specs,
@@ -3169,7 +3169,7 @@ def create_app(
                 owned_loader = Neo4jV51Loader()
                 active_driver = owned_loader.driver
                 active_db = owned_loader.database
-            except (OSError, RuntimeError, ValueError) as exc:
+            except _NEO4J_SAFE_ERRORS as exc:
                 init_error = str(exc)
                 active_driver = None
 
@@ -3181,7 +3181,7 @@ def create_app(
                 neo_map = _call_with_neo4j_retry(lambda: build_entity_accent_map_from_neo4j(app.state.explorer))
                 if neo_map:
                     slm_planner._entity_accent_map = neo_map
-            except (OSError, RuntimeError, ValueError, TypeError):
+            except _NEO4J_SAFE_ERRORS:
                 pass
         if engine is not None:
             app.state.engine = engine
@@ -3206,7 +3206,7 @@ def create_app(
                     _reg_e_life = getattr(_semantic_router_mod, "register_default_embed_fn", None)
                     if callable(_reg_e_life):
                         _reg_e_life(_raw_e_life)
-            except (OSError, RuntimeError, ValueError) as exc:
+            except _NEO4J_SAFE_ERRORS as exc:
                 init_error = str(exc)
                 app.state.engine = None
         else:

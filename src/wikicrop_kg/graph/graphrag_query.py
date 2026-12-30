@@ -2541,7 +2541,13 @@ class WikiCropGraphRAG:
                             ft_terms.append(_ft_fold)
                 ft_q = " ".join(_LUCENE_ESC_RE.sub(r"\\\1", t) for t in ft_terms)
                 if ft_q:
-                    entities = sess.run(QUERY_FIND_CROP_BY_ANY_NAME, search_text=ft_q, limit=max(top_k * 6, 36)).data()
+                    _ft_lim = max(top_k * 6, 36)
+                    entities = sess.run(
+                        QUERY_FIND_CROP_BY_ANY_NAME,
+                        search_text=ft_q,
+                        limit=_ft_lim,
+                        fetch_lim=_ft_lim * 2,
+                    ).data()
                     q_norm_neo = norm_vi_key(query)
                     q_masked_neo = mask_vi_compound_homonyms(_EXTRA_COMPOUND_MASK_RE.sub(" ", q_norm_neo))
                     q_compact_neo = _norm_surface_compact(query)
@@ -2566,10 +2572,12 @@ class WikiCropGraphRAG:
                                 if _mf_fold != _mf and _mf_fold not in missing_focus:
                                     missing_focus.append(_mf_fold)
                     if missing_focus:
+                        _extra_lim = max(top_k, 12)
                         extra_rows = sess.run(
                             QUERY_FIND_CROP_BY_ANY_NAME,
                             search_text=" ".join(_LUCENE_ESC_RE.sub(r"\\\1", t) for t in missing_focus),
-                            limit=max(top_k, 12),
+                            limit=_extra_lim,
+                            fetch_lim=_extra_lim * 2,
                         ).data()
                         for er in extra_rows:
                             ek_er = str(er.get("entity_key") or "")
@@ -2950,6 +2958,7 @@ class WikiCropGraphRAG:
                 raw_text_units = sess.run(
                     QUERY_HYBRID_VECTOR_GRAPHRAG,
                     top_k=top_k,
+                    fetch_k=max(int(top_k) * 3, 3),
                     query_vector=q_vec,
                     min_cosine=eff_min_cosine,
                 ).data()
@@ -3818,7 +3827,14 @@ class WikiCropGraphRAG:
                 ]
                 _ft_q_ga = " ".join(_LUCENE_ESC_RE.sub(r"\\\1", t) for t in _ft_terms_ga)
                 if _ft_q_ga:
-                    _ga_cand_rows.extend(sess.run(QUERY_FIND_CROP_BY_ANY_NAME, search_text=_ft_q_ga, limit=24).data())
+                    _ga_cand_rows.extend(
+                        sess.run(
+                            QUERY_FIND_CROP_BY_ANY_NAME,
+                            search_text=_ft_q_ga,
+                            limit=24,
+                            fetch_lim=48,
+                        ).data()
+                    )
                 _seen_ga_neo: set[str] = set()
                 for _er in _ga_cand_rows:
                     _ek_ga = str(_er.get("entity_key") or "").strip()
@@ -3887,7 +3903,14 @@ class WikiCropGraphRAG:
                         facts = global_analytics_neo.get("facts") or facts
                         relationships = global_analytics_neo.get("relationships") or relationships
             if resolved_mode in {"global", "hybrid"} and global_analytics_neo is None:
-                communities = sess.run(QUERY_GLOBAL_GRAPHRAG_COMMUNITIES, top_k=max(top_k, 6), query_vector=q_vec, level=None).data()
+                _comm_top_k = max(top_k, 6)
+                communities = sess.run(
+                    QUERY_GLOBAL_GRAPHRAG_COMMUNITIES,
+                    top_k=_comm_top_k,
+                    fetch_k=_comm_top_k * 2,
+                    query_vector=q_vec,
+                    level=None,
+                ).data()
         out_neo_ctx: dict[str, Any] = {
             "mode_used": resolved_mode,
             "source": "neo4j",
@@ -3979,10 +4002,13 @@ class WikiCropGraphRAG:
         for m in pattern.finditer(qa):
             phrase = m.group(1).strip()
             toks = phrase.split()
+            while len(toks) >= 2 and toks[0] == toks[1]:
+                toks = toks[1:]
             for idx_t in range(1, len(toks)):
                 t_cur = toks[idx_t]
+                next_has_digit = idx_t + 1 < len(toks) and any(ch.isdigit() for ch in toks[idx_t + 1])
                 if t_cur in _strict_verb_trait_stops or (
-                    toks[0] in known_all_ascii and t_cur in _known_crop_trait_adjs
+                    toks[0] in known_all_ascii and t_cur in _known_crop_trait_adjs and not next_has_digit
                 ):
                     toks = toks[:idx_t]
                     break

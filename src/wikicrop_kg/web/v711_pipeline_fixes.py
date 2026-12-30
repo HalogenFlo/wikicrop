@@ -561,8 +561,16 @@ def normalize_salinity_and_numeric_bound(
 def is_protected_caveat_paragraph(text: str) -> bool:
     """Identify caveat paragraphs that should survive downstream paragraph filtering."""
     value = _norm(text)
-    return value.startswith("luu y:") or any(
-        x in value for x in ("luu y danh doi", "luu y pham vi", "luu y du lieu", "luu y suy luan", "[canh bao phap ly")
+    return (
+        value.startswith((
+            "luu y:",
+            "trong wikicrop hien chua ghi nhan",
+            "kho tri thuc wikicrop hien chua",
+        ))
+        or any(
+            x in value
+            for x in ("luu y danh doi", "luu y pham vi", "luu y du lieu", "luu y suy luan", "[canh bao phap ly")
+        )
     )
 
 

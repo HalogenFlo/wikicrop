@@ -5727,6 +5727,7 @@ def format_web_answer(
 
     # Honest pest scope note when user asks symptoms/treatment for a focused pest
     # but KG has no symptom or HuongDanDacTri guidance for that specific pest.
+    _unrecorded_focused_pest = False
     if pest_focus and not intent_flags["wants_resistant_varieties"]:
         _qn_pn = norm_vi_key(query or "")
         _asks_sym_or_ctrl = any(
@@ -5751,6 +5752,7 @@ def format_web_answer(
             for ls in lead_sentences
         )
         if _asks_sym_or_ctrl and not _has_pf_guidance and not _has_pf_symptom_lead:
+            _unrecorded_focused_pest = True
             _pf_disp = next(
                 (
                     str(e.get("ten") or "").strip()
@@ -5763,7 +5765,20 @@ def format_web_answer(
             _pf_note = (
                 f"Trong WikiCrop hiện chưa ghi nhận chi tiết triệu chứng hoặc hướng dẫn phòng trừ chuyên biệt cho {_pf_disp}."
             )
-            selected_prose = [_pf_note, *[p for p in selected_prose if norm_vi_key(p) != norm_vi_key(_pf_note)]]
+            _other_disease_re = re.compile(
+                r"\b(?:đạo\s+ôn|vàng\s+lùn|lùn\s+xoắn\s+lá|khô\s+vằn|lùn\s+sọc\s+đen|rầy\s+nâu|sâu\s+cuốn\s+lá|sâu\s+đục\s+thân)\b",
+                re.IGNORECASE,
+            )
+            _kept_prose = [
+                p for p in selected_prose
+                if norm_vi_key(p) != norm_vi_key(_pf_note)
+                and not (
+                    _other_disease_re.search(p)
+                    and not _matches_pest_focus(re.sub(_other_disease_re, " ", p), pest_focus)
+                )
+                and not _other_disease_re.search(p)
+            ]
+            selected_prose = [_pf_note, *_kept_prose]
 
     if (
         intent_flags["has_material_focus"]
@@ -5818,6 +5833,11 @@ def format_web_answer(
                 if idx_sp not in assigned:
                     regrouped.append(sp)
             merged_specs = regrouped
+        if _unrecorded_focused_pest and pest_focus:
+            merged_specs = [
+                sp for sp in merged_specs
+                if _matches_pest_focus(f"{sp.get('label', '')} {sp.get('value', '')}", pest_focus)
+            ]
         key_specs = merged_specs
 
     _qn_sym_fmt = norm_vi_key(query or "")

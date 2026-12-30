@@ -750,6 +750,14 @@ def normalize_vietnamese_input(
             m_trail = re.search(r"([^\wÀ-ỹĐđ]*)$", span_words[-1])
             lead_p = m_lead.group(1) if m_lead else ""
             trail_p = m_trail.group(1) if m_trail else ""
+            c_parts = canon.split()
+            if len(c_parts) >= 2 and out_words:
+                prev_plain = _strip_accents_plain(
+                    re.sub(r"^[^\wÀ-ỹĐđ]+|[^\wÀ-ỹĐđ]+$", "", out_words[-1])
+                ).lower()
+                first_plain = _strip_accents_plain(c_parts[0]).lower()
+                if prev_plain and prev_plain == first_plain:
+                    canon = " ".join(c_parts[1:])
             out_words.append(f"{lead_p}{canon}{trail_p}")
             if canon.lower().startswith("bệnh "):
                 restored_disease_phrases.add(canon.lower())

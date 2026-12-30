@@ -71,9 +71,8 @@ RETURN 'step' AS replacement_kind, b_moi.summary AS giong_moi, b_cu.summary AS g
 # 4. Hybrid Vector-Anchored GraphRAG (Vector Index Tầng 5 -> CHUNG_MINH_BOI -> DuKienNongHoc -> ThucTheCayTrong)
 QUERY_HYBRID_VECTOR_GRAPHRAG = """
 CALL () {
-    WITH toInteger($top_k) * 3 AS fetch_k
     MATCH (u)
-    SEARCH u IN (VECTOR INDEX doan_van_embedding_index FOR $query_vector LIMIT fetch_k)
+    SEARCH u IN (VECTOR INDEX doan_van_embedding_index FOR $query_vector LIMIT $fetch_k)
     SCORE AS score
     MATCH (doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u)
     WHERE score >= $min_cosine
@@ -116,9 +115,8 @@ ORDER BY score DESC
 # 5. Tìm cây trồng hoặc giống cây theo BẤT KỲ tên gọi / tên vùng miền nào (qua Fulltext + mảng cach_goi)
 QUERY_FIND_CROP_BY_ANY_NAME = """
 CALL () {
-    WITH toInteger($limit) * 2 AS fetch_lim
     MATCH (n)
-    SEARCH n IN (FULLTEXT INDEX wikicrop_vietnamese_ft FOR $search_text LIMIT fetch_lim)
+    SEARCH n IN (FULLTEXT INDEX wikicrop_vietnamese_ft FOR $search_text LIMIT $fetch_lim)
     SCORE AS score
     WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
       AND NOT coalesce(n.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
@@ -138,9 +136,8 @@ LIMIT $limit
 # 6. Global GraphRAG trên Tầng 6 (:CongDong): trả lời câu hỏi tổng quan toàn bộ corpus qua báo cáo cộng đồng
 QUERY_GLOBAL_GRAPHRAG_COMMUNITIES = """
 CALL () {
-    WITH toInteger($top_k) * 2 AS fetch_k
     MATCH (c)
-    SEARCH c IN (VECTOR INDEX cong_dong_embedding_index FOR $query_vector LIMIT fetch_k)
+    SEARCH c IN (VECTOR INDEX cong_dong_embedding_index FOR $query_vector LIMIT $fetch_k)
     SCORE AS score
     WHERE ($level IS NULL OR c.level = $level)
     RETURN c, score

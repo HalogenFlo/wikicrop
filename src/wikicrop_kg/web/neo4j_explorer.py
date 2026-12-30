@@ -28,6 +28,8 @@ try:
 except ImportError:
     _NEO4J_RUNTIME_ERRORS = (OSError, RuntimeError)
 
+_NEO4J_SAFE_ERRORS: tuple[type[BaseException], ...] = (*_NEO4J_RUNTIME_ERRORS, AttributeError, TypeError, ValueError)
+
 # Shared Cypher safety predicates (v7 fail-closed: zero query drift)
 _DOC_SAFE_FILTER = (
     "coalesce(doc.source_quarantined, false) = false "
@@ -353,7 +355,7 @@ class Neo4jExplorer:
                         entry["exclude_from_retrieval"] = bool(row.get("is_excluded", False))
                         if row.get("clean_text"):
                             entry["full_text"] = str(row["clean_text"])
-            except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            except _NEO4J_SAFE_ERRORS:
                 # Giữ nguyên fallback_text đã thu thập từ text_units nếu Neo4j lỗi tạm thời
                 valid_neo_ids = None
 
@@ -455,7 +457,7 @@ class Neo4jExplorer:
                         ek = str(r.get("entity_key") or "").strip()
                         if ek and ek not in rows_by_key:
                             rows_by_key[ek] = r
-                except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                except _NEO4J_SAFE_ERRORS:
                     pass
 
             if len(q_clean) >= 2:
@@ -483,7 +485,7 @@ class Neo4jExplorer:
                         ek = str(r.get("entity_key") or "").strip()
                         if ek and ek not in rows_by_key:
                             rows_by_key[ek] = r
-                except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                except _NEO4J_SAFE_ERRORS:
                     pass
 
         q_norm = norm_vi_key(q_clean)
@@ -753,7 +755,7 @@ class Neo4jExplorer:
                     """,
                     raw_limit=max(cap * 2, 100),
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
 
         deduped: dict[str, dict[str, Any]] = {}
@@ -913,7 +915,7 @@ class Neo4jExplorer:
                             ek = str(r.get("entity_key") or "").strip()
                             if ek and ek not in rows_by_key:
                                 rows_by_key[ek] = r
-                    except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                    except _NEO4J_SAFE_ERRORS:
                         pass
 
                 if cand_terms:
@@ -951,7 +953,7 @@ class Neo4jExplorer:
                             ek = str(r.get("entity_key") or "").strip()
                             if ek and ek not in rows_by_key:
                                 rows_by_key[ek] = r
-                    except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                    except _NEO4J_SAFE_ERRORS:
                         pass
                 if prod_core_terms:
                     try:
@@ -981,9 +983,9 @@ class Neo4jExplorer:
                             ek = str(r.get("entity_key") or "").strip()
                             if ek and ek not in rows_by_key:
                                 rows_by_key[ek] = r
-                    except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                    except _NEO4J_SAFE_ERRORS:
                         pass
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             rows_by_key = {}
 
         if not rows_by_key:
@@ -1187,7 +1189,7 @@ class Neo4jExplorer:
                         """,
                         stub_terms=stub_terms[:8],
                     ).data()
-            except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            except _NEO4J_SAFE_ERRORS:
                 sib_rows = []
             if sib_rows:
                 repl_map: dict[str, dict[str, Any]] = {}
@@ -1281,7 +1283,7 @@ class Neo4jExplorer:
                     crop_keys=keys[:6],
                     limit=fetch_cap,
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
 
         out: list[dict[str, Any]] = []
@@ -1375,7 +1377,7 @@ class Neo4jExplorer:
                     """,
                     keys=keys[:10],
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
         merged_by_ek: dict[str, dict[str, Any]] = {}
         for r in rows:
@@ -1487,7 +1489,7 @@ class Neo4jExplorer:
                     """,
                     keys=keys[:8],
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
 
         linked_by_key: dict[str, tuple[str, list[str]]] = {}
@@ -1799,7 +1801,7 @@ class Neo4jExplorer:
                             limit=limit,
                         ).data()
                     )
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
 
         excerpts: list[dict[str, Any]] = []
@@ -1893,7 +1895,7 @@ class Neo4jExplorer:
                     bases=bases,
                     limit=max(1, min(int(limit), 20)),
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
         cleaned: list[dict[str, Any]] = []
         for r in rows:
@@ -1971,7 +1973,7 @@ class Neo4jExplorer:
                     comm_keys=comm_keys,
                     internal_rels=sorted(_INTERNAL_REL_TYPES),
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
 
         if not rows:
@@ -2074,7 +2076,7 @@ class Neo4jExplorer:
                     """,
                     keys=keys,
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
 
         meta_by_tk: dict[str, dict[str, Any]] = {}
@@ -2239,7 +2241,7 @@ class Neo4jExplorer:
                     """,
                     lkeys=lkeys[:6],
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return None
 
         locations = [
@@ -2403,7 +2405,7 @@ class Neo4jExplorer:
                             resistant_keys.add(pk_r)
                         elif rt_r == "BI_HAI_BOI":
                             susceptible_keys.add(pk_r)
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return None
 
         authors = [
@@ -2517,7 +2519,7 @@ class Neo4jExplorer:
                     """,
                     terms=cand_terms[:240],
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
         matched: list[tuple[int, int, int, dict[str, Any]]] = []
         for r in rows:
@@ -2610,7 +2612,7 @@ class Neo4jExplorer:
                             """,
                             q_tokens=q_sym_toks[:8],
                         ).data()
-                except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                except _NEO4J_SAFE_ERRORS:
                     s_rows = []
                 q_sym_set = set(q_sym_toks)
                 scored_syms: list[tuple[int, float, int, dict[str, Any]]] = []
@@ -2724,7 +2726,7 @@ class Neo4jExplorer:
                         for sr in sf_rows
                         if sr.get("summary")
                     ]
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return None
         if not rows:
             return None
@@ -2802,7 +2804,7 @@ class Neo4jExplorer:
                     ekeys=ekeys[:6],
                     cap=max(1, min(int(limit), 80)),
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
         out: list[dict[str, Any]] = []
         for r in rows:
@@ -2872,7 +2874,7 @@ class Neo4jExplorer:
                     ckeys=ckeys[:6],
                     cap=cap * 2,
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return None
         suitable: list[dict[str, Any]] = []
         sensitive: list[dict[str, Any]] = []
@@ -2958,7 +2960,7 @@ class Neo4jExplorer:
                     ckeys=ckeys[:6],
                     cap=cap,
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return None
         plants: list[dict[str, Any]] = []
         seen_pk: set[str] = set()
@@ -3032,7 +3034,7 @@ class Neo4jExplorer:
                     ckeys=ckeys[:6],
                     cap=cap,
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return None
         linked_pests: list[dict[str, Any]] = []
         linked_plants: list[dict[str, Any]] = []
@@ -3097,7 +3099,7 @@ class Neo4jExplorer:
                     """,
                     **params,
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
         out: list[dict[str, Any]] = []
         for r in rows:
@@ -3141,7 +3143,7 @@ class Neo4jExplorer:
                     rtypes=rtypes,
                 ).single()
                 return rec is not None
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return False
 
     def get_crop_group_members(
@@ -3178,7 +3180,7 @@ class Neo4jExplorer:
                     keys=keys,
                     limit=cap,
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
         out: list[dict[str, Any]] = []
         seen: set[tuple[str, str]] = set()
@@ -3236,7 +3238,7 @@ class Neo4jExplorer:
                     keys=keys[:30],
                     limit=cap,
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
         excerpts: list[dict[str, Any]] = []
         seen_uids: set[str] = set()
@@ -3483,7 +3485,7 @@ class Neo4jExplorer:
                         break
                     if len(excerpts) >= cap:
                         break
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return excerpts
         return excerpts
 
@@ -3595,7 +3597,7 @@ class Neo4jExplorer:
                     per_bucket_limit=per_bucket_limit,
                     fetch_limit=fetch_limit,
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
         # 2-level round-robin across (subject_key, fact_type) so no entity or fact type starves another
         buckets_by_subj: dict[str, dict[str, list[dict[str, Any]]]] = {}
@@ -3699,7 +3701,7 @@ class Neo4jExplorer:
                     keys=keys[:30],
                     limit=cap,
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
         return [
             {
@@ -3731,7 +3733,7 @@ class Neo4jExplorer:
                     """,
                     keys=keys[:12],
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
         return [
             {
@@ -3797,7 +3799,7 @@ class Neo4jExplorer:
                     pest_keys=keys,
                     cap=cap,
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
         by_key = {str(row.get("pest_key") or ""): row for row in rows}
         out: list[dict[str, Any]] = []
@@ -3852,7 +3854,7 @@ class Neo4jExplorer:
                     """,
                     keys=keys[:12],
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return out
         for r in tb_rows:
             dk, dn = str(r.get("d_key") or "").strip(), str(r.get("d_name") or "").strip()
@@ -3976,7 +3978,7 @@ class Neo4jExplorer:
                         """,
                         vkeys=vkeys,
                     ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return None
 
         buckets: dict[str, dict[str, Any]] = {}
@@ -4140,7 +4142,7 @@ class Neo4jExplorer:
                     """,
                     **params,
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
         return [
             {
@@ -4209,7 +4211,7 @@ class Neo4jExplorer:
                     als=als,
                     raw_cap=max(cap * 3, 40),
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
         out: list[dict[str, Any]] = []
         seen: set[str] = set()
@@ -4293,7 +4295,7 @@ class Neo4jExplorer:
                     req_num=bool(require_numeric),
                     cap=cap,
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
         return [
             {
@@ -4360,7 +4362,7 @@ class Neo4jExplorer:
                     """,
                     kws=kws[:6],
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return {"facts": [], "units": []}
         return {"facts": f_rows, "units": u_rows}
 
@@ -4391,7 +4393,7 @@ class Neo4jExplorer:
                     """,
                     cap=cap,
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
         return [
             {
@@ -4460,7 +4462,7 @@ class Neo4jExplorer:
                     ckeys=ckeys[:6],
                     cap=cap,
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return None
         plants: list[dict[str, Any]] = []
         seen_pk: set[str] = set()
@@ -4527,7 +4529,7 @@ class Neo4jExplorer:
                     ckeys=ckeys[:6],
                     cap=cap,
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return None
         plants: list[dict[str, Any]] = []
         seen_pk: set[str] = set()
@@ -4606,7 +4608,7 @@ class Neo4jExplorer:
                     ckeys=ckeys[:6],
                     cap=max(1, int(limit)),
                 ).data()
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        except _NEO4J_SAFE_ERRORS:
             return []
         out: list[dict[str, Any]] = []
         for r in rows:

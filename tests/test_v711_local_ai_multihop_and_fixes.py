@@ -3575,3 +3575,132 @@ def test_audit_q14_thin_subgroup_demoted_and_sparse_borderline_trait() -> None:
     focus = _resolve_query_focus_entities("Liệt kê các giống lúa thơm phổ biến", ents, embed_fn=None)
     assert [e["entity_key"] for e in focus["exact_vars"]] == []
     assert [e["entity_key"] for e in focus["exact_crops"]] == ["caytrong:lua"]
+
+
+def test_cypher_queries_never_use_variable_in_limit_and_pass_fetch_params() -> None:
+    import re
+
+    from wikicrop_kg.graph import queries as cypher_queries
+    from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+
+    all_consts = {
+        name: val
+        for name, val in vars(cypher_queries).items()
+        if name.startswith("QUERY_") and isinstance(val, str)
+    }
+    assert len(all_consts) >= 6
+    for name, q in all_consts.items():
+        assert re.search(r"\b(?:LIMIT|SKIP)\s+(?!\$|\d)[A-Za-z_]", q) is None, f"Variable LIMIT/SKIP in {name}"
+
+    recorded_calls: list[tuple[str, dict[str, Any]]] = []
+
+    class _FakeRes:
+        def __init__(self, rows: list[dict[str, Any]]) -> None:
+            self._rows = rows
+
+        def data(self) -> list[dict[str, Any]]:
+            return list(self._rows)
+
+        def single(self) -> dict[str, Any] | None:
+            return self._rows[0] if self._rows else None
+
+    class _FakeSess:
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_exc: object) -> bool:
+            return False
+
+        def run(self, cypher: str, **params: Any) -> _FakeRes:
+            recorded_calls.append((cypher, dict(params)))
+            if "PhienChay" in cypher:
+                return _FakeRes([{"b": "hash", "m": "test", "d": 384}])
+            return _FakeRes([])
+
+    class _FakeNeoDriver:
+        def session(self, database: str | None = None) -> _FakeSess:
+            del database
+            return _FakeSess()
+
+    rag = WikiCropGraphRAG(
+        neo4j_driver=_FakeNeoDriver(),
+        neo4j_database="neo4j",
+        embed_query_fn=lambda _q: [0.0] * 384,
+    )
+    rag.retrieve("Tổng hợp các giống lúa thơm phổ biến", mode="hybrid", top_k=5)
+
+    seen_find = False
+    seen_vec = False
+    seen_comm = False
+    for cypher, params in recorded_calls:
+        if "FULLTEXT INDEX wikicrop_vietnamese_ft" in cypher:
+            seen_find = True
+            assert isinstance(params.get("fetch_lim"), int) and params["fetch_lim"] > 0
+            assert isinstance(params.get("limit"), int) and params["fetch_lim"] >= params["limit"]
+        elif "VECTOR INDEX doan_van_embedding_index" in cypher:
+            seen_vec = True
+            assert isinstance(params.get("fetch_k"), int) and params["fetch_k"] >= params["top_k"]
+        elif "VECTOR INDEX cong_dong_embedding_index" in cypher:
+            seen_comm = True
+            assert isinstance(params.get("fetch_k"), int) and params["fetch_k"] >= params["top_k"]
+    assert seen_find and seen_vec and seen_comm
+
+
+def test_live_neo4j_t01_no_duplicate_lua_refusal_and_t14_unrecorded_pest_clean() -> None:
+    from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+    from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
+    from wikicrop_kg.web.answer_formatter import format_web_answer
+    from wikicrop_kg.web.v711_pipeline_fixes import is_protected_caveat_paragraph
+
+    raw_t01 = "Giống lúa Đài Thơm 8 có năng suất bao nhiêu tấn/ha?"
+    norm_t01 = normalize_vietnamese_input(raw_t01)
+    assert "lúa lúa" not in norm_t01.lower()
+    assert "đài thơm 8" in norm_t01.lower()
+
+    fake_retrieved = {
+        "entities": [
+            {"entity_key": "giongcay:lua_dai_thom_8", "label": "GiongCay", "ten": "Lúa Đài Thơm 8"},
+            {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"},
+        ],
+        "_kg_catalog": {
+            "known_crop_surfaces": {"lúa"},
+            "known_variety_surfaces": {"lúa đài thơm 8"},
+            "known_taxon_surfaces": set(),
+        },
+    }
+    assert (
+        WikiCropGraphRAG._has_unaccented_ood_plant(
+            "Giống lúa Lúa Đài Thơm 8 có năng suất bao nhiêu tấn/ha?",
+            fake_retrieved,
+        )
+        is False
+    )
+
+    out_t14 = format_web_answer(
+        "Bệnh bạc lá lúa có triệu chứng và cách phòng trừ như thế nào?",
+        "Về bệnh hại, phổ biến nhất là bệnh đạo ôn do nấm Magnaporthe grisea gây ra, bệnh cháy bìa lá và bạc lá do vi khuẩn, cũng như bệnh vàng lùn và lùn xoắn lá do virus truyền bởi rầy nâu.",
+        mode_used="local",
+        refused=False,
+        entities=[
+            {"entity_key": "saubenh:benh_bac_la", "label": "SauBenh", "ten": "Bệnh bạc lá"},
+            {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"},
+        ],
+        facts=[
+            {
+                "fact_id": "obs:leaf_count",
+                "fact_type": "QuanSatTinhTrang",
+                "subject_key": "caytrong:lua",
+                "subject_name": "Lúa",
+                "trait_name": "Số lá",
+                "raw_value": "12 - 15 lá",
+            }
+        ],
+        relationships=[],
+        text_units=[],
+    )
+    joined_t14 = " ".join(out_t14["summary_paragraphs"])
+    assert "lùn xoắn lá" not in joined_t14.lower()
+    assert "đạo ôn" not in joined_t14.lower()
+    assert "chưa ghi nhận chi tiết triệu chứng" in joined_t14.lower()
+    assert out_t14["key_specs"] == []
+    assert is_protected_caveat_paragraph(out_t14["summary_paragraphs"][0]) is True
