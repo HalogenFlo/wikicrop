@@ -14,6 +14,7 @@ from wikicrop_kg.graph.graphrag_index import (
     _CASE_SENSITIVE_ABBREV_RE,
     GENERIC_SINGLE_WORD_ALIAS_NOISE,
     fold_code_tokens_d_stroke,
+    is_span_inside_pest_phrase,
     mask_vi_compound_homonyms,
 )
 from wikicrop_kg.graph.neo4j_loader_v60 import infer_taxon_rank
@@ -1308,13 +1309,26 @@ class Neo4jExplorer:
                 )
                 if is_chem_symbol and not re.search(rf"(?<![A-Za-z0-9_]){re.escape(raw_s.strip())}(?![A-Za-z0-9_])", query or ""):
                     continue
-                hay = q_masked if (len(sn.split()) == 1 or lbl == "PhanNhomGiong") else qn
-                m_obj = re.search(rf"(?<!\w){re.escape(sn)}(?!\w)", hay)
+                hay = q_masked if len(sn.split()) == 1 else qn
+                m_obj = None
+                if lbl == "PhanNhomGiong":
+                    for cand_m in re.finditer(rf"(?<!\w){re.escape(sn)}(?!\w)", hay):
+                        if not is_span_inside_pest_phrase(qn, cand_m.start(), cand_m.end()):
+                            m_obj = cand_m
+                            break
+                else:
+                    m_obj = re.search(rf"(?<!\w){re.escape(sn)}(?!\w)", hay)
                 if not m_obj and (any(ch.isdigit() for ch in sn) or any(ch.isdigit() for ch in hay)):
                     sn_fold = fold_code_tokens_d_stroke(sn)
                     hay_fold = fold_code_tokens_d_stroke(hay)
                     if sn_fold != sn or hay_fold != hay:
-                        m_obj = re.search(rf"(?<!\w){re.escape(sn_fold)}(?!\w)", hay_fold)
+                        if lbl == "PhanNhomGiong":
+                            for cand_m in re.finditer(rf"(?<!\w){re.escape(sn_fold)}(?!\w)", hay_fold):
+                                if not is_span_inside_pest_phrase(qn, cand_m.start(), cand_m.end()):
+                                    m_obj = cand_m
+                                    break
+                        else:
+                            m_obj = re.search(rf"(?<!\w){re.escape(sn_fold)}(?!\w)", hay_fold)
                 if m_obj and len(sn) > best_len:
                     best_len = len(sn)
                     best_span = (m_obj.start(), m_obj.end())

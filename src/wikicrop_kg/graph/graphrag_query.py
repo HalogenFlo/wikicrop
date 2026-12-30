@@ -42,6 +42,7 @@ from wikicrop_kg.graph.graphrag_index import (
     _plain_vi_tokens,
     fold_code_tokens_d_stroke,
     has_taxonomy_query_intent,
+    is_span_inside_pest_phrase,
     mask_vi_compound_homonyms,
     parse_numeric_constraints,
     resolve_manifest_embedding_config,
@@ -2760,18 +2761,33 @@ class WikiCropGraphRAG:
                                 ):
                                     continue
                                 is_png_neo = elbl_neo == "PhanNhomGiong"
-                                hay_neo = q_masked_neo if (is_single_w or is_png_neo) else q_norm_neo
+                                hay_neo = q_masked_neo if is_single_w else q_norm_neo
                                 nm_c = _norm_surface_compact(nm_raw_s)
                                 nm_n_code = fold_code_tokens_d_stroke(nm_n)
                                 hay_code = fold_code_tokens_d_stroke(hay_neo)
                                 nm_c_code = fold_code_tokens_d_stroke(nm_c)
                                 q_compact_code = fold_code_tokens_d_stroke(q_compact_neo)
-                                matched_here = bool(
-                                    re.search(rf"(?<!\w){re.escape(nm_n)}(?!\w)", hay_neo)
-                                    or (
+                                if is_png_neo:
+                                    direct_hit = any(
+                                        not is_span_inside_pest_phrase(q_norm_neo, cm.start(), cm.end())
+                                        for cm in re.finditer(rf"(?<!\w){re.escape(nm_n)}(?!\w)", hay_neo)
+                                    )
+                                    folded_hit = (
+                                        (nm_n_code != nm_n or hay_code != hay_neo)
+                                        and any(
+                                            not is_span_inside_pest_phrase(q_norm_neo, cm.start(), cm.end())
+                                            for cm in re.finditer(rf"(?<!\w){re.escape(nm_n_code)}(?!\w)", hay_code)
+                                        )
+                                    )
+                                else:
+                                    direct_hit = bool(re.search(rf"(?<!\w){re.escape(nm_n)}(?!\w)", hay_neo))
+                                    folded_hit = bool(
                                         (nm_n_code != nm_n or hay_code != hay_neo)
                                         and re.search(rf"(?<!\w){re.escape(nm_n_code)}(?!\w)", hay_code)
                                     )
+                                matched_here = bool(
+                                    direct_hit
+                                    or folded_hit
                                     or (
                                         not is_single_w
                                         and not is_png_neo
@@ -2794,7 +2810,16 @@ class WikiCropGraphRAG:
                             is_png_cand = "PhanNhomGiong" in _entity_labels(e)
                             for nm in surfaces:
                                 nm_n = norm_vi_key(nm)
-                                if nm_n and re.search(rf"(?<!\w){re.escape(nm_n)}(?!\w)", q_masked_neo if (len(nm_n.split()) == 1 or is_png_cand) else q_norm_neo) and len(nm_n) > len(best_surf):
+                                if not nm_n or len(nm_n) <= len(best_surf):
+                                    continue
+                                hay_cand = q_masked_neo if len(nm_n.split()) == 1 else q_norm_neo
+                                if is_png_cand:
+                                    if any(
+                                        not is_span_inside_pest_phrase(q_norm_neo, cm.start(), cm.end())
+                                        for cm in re.finditer(rf"(?<!\w){re.escape(nm_n)}(?!\w)", hay_cand)
+                                    ):
+                                        best_surf = nm_n
+                                elif re.search(rf"(?<!\w){re.escape(nm_n)}(?!\w)", hay_cand):
                                     best_surf = nm_n
                         best_f1 = 0.0
                         for nm in surfaces:
@@ -2829,10 +2854,18 @@ class WikiCropGraphRAG:
                             ]
                             if covering:
                                 is_png_res = "PhanNhomGiong" in _entity_labels(e_i)
-                                residual = q_masked_neo if (len(core_surf.split()) == 1 or is_png_res) else q_norm_neo
+                                residual = q_masked_neo if len(core_surf.split()) == 1 else q_norm_neo
                                 for ls in covering:
                                     residual = re.sub(rf"(?<!\w){re.escape(ls)}(?!\w)", " ", residual)
-                                if not re.search(rf"(?<!\w){re.escape(core_surf)}(?!\w)", residual):
+                                still_present = (
+                                    any(
+                                        not is_span_inside_pest_phrase(residual, cm.start(), cm.end())
+                                        for cm in re.finditer(rf"(?<!\w){re.escape(core_surf)}(?!\w)", residual)
+                                    )
+                                    if is_png_res
+                                    else bool(re.search(rf"(?<!\w){re.escape(core_surf)}(?!\w)", residual))
+                                )
+                                if not still_present:
                                     e_i["exact_match"] = False
                                     ex_i = 0
                                     rank_sc = round(rank_sc * 0.35, 4)
@@ -2898,8 +2931,14 @@ class WikiCropGraphRAG:
                                 query or "",
                             ):
                                 return False
-                            hay_s = q_masked_scope if (len(sf_n.split()) == 1 or _is_png_s) else q_norm_scope
-                            if re.search(rf"(?<!\w){re.escape(sf_n)}(?!\w)", hay_s):
+                            hay_s = q_masked_scope if len(sf_n.split()) == 1 else q_norm_scope
+                            if _is_png_s:
+                                if any(
+                                    not is_span_inside_pest_phrase(q_norm_scope, cm.start(), cm.end())
+                                    for cm in re.finditer(rf"(?<!\w){re.escape(sf_n)}(?!\w)", hay_s)
+                                ):
+                                    return True
+                            elif re.search(rf"(?<!\w){re.escape(sf_n)}(?!\w)", hay_s):
                                 return True
                             if any(ch.isdigit() for ch in sf_n) or any(ch.isdigit() for ch in hay_s):
                                 sf_f = fold_code_tokens_d_stroke(sf_n)

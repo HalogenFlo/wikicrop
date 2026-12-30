@@ -3973,27 +3973,32 @@ def test_live_audit_fixes_d03_d04_d06_d09_and_lock_wait(tmp_path: Path) -> None:
 
     from fastapi.testclient import TestClient
 
-    from wikicrop_kg.graph import graphrag_index as gi_mod
+    from wikicrop_kg.graph.graphrag_index import is_span_inside_pest_phrase
     from wikicrop_kg.local_ai.gguf_runner import LocalGGUFRunner
     from wikicrop_kg.web.answer_formatter import _canon_cult_phase, format_web_answer
     from wikicrop_kg.web.app import create_app
 
-    # 1. D03: mask "chín sớm" inside "bệnh vàng lá chín sớm" while preserving "vàng lá" and offsets
-    gi_mod._VI_COMPOUND_MASK_RE = gi_mod._compile_lexicon_alternation(
-        json.loads((Path("data/ontology/vi_normalization_lexicon.json")).read_text(encoding="utf-8")).get(
-            "compound_homonym_patterns"
-        )
-        or []
-    )
-    q_d03 = "triệu chứng và cách phòng trừ bệnh vàng lá chín sớm trên lúa"
-    masked_d03 = gi_mod.mask_vi_compound_homonyms(q_d03)
-    assert len(masked_d03) == len(q_d03)
-    assert "chín sớm" not in masked_d03
-    assert "vàng lá" in masked_d03
+    # 1. D03 (generalized, zero hardcode): PhanNhomGiong modifiers inside contiguous "bệnh/sâu ..." phrases
+    # are blocked syntactically, while legitimate variety-group mentions are preserved.
+
+    for q_in, span_in in [
+        ("triệu chứng và cách phòng trừ bệnh vàng lá chín sớm trên lúa", "chín sớm"),
+        ("cách phòng trừ bệnh đốm nâu chín muộn trên ngô", "chín muộn"),
+        ("bệnh thối rễ ngắn ngày trên đậu", "ngắn ngày"),
+    ]:
+        st_in = q_in.index(span_in)
+        assert is_span_inside_pest_phrase(q_in, st_in, st_in + len(span_in)) is True
+
+    for q_ok, span_ok in [
+        ("phòng trừ bệnh trên giống lúa chín sớm", "chín sớm"),
+        ("giống ngô chín muộn có kháng bệnh đốm lá không", "chín muộn"),
+    ]:
+        st_ok = q_ok.index(span_ok)
+        assert is_span_inside_pest_phrase(q_ok, st_ok, st_ok + len(span_ok)) is False
 
     out_d03 = format_web_answer(
         "Triệu chứng và cách phòng trừ bệnh vàng lá chín sớm trên lúa",
-        "Bệnh được ghi nhận sớm nhất (1958) còn gọi là bệnh vàng lá di động.",
+        "Bệnh được ghi nhận sớm nhất (1958) còn gọi là bệnh vàng lá di động. Một số trường hợp trước khi chuyển màu vàng lá có màu xanh đậm.",
         mode_used="hybrid",
         entities=[
             {"entity_key": "caytrong:lua", "label": "CayTrong", "ten": "Lúa"},
@@ -4006,8 +4011,26 @@ def test_live_audit_fixes_d03_d04_d06_d09_and_lock_wait(tmp_path: Path) -> None:
     joined_d03 = " ".join(out_d03["summary_paragraphs"])
     assert "bệnh vàng lá chín sớm" in joined_d03.lower()
     assert "vàng lá di động" not in joined_d03.lower()
+    assert "màu xanh đậm" not in joined_d03.lower()
 
-    # D03 Neo4jExplorer: masked "chín sớm" must NOT match PhanNhomGiong "Chín sớm"
+    # Unseen compound disease ("bệnh đốm nâu giả trên ngô") generalizes identically with zero hardcode
+    out_unseen = format_web_answer(
+        "Triệu chứng bệnh đốm nâu giả trên ngô",
+        "Bệnh đốm nâu thường gây hại lá dưới với các vết chấm nâu nhỏ.",
+        mode_used="hybrid",
+        entities=[
+            {"entity_key": "caytrong:ngo", "label": "CayTrong", "ten": "Ngô"},
+            {"entity_key": "saubenh:dom_nau", "label": "SauBenh", "ten": "đốm nâu"},
+        ],
+        facts=[],
+        relationships=[],
+        text_units=[],
+    )
+    joined_unseen = " ".join(out_unseen["summary_paragraphs"])
+    assert "bệnh đốm nâu giả" in joined_unseen.lower()
+    assert "gây hại lá dưới" not in joined_unseen.lower()
+
+    # Neo4jExplorer: blocks PhanNhomGiong inside contiguous disease phrases, keeps it when describing a variety
     from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
 
     class _FakeRes:
@@ -4018,6 +4041,9 @@ def test_live_audit_fixes_d03_d04_d06_d09_and_lock_wait(tmp_path: Path) -> None:
             return self._rows
 
     class _FakeSess:
+        def __init__(self, rows: list[dict[str, Any]]) -> None:
+            self._rows = rows
+
         def __enter__(self) -> Any:
             return self
 
@@ -4025,22 +4051,32 @@ def test_live_audit_fixes_d03_d04_d06_d09_and_lock_wait(tmp_path: Path) -> None:
             return False
 
         def run(self, cypher: str, **params: Any) -> _FakeRes:
-            return _FakeRes(
-                [
-                    {"nhan": ["ThucTheCayTrong", "CayTrong"], "entity_key": "caytrong:lua", "ten_chinh": "Lúa", "cach_goi": [], "match_score": 10.0},
-                    {"nhan": ["KhaiNiemMien", "SauBenh"], "entity_key": "saubenh:vang_la", "ten_chinh": "vàng lá", "cach_goi": [], "match_score": 9.0},
-                    {"nhan": ["ThucTheCayTrong", "PhanNhomGiong"], "entity_key": "phannhomgiong:chin_som", "ten_chinh": "Chín sớm", "cach_goi": [], "match_score": 8.0},
-                ]
-            )
+            return _FakeRes(self._rows)
 
     class _FakeDrv:
-        def session(self, database: str = "neo4j") -> _FakeSess:
-            return _FakeSess()
+        def __init__(self, rows: list[dict[str, Any]]) -> None:
+            self._rows = rows
 
-    found_d03 = Neo4jExplorer(_FakeDrv()).find_query_entities("Triệu chứng và cách phòng trừ bệnh vàng lá chín sớm trên lúa")
+        def session(self, database: str = "neo4j") -> _FakeSess:
+            return _FakeSess(self._rows)
+
+    _d03_rows = [
+        {"nhan": ["ThucTheCayTrong", "CayTrong"], "entity_key": "caytrong:lua", "ten_chinh": "Lúa", "cach_goi": [], "match_score": 10.0},
+        {"nhan": ["KhaiNiemMien", "SauBenh"], "entity_key": "saubenh:vang_la", "ten_chinh": "vàng lá", "cach_goi": [], "match_score": 9.0},
+        {"nhan": ["ThucTheCayTrong", "PhanNhomGiong"], "entity_key": "phannhomgiong:chin_som", "ten_chinh": "Chín sớm", "cach_goi": [], "match_score": 8.0},
+        {"nhan": ["ThucTheCayTrong", "PhanNhomGiong"], "entity_key": "phannhomgiong:chin_muon", "ten_chinh": "Chín muộn", "cach_goi": [], "match_score": 8.0},
+        {"nhan": ["ThucTheCayTrong", "CayTrong"], "entity_key": "caytrong:ngo", "ten_chinh": "Ngô", "cach_goi": [], "match_score": 10.0},
+    ]
+    found_d03 = Neo4jExplorer(_FakeDrv(_d03_rows)).find_query_entities("Triệu chứng và cách phòng trừ bệnh vàng lá chín sớm trên lúa")
     found_keys_d03 = {e["entity_key"] for e in found_d03}
     assert "phannhomgiong:chin_som" not in found_keys_d03
     assert "caytrong:lua" in found_keys_d03 and "saubenh:vang_la" in found_keys_d03
+
+    found_unseen = Neo4jExplorer(_FakeDrv(_d03_rows)).find_query_entities("Cách phòng trừ bệnh đốm nâu chín muộn trên ngô")
+    assert "phannhomgiong:chin_muon" not in {e["entity_key"] for e in found_unseen}
+
+    found_pos = Neo4jExplorer(_FakeDrv(_d03_rows)).find_query_entities("Cách phòng trừ bệnh trên giống lúa chín sớm")
+    assert "phannhomgiong:chin_som" in {e["entity_key"] for e in found_pos}
 
     # 2. D09: canonical phase mapping tuoi_tieu/tuoi_nuoc -> nuoc puts irrigation steps first in paragraph 1
     assert _canon_cult_phase("tuoi_tieu") == "nuoc"

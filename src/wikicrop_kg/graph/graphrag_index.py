@@ -1060,6 +1060,29 @@ def mask_vi_compound_homonyms(text_norm: str) -> str:
     non-overlapping span decoding (`find_query_entities`, `_resolve_query_focus_entities`) luôn nhất quán.
     """
     return _VI_COMPOUND_MASK_RE.sub(lambda m: " " * len(m.group(0)), text_norm or "")
+
+
+_PEST_PHRASE_BOUNDARY_RE = re.compile(
+    r"(?<!\w)(?:trên|ở|tại|của|cho|với|và|hay|hoặc|là|có|bị|do|từ|khi|nên|cần|dùng|phun|trị|trừ|phòng|giống|cây|nhóm|loài|bằng|theo|như|về|vì)(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def is_span_inside_pest_phrase(text_norm: str, start: int, end: int) -> bool:
+    """True khi `[start:end]` là bổ ngữ nằm gọn trong cụm tên sâu/bệnh liên tục kiểu 'bệnh <1-5 từ> <span...>'."""
+    if not text_norm or start <= 0 or end <= start:
+        return False
+    prefix = text_norm[:start]
+    markers = list(re.finditer(r"(?<!\w)(?:bệnh|sâu)\s+", prefix))
+    if not markers:
+        return False
+    gap = prefix[markers[-1].end() :]
+    if not gap or re.search(r"[,.;:!?()\[\]/—–\-]", gap):
+        return False
+    gap_words = [w for w in gap.split() if w]
+    if not (1 <= len(gap_words) <= 5):
+        return False
+    return not bool(_PEST_PHRASE_BOUNDARY_RE.search(gap))
 _CASE_SENSITIVE_ABBREV_RE = re.compile(r"^(?:[A-Z]{1,4}|[A-Z][a-z])$")
 _GENERIC_1WORD_LABELS = frozenset({"DieuKienMoiTruong", "BoPhanCay", "GiaiDoanSinhTruong", "CongDungSanPham"})
 _PHASE_KEYWORDS: dict[str, set[str]] = {

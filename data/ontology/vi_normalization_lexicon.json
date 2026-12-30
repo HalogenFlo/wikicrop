@@ -1939,8 +1939,7 @@
     "(?:quản\\s+lý|dịch\\s+hại|cây\\s+trồng|biện\\s+pháp)\\s+tổng\\s+hợp",
     "thường\\s+(?:xuyên|gặp|thấy|dùng)|(?:thông|bình)\\s+thường",
     "gieo\\s+(?:trồng|sạ|hạt|cấy|ươm)",
-    "(?:cây(?:\\s+trồng)?|nguồn)\\s+gốc",
-    "(?<=vàng lá )chín sớm"
+    "(?:cây(?:\\s+trồng)?|nguồn)\\s+gốc"
   ],
   "tax_compound_mask_patterns": [
     "(?:bắc|trung|nam|đông|tây|toàn|cục|nội)\\s+bộ",

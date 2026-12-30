@@ -291,6 +291,64 @@ def _extract_pest_focus(query: str, entities: list[dict[str, Any]]) -> set[str]:
     return focus
 
 
+_ASKED_PEST_STOP_RE = re.compile(
+    r"(?<!\w)(?:trên|ở|tại|của|cho|với|và|hay|hoặc|là|có|bị|do|từ|khi|nên|cần|dùng|phun|trị|trừ|phòng|như|không|gây|hại|cây|giống)(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def _extract_asked_pest_phrase(
+    q_norm: str,
+    matched_pest: str,
+    crop_surfaces: set[str] | None = None,
+) -> tuple[str, list[str]]:
+    """Trích cụm tên sâu/bệnh liên tục kiểu 'bệnh/sâu ...' quanh `matched_pest` trong câu hỏi cùng các từ phân biệt."""
+    qn = norm_vi_key(q_norm or "")
+    mp = norm_vi_key(matched_pest or "")
+    mp_core = re.sub(r"^(?:bệnh|sâu)\s+", "", mp).strip()
+    if not qn or len(mp_core) < 2:
+        return "", []
+    m_mp = re.search(rf"(?<!\w){re.escape(mp_core)}(?!\w)", qn)
+    if not m_mp:
+        return "", []
+    prefix_slice = qn[: m_mp.start()]
+    markers = list(re.finditer(r"(?<!\w)(?:bệnh|sâu)\s+", prefix_slice))
+    if not markers:
+        return "", []
+    head_start = markers[-1].start()
+    between = prefix_slice[markers[-1].end() :]
+    if between and (
+        re.search(r"[,.;:!?()\[\]/—–\-]", between)
+        or _ASKED_PEST_STOP_RE.search(between)
+        or len(between.split()) > 2
+    ):
+        return "", []
+
+    tail_raw = qn[m_mp.end() :]
+    tail_raw = re.split(r"[,.;:!?()\[\]/—–\-]", tail_raw, maxsplit=1)[0]
+    tail_words: list[str] = []
+    crop_set = {norm_vi_key(c) for c in (crop_surfaces or ()) if norm_vi_key(c)}
+    for tok in tail_raw.split()[:4]:
+        if _ASKED_PEST_STOP_RE.fullmatch(tok):
+            break
+        if tok in crop_set:
+            break
+        tail_words.append(tok)
+    tail_str = " ".join(tail_words)
+    if crop_set and tail_str:
+        for cs in sorted(crop_set, key=len, reverse=True):
+            m_cs = re.search(rf"(?<!\w){re.escape(cs)}(?!\w)", tail_str)
+            if m_cs:
+                tail_str = tail_str[: m_cs.start()].strip()
+                break
+    full_phrase = re.sub(r"\s+", " ", f"{qn[head_start:m_mp.end()]} {tail_str}").strip()
+    mp_toks = set(mp_core.split()) | {"bệnh", "sâu"}
+    extra_mods = [t for t in full_phrase.split() if len(t) >= 2 and t not in mp_toks]
+    if not extra_mods:
+        return "", []
+    return full_phrase, list(dict.fromkeys(extra_mods))
+
+
 def _matches_pest_focus(text: str, pest_focus: set[str]) -> bool:
     if not pest_focus:
         return True
@@ -5819,34 +5877,40 @@ def format_web_answer(
         )
         if _asks_sym_or_ctrl and not _has_pf_guidance and not _has_pf_symptom_lead:
             _unrecorded_focused_pest = True
-            if "vàng lá chín sớm" in _qn_pn:
-                _pf_disp = "bệnh vàng lá chín sớm"
-            else:
-                _pf_disp = next(
-                    (
-                        str(e.get("ten") or "").strip()
-                        for e in ents
-                        if str(e.get("label") or "") == "SauBenh"
-                        and _matches_pest_focus(str(e.get("ten") or ""), pest_focus)
-                    ),
-                    next((pf for pf in sorted(pest_focus, key=len, reverse=True) if pf), "đối tượng sâu bệnh này"),
-                )
+            _pf_disp = next(
+                (
+                    str(e.get("ten") or "").strip()
+                    for e in ents
+                    if str(e.get("label") or "") == "SauBenh"
+                    and _matches_pest_focus(str(e.get("ten") or ""), pest_focus)
+                ),
+                next((pf for pf in sorted(pest_focus, key=len, reverse=True) if pf), "đối tượng sâu bệnh này"),
+            )
+            _full_pf, _extra_pf_mods = _extract_asked_pest_phrase(
+                _qn_pn,
+                _pf_disp,
+                crop_subjects | variety_surfaces,
+            )
+            if _full_pf:
+                _pf_disp = _full_pf
             _pf_note = (
                 f"Trong WikiCrop hiện chưa ghi nhận chi tiết triệu chứng hoặc hướng dẫn phòng trừ chuyên biệt cho {_pf_disp}."
             )
             _other_disease_re = re.compile(
-                r"\b(?:đạo\s+ôn|vàng\s+lùn|lùn\s+xoắn\s+lá|khô\s+vằn|lùn\s+sọc\s+đen|rầy\s+nâu|sâu\s+cuốn\s+lá|sâu\s+đục\s+thân|vàng\s+lá\s+di\s+động|bệnh\s+vàng\s+lụi)\b",
+                r"\b(?:đạo\s+ôn|vàng\s+lùn|lùn\s+xoắn\s+lá|khô\s+vằn|lùn\s+sọc\s+đen|rầy\s+nâu|sâu\s+cuốn\s+lá|sâu\s+đục\s+thân)\b",
                 re.IGNORECASE,
             )
-            _kept_prose = [
-                p for p in selected_prose
-                if norm_vi_key(p) != norm_vi_key(_pf_note)
-                and not (
-                    _other_disease_re.search(p)
-                    and not _matches_pest_focus(re.sub(_other_disease_re, " ", p), pest_focus)
-                )
-                and not _other_disease_re.search(p)
-            ]
+            _kept_prose = []
+            for p in selected_prose:
+                if norm_vi_key(p) == norm_vi_key(_pf_note):
+                    continue
+                if _other_disease_re.search(p):
+                    continue
+                if _extra_pf_mods:
+                    _p_norm = norm_vi_key(p)
+                    if not all(re.search(rf"(?<!\w){re.escape(m)}(?!\w)", _p_norm) for m in _extra_pf_mods):
+                        continue
+                _kept_prose.append(p)
             selected_prose = [_pf_note, *_kept_prose]
 
     if (
