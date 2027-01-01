@@ -614,6 +614,21 @@ def normalize_vietnamese_input(
             span_all_accented = all(any(ord(c) > 127 for c in w) for w in span_words)
             cand_key = " ".join(folded[i : i + span])
             canon = None if span_all_accented else merged.get(cand_key)
+            # Preserve user's properly capitalized exact-diacritic spelling (e.g. 'Đông Nam Bộ' vs KG 'Đông Nam bộ').
+            if canon:
+                orig_clean_sp = " ".join(
+                    re.sub(r"^[^\wÀ-ỹĐđ]+|[^\wÀ-ỹĐđ]+$", "", w) for w in span_words
+                )
+                if (
+                    unicodedata.normalize("NFC", orig_clean_sp).lower()
+                    == unicodedata.normalize("NFC", canon).lower()
+                ):
+                    alphas_sp = [c for c in orig_clean_sp if c.isalpha()]
+                    is_shouting_sp = len(alphas_sp) >= 4 and all(c.isupper() for c in alphas_sp)
+                    if not is_shouting_sp and sum(1 for c in orig_clean_sp if c.isupper()) >= sum(
+                        1 for c in canon if c.isupper()
+                    ):
+                        canon = None
             # Never expand a short ASCII code prefix when immediately followed by a digit (e.g. "lúa st 9999").
             if (
                 canon

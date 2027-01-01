@@ -3341,6 +3341,10 @@ class Neo4jExplorer:
                 if lbl not in labels:
                     continue
                 deg_i = int(ent.get("degree") or 0)
+                if lbl in {"GiaiDoanSinhTruong", "BoPhanCay"} and deg_i <= 0:
+                    continue
+                if lbl in {"GiaiDoanSinhTruong", "BoPhanCay"} and norm_vi_key(str(ent.get("ten") or "")) in {"trồng cây", "chăm sóc", "cây"}:
+                    continue
                 surfaces = [str(ent.get("ten") or ""), *(str(a) for a in (ent.get("cach_goi") or ent.get("aliases") or []))]
                 best = 0.0
                 best_hit_n = 0
@@ -3494,6 +3498,10 @@ class Neo4jExplorer:
             lbl = lbls[0]
             deg_i = int(r.get("deg") or 0)
             ten = str(r.get("ten") or ek).strip()
+            if lbl in {"GiaiDoanSinhTruong", "BoPhanCay"} and deg_i <= 0:
+                continue
+            if lbl in {"GiaiDoanSinhTruong", "BoPhanCay"} and norm_vi_key(ten) in {"trồng cây", "chăm sóc", "cây"}:
+                continue
             als = list(dict.fromkeys(str(a).strip() for a in (r.get("cach_goi") or []) if str(a or "").strip()))
             best_len = 0
             best_span: tuple[int, int] | None = None

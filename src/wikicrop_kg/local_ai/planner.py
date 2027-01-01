@@ -893,44 +893,78 @@ def _protect_taxon_phrases(orig: str, candidate: str) -> str:
     return out
 
 
-def _protect_scientific_and_accented_tokens(orig: str, candidate: str) -> str:
-    """Khôi phục các từ Latin/hóa chất (vd Copper, Validamycin, Solanaceae) bị SLM biến dạng sang tiếng Việt sai."""
+def _protect_scientific_and_accented_tokens(
+    orig: str,
+    candidate: str,
+    *,
+    extra_protected_tokens: set[str] | frozenset[str] | None = None,
+) -> str:
+    """Khôi phục các từ Latin/hóa chất/ngoại lai trong KG (vd Copper, greening) bị SLM biến dạng sang tiếng Việt hoặc tách 2 từ sai."""
     src_tokens = re.findall(r"[A-Za-zÀ-ỹĐđ]+", orig or "")
     out = (candidate or "").strip()
     if not src_tokens or not out:
         return out
+    extra_low = {t.lower() for t in (extra_protected_tokens or ()) if t}
     protected: list[str] = []
     seen_p: set[str] = set()
     for tok in src_tokens:
         if len(tok) < 4 or _VI_DIACRITIC_RE.search(tok):
             continue
-        is_sci = tok[0].isupper() or bool(_SCI_CHEM_SUFFIX_RE.search(tok))
+        is_sci = tok[0].isupper() or bool(_SCI_CHEM_SUFFIX_RE.search(tok)) or (tok.lower() in extra_low)
         if is_sci and tok.lower() not in seen_p:
             seen_p.add(tok.lower())
             protected.append(tok)
     if not protected:
         return out
+    orig_plain_set = {_strip_vi_accents_plain(t).lower() for t in src_tokens}
     out_words = list(re.finditer(r"[A-Za-zÀ-ỹĐđ]+", out))
     out_low_set = {_strip_vi_accents_plain(m.group(0)).lower() for m in out_words}
+    covered: list[tuple[int, int]] = []
     replacements: list[tuple[int, int, str]] = []
+
+    def _overlaps(st: int, en: int) -> bool:
+        return any(not (en <= cs or st >= ce) for cs, ce in covered)
+
     for ptok in protected:
         p_low = ptok.lower()
         if p_low in out_low_set:
             continue
-        # Tìm token gần nhất cùng độ dài (±2) và chia sẻ prefix >= 3 ký tự không dấu (vd 'Copper' -> 'cỏppe')
-        for m in out_words:
-            w = m.group(0)
-            w_plain = _strip_vi_accents_plain(w).lower()
-            if abs(len(w_plain) - len(p_low)) > 2:
+        # 1) Ưu tiên sửa lỗi SLM tách 1 từ ngoại lai thành 2 từ (vd 'greening' -> 'green house')
+        matched_span: tuple[int, int] | None = None
+        for idx_w in range(len(out_words) - 1):
+            m1, m2 = out_words[idx_w], out_words[idx_w + 1]
+            if _overlaps(m1.start(), m2.end()):
                 continue
+            w1_plain = _strip_vi_accents_plain(m1.group(0)).lower()
+            w2_plain = _strip_vi_accents_plain(m2.group(0)).lower()
             if (
-                len(w_plain) >= 3
-                and len(p_low) >= 3
-                and w_plain[:3] == p_low[:3]
-                and (w_plain[:4] == p_low[:4] or len(w_plain) <= 6)
+                len(w1_plain) >= 4
+                and p_low.startswith(w1_plain)
+                and w2_plain not in orig_plain_set
+                and (m2.start() - m1.end()) <= 2
             ):
-                replacements.append((m.start(), m.end(), ptok))
+                matched_span = (m1.start(), m2.end())
                 break
+        # 2) Fallback sửa 1 từ gần nhất cùng độ dài (±2) hoặc prefix >= 4 ký tự
+        if matched_span is None:
+            for m in out_words:
+                if _overlaps(m.start(), m.end()):
+                    continue
+                w = m.group(0)
+                w_plain = _strip_vi_accents_plain(w).lower()
+                if abs(len(w_plain) - len(p_low)) > 2 and not (len(w_plain) >= 4 and p_low.startswith(w_plain)):
+                    continue
+                if (
+                    len(w_plain) >= 3
+                    and len(p_low) >= 3
+                    and w_plain[:3] == p_low[:3]
+                    and (w_plain[:4] == p_low[:4] or len(w_plain) <= 6)
+                ):
+                    matched_span = (m.start(), m.end())
+                    break
+        if matched_span is not None:
+            covered.append(matched_span)
+            replacements.append((matched_span[0], matched_span[1], ptok))
     if not replacements:
         return out
     for st, en, rep in sorted(replacements, key=lambda x: -x[0]):
@@ -1059,9 +1093,26 @@ class LocalQueryPlanner:
     ) -> None:
         self.backend = backend
         self._entity_accent_map = entity_accent_map
+        self._kg_foreign_tokens: frozenset[str] = self._build_kg_foreign_tokens(entity_accent_map)
         self._embed_fn = embed_fn
         self._cache: OrderedDict[str, PlannedRoute] = OrderedDict()
         self._cache_lock = threading.Lock()
+
+    @staticmethod
+    def _build_kg_foreign_tokens(entity_accent_map: dict[str, str] | None) -> frozenset[str]:
+        if not entity_accent_map:
+            return frozenset()
+        from wikicrop_kg.local_ai.vi_input_norm import parse_vi_syllable_5slot
+
+        tokens: set[str] = set()
+        for val in entity_accent_map.values():
+            for tok in re.findall(r"[A-Za-zÀ-ỹĐđ]+", str(val or "")):
+                if len(tok) < 4 or not tok.isascii() or not tok.isalpha():
+                    continue
+                low = tok.lower()
+                if parse_vi_syllable_5slot(low) is None:
+                    tokens.add(low)
+        return frozenset(tokens)
 
     def plan(self, query: str, *, cancel_event: threading.Event | None = None) -> PlannedRoute:
         from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
@@ -1237,7 +1288,11 @@ class LocalQueryPlanner:
             norm_q_raw,
             allow_func_word_correction=(_orig_already_accented and _norm_has_accents),
         )
-        sci_kept_q = _protect_scientific_and_accented_tokens(orig, accent_kept_q)
+        sci_kept_q = _protect_scientific_and_accented_tokens(
+            orig,
+            accent_kept_q,
+            extra_protected_tokens=self._kg_foreign_tokens,
+        )
         accent_word_kept_q = _protect_accented_vi_words(orig, sci_kept_q)
         taxon_kept_q = _protect_taxon_phrases(orig, accent_word_kept_q)
         restored_q = restore_kg_entities_from_raw(pre_norm or orig, taxon_kept_q, self._entity_accent_map)

@@ -519,10 +519,36 @@ def _strip_banned_materials_from_text(text: str, banned_list: list[str]) -> str:
     return re.sub(r"\s{2,}", " ", out).strip()
 
 
+def _strip_banned_clauses_from_step(text: str) -> str:
+    """Drop semicolon/comma subclauses referencing banned/withdrawn BVTV actives while keeping safe cultivation steps."""
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    safe_segs: list[str] = []
+    for seg in re.split(r"\s*;\s*", raw):
+        s = seg.strip()
+        if not s:
+            continue
+        if not detect_banned_bvtv_materials(summary=s):
+            safe_segs.append(s)
+            continue
+        safe_subs = [
+            sub.strip()
+            for sub in re.split(r"\s*,\s*", s)
+            if sub.strip() and not detect_banned_bvtv_materials(summary=sub)
+        ]
+        if safe_subs:
+            safe_segs.append(", ".join(safe_subs))
+    cleaned = "; ".join(safe_segs).strip()
+    cleaned = re.sub(r"\s*[,;]\s*(?=[.;)]|$)", "", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;")
+    return cleaned
+
+
 def _sanitize_safe_facts_for_general_query(
     facts: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """F-03: For non-legality queries, suppress banned HuongDanDacTri if permitted facts exist; never recommend banned actives."""
+    """F-03: For non-legality queries, suppress banned HuongDanDacTri and scrub banned subclauses in BuocCanhTac."""
     if not facts:
         return [], []
     clean_out: list[dict[str, Any]] = []
@@ -534,7 +560,8 @@ def _sanitize_safe_facts_for_general_query(
         for f in facts
     )
     for f in facts:
-        if str(f.get("fact_type") or "") != "HuongDanDacTri":
+        ftype = str(f.get("fact_type") or "")
+        if ftype not in {"HuongDanDacTri", "BuocCanhTac"}:
             clean_out.append(f)
             continue
         raw_mats = [str(m) for m in (f.get("materials") or []) if m]
@@ -551,10 +578,23 @@ def _sanitize_safe_facts_for_general_query(
         for bm in bms:
             if bm not in removed_banned:
                 removed_banned.append(bm)
-        # Drop completely banned facts when permitted guidance exists; strip banned actives from ALL material fields (F-03 / A-04)
         kept_mats = [m for m in raw_mats if not detect_banned_bvtv_materials(materials=[m])]
         kept_prods = [m for m in raw_prods if not detect_banned_bvtv_materials(materials=[m])]
         kept_ais = [m for m in raw_ais if not detect_banned_bvtv_materials(materials=[m])]
+        if ftype == "BuocCanhTac":
+            cleaned_sum = _strip_banned_clauses_from_step(raw_sum)
+            if len(cleaned_sum) >= 12 and not detect_banned_bvtv_materials(summary=cleaned_sum):
+                f_copy = dict(f)
+                f_copy["materials"] = kept_mats
+                f_copy["product_names"] = kept_prods
+                f_copy["active_ingredient_names"] = kept_ais
+                f_copy["banned_materials"] = []
+                f_copy["regulatory_status"] = "standard"
+                f_copy["summary"] = cleaned_sum
+                f_copy["evidence"] = []
+                clean_out.append(f_copy)
+            continue
+        # Drop completely banned facts when permitted guidance exists; strip banned actives from ALL material fields (F-03 / A-04)
         if (kept_mats or kept_prods or kept_ais) and (
             len(kept_mats) < len(raw_mats) or len(kept_prods) < len(raw_prods) or len(kept_ais) < len(raw_ais)
         ):
@@ -1694,7 +1734,7 @@ def _check_biological_premise_incompatibility(
     entities: list[dict[str, Any]],
     taxonomy_rows: list[dict[str, Any]],
 ) -> str | None:
-    """Deterministic ontology-driven biological premise check (F-11 respects taxon & plant-name exceptions)."""
+    """Deterministic ontology-driven biological premise check (multi-premise & clause-scoped)."""
     qn = norm_vi_key(query or "")
     if not qn or not _BIO_PREMISE_RULES:
         return None
@@ -1710,30 +1750,142 @@ def _check_biological_premise_incompatibility(
         }
         if fams:
             fam_by_subj[sn] = fams
+
+    # Split query into clauses while keeping character spans for accurate subject scoping.
+    clause_spans: list[tuple[int, int, str]] = []
+    pos = 0
+    for sep_m in re.finditer(r"\s*(?:[,;?!]|\bvà\b|\bhoặc\b|\bhay\b)\s*", qn):
+        if sep_m.start() > pos:
+            clause_spans.append((pos, sep_m.start(), qn[pos : sep_m.start()]))
+        pos = sep_m.end()
+    if pos < len(qn):
+        clause_spans.append((pos, len(qn), qn[pos:]))
+    if not clause_spans:
+        clause_spans = [(0, len(qn), qn)]
+
+    def _clause_for(start: int, end: int) -> str:
+        for cs, ce, ctxt in clause_spans:
+            if cs <= start < ce or cs < end <= ce:
+                return ctxt
+        return qn
+
+    # Map known plant subjects to their positions in qn for clause/proximity scoping.
+    subj_positions: dict[str, list[int]] = {}
+    for e in entities or ():
+        if str(e.get("label") or "") in {"CayTrong", "GiongCay"}:
+            ten_e = str(e.get("ten") or "").strip()
+            if not ten_e:
+                continue
+            for nm in [ten_e, *(str(a) for a in (e.get("cach_goi") or ()) if a)]:
+                nm_n = norm_vi_key(nm)
+                if len(nm_n) >= 2:
+                    for m_s in re.finditer(rf"(?<!\w){re.escape(nm_n)}(?!\w)", qn):
+                        subj_positions.setdefault(ten_e, []).append(m_s.start())
+    for sn in fam_by_subj:
+        sn_n = norm_vi_key(sn)
+        if len(sn_n) >= 2 and sn not in subj_positions:
+            for m_s in re.finditer(rf"(?<!\w){re.escape(sn_n)}(?!\w)", qn):
+                subj_positions.setdefault(sn, []).append(m_s.start())
+
+    def _scope_subjects(cands: list[str], a_start: int, a_end: int) -> list[str]:
+        if len(cands) <= 1:
+            return cands
+        # Prefer subjects explicitly appearing in the matching clause
+        clause_hits: list[str] = []
+        for cs, ce, _ct in clause_spans:
+            if cs <= a_start < ce or cs < a_end <= ce:
+                for cand in cands:
+                    if any(cs <= p < ce for p in subj_positions.get(cand, ())):
+                        clause_hits.append(cand)
+                break
+        if clause_hits:
+            return clause_hits
+        # Otherwise pick the single subject closest in character position to the action match
+        a_mid = (a_start + a_end) / 2.0
+        scored = [
+            (min((abs(p - a_mid) for p in subj_positions[c]), default=999999.0), c)
+            for c in cands
+        ]
+        scored.sort(key=lambda x: x[0])
+        if scored and scored[0][0] < 999999.0:
+            return [scored[0][1]]
+        return cands
+
+    # Group synonymous rules so e.g. arecaceae_underground_tuber wins over generic non_tuber_crop_underground_harvest
+    _action_group_map = {
+        "arecaceae_underground_tuber": ("underground_tuber", 2),
+        "non_tuber_crop_underground_harvest": ("underground_tuber", 1),
+    }
+    findings_by_key: dict[tuple[str, str], tuple[int, int, str]] = {}
+
     for rule in _BIO_PREMISE_RULES:
-        excludes = [norm_vi_key(str(x)) for x in (rule.get("exclude_crop_terms") or ()) if str(x).strip()]
-        if any(re.search(rf"(?<!\w){re.escape(ex)}(?!\w)", qn) for ex in excludes):
-            continue
+        rid = str(rule.get("id") or "")
         act_pats = [str(p) for p in (rule.get("action_patterns") or ()) if str(p).strip()]
-        if not any(re.search(p, qn, flags=re.IGNORECASE) for p in act_pats):
+        act_match: re.Match[str] | None = None
+        for p in act_pats:
+            m_act = re.search(p, qn, flags=re.IGNORECASE)
+            if m_act is not None:
+                act_match = m_act
+                break
+        if act_match is None:
+            continue
+        a_start, a_end = act_match.span()
+        match_clause = _clause_for(a_start, a_end) if len(clause_spans) > 1 else qn
+        excludes = [norm_vi_key(str(x)) for x in (rule.get("exclude_crop_terms") or ()) if str(x).strip()]
+        if any(re.search(rf"(?<!\w){re.escape(ex)}(?!\w)", match_clause) for ex in excludes):
             continue
         req_fams = {norm_vi_key(str(x)) for x in (rule.get("taxon_families") or ()) if str(x).strip()}
         tmpl = str(rule.get("reason_vi") or "").strip()
+        act_group, prio = _action_group_map.get(rid, (rid, 1))
         if "*" in req_fams:
-            return tmpl.format(subject="cây trồng được hỏi")
+            fk = (act_group, "*")
+            prev = findings_by_key.get(fk)
+            if prev is None or prio > prev[1]:
+                findings_by_key[fk] = (a_start, prio, tmpl.format(subject="cây trồng được hỏi"))
+            continue
+        cand_subjs: list[str] = []
+        seen_c: set[str] = set()
         for sn, fams in fam_by_subj.items():
-            if fams & req_fams:
-                return tmpl.format(subject=sn)
-        # Fallback: match ontology-configured crop terms directly when taxonomy rows are missing
+            if fams & req_fams and norm_vi_key(sn) not in seen_c:
+                seen_c.add(norm_vi_key(sn))
+                cand_subjs.append(sn)
         fb_terms = [norm_vi_key(str(x)) for x in (rule.get("fallback_crop_terms") or ()) if str(x).strip()]
         if fb_terms:
             for e in entities or ():
                 if str(e.get("label") or "") in {"CayTrong", "GiongCay"}:
                     ten_e = str(e.get("ten") or "").strip()
                     ten_n = norm_vi_key(ten_e)
-                    if any(re.search(rf"(?<!\w){re.escape(ft)}(?!\w)", ten_n) for ft in fb_terms):
-                        return tmpl.format(subject=ten_e)
-    return None
+                    if ten_n and ten_n not in seen_c and any(
+                        re.search(rf"(?<!\w){re.escape(ft)}(?!\w)", ten_n) for ft in fb_terms
+                    ):
+                        seen_c.add(ten_n)
+                        cand_subjs.append(ten_e)
+        for subj in _scope_subjects(cand_subjs, a_start, a_end):
+            fk = (act_group, norm_vi_key(subj))
+            prev = findings_by_key.get(fk)
+            if prev is None or prio > prev[1]:
+                findings_by_key[fk] = (a_start, prio, tmpl.format(subject=subj))
+
+    if not findings_by_key:
+        return None
+    ordered = sorted(findings_by_key.values(), key=lambda x: x[0])
+    if len(ordered) == 1:
+        return ordered[0][2]
+    details: list[str] = []
+    for _pos, _prio, msg in ordered:
+        det = re.sub(
+            r"^Câu hỏi chứa tiền đề(?:\s+sinh học)?\s+chưa phù hợp:\s*",
+            "",
+            msg.strip(),
+            flags=re.IGNORECASE,
+        ).rstrip(".")
+        if det and det not in details:
+            details.append(det)
+    if len(details) == 1:
+        return ordered[0][2]
+    return "Câu hỏi chứa nhiều tiền đề sinh học chưa phù hợp: " + "; ".join(
+        f"({i}) {d}" for i, d in enumerate(details, 1)
+    ) + "."
 
 
 def _format_pest_transmission_answer(
@@ -5883,7 +6035,19 @@ def create_app(
         # khái niệm nhiều từ (DieuKienMoiTruong / CongDungSanPham / TrieuChung) có dữ liệu thật trong Neo4j,
         # không bao giờ từ chối oan.
         _has_inv_candidate = False
-        if refused:
+        _refused_status = str(res.get("response_status") or ResponseStatus.NOT_FOUND.value)
+        _refused_hard_ood = bool(
+            refused
+            and not is_explicit_legality_q
+            and not is_any_legality_q
+            and not pre_query_banned
+            and (
+                _refused_status == ResponseStatus.OUT_OF_DOMAIN.value
+                or _has_unmatched_cultivar_code(req.query, ctx.get("entities") or mentioned_entities)
+                or _has_unmatched_cultivar_code(effective_query or req.query, ctx.get("entities") or mentioned_entities)
+            )
+        )
+        if refused and not _refused_hard_ood:
             _has_non_loc_inv = any(
                 str(e.get("label") or "") in {"TacGiaDonVi", "PhanLoaiSinhHoc", "NhomCay"}
                 for e in mentioned_entities
@@ -5907,7 +6071,7 @@ def create_app(
             )
             _has_inv_candidate = _has_non_loc_inv or _loc_inv_allowed
         _refused_inv_concepts: list[dict[str, Any]] = []
-        if refused and not (is_explicit_legality_q and pre_query_banned) and not _has_inv_candidate and hasattr(exp, "find_inverse_concept_entities"):
+        if refused and not _refused_hard_ood and not (is_explicit_legality_q and pre_query_banned) and not _has_inv_candidate and hasattr(exp, "find_inverse_concept_entities"):
             _refused_inv_concepts = _call_with_neo4j_retry(
                 lambda: exp.find_inverse_concept_entities(effective_query or req.query, limit=4)
             )
@@ -5958,7 +6122,11 @@ def create_app(
                 "mode_used": res.get("mode_used", planned_mode),
                 "planned_mode": planned_mode,
                 "scope_tier": scope_tier,
-                "status": ResponseStatus.NOT_FOUND.value,
+                "status": (
+                    ResponseStatus.OUT_OF_DOMAIN.value
+                    if _refused_status == ResponseStatus.OUT_OF_DOMAIN.value
+                    else ResponseStatus.NOT_FOUND.value
+                ),
                 "use_local_ai": use_ai,
                 "slm_used": planner_used_slm,
                 "slm_accepted": False,
@@ -7786,7 +7954,11 @@ def create_app(
                 "mode_used": res.get("mode_used", planned_mode),
                 "planned_mode": planned_mode,
                 "scope_tier": scope_tier,
-                "status": ResponseStatus.NOT_FOUND.value,
+                "status": (
+                    ResponseStatus.OUT_OF_DOMAIN.value
+                    if _refused_status == ResponseStatus.OUT_OF_DOMAIN.value
+                    else ResponseStatus.NOT_FOUND.value
+                ),
                 "use_local_ai": use_ai,
                 "slm_used": planner_used_slm,
                 "slm_accepted": False,
@@ -11310,7 +11482,13 @@ def create_app(
                     if _mh_banned_mats and _mh_warn and _mh_warn not in banned_warns:
                         banned_warns.append(_mh_warn)
         # Ensure uncovered GiongCay entities in mixed multi-intent queries receive concise grounded facts
-        _variety_coverage_vars = [e for e in entities if str(e.get("label") or "") == "GiongCay" and e.get("entity_key") and e.get("ten")]
+        _variety_coverage_vars = [
+            e for e in entities
+            if str(e.get("label") or "") == "GiongCay"
+            and e.get("entity_key")
+            and e.get("ten")
+            and str(e.get("entity_key")) in primary_focus_keys
+        ]
         _variety_coverage_has_mixed = (
             len({str(e.get("entity_key")) for e in _variety_coverage_vars}) >= 2
             or (
@@ -11627,6 +11805,31 @@ def create_app(
                         for _sent in _sentences:
                             if _broken_frag_re.match(_sent):
                                 continue
+                            # Case B (checked BEFORE Case A): structured entity-lead spec sentence
+                            # (`Lúa Đài Thơm 8: năng suất 7-9 tấn/ha; thời gian sinh trưởng: chưa ghi nhận trong WikiCrop.`)
+                            # must stay intact and pinned even when an inner trait contains a colon.
+                            _is_ent_lead_spec = False
+                            if ":" in _sent and _focus_hdr_norms:
+                                _lead_h = norm_vi_key(_sent.split(":", 1)[0].strip())
+                                if _lead_h in _focus_hdr_norms:
+                                    _is_ent_lead_spec = True
+                            if _is_ent_lead_spec:
+                                _idx_sr += 1
+                                _sid_cur = f"SUM{_idx_sr}"
+                                _sid_to_para_idx[_sid_cur] = _para_i
+                                _row_is_semicolon_list[_sid_cur] = False
+                                _el_row: dict[str, Any] = {
+                                    "sid": _sid_cur,
+                                    "text": _sent,
+                                    "is_safety": False,
+                                    "pinned": True,
+                                }
+                                if _para_hdr_ek:
+                                    _el_row["entity_key"] = _para_hdr_ek
+                                if _para_hdr_en:
+                                    _el_row["entity_name"] = _para_hdr_en
+                                _sum_rows.append(_el_row)
+                                continue
                             # Case A: multi-trait `Label: Value; Label2: Value2` list (with optional intro prefix)
                             _semi_body = _sent
                             _intro_m = re.match(r"^(Theo\s+dữ\s+liệu\s+WikiCrop[^:]{0,120}):\s+(.+)$", _sent, re.IGNORECASE)
@@ -11653,29 +11856,6 @@ def create_app(
                                     if _para_hdr_en:
                                         _cl_row["entity_name"] = _para_hdr_en
                                     _sum_rows.append(_cl_row)
-                                continue
-                            # Case B: structured entity-lead spec sentence (`Lúa ST25: năng suất ...; thời gian ...`)
-                            _is_ent_lead_spec = False
-                            if ":" in _sent and _focus_hdr_norms:
-                                _lead_h = norm_vi_key(_sent.split(":", 1)[0].strip())
-                                if _lead_h in _focus_hdr_norms:
-                                    _is_ent_lead_spec = True
-                            if _is_ent_lead_spec:
-                                _idx_sr += 1
-                                _sid_cur = f"SUM{_idx_sr}"
-                                _sid_to_para_idx[_sid_cur] = _para_i
-                                _row_is_semicolon_list[_sid_cur] = False
-                                _el_row: dict[str, Any] = {
-                                    "sid": _sid_cur,
-                                    "text": _sent,
-                                    "is_safety": False,
-                                    "pinned": True,
-                                }
-                                if _para_hdr_ek:
-                                    _el_row["entity_key"] = _para_hdr_ek
-                                if _para_hdr_en:
-                                    _el_row["entity_name"] = _para_hdr_en
-                                _sum_rows.append(_el_row)
                                 continue
                             # Case C: ordinary full prose sentence (preserve lowercase-leading scientific units like "pH đất: 5.5–6.5")
                             if _sent[0].islower() and not re.match(r"^(?:pH|m[²³23]|kg|mg|cm|mm|dS/m)\b", _sent):
@@ -12014,9 +12194,12 @@ def create_app(
                 _code_match_ents_p = [
                     *entities,
                     *(
-                        {"label": "GiongCay", "ten": str(f.get("subject_name") or ""), "cach_goi": []}
-                        for f in safe_facts
-                        if str(f.get("subject_name") or "").strip()
+                        {"label": "GiongCay", "ten": _sn_p, "cach_goi": []}
+                        for _sn_p in dict.fromkeys(
+                            str(f.get("subject_name") or "").strip()
+                            for f in (*safe_facts, *_raw_safe_facts)
+                            if str(f.get("subject_name") or "").strip()
+                        )
                     ),
                 ]
                 _likely_early_exit = bool(
@@ -12031,7 +12214,7 @@ def create_app(
                         and not non_banned_legality_lead
                         and not household_warn
                         and not graft_reject_msg
-                        and not _suppressed_banned_mats
+                        and not pre_query_banned
                         and (resolved_mode != "global" or ga_ctx is None)
                     )
                     or (
@@ -12265,9 +12448,12 @@ def create_app(
         _code_match_ents = [
             *entities,
             *(
-                {"label": "GiongCay", "ten": str(f.get("subject_name") or ""), "cach_goi": []}
-                for f in safe_facts
-                if str(f.get("subject_name") or "").strip()
+                {"label": "GiongCay", "ten": _sn_c, "cach_goi": []}
+                for _sn_c in dict.fromkeys(
+                    str(f.get("subject_name") or "").strip()
+                    for f in (*safe_facts, *_raw_safe_facts)
+                    if str(f.get("subject_name") or "").strip()
+                )
             ),
         ]
         if (
@@ -12280,7 +12466,7 @@ def create_app(
             and not non_banned_legality_lead
             and not household_warn
             and not graft_reject_msg
-            and not _suppressed_banned_mats
+            and not pre_query_banned
             and (resolved_mode != "global" or ga_ctx is None)
         ):
             missing_code_msg = (

@@ -761,6 +761,29 @@ def get_banned_bvtv_metadata(name: str) -> dict[str, str] | None:
     return None
 
 
+def _dedup_banned_labels(names: list[str] | tuple[str, ...], *, use_display: bool = False) -> list[str]:
+    """Deduplicate banned BVTV labels by canonical active ingredient, preferring richer 'Active (Brand)' labels."""
+    out: list[str] = []
+    idx_by_key: dict[str, int] = {}
+    for raw_nm in names or ():
+        nm = str(raw_nm or "").strip()
+        if not nm:
+            continue
+        disp = _display_banned_label(nm) if use_display else nm
+        meta = _BANNED_META_BY_LABEL.get(nm) or get_banned_bvtv_metadata(nm) or {}
+        base_disp = re.sub(r"\s*\(.*?\)\s*", "", disp).strip().lower()
+        meta_active = str(meta.get("active_ingredient") or "").strip().lower()
+        canon_key = base_disp or meta_active or disp.lower()
+        if canon_key in idx_by_key:
+            prev_idx = idx_by_key[canon_key]
+            if "(" in disp and "(" not in out[prev_idx]:
+                out[prev_idx] = disp
+            continue
+        idx_by_key[canon_key] = len(out)
+        out.append(disp)
+    return out
+
+
 def detect_banned_bvtv_materials(
     materials: list[str] | str | None = None,
     *,
@@ -794,7 +817,7 @@ def detect_banned_bvtv_materials(
         if label not in seen:
             seen.add(label)
             found.append(label)
-    return found
+    return _dedup_banned_labels(found, use_display=False)
 
 
 def assess_pesticide_regulatory_status(fact: dict[str, Any]) -> dict[str, Any]:
@@ -871,7 +894,10 @@ def format_bvtv_legality_lead(
     asks_if_safe: bool = False,
 ) -> str:
     """Trả về câu kết luận pháp lý nhất quán theo 3 trạng thái Thông tư 75/2025/TT-BNNMT."""
-    names = [str(x).strip() for x in (banned_materials or []) if str(x).strip()]
+    names = _dedup_banned_labels(
+        [str(x).strip() for x in (banned_materials or []) if str(x).strip()],
+        use_display=bool(asks_if_safe or permitted_materials),
+    )
     if not names:
         return ""
     perm_clean = [str(x).strip() for x in (permitted_materials or []) if str(x).strip()]
@@ -1018,6 +1044,7 @@ def format_banned_bvtv_warning(fact: dict[str, Any]) -> str:
             return ""
     _tier_rank = {"prohibited_annex2": 3, "transitional_phase_out": 2, "withdrawn_not_permitted": 1}
     if names:
+        names = _dedup_banned_labels(names, use_display=True)
         by_tier: dict[str, list[str]] = {}
         for nm in names:
             meta = _BANNED_META_BY_LABEL.get(nm) or get_banned_bvtv_metadata(nm) or {}

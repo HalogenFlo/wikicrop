@@ -5025,6 +5025,46 @@ def _format_taxon_overview(
     return summary_parts, specs
 
 
+def _prefer_cased_location_name(
+    loc_name: str,
+    query: str,
+    aliases: list[str] | tuple[str, ...] = (),
+) -> str:
+    """Prefer a properly capitalized substring from query or aliases when loc_name has lowercase proper-noun tokens."""
+    base = str(loc_name or "").strip()
+    if not base:
+        return ""
+    base_n = norm_vi_key(base)
+    if not base_n:
+        return base
+
+    def _upper_count(s: str) -> int:
+        return sum(1 for ch in s if ch.isupper())
+
+    def _is_shouting(s: str) -> bool:
+        alphas = [ch for ch in s if ch.isalpha()]
+        return len(alphas) >= 4 and all(ch.isupper() for ch in alphas)
+
+    best = base
+    best_u = _upper_count(base)
+    base_is_acronym = _is_shouting(base)
+    pat = re.compile(rf"(?<!\w){re.escape(base)}(?!\w)", re.IGNORECASE)
+    for src in (query, *(str(a or "") for a in (aliases or ()))):
+        if not src:
+            continue
+        for m in pat.finditer(src):
+            cand = m.group(0).strip()
+            if norm_vi_key(cand) != base_n:
+                continue
+            if _is_shouting(cand) and not base_is_acronym:
+                continue
+            cu = _upper_count(cand)
+            if cu > best_u:
+                best = cand
+                best_u = cu
+    return best
+
+
 def _format_location_overview(
     query: str,
     location_members: dict[str, Any],
@@ -5033,7 +5073,15 @@ def _format_location_overview(
     locs = list(location_members.get("locations") or [])
     if not locs:
         return None
-    loc_names = [str(x.get("location_name") or "").strip() for x in locs if x.get("location_name")]
+    cased_loc_map: dict[str, str] = {}
+    loc_names: list[str] = []
+    for x in locs:
+        raw_ln = str(x.get("location_name") or "").strip()
+        if not raw_ln:
+            continue
+        cased_ln = _prefer_cased_location_name(raw_ln, query, list(x.get("aliases") or []))
+        cased_loc_map[norm_vi_key(raw_ln)] = cased_ln
+        loc_names.append(cased_ln)
     loc_disp = ", ".join(loc_names)
     crop_filters = [str(x).strip() for x in (location_members.get("crop_filter_names") or []) if str(x).strip()]
     scope_prefix = f"đối với cây {', '.join(crop_filters)} " if crop_filters else ""
@@ -5062,8 +5110,11 @@ def _format_location_overview(
         pn = str(item.get("plant_name") or "").strip()
         sub = str(item.get("sub_location_name") or "").strip()
         loc_nm = str(item.get("loc_name") or "").strip()
+        if loc_nm:
+            loc_nm = cased_loc_map.get(norm_vi_key(loc_nm)) or _prefer_cased_location_name(loc_nm, query)
         if sub and norm_vi_key(sub) != norm_vi_key(loc_nm):
-            return f"{pn} ({sub})", sub
+            sub_cased = _prefer_cased_location_name(sub, query)
+            return f"{pn} ({sub_cased})", sub_cased
         return pn, loc_nm or loc_disp
 
     origin_texts = [_fmt_item(it)[0] for it in origin_plants]

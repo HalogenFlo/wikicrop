@@ -838,8 +838,16 @@ def _canonical_entity_name(label: str, members: list[dict[str, Any]]) -> str:
             re.sub(r"\s*[–—-]\s*", "-", n.replace("trổ", "trỗ").replace("Trổ", "Trỗ").replace("½", "1/2"))
             for n in names
         ]
-    # Prefer non-OCR-typo, capitalized diacritic form, then shortest clean surface
-    names.sort(key=lambda s: (bool(re.search(r"\b(?:P205|K20|P2O)\b", s, re.IGNORECASE)), not s[0].isupper(), not any(ord(c) > 127 for c in s), len(s), s))
+    # Prefer non-OCR-typo, capitalized diacritic form, properly cased multi-word proper nouns (non-ALL-CAPS), then shortest clean surface
+    def _cap_tie_rank(s: str) -> int:
+        if label != "DiaDanh":
+            return 0
+        alphas = [ch for ch in s if ch.isalpha()]
+        if len(alphas) >= 4 and all(ch.isupper() for ch in alphas):
+            return 0
+        return -sum(1 for w in s.split() if w and w[0].isupper())
+
+    names.sort(key=lambda s: (bool(re.search(r"\b(?:P205|K20|P2O)\b", s, re.IGNORECASE)), not s[0].isupper(), not any(ord(c) > 127 for c in s), len(s), _cap_tie_rank(s), s))
     return names[0]
 
 
