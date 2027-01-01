@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 from typing import Any
 
 _TRADEMARK_RE = re.compile(r"(?:\u00ae|\u2122|TM)", re.IGNORECASE)
-_GENERIC_PEST = frozenset({"ray", "rep", "bo", "sau", "nam", "co"})
+_GENERIC_PEST = frozenset({"ray", "rep", "bo", "sau", "nam", "co", "con trung"})
 _CHEMICAL_CONTEXT_RE = re.compile(
     r"\b(?:hoa chat|hoat chat|thuoc|bvtv|phun|bon|ham luong|thanh phan|phan bon|nong do)\b",
     re.IGNORECASE,
@@ -143,9 +143,9 @@ def match_flexible_alnum_code(surface_norm: str, hay_norm: str) -> tuple[int, in
     if not pat or not hay_norm:
         return None
     hay_low = str(hay_norm).lower()
-    # Fold đ->d strictly on code tokens and short alpha tokens adjacent to digits (1:1 char length)
+    # Fold đ->d strictly on code tokens and short alpha prefixes immediately before a digit (đt/đx/đh/đ...)
     hay_fold = re.sub(
-        r"\b(?:đt|dt|đ|d)(?=[\s\-]*\d)|[^\W_]*\d[^\W_]*",
+        r"\b[a-zđ]{1,5}(?=[\s\-]*\d)|[^\W_]*\d[^\W_]*",
         lambda m: m.group(0).replace("đ", "d").replace("Đ", "D"),
         hay_low,
         flags=re.UNICODE,
@@ -219,7 +219,7 @@ def fuzzy_match_single_word_entity(
     entity: dict[str, Any],
 ) -> tuple[str, int, str] | None:
     """Safe typo matching for single-word technical/chemical/pest/crop names (>= 6 ASCII chars, DL <= 1)."""
-    q_low = unicodedata.normalize("NFC", str(query or "").strip().lower())
+    q_low = re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(query or "").strip().lower()))
     if not q_low:
         return None
     q_toks = [(m.group(0), m.start(), m.end()) for m in re.finditer(r"[^\W_]+", q_low, re.UNICODE)]
@@ -319,7 +319,7 @@ def should_block_ambiguous_short_entity(entity: dict[str, Any], query: str) -> b
             return True
     if label == "PhanNhomGiong" and name in {"lun", "cao"}:
         q = fold_text(query)
-        if re.search(r"(?<!\w)(?:benh|sau)\s+(?:lun\s+xoan\s+la|lun\s+soc\s+den)(?!\w)", q):
+        if re.search(r"(?<!\w)(?:benh|sau)\s+(?:vang\s+lun|lun\s+xoan\s+la|lun\s+soc\s+den)(?!\w)", q):
             return True
     return label == "SanPhamVatTu" and name in {"giong", "cay", "hat", "la", "qua", "cu", "re", "than", "hoa", "dat", "nuoc"}
 

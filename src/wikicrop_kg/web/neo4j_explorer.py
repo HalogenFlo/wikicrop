@@ -1381,6 +1381,7 @@ class Neo4jExplorer:
             "thuốc", "thuốc bvtv", "thuốc bảo vệ thực vật", "phân", "phân bón", "nước", "hoạt chất",
             "dưỡng chất", "vật tư", "nấm bệnh", "chất lượng", "năng suất", "thời gian",
             "biện pháp sinh học", "biện pháp hóa học", "biện pháp canh tác",
+            "côn trùng", "hoá chất", "hóa chất",
         }
         uni_stops = {
             "hãy", "của", "và", "trong", "với", "những", "như", "thế", "nào", "có", "được",
@@ -1827,22 +1828,30 @@ class Neo4jExplorer:
         # Longest-Span Non-Overlapping Decoding: drop any shorter candidate whose full OR classifier-stripped
         # core span overlaps (fully OR partially) an already-accepted longer span. Eliminates cross-phrase
         # boundary collisions (e.g. "gốc đồng" inside "nguồn gốc đồng bằng sông cửu long") with zero whitelists.
-        # Exception: mention-only PhanNhomGiong descriptive stubs (e.g. "giống lúa ngắn ngày") do not suppress
-        # an enclosed CayTrong so multi-trait recommendations keep their crop anchor.
+        # Exception: mention-only PhanNhomGiong descriptive stubs (e.g. "giống lúa ngắn ngày") and
+        # 0-fact SanPhamVatTu stubs (e.g. "lá dứa") do not suppress an enclosed CayTrong/GiongCay.
         kept_items: list[dict[str, Any]] = []
         accepted_spans: list[tuple[int, int, bool]] = []
         for _core_len, _best_len, _lbl_prio, _sc, _st, enriched in matched:
             st, en = enriched["_match_span"]
             cst, cen = enriched["_core_span"]
             e_lbl = str(enriched.get("label") or "")
-            is_stub_pn = e_lbl == "PhanNhomGiong" and str(enriched.get("coverage_status") or "") == "mention_only"
+            is_stub_non_block = (
+                (e_lbl == "PhanNhomGiong" and str(enriched.get("coverage_status") or "") == "mention_only")
+                or (
+                    e_lbl == "SanPhamVatTu"
+                    and enriched.get("fact_count") is not None
+                    and int(enriched.get("fact_count") or 0) == 0
+                    and not bool(enriched.get("has_dedicated_page"))
+                )
+            )
             if any(
-                (not (a_stub and e_lbl == "CayTrong"))
+                (not (a_stub and e_lbl in {"CayTrong", "GiongCay"}))
                 and ((not (en <= a_st or st >= a_en)) or (not (cen <= a_st or cst >= a_en)))
                 for a_st, a_en, a_stub in accepted_spans
             ):
                 continue
-            accepted_spans.append((st, en, is_stub_pn))
+            accepted_spans.append((st, en, is_stub_non_block))
             clean_item = {k: v for k, v in enriched.items() if k not in {"_match_span", "_core_span", "_core_len", "_cov_rank", "_rich_score"}}
             kept_items.append(clean_item)
             if len(kept_items) >= max(limit * 2, limit + 8):
@@ -1999,7 +2008,16 @@ class Neo4jExplorer:
                             "mo_ta": str(fr.get("mo_ta") or ""),
                             "score": 7.5,
                         }
-                        if (
+                        _fz_hit = False
+                        if flbls[0] == "PhanNhomGiong":
+                            for _sf_f in (fent["ten"], *fent["cach_goi"]):
+                                if not _sf_f:
+                                    continue
+                                _mu_f = match_unaccented_window(norm_vi_key(_sf_f), qn)
+                                if _mu_f is not None and not is_span_inside_pest_phrase(qn, _mu_f[0], _mu_f[1]):
+                                    _fz_hit = True
+                                    break
+                        elif (
                             any(
                                 match_unaccented_window(norm_vi_key(sf), qn) is not None
                                 for sf in [fent["ten"], *fent["cach_goi"]]
@@ -2011,9 +2029,11 @@ class Neo4jExplorer:
                                 and fuzzy_match_single_word_entity(query, fent) is not None
                             )
                         ):
+                            _fz_hit = True
+                        if _fz_hit:
                             seen_kept.add(fek)
                             kept_items.append(fent)
-        return post_filter_linked_entities(kept_items, query)[:max(1, int(limit))]
+        return post_filter_linked_entities(kept_items, query)[:max(1, min(len(kept_items), int(limit) + 6))]
 
     def get_crop_varieties_by_traits(
         self,

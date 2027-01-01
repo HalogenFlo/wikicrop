@@ -562,10 +562,10 @@ def verify_rewrite_fidelity(
     missing_codes = sorted(c for c in src_codes if c not in cand_comp)
     if missing_codes:
         reasons.append(f"missing_codes:{missing_codes[:5]}")
-    q_comp = re.sub(r"[-_.\s]+", "", norm_vi_key(query or ""))
+    # Never whitelist raw user `query` codes/tokens as grounded facts — only `src` is verified evidence.
     extra_codes = sorted(
         c for c in cand_codes
-        if c not in src_codes and c not in src_comp and (not q_comp or c not in q_comp)
+        if c not in src_codes and c not in src_comp
     )
     if extra_codes:
         reasons.append(f"extra_codes:{extra_codes[:5]}")
@@ -602,13 +602,13 @@ def verify_rewrite_fidelity(
     if src_has_if and cand_has_if:
         f09_allowed_paraphrase_toks.update({"nếu", "trong", "trường", "hợp", "neu", "truong", "hop"})
 
-    src_toks = _query_content_tokens(f"{src} {query}")
+    src_toks = _query_content_tokens(src)
     cand_toks = _query_content_tokens(cand)
     novel_toks = {
         t for t in (cand_toks - src_toks)
         if _fold_ascii(t) not in _VN_SAFE_CONNECTOR_TOKS and t not in f09_allowed_paraphrase_toks
     }
-    src_low_words = {w.casefold() for w in re.findall(r"[A-Za-zÀ-ỹĐđ0-9]+", f"{src} {query}")}
+    src_low_words = {w.casefold() for w in re.findall(r"[A-Za-zÀ-ỹĐđ0-9]+", src)}
     cand_clauses = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\s*[;:]\s+|\n+", cand) if s.strip()]
     mid_caps_novel: list[str] = []
     for s_c in cand_clauses:

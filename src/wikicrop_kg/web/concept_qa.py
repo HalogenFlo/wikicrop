@@ -469,7 +469,45 @@ def _match_exact_kg_entities(
                 },
             ))
     out.sort(key=lambda item: item[0], reverse=True)
-    return [item[1] for item in out]
+    # Longest-span non-overlapping decoding across all matched entities (incl. DiaDanh)
+    qn_span = norm_vi_key(query or "")
+    qm_span = mask_vi_compound_homonyms(qn_span)
+    spans_taken: list[tuple[int, int, str]] = []
+    # Sort strictly by span length desc (then canonical exactness, then label priority: DiaDanh > CayTrong > others)
+    def _ent_span(ent_obj: dict[str, Any]) -> tuple[int, int] | None:
+        best_sp: tuple[int, int] | None = None
+        for sf_raw in [ent_obj.get("ten", ""), *(ent_obj.get("cach_goi") or [])]:
+            sf_n = norm_vi_key(str(sf_raw or ""))
+            if len(sf_n) < 2:
+                continue
+            hay_sp = qm_span if len(sf_n.split()) == 1 else qn_span
+            m_sp = re.search(rf"(?<!\w){re.escape(sf_n)}(?!\w)", hay_sp)
+            if m_sp is not None and (best_sp is None or (m_sp.end() - m_sp.start()) > (best_sp[1] - best_sp[0])):
+                best_sp = (m_sp.start(), m_sp.end())
+        return best_sp
+
+    kept_dedup: list[dict[str, Any]] = []
+    sp_candidates: list[tuple[tuple[int, int, int], tuple[int, int] | None, dict[str, Any]]] = []
+    for _sk, ent_obj in out:
+        sp = _ent_span(ent_obj)
+        sp_len = (sp[1] - sp[0]) if sp is not None else 0
+        lbl_e = str(ent_obj.get("label") or "")
+        lbl_p = 3 if lbl_e == "DiaDanh" else (2 if lbl_e in {"CayTrong", "GiongCay"} else (1 if lbl_e in {"SauBenh", "NhomCay"} else 0))
+        sp_candidates.append(((sp_len, lbl_p, int(_sk[0])), sp, ent_obj))
+    sp_candidates.sort(key=lambda t: t[0], reverse=True)
+    for _key, sp, ent_obj in sp_candidates:
+        if sp is not None:
+            st, en = sp
+            lbl_e = str(ent_obj.get("label") or "")
+            if any(
+                not (en <= a_st or st >= a_en)
+                and (a_lbl == "DiaDanh" or (a_en - a_st) > (en - st) or lbl_e == a_lbl)
+                for a_st, a_en, a_lbl in spans_taken
+            ):
+                continue
+            spans_taken.append((st, en, lbl_e))
+        kept_dedup.append(ent_obj)
+    return kept_dedup
 
 
 def classify_unanchored_agronomic_query(

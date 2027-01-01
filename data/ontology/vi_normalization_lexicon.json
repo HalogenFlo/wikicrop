@@ -1066,7 +1066,8 @@
       "bệnh hại",
       "dịch hại",
       "các loại bệnh",
-      "các loài sâu hại"
+      "các loài sâu hại",
+      "côn trùng"
     ],
     "umbrella_material": [
       "phân",
@@ -1074,7 +1075,9 @@
       "thuốc",
       "thuốc bvtv",
       "vật tư",
-      "nước"
+      "nước",
+      "hoá chất",
+      "hóa chất"
     ],
     "generic_pest_focus_terms": [
       "bệnh",

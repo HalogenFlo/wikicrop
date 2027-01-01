@@ -231,7 +231,12 @@ class MultiHopPathEngine:
                         continue
                     if nxt in path["nodes"]:
                         continue
-                    if blocked_hubs and nxt not in anchor_set and len(self.adj.get(nxt, ())) > cap:
+                    if (
+                        blocked_hubs
+                        and nxt not in anchor_set
+                        and edge["rel"] not in {"TRUYEN_BOI", "DAC_TRI_CHO"}
+                        and len(self.adj.get(nxt, ())) > cap
+                    ):
                         truncated = True
                         continue
                     step = {"rel": edge["rel"], "src": here, "dst": nxt, "reverse": reverse,

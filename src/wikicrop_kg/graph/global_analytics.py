@@ -868,6 +868,7 @@ def classify_global_analytical_intent(
     if (
         "broad_overview" in sem_intents
         and not specific_hint
+        and not _has_specific_group_ent
         and not has_explicit_pest
         and not has_explicit_mat
         and not has_explicit_tax
@@ -2893,6 +2894,9 @@ def execute_global_analytics_neo4j(
                     limit=limit,
                     extra_note="Đã loại bỏ các giá trị nghi ngờ lỗi OCR và chỉ so sánh các bản ghi có cùng đơn vị chuẩn hóa.",
                 )
-    except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+    except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+        import logging
+
+        logging.getLogger(__name__).warning("execute_global_analytics_neo4j failed (%s): %s", intent.kind, exc)
         return None
     return None

@@ -245,13 +245,22 @@ def build_pure_active_composition_answer(query: str, entities: Any, rels_or_fact
         return None
     q_nfc = unicodedata.normalize("NFC", str(query or "").casefold())
     q = _norm(query)
+    has_accents = any(ord(ch) > 127 for ch in q_nfc)
     disallowed_wb = (
         "lieu luong", "lieu dung", "cach dung", "phun", "su dung",
         "sau benh", "sau hai", "benh", "thoi gian cach ly", "cach ly",
+        "dieu tri", "phong tri", "phong tru", "dac tri",
+        "bi cam", "hop phap", "duoc phep", "rut dang ky",
     )
     if any(_has_term_wb(q, term) for term in disallowed_wb):
         return None
-    if re.search(r"(?<!\w)(?:liều|sâu)(?!\w)", q_nfc):
+    if re.search(r"(?<!\w)(?:liều|sâu|trị|cấm|chữa)(?!\w)", q_nfc):
+        return None
+    if not has_accents and _has_term_wb(q, "chua") and "chua hoat chat" not in q:
+        return None
+    if _has_term_wb(q, "tri") and not re.search(r"\b(?:tri|tich)\s+gia\b", q):
+        return None
+    if _has_term_wb(q, "cam") and not re.search(r"\bcay\s+cam\b|\bcam\s+(?:sanh|mat|xoan|chanh|buoi)\b", q):
         return None
     if _has_term_wb(q, "lieu") and not re.search(r"\b(?:du|tai)\s+lieu\b", q):
         return None
@@ -315,18 +324,20 @@ def is_symptom_only_query(query: str, focus_pest_keys: Sequence[str]) -> bool:
     other = any(
         x in q
         for x in (
-            "phun", "xit", "dieu tri", "phong tru", "xu ly", "cach tri",
-            "dac tri", "hoat chat", "diet", "bvtv", "4 dung", "nguyen tac 4",
+            "phun", "xit", "dieu tri", "phong tru", "phong tri", "xu ly", "cach tri",
+            "tri bang", "dac tri", "hoat chat", "diet", "chua", "bvtv", "4 dung", "nguyen tac 4",
         )
     )
     if not other:
         if has_accents:
-            other = bool(re.search(r"(?<!\w)(?:thuốc|liều)(?!\w)", q_nfc)) or (
+            other = bool(re.search(r"(?<!\w)(?:thuốc|liều|trị|chữa)(?!\w)", q_nfc)) or (
                 _has_term_wb(q, "lieu") and not re.search(r"\b(?:du|tai)\s+lieu\b", q)
             )
         else:
-            other = _has_term_wb(q, "thuoc") or (
-                _has_term_wb(q, "lieu") and not re.search(r"\b(?:du|tai)\s+lieu\b", q)
+            other = (
+                _has_term_wb(q, "thuoc")
+                or _has_term_wb(q, "tri")
+                or (_has_term_wb(q, "lieu") and not re.search(r"\b(?:du|tai)\s+lieu\b", q))
             )
     return bool(focus_pest_keys) and symptom and not other
 
@@ -529,20 +540,28 @@ def normalize_salinity_and_numeric_bound(
         if unit and not raw.casefold().endswith(unit.casefold()):
             return (f"{raw} {unit}".strip(), None)
         return (raw, None)
+    def _parse_vi_num(tok: str) -> float:
+        s = tok.strip()
+        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", s):
+            return float(s.replace(".", ""))
+        if re.fullmatch(r"\d{1,3}(?:,\d{3})+", s):
+            return float(s.replace(",", ""))
+        return float(s.replace(",", "."))
+
     n1 = match.group("n1")
     u1 = match.group("u1") or ""
     sep = match.group("sep") or ""
     n2 = match.group("n2") or ""
     u2 = match.group("u2") or ""
-    nums = [float(n1.replace(",", "."))]
+    nums = [_parse_vi_num(n1)]
     if n2:
-        nums.append(float(n2.replace(",", ".")))
+        nums.append(_parse_vi_num(n2))
     number = (nums[0] + nums[-1]) / 2 if len(nums) > 1 else nums[0]
     if convert_ocr_pct:
         if "%" in u1:
-            u1 = "‰"
+            u1 = u1.replace("%", "‰")
         if "%" in u2:
-            u2 = "‰"
+            u2 = u2.replace("%", "‰")
         if u1 or u2:
             unit = "‰"
     elif unit == "‰" and ("%" in u1 or "%" in u2 or "%" in str(unit_raw or "")) and not salinity_ctx:
@@ -553,6 +572,9 @@ def normalize_salinity_and_numeric_bound(
         cleaned = f"{raw[:match.start()]}{replacement}{raw[match.end():]}".strip()
     else:
         cleaned = raw
+    if convert_ocr_pct and "%" in cleaned:
+        cleaned = cleaned.replace("%", "‰")
+        unit = "‰"
         if unit and unit.casefold() not in raw.casefold():
             cleaned = f"{raw} {unit}".strip()
     return cleaned, number

@@ -164,6 +164,200 @@ def _enforce_single_parent_taxon_v712(
         relationships[:] = [r for idx, r in enumerate(relationships) if idx not in drop_indices]
 
 
+_TCM_FOLK_RE_V66 = re.compile(
+    r"(?:bản\s+thảo\s+cương\s+mục|hồ\s+nam\s+dược\s+vật\s+chí|đông\s+y|y\s+học\s+cổ\s+truyền|trung\s+dược|chữa\s+ho\s+theo\s+đông\s+y)",
+    re.IGNORECASE,
+)
+
+
+def _apply_wave4_kg_hygiene_v66(
+    entities: list[dict[str, Any]],
+    facts: list[dict[str, Any]],
+    relationships: list[dict[str, Any]],
+    text_units: list[dict[str, Any]],
+) -> dict[str, int]:
+    """Wave 4 targeted KG v6.6 hygiene: composite vector propagation, alias disambiguation, missing links & TCM isolation."""
+    stats = {
+        "la_dua_aliases_stripped": 0,
+        "composite_vector_edges_added": 0,
+        "beam_tricyclazole_added": 0,
+        "voi_bot_fact_repaired": 0,
+        "tcm_paragraphs_isolated": 0,
+    }
+    ent_by_key = {str(e.get("entity_key") or ""): e for e in entities if isinstance(e, dict) and e.get("entity_key")}
+
+    # 1) Separate "lá dứa" (pandan/pineapple leaf) from "lá dừa" (coconut leaf) alias collision
+    la_dua = ent_by_key.get("sanphamvattu:la_dua")
+    if la_dua is not None:
+        for field in ("aliases", "cach_goi"):
+            raw_als = list(la_dua.get(field) or [])
+            cleaned_als = [a for a in raw_als if norm_vi_key(str(a or "")) != "lá dừa"]
+            if len(cleaned_als) != len(raw_als):
+                la_dua[field] = cleaned_als
+                stats["la_dua_aliases_stripped"] += len(raw_als) - len(cleaned_als)
+
+    # 2) Ensure beam_75wp -> CHUA_HOAT_CHAT -> tricyclazole exists when both nodes are present
+    seen_rel_sig = {
+        (str(r.get("rel_type") or ""), str(r.get("src_key") or ""), str(r.get("dst_key") or ""))
+        for r in relationships
+        if isinstance(r, dict)
+    }
+    if "sanphamvattu:beam_75wp" in ent_by_key and "hoatchatduongchat:tricyclazole" in ent_by_key:
+        sig_beam = ("CHUA_HOAT_CHAT", "sanphamvattu:beam_75wp", "hoatchatduongchat:tricyclazole")
+        if sig_beam not in seen_rel_sig:
+            beam_ev = next(
+                (r for r in relationships if str(r.get("src_key") or "") == "sanphamvattu:beam_75wp" or str(r.get("dst_key") or "") == "sanphamvattu:beam_75wp"),
+                {},
+            )
+            _b_quote = str(beam_ev.get("quote") or "Beam 75WP (hoạt chất Tricyclazole)")
+            _b_cs = int(beam_ev.get("char_start") or 0)
+            _b_ce = int(beam_ev.get("char_end") or 0)
+            if _b_ce <= _b_cs:
+                _b_cs, _b_ce = 0, len(_b_quote)
+            relationships.append({
+                "rel_type": "CHUA_HOAT_CHAT",
+                "src_key": "sanphamvattu:beam_75wp",
+                "dst_key": "hoatchatduongchat:tricyclazole",
+                "src_label": "SanPhamVatTu",
+                "dst_label": "HoatChatDuongChat",
+                "unit_id": str(beam_ev.get("unit_id") or ""),
+                "quote": _b_quote,
+                "char_start": _b_cs,
+                "char_end": _b_ce,
+                "provenance": "wave4_active_link_v66",
+            })
+            seen_rel_sig.add(sig_beam)
+            stats["beam_tricyclazole_added"] += 1
+
+    # 3) Propagate TRUYEN_BOI onto composite "X - Y" SauBenh nodes from their component diseases
+    pest_by_norm: dict[str, str] = {}
+    for ek, ent in ent_by_key.items():
+        if str(ent.get("sub_label") or ent.get("label") or "") != "SauBenh":
+            continue
+        tn = norm_vi_key(str(ent.get("ten") or ""))
+        if tn:
+            pest_by_norm[tn] = ek
+            bare = re.sub(r"^bệnh\s+", "", tn).strip()
+            if bare:
+                pest_by_norm.setdefault(bare, ek)
+    vectors_by_pest: dict[str, list[dict[str, Any]]] = {}
+    for r in relationships:
+        if str(r.get("rel_type") or "") == "TRUYEN_BOI":
+            sk = str(r.get("src_key") or "")
+            if sk:
+                vectors_by_pest.setdefault(sk, []).append(r)
+    for ek, ent in ent_by_key.items():
+        if str(ent.get("sub_label") or ent.get("label") or "") != "SauBenh":
+            continue
+        if vectors_by_pest.get(ek):
+            continue
+        raw_ten = str(ent.get("ten") or "")
+        if not re.search(r"\s[-–—/]\s", raw_ten):
+            continue
+        parts = [norm_vi_key(p) for p in re.split(r"\s+[-–—/]\s+", raw_ten) if p.strip()]
+        if len(parts) < 2:
+            continue
+        comp_keys: list[str] = []
+        for p in parts:
+            pk = pest_by_norm.get(p) or pest_by_norm.get(re.sub(r"^bệnh\s+", "", p).strip())
+            if pk and pk != ek:
+                comp_keys.append(pk)
+        if not comp_keys:
+            continue
+        vec_sets = [
+            {str(vr.get("dst_key") or ""): vr for vr in vectors_by_pest.get(ck, ())}
+            for ck in comp_keys
+        ]
+        shared_vecs = set.intersection(*(set(vs.keys()) for vs in vec_sets if vs)) if any(vec_sets) else set()
+        for vk in sorted(shared_vecs):
+            sig_v = ("TRUYEN_BOI", ek, vk)
+            if sig_v in seen_rel_sig:
+                continue
+            ref_r = next((vs[vk] for vs in vec_sets if vk in vs), {})
+            _v_quote = str(ref_r.get("quote") or "")
+            _v_cs = int(ref_r.get("char_start") or 0)
+            _v_ce = int(ref_r.get("char_end") or 0)
+            if _v_ce <= _v_cs:
+                _v_cs, _v_ce = 0, len(_v_quote)
+            relationships.append({
+                "rel_type": "TRUYEN_BOI",
+                "src_key": ek,
+                "dst_key": vk,
+                "src_label": "SauBenh",
+                "dst_label": str(ref_r.get("dst_label") or "SauBenh"),
+                "unit_id": str(ref_r.get("unit_id") or ""),
+                "quote": _v_quote,
+                "char_start": _v_cs,
+                "char_end": _v_ce,
+                "provenance": "wave4_composite_vector_v66",
+            })
+            seen_rel_sig.add(sig_v)
+            stats["composite_vector_edges_added"] += 1
+
+    # 4) Repair pg:blk:63:001:0 dropped materials/conditions present verbatim in quote
+    for f in facts:
+        if str(f.get("fact_id") or "") != "pg:blk:63:001:0":
+            continue
+        q_low = str(f.get("quote") or "").lower()
+        repaired = False
+        if "vôi bột" in q_low and "sanphamvattu:voi_bot" in ent_by_key:
+            pks = list(f.get("product_keys") or [])
+            if "sanphamvattu:voi_bot" not in pks:
+                pks.append("sanphamvattu:voi_bot")
+                f["product_keys"] = pks
+                repaired = True
+            mats = list(f.get("materials") or [])
+            if not any("vôi bột" in str(m).lower() for m in mats):
+                mats.append("Vôi bột")
+                f["materials"] = mats
+                repaired = True
+            cks = list(f.get("concept_keys") or [])
+            if "sanphamvattu:voi_bot" not in cks:
+                cks.append("sanphamvattu:voi_bot")
+                f["concept_keys"] = cks
+        if ("khử phèn" in q_low or "rửa mặn" in q_low) and "dieukienmoitruong:dat_bi_nhiem_phen_man" in ent_by_key:
+            conds = list(f.get("condition_keys") or [])
+            if "dieukienmoitruong:dat_bi_nhiem_phen_man" not in conds:
+                conds.append("dieukienmoitruong:dat_bi_nhiem_phen_man")
+                f["condition_keys"] = conds
+                repaired = True
+            cks = list(f.get("concept_keys") or [])
+            if "dieukienmoitruong:dat_bi_nhiem_phen_man" not in cks:
+                cks.append("dieukienmoitruong:dat_bi_nhiem_phen_man")
+                f["concept_keys"] = cks
+        if repaired:
+            stats["voi_bot_fact_repaired"] += 1
+
+    # 5) Isolate TCM folk-remedy lines from u:2:0003 (preserving vitamin/culinary content)
+    for u in text_units:
+        if str(u.get("unit_id") or "") != "u:2:0003":
+            continue
+        raw_txt = str(u.get("clean_text") or "")
+        if not _TCM_FOLK_RE_V66.search(raw_txt):
+            continue
+        kept_lines: list[str] = []
+        removed = 0
+        for ln in raw_txt.splitlines():
+            if _TCM_FOLK_RE_V66.search(ln):
+                removed += 1
+                continue
+            # Also trim trailing TCM sentences inside a monolithic paragraph
+            parts_s = re.split(r"(?<=[.!?])\s+", ln)
+            kept_s = [ps for ps in parts_s if not _TCM_FOLK_RE_V66.search(ps)]
+            removed += len(parts_s) - len(kept_s)
+            if kept_s:
+                kept_lines.append(" ".join(kept_s))
+        if removed:
+            new_txt = "\n".join(kept_lines).strip()
+            if new_txt:
+                u["clean_text"] = new_txt
+            else:
+                u["exclude_from_retrieval"] = True
+            stats["tcm_paragraphs_isolated"] += removed
+
+    return stats
+
+
 def _final_post_build_hygiene_v712(
     entities: list[dict[str, Any]],
     facts: list[dict[str, Any]],
@@ -3863,6 +4057,8 @@ def build_v60_index(
     relationships = _clean_edges
 
     _final_post_build_hygiene_v712(entities, facts, relationships, [], text_units)
+    _wave4_stats = _apply_wave4_kg_hygiene_v66(entities, facts, relationships, text_units)
+    hygiene_stats.update(_wave4_stats)
     _enforce_single_parent_taxon_v712(entities, relationships)
 
     # Final orphan prune after subjectless-fact & toxin-edge removal (prevents SHACL ORPHAN_ENTITY)

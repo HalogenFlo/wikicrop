@@ -212,9 +212,25 @@ def _norm_ortho(text: str) -> str:
         s = s.replace(src, dst)
     for src, dst in _SAFE_SPELLING_REPLACEMENTS:
         s = s.replace(src, dst)
+    # Collapse typographic dash/slash/comma/equals variants without breaking decimal numbers (e.g. "2.4")
+    s = re.sub(r"[–—−]", "-", s)
+    s = re.sub(r"\s*[-/=,]\s*(?=\D)", lambda m: "-" if "-" in m.group(0) else ("/" if "/" in m.group(0) else ("=" if "=" in m.group(0) else " ")), s)
+    s = re.sub(r"\s+-\s+", " - ", s)
+    s = re.sub(r"(?<=[a-zà-ỹđ])\.(?=\s|$)", "", s, flags=re.IGNORECASE)
     s = re.sub(r"\bp205\b", "p2o5", s, flags=re.IGNORECASE)
     s = re.sub(r"\bk20\b", "k2o", s, flags=re.IGNORECASE)
     return re.sub(r"\s+", " ", s).strip()
+
+
+# Normalize lookup keys in synonym maps after _norm_ortho is defined so punctuation-folded keys always match.
+_CROP_SYNONYM_MAP_ORTHO = {
+    **{_norm_ortho(k): v for k, v in _CROP_SYNONYM_MAP_ORTHO.items()},
+    **_CROP_SYNONYM_MAP_ORTHO,
+}
+_GIONG_CAY_SYNONYM_MAP_ORTHO = {
+    **{_norm_ortho(k): v for k, v in _GIONG_CAY_SYNONYM_MAP_ORTHO.items()},
+    **_GIONG_CAY_SYNONYM_MAP_ORTHO,
+}
 
 
 def _canonical_trait_head(text: str) -> str:

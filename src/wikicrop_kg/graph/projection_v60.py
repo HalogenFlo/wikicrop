@@ -35,10 +35,15 @@ def _infer_label_from_key(key: str, default: str = "CayTrong") -> str:
     prefix = (key or "").split(":", 1)[0].lower()
     mapping = {
         "crop": "CayTrong",
+        "caytrong": "CayTrong",
         "variety": "GiongCay",
+        "giongcay": "GiongCay",
         "group": "NhomCay",
+        "nhomcay": "NhomCay",
         "subgroup": "PhanNhomGiong",
+        "phannhomgiong": "PhanNhomGiong",
         "taxon": "PhanLoaiSinhHoc",
+        "phanloaisinhhoc": "PhanLoaiSinhHoc",
         "pest": "SauBenh",
         "saubenh": "SauBenh",
         "prod": "SanPhamVatTu",
@@ -47,13 +52,22 @@ def _infer_label_from_key(key: str, default: str = "CayTrong") -> str:
         "hoatchatduongchat": "HoatChatDuongChat",
         "stage": "GiaiDoanSinhTruong",
         "giaidoan": "GiaiDoanSinhTruong",
+        "giaidoansinhtruong": "GiaiDoanSinhTruong",
         "env": "DieuKienMoiTruong",
+        "dieukienmoitruong": "DieuKienMoiTruong",
         "part": "BoPhanCay",
+        "bophancay": "BoPhanCay",
         "symptom": "TrieuChung",
+        "trieuchung": "TrieuChung",
         "trait": "TinhTrang",
+        "tinhtrang": "TinhTrang",
         "loc": "DiaDanh",
+        "diadanh": "DiaDanh",
         "use": "CongDungSanPham",
+        "congdungsanpham": "CongDungSanPham",
         "author": "TacGiaDonVi",
+        "tacgiadonvi": "TacGiaDonVi",
+        "tainguyengen": "TaiNguyenGen",
     }
     return mapping.get(prefix, default)
 

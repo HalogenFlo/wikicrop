@@ -159,6 +159,7 @@ def run_planned_ask(
     banned_warnings: list[str] | None = None,
     required_entities: list[str] | None = None,
     use_premise_verifier: bool = True,
+    prelinked_entities: list[dict[str, Any]] | None = None,
 ) -> AskPipelineResult:
     """Điều phối thống nhất: Out-of-Scope -> Planner -> GraphRAG -> LockedFactRewriter -> Fidelity Check."""
     raw_q = (query or "").strip()
@@ -258,6 +259,11 @@ def run_planned_ask(
         p.kind is inspect.Parameter.VAR_KEYWORD for p in ans_params.values()
     ):
         answer_kwargs["use_premise_verifier"] = use_premise_verifier
+    if prelinked_entities and (
+        "prelinked_entities" in ans_params
+        or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in ans_params.values())
+    ):
+        answer_kwargs["prelinked_entities"] = prelinked_entities
     res = engine.answer(query_for_engine, **answer_kwargs)
 
     det_answer = str(res.get("answer") or "").strip()

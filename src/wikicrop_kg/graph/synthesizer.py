@@ -536,25 +536,62 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
         for qs_a, qs_b in re.findall(r'"([^"]{2,})"|“([^”]{2,})”', query_str):
             _add_anchor_surface((qs_a or qs_b).strip())
 
+        from wikicrop_kg.graph.entity_linker_v712 import (
+            fuzzy_match_single_word_entity,
+            match_flexible_alnum_code,
+            match_unaccented_window,
+        )
+        from wikicrop_kg.web.answer_formatter import fuzzy_match_entity_in_query
+
+        def _synth_surf_hit(sf_raw: str, sf_norm: str, ent_obj: dict[str, Any]) -> bool:
+            if not sf_norm:
+                return False
+            if sf_norm in q_norm and re.search(rf"(?<!\w){re.escape(sf_norm)}(?!\w)", q_norm):
+                return True
+            if any(ch.isdigit() for ch in sf_norm) and match_flexible_alnum_code(sf_norm, q_norm) is not None:
+                return True
+            return bool(
+                (len(sf_norm.split()) >= 2 or any(ch.isdigit() for ch in sf_norm))
+                and match_unaccented_window(sf_norm, q_norm) is not None
+            )
+
         for e in obj.get("entities") or []:
-            canon = norm_vi_key(str(e.get("ten") or e.get("ten_chinh") or ""))
+            canon_raw = str(e.get("ten") or e.get("ten_chinh") or "")
+            canon = norm_vi_key(canon_raw)
             if not canon:
                 continue
             elabel = _concrete_label(e)
             is_domain_subj = elabel in {"CayTrong", "GiongCay", "PhanNhomGiong", "SanPhamVatTu", "HoatChatDuongChat", "SauBenh", "TacGiaDonVi", "DiaDanh", "PhanLoaiSinhHoc", "NhomCay"}
-            if is_domain_subj and canon in q_norm and re.search(rf"(?<!\w){re.escape(canon)}(?!\w)", q_norm):
+            matched_ent_hit = False
+            if is_domain_subj and _synth_surf_hit(canon_raw, canon, e):
                 if canon not in ordered_entity_buckets:
                     ordered_entity_buckets.append(canon)
-                _add_anchor_surface(str(e.get("ten") or e.get("ten_chinh") or ""))
+                _add_anchor_surface(canon_raw)
+                matched_ent_hit = True
             alias_to_bucket[canon] = canon
             for al in e.get("cach_goi") or []:
                 an = norm_vi_key(str(al or ""))
                 if an:
                     alias_to_bucket.setdefault(an, canon)
-                    if is_domain_subj and len(an) >= 3 and an in q_norm and re.search(rf"(?<!\w){re.escape(an)}(?!\w)", q_norm):
+                    if is_domain_subj and len(an) >= 3 and _synth_surf_hit(str(al or ""), an, e):
                         if canon not in ordered_entity_buckets:
                             ordered_entity_buckets.append(canon)
                         _add_anchor_surface(str(al or ""))
+                        matched_ent_hit = True
+            if (
+                is_domain_subj
+                and not matched_ent_hit
+                and (
+                    fuzzy_match_entity_in_query(query_str, e) is not None
+                    or (
+                        elabel in {"HoatChatDuongChat", "SanPhamVatTu", "SauBenh", "CayTrong"}
+                        and fuzzy_match_single_word_entity(query_str, e) is not None
+                    )
+                )
+            ):
+                if canon not in ordered_entity_buckets:
+                    ordered_entity_buckets.append(canon)
+                _add_anchor_surface(canon_raw)
 
         def _bucket_for_name(name: str) -> str:
             nk = norm_vi_key(name or "")

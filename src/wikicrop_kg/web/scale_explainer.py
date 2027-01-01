@@ -191,7 +191,13 @@ def _format_level_explanation(
             explanation = desc_lo or desc_hi or ""
     else:
         explanation = desc_lo or ""
-    return re.sub(r"\s*\(([^()]+)\)", r", \1", explanation).strip()
+    # Strip nested balanced parentheses cleanly inside explanation
+    while "(" in explanation and ")" in explanation:
+        new_exp = re.sub(r"\s*\(([^()]+)\)", r", \1", explanation)
+        if new_exp == explanation:
+            break
+        explanation = new_exp
+    return explanation.strip()
 
 
 def _annotate_multi_grade(

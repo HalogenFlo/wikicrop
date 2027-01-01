@@ -265,6 +265,7 @@ _BRIDGE_EXPANDED_REL_TYPES = _BRIDGE_REL_TYPES | frozenset({
     "LAM_GOC_GHEP_CHO",
     "HO_TRO_CHAN_GIO",
     "TRUYEN_BOI",
+    "DAC_TRI_CHO",
     "LAI_TAO_TU",
 })
 _GENERIC_ANCHOR_LABELS = frozenset({
@@ -275,7 +276,7 @@ _GENERIC_ANCHOR_LABELS = frozenset({
     "GiaiDoanSinhTruong",
 })
 _CLAUSE_SPLIT_RE = re.compile(
-    r"(?:[,;:]|\s+(?:và|với|so\s+với|cùng\s+với|cùng|hay|hoặc|khác\s+gì|đối\s+chiếu|giữa)\s+)",
+    r"(?:[,;:]|\s+(?:và|va|với|voi|so\s+với|so\s+voi|cùng\s+với|cung\s+voi|cùng|hay|hoặc|hoac|khác\s+gì|khac\s+gi|đối\s+chiếu|giữa|giua)\s+)",
     re.IGNORECASE | re.UNICODE,
 )
 _SCAFFOLD_CLAUSE_TOKS = frozenset(str(x) for x in (_Q_STOPWORDS.get("scaffold_clause_toks") or ()))
@@ -476,10 +477,10 @@ def _decompose_query_clauses(query: str) -> list[str]:
         toks = [t for t in _content_tokens(cleaned) if t not in _SCAFFOLD_CLAUSE_TOKS]
         if not toks:
             continue
-        # Chỉ xem là mệnh đề thực thể độc lập nếu có dấu hiệu tên riêng/mã giống hoặc dấu ngoặc kép
+        # Chỉ xem là mệnh đề thực thể độc lập nếu có dấu hiệu tên riêng/mã giống (gồm mã gạch/cách) hoặc dấu ngoặc kép
         has_entity_cue = bool(
             '"' in seg or "“" in seg
-            or re.search(r"\b(?!(?:KG|V\d+|F\d+)\b)(?:[A-Za-z]+\d+|\d+[A-Za-z]+)\b", cleaned)
+            or re.search(r"\b(?!(?:KG|V\d+|F\d+)\b)(?:[A-Za-zđĐ]{1,5}[\s\-]*\d+|\d+[A-Za-z]+)\b", cleaned)
             or any(
                 w.strip(".,;:?!\"'()-")[0:1].isupper() and any(ch.isalpha() for ch in w)
                 for idx_w, w in enumerate(cleaned.split())
@@ -950,7 +951,7 @@ def _expand_local_bridge_context(
             sc += 0.4
         if blabel == "SauBenh" and ask_mat_or_pest:
             sc += 0.4
-        if not bk.startswith(_TAXON_KEY_PREFIXES) and len(index.rels_by_key.get(bk, [])) > 20 and len(rak) < 2:
+        if not bk.startswith(_TAXON_KEY_PREFIXES) and len(index.rels_by_key.get(bk, [])) > 120 and len(rak) < 2:
             sc -= 0.8
         if bk in forced_parent_crops:
             sc += 3.0
@@ -2075,8 +2076,8 @@ class WikiCropGraphRAG:
         *,
         embed_fn: Callable[[str], list[float]] | None = None,
     ) -> list[str]:
-        """Trả về danh sách intent kích hoạt (bao gồm cặp intent bổ sung nếu có)."""
-        raw_intents = list(classify_query_intents_semantic(query, embed_fn=embed_fn))
+        """Trả về danh sách intent kích hoạt (đã sắp xếp tất định, bao gồm cặp intent bổ sung nếu có)."""
+        raw_intents = sorted(classify_query_intents_semantic(query, embed_fn=embed_fn))
         if len(raw_intents) >= 2:
             active: list[str] = [raw_intents[0]]
             for cand in raw_intents[1:]:
@@ -2097,6 +2098,7 @@ class WikiCropGraphRAG:
         *,
         mode: str = "auto",
         top_k: int = 6,
+        prelinked_entities: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Truy xuất ngữ cảnh Local/Global từ LocalGraphRAGIndex hoặc Neo4j 5."""
         sem_embed_fn = self._semantic_embed_fn()
@@ -2177,6 +2179,40 @@ class WikiCropGraphRAG:
                 merged_entities = _merge_entities_preserve_best(
                     ent_lists, limit=max(top_k, 8)
                 )
+                if prelinked_entities:
+                    _seen_pre = {str(e.get("entity_key") or "") for e in merged_entities if e.get("entity_key")}
+                    _idx_ent_map = getattr(self.local_index, "_entity_by_key", {}) or {}
+                    _idx_fbs = getattr(self.local_index, "facts_by_subject", {}) or {}
+                    _idx_fbc = getattr(self.local_index, "facts_by_concept", {}) or {}
+                    _idx_rbk = getattr(self.local_index, "rels_by_key", {}) or {}
+                    _uid_map_pre = _get_unit_idx_by_id(self.local_index)
+                    for _pe in prelinked_entities:
+                        _pek = str(_pe.get("entity_key") or "").strip()
+                        if not _pek or _pek in _seen_pre:
+                            continue
+                        _seen_pre.add(_pek)
+                        _base_pe = _idx_ent_map.get(_pek) or _pe
+                        merged_entities.append({
+                            **_base_pe,
+                            "entity_key": _pek,
+                            "exact_match": True,
+                            "match_score": max(float(_pe.get("score", 0.0) or 0.0), float(_pe.get("match_score", 8.0) or 8.0)),
+                            "_prelinked": True,
+                        })
+                        for _pf in _filter_quarantined_facts([*_idx_fbs.get(_pek, ()), *_idx_fbc.get(_pek, ())]):
+                            _pfid = str(_pf.get("fact_id") or "")
+                            if _pfid and _pfid not in raw_facts_pool:
+                                raw_facts_pool[_pfid] = _pf
+                            for _puid in (_pf.get("source_unit_ids") or ([_pf["source_id"]] if _pf.get("source_id") else [])):
+                                _pui = _uid_map_pre.get(str(_puid))
+                                if _pui is not None and str(_puid) not in raw_units_pool and str(_puid) not in q_unit_ids:
+                                    _pu_row = self.local_index.text_units[_pui]
+                                    if not _pu_row.get("source_quarantined"):
+                                        raw_units_pool[str(_puid)] = {**_pu_row, "score": max(float(_pu_row.get("score", 0.0) or 0.0), 0.75)}
+                        for _pr in _idx_rbk.get(_pek, ()):
+                            _psig = (str(_pr.get("src_key") or ""), str(_pr.get("rel_type") or ""), str(_pr.get("dst_key") or ""))
+                            if _psig not in raw_rels_pool:
+                                raw_rels_pool[_psig] = _pr
                 _gen_sg_keys = getattr(self.local_index, "_generic_metadata_subgroup_keys", set())
                 merged_entities = _filter_compound_noise_entities(query, merged_entities)
                 merged_entities = post_filter_linked_entities(merged_entities, query)
@@ -2988,6 +3024,22 @@ class WikiCropGraphRAG:
                         entities = [item[3] for item in rescored]
 
                 entities = post_filter_linked_entities(entities, query)
+                if prelinked_entities:
+                    _seen_pre_neo = {str(e.get("entity_key") or "") for e in entities if e.get("entity_key")}
+                    for _pe in prelinked_entities:
+                        _pek = str(_pe.get("entity_key") or "").strip()
+                        if not _pek or _pek in _seen_pre_neo:
+                            continue
+                        _seen_pre_neo.add(_pek)
+                        _pe_copy = dict(_pe)
+                        if not _pe_copy.get("ten_chinh") and _pe_copy.get("ten"):
+                            _pe_copy["ten_chinh"] = _pe_copy["ten"]
+                        if not _pe_copy.get("nhan") and _pe_copy.get("label"):
+                            _pe_copy["nhan"] = [_pe_copy["label"]]
+                        _pe_copy["exact_match"] = True
+                        _pe_copy["match_score"] = max(float(_pe_copy.get("score", 0.0) or 0.0), float(_pe_copy.get("match_score", 8.0) or 8.0))
+                        _pe_copy["_prelinked"] = True
+                        entities.append(_pe_copy)
                 # Khóa phạm vi thực thể neo trên Neo4j TRƯỚC khi cắt top_k:
                 # nếu câu hỏi có giống/cây/sâu bệnh/hoạt chất cụ thể khớp chính xác,
                 # loại bỏ giống không được nhắc (Lúa HD16, OM5451), đồng âm từ ghép và thực thể khớp từ chung
@@ -4184,7 +4236,7 @@ class WikiCropGraphRAG:
         pattern = re.compile(
             r"\b(?:cay|giong)\s+(?:cay\s+)?"
             r"([a-z0-9.-]+(?:\s+[a-z0-9.-]+){0,4}?)"
-            r"(?=\s+(?:thuong|duoc|co|nao|o|tai|tren|trong|ra|the|vao|can|nen|dat|bi|khuyen|yeu|tien|dien|duoi|gi|nhu|khi|va|de|voi|cho|theo|nhung|cac|khong|sau|truoc|vu|mua|cua|hay|ma|ghi|tuong|neu|quy|du|den|tu|moi|da|dang|se|do|ve|ho|chi|bo|nhom|nguon|xuat|dac|diem|trieu|chung|ky|thuat)\b|\s+la\s+(?:gi|nao|bao|nhung|cac|mot|loai|cay|giong|nhu|o|tai|do)\b|[?,;.!()\"”]|$)"
+            r"(?=\s+(?:thuong|duoc|co|nao|o|tai|tren|trong|ra|the|vao|can|nen|dat|bi|khuyen|yeu|tien|dien|duoi|gi|nhu|khi|va|de|voi|cho|theo|nhung|cac|khong|sau|truoc|vu|mua|cua|hay|ma|ghi|tuong|neu|quy|du|den|tu|moi|da|dang|se|do|ve|ho|chi|bo|nhom|nguon|xuat|dac|diem|trieu|chung|ky|thuat|dung|su|phun|tri|phong|bon|tuoi|mua|ban|lam|an|nau|uong)\b|\s+la\s+(?:gi|nao|bao|nhung|cac|mot|loai|cay|giong|nhu|o|tai|do)\b|[?,;.!()\"”]|$)"
         )
         _strict_verb_trait_stops = {
             "khang", "chiu", "chong", "nhiem", "benh", "sau", "sinh", "truong",
@@ -4196,6 +4248,7 @@ class WikiCropGraphRAG:
             "cua", "khong", "da", "dang", "se", "vu", "mua", "dat", "khi",
             "ve", "ho", "chi", "bo", "nhom", "nguon", "xuat", "dac", "diem",
             "trieu", "chung", "ky", "thuat",
+            "dung", "su", "tri", "phong", "ban", "lam", "an", "nau", "uong",
         }
         _known_crop_trait_adjs = {
             "ngan", "dai", "cao", "thap", "tot", "kem", "thom", "deo", "ngon",
@@ -4973,9 +5026,15 @@ class WikiCropGraphRAG:
         retrieval_only: bool = False,
         include_context: bool = False,
         use_premise_verifier: bool = True,
+        prelinked_entities: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Truy xuất + tổng hợp câu trả lời GraphRAG (hỗ trợ Map-Reduce cho Global Search & Safe Refusal)."""
-        retrieved = self.retrieve(query, mode=mode, top_k=top_k)
+        retrieved = self.retrieve(
+            query,
+            mode=mode,
+            top_k=top_k,
+            prelinked_entities=prelinked_entities,
+        )
         if retrieved.get("facts"):
             retrieved["facts"] = _filter_quarantined_facts(retrieved["facts"])
         mode_used = retrieved["mode_used"]

@@ -738,6 +738,7 @@ def _build_plant_scope(
     # Suy ra cây trồng cha đa bước (tối đa 3 hop qua BAO_GOM, bỏ qua PhanNhomGiong khi lấy tên cây cha)
     seen_child_keys = set(variety_keys)
     seen_child_surfs = set(variety_surfaces)
+    inferred_parent_crop_surfs: set[str] = set()
     for _ in range(3):
         progressed = False
         for r in relationships:
@@ -756,6 +757,7 @@ def _build_plant_scope(
                     progressed = True
                 elif ("CayTrong" in slbls or _is_crop_key(sk)) and sn and sn not in generic_stops:
                     crop_surfaces.add(sn)
+                    inferred_parent_crop_surfs.add(sn)
                     crop_keys.add(sk)
                     seen_child_keys.add(sk)
                     progressed = True
@@ -771,7 +773,13 @@ def _build_plant_scope(
     parent_crop_noise: set[str] = set()
     if variety_surfaces and (not wants_origin_or_tax or wants_cultivation_or_trait):
         for cs in crop_surfaces:
-            if cs not in variety_surfaces:
+            if cs in variety_surfaces:
+                continue
+            # Only treat a CayTrong as parent_crop_noise when it is actually a parent of a focused variety
+            # (via BAO_GOM relation or prefix match like "xoài" in "xoài tượng"), never an unrelated co-queried crop (e.g. "Bưởi"!).
+            if cs in inferred_parent_crop_surfs or any(
+                re.search(rf"(?<!\w){re.escape(cs)}(?!\w)", vs) for vs in variety_surfaces
+            ):
                 parent_crop_noise.add(cs)
 
     variety_codes: set[str] = set()
@@ -1038,13 +1046,30 @@ def _collect_provenance_blobs(
     in_scope_blobs: list[str] = []
     foreign_blobs: list[str] = []
 
+    _prov_scoped = bool(
+        not scope.get("is_cross_crop")
+        and (scope.get("variety_surfaces") or scope.get("crop_surfaces"))
+    )
+    _prov_surfs = set(scope.get("variety_surfaces") or ()) | set(scope.get("crop_surfaces") or ())
+    _prov_slugs = set(scope.get("allowed_crop_slugs") or ())
     for u in units:
         if u.get("source_quarantined"):
             continue
+        _u_is_foreign = False
+        if _prov_scoped:
+            _u_title = norm_vi_key(str(u.get("page_title") or u.get("trang_nguon") or ""))
+            _u_bare = re.sub(r"^(?:cây|giống|kỹ thuật trồng và chăm sóc|danh sách giống|các giống)\s+", "", _u_title).strip()
+            if _u_bare and not (
+                any(re.search(rf"(?<!\w){re.escape(ps)}(?!\w)", _u_bare) for ps in _prov_surfs if ps)
+                or slugify_vi(_u_bare) in _prov_slugs
+                or _u_bare.startswith(("bệnh ", "sâu ", "rầy ", "rệp ", "nhện ", "bọ "))
+            ):
+                _u_is_foreign = True
+        target_blobs = foreign_blobs if _u_is_foreign else in_scope_blobs
         for field in ("clean_text", "noi_dung", "full_text"):
             val = _norm_provenance_text(str(u.get(field) or ""))
             if val:
-                in_scope_blobs.append(val)
+                target_blobs.append(val)
 
     for u in rejected_units:
         if u.get("source_quarantined"):
@@ -1600,7 +1625,7 @@ _ASKED_TRAIT_GROUPS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = 
     (
         "bón phân",
         ("bón phân", "phân bón", "lượng phân", "bón lót", "bón thúc"),
-        ("bón phân", "phân", "bón lót", "bón thúc"),
+        ("bón phân", "phân bón", "phân đạm", "phân lân", "phân kali", "phân hữu cơ", "phân npk", "phân urê", "phân chuồng", "bón lót", "bón thúc"),
     ),
 )
 
@@ -2100,6 +2125,10 @@ def _collect_key_specs(
             if sc_comp in canon_name_by_compact:
                 s_clean = canon_name_by_compact[sc_comp]
         l_clean = (label or "").strip()
+        # Normalize synonym yield labels so "Năng suất trung bình" merges with "Năng suất" (T1_01)
+        _l_norm = norm_vi_key(l_clean)
+        if _l_norm in {"năng suất trung bình", "năng suất bình quân"}:
+            l_clean = "Năng suất"
         v_clean = _clean_spec_value(value)
         if not l_clean or not v_clean or _PLACEHOLDER_VAL_RE.match(v_clean):
             return
@@ -3220,8 +3249,14 @@ def _build_direct_graph_answers(
         any(w in qn for w in ("phòng trừ", "đặc trị", "thuốc", "hoạt chất", "phun", "liều lượng", "trị bệnh", "diệt", "bảo vệ thực vật", "bvtv"))
         or bool(re.search(r"\btrị\b", qn))
     )
+    _qn_no_tillage = re.sub(
+        r"\b(?:cày|đào|hố|xới|rạch|mực\s+nước|ngập|rễ(?:\s+ăn)?)\s+sâu\b",
+        " ",
+        qn,
+        flags=re.IGNORECASE,
+    )
     wants_any_pest = bool(pest_focus) or wants_pest_treatment or any(
-        w in qn for w in ("sâu", "bệnh", "thuốc", "phòng trừ", "dịch hại", "rầy", "nhện", "nấm", "vi khuẩn", "virus")
+        w in _qn_no_tillage for w in ("sâu", "bệnh", "thuốc", "phòng trừ", "dịch hại", "rầy", "nhện", "nấm", "vi khuẩn", "virus")
     )
     wants_resistant_varieties = (
         bool(pest_focus)
@@ -3933,6 +3968,7 @@ def _build_direct_graph_answers(
         _fwd_specs = [
             (_ask_sens, "NHAY_CAM_VOI", "nhạy cảm với các điều kiện", "Nhạy cảm môi trường"),
             (_ask_nutr, "CUNG_CAP_DUONG_CHAT", "cung cấp các dưỡng chất", "Dưỡng chất"),
+            (_ask_nutr, "CHUA_HOAT_CHAT", "chứa các dưỡng chất / hoạt chất tự nhiên", "Dưỡng chất / Hoạt chất"),
             (_ask_gen, "CO_TAI_NGUYEN_GEN", "ghi nhận tài nguyên gen", "Tài nguyên gen"),
             (_ask_part, "CO_BO_PHAN", "có các bộ phận", "Bộ phận cây"),
             (_ask_stage, "CO_GIAI_DOAN", "gồm các giai đoạn sinh trưởng", "Giai đoạn sinh trưởng"),
@@ -3945,6 +3981,14 @@ def _build_direct_graph_answers(
             for r_f in relationships:
                 if str(r_f.get("rel_type") or "") != _rt_f:
                     continue
+                if _rt_f == "CHUA_HOAT_CHAT":
+                    _slbls_f = set(r_f.get("src_labels") or ())
+                    _sk_chk_f = str(r_f.get("src_key") or "")
+                    if not (
+                        (_slbls_f & {"CayTrong", "GiongCay", "BoPhanCay"})
+                        or _sk_chk_f.startswith(("caytrong:", "giongcay:", "bophancay:"))
+                    ):
+                        continue
                 sn_f = str(r_f.get("src_name") or "").strip()
                 sk_f = str(r_f.get("src_key") or "").strip()
                 dn_f = str(r_f.get("dst_name") or "").strip()
@@ -4070,10 +4114,31 @@ def _build_direct_graph_answers(
 
         explicit_vars = [s for s in scope["variety_surfaces"] if re.search(rf"(?<!\w){re.escape(s)}(?!\w)", qn)]
         explicit_crops = [s for s in scope["crop_surfaces"] if re.search(rf"(?<!\w){re.escape(s)}(?!\w)", qn)]
+        # Include canonical names + aliases & entity_keys so alias queries ("đậu phộng" -> caytrong:lac / "Lạc") match cross-crop edges (T3_18)!
+        _cross_ent_keys: set[str] = set()
+        _cross_ent_surfs: set[str] = set()
+        for _ce in entities:
+            _ce_lbl = str(_ce.get("label") or "")
+            if _ce_lbl not in {"CayTrong", "GiongCay", "PhanNhomGiong"}:
+                continue
+            _ce_k = str(_ce.get("entity_key") or "").strip()
+            _ce_names = [str(_ce.get("ten") or _ce.get("ten_chinh") or ""), *(str(a) for a in (_ce.get("cach_goi") or _ce.get("aliases") or ()))]
+            if any(
+                (ns := norm_vi_key(nm)) and re.search(rf"(?<!\w){re.escape(ns)}(?!\w)", qn)
+                for nm in _ce_names
+            ):
+                if _ce_k:
+                    _cross_ent_keys.add(_ce_k)
+                for nm in _ce_names:
+                    ns = norm_vi_key(nm)
+                    if ns:
+                        _cross_ent_surfs.add(ns)
         query_explicit_surfs = (
-            set(explicit_vars) | {c for c in explicit_crops if not any(c in v for v in explicit_vars)}
+            set(explicit_vars)
+            | {c for c in explicit_crops if not any(c in v for v in explicit_vars)}
+            | _cross_ent_surfs
         ) or set(scope["variety_surfaces"] or scope["crop_surfaces"])
-        _pairwise_cross_q = len(query_explicit_surfs) >= 2 and any(
+        _pairwise_cross_q = len(query_explicit_surfs) >= 2 and len(_cross_ent_keys) >= 2 and any(
             cue in qn for cue in ("mối liên hệ", "moi lien he", "quan hệ canh tác", "quan he canh tac")
         )
         has_group_cross_ent = any(str(e.get("label") or "") == "NhomCay" for e in entities)
@@ -4087,6 +4152,8 @@ def _build_direct_graph_answers(
             rt = str(r.get("rel_type") or "")
             if rt not in allowed_cross_rels:
                 continue
+            sk_r = str(r.get("src_key") or "").strip()
+            dk_r = str(r.get("dst_key") or "").strip()
             sn = str(r.get("src_name") or "").strip()
             dn = str(r.get("dst_name") or "").strip()
             if not sn or not dn:
@@ -4095,8 +4162,8 @@ def _build_direct_graph_answers(
             dn_norm = norm_vi_key(dn)
             if sn_norm == dn_norm:
                 continue
-            src_exact = sn_norm in query_explicit_surfs
-            dst_exact = dn_norm in query_explicit_surfs
+            src_exact = (sn_norm in query_explicit_surfs) or (bool(sk_r) and sk_r in _cross_ent_keys)
+            dst_exact = (dn_norm in query_explicit_surfs) or (bool(dk_r) and dk_r in _cross_ent_keys)
             src_sub = {ts for ts in query_explicit_surfs if re.search(rf"(?<!\w){re.escape(ts)}(?!\w)", sn_norm)}
             dst_sub = {ts for ts in query_explicit_surfs if re.search(rf"(?<!\w){re.escape(ts)}(?!\w)", dn_norm)}
             if _pairwise_cross_q:
@@ -5943,14 +6010,15 @@ def format_web_answer(
         ]
 
     _BROAD_CULT_HIST_NOISE_RE = re.compile(
-        r"\b(?:thuần\s+hóa|tiến\s+h[oó]a|tổ\s+tiên|lúa\s+dại|lúa\s+hoang|lúa\s+gié\s+hoang|lúa\s+ma|lúa\s+trời|xuất\s+hiện\s+sớm\s+và\s+tồn\s+tại\s+lâu\s+đời|\bgdp\b|hoa\s+kỳ\s+hay\s+australia|gây\s+nhiều\s+tranh\s+luận|bản\s+đồ\s+genome|di\s+thực|phát\s+tán|et\s+al\.|cho\s+rằng|cách\s+đây\s+\d+|lúa\s+châu\s+phi|oryza\s+(?:glaberrima|rufipogon|nivara))\b|\(\d{4}[a-z]?\)",
+        r"\b(?:thuần\s+hóa|tiến\s+h[oó]a|tổ\s+tiên|lúa\s+dại|lúa\s+hoang|lúa\s+gié\s+hoang|lúa\s+ma|lúa\s+trời|xuất\s+hiện\s+sớm\s+và\s+tồn\s+tại\s+lâu\s+đời|\bgdp\b|hoa\s+kỳ\s+hay\s+australia|gây\s+nhiều\s+tranh\s+luận|bản\s+đồ\s+genome|di\s+thực|phát\s+tán|et\s+al\.|cho\s+rằng|cách\s+đây\s+\d+|lúa\s+châu\s+phi|oryza\s+(?:glaberrima|rufipogon|nivara)|phân\s+bố\s+địa\s+lý|serological\s+reaction|loại\s+phụ)\b|\(\d{4}[a-z]?\)",
         re.IGNORECASE,
     )
     _BROAD_CULT_ACTION_CUES = (
         "làm đất", "gieo", "cấy", "bón phân", "tưới", "nước", "mật độ",
         "khoảng cách", "chăm sóc", "làm cỏ", "sục bùn", "thu hoạch", "thời vụ", "ngâm ủ",
     )
-    if _single_is_broad_cult and prose_candidates:
+    _filter_hist_noise = _single_is_broad_cult or bool({"đất & kỹ thuật canh tác", "bón phân"} & _asked_group_names)
+    if _filter_hist_noise and prose_candidates:
         _non_hist_prose = [
             p for p in prose_candidates
             if not _BROAD_CULT_HIST_NOISE_RE.search(p)
@@ -5965,15 +6033,35 @@ def format_web_answer(
         max_prose = min(max_prose, len(lead_sentences) + 2)
     max_extra = max(4, aspect_count * 3)
 
-    # Nếu chưa có đủ câu văn tự nhiên (hoặc câu hỏi nhiều khía cạnh), bổ sung câu sạch đúng phạm vi từ đoạn văn gốc
+    # Nếu chưa có đủ câu văn tự nhiên (hoặc câu hỏi nhiều khía cạnh, hoặc nêu rõ vật tư/hoạt chất chưa có trong bản nháp),
+    # bổ sung câu sạch đúng phạm vi từ đoạn văn gốc
+    _qn_nm = norm_vi_key(query or "")
+    _named_mat_surfs: list[str] = []
+    for _me_nm in entities:
+        if str(_me_nm.get("label") or "") not in {"SanPhamVatTu", "HoatChatDuongChat"}:
+            continue
+        _mn_nm = norm_vi_key(str(_me_nm.get("ten") or _me_nm.get("ten_chinh") or ""))
+        if (
+            len(_mn_nm) >= 5
+            and _mn_nm not in {"phân bón", "thuốc bvtv", "thuốc trừ sâu", "vật tư"}
+            and re.search(rf"(?<!\w){re.escape(_mn_nm)}(?!\w)", _qn_nm)
+            and _mn_nm not in _named_mat_surfs
+        ):
+            _named_mat_surfs.append(_mn_nm)
+    _draft_blob_nm = norm_vi_key(" ".join([*lead_sentences, *prose_candidates]))
+    _missing_named_mats = [
+        _mn_nm for _mn_nm in _named_mat_surfs
+        if not re.search(rf"(?<!\w){re.escape(_mn_nm)}(?!\w)", _draft_blob_nm)
+    ]
     q_toks = set(_content_tokens(query))
     need_extra = (
         (
-            len(lead_sentences) + len(prose_candidates) < (1 if is_focused_trait_query else max(2, max_prose if aspect_count >= 2 else 2))
+            bool(_missing_named_mats)
+            or len(lead_sentences) + len(prose_candidates) < (1 if is_focused_trait_query else max(2, max_prose if aspect_count >= 2 else 2))
         )
         and not intent_flags["taxonomy_only"]
         and not (intent_flags["cross_rel_only"] and bool(lead_sentences))
-        and not (intent_flags["has_material_focus"] and bool(lead_sentences))
+        and not (intent_flags["has_material_focus"] and bool(lead_sentences) and not _missing_named_mats)
     )
     if need_extra:
         extra_pool: list[tuple[float, str]] = []
@@ -5998,7 +6086,6 @@ def format_web_answer(
                 (variety_surfaces or scope["crop_surfaces"])
                 and not is_multi_subject
                 and not intent_flags["wants_cross_rel"]
-                and not _u_heading_matches_pest
             ):
                 u_title_n = norm_vi_key(str(u.get("page_title") or u.get("trang_nguon") or ""))
                 pt_bare = re.sub(r"^(?:cây|giống|kỹ thuật trồng và chăm sóc|danh sách giống|các giống)\s+", "", u_title_n).strip()
@@ -6009,8 +6096,13 @@ def format_web_answer(
                         and not any(slugify_vi(cs) == slugify_vi(pt_bare) and cs != pt_bare for cs in scope["crop_surfaces"])
                     )
                 )
+                is_dedicated_pest_page = bool(_u_heading_matches_pest) and bool(
+                    re.match(r"^(?:bệnh|sâu|rầy|rệp|nhện|bọ|tuyến\s+trùng)\b", u_title_n)
+                )
                 is_list_page = bool(re.match(r"^(?:danh sách|các giống)\b", u_title_n))
-                if variety_surfaces:
+                if is_dedicated_pest_page:
+                    is_general_list_page = False
+                elif variety_surfaces:
                     is_target_var_page = any(
                         re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", u_title_n) for vs in variety_surfaces
                     )
@@ -6025,6 +6117,12 @@ def format_web_answer(
             for s in _split_complete_sentences(txt):
                 cleaned_s = _clean_prose_sentence(s)
                 if not cleaned_s:
+                    continue
+                if re.search(
+                    r"(?:bản\s+thảo\s+cương\s+mục|hồ\s+nam\s+dược\s+vật\s+chí|trung\s+dược|đông\s+y|y\s+học\s+cổ\s+truyền|dược\s+tính\s+cổ\s+truyền)",
+                    cleaned_s,
+                    re.IGNORECASE,
+                ):
                     continue
                 if is_general_list_page and not any(
                     re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", norm_vi_key(cleaned_s))
@@ -6065,7 +6163,12 @@ def format_web_answer(
                 s_toks = set(_content_tokens(cleaned_s))
                 ov = len(q_toks & s_toks)
                 var_bonus = 2.5 if (ov > 0 and any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", sn) for vs in variety_surfaces)) else 0.0
-                score_s = ov + var_bonus
+                # Boost sentences that directly mention a matched material/active entity (prevents generic crop/fertilizer prose from crowding it out)
+                _mat_bonus = 0.0
+                for _mn_b in _named_mat_surfs:
+                    if re.search(rf"(?<!\w){re.escape(_mn_b)}(?!\w)", sn):
+                        _mat_bonus = max(_mat_bonus, 6.0 if " " in _mn_b else 4.0)
+                score_s = ov + var_bonus + _mat_bonus
                 if _u_heading_matches_pest and any(kw in sn for kw in ("triệu chứng", "bệnh hại trên", "vết bệnh", "hình thoi", "thời tiết")):
                     score_s += 3.0
                 if score_s <= 0:
@@ -6078,10 +6181,10 @@ def format_web_answer(
                     continue
                 if _DANGLING_ANAPHORA_RE.match(cleaned_s):
                     extra_fallback_pool.append((score_s, cleaned_s))
-                elif _single_is_broad_cult and (
+                elif _filter_hist_noise and (
                     _BROAD_CULT_HIST_NOISE_RE.search(cleaned_s)
                     or re.match(r"^\s*đóng\s+vai\s+trò\b", cleaned_s, re.IGNORECASE)
-                    or (lead_sentences and not any(cw in sn for cw in _BROAD_CULT_ACTION_CUES))
+                    or (_single_is_broad_cult and lead_sentences and not any(cw in sn for cw in _BROAD_CULT_ACTION_CUES))
                 ):
                     continue
                 else:
@@ -6091,6 +6194,18 @@ def format_web_answer(
         if not extra_pool and extra_fallback_pool:
             extra_pool = extra_fallback_pool
         extra_pool.sort(key=lambda item: (-item[0], len(item[1])))
+        if _missing_named_mats:
+            _mm_hits: list[str] = []
+            for _sc, cand in extra_pool:
+                cn_mm = norm_vi_key(cand)
+                if any(re.search(rf"(?<!\w){re.escape(m)}(?!\w)", cn_mm) for m in _missing_named_mats) and not any(
+                    _token_overlap_ratio(cand, prev) >= 0.65 for prev in [*lead_sentences, *_mm_hits]
+                ):
+                    _mm_hits.append(cand)
+                if len(_mm_hits) >= 2:
+                    break
+            if _mm_hits:
+                prose_candidates = [*_mm_hits, *prose_candidates]
         for _sc, cand in extra_pool:
             if not any(_token_overlap_ratio(cand, prev) >= 0.65 for prev in [*lead_sentences, *prose_candidates]):
                 prose_candidates.append(cand)

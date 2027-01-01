@@ -440,6 +440,13 @@ def _valid_context_query(query: str, plant_profile: str) -> bool:
         return False
     if _has_biological_incompatibility(query, plant_profile):
         return False
+    from wikicrop_kg.verify.pesticide_safety_gate import check_query_pesticide_class_compatibility
+
+    _has_pest_mat, _pest_mat_compat = check_query_pesticide_class_compatibility(query)
+    if _has_pest_mat and not _pest_mat_compat:
+        return False
+    if _has_pest_mat and _pest_mat_compat:
+        return True
 
     legal_markers = ("b\u1ecb c\u1ea5m", "c\u1ea5m s\u1eed d\u1ee5ng", "b\u1ecb thu h\u1ed3i", "thu h\u1ed3i", "h\u1ea1n ch\u1ebf", "\u0111\u01b0\u1ee3c ph\u00e9p", "\u0111\u01b0\u1ee3c d\u00f9ng", "c\u00f3 \u0111\u01b0\u1ee3c")
     if any(marker in q for marker in legal_markers) and _registry_has_regulatory_entity(q):

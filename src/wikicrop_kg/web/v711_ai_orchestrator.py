@@ -958,7 +958,6 @@ class V711AIOrchestrator:
         sections = self.build_micro_sections(tagged_rows, None, entities=entities)
         if not sections:
             return copied_rows
-        sid_to_row_idx = {sec.sid: idx for idx, sec in enumerate(sections)}
         resolved_sections = self.chunk_processor._resolve_anaphora_carry_over(sections, query)
         resolved_by_row = {
             sid_to_row_idx[sec.sid]: sec

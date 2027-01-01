@@ -2324,6 +2324,7 @@ class LocalGraphRAGIndex:
         _trigram_focus_labels = frozenset({
             "CayTrong", "GiongCay", "PhanNhomGiong", "SauBenh",
             "HoatChatDuongChat", "SanPhamVatTu", "NhomCay", "PhanLoaiSinhHoc",
+            "DiaDanh", "TacGiaDonVi",
         })
         self._entity_names_info: list[list[tuple[str, set[str], str, str]]] = []
         self._token_to_entity_idxs: dict[str, set[int]] = {}
@@ -2409,6 +2410,7 @@ class LocalGraphRAGIndex:
         labels_ok = allowed_labels or {
             "CayTrong", "GiongCay", "PhanNhomGiong", "SauBenh",
             "HoatChatDuongChat", "SanPhamVatTu", "NhomCay", "PhanLoaiSinhHoc",
+            "DiaDanh", "TacGiaDonVi",
         }
         q_toks = [
             (m.group(0), m.start(), m.end())
@@ -2456,7 +2458,23 @@ class LocalGraphRAGIndex:
         if not cand_scores:
             return []
 
-        top_idxs = sorted(cand_scores, key=lambda ei: (-cand_scores[ei], ei))[:120]
+        top_idxs_set: set[int] = set(sorted(cand_scores, key=lambda ei: (-cand_scores[ei], ei))[:120])
+        # Guarantee each long uncovered token (e.g. typo'd chemical "buprofezn", "tricyclazle") gets its own top-30 trigram shortlist
+        for tok, _st, _en, is_1w_cov in cand_q_toks:
+            ft = fold_text(tok)
+            if is_1w_cov or len(ft) < 6 or ft in _VI_STOPWORDS or ft in _FUZZY_STOPWORDS:
+                continue
+            tok_tri_scores: dict[int, int] = {}
+            padded = f" {ft} "
+            for ti in range(len(padded) - 2):
+                tri = padded[ti : ti + 3]
+                hits = tri_map.get(tri)
+                if hits and len(hits) <= 400:
+                    for ei in hits:
+                        tok_tri_scores[ei] = tok_tri_scores.get(ei, 0) + 1
+            if tok_tri_scores:
+                top_idxs_set.update(sorted(tok_tri_scores, key=lambda ei: (-tok_tri_scores[ei], ei))[:30])
+        top_idxs = sorted(top_idxs_set, key=lambda ei: (-cand_scores.get(ei, 0), ei))
 
         def _is_blocked_by_cov(st_c: int, en_c: int) -> bool:
             for a_st, a_en in cov:
@@ -2658,7 +2676,9 @@ class LocalGraphRAGIndex:
                         continue
                     if elabel in _GENERIC_1WORD_LABELS and nm_norm in mid_cap_words and nm_raw[:1].islower():
                         continue
-                    if re.search(rf"(?<!\w){re.escape(nm_norm)}(?!\w)", q_norm_single):
+                    if re.search(rf"(?<!\w){re.escape(nm_norm)}(?!\w)", q_norm_single) or (
+                        any(ch.isdigit() for ch in nm_norm) and _match_flex_code(nm_norm, q_norm) is not None
+                    ):
                         bonus = 3.2
                         if bonus > best:
                             best = bonus
@@ -2755,6 +2775,11 @@ class LocalGraphRAGIndex:
                 else (sc, ex, ov, ent, surf)
                 for sc, ex, ov, ent, surf in scored_entities
             ]
+        # Prevent 0-fact SanPhamVatTu stubs (e.g. sanphamvattu:la_dua) from suppressing real CayTrong/GiongCay
+        has_real_crop_or_var = any(
+            ex and ent.get("label") in {"CayTrong", "GiongCay"} and int(ent.get("fact_count") or 0) > 0
+            for _sc, ex, _ov, ent, _surf in scored_entities
+        )
         longer_exact_surfaces = sorted(
             {
                 surf
@@ -2763,6 +2788,12 @@ class LocalGraphRAGIndex:
                 and surf
                 and ent.get("label") in _struct_suppress_labels
                 and ent.get("entity_key") not in _thin_sgs
+                and not (
+                    has_real_crop_or_var
+                    and ent.get("label") == "SanPhamVatTu"
+                    and int(ent.get("fact_count") or 0) == 0
+                    and not bool(ent.get("has_dedicated_page"))
+                )
                 and (len(surf.split()) >= 2 or ent.get("label") in {"CayTrong", "GiongCay", "SauBenh", "SanPhamVatTu"})
             },
             key=lambda s: (-len(s), s),
@@ -2784,7 +2815,17 @@ class LocalGraphRAGIndex:
                         and ent2.get("label") in _struct_suppress_labels
                         and ent2.get("entity_key") not in _thin_sgs
                         and re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", ls)
-                        and (ent_lbl not in _protected_anchor_labels or ent2.get("label") == ent_lbl)
+                        and (
+                            ent_lbl not in _protected_anchor_labels
+                            or ent2.get("label") == ent_lbl
+                            or (
+                                ent_lbl == "SauBenh"
+                                and len(surf.split()) == 1
+                                and int(ent.get("fact_count") or 0) == 0
+                                and ent2.get("label") in {"SanPhamVatTu", "HoatChatDuongChat"}
+                                and len(ls.split()) >= 2
+                            )
+                        )
                     ]
                     if covering_entries:
                         residual = q_norm_single if len(surf.split()) == 1 else q_norm
@@ -2815,6 +2856,20 @@ class LocalGraphRAGIndex:
                             sc = round(sc * 0.15, 4)
                 suppressed.append((sc, ex, ov, ent, surf))
             scored_entities = suppressed
+
+        # Also merge fuzzy/unaccented candidates for uncovered spans so search_local never drops typo'd cultivars/pests/chemicals
+        covered_sl: list[tuple[int, int]] = []
+        for _sc_c, ex_c, _ov_c, _ent_c, surf_c in scored_entities:
+            if ex_c and surf_c:
+                m_c_sl = re.search(rf"(?<!\w){re.escape(surf_c)}(?!\w)", q_norm)
+                if m_c_sl is not None:
+                    covered_sl.append((m_c_sl.start(), m_c_sl.end()))
+        seen_sl_eks = {str(ent.get("entity_key") or "") for _s, _e, _o, ent, _sf in scored_entities}
+        for fz_ent in self.find_fuzzy_entity_candidates(query, covered_spans=covered_sl, limit=8):
+            fek_sl = str(fz_ent.get("entity_key") or "")
+            if fek_sl and fek_sl not in seen_sl_eks:
+                seen_sl_eks.add(fek_sl)
+                scored_entities.append((2.6, True, 2, fz_ent, norm_vi_key(str(fz_ent.get("ten") or ""))))
 
         scored_entities.sort(key=lambda x: (-x[0], x[3].get("entity_key", "")))
         top_entities = [

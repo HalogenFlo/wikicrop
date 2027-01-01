@@ -6,6 +6,7 @@ import inspect
 import json
 import re
 import threading
+import time
 import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable
@@ -1213,6 +1214,7 @@ class ShortSummaryPolisher:
         cancelled = False
         rejects: list[str] = []
         total_latency = 0.0
+        overall_t0 = time.monotonic()
         for idx, block in enumerate(blocks):
             if cancel_event is not None and cancel_event.is_set():
                 cancelled = True
@@ -1340,8 +1342,17 @@ class ShortSummaryPolisher:
                         "aspect": aspect_str,
                         "locked_facts": [sub_text],
                     }
-                    # Queue delay is independent of the execution allowance for this block.
-                    call_timeout = max(0.0, float(deadline_s))
+                    # Subtract cumulative elapsed time across blocks/sub-blocks so overall deadline is respected.
+                    if float(deadline_s) > 0.0:
+                        remaining_s = max(0.0, float(deadline_s) - (time.monotonic() - overall_t0))
+                        if remaining_s <= 0.0:
+                            sub_outputs.append(sub_text)
+                            sub_outputs.extend(sub_texts[sub_idx:])
+                            rejects.append(f"{sub_id}:deadline_exceeded")
+                            break
+                        call_timeout = remaining_s
+                    else:
+                        call_timeout = 0.0
                     max_tok = _max_polish_output_tokens(backend, query, sub_text)
                     _gen_extra: dict[str, Any] = {}
                     if _supports_lock_wait:

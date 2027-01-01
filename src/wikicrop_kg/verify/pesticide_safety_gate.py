@@ -115,9 +115,22 @@ def has_household_non_ag_chemical(text: str) -> bool:
         if c_ascii == "xang":
             continue
         if " " in c_ascii:
-            # Avoid accented false positives like "đầu hoa" folding to "dau hoa" ("dầu hỏa").
-            if not raw_has_accents and re.search(rf"(?<!\w){re.escape(c_ascii)}(?!\w)", q_ascii):
-                return True
+            # Avoid accented false positives like "đầu hoa" folding to "dau hoa" ("dầu hỏa"),
+            # while still catching unaccented "dau hoa" inside mixed-accent queries ("phun dau hoa lên lá bưởi").
+            if not raw_has_accents:
+                if re.search(rf"(?<!\w){re.escape(c_ascii)}(?!\w)", q_ascii):
+                    return True
+            else:
+                raw_toks = list(re.finditer(r"[^\W_]+", raw_text, re.UNICODE))
+                c_words = c_ascii.split()
+                cw_len = len(c_words)
+                if cw_len >= 2 and len(raw_toks) >= cw_len:
+                    folded_toks = [_norm_term(m.group(0)) for m in raw_toks]
+                    for idx_rt in range(len(raw_toks) - cw_len + 1):
+                        if folded_toks[idx_rt : idx_rt + cw_len] == c_words:
+                            span_raw = raw_text[raw_toks[idx_rt].start() : raw_toks[idx_rt + cw_len - 1].end()]
+                            if not re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", span_raw):
+                                return True
             continue
         if len(c_ascii) == 4:
             if re.search(rf"(?<!\w){re.escape(c_ascii)}(?:(?!\w)|(?=[ae]?\d{{2,3}}(?!\w)))", q_ascii):
@@ -211,6 +224,8 @@ for _grp in _REG.get("banned_or_withdrawn") or []:
             "circular_id": _circ,
             "effective_date": _eff,
         }
+        if _distinct_label:
+            _meta["distinct_banned_active_label"] = _distinct_label
         _BANNED_META_BY_KEY[_ek] = _meta
         _BANNED_META_BY_LABEL.setdefault(_el, _meta)
     _canon_tok = _active.lower().strip()
@@ -494,6 +509,179 @@ def _fuzzy_match_banned_tokens(blob: str) -> list[str]:
     return hits
 
 
+def check_query_pesticide_class_compatibility(query: str) -> tuple[bool, bool]:
+    """Check compatibility across all pesticide actives and pest/disease cues in a query.
+
+    Returns ``(has_both_mat_and_pest, is_compatible)``.
+    Multi-intent queries (e.g. disease+fungicide AND insect+insecticide) stay compatible
+    as long as every mentioned pesticide active matches at least one mentioned pest class.
+    """
+    raw = str(query or "").strip()
+    if not raw:
+        return False, True
+    q_norm = norm_vi_key(raw)
+    q_ascii = _norm_term(raw)
+    mat_classes: list[str] = []
+    for cls_name, pat in (
+        ("fungicide", _FUNGICIDE_RE),
+        ("insecticide", _INSECTICIDE_RE),
+        ("herbicide", _HERBICIDE_RE),
+    ):
+        for m in pat.finditer(q_ascii):
+            tok = m.group(0).strip()
+            if tok in BANNED_OR_WITHDRAWN_VN_BVTV:
+                continue
+            mat_classes.append(cls_name)
+    pest_classes: set[str] = set()
+    if _PEST_DISEASE_MULTI_ASCII_RE.search(q_ascii) or _PEST_DISEASE_SINGLE_ASCII_RE.search(q_ascii):
+        pest_classes.add("disease")
+    if _PEST_INSECT_ASCII_RE.search(q_ascii):
+        pest_classes.add("insect")
+    if _PEST_WEED_ASCII_RE.search(q_ascii):
+        pest_classes.add("weed")
+    if not mat_classes or not pest_classes:
+        return False, True
+    # Only flag clear Vietnamese pest/disease nouns (avoid bare words when no pest context exists)
+    compat_map = {"fungicide": "disease", "insecticide": "insect", "herbicide": "weed"}
+    for mc in mat_classes:
+        if compat_map.get(mc) not in pest_classes:
+            return True, False
+    # Avoid false positive on generic "thuốc" / "bệnh" without any specific pest token
+    _ = q_norm
+    return True, True
+
+
+def _display_banned_label(name: str) -> str:
+    """Use registry `distinct_banned_active_label` (e.g. `Chlorpyrifos-ethyl`) when available."""
+    nm = str(name or "").strip()
+    if not nm:
+        return ""
+    meta = _BANNED_META_BY_LABEL.get(nm) or get_banned_bvtv_metadata(nm) or {}
+    dist = str(meta.get("distinct_banned_active_label") or "").strip()
+    base_clean = re.sub(r"\s*\(.*?\)\s*", "", nm).strip().lower()
+    if dist and base_clean and base_clean in dist.lower() and "(" not in nm:
+        return dist
+    return nm
+
+
+def detect_non_banned_bvtv_actives(text: str) -> list[str]:
+    """Find known non-banned pesticide active ingredients / permitted lookalike variants in text."""
+    raw = str(text or "").strip()
+    if not raw:
+        return []
+    found: list[str] = []
+    seen_low: set[str] = set()
+
+    # 1) Permitted lookalike variants (e.g. Chlorpyrifos-methyl)
+    for var in detect_permitted_bvtv_variants(raw):
+        vlabel = str(var.get("variant_label") or "").strip()
+        if vlabel and vlabel.lower() not in seen_low:
+            seen_low.add(vlabel.lower())
+            found.append(vlabel)
+
+    # 2) Strip excluded variants & compute banned bases so banned actives never leak into permitted list
+    masked = _norm_term(raw)
+    for exc_pat in _EXCLUDED_VARIANT_PATTERNS:
+        masked = exc_pat.sub(" ", masked)
+    banned_bases = {
+        re.sub(r"\s*\(.*?\)\s*", "", b).strip().lower()
+        for b in detect_banned_bvtv_materials(summary=raw)
+        if b
+    }
+    # Match canonical safe pesticide terms longest-first, preserving user capitalization when present
+    for term in sorted(_KNOWN_SAFE_CHEM_TOKENS, key=len, reverse=True):
+        t_ascii = _norm_term(term)
+        if len(t_ascii) < 5 or t_ascii in banned_bases or t_ascii in seen_low:
+            continue
+        if any(b and (b == t_ascii or b in t_ascii or t_ascii in b) for b in banned_bases):
+            continue
+        pat = re.compile(
+            r"(?<![a-z0-9])"
+            + re.escape(t_ascii).replace(r"\ ", r"[\s\-]*").replace(r"\-", r"[\s\-]*")
+            + r"(?![a-z0-9])",
+            re.IGNORECASE,
+        )
+        m = pat.search(masked)
+        if not m:
+            continue
+        # Skip short generic Vietnamese/non-active words that can sneak into class lists
+        if t_ascii in {"copper", "sulfur", "sulphur", "bacillus", "neem", "oil"}:
+            continue
+        disp = term[:1].upper() + term[1:] if term.islower() else term
+        seen_low.add(t_ascii)
+        found.append(disp)
+    return found
+
+
+_NON_PEST_TREAT_INTENT_RE = re.compile(
+    r"(?<!\w)(?:đặc\s*trị|dac\s*tri|phòng\s*trừ|phong\s*tru|phòng\s*trị|phong\s*tri|"
+    r"phun\s*trừ|phun\s*tru|trị|tri|diệt|diet|chữa|chua)(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def detect_non_pesticide_pest_treatment_warning(
+    query: str,
+    entities: list[dict[str, Any]] | None = None,
+) -> str:
+    """Warn when a query asks to use a fertilizer or soil amendment to directly treat pests/diseases."""
+    raw_q = str(query or "").strip()
+    if not raw_q:
+        return ""
+    qn = norm_vi_key(raw_q)
+    if not _NON_PEST_TREAT_INTENT_RE.search(qn):
+        return ""
+    # Skip genuine pesticide queries
+    if detect_banned_bvtv_materials(summary=raw_q) or detect_non_banned_bvtv_actives(raw_q):
+        return ""
+    from wikicrop_kg.graph.soil_amendment import classify_material_role
+
+    non_pest_mats: list[tuple[str, str]] = []
+    has_pest_ent = False
+    for e in entities or ():
+        if not isinstance(e, dict):
+            continue
+        ek = str(e.get("entity_key") or "").strip()
+        lbl = str(e.get("sub_label") or e.get("label") or "").strip()
+        ten = str(e.get("ten") or e.get("ten_chinh") or "").strip()
+        if lbl == "SauBenh" or ek.startswith("saubenh:"):
+            has_pest_ent = True
+            continue
+        if lbl in {"SanPhamVatTu", "HoatChatDuongChat"} or ek.startswith(("sanphamvattu:", "hoatchatduongchat:")):
+            role = classify_material_role(ek, ten, aliases=e.get("cach_goi") or e.get("aliases") or ())
+            if role in {"phan_bon", "cai_tao_dat"}:
+                non_pest_mats.append((ten or ek, role))
+            elif role in {"thuoc_bvtv", "hoat_chat", "che_pham_sinh_hoc"}:
+                return ""
+    if not non_pest_mats:
+        return ""
+    q_ascii = _norm_term(raw_q)
+    has_pest_cue = (
+        has_pest_ent
+        or bool(_PEST_DISEASE_MULTI_ASCII_RE.search(q_ascii))
+        or bool(_PEST_DISEASE_SINGLE_ASCII_RE.search(q_ascii))
+        or bool(_PEST_INSECT_ASCII_RE.search(q_ascii))
+        or bool(_PEST_WEED_ASCII_RE.search(q_ascii))
+        or any(k in qn for k in ("bệnh", "sâu", "rầy", "nấm", "vi khuẩn", "cỏ dại"))
+    )
+    if not has_pest_cue:
+        return ""
+    names_disp = ", ".join(dict.fromkeys(nm for nm, _r in non_pest_mats))
+    roles_set = {r for _nm, r in non_pest_mats}
+    if roles_set == {"phan_bon"}:
+        role_vi = "phân bón"
+    elif roles_set == {"cai_tao_dat"}:
+        role_vi = "vật tư cải tạo đất"
+    else:
+        role_vi = "phân bón / vật tư cải tạo đất"
+    return (
+        f"Lưu ý kỹ thuật: {names_disp} là {role_vi}, KHÔNG phải thuốc bảo vệ thực vật (thuốc BVTV) "
+        "nên không thay thế thuốc BVTV đặc trị để trực tiếp trị bệnh hoặc diệt sâu hại. "
+        "Vật tư này chỉ hỗ trợ dinh dưỡng hoặc cải thiện đất/pH; để phòng trừ sâu bệnh hiệu quả, "
+        "cần áp dụng biện pháp phòng trừ tổng hợp (IPM) và sử dụng hoạt chất thuộc Danh mục thuốc BVTV được phép lưu hành tại Việt Nam theo nguyên tắc 4 đúng."
+    )
+
+
 def detect_permitted_bvtv_variants(text: str) -> list[dict[str, str]]:
     """Find registry-declared permitted variants of otherwise banned active ingredients."""
     normalized = _norm_term(str(text or ""))
@@ -679,25 +867,38 @@ def format_bvtv_legality_lead(
     banned_materials: list[str],
     *,
     asks_if_banned: bool,
+    permitted_materials: list[str] | None = None,
+    asks_if_safe: bool = False,
 ) -> str:
     """Trả về câu kết luận pháp lý nhất quán theo 3 trạng thái Thông tư 75/2025/TT-BNNMT."""
     names = [str(x).strip() for x in (banned_materials or []) if str(x).strip()]
     if not names:
         return ""
+    perm_clean = [str(x).strip() for x in (permitted_materials or []) if str(x).strip()]
+    perm_suffix = (
+        f" Riêng {', '.join(perm_clean)} hiện không nằm trong Danh mục thuốc BVTV cấm hoặc rút đăng ký theo Thông tư {_DEFAULT_CIRCULAR} "
+        "(khi sử dụng vẫn cần tuân thủ đúng đối tượng đăng ký, liều lượng và nguyên tắc 4 đúng)."
+        if perm_clean
+        else ""
+    )
     _tier_rank = {"prohibited_annex2": 3, "transitional_phase_out": 2, "withdrawn_not_permitted": 1}
     by_tier: dict[str, list[str]] = {}
+    disp_by_orig: dict[str, str] = {}
     deadlines: dict[str, str] = {}
     prod_deadlines: dict[str, str] = {}
+    use_distinct_label = bool(asks_if_safe or perm_clean)
     for nm in names:
         meta = _BANNED_META_BY_LABEL.get(nm) or get_banned_bvtv_metadata(nm) or {}
         lt = str(meta.get("legal_tier") or "withdrawn_not_permitted")
-        by_tier.setdefault(lt, []).append(nm)
+        disp_nm = _display_banned_label(nm) if use_distinct_label else nm
+        disp_by_orig[nm] = disp_nm
+        by_tier.setdefault(lt, []).append(disp_nm)
         dl = str(meta.get("phase_out_deadline") or "").strip()
-        if dl and nm not in deadlines:
-            deadlines[nm] = dl
+        if dl and disp_nm not in deadlines:
+            deadlines[disp_nm] = dl
         pdl = str(meta.get("phase_out_production_deadline") or "").strip()
-        if pdl and nm not in prod_deadlines:
-            prod_deadlines[nm] = pdl
+        if pdl and disp_nm not in prod_deadlines:
+            prod_deadlines[disp_nm] = pdl
     if len(by_tier) > 1:
         parts: list[str] = []
         for lt in sorted(by_tier, key=lambda k: -_tier_rank.get(k, 0)):
@@ -714,49 +915,86 @@ def format_bvtv_legality_lead(
                 )
             else:
                 parts.append(f"{lbl_grp} đã bị cấm hoặc rút khỏi Danh mục thuốc BVTV được phép sử dụng")
-        prefix = "Phân loại theo quy định — " if asks_if_banned else "Lưu ý pháp lý — "
+        if asks_if_safe and not asks_if_banned:
+            prefix = "Không an toàn và không được phép sử dụng — "
+        else:
+            prefix = "Phân loại theo quy định — " if asks_if_banned else "Lưu ý pháp lý — "
         tail = (
             ""
-            if asks_if_banned
+            if (asks_if_banned or perm_suffix)
             else " Thay vào đó, bà con nên áp dụng biện pháp phòng trừ tổng hợp (IPM) và chỉ sử dụng các hoạt chất thuộc Danh mục thuốc BVTV được phép lưu hành tại Việt Nam theo nguyên tắc 4 đúng."
         )
-        return prefix + "; ".join(parts) + "." + tail
+        return prefix + "; ".join(parts) + "." + perm_suffix + tail
     top_tier = next(iter(by_tier))
-    mat_label = ", ".join(names)
+    mat_label = ", ".join(by_tier[top_tier])
     if top_tier == "prohibited_annex2":
+        if asks_if_safe and not asks_if_banned:
+            return (
+                f"Không an toàn và không được phép sử dụng — {mat_label} thuộc Danh mục thuốc BVTV cấm tuyệt đối tại Việt Nam "
+                f"(Phụ lục II, Thông tư {_DEFAULT_CIRCULAR})."
+                + perm_suffix
+                + ("" if perm_suffix else " Thay vào đó, bà con nên áp dụng biện pháp phòng trừ tổng hợp (IPM) và chỉ sử dụng các hoạt chất thuộc Danh mục thuốc BVTV được phép lưu hành tại Việt Nam theo nguyên tắc 4 đúng.")
+            )
         if asks_if_banned:
             return (
                 f"Có — {mat_label} thuộc Danh mục thuốc BVTV cấm sử dụng tại Việt Nam "
                 f"(Phụ lục II, Thông tư {_DEFAULT_CIRCULAR})."
+                + perm_suffix
             )
         return (
             f"Không — {mat_label} không được phép sử dụng tại Việt Nam "
-            f"(cấm tuyệt đối theo Phụ lục II, Thông tư {_DEFAULT_CIRCULAR}). "
-            "Thay vào đó, bà con nên áp dụng biện pháp phòng trừ tổng hợp (IPM) "
-            "và chỉ sử dụng các hoạt chất thuộc Danh mục thuốc BVTV được phép lưu hành tại Việt Nam theo nguyên tắc 4 đúng."
+            f"(cấm tuyệt đối theo Phụ lục II, Thông tư {_DEFAULT_CIRCULAR})."
+            + perm_suffix
+            + (
+                ""
+                if perm_suffix
+                else " Thay vào đó, bà con nên áp dụng biện pháp phòng trừ tổng hợp (IPM) "
+                "và chỉ sử dụng các hoạt chất thuộc Danh mục thuốc BVTV được phép lưu hành tại Việt Nam theo nguyên tắc 4 đúng."
+            )
         )
     if top_tier == "transitional_phase_out":
         dl_txt = ", ".join(f"{k} đến {v}" for k, v in deadlines.items())
         dl_clause = f" (hạn buôn bán, sử dụng: {dl_txt})" if dl_txt else ""
+        if asks_if_safe and not asks_if_banned:
+            return (
+                f"Không an toàn / Hạn chế — {mat_label} đang trong lộ trình loại bỏ "
+                f"theo Điều 2 Thông tư {_DEFAULT_CIRCULAR}{dl_clause}."
+                + perm_suffix
+            )
         if asks_if_banned:
             return (
                 f"Đang trong lộ trình loại bỏ — {mat_label} chịu quy định chuyển tiếp "
                 f"theo Điều 2 Thông tư {_DEFAULT_CIRCULAR}{dl_clause}."
+                + perm_suffix
             )
         return (
             f"Hạn chế — {mat_label} đang trong lộ trình loại bỏ "
             f"theo Điều 2 Thông tư {_DEFAULT_CIRCULAR}{dl_clause}."
+            + perm_suffix
+        )
+    if asks_if_safe and not asks_if_banned:
+        return (
+            f"Không an toàn và không được phép sử dụng — {mat_label} đã bị cấm "
+            "hoặc rút khỏi danh mục thuốc BVTV được phép lưu hành tại Việt Nam."
+            + perm_suffix
+            + ("" if perm_suffix else " Thay vào đó, bà con nên áp dụng biện pháp phòng trừ tổng hợp (IPM) và chỉ sử dụng các hoạt chất thuộc Danh mục thuốc BVTV được phép lưu hành tại Việt Nam theo nguyên tắc 4 đúng.")
         )
     if asks_if_banned:
         return (
             f"Có — {mat_label} đã bị cấm hoặc rút khỏi Danh mục thuốc BVTV "
             "được phép sử dụng tại Việt Nam."
+            + perm_suffix
         )
     return (
         f"Không — {mat_label} không được phép sử dụng tại Việt Nam vì đã bị cấm "
-        "hoặc rút khỏi danh mục thuốc BVTV được phép lưu hành. "
-        "Thay vào đó, bà con nên áp dụng biện pháp phòng trừ tổng hợp (IPM) "
-        "và chỉ sử dụng các hoạt chất thuộc Danh mục thuốc BVTV được phép lưu hành tại Việt Nam theo nguyên tắc 4 đúng."
+        "hoặc rút khỏi danh mục thuốc BVTV được phép lưu hành."
+        + perm_suffix
+        + (
+            ""
+            if perm_suffix
+            else " Thay vào đó, bà con nên áp dụng biện pháp phòng trừ tổng hợp (IPM) "
+            "và chỉ sử dụng các hoạt chất thuộc Danh mục thuốc BVTV được phép lưu hành tại Việt Nam theo nguyên tắc 4 đúng."
+        )
     )
 
 
@@ -778,17 +1016,35 @@ def format_banned_bvtv_warning(fact: dict[str, Any]) -> str:
             deadlines = dict(reg.get("phase_out_deadlines") or {})
         else:
             return ""
-    if not legal_tier and names:
-        _tier_rank = {"prohibited_annex2": 3, "transitional_phase_out": 2, "withdrawn_not_permitted": 1}
+    _tier_rank = {"prohibited_annex2": 3, "transitional_phase_out": 2, "withdrawn_not_permitted": 1}
+    if names:
+        by_tier: dict[str, list[str]] = {}
         for nm in names:
             meta = _BANNED_META_BY_LABEL.get(nm) or get_banned_bvtv_metadata(nm) or {}
             lt = str(meta.get("legal_tier") or "withdrawn_not_permitted")
-            if _tier_rank.get(lt, 0) > _tier_rank.get(legal_tier, 0):
-                legal_tier = lt
+            disp_nm = _display_banned_label(nm)
+            by_tier.setdefault(lt, []).append(disp_nm)
             dl = str(meta.get("phase_out_deadline") or "").strip()
-            if dl and nm not in deadlines:
-                deadlines[nm] = dl
-    mat_label = ", ".join(names) if names else "hoạt chất/thuốc BVTV nêu trên"
+            if dl and disp_nm not in deadlines:
+                deadlines[disp_nm] = dl
+        if len(by_tier) > 1:
+            clauses: list[str] = []
+            for lt in sorted(by_tier, key=lambda k: -_tier_rank.get(k, 0)):
+                lbl_grp = ", ".join(by_tier[lt])
+                if lt == "prohibited_annex2":
+                    clauses.append(f"{lbl_grp} thuộc Danh mục thuốc BVTV cấm sử dụng tại Việt Nam (Phụ lục II, Thông tư {_DEFAULT_CIRCULAR})")
+                elif lt == "transitional_phase_out":
+                    dl_txt = ", ".join(f"{k} đến {deadlines[k]}" for k in by_tier[lt] if k in deadlines)
+                    suffix = f" (hạn buôn bán/sử dụng: {dl_txt})" if dl_txt else ""
+                    clauses.append(f"{lbl_grp} đang trong lộ trình loại bỏ theo Điều 2 Thông tư {_DEFAULT_CIRCULAR}{suffix}")
+                else:
+                    clauses.append(f"{lbl_grp} là thuốc BVTV đã bị cấm hoặc rút khỏi danh mục được phép sử dụng tại Việt Nam (Thông tư {_DEFAULT_CIRCULAR})")
+            return f"[Cảnh báo pháp lý: {'; '.join(clauses)} — chỉ mang tính tham khảo tư liệu]"
+        if not legal_tier:
+            legal_tier = next(iter(by_tier))
+        mat_label = ", ".join(by_tier[next(iter(by_tier))])
+    else:
+        mat_label = "hoạt chất/thuốc BVTV nêu trên"
     if legal_tier == "prohibited_annex2":
         return (
             f"[Cảnh báo pháp lý: {mat_label} thuộc Danh mục thuốc BVTV cấm sử dụng tại Việt Nam "
