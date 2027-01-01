@@ -613,7 +613,7 @@ def test_v67_partial_variety_cultivation_supplements_missing_parent_phases() -> 
 def test_v67_ensure_period_and_banned_warning_no_double_period() -> None:
     from wikicrop_kg.web.answer_formatter import _ensure_period, format_web_answer
 
-    warn = "[Cảnh báo pháp lý: Benomyl (Viben) là thuốc BVTV đã bị cấm hoặc rút khỏi danh mục được phép sử dụng tại Việt Nam — chỉ mang tính tham khảo tư liệu]"
+    warn = "[Cảnh báo pháp lý: Benomyl (Viben) là thuốc BVTV đã bị cấm hoặc rút khỏi danh mục được phép sử dụng tại Việt Nam (Thông tư 75/2025/TT-BNNMT) — chỉ mang tính tham khảo tư liệu]"
     assert _ensure_period(warn) == warn
     res = format_web_answer(
         "thuốc Viben C chứa hoạt chất gì",

@@ -6,6 +6,7 @@ import hashlib
 import math
 import re
 import sys
+import threading
 import unicodedata
 from collections.abc import Callable
 from typing import Any
@@ -106,10 +107,15 @@ class LocalTransformersEmbedder:
         if hasattr(self.model, "eval"):
             self.model.eval()
         self.dim = int(getattr(getattr(self.model, "config", None), "hidden_size", 384))
+        self._encode_lock = threading.RLock()
 
     def _encode(self, texts: list[str], *, batch_size: int = 64) -> list[list[float]]:
         if not texts:
             return []
+        with self._encode_lock:
+            return self._encode_locked(texts, batch_size=batch_size)
+
+    def _encode_locked(self, texts: list[str], *, batch_size: int) -> list[list[float]]:
         torch = self._torch
         out_vecs: list[list[float]] = []
         for i in range(0, len(texts), batch_size):
@@ -153,19 +159,21 @@ class LocalTransformersEmbedder:
 
 
 _EMBEDDER_CACHE: dict[tuple[str, str], LocalTransformersEmbedder] = {}
+_EMBEDDER_CACHE_LOCK = threading.RLock()
 
 
 def _get_or_load_embedder(model_name: str, *, local_files_only: bool, device: str | None = None) -> LocalTransformersEmbedder:
     key = (model_name, device or "auto")
-    cached = _EMBEDDER_CACHE.get(key)
-    if cached is not None:
-        return cached
-    if device is not None:
-        emb = LocalTransformersEmbedder(model_name, local_files_only=local_files_only, device=device)
-    else:
-        emb = LocalTransformersEmbedder(model_name, local_files_only=local_files_only)
-    _EMBEDDER_CACHE[key] = emb
-    return emb
+    with _EMBEDDER_CACHE_LOCK:
+        cached = _EMBEDDER_CACHE.get(key)
+        if cached is not None and isinstance(LocalTransformersEmbedder, type) and isinstance(cached, LocalTransformersEmbedder):
+            return cached
+        if device is not None:
+            emb = LocalTransformersEmbedder(model_name, local_files_only=local_files_only, device=device)
+        else:
+            emb = LocalTransformersEmbedder(model_name, local_files_only=local_files_only)
+        _EMBEDDER_CACHE[key] = emb
+        return emb
 
 
 def build_passage_embedder(

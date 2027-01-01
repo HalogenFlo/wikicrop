@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import unicodedata
 from functools import lru_cache
@@ -20,7 +21,8 @@ def load_vi_normalization_lexicon() -> dict[str, Any]:
     try:
         payload = json.loads(_VI_LEXICON_PATH.read_text(encoding="utf-8"))
         return payload if isinstance(payload, dict) else {}
-    except (OSError, json.JSONDecodeError, ValueError):
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        logging.getLogger(__name__).warning("Could not load Vietnamese normalization lexicon: %s", exc)
         return {}
 
 
@@ -210,8 +212,8 @@ def _load_known_accented_surface_tiers() -> tuple[frozenset[str], frozenset[str]
                     s = re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(raw_s or "")).lower()).strip()
                     if s and " " in s and any(ord(c) > 127 for c in s):
                         kg_lex.add(s)
-        except (OSError, json.JSONDecodeError, ValueError):
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            logging.getLogger(__name__).warning("Could not load KG entity surfaces: %s", exc)
 
     all_phrases = set(kg_lex)
     tu_path = next(
@@ -244,8 +246,8 @@ def _load_known_accented_surface_tiers() -> tuple[frozenset[str], frozenset[str]
                             t2 = toks[i + 2]
                             if any(ord(c) > 127 for c in t0) or any(ord(c) > 127 for c in t1) or any(ord(c) > 127 for c in t2):
                                 all_phrases.add(f"{t0} {t1} {t2}")
-        except (OSError, json.JSONDecodeError, ValueError):
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            logging.getLogger(__name__).warning("Could not load corpus text surfaces: %s", exc)
 
     return frozenset(kg_lex), frozenset(all_phrases)
 
@@ -520,15 +522,23 @@ def normalize_vietnamese_input(
     _acc_typo_stops = frozenset(str(x) for x in (_NORM_GUARDS.get("accented_typo_stops") or ()))
     kg_lex_phrases, known_accented_phrases = _load_known_accented_surface_tiers()
     if eff_entity_map:
-        extra_kg = set(kg_lex_phrases)
-        extra_known = set(known_accented_phrases)
-        for v_c in eff_entity_map.values():
-            vc_low = re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(v_c or "")).lower()).strip()
-            if " " in vc_low and any(ord(c) > 127 for c in vc_low):
-                extra_kg.add(vc_low)
-                extra_known.add(vc_low)
-        kg_lex_phrases = frozenset(extra_kg)
-        known_accented_phrases = frozenset(extra_known)
+        extra_phrases = frozenset(
+            vc_low
+            for v_c in eff_entity_map.values()
+            if " " in (vc_low := re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(v_c or "")).lower()).strip())
+            and any(ord(c) > 127 for c in vc_low)
+        )
+
+        class _PhraseLookup:
+            def __init__(self, base: Any, extra: frozenset[str]) -> None:
+                self.base = base
+                self.extra = extra
+
+            def __contains__(self, value: object) -> bool:
+                return value in self.extra or self.base.__contains__(value)
+
+        kg_lex_phrases = _PhraseLookup(kg_lex_phrases, extra_phrases)
+        known_accented_phrases = _PhraseLookup(known_accented_phrases, extra_phrases)
     i = 0
     out_words: list[str] = []
     restored_disease_phrases: set[str] = set()
@@ -800,6 +810,12 @@ def normalize_vietnamese_input(
                 lead_p = m_lead.group(1) if m_lead else ""
                 trail_p = m_trail.group(1) if m_trail else ""
                 out_words.append(f"{lead_p}{single_crop_map[f_cur]}{trail_p}")
+            elif f_cur == "ko" and w_cur.lower().strip(".,;?!()\"'") == "ko":
+                m_lead = re.match(r"^([^\wÀ-ỹĐđ]*)", w_cur)
+                m_trail = re.search(r"([^\wÀ-ỹĐđ]*)$", w_cur)
+                lead_p = m_lead.group(1) if m_lead else ""
+                trail_p = m_trail.group(1) if m_trail else ""
+                out_words.append(f"{lead_p}không{trail_p}")
             else:
                 out_words.append(w_cur)
             i += 1

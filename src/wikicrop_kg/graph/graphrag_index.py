@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import unicodedata
 from functools import lru_cache
@@ -12,10 +13,13 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from wikicrop_kg.core.json_utils import norm_vi_key
+from wikicrop_kg.graph.entity_linker_v712 import post_filter_linked_entities
 from wikicrop_kg.graph.semantic_router import score_named_prototype_groups
 
 if TYPE_CHECKING:
     from wikicrop_kg.graph.neo4j_loader import GraphBundle
+
+logger = logging.getLogger(__name__)
 
 _MEGA_PLANTAE_KEYS = frozenset({"taxon:plantae", "phanloaisinhhoc:plantae"})
 
@@ -166,7 +170,8 @@ def _load_ontology_json(name: str) -> dict[str, Any]:
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError, ValueError):
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        logger.warning("Could not load ontology JSON %s: %s", p, exc)
         return {}
 
 
@@ -887,6 +892,7 @@ def export_graphrag_index(
             "condition_names": list(obs.get("condition_names", [])),
             "location_names": list(obs.get("location_names", [])),
             "ocr_temp_suspect": bool(obs.get("ocr_temp_suspect", False)),
+            "unit_anomaly": bool(obs.get("unit_anomaly", False)),
             "source_quarantined": bool(obs.get("source_quarantined", False)),
             "concept_keys": sorted(set(fact_concept_keys.get(fid, []))),
             "baseline_subject_name": (
@@ -909,6 +915,7 @@ def export_graphrag_index(
             "dosage_text": pg.get("dosage_text", ""),
             "timing_text": pg.get("timing_text", ""),
             "generic_untargeted": bool(pg.get("generic_untargeted", False)),
+            "unit_anomaly": bool(pg.get("unit_anomaly", False)),
             "regulatory_status": pg.get("regulatory_status", "standard"),
             "banned_materials": list(pg.get("banned_materials", [])),
             "source_quarantined": bool(pg.get("source_quarantined", False)),
@@ -933,6 +940,7 @@ def export_graphrag_index(
             "condition_names": list(step.get("condition_names", [])),
             "location_names": list(step.get("location_names", [])),
             "ocr_temp_suspect": bool(step.get("ocr_temp_suspect", False)),
+            "unit_anomaly": bool(step.get("unit_anomaly", False)),
             "regulatory_status": step.get("regulatory_status", "standard"),
             "banned_materials": list(step.get("banned_materials", [])),
             "source_quarantined": bool(step.get("source_quarantined", False)),
@@ -1083,7 +1091,7 @@ def is_span_inside_pest_phrase(text_norm: str, start: int, end: int) -> bool:
     if not (1 <= len(gap_words) <= 5):
         return False
     return not bool(_PEST_PHRASE_BOUNDARY_RE.search(gap))
-_CASE_SENSITIVE_ABBREV_RE = re.compile(r"^(?:[A-Z]{1,4}|[A-Z][a-z])$")
+_CASE_SENSITIVE_ABBREV_RE = re.compile(r"^(?:[A-Z]{1,4}|[A-Z][a-z]|[A-Z][a-z]?[A-Z][a-z]?)$")
 _GENERIC_1WORD_LABELS = frozenset({"DieuKienMoiTruong", "BoPhanCay", "GiaiDoanSinhTruong", "CongDungSanPham"})
 _PHASE_KEYWORDS: dict[str, set[str]] = {
     str(k): {str(w) for w in (v or [])}
@@ -1151,6 +1159,52 @@ def fold_code_tokens_d_stroke(text: str) -> str:
         text,
         flags=re.UNICODE,
     )
+
+
+_CULTIVAR_CODE_EXTRACT_RE = re.compile(
+    r"(?<![\w.])([A-Za-z\u0110\u0111]{1,8})(?:-\s*|\s+-\s*|\s+)?(\d{1,5}[A-Za-z0-9]*)(?![\w.])"
+)
+_CULTIVAR_EXCL_PREFIXES = frozenset({
+    "npk", "ph", "ec", "qcvn", "tcvn", "iso", "wp", "wg", "sc", "sl",
+    "kg", "mg", "ml", "cm", "mm", "ha", "ppm",
+})
+_CULTIVAR_CHEMICAL_ELEMENTS = frozenset({
+    "H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne",
+    "Na", "Mg", "Al", "Si", "P", "S", "Cl", "Ar",
+    "K", "Ca", "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn",
+    "Ga", "Ge", "As", "Se", "Br", "Kr", "Mo", "Ag", "Cd", "Sn", "I", "Ba", "Hg", "Pb",
+})
+_CULTIVAR_IUPAC_TOKEN_RE = re.compile(r"([A-Z][a-z]?)(\d*)")
+_CULTIVAR_SIMPLE_IUPAC = frozenset({
+    "CO2", "SO2", "SO3", "NO2", "NO3", "SO4", "PO4", "NH3", "NH4", "CH4", "H2O", "HNO3",
+})
+
+
+def _is_iupac_chemical_code(token: str) -> bool:
+    """Return True for chemical/IUPAC formulas (e.g. CuSO4, KH2PO4, K2O, CO2) while preserving cultivar codes like VN20."""
+    raw = str(token or "").strip()
+    if len(raw) < 2 or not any(ch.isdigit() for ch in raw):
+        return False
+    if raw in _CULTIVAR_SIMPLE_IUPAC:
+        return True
+    pos = 0
+    matched_elems = 0
+    has_two_letter_elem = False
+    has_internal_digit = False
+    while pos < len(raw):
+        m = _CULTIVAR_IUPAC_TOKEN_RE.match(raw, pos)
+        if not m or not m.group(1):
+            return False
+        sym, num = m.group(1), m.group(2)
+        if sym not in _CULTIVAR_CHEMICAL_ELEMENTS:
+            return False
+        if len(sym) == 2:
+            has_two_letter_elem = True
+        matched_elems += 1
+        pos = m.end()
+        if num and pos < len(raw):
+            has_internal_digit = True
+    return matched_elems >= 2 and (has_two_letter_elem or has_internal_digit)
 
 
 def _plain_vi_tokens(text: str) -> set[str]:
@@ -1248,6 +1302,7 @@ def score_and_filter_facts(
     safe_facts = [
         f for f in facts
         if not f.get("ocr_temp_suspect")
+        and not f.get("unit_anomaly")
         and not f.get("source_quarantined")
         and not (f.get("fact_type") == "HuongDanDacTri" and f.get("generic_untargeted"))
     ]
@@ -1780,6 +1835,8 @@ class LocalGraphRAGIndex:
         raw_text_units = _read_jsonl(index_dir / "text_units.jsonl")
         self.entities = _read_jsonl(index_dir / "entities.jsonl")
         self.facts = _read_jsonl(index_dir / "facts.jsonl")
+        for fact in self.facts:
+            fact["unit_anomaly"] = bool(fact.get("unit_anomaly", False))
         self.relationships = _read_jsonl(index_dir / "relationships.jsonl")
         self.communities = _read_jsonl(index_dir / "communities.jsonl")
 
@@ -1884,6 +1941,69 @@ class LocalGraphRAGIndex:
                     changed_al = True
             if changed_al:
                 e["cach_goi"] = existing_aliases
+
+        # Hydrate unique alphanumeric cultivar codes (compact + letter-digit-spaced) for :GiongCay entities
+        _code_to_ekeys: dict[str, set[str]] = {}
+        _ent_code_pairs: dict[str, list[tuple[str, str, str]]] = {}
+        for e in self.entities:
+            if str(e.get("sub_label") or e.get("label") or "") != "GiongCay":
+                continue
+            ek = str(e.get("entity_key") or "")
+            if not ek:
+                continue
+            for surf_raw in [str(e.get("ten") or ""), *(str(a or "") for a in (e.get("cach_goi") or []))]:
+                if not surf_raw:
+                    continue
+                for m_code in _CULTIVAR_CODE_EXTRACT_RE.finditer(surf_raw):
+                    pref, tail = m_code.group(1), m_code.group(2)
+                    p_fold = pref.replace("Đ", "D").replace("đ", "d").lower()
+                    t_low = tail.lower()
+                    if not (len(p_fold) >= 2 or sum(ch.isdigit() for ch in t_low) >= 2):
+                        continue
+                    if p_fold in _CULTIVAR_EXCL_PREFIXES:
+                        continue
+                    compact_form = f"{pref}{tail}"
+                    if _is_iupac_chemical_code(compact_form):
+                        continue
+                    norm_code = f"{p_fold}{t_low}"
+                    _code_to_ekeys.setdefault(norm_code, set()).add(ek)
+                    _ent_code_pairs.setdefault(ek, []).append((norm_code, compact_form, f"{pref} {tail}"))
+
+        _unique_cultivar_codes = {code for code, ekeys in _code_to_ekeys.items() if len(ekeys) == 1}
+        for e in self.entities:
+            if str(e.get("sub_label") or e.get("label") or "") != "GiongCay":
+                continue
+            ek = str(e.get("entity_key") or "")
+            pairs = _ent_code_pairs.get(ek)
+            if not pairs:
+                continue
+            existing_cg = list(e.get("cach_goi") or [])
+            seen_cg = {norm_vi_key(str(e.get("ten") or ""))} | {
+                norm_vi_key(str(a or "")) for a in existing_cg
+            }
+            changed_cg = False
+            for norm_code, compact_form, spaced_form in pairs:
+                if norm_code not in _unique_cultivar_codes:
+                    continue
+                for cand_code in (compact_form, spaced_form):
+                    cn_code = norm_vi_key(cand_code)
+                    if cand_code and cn_code and cn_code not in seen_cg:
+                        seen_cg.add(cn_code)
+                        existing_cg.append(cand_code)
+                        changed_cg = True
+            if changed_cg:
+                e["cach_goi"] = existing_cg
+                if "aliases" in e:
+                    existing_al_field = list(e.get("aliases") or [])
+                    seen_al_field = {norm_vi_key(str(e.get("ten") or ""))} | {
+                        norm_vi_key(str(a or "")) for a in existing_al_field
+                    }
+                    for cand_cg in existing_cg:
+                        cn_cg = norm_vi_key(str(cand_cg or ""))
+                        if cand_cg and cn_cg and cn_cg not in seen_al_field:
+                            seen_al_field.add(cn_cg)
+                            existing_al_field.append(cand_cg)
+                    e["aliases"] = existing_al_field
 
         def _resolve_ent_name(ek: str) -> str:
             ent = self._entity_by_key.get(ek)
@@ -2123,7 +2243,7 @@ class LocalGraphRAGIndex:
                     seen_dnorm: set[str] = set()
                     for mk in plant_mkeys:
                         for f_m in self.facts_by_subject.get(mk, []):
-                            if f_m.get("ocr_temp_suspect") or f_m.get("source_quarantined"):
+                            if f_m.get("ocr_temp_suspect") or f_m.get("unit_anomaly") or f_m.get("source_quarantined"):
                                 continue
                             if f_m.get("fact_type") == "HuongDanDacTri" and not f_m.get("generic_untargeted"):
                                 tp_s = ", ".join((f_m.get("target_pests") or [])[:3])
@@ -2143,7 +2263,7 @@ class LocalGraphRAGIndex:
                         for f_m in self.facts_by_subject.get(mk, []):
                             if f_m.get("fact_type") != "QuanSatTinhTrang" or not f_m.get("raw_value"):
                                 continue
-                            if f_m.get("ocr_temp_suspect") or f_m.get("source_quarantined"):
+                            if f_m.get("ocr_temp_suspect") or f_m.get("unit_anomaly") or f_m.get("source_quarantined"):
                                 continue
                             rv = str(f_m.get("raw_value") or "").strip()
                             if not any(ch.isdigit() for ch in rv):
@@ -2236,7 +2356,16 @@ class LocalGraphRAGIndex:
         q_tokens = _content_tokens(query)
         q_tok_set = set(q_tokens)
         q_single_tok_set = set(_content_tokens(q_norm_single))
+        # Pure-alphabetic short chemical symbols appearing ONLY in chemical-case (e.g. "CaO") must not pull lowercase Vietnamese tokens ("cao" -> "Vùng đất cao").
+        _chem_only_lows: set[str] = set()
+        for _cm in _CASE_SENSITIVE_ABBREV_RE.finditer(query or ""):
+            _c_raw = _cm.group(0)
+            _c_low = _c_raw.lower()
+            if not re.search(rf"(?<![A-Za-zÀ-ỹĐđ]){re.escape(_c_low)}(?![A-Za-zÀ-ỹĐđ])", query or ""):
+                _chem_only_lows.add(_c_low)
         q_lookup_toks = q_tok_set | {t for t in re.findall(r"\w+", q_norm) if t not in _VI_STOPWORDS}
+        if _chem_only_lows:
+            q_lookup_toks = {t for t in q_lookup_toks if t not in _chem_only_lows} | _chem_only_lows
         backend_lower = resolve_manifest_embedding_config(self.manifest)[0].lower()
         is_transformers = backend_lower.startswith("transformers")
 
@@ -2259,6 +2388,24 @@ class LocalGraphRAGIndex:
             matched_surface = ""
             for nm_norm, nm_toks, nm_raw, nm_compact in self._entity_names_info[ent_idx]:
                 is_single_word = len(nm_norm.split()) == 1
+                if (
+                    _chem_only_lows
+                    and elabel not in {"HoatChatDuongChat", "SanPhamVatTu"}
+                    and bool(nm_toks & _chem_only_lows)
+                    and not (q_tok_set & (nm_toks - _chem_only_lows))
+                ):
+                    continue
+                if (
+                    _chem_only_lows
+                    and elabel not in {"HoatChatDuongChat", "SanPhamVatTu"}
+                    and not is_single_word
+                    and (nm_toks & _chem_only_lows)
+                    and any(
+                        re.search(rf"(?<![A-Za-zÀ-ỹĐđ]){re.escape(cl)}(?![A-Za-zÀ-ỹĐđ])", nm_raw)
+                        for cl in _chem_only_lows
+                    )
+                ):
+                    continue
                 if _CASE_SENSITIVE_ABBREV_RE.fullmatch(nm_raw) and not re.search(
                     rf"(?<![A-Za-z0-9_]){re.escape(nm_raw)}(?![A-Za-z0-9_])",
                     query or "",
@@ -2428,12 +2575,14 @@ class LocalGraphRAGIndex:
             {**ent, "match_score": sc, "exact_match": ex, "overlap_tokens": ov}
             for sc, ex, ov, ent, _surf in scored_entities[:top_k_entities]
         ]
+        top_entities = post_filter_linked_entities(top_entities, query)
 
         # 2) Graph expansion 1-hop + 2/3-hop có chọn lọc (vật tư, phân loại họ, thuốc->bón phân, cùng xuất xứ)
         anchor_keys = {e["entity_key"] for e in top_entities}
         expanded_anchor_keys = set(anchor_keys)
         seen_rel_idx: dict[tuple[str, str, str], int] = {}
         expanded_rels: list[dict[str, Any]] = []
+        extra_2hop: list[str] = []
 
         def _add_rel(r: dict[str, Any], *, hop_boost: float = 0.0) -> None:
             sig = (r["src_key"], r["rel_type"], r["dst_key"])
@@ -2447,6 +2596,55 @@ class LocalGraphRAGIndex:
         for ak in anchor_keys:
             for r in self.rels_by_key.get(ak, []):
                 _add_rel(r)
+
+        graft_intent = any(term in q_norm for term in ("gốc ghép", "goc ghep", "làm gốc"))
+        if graft_intent:
+            rootstock_keys: set[str] = set()
+            rootstock_types = {"KHANG", "CHONG_CHIU", "NHIEM", "THICH_HOP_VOI", "CHIU_DUOC"}
+            for edge in self.relationships:
+                if edge.get("rel_type") != "LAM_GOC_GHEP_CHO":
+                    continue
+                sk, dk = str(edge.get("src_key") or ""), str(edge.get("dst_key") or "")
+                if sk in anchor_keys or dk in anchor_keys:
+                    _add_rel(edge, hop_boost=4.2)
+                    rootstock_keys.add(sk)
+                    rootstock_keys.add(dk)
+            rootstock_keys.difference_update(anchor_keys)
+            for root_key in rootstock_keys:
+                if root_key not in self._entity_by_key:
+                    continue
+                expanded_anchor_keys.add(root_key)
+                if not any(e.get("entity_key") == root_key for e in top_entities) and len(top_entities) < top_k_entities + 4:
+                    root_entity = self._entity_by_key[root_key]
+                    top_entities.append({**root_entity, "match_score": 0.75, "exact_match": False, "overlap_tokens": 0})
+                for edge in self.rels_by_key.get(root_key, []):
+                    if edge.get("rel_type") in rootstock_types:
+                        _add_rel(edge, hop_boost=2.8)
+                        for endpoint in (str(edge.get("src_key") or ""), str(edge.get("dst_key") or "")):
+                            if endpoint and endpoint not in expanded_anchor_keys:
+                                extra_2hop.append(endpoint)
+
+        pedigree_intent = any(term in q_norm for term in ("nguồn gốc", "lai tạo", "giống gốc", "xuất phát", "chọn tạo"))
+        variety_anchors = [str(e.get("entity_key") or "") for e in top_entities if e.get("label") == "GiongCay" and str(e.get("entity_key") or "")]
+        if pedigree_intent and len(set(variety_anchors)) >= 2:
+            parents_by_child: dict[str, set[str]] = {}
+            for child_key in set(variety_anchors):
+                parents_by_child[child_key] = {
+                    str(edge.get("dst_key") or "") for edge in self.rels_by_key.get(child_key, [])
+                    if edge.get("rel_type") == "CO_NGUON_GOC_TU" and edge.get("src_key") == child_key and edge.get("dst_key")
+                }
+            shared_parents = set.intersection(*parents_by_child.values()) if parents_by_child and all(parents_by_child.values()) else set()
+            pedigree_types = {"CO_NGUON_GOC_TU", "CO_XUAT_XU_TU", "DUOC_CHON_TAO_BOI"}
+            for child_key in set(variety_anchors):
+                for edge in self.rels_by_key.get(child_key, []):
+                    if edge.get("rel_type") == "CO_NGUON_GOC_TU" and edge.get("dst_key") in shared_parents:
+                        _add_rel(edge, hop_boost=3.6)
+            for parent_key in shared_parents:
+                expanded_anchor_keys.add(parent_key)
+                for edge in self.rels_by_key.get(parent_key, []):
+                    if edge.get("rel_type") in pedigree_types:
+                        _add_rel(edge, hop_boost=3.2)
+                        extra_2hop.extend(k for k in (str(edge.get("src_key") or ""), str(edge.get("dst_key") or "")) if k)
 
         has_explicit_crop_anchor = any(
             e.get("exact_match") and e.get("label") in {"CayTrong", "GiongCay", "PhanNhomGiong"}
@@ -2521,7 +2719,6 @@ class LocalGraphRAGIndex:
                                 if not matched_any_anchor and added_vars < 25:
                                     added_vars += 1
 
-        extra_2hop: list[str] = []
         extra_drug_unit_ids: set[str] = set()
 
         # Bung các giống liên kết với TacGiaDonVi khi câu hỏi nêu đơn vị chọn tạo cụ thể
@@ -2573,11 +2770,27 @@ class LocalGraphRAGIndex:
                         hop2 = r2["dst_key"] if r2["src_key"] == mid else r2["src_key"]
                         if hop2 and sub_replace_intent and hop2 not in expanded_anchor_keys:
                             extra_2hop.append(hop2)
-            if specific_mat_keys and not has_explicit_crop_anchor:
+            _qn_mat = norm_vi_key(query)
+            _is_soil_amendment_q = (
+                any(c in _qn_mat for c in ("đất phèn", "nhiễm phèn", "khử phèn", "đất chua", "đất mặn", "cải tạo đất", "phèn"))
+                and not any(p in _qn_mat for p in ("sâu", "bệnh", "rầy", "rệp", "trừ ", "trị ", "diệt ", "đặc trị", "phòng trừ"))
+            )
+            if specific_mat_keys and not has_explicit_crop_anchor and not _is_soil_amendment_q:
                 drug_crop_keys: set[str] = set()
                 for mk in specific_mat_keys:
                     for f in self.facts_by_concept.get(mk, []):
                         if f.get("fact_type") == "HuongDanDacTri":
+                            if mk == "hoatchatduongchat:cao":
+                                _f_blob_m = " ".join([
+                                    str(f.get("quote") or ""),
+                                    str(f.get("summary") or ""),
+                                    str(f.get("raw_value") or ""),
+                                    " ".join(str(m) for m in (f.get("materials") or ())),
+                                ])
+                                if not re.search(r"(?<![A-Za-z])CaO(?![A-Za-z])", _f_blob_m) and not re.search(
+                                    r"\b(?:vôi|canxi\s+oxit|oxit\s+canxi)\b", _f_blob_m, re.IGNORECASE
+                                ):
+                                    continue
                             sk = str(f.get("subject_key") or "")
                             if sk:
                                 drug_crop_keys.add(sk)
@@ -2828,6 +3041,71 @@ class LocalGraphRAGIndex:
                 if u_row.get("unit_id") in extra_drug_unit_ids:
                     candidate_unit_idxs.add(ui)
 
+        # When no crop/variety anchor matched, enforce lexical grounding for matched material/chemical
+        # and environment/soil terms so high-cosine unrelated crop chunks cannot hijack the answer.
+        mat_pats: list[re.Pattern[str]] = []
+        env_terms: list[str] = []
+        if not matched_titles_norm:
+            _seen_mat_terms: set[str] = set()
+            for e in top_entities:
+                if e.get("label") not in {"SanPhamVatTu", "HoatChatDuongChat"}:
+                    continue
+                if not (e.get("exact_match") or float(e.get("match_score", 0.0) or 0.0) >= 0.75):
+                    continue
+                for nm_raw in (e.get("ten", ""),):
+                    t_raw = str(nm_raw or "").strip()
+                    if len(t_raw) < 2:
+                        continue
+                    is_chem_abbr = (
+                        len(t_raw) <= 6
+                        and " " not in t_raw
+                        and any(ch.isupper() for ch in t_raw)
+                        and any(ch.islower() or ch.isdigit() for ch in t_raw)
+                    ) or (len(t_raw) <= 4 and t_raw.isupper())
+                    pat_key = t_raw if is_chem_abbr else norm_vi_key(t_raw)
+                    if not pat_key or pat_key in _seen_mat_terms:
+                        continue
+                    _seen_mat_terms.add(pat_key)
+                    if is_chem_abbr:
+                        mat_pats.append(re.compile(rf"(?<![A-Za-zÀ-ỹ]){re.escape(t_raw)}(?![A-Za-zÀ-ỹ])"))
+                    else:
+                        mat_pats.append(re.compile(rf"(?<![A-Za-zÀ-ỹ]){re.escape(t_raw)}(?![A-Za-zÀ-ỹ])", re.IGNORECASE))
+            q_norm_env = norm_vi_key(query)
+            _seen_env_terms: set[str] = set()
+            for e in top_entities:
+                if e.get("label") == "DieuKienMoiTruong" and (
+                    e.get("exact_match") or float(e.get("match_score", 0.0) or 0.0) >= 0.75
+                ):
+                    et_n = norm_vi_key(str(e.get("ten") or ""))
+                    if len(et_n) >= 3 and et_n not in _seen_env_terms:
+                        _seen_env_terms.add(et_n)
+                        env_terms.append(et_n)
+            for _env_cue in ("đất phèn", "nhiễm phèn", "khử phèn", "đất mặn", "đất chua", "rửa mặn", "phèn", "mặn"):
+                if _env_cue in q_norm_env and _env_cue not in _seen_env_terms:
+                    _seen_env_terms.add(_env_cue)
+                    env_terms.append(_env_cue)
+            if mat_pats:
+                _both_hits: list[int] = []
+                _mat_only_hits: list[int] = []
+                for ui, u_row in enumerate(self.text_units):
+                    if (
+                        str(u_row.get("page_type") or "").strip().lower() in {"main_page", "list", "variety_list"}
+                        or self._unit_title_norms[ui] in {"main page", "trang chinh"}
+                        or bool(u_row.get("source_quarantined"))
+                        or bool(u_row.get("is_reference_section"))
+                        or bool(u_row.get("exclude_from_retrieval"))
+                    ):
+                        continue
+                    u_txt_raw = str(u_row.get("clean_text") or "")
+                    if not any(mp.search(u_txt_raw) for mp in mat_pats):
+                        continue
+                    if env_terms and any(et in norm_vi_key(u_txt_raw) for et in env_terms):
+                        _both_hits.append(ui)
+                    else:
+                        _mat_only_hits.append(ui)
+                for ui in (_both_hits + _mat_only_hits)[:120]:
+                    candidate_unit_idxs.add(ui)
+
         matched_variety_cues = [
             nm_n
             for e in top_entities
@@ -2864,9 +3142,30 @@ class LocalGraphRAGIndex:
             lex = len(q_tok_set & u_toks) / max(1, len(q_tok_set)) if q_tok_set else 0.0
             is_title_match = self._unit_title_norms[idx] in matched_titles_norm
             is_focus_title = self._unit_title_norms[idx] in focus_titles_norm or u.get("unit_id") in extra_drug_unit_ids
-            if is_transformers and not is_focus_title and cos_sc < 0.80 and not (cos_sc >= 0.78 and lex > 0):
+            has_mat_hit = False
+            has_env_hit = False
+            if mat_pats:
+                u_raw_check = str(u.get("clean_text") or "")
+                has_mat_hit = any(mp.search(u_raw_check) for mp in mat_pats)
+                if not has_mat_hit and u.get("unit_id") not in extra_drug_unit_ids:
+                    continue
+                if env_terms and has_mat_hit:
+                    u_norm_env = norm_vi_key(u_raw_check)
+                    has_env_hit = any(et in u_norm_env for et in env_terms)
+            lex_mat_exempt = has_mat_hit and (has_env_hit or not env_terms)
+            if is_transformers and not is_focus_title and not lex_mat_exempt and cos_sc < 0.80 and not (cos_sc >= 0.78 and lex > 0):
                 continue
-            title_boost = 0.45 if is_title_match else (0.35 if is_focus_title else 0.0)
+            title_boost = (
+                0.0
+                if (mat_pats and env_terms and not matched_titles_norm)
+                else (0.45 if is_title_match else (0.35 if is_focus_title else 0.0))
+            )
+            mat_env_boost = 0.0
+            if has_mat_hit:
+                if env_terms:
+                    mat_env_boost = 0.55 if has_env_hit else 0.18
+                else:
+                    mat_env_boost = 0.25
             heading_boost = 0.0
             if intent_kws:
                 u_plain_head = _plain_vi_tokens(u.get("heading_path", ""))
@@ -2880,13 +3179,21 @@ class LocalGraphRAGIndex:
                 u_norm_txt = norm_vi_key(u.get("clean_text", ""))
                 if any(re.search(rf"(?<!\w){re.escape(sc_code)}(?!\w)", u_norm_txt) for sc_code in matched_short_codes):
                     cue_boost = 0.18
-            total_sc = round(cos_sc + 0.35 * lex + title_boost + heading_boost + cue_boost, 4)
+            total_sc = round(cos_sc + 0.35 * lex + title_boost + heading_boost + cue_boost + mat_env_boost, 4)
             if total_sc <= 0.05:
                 continue
             reranked_units.append((total_sc, round(cos_sc, 4), round(lex, 4), u))
         reranked_units.sort(key=lambda x: -x[0])
 
-        diversify_titles = focus_titles_norm if (scope_to_focus and len(focus_titles_norm) >= 2) else (matched_titles_norm if len(matched_titles_norm) >= 2 else set())
+        diversify_titles = (
+            set()
+            if (mat_pats and env_terms and not matched_titles_norm)
+            else (
+                focus_titles_norm
+                if (scope_to_focus and len(focus_titles_norm) >= 2)
+                else (matched_titles_norm if len(matched_titles_norm) >= 2 else set())
+            )
+        )
         if diversify_titles:
             chosen_units: list[dict[str, Any]] = []
             title_pick_counts: dict[str, int] = {}
@@ -2931,6 +3238,18 @@ class LocalGraphRAGIndex:
                     expanded_facts.append(f)
             for f in self.facts_by_concept.get(ak, []):
                 if f["fact_id"] not in seen_fids:
+                    # Guard case-sensitive chemical concept keys (e.g. hoatchatduongchat:cao) against lowercase Vietnamese prose ("chiều cao", "nâng cao").
+                    if ak == "hoatchatduongchat:cao":
+                        _f_blob_c = " ".join([
+                            str(f.get("quote") or ""),
+                            str(f.get("summary") or ""),
+                            str(f.get("raw_value") or ""),
+                            " ".join(str(m) for m in (f.get("materials") or ())),
+                        ])
+                        if not re.search(r"(?<![A-Za-z])CaO(?![A-Za-z])", _f_blob_c) and not re.search(
+                            r"\b(?:vôi|canxi\s+oxit|oxit\s+canxi)\b", _f_blob_c, re.IGNORECASE
+                        ):
+                            continue
                     seen_fids.add(f["fact_id"])
                     expanded_facts.append(f)
         for u in top_units:
@@ -2938,6 +3257,34 @@ class LocalGraphRAGIndex:
                 if f["fact_id"] not in seen_fids:
                     seen_fids.add(f["fact_id"])
                     expanded_facts.append(f)
+
+        if mat_pats and env_terms and not has_explicit_crop_anchor:
+            _qn_soil_f = norm_vi_key(query)
+            _soil_only_f = (
+                any(c in _qn_soil_f for c in ("đất phèn", "nhiễm phèn", "khử phèn", "đất chua", "đất mặn", "cải tạo đất", "phèn"))
+                and not any(p in _qn_soil_f for p in ("sâu", "bệnh", "rầy", "rệp", "trừ ", "trị ", "diệt ", "đặc trị", "phòng trừ"))
+            )
+            if _soil_only_f:
+                expanded_facts = [
+                    f for f in expanded_facts
+                    if any(
+                        mp.search(" ".join([
+                            str(f.get("quote") or ""),
+                            str(f.get("summary") or ""),
+                            str(f.get("raw_value") or ""),
+                            " ".join(str(m) for m in (f.get("materials") or ())),
+                        ]))
+                        for mp in mat_pats
+                    )
+                    and any(
+                        et in norm_vi_key(" ".join([
+                            str(f.get("quote") or ""),
+                            str(f.get("summary") or ""),
+                            str(f.get("raw_value") or ""),
+                        ]))
+                        for et in (*env_terms, "chua")
+                    )
+                ]
 
         ranked_facts = score_and_filter_facts(
             query,

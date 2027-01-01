@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import threading
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -70,6 +71,7 @@ class PersonalizedPageRankIndex:
         self._hub_cap_percentile = hub_cap_percentile
         self._excluded_keys = frozenset(excluded)
         self._masked_cache: OrderedDict[tuple[tuple[str, float], ...], tuple[sparse.csr_matrix | None, np.ndarray, bool]] = OrderedDict()
+        self._masked_cache_lock = threading.RLock()
         self._deg = np.zeros(self.n_nodes, dtype=np.float64)
         for si, di in edge_weights:
             if si != di:
@@ -145,28 +147,29 @@ class PersonalizedPageRankIndex:
         has_dangling = self._has_dangling
         if intent_mask and self.n_nodes > 0:
             cache_key = tuple(sorted((str(k), float(v)) for k, v in intent_mask.items()))
-            cached = self._masked_cache.get(cache_key)
-            if cached is not None:
-                self._masked_cache.move_to_end(cache_key)
-                mat_t, dangling_mask, has_dangling = cached
-            else:
-                masked_weights: dict[tuple[int, int], float] = {}
-                for rt_key, bucket in self._edge_weights_by_rel.items():
-                    mult = float(intent_mask.get(rt_key, intent_mask.get("*", 1.0)))
-                    if mult <= 0.0:
-                        continue
-                    for pair, w in bucket.items():
-                        masked_weights[pair] = masked_weights.get(pair, 0.0) + w * mult
-                if masked_weights:
-                    mat_t, dangling_mask = self._build_transition(masked_weights)
-                    has_dangling = bool(np.any(dangling_mask))
+            with self._masked_cache_lock:
+                cached = self._masked_cache.get(cache_key)
+                if cached is not None:
+                    self._masked_cache.move_to_end(cache_key)
+                    mat_t, dangling_mask, has_dangling = cached
                 else:
-                    mat_t = None
-                    dangling_mask = np.zeros(0, dtype=bool)
-                    has_dangling = False
-                self._masked_cache[cache_key] = (mat_t, dangling_mask, has_dangling)
-                while len(self._masked_cache) > 16:
-                    self._masked_cache.popitem(last=False)
+                    masked_weights: dict[tuple[int, int], float] = {}
+                    for rt_key, bucket in self._edge_weights_by_rel.items():
+                        mult = float(intent_mask.get(rt_key, intent_mask.get("*", 1.0)))
+                        if mult <= 0.0:
+                            continue
+                        for pair, w in bucket.items():
+                            masked_weights[pair] = masked_weights.get(pair, 0.0) + w * mult
+                    if masked_weights:
+                        mat_t, dangling_mask = self._build_transition(masked_weights)
+                        has_dangling = bool(np.any(dangling_mask))
+                    else:
+                        mat_t = None
+                        dangling_mask = np.zeros(0, dtype=bool)
+                        has_dangling = False
+                    self._masked_cache[cache_key] = (mat_t, dangling_mask, has_dangling)
+                    while len(self._masked_cache) > 16:
+                        self._masked_cache.popitem(last=False)
 
         if mat_t is None or self.n_nodes == 0:
             return {k: v / total_seed for k, v in valid_seeds.items()}

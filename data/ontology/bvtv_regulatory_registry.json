@@ -1,4 +1,7 @@
 {
+  "permitted_lookalikes": [
+    {"variant_label": "Chlorpyrifos-methyl", "distinct_banned_active_label": "Chlorpyrifos-ethyl", "distinct_banned_active": "Chlorpyrifos", "circular_id": "75/2025/TT-BNNMT", "effective_date": "2026-02-10"}
+  ],
   "schema_version": "wikicrop-bvtv-registry-v2",
   "default_circular": "75/2025/TT-BNNMT",
   "default_effective_date": "2026-02-10",
@@ -435,9 +438,8 @@
       ],
       "legal_tier": "withdrawn_not_permitted",
       "annex_ref": "Không có trong Phụ lục I (đã loại bỏ/rút đăng ký)",
+      "distinct_banned_active_label": "Chlorpyrifos-ethyl",
       "excluded_variants": [
-        "chlorpyrifos-methyl",
-        "chlorpyrifos methyl",
         "chlorpyrifos-metyl",
         "chlorpyrifos metyl"
       ]
@@ -1340,7 +1342,9 @@
       "tillsuper",
       "tilt",
       "topsin",
+      "topsin m",
       "topxin",
+      "topxin m",
       "triadimefon",
       "tricyclazole",
       "validacin",
@@ -1438,7 +1442,9 @@
       "trichlorfon",
       "virtaco",
       "virtako",
-      "wellof"
+      "wellof",
+      "mipcin",
+      "isoprocarb"
     ],
     "herbicide": [
       "2 4-d",

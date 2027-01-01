@@ -60,7 +60,7 @@
     pest: { fill: "#fef2f2", stroke: "#dc2626", text: "#7f1d1d", dot: "#dc2626", legend: "Bệnh hại" },
     taxon: { fill: "#f4f8ee", stroke: "#65a30d", text: "#365314", dot: "#65a30d", legend: "Nhóm phân loại" },
     material: { fill: "#f5f3ff", stroke: "#8b5cf6", text: "#4c1d95", dot: "#7c3aed", legend: "Vật tư / Hoạt chất" },
-    plant: { fill: "#ffffff", stroke: "#0f6b58", text: "#134e4a", dot: "#0f6b58", legend: "Cây / Giống" },
+    plant: { fill: "#ffffff", stroke: "#0f6b58", text: "#134e4a", dot: "#14b8a6", legend: "Cây / Giống" },
   };
 
   function nodeCategoryFor(labels, key, isCenter) {
@@ -82,6 +82,20 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
+  }
+
+  async function safeJson(resp) {
+    try {
+      if (resp && typeof resp.text === "function") {
+        const body = await resp.text();
+        if (!body) return {};
+        const parsed = JSON.parse(body);
+        return parsed && typeof parsed === "object" ? parsed : {};
+      }
+      return await resp.json();
+    } catch (_err) {
+      return { detail: `HTTP ${resp && resp.status ? resp.status : "error"}` };
+    }
   }
 
   function safeExternalHttpUrl(raw) {
@@ -247,14 +261,24 @@
     return { unitToIdx, orderedUids };
   }
 
-  function renderParagraphWithCites(text, idx, excerpts, citations) {
+  function renderParagraphWithCites(text, idx, excerpts, citations, paragraphCitations = []) {
     const safe = escapeHtml(text);
     const trimmed = String(text || "").trim();
     if (/^(?:Lưu ý|\[Cảnh báo pháp lý)/i.test(trimmed)) return safe;
     const { unitToIdx, orderedUids } = buildCitationUnitMap(excerpts, citations);
-    if (!orderedUids.length) return safe;
-    const uid = orderedUids[idx];
-    if (!uid) return safe;
+    const entry = paragraphCitations.find((it) => it && typeof it === "object" && !Array.isArray(it) && it.paragraph_index === idx) ?? paragraphCitations[idx];
+    let uid;
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      if (entry.is_safety === true) return safe;
+      const explicitUids = Array.isArray(entry.unit_ids) ? entry.unit_ids : [];
+      if (explicitUids.length === 0) return safe;
+      uid = explicitUids.find((candidate) => unitToIdx.has(String(candidate)));
+    } else if (entry === undefined) {
+      uid = orderedUids[idx];
+    } else if (Array.isArray(entry)) {
+      uid = entry.find((candidate) => unitToIdx.has(String(candidate)));
+    }
+    if (!orderedUids.length || !uid) return safe;
     const targetExIdx = unitToIdx.get(uid);
     if (targetExIdx === undefined) return safe;
     const citeNum = targetExIdx + 1;
@@ -1207,7 +1231,6 @@
           h.ang = ang;
           h.x = Math.cos(ang) * innerR;
           h.y = Math.sin(ang) * innerR;
-          h.isFocus = true;
           placed.set(h.key, h);
         });
 
@@ -1544,6 +1567,7 @@
     const jobIdToCancel = activeJobId;
     activeRunToken += 1;
     finishAskUiState();
+    qaResults.classList.add("hidden");
     if (jobIdToCancel) {
       fetch(`/api/ask/cancel/${encodeURIComponent(jobIdToCancel)}`, { method: "POST" }).catch(() => {});
     }
@@ -1580,7 +1604,9 @@
   function renderProgressBanner(snapshot, elapsedMs) {
     if (!qaStatus) return;
     const steps = Array.isArray(snapshot && snapshot.steps) ? snapshot.steps : [];
-    const label = String((snapshot && snapshot.stage_label) || "Đang xử lý truy vấn...");
+    const status = String((snapshot && snapshot.status) || "").toLowerCase();
+    const defaultLabel = status === "queued" ? "Đang chờ xử lý truy vấn..." : "Đang xử lý truy vấn...";
+    const label = String((snapshot && snapshot.stage_label) || defaultLabel);
     const renderKey = `${label}|${steps.map((s) => `${s.id}:${s.status}`).join(",")}`;
     qaStatus.className = "status-banner progress-banner";
     qaStatus.classList.remove("hidden");
@@ -1710,12 +1736,14 @@
 
     const rels = data.relationships || [];
     const primaryKey = data.primary_entity_key || (data.entities && data.entities[0] && data.entities[0].entity_key) || "";
-    const focusKeys = (data.graph_mode === "comparison"
-      ? (data.entities || []).filter((e) => e.exact_match || e.entity_key === primaryKey)
-      : (data.entities || []).slice(0, 1)
-    )
-      .map((e) => e.entity_key)
-      .filter(Boolean);
+    const focusKeys = Array.isArray(data.focus_keys) && data.focus_keys.length
+      ? data.focus_keys
+      : (data.graph_mode === "comparison"
+        ? (data.entities || []).filter((e) => e.exact_match || e.entity_key === primaryKey)
+        : (data.entities || []).slice(0, 1)
+      )
+        .map((e) => e.entity_key)
+        .filter(Boolean);
     const graphStats = renderGraphSvg(qaGraphCanvas, rels, primaryKey, {
       graphMode: data.graph_mode || "entity_focus",
       focusKeys,
@@ -1765,11 +1793,11 @@
     });
   }
 
-  function renderBlockSlotHtml(block, idx, excerpts, citations, editableTotal, editableOrdinal) {
+  function renderBlockSlotHtml(block, idx, excerpts, citations, editableTotal, editableOrdinal, paragraphCitations = []) {
     const status = String((block && block.status) || "pending");
     const txt = String((block && block.text) || "").trim();
     if ((status === "locked" || status === "done") && txt) {
-      return `<p class="answer-para is-revealed">${renderParagraphWithCites(txt, idx, excerpts || [], citations || [])}</p>`;
+      return `<p class="answer-para is-revealed">${renderParagraphWithCites(txt, idx, excerpts || [], citations || [], paragraphCitations || [])}</p>`;
     }
     const isPolishing = status === "polishing";
     const tagText = isPolishing
@@ -1805,7 +1833,8 @@
           partial.source_excerpts || [],
           partial.citations || [],
           editableTotal,
-          editableOrd
+          editableOrd,
+          partial.paragraph_citations || []
         );
         renderedBlockKeys[idx] = `${blk.status}|${blk.text || ""}`;
         return `<div class="answer-block-slot" data-block-idx="${idx}">${inner}</div>`;
@@ -1831,7 +1860,8 @@
         (partial && partial.source_excerpts) || currentExcerpts || [],
         (partial && partial.citations) || [],
         editableTotal,
-        editableOrd
+        editableOrd,
+        (partial && partial.paragraph_citations) || []
       );
       renderedBlockKeys[idx] = key;
     });
@@ -1854,7 +1884,7 @@
     }
     const paras = data.summary_paragraphs && data.summary_paragraphs.length ? data.summary_paragraphs : (data.answer_points || []);
     const proseHtml = paras
-      .map((p, idx) => `<p class="answer-para is-revealed">${renderParagraphWithCites(p, idx, data.source_excerpts || [], data.citations || [])}</p>`)
+      .map((p, idx) => `<p class="answer-para is-revealed">${renderParagraphWithCites(p, idx, data.source_excerpts || [], data.citations || [], data.paragraph_citations || [])}</p>`)
       .join("");
     const specsHtml = renderSpecsSection(data.key_specs || []);
     const normNotice = buildNormNotice(data, query);
@@ -1980,7 +2010,7 @@
   async function loadHealth() {
     try {
       const res = await fetch("/api/health");
-      const data = await res.json();
+      const data = await safeJson(res);
       healthPill.classList.remove("is-loading", "is-ok", "is-degraded");
       if (data.neo4j_connected) {
         healthPill.classList.add("is-ok");
@@ -2056,7 +2086,7 @@
   async function loadSuggestions() {
     try {
       const res = await fetch("/api/suggestions");
-      const data = await res.json();
+      const data = await safeJson(res);
       suggestionsList.innerHTML = (data.suggestions || [])
         .map((s) => `<button type="button" class="suggestion-chip" data-query="${escapeHtml(s.query)}">${escapeHtml(s.label)}</button>`)
         .join("");
@@ -2068,6 +2098,12 @@
   suggestionsList.addEventListener("click", (ev) => {
     const btn = ev.target.closest(".suggestion-chip");
     if (!btn) return;
+    const selectedAi = Boolean(useAiToggle && useAiToggle.checked);
+    if (isAskingInFlight || activeJobId) cancelActiveJob({ silent: true });
+    if (useAiToggle) {
+      useAiToggle.checked = selectedAi;
+      useAiToggle.disabled = !serverAiAvailable;
+    }
     queryInput.value = btn.dataset.query || "";
     askForm.requestSubmit();
   });
@@ -2080,10 +2116,10 @@
     try {
       const res = await fetch(`/api/document/passage/${encodeURIComponent(unitId)}`);
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
+        const err = await safeJson(res).catch(() => ({}));
         throw new Error(err.detail || `HTTP ${res.status}`);
       }
-      const doc = await res.json();
+      const doc = await safeJson(res);
       modalTitle.textContent = doc.page_title || "Tài liệu gốc WikiCrop";
       modalSubtitle.textContent = doc.section_path ? `Mục: ${doc.section_path}` : "";
       const docWikiHref = safeExternalHttpUrl(doc.wiki_url || doc.wiki_page_url || "");
@@ -2221,13 +2257,13 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query, use_local_ai: useLocalAi }),
       });
-      const startSnap = await startRes.json();
+      const startSnap = await safeJson(startRes);
       if (!startRes.ok) throw new Error(startSnap.detail || `HTTP ${startRes.status}`);
       if (runToken !== activeRunToken) return;
 
       activeJobId = startSnap.job_id;
       let phase1Rendered = false;
-      let transientErrors = 0;
+      let transientErrors = 0 ;
       const jobId = startSnap.job_id;
 
       renderProgressBanner(startSnap, Date.now() - activeJobStartMs);
@@ -2241,9 +2277,23 @@
           if (stRes.status === 404) {
             throw new Error("Phiên truy vấn đã hết hạn trên máy chủ. Vui lòng thử lại.");
           }
-          const snap = await stRes.json();
+          const snap = await safeJson(stRes);
           if (!stRes.ok) throw new Error(snap.detail || `HTTP ${stRes.status}`);
           if (runToken !== activeRunToken || activeJobId !== jobId) return;
+          if (snap.status === "error" || snap.status === "failed" || snap.status === "cancelled") {
+            finishAskUiState();
+            qaResults.classList.add("hidden");
+            if (snap.status === "cancelled") {
+              qaStatus.className = "status-banner";
+              qaStatus.textContent = "\u0110\u00e3 h\u1ee7y truy v\u1ea5n.";
+            } else {
+              qaStatus.className = "status-banner is-error";
+              qaStatus.classList.add("is-error");
+              qaStatus.textContent = `L\u1ed7i: ${snap.error || "C\u00f3 l\u1ed7i x\u1ea3y ra khi x\u1eed l\u00fd truy v\u1ea5n."}`;
+            }
+            qaStatus.classList.remove("hidden");
+            return;
+          }
           transientErrors = 0;
 
           if (snap.partial_ready && snap.partial && !phase1Rendered) {
@@ -2259,16 +2309,6 @@
             renderFinalAnswer(snap.result || {}, query, { alreadyRenderedPanels: phase1Rendered });
             return;
           }
-          if (snap.status === "cancelled") {
-            finishAskUiState();
-            qaStatus.className = "status-banner";
-            qaStatus.textContent = "Đã hủy truy vấn.";
-            qaStatus.classList.remove("hidden");
-            return;
-          }
-          if (snap.status === "error") {
-            throw new Error(snap.error || "Có lỗi xảy ra khi xử lý truy vấn.");
-          }
 
           renderProgressBanner(snap, Math.max(snap.elapsed_ms || 0, Date.now() - activeJobStartMs));
           activePollTimer = window.setTimeout(pollOnce, 1000);
@@ -2283,7 +2323,7 @@
             return;
           }
           finishAskUiState();
-          if (!phase1Rendered) qaResults.classList.add("hidden");
+          qaResults.classList.add("hidden");
           qaStatus.className = "status-banner is-error";
           qaStatus.textContent = `Lỗi: ${pollErr.message}`;
           qaStatus.classList.remove("hidden");
@@ -2308,7 +2348,7 @@
     exploreResults.innerHTML = '<p class="panel-hint">Đang tìm trong đồ thị tri thức...</p>';
     try {
       const res = await fetch(`/api/explore/search?q=${encodeURIComponent(q)}&limit=12`);
-      const data = await res.json();
+      const data = await safeJson(res);
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
       const items = data.items || [];
       if (!items.length) {
@@ -2335,7 +2375,7 @@
     exploreDetail.innerHTML = '<p class="panel-hint">Đang tải hồ sơ thực thể...</p>';
     try {
       const res = await fetch(`/api/explore/entity/${encodeURIComponent(entityKey)}`);
-      const data = await res.json();
+      const data = await safeJson(res);
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
       const ent = data.entity || {};
       const taxHtml = (data.taxonomy || [])
@@ -2365,7 +2405,7 @@
 
         <h3 style="margin:14px 0 8px">Quan hệ 1 bước trên đồ thị</h3>
         <div class="graph-stage" style="margin-bottom:16px">
-          <div class="graph-controls" style="display:flex;gap:6px;justify-content:flex-end;margin-bottom:6px">
+          <div class="graph-controls">
             <button type="button" class="btn-ghost explore-graph-ctrl" data-zoom="in" aria-label="Phóng to">+</button>
             <button type="button" class="btn-ghost explore-graph-ctrl" data-zoom="out" aria-label="Thu nhỏ">−</button>
             <button type="button" class="btn-ghost explore-graph-ctrl" data-zoom="labels" title="Bật/tắt tên quan hệ trên cạnh" aria-label="Bật tắt nhãn cạnh">Aa</button>

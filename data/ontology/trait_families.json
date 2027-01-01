@@ -2,7 +2,7 @@
   "schema_version": "wikicrop-trait-families-v1",
   "embedding_model": "intfloat/multilingual-e5-small",
   "semantic_fallback_threshold": 0.24,
-  "semantic_dense_threshold": 0.80,
+  "semantic_dense_threshold": 0.8,
   "families": [
     {
       "family_id": "thoi_vu_thang",
@@ -220,6 +220,7 @@
         "lượng mưa trung bình",
         "vũ lượng mưa",
         "độ ẩm không khí",
+        "độ ẩm đất",
         "ẩm độ đất",
         "lượng nước tưới",
         "nhu cầu ánh sáng",
@@ -358,6 +359,24 @@
     "mg/100g": "ham_luong_dinh_duong",
     "mg/kg": "ham_luong_dinh_duong",
     "kcal": "ham_luong_dinh_duong",
-    "%": "ty_le_thanh_phan"
+    "%": "ty_le_thanh_phan",
+    "°f": "nhiet_do",
+    "k": "nhiet_do",
+    "rh": "do_am_luong_mua",
+    "%rh": "do_am_luong_mua",
+    "ha": "khac",
+    "m": "kich_thuoc_hinh_thai",
+    "m2": "khac",
+    "tấn": "khac",
+    "ngàn tấn": "khac",
+    "triệu tấn": "khac",
+    "tỷ tấn": "khac",
+    "tấn/năm": "khac",
+    "triệu tấn/năm": "khac",
+    "tấn/tháng": "khac",
+    "l/năm": "khac",
+    "tháng": "thoi_gian_sinh_truong",
+    "kj/100g": "ty_le_thanh_phan",
+    "kcal/100g": "ty_le_thanh_phan"
   }
 }

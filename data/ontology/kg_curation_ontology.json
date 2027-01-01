@@ -174,6 +174,31 @@
         "SauBenh",
         null,
         null
+      ],
+      "giongcay:sau_rieng_sua_hat_lep_chin_hoa": [
+        "GiongCay",
+        "Sầu riêng Chín Hóa",
+        null
+      ],
+      "giongcay:hoa_huong_duong_khong_lo": [
+        "GiongCay",
+        "Hướng dương khổng lồ",
+        null
+      ],
+      "giongcay:hoa_huong_duong_voi_ma_mut_nga": [
+        "GiongCay",
+        "Hướng dương voi ma mút Nga",
+        null
+      ],
+      "giongcay:mu_tat_nau": [
+        "CayTrong",
+        "Cải mù tạt Ấn Độ",
+        null
+      ],
+      "giongcay:chuoi_ngu": [
+        "PhanNhomGiong",
+        "Chuối ngự",
+        null
       ]
     },
     "_NON_MATERIAL_AVOID_GARBAGE_EXACT": [
@@ -1351,7 +1376,22 @@
       "caytrong:einkorn": "Ngũ cốc",
       "caytrong:lua_mi_compact": "Ngũ cốc",
       "caytrong:dai_mach_hoang_dai": "Ngũ cốc",
-      "caytrong:cai_cu_thuy_dien": "Cây củ"
+      "caytrong:cai_cu_thuy_dien": "Cây củ",
+      "caytrong:bap_cai": "Rau màu",
+      "caytrong:bau": "Rau màu",
+      "caytrong:ca_rot": "Rau màu",
+      "caytrong:cai_be_xanh": "Rau màu",
+      "caytrong:cai_siberia": "Rau màu",
+      "caytrong:cai_xanh": "Rau màu",
+      "caytrong:cai_xoan": "Rau màu",
+      "caytrong:cay_ot": "Rau màu",
+      "caytrong:chinese_cabbage": "Rau màu",
+      "caytrong:dau_dua": "Rau màu",
+      "caytrong:hanh_tay": "Rau màu",
+      "caytrong:rau_den": "Rau màu",
+      "caytrong:rau_muong": "Rau màu",
+      "caytrong:sup_lo": "Rau màu",
+      "caytrong:turnip": "Rau màu"
     },
     "_EXPLICIT_PARENT_CROP_BACKFILL": {
       "giongcay:chuoi_su": "caytrong:chuoi",

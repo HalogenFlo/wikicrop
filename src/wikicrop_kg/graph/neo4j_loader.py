@@ -4090,8 +4090,9 @@ class Neo4jV51Loader:
             self.uri,
             auth=(self.user, self.password),
             keep_alive=True,
+            liveness_check_timeout=60.0,
             connection_timeout=60.0,
-            max_connection_lifetime=300,
+            max_connection_lifetime=1800.0,
         )
 
     def close(self) -> None:

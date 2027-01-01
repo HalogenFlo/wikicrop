@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 _CURATION_ONTOLOGY_PATH = Path(__file__).resolve().parents[3] / "data" / "ontology" / "kg_curation_ontology.json"
+_LOGGER = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=1)
@@ -19,7 +21,8 @@ def load_curation_ontology() -> dict[str, Any]:
     try:
         data = json.loads(_CURATION_ONTOLOGY_PATH.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError, ValueError):
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        _LOGGER.warning("Could not load curation ontology %s: %s", _CURATION_ONTOLOGY_PATH, exc)
         return {}
 
 

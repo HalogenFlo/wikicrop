@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -15,6 +16,7 @@ from wikicrop_kg.core.json_utils import content_hash, norm_vi_key, slugify_vi
 _TAXONOMY_RULES_PATH = (
     Path(__file__).resolve().parents[3] / "data" / "ontology" / "botanical_taxonomy_rules.json"
 )
+_LOGGER = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=1)
@@ -25,7 +27,8 @@ def load_botanical_taxonomy_rules() -> dict[str, Any]:
     try:
         payload = json.loads(_TAXONOMY_RULES_PATH.read_text(encoding="utf-8"))
         return payload if isinstance(payload, dict) else {}
-    except (OSError, json.JSONDecodeError, ValueError):
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        _LOGGER.warning("Could not load botanical taxonomy rules %s: %s", _TAXONOMY_RULES_PATH, exc)
         return {}
 
 

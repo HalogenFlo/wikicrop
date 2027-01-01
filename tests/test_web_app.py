@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from typing import Any, Self
 
 from fastapi.testclient import TestClient
@@ -374,7 +376,7 @@ def test_web_health_degraded_when_neo4j_unavailable() -> None:
     app = create_app(engine=_FakeEngine(), explorer=Neo4jExplorer(_FakeDriver(_boom), "neo4j"), local_ai_backend=_OfflineSLMBackend())
     client = TestClient(app)
     r = client.get("/api/health")
-    assert r.status_code == 200
+    assert r.status_code == 503
     data = r.json()
     assert data["status"] == "degraded"
     assert data["neo4j_connected"] is False
@@ -548,7 +550,7 @@ def test_frontend_static_routes_served() -> None:
     assert r_idx.status_code == 200
     assert "no-store" in r_idx.headers.get("cache-control", "").lower()
     assert 'data-zoom="labels"' in r_idx.text
-    assert "/static/app.js?v=19" in r_idx.text
+    assert re.search(r'/static/app\.js\?v=\d+', r_idx.text)
     assert "Trích xuất từ tài liệu gốc" in r_idx.text
     assert 'id="topk-select"' not in r_idx.text
     assert 'id="mode-select"' not in r_idx.text

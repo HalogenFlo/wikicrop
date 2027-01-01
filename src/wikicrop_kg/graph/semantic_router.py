@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
+import threading
 import unicodedata
 from collections import Counter
 from collections.abc import Callable
@@ -42,6 +44,8 @@ _DEFAULT_EMBED_FN: EmbedFn | None = None
 # Cache prototype embeddings per embedder identity (safe for bound methods whose id() changes per access).
 _PROTO_VEC_CACHE: dict[tuple[int, int], dict[str, dict[str, Any]]] = {}
 _CUSTOM_PROTO_VEC_CACHE: dict[tuple[int, int, str], dict[str, Any]] = {}
+_SPARSE_PROTO_CACHE: dict[str, dict[str, list[Counter[str]]]] = {}
+_PROTO_CACHE_LOCK = threading.RLock()
 
 
 def _embed_cache_key(fn: EmbedFn) -> tuple[int, int]:
@@ -146,8 +150,10 @@ def clear_default_embed_fn() -> None:
 
 def clear_proto_cache() -> None:
     """Clear cached dense prototype vectors (call after config reload or test swap)."""
-    _PROTO_VEC_CACHE.clear()
-    _CUSTOM_PROTO_VEC_CACHE.clear()
+    with _PROTO_CACHE_LOCK:
+        _PROTO_VEC_CACHE.clear()
+        _CUSTOM_PROTO_VEC_CACHE.clear()
+        _SPARSE_PROTO_CACHE.clear()
 
 
 def _resolve_embed_fn(embed_fn: EmbedFn | None) -> EmbedFn | None:
@@ -162,7 +168,8 @@ def load_router_config() -> dict[str, Any]:
     try:
         data = json.loads(_CONFIG_PATH.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError, ValueError):
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        logging.getLogger(__name__).warning("Could not load semantic router ontology %s: %s", _CONFIG_PATH, exc)
         return {}
 
 
@@ -273,7 +280,8 @@ def _normalized_softmax_entropy(scores: dict[str, float], temperature: float) ->
 
 def _get_proto_vectors(embed_fn: EmbedFn) -> dict[str, dict[str, Any]]:
     key = _embed_cache_key(embed_fn)
-    cached = _PROTO_VEC_CACHE.get(key)
+    with _PROTO_CACHE_LOCK:
+        cached = _PROTO_VEC_CACHE.get(key)
     if cached is not None:
         return cached
     cfg = load_router_config()
@@ -342,9 +350,10 @@ def _get_proto_vectors(embed_fn: EmbedFn) -> dict[str, dict[str, Any]]:
             entry["mu_hat_folded"] = mu_hat_folded
         store[sec_name] = entry
 
-    if len(_PROTO_VEC_CACHE) > 8:
-        _PROTO_VEC_CACHE.clear()
-    _PROTO_VEC_CACHE[key] = store
+    with _PROTO_CACHE_LOCK:
+        if len(_PROTO_VEC_CACHE) > 8:
+            _PROTO_VEC_CACHE.clear()
+        _PROTO_VEC_CACHE[key] = store
     return store
 
 
@@ -380,7 +389,8 @@ def score_named_prototype_groups(
                 ).encode("utf-8")
             ).hexdigest()[:12]
             ckey = (ek_s, ek_f, f"{cache_namespace}:{g_sig}")
-            cached = _CUSTOM_PROTO_VEC_CACHE.get(ckey)
+            with _PROTO_CACHE_LOCK:
+                cached = _CUSTOM_PROTO_VEC_CACHE.get(ckey)
             if cached is None:
                 raw_map: dict[str, list[list[float]]] = {}
                 uniq_vecs: dict[str, list[float]] = {}
@@ -399,9 +409,10 @@ def score_named_prototype_groups(
                 mu_hat = _compute_unit_mean(list(uniq_vecs.values()))
                 r2_map = {n: [_r2_project(v, mu_hat) for v in vs] for n, vs in raw_map.items()}
                 cached = {"raw": raw_map, "r2": r2_map, "mu_hat": mu_hat}
-                if len(_CUSTOM_PROTO_VEC_CACHE) > 24:
-                    _CUSTOM_PROTO_VEC_CACHE.clear()
-                _CUSTOM_PROTO_VEC_CACHE[ckey] = cached
+                with _PROTO_CACHE_LOCK:
+                    if len(_CUSTOM_PROTO_VEC_CACHE) > 24:
+                        _CUSTOM_PROTO_VEC_CACHE.clear()
+                    _CUSTOM_PROTO_VEC_CACHE[ckey] = cached
             p_map = cached["r2"] if use_r2 else cached["raw"]
             q_vec = _r2_project(q_vec_raw, cached["mu_hat"]) if use_r2 else q_vec_raw
             scores: dict[str, float] = {}
@@ -417,13 +428,32 @@ def score_named_prototype_groups(
     q_sp = _sparse_features(canon_text)
     if not q_sp:
         return {}, False
+    sp_sig = hashlib.sha1(
+        json.dumps(
+            sorted((str(k), [str(p) for p in v]) for k, v in groups.items()),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()[:12]
+    sp_ckey = f"{cache_namespace}:{sp_sig}"
+    with _PROTO_CACHE_LOCK:
+        sp_map = _SPARSE_PROTO_CACHE.get(sp_ckey)
+    if sp_map is None:
+        sp_map = {
+            str(name): [_sparse_features(str(p)) for p in protos if str(p).strip()]
+            for name, protos in groups.items()
+            if protos
+        }
+        with _PROTO_CACHE_LOCK:
+            if len(_SPARSE_PROTO_CACHE) > 32:
+                _SPARSE_PROTO_CACHE.clear()
+            _SPARSE_PROTO_CACHE[sp_ckey] = sp_map
     scores_sp: dict[str, float] = {}
-    for name, protos in groups.items():
-        if not protos:
+    for name, p_feats in sp_map.items():
+        if not p_feats:
             continue
-        sims_sp = [_cosine_sparse(q_sp, _sparse_features(str(p))) for p in protos if str(p).strip()]
+        sims_sp = [_cosine_sparse(q_sp, p_sp) for p_sp in p_feats]
         if sims_sp:
-            scores_sp[str(name)] = max(sims_sp) if top_k <= 1 else _top_k_mean(sims_sp, top_k)
+            scores_sp[name] = max(sims_sp) if top_k <= 1 else _top_k_mean(sims_sp, top_k)
     return scores_sp, False
 
 
@@ -726,7 +756,9 @@ def route_query_v7(
     temp_t = float(cal.get("temperature_T", 0.05))
     entropy_hi = float(cal.get("entropy_gray_hi", 0.82))
 
-    raw_scores, used_dense = _score_groups(raw_q, "query_intents", embed_fn=embed_fn, top_k=top_k_proto)
+    raw_scores, used_dense = _score_groups(
+        raw_q, "query_intents", embed_fn=embed_fn, top_k=top_k_proto, use_r2=True
+    )
     scores = {k: v for k, v in raw_scores.items() if not k.startswith("_")}
     if not scores:
         return RouteDecision(primary_intent="", secondary_intents=(), all_intents=(), tie_choice="none", used_dense=used_dense)

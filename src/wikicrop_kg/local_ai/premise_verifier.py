@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 import re
 import threading
 import time
@@ -43,6 +44,35 @@ SYSTEM_VERIFY_PREMISE = (
 
 _PLANT_LABELS = frozenset({"CayTrong", "GiongCay", "PhanNhomGiong"})
 _VERDICT_JSON_RE = re.compile(r"\{[\s\S]*\}")
+_LOGGER = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=1)
+def _common_crop_families() -> dict[str, tuple[str, ...]]:
+    """Load the compact crop-to-family fallback from the botanical taxonomy ontology."""
+    rules_path = Path(__file__).resolve().parents[3] / "data" / "ontology" / "botanical_taxonomy_rules.json"
+    try:
+        raw = json.loads(rules_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        logging.getLogger(__name__).warning("Failed to load common crop families: %s", exc)
+        return {}
+    mapping = raw.get("common_crop_families", {}) if isinstance(raw, dict) else {}
+    if not isinstance(mapping, dict):
+        return {}
+    return {
+        norm_vi_key(str(family)): tuple(norm_vi_key(str(crop)) for crop in crops if str(crop).strip())
+        for family, crops in mapping.items()
+        if isinstance(crops, list) and crops
+    }
+
+
+def _families_in_crop_text(text: str) -> set[str]:
+    normalized = norm_vi_key(text)
+    found: set[str] = set()
+    for family, crops in _common_crop_families().items():
+        if any(re.search(rf"(?<!\w){re.escape(crop)}(?!\w)", normalized) for crop in crops):
+            found.add(family)
+    return found
 
 
 @dataclass(frozen=True)
@@ -127,13 +157,15 @@ def build_plant_profile_text(
                     hop_val = int(tk.get("hop") if tk.get("hop") is not None else 1)
                 except (TypeError, ValueError, OverflowError):
                     hop_val = 1
-                lbl_txt = f"{rank}: {t_name}" if rank else t_name
+                rank_display = "h\u1ecd" if norm_vi_key(rank) == "ho" else rank
+                lbl_txt = f"{rank_display}: {t_name}" if rank_display else t_name
                 nested_taxa.append((0 if hop_val == 0 else 1, _rank_order.get(norm_vi_key(rank), 99), lbl_txt))
         else:
             t_name = str(row.get("ten") or row.get("taxon_name") or "").strip()
             if t_name and norm_vi_key(t_name) != "plantae":
                 rank = str(row.get("rank") or "").strip()
-                taxa.append(f"{rank}: {t_name}" if rank else t_name)
+                rank_display = "h\u1ecd" if norm_vi_key(rank) == "ho" else rank
+                taxa.append(f"{rank_display}: {t_name}" if rank_display else t_name)
     if nested_taxa:
         nested_taxa.sort(key=lambda item: (item[0], item[1], item[2]))
         taxa.extend(item[2] for item in nested_taxa)
@@ -160,8 +192,8 @@ def build_plant_profile_text(
     family_name = ""
     extra_taxa: list[str] = []
     for tx in dict.fromkeys(taxa[:6]):
-        if tx.lower().startswith("ho:") and not family_name:
-            family_name = tx.split(":", 1)[1].strip()
+        if (norm_vi_key(tx).startswith("ho ") or tx.lower().startswith(("h\u1ecd:", "ho:"))) and not family_name:
+            family_name = (tx.split(":", 1)[1] if ":" in tx else tx.split(None, 1)[1]).strip()
         else:
             extra_taxa.append(tx)
     if lines:
@@ -222,7 +254,8 @@ def _regulatory_registry() -> dict[str, Any]:
     path = Path(__file__).resolve().parents[3] / "data" / "ontology" / "bvtv_regulatory_registry.json"
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, ValueError):
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        _LOGGER.warning("Could not load pesticide regulatory registry %s: %s", path, exc)
         return {}
     return payload if isinstance(payload, dict) else {}
 
@@ -275,6 +308,62 @@ def _registry_has_regulatory_entity(query: str) -> bool:
     )
 
 
+@lru_cache(maxsize=1)
+def _biological_premise_rules() -> tuple[dict[str, Any], ...]:
+    """Load ontology-backed biological incompatibility rules."""
+    path = Path(__file__).resolve().parents[3] / "data" / "ontology" / "botanical_taxonomy_rules.json"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        _LOGGER.warning("Could not load botanical taxonomy rules %s: %s", path, exc)
+        return ()
+    if not isinstance(payload, dict):
+        _LOGGER.warning("Botanical taxonomy rules %s must contain a JSON object", path)
+        return ()
+    rules = payload.get("biological_premise_incompatibilities")
+    if not isinstance(rules, list):
+        _LOGGER.warning("Botanical taxonomy rules %s has no incompatibility rule list", path)
+        return ()
+    return tuple(rule for rule in rules if isinstance(rule, dict))
+
+
+def _has_biological_incompatibility(query: str, plant_profile: str) -> bool:
+    """Match ontology rules against query actions and profile taxon families/crop names."""
+    q = unicodedata.normalize("NFC", query or "").casefold()
+    q_norm = norm_vi_key(q)
+    families = {
+        norm_vi_key(value)
+        for value in re.findall(r";\s*họ:\s*([^;\n]+)", unicodedata.normalize("NFC", plant_profile), re.IGNORECASE)
+    }
+    for rule in _biological_premise_rules():
+        rule_families = {norm_vi_key(str(value)) for value in rule.get("taxon_families", ())}
+        fallback_terms = [norm_vi_key(str(value)) for value in rule.get("fallback_crop_terms", ())]
+        if "*" not in rule_families and not (families & rule_families) and not any(
+            term and re.search(rf"(?<!\w){re.escape(term)}(?!\w)", q_norm) for term in fallback_terms
+        ):
+            continue
+        excludes = [norm_vi_key(str(value)) for value in rule.get("exclude_crop_terms", ())]
+        if any(term and term in q_norm for term in excludes):
+            continue
+        for pattern in rule.get("action_patterns", ()):
+            if re.search(str(pattern), q, re.IGNORECASE):
+                return True
+    q_ascii = "".join(
+        ch for ch in unicodedata.normalize("NFD", q_norm.replace("đ", "d").replace("Đ", "D"))
+        if unicodedata.category(ch) != "Mn"
+    )
+    rice_terms = ("lua", "lua nuoc")
+    if any(re.search(rf"(?<!\w){term}(?!\w)", q_ascii) for term in rice_terms):
+        impossible_actions = (
+            r"\bcao\s+mu\b.*\blua\b|\blua\b.*\bcao\s+mu\b",
+            r"\bthu\s+hoach\s+cu\b.*\blua\b|\blua\b.*\bthu\s+hoach\s+cu\b",
+            r"\bcu\s+lua\b",
+        )
+        if any(re.search(pattern, q_ascii) for pattern in impossible_actions):
+            return True
+    return False
+
+
 _MULTI_HOP_VECTOR_RE = re.compile(
     r"\b(?:"
     r"do\b.{1,60}\btruy\u1ec1n"
@@ -310,16 +399,13 @@ def _valid_context_query(query: str, plant_profile: str) -> bool:
     q = norm_vi_key(query)
     if has_household_non_ag_chemical(query):
         return False
+    if _has_biological_incompatibility(query, plant_profile):
+        return False
 
     legal_markers = ("b\u1ecb c\u1ea5m", "c\u1ea5m s\u1eed d\u1ee5ng", "b\u1ecb thu h\u1ed3i", "thu h\u1ed3i", "h\u1ea1n ch\u1ebf", "\u0111\u01b0\u1ee3c ph\u00e9p", "\u0111\u01b0\u1ee3c d\u00f9ng", "c\u00f3 \u0111\u01b0\u1ee3c")
     if any(marker in q for marker in legal_markers) and _registry_has_regulatory_entity(q):
         return True
 
-    concepts = ("th\u1eddi gian c\u00e1ch ly", "\u0111\u1ed9 b\u1ec1n gel", "4 \u0111\u00fang", "qu\u1ea3n l\u00fd d\u1ecbch h\u1ea1i t\u1ed5ng h\u1ee3p")
-    has_phi_acronym = bool(re.search(r"(?<![A-Za-zÀ-ỹĐđ])PHI(?![A-Za-zÀ-ỹĐđ])", query or ""))
-    has_ipm_acronym = bool(re.search(r"(?<!\w)ipm(?!\w)", q))
-    if any(term in q for term in concepts) or has_phi_acronym or has_ipm_acronym:
-        return True
 
     prof_norm = norm_vi_key(plant_profile)
     crop_count = len(re.findall(r"\((?:CayTrong|GiongCay|PhanNhomGiong)\)", plant_profile, flags=re.IGNORECASE))
@@ -329,7 +415,10 @@ def _valid_context_query(query: str, plant_profile: str) -> bool:
         "",
         q,
     )
-    multi_crop = multi_crop or (crop_count > 1 and any(term in q_for_pair for term in (" v\u00e0 ", " v\u1edbi ")))
+    if crop_count > 1 and any(term in q_for_pair for term in (" v\u00e0 ", " v\u1edbi ")):
+        crop_names = [norm_vi_key(m) for m in re.findall(r"([^;\n]+?)\s+\((?:CayTrong|GiongCay|PhanNhomGiong)\)", plant_profile, flags=re.IGNORECASE)]
+        distinct_named = {name for name in crop_names if name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", q)}
+        multi_crop = multi_crop or len(distinct_named) >= 2
     multi_hop = any(term in q for term in ("li\u00ean quan \u0111\u1ebfn", "quan h\u1ec7 gi\u1eefa", "chu\u1ed7i", "t\u1eeb ... \u0111\u1ebfn", "c\u00f3 li\u00ean h\u1ec7"))
     multi_hop = multi_hop or bool(_MULTI_HOP_VECTOR_RE.search(q))
     graft = any(term in q for term in ("gh\u00e9p", "g\u1ed1c gh\u00e9p", "m\u1eaft gh\u00e9p"))
@@ -341,14 +430,16 @@ def _valid_context_query(query: str, plant_profile: str) -> bool:
     families = re.findall(r";\s*h\u1ecd:\s*([^;\n]+)", unicodedata.normalize("NFC", plant_profile).lower())
     if graft and len(families) > 1 and len({norm_vi_key(family) for family in families}) == 1:
         same_family = True
+    if graft and not families:
+        crop_families = _families_in_crop_text(query)
+        if len(crop_families) == 1:
+            same_family = True
     # When grafting is asked, block incompatible monocot/root crops and known cross-family pairs,
     # while allowing valid same-family or unknown-family cucurbit pairs (e.g. dưa hấu trên gốc bầu).
     if graft:
         if graft_incompatible:
             return False
-        if same_family:
-            return True
-        return len(families) < 2
+        return bool(same_family)
     return multi_crop or multi_hop
 
 
@@ -407,7 +498,10 @@ class LocalPremiseVerifier:
         *,
         plant_profile: str = "không xác định",
         use_cache: bool = True,
+        cancel_event: threading.Event | None = None,
     ) -> PremiseCheckResult:
+        if cancel_event is not None and cancel_event.is_set():
+            return PremiseCheckResult(False, "SKIPPED", fallback_reason="cancelled")
         q = (query or "").strip()
         if not q:
             return PremiseCheckResult(False, "SKIPPED", fallback_reason="empty_query")
@@ -446,15 +540,22 @@ class LocalPremiseVerifier:
             "json_mode": True,
             "timeout_s": self.timeout_s,
         }
-        if is_v711:
-            try:
-                parameters = inspect.signature(backend.generate).parameters
-                if "json_schema" in parameters or any(
-                    parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
-                ):
-                    generate_kwargs["json_schema"] = JSON_SCHEMAS_V711["verify_premise"]
-            except (TypeError, ValueError):
-                pass
+        gen = getattr(backend, 'generate', None)
+        try:
+            parameters = inspect.signature(gen).parameters if callable(gen) else {}
+            accepts_kwargs = any(
+                parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
+            )
+            if is_v711 and ("json_schema" in parameters or accepts_kwargs):
+                generate_kwargs["json_schema"] = JSON_SCHEMAS_V711["verify_premise"]
+            if "priority" in parameters or accepts_kwargs:
+                generate_kwargs["priority"] = 0
+            if "cancel_event" in parameters or accepts_kwargs:
+                generate_kwargs["cancel_event"] = cancel_event
+            if "lock_wait_s" in parameters or accepts_kwargs:
+                generate_kwargs["lock_wait_s"] = max(2.0, float(self.timeout_s))
+        except (TypeError, ValueError):
+            pass
         t0 = time.perf_counter()
         try:
             raw, status, gen_lat_ms = backend.generate(

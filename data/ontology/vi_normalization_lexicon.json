@@ -50,9 +50,30 @@
     [
       "uỵ",
       "ụy"
+    ],
+    [
+      "uá",
+      "úa"
+    ],
+    [
+      "uà",
+      "ùa"
+    ],
+    [
+      "uả",
+      "ủa"
+    ],
+    [
+      "uã",
+      "ũa"
+    ],
+    [
+      "uạ",
+      "ụa"
     ]
   ],
   "core_domain_phrases": {
+    "ko": "không",
     "bi cam": "bị cấm",
     "co bi cam": "có bị cấm",
     "da bi cam": "đã bị cấm",

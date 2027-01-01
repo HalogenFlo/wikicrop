@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 import wikitextparser as wtp
 
 from wikicrop_kg.core.json_utils import slugify_vi
+from wikicrop_kg.verify.unit_norm_v60 import scrub_ocr_angle_and_punct, scrub_ocr_temp_label
 
 _REDIRECT_RE = re.compile(r"^\s*#(?:REDIRECT|đổi)\s*\[\[([^\]|#]+)", re.IGNORECASE)
 _MORPHOLOGY_RE = re.compile(r"\{\{#morphology\s*:\s*([A-Za-z0-9_-]+)\s*\}\}", re.IGNORECASE)
@@ -225,7 +226,8 @@ def clean_wikitext_fragment(raw: str) -> str:
         else:
             blank_run = 0
             out_lines.append(ln)
-    return "\n".join(out_lines).strip()
+    joined = "\n".join(out_lines).strip()
+    return scrub_ocr_angle_and_punct(scrub_ocr_temp_label(joined))
 
 
 def strip_non_body_templates_and_tables(wikitext: str, *, table_placeholders: bool = False) -> str:

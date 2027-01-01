@@ -226,6 +226,7 @@ def test_playwright_web_ui_two_column_graph_modal_and_refusal(live_test_url: str
         page.fill("#query-input", "Giống lúa ST25 có năng suất, thời gian sinh trưởng và đặc tính kháng bệnh như thế nào?")
         page.click("#ask-submit")
         page.wait_for_selector("#qa-results:not(.hidden)", timeout=10000)
+        page.wait_for_selector(".specs-table", timeout=10000)
 
         # 2-column grid layout & key widgets
         assert page.locator(".qa-grid").is_visible()

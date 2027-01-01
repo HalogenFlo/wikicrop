@@ -64,7 +64,7 @@ class Settings:
     project_root: Path = PROJECT_ROOT
     sql_path: Path = Path(os.getenv("WIKICROP_SQL_PATH", str(DEFAULT_SQL_PATH)))
     data_dir: Path = Path(os.getenv("WIKICROP_DATA_DIR", str(DEFAULT_DATA_DIR)))
-    agy_executable: str = os.getenv("WIKICROP_AGY_BIN", r"C:\Users\Admin\AppData\Local\agy\bin\agy.exe")
+    agy_executable: str = os.getenv("WIKICROP_AGY_BIN", "agy")
     agy_model_pass1: str = os.getenv("WIKICROP_AGY_MODEL_PASS1", "gemini-4-hydrogen-medium")
     agy_model_pass2: str = os.getenv("WIKICROP_AGY_MODEL_PASS2", "gemini-4-hydrogen-high")
     agy_timeout_s: float = float(os.getenv("WIKICROP_AGY_TIMEOUT_S", "180"))
@@ -76,7 +76,7 @@ class Settings:
         or os.getenv("NEO4J_USER")
         or "neo4j"
     )
-    neo4j_password: str = os.getenv("WIKICROP_NEO4J_PASSWORD") or os.getenv("NEO4J_PASSWORD") or "wikicrop_local_dev"
+    neo4j_password: str = os.getenv("WIKICROP_NEO4J_PASSWORD") or os.getenv("NEO4J_PASSWORD") or ""
     neo4j_database: str = os.getenv("WIKICROP_NEO4J_DB") or os.getenv("NEO4J_DATABASE") or "neo4j"
     embedding_dim: int = int(os.getenv("WIKICROP_EMBED_DIM", "384"))
     embedding_backend: str = os.getenv("WIKICROP_EMBED_BACKEND", "auto")

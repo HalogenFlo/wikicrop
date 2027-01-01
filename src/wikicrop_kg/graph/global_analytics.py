@@ -95,6 +95,15 @@ def _normalize_extrema_metric_value(num: float, unit_str: str, metric: str) -> t
             else (num / 10.0 if ("tạ/ha" in cu_base or "ta/ha" in cu_base) else num)
         )
         return (norm_num, "tấn/ha") if norm_num <= 250 else (None, "")
+    if metric == "do_man":
+        if "‰" in cu or "g/l" in cu or "g/lit" in cu or "phần nghìn" in cu or "phan nghin" in cu:
+            return (num, "‰") if 0 < num <= 40 else (None, "")
+        if "ds/m" in cu:
+            return (num, "dS/m") if 0 < num <= 40 else (None, "")
+        if "%" in cu:
+            val_pm = num * 10.0 if num <= 1.2 else num
+            return (val_pm, "‰") if 0 < val_pm <= 40 else (None, "")
+        return None, ""
     if metric == "thoi_gian_sinh_truong":
         days: float | None = None
         if "ngày" in cu or "ngay" in cu:
@@ -174,11 +183,11 @@ _CROP_GROUP_HINTS: tuple[tuple[str, str], ...] = (
     ("nhomcay:cay_an_qua_nhiet_doi", "cây ăn trái"),
     ("nhomcay:cay_ho_dau", "cây họ đậu"),
     ("nhomcay:ngu_coc", "ngũ cốc"),
-    ("nhomcay:cay_luong_thuc", "cây lương thực"),
+    ("nhomcay:ngu_coc", "cây lương thực"),
     ("nhomcay:cay_cu", "cây lấy củ"),
-    ("nhomcay:cay_co_mui", "cây có múi"),
-    ("nhomcay:cay_cong_nghiep_ngan_ngay", "cây công nghiệp ngắn ngày"),
-    ("nhomcay:cay_cong_nghiep_dai_ngay", "cây công nghiệp dài ngày"),
+    ("nhomcay:cay_an_qua_nhiet_doi", "cây có múi"),
+    ("nhomcay:cay_dau_an", "cây công nghiệp ngắn ngày"),
+    ("nhomcay:cay_dau_khong_an_duoc", "cây công nghiệp dài ngày"),
     ("nhomcay:rau_mau", "rau màu"),
     ("nhomcay:rau_mau", "cây rau"),
 )
@@ -250,7 +259,7 @@ _LOCATION_RANK_RE = re.compile(
     re.IGNORECASE | re.UNICODE,
 )
 _SUPERLATIVE_CUE_RE = re.compile(
-    r"\b(?:nhất|hàng\s+đầu|dẫn\s+đầu|kỷ\s+lục|top\s*\d*)\b",
+    r"\b(?:nhất|hàng\s+đầu|dẫn\s+đầu|kỷ\s+lục|top\s*\d*|tối\s+đa|tối\s+thiểu)\b",
     re.IGNORECASE | re.UNICODE,
 )
 _DUAL_SENSORY_CUE_RE = re.compile(
@@ -296,6 +305,13 @@ _EXTREMA_METRIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "chieu_cao_cay",
         re.compile(r"\b(?:chiều\s+cao|thân\s+cao|thân\s+thấp|cây\s+lùn|thấp\s+cây|cây\s+cao|cây\s+thấp)\b", re.IGNORECASE | re.UNICODE),
+    ),
+    (
+        "do_man",
+        re.compile(
+            r"\b(?:độ\s+mặn|chịu\s+mặn|ngưỡng\s+mặn|nồng\s+độ\s+mặn)\b",
+            re.IGNORECASE | re.UNICODE,
+        ),
     ),
     (
         "khoi_luong",
@@ -474,6 +490,8 @@ def _detect_quant_extrema_params(qn: str) -> tuple[str, bool]:
         metric = "ham_luong_tinh_bot"
     elif "chiều cao" in qn or "thân thấp" in qn or "cây lùn" in qn:
         metric = "chieu_cao_cay"
+    elif "mặn" in qn or "độ mặn" in qn:
+        metric = "do_man"
     elif "khối lượng" in qn or "trọng lượng" in qn or "p1000" in qn:
         metric = "khoi_luong"
     return metric, (has_min and not has_max)
@@ -496,6 +514,10 @@ def _matches_quant_metric(trait_family: str, trait_name: str, metric: str) -> bo
         )
     if metric == "ham_luong_tinh_bot":
         return tf in {"ham_luong_dinh_duong", "ham_luong_tinh_bot"} and "tinh bột" in tn
+    if metric == "do_man":
+        return tf in {"dat_ph_do_man", "khang_sau_benh_stress", "do_man"} and any(
+            k in tn for k in ("mặn", "độ mặn", "ngưỡng muối")
+        )
     if metric == "khoi_luong":
         return tf in {"khoi_luong", "kich_thuoc_hinh_thai", "nang_suat"} and any(
             k in tn for k in ("khối lượng", "trọng lượng", "1000 hạt", "p1000", "cân nặng")
@@ -1904,29 +1926,31 @@ def execute_global_analytics_local(
                         "crops": set(),
                         "vars": set(),
                     }
+        children: dict[str, set[str]] = {}
+        for rel in rels:
+            if rel.get("rel_type") == "BAO_GOM":
+                children.setdefault(str(rel.get("src_key") or ""), set()).add(str(rel.get("dst_key") or ""))
         crop_to_groups: dict[str, set[str]] = {}
-        for r in rels:
-            if r.get("rel_type") != "BAO_GOM":
-                continue
-            sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
-            if sk in groups_by_key:
-                de = ent_by_key.get(dk) or {}
-                dl = str(de.get("sub_label") or de.get("label") or "")
-                if dl == "CayTrong":
-                    groups_by_key[sk]["crops"].add(dk)
-                    groups_by_key[sk].setdefault("crop_names", set()).add(str(de.get("ten") or dk))
-                    crop_to_groups.setdefault(dk, set()).add(sk)
-                elif dl == "GiongCay":
-                    groups_by_key[sk]["vars"].add(dk)
-        for r in rels:
-            if r.get("rel_type") != "BAO_GOM":
-                continue
-            sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
-            if sk in crop_to_groups:
-                de = ent_by_key.get(dk) or {}
-                if str(de.get("sub_label") or de.get("label") or "") == "GiongCay":
-                    for gk in crop_to_groups[sk]:
-                        groups_by_key[gk]["vars"].add(dk)
+        for gk, group in groups_by_key.items():
+            seen = {gk}
+            frontier = {gk}
+            for _depth in range(3):
+                nxt: set[str] = set()
+                for parent in frontier:
+                    nxt.update(children.get(parent, set()) - seen)
+                seen.update(nxt)
+                for child in nxt:
+                    de = ent_by_key.get(child) or {}
+                    label = str(de.get("sub_label") or de.get("label") or "")
+                    if label == "CayTrong":
+                        group["crops"].add(child)
+                        group.setdefault("crop_names", set()).add(str(de.get("ten") or child))
+                        crop_to_groups.setdefault(child, set()).add(gk)
+                    elif label == "GiongCay":
+                        group["vars"].add(child)
+                frontier = nxt
+                if not frontier:
+                    break
         g_rows = sorted(
             [
                 {
@@ -2077,15 +2101,22 @@ def execute_global_analytics_local(
             seen_subj.add(sn)
             rv = str(f.get("raw_value") or "").strip()
             ur = str(f.get("unit_raw") or "").strip()
+            nu = str(f.get("_norm_unit") or f.get("canonical_unit") or "").strip()
             disp = f"{rv} {ur}".strip() if (ur and ur.lower() not in rv.lower()) else rv
+            num_disp: int | float = round(num_v) if abs(num_v - round(num_v)) < 1e-6 else round(num_v, 2)
+            unit_lbl = (
+                f"{nu} ({disp})"
+                if (nu and disp and nu.lower() not in disp.lower())
+                else (f"{nu}" if (nu and not disp) else (f"({disp})" if disp else nu))
+            )
             subj_ent_q = ent_by_key.get(str(f.get("subject_key") or "")) or {}
             subj_lbl_q = str(subj_ent_q.get("sub_label") or subj_ent_q.get("label") or ("GiongCay" if str(f.get("subject_key") or "").startswith(("variety:", "giongcay:")) else "CayTrong"))
             rows_q.append({
                 "entity_key": str(f.get("subject_key") or ""),
                 "label": subj_lbl_q,
                 "ten": sn,
-                "count": round(num_v, 2),
-                "unit_label": f"({disp})" if disp else str(f.get("canonical_unit") or ""),
+                "count": num_disp,
+                "unit_label": unit_lbl,
                 "samples": [str(f.get("trait_name") or "")],
                 "evidence": [
                     {"unit_id": str(ev["unit_id"]), "page_title": str(ev.get("page_title") or sn), "quote": str(ev.get("quote") or "")}
@@ -2696,6 +2727,7 @@ def execute_global_analytics_neo4j(
                     "ham_luong_dau": ["ham_luong_dinh_duong", "ham_luong_dau"],
                     "ham_luong_protein": ["ham_luong_dinh_duong", "ham_luong_protein"],
                     "ham_luong_tinh_bot": ["ham_luong_dinh_duong", "ham_luong_tinh_bot"],
+                    "do_man": ["dat_ph_do_man", "khang_sau_benh_stress", "do_man"],
                     "khoi_luong": ["khoi_luong", "kich_thuoc_hinh_thai", "nang_suat"],
                 }
                 fam_list = _fam_map.get(metric, [metric])

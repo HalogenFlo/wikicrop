@@ -91,7 +91,12 @@ def test_rc4_dedicated_page_aliases_and_metadata_subgroups(v60_rag_env: dict[str
     nk7328 = idx._entity_by_key["giongcay:giong_ngo_nk7328_bt_gt"]
     assert "Giống ngô NK7328 BT GT" in (nk7328.get("cach_goi") or [])
 
-    assert "phannhomgiong:lai_tao" in idx._generic_metadata_subgroup_keys
+    assert "phannhomgiong:lai_tao" not in idx._entity_by_key
+    assert {
+        "phannhomgiong:giong_lai",
+        "phannhomgiong:giong_lai_f1",
+        "phannhomgiong:lai_f1",
+    } <= idx._generic_metadata_subgroup_keys
 
 
 def test_rc3_clause_max_r2_preserves_decimals_and_multihop_intents(v60_rag_env: dict[str, Any]) -> None:

@@ -10,6 +10,11 @@ from urllib.parse import quote
 from wikicrop_kg.config import settings
 from wikicrop_kg.core.contracts_v7 import classify_coverage_status
 from wikicrop_kg.core.json_utils import norm_vi_key, slugify_vi
+from wikicrop_kg.graph.entity_linker_v712 import (
+    fold_text,
+    normalize_entity_surface,
+    post_filter_linked_entities,
+)
 from wikicrop_kg.graph.graphrag_index import (
     _CASE_SENSITIVE_ABBREV_RE,
     GENERIC_SINGLE_WORD_ALIAS_NOISE,
@@ -107,7 +112,15 @@ def build_wikicrop_url(
         leaf = sec_raw.split(">")[-1].strip()
         if leaf and norm_vi_key(leaf) not in {"giới thiệu", "gioi thieu", "tham khảo", "tham khao"}:
             anchor_slug = re.sub(r"\s+", "_", leaf)
-            url = f"{url}#{quote(anchor_slug, safe='/-():,.')}"
+            # MediaWiki emits dot-hex byte escapes for characters outside its
+            # anchor alphabet; this differs from RFC-3986 percent encoding.
+            anchor = "".join(
+                chr(byte) if (byte == 0x5F or 0x30 <= byte <= 0x39 or 0x41 <= byte <= 0x5A
+                              or 0x61 <= byte <= 0x7A or byte in b"-:()")
+                else f".{byte:02X}"
+                for byte in anchor_slug.encode("utf-8")
+            )
+            url = f"{url}#{anchor}"
     return url
 def _rel_safe_filter(alias: str = "r") -> str:
     """Return Cypher safety predicate for a relationship alias."""
@@ -118,6 +131,31 @@ def _rel_safe_filter(alias: str = "r") -> str:
 
 
 _REL_SAFE_FILTER = _rel_safe_filter("r")
+
+
+def _is_local_rel_and_unit_safe(row: dict[str, Any] | None) -> bool:
+    """Return True when a local relationship, document, entity, or text-unit dict passes safety gates."""
+    if not isinstance(row, dict):
+        return False
+    if (
+        row.get("source_quarantined")
+        or row.get("inferred_page_context")
+        or row.get("exclude_from_retrieval")
+        or row.get("is_reference_section")
+    ):
+        return False
+    if str(row.get("page_type") or "").strip().lower() == "main_page":
+        return False
+    if str(row.get("chunk_kind") or "").strip().lower() == "reference_section":
+        return False
+    title = str(row.get("page_title") or row.get("title") or "").strip()
+    if title and norm_vi_key(title) in _MAIN_PAGE_TITLE_KEYS:
+        return False
+    heading = str(row.get("heading_path") or row.get("section_path") or "").lower()
+    if "tham khảo" in heading:
+        return False
+    clean_text = str(row.get("clean_text") or row.get("noi_dung") or "").lower()
+    return "truy cập ngày" not in clean_text
 _INTERNAL_REL_TYPES = frozenset({
     "MO_TA_TRONG",
     "TOM_TAT",
@@ -202,11 +240,53 @@ def _escape_lucene(text: str) -> str:
 class Neo4jExplorer:
     """Lớp truy vấn trực tiếp Neo4j cho dẫn chứng tài liệu gốc và tra cứu thực thể."""
 
-    def __init__(self, driver: Any, database: str = "neo4j") -> None:
+    def __init__(self, driver: Any, database: str = "neo4j", *, local_index: Any = None) -> None:
         self.driver = driver
         self.database = database
+        self.local_index = local_index
         self._wiki_catalog_cache: dict[str, Any] | None = None
         self._wiki_mota_cache: dict[str, tuple[int | None, str]] = {}
+
+    def bind_local_index(self, local_index: Any) -> None:
+        self.local_index = local_index
+        self._wiki_catalog_cache = None
+        self._wiki_mota_cache.clear()
+
+    def _local_rows(self, name: str) -> list[dict[str, Any]]:
+        """Return safe dictionary rows from a local GraphRAG index collection."""
+        source = self.local_index
+        if source is None:
+            return []
+        value = source.get(name, []) if isinstance(source, dict) else getattr(source, name, [])
+        rows = value.values() if isinstance(value, dict) else value or []
+        return [dict(row) for row in rows if isinstance(row, dict) and not row.get("source_quarantined")]
+
+    def _local_entities(self) -> list[dict[str, Any]]:
+        rows = self._local_rows("entities")
+        if not rows:
+            rows = self._local_rows("_entities")
+        return rows
+
+    def _local_rels(self) -> list[dict[str, Any]]:
+        rows = self._local_rows("relationships")
+        if not rows:
+            rows = self._local_rows("rels")
+        if not rows:
+            by_key = self.local_index.get("rels_by_key", {}) if isinstance(self.local_index, dict) else getattr(self.local_index, "rels_by_key", {})
+            rows = [dict(r) for rs in (by_key.values() if isinstance(by_key, dict) else []) for r in rs if isinstance(r, dict) and not r.get("source_quarantined")]
+        return rows
+
+    def _local_facts_by_subject(self) -> dict[str, list[dict[str, Any]]]:
+        source = self.local_index
+        value = source.get("facts_by_subject", {}) if isinstance(source, dict) else getattr(source, "facts_by_subject", {})
+        return value if isinstance(value, dict) else {}
+
+    def _local_entity_map(self) -> dict[str, dict[str, Any]]:
+        source = self.local_index
+        value = source.get("_entity_by_key", {}) if isinstance(source, dict) else getattr(source, "_entity_by_key", {})
+        if isinstance(value, dict):
+            return {str(k): dict(v) for k, v in value.items() if isinstance(v, dict) and not v.get("source_quarantined")}
+        return {str(e.get("entity_key") or e.get("key") or e.get("crop_key") or e.get("variety_key") or e.get("concept_key") or ""): e for e in self._local_entities()}
 
     def get_wiki_page_catalog(self) -> dict[str, Any]:
         """Lazy-load & cache ánh xạ toàn bộ :TaiLieuNguon và dedicated_page_id từ Neo4j."""
@@ -218,7 +298,92 @@ class Neo4jExplorer:
             "dedicated_by_key": {},
         }
         if self.driver is None:
-            return empty_cat
+            if self.local_index is None:
+                return empty_cat
+            page_title_by_id_loc: dict[int, str] = {}
+            page_by_norm_title_loc: dict[str, tuple[int | None, str]] = {}
+            dedicated_by_key_loc: dict[str, tuple[int, str]] = {}
+            for coll_name in ("documents", "pages", "text_units"):
+                for row in self._local_rows(coll_name):
+                    if not _is_local_rel_and_unit_safe(row):
+                        continue
+                    title = str(row.get("title") or row.get("page_title") or row.get("trang_nguon") or "").strip()
+                    if not title or norm_vi_key(title) in _MAIN_PAGE_TITLE_KEYS:
+                        continue
+                    pid_raw = row.get("page_id")
+                    pid = (
+                        int(pid_raw)
+                        if isinstance(pid_raw, (int, float)) or (isinstance(pid_raw, str) and pid_raw.strip().isdigit())
+                        else None
+                    )
+                    if pid is not None and pid > 0:
+                        page_title_by_id_loc.setdefault(pid, title)
+                    page_by_norm_title_loc.setdefault(norm_vi_key(title), (pid, title))
+
+            raw_rels_val = (
+                self.local_index.get("relationships", [])
+                if isinstance(self.local_index, dict)
+                else getattr(self.local_index, "relationships", [])
+            ) or []
+            safe_rel_pages: set[tuple[str, int]] = set()
+            unsafe_rel_pages: set[tuple[str, int]] = set()
+            for r in raw_rels_val:
+                if not isinstance(r, dict):
+                    continue
+                sk = str(r.get("src_key") or "").strip()
+                if not sk:
+                    continue
+                pid_raw = r.get("page_id") or r.get("dedicated_page_id")
+                if pid_raw is None:
+                    dk = str(r.get("dst_key") or "").strip()
+                    m_pid = re.match(r"^(?:doc|page):(\d+)$", dk)
+                    if m_pid:
+                        pid_raw = m_pid.group(1)
+                try:
+                    r_pid = int(pid_raw) if pid_raw is not None else 0
+                except (TypeError, ValueError):
+                    r_pid = 0
+                if r_pid > 0:
+                    if _is_local_rel_and_unit_safe(r):
+                        safe_rel_pages.add((sk, r_pid))
+                    else:
+                        unsafe_rel_pages.add((sk, r_pid))
+
+            for ent in self._local_entities():
+                if not _is_local_rel_and_unit_safe(ent):
+                    continue
+                ek = str(
+                    ent.get("entity_key")
+                    or ent.get("key")
+                    or ent.get("crop_key")
+                    or ent.get("variety_key")
+                    or ent.get("concept_key")
+                    or ent.get("taxon_key")
+                    or ""
+                ).strip()
+                pid_raw = ent.get("dedicated_page_id")
+                if not ek or pid_raw is None:
+                    continue
+                try:
+                    pid_val = int(pid_raw)
+                except (TypeError, ValueError):
+                    continue
+                if pid_val <= 0:
+                    continue
+                if (ek, pid_val) in unsafe_rel_pages and (ek, pid_val) not in safe_rel_pages:
+                    continue
+                doc_title = str(page_title_by_id_loc.get(pid_val) or "").strip()
+                if not doc_title or norm_vi_key(doc_title) in _MAIN_PAGE_TITLE_KEYS:
+                    continue
+                dedicated_by_key_loc[ek] = (pid_val, doc_title)
+
+            local_cat = {
+                "page_title_by_id": page_title_by_id_loc,
+                "page_by_norm_title": page_by_norm_title_loc,
+                "dedicated_by_key": dedicated_by_key_loc,
+            }
+            self._wiki_catalog_cache = local_cat
+            return local_cat
         page_title_by_id: dict[int, str] = {}
         page_by_norm_title: dict[str, tuple[int | None, str]] = {}
         dedicated_by_key: dict[str, tuple[int, str]] = {}
@@ -245,11 +410,15 @@ class Neo4jExplorer:
                     """
                     MATCH (n)
                     WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
+                      AND coalesce(n.source_quarantined, false) = false
                       AND n.dedicated_page_id IS NOT NULL
-                    OPTIONAL MATCH (doc:TaiLieuNguon {page_id: n.dedicated_page_id})
+                    OPTIONAL MATCH (n)-[r]-(doc:TaiLieuNguon {page_id: n.dedicated_page_id})
                     WHERE coalesce(doc.source_quarantined, false) = false
                       AND coalesce(doc.page_type, '') <> 'main_page'
                       AND coalesce(doc.exclude_from_retrieval, false) = false
+                      AND {_REL_SAFE_FILTER}
+                    WITH n, doc
+                    WHERE doc IS NOT NULL
                     RETURN coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
                            n.ten AS ten,
                            n.dedicated_page_id AS page_id,
@@ -268,7 +437,9 @@ class Neo4jExplorer:
                     if pid_val <= 0:
                         continue
                     doc_title = str(row.get("doc_title") or page_title_by_id.get(pid_val) or "").strip()
-                    if doc_title and norm_vi_key(doc_title) in _MAIN_PAGE_TITLE_KEYS:
+                    if not doc_title:
+                        continue
+                    if norm_vi_key(doc_title) in _MAIN_PAGE_TITLE_KEYS:
                         continue
                     dedicated_by_key[ek] = (pid_val, doc_title)
         except _NEO4J_SAFE_ERRORS:
@@ -284,7 +455,7 @@ class Neo4jExplorer:
     def resolve_entity_describing_pages(self, entity_keys: list[str]) -> dict[str, tuple[int | None, str]]:
         """Tra theo lô trang :TaiLieuNguon chứa thông tin (MO_TA_TRONG) cho thực thể chưa có trang riêng."""
         out: dict[str, tuple[int | None, str]] = {}
-        if self.driver is None or not entity_keys:
+        if not entity_keys or (self.driver is None and self.local_index is None):
             return out
         missing: list[str] = []
         seen: set[str] = set()
@@ -301,22 +472,131 @@ class Neo4jExplorer:
                 missing.append(k)
         if not missing:
             return out
+        if self.driver is None and self.local_index is not None:
+            emap_loc = self._local_entity_map()
+            safe_units_by_id = {
+                str(u.get("unit_id") or u.get("chunk_id") or ""): u
+                for u in self._local_rows("text_units")
+                if (u.get("unit_id") or u.get("chunk_id")) and _is_local_rel_and_unit_safe(u)
+            }
+            safe_docs_by_id: dict[int, dict[str, Any]] = {}
+            safe_docs_by_key: dict[str, dict[str, Any]] = {}
+            for coll_name in ("documents", "pages"):
+                for d in self._local_rows(coll_name):
+                    if not _is_local_rel_and_unit_safe(d):
+                        continue
+                    dk_d = str(d.get("doc_key") or d.get("page_key") or d.get("key") or "").strip()
+                    if dk_d:
+                        safe_docs_by_key[dk_d] = d
+                    pid_d = d.get("page_id")
+                    try:
+                        pid_int = int(pid_d) if pid_d is not None else 0
+                    except (TypeError, ValueError):
+                        pid_int = 0
+                    if pid_int > 0:
+                        safe_docs_by_id.setdefault(pid_int, d)
+
+            cands_by_ek: dict[str, list[tuple[int, int, int, int | None, str]]] = {k: [] for k in missing}
+            missing_set = set(missing)
+
+            def _add_page_cand(ek_target: str, prio: int, pid_raw: Any, title_raw: Any) -> None:
+                title = str(title_raw or "").strip()
+                if not title or norm_vi_key(title) in _MAIN_PAGE_TITLE_KEYS:
+                    return
+                try:
+                    pid = int(pid_raw) if pid_raw is not None else None
+                except (TypeError, ValueError):
+                    pid = None
+                if pid is not None and pid <= 0:
+                    pid = None
+                ent_ten = str((emap_loc.get(ek_target) or {}).get("ten") or "").strip()
+                exact_rank = 0 if (ent_ten and norm_vi_key(title) == norm_vi_key(ent_ten)) else 1
+                if ek_target.startswith("nhomcay:") and exact_rank != 0:
+                    return
+                cands_by_ek[ek_target].append((prio, exact_rank, pid if pid is not None else 999999, pid, title))
+
+            for r in self._local_rels():
+                if not _is_local_rel_and_unit_safe(r) or r.get("rel_type") != "MO_TA_TRONG":
+                    continue
+                sk = str(r.get("src_key") or "").strip()
+                if sk not in missing_set:
+                    continue
+                uid_r = str(r.get("unit_id") or "").strip()
+                if uid_r and uid_r not in safe_units_by_id:
+                    continue
+                dk_r = str(r.get("dst_key") or "").strip()
+                doc_r = safe_docs_by_key.get(dk_r)
+                if doc_r is not None:
+                    _add_page_cand(sk, 0, doc_r.get("page_id"), doc_r.get("title") or doc_r.get("page_title"))
+                    continue
+                pid_r = r.get("page_id")
+                if pid_r is not None:
+                    try:
+                        pid_r_int = int(pid_r)
+                    except (TypeError, ValueError):
+                        pid_r_int = 0
+                    if pid_r_int in safe_docs_by_id:
+                        doc_r2 = safe_docs_by_id[pid_r_int]
+                        _add_page_cand(sk, 0, pid_r_int, doc_r2.get("title") or doc_r2.get("page_title"))
+                        continue
+                if uid_r and uid_r in safe_units_by_id:
+                    u_r = safe_units_by_id[uid_r]
+                    _add_page_cand(sk, 0, u_r.get("page_id"), u_r.get("page_title") or u_r.get("trang_nguon"))
+                elif r.get("doc_title") or r.get("page_title") or r.get("dst_name"):
+                    _add_page_cand(sk, 0, r.get("page_id"), r.get("doc_title") or r.get("page_title") or r.get("dst_name"))
+
+            facts_by_subj = self._local_facts_by_subject()
+            for ek in missing:
+                if ek.startswith("nhomcay:"):
+                    continue
+                for f in facts_by_subj.get(ek, []) or ():
+                    if not _is_local_rel_and_unit_safe(f):
+                        continue
+                    for ev in f.get("evidence") or []:
+                        if not isinstance(ev, dict):
+                            continue
+                        uid_ev = str(ev.get("unit_id") or "").strip()
+                        if uid_ev and uid_ev in safe_units_by_id:
+                            u_ev = safe_units_by_id[uid_ev]
+                            _add_page_cand(ek, 1, u_ev.get("page_id"), u_ev.get("page_title") or u_ev.get("trang_nguon"))
+
+            for u in safe_units_by_id.values():
+                for linked in u.get("du_kien_lien_ket") or []:
+                    if not isinstance(linked, dict) or not _is_local_rel_and_unit_safe(linked):
+                        continue
+                    sk_l = str(linked.get("subject_key") or "").strip()
+                    if sk_l in missing_set and not sk_l.startswith("nhomcay:"):
+                        _add_page_cand(sk_l, 1, u.get("page_id"), u.get("page_title") or u.get("trang_nguon"))
+
+            for ek in missing:
+                cands = cands_by_ek.get(ek) or []
+                if cands:
+                    cands.sort(key=lambda item: (item[0], item[1], item[2], item[4]))
+                    val = (cands[0][3], cands[0][4])
+                    self._wiki_mota_cache[ek] = val
+                    out[ek] = val
+                else:
+                    self._wiki_mota_cache[ek] = (None, "")
+            return out
         try:
             with self.driver.session(database=self.database) as sess:
                 rows = sess.run(
                     f"""
                     UNWIND $keys AS ek
-                    MATCH (n)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)
+                    MATCH (n)-[r:MO_TA_TRONG]->(doc:TaiLieuNguon)
                     WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
                       AND coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = ek
+                      AND coalesce(doc.source_quarantined, false) = false
+                      AND (NOT n:NhomCay OR toLower(coalesce(doc.title, '')) = toLower(coalesce(n.ten, '')))
                       AND {_DOC_SAFE_FILTER}
+                      AND {_rel_safe_filter("r")}
                     WITH ek, n, doc,
                          CASE WHEN toLower(coalesce(doc.title, '')) = toLower(coalesce(n.ten, '')) THEN 0 ELSE 1 END AS exact_rank
                     ORDER BY exact_rank ASC, coalesce(doc.page_id, 999999) ASC
                     WITH ek, collect({{page_id: doc.page_id, title: doc.title}})[0] AS best
                     RETURN ek AS entity_key, best.page_id AS page_id, best.title AS doc_title
                     """,
-                    keys=missing[:80],
+                    keys=missing,
                 ).data()
             found: set[str] = set()
             for r in rows:
@@ -329,7 +609,7 @@ class Neo4jExplorer:
                     val = (pid, title)
                     self._wiki_mota_cache[ek] = val
                     out[ek] = val
-            for k in missing[:80]:
+            for k in missing:
                 if k not in found:
                     self._wiki_mota_cache[k] = (None, "")
         except _NEO4J_SAFE_ERRORS:
@@ -498,6 +778,20 @@ class Neo4jExplorer:
         if not target_ids:
             return []
 
+        if self.driver is None and self.local_index is not None:
+            local_units = {str(u.get("unit_id") or u.get("chunk_id") or ""): u for u in self._local_rows("text_units") if u.get("unit_id") or u.get("chunk_id")}
+            for uid in target_ids:
+                unit = local_units.get(uid)
+                if not unit:
+                    continue
+                entry = meta_by_uid[uid]
+                if not entry.get("full_text"):
+                    entry["full_text"] = str(unit.get("clean_text") or unit.get("noi_dung") or "").strip()
+                if not entry.get("page_title"):
+                    entry["page_title"] = str(unit.get("page_title") or unit.get("trang_nguon") or "").strip()
+                entry["page_id"] = unit.get("page_id")
+                entry["section_path"] = str(unit.get("heading_path") or unit.get("section_path") or "")
+                entry["unit_index"] = unit.get("order_index")
         valid_neo_ids: set[str] | None = None
         if self.driver is not None:
             try:
@@ -741,7 +1035,8 @@ class Neo4jExplorer:
                 """
                 MATCH (n)
                 WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
-                  AND coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
+                  AND (n.crop_key = $entity_key OR n.variety_key = $entity_key
+                       OR n.concept_key = $entity_key OR n.key = $entity_key OR n.taxon_key = $entity_key)
                 RETURN labels(n) AS labels,
                        coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
                        n.ten AS ten,
@@ -812,6 +1107,7 @@ class Neo4jExplorer:
                 MATCH (n)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
                 WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
                   AND coalesce(q.ocr_temp_suspect, false) = false
+                      AND coalesce(q.unit_anomaly, false) = false
                   AND coalesce(q.source_quarantined, false) = false
                 OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
                 WHERE {_DOC_SAFE_FILTER}
@@ -1041,12 +1337,16 @@ class Neo4jExplorer:
 
     def find_query_entities(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
         """Tìm động các thực thể cây/giống/sâu bệnh/hoạt chất được nêu trực tiếp trong câu hỏi."""
-        if self.driver is None:
+        if self.driver is None and self.local_index is None:
             return []
         qn = norm_vi_key(query or "")
         if not qn:
             return []
         q_masked = mask_vi_compound_homonyms(qn)
+        q_surf_norm = normalize_entity_surface(query or "")
+        q_fold_toks = set(re.findall(r"[^\W_]+", fold_text(query or ""), re.UNICODE)) | set(
+            re.findall(r"[^\W_]+", q_surf_norm, re.UNICODE)
+        )
         stop_surfaces = {
             "cây", "giống", "cây trồng", "nhóm cây", "sâu bệnh", "bệnh hại", "sâu hại",
             "bệnh", "sâu", "nấm", "vi rút", "virus", "bệnh cây", "bệnh cây trồng",
@@ -1113,129 +1413,48 @@ class Neo4jExplorer:
             if t_clean and t_clean not in prod_core_terms:
                 prod_core_terms.append(t_clean)
 
-        rows_by_key: dict[str, dict[str, Any]] = {}
-        ft_q = _escape_lucene(re.sub(r"\s+", " ", query).strip())
-        try:
-            with self.driver.session(database=self.database) as sess:
-                if ft_q:
-                    try:
-                        ft_rows = sess.run(
-                            """
-                            MATCH (n)
-                            SEARCH n IN (FULLTEXT INDEX wikicrop_vietnamese_ft FOR $search_text LIMIT $limit)
-                            SCORE AS score
-                            WHERE (n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:HoatChatDuongChat OR n:SanPhamVatTu OR n:PhanLoaiSinhHoc OR n:NhomCay OR n:DiaDanh OR n:TacGiaDonVi)
-                              AND NOT coalesce(n.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
-                            RETURN labels(n) AS nhan,
-                                   coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
-                                   n.ten AS ten_chinh,
-                                   coalesce(n.cach_goi, []) + coalesce(n.aliases, []) AS cach_goi,
-                                   coalesce(n.mo_ta, '') AS mo_ta,
-                                   n.has_dedicated_page AS has_dedicated_page,
-                                   n.dedicated_page_id AS dedicated_page_id,
-                                   coalesce(n.dedicated_page_type, '') AS dedicated_page_type,
-                                   n.fact_count AS fact_count,
-                                   n.degree AS degree,
-                                   n.coverage_status AS coverage_status,
-                                   score AS match_score
-                            ORDER BY match_score DESC
-                            LIMIT $limit
-                            """,
-                            search_text=ft_q,
-                            limit=36,
-                        ).data()
-                        for r in ft_rows:
-                            ek = str(r.get("entity_key") or "").strip()
-                            if ek and ek not in rows_by_key:
-                                rows_by_key[ek] = r
-                    except _NEO4J_SAFE_ERRORS:
-                        pass
-
-                if cand_terms:
-                    try:
-                        exact_rows = sess.run(
-                            """
-                            MATCH (n)
-                            WHERE (n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:HoatChatDuongChat OR n:SanPhamVatTu OR n:PhanLoaiSinhHoc OR n:NhomCay OR n:DiaDanh OR n:TacGiaDonVi)
-                              AND NOT coalesce(n.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
-                              AND (
-                                toLower(coalesce(n.ten, '')) IN $terms
-                                OR any(a IN (coalesce(n.cach_goi, []) + coalesce(n.aliases, [])) WHERE toLower(a) IN $terms)
-                              )
-                            RETURN labels(n) AS nhan,
-                                   coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
-                                   n.ten AS ten_chinh,
-                                   coalesce(n.cach_goi, []) + coalesce(n.aliases, []) AS cach_goi,
-                                   coalesce(n.mo_ta, '') AS mo_ta,
-                                   n.has_dedicated_page AS has_dedicated_page,
-                                   n.dedicated_page_id AS dedicated_page_id,
-                                   coalesce(n.dedicated_page_type, '') AS dedicated_page_type,
-                                   n.fact_count AS fact_count,
-                                   n.degree AS degree,
-                                   n.coverage_status AS coverage_status,
-                                   10.0 AS match_score
-                            ORDER BY coalesce(n.has_dedicated_page, false) DESC,
-                                     coalesce(n.fact_count, 0) DESC,
-                                     size(coalesce(n.ten, '')) DESC,
-                                     coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) ASC
-                            LIMIT 36
-                            """,
-                            terms=cand_terms[:240],
-                        ).data()
-                        for r in exact_rows:
-                            ek = str(r.get("entity_key") or "").strip()
-                            if ek and ek not in rows_by_key:
-                                rows_by_key[ek] = r
-                    except _NEO4J_SAFE_ERRORS:
-                        pass
-                if prod_core_terms:
-                    try:
-                        # Strip trademark glyphs ®/™/© before matching formulation-bearing product names (F-05/F-06)
-                        prod_rows = sess.run(
-                            """
-                            MATCH (n:SanPhamVatTu)
-                            WITH n, replace(replace(replace(toLower(coalesce(n.ten, '')), '®', ''), '™', ''), '©', '') AS clean_ten
-                            WHERE any(pt IN $pterms WHERE clean_ten CONTAINS pt)
-                            RETURN labels(n) AS nhan,
-                                   coalesce(n.concept_key, n.key) AS entity_key,
-                                   n.ten AS ten_chinh,
-                                   coalesce(n.cach_goi, []) + coalesce(n.aliases, []) AS cach_goi,
-                                   coalesce(n.mo_ta, '') AS mo_ta,
-                                   n.has_dedicated_page AS has_dedicated_page,
-                                   n.dedicated_page_id AS dedicated_page_id,
-                                   coalesce(n.dedicated_page_type, '') AS dedicated_page_type,
-                                   n.fact_count AS fact_count,
-                                   n.degree AS degree,
-                                   n.coverage_status AS coverage_status,
-                                   9.5 AS match_score
-                            LIMIT 12
-                            """,
-                            pterms=prod_core_terms[:16],
-                        ).data()
-                        for r in prod_rows:
-                            ek = str(r.get("entity_key") or "").strip()
-                            if ek and ek not in rows_by_key:
-                                rows_by_key[ek] = r
-                    except _NEO4J_SAFE_ERRORS:
-                        pass
-        except _NEO4J_SAFE_ERRORS:
-            rows_by_key = {}
-
-        if not rows_by_key:
-            candidates = self.search_entities(query, limit=max(limit * 4, 24))
-        else:
+        if self.driver is None and self.local_index is not None:
             candidates = []
-            for ek, r in rows_by_key.items():
-                labels = [lbl for lbl in (r.get("nhan") or []) if lbl not in {"ThucTheCayTrong", "KhaiNiemMien"}]
+            for ent in self._local_entities():
+                if not _is_local_rel_and_unit_safe(ent):
+                    continue
+                ek = str(
+                    ent.get("entity_key")
+                    or ent.get("key")
+                    or ent.get("crop_key")
+                    or ent.get("variety_key")
+                    or ent.get("concept_key")
+                    or ent.get("taxon_key")
+                    or ""
+                ).strip()
+                if not ek or ek in {"taxon:plantae", "phanloaisinhhoc:plantae"}:
+                    continue
+                raw_nhan = ent.get("nhan") or ent.get("labels") or []
+                if isinstance(raw_nhan, str):
+                    raw_nhan = [raw_nhan]
+                sub_lbl = str(ent.get("sub_label") or ent.get("label") or "").strip()
+                labels = [str(l) for l in raw_nhan if str(l) not in {"ThucTheCayTrong", "KhaiNiemMien"} and str(l)]
+                if sub_lbl and sub_lbl not in labels:
+                    labels.insert(0, sub_lbl)
+                lbl = sub_lbl or (labels[0] if labels else "ThucThe")
+                if lbl not in allowed_labels:
+                    continue
+                ten_val = str(ent.get("ten") or ent.get("ten_chinh") or ent.get("name") or ek)
                 dedup_aliases: list[str] = []
-                for raw_a in r.get("cach_goi") or []:
+                for raw_a in [*(ent.get("cach_goi") or []), *(ent.get("aliases") or [])]:
                     sa = str(raw_a or "").strip()
                     if sa and sa not in dedup_aliases:
                         dedup_aliases.append(sa)
-                raw_has_ded = r.get("has_dedicated_page")
-                raw_fact_cnt = r.get("fact_count")
-                raw_deg_cnt = r.get("degree")
-                cov_raw = str(r.get("coverage_status") or "").strip()
+                if not any(
+                    set(re.findall(r"[^\W_]+", normalize_entity_surface(sf), re.UNICODE)) & q_fold_toks
+                    for sf in (ten_val, *dedup_aliases)
+                    if sf
+                ):
+                    continue
+                raw_has_ded = ent.get("has_dedicated_page")
+                raw_fact_cnt = ent.get("fact_count")
+                raw_deg_cnt = ent.get("degree")
+                cov_raw = str(ent.get("coverage_status") or "").strip()
                 has_any_cov_meta = (
                     cov_raw in {"full", "mention_only", "stub_empty"}
                     or raw_has_ded is not None
@@ -1262,19 +1481,186 @@ class Neo4jExplorer:
                     cov_status = ""
                 candidates.append({
                     "entity_key": ek,
-                    "label": labels[0] if labels else ((r.get("nhan") or ["ThucThe"])[0]),
-                    "labels": r.get("nhan") or [],
-                    "ten": str(r.get("ten_chinh") or ek),
+                    "label": lbl,
+                    "labels": list(raw_nhan) if raw_nhan else [lbl],
+                    "ten": ten_val,
                     "cach_goi": dedup_aliases[:12],
-                    "mo_ta": str(r.get("mo_ta") or ""),
+                    "mo_ta": str(ent.get("mo_ta") or ""),
                     "has_dedicated_page": has_ded,
-                    "dedicated_page_id": r.get("dedicated_page_id"),
-                    "dedicated_page_type": str(r.get("dedicated_page_type") or ""),
+                    "dedicated_page_id": ent.get("dedicated_page_id"),
+                    "dedicated_page_type": str(ent.get("dedicated_page_type") or ""),
                     "fact_count": fact_cnt,
                     "degree": deg_cnt,
                     "coverage_status": cov_status,
-                    "score": float(r.get("match_score") or 0.0),
+                    "score": float(ent.get("match_score") or 10.0),
                 })
+        else:
+            rows_by_key: dict[str, dict[str, Any]] = {}
+            ft_q = _escape_lucene(re.sub(r"\s+", " ", query).strip())
+            try:
+                with self.driver.session(database=self.database) as sess:
+                    if ft_q:
+                        try:
+                            ft_rows = sess.run(
+                                """
+                                MATCH (n)
+                                SEARCH n IN (FULLTEXT INDEX wikicrop_vietnamese_ft FOR $search_text LIMIT $limit)
+                                SCORE AS score
+                                WHERE (n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:HoatChatDuongChat OR n:SanPhamVatTu OR n:PhanLoaiSinhHoc OR n:NhomCay OR n:DiaDanh OR n:TacGiaDonVi)
+                                  AND NOT coalesce(n.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
+                                RETURN labels(n) AS nhan,
+                                       coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
+                                       n.ten AS ten_chinh,
+                                       coalesce(n.cach_goi, []) + coalesce(n.aliases, []) AS cach_goi,
+                                       coalesce(n.mo_ta, '') AS mo_ta,
+                                       n.has_dedicated_page AS has_dedicated_page,
+                                       n.dedicated_page_id AS dedicated_page_id,
+                                       coalesce(n.dedicated_page_type, '') AS dedicated_page_type,
+                                       n.fact_count AS fact_count,
+                                       n.degree AS degree,
+                                       n.coverage_status AS coverage_status,
+                                       score AS match_score
+                                ORDER BY match_score DESC
+                                LIMIT $limit
+                                """,
+                                search_text=ft_q,
+                                limit=36,
+                            ).data()
+                            for r in ft_rows:
+                                ek = str(r.get("entity_key") or "").strip()
+                                if ek and ek not in rows_by_key:
+                                    rows_by_key[ek] = r
+                        except _NEO4J_SAFE_ERRORS:
+                            pass
+
+                    if cand_terms:
+                        try:
+                            exact_rows = sess.run(
+                                """
+                                MATCH (n)
+                                WHERE (n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:HoatChatDuongChat OR n:SanPhamVatTu OR n:PhanLoaiSinhHoc OR n:NhomCay OR n:DiaDanh OR n:TacGiaDonVi)
+                                  AND NOT coalesce(n.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
+                                  AND (
+                                    toLower(coalesce(n.ten, '')) IN $terms
+                                    OR any(a IN (coalesce(n.cach_goi, []) + coalesce(n.aliases, [])) WHERE toLower(a) IN $terms)
+                                    OR replace(toLower(coalesce(n.ten, '')), ' ', '') IN $compact_terms
+                                    OR any(a IN (coalesce(n.cach_goi, []) + coalesce(n.aliases, []))
+                                           WHERE replace(toLower(a), ' ', '') IN $compact_terms)
+                                  )
+                                RETURN labels(n) AS nhan,
+                                       coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
+                                       n.ten AS ten_chinh,
+                                       coalesce(n.cach_goi, []) + coalesce(n.aliases, []) AS cach_goi,
+                                       coalesce(n.mo_ta, '') AS mo_ta,
+                                       n.has_dedicated_page AS has_dedicated_page,
+                                       n.dedicated_page_id AS dedicated_page_id,
+                                       coalesce(n.dedicated_page_type, '') AS dedicated_page_type,
+                                       n.fact_count AS fact_count,
+                                       n.degree AS degree,
+                                       n.coverage_status AS coverage_status,
+                                       10.0 AS match_score
+                                ORDER BY coalesce(n.has_dedicated_page, false) DESC,
+                                         coalesce(n.fact_count, 0) DESC,
+                                         size(coalesce(n.ten, '')) DESC,
+                                         coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) ASC
+                                LIMIT 36
+                                """,
+                                terms=cand_terms[:240],
+                                compact_terms=[re.sub(r"\s+", "", t) for t in cand_terms[:240]],
+                            ).data()
+                            for r in exact_rows:
+                                ek = str(r.get("entity_key") or "").strip()
+                                if ek and ek not in rows_by_key:
+                                    rows_by_key[ek] = r
+                        except _NEO4J_SAFE_ERRORS:
+                            pass
+                    if prod_core_terms:
+                        try:
+                            # Strip trademark glyphs ®/™/© before matching formulation-bearing product names (F-05/F-06)
+                            prod_rows = sess.run(
+                                """
+                                MATCH (n:SanPhamVatTu)
+                                WITH n, replace(replace(replace(toLower(coalesce(n.ten, '')), '®', ''), '™', ''), '©', '') AS clean_ten
+                                WHERE any(pt IN $pterms WHERE clean_ten CONTAINS pt)
+                                RETURN labels(n) AS nhan,
+                                       coalesce(n.concept_key, n.key) AS entity_key,
+                                       n.ten AS ten_chinh,
+                                       coalesce(n.cach_goi, []) + coalesce(n.aliases, []) AS cach_goi,
+                                       coalesce(n.mo_ta, '') AS mo_ta,
+                                       n.has_dedicated_page AS has_dedicated_page,
+                                       n.dedicated_page_id AS dedicated_page_id,
+                                       coalesce(n.dedicated_page_type, '') AS dedicated_page_type,
+                                       n.fact_count AS fact_count,
+                                       n.degree AS degree,
+                                       n.coverage_status AS coverage_status,
+                                       9.5 AS match_score
+                                LIMIT 12
+                                """,
+                                pterms=prod_core_terms[:16],
+                            ).data()
+                            for r in prod_rows:
+                                ek = str(r.get("entity_key") or "").strip()
+                                if ek and ek not in rows_by_key:
+                                    rows_by_key[ek] = r
+                        except _NEO4J_SAFE_ERRORS:
+                            pass
+            except _NEO4J_SAFE_ERRORS:
+                rows_by_key = {}
+
+            if not rows_by_key:
+                candidates = self.search_entities(query, limit=max(limit * 4, 24))
+            else:
+                candidates = []
+                for ek, r in rows_by_key.items():
+                    labels = [lbl for lbl in (r.get("nhan") or []) if lbl not in {"ThucTheCayTrong", "KhaiNiemMien"}]
+                    dedup_aliases = []
+                    for raw_a in r.get("cach_goi") or []:
+                        sa = str(raw_a or "").strip()
+                        if sa and sa not in dedup_aliases:
+                            dedup_aliases.append(sa)
+                    raw_has_ded = r.get("has_dedicated_page")
+                    raw_fact_cnt = r.get("fact_count")
+                    raw_deg_cnt = r.get("degree")
+                    cov_raw = str(r.get("coverage_status") or "").strip()
+                    has_any_cov_meta = (
+                        cov_raw in {"full", "mention_only", "stub_empty"}
+                        or raw_has_ded is not None
+                        or raw_fact_cnt is not None
+                        or raw_deg_cnt is not None
+                    )
+                    if has_any_cov_meta:
+                        has_ded = bool(raw_has_ded) if raw_has_ded is not None else False
+                        fact_cnt = int(raw_fact_cnt or 0)
+                        deg_cnt = int(raw_deg_cnt or 0)
+                        cov_status = (
+                            cov_raw
+                            if cov_raw in {"full", "mention_only", "stub_empty"}
+                            else classify_coverage_status(
+                                has_dedicated_page=bool(has_ded),
+                                fact_count=fact_cnt,
+                                degree=deg_cnt,
+                            )
+                        )
+                    else:
+                        has_ded = None
+                        fact_cnt = None
+                        deg_cnt = None
+                        cov_status = ""
+                    candidates.append({
+                        "entity_key": ek,
+                        "label": labels[0] if labels else ((r.get("nhan") or ["ThucThe"])[0]),
+                        "labels": r.get("nhan") or [],
+                        "ten": str(r.get("ten_chinh") or ek),
+                        "cach_goi": dedup_aliases[:12],
+                        "mo_ta": str(r.get("mo_ta") or ""),
+                        "has_dedicated_page": has_ded,
+                        "dedicated_page_id": r.get("dedicated_page_id"),
+                        "dedicated_page_type": str(r.get("dedicated_page_type") or ""),
+                        "fact_count": fact_cnt,
+                        "degree": deg_cnt,
+                        "coverage_status": cov_status,
+                        "score": float(r.get("match_score") or 0.0),
+                    })
 
         matched: list[tuple[int, int, float, int, int, dict[str, Any]]] = []
         seen_keys: set[str] = set()
@@ -1288,7 +1674,10 @@ class Neo4jExplorer:
             best_len = 0
             best_span: tuple[int, int] | None = None
             for idx_s, raw_s in enumerate(surfaces):
-                sn = norm_vi_key(raw_s)
+                # Ignore trademark markers in both names and query surfaces,
+                # so user-facing product names can link to branded catalog names.
+                raw_s_clean = re.sub(r"(?i)(?:®|™|©|\bTM\b)", "", raw_s)
+                sn = norm_vi_key(raw_s_clean)
                 if len(sn) < 2 or sn in stop_surfaces:
                     continue
                 is_alias = idx_s > 0
@@ -1329,6 +1718,25 @@ class Neo4jExplorer:
                                     break
                         else:
                             m_obj = re.search(rf"(?<!\w){re.escape(sn_fold)}(?!\w)", hay_fold)
+                    if not m_obj and any(ch.isdigit() for ch in sn_fold):
+                        sn_flex = re.sub(
+                            r"(?<=[a-z])(?:\\\s+|\s*)(?=\d)|(?<=\d)(?:\\\s+|\s*)(?=[a-z])",
+                            r"\\s*",
+                            re.escape(sn_fold),
+                        )
+                        if lbl == "PhanNhomGiong":
+                            for cand_m in re.finditer(rf"(?<!\w){sn_flex}(?!\w)", hay_fold):
+                                if not is_span_inside_pest_phrase(qn, cand_m.start(), cand_m.end()):
+                                    m_obj = cand_m
+                                    break
+                        else:
+                            m_obj = re.search(rf"(?<!\w){sn_flex}(?!\w)", hay_fold)
+                # Fuzzy/code-fold paths may never change numeric identity.
+                if m_obj and any(ch.isdigit() for ch in sn):
+                    q_digits = "".join(re.findall(r"\d", hay[m_obj.start():m_obj.end()]))
+                    s_digits = "".join(re.findall(r"\d", sn))
+                    if q_digits != s_digits:
+                        m_obj = None
                 if m_obj and len(sn) > best_len:
                     best_len = len(sn)
                     best_span = (m_obj.start(), m_obj.end())
@@ -1392,7 +1800,7 @@ class Neo4jExplorer:
             accepted_spans.append((st, en, is_stub_pn))
             clean_item = {k: v for k, v in enriched.items() if k not in {"_match_span", "_core_span", "_core_len", "_cov_rank", "_rich_score"}}
             kept_items.append(clean_item)
-            if len(kept_items) >= limit:
+            if len(kept_items) >= max(limit * 2, limit + 8):
                 break
         # F-02: Promote canonical GiongCay (fact_count > 0) when a zero-fact stub shadows exact surface (e.g. 'NK66' -> 'NK66 Bt/GT')
         stub_vars = [
@@ -1405,7 +1813,7 @@ class Neo4jExplorer:
                 or (len(str(it.get("ten") or "").strip()) >= 3 and any(ch.isdigit() for ch in str(it.get("ten") or "")))
             )
         ]
-        if stub_vars:
+        if stub_vars and self.driver is not None:
             stub_terms = list(dict.fromkeys(str(it.get("ten") or "").strip().lower() for it in stub_vars))
             try:
                 with self.driver.session(database=self.database) as sess:
@@ -1479,7 +1887,7 @@ class Neo4jExplorer:
                             seen_final.add(it_ek)
                             final_kept.append(it)
                     kept_items = final_kept
-        return kept_items
+        return post_filter_linked_entities(kept_items, query)[:max(1, int(limit))]
 
     def get_crop_varieties_by_traits(
         self,
@@ -1504,6 +1912,7 @@ class Neo4jExplorer:
                     WHERE coalesce(c.crop_key, c.key) IN $crop_keys
                       AND coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
+                      AND coalesce(q.unit_anomaly, false) = false
                       AND NOT EXISTS {{ MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }}
                     OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
                     WHERE {_DOC_SAFE_FILTER}
@@ -2603,6 +3012,9 @@ class Neo4jExplorer:
                     MATCH (a:TacGiaDonVi)-[:BAO_GOM*0..2]->(sub:TacGiaDonVi)<-[r:DUOC_CHON_TAO_BOI]-(p)
                     WHERE coalesce(a.concept_key, a.key, a.entity_key) IN $akeys
                       AND (p:CayTrong OR p:GiongCay OR p:PhanNhomGiong)
+                      AND coalesce(a.source_quarantined, false) = false
+                      AND coalesce(sub.source_quarantined, false) = false
+                      AND coalesce(p.source_quarantined, false) = false
                       AND {_REL_SAFE_FILTER}
                     OPTIONAL MATCH (parent:CayTrong)-[:BAO_GOM*1..3]->(p)
                     WITH a, sub, r, p, head(collect(DISTINCT parent)) AS pc
@@ -2632,10 +3044,13 @@ class Neo4jExplorer:
                 if pkeys and bred_rows:
                     bkeys = list(dict.fromkeys(str(r.get("plant_key") or "").strip() for r in bred_rows if r.get("plant_key")))
                     pr_rows = sess.run(
-                        """
+                        f"""
                         MATCH (p)-[pr:KHANG|BI_HAI_BOI]->(sb:SauBenh)
                         WHERE coalesce(p.variety_key, p.crop_key, p.key, '') IN $bkeys
                           AND coalesce(sb.concept_key, sb.key, sb.entity_key) IN $pkeys
+                          AND coalesce(p.source_quarantined, false) = false
+                          AND coalesce(sb.source_quarantined, false) = false
+                          AND {_rel_safe_filter("pr")}
                         RETURN DISTINCT coalesce(p.variety_key, p.crop_key, p.key, '') AS plant_key,
                                type(pr) AS rel_type
                         """,
@@ -2713,9 +3128,166 @@ class Neo4jExplorer:
         limit: int = 6,
     ) -> list[dict[str, Any]]:
         """Tìm chính xác thực thể khái niệm nhiều từ (>= 2 tiếng; hoặc 1 tiếng :DieuKienMoiTruong có deg >= 5) cho truy vấn nghịch đảo an toàn."""
-        if self.driver is None or not (query or "").strip() or not labels:
+        if not (query or "").strip() or not labels:
             return []
         qn = norm_vi_key(query)
+        qn_folded = fold_text(qn)
+        sym_ctx_cues = (
+            "triệu chứng", "trieu chung",
+            "bệnh gì", "benh gi",
+            "dấu hiệu", "dau hieu",
+            "biểu hiện", "bieu hien",
+            "sâu gì", "sau gi",
+            "sâu nào", "sau nao",
+            "do sâu", "do sau",
+            "do bệnh", "do benh",
+            "bị con gì", "bi con gi",
+            "côn trùng gì", "con trung gi",
+        )
+        sym_ctx = any(k in qn or k in qn_folded for k in sym_ctx_cues)
+        extra_sym_stops = {
+            "triệu", "chứng", "bệnh", "dấu", "hiệu", "biểu", "hiện",
+            "của", "làm", "gây", "bị", "là", "gì",
+            "sâu", "do", "con", "côn", "trùng", "nào",
+        }
+        if self.driver is None and self.local_index is not None:
+            emap = self._local_entity_map()
+            candidates: list[dict[str, Any]] = []
+            q_tokens = set(re.findall(r"[^\W_]+", qn, re.UNICODE))
+            uni_stops_local = {
+                "hãy", "của", "và", "trong", "với", "những", "như", "thế", "nào", "có", "được",
+                "không", "là", "cho", "tôi", "biết", "giữa", "cần", "nên", "trên", "tại", "theo",
+                "về", "để", "khi", "các", "loại", "cây", "trồng", "giống", "chịu", "tốt", "thích",
+                "hợp", "phù", "gì", "sao", "ở", "ra", "vào", "hay", "nhất", "hơn", "một", "số",
+            }
+            matched_crop_tokens: set[str] = set()
+            for ent_c in emap.values():
+                if not _is_local_rel_and_unit_safe(ent_c):
+                    continue
+                lbls_c = {
+                    str(x)
+                    for x in [
+                        ent_c.get("label"),
+                        ent_c.get("sub_label"),
+                        *(ent_c.get("labels") or ()),
+                        *(ent_c.get("nhan") or ()),
+                    ]
+                    if x
+                }
+                if not (lbls_c & {"CayTrong", "GiongCay"}):
+                    continue
+                for surf_c in [str(ent_c.get("ten") or ""), *(str(a) for a in (ent_c.get("cach_goi") or ent_c.get("aliases") or []))]:
+                    sfn_c = norm_vi_key(surf_c)
+                    sfn_core = re.sub(r"^(?:cây|giống)\s+", "", sfn_c).strip()
+                    for cand_sf in (sfn_c, sfn_core):
+                        if cand_sf and re.search(rf"(?<!\w){re.escape(cand_sf)}(?!\w)", qn):
+                            matched_crop_tokens.update(re.findall(r"[^\W_]+", sfn_c, re.UNICODE))
+            sym_stops_local = uni_stops_local | extra_sym_stops
+            symptom_query_tokens = {
+                w for w in (q_tokens - matched_crop_tokens)
+                if len(w) >= 2 and w not in sym_stops_local
+            }
+            symptom_query_folded = {fold_text(w) for w in symptom_query_tokens}
+            for ek, ent in emap.items():
+                if not _is_local_rel_and_unit_safe(ent):
+                    continue
+                lbl = str(ent.get("sub_label") or ent.get("label") or "")
+                if lbl not in labels:
+                    continue
+                deg_i = int(ent.get("degree") or 0)
+                surfaces = [str(ent.get("ten") or ""), *(str(a) for a in (ent.get("cach_goi") or ent.get("aliases") or []))]
+                best = 0.0
+                best_hit_n = 0
+                for surface in surfaces:
+                    sn = norm_vi_key(surface)
+                    n_w = len(sn.split())
+                    if (
+                        (n_w >= 2)
+                        or (
+                            allow_single_env
+                            and lbl == "DieuKienMoiTruong"
+                            and n_w == 1
+                            and len(sn) >= 3
+                            and sn not in uni_stops_local
+                            and deg_i >= 5
+                        )
+                    ) and re.search(rf"(?<!\w){re.escape(sn)}(?!\w)", qn):
+                        best = 1.0
+                        if lbl == "TrieuChung":
+                            st_ex_all = {w for w in re.findall(r"[^\W_]+", sn, re.UNICODE) if len(w) >= 2}
+                            st_ex_clean = {w for w in st_ex_all if w not in sym_stops_local}
+                            st_ex = st_ex_clean if len(st_ex_clean) >= 2 else st_ex_all
+                            best_hit_n = max(best_hit_n, len(st_ex & symptom_query_tokens) or len(st_ex))
+                        else:
+                            best_hit_n = max(best_hit_n, n_w)
+                    if lbl == "TrieuChung":
+                        st_all = {w for w in re.findall(r"[^\W_]+", sn, re.UNICODE) if len(w) >= 2}
+                        st_clean = {w for w in st_all if w not in sym_stops_local}
+                        st = st_clean if len(st_clean) >= 2 else st_all
+                        if len(st) >= 2:
+                            hit_n = len(st & symptom_query_tokens)
+                            if hit_n == 0 and symptom_query_folded:
+                                hit_n = len({fold_text(w) for w in st} & symptom_query_folded)
+                            overlap_ratio = hit_n / len(st)
+                            if (
+                                hit_n >= 2
+                                and (overlap_ratio >= 0.75 or (sym_ctx and overlap_ratio >= 0.5))
+                                and (overlap_ratio > best or (overlap_ratio == best and hit_n > best_hit_n))
+                            ):
+                                best = overlap_ratio
+                                best_hit_n = hit_n
+                if best >= 1.0 or (lbl == "TrieuChung" and best >= (0.5 if sym_ctx else 0.75)):
+                    als = list(dict.fromkeys(str(a).strip() for a in (ent.get("cach_goi") or ent.get("aliases") or []) if str(a or "").strip()))
+                    is_exact = best >= 1.0
+                    if lbl == "TrieuChung":
+                        tier = (
+                            2
+                            if (
+                                (best >= 0.70 and best_hit_n >= 4)
+                                or (is_exact and best_hit_n >= max(2, int(0.7 * max(1, len(symptom_query_tokens)))))
+                            )
+                            else (1 if is_exact else 0)
+                        )
+                    else:
+                        tier = 2 if is_exact else 0
+                    candidates.append({
+                        "entity_key": ek,
+                        "ten": str(ent.get("ten") or ""),
+                        "label": lbl,
+                        "cach_goi": als,
+                        "degree": deg_i,
+                        "match_score": best,
+                        "exact_match": is_exact,
+                        "_tier": tier,
+                        "_hit_n": best_hit_n,
+                    })
+            max_sym_hits = max(
+                (int(c.get("_hit_n") or 0) for c in candidates if c["label"] == "TrieuChung"),
+                default=0,
+            )
+            if any(
+                c["label"] == "TrieuChung"
+                and c["exact_match"]
+                and int(c.get("_hit_n") or 0) >= max_sym_hits
+                and int(c.get("_hit_n") or 0) >= max(2, int(0.7 * max(1, len(symptom_query_tokens))))
+                for c in candidates
+            ):
+                candidates = [c for c in candidates if c["label"] != "TrieuChung" or c["exact_match"]]
+            candidates.sort(
+                key=lambda x: (
+                    -int(x.get("_tier") or 0),
+                    -int(x.get("_hit_n") or 0),
+                    -round(float(x.get("match_score") or 0.0), 4),
+                    -int(x.get("degree") or 0),
+                    x["entity_key"],
+                )
+            )
+            return [
+                {k: v for k, v in c.items() if k not in {"_tier", "_hit_n"}}
+                for c in candidates[:max(1, int(limit))]
+            ]
+        if self.driver is None:
+            return []
         raw_words = [w for w in re.findall(r"[^\W_]+(?:-[^\W_]+)*", qn, re.UNICODE) if len(w) >= 1]
         uni_stops_inv = {
             "hãy", "của", "và", "trong", "với", "những", "như", "thế", "nào", "có", "được",
@@ -2826,77 +3398,128 @@ class Neo4jExplorer:
             if len(kept) >= limit:
                 break
 
-        # Token-set fallback for inverted Vietnamese :TrieuChung phrases (e.g. "chùn đọt" -> "đọt chùn lại")
-        has_exact_sym = any(str(x.get("label") or "") == "TrieuChung" for x in kept)
-        sym_ctx = any(
-            k in qn
-            for k in ("triệu chứng", "trieu chung", "bệnh gì", "benh gi", "dấu hiệu", "dau hieu", "biểu hiện", "bieu hien")
-        )
-        if not has_exact_sym and "TrieuChung" in allowed and sym_ctx and len(kept) < limit:
-            sym_stops = uni_stops_inv | {
-                "triệu", "chứng", "bệnh", "dấu", "hiệu", "biểu", "hiện", "của", "làm", "gây", "bị", "là", "gì",
-            }
-            q_sym_toks = list(
-                dict.fromkeys(
-                    w for w in raw_words
-                    if len(w) >= 2 and w not in sym_stops and "-" not in w
-                )
+        # Token-set fallback for inverted Vietnamese :TrieuChung phrases & host-crop insertion
+        sym_stops = uni_stops_inv | extra_sym_stops
+        q_sym_toks = list(
+            dict.fromkeys(
+                w for w in raw_words
+                if len(w) >= 2 and w not in sym_stops and "-" not in w
             )
-            if len(q_sym_toks) >= 2:
+        )
+        matched_crop_toks: set[str] = set()
+        if "TrieuChung" in allowed and sym_ctx and q_sym_toks:
+            crop_terms = list(dict.fromkeys(
+                [w for w in raw_words if len(w) >= 2 and w not in sym_stops] + cand_terms[:240]
+            ))
+            if crop_terms:
                 try:
                     with self.driver.session(database=self.database) as sess:
-                        s_rows = sess.run(
+                        c_rows = sess.run(
                             """
-                            MATCH (n:TrieuChung)
-                            WHERE count { (n)--() } >= 1
-                              AND size([t IN $q_tokens WHERE toLower(coalesce(n.ten, '')) CONTAINS t]) >= 2
-                            RETURN coalesce(n.concept_key, n.key, n.entity_key) AS entity_key,
-                                   coalesce(n.ten, '') AS ten,
-                                   coalesce(n.cach_goi, []) + coalesce(n.aliases, []) AS cach_goi,
-                                   count { (n)--() } AS deg
-                            LIMIT 30
+                            MATCH (c:CayTrong)
+                            WHERE toLower(coalesce(c.ten, '')) IN $terms
+                               OR replace(toLower(coalesce(c.ten, '')), 'cây ', '') IN $terms
+                               OR any(a IN (coalesce(c.cach_goi, []) + coalesce(c.aliases, [])) WHERE toLower(a) IN $terms)
+                            RETURN coalesce(c.ten, '') AS ten,
+                                   coalesce(c.cach_goi, []) + coalesce(c.aliases, []) AS cach_goi
                             """,
-                            q_tokens=q_sym_toks[:8],
+                            terms=crop_terms[:260],
                         ).data()
                 except _NEO4J_SAFE_ERRORS:
-                    s_rows = []
-                q_sym_set = set(q_sym_toks)
-                scored_syms: list[tuple[int, float, int, dict[str, Any]]] = []
-                for sr in s_rows:
-                    sek = str(sr.get("entity_key") or "").strip()
-                    sten = str(sr.get("ten") or "").strip()
-                    if not sek or not sten:
-                        continue
-                    sn_toks = [
-                        w for w in re.findall(r"[^\W_]+", norm_vi_key(sten), re.UNICODE)
-                        if len(w) >= 2
-                    ]
-                    if not sn_toks:
-                        continue
-                    hit_n = len(q_sym_set & set(sn_toks))
-                    overlap_ratio = hit_n / max(1, len(sn_toks))
-                    if hit_n >= 2 and overlap_ratio >= 0.5:
-                        scored_syms.append((
-                            hit_n,
-                            overlap_ratio,
-                            -len(sten),
-                            {
-                                "entity_key": sek,
-                                "label": "TrieuChung",
-                                "ten": sten,
-                                "cach_goi": list(dict.fromkeys(str(a).strip() for a in (sr.get("cach_goi") or []) if str(a or "").strip())),
-                                "degree": int(sr.get("deg") or 0),
-                            },
-                        ))
-                scored_syms.sort(key=lambda t: (-t[0], -t[1], -t[2]))
-                seen_sym_ek = {str(x.get("entity_key") or "") for x in kept}
-                for _hn, _ov, _nl, s_item in scored_syms:
-                    if s_item["entity_key"] in seen_sym_ek:
-                        continue
-                    seen_sym_ek.add(s_item["entity_key"])
-                    kept.append(s_item)
-                    if len(kept) >= limit:
-                        break
+                    c_rows = []
+                for cr in c_rows:
+                    for sf in [cr.get("ten"), *(cr.get("cach_goi") or [])]:
+                        sfn = norm_vi_key(str(sf or ""))
+                        sfn_core = re.sub(r"^(?:cây|giống)\s+", "", sfn).strip()
+                        if any(cand and re.search(rf"(?<!\w){re.escape(cand)}(?!\w)", qn) for cand in (sfn, sfn_core)):
+                            matched_crop_toks.update(
+                                w for w in re.findall(r"[^\W_]+", sfn, re.UNICODE) if len(w) >= 2
+                            )
+        if matched_crop_toks:
+            q_sym_toks = [w for w in q_sym_toks if w not in matched_crop_toks]
+        q_sym_set = set(q_sym_toks)
+        exact_sym_covers_query = any(
+            str(x.get("label") or "") == "TrieuChung"
+            and len(
+                {w for w in re.findall(r"[^\W_]+", norm_vi_key(str(x.get("ten") or "")), re.UNICODE) if len(w) >= 2 and w not in sym_stops}
+                & q_sym_set
+            ) >= max(2, int(0.7 * max(1, len(q_sym_set))))
+            for x in kept
+        )
+        if not exact_sym_covers_query and "TrieuChung" in allowed and sym_ctx and len(q_sym_toks) >= 2:
+            try:
+                with self.driver.session(database=self.database) as sess:
+                    s_rows = sess.run(
+                        """
+                        MATCH (n:TrieuChung)
+                        WHERE count { (n)--() } >= 1
+                          AND size([t IN $q_tokens WHERE toLower(coalesce(n.ten, '')) CONTAINS t]) >= 2
+                        WITH n,
+                             size([t IN $q_tokens WHERE toLower(coalesce(n.ten, '')) CONTAINS t]) AS hit_cnt,
+                             count { (n)--() } AS deg
+                        ORDER BY hit_cnt DESC, deg DESC, size(coalesce(n.ten, '')) DESC
+                        RETURN coalesce(n.concept_key, n.key, n.entity_key) AS entity_key,
+                               coalesce(n.ten, '') AS ten,
+                               coalesce(n.cach_goi, []) + coalesce(n.aliases, []) AS cach_goi,
+                               deg
+                        LIMIT 30
+                        """,
+                        q_tokens=q_sym_toks[:16],
+                    ).data()
+            except _NEO4J_SAFE_ERRORS:
+                s_rows = []
+            scored_syms: list[tuple[int, int, float, int, dict[str, Any]]] = []
+            for sr in s_rows:
+                sek = str(sr.get("entity_key") or "").strip()
+                sten = str(sr.get("ten") or "").strip()
+                if not sek or not sten:
+                    continue
+                sn_all = [
+                    w for w in re.findall(r"[^\W_]+", norm_vi_key(sten), re.UNICODE)
+                    if len(w) >= 2
+                ]
+                sn_clean = [w for w in sn_all if w not in sym_stops]
+                sn_toks = sn_clean if len(sn_clean) >= 2 else sn_all
+                if not sn_toks:
+                    continue
+                sn_set = set(sn_toks)
+                hit_n = len(q_sym_set & sn_set)
+                overlap_ratio = hit_n / max(1, len(sn_set))
+                if hit_n >= 2 and overlap_ratio >= 0.5:
+                    scored_syms.append((
+                        1 if overlap_ratio >= 0.70 else 0,
+                        hit_n,
+                        overlap_ratio,
+                        -len(sten),
+                        {
+                            "entity_key": sek,
+                            "label": "TrieuChung",
+                            "ten": sten,
+                            "cach_goi": list(dict.fromkeys(str(a).strip() for a in (sr.get("cach_goi") or []) if str(a or "").strip())),
+                            "degree": int(sr.get("deg") or 0),
+                        },
+                    ))
+            scored_syms.sort(key=lambda t: (-t[0], -t[1], -t[2], -t[3]))
+            if scored_syms:
+                best_sym_hits = scored_syms[0][1]
+                kept_non_short_sym = [
+                    x for x in kept
+                    if str(x.get("label") or "") != "TrieuChung"
+                    or len(
+                        {w for w in re.findall(r"[^\W_]+", norm_vi_key(str(x.get("ten") or "")), re.UNICODE) if len(w) >= 2 and w not in sym_stops}
+                        & q_sym_set
+                    ) >= best_sym_hits
+                ]
+                seen_sym_ek = {str(x.get("entity_key") or "") for x in kept_non_short_sym}
+                high_cov_syms = [
+                    s_item for _tier, _hn, _ov, _nl, s_item in scored_syms
+                    if _tier == 1 and s_item["entity_key"] not in seen_sym_ek
+                ]
+                other_syms = [
+                    s_item for _tier, _hn, _ov, _nl, s_item in scored_syms
+                    if _tier == 0 and s_item["entity_key"] not in seen_sym_ek
+                ]
+                kept = [*high_cov_syms, *kept_non_short_sym, *other_syms][:limit]
         return kept
 
     def get_concept_linked_entities(
@@ -2915,11 +3538,21 @@ class Neo4jExplorer:
         try:
             with self.driver.session(database=self.database) as sess:
                 rows = sess.run(
-                    """
+                    f"""
                     MATCH (t)
-                    WHERE coalesce(t.concept_key, t.key, t.entity_key) IN $ckeys
+                    WHERE coalesce(t.source_quarantined, false) = false
+                      AND coalesce(t.concept_key, t.key, t.entity_key) IN $ckeys
                       AND (t:TaiNguyenGen OR t:BoPhanCay OR t:GiaiDoanSinhTruong)
                     OPTIONAL MATCH (p)-[r:CO_TAI_NGUYEN_GEN|CO_BO_PHAN|CO_GIAI_DOAN|BAO_GOM]-(t)
+                    WHERE r IS NULL OR {_REL_SAFE_FILTER}
+                    OPTIONAL MATCH (parent:CayTrong)-[:BAO_GOM*1..3]->(p)
+                    WITH t, p, r, parent
+                    WHERE (r IS NULL OR {_REL_SAFE_FILTER})
+                      AND (p IS NULL OR coalesce(p.source_quarantined, false) = false)
+                      AND (size($crop_keys) = 0 OR p IS NULL OR p:CayTrong OR p:PhanNhomGiong
+                           OR coalesce(p.crop_key, p.key, '') IN $crop_keys
+                           OR coalesce(parent.crop_key, parent.key, '') IN $crop_keys)
+                    WITH t, p, r, parent
                     WHERE p IS NULL OR NOT coalesce(p.concept_key, p.key, p.entity_key, '') IN $ckeys
                     RETURN coalesce(t.concept_key, t.key, t.entity_key) AS concept_key,
                            [lbl IN labels(t) WHERE lbl IN ['TaiNguyenGen', 'BoPhanCay', 'GiaiDoanSinhTruong']][0] AS concept_label,
@@ -2941,6 +3574,7 @@ class Neo4jExplorer:
                     LIMIT $cap
                     """,
                     ckeys=ckeys[:6],
+                    crop_keys=filt_crops[:6],
                     cap=cap,
                 ).data()
                 stage_facts: list[dict[str, Any]] = []
@@ -2954,7 +3588,8 @@ class Neo4jExplorer:
                     sf_rows = sess.run(
                         """
                         MATCH (f:BuocCanhTac)
-                        WHERE any(sn IN $sn_list WHERE toLower(coalesce(f.stage_name, '') + ' ' + coalesce(f.summary, '')) CONTAINS toLower(sn))
+                        WHERE coalesce(f.source_quarantined, false) = false
+                          AND any(sn IN $sn_list WHERE toLower(coalesce(f.stage_name, '') + ' ' + coalesce(f.summary, '')) CONTAINS toLower(sn))
                         RETURN coalesce(f.fact_id, '') AS fact_id,
                                coalesce(f.subject_name, '') AS subject_name,
                                coalesce(f.stage_name, '') AS stage,
@@ -2991,7 +3626,7 @@ class Neo4jExplorer:
             rt = str(r.get("rel_type") or "").strip()
             if not lk or not ln or not rt:
                 continue
-            if filt_crops and ll in {"CayTrong", "GiongCay"} and lk not in filt_crops:
+            if filt_crops and ll == "CayTrong" and lk not in filt_crops:
                 continue
             sig = (lk, rt, tk)
             if sig in seen_link:
@@ -3024,7 +3659,20 @@ class Neo4jExplorer:
         """Lấy trực tiếp các cạnh hiếm/chuyên biệt chạm vào thực thể đích (không bị cắt bởi hub cap 50 cạnh)."""
         ekeys = [str(k).strip() for k in (entity_keys or []) if str(k or "").strip()]
         rtypes = [str(r).strip() for r in (rel_types or []) if str(r or "").strip() and str(r).isidentifier()]
-        if self.driver is None or not ekeys or not rtypes:
+        if not ekeys or not rtypes:
+            return []
+        if self.driver is None and self.local_index is not None:
+            allowed = set(rtypes)
+            out = []
+            for r in self._local_rels():
+                sk, dk, rt = str(r.get("src_key") or ""), str(r.get("dst_key") or ""), str(r.get("rel_type") or "")
+                if rt not in allowed or not ({sk, dk} & set(ekeys)):
+                    continue
+                src, dst = self._local_entity_map().get(sk, {}), self._local_entity_map().get(dk, {})
+                if sk and dk:
+                    out.append({"src_key": sk, "src_name": str(r.get("src_name") or src.get("ten") or ""), "src_labels": list(r.get("src_labels") or ([src.get("label")] if src.get("label") else [])), "rel_type": rt, "dst_key": dk, "dst_name": str(r.get("dst_name") or dst.get("ten") or ""), "dst_labels": list(r.get("dst_labels") or ([dst.get("label")] if dst.get("label") else []))})
+            return out[:max(1, min(int(limit), 80))]
+        if self.driver is None:
             return []
         rt_expr = "|".join(rtypes)
         try:
@@ -3241,7 +3889,31 @@ class Neo4jExplorer:
         """Truy xuất nghịch đảo cho :TrieuChung qua cạnh CO_TRIEU_CHUNG kèm cây bị hại liên quan."""
         skeys = [str(k).strip() for k in (symptom_keys or []) if str(k or "").strip()]
         ckeys = [str(k).strip() for k in (crop_keys or []) if str(k or "").strip()]
-        if self.driver is None or not skeys:
+        if not skeys:
+            return None
+        if self.driver is None and self.local_index is not None:
+            emap = self._local_entity_map()
+            rels = self._local_rels()
+            syms = [emap[k] for k in skeys if k in emap and emap[k].get("label") == "TrieuChung"]
+            if not syms:
+                return None
+            linked_pests, linked_plants, seen = [], [], set()
+            result_syms = [{"symptom_key": k, "symptom_name": str(emap[k].get("ten") or "")} for k in skeys if k in emap and emap[k].get("label") == "TrieuChung"]
+            for r in rels:
+                if r.get("rel_type") != "CO_TRIEU_CHUNG" or str(r.get("dst_key") or "") not in skeys:
+                    continue
+                ek, sk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
+                ent = emap.get(ek, {})
+                if not ent or ent.get("label") not in {"SauBenh", "CayTrong", "GiongCay"} or ek in seen:
+                    continue
+                hosts = [str(x.get("ten") or "") for x in emap.values() if x.get("label") == "CayTrong" and any(rr.get("rel_type") == "BI_HAI_BOI" and rr.get("src_key") == x.get("entity_key") and rr.get("dst_key") == ek for rr in rels)]
+                if ckeys and ek not in ckeys and not any(str(x.get("crop_key") or x.get("entity_key") or "") in ckeys for x in emap.values() if x.get("label") == "CayTrong" and str(x.get("ten") or "") in hosts):
+                    continue
+                seen.add(ek)
+                item = {"entity_key": ek, "entity_name": str(ent.get("ten") or ""), "entity_label": ent.get("label"), "symptom_key": sk, "symptom_name": str(emap.get(sk, {}).get("ten") or ""), "host_crops": sorted(set(filter(None, hosts)), key=norm_vi_key)}
+                (linked_pests if ent.get("label") == "SauBenh" else linked_plants).append(item)
+            return {"symptoms": result_syms, "linked_pests": linked_pests, "linked_plants": linked_plants}
+        if self.driver is None:
             return None
         cap = max(1, min(int(limit), 150))
         try:
@@ -3743,7 +4415,22 @@ class Neo4jExplorer:
     ) -> list[dict[str, Any]]:
         """Truy xuất trực tiếp các dữ kiện đa ngôi :DuKienNongHoc của các thực thể chỉ định."""
         keys = [str(k).strip() for k in (entity_keys or []) if str(k or "").strip()]
-        if self.driver is None or not keys:
+        if not keys:
+            return []
+        if self.driver is None and self.local_index is not None:
+            buckets = []
+            by_subject = self._local_facts_by_subject()
+            for key in keys[:8]:
+                eligible = [dict(f) for f in by_subject.get(key, []) if isinstance(f, dict) and not f.get("source_quarantined") and not f.get("ocr_temp_suspect") and not f.get("generic_untargeted")]
+                eligible.sort(key=lambda f: (0 if f.get("fact_type") == "QuanSatTinhTrang" else 1 if f.get("fact_type") == "BuocCanhTac" else 2 if f.get("fact_type") == "HuongDanDacTri" else 3, 0 if re.search(r"\d", str(f.get("raw_value") or "")) else 1, str(f.get("fact_id") or "")))
+                buckets.append(eligible)
+            out = []
+            for idx in range(max((len(b) for b in buckets), default=0)):
+                for bucket in buckets:
+                    if idx < len(bucket) and len(out) < max(1, min(int(limit), 120)):
+                        out.append(bucket[idx])
+            return out
+        if self.driver is None:
             return []
         cap = max(1, min(int(limit), 120))
         keys_sliced = keys[:8]
@@ -3962,7 +4649,19 @@ class Neo4jExplorer:
     def get_material_active_ingredients(self, material_keys: list[str]) -> list[dict[str, Any]]:
         """Tra cứu danh sách hoạt chất (:HoatChatDuongChat) liên kết qua CHUA_HOAT_CHAT cho các vật tư chỉ định."""
         keys = [str(k).strip() for k in (material_keys or []) if str(k or "").strip()]
-        if self.driver is None or not keys:
+        if not keys:
+            return []
+        if self.driver is None and self.local_index is not None:
+            emap, rels = self._local_entity_map(), self._local_rels()
+            out = []
+            for key in keys[:12]:
+                m = emap.get(key, {})
+                if not m:
+                    continue
+                ingredients = [str(emap.get(str(r.get("dst_key") or ""), {}).get("ten") or r.get("dst_name") or "").strip() for r in rels if r.get("rel_type") == "CHUA_HOAT_CHAT" and r.get("src_key") == key]
+                out.append({"material_key": key, "material_name": str(m.get("ten") or ""), "label": str(m.get("label") or ""), "active_ingredients": list(dict.fromkeys(x for x in ingredients if x))})
+            return out
+        if self.driver is None:
             return []
         try:
             with self.driver.session(database=self.database) as sess:
@@ -3998,11 +4697,53 @@ class Neo4jExplorer:
         *,
         limit_per_pest: int = 12,
     ) -> list[dict[str, Any]]:
-        """Fetch symptom descriptions and safe source evidence for multiple pests in one query (Q18-Q20)."""
+        """Fetch symptom descriptions and safe source evidence for multiple pests in one query."""
         keys = list(dict.fromkeys(str(k).strip() for k in (pest_keys or []) if str(k or "").strip()))
-        if self.driver is None or not keys:
+        if not keys:
             return []
         cap = max(1, int(limit_per_pest))
+
+        def _sym_quote_pos(item: dict[str, Any]) -> tuple[int, str]:
+            name = str(item.get("symptom_name") or "").lower()
+            quote = str(((item.get("evidence") or [{}])[0]).get("quote") or "").lower()
+            pos = quote.find(name) if name else -1
+            return (pos if pos >= 0 else 10**6, norm_vi_key(name))
+
+        if self.driver is None and self.local_index is not None:
+            emap, rels = self._local_entity_map(), self._local_rels()
+            units = {
+                str(u.get("unit_id") or ""): u
+                for u in self._local_rows("text_units")
+                if u.get("unit_id") and _is_local_rel_and_unit_safe(u)
+            }
+            out = []
+            for key in keys:
+                pest = emap.get(key, {})
+                if not pest or not _is_local_rel_and_unit_safe(pest):
+                    continue
+                pest_name = str(pest.get("ten") or "")
+                symptoms = []
+                for r in rels:
+                    if not _is_local_rel_and_unit_safe(r):
+                        continue
+                    if r.get("rel_type") != "CO_TRIEU_CHUNG" or r.get("src_key") != key:
+                        continue
+                    sk = str(r.get("dst_key") or "")
+                    sym = emap.get(sk, {})
+                    if not sym or not _is_local_rel_and_unit_safe(sym):
+                        continue
+                    sym_name = str(sym.get("ten") or "")
+                    evidence = []
+                    uid = str(r.get("unit_id") or "")
+                    if uid in units:
+                        u = units[uid]
+                        evidence.append({"unit_id": uid, "page_title": str(u.get("page_title") or ""), "quote": str(r.get("quote") or "")})
+                    symptoms.append({"symptom_key": sk, "symptom_name": sym_name, "description": str(sym.get("mo_ta") or sym.get("description") or sym.get("summary") or ""), "evidence": evidence})
+                symptoms.sort(key=_sym_quote_pos)
+                out.append({"pest_key": key, "pest_name": pest_name, "symptoms": symptoms[:cap]})
+            return out
+        if self.driver is None:
+            return []
         try:
             with self.driver.session(database=self.database) as sess:
                 rows = sess.run(
@@ -4039,11 +4780,11 @@ class Neo4jExplorer:
                       symptom_name: coalesce(s.ten, ''),
                       description: coalesce(s.mo_ta, s.description, s.summary, ''),
                       evidence: [item IN evidence WHERE item IS NOT NULL]
-                    }} END)[..$cap] AS symptoms
+                    }} END)[..$fetch_cap] AS symptoms
                     RETURN requested_key AS pest_key, coalesce(p.ten, '') AS pest_name, symptoms
                     """,
                     pest_keys=keys,
-                    cap=cap,
+                    fetch_cap=cap + 8,
                 ).data()
         except _NEO4J_SAFE_ERRORS:
             return []
@@ -4053,10 +4794,12 @@ class Neo4jExplorer:
             row = by_key.get(key)
             if row is None:
                 continue
+            pest_name = str(row.get("pest_name") or "").strip()
             symptoms = []
             for symptom in row.get("symptoms") or []:
                 if not isinstance(symptom, dict) or not str(symptom.get("symptom_key") or "").strip():
                     continue
+                sym_name = str(symptom.get("symptom_name") or "").strip()
                 evidence = [
                     {"unit_id": str(ev.get("unit_id") or "").strip(), "page_title": str(ev.get("page_title") or "").strip(), "quote": str(ev.get("quote") or "").strip()}
                     for ev in (symptom.get("evidence") or [])
@@ -4064,26 +4807,56 @@ class Neo4jExplorer:
                 ]
                 symptoms.append({
                     "symptom_key": str(symptom.get("symptom_key") or "").strip(),
-                    "symptom_name": str(symptom.get("symptom_name") or "").strip(),
+                    "symptom_name": sym_name,
                     "description": str(symptom.get("description") or "").strip(),
                     "evidence": evidence,
                 })
-            out.append({"pest_key": key, "pest_name": str(row.get("pest_name") or "").strip(), "symptoms": symptoms})
+            symptoms.sort(key=_sym_quote_pos)
+            out.append({"pest_key": key, "pest_name": pest_name, "symptoms": symptoms[:cap]})
         return out
 
     def get_pest_transmission_info(self, pest_keys: list[str]) -> dict[str, Any]:
         """Tra cứu quan hệ môi giới truyền bệnh (TRUYEN_BOI) và tác nhân gây bệnh (CO_NGUON_GOC_TU) trên :SauBenh."""
         keys = [str(k).strip() for k in (pest_keys or []) if str(k or "").strip()]
-        out: dict[str, Any] = {"vectors_of": {}, "transmitted_by": {}, "causes_of": {}}
-        if self.driver is None or not keys:
+        out: dict[str, Any] = {"vectors_of": {}, "transmitted_by": {}, "causes_of": {}, "vector_keys_of": {}}
+        if not keys:
+            return out
+        if self.driver is None and self.local_index is not None:
+            emap, rels = self._local_entity_map(), self._local_rels()
+            for r in rels:
+                if not _is_local_rel_and_unit_safe(r):
+                    continue
+                rt, dk, vk = str(r.get("rel_type") or ""), str(r.get("src_key") or ""), str(r.get("dst_key") or "")
+                if (dk in emap and not _is_local_rel_and_unit_safe(emap[dk])) or (
+                    vk in emap and not _is_local_rel_and_unit_safe(emap[vk])
+                ):
+                    continue
+                if rt == "TRUYEN_BOI" and (dk in keys or vk in keys):
+                    dn, vn = str(emap.get(dk, {}).get("ten") or r.get("src_name") or ""), str(emap.get(vk, {}).get("ten") or r.get("dst_name") or "")
+                    if dk in keys and vn:
+                        out["vectors_of"].setdefault(dk, []).append(vn)
+                        out["vector_keys_of"].setdefault(dk, []).append(vk)
+                    if vk in keys and dn:
+                        out["transmitted_by"].setdefault(vk, []).append(dn)
+                elif rt == "CO_NGUON_GOC_TU" and dk in keys:
+                    cn = str(emap.get(vk, {}).get("ten") or r.get("dst_name") or "")
+                    if cn:
+                        out["causes_of"].setdefault(dk, []).append(cn)
+            for mapping in out.values():
+                for k, values in mapping.items(): mapping[k] = list(dict.fromkeys(values))
+            return out
+        if self.driver is None:
             return out
         try:
             with self.driver.session(database=self.database) as sess:
                 tb_rows = sess.run(
-                    """
-                    MATCH (d:SauBenh)-[:TRUYEN_BOI]->(v:SauBenh)
-                    WHERE coalesce(d.concept_key, d.key, d.entity_key) IN $keys
-                       OR coalesce(v.concept_key, v.key, v.entity_key) IN $keys
+                    f"""
+                    MATCH (d:SauBenh)-[r:TRUYEN_BOI]->(v:SauBenh)
+                    WHERE (coalesce(d.concept_key, d.key, d.entity_key) IN $keys
+                           OR coalesce(v.concept_key, v.key, v.entity_key) IN $keys)
+                      AND coalesce(d.source_quarantined, false) = false
+                      AND coalesce(v.source_quarantined, false) = false
+                      AND {_rel_safe_filter("r")}
                     RETURN coalesce(d.concept_key, d.key, d.entity_key) AS d_key,
                            coalesce(d.ten, '') AS d_name,
                            coalesce(v.concept_key, v.key, v.entity_key) AS v_key,
@@ -4092,9 +4865,12 @@ class Neo4jExplorer:
                     keys=keys[:12],
                 ).data()
                 cause_rows = sess.run(
-                    """
-                    MATCH (d:SauBenh)-[:CO_NGUON_GOC_TU]->(c:SauBenh)
+                    f"""
+                    MATCH (d:SauBenh)-[r:CO_NGUON_GOC_TU]->(c:SauBenh)
                     WHERE coalesce(d.concept_key, d.key, d.entity_key) IN $keys
+                      AND coalesce(d.source_quarantined, false) = false
+                      AND coalesce(c.source_quarantined, false) = false
+                      AND {_rel_safe_filter("r")}
                     RETURN coalesce(d.concept_key, d.key, d.entity_key) AS d_key,
                            coalesce(c.ten, '') AS c_name
                     """,
@@ -4109,6 +4885,9 @@ class Neo4jExplorer:
                 lst = out["vectors_of"].setdefault(dk, [])
                 if vn not in lst:
                     lst.append(vn)
+                key_list = out["vector_keys_of"].setdefault(dk, [])
+                if vk and vk not in key_list:
+                    key_list.append(vk)
             if vk and dn:
                 lst2 = out["transmitted_by"].setdefault(vk, [])
                 if dn not in lst2:
@@ -4124,9 +4903,74 @@ class Neo4jExplorer:
     def get_crop_varieties_overview(self, crop_key: str, *, limit: int | None = None) -> dict[str, Any] | None:
         """Tổng hợp toàn bộ giống (:GiongCay) của một loài cây (:CayTrong) kèm bảng thông số so sánh đa tiêu chí."""
         ck = str(crop_key or "").strip()
-        if self.driver is None or not ck:
+        if not ck:
             return None
         cap = 500 if (limit is None or int(limit) <= 0) else max(1, min(int(limit), 500))
+        if self.driver is None and self.local_index is not None:
+            emap, rels = self._local_entity_map(), self._local_rels()
+            crop = emap.get(ck)
+            if not crop:
+                crop = next((e for e in emap.values() if (e.get("crop_key") or e.get("entity_key") or e.get("key")) == ck), None)
+            if not crop:
+                return None
+            ckey = str(crop.get("entity_key") or crop.get("crop_key") or crop.get("key") or ck)
+            children = [(str(r.get("dst_key") or ""), r) for r in rels if r.get("rel_type") == "BAO_GOM" and r.get("src_key") == ckey]
+            subgroups, direct_keys, subgrouped_var_keys = [], set(), set()
+            seen_subgroups: set[str] = set()
+            all_var_keys = set()
+            for child_key, _ in children:
+                child = emap.get(child_key, {})
+                if child.get("label") == "PhanNhomGiong":
+                    if child_key in seen_subgroups:
+                        continue
+                    seen_subgroups.add(child_key)
+                    vars_here = [str(r.get("dst_key") or "") for r in rels if r.get("rel_type") == "BAO_GOM" and r.get("src_key") == child_key and emap.get(str(r.get("dst_key") or ""), {}).get("label") == "GiongCay"]
+                    vars_here = [vk for vk in vars_here if not any(rr.get("rel_type") == "BAO_GOM" and rr.get("dst_key") == vk and rr.get("src_key") != ckey and emap.get(str(rr.get("src_key") or ""), {}).get("label") == "CayTrong" for rr in rels)]
+                    subgrouped_var_keys.update(vars_here)
+                    all_var_keys.update(vars_here)
+                    subgroups.append({"name": str(child.get("ten") or ""), "count": len(set(vars_here)), "varieties": [str(emap.get(vk, {}).get("ten") or "") for vk in dict.fromkeys(vars_here) if emap.get(vk, {}).get("ten")][:50]})
+                elif child.get("label") == "GiongCay":
+                    direct_keys.add(child_key)
+            subgroups.sort(key=lambda s: (-int(s.get("count") or 0), str(s.get("name") or "")))
+            direct_keys = {vk for vk in (direct_keys - subgrouped_var_keys) if not any(rr.get("rel_type") == "BAO_GOM" and rr.get("dst_key") == vk and rr.get("src_key") != ckey and emap.get(str(rr.get("src_key") or ""), {}).get("label") == "CayTrong" for rr in rels)}
+            all_var_keys.update(direct_keys)
+            all_sample_names = list(dict.fromkeys(str(emap.get(vk, {}).get("ten") or "") for vk in all_var_keys if emap.get(vk, {}).get("ten")))
+            facts_map = self._local_facts_by_subject()
+            sorted_var_keys = sorted(
+                all_var_keys,
+                key=lambda vk: (
+                    -sum(
+                        1 for f in facts_map.get(vk, [])
+                        if isinstance(f, dict) and not f.get("source_quarantined") and not f.get("ocr_temp_suspect") and not f.get("unit_anomaly")
+                    ),
+                    str(emap.get(vk, {}).get("ten") or vk),
+                ),
+            )
+            varieties = []
+            for vk in sorted_var_keys[:cap]:
+                v = emap.get(vk, {})
+                facts = [f for f in facts_map.get(vk, []) if isinstance(f, dict) and not f.get("source_quarantined") and not f.get("ocr_temp_suspect") and not f.get("unit_anomaly")]
+                slots = {"duration": [], "yield_val": [], "height": [], "resistance": [], "quality": [], "other_traits": [], "evidence": []}
+                for f in facts:
+                    trait, value = str(f.get("trait_name") or "").strip(), str(f.get("raw_value") or f.get("summary") or "").strip()
+                    if trait and value:
+                        tn = norm_vi_key(trait)
+                        target = (
+                            "duration" if any(x in tn for x in ("thời gian sinh trưởng", "tgst", "ngày thu hoạch", "chu kỳ"))
+                            else "yield_val" if "năng suất" in tn
+                            else "height" if "chiều cao" in tn
+                            else "resistance" if any(x in tn for x in ("kháng", "chống chịu", "chịu", "nhiễm", "sâu bệnh"))
+                            else "quality" if any(x in tn for x in ("chất lượng", "đặc tính", "hương", "độ ngọt", "brix", "cơm", "gạo", "khối lượng quả", "trọng lượng quả"))
+                            else "other_traits"
+                        )
+                        slots[target].append(value if target != "other_traits" else f"{trait}: {value}")
+                    for ev in f.get("evidence") or []:
+                        if isinstance(ev, dict) and ev.get("unit_id"):
+                            slots["evidence"].append({"unit_id": str(ev.get("unit_id")), "page_title": str(ev.get("page_title") or crop.get("ten") or ""), "quote": str(ev.get("quote") or "")})
+                varieties.append({"variety_key": vk, "variety_name": str(v.get("ten") or vk), "fact_count": len(facts), **{k: ("; ".join(dict.fromkeys(vals) if k != "other_traits" else vals) if k != "evidence" else vals[:1]) for k, vals in slots.items()}})
+            return {"crop_key": ckey, "crop_name": str(crop.get("ten") or ck), "total_varieties": len(all_var_keys), "varieties_with_data": sum(1 for vk in all_var_keys if any(isinstance(f, dict) and not f.get("source_quarantined") and not f.get("ocr_temp_suspect") and not f.get("unit_anomaly") for f in facts_map.get(vk, []))), "subgroups": subgroups, "direct_unassigned_varieties": [str(emap.get(vk, {}).get("ten") or "") for vk in sorted(direct_keys) if emap.get(vk, {}).get("ten")], "varieties": varieties, "all_sample_names": all_sample_names}
+        if self.driver is None:
+            return None
         try:
             with self.driver.session(database=self.database) as sess:
                 tot_row = sess.run(
@@ -4153,15 +4997,25 @@ class Neo4jExplorer:
 
                 sub_rows = sess.run(
                     """
-                    MATCH (c:CayTrong)-[:BAO_GOM]->(pg:PhanNhomGiong)-[:BAO_GOM]->(v:GiongCay)
-                    WHERE coalesce(c.crop_key, c.key) = $ck
-                      AND NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }
-                    RETURN pg.ten AS name, count(DISTINCT v) AS cnt
+                    MATCH (c:CayTrong)-[:BAO_GOM]->(pg:PhanNhomGiong) OPTIONAL MATCH (pg)-[:BAO_GOM]->(v:GiongCay)
+                    WHERE coalesce(c.crop_key, c.key) = $ck AND (v IS NULL OR NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c })
+                    RETURN pg.ten AS name, count(DISTINCT v) AS cnt,
+                           collect(DISTINCT coalesce(v.ten, ''))[0..50] AS varieties
                     ORDER BY cnt DESC, pg.ten ASC
                     LIMIT 30
                     """,
                     ck=ck,
                 ).data()
+
+                _sub_var_norms = {
+                    norm_vi_key(str(vn))
+                    for s in sub_rows
+                    for vn in (s.get("varieties") or [])
+                    if str(vn or "").strip()
+                }
+                direct_unassigned_varieties = [
+                    nm for nm in all_sample_names if norm_vi_key(nm) not in _sub_var_norms
+                ]
 
                 with_data_row = sess.run(
                     """
@@ -4169,6 +5023,7 @@ class Neo4jExplorer:
                     WHERE coalesce(c.crop_key, c.key) = $ck
                       AND coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
+                      AND coalesce(q.unit_anomaly, false) = false
                       AND NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }
                     RETURN count(DISTINCT v) AS cnt
                     """,
@@ -4184,6 +5039,7 @@ class Neo4jExplorer:
                     OPTIONAL MATCH (v)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)
                     WHERE coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
+                      AND coalesce(q.unit_anomaly, false) = false
                     WITH v, count(DISTINCT q) AS obs_cnt
                     ORDER BY obs_cnt DESC, v.ten ASC
                     LIMIT $cap
@@ -4208,6 +5064,7 @@ class Neo4jExplorer:
                         WHERE coalesce(v.variety_key, v.key, v.entity_key) IN $vkeys
                           AND coalesce(q.source_quarantined, false) = false
                           AND coalesce(q.ocr_temp_suspect, false) = false
+                      AND coalesce(q.unit_anomaly, false) = false
                         OPTIONAL MATCH (q)-[:DO_TINH_TRANG]->(t:TinhTrang)
                         OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
                         WHERE {_DOC_SAFE_FILTER}
@@ -4337,7 +5194,20 @@ class Neo4jExplorer:
             "crop_name": crop_name,
             "total_varieties": total_varieties,
             "varieties_with_data": varieties_with_data,
-            "subgroups": [{"name": str(s["name"]).strip(), "count": int(s["cnt"] or 0)} for s in sub_rows if s.get("name")],
+            "subgroups": [
+                {
+                    "name": str(s["name"]).strip(),
+                    "count": int(s["cnt"] or 0),
+                    "varieties": list(dict.fromkeys(
+                        clean_name
+                        for raw_name in (s.get("varieties") or [])
+                        if (clean_name := str(raw_name or "").strip())
+                    )),
+                }
+                for s in sub_rows
+                if s.get("name")
+            ],
+            "direct_unassigned_varieties": direct_unassigned_varieties,
             "varieties": varieties_out,
             "all_sample_names": all_sample_names,
         }
@@ -4510,6 +5380,7 @@ class Neo4jExplorer:
                     MATCH (s:ThucTheCayTrong)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
                     WHERE coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
+                      AND coalesce(q.unit_anomaly, false) = false
                       AND (
                         (size($kws) > 0 AND size($fams) > 0 AND any(k IN $kws WHERE toLower(coalesce(t.ten, '')) CONTAINS k) AND coalesce(q.trait_family, '') IN $fams)
                         OR (size($kws) > 0 AND size($fams) = 0 AND any(k IN $kws WHERE toLower(coalesce(t.ten, '')) CONTAINS k))
@@ -4672,7 +5543,9 @@ class Neo4jExplorer:
                     WHERE (p:CayTrong OR p:GiongCay OR p:PhanNhomGiong)
                       AND {_REL_SAFE_FILTER}
                       AND (coalesce(n.concept_key, n.key, '') IN $nkeys OR any(nn IN $nnames WHERE toLower(coalesce(n.ten, '')) CONTAINS nn))
-                      AND (size($ckeys) = 0 OR coalesce(p.crop_key, p.key, '') IN $ckeys)
+                      AND (size($ckeys) = 0 OR coalesce(p.crop_key, p.key, '') IN $ckeys
+                           OR (p:GiongCay AND EXISTS {{ MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(p)
+                                                        WHERE coalesce(c.crop_key, c.key, '') IN $ckeys }}))
                     RETURN DISTINCT coalesce(p.variety_key, p.crop_key, p.key, '') AS plant_key,
                            coalesce(p.ten, '') AS plant_name,
                            CASE WHEN p:GiongCay THEN 'GiongCay' WHEN p:CayTrong THEN 'CayTrong' ELSE 'PhanNhomGiong' END AS plant_label,
@@ -4692,10 +5565,13 @@ class Neo4jExplorer:
                     WHERE (p:CayTrong OR p:GiongCay)
                       AND coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
+                      AND coalesce(q.unit_anomaly, false) = false
                       AND coalesce(q.trait_family, '') = 'ham_luong_dinh_duong'
                       AND size($nnames) > 0
                       AND any(nn IN $nnames WHERE toLower(coalesce(t.ten, '')) CONTAINS nn)
-                      AND (size($ckeys) = 0 OR coalesce(p.crop_key, p.key, '') IN $ckeys)
+                      AND (size($ckeys) = 0 OR coalesce(p.crop_key, p.key, '') IN $ckeys
+                           OR (p:GiongCay AND EXISTS {{ MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(p)
+                                                        WHERE coalesce(c.crop_key, c.key, '') IN $ckeys }}))
                     RETURN DISTINCT coalesce(p.variety_key, p.crop_key, p.key, '') AS plant_key,
                            coalesce(p.ten, '') AS plant_name,
                            CASE WHEN p:GiongCay THEN 'GiongCay' ELSE 'CayTrong' END AS plant_label,
@@ -4756,10 +5632,12 @@ class Neo4jExplorer:
                 rows = sess.run(
                     f"""
                     MATCH (p)-[:CO_QUAN_SAT|CO_BUOC_CANH_TAC]->(f:DuKienNongHoc)
+                    OPTIONAL MATCH (parent:CayTrong)-[:BAO_GOM*1..3]->(p)
                     WHERE (p:CayTrong OR p:GiongCay)
                       AND coalesce(f.source_quarantined, false) = false
                       AND coalesce(f.ocr_temp_suspect, false) = false
-                      AND (size($ckeys) = 0 OR coalesce(p.crop_key, p.key, '') IN $ckeys)
+                      AND (size($ckeys) = 0 OR coalesce(p.crop_key, p.key, '') IN $ckeys
+                           OR coalesce(parent.crop_key, parent.key, '') IN $ckeys)
                       AND any(t IN $terms WHERE toLower(coalesce(f.season, '') + ' ' + coalesce(f.summary, '')) CONTAINS t)
                     OPTIONAL MATCH (f)-[:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
                     WHERE {_DOC_SAFE_FILTER}
@@ -4816,6 +5694,7 @@ class Neo4jExplorer:
                     MATCH (v:GiongCay)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
                     WHERE coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
+                      AND coalesce(q.unit_anomaly, false) = false
                       AND (
                         size($ckeys) = 0
                         OR EXISTS {{

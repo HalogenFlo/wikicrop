@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 import unicodedata
 from dataclasses import dataclass, field
@@ -524,6 +525,7 @@ class SequentialChunkProcessor:
         timeout_s: float,
         *,
         ask_ids: list[str] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> tuple[list[str] | None, list[int], list[int], bool, str, float]:
         if self.backend is None or not self.backend.is_available():
             return None, [], [], False, "no_backend", 0.0
@@ -556,8 +558,13 @@ class SequentialChunkProcessor:
                 "json_mode": True,
                 "timeout_s": timeout_s,
             }
-            if "json_schema" in inspect.signature(self.backend.generate).parameters:
+            gen_params = inspect.signature(self.backend.generate).parameters
+            if "json_schema" in gen_params:
                 gen_kwargs["json_schema"] = JSON_SCHEMAS_V711["seq_id_filter"]
+            if "cancel_event" in gen_params and cancel_event is not None:
+                gen_kwargs["cancel_event"] = cancel_event
+            if "lock_wait_s" in gen_params:
+                gen_kwargs["lock_wait_s"] = max(2.0, float(getattr(self.backend, "lock_wait_s", 2.0)))
             raw, status, lat_ms = self.backend.generate(SYSTEM_PROMPTS_V711["seq_id_filter"], user_prompt, **gen_kwargs)
         except (OSError, RuntimeError, ValueError, TypeError, TimeoutError):
             return None, [], [], False, "backend_error", 0.0
@@ -696,8 +703,11 @@ class SequentialChunkProcessor:
         use_slm: bool = True,
         deadline_s: float | None = None,
         stitch_discourse: bool = True,
+        cancel_event: threading.Event | None = None,
     ) -> ChunkProcessResult:
         """Lọc tuần tự các section theo ID-only Map-Filter + ghép mạch lạc với RollingLedger bất biến."""
+        if cancel_event is not None and cancel_event.is_set():
+            return ChunkProcessResult(kept_sections=list(sections or ()), paragraphs=[s.text for s in (sections or ()) if s.text], fallback_reason="cancelled")
         if not sections:
             return ChunkProcessResult(kept_sections=[], paragraphs=[], fallback_reason="empty_sections")
 
@@ -786,6 +796,9 @@ class SequentialChunkProcessor:
             ordered_pool = sorted(filter_pool, key=lambda s: (-s.score, s.hop_order, s.sid))
             batches = self._split_batches(ordered_pool, query=query, asks_text=asks_text)
             for batch in batches:
+                if cancel_event is not None and cancel_event.is_set():
+                    fb_reason = "cancelled"
+                    break
                 rem_s = eff_deadline - (time.monotonic() - t_start)
                 if slm_ready and rem_s >= 1.2:
                     batches_run += 1
@@ -796,6 +809,7 @@ class SequentialChunkProcessor:
                         ledger.compact_state(len(asks_text)),
                         timeout_s=min(8.0, rem_s),
                         ask_ids=ask_ids,
+                        cancel_event=cancel_event,
                     )
                     used_slm = used_slm or b_used
                     total_lat_ms += b_lat

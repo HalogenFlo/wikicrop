@@ -310,6 +310,15 @@ def annotate_agronomic_scale(
 
     # Trường hợp 3: giá trị trần/mơ hồ ("cấp 1", "cấp 5", "Phản ứng đạo ôn cấp 5") -> đặt nghĩa tiếng Việt dễ hiểu LÊN TRƯỚC
     if flat_expl:
+        if ". " in raw or (
+            (match.start() > 0 or match.end() < len(raw))
+            and len(raw) > len(match.group(0)) + 20
+        ):
+            replacement_bits = [flat_expl]
+            if range_label:
+                replacement_bits.append(range_label)
+            annotated_span = f"{match.group(0)} ({'; '.join(replacement_bits)})"
+            return raw[:match.start()] + annotated_span + raw[match.end():]
         meta = f"{raw}; {range_label}" if range_label else raw
         return f"{flat_expl} ({meta})"
     if range_label:

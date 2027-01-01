@@ -302,9 +302,15 @@ def _normalize_giongcay_key(name: str) -> str:
     return re.sub(r"\s+", " ", norm).strip()
 
 
+_WSG_OR_SG_RE = re.compile(r"^(.+?)\s+(\d+(?:\.\d+)?)(WSG|SG)$", re.IGNORECASE)
+
+
 def _normalize_chem_display_and_key(name: str) -> str:
     s = re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(name or ""))).strip()
     s = s.translate(_SUBSCRIPT_MAP)
+    s = s.replace("®", "").replace("™", "")
+    s = re.sub(r"(?:(?<=[a-z])|\b)TM\b", "", s)
+    s = re.sub(r"\s+", " ", s).strip()
     # Normalize decimal comma in pesticide formulation strength: "2,5EC" -> "2.5EC"
     s = re.sub(
         r"(\d),(\d)\s*(?=(?:ec|sc|wp|wg|sl|sg|wdg|wsg|sp|od|ew|fs|gr|nd|btn)\b)",
@@ -380,15 +386,25 @@ def _chemical_canonical_key(name: str, sub_label: str) -> str:
     return slugify_vi(low)
 
 
+def _normalize_pest_virus_text(text: str) -> str:
+    def _repl(match: re.Match[str]) -> str:
+        tok = match.group(0)
+        return "Vi rút" if tok[:1].isupper() else "vi rút"
+
+    return re.sub(r"\b(?:vi[- ]?r[úu]t|virut)\b", _repl, text, flags=re.IGNORECASE)
+
+
 def _pest_head_ortho(name: str) -> str:
     cleaned = re.sub(r"\s+", " ", unicodedata.normalize("NFC", name or "")).strip()
     cleaned = _GENERIC_PREFIX_RE["SauBenh"].sub("", cleaned).strip()
+    cleaned = _normalize_pest_virus_text(cleaned)
     return _norm_ortho(cleaned)
 
 
 def _pest_head_ascii(name: str) -> str:
     cleaned = re.sub(r"\s+", " ", unicodedata.normalize("NFC", name or "")).strip()
     cleaned = _GENERIC_PREFIX_RE["SauBenh"].sub("", cleaned).strip()
+    cleaned = _normalize_pest_virus_text(cleaned)
     return _norm_ascii(cleaned)
 
 
@@ -548,6 +564,19 @@ def can_merge_entities_v60(ent_a: dict[str, Any], ent_b: dict[str, Any]) -> bool
                 return True
             # Match brand typo + identical formulation strength (e.g. "Tillsuper 300EC" == "Tilt Super 300EC")
             if key_a and key_b and key_a == key_b:
+                return True
+        disp_a = _normalize_chem_display_and_key(name_a)
+        disp_b = _normalize_chem_display_and_key(name_b)
+        m_a = _WSG_OR_SG_RE.fullmatch(disp_a)
+        m_b = _WSG_OR_SG_RE.fullmatch(disp_b)
+        if m_a and m_b:
+            stem_a, num_a, suf_a = m_a.groups()
+            stem_b, num_b, suf_b = m_b.groups()
+            if (
+                {suf_a.upper(), suf_b.upper()} == {"WSG", "SG"}
+                and num_a == num_b
+                and _norm_ascii(stem_a) == _norm_ascii(stem_b)
+            ):
                 return True
         return False
 
@@ -784,6 +813,8 @@ def _canonical_entity_name(label: str, members: list[dict[str, Any]]) -> str:
             if asc in _DIA_DANH_SYNONYM_MAP:
                 return _DIA_DANH_SYNONYM_MAP[asc]
         names = [re.sub(r",\s*Việt\s+Nam$", "", n, flags=re.IGNORECASE).strip() or n for n in names]
+    if label == "SauBenh":
+        names = [_normalize_pest_virus_text(n) for n in names]
     if label == "DieuKienMoiTruong":
         names = [_scrub_ocr_temp_text(n) for n in names]
     if label == "GiaiDoanSinhTruong":
@@ -1670,6 +1701,7 @@ def canonicalize_bundle_v60(
     # Phase 0b: Deterministic entity reclassifications & Vietnamese-common-name taxon drop
     ent_keys_present = {str(e.get("entity_key") or "") for e in ent_copies if e.get("entity_key")}
     dropped_pre_remap: dict[str, str] = {}
+    merged_aliases_by_target: dict[str, list[str]] = {}
     filtered_pre: list[dict[str, Any]] = []
     for ent in ent_copies:
         ek = str(ent.get("entity_key") or "")
@@ -1683,8 +1715,8 @@ def canonicalize_bundle_v60(
             new_lbl, new_ten, new_rank = _ENTITY_RECLASSIFY_MAP[ek]
             ent["sub_label"] = new_lbl
             ent["label"] = new_lbl
+            old_ten = str(ent.get("ten") or "").strip()
             if new_ten:
-                old_ten = str(ent.get("ten") or "").strip()
                 if old_ten and old_ten != new_ten:
                     al = list(ent.get("aliases") or [])
                     if old_ten not in al:
@@ -1697,12 +1729,17 @@ def canonicalize_bundle_v60(
                 ent["is_plant"] = True
             # Rewrite entity_key prefix to match new_lbl and merge cleanly with existing target key if present
             suf = _strip_key_prefix(ek)
-            if new_ten and new_lbl == "PhanLoaiSinhHoc":
+            if new_ten:
                 suf = slugify_vi(new_ten) or suf
             new_ek = f"{new_lbl.lower()}:{suf}"
             if new_ek != ek:
                 if new_ek in ent_keys_present:
                     dropped_pre_remap[ek] = new_ek
+                    bucket = merged_aliases_by_target.setdefault(new_ek, [])
+                    for cand in [old_ten, *list(ent.get("aliases") or []), *list(ent.get("cach_goi") or [])]:
+                        s_cand = str(cand or "").strip()
+                        if s_cand:
+                            bucket.append(s_cand)
                     continue
                 dropped_pre_remap[ek] = new_ek
                 ent["entity_key"] = new_ek
@@ -1724,6 +1761,28 @@ def canonicalize_bundle_v60(
                 if ent.get("bac_phan_loai"):
                     ent["bac_phan_loai"] = "duoi_loai"
         filtered_pre.append(ent)
+    if merged_aliases_by_target:
+        for target_ent in filtered_pre:
+            tek = str(target_ent.get("entity_key") or "")
+            if tek not in merged_aliases_by_target:
+                continue
+            target_ten_norm = norm_vi_key(str(target_ent.get("ten") or ""))
+            t_aliases = list(target_ent.get("aliases") or [])
+            t_cach_goi = list(target_ent.get("cach_goi") or [])
+            seen_al = {target_ten_norm} | {norm_vi_key(str(a)) for a in t_aliases if str(a or "").strip()}
+            seen_cg = {target_ten_norm} | {norm_vi_key(str(a)) for a in t_cach_goi if str(a or "").strip()}
+            for cand in merged_aliases_by_target[tek]:
+                nk = norm_vi_key(cand)
+                if not nk:
+                    continue
+                if nk not in seen_al:
+                    seen_al.add(nk)
+                    t_aliases.append(cand)
+                if nk not in seen_cg:
+                    seen_cg.add(nk)
+                    t_cach_goi.append(cand)
+            target_ent["aliases"] = t_aliases
+            target_ent["cach_goi"] = t_cach_goi
     ent_copies = filtered_pre
     if dropped_pre_remap:
         new_rels_pre: list[dict[str, Any]] = []
@@ -1943,6 +2002,68 @@ def canonicalize_bundle_v60(
         rel_copies,
         key_remap,
     )
+    # Phase 3a2: Generalize equivalent formulation suffix (e.g. 50WSG -> 50SG) when stem+strength exists as SG
+    sg_by_stem: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for e in merged_entities:
+        elbl = str(e.get("sub_label") or e.get("label") or "")
+        if elbl not in {"SanPhamVatTu", "HoatChatDuongChat"}:
+            continue
+        disp = _normalize_chem_display_and_key(str(e.get("ten") or ""))
+        m_sg = _WSG_OR_SG_RE.fullmatch(disp)
+        if m_sg and m_sg.group(3).upper() == "SG":
+            sg_by_stem.setdefault((elbl, _norm_ascii(m_sg.group(1)), m_sg.group(2)), e)
+    ontology_sg_stems: set[tuple[str, str]] = set()
+    for cand_str in [*_CHEM_TYPO_CANON_MAP.values(), *_CHEM_ALIAS_CANON.keys()]:
+        m_ont = _WSG_OR_SG_RE.fullmatch(_normalize_chem_display_and_key(str(cand_str)))
+        if m_ont and m_ont.group(3).upper() == "SG":
+            ontology_sg_stems.add((_norm_ascii(m_ont.group(1)), m_ont.group(2)))
+    wsg_remap: dict[str, str] = {}
+    for e in merged_entities:
+        elbl = str(e.get("sub_label") or e.get("label") or "")
+        if elbl not in {"SanPhamVatTu", "HoatChatDuongChat"}:
+            continue
+        ek = str(e.get("entity_key") or "")
+        raw_ten = str(e.get("ten") or "").strip()
+        disp = _normalize_chem_display_and_key(raw_ten)
+        m_wsg = _WSG_OR_SG_RE.fullmatch(disp)
+        if not m_wsg or m_wsg.group(3).upper() != "WSG":
+            continue
+        stem_disp, strength, _ = m_wsg.groups()
+        stem_key = (_norm_ascii(stem_disp), strength)
+        target_sg = sg_by_stem.get((elbl, *stem_key))
+        if target_sg is not None:
+            tk = str(target_sg.get("entity_key") or "")
+            if tk and ek and tk != ek:
+                t_aliases = list(target_sg.get("aliases") or [])
+                seen_sg = {norm_vi_key(str(target_sg.get("ten") or ""))} | {norm_vi_key(a) for a in t_aliases}
+                for cand in [raw_ten, *list(e.get("aliases") or []), *list(e.get("cach_goi") or [])]:
+                    s_cand = str(cand or "").strip()
+                    nk_cand = norm_vi_key(s_cand)
+                    if s_cand and nk_cand and nk_cand not in seen_sg:
+                        seen_sg.add(nk_cand)
+                        t_aliases.append(s_cand)
+                target_sg["aliases"] = t_aliases
+                target_sg["cach_goi"] = list(t_aliases)
+                wsg_remap[ek] = tk
+        elif stem_key in ontology_sg_stems:
+            new_ten = f"{stem_disp} {strength}SG"
+            e_aliases = list(e.get("aliases") or [])
+            if (
+                raw_ten
+                and norm_vi_key(raw_ten) != norm_vi_key(new_ten)
+                and norm_vi_key(raw_ten) not in {norm_vi_key(a) for a in e_aliases}
+            ):
+                e_aliases.append(raw_ten)
+            e["ten"] = new_ten
+            e["aliases"] = e_aliases
+            e["cach_goi"] = list(e_aliases)
+    if wsg_remap:
+        for old_k, mapped_k in list(key_remap.items()):
+            if mapped_k in wsg_remap:
+                key_remap[old_k] = wsg_remap[mapped_k]
+        for ok, tk in wsg_remap.items():
+            key_remap[ok] = tk
+        merged_entities = [e for e in merged_entities if str(e.get("entity_key") or "") not in wsg_remap]
     # Apply any transitive key_remap updates to relationships before final dedup
     for r in rel_copies:
         if r.get("src_key") in key_remap:
@@ -2060,12 +2181,69 @@ def canonicalize_bundle_v60(
             continue
         dedup_rels.append(rel)
 
-    # Phase 4b: Prune long/sentence GiaiDoanSinhTruong entities (>60 chars or ';' / '. ')
+    # Recover decimal points lost by OCR in pesticide formulation names (e.g. 25EC -> 2.5EC).
+    product_by_decimal_name: dict[str, dict[str, Any]] = {}
+    decimal_product_re = re.compile(r"^(.*?)\s+(\d)\.(\d)(EC|WP|WG|SC|SL|EW|OD|CS|ME|SP|GR|FS|ND)$", re.IGNORECASE)
+    dropped_decimal_re = re.compile(r"^(.*?)\s+(\d)(\d)(EC|WP|WG|SC|SL|EW|OD|CS|ME|SP|GR|FS|ND)$", re.IGNORECASE)
+    def _brand_key(value: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "", value.casefold())
+    for _product in merged_entities:
+        if str(_product.get("sub_label") or _product.get("label") or "") != "SanPhamVatTu":
+            continue
+        _match = decimal_product_re.fullmatch(str(_product.get("ten") or "").strip())
+        if _match:
+            _brand, _whole, _fraction, _form = _match.groups()
+            product_by_decimal_name[f"{_brand_key(_brand)}:{_whole}{_fraction}{_form.casefold()}"] = _product
+    decimal_remap: dict[str, str] = {}
+    for _product in merged_entities:
+        if str(_product.get("sub_label") or _product.get("label") or "") != "SanPhamVatTu":
+            continue
+        _match = dropped_decimal_re.fullmatch(str(_product.get("ten") or "").strip())
+        if not _match:
+            continue
+        _brand, _whole, _fraction, _form = _match.groups()
+        _target = product_by_decimal_name.get(f"{_brand_key(_brand)}:{_whole}{_fraction}{_form.casefold()}")
+        if _target and str(_target.get("entity_key") or "") != str(_product.get("entity_key") or ""):
+            decimal_remap[str(_product.get("entity_key") or "")] = str(_target.get("entity_key") or "")
+            _bad_name = str(_product.get("ten") or "")
+            # Keep only aliases that do not repeat the OCR concentration error.
+            _target["aliases"] = [a for a in (_target.get("aliases") or []) if str(a).strip().casefold() != _bad_name.casefold()]
+    if decimal_remap:
+        for _ok, _ov in list(key_remap.items()):
+            if _ov in decimal_remap:
+                key_remap[_ok] = decimal_remap[_ov]
+        key_remap.update(decimal_remap)
+        for _fact in obs_copies:
+            for _field, _value in list(_fact.items()):
+                if _field.endswith("_key") and isinstance(_value, str):
+                    _fact[_field] = decimal_remap.get(_value, _value)
+                elif _field.endswith("_keys") and isinstance(_value, list):
+                    _fact[_field] = list(dict.fromkeys(decimal_remap.get(str(k), str(k)) for k in _value))
+        for _rel in rel_copies:
+            for _field in ("src_key", "dst_key"):
+                if str(_rel.get(_field) or "") in decimal_remap:
+                    _rel[_field] = decimal_remap[str(_rel[_field])]
+        _re_dedup: list[dict[str, Any]] = []
+        _re_seen: set[tuple[str, str, str]] = set()
+        for _rel in dedup_rels:
+            _sk = str(_rel.get("src_key") or "")
+            _dk = str(_rel.get("dst_key") or "")
+            if _sk and _dk and _sk == _dk:
+                continue
+            _sig = (str(_rel.get("rel_type") or ""), _sk, _dk)
+            if _sig not in _re_seen:
+                _re_seen.add(_sig)
+                _re_dedup.append(_rel)
+        dedup_rels = _re_dedup
+        merged_entities = [e for e in merged_entities if str(e.get("entity_key") or "") not in decimal_remap]
+
+    # Phase 4b: Prune long/sentence GiaiDoanSinhTruong (>60 chars, sentence punctuation, or farming instructions)
     pruned_stage_keys: set[str] = set()
+    farming_action_re = re.compile(r"\b(?:trộn đều|khử trùng|đắp mô|phun thuốc|bón lót|bón thúc|tưới đẫm|ngâm ủ)\b", re.IGNORECASE)
     for e in merged_entities:
         if str(e.get("sub_label") or e.get("label") or "") == "GiaiDoanSinhTruong":
             tn = str(e.get("ten") or "").strip()
-            if len(tn) > 60 or ";" in tn or ". " in tn:
+            if len(tn) > 60 or ";" in tn or ". " in tn or farming_action_re.search(tn):
                 pruned_stage_keys.add(str(e.get("entity_key") or ""))
     if pruned_stage_keys:
         for obs in obs_copies:

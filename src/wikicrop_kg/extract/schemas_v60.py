@@ -624,7 +624,10 @@ def validate_block_extraction_v60(
                     local_id=rel.local_id,
                 )
             )
-        elif rel.rel_type == "KHANG" and _SUSCEPTIBLE_RE.search(rel_text) and not _RESISTANCE_POS_RE.search(rel_text):
+        elif rel.rel_type == "KHANG" and (
+            re.search(r"\b(?:kh\u00f4ng\s+kh\u00e1ng|kh\u00f4ng\s+c\u00f3\s+kh\u1ea3\s+n\u0103ng\s+kh\u00e1ng|k\u00e9m\s+kh\u00e1ng|kh\u00e1ng\s+k\u00e9m)\b", rel_text, re.IGNORECASE)
+            or (_SUSCEPTIBLE_RE.search(rel_text) and not _RESISTANCE_POS_RE.search(rel_text))
+        ):
             issues.append(
                 ValidationIssueV60(
                     code="POLARITY_INVERSION",
@@ -654,7 +657,7 @@ def validate_block_extraction_v60(
                 )
             )
 
-    if chunks_by_id and extraction.coverage:
+    if chunks_by_id:
         seen_cov: set[str] = set()
         for cov in extraction.coverage:
             if cov.chunk_id in seen_cov:

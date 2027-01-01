@@ -15,6 +15,7 @@ Phân tầng 3 mức Trung thực Nhận thức (3-Tier Epistemic Grounding):
 from __future__ import annotations
 
 import json
+import logging
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -77,6 +78,9 @@ def load_agronomic_concepts() -> dict[str, Any]:
         data = json.loads(_CONCEPTS_PATH.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, json.JSONDecodeError, ValueError):
+        logging.getLogger(__name__).warning(
+            "Could not load agronomic concepts at %s", _CONCEPTS_PATH, exc_info=True
+        )
         return {}
 
 

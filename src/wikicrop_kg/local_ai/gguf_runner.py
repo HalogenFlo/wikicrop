@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import atexit
 import hashlib
+import heapq
 import importlib.util
 import json
+import logging
 import os
 import re
 import secrets
@@ -16,6 +18,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -26,6 +29,14 @@ _THINK_TAG_RE = re.compile(r"<think>[\s\S]*?(?:</think>|$)", re.IGNORECASE)
 _GGUF_MAGIC = b"GGUF"
 _LLAMA_SERVER_START_TIMEOUT_S = 30.0
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_SHA256_CACHE: dict[tuple[str, int, int], str] = {}
+_SHA256_CACHE_LOCK = threading.Lock()
+_QUEUE_WAIT_HOOK = threading.local()
+
+
+def set_thread_queue_wait_hook(callback: Callable[[], None] | None) -> None:
+    """Set the current thread's callback for local inference queue entry."""
+    _QUEUE_WAIT_HOOK.callback = callback
 
 
 def strip_thinking_tags(text: str) -> str:
@@ -192,24 +203,32 @@ def resolve_premise_specialist_config() -> tuple[Path, str, dict[str, Any]] | No
 
 
 def verify_gguf_file(path: Path, expected_sha256: str = "", min_bytes: int = 1024 * 1024) -> tuple[bool, str]:
-    """Security Gate: xác thực file GGUF tồn tại, đúng magic header `b'GGUF'`, đủ kích thước và khớp SHA-256."""
-    if not path.is_file():
-        return False, "missing_gguf_file"
+    """Validate GGUF shape and optional SHA-256, caching hashes for unchanged files."""
     try:
-        size = path.stat().st_size
-        if size < min_bytes:
-            return False, f"gguf_too_small:{size}"
-        with path.open("rb") as fh:
-            magic = fh.read(4)
-        if magic != _GGUF_MAGIC:
-            return False, "invalid_gguf_magic"
+        resolved = path.resolve()
+        if not resolved.is_file():
+            return False, "missing_gguf_file"
+        stat = resolved.stat()
+        if stat.st_size < min_bytes:
+            return False, f"gguf_too_small:{stat.st_size}"
+        with resolved.open("rb") as fh:
+            if fh.read(4) != _GGUF_MAGIC:
+                return False, "invalid_gguf_magic"
         exp = (expected_sha256 or "").strip().lower()
         if exp:
-            h = hashlib.sha256()
-            with path.open("rb") as fh:
-                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                    h.update(chunk)
-            actual = h.hexdigest().lower()
+            key = (str(resolved), stat.st_size, stat.st_mtime_ns)
+            with _SHA256_CACHE_LOCK:
+                actual = _SHA256_CACHE.get(key)
+            if actual is None:
+                digest = hashlib.sha256()
+                with resolved.open("rb") as fh:
+                    for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                actual = digest.hexdigest().lower()
+                with _SHA256_CACHE_LOCK:
+                    _SHA256_CACHE[key] = actual
+                    if len(_SHA256_CACHE) > 128:
+                        _SHA256_CACHE.pop(next(iter(_SHA256_CACHE)))
             if actual != exp:
                 return False, f"sha256_mismatch:{actual[:12]}"
     except OSError as exc:
@@ -311,7 +330,15 @@ class LocalGGUFRunner:
         self.model_name = self.model_path.stem if self.model_path else "none"
         self._explicit_server_bin = Path(llama_server_bin) if llama_server_bin else None
 
+        # Legacy external busy-gate lock (used by existing tests in test_local_ai_fidelity.py &
+        # test_v711_local_ai_multihop_and_fixes.py); backend execution & shutdown use
+        # `_exec_lock` + the sole owner queue below.
         self._lock = threading.Lock()
+        self._exec_lock = threading.Lock()
+        self._queue_condition = threading.Condition()
+        self._queue: list[tuple[int, int, dict[str, Any]]] = []
+        self._queue_sequence = 0
+        self._queue_thread: threading.Thread | None = None
         self._init_lock = threading.Lock()
         self._llm: Any = None
         self._server_proc: subprocess.Popen[bytes] | None = None
@@ -339,10 +366,14 @@ class LocalGGUFRunner:
 
     def close(self) -> None:
         """Dừng sạch tiến trình con `llama-server` (nếu có) để không rò rỉ tiến trình nền / RAM."""
-        proc = self._server_proc
-        self._server_proc = None
-        self._server_url = ""
-        self._server_api_key = ""
+        with self._exec_lock, self._init_lock:
+            proc = self._server_proc
+            self._server_proc = None
+            self._server_url = ""
+            self._server_api_key = ""
+            self._llm = None
+            atexit_registered = self._atexit_registered
+            self._atexit_registered = False
         if proc is not None and proc.poll() is None:
             try:
                 proc.terminate()
@@ -353,12 +384,11 @@ class LocalGGUFRunner:
                     proc.wait(timeout=3.0)
                 except (OSError, subprocess.TimeoutExpired):
                     pass
-        if self._atexit_registered:
+        if atexit_registered:
             try:
                 atexit.unregister(self.close)
             except ValueError:
                 pass
-            self._atexit_registered = False
 
     def _start_llama_server(self, bin_path: Path, eff_threads: int) -> tuple[bool, str]:
         port = _pick_free_loopback_port()
@@ -586,7 +616,11 @@ class LocalGGUFRunner:
         json_mode: bool,
         timeout_s: float,
         json_schema: dict[str, Any] | None = None,
+        server_url: str | None = None,
+        server_api_key: str | None = None,
     ) -> str:
+        eff_url = self._server_url if server_url is None else server_url
+        eff_key = self._server_api_key if server_api_key is None else server_api_key
         eff_temp = 0.0 if json_mode else min(0.35, max(0.0, float(temperature)))
         payload: dict[str, Any] = {
             "prompt": prompt_str,
@@ -603,9 +637,9 @@ class LocalGGUFRunner:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         headers = {
             "Content-Type": "application/json",
-            "Authorization": f"Bearer {self._server_api_key}",
+            "Authorization": f"Bearer {eff_key}",
         }
-        req = urllib.request.Request(f"{self._server_url}/completion", data=data, headers=headers, method="POST")
+        req = urllib.request.Request(f"{eff_url}/completion", data=data, headers=headers, method="POST")
         try:
             with _NO_PROXY_OPENER.open(req, timeout=timeout_s) as resp:
                 body = json.loads(resp.read().decode("utf-8", errors="replace"))
@@ -616,11 +650,76 @@ class LocalGGUFRunner:
             fallback_payload.pop("json_schema", None)
             fallback_data = json.dumps(fallback_payload, ensure_ascii=False).encode("utf-8")
             fallback_req = urllib.request.Request(
-                f"{self._server_url}/completion", data=fallback_data, headers=headers, method="POST"
+                f"{eff_url}/completion", data=fallback_data, headers=headers, method="POST"
             )
             with _NO_PROXY_OPENER.open(fallback_req, timeout=timeout_s) as resp:
                 body = json.loads(resp.read().decode("utf-8", errors="replace"))
         return str(body.get("content") or "")
+
+    def _ensure_queue_worker(self) -> None:
+        with self._queue_condition:
+            if self._queue_thread is not None and self._queue_thread.is_alive():
+                return
+            self._queue_thread = threading.Thread(
+                target=self._queue_worker, name=f"gguf-owner-{id(self):x}", daemon=True
+            )
+            self._queue_thread.start()
+
+    def _queue_worker(self) -> None:
+        while True:
+            with self._queue_condition:
+                while not self._queue:
+                    self._queue_condition.wait()
+                _, _, job = heapq.heappop(self._queue)
+            done = job["done"]
+            cancel_event = job["cancel_event"]
+            if job.get("abandoned") or (cancel_event is not None and cancel_event.is_set()):
+                job["result"] = (None, "cancelled" if (cancel_event is not None and cancel_event.is_set()) else "busy_queue", 0.0)
+                done.set()
+                continue
+            job["started"].set()
+            started = time.perf_counter()
+            try:
+                if cancel_event is not None and cancel_event.is_set():
+                    result = (None, "cancelled", 0.0)
+                else:
+                    with self._exec_lock:
+                        with self._init_lock:
+                            srv_url = self._server_url
+                            srv_key = self._server_api_key
+                            llm_inst = self._llm
+                            unavail = self._unavailable_reason
+                        if job["kind"] == "llama_server":
+                            if not srv_url:
+                                result = (None, unavail or "unavailable", 0.0)
+                            else:
+                                raw = self._call_llama_server(
+                                    job["prompt"], max_tokens=job["max_tokens"], temperature=job["temperature"],
+                                    stop_tokens=job["stop_tokens"], json_mode=job["json_mode"],
+                                    timeout_s=job["timeout_s"], json_schema=job["json_schema"],
+                                    server_url=srv_url, server_api_key=srv_key,
+                                )
+                                result = (strip_thinking_tags(raw), "ok", (time.perf_counter() - started) * 1000.0)
+                        elif llm_inst is None:
+                            result = (None, unavail or "unavailable", 0.0)
+                        else:
+                            eff_temp = 0.0 if job["json_mode"] else min(0.35, max(0.0, float(job["temperature"])))
+                            response = llm_inst(
+                                job["prompt"], max_tokens=int(job["max_tokens"]), temperature=eff_temp,
+                                top_p=0.85, repeat_penalty=1.05, stop=job["stop_tokens"],
+                            )
+                            if cancel_event is not None and cancel_event.is_set():
+                                result = (None, "cancelled", (time.perf_counter() - started) * 1000.0)
+                            else:
+                                raw = str((response.get("choices") or [{}])[0].get("text") or "")
+                                result = (strip_thinking_tags(raw), "ok", (time.perf_counter() - started) * 1000.0)
+            except (RuntimeError, ValueError, OSError, KeyError, IndexError, MemoryError, TypeError, TimeoutError) as exc:
+                result = (None, f"inference_error:{type(exc).__name__}", (time.perf_counter() - started) * 1000.0)
+            except Exception as exc:  # noqa: BLE001 - keep the sole owner alive on backend failures
+                logging.getLogger(__name__).warning("Unexpected local AI backend error: %s", type(exc).__name__)
+                result = (None, f"inference_error:{type(exc).__name__}", (time.perf_counter() - started) * 1000.0)
+            job["result"] = result
+            done.set()
 
     def generate(
         self,
@@ -634,121 +733,70 @@ class LocalGGUFRunner:
         json_schema: dict[str, Any] | None = None,
         lock_wait_s: float | None = None,
         cancel_event: threading.Event | None = None,
+        priority: int = 10,
     ) -> tuple[str | None, str, float]:
         t0 = time.perf_counter()
+        if cancel_event is not None and cancel_event.is_set():
+            return None, "cancelled", 0.0
+        limit = float(timeout_s if timeout_s is not None else self.timeout_s)
+        wait_limit = self.lock_wait_s if lock_wait_s is None else max(0.0, float(lock_wait_s))
+        # Verifier calls have highest priority and must survive short caller-side queue caps.
+        if int(priority) <= 0:
+            wait_limit = max(wait_limit, 2.0)
+        # Keep `self._lock` strictly as the legacy external busy-gate while `self._exec_lock` +
+        # the sole owner queue serialize backend execution and shutdown.
+        if not self._lock.acquire(timeout=wait_limit):
+            return None, "busy_lock_fallback", (time.perf_counter() - t0) * 1000.0
+        self._lock.release()
         if not self._ensure_loaded():
             return None, self._unavailable_reason or "unavailable", (time.perf_counter() - t0) * 1000.0
-
-        # Tầng 3a: Non-blocking short-wait lock tránh xếp hàng gây treo CPU khi có nhiều request đồng thời
-        eff_lock_wait = self.lock_wait_s if lock_wait_s is None else max(0.0, float(lock_wait_s))
-        if cancel_event is None:
-            acquired = self._lock.acquire(timeout=eff_lock_wait)
-        else:
-            lock_deadline = time.monotonic() + eff_lock_wait
-            acquired = False
-            while True:
-                if cancel_event.is_set():
-                    return None, "cancelled", (time.perf_counter() - t0) * 1000.0
-                rem_lock = lock_deadline - time.monotonic()
-                if rem_lock <= 0.0:
-                    acquired = self._lock.acquire(blocking=False)
-                    break
-                if self._lock.acquire(timeout=min(0.25, rem_lock)):
-                    acquired = True
-                    break
-        if not acquired:
-            return None, "busy_lock_fallback", (time.perf_counter() - t0) * 1000.0
-
-        limit = float(timeout_s if timeout_s is not None else self.timeout_s)
         prompt_str = self._format_chatml_prompt(system_prompt, user_prompt)
         stop_tokens = ["<|eot_id|>"] if self.family == "llama" else ["<|im_end|>", "<|endoftext|>"]
-
-        try:
-            if self._backend_kind == "llama_server" and self._server_proc is not None:
-                try:
-                    raw = self._call_llama_server(
-                        prompt_str,
-                        max_tokens=max_tokens,
-                        temperature=temperature,
-                        stop_tokens=stop_tokens,
-                        json_mode=json_mode,
-                        timeout_s=limit,
-                        json_schema=json_schema,
-                    )
-                except TimeoutError:
-                    return None, "timeout_fallback", (time.perf_counter() - t0) * 1000.0
-                except (urllib.error.URLError, OSError, ValueError) as exc:
-                    return None, f"inference_error:{type(exc).__name__}", (time.perf_counter() - t0) * 1000.0
-                return strip_thinking_tags(raw), "ok", (time.perf_counter() - t0) * 1000.0
-
-            def _call() -> str:
-                eff_temp = 0.0 if json_mode else min(0.35, max(0.0, float(temperature)))
-                kwargs: dict[str, Any] = {
-                    "max_tokens": int(max_tokens),
-                    "temperature": eff_temp,
-                    "top_p": 0.85,
-                    "repeat_penalty": 1.05,
-                    "stop": stop_tokens,
-                }
-                resp = self._llm(prompt_str, **kwargs)
-                return str((resp.get("choices") or [{}])[0].get("text") or "")
-
-            done_event = threading.Event()
-            result_box: list[str] = []
-            err_box: list[Exception] = []
-            lock_handed_to_worker = False
-
-            def _worker() -> None:
-                try:
-                    result_box.append(_call())
-                except (OSError, RuntimeError, ValueError, TypeError, TimeoutError) as exc:
-                    err_box.append(exc)
-                finally:
-                    done_event.set()
-                    if lock_handed_to_worker:
-                        self._lock.release()
-
-            worker_thread = threading.Thread(target=_worker, name="gguf-llama-call", daemon=True)
-            worker_thread.start()
-            if cancel_event is None:
-                finished = done_event.wait(timeout=limit)
-                was_cancelled = False
-            else:
-                wait_deadline = time.monotonic() + max(0.0, limit)
-                finished = False
-                was_cancelled = False
-                while True:
-                    if cancel_event.is_set():
-                        was_cancelled = True
-                        break
-                    rem_wait = wait_deadline - time.monotonic()
-                    if rem_wait <= 0.0:
-                        finished = done_event.is_set()
-                        break
-                    if done_event.wait(timeout=min(0.25, rem_wait)):
-                        finished = True
-                        break
-            if was_cancelled:
-                # Giữ lock cho đến khi worker C++ thực sự thoát để tránh đua luồng corrupt context llama.cpp
-                lock_handed_to_worker = True
-                if not worker_thread.is_alive():
-                    lock_handed_to_worker = False
+        job: dict[str, Any] = {
+            "done": threading.Event(), "started": threading.Event(), "cancel_event": cancel_event,
+            "kind": "llama_server" if self._backend_kind == "llama_server" and self._server_proc is not None else "llama_cpp",
+            "prompt": prompt_str, "max_tokens": max_tokens, "temperature": temperature,
+            "stop_tokens": stop_tokens, "json_mode": json_mode, "timeout_s": limit, "json_schema": json_schema,
+        }
+        hook = getattr(_QUEUE_WAIT_HOOK, "callback", None)
+        if hook is not None:
+            try:
+                hook()
+            except Exception as exc:  # noqa: BLE001 - progress hooks must not block inference
+                logging.getLogger(__name__).warning("Local AI queue-wait hook failed: %s", type(exc).__name__)
+        self._ensure_queue_worker()
+        with self._queue_condition:
+            self._queue_sequence += 1
+            heapq.heappush(self._queue, (int(priority), self._queue_sequence, job))
+            self._queue_condition.notify()
+        queue_deadline = time.monotonic() + wait_limit
+        execution_deadline: float | None = None
+        while not job["done"].is_set():
+            if cancel_event is not None and cancel_event.is_set() and not job["started"].is_set():
+                with self._queue_condition:
+                    job["abandoned"] = True
                 return None, "cancelled", (time.perf_counter() - t0) * 1000.0
-            if not finished:
-                # Giữ lock cho đến khi worker C++ thực sự thoát để tránh đua luồng corrupt context llama.cpp
-                lock_handed_to_worker = True
-                if not worker_thread.is_alive():
-                    # Trường hợp race hiếm khi worker thoát ngay giữa wait() và gán cờ
-                    lock_handed_to_worker = False
-                return None, "timeout_fallback", (time.perf_counter() - t0) * 1000.0
-            if err_box:
-                raise err_box[0]
-            raw = result_box[0] if result_box else ""
-            return strip_thinking_tags(raw), "ok", (time.perf_counter() - t0) * 1000.0
-        except TimeoutError:
+            if job["started"].is_set() and execution_deadline is None:
+                execution_deadline = time.monotonic() + max(0.0, limit)
+            deadline = execution_deadline if execution_deadline is not None else queue_deadline
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                if job["done"].is_set():
+                    break
+                status = "timeout_fallback" if execution_deadline is not None else "busy_queue"
+                if not job["started"].is_set():
+                    with self._queue_condition:
+                        job["abandoned"] = True
+                return None, status, (time.perf_counter() - t0) * 1000.0
+            job["done"].wait(min(0.025, remaining))
+        result = job.get("result", (None, "busy_queue", 0.0))
+        if result[1] != "ok":
+            return result[0], result[1], (time.perf_counter() - t0) * 1000.0
+        # Queue delay is independent from model execution budget. A caller waits for its execution budget
+        # after dequeue; the owner always remains sole caller even if this caller times out.
+        if (time.perf_counter() - t0) > wait_limit + limit:
+            if not job["started"].is_set():
+                with self._queue_condition:
+                    job["abandoned"] = True
             return None, "timeout_fallback", (time.perf_counter() - t0) * 1000.0
-        except (OSError, RuntimeError, ValueError, TypeError) as exc:
-            return None, f"inference_error:{type(exc).__name__}", (time.perf_counter() - t0) * 1000.0
-        finally:
-            if not locals().get("lock_handed_to_worker", False):
-                self._lock.release()
+        return result

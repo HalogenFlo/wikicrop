@@ -151,8 +151,8 @@ def test_load_v60_mock_driver_never_resets_by_default_and_persists_cdc(tmp_path:
     assert not drv.closed
     queries = [q for q, _ in drv.log]
     assert not any("DETACH DELETE n" in q for q in queries)
-    assert any("MERGE (n:ThucTheCayTrong:CayTrong {crop_key: r.crop_key})" in q for q in queries)
-    assert any("MERGE (n:KhaiNiemMien:SauBenh {concept_key: r.concept_key})" in q for q in queries)
+    assert any("MERGE (n:CayTrong {crop_key: r.crop_key}) SET n:ThucTheCayTrong" in q for q in queries)
+    assert any("MERGE (n:KhaiNiemMien {concept_key: r.concept_key}) SET n:SauBenh" in q for q in queries)
     assert any("MERGE (a)-[rel:CO_DOAN_VAN]->(b)" in q for q in queries)
     assert any("MERGE (a)-[rel:CO_QUAN_SAT]->(b)" in q for q in queries)
     assert any("vector.dimensions`: 4" in q for q in queries)

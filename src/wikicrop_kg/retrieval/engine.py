@@ -835,11 +835,14 @@ class UnifiedRetrievalEngine:
                 s = (raw_name or "").strip()
                 if not s:
                     continue
+                from wikicrop_kg.graph.entity_linker_v712 import normalize_entity_surface
+
                 sn = norm_vi_key(s)
-                sa = re.sub(r"\s+", " ", fold_vi_ascii(s)).strip()
+                sa = normalize_entity_surface(s)
                 if not sa:
                     continue
-                is_code = bool(_CODE_TOKEN_RE.fullmatch(s.replace(" ", ""))) and any(ch.isdigit() for ch in s)
+                compact = sa.replace(" ", "")
+                is_code = bool(_CODE_TOKEN_RE.fullmatch(compact)) and any(ch.isdigit() for ch in compact)
                 if len(sa) < 2:
                     continue
                 if sa.isdigit():
@@ -852,6 +855,16 @@ class UnifiedRetrievalEngine:
                     continue
                 seen.add((ekey, sa))
                 entries.append((ekey, sn, sa, is_code))
+                for code_match in re.finditer(r"(?<!\w)[a-z]+\s*\d+[a-z0-9]*(?!\w)", sa):
+                    code_surface = code_match.group(0)
+                    code_compact = code_surface.replace(" ", "")
+                    if (ekey, code_compact) not in seen:
+                        seen.add((ekey, code_compact))
+                        entries.append((ekey, code_compact, code_compact, True))
+                    code_spaced = re.sub(r"([a-z]+)(\d+)", r"\1 \2", code_compact)
+                    if (ekey, code_spaced) not in seen:
+                        seen.add((ekey, code_spaced))
+                        entries.append((ekey, code_spaced, code_spaced, True))
                 # Also register spaced/compact code variants (OM5451 <-> OM 5451)
                 if is_code:
                     sa_sp = re.sub(r"([a-z]+)(\d+)", r"\1 \2", sa)
@@ -908,10 +921,32 @@ class UnifiedRetrievalEngine:
         q_norm_tokens = re.findall(r"\w+", q_norm)
         q_ascii_tokens = [fold_vi_ascii(t) for t in q_norm_tokens]
         # Mask Vietnamese compound homonyms (nguồn gốc, danh pháp, điều kiện, tiêu chuẩn, lưu ý...)
+        from wikicrop_kg.graph.entity_linker_v712 import (
+            is_chemical_cao_reference,
+            normalize_entity_surface,
+            prune_generic_pest_entities,
+        )
         from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
         from wikicrop_kg.local_ai.vi_input_norm import normalize_vi_tone_placement
 
         q_norm_ortho = normalize_vi_tone_placement(q_norm)
+        chemical_cao_query = is_chemical_cao_reference(query)
+        if chemical_cao_query:
+            for ent in self.entities:
+                if (
+                    ent.get("sub_label") == "HoatChatDuongChat"
+                    and normalize_entity_surface(str(ent.get("ten") or "")) == "cao"
+                ):
+                    entry = (
+                        str(ent["entity_key"]),
+                        norm_vi_key(str(ent["ten"])),
+                        normalize_entity_surface(str(ent["ten"])),
+                        False,
+                    )
+                    candidate_key = (entry[0], entry[2])
+                    if candidate_key not in seen_cands:
+                        seen_cands.add(candidate_key)
+                        candidates.append(entry)
         q_norm_masked = mask_vi_compound_homonyms(q_norm_ortho)
         q_ascii_masked = fold_vi_ascii(mask_vi_compound_homonyms(q_norm_ortho))
         if not q_has_accents:
@@ -919,6 +954,9 @@ class UnifiedRetrievalEngine:
             for _hp in _hom_pats:
                 try:
                     _hp_ascii = fold_vi_ascii(str(_hp))
+                    # "du du" is a valid unaccented crop name (papaya), not a homonym to erase.
+                    if _hp_ascii.strip().lower() == "du du" and re.search(r"(?<!\w)du\s+du(?!\w)", q_ascii_masked):
+                        continue
                     q_ascii_masked = re.sub(_hp_ascii, lambda m: " " * len(m.group(0)), q_ascii_masked, flags=re.IGNORECASE)
                 except re.error:
                     continue
@@ -926,11 +964,36 @@ class UnifiedRetrievalEngine:
         for ekey, sn, sa, is_code in candidates:
             ent = self.entity_by_key[ekey]
             sn_ortho = normalize_vi_tone_placement(sn) if sn else ""
-            hay_norm = q_norm_masked if (sn_ortho and " " not in sn_ortho) else q_norm_ortho
-            hay_ascii = q_ascii_masked if (sa and " " not in sa) else q_ascii
+            is_cao_chemical_entity = (
+                ent.get("sub_label") == "HoatChatDuongChat"
+                and normalize_entity_surface(str(ent.get("ten") or "")) == "cao"
+            )
+            use_unmasked_cao_query = is_cao_chemical_entity and chemical_cao_query
+            hay_norm = (
+                q_norm_ortho
+                if use_unmasked_cao_query
+                else q_norm_masked if (sn_ortho and " " not in sn_ortho) else q_norm_ortho
+            )
+            hay_ascii = (
+                q_ascii
+                if use_unmasked_cao_query
+                else q_ascii_masked if (sa and " " not in sa) else q_ascii
+            )
             exact_hit = bool(sn_ortho and re.search(rf"(?<!\w){re.escape(sn_ortho)}(?!\w)", hay_norm))
             ascii_hit = bool(re.search(rf"(?<!\w){re.escape(sa)}(?!\w)", hay_ascii))
             if not exact_hit and not ascii_hit:
+                # Matching surfaces use a common trademark/cultivar normalization.
+                q_surface = normalize_entity_surface(q_ascii)
+                s_surface = normalize_entity_surface(sa)
+                if not s_surface or not re.search(rf"(?<!\w){re.escape(s_surface)}(?!\w)", q_surface):
+                    continue
+                ascii_hit = True
+            if (
+                ent.get("sub_label") == "HoatChatDuongChat"
+                and normalize_entity_surface(str(ent.get("ten") or "")) == "cao"
+                and re.search(r"(?<!\w)cao(?!\w)", q_ascii, re.IGNORECASE)
+                and not chemical_cao_query
+            ):
                 continue
             word_len = len(sa.split())
             # Chặn khớp nhầm không dấu cho CẢ cụm 1 từ lẫn nhiều từ khi span gốc ĐÃ có dấu tiếng Việt
@@ -978,7 +1041,7 @@ class UnifiedRetrievalEngine:
             item["link_score"] = round(score, 4)
             item["match_type"] = match_type
             out.append(item)
-        return out
+        return prune_generic_pest_entities(out, query)
 
     def _check_unaccented_cultivation_ood(self, query_text: str, linked: list[dict[str, Any]]) -> bool:
         """Kiểm tra cụm đối tượng cây trồng ngoài kho sau động từ canh tác (chỉ áp dụng `trong` trần khi câu KHÔNG dấu)."""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -17,11 +18,15 @@ _ONTOLOGY_PATH = Path(__file__).resolve().parents[3] / "data" / "ontology" / "tr
 def load_trait_family_ontology() -> dict[str, Any]:
     """Load versioned agronomic trait-family definitions & unit fallbacks from JSON."""
     if not _ONTOLOGY_PATH.is_file():
+        logging.getLogger(__name__).warning("Trait-family ontology is missing: %s", _ONTOLOGY_PATH)
         return {}
     try:
         payload = json.loads(_ONTOLOGY_PATH.read_text(encoding="utf-8"))
         return payload if isinstance(payload, dict) else {}
-    except (OSError, json.JSONDecodeError, ValueError):
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        logging.getLogger(__name__).warning(
+            "Could not load trait-family ontology %s: %s", _ONTOLOGY_PATH, exc
+        )
         return {}
 
 
@@ -55,9 +60,56 @@ def assign_trait_family(
     """
     nk = norm_vi_key(trait_name)
     u_nk = norm_vi_key(canonical_unit)
+    unit_literal = canonical_unit.strip().lower()
 
     if u_nk == "calendar_month":
         return "thoi_vu_thang"
+
+    if "hóa hồ" in nk or "hoá hồ" in nk or "hoa ho" in nk:
+        return (
+            "chat_luong_gao_nong_san"
+            if "chat_luong_gao_nong_san" in _TRAIT_FAMILY_PROTO_MAP
+            else "ham_luong_dinh_duong"
+        )
+
+    _duration_guard_units = {"ngày", "tháng", "năm", "ngay", "thang", "nam", "calendar_year"}
+    if (
+        u_nk in _duration_guard_units
+        and "\u00b0" not in canonical_unit
+        and ("nhiệt độ" in nk or "nhiet do" in nk)
+    ):
+        return "thoi_gian_sinh_truong"
+
+    # Enforce QUDT-compatible unit families before semantic scoring.
+    temperature_units = {"\u00b0c", "\u00b0f", "k"}
+    if unit_literal in temperature_units or u_nk in temperature_units:
+        return "nhiet_do"
+    if unit_literal in {"cm", "m"} or u_nk in {"cm", "m"}:
+        if any(term in nk for term in ("cao do", "do cao", "elevation", "altitude", "vi do")):
+            return "phan_bo_thich_nghi"
+        return "kich_thuoc_hinh_thai"
+    output_units = {
+        "tấn", "ngàn tấn", "triệu tấn", "tỷ tấn", "tấn/năm", "triệu tấn/năm", "tấn/tháng",
+        "tan", "ngan tan", "trieu tan", "ty tan", "tan/nam", "trieu tan/nam", "tan/thang",
+        "kg", "l/năm", "l/nam",
+    }
+    area_units = {"ha", "m2"}
+    time_units = {"ngày", "tháng", "ngay", "thang"}
+    energy_units = {"kj/100g", "kcal/100g", "calo/100g"}
+    yield_terms = ("năng suất", "sản lượng", "nang suat", "san luong", "yield")
+    if unit_literal in energy_units or u_nk in energy_units:
+        return "ty_le_thanh_phan"
+    if (
+        unit_literal in output_units
+        or u_nk in output_units
+        or unit_literal in area_units
+        or u_nk in area_units
+    ) and any(term in nk for term in yield_terms):
+        return "khac"
+    if (unit_literal in time_units or u_nk in time_units) and any(
+        term in nk for term in yield_terms
+    ):
+        return "thoi_gian_sinh_truong"
 
     scores, used_dense = score_named_prototype_groups(
         nk,
@@ -80,9 +132,20 @@ def assign_trait_family(
     if scores:
         best_fam, best_score = max(scores.items(), key=lambda x: x[1])
         if best_fam and best_score >= thr:
+            if unit_literal in {"%", "rh", "%rh"} and best_fam == "nhiet_do":
+                return "do_am_luong_mua"
+            if u_nk in _duration_guard_units and "\u00b0" not in canonical_unit and best_fam == "nhiet_do":
+                return "thoi_gian_sinh_truong"
             # Nếu đơn vị QUDT là % nhưng tên chỉ khớp năng suất -> vẫn ưu tiên ty_le_thanh_phan
             if u_nk == "%" and best_fam == "nang_suat":
                 return "ty_le_thanh_phan"
+            if best_fam == "nang_suat" and (
+                unit_literal in output_units
+                or u_nk in output_units
+                or unit_literal in area_units
+                or u_nk in area_units
+            ):
+                return "khac"
             return best_fam
 
     if u_nk in _UNIT_FALLBACKS:

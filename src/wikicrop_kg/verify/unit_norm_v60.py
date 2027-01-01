@@ -24,7 +24,20 @@ _OCR_ZERO_C_RE = re.compile(
     r"(?:(?<!\d)0\s*C\b|\b\d+0\s*C\b)",
 )
 _OCR_LETTER_OC_UNIT_RE = re.compile(r"^(?:0\s*c)$", re.IGNORECASE)
-_OCR_TEMP_SCRUB_RE = re.compile(r"(?<![a-zA-Z0-9°º])(\d{1,2})0\s*[Cc]\b")
+_OCR_TEMP_SCRUB_RE = re.compile(r"(?<![a-zA-Z0-9])([1-5]\d)0\s*[Cc]\b")
+_OCR_ANGLE_SCRUB_RE = re.compile(
+    r"(?P<prefix>"
+    r"\b(?:lệch\s+)?góc"
+    r"(?:\s+(?:độ(?:\s+lá)?|lá|cành|nghiêng|mở|phân\s+cành))?"
+    r"(?:\s*(?::|khoảng|từ|đến|tới|lớn(?:\s+hơn)?|nhỏ(?:\s+hơn)?|trên|dưới|[><=≈~≥≤]"
+    r"|(?:\d+(?:[.,]\d+)?\s*°?\s*[-–—]\s*)))*"
+    r"\s*"
+    r")"
+    r"(?<![\d.,])(?P<deg>[1-8]\d)0(?!\d)"
+    r"(?!\s*[°º])"
+    r"(?!\s*(?:cm|mm|m|km|kg|g|mg|l|ml|ha|ngày|tháng|năm)\b)",
+    re.IGNORECASE,
+)
 
 _NON_TEMP_UNIT_LOWER: frozenset[str] = get_non_temp_units_norm()
 
@@ -95,12 +108,43 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
     out["ocr_temp_suspect"] = False
     out["unit_anomaly"] = False
 
+    def _finish() -> dict[str, Any]:
+        if out.get("unit_anomaly") is True:
+            out["canonical_value_min"] = None
+            out["canonical_value_max"] = None
+        return out
+
+    attr_ctxs = detect_attribute_contexts(attr)
+    comparison_type = str(out.get("comparison_type") or "").strip().lower()
+    differential_cues = ("s\u1edbm h\u01a1n", "mu\u1ed9n h\u01a1n", "ch\u1eadm h\u01a1n", "nhanh h\u01a1n", "gi\u1ea3m ", "t\u0103ng th\u00eam", "cao h\u01a1n", "th\u1ea5p h\u01a1n")
+    geographic_latitude = "\u0076\u0129 \u0111\u1ed9" in attr.lower() or "vi do" in attr.lower()
+    nonnegative_magnitude = bool(attr_ctxs.intersection({"duration", "dimless_pct", "yield"})) or any(
+        cue in attr.lower() for cue in ("th\u1eddi gian", "n\u0103ng su\u1ea5t", "s\u1ea3n l\u01b0\u1ee3ng", "ph\u1ea7n tr\u0103m", "t\u1ef7 l\u1ec7", "t\u1ec9 l\u1ec7")
+    )
+    is_relative_delta = (
+        comparison_type == "relative_delta"
+        or any(cue in raw_value.lower() for cue in differential_cues)
+        or (not geographic_latitude and nonnegative_magnitude and ((vmin is not None and vmin < 0) or (vmax is not None and vmax < 0)))
+    )
+    if is_relative_delta:
+        out["comparison_type"] = "relative_delta"
+        out["canonical_value_min"] = None
+        out["canonical_value_max"] = None
+        out["unit_conversion_status"] = "relative_delta"
+        return _finish()
+
     if vmin is None and vmax is None:
+        if _detect_temp_ocr_suspect(attr, raw_value, unit_low, unit_clean, vmin, vmax):
+            out["canonical_unit"] = unit_clean or "°C"
+            out["ocr_temp_suspect"] = True
+            out["unit_anomaly"] = True
+            out["unit_conversion_status"] = "suspect_ocr"
+            return _finish()
         out.setdefault("canonical_unit", unit_clean)
         out.setdefault("canonical_value_min", None)
         out.setdefault("canonical_value_max", None)
         out["unit_conversion_status"] = "non_numeric"
-        return out
+        return _finish()
 
     # 1. Regional units (sào/công): never convert (2.7x-3.6x regional variance)
     if is_regional_unconverted_unit(unit_clean):
@@ -108,9 +152,8 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         out["canonical_value_min"] = vmin
         out["canonical_value_max"] = vmax
         out["unit_conversion_status"] = "unconverted"
-        return out
+        return _finish()
 
-    attr_ctxs = detect_attribute_contexts(attr)
     unit_ctxs = detect_attribute_contexts(unit_low, include_semantic_fallback=False)
 
     # 2. Rainfall mm / mm/năm / mm/tháng: preserve (do NOT convert to cm)
@@ -122,13 +165,13 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         out["canonical_value_min"] = vmin
         out["canonical_value_max"] = vmax
         out["unit_conversion_status"] = "canonical"
-        return out
+        return _finish()
     if unit_low in {"mm/năm", "mm/tháng"}:
         out["canonical_unit"] = unit_low
         out["canonical_value_min"] = vmin
         out["canonical_value_max"] = vmax
         out["unit_conversion_status"] = "canonical"
-        return out
+        return _finish()
 
     # 3. Brix: never collapse to '%'
     if "brix" in unit_ctxs or ("brix" in attr_ctxs and unit_low in {"", "%", "độ"}):
@@ -143,7 +186,7 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
             out["canonical_value_min"] = vmin
             out["canonical_value_max"] = vmax
             out["unit_conversion_status"] = "canonical"
-        return out
+        return _finish()
 
     # 4. Calendar months ("tháng 11-12" or thời vụ + tháng)
     if _CALENDAR_MONTH_RAW_RE.search(raw_value) or ("season_month" in attr_ctxs and unit_low == "tháng"):
@@ -151,7 +194,7 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         out["canonical_value_min"] = vmin
         out["canonical_value_max"] = vmax
         out["unit_conversion_status"] = "canonical"
-        return out
+        return _finish()
 
     # 4b. Calendar years (do NOT multiply year numbers by 365 days)
     if "calendar_year" in attr_ctxs or (
@@ -161,7 +204,7 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         out["canonical_value_min"] = vmin
         out["canonical_value_max"] = vmax
         out["unit_conversion_status"] = "canonical"
-        return out
+        return _finish()
 
     # 5. Salinity (% -> ‰ for mặn/chịu mặn), never converting percentage ratios/changes
     _sal_ratio_ctx = bool(
@@ -172,10 +215,13 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
     )
     if "salinity" in attr_ctxs and unit_low in {"%", "‰", "phần nghìn"} and not _sal_ratio_ctx:
         out["canonical_unit"] = "‰"
-        out["canonical_value_min"] = vmin
-        out["canonical_value_max"] = vmax
-        out["unit_conversion_status"] = "canonical"
-        return out
+        real_percent = "g/l" in raw_value.lower() or "g/l\u00edt" in raw_value.lower() or "g/lit" in raw_value.lower()
+        max_value = max((value for value in (vmin, vmax) if value is not None), default=None)
+        multiply = unit_low == "%" and (real_percent or (max_value is not None and max_value <= 1.2))
+        out["canonical_value_min"] = _scale_val(vmin, 10.0) if multiply else vmin
+        out["canonical_value_max"] = _scale_val(vmax, 10.0) if multiply else vmax
+        out["unit_conversion_status"] = "canonical" if multiply or unit_low != "%" else "ocr_permille_symbol"
+        return _finish()
 
     # 6. pH with empty unit
     if not unit_low and "ph" in attr_ctxs:
@@ -183,7 +229,7 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         out["canonical_value_min"] = vmin
         out["canonical_value_max"] = vmax
         out["unit_conversion_status"] = "canonical"
-        return out
+        return _finish()
 
     # 7. Energy anomaly check (calo/100mg or absurd kcal/100g)
     if "calo" in unit_low or "kcal" in unit_low:
@@ -198,7 +244,7 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         out["canonical_value_min"] = _scale_val(vmin, 0.001)
         out["canonical_value_max"] = _scale_val(vmax, 0.001)
         out["unit_conversion_status"] = "canonical"
-        return out
+        return _finish()
 
     # 9. General SI / agronomic mapping
     if unit_low in _SIMPLE_UNIT_MAP:
@@ -227,7 +273,7 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
                     out["unit_conversion_status"] = "canonical"
             else:
                 out["unit_conversion_status"] = "canonical"
-        return out
+        return _finish()
 
     # 10. OCR temperature unit literal ('0c' / '0 c')
     if _OCR_LETTER_OC_UNIT_RE.match(unit_low):
@@ -237,7 +283,7 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         out["unit_conversion_status"] = "suspect_ocr"
         out["unit_anomaly"] = True
         out["ocr_temp_suspect"] = True
-        return out
+        return _finish()
 
     # 11. Dimensionless numeric observations (preserve raw_value/unit_raw untouched, F-79)
     if not unit_clean:
@@ -256,7 +302,7 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         out["canonical_value_min"] = vmin
         out["canonical_value_max"] = vmax
         out["unit_conversion_status"] = "canonical"
-        return out
+        return _finish()
 
     out["canonical_unit"] = unit_clean
     out["ocr_temp_suspect"] = _detect_temp_ocr_suspect(attr, raw_value, unit_low, unit_clean, vmin, vmax)
@@ -269,20 +315,64 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
         out["canonical_value_min"] = vmin
         out["canonical_value_max"] = vmax
         out["unit_conversion_status"] = "canonical"
-    return out
+    return _finish()
 
 
-def scrub_ocr_temp_label(text: str) -> str:
-    """Repair OCR degree-as-zero temperature labels (e.g. '150C' -> '15°C') while preserving real cooking/sterilization 100 C."""
+
+def scrub_ocr_angle_and_punct(text: str) -> str:
+    """Repair degree-as-zero OCR in angle contexts and remove common OCR/wikitext debris."""
     raw = str(text or "")
     if not raw:
         return ""
+    while True:
+        updated = _OCR_ANGLE_SCRUB_RE.sub(r"\g<prefix>\g<deg>°", raw)
+        if updated == raw:
+            break
+        raw = updated
+    raw = raw.replace(",.", ".")
+    raw = re.sub(r"(?<!\.)\.\.(?!\.)", ".", raw)
+    raw = re.sub(r"(?m)^\s*!\s*H\s*$", "", raw)
+    raw = re.sub(r"(?m)^\s*!\s*H(?=\s|$)", "", raw)
+    return raw
+
+
+_OCR_LETTER_O_TEMP_RE = re.compile(r"\b(\d{1,2}(?:\s*[-–]\s*\d{1,2})?)\s*[oO]\s*[Cc]\b")
+_OCR_SINGLE_DIGIT_TEMP_RE = re.compile(r"(?<![a-zA-Z0-9])([1-9])0\s*C(?![a-zA-ZÀ-ỹ0-9])")
+_OCR_TEMP_CUE_PREFIX_RE = re.compile(
+    r"(?:nhiệt\s+độ(?:\s+(?:khoảng|từ|ở|dưới|trên))?|âm|lạnh|bảo\s+quản(?:\s+(?:ở|tại|trong))?|mát|đến|tới|[-–])\s*:?\s*$",
+    re.IGNORECASE,
+)
+_OCR_TEMP_RANGE_SUFFIX_RE = re.compile(r"^\s*[-–]\s*\d")
+
+
+def scrub_ocr_temp_label(text: str) -> str:
+    """Repair OCR degree-as-zero temperature labels while preserving cooking/sterilization 100 C."""
+    raw = str(text or "")
+    if not raw:
+        return ""
+    raw = _OCR_LETTER_O_TEMP_RE.sub(lambda m: f"{m.group(1)}°C", raw)
 
     def _replace(match: re.Match[str]) -> str:
         digits = match.group(1)
-        prefix = raw[max(0, match.start() - 40):match.start()]
-        if digits == "10" and "cooking_heat" in detect_attribute_contexts(prefix, include_semantic_fallback=False):
+        prefix = raw[max(0, match.start() - 40) : match.start()]
+        prefix_low = prefix.lower()
+        if digits == "10" and (
+            "cooking_heat" in detect_attribute_contexts(prefix, include_semantic_fallback=False)
+            or any(
+                cue in prefix_low
+                for cue in ("đun", "sôi", "tiệt trùng", "nấu", "cooking", "boil")
+            )
+        ):
             return match.group(0)
         return f"{digits}°C"
 
-    return _OCR_TEMP_SCRUB_RE.sub(_replace, raw)
+    raw = _OCR_TEMP_SCRUB_RE.sub(_replace, raw)
+
+    def _replace_single_digit(match: re.Match[str]) -> str:
+        prefix = raw[max(0, match.start() - 40) : match.start()]
+        suffix = raw[match.end() : match.end() + 12]
+        if _OCR_TEMP_CUE_PREFIX_RE.search(prefix) or _OCR_TEMP_RANGE_SUFFIX_RE.match(suffix):
+            return f"{match.group(1)}°C"
+        return match.group(0)
+
+    return _OCR_SINGLE_DIGIT_TEMP_RE.sub(_replace_single_digit, raw)

@@ -872,7 +872,7 @@ def _cmd_extract_v60(args: argparse.Namespace) -> int:
 
 
 def _cmd_build_v60(args: argparse.Namespace) -> int:
-    from wikicrop_kg.graph.build_v60 import build_v60_index
+    from wikicrop_kg.graph.build_v60 import build_v60_index, export_embeddings_v60
 
     block_ids: set[str] | None = None
     if args.pilot_ids_file:
@@ -885,6 +885,11 @@ def _cmd_build_v60(args: argparse.Namespace) -> int:
         block_ids=block_ids,
         run_id=str(args.run_id),
     )
+    if not bool(getattr(args, "skip_embeddings", False)):
+        out["embeddings"] = export_embeddings_v60(
+            Path(args.index_dir),
+            model_name=str(getattr(args, "embed_model", None) or "intfloat/multilingual-e5-small"),
+        )
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return 0 if out["shacl"]["passed"] else 2
 
@@ -981,6 +986,8 @@ def main(argv: list[str] | None = None) -> int:
     p_bv6.add_argument("--index-dir", default="data/graphrag_index_v60")
     p_bv6.add_argument("--pilot-ids-file", default=None)
     p_bv6.add_argument("--run-id", default="wikicrop-run-v6.0")
+    p_bv6.add_argument("--skip-embeddings", action="store_true", help="Bỏ qua bước xuất embeddings cho index v6.0")
+    p_bv6.add_argument("--embed-model", default=None, help="Tên model embedding local")
 
     p_nv6 = sub.add_parser("load-neo4j-v60", help="Nạp data/graphrag_index_v60 vào Neo4j 5 (chỉ chạy khi được duyệt)")
     p_nv6.add_argument("--index-dir", default="data/graphrag_index_v60")

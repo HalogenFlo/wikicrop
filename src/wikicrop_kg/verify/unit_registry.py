@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -22,6 +23,9 @@ def load_unit_registry() -> dict[str, Any]:
         payload = json.loads(_UNIT_REGISTRY_PATH.read_text(encoding="utf-8"))
         return payload if isinstance(payload, dict) else {}
     except (OSError, json.JSONDecodeError, ValueError):
+        logging.getLogger(__name__).warning(
+            "Could not load unit registry at %s", _UNIT_REGISTRY_PATH, exc_info=True
+        )
         return {}
 
 

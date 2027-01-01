@@ -103,7 +103,7 @@
     },
     "HO_TRO_CHAN_GIO": {
       "forward_vi": "{src} hỗ trợ chắn gió cho {dst}",
-      "reverse_vi": "{src} được chắn gió nhờ {dst}",
+      "reverse_vi": "{src} được chắn gió bởi {dst}",
       "transit": true,
       "inherit_traits": false,
       "weight": 0.95,
@@ -142,7 +142,7 @@
       "safety_sensitive": false
     },
     "TRUYEN_BOI": {
-      "forward_vi": "{src} truyền bệnh cho {dst}",
+      "forward_vi": "{dst} truyền bệnh {src}",
       "reverse_vi": "{src} là môi giới truyền bệnh cho {dst}",
       "transit": true,
       "inherit_traits": false,

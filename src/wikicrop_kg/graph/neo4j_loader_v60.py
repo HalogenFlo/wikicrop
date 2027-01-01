@@ -152,7 +152,7 @@ def _load_embeddings(index_path: Path) -> tuple[dict[str, list[float]], dict[str
     npz_path = index_path / "embeddings.npz"
     if not npz_path.is_file():
         return {}, {}, int(settings.embedding_dim)
-    data = np.load(npz_path, allow_pickle=True)
+    data = np.load(npz_path, allow_pickle=False)
     unit_ids = [str(x) for x in data["unit_ids"].tolist()] if "unit_ids" in data else []
     unit_mat = (
         np.asarray(data["unit_embeddings"], dtype=np.float32)
@@ -327,6 +327,9 @@ def build_neo4j_load_plan_v60(
         if u_entity_scope:
             clean_row["entity_scope"] = u_entity_scope
         clean_row["is_reference_section"] = u_is_ref
+        clean_row["source_quarantined"] = bool(clean_row.get("source_quarantined"))
+        if clean_row["source_quarantined"]:
+            u_excl = True
         clean_row["exclude_from_retrieval"] = u_excl
         # Compatibility alias for Neo4jExplorer queries using `section_path` / `unit_index`
         if "heading_path" in clean_row and "section_path" not in clean_row:
@@ -353,6 +356,7 @@ def build_neo4j_load_plan_v60(
         if not ck:
             continue
         c_copy = dict(row)
+        c_copy["ten"] = str(row.get("ten") or row.get("tieu_de") or "")
         c_copy.setdefault("member_count", len(row.get("member_keys") or []))
         if ck in comm_emb:
             c_copy["embedding"] = comm_emb[ck]
@@ -546,6 +550,10 @@ def build_neo4j_load_plan_v60(
             mkey = str(mk).strip()
             if mkey in key_to_spec:
                 _queue_edge("TOM_TAT", ("CongDong", "community_key"), ck, key_to_spec[mkey], mkey)
+        parent_ck = str(row.get("parent_community_key") or "").strip()
+        if parent_ck:
+            _queue_edge("BAO_GOM", ("CongDong", "community_key"), parent_ck,
+                        ("CongDong", "community_key"), ck)
 
     cdc_pages = [
         {"page_id": pid, "facts": flist}
@@ -635,8 +643,9 @@ def load_v60_index_to_neo4j(
         uri or settings.neo4j_uri,
         auth=(user or settings.neo4j_user, password or settings.neo4j_password),
         keep_alive=True,
+        liveness_check_timeout=60.0,
         connection_timeout=60.0,
-        max_connection_lifetime=300,
+        max_connection_lifetime=1800.0,
     )
 
     try:
@@ -684,15 +693,28 @@ def load_v60_index_to_neo4j(
             for (label_expr, key_field), rows in plan["entities_by_spec"].items():
                 if not rows:
                     continue
+                labels = [part.strip() for part in label_expr.split(":") if part.strip()]
+                if labels[0] == "ThucTheCayTrong" and len(labels) >= 2:
+                    # Unique constraints live on the concrete child labels (:CayTrong, :GiongCay, etc.).
+                    merge_label = labels[1]
+                    extra_labels = [labels[0], *labels[2:]]
+                else:
+                    merge_label = labels[0]
+                    extra_labels = labels[1:]
+                add_labels = "".join(f" SET n:{label}" for label in extra_labels)
                 _batched(
-                    f"UNWIND $rows AS r MERGE (n:{label_expr} {{{key_field}: r.{key_field}}}) SET n += r",
+                    f"UNWIND $rows AS r MERGE (n:{merge_label} {{{key_field}: r.{key_field}}})"
+                    f"{add_labels} SET n += r",
                     rows,
                 )
             for label_expr, rows in plan["facts_by_label"].items():
                 if not rows:
                     continue
+                labels = [part.strip() for part in label_expr.split(":") if part.strip()]
+                base_label = labels[0]
+                add_labels = "".join(f" SET n:{label}" for label in labels[1:])
                 _batched(
-                    f"UNWIND $rows AS r MERGE (n:{label_expr} {{fact_id: r.fact_id}}) SET n += r",
+                    f"UNWIND $rows AS r MERGE (n:{base_label} {{fact_id: r.fact_id}}){add_labels} SET n += r",
                     rows,
                 )
             if plan["communities"]:

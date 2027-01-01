@@ -1101,7 +1101,7 @@ def test_multihop_directional_rendering_and_dir_both_and_epistemic() -> None:
     )
     texts = [c["text_vi"] for c in rendered[0]["claims"]]
     assert texts == [
-        "Vàng lùn truyền bệnh cho Rầy nâu",
+        "R\u1ea7y n\u00e2u truy\u1ec1n b\u1ec7nh V\u00e0ng l\u00f9n",
         "Rầy nâu là môi giới truyền bệnh cho Vàng lùn",
         "Bầu làm gốc ghép cho Dưa hấu",
         "Dưa hấu được ghép trên gốc ghép Bầu",
@@ -3717,7 +3717,7 @@ def test_wikicrop_urls_and_five_live_polish_fixes() -> None:
     u_st25 = build_wikicrop_url("Lúa ST25", page_id=66)
     assert u_st25 == "https://wikicrop.lab.io.vn/wikicrop/index.php/L%C3%BAa_ST25"
     u_sec = build_wikicrop_url("Lúa Đài Thơm 8", page_id=67, section_path="Giới thiệu > Đặc điểm")
-    assert u_sec == "https://wikicrop.lab.io.vn/wikicrop/index.php/L%C3%BAa_%C4%90%C3%A0i_Th%C6%A1m_8#%C4%90%E1%BA%B7c_%C4%91i%E1%BB%83m"
+    assert u_sec == "https://wikicrop.lab.io.vn/wikicrop/index.php/L%C3%BAa_%C4%90%C3%A0i_Th%C6%A1m_8#.C4.90.E1.BA.B7c_.C4.91i.E1.BB.83m"
     u_curid = build_wikicrop_url("", unit_id="u:62:0005")
     assert u_curid == "https://wikicrop.lab.io.vn/wikicrop/index.php?curid=62"
     assert build_wikicrop_url("Main Page", page_id=1) == ""
@@ -3869,17 +3869,20 @@ def test_attach_wiki_links_uses_neo4j_catalog_and_fallbacks() -> None:
     assert by_key["phannhomgiong:nhom_indica"]["wiki_url"] == "https://wikicrop.lab.io.vn/wikicrop/index.php/L%C3%BAa"
     assert by_key["phannhomgiong:nhom_indica"]["wiki_page_title"] == "Lúa"
     assert by_key["phannhomgiong:nhom_indica"]["wiki_is_parent_page"] is True
-    assert exp.mota_calls == [["phannhomgiong:nhom_indica"]]
+    assert exp.mota_calls == [["dieukienmoitruong:nhiet_doi", "phannhomgiong:nhom_indica"]]
 
     assert by_key["giongcay:sau_rieng_chuong_bo"]["wiki_url"] == "https://wikicrop.lab.io.vn/wikicrop/index.php/L%C3%BAa"
     assert by_key["giongcay:sau_rieng_chuong_bo"]["wiki_is_parent_page"] is True
 
-    # wiki_links contains only exact/dedicated entities (not parent-page fallbacks)
+    # wiki_links includes exact/dedicated entities and deduplicated parent-page fallbacks (SD-04)
     wlink_keys = {item.get("entity_key") for item in wlinks}
+    wlink_urls = {item.get("url") for item in wlinks}
     assert "caytrong:ngo" in wlink_keys
     assert "caytrong:dua" in wlink_keys
+    assert "giongcay:sau_rieng_chuong_bo" in wlink_keys
+    assert "https://wikicrop.lab.io.vn/wikicrop/index.php/L%C3%BAa" in wlink_urls
     assert "phannhomgiong:nhom_indica" not in wlink_keys
-    assert "giongcay:sau_rieng_chuong_bo" not in wlink_keys
+    assert "dieukienmoitruong:nhiet_doi" not in wlink_keys
 
 
 def test_resolve_active_slm_and_premise_server_parent_models_layout(
@@ -4436,7 +4439,7 @@ def test_async_ask_job_progress_skeleton_and_cancel() -> None:
         r_idx = client.get("/")
         assert r_idx.status_code == 200
         assert "/static/styles.css?v=16" in r_idx.text
-        assert "/static/app.js?v=24" in r_idx.text
+        assert "/static/app.js?v=25" in r_idx.text
 
         # Missing job returns 404
         assert client.get("/api/ask/status/nonexistent").status_code == 404

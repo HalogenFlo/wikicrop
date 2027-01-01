@@ -57,6 +57,7 @@
     ["CUNG_CAP_DUONG_CHAT", "HoatChatDuongChat", "HoatChatDuongChat"],
     ["CUNG_CAP_DUONG_CHAT", "CayTrong", "HoatChatDuongChat"],
     ["CUNG_CAP_DUONG_CHAT", "GiongCay", "HoatChatDuongChat"],
+    ["CUNG_CAP_DUONG_CHAT", "PhanNhomGiong", "HoatChatDuongChat"],
     ["DOI_CHUNG_VOI", "GiongCay", "GiongCay"],
     ["DOI_CHUNG_VOI", "GiongCay", "CayTrong"],
     ["DOI_CHUNG_VOI", "GiongCay", "PhanNhomGiong"],

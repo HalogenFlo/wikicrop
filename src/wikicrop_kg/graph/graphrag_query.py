@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sys
 from collections.abc import Callable
@@ -20,6 +21,7 @@ from wikicrop_kg.core.contracts_v7 import (
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.extract.agy_transport import AgyTransport, ExtractorPort
 from wikicrop_kg.graph.embeddings import build_query_embedder
+from wikicrop_kg.graph.entity_linker_v712 import post_filter_linked_entities
 from wikicrop_kg.graph.global_analytics import (
     classify_global_analytical_intent,
     execute_global_analytics_local,
@@ -56,16 +58,22 @@ _VARIETY_CODE_RE = re.compile(
     r"\b(?:[A-Za-zĐđ]{1,6}[-.]?\d{1,5}[A-Za-z0-9-]*|\d{2,4}[A-Za-z]{1,4})\b"
 )
 _CULTIVAR_CODE_CAND_RE = re.compile(
-    r"(?<![A-Za-z0-9_.])([A-Za-zĐđ]{1,6})-?(\d{1,5}[A-Za-z0-9]*)(?![A-Za-z0-9_.])"
+    r"(?<![\w.])([A-Za-z\u0110\u0111]{1,6})(?:-\s*|\s+-\s*|\s+)?(\d{1,5}[A-Za-z0-9]*)(?![\w.])"
 )
 _NON_CULTIVAR_CODE_PREFIXES = frozenset({
-    "npk", "ph", "no", "co", "so", "po", "ho", "fe", "ca", "mg", "mn", "zn", "cu", "al", "si", "cl", "na", "nh",
+    "npk", "ph", "ec", "no", "co", "so", "po", "ho", "fe", "ca", "mg", "mn", "zn", "cu", "al", "si", "cl", "na", "nh",
     "p", "k", "n", "h", "o", "c", "s", "b", "f", "v", "r", "q",
 })
 _NON_CULTIVAR_CODE_SUFFIXES = (
     "ec", "wp", "wg", "sc", "sl", "wdg", "ew", "me", "od", "fs", "ds", "sp", "sg", "gr", "br",
     "kg", "mg", "ml", "cm", "mm", "dm", "km", "m2", "ha", "ppm", "oc", "kcal", "px", "hz", "kb", "mb", "gb",
 )
+_COMMON_VI_SPACE_CODE_WORDS = frozenset({
+    "cho", "hon", "tren", "duoi", "tu", "den", "toi", "sau", "khi", "nam",
+    "ngay", "tuan", "thang", "phun", "bon", "tuoi", "gieo", "cay", "trong",
+    "dat", "cao", "dai", "gom", "chia", "lam", "cap", "dot", "lan", "vu",
+    "khoang", "gan",
+})
 
 
 _CHEMICAL_ELEMENT_SYMBOLS = frozenset({
@@ -116,6 +124,11 @@ def _has_unmatched_cultivar_code(query: str, entities: list[dict[str, Any]]) -> 
             continue
         if p_fold in {"npk", "ph", "qcvn", "tcvn", "iso"}:
             continue
+        # EC is a measurement abbreviation, and large P-number tokens are commonly grain-weight metrics.
+        if p_fold == "ec" and t_low.isdigit():
+            continue
+        if p_fold == "p" and t_low.isdigit() and len(t_low) >= 4:
+            continue
         if len(p_fold) == 1 and len(t_low) <= 1:
             continue
         if p_fold in _NON_CULTIVAR_CODE_PREFIXES and (
@@ -127,6 +140,11 @@ def _has_unmatched_cultivar_code(query: str, entities: list[dict[str, Any]]) -> 
             continue
         if p_fold in {"n", "p", "k", "h", "o", "c", "s", "ca", "mg", "fe", "mn", "zn", "cu", "na", "cl", "co", "no", "so", "po", "nh"} and t_low.isdigit() and len(t_low) == 1:
             continue
+        if any(ch.isspace() for ch in raw_full) and "-" not in raw_full:
+            if re.fullmatch(r"\d+(?:g|l|m|h|s)", t_low):
+                continue
+            if not prefix_raw.isupper() and p_fold in _COMMON_VI_SPACE_CODE_WORDS:
+                continue
         # Require either >=2 letters + digits (KM94, ST99, ĐT2008, OM5451) or 1 letter + >=2 digits (L14, D10)
         if not (len(p_fold) >= 2 or len(re.findall(r"\d", t_low)) >= 2):
             continue
@@ -177,9 +195,13 @@ def _load_query_stopwords() -> dict[str, Any]:
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
         return data.get("query_stopwords") or {} if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError, ValueError):
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        logging.getLogger(__name__).warning("Could not load query stopwords from %s: %s", p, exc)
         return {}
 
+
+_LOGGER = logging.getLogger(__name__)
+_UNIT_SAFE_FILTER = "coalesce(q.unit_anomaly, false) = false"
 
 _Q_STOPWORDS = _load_query_stopwords()
 _GLOBAL_META_TOKENS = frozenset(str(x) for x in (_Q_STOPWORDS.get("global_meta_tokens") or ()))
@@ -706,6 +728,12 @@ def _expand_local_bridge_context(
         )
     )
     is_single_plant_anchor = len(anchor_keys) == 1 and anchor_keys[0].startswith(("crop:", "variety:", "caytrong:", "giongcay:"))
+    _is_soil_amendment_q = (
+        any(c in q_norm for c in ("đất phèn", "nhiễm phèn", "khử phèn", "đất chua", "đất mặn", "cải tạo đất", "phèn"))
+        and not any(p in q_norm for p in ("sâu", "bệnh", "rầy", "rệp", "trừ ", "trị ", "diệt ", "đặc trị", "phòng trừ"))
+        and not any(ak_s.startswith(("crop:", "variety:", "caytrong:", "giongcay:")) for ak_s in anchor_keys)
+    )
+    _soil_env_cues_b = ("phèn", "chua", "đất mặn", "rửa mặn", "cải tạo đất")
 
     # Theo dõi tập hợp anchor vươn tới từng nút cầu nối trong 1-2 hop
     reach_anchors: dict[str, set[str]] = {}
@@ -763,6 +791,18 @@ def _expand_local_bridge_context(
         for f in _filter_quarantined_facts(index.facts_by_concept.get(ak, [])):
             if f.get("ocr_temp_suspect") or (f.get("fact_type") == "HuongDanDacTri" and f.get("generic_untargeted")):
                 continue
+            _f_blob_b = " ".join([
+                str(f.get("quote") or ""),
+                str(f.get("summary") or ""),
+                str(f.get("raw_value") or ""),
+                " ".join(str(m) for m in (f.get("materials") or ())),
+            ])
+            if ak == "hoatchatduongchat:cao" and not re.search(r"(?<![A-Za-z])CaO(?![A-Za-z])", _f_blob_b) and not re.search(
+                r"\b(?:vôi|canxi\s+oxit|oxit\s+canxi)\b", _f_blob_b, re.IGNORECASE
+            ):
+                continue
+            if _is_soil_amendment_q and not any(sc in norm_vi_key(_f_blob_b) for sc in _soil_env_cues_b):
+                continue
             skey = str(f.get("subject_key") or "")
             if skey and skey != ak:
                 _register_node(skey, 1)
@@ -819,6 +859,19 @@ def _expand_local_bridge_context(
                 for f2 in _filter_quarantined_facts(index.facts_by_concept.get(mid, []))[:12]:
                     if f2.get("ocr_temp_suspect") or (f2.get("fact_type") == "HuongDanDacTri" and f2.get("generic_untargeted")):
                         continue
+                    if _is_soil_amendment_q or mid == "hoatchatduongchat:cao":
+                        _f2_blob = " ".join([
+                            str(f2.get("quote") or ""),
+                            str(f2.get("summary") or ""),
+                            str(f2.get("raw_value") or ""),
+                            " ".join(str(m) for m in (f2.get("materials") or ())),
+                        ])
+                        if mid == "hoatchatduongchat:cao" and not re.search(r"(?<![A-Za-z])CaO(?![A-Za-z])", _f2_blob) and not re.search(
+                            r"\b(?:vôi|canxi\s+oxit|oxit\s+canxi)\b", _f2_blob, re.IGNORECASE
+                        ):
+                            continue
+                        if _is_soil_amendment_q and not any(sc in norm_vi_key(_f2_blob) for sc in _soil_env_cues_b):
+                            continue
                     skey2 = str(f2.get("subject_key") or "")
                     if skey2 and skey2 != ak:
                         _register_node(skey2, 2)
@@ -937,12 +990,23 @@ def _expand_local_bridge_context(
     seen_fids = {str(f.get("fact_id") or "") for f in existing_facts if f.get("fact_id")}
     merged_facts = _filter_quarantined_facts(list(existing_facts))
     for bk in top_bridge_keys:
+        if _is_soil_amendment_q and bk.startswith(("crop:", "variety:", "caytrong:", "giongcay:")):
+            continue
         for f in _filter_quarantined_facts([*index.facts_by_subject.get(bk, []), *index.facts_by_concept.get(bk, [])]):
             fid = str(f.get("fact_id") or "")
             if not fid or fid in seen_fids:
                 continue
             if f.get("ocr_temp_suspect") or (f.get("fact_type") == "HuongDanDacTri" and f.get("generic_untargeted")):
                 continue
+            if _is_soil_amendment_q:
+                _fb_s = " ".join([
+                    str(f.get("quote") or ""),
+                    str(f.get("summary") or ""),
+                    str(f.get("raw_value") or ""),
+                    " ".join(str(m) for m in (f.get("materials") or ())),
+                ])
+                if not any(sc in norm_vi_key(_fb_s) for sc in _soil_env_cues_b):
+                    continue
             seen_fids.add(fid)
             merged_facts.append(f)
             for ev in f.get("evidence") or []:
@@ -2083,6 +2147,7 @@ class WikiCropGraphRAG:
                 )
                 _gen_sg_keys = getattr(self.local_index, "_generic_metadata_subgroup_keys", set())
                 merged_entities = _filter_compound_noise_entities(query, merged_entities)
+                merged_entities = post_filter_linked_entities(merged_entities, query)
                 distinct_anchors = _select_distinct_query_anchors(query, merged_entities, _gen_sg_keys)
                 # Đảm bảo mọi anchor phân biệt đều nằm trong top_entities và loại thực thể chung chung khi đã có neo thực vật cụ thể
                 if _has_specific_plant_anchor(distinct_anchors, _gen_sg_keys):
@@ -2375,6 +2440,20 @@ class WikiCropGraphRAG:
                             _seen_ga_ek.add(_ek_ga)
                             _ga_ents_for_intent.append({**_le_ga, "exact_match": True, "match_score": 1.0})
                             break
+                _ga_ents_for_intent = post_filter_linked_entities(_ga_ents_for_intent, query)
+            if _ga_ents_for_intent:
+                _qn_ga_sup = norm_vi_key(query)
+                _ga_ents_for_intent = [
+                    _e_ga for _e_ga in _ga_ents_for_intent
+                    if not (
+                        ("PhanNhomGiong" in _entity_labels(_e_ga) or str(_e_ga.get("sub_label") or "") == "PhanNhomGiong")
+                        and norm_vi_key(str(_e_ga.get("ten") or _e_ga.get("ten_chinh") or "")) in {"dài ngày", "ngắn ngày"}
+                        and re.search(
+                            rf"\b{re.escape(norm_vi_key(str(_e_ga.get('ten') or _e_ga.get('ten_chinh') or '')))}\s+nhất\b",
+                            _qn_ga_sup,
+                        )
+                    )
+                ]
             global_intent = classify_global_analytical_intent(query, entities=_ga_ents_for_intent)
             _ga_kinds = {"pest_disease_ranking", "material_ranking", "taxonomy_ranking", "crop_variety_ranking", "author_origin_ranking", "quantitative_extrema", "crop_groups_overview"}
             _ga_blocked_by_anchor = (
@@ -2876,6 +2955,7 @@ class WikiCropGraphRAG:
                     else:
                         entities = [item[3] for item in rescored]
 
+                entities = post_filter_linked_entities(entities, query)
                 # Khóa phạm vi thực thể neo trên Neo4j TRƯỚC khi cắt top_k:
                 # nếu câu hỏi có giống/cây/sâu bệnh/hoạt chất cụ thể khớp chính xác,
                 # loại bỏ giống không được nhắc (Lúa HD16, OM5451), đồng âm từ ghép và thực thể khớp từ chung
@@ -3147,6 +3227,7 @@ class WikiCropGraphRAG:
                                    OR (NOT $use_keys AND subj.ten IN $names))
                               AND coalesce(q.ocr_temp_suspect, false) = false
                               AND coalesce(q.source_quarantined, false) = false
+                              AND __UNIT_SAFE_FILTER__
                             OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
                             RETURN q.fact_id AS fact_id, 'QuanSatTinhTrang' AS fact_type,
                                    coalesce(subj.crop_key, subj.variety_key, subj.concept_key, subj.key, subj.taxon_key, '') AS subject_key,
@@ -3173,6 +3254,7 @@ class WikiCropGraphRAG:
                               AND (NOT $has_plant_keys OR NOT c:TinhTrang)
                               AND coalesce(q.ocr_temp_suspect, false) = false
                               AND coalesce(q.source_quarantined, false) = false
+                              AND __UNIT_SAFE_FILTER__
                             OPTIONAL MATCH (subj:ThucTheCayTrong|KhaiNiemMien)-[:CO_QUAN_SAT]->(q)
                             OPTIONAL MATCH (q)-[:DO_TINH_TRANG]->(t:TinhTrang)
                             OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
@@ -3226,7 +3308,7 @@ class WikiCropGraphRAG:
                                _r.trait_family AS trait_family, _r.ocr_temp_suspect AS ocr_temp_suspect, _r.evidence AS evidence,
                                _r.evidence_quotes AS evidence_quotes
                         LIMIT $total_limit
-                        """,
+                        """.replace("__UNIT_SAFE_FILTER__", _UNIT_SAFE_FILTER),
                         entity_keys=entity_keys,
                         exact_entity_keys=exact_entity_keys,
                         names=entity_names,
@@ -3604,26 +3686,43 @@ class WikiCropGraphRAG:
                         k for k in entity_keys
                         if k not in parent_crop_set_neo and not str(k).startswith(("trait:", "tinhtrang:"))
                     ]
+                    _single_variety_focus_neo = False
+                    if len(non_parent_focus_neo) == 1:
+                        _single_k_neo = str(non_parent_focus_neo[0] or "")
+                        _single_variety_focus_neo = _single_k_neo.lower().startswith(("variety:", "giongcay:")) or any(
+                            str(e.get("entity_key") or "") == _single_k_neo and "GiongCay" in _entity_labels(e)
+                            for e in entities
+                        )
+                    _bridge_cues_neo = (
+                        "luan canh", "xen canh", "cung ho", "cung chi", "cung nguon goc",
+                        "cung xuat xu", "ke nhiem", "thay the", "so sanh", "doi chieu",
+                        "goc ghep", "chan gio", "moi gioi", "truyen",
+                        "hoat chat", "nguon goc", "phan nhom",
+                    )
+                    if not _single_variety_focus_neo:
+                        _bridge_cues_neo = (*_bridge_cues_neo, "trieu chung")
                     explicit_bridge_intent_neo = bool(
-                        sem_aspects_neo & {"cropping_system", "taxonomy", "origin_author"}
+                        sem_aspects_neo & {"taxonomy", "origin_author"}
                     ) or any(
-                        k in q_norm_br_neo
-                        for k in ("luân canh", "xen canh", "cùng họ", "cùng chi", "cùng nguồn gốc", "cùng xuất xứ", "kế nhiệm", "thay thế", "so sánh", "đối chiếu")
+                        cue in q_norm_br_neo
+                        for cue in _bridge_cues_neo
                     )
                     allow_2hop_neo = bool(len(non_parent_focus_neo) >= 2 or explicit_bridge_intent_neo)
                     if parent_crop_keys_neo:
                         # Chỉ kéo bệnh hại / hướng dẫn / phân loại từ cây cha (không bung giống anh em)
                         p_rel_rows = sess.run(
                             """
-                            MATCH (c:CayTrong)-[r:BI_HAI_BOI|THUOC_PHAN_LOAI|KHANG|CHONG_CHIU|NHIEM|LUAN_CANH_VOI|XEN_CANH_VOI|THICH_HOP_VOI|NHAY_CAM_VOI|LAM_GOC_GHEP_CHO]->(b)
+                            MATCH (c:CayTrong)-[r:BI_HAI_BOI|THUOC_PHAN_LOAI|KHANG|CHONG_CHIU|NHIEM|LUAN_CANH_VOI|XEN_CANH_VOI|THICH_HOP_VOI|NHAY_CAM_VOI|LAM_GOC_GHEP_CHO|HO_TRO_CHAN_GIO]-(b)
                             WHERE c.crop_key IN $pkeys
                               AND b.ten IS NOT NULL
                               AND NOT coalesce(b.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                               AND coalesce(r.source_quarantined, false) = false
-                            RETURN labels(c) AS src_labels, c.crop_key AS src_key, c.ten AS src_name,
-                                   type(r) AS rel_type, labels(b) AS dst_labels,
-                                   coalesce(b.concept_key, b.taxon_key, b.key, '') AS dst_key,
-                                   b.ten AS dst_name, properties(r) AS props
+                            RETURN labels(startNode(r)) AS src_labels,
+                                   coalesce(startNode(r).crop_key, startNode(r).variety_key, startNode(r).concept_key, startNode(r).key, startNode(r).taxon_key) AS src_key,
+                                   startNode(r).ten AS src_name, type(r) AS rel_type,
+                                   labels(endNode(r)) AS dst_labels,
+                                   coalesce(endNode(r).crop_key, endNode(r).variety_key, endNode(r).concept_key, endNode(r).taxon_key, endNode(r).key) AS dst_key,
+                                   endNode(r).ten AS dst_name, properties(r) AS props
                             LIMIT 200
                             """,
                             pkeys=parent_crop_keys_neo,
@@ -3633,34 +3732,36 @@ class WikiCropGraphRAG:
                     if (non_parent_focus_neo or entity_names) and allow_2hop_neo:
                         bridge_rows = sess.run(
                             """
-                            MATCH (a:ThucTheCayTrong|KhaiNiemMien)-[r:BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI|THICH_NGHI_TAI|PHAT_SINH_TAI|NHAY_CAM_VOI|CO_NGUON_GOC_TU|CUNG_CAP_DUONG_CHAT|CO_GIAI_DOAN|CO_BO_PHAN|O_GIAI_DOAN|CO_TRIEU_CHUNG|DOI_CHUNG_VOI|XEN_CANH_VOI|LAM_GOC_GHEP_CHO|HO_TRO_CHAN_GIO|KE_NHIEM|TRUYEN_BOI]-(b:ThucTheCayTrong|KhaiNiemMien)
+                            MATCH (a:ThucTheCayTrong|KhaiNiemMien)-[r:DAC_TRI_CHO|SU_DUNG_VAT_TU|CO_KY_CHU_PHU|BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI|THICH_NGHI_TAI|PHAT_SINH_TAI|NHAY_CAM_VOI|CO_NGUON_GOC_TU|CUNG_CAP_DUONG_CHAT|CO_GIAI_DOAN|CO_BO_PHAN|O_GIAI_DOAN|CO_TRIEU_CHUNG|DOI_CHUNG_VOI|XEN_CANH_VOI|LAM_GOC_GHEP_CHO|HO_TRO_CHAN_GIO|KE_NHIEM|TRUYEN_BOI]-(b:ThucTheCayTrong|KhaiNiemMien)
                             WHERE (($use_keys AND coalesce(a.crop_key, a.variety_key, a.concept_key, a.key, a.taxon_key) IN $entity_keys)
                                    OR (NOT $use_keys AND a.ten IN $names))
                               AND b.ten IS NOT NULL
+                              AND coalesce(b.source_quarantined, false) = false
                               AND NOT coalesce(b.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                               AND coalesce(r.source_quarantined, false) = false
-                              // Block generic high-degree hub bridging (matches local index invariant, Cypher 5 COUNT {})
-                              AND (
-                                $multi_focus
-                                OR NOT any(hl IN labels(b) WHERE hl IN ['SauBenh', 'DiaDanh', 'DieuKienMoiTruong', 'SanPhamVatTu', 'TinhTrang', 'GiaiDoanSinhTruong', 'CongDungSanPham', 'BoPhanCay', 'TrieuChung', 'CayTrong'])
-                              )
-                              AND (b:PhanLoaiSinhHoc OR COUNT { (b)--() } <= 35)
+                              AND coalesce(r.inferred_page_context, false) = false
+                              AND COUNT { (b)-[]-() } <= 120
                             WITH b, r, a
-                            MATCH (b)-[r2:BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI|THICH_NGHI_TAI|PHAT_SINH_TAI|NHAY_CAM_VOI|CO_NGUON_GOC_TU|CUNG_CAP_DUONG_CHAT|CO_GIAI_DOAN|CO_BO_PHAN|O_GIAI_DOAN|CO_TRIEU_CHUNG|DOI_CHUNG_VOI|XEN_CANH_VOI|LAM_GOC_GHEP_CHO|HO_TRO_CHAN_GIO|KE_NHIEM|TRUYEN_BOI]-(c:ThucTheCayTrong|KhaiNiemMien)
-                            WHERE c <> a AND c.ten IS NOT NULL AND NOT coalesce(c.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
+                            MATCH (b)-[r2:DAC_TRI_CHO|SU_DUNG_VAT_TU|CO_KY_CHU_PHU|BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI|THICH_NGHI_TAI|PHAT_SINH_TAI|NHAY_CAM_VOI|CO_NGUON_GOC_TU|CUNG_CAP_DUONG_CHAT|CO_GIAI_DOAN|CO_BO_PHAN|O_GIAI_DOAN|CO_TRIEU_CHUNG|DOI_CHUNG_VOI|XEN_CANH_VOI|LAM_GOC_GHEP_CHO|HO_TRO_CHAN_GIO|KE_NHIEM|TRUYEN_BOI]-(c:ThucTheCayTrong|KhaiNiemMien)
+                            WHERE c <> a AND c.ten IS NOT NULL
+                              AND coalesce(c.source_quarantined, false) = false
+                              AND NOT coalesce(c.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                               AND coalesce(r2.source_quarantined, false) = false
+                              AND coalesce(r2.inferred_page_context, false) = false
                               AND ($wants_pedigree OR NOT (type(r) = 'BAO_GOM' AND 'GiongCay' IN labels(b) AND type(r2) = 'CO_NGUON_GOC_TU'))
                               AND (
                                 $multi_focus
                                 OR NOT (type(r) = 'BAO_GOM' AND 'CayTrong' IN labels(b) AND 'GiongCay' IN labels(c))
                               )
-                              AND (
-                                NOT $multi_focus
-                                OR ($use_keys AND coalesce(c.crop_key, c.variety_key, c.concept_key, c.key, c.taxon_key) IN $entity_keys)
-                                OR (NOT $use_keys AND c.ten IN $names)
-                                OR COUNT { (b)--() } <= 20
-                              )
-                            RETURN labels(startNode(r2)) AS src_labels,
+                            RETURN labels(startNode(r)) AS hop1_src_labels,
+                                   coalesce(startNode(r).crop_key, startNode(r).variety_key, startNode(r).concept_key, startNode(r).key, startNode(r).taxon_key) AS hop1_src_key,
+                                   startNode(r).ten AS hop1_src_name,
+                                   type(r) AS hop1_rel_type,
+                                   labels(endNode(r)) AS hop1_dst_labels,
+                                   coalesce(endNode(r).crop_key, endNode(r).variety_key, endNode(r).concept_key, endNode(r).key, endNode(r).taxon_key) AS hop1_dst_key,
+                                   endNode(r).ten AS hop1_dst_name,
+                                   properties(r) AS hop1_props,
+                                   labels(startNode(r2)) AS src_labels,
                                    coalesce(startNode(r2).crop_key, startNode(r2).variety_key, startNode(r2).concept_key, startNode(r2).key, startNode(r2).taxon_key) AS src_key,
                                    startNode(r2).ten AS src_name,
                                    type(r2) AS rel_type,
@@ -3678,7 +3779,29 @@ class WikiCropGraphRAG:
                         ).data()
                         bridge_boost = 2.0 if explicit_bridge_intent_neo else 0.6
                         for br in bridge_rows:
-                            relationships.append({**br, "_hop_boost": bridge_boost})
+                            if br.get("hop1_rel_type") and br.get("hop1_src_key") and br.get("hop1_dst_key"):
+                                relationships.append({
+                                    "src_labels": br.get("hop1_src_labels"),
+                                    "src_key": br.get("hop1_src_key"),
+                                    "src_name": br.get("hop1_src_name"),
+                                    "rel_type": br.get("hop1_rel_type"),
+                                    "dst_labels": br.get("hop1_dst_labels"),
+                                    "dst_key": br.get("hop1_dst_key"),
+                                    "dst_name": br.get("hop1_dst_name"),
+                                    "props": br.get("hop1_props"),
+                                    "_hop_boost": bridge_boost,
+                                })
+                            relationships.append({
+                                "src_labels": br.get("src_labels"),
+                                "src_key": br.get("src_key"),
+                                "src_name": br.get("src_name"),
+                                "rel_type": br.get("rel_type"),
+                                "dst_labels": br.get("dst_labels"),
+                                "dst_key": br.get("dst_key"),
+                                "dst_name": br.get("dst_name"),
+                                "props": br.get("props"),
+                                "_hop_boost": bridge_boost,
+                            })
 
             focused_ents_neo = [
                 e
@@ -3741,6 +3864,8 @@ class WikiCropGraphRAG:
                             "subject_name": linked_subj_raw,
                             "summary": q_str,
                             "source_quarantined": bool(linked.get("source_quarantined", False)),
+                            "regulatory_status": linked.get("regulatory_status", "standard"),
+                            "banned_materials": list(linked.get("banned_materials") or []),
                             "evidence": [{"unit_id": tu.get("chunk_id") or "", "page_title": tu.get("trang_nguon") or "", "quote": q_str}],
                         })
             facts = _filter_quarantined_facts(facts)
@@ -4027,7 +4152,7 @@ class WikiCropGraphRAG:
         pattern = re.compile(
             r"\b(?:cay|giong)\s+(?:cay\s+)?"
             r"([a-z0-9.-]+(?:\s+[a-z0-9.-]+){0,4}?)"
-            r"(?=\s+(?:thuong|duoc|co|nao|o|tai|tren|trong|ra|the|vao|can|nen|dat|bi|khuyen|yeu|tien|dien|duoi|gi|nhu|khi|va|de|voi|cho|theo|nhung|cac|khong|sau|truoc|vu|mua|cua|hay|ma|ghi|tuong|neu|quy|du|den|tu|moi|da|dang|se|do)\b|\s+la\s+(?:gi|nao|bao|nhung|cac|mot|loai|cay|giong|nhu|o|tai|do)\b|[?,;.!()\"”]|$)"
+            r"(?=\s+(?:thuong|duoc|co|nao|o|tai|tren|trong|ra|the|vao|can|nen|dat|bi|khuyen|yeu|tien|dien|duoi|gi|nhu|khi|va|de|voi|cho|theo|nhung|cac|khong|sau|truoc|vu|mua|cua|hay|ma|ghi|tuong|neu|quy|du|den|tu|moi|da|dang|se|do|ve|ho|chi|bo|nhom|nguon|xuat|dac|diem|trieu|chung|ky|thuat)\b|\s+la\s+(?:gi|nao|bao|nhung|cac|mot|loai|cay|giong|nhu|o|tai|do)\b|[?,;.!()\"”]|$)"
         )
         _strict_verb_trait_stops = {
             "khang", "chiu", "chong", "nhiem", "benh", "sau", "sinh", "truong",
@@ -4037,6 +4162,8 @@ class WikiCropGraphRAG:
             "phai", "de", "va", "hay", "hoac", "o", "tai", "tren", "duoi",
             "trong", "ngoai", "tu", "den", "voi", "nhu", "the", "nao", "gi",
             "cua", "khong", "da", "dang", "se", "vu", "mua", "dat", "khi",
+            "ve", "ho", "chi", "bo", "nhom", "nguon", "xuat", "dac", "diem",
+            "trieu", "chung", "ky", "thuat",
         }
         _known_crop_trait_adjs = {
             "ngan", "dai", "cao", "thap", "tot", "kem", "thom", "deo", "ngon",
@@ -4115,6 +4242,8 @@ class WikiCropGraphRAG:
             dst_n = str(r.get("dst_name") or "").strip()
             if rt == "THUOC_NHOM" and dst_n:
                 group_names.append(dst_n)
+            elif rt == "BAO_GOM" and dst_n and src_n:
+                group_names.append(src_n)
             elif rt == "THUOC_PHAN_LOAI" and src_n and dst_n:
                 dk = str(r.get("dst_key") or "")
                 parts_dk = dk.split(":", 2)

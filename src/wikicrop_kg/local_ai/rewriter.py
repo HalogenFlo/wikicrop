@@ -410,8 +410,11 @@ class LockedFactRewriter:
         banned_materials: list[str] | None = None,
         separator: str = " | ",
         select_relevant: bool = False,
+        cancel_event: threading.Event | None = None,
     ) -> RewriteResult:
         raw = (locked_text or "").strip()
+        if cancel_event is not None and cancel_event.is_set():
+            return RewriteResult(text=raw, used_slm=False, accepted=False, fallback_reason="cancelled")
         if not raw:
             return RewriteResult(text="", used_slm=False, accepted=False, fallback_reason="empty_input")
 
@@ -509,6 +512,8 @@ class LockedFactRewriter:
         last_err = ""
 
         for ch_idx, chunk_clauses in enumerate(chunks):
+            if cancel_event is not None and cancel_event.is_set():
+                return RewriteResult(text=raw, used_slm=any_used_slm, accepted=False, fallback_reason="cancelled", latency_ms=total_latency_ms)
             chunk_raw = join_sep.join(chunk_clauses)
             clean_chunk_fallback = (
                 _join_clean_sentences(chunk_clauses) if (has_sep or separator == " | ") else chunk_raw
@@ -526,6 +531,9 @@ class LockedFactRewriter:
                 max_tokens=est_tokens,
                 temperature=0.0,
                 json_mode=False,
+                **({"priority": 30} if "priority" in inspect.signature(self.backend.generate).parameters else {}),
+                **({"lock_wait_s": max(2.0, float(getattr(self.backend, "lock_wait_s", 2.0)))} if "lock_wait_s" in inspect.signature(self.backend.generate).parameters else {}),
+                **({"cancel_event": cancel_event} if cancel_event is not None else {}),
             )
             total_latency_ms += lat_ms
             if not rewritten or status != "ok":
@@ -858,7 +866,10 @@ class ShortSummaryPolisher:
         banned_warnings: list[str] | None = None,
         banned_materials: list[str] | None = None,
         required_entities: list[str] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> RewriteResult:
+        if cancel_event is not None and cancel_event.is_set():
+            return RewriteResult(text="", used_slm=False, accepted=False, fallback_reason="cancelled")
         clean_bullets = [re.sub(r"\s+", " ", str(b or "")).strip().lstrip("-•* ").strip() for b in (bullets or [])]
         clean_bullets = [b for b in clean_bullets if b]
         warnings = list(dict.fromkeys(str(w).strip() for w in (banned_warnings or []) if str(w or "").strip()))
@@ -955,6 +966,7 @@ class ShortSummaryPolisher:
                 v711_blocks,
                 banned_warnings=warnings,
                 banned_materials=banned_materials,
+                cancel_event=cancel_event,
             )
             if len(v711_blocks) > 1 and res_v711.text:
                 body_only, _ = split_banned_warnings(res_v711.text, separator="\n")
@@ -992,6 +1004,9 @@ class ShortSummaryPolisher:
                 max_tokens=est_tokens,
                 temperature=0.0,
                 json_mode=False,
+                **({"priority": 30} if "priority" in inspect.signature(self.backend.generate).parameters else {}),
+                **({"lock_wait_s": max(2.0, float(getattr(self.backend, "lock_wait_s", 2.0)))} if "lock_wait_s" in inspect.signature(self.backend.generate).parameters else {}),
+                **({"cancel_event": cancel_event} if cancel_event is not None else {}),
             )
         except (OSError, RuntimeError, ValueError, TypeError, TimeoutError) as exc:  # pragma: no cover - defensive runtime fallback
             return RewriteResult(
@@ -1121,7 +1136,6 @@ class ShortSummaryPolisher:
         lock_wait_cap_s: float = 5.0,
     ) -> RewriteResult:
         """Polish eligible single-entity blocks independently, preserving every failed block verbatim."""
-        import time
 
         def _notify_start(b_idx: int, b_id: str) -> None:
             if callable(on_block_start):
@@ -1137,6 +1151,21 @@ class ShortSummaryPolisher:
         total = len(blocks)
         if not blocks:
             return RewriteResult(text=_rejoin_with_warnings("", warnings), used_slm=False, accepted=False)
+        if float(deadline_s) <= 0.0:
+            originals = [str(b.get("text", b.get("prose", "")) or "") if isinstance(b, dict) else "" for b in blocks]
+            rejects: list[str] = []
+            for i_o, orig_o in enumerate(originals):
+                b_raw = blocks[i_o] if isinstance(blocks[i_o], dict) else {}
+                block_id = str(b_raw.get("block_id") or f"B{i_o + 1}")
+                rejects.append(f"{block_id}:deadline")
+                _notify_done(i_o, block_id, orig_o, False)
+            return RewriteResult(
+                text=_rejoin_with_warnings("\n".join(originals), warnings),
+                used_slm=False,
+                accepted=False,
+                blocks_total=total,
+                reject_reasons=rejects,
+            )
         backend = self.backend
         if backend is None or not backend.is_available():
             originals = [str(b.get("text", b.get("prose", "")) or "") for b in blocks]
@@ -1149,7 +1178,6 @@ class ShortSummaryPolisher:
                 fallback_reason="no_backend", blocks_total=total,
             )
 
-        deadline = time.monotonic() + max(0.0, deadline_s)
         max_block_chars = _max_polish_block_chars(backend, query)
         if max_sub_block_chars is not None and max_sub_block_chars > 0:
             max_block_chars = min(max_block_chars, int(max_sub_block_chars))
@@ -1232,11 +1260,8 @@ class ShortSummaryPolisher:
                     entities_list.append(str(entity_val).strip())
                 if raw_entities is not None:
                     entities_list.extend(str(v).strip() for v in raw_entities if str(v).strip())
-                entities_list_len = (
-                    len(raw_entities)
-                    if raw_entities is not None
-                    else (len(entity_val) if isinstance(entity_val, (list, tuple, set)) else len(entities_list))
-                )
+                entities_list = list(dict.fromkeys(entities_list))
+                entities_list_len = len(entities_list)
 
                 raw_ec = block.get("entity_count")
                 if raw_ec is None or raw_ec == "":
@@ -1276,6 +1301,7 @@ class ShortSummaryPolisher:
                 sub_texts = _split_text_for_polish(original, entity, max_block_chars)
                 if not sub_texts:
                     output.append(original)
+                    rejects.append(f"{block_id}:empty_rewrite_input")
                     _notify_done(idx, block_id, original, False)
                     continue
                 _notify_start(idx, block_id)
@@ -1288,11 +1314,7 @@ class ShortSummaryPolisher:
                         sub_outputs.extend(sub_texts[sub_idx:])
                         break
                     sub_id = block_id if len(sub_texts) == 1 else f"{block_id}_p{sub_idx}"
-                    remaining_s = deadline - time.monotonic()
-                    if remaining_s < 0.35:
-                        sub_outputs.append(sub_text)
-                        rejects.append(f"{sub_id}:deadline")
-                        continue
+                    # A queue delay does not consume this block's generation allowance.
                     user_obj = {
                         "block_id": sub_id,
                         "query": query,
@@ -1300,14 +1322,12 @@ class ShortSummaryPolisher:
                         "aspect": aspect_str,
                         "locked_facts": [sub_text],
                     }
-                    call_timeout = remaining_s
+                    # Queue delay is independent of the execution allowance for this block.
+                    call_timeout = max(0.0, float(deadline_s))
                     max_tok = _max_polish_output_tokens(backend, query, sub_text)
                     _gen_extra: dict[str, Any] = {}
                     if _supports_lock_wait:
-                        if float(lock_wait_cap_s) > 5.0:
-                            _gen_extra["lock_wait_s"] = min(float(lock_wait_cap_s), max(0.3, remaining_s))
-                        else:
-                            _gen_extra["lock_wait_s"] = min(float(lock_wait_cap_s), max(0.3, remaining_s * 0.25))
+                        _gen_extra["lock_wait_s"] = max(0.0, float(lock_wait_cap_s))
                     if _supports_cancel and cancel_event is not None:
                         _gen_extra["cancel_event"] = cancel_event
                     if is_v711:

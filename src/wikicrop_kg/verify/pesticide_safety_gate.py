@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import unicodedata
 from functools import lru_cache
@@ -20,11 +21,18 @@ _BVTV_REGISTRY_PATH = Path(__file__).resolve().parents[3] / "data" / "ontology" 
 def load_bvtv_registry() -> dict[str, Any]:
     """Load versioned Vietnamese BVTV regulatory & pesticide-class ontology from JSON."""
     if not _BVTV_REGISTRY_PATH.is_file():
+        logging.getLogger(__name__).warning(
+            "BVTV regulatory registry not found at %s; safety data is empty",
+            _BVTV_REGISTRY_PATH,
+        )
         return {}
     try:
         payload = json.loads(_BVTV_REGISTRY_PATH.read_text(encoding="utf-8"))
         return payload if isinstance(payload, dict) else {}
     except (OSError, json.JSONDecodeError, ValueError):
+        logging.getLogger(__name__).warning(
+            "Could not load BVTV regulatory registry at %s", _BVTV_REGISTRY_PATH, exc_info=True
+        )
         return {}
 
 
@@ -76,10 +84,21 @@ def has_household_non_ag_chemical(text: str) -> bool:
     qn = norm_vi_key(text or "")
     if not qn:
         return False
+    # Accent folding turns both "xăng" and the soil term "xáng" into "xang".
+    # Require the original accented fuel spelling so the soil term stays safe.
+    raw_text = unicodedata.normalize("NFC", text or "").lower()
+    if re.search(r"(?<!\w)x\u0103ng(?:ron)?(?:a)?\d{2,3}(?!\w)|(?<!\w)x\u0103ng(?!\w)", raw_text):
+        return True
     q_ascii = _norm_term(qn)
+    if re.search(r"(?<!\w)xang(?:ron)?(?:a)?\d{2,3}(?!\w)|(?<!\w)xang(?!\w)", raw_text) and not re.search(
+        r"(?<!\w)(?:dat|kenh|kinh)\s+xang(?!\w)", q_ascii
+    ):
+        return True
     for chem in _HOUSEHOLD_NON_AG_CHEMICALS:
         cn = norm_vi_key(chem)
         if not cn:
+            continue
+        if _norm_term(chem) == "xang":
             continue
         if re.search(rf"(?<!\w){re.escape(cn)}(?:(?!\w)|(?=[ae]?\d{{2,3}}(?!\w)))", qn):
             return True
@@ -87,6 +106,8 @@ def has_household_non_ag_chemical(text: str) -> bool:
     for chem in _HOUSEHOLD_NON_AG_CHEMICALS:
         c_ascii = _norm_term(chem)
         if not c_ascii or len(c_ascii) < 4:
+            continue
+        if c_ascii == "xang":
             continue
         if " " in c_ascii:
             if re.search(rf"(?<!\w){re.escape(c_ascii)}(?!\w)", q_ascii):
@@ -125,6 +146,7 @@ _BANNED_META_BY_KEY: dict[str, dict[str, str]] = {}
 _BANNED_META_BY_LABEL: dict[str, dict[str, str]] = {}
 _FUZZY_BANNED_TARGETS: list[tuple[str, str]] = []
 _EXCLUDED_VARIANT_PATTERNS: list[re.Pattern[str]] = []
+_EXCLUDED_VARIANT_META: dict[str, dict[str, str]] = {}
 for _grp in _REG.get("banned_or_withdrawn") or []:
     if not isinstance(_grp, dict):
         continue
@@ -136,10 +158,24 @@ for _grp in _REG.get("banned_or_withdrawn") or []:
     _phase_out_prod_deadline = str(_grp.get("phase_out_production_deadline") or "")
     _circ = str(_grp.get("circular_id") or _DEFAULT_CIRCULAR)
     _eff = str(_grp.get("effective_date") or _DEFAULT_EFFECTIVE_DATE)
+    _distinct_label = str(_grp.get("distinct_banned_active_label") or "").strip()
     _skip_fuzzy = bool(_grp.get("skip_fuzzy_match", False))
     for _ev in _grp.get("excluded_variants") or []:
         _ev_n = _norm_term(str(_ev or ""))
         if _ev_n:
+            _variant_words = re.split(r"[\s\-]+", _ev_n)
+            _variant_label = "-".join(
+                [_variant_words[0].capitalize(), *[word.lower() for word in _variant_words[1:]]]
+            )
+            _ev_meta = {
+                "variant_label": _variant_label,
+                "distinct_banned_active": _active,
+                "circular_id": _circ,
+                "effective_date": _eff,
+            }
+            if _distinct_label:
+                _ev_meta["distinct_banned_active_label"] = _distinct_label
+            _EXCLUDED_VARIANT_META[_ev_n] = _ev_meta
             _EXCLUDED_VARIANT_PATTERNS.append(
                 re.compile(
                     r"(?<![a-z0-9])" + re.escape(_ev_n).replace(r"\ ", r"[\s\-]*").replace(r"\-", r"[\s\-]*") + r"(?![a-z0-9])",
@@ -175,6 +211,21 @@ for _grp in _REG.get("banned_or_withdrawn") or []:
         and all(tk != _canon_tok for tk, _ in _FUZZY_BANNED_TARGETS)
     ):
         _FUZZY_BANNED_TARGETS.append((_canon_tok, _active))
+
+
+for _lookalike in _REG.get("permitted_lookalikes") or ():
+    if isinstance(_lookalike, dict):
+        _variant = str(_lookalike.get("variant_label") or "").strip()
+        _variant_key = _norm_term(_variant)
+        if _variant_key:
+            _meta = {str(k): str(v) for k, v in _lookalike.items() if v is not None}
+            _EXCLUDED_VARIANT_META[_variant_key] = _meta
+            _EXCLUDED_VARIANT_PATTERNS.append(
+                re.compile(
+                    r"(?<![a-z0-9])" + re.escape(_variant_key).replace(r"\ ", r"[\s\-]*").replace(r"\-", r"[\s\-]*") + r"(?![a-z0-9])",
+                    re.IGNORECASE,
+                )
+            )
 
 _FORMULATION_SUFFIX_LOOKAHEAD = (
     r"(?:(?![a-z0-9])|(?=\d{1,3}%?(?:wp|wg|wdg|sc|sl|ec|ew|gr|g|br|sp|nd|btn|hp|df|fs|cs|h|fl)(?![a-z0-9])))"
@@ -432,9 +483,72 @@ def _fuzzy_match_banned_tokens(blob: str) -> list[str]:
     return hits
 
 
+def detect_permitted_bvtv_variants(text: str) -> list[dict[str, str]]:
+    """Find registry-declared permitted variants of otherwise banned active ingredients."""
+    normalized = _norm_term(str(text or ""))
+    if not normalized:
+        return []
+    found: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for variant, metadata in _EXCLUDED_VARIANT_META.items():
+        pattern = re.compile(
+            r"(?<![a-z0-9])"
+            + re.escape(variant).replace(r"\ ", r"[\s\-]*").replace(r"\-", r"[\s\-]*")
+            + r"(?![a-z0-9])",
+            re.IGNORECASE,
+        )
+        if not pattern.search(normalized):
+            continue
+        root = _norm_term(metadata.get("variant_label", variant))
+        distinct = metadata.get("distinct_banned_active", "")
+        identity = (distinct.casefold(), root)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        found.append(dict(metadata))
+    return found
+
+
+def format_permitted_bvtv_legality_lead(
+    variants: list[dict[str, str]], *, asks_if_banned: bool = True
+) -> str:
+    """Format a concise legality lead for registry-declared excluded variants."""
+    if not variants:
+        return ""
+    statements = []
+    for variant in variants:
+        label = str(variant.get("variant_label") or "").strip()
+        active = str(variant.get("distinct_banned_active_label") or variant.get("distinct_banned_active") or "").strip()
+        circular = str(variant.get("circular_id") or _DEFAULT_CIRCULAR).strip()
+        if not label:
+            continue
+        if asks_if_banned:
+            statements.append(
+                f"Kh\u00f4ng \u2014 {label} kh\u00f4ng n\u1eb1m trong Danh m\u1ee5c thu\u1ed1c BVTV c\u1ea5m s\u1eed d\u1ee5ng t\u1ea1i Vi\u1ec7t Nam theo Th\u00f4ng t\u01b0 {circular}"
+                + (f" (c\u1ea7n ph\u00e2n bi\u1ec7t v\u1edbi ho\u1ea1t ch\u1ea5t c\u00f9ng nh\u00f3m \u0111\u00e3 b\u1ecb c\u1ea5m/r\u00fat \u0111\u0103ng k\u00fd l\u00e0 {active})" if active else "")
+            )
+        else:
+            statements.append(
+                f"{label} l\u00e0 bi\u1ebfn th\u1ec3 ri\u00eang, kh\u00f4ng n\u1eb1m trong Danh m\u1ee5c thu\u1ed1c BVTV c\u1ea5m s\u1eed d\u1ee5ng theo Th\u00f4ng t\u01b0 {circular}"
+                + (f"; c\u1ea7n ph\u00e2n bi\u1ec7t v\u1edbi {active}." if active else ".")
+            )
+    if not statements:
+        return ""
+    return "; ".join(statements) + (
+        ". Khi s\u1eed d\u1ee5ng ch\u1ec9 ch\u1ecdn c\u00e1c ch\u1ebf ph\u1ea9m th\u01b0\u01a1ng m\u1ea1i c\u00f3 \u0111\u0103ng k\u00fd h\u1ee3p l\u1ec7 trong Danh m\u1ee5c thu\u1ed1c BVTV \u0111\u01b0\u1ee3c ph\u00e9p s\u1eed d\u1ee5ng t\u1ea1i Vi\u1ec7t Nam v\u00e0 tu\u00e2n th\u1ee7 nguy\u00ean t\u1eafc 4 \u0111\u00fang."
+        if asks_if_banned
+        else ""
+    )
+
+
 def get_banned_bvtv_metadata(name: str) -> dict[str, str] | None:
     """Return regulatory metadata (status, circular_id, effective_date, active_ingredient) for a banned BVTV term."""
     raw = _norm_term(str(name or ""))
+    if not raw:
+        return None
+    for exc_pat in _EXCLUDED_VARIANT_PATTERNS:
+        raw = exc_pat.sub(" ", raw)
+    raw = " ".join(raw.split())
     if not raw:
         return None
     if raw in _BANNED_META_BY_KEY:
@@ -449,13 +563,14 @@ def get_banned_bvtv_metadata(name: str) -> dict[str, str] | None:
 
 
 def detect_banned_bvtv_materials(
-    materials: list[str] | None = None,
+    materials: list[str] | str | None = None,
     *,
     summary: str = "",
     quote: str = "",
 ) -> list[str]:
     """Phát hiện hoạt chất/tên thương phẩm BVTV thuộc danh mục cấm hoặc rút khỏi lưu hành tại Việt Nam (kèm fuzzy typo)."""
-    parts = [str(m or "") for m in (materials or []) if str(m or "").strip()]
+    material_items = [materials] if isinstance(materials, str) else (materials or [])
+    parts = [str(m or "") for m in material_items if str(m or "").strip()]
     if summary:
         parts.append(str(summary))
     if quote:
@@ -492,10 +607,16 @@ def assess_pesticide_regulatory_status(fact: dict[str, Any]) -> dict[str, Any]:
         if isinstance(val, list):
             mats.extend(str(x) for x in val if x)
     avoid_mats: list[str] = []
-    for k in ("avoid_materials", "avoid_input_names"):
+    for k in ("avoid_materials", "avoid_input_names", "avoid_material_keys"):
         val = fact.get(k) or []
         if isinstance(val, list):
-            avoid_mats.extend(str(x) for x in val if x)
+            for item in val:
+                if not item:
+                    continue
+                value = str(item)
+                if k == "avoid_material_keys" and ":" in value:
+                    value = value.split(":", 1)[1].replace("_", " ")
+                avoid_mats.append(value)
     if not mats and not avoid_mats:
         for ck in (
             *(fact.get("concept_keys") or []),
@@ -645,7 +766,7 @@ def format_banned_bvtv_warning(fact: dict[str, Any]) -> str:
         )
     return (
         f"[Cảnh báo pháp lý: {mat_label} là thuốc BVTV đã bị cấm hoặc rút khỏi danh mục "
-        "được phép sử dụng tại Việt Nam — chỉ mang tính tham khảo tư liệu]"
+        f"được phép sử dụng tại Việt Nam (Thông tư {_DEFAULT_CIRCULAR}) — chỉ mang tính tham khảo tư liệu]"
     )
 _NON_MAT_NUM_RE = re.compile(r"^(?:trên|dưới|khoảng|từ|hơn)\s+\d", re.IGNORECASE)
 _NON_MAT_FUNC_START_RE = re.compile(

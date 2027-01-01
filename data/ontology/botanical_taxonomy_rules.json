@@ -200,35 +200,259 @@
   "biological_premise_incompatibilities": [
     {
       "id": "poaceae_branch_pruning",
-      "taxon_families": ["poaceae", "gramineae"],
-      "fallback_crop_terms": ["lúa", "ngô", "bắp", "mía", "lúa mì", "kê"],
+      "taxon_families": [
+        "poaceae",
+        "gramineae"
+      ],
+      "fallback_crop_terms": [
+        "lúa",
+        "ngô",
+        "bắp",
+        "mía",
+        "lúa mì",
+        "kê"
+      ],
       "action_patterns": [
         "cắt\\s+tỉa\\s+cành\\s+tạo\\s+tán",
         "tỉa\\s+cành\\s+tạo\\s+tán",
         "tạo\\s+tán\\s+cho\\s+cây"
       ],
-      "exclude_crop_terms": ["tre", "nứa", "trúc", "lồ ô", "tầm vông", "luồng", "măng"],
+      "exclude_crop_terms": [
+        "tre",
+        "nứa",
+        "trúc",
+        "lồ ô",
+        "tầm vông",
+        "luồng",
+        "măng"
+      ],
       "reason_vi": "Câu hỏi chứa tiền đề sinh học chưa phù hợp: {subject} thuộc họ Lúa (Poaceae), là cây thân thảo/ngắn ngày không có cành tán gỗ để cắt tỉa tạo tán như cây ăn quả. Bạn có thể hỏi về quản lý mật độ gieo sạ, đẻ nhánh hoặc chăm sóc sau thu hoạch."
     },
     {
       "id": "arecaceae_underground_tuber",
-      "taxon_families": ["arecaceae", "palmae"],
-      "fallback_crop_terms": ["dừa", "cau", "cọ"],
+      "taxon_families": [
+        "arecaceae",
+        "palmae"
+      ],
+      "fallback_crop_terms": [
+        "dừa",
+        "cau",
+        "cọ"
+      ],
       "action_patterns": [
         "(?:đào|thu\\s+hoạch|lấy)\\s+(?:được\\s+)?củ\\s+(?:dưới\\s+đất|ngầm)",
         "trồng\\s+(?:mấy|bao\\s+nhiêu)\\s+năm\\s+thì\\s+(?:đào|thu\\s+hoạch)\\s+(?:được\\s+)?củ"
       ],
-      "exclude_crop_terms": ["củ hủ", "đọt non", "củ hũ"],
+      "exclude_crop_terms": [
+        "củ hủ",
+        "đọt non",
+        "củ hũ"
+      ],
       "reason_vi": "Câu hỏi chứa tiền đề sinh học chưa phù hợp: {subject} thuộc họ Cau/Dừa (Arecaceae), không phải cây lấy củ ngầm dưới đất (bộ phận thu hoạch chính là quả/nước/thân tùy loài)."
     },
     {
       "id": "plant_animal_grafting",
-      "taxon_families": ["*"],
+      "taxon_families": [
+        "*"
+      ],
       "action_patterns": [
         "(?:ghép|lai\\s+ghép|chiết\\s+ghép|lai\\s+tạo)\\s+.{0,30}\\b(?:với|cùng|lên)\\s+(?:con\\s+)?(?:cá|gà|lợn|heo|bò|tôm|vịt|chó|mèo|ếch|rắn|cua)\\b"
       ],
-      "exclude_crop_terms": ["trứng gà", "lê ki ma", "lekima", "mồng gà", "tai tượng", "đuôi chồn", "mắt mèo", "chân chim", "lưỡi hổ", "cá cảnh", "cây cá"],
+      "exclude_crop_terms": [
+        "trứng gà",
+        "lê ki ma",
+        "lekima",
+        "mồng gà",
+        "tai tượng",
+        "đuôi chồn",
+        "mắt mèo",
+        "chân chim",
+        "lưỡi hổ",
+        "cá cảnh",
+        "cây cá"
+      ],
       "reason_vi": "Câu hỏi chứa tiền đề sinh học chưa phù hợp: không thể ghép hoặc lai ghép cơ học trực tiếp giữa thực vật và động vật do khác biệt hoàn toàn về cấu trúc mô dẫn và hệ gen. Kỹ thuật ghép cây nông học khác hoàn toàn với công nghệ chuyển gen trong phòng thí nghiệm (vốn đòi hỏi can thiệp ở mức phân tử và không thực hiện được bằng ghép cành/ghép mô thông thường)."
+    },
+    {
+      "id": "non_laticifer_crop_tapping",
+      "taxon_families": [
+        "poaceae",
+        "gramineae",
+        "malvaceae",
+        "sapindaceae",
+        "anacardiaceae",
+        "rutaceae",
+        "arecaceae",
+        "palmae",
+        "myrtaceae",
+        "rosaceae",
+        "rubiaceae",
+        "lamiaceae",
+        "lauraceae",
+        "moraceae",
+        "ebenaceae",
+        "ericaceae",
+        "annonaceae",
+        "bromeliaceae",
+        "cucurbitaceae",
+        "fabaceae",
+        "leguminosae"
+      ],
+      "fallback_crop_terms": [
+        "lúa",
+        "ngô",
+        "bắp",
+        "mía",
+        "lúa mì",
+        "kê",
+        "sầu riêng",
+        "nhãn",
+        "xoài",
+        "bưởi",
+        "cam",
+        "chanh",
+        "quýt",
+        "ổi",
+        "vải",
+        "chôm chôm",
+        "mít",
+        "bơ",
+        "mãng cầu",
+        "na",
+        "vú sữa",
+        "mận",
+        "roi",
+        "táo",
+        "lê",
+        "đào",
+        "nhô",
+        "cà phê",
+        "hồ tiêu",
+        "điều",
+        "ca cao",
+        "trà",
+        "chè",
+        "dừa",
+        "cau",
+        "cọ"
+      ],
+      "action_patterns": [
+        "c\\u1ea1o\\s+m\\u1ee7",
+        "r\\u1ea1ch\\s+v\\u1ecf.{0,20}l\\u1ea5y\\s+m\\u1ee7"
+      ],
+      "exclude_crop_terms": [
+        "cao su",
+        "cay cao su"
+      ],
+      "reason_vi": "Câu hỏi chứa tiền đề sinh học chưa phù hợp: {subject} không phải cây trồng khai thác mủ bằng kỹ thuật cạo mủ."
+    },
+    {
+      "id": "non_tuber_crop_underground_harvest",
+      "taxon_families": [
+        "poaceae",
+        "gramineae",
+        "malvaceae",
+        "sapindaceae",
+        "anacardiaceae",
+        "rutaceae",
+        "arecaceae",
+        "palmae",
+        "myrtaceae",
+        "rosaceae",
+        "rubiaceae",
+        "lamiaceae",
+        "lauraceae",
+        "moraceae",
+        "ebenaceae",
+        "ericaceae",
+        "annonaceae",
+        "bromeliaceae",
+        "cucurbitaceae"
+      ],
+      "fallback_crop_terms": [
+        "lúa",
+        "ngô",
+        "bắp",
+        "mía",
+        "lúa mì",
+        "kê",
+        "sầu riêng",
+        "nhãn",
+        "xoài",
+        "bưởi",
+        "cam",
+        "chanh",
+        "quýt",
+        "ổi",
+        "vải",
+        "chôm chôm",
+        "mít",
+        "bơ",
+        "mãng cầu",
+        "na",
+        "vú sữa",
+        "mận",
+        "roi",
+        "táo",
+        "lê",
+        "đào",
+        "nhô",
+        "cà phê",
+        "hồ tiêu",
+        "điều",
+        "ca cao",
+        "trà",
+        "chè",
+        "dừa",
+        "cau",
+        "cọ"
+      ],
+      "action_patterns": [
+        "(?:\\u0111\\u00e0o|thu\\s+ho\\u1ea1ch|l\\u1ea5y)\\s+(?:\\u0111\\u01b0\\u1ee3c\\s+)?c\\u1ee7\\s+(?:d\\u01b0\\u1edbi\\s+\\u0111\\u1ea5t|ng\\u1ea7m)",
+        "c\\u1ee7\\s+ng\\u1ea7m",
+        "thu\\s+ho\\u1ea1ch\\s+c\\u1ee7\\s+tr\\u00ean"
+      ],
+      "exclude_crop_terms": [
+        "khoai lang",
+        "khoai mì",
+        "sắn",
+        "khoai tây",
+        "khoai môn",
+        "củ đậu",
+        "củ cải",
+        "củ dền",
+        "khoai mỡ",
+        "gừng",
+        "nghệ",
+        "hành",
+        "tỏi",
+        "củ hủ dừa"
+      ],
+      "reason_vi": "Câu hỏi chứa tiền đề sinh học chưa phù hợp: {subject} không tạo củ ngầm làm bộ phận thu hoạch."
+    },
+    {
+      "id": "extraterrestrial_impossible_cultivation",
+      "taxon_families": [
+        "*"
+      ],
+      "fallback_crop_terms": [],
+      "action_patterns": [
+        "\\b(?:trên|ở|tại|ngoài)\\s+(?:sao\\s+hỏa|sao\\s+kim|sao\\s+thủy|sao\\s+mộc|sao\\s+thổ|sao\\s+thiên\\s+vương|sao\\s+hải\\s+vương|mặt\\s+trăng|mặt\\s+trời|hành\\s+tinh\\s+khác|ngoài\\s+trái\\s+đất|vũ\\s+trụ|trạm\\s+vũ\\s+trụ)\\b",
+        "\\bngoài\\s+(?:vũ\\s+trụ|trái\\s+đất)\\b"
+      ],
+      "exclude_crop_terms": [],
+      "reason_vi": "Câu hỏi chứa tiền đề không phù hợp: WikiCrop chỉ lưu trữ kỹ thuật canh tác thực tế trên Trái Đất, không có hướng dẫn trồng {subject} ngoài Trái Đất hoặc trên hành tinh khác."
     }
-  ]
+  ],
+  "common_crop_families": {
+    "Cucurbitaceae": ["dưa hấu", "dưa lưới", "dưa leo", "dưa chuột", "bầu", "bí", "mướp", "khổ qua"],
+    "Rutaceae": ["cam", "chanh", "bưởi", "quýt"],
+    "Solanaceae": ["cà chua", "khoai tây", "ớt", "cà tím"],
+    "Anacardiaceae": ["xoài", "điều"],
+    "Malvaceae": ["sầu riêng", "bông vải"],
+    "Sapindaceae": ["nhãn", "vải", "chôm chôm"],
+    "Poaceae": ["lúa", "ngô", "mía", "tre"],
+    "Pinaceae": ["thông"],
+    "Arecaceae": ["dừa", "cau"]
+  }
 }

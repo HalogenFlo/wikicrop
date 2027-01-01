@@ -512,6 +512,7 @@ class V711AIOrchestrator:
         linked_names: list[str],
         *,
         use_ai: bool,
+        cancel_event: threading.Event | None = None,
     ) -> StructuredQueryPlan:
         try:
             params = inspect.signature(self.decomposer.decompose).parameters
@@ -520,6 +521,10 @@ class V711AIOrchestrator:
                 kwargs["linked_entities"] = linked_names
             if "use_slm" in params:
                 kwargs["use_slm"] = bool(use_ai)
+            if "cancel_event" in params and cancel_event is not None:
+                kwargs["cancel_event"] = cancel_event
+            if "lock_wait_s" in params:
+                kwargs["lock_wait_s"] = max(2.0, float(getattr(getattr(self.decomposer, "backend", None), "lock_wait_s", 2.0)))
             if not use_ai and getattr(self.decomposer, "backend", None) is not None and "use_slm" not in params:
                 return QueryDecomposer(None).decompose(query, linked_entities=linked_names, use_slm=False)
             return self.decomposer.decompose(query, **kwargs)
@@ -533,10 +538,11 @@ class V711AIOrchestrator:
         *,
         use_ai: bool = True,
         graph_index: Any = None,
+        cancel_event: threading.Event | None = None,
     ) -> V711OrchestrationResult:
         """Decompose the query and optionally execute multi-hop graph path search."""
         _, _, linked_names = _build_entity_lookups(entities)
-        plan = self._decompose_query(query, linked_names, use_ai=use_ai)
+        plan = self._decompose_query(query, linked_names, use_ai=use_ai, cancel_event=cancel_event)
         plan_dict = _plan_to_dict(plan)
 
         telemetry: dict[str, Any] = {
@@ -569,6 +575,14 @@ class V711AIOrchestrator:
                     else MultiHopPathEngine(graph_index, slm_backend=(self.backend if use_ai else None))
                 )
                 anchors = _resolve_engine_anchors(engine, entities, plan_dict["shared_entities"])
+                if len(anchors) > 6:
+                    # Prefer exact_match / focus anchors so O(N^2) bridge search never explodes on catalog lists.
+                    exact_anchors = _resolve_engine_anchors(
+                        engine,
+                        [e for e in (entities or ()) if isinstance(e, Mapping) and e.get("exact_match")],
+                        plan_dict["shared_entities"],
+                    )
+                    anchors = (exact_anchors or anchors)[:6]
                 if len(anchors) >= 2:
                     mh_mode = "bridge"
                     mh_res = engine.find_bridge_paths(anchors)
@@ -909,6 +923,23 @@ class V711AIOrchestrator:
         if not any(_ANAPHORA_PRONOUN_RE.search(_row_body(r)) for r in copied_rows):
             return copied_rows
 
+        entity_types_by_key = {
+            str(entity.get("entity_key") or "").strip(): str(entity.get("label") or entity.get("entity_type") or "").strip()
+            for entity in (entities or [])
+            if isinstance(entity, Mapping) and str(entity.get("entity_key") or "").strip()
+        }
+
+        def _entity_type_for_key(entity_key: str) -> str:
+            key = str(entity_key or "").strip()
+            if key in entity_types_by_key:
+                return entity_types_by_key[key]
+            prefix_types = {
+                "giongcay:": "GiongCay",
+                "caytrong:": "CayTrong",
+                "phannhomgiong:": "PhanNhomGiong",
+            }
+            return next((label for prefix, label in prefix_types.items() if key.lower().startswith(prefix)), "")
+
         tagged_rows: list[dict[str, Any]] = []
         sid_to_row_idx: dict[str, int] = {}
         for idx, row in enumerate(copied_rows):
@@ -921,11 +952,57 @@ class V711AIOrchestrator:
         sections = self.build_micro_sections(tagged_rows, None, entities=entities)
         if not sections:
             return copied_rows
+        sid_to_row_idx = {sec.sid: idx for idx, sec in enumerate(sections)}
         resolved_sections = self.chunk_processor._resolve_anaphora_carry_over(sections, query)
+        resolved_by_row = {
+            sid_to_row_idx[sec.sid]: sec
+            for sec in resolved_sections
+            if sec.sid in sid_to_row_idx
+        }
         for sec in resolved_sections:
             row_idx = sid_to_row_idx.get(sec.sid)
-            if row_idx is None or not sec.entity_name:
+            if row_idx is None:
                 continue
+            carry_name = sec.entity_name
+            carry_key = sec.entity_key
+            carry_type = sec.entity_type
+            prior_sec = None
+            if not carry_name and row_idx > 0:
+                prior_sec = resolved_by_row.get(row_idx - 1)
+                if prior_sec is None and row_idx - 1 < len(sections):
+                    prior_sec = sections[row_idx - 1]
+                raw_current = _row_body(copied_rows[row_idx])
+                prior_type = (
+                    _first_str(copied_rows[row_idx - 1], "entity_type", "sub_label", "label")
+                    or _entity_type_for_key(_first_str(copied_rows[row_idx - 1], "entity_key", "subject_key", "variety_key", "crop_key"))
+                )
+                prior_type = prior_type or (prior_sec.entity_type if prior_sec else "") or (
+                    _entity_type_for_key(prior_sec.entity_key) if prior_sec else ""
+                )
+                pronoun = _fold_ascii((_ANAPHORA_PRONOUN_RE.search(raw_current).group(0)) if _ANAPHORA_PRONOUN_RE.search(raw_current) else "")
+                if prior_sec and prior_sec.entity_name and pronoun.startswith(("giong nay", "cay nay", "cay trong nay")) and prior_type in {"GiongCay", "CayTrong", "PhanNhomGiong"}:
+                    carry_name, carry_key, carry_type = prior_sec.entity_name, prior_sec.entity_key, prior_type
+            if not carry_name:
+                continue
+            raw_body = _row_body(copied_rows[row_idx])
+            pronoun_match = _ANAPHORA_PRONOUN_RE.search(raw_body)
+            if pronoun_match:
+                pronoun = _fold_ascii(pronoun_match.group(0))
+                is_typed_plant_pronoun = pronoun.startswith(("giong nay", "cay nay", "cay trong nay"))
+                preceding_type = ""
+                for prior_row in reversed(copied_rows[:row_idx]):
+                    preceding_type = _first_str(prior_row, "entity_type", "sub_label", "label")
+                    if not preceding_type:
+                        preceding_type = _entity_type_for_key(
+                            _first_str(prior_row, "entity_key", "subject_key", "variety_key", "crop_key")
+                        )
+                    if preceding_type:
+                        break
+                inferred_type = preceding_type or carry_type or _entity_type_for_key(carry_key)
+                if is_typed_plant_pronoun and inferred_type not in {
+                    "GiongCay", "CayTrong", "PhanNhomGiong"
+                }:
+                    continue
             out_row = copied_rows[row_idx]
             raw_body = _row_body(out_row)
             inferred_from_heading = (
@@ -937,11 +1014,35 @@ class V711AIOrchestrator:
             if not sec.carried_over_entity and not inferred_from_heading:
                 continue
             out_row["carried_over_entity"] = True
-            out_row["entity_name"] = sec.entity_name
-            if sec.entity_key:
-                out_row["entity_key"] = sec.entity_key
+            out_row["entity_name"] = carry_name
+            if carry_key:
+                out_row["entity_key"] = carry_key
             if raw_body:
-                out_row["resolved_clean_text"] = _ANAPHORA_PRONOUN_RE.sub(sec.entity_name, raw_body)
+                match = _ANAPHORA_PRONOUN_RE.search(raw_body)
+                if match and "resolved_clean_text" not in out_row:
+                    out_row["resolved_clean_text"] = (
+                        raw_body[:match.start()] + carry_name + raw_body[match.end():]
+                    )
+        for row_idx in range(1, len(copied_rows)):
+            out_row = copied_rows[row_idx]
+            raw_body = _row_body(out_row)
+            match = _ANAPHORA_PRONOUN_RE.search(raw_body)
+            if not match or _first_str(out_row, "entity_key", "subject_key", "variety_key", "crop_key", "entity_name", "subject_name"):
+                continue
+            pronoun = _fold_ascii(match.group(0))
+            if not pronoun.startswith(("giong nay", "cay nay", "cay trong nay")):
+                continue
+            prior_sec = resolved_by_row.get(row_idx - 1)
+            if not prior_sec or not prior_sec.entity_name:
+                continue
+            prior_type = prior_sec.entity_type or _entity_type_for_key(prior_sec.entity_key)
+            if prior_type not in {"GiongCay", "CayTrong", "PhanNhomGiong"}:
+                continue
+            out_row["carried_over_entity"] = True
+            out_row["entity_name"] = prior_sec.entity_name
+            if prior_sec.entity_key:
+                out_row["entity_key"] = prior_sec.entity_key
+            out_row["resolved_clean_text"] = raw_body[:match.start()] + prior_sec.entity_name + raw_body[match.end():]
         return copied_rows
 
     def process_sections_sequentially(
@@ -954,6 +1055,7 @@ class V711AIOrchestrator:
         focus_entity_keys: set[str] | None = None,
         deadline_s: float | None = None,
         stitch_discourse: bool = True,
+        cancel_event: threading.Event | None = None,
     ) -> ChunkProcessResult:
         """Run sequential ID-only filtering and discourse stitching over `MicroSection`s."""
         sec_list = list(sections or ())
@@ -967,6 +1069,8 @@ class V711AIOrchestrator:
             }
             if "stitch_discourse" in proc_params:
                 kwargs["stitch_discourse"] = bool(stitch_discourse)
+            if "cancel_event" in proc_params and cancel_event is not None:
+                kwargs["cancel_event"] = cancel_event
             return self.chunk_processor.process(query, sec_list, **kwargs)
         except Exception as exc:  # noqa: BLE001 - fail closed preserving sections
             return ChunkProcessResult(

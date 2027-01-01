@@ -785,6 +785,53 @@ _VI_DIACRITIC_RE = re.compile(r"[àáạảãâầấậẩẫăằắặẳẵ�
 _SCI_CHEM_SUFFIX_RE = _load_sci_chem_suffix_re()
 
 
+def _protect_accented_vi_words(orig: str, candidate: str) -> str:
+    """Prevent SLM from replacing a valid accented Vietnamese word with a different onset/stem word (e.g. 'nâu' -> 'nghiêng')."""
+    if not orig or not candidate or not _VI_DIACRITIC_RE.search(orig):
+        return candidate
+    orig_toks = orig.split()
+    cand_toks = candidate.split()
+    if len(orig_toks) != len(cand_toks):
+        return candidate
+    from wikicrop_kg.local_ai.vi_input_norm import parse_vi_syllable_5slot
+
+    out_toks: list[str] = []
+    for o_raw, c_raw in zip(orig_toks, cand_toks):
+        m_o = re.match(r"^([^\wÀ-ỹĐđ]*)([\wÀ-ỹĐđ]+)([^\wÀ-ỹĐđ]*)$", o_raw)
+        m_c = re.match(r"^([^\wÀ-ỹĐđ]*)([\wÀ-ỹĐđ]+)([^\wÀ-ỹĐđ]*)$", c_raw)
+        if not m_o or not m_c:
+            out_toks.append(c_raw)
+            continue
+        _o_lead, o_core, _o_trail = m_o.groups()
+        c_lead, c_core, c_trail = m_c.groups()
+        if (
+            o_core.lower() != c_core.lower()
+            and _VI_DIACRITIC_RE.search(o_core)
+            and o_core.isalpha()
+            and c_core.isalpha()
+        ):
+            po = parse_vi_syllable_5slot(o_core)
+            pc = parse_vi_syllable_5slot(c_core)
+            if po is not None and pc is not None:
+                o_onset, o_vbase, _o_mods, _o_tone, o_coda = po
+                c_onset, c_vbase, _c_mods, _c_tone, c_coda = pc
+                # Allow tone/diacritic tweaks on same syllable or minor 1-char typo fixes (e.g. "đau"->"đâu", "xuất"->"suất"),
+                # but reject drastic onset+stem substitutions (e.g. "nâu" -> "nghiêng").
+                o_plain = _strip_vi_accents_plain(o_core).lower()
+                c_plain = _strip_vi_accents_plain(c_core).lower()
+                onset_changed = o_onset != c_onset
+                stem_changed = (o_vbase != c_vbase) or (o_coda != c_coda)
+                len_diff = abs(len(o_plain) - len(c_plain))
+                if onset_changed and stem_changed and (len_diff >= 2 or o_plain[0] == c_plain[0]):
+                    kept = o_core
+                    if c_core[:1].isupper() and o_core[:1].islower():
+                        kept = kept[0].upper() + kept[1:]
+                    out_toks.append(f"{c_lead}{kept}{c_trail}")
+                    continue
+        out_toks.append(c_raw)
+    return " ".join(out_toks)
+
+
 _TAXON_PHRASE_RE = re.compile(
     r"\b(họ|bộ|chi)\s+([A-Za-zÀ-ỹĐđ]+(?:\s+[A-Za-zÀ-ỹĐđ]+)?)",
     re.IGNORECASE,
@@ -997,10 +1044,13 @@ class LocalQueryPlanner:
         self._cache: OrderedDict[str, PlannedRoute] = OrderedDict()
         self._cache_lock = threading.Lock()
 
-    def plan(self, query: str) -> PlannedRoute:
+    def plan(self, query: str, *, cancel_event: threading.Event | None = None) -> PlannedRoute:
         from wikicrop_kg.local_ai.vi_input_norm import normalize_vietnamese_input
 
         orig = (query or "").strip()
+        if cancel_event is not None and cancel_event.is_set():
+            fallback = deterministic_plan_query(orig, embed_fn=self._embed_fn)
+            return PlannedRoute(original_query=orig, normalized_query=fallback.normalized_query, mode=fallback.mode, scope_tier=fallback.scope_tier, top_k=fallback.top_k, max_excerpts=fallback.max_excerpts, used_slm=False, fallback_reason="cancelled")
         pre_norm = normalize_vietnamese_input(orig, self._entity_accent_map) if orig else ""
         if pre_norm:
             pre_norm = _apply_accented_typo_fixes(_dedup_adjacent_lua(pre_norm))
@@ -1071,30 +1121,41 @@ class LocalQueryPlanner:
             "temperature": 0.0,
             "json_mode": True,
         }
-        if legacy:
-            system_prompt = SYSTEM_NORMALIZE_AND_ROUTE
-            user_prompt = query_for_model
+        if cancel_event is not None:
+            gen_kwargs["cancel_event"] = cancel_event
+        gen_fn = getattr(self.backend, "generate", None)
+        if not callable(gen_fn):
+            raw, status, latency_ms = None, "backend_missing_generate", 0.0
         else:
-            system_prompt = SYSTEM_PROMPTS_V711["normalize_and_route"]
-            user_prompt = json.dumps({"query": query_for_model}, ensure_ascii=False)
             try:
-                if "json_schema" in inspect.signature(self.backend.generate).parameters:
-                    gen_kwargs["json_schema"] = JSON_SCHEMAS_V711["normalize_and_route"]
+                sig_params = inspect.signature(gen_fn).parameters
             except (TypeError, ValueError):
-                pass
-        try:
-            raw, status, latency_ms = self.backend.generate(system_prompt, user_prompt, **gen_kwargs)
-        except Exception as exc:  # noqa: BLE001 - backend implementations may raise arbitrary runtime errors
-            return PlannedRoute(
-                original_query=orig,
-                normalized_query=pre_norm or fallback.normalized_query,
-                mode=fallback.mode,
-                scope_tier=fallback.scope_tier,
-                top_k=fallback.top_k,
-                max_excerpts=fallback.max_excerpts,
-                used_slm=False,
-                fallback_reason=f"backend_generate_error:{type(exc).__name__}",
-            )
+                sig_params = {}
+            if "lock_wait_s" in sig_params:
+                gen_kwargs["lock_wait_s"] = max(2.0, float(getattr(self.backend, "lock_wait_s", 2.0)))
+            if "priority" in sig_params:
+                gen_kwargs["priority"] = 30
+            if legacy:
+                system_prompt = SYSTEM_NORMALIZE_AND_ROUTE
+                user_prompt = query_for_model
+            else:
+                system_prompt = SYSTEM_PROMPTS_V711["normalize_and_route"]
+                user_prompt = json.dumps({"query": query_for_model}, ensure_ascii=False)
+                if "json_schema" in sig_params:
+                    gen_kwargs["json_schema"] = JSON_SCHEMAS_V711["normalize_and_route"]
+            try:
+                raw, status, latency_ms = gen_fn(system_prompt, user_prompt, **gen_kwargs)
+            except Exception as exc:  # noqa: BLE001 - backend implementations may raise arbitrary runtime errors
+                return PlannedRoute(
+                    original_query=orig,
+                    normalized_query=pre_norm or fallback.normalized_query,
+                    mode=fallback.mode,
+                    scope_tier=fallback.scope_tier,
+                    top_k=fallback.top_k,
+                    max_excerpts=fallback.max_excerpts,
+                    used_slm=False,
+                    fallback_reason=f"backend_generate_error:{type(exc).__name__}",
+                )
         if not raw or status != "ok":
             return PlannedRoute(
                 original_query=orig,
@@ -1158,7 +1219,8 @@ class LocalQueryPlanner:
             allow_func_word_correction=(_orig_already_accented and _norm_has_accents),
         )
         sci_kept_q = _protect_scientific_and_accented_tokens(orig, accent_kept_q)
-        taxon_kept_q = _protect_taxon_phrases(orig, sci_kept_q)
+        accent_word_kept_q = _protect_accented_vi_words(orig, sci_kept_q)
+        taxon_kept_q = _protect_taxon_phrases(orig, accent_word_kept_q)
         restored_q = restore_kg_entities_from_raw(pre_norm or orig, taxon_kept_q, self._entity_accent_map)
         safe_norm_q = preserve_query_anchors(orig, restored_q, trusted_query=pre_norm)
         safe_norm_q = _apply_accented_typo_fixes(_dedup_adjacent_lua(safe_norm_q))
@@ -1234,7 +1296,7 @@ class LocalQueryPlanner:
         # (tên thực thể cây/giống/sâu bệnh/địa danh đã được restore_kg_entities_from_raw khôi phục động từ KG)
         for must_term in _MUST_PRESERVE_INTENT_TERMS:
             if must_term.lower() in orig_and_pre_low and must_term.lower() not in safe_norm_q.lower():
-                safe_norm_q = f"{safe_norm_q} ({must_term})"
+                safe_norm_q = f"{safe_norm_q.rstrip().rstrip('?').rstrip()} ({must_term})" + ("?" if safe_norm_q.strip().endswith("?") else "")
         # Khử lặp cụm liền kề do khôi phục tên giống dài (vd "Ngô lai đơn F1 biến đổi gen Ngô lai đơn F1 biến đổi gen NK66")
         safe_norm_q = re.sub(
             r"(\b[A-Za-zÀ-ỹĐđ0-9/]+(?:\s+[A-Za-zÀ-ỹĐđ0-9/]+){1,6})\s+\1\b",
@@ -1280,7 +1342,7 @@ class LocalQueryPlanner:
             top_k = max(4, min(30, ai_top_k))
             if eff_mode == "global" and top_k < 16:
                 top_k = 20
-            max_excerpts = max(12, top_k * 3)
+            max_excerpts = min(60, max(12, top_k * 3))
             eff_tier = "broad" if (eff_mode == "global" or top_k >= 16) else ("narrow" if top_k <= 6 else "balanced")
         else:
             top_k, max_excerpts = SCOPE_TIER_BUDGET[eff_tier]

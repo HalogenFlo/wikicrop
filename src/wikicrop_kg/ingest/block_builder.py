@@ -495,7 +495,8 @@ def build_stage1_artifacts(
         for tbl_idx, tbl_res in enumerate(norm_tables):
             if tbl_idx in emitted_table_indices or tbl_idx in ref_table_indices or tbl_res.is_empty_shell:
                 continue
-            tbl_leaf_low = (tbl_res.heading_path or "").lower()
+            tbl_heading = getattr(tbl_res, "heading_path", None) or (tbl_res.batches[0].heading_path if tbl_res.batches else "")
+            tbl_leaf_low = tbl_heading.lower()
             tbl_in_ref = any(part.strip() in _REF_HEADINGS for part in tbl_leaf_low.split(">"))
             tbl_kind = "reference_section" if tbl_in_ref else "table_row_batch"
             for batch in tbl_res.batches:

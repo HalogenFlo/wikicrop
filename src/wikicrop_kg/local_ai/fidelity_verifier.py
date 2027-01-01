@@ -13,7 +13,9 @@ from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
 
 # Nhận diện số định lượng: hàng nghìn `1.000`, thập phân `6,5` / `6.5`, số nguyên
 _NUMBER_TOKEN_RE = re.compile(
-    r"(?<![A-Za-zÀ-ỹĐđ0-9])(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)(?![A-Za-zÀ-ỹĐđ0-9])"
+    r"(?<![A-Za-zÀ-ỹĐđ0-9])(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)"
+    r"(?=(?:m2|m²|cm2|cm²|mm2|cm|mm|km|m|ha|kg|gam|g|mg|ml|lít|lit|l|ppm|tấn|tạ|yến|ngày|tháng|năm|giờ|phút|cây|hạt|lá|nhánh|bông|trái|quả|củ|vụ|lần|độ)\b|(?![A-Za-zÀ-ỹĐđ0-9]))",
+    re.IGNORECASE,
 )
 # Mã định danh có chữ + số (ST25, OM5451, 50EC, 75WP, ĐTDH.02, NPKS, K2O, P2O5...)
 _ALNUM_CODE_RE = re.compile(
@@ -110,7 +112,7 @@ _INTERROGATIVE_CUE_RE = re.compile(
 _NUM_UNIT_PAIR_RE = re.compile(
     r"(?<![A-Za-zÀ-ỹĐđ0-9])(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)"
     r"(?:\s*(?:[–—\-]|đến|tới)\s*(?:từ\s+)?(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?))?"
-    r"\s*(‰|phần\s+nghìn|%|phần\s+trăm|°\s*c\b|độ\s+c\b|°?\s*brix\b|tấn\s*/\s*(?:ha|sào)\b|tạ\s*/\s*ha|kg\s*/\s*(?:ha|sào)\b|g\s*/\s*(?:l|lít)\b|ml\s*/\s*(?:l|lít)\b|dS\s*/\s*m\b|cm\s*2\b|cm²|m\s*2\b|m²|ppm\b|ngày\b|tháng\b|năm\b|cm\b|mm\b|kg\b|gam\b|lít\b|ml\b|g\b)",
+    r"\s*(‰|phần\s+nghìn|%|phần\s+trăm|°\s*c\b|độ\s+c\b|°?\s*brix\b|tấn\s*/\s*(?:ha|sào)\b|tạ\s*/\s*ha|kg\s*/\s*(?:ha|sào)\b|g\s*/\s*(?:l|lít)\b|ml\s*/\s*(?:l|lít)\b|dS\s*/\s*m\b|cm\s*2\b|cm²|m\s*2\b|m²|ppm\b|ngày\b|tháng\b|năm\b|cm\b|mm\b|kg\b|gam\b|lít\b|ml\b|l\b|g\b)",
     re.IGNORECASE,
 )
 _ATTACHED_UNIT_SPACE_RE = re.compile(
@@ -393,6 +395,22 @@ def verify_rewrite_fidelity(
     src_val_set = set(src_num_values)
     cand_val_set = set(cand_num_values)
 
+    # Repeated quantities may collapse only for explicitly pipe-separated clauses
+    # or when the source refers to at most one entity/cultivar.
+    if not re.search(r"\|", src):
+        entity_tokens = {code for code in extract_codes(src)}
+        for entity in required_entities or []:
+            entity_norm = norm_vi_key(str(entity or ""))
+            if entity_norm and entity_norm in norm_vi_key(src):
+                entity_tokens.add(entity_norm)
+        source_has_multiple_entities = len(entity_tokens) > 1
+        if source_has_multiple_entities:
+            for value, src_cnt in src_num_values.items():
+                cand_cnt = cand_num_values.get(value, 0)
+                if src_cnt > cand_cnt >= 1:
+                    reasons.append("number_multiplicity_changed")
+                    break
+
     extra_vals = [str(v) for v in sorted(cand_val_set - src_val_set)]
     missing_vals = [str(v) for v in sorted(src_val_set - cand_val_set)]
     if extra_vals:
@@ -401,19 +419,25 @@ def verify_rewrite_fidelity(
         reasons.append(f"missing_numbers:{missing_vals[:5]}")
     src_masked = _mask_repeated_entity_digits(src, required_entities)
     cand_masked = _mask_repeated_entity_digits(cand, required_entities)
-    src_masked_vals = extract_number_values(src_masked)
-    cand_masked_vals = extract_number_values(cand_masked)
-    if not extra_vals and not missing_vals and src_masked_vals != cand_masked_vals:
-        reasons.append("number_multiplicity_changed")
     src_order = [sig[0] for match in _NUMBER_TOKEN_RE.finditer(src_masked) if (sig := _parse_vi_number_sig(match.group(1))) is not None]
     cand_order = [sig[0] for match in _NUMBER_TOKEN_RE.finditer(cand_masked) if (sig := _parse_vi_number_sig(match.group(1))) is not None]
     # F-24: Cho phép đảo thứ tự mệnh đề trên câu đơn thực thể (required_entities có đúng 1 thực thể)
     # miễn là mọi cặp (số, đơn vị) giữ nguyên và không đảo ngược thứ tự bên trong từng khoảng số (a - b -> b - a).
     is_single_ent_rewrite = bool(required_entities) and len(required_entities) == 1
     if src_order != cand_order:
-        if not is_single_ent_rewrite:
+        # Repeated equal values may be deduplicated during rewriting. Preserve
+        # the relative order of remaining values, while still rejecting reorderings.
+        cursor = 0
+        is_order_preserving_dedup = True
+        for value in cand_order:
+            try:
+                cursor = src_order.index(value, cursor) + 1
+            except ValueError:
+                is_order_preserving_dedup = False
+                break
+        if not is_order_preserving_dedup and not is_single_ent_rewrite:
             reasons.append("number_order_changed")
-        else:
+        elif not is_order_preserving_dedup:
             _rng_pat = re.compile(
                 r"(?<![A-Za-zÀ-ỹĐđ0-9])(\d+(?:[.,]\d+)?)\s*(?:[–—\-]|đến|tới)\s*(\d+(?:[.,]\d+)?)(?![A-Za-zÀ-ỹĐđ0-9])",
                 re.IGNORECASE,
@@ -432,8 +456,10 @@ def verify_rewrite_fidelity(
                 reasons.append("number_order_changed")
     if not extra_vals and not missing_vals:
         # Kiểm tra không làm mất số 0 thập phân có nghĩa (vd 7,0 -> 7) theo đúng số lượng
-        for (val, frac), cnt in src_num_sig.items():
-            if frac > 0 and cand_num_sig.get((val, frac), 0) != cnt:
+        for val, frac in src_num_sig:
+            # Deduplication may reduce repeats, but one candidate token must retain
+            # the source's meaningful decimal precision for each value.
+            if frac > 0 and cand_num_sig.get((val, frac), 0) == 0:
                 reasons.append(f"decimal_precision_changed:{val}_frac{frac}")
                 break
 
@@ -548,17 +574,69 @@ def verify_rewrite_fidelity(
             reasons.append("entity_number_slot_swapped")
     for mat in banned_materials or []:
         mn = norm_vi_key(mat)
-        if mn and mn not in cand_norm:
+        if mn and mn in src_norm and mn not in cand_norm:
             reasons.append(f"missing_banned_material:{mat}")
 
     # 5. Khóa cực tính phủ định / kháng-nhiễm / nhạy cảm-chịu được (F-57)
     for grp_name, phrases in _POLARITY_GROUPS.items():
         s_has = _has_polarity(src_norm, phrases)
         c_has = _has_polarity(cand_norm, phrases)
+        if grp_name == "tolerant_env":
+            s_has = s_has or bool(re.search(r"(?<!\w)chịu(?!\w)", src_norm))
+            c_has = c_has or bool(re.search(r"(?<!\w)chịu(?!\w)", cand_norm))
         if s_has and not c_has:
             reasons.append(f"dropped_polarity:{grp_name}")
         elif grp_name in {"resistant_pest", "susceptible_pest", "sensitive_env", "tolerant_env"} and c_has and not s_has:
             reasons.append(f"inverted_or_added_polarity:{grp_name}")
+
+    # Catch polarity predicates that remain present but exchange their targets
+    # across the two sides of a contrast within the same prose block.
+    opposing_pairs = (
+        ("resistant_pest", "susceptible_pest"),
+        ("sensitive_env", "tolerant_env"),
+    )
+    for first_group, second_group in opposing_pairs:
+        if first_group not in _POLARITY_GROUPS or second_group not in _POLARITY_GROUPS:
+            continue
+
+        def _polarity_targets(
+            text: str, first_group: str, second_group: str
+        ) -> dict[str, set[frozenset[str]]]:
+            targets: dict[str, set[frozenset[str]]] = {first_group: set(), second_group: set()}
+            clauses = re.split(r"\b(?:nhưng|còn|trong khi)\b", text)
+            if len(clauses) < 2:
+                return targets
+            for clause in clauses:
+                for group in (first_group, second_group):
+                    matched = next(
+                        (phrase for phrase in _POLARITY_GROUPS[group] if _has_polarity(clause, (phrase,))),
+                        None,
+                    )
+                    if matched is None and group == "tolerant_env" and re.search(
+                        r"(?<!\w)chịu(?!\w)", clause
+                    ):
+                        matched = "chịu"
+                    if matched is None:
+                        continue
+                    residual = clause.replace(matched, " ")
+                    target_tokens = frozenset(_query_content_tokens(residual))
+                    if target_tokens:
+                        targets[group].add(target_tokens)
+            return targets
+
+        source_targets = _polarity_targets(src_norm, first_group=first_group, second_group=second_group)
+        candidate_targets = _polarity_targets(cand_norm, first_group=first_group, second_group=second_group)
+        if (
+            all(source_targets[group] for group in (first_group, second_group))
+            and all(candidate_targets[group] for group in (first_group, second_group))
+        ):
+            src_first = set().union(*source_targets[first_group])
+            src_second = set().union(*source_targets[second_group])
+            cand_first = set().union(*candidate_targets[first_group])
+            cand_second = set().union(*candidate_targets[second_group])
+            if ((src_first - src_second) & cand_second) or ((src_second - src_first) & cand_first):
+                reasons.append(f"intra_block_polarity_swap:{first_group}:{second_group}")
+                break
 
     # 6. F-09 Modality, epistemic hedging & conditionality lock (normalized synonym groups)
     modality_drift = False

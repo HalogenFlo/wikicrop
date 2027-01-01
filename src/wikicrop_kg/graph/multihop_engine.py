@@ -104,7 +104,7 @@ class MultiHopPathEngine:
             src = edge.get("src_key", edge.get("src", edge.get("source", edge.get("from"))))
             dst = edge.get("dst_key", edge.get("dst", edge.get("target", edge.get("to"))))
             rel = edge.get("rel_type", edge.get("rel", edge.get("relation", edge.get("type", ""))))
-            props = edge.get("properties", edge)
+            props = edge.get("props", edge.get("properties", edge))
             if isinstance(props, dict) and (props.get("inferred_page_context") or props.get("source_quarantined")):
                 return
         else:
@@ -164,6 +164,37 @@ class MultiHopPathEngine:
             + coattr_w * weak_count
         )
 
+    def _node_has_role(self, node: str, role: str) -> bool:
+        prefixes = {
+            "chemical": ("sanphamvattu:", "hoatchatduongchat:"),
+            "pest": ("saubenh:",),
+        }
+        key = str(node).lower()
+        if key.startswith(prefixes.get(role, ())):
+            return True
+        data = self.nodes.get(node, {})
+        labels = data.get("labels") or data.get("label") or data.get("sub_label") or []
+        if isinstance(labels, str):
+            labels = [labels]
+        role_labels = {
+            "chemical": {"SanPhamVatTu", "HoatChatDuongChat"},
+            "pest": {"SauBenh"},
+        }
+        return bool(set(labels).intersection(role_labels.get(role, set())))
+
+    def _chemical_role_is_terminal(self, path: dict[str, Any]) -> bool:
+        nodes = path.get("nodes") or []
+        edges = path.get("edges") or []
+        prior_pest = False
+        for index, node in enumerate(nodes):
+            if self._node_has_role(node, "chemical"):
+                incoming_rel = str(edges[index - 1].get("rel") or "") if index else ""
+                if prior_pest or incoming_rel in {"DAC_TRI_CHO", "SU_DUNG_VAT_TU"}:
+                    return True
+            if self._node_has_role(node, "pest"):
+                prior_pest = True
+        return False
+
     def _search(self, starts: Iterable[str], *, targets: set[str] | None, min_hops: int, max_hops: int,
                 beam: int, transit_only: bool, blocked_hubs: bool = False,
                 step_constraints: list[set[tuple[str, str]]] | None = None) -> tuple[list[dict[str, Any]], bool]:
@@ -191,6 +222,8 @@ class MultiHopPathEngine:
                             continue
                     if transit_only and not self.relations.get(edge["rel"], {}).get("transit", False):
                         continue
+                    if self._chemical_role_is_terminal(path) and edge["rel"] != "CHUA_HOAT_CHAT":
+                        continue
                     if nxt in path["nodes"]:
                         continue
                     if blocked_hubs and nxt not in anchor_set and len(self.adj.get(nxt, ())) > cap:
@@ -207,7 +240,10 @@ class MultiHopPathEngine:
                             found.append(new)
                     if depth < max_hops:
                         candidates.append(new)
-            candidates.sort(key=lambda item: self._path_cost(item, degree_max))
+            candidates.sort(
+                key=lambda item: self._path_cost(item, degree_max)
+                + (4.0 * sum(1 for edge in item["edges"] if edge["rel"] in {"BAO_GOM", "THUOC_PHAN_LOAI"}) if transit_only else 0.0)
+            )
             if len(candidates) > beam:
                 truncated = True
                 frontier = candidates[:beam]
@@ -334,12 +370,15 @@ class MultiHopPathEngine:
         for left, right in itertools.combinations(anchor_list, 2):
             paths, was_truncated = self._search([left], targets={right}, min_hops=min_hops,
                                                 max_hops=max_hops, beam=max(1, beam), transit_only=True,
-                                                blocked_hubs=True)
+                                                blocked_hubs=False)
             truncated |= was_truncated
             all_paths.extend(paths)
         degree_max = max((len(v) for v in self.adj.values()), default=1)
+        grouping_relations = {"BAO_GOM", "THUOC_PHAN_LOAI"}
         for path in all_paths:
-            path["cost"] = self._path_cost(path, degree_max, coattr_penalty)
+            path["cost"] = self._path_cost(path, degree_max, coattr_penalty) + 4.0 * sum(
+                1 for edge in path["edges"] if edge["rel"] in grouping_relations
+            )
         all_paths.sort(key=lambda p: p["cost"])
         return {"paths": all_paths, "truncated": truncated, "hub_cap": self._degree_limit(set(anchor_list))}
 
@@ -378,6 +417,14 @@ class MultiHopPathEngine:
         return {"targets": sorted(common), "witness_paths": witnesses, "truncated": truncated,
                 "hub_cap": self._degree_limit(anchors)}
 
+    def _display_name(self, node_key: str) -> str:
+        data = self.nodes.get(node_key, {})
+        for field in ("ten", "name", "name_vi", "title"):
+            value = str(data.get(field) or "").strip()
+            if value:
+                return value
+        return node_key.rsplit(":", 1)[-1].replace("_", " ")
+
     def render_multihop_proof_chains(self, paths: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
         rendered = []
         for path in paths:
@@ -389,7 +436,11 @@ class MultiHopPathEngine:
             for edge in path.get("edges", []):
                 rel = self.relations.get(edge["rel"], {})
                 template = rel.get("reverse_vi" if edge.get("reverse") else "forward_vi", "{src} —{rel}→ {dst}")
-                claim = template.format(src=edge["src"], dst=edge["dst"], rel=edge["rel"])
+                claim = template.format(
+                    src=self._display_name(edge["src"]),
+                    dst=self._display_name(edge["dst"]),
+                    rel=edge["rel"],
+                )
                 claims.append({"startNode": edge["src"], "endNode": edge["dst"], "relation": edge["rel"], "text_vi": claim})
                 if not rel.get("inherit_traits", False):
                     note = str(rel.get("epistemic_note_vi") or "Quan hệ này không cho phép suy diễn kế thừa đặc tính giữa hai nút.")

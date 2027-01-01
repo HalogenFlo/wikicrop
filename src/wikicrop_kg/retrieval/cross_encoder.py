@@ -115,6 +115,7 @@ class LocalCrossEncoderReranker:
         self._tokenizer: Any = None
         self._model: Any = None
         self._load_lock = threading.Lock()
+        self._predict_lock = threading.RLock()
         self._load_attempted = False
         self._load_error = ""
         self.backend_name = "deterministic_fallback"
@@ -135,7 +136,6 @@ class LocalCrossEncoderReranker:
                 return False
             self._load_attempted = True
             try:
-                import torch
                 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
                 tokenizer = AutoTokenizer.from_pretrained(self.model_name, local_files_only=True)
@@ -144,7 +144,6 @@ class LocalCrossEncoderReranker:
                     local_files_only=True,
                 )
                 model.eval()
-                torch.set_num_threads(max(1, min(4, torch.get_num_threads())))
                 self._tokenizer = tokenizer
                 self._model = model
                 self.backend_name = "transformers_cross_encoder"
@@ -171,7 +170,7 @@ class LocalCrossEncoderReranker:
                 max_length=512,
                 return_tensors="pt",
             )
-            with torch.no_grad():
+            with self._predict_lock, torch.no_grad():
                 logits = self._model(**enc).logits
             if logits.ndim == 2 and logits.shape[1] == 1:
                 scores = logits.squeeze(-1).tolist()

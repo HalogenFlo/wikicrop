@@ -1,0 +1,17 @@
+[Unit]
+Description=WikiCrop Web
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/sv/wikicrop/src
+Environment=WIKICROP_WEB_HOST=0.0.0.0
+Environment=WIKICROP_WEB_PORT=8000
+EnvironmentFile=/home/sv/wikicrop/.env
+ExecStart=/home/sv/wikicrop/bin/micromamba run -p /home/sv/wikicrop/py312-env wikicrop-kg serve --host ${WIKICROP_WEB_HOST} --port ${WIKICROP_WEB_PORT}
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
