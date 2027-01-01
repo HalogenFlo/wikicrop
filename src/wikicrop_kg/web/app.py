@@ -59,6 +59,13 @@ from wikicrop_kg.graph.semantic_router import (
     score_named_prototype_groups,
     select_relevant_rel_types_semantic,
 )
+from wikicrop_kg.graph.soil_amendment import (
+    SOIL_CONDITION_CUES,
+    build_soil_amendment_answer,
+    extract_material_search_patterns,
+    has_soil_amendment_intent,
+    is_soil_amendment_query,
+)
 from wikicrop_kg.graph.synthesizer import build_web_synthesizer
 from wikicrop_kg.local_ai import (
     LocalGGUFRunner,
@@ -6609,15 +6616,17 @@ def create_app(
         has_active_mat = any(str(e.get("label") or "") == "HoatChatDuongChat" for e in focus_info["exact_mats"])
         if mat_keys and (not plant_keys or has_active_mat) and hasattr(exp, "get_material_usage"):
             material_rows = _call_with_neo4j_retry(lambda: exp.get_material_usage(mat_keys))
-        _is_soil_mat_only_q = (
-            bool(mat_keys)
-            and not plant_keys
-            and not focus_pest_keys
-            and any(c in qn for c in ("đất phèn", "nhiễm phèn", "khử phèn", "đất chua", "đất mặn", "cải tạo đất", "phèn"))
-            and not any(p in qn for p in ("sâu", "bệnh", "rầy", "rệp", "trừ ", "trị ", "diệt ", "đặc trị", "phòng trừ"))
-        )
+        _is_soil_mat_only_q = is_soil_amendment_query(
+            effective_query or req.query,
+            has_crop_anchor=bool(plant_keys),
+            has_pest_anchor=bool(focus_pest_keys),
+        ) and bool(mat_keys)
         if _is_soil_mat_only_q:
-            _soil_cues_mr = ("phèn", "chua", "đất mặn", "rửa mặn", "cải tạo đất")
+            _soil_cues_mr = SOIL_CONDITION_CUES
+            _soil_mat_pats = extract_material_search_patterns(
+                effective_query or req.query,
+                list(focus_info.get("exact_mats") or ()) or entities,
+            )
             if material_rows:
                 material_rows = [
                     mr for mr in material_rows
@@ -6656,10 +6665,7 @@ def create_app(
             answer_text = ""
             safe_units = [
                 su for su in safe_units
-                if (
-                    re.search(r"\b(?:vôi|canxi\s+oxit|oxit\s+canxi)\b", str(su.get("clean_text") or ""), re.IGNORECASE)
-                    or re.search(r"(?<![A-Za-z])CaO(?![A-Za-z])", str(su.get("clean_text") or ""))
-                )
+                if (not _soil_mat_pats or any(mp.search(str(su.get("clean_text") or "")) for mp in _soil_mat_pats))
                 and any(sc in norm_vi_key(str(su.get("clean_text") or "")) for sc in _soil_cues_mr)
             ]
 
@@ -8077,6 +8083,62 @@ def create_app(
                                 _pest_supp_mats.append(_bms_r)
                 _suppressed_banned_mats = _pest_supp_mats
 
+        # Scope HuongDanDacTri when BOTH a crop/variety AND a specific material are anchored
+        # (prevents unrelated pests on the same crop from flooding the answer or leaking warnings).
+        _asks_broad_pest_list = any(
+            cue in qn
+            for cue in ("những bệnh nào", "các bệnh", "danh sách bệnh", "sâu bệnh thường gặp", "hay bị bệnh gì", "hay bị sâu gì")
+        )
+        if (
+            plant_keys
+            and focus_mat_keys
+            and not pre_query_banned
+            and not is_any_legality_q
+            and not wanted_rec_traits
+            and not _asks_broad_pest_list
+        ):
+            _cm_pats = extract_material_search_patterns(
+                effective_query or req.query,
+                list(focus_info.get("exact_mats") or ()) or entities,
+            )
+            _cm_key_set = set(focus_mat_keys)
+
+            def _fact_matches_crop_mat(_ff_cm: dict[str, Any]) -> bool:
+                _cks_cm = {str(k) for k in (_ff_cm.get("concept_keys") or ())}
+                _cks_cm.update(str(k) for k in (_ff_cm.get("product_keys") or ()))
+                _cks_cm.update(str(k) for k in (_ff_cm.get("active_ingredient_keys") or ()))
+                if _cks_cm & _cm_key_set:
+                    return True
+                _blob_cm = " ".join([
+                    " ".join(str(m) for m in (_ff_cm.get("materials") or ())),
+                    " ".join(str(m) for m in (_ff_cm.get("product_names") or ())),
+                    " ".join(str(m) for m in (_ff_cm.get("active_ingredient_names") or ())),
+                    str(_ff_cm.get("summary") or ""),
+                    str(_ff_cm.get("quote") or ""),
+                ])
+                return bool(_cm_pats and any(mp.search(_blob_cm) for mp in _cm_pats))
+
+            _matched_cm_hd = [
+                _f_cm for _f_cm in safe_facts
+                if str(_f_cm.get("fact_type") or "") == "HuongDanDacTri" and _fact_matches_crop_mat(_f_cm)
+            ]
+            if _matched_cm_hd:
+                safe_facts = [
+                    _f_cm for _f_cm in safe_facts
+                    if str(_f_cm.get("fact_type") or "") != "HuongDanDacTri" or _fact_matches_crop_mat(_f_cm)
+                ]
+                _cm_supp_mats: list[str] = []
+                for _rf_cm in _raw_safe_facts:
+                    if str(_rf_cm.get("fact_type") or "") != "HuongDanDacTri":
+                        continue
+                    if not _fact_matches_crop_mat(_rf_cm):
+                        continue
+                    for _bm_cm in (_rf_cm.get("banned_materials") or ()):
+                        _bm_cm_s = str(_bm_cm or "").strip()
+                        if _bm_cm_s and _bm_cm_s not in _cm_supp_mats:
+                            _cm_supp_mats.append(_bm_cm_s)
+                _suppressed_banned_mats = _cm_supp_mats
+
         _check_cancelled()
         _emit_stage("synthesize", "Đang tổng hợp dữ kiện, bảng thông số & liên kết WikiCrop...", "synthesize")
         formatted_web = format_web_answer(
@@ -9309,6 +9371,8 @@ def create_app(
 
         # Wave 2 deterministic quality & coverage enhancements (Q02-Q03, Q09, Q13, Q15, Q17-Q20, Q23, Q35-Q46, Q51-Q52, Q60-Q61)
         _supp_warn = ""
+        _has_legal_hd = False
+        _supp_still_mentioned = False
         _is_sym_only_q = False
         _summary_before_wave2 = list(final_summary)
         if not banned_legal_q and not household_warn and not graft_reject_msg:
@@ -9701,9 +9765,16 @@ def create_app(
                     re.search(r"\bmặn\b", _q52_src)
                     or re.search(r"\b(?:chiu\s+man|nhiem\s+man|dat\s+man|phen\s+man|man\s+phen)\b", _q52_fold)
                 )
+                _q52_asks_tolerant_var = (not mat_keys) or any(
+                    cue in _q52_fold
+                    for cue in ("giong", "loai", "cay nao", "chiu phen", "chiu man", "khang")
+                )
                 if (
                     _q52_has_phen
                     and _q52_has_man
+                    and not _is_soil_mat_only_q
+                    and not has_soil_amendment_intent(effective_query or req.query)
+                    and _q52_asks_tolerant_var
                     and (hasattr(exp, "get_dual_stress_varieties") or _local_idx_live is not None)
                 ):
                     _ds_rows: list[dict[str, Any]] = []
@@ -9953,8 +10024,8 @@ def create_app(
                                                 "clean_text": _q_61,
                                                 "quotes": [_q_61] if _q_61 else [],
                                             })
-                # Q02-Q03: Backfill missing requested specs for single-cultivar queries
-                if len(focus_var_keys) == 1 and not _code_lead:
+                # Q02-Q03: Backfill missing requested specs for single-cultivar queries (skip global extrema)
+                if len(focus_var_keys) == 1 and not _code_lead and ga_ctx is None:
                     _bf_facts = [
                         {
                             **f,
@@ -10456,6 +10527,26 @@ def create_app(
                         if _psig not in _seen_rel_pd:
                             _seen_rel_pd.add(_psig)
                             relationships.append(_pr_i)
+                    _suppressed_banned_mats.clear()
+                    banned_warns = []
+                    direct_banned_warns = []
+                    _suppress_mh_proof = True
+                    _has_synthesized_graph_answer = True
+
+            # E2E Handler 5C: Grounded sentence-level soil-amendment synthesis (vôi/CaO/dolomite/phân hữu cơ/phân lân)
+            if not _has_synthesized_graph_answer and _is_soil_mat_only_q:
+                _sa_res = build_soil_amendment_answer(
+                    effective_query or req.query,
+                    entities=list(focus_info.get("exact_mats") or ()) or entities,
+                    facts=safe_facts,
+                    text_units=safe_units,
+                    local_index=_local_idx_live,
+                )
+                if _sa_res and _sa_res.get("summary_paragraphs"):
+                    final_summary = list(_sa_res["summary_paragraphs"])
+                    filtered_key_specs = list(_sa_res.get("key_specs") or [])
+                    if _sa_res.get("source_units"):
+                        excerpts = list(_sa_res["source_units"])
                     _suppressed_banned_mats.clear()
                     banned_warns = []
                     direct_banned_warns = []
@@ -11747,12 +11838,15 @@ def create_app(
             _p_nw_clean = _legal_inline_strip_re.sub(" ", _p_nw_s).strip()
             if _p_nw_clean:
                 _non_warning_paras.append(_p_nw_clean)
-        _key_spec_rendered = " ".join(
-            f"{sp.get('label', '')} {sp.get('value', '')}" for sp in filtered_key_specs
-        )
-        _non_warning_body = " ".join((*_non_warning_paras, _key_spec_rendered))
-        _output_banned = detect_banned_bvtv_materials(summary=_non_warning_body)
-        if (_has_synthesized_graph_answer or _is_sym_only_q) and not query_banned and not _output_banned:
+        # F-13 invariant: scope summary-level BVTV warnings strictly to query + rendered summary_paragraphs
+        # (key_specs rows already carry inline warnings in answer_formatter.py when applicable).
+        _output_banned = detect_banned_bvtv_materials(summary=" ".join(_non_warning_paras))
+        if not query_banned and not _output_banned and _non_warning_paras:
+            banned_warns = []
+            if _has_synthesized_graph_answer or _is_sym_only_q or (_has_legal_hd and not _supp_still_mentioned):
+                _supp_warn = ""
+            final_summary = _non_warning_paras
+        elif (_has_synthesized_graph_answer or _is_sym_only_q) and not query_banned and not _output_banned:
             # Eliminate phantom banned BVTV warnings when a dedicated synthesized graph answer replaced prose/facts
             banned_warns = []
             _supp_warn = ""

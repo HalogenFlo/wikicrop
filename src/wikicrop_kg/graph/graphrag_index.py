@@ -15,6 +15,12 @@ import numpy as np
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.graph.entity_linker_v712 import post_filter_linked_entities
 from wikicrop_kg.graph.semantic_router import score_named_prototype_groups
+from wikicrop_kg.graph.soil_amendment import (
+    SOIL_CONDITION_CUES,
+    extract_material_search_patterns,
+    is_soil_amendment_query,
+    matches_strict_chemical_entity,
+)
 
 if TYPE_CHECKING:
     from wikicrop_kg.graph.neo4j_loader import GraphBundle
@@ -2770,27 +2776,23 @@ class LocalGraphRAGIndex:
                         hop2 = r2["dst_key"] if r2["src_key"] == mid else r2["src_key"]
                         if hop2 and sub_replace_intent and hop2 not in expanded_anchor_keys:
                             extra_2hop.append(hop2)
-            _qn_mat = norm_vi_key(query)
-            _is_soil_amendment_q = (
-                any(c in _qn_mat for c in ("đất phèn", "nhiễm phèn", "khử phèn", "đất chua", "đất mặn", "cải tạo đất", "phèn"))
-                and not any(p in _qn_mat for p in ("sâu", "bệnh", "rầy", "rệp", "trừ ", "trị ", "diệt ", "đặc trị", "phòng trừ"))
+            _is_soil_amendment_q = is_soil_amendment_query(
+                query,
+                has_crop_anchor=has_explicit_crop_anchor,
             )
             if specific_mat_keys and not has_explicit_crop_anchor and not _is_soil_amendment_q:
                 drug_crop_keys: set[str] = set()
                 for mk in specific_mat_keys:
                     for f in self.facts_by_concept.get(mk, []):
                         if f.get("fact_type") == "HuongDanDacTri":
-                            if mk == "hoatchatduongchat:cao":
-                                _f_blob_m = " ".join([
-                                    str(f.get("quote") or ""),
-                                    str(f.get("summary") or ""),
-                                    str(f.get("raw_value") or ""),
-                                    " ".join(str(m) for m in (f.get("materials") or ())),
-                                ])
-                                if not re.search(r"(?<![A-Za-z])CaO(?![A-Za-z])", _f_blob_m) and not re.search(
-                                    r"\b(?:vôi|canxi\s+oxit|oxit\s+canxi)\b", _f_blob_m, re.IGNORECASE
-                                ):
-                                    continue
+                            _f_blob_m = " ".join([
+                                str(f.get("quote") or ""),
+                                str(f.get("summary") or ""),
+                                str(f.get("raw_value") or ""),
+                                " ".join(str(m) for m in (f.get("materials") or ())),
+                            ])
+                            if not matches_strict_chemical_entity(mk, _f_blob_m):
+                                continue
                             sk = str(f.get("subject_key") or "")
                             if sk:
                                 drug_crop_keys.add(sk)
@@ -3046,30 +3048,7 @@ class LocalGraphRAGIndex:
         mat_pats: list[re.Pattern[str]] = []
         env_terms: list[str] = []
         if not matched_titles_norm:
-            _seen_mat_terms: set[str] = set()
-            for e in top_entities:
-                if e.get("label") not in {"SanPhamVatTu", "HoatChatDuongChat"}:
-                    continue
-                if not (e.get("exact_match") or float(e.get("match_score", 0.0) or 0.0) >= 0.75):
-                    continue
-                for nm_raw in (e.get("ten", ""),):
-                    t_raw = str(nm_raw or "").strip()
-                    if len(t_raw) < 2:
-                        continue
-                    is_chem_abbr = (
-                        len(t_raw) <= 6
-                        and " " not in t_raw
-                        and any(ch.isupper() for ch in t_raw)
-                        and any(ch.islower() or ch.isdigit() for ch in t_raw)
-                    ) or (len(t_raw) <= 4 and t_raw.isupper())
-                    pat_key = t_raw if is_chem_abbr else norm_vi_key(t_raw)
-                    if not pat_key or pat_key in _seen_mat_terms:
-                        continue
-                    _seen_mat_terms.add(pat_key)
-                    if is_chem_abbr:
-                        mat_pats.append(re.compile(rf"(?<![A-Za-zÀ-ỹ]){re.escape(t_raw)}(?![A-Za-zÀ-ỹ])"))
-                    else:
-                        mat_pats.append(re.compile(rf"(?<![A-Za-zÀ-ỹ]){re.escape(t_raw)}(?![A-Za-zÀ-ỹ])", re.IGNORECASE))
+            mat_pats = extract_material_search_patterns(query, top_entities)
             q_norm_env = norm_vi_key(query)
             _seen_env_terms: set[str] = set()
             for e in top_entities:
@@ -3080,7 +3059,7 @@ class LocalGraphRAGIndex:
                     if len(et_n) >= 3 and et_n not in _seen_env_terms:
                         _seen_env_terms.add(et_n)
                         env_terms.append(et_n)
-            for _env_cue in ("đất phèn", "nhiễm phèn", "khử phèn", "đất mặn", "đất chua", "rửa mặn", "phèn", "mặn"):
+            for _env_cue in (*SOIL_CONDITION_CUES, "mặn"):
                 if _env_cue in q_norm_env and _env_cue not in _seen_env_terms:
                     _seen_env_terms.add(_env_cue)
                     env_terms.append(_env_cue)
@@ -3239,17 +3218,14 @@ class LocalGraphRAGIndex:
             for f in self.facts_by_concept.get(ak, []):
                 if f["fact_id"] not in seen_fids:
                     # Guard case-sensitive chemical concept keys (e.g. hoatchatduongchat:cao) against lowercase Vietnamese prose ("chiều cao", "nâng cao").
-                    if ak == "hoatchatduongchat:cao":
-                        _f_blob_c = " ".join([
-                            str(f.get("quote") or ""),
-                            str(f.get("summary") or ""),
-                            str(f.get("raw_value") or ""),
-                            " ".join(str(m) for m in (f.get("materials") or ())),
-                        ])
-                        if not re.search(r"(?<![A-Za-z])CaO(?![A-Za-z])", _f_blob_c) and not re.search(
-                            r"\b(?:vôi|canxi\s+oxit|oxit\s+canxi)\b", _f_blob_c, re.IGNORECASE
-                        ):
-                            continue
+                    _f_blob_c = " ".join([
+                        str(f.get("quote") or ""),
+                        str(f.get("summary") or ""),
+                        str(f.get("raw_value") or ""),
+                        " ".join(str(m) for m in (f.get("materials") or ())),
+                    ])
+                    if not matches_strict_chemical_entity(ak, _f_blob_c):
+                        continue
                     seen_fids.add(f["fact_id"])
                     expanded_facts.append(f)
         for u in top_units:
@@ -3259,11 +3235,7 @@ class LocalGraphRAGIndex:
                     expanded_facts.append(f)
 
         if mat_pats and env_terms and not has_explicit_crop_anchor:
-            _qn_soil_f = norm_vi_key(query)
-            _soil_only_f = (
-                any(c in _qn_soil_f for c in ("đất phèn", "nhiễm phèn", "khử phèn", "đất chua", "đất mặn", "cải tạo đất", "phèn"))
-                and not any(p in _qn_soil_f for p in ("sâu", "bệnh", "rầy", "rệp", "trừ ", "trị ", "diệt ", "đặc trị", "phòng trừ"))
-            )
+            _soil_only_f = is_soil_amendment_query(query, has_crop_anchor=has_explicit_crop_anchor)
             if _soil_only_f:
                 expanded_facts = [
                     f for f in expanded_facts

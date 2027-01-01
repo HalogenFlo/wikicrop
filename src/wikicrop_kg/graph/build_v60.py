@@ -26,6 +26,7 @@ from wikicrop_kg.graph.projection_v60 import (
     annotate_banned_bvtv_v60,
     materialize_binary_edges_v60,
 )
+from wikicrop_kg.graph.soil_amendment import classify_material_role
 from wikicrop_kg.ingest.stage1_v60 import fix_broken_order_from_family
 from wikicrop_kg.verify.shacl_gate import _HEAVY_METAL_RE, _TOXIN_RE, validate_graph_shacl_v60
 from wikicrop_kg.verify.unit_norm_v60 import normalize_observation_unit_v60
@@ -174,6 +175,7 @@ def _final_post_build_hygiene_v712(
     key_map = {
         "saubenh:virut_cuon_la": "saubenh:vi_rut_cuon_la",
         "giongcay:l18": "giongcay:bong_vai_l18",
+        "hoatchatduongchat:canxi_oxit_cao": "hoatchatduongchat:cao",
     }
     by_key = {str(e.get("entity_key") or ""): e for e in entities if e.get("entity_key")}
     for old_key, new_key in key_map.items():
@@ -386,6 +388,19 @@ def _final_post_build_hygiene_v712(
             fact["exclude_from_retrieval"] = True
             if any(unit_by_id[uid].get("source_quarantined") for uid in ev_uids):
                 fact["source_quarantined"] = True
+
+    # Populate structured vai_tro for SanPhamVatTu / HoatChatDuongChat nodes (preserving existing explicit roles).
+    for ent in entities:
+        lbl = str(ent.get("sub_label") or ent.get("label") or "")
+        if lbl not in {"SanPhamVatTu", "HoatChatDuongChat"}:
+            continue
+        ent["vai_tro"] = classify_material_role(
+            str(ent.get("entity_key") or ""),
+            str(ent.get("ten") or ""),
+            aliases=list(ent.get("aliases") or ent.get("cach_goi") or ()),
+            regulatory_status=str(ent.get("regulatory_status") or ""),
+            existing_vai_tro=str(ent.get("vai_tro") or ""),
+        )
 
 def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)

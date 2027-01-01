@@ -99,7 +99,9 @@ def _normalize_extrema_metric_value(num: float, unit_str: str, metric: str) -> t
         if "‰" in cu or "g/l" in cu or "g/lit" in cu or "phần nghìn" in cu or "phan nghin" in cu:
             return (num, "‰") if 0 < num <= 40 else (None, "")
         if "ds/m" in cu:
-            return (num, "dS/m") if 0 < num <= 40 else (None, "")
+            # Standard agronomic conversion: 1 dS/m ≈ 0.64 ‰ (g/L total dissolved salts).
+            val_pm = round(num * 0.64, 2)
+            return (val_pm, "‰") if 0 < val_pm <= 40 else (None, "")
         if "%" in cu:
             val_pm = num * 10.0 if num <= 1.2 else num
             return (val_pm, "‰") if 0 < val_pm <= 40 else (None, "")
@@ -147,6 +149,23 @@ def _normalize_extrema_metric_value(num: float, unit_str: str, metric: str) -> t
             return None, ""
         return (norm_g, "g") if 0 < norm_g <= 50000 else (None, "")
     return num, unit_str
+
+
+def _format_extrema_count_and_unit(num_v: float, norm_unit: str, raw_disp: str) -> tuple[int | float, str]:
+    """Format extrema value/unit identically for local & Neo4j without double parens or trailing .0."""
+    num_disp: int | float = round(num_v) if abs(num_v - round(num_v)) < 1e-6 else round(num_v, 2)
+    nu = str(norm_unit or "").strip()
+    rd = str(raw_disp or "").strip()
+    if nu and rd:
+        compact_rd = re.sub(r"\s+", "", rd).lower()
+        compact_eq = {
+            re.sub(r"\s+", "", f"{num_disp}{nu}").lower(),
+            re.sub(r"\s+", "", f"{num_v}{nu}").lower(),
+        }
+        if compact_rd in compact_eq:
+            return num_disp, nu
+        return num_disp, f"{nu} — gốc: {rd}"
+    return num_disp, (nu or rd)
 
 
 def _extract_extrema_value_and_unit(row: dict[str, Any], *, want_min: bool) -> tuple[float | None, str]:
@@ -2103,12 +2122,7 @@ def execute_global_analytics_local(
             ur = str(f.get("unit_raw") or "").strip()
             nu = str(f.get("_norm_unit") or f.get("canonical_unit") or "").strip()
             disp = f"{rv} {ur}".strip() if (ur and ur.lower() not in rv.lower()) else rv
-            num_disp: int | float = round(num_v) if abs(num_v - round(num_v)) < 1e-6 else round(num_v, 2)
-            unit_lbl = (
-                f"{nu} ({disp})"
-                if (nu and disp and nu.lower() not in disp.lower())
-                else (f"{nu}" if (nu and not disp) else (f"({disp})" if disp else nu))
-            )
+            num_disp, unit_lbl = _format_extrema_count_and_unit(num_v, nu, disp)
             subj_ent_q = ent_by_key.get(str(f.get("subject_key") or "")) or {}
             subj_lbl_q = str(subj_ent_q.get("sub_label") or subj_ent_q.get("label") or ("GiongCay" if str(f.get("subject_key") or "").startswith(("variety:", "giongcay:")) else "CayTrong"))
             rows_q.append({
@@ -2828,13 +2842,15 @@ def execute_global_analytics_neo4j(
                     seen_s.add(sn)
                     rv = str(r.get("raw_value") or "").strip()
                     ur = str(r.get("unit_raw") or "").strip()
+                    nu = str(r.get("_norm_unit") or r.get("canonical_unit") or "").strip()
                     disp = f"{rv} {ur}".strip() if (ur and ur.lower() not in rv.lower()) else rv
+                    num_disp, unit_lbl = _format_extrema_count_and_unit(num_v, nu, disp)
                     rows_q.append({
                         "entity_key": str(r.get("entity_key") or ""),
                         "label": str(r.get("label") or "GiongCay"),
                         "ten": sn,
-                        "count": round(num_v, 2),
-                        "unit_label": f"({disp})" if disp else str(r.get("canonical_unit") or ""),
+                        "count": num_disp,
+                        "unit_label": unit_lbl,
                         "samples": [str(r.get("trait_name") or "")],
                         "evidence": [
                             ev for ev in (r.get("evidence") or [])

@@ -708,3 +708,290 @@ def test_search_local_unanchored_material_soil_prefers_lexical_voi_phen(tmp_path
     assert got_ids[0] == "u:63:0010"
     assert "u:84:0015" not in got_ids
     assert "u:90:0001" not in got_ids
+
+
+# 18. v7.12.1: Canonical soil_amendment.py helpers (intent, strict chemical guard, material role classification).
+def test_soil_amendment_module_intent_role_and_strict_chem() -> None:
+    from wikicrop_kg.graph.soil_amendment import (
+        classify_material_role,
+        has_soil_amendment_intent,
+        is_soil_amendment_query,
+        matches_strict_chemical_entity,
+    )
+
+    assert has_soil_amendment_intent("Bón vôi CaO cho đất phèn có tác dụng gì?") is True
+    assert has_soil_amendment_intent("Bón vôi xám dolomite cho đất nhiễm phèn mặn có tác dụng gì?") is True
+    assert has_soil_amendment_intent("Phân hữu cơ giúp cải tạo đất như thế nào?") is True
+    assert has_soil_amendment_intent("Phun vôi để sát trùng nấm bệnh trên cây mít như thế nào?") is False
+    assert has_soil_amendment_intent("Những giống lúa nào chịu phèn mặn tốt?") is False
+    assert has_soil_amendment_intent("Độ mặn tối đa mà giống lúa chịu mặn có thể chịu được là bao nhiêu?") is False
+
+    assert is_soil_amendment_query("Bón vôi CaO cho đất phèn có tác dụng gì?", has_crop_anchor=False, has_pest_anchor=False) is True
+    assert is_soil_amendment_query("Bón vôi CaO cho đất phèn trên cây dừa có tác dụng gì?", has_crop_anchor=True, has_pest_anchor=False) is False
+
+    assert matches_strict_chemical_entity("hoatchatduongchat:cao", "chiều cao cây đạt 110 cm") is False
+    assert matches_strict_chemical_entity("hoatchatduongchat:cao", "bón vôi (CaO) để cải tạo đất") is True
+    assert matches_strict_chemical_entity("hoatchatduongchat:cao", "dùng vôi bột khử phèn") is True
+    assert matches_strict_chemical_entity("sanphamvattu:voi", "chiều cao cây đạt 110 cm") is True
+
+    assert classify_material_role("sanphamvattu:voi", "vôi") == "cai_tao_dat"
+    assert classify_material_role("sanphamvattu:dolomite", "Dolomite") == "cai_tao_dat"
+    assert classify_material_role("hoatchatduongchat:cao", "CaO") == "cai_tao_dat"
+    assert classify_material_role("sanphamvattu:phan_huu_co", "phân hữu cơ") == "cai_tao_dat"
+    assert classify_material_role("sanphamvattu:phan_lan", "Phân lân") == "phan_bon"
+    assert classify_material_role("sanphamvattu:npk_16_16_8", "NPK 16-16-8") == "phan_bon"
+    assert classify_material_role("sanphamvattu:beam_75wp", "Beam 75WP") == "thuoc_bvtv"
+    assert classify_material_role("hoatchatduongchat:carbofuran", "Carbofuran", regulatory_status="banned_or_withdrawn_vn") == "hoat_chat_cam_vn"
+    assert classify_material_role("sanphamvattu:kien_vang", "Kiến vàng", existing_vai_tro="thiên địch") == "thiên địch"
+
+
+# 19. v7.12.1: Sentence-level soil amendment synthesis ranks exact soil effect first and drops adjacent fruit-drop bullets.
+def test_build_soil_amendment_answer_filters_adjacent_bullets_and_ranks_phen_first() -> None:
+    from wikicrop_kg.graph.soil_amendment import build_soil_amendment_answer
+
+    ents = [
+        {"entity_key": "hoatchatduongchat:cao", "label": "HoatChatDuongChat", "ten": "CaO", "exact_match": True},
+        {"entity_key": "sanphamvattu:voi", "label": "SanPhamVatTu", "ten": "vôi", "exact_match": True},
+    ]
+    units = [
+        {
+            "unit_id": "u:31:0037",
+            "page_id": 31,
+            "page_title": "Kỹ thuật trồng và chăm sóc dừa",
+            "clean_text": (
+                "* Rụng do mất cân bằng dinh dưỡng: Đất thiếu dinh dưỡng nhất là ka-li hoặc bón quá nhiều phân đạm cũng làm trái bị rụng.\n"
+                "* Đất bị nhiễm phèn, mặn nên bón bổ sung vôi xám dolomite, phân hữu cơ hoai."
+            ),
+        },
+        {
+            "unit_id": "u:63:0010",
+            "page_id": 63,
+            "page_title": "Kỹ thuật trồng và chăm sóc lúa",
+            "clean_text": "Trong trường hợp đất bị nhiễm phèn, mặn hoặc có nhiều mầm bệnh, bà con cần xử lý đất trước khi gieo trồng. Có thể sử dụng vôi bột để khử phèn, rửa mặn hoặc sử dụng các loại thuốc trừ sâu, bệnh để tiêu diệt mầm bệnh.",
+        },
+        {
+            "unit_id": "u:11:0009",
+            "page_id": 11,
+            "page_title": "Kỹ thuật trồng và chăm sóc chuối",
+            "clean_text": (
+                "Lần 1: Sau trồng 1,5-2 tháng, bón 500 g NPK/gốc, có thể rắc thêm vôi bột nếu đất chua.\n"
+                "Lần 2: Sau trồng khoảng 5 tháng, tức là 1 tháng trước khi cây trổ buồng."
+            ),
+        },
+        {
+            "unit_id": "u:31:0004",
+            "page_id": 31,
+            "page_title": "Kỹ thuật trồng và chăm sóc dừa",
+            "clean_text": "Loại đất: Đất nhiễm phèn\nCám vỏ dừa: 15-20\nVôi bột: 0,5-1,0",
+        },
+    ]
+    res = build_soil_amendment_answer(
+        "Bón vôi CaO cho đất phèn có tác dụng gì?",
+        entities=ents,
+        facts=[],
+        text_units=units,
+    )
+    assert res is not None
+    paras = res["summary_paragraphs"]
+    joined = " ".join(paras)
+    assert "khử phèn" in joined.lower()
+    assert "mất cân bằng dinh dưỡng" not in joined.lower()
+    assert "trổ buồng" not in joined.lower()
+    assert "cám vỏ dừa" not in joined.lower()
+    assert res["source_units"][0]["unit_id"] == "u:63:0010"
+
+
+# 20. v7.12.1: Salinity unit conversion (dS/m -> ‰) and local/Neo4j parity extrema formatting.
+def test_global_analytics_salinity_dsm_conversion_and_parity_formatting() -> None:
+    from wikicrop_kg.graph.global_analytics import _format_extrema_count_and_unit
+
+    assert _normalize_extrema_metric_value(10.0, "dS/m", "do_man") == (6.4, "‰")
+    assert _normalize_extrema_metric_value(8.0, "‰", "do_man") == (8.0, "‰")
+    assert _format_extrema_count_and_unit(180.0, "ngày", "từ 5 đến 6 tháng") == (180, "ngày — gốc: từ 5 đến 6 tháng")
+    assert _format_extrema_count_and_unit(10.0, "‰", "10 ‰") == (10, "‰")
+    assert _format_extrema_count_and_unit(6.4, "‰", "10 dS/m") == (6.4, "‰ — gốc: 10 dS/m")
+
+    class _FakeIdx:
+        def __init__(self) -> None:
+            self.entities = [
+                {"entity_key": "caytrong:lua", "label": "CayTrong", "sub_label": "CayTrong", "ten": "Lúa"},
+                {"entity_key": "giongcay:lua_om4900", "label": "GiongCay", "sub_label": "GiongCay", "ten": "Lúa OM4900"},
+                {"entity_key": "giongcay:lua_om5629", "label": "GiongCay", "sub_label": "GiongCay", "ten": "Lúa OM5629"},
+            ]
+            self.relationships = [
+                {"src_key": "caytrong:lua", "rel_type": "BAO_GOM", "dst_key": "giongcay:lua_om4900"},
+                {"src_key": "caytrong:lua", "rel_type": "BAO_GOM", "dst_key": "giongcay:lua_om5629"},
+            ]
+            self.facts = [
+                {
+                    "fact_type": "QuanSatTinhTrang",
+                    "subject_key": "giongcay:lua_om4900",
+                    "subject_name": "Lúa OM4900",
+                    "trait_name": "Khả năng chịu mặn",
+                    "trait_family": "khang_sau_benh_stress",
+                    "raw_value": "10",
+                    "unit_raw": "dS/m",
+                    "canonical_value_min": 10.0,
+                    "canonical_value_max": 10.0,
+                    "canonical_unit": "dS/m",
+                    "evidence": [{"unit_id": "u:62:0001", "page_title": "Lúa", "quote": "10 dS/m"}],
+                },
+                {
+                    "fact_type": "QuanSatTinhTrang",
+                    "subject_key": "giongcay:lua_om5629",
+                    "subject_name": "Lúa OM5629",
+                    "trait_name": "Khả năng chịu mặn",
+                    "trait_family": "khang_sau_benh_stress",
+                    "raw_value": "từ 6 đến 8",
+                    "unit_raw": "‰",
+                    "canonical_value_min": 6.0,
+                    "canonical_value_max": 8.0,
+                    "canonical_unit": "‰",
+                    "evidence": [{"unit_id": "u:62:0002", "page_title": "Lúa", "quote": "6 đến 8‰"}],
+                },
+            ]
+
+    q = "Độ mặn tối đa mà giống lúa chịu mặn có thể chịu được là bao nhiêu?"
+    fake_idx = _FakeIdx()
+    intent = classify_global_analytical_intent(q, entities=[fake_idx.entities[0]])
+    res = execute_global_analytics_local(fake_idx, intent, q)
+    assert res is not None
+    assert res["ranked_items"][0]["ten"] == "Lúa OM5629"
+    assert res["ranked_items"][0]["count"] == 8
+    assert res["ranked_items"][1]["ten"] == "Lúa OM4900"
+    assert res["ranked_items"][1]["count"] == 6.4
+    p0 = res["summary_paragraphs"][0]
+    assert "((" not in p0 and "))" not in p0
+    assert "6.4 ‰ — gốc: 10 dS/m" in p0
+
+
+# 21. v7.12.1: "nhóm cây trồng" must NOT trigger cultivar/cultivation "trồng" guard on taxonomy comparison.
+def test_t307_dua_dua_cay_trong_noun_stays_taxonomy_only() -> None:
+    q = "So sánh cây Dừa và cây Dứa về họ thực vật và nhóm cây trồng"
+    ents = [
+        {"entity_key": "caytrong:dua", "label": "CayTrong", "ten": "Dừa", "exact_match": True},
+        {"entity_key": "caytrong:khom", "label": "CayTrong", "ten": "Dứa", "exact_match": True},
+    ]
+    facts = [
+        {
+            "fact_type": "QuanSatTinhTrang",
+            "subject_key": "caytrong:dua",
+            "subject_name": "Dừa",
+            "trait_name": "Giá bán",
+            "raw_value": "40-50%",
+        },
+        {
+            "fact_type": "QuanSatTinhTrang",
+            "subject_key": "caytrong:khom",
+            "subject_name": "Dứa",
+            "trait_name": "Chiều cao",
+            "raw_value": "1-1,2 m",
+        },
+    ]
+    tax = [
+        {"entity_key": "caytrong:dua", "subject_name": "Dừa", "taxa": [{"ten": "Arecaceae", "rank": "ho"}], "crop_groups": ["Cây ăn quả nhiệt đới"]},
+        {"entity_key": "caytrong:khom", "subject_name": "Dứa", "taxa": [{"ten": "Bromeliaceae", "rank": "ho"}], "crop_groups": ["Cây ăn quả nhiệt đới"]},
+    ]
+    out = format_web_answer(
+        q,
+        "",
+        mode_used="local",
+        refused=False,
+        entities=ents,
+        facts=facts,
+        relationships=[],
+        text_units=[],
+        taxonomy=tax,
+    )
+    assert out.get("taxonomy_only") is True
+    joined = " ".join(out["summary_paragraphs"])
+    assert "Arecaceae" in joined
+    assert "Bromeliaceae" in joined
+    assert "40-50%" not in joined
+    assert "1-1,2 m" not in joined
+
+
+# 22. v7.12.1: Rebuilt local v60 index has merged Canxi oxit (CaO) and populated structured vai_tro.
+def test_rebuilt_v60_index_merged_cao_and_populated_vai_tro() -> None:
+    import json
+    from pathlib import Path
+
+    ent_path = Path("data/graphrag_index_v60/entities.jsonl")
+    if not ent_path.is_file():
+        pytest.skip("data/graphrag_index_v60/entities.jsonl not present")
+    by_key = {}
+    empty_roles = 0
+    for line in ent_path.open(encoding="utf-8"):
+        e = json.loads(line)
+        ek = str(e.get("entity_key") or "")
+        by_key[ek] = e
+        if e.get("label") in {"SanPhamVatTu", "HoatChatDuongChat"} and not str(e.get("vai_tro") or "").strip():
+            empty_roles += 1
+    assert "hoatchatduongchat:canxi_oxit_cao" not in by_key
+    assert "hoatchatduongchat:cao" in by_key
+    assert by_key["hoatchatduongchat:cao"]["vai_tro"] == "cai_tao_dat"
+    assert any("canxi oxit" in str(a).lower() for a in (by_key["hoatchatduongchat:cao"].get("aliases") or []))
+    assert by_key["sanphamvattu:voi"]["vai_tro"] == "cai_tao_dat"
+    assert by_key["sanphamvattu:dolomite"]["vai_tro"] == "cai_tao_dat"
+    assert by_key["sanphamvattu:phan_huu_co"]["vai_tro"] == "cai_tao_dat"
+    assert empty_roles == 0
+
+
+# 23. v7.12.1: Soil amendment skips pipe-delimited raw table rows and ranks exact dolomite match first.
+def test_build_soil_amendment_skips_pipe_rows_and_prioritizes_dolomite() -> None:
+    from wikicrop_kg.graph.soil_amendment import build_soil_amendment_answer
+
+    ents_dol = [
+        {"entity_key": "sanphamvattu:voi_xam_dolomite", "label": "SanPhamVatTu", "ten": "Vôi xám dolomite", "exact_match": True},
+    ]
+    units_dol = [
+        {
+            "unit_id": "u:63:0010",
+            "page_id": 63,
+            "page_title": "Lúa OM5451",
+            "clean_text": "Có thể sử dụng vôi bột để khử phèn, rửa mặn hoặc sử dụng các loại thuốc trừ sâu, bệnh để tiêu diệt mầm bệnh.",
+        },
+        {
+            "unit_id": "u:31:0037",
+            "page_id": 31,
+            "page_title": "Kỹ thuật trồng và chăm sóc dừa",
+            "clean_text": "Đất bị nhiễm phèn, mặn nên bón bổ sung vôi xám dolomite, phân hữu cơ hoai.",
+        },
+    ]
+    res_dol = build_soil_amendment_answer(
+        "Bón vôi xám dolomite cho đất nhiễm phèn mặn có tác dụng gì?",
+        entities=ents_dol,
+        facts=[],
+        text_units=units_dol,
+    )
+    assert res_dol is not None
+    assert "dolomite" in res_dol["summary_paragraphs"][0].lower()
+    assert res_dol["source_units"][0]["unit_id"] == "u:31:0037"
+
+    ents_lan = [
+        {"entity_key": "sanphamvattu:phan_lan", "label": "SanPhamVatTu", "ten": "Phân lân", "exact_match": True},
+    ]
+    units_lan = [
+        {
+            "unit_id": "u:31:0008",
+            "page_id": 31,
+            "page_title": "Kỹ thuật trồng và chăm sóc dừa",
+            "clean_text": "loại đất: Đất nhiễm phèn | Urê (gram/cây): 100 | Lân nung chảy (gram/cây): 500 | Clorua kali (gram/cây): 150.",
+        },
+        {
+            "unit_id": "u:338:0003",
+            "page_id": 338,
+            "page_title": "Cam Sành",
+            "clean_text": "Trước khi trồng cần bón lót khoảng 20-30 kg phân chuồng hoai mục kết hợp với 1 kg phân lân, 0,5 kg vôi để cải tạo đất.",
+        },
+    ]
+    res_lan = build_soil_amendment_answer(
+        "Bón phân lân cho đất phèn có tác dụng gì?",
+        entities=ents_lan,
+        facts=[],
+        text_units=units_lan,
+    )
+    assert res_lan is not None
+    joined_lan = " ".join(res_lan["summary_paragraphs"])
+    assert "|" not in joined_lan
+    assert "cải tạo đất" in joined_lan.lower()

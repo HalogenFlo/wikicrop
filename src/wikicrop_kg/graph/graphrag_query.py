@@ -52,6 +52,11 @@ from wikicrop_kg.graph.graphrag_index import (
     score_and_sort_relationships,
 )
 from wikicrop_kg.graph.neo4j_loader_v60 import infer_taxon_rank
+from wikicrop_kg.graph.soil_amendment import (
+    SOIL_CONDITION_CUES,
+    is_soil_amendment_query,
+    matches_strict_chemical_entity,
+)
 
 _LUCENE_ESC_RE = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
 _VARIETY_CODE_RE = re.compile(
@@ -728,12 +733,8 @@ def _expand_local_bridge_context(
         )
     )
     is_single_plant_anchor = len(anchor_keys) == 1 and anchor_keys[0].startswith(("crop:", "variety:", "caytrong:", "giongcay:"))
-    _is_soil_amendment_q = (
-        any(c in q_norm for c in ("đất phèn", "nhiễm phèn", "khử phèn", "đất chua", "đất mặn", "cải tạo đất", "phèn"))
-        and not any(p in q_norm for p in ("sâu", "bệnh", "rầy", "rệp", "trừ ", "trị ", "diệt ", "đặc trị", "phòng trừ"))
-        and not any(ak_s.startswith(("crop:", "variety:", "caytrong:", "giongcay:")) for ak_s in anchor_keys)
-    )
-    _soil_env_cues_b = ("phèn", "chua", "đất mặn", "rửa mặn", "cải tạo đất")
+    _is_soil_amendment_q = is_soil_amendment_query(query, anchor_keys=anchor_keys)
+    _soil_env_cues_b = SOIL_CONDITION_CUES
 
     # Theo dõi tập hợp anchor vươn tới từng nút cầu nối trong 1-2 hop
     reach_anchors: dict[str, set[str]] = {}
@@ -797,9 +798,7 @@ def _expand_local_bridge_context(
                 str(f.get("raw_value") or ""),
                 " ".join(str(m) for m in (f.get("materials") or ())),
             ])
-            if ak == "hoatchatduongchat:cao" and not re.search(r"(?<![A-Za-z])CaO(?![A-Za-z])", _f_blob_b) and not re.search(
-                r"\b(?:vôi|canxi\s+oxit|oxit\s+canxi)\b", _f_blob_b, re.IGNORECASE
-            ):
+            if not matches_strict_chemical_entity(ak, _f_blob_b):
                 continue
             if _is_soil_amendment_q and not any(sc in norm_vi_key(_f_blob_b) for sc in _soil_env_cues_b):
                 continue
@@ -859,16 +858,14 @@ def _expand_local_bridge_context(
                 for f2 in _filter_quarantined_facts(index.facts_by_concept.get(mid, []))[:12]:
                     if f2.get("ocr_temp_suspect") or (f2.get("fact_type") == "HuongDanDacTri" and f2.get("generic_untargeted")):
                         continue
-                    if _is_soil_amendment_q or mid == "hoatchatduongchat:cao":
+                    if _is_soil_amendment_q or mid in {"hoatchatduongchat:cao", "hoatchatduongchat:canxi_oxit_cao"}:
                         _f2_blob = " ".join([
                             str(f2.get("quote") or ""),
                             str(f2.get("summary") or ""),
                             str(f2.get("raw_value") or ""),
                             " ".join(str(m) for m in (f2.get("materials") or ())),
                         ])
-                        if mid == "hoatchatduongchat:cao" and not re.search(r"(?<![A-Za-z])CaO(?![A-Za-z])", _f2_blob) and not re.search(
-                            r"\b(?:vôi|canxi\s+oxit|oxit\s+canxi)\b", _f2_blob, re.IGNORECASE
-                        ):
+                        if not matches_strict_chemical_entity(mid, _f2_blob):
                             continue
                         if _is_soil_amendment_q and not any(sc in norm_vi_key(_f2_blob) for sc in _soil_env_cues_b):
                             continue

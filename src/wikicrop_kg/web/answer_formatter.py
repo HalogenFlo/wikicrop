@@ -3061,6 +3061,7 @@ def _build_direct_graph_answers(
             ),
         )
     )
+    qn_no_crop_noun = re.sub(r"\bcây\s+trồng\b", " ", qn)
     wants_cultivation_or_trait = bool(
         {
             "quality_trait",
@@ -3072,7 +3073,7 @@ def _build_direct_graph_answers(
         }
         & sem_aspects
     ) or any(
-        w in qn for w in ("canh tác", "kỹ thuật", "trồng", "chăm sóc", "bón phân", "tưới", "mật độ", "thời vụ", "năng suất", "sinh trưởng")
+        w in qn_no_crop_noun for w in ("canh tác", "kỹ thuật", "trồng", "chăm sóc", "bón phân", "tưới", "mật độ", "thời vụ", "năng suất", "sinh trưởng")
     )
     wants_soil_env = _has_word_cue(
         qn,
@@ -3083,7 +3084,7 @@ def _build_direct_graph_answers(
         re.search(r"\bdùng\s+làm\b(?!\s+(?:gốc\s+ghép|cây\s+chắn\s+gió|cây\s+che\s+bóng|phân\s+xanh))", qn)
     )
     has_non_taxonomy_clause = any(
-        w in qn
+        w in qn_no_crop_noun
         for w in (
             "vì sao", "tại sao", "nguyên nhân", "cơ chế", "hợp chất", "thành phần", "vị ", "đặc điểm",
             "kỹ thuật", "trồng", "chăm sóc", "bón phân", "tưới", "thu hoạch", "canh tác", "phòng trừ",
