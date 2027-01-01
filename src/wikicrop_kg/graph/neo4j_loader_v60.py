@@ -500,6 +500,10 @@ def build_neo4j_load_plan_v60(
                 amks = str(amk).strip()
                 if amks in key_to_spec and key_to_spec[amks][0] in _VALID_MATERIAL_SPECS:
                     _queue_edge("TRANH_VAT_TU", f_spec, fid, key_to_spec[amks], amks)
+            for ck in row.get("concept_keys") or []:
+                cks = str(ck).strip()
+                if cks in key_to_spec and key_to_spec[cks][0] == "KhaiNiemMien:TrieuChung":
+                    _queue_edge("CO_TRIEU_CHUNG", f_spec, fid, key_to_spec[cks], cks)
 
         if ftype == "HuongDanDacTri":
             for pk in row.get("target_pest_keys") or []:
@@ -514,6 +518,10 @@ def build_neo4j_load_plan_v60(
                 amks = str(amk).strip()
                 if amks in key_to_spec and key_to_spec[amks][0] in _VALID_MATERIAL_SPECS:
                     _queue_edge("TRANH_VAT_TU", f_spec, fid, key_to_spec[amks], amks)
+            for ck in row.get("concept_keys") or []:
+                cks = str(ck).strip()
+                if cks in key_to_spec and key_to_spec[cks][0] == "KhaiNiemMien:TrieuChung":
+                    _queue_edge("CO_TRIEU_CHUNG", f_spec, fid, key_to_spec[cks], cks)
 
         # Emit CHUNG_MINH_BOI for ALL evidence unit_ids (not only primary row["unit_id"])
         emitted_ev_uids: set[str] = set()

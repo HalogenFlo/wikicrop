@@ -281,3 +281,33 @@ def test_v7_loader_skips_main_page_mo_ta_trong_and_writes_coverage_and_unit_flag
     ]
     assert not any(e["d"] == 1 for e in mo_ta_edges)
     assert any(e["s"] == "caytrong:lua" and e["d"] == 62 for e in mo_ta_edges)
+
+
+def test_v712_loader_links_buoccanhtac_trieuchung_concept_keys(tmp_path: Path) -> None:
+    idx, s1 = _make_sample_index(tmp_path)
+    with (idx / "entities.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({
+            "entity_key": "saubenh:nut_trai",
+            "sub_label": "TrieuChung",
+            "label": "TrieuChung",
+            "ten": "nứt trái",
+        }, ensure_ascii=False) + "\n")
+    with (idx / "facts.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({
+            "fact_id": "pg:nut_trai:1",
+            "fact_type": "BuocCanhTac",
+            "page_id": 10,
+            "subject_key": "caytrong:lua",
+            "concept_keys": ["saubenh:nut_trai"],
+            "unit_id": "u:10:0001",
+            "summary": "Bón canxi giảm nứt trái.",
+        }, ensure_ascii=False) + "\n")
+
+    plan = build_neo4j_load_plan_v60(idx, stage1_dir=s1)
+    tc_edges = [
+        row
+        for sig, rows in plan["grouped_edges"].items()
+        if sig[0] == "CO_TRIEU_CHUNG"
+        for row in rows
+    ]
+    assert any(e["s"] == "pg:nut_trai:1" and e["d"] == "saubenh:nut_trai" for e in tc_edges)
