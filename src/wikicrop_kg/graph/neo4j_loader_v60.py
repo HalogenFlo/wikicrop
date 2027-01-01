@@ -470,9 +470,17 @@ def build_neo4j_load_plan_v60(
             _queue_edge("DO_TINH_TRANG", f_spec, fid, key_to_spec[trait_key], trait_key)
 
         if ftype in {"QuanSatTinhTrang", "BuocCanhTac", "HuongDanDacTri"}:
+            stage_keys_all: list[str] = []
             stage_key = str(row.get("stage_key") or "").strip()
-            if stage_key and stage_key in key_to_spec:
-                _queue_edge("O_GIAI_DOAN", f_spec, fid, key_to_spec[stage_key], stage_key)
+            if stage_key:
+                stage_keys_all.append(stage_key)
+            for sk_item in row.get("stage_keys") or []:
+                sks = str(sk_item).strip()
+                if sks and sks not in stage_keys_all:
+                    stage_keys_all.append(sks)
+            for sks in stage_keys_all:
+                if sks in key_to_spec:
+                    _queue_edge("O_GIAI_DOAN", f_spec, fid, key_to_spec[sks], sks)
             part_key = str(row.get("part_key") or "").strip()
             if part_key and part_key in key_to_spec:
                 _queue_edge("TREN_BO_PHAN", f_spec, fid, key_to_spec[part_key], part_key)

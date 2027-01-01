@@ -687,16 +687,28 @@ def delexicalize_query_with_entities(
         return raw, False
 
     candidates.sort(key=lambda item: (-len(item[0]), item[0]))
+    use_folded_delex = _needs_folded_space(canon)
+    canon_folded = _fold_vi_accents(canon) if use_folded_delex else None
     spans: list[tuple[int, int, str]] = []
-    for sn, slot, _is_chem in candidates:
-        for m in re.finditer(rf"(?<!\w){re.escape(sn)}(?!\w)", canon):
+    for sn, slot, is_chem in candidates:
+        match_hay = canon
+        match_needle = sn
+        is_folded_match = False
+        if use_folded_delex and not is_chem and canon_folded is not None:
+            folded_sn = _fold_vi_accents(sn)
+            if len(canon_folded) == len(canon) and folded_sn:
+                match_hay = canon_folded
+                match_needle = folded_sn
+                is_folded_match = True
+        for m in re.finditer(rf"(?<!\w){re.escape(match_needle)}(?!\w)", match_hay):
             st, en = m.start(), m.end()
             # Absorb immediately preceding matching classifier word to avoid "cây cây trồng này"
-            prefix_txt = canon[:st]
+            prefix_txt = match_hay[:st]
             for cl_pref in _CLASSIFIER_PREFIX_FOR_SLOT.get(slot, ()):
-                if prefix_txt.endswith(cl_pref):
-                    cand_st = st - len(cl_pref)
-                    if cand_st == 0 or not canon[cand_st - 1].isalnum():
+                cl_cmp = _fold_vi_accents(cl_pref) if is_folded_match else cl_pref
+                if prefix_txt.endswith(cl_cmp):
+                    cand_st = st - len(cl_cmp)
+                    if cand_st == 0 or not match_hay[cand_st - 1].isalnum():
                         st = cand_st
                         break
             if any(not (en <= a_st or st >= a_en) for a_st, a_en, _ in spans):

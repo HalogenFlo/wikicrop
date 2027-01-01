@@ -46,10 +46,18 @@ _SOIL_MATERIAL_CUES: tuple[str, ...] = (
     "lân",
     "hữu cơ",
     "chuồng",
+    "phân chuồng",
+    "phân xanh",
+    "npk",
     "tro trấu",
     "thạch cao",
     "bón ",
     "rải ",
+)
+
+_TILLAGE_DEPTH_STRIP_RE = re.compile(
+    r"\b(?:cày|đào|xới|lớp\s+đất|tầng\s+canh\s+tác|rễ)\s+sâu\b",
+    re.IGNORECASE,
 )
 
 _PEST_OR_LEGAL_BLOCK_CUES: tuple[str, ...] = (
@@ -149,9 +157,26 @@ _SOIL_AMENDMENT_ROLE_RE = re.compile(
 _CAO_SYMBOL_RE = re.compile(r"(?<![A-Za-z])CaO(?![A-Za-z])")
 
 _FERTILIZER_ROLE_RE = re.compile(
-    r"(?<!\w)(?:phân\s+|npk|urê|ure|đạm|lân|kali|dap|kcl|k2so4|"
-    r"vi\s+lượng|trung\s+vi\s+lượng|supe\s+lân|lân\s+super|lân\s+nung\s+chảy|"
-    r"canxi|magie|ma-giê|kẽm|lưu\s+huỳnh|boron|bo\b|silic)(?!\w)",
+    r"(?<!\w)(?:phân(?=\s+\w)|npk|urê|ure|đạm|lân|kali|dap|kcl|k2so4|kalicorua|kali\s+clorua|"
+    r"ca\s*\(\s*no3\s*\)\s*2|vi\s+lượng|trung\s+(?:vi\s+)?lượng|"
+    r"supe\s+lân|super\s+lân|lân\s+super|lân\s+nung\s+chảy|"
+    r"humic|fulvic|amino|combi|canxi|magie|ma-giê|kẽm|lưu\s+huỳnh|boron|bo\b|silic)(?!\w)",
+    re.IGNORECASE,
+)
+_BIOCONTROL_ROLE_RE = re.compile(
+    r"(?<!\w)(?:chế\s+phẩm\s+sinh\s+học|che_pham_sinh_hoc|trichoderma|streptomyces|pseudomonas|"
+    r"bacillus|bt\b|metarhizium|beauveria|em\b|vi\s+sinh|nấm\s+xanh|nấm\s+đối\s+kháng|"
+    r"vi\s+khuẩn\s+đối\s+kháng|thiên\s+địch|ong\s+ký\s+sinh)(?!\w)",
+    re.IGNORECASE,
+)
+_NON_PESTICIDE_SUPPLY_RE = re.compile(
+    r"(?<!\w)(?:rơm|rạ|xơ\s+dừa|mùn\s+dừa|bùn|trấu|cồn|sơn|túi\s+bao\s+trái|"
+    r"bẫy|lưới|màng\s+phủ|giá\s+thể|bầu\s+ươm|nước|cọc|giàn)(?!\w)",
+    re.IGNORECASE,
+)
+_PESTICIDE_ROLE_RE = re.compile(
+    r"(?:(?<!\w)(?:thuốc|trừ\s+(?:sâu|bệnh|nấm|cỏ|ốc|rầy|nhện|vi\s+khuẩn)|diệt\s+(?:chuột|ốc|cỏ|sâu|côn\s+trùng)|"
+    r"đặc\s+trị|bám\s+dính|dầu\s+khoáng)(?!\w)|\d+(?:[.,]\d+)?\s*(?:EC|WP|WG|SC|SL|SP|GR|EW|FS|OD|WSG|WDG|DD|BTN|ND|BHN|FL|AS|ME|CS|G)\b)",
     re.IGNORECASE,
 )
 
@@ -185,7 +210,8 @@ def has_soil_amendment_intent(query: str) -> bool:
     qn = norm_vi_key(query or "")
     if not qn:
         return False
-    if any(b in qn for b in _PEST_OR_LEGAL_BLOCK_CUES):
+    qn_no_tillage = _TILLAGE_DEPTH_STRIP_RE.sub(" ", qn)
+    if any(b in qn_no_tillage for b in _PEST_OR_LEGAL_BLOCK_CUES):
         return False
     if any(vs in qn for vs in _VARIETY_SELECTION_CUES):
         return False
@@ -235,10 +261,11 @@ def classify_material_role(
     aliases: list[str] | tuple[str, ...] | None = None,
     regulatory_status: str = "",
     existing_vai_tro: str = "",
+    is_pesticide_linked: bool = False,
 ) -> str:
     """Assign a clean structured vai_tro for SanPhamVatTu / HoatChatDuongChat nodes."""
     cur = str(existing_vai_tro or "").strip()
-    if cur:
+    if cur and cur != "thuoc_bvtv":
         return cur
     if str(regulatory_status or "").strip() == "banned_or_withdrawn_vn":
         return "hoat_chat_cam_vn"
@@ -250,11 +277,17 @@ def classify_material_role(
         return "cai_tao_dat"
     if _FERTILIZER_ROLE_RE.search(raw_blob):
         return "phan_bon"
+    if _BIOCONTROL_ROLE_RE.search(raw_blob):
+        return "che_pham_sinh_hoc"
+    if _NON_PESTICIDE_SUPPLY_RE.search(raw_blob) and not _PESTICIDE_ROLE_RE.search(raw_blob):
+        return "vat_tu_nong_nghiep"
     if ek.startswith("sanphamvattu:"):
-        return "thuoc_bvtv"
+        if _PESTICIDE_ROLE_RE.search(raw_blob) or is_pesticide_linked:
+            return "thuoc_bvtv"
+        return "vat_tu_nong_nghiep"
     if ek.startswith("hoatchatduongchat:"):
         return "hoat_chat"
-    return ""
+    return cur
 
 
 def _compile_term_pattern(term: str, *, case_sensitive: bool = False) -> re.Pattern[str]:

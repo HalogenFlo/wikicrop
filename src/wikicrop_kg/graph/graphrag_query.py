@@ -112,15 +112,22 @@ def _is_iupac_chemical_formula(token: str) -> bool:
 
 def _has_unmatched_cultivar_code(query: str, entities: list[dict[str, Any]]) -> bool:
     """Return True if the query names an alphanumeric cultivar code (e.g. KM94, ST99) not matched by any retrieved entity."""
+    from wikicrop_kg.graph.entity_linker_v712 import fold_text
+
     raw_q = str(query or "")
     if not raw_q or not any(ch.isdigit() for ch in raw_q):
         return False
+    # Mask chemical positional-isomer prefixes (e.g. 2,4-D, 2,4,5-T) so "chất 2" in "chất 2,4-D" is never parsed as a cultivar code.
+    raw_q = re.sub(r"\b\d+(?:,\d+)+-[A-Za-z]+\b", " ", raw_q)
+    _noun_space_prefixes = frozenset({
+        "chat", "loai", "giong", "nhom", "muc", "buoc", "lan", "vu", "phan", "so", "cap", "do",
+    })
     cands: list[str] = []
     seen_c: set[str] = set()
     for m in _CULTIVAR_CODE_CAND_RE.finditer(raw_q):
         raw_full = m.group(0)
         prefix_raw, tail_raw = m.group(1), m.group(2)
-        p_fold = prefix_raw.replace("Đ", "D").replace("đ", "d").lower()
+        p_fold = fold_text(prefix_raw)
         t_low = tail_raw.lower()
         if not t_low or not any(ch.isdigit() for ch in t_low):
             continue
@@ -148,7 +155,7 @@ def _has_unmatched_cultivar_code(query: str, entities: list[dict[str, Any]]) -> 
         if any(ch.isspace() for ch in raw_full) and "-" not in raw_full:
             if re.fullmatch(r"\d+(?:g|l|m|h|s)", t_low):
                 continue
-            if not prefix_raw.isupper() and p_fold in _COMMON_VI_SPACE_CODE_WORDS:
+            if not prefix_raw.isupper() and (p_fold in _COMMON_VI_SPACE_CODE_WORDS or p_fold in _noun_space_prefixes):
                 continue
         # Require either >=2 letters + digits (KM94, ST99, ĐT2008, OM5451) or 1 letter + >=2 digits (L14, D10)
         if not (len(p_fold) >= 2 or len(re.findall(r"\d", t_low)) >= 2):
@@ -166,7 +173,7 @@ def _has_unmatched_cultivar_code(query: str, entities: list[dict[str, Any]]) -> 
         for raw_nm in [str(e.get("ten") or e.get("ten_chinh") or ""), *(str(a or "") for a in (e.get("cach_goi") or e.get("aliases") or []))]:
             if not raw_nm:
                 continue
-            folded = fold_code_tokens_d_stroke(norm_vi_key(raw_nm))
+            folded = fold_text(raw_nm)
             matched_blobs.append(folded)
             matched_blobs.append(re.sub(r"[\s\-]+", "", folded))
 
@@ -175,6 +182,12 @@ def _has_unmatched_cultivar_code(query: str, entities: list[dict[str, Any]]) -> 
             re.search(rf"(?<![a-z0-9]){re.escape(code_norm)}(?![a-z0-9])", blob)
             for blob in matched_blobs
         )
+        if not found and any(ch.isalpha() for ch in code_norm) and any(ch.isdigit() for ch in code_norm):
+            # Also match space-separated multi-word cultivar names (e.g. "Dai Thom 8" -> "lua dai thom 8")
+            m_sp = re.fullmatch(r"([a-z]+)(\d+[a-z0-9.-]*)", code_norm)
+            if m_sp:
+                sp_pat = rf"(?<![a-z0-9]){re.escape(m_sp.group(1))}\s+{re.escape(m_sp.group(2))}(?![a-z0-9])"
+                found = any(re.search(sp_pat, blob) for blob in matched_blobs)
         if not found:
             return True
     return False
@@ -231,6 +244,11 @@ _BRIDGE_EXPANDED_REL_TYPES = _BRIDGE_REL_TYPES | frozenset({
     "CUNG_CAP_DUONG_CHAT",
     "CO_GIAI_DOAN",
     "CO_TRIEU_CHUNG",
+    "XEN_CANH_VOI",
+    "LAM_GOC_GHEP_CHO",
+    "HO_TRO_CHAN_GIO",
+    "TRUYEN_BOI",
+    "LAI_TAO_TU",
 })
 _GENERIC_ANCHOR_LABELS = frozenset({
     "TinhTrang",

@@ -4438,8 +4438,8 @@ def test_async_ask_job_progress_skeleton_and_cancel() -> None:
         # Static cache-bust versions updated
         r_idx = client.get("/")
         assert r_idx.status_code == 200
-        assert "/static/styles.css?v=16" in r_idx.text
-        assert "/static/app.js?v=25" in r_idx.text
+        assert "/static/styles.css?v=17" in r_idx.text
+        assert "/static/app.js?v=26" in r_idx.text
 
         # Missing job returns 404
         assert client.get("/api/ask/status/nonexistent").status_code == 404

@@ -267,22 +267,29 @@
     if (/^(?:Lưu ý|\[Cảnh báo pháp lý)/i.test(trimmed)) return safe;
     const { unitToIdx, orderedUids } = buildCitationUnitMap(excerpts, citations);
     const entry = paragraphCitations.find((it) => it && typeof it === "object" && !Array.isArray(it) && it.paragraph_index === idx) ?? paragraphCitations[idx];
-    let uid;
+    let matchedUids = [];
     if (entry && typeof entry === "object" && !Array.isArray(entry)) {
       if (entry.is_safety === true) return safe;
       const explicitUids = Array.isArray(entry.unit_ids) ? entry.unit_ids : [];
       if (explicitUids.length === 0) return safe;
-      uid = explicitUids.find((candidate) => unitToIdx.has(String(candidate)));
+      matchedUids = explicitUids.map((c) => String(c)).filter((u) => unitToIdx.has(u));
     } else if (entry === undefined) {
-      uid = orderedUids[idx];
+      if (orderedUids[idx]) matchedUids = [orderedUids[idx]];
     } else if (Array.isArray(entry)) {
-      uid = entry.find((candidate) => unitToIdx.has(String(candidate)));
+      matchedUids = entry.map((c) => String(c)).filter((u) => unitToIdx.has(u));
     }
-    if (!orderedUids.length || !uid) return safe;
-    const targetExIdx = unitToIdx.get(uid);
-    if (targetExIdx === undefined) return safe;
-    const citeNum = targetExIdx + 1;
-    return `${safe} <button type="button" class="cite-sup" data-cite-idx="${targetExIdx}" data-unit-id="${escapeHtml(uid)}" title="Xem dẫn chứng [${citeNum}] (${escapeHtml(uid)})">[${citeNum}]</button>`;
+    if (!orderedUids.length || !matchedUids.length) return safe;
+    const seenIdxs = new Set();
+    const badges = [];
+    for (const u of matchedUids) {
+      const targetExIdx = unitToIdx.get(u);
+      if (targetExIdx === undefined || seenIdxs.has(targetExIdx)) continue;
+      seenIdxs.add(targetExIdx);
+      const citeNum = targetExIdx + 1;
+      badges.push(`<button type="button" class="cite-sup" data-cite-idx="${targetExIdx}" data-unit-id="${escapeHtml(u)}" title="Xem dẫn chứng [${citeNum}] (${escapeHtml(u)})">[${citeNum}]</button>`);
+      if (badges.length >= 3) break;
+    }
+    return badges.length ? `${safe} ${badges.join(" ")}` : safe;
   }
 
   // Per-container interactive pan, zoom, node-drag, and selection state for SVG graphs
@@ -1194,6 +1201,7 @@
     if (graphMode === "analytical_ranking" || graphMode === "comparison") {
       const edges = relationships.filter((r) => r.src_key && r.dst_key && r.src_key !== r.dst_key);
       if (!edges.length) {
+        stopGraphPhysics(container);
         container.innerHTML = '<p class="panel-hint" style="padding:20px;text-align:center">Chưa có cạnh quan hệ đồ thị trực tiếp.</p>';
         if (legendEl) legendEl.innerHTML = "";
         return { renderedNodes: 0, renderedEdges: 0 };
@@ -1352,6 +1360,7 @@
       }
     }
     if (!centerKey) {
+      stopGraphPhysics(container);
       container.innerHTML = '<p class="panel-hint" style="padding:20px;text-align:center">Thực thể này chưa có cạnh quan hệ trực tiếp (xem tab Dữ liệu trích xuất).</p>';
       if (legendEl) legendEl.innerHTML = "";
       return { renderedNodes: 0, renderedEdges: 0 };
@@ -1359,6 +1368,7 @@
 
     const allEdges = relationships.filter((r) => r.src_key && r.dst_key && r.src_key !== r.dst_key);
     if (!allEdges.length) {
+      stopGraphPhysics(container);
       container.innerHTML = '<p class="panel-hint" style="padding:20px;text-align:center">Thực thể này chưa có cạnh quan hệ trực tiếp (xem tab Dữ liệu trích xuất).</p>';
       if (legendEl) legendEl.innerHTML = "";
       return { renderedNodes: 0, renderedEdges: 0 };
@@ -1871,6 +1881,7 @@
     const needShared =
       !alreadyRenderedPanels ||
       Boolean(data.refused) ||
+      data.status === "mention_only" ||
       (data.entities || []).length !== lastRenderedEntityCount;
     if (needShared) {
       renderSharedPanels(data);
@@ -2007,10 +2018,13 @@
     });
   });
 
+  let healthReqSeq = 0;
   async function loadHealth() {
+    const seq = (healthReqSeq += 1);
     try {
       const res = await fetch("/api/health");
       const data = await safeJson(res);
+      if (seq !== healthReqSeq) return;
       healthPill.classList.remove("is-loading", "is-ok", "is-degraded");
       if (data.neo4j_connected) {
         healthPill.classList.add("is-ok");
@@ -2163,6 +2177,13 @@
 
   modalClose.addEventListener("click", closeModal);
   modalBackdrop.addEventListener("click", closeModal);
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && !passageModal.classList.contains("hidden")) {
+        closeModal();
+      }
+    });
+  }
 
   document.body.addEventListener("click", (ev) => {
     const citeBtn = ev.target.closest(".cite-sup");
@@ -2216,6 +2237,10 @@
     const query = queryInput.value.trim();
     if (!query) return;
 
+    if (activeTickTimer) {
+      window.clearInterval(activeTickTimer);
+      activeTickTimer = null;
+    }
     if (activeJobId) {
       cancelActiveJob({ silent: true });
     }
@@ -2259,7 +2284,12 @@
       });
       const startSnap = await safeJson(startRes);
       if (!startRes.ok) throw new Error(startSnap.detail || `HTTP ${startRes.status}`);
-      if (runToken !== activeRunToken) return;
+      if (runToken !== activeRunToken) {
+        if (startSnap && startSnap.job_id) {
+          fetch(`/api/ask/cancel/${encodeURIComponent(startSnap.job_id)}`, { method: "POST" }).catch(() => {});
+        }
+        return;
+      }
 
       activeJobId = startSnap.job_id;
       let phase1Rendered = false;
@@ -2341,14 +2371,18 @@
     }
   });
 
+  let exploreSearchSeq = 0;
+  let exploreDetailSeq = 0;
   exploreForm.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const q = exploreInput.value.trim();
     if (!q) return;
+    const seq = (exploreSearchSeq += 1);
     exploreResults.innerHTML = '<p class="panel-hint">Đang tìm trong đồ thị tri thức...</p>';
     try {
       const res = await fetch(`/api/explore/search?q=${encodeURIComponent(q)}&limit=12`);
       const data = await safeJson(res);
+      if (seq !== exploreSearchSeq) return;
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
       const items = data.items || [];
       if (!items.length) {
@@ -2371,11 +2405,13 @@
   });
 
   async function loadEntityDetail(entityKey) {
+    const seq = (exploreDetailSeq += 1);
     exploreDetail.classList.remove("hidden");
     exploreDetail.innerHTML = '<p class="panel-hint">Đang tải hồ sơ thực thể...</p>';
     try {
       const res = await fetch(`/api/explore/entity/${encodeURIComponent(entityKey)}`);
       const data = await safeJson(res);
+      if (seq !== exploreDetailSeq) return;
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
       const ent = data.entity || {};
       const taxHtml = (data.taxonomy || [])
@@ -2428,6 +2464,23 @@
         ent.entity_key || entityKey,
         { legendEl: document.getElementById("explore-graph-legend"), viewId: "explore" }
       );
+      exploreDetail.querySelectorAll(".explore-graph-ctrl").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const action = btn.dataset.zoom;
+          const st = getGraphView(exploreCanvas);
+          if (action === "in") {
+            st.scale = Math.min(8.0, st.scale * 1.25);
+            applyGraphTransform(exploreCanvas);
+          } else if (action === "out") {
+            st.scale = Math.max(0.35, st.scale / 1.25);
+            applyGraphTransform(exploreCanvas);
+          } else if (action === "labels") {
+            toggleGraphLabels(exploreCanvas, btn);
+          } else {
+            resetGraphPositionsAndView(exploreCanvas);
+          }
+        });
+      });
       exploreDetail.querySelectorAll(".explore-graph-ctrl").forEach((btn) => {
         btn.addEventListener("click", () => {
           const action = btn.dataset.zoom;

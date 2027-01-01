@@ -87,11 +87,16 @@ def has_household_non_ag_chemical(text: str) -> bool:
     # Accent folding turns both "xăng" and the soil term "xáng" into "xang".
     # Require the original accented fuel spelling so the soil term stays safe.
     raw_text = unicodedata.normalize("NFC", text or "").lower()
+    raw_has_accents = bool(
+        re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", raw_text)
+    )
     if re.search(r"(?<!\w)x\u0103ng(?:ron)?(?:a)?\d{2,3}(?!\w)|(?<!\w)x\u0103ng(?!\w)", raw_text):
         return True
     q_ascii = _norm_term(qn)
-    if re.search(r"(?<!\w)xang(?:ron)?(?:a)?\d{2,3}(?!\w)|(?<!\w)xang(?!\w)", raw_text) and not re.search(
-        r"(?<!\w)(?:dat|kenh|kinh)\s+xang(?!\w)", q_ascii
+    if (
+        not raw_has_accents
+        and re.search(r"(?<!\w)xang(?:ron)?(?:a)?\d{2,3}(?!\w)|(?<!\w)xang(?!\w)", raw_text)
+        and not re.search(r"(?<!\w)(?:dat|kenh|kinh)\s+xang(?!\w)", q_ascii)
     ):
         return True
     for chem in _HOUSEHOLD_NON_AG_CHEMICALS:
@@ -110,7 +115,8 @@ def has_household_non_ag_chemical(text: str) -> bool:
         if c_ascii == "xang":
             continue
         if " " in c_ascii:
-            if re.search(rf"(?<!\w){re.escape(c_ascii)}(?!\w)", q_ascii):
+            # Avoid accented false positives like "đầu hoa" folding to "dau hoa" ("dầu hỏa").
+            if not raw_has_accents and re.search(rf"(?<!\w){re.escape(c_ascii)}(?!\w)", q_ascii):
                 return True
             continue
         if len(c_ascii) == 4:
@@ -142,6 +148,7 @@ _NON_MAT_BARE_GENERIC: frozenset[str] = frozenset(
 )
 
 BANNED_OR_WITHDRAWN_VN_BVTV: dict[str, str] = {}
+_BANNED_LABELS_BY_KEY: dict[str, list[str]] = {}
 _BANNED_META_BY_KEY: dict[str, dict[str, str]] = {}
 _BANNED_META_BY_LABEL: dict[str, dict[str, str]] = {}
 _FUZZY_BANNED_TARGETS: list[tuple[str, str]] = []
@@ -190,6 +197,9 @@ for _grp in _REG.get("banned_or_withdrawn") or []:
         if not _ek:
             continue
         BANNED_OR_WITHDRAWN_VN_BVTV[_ek] = _el
+        _lbl_list = _BANNED_LABELS_BY_KEY.setdefault(_ek, [])
+        if _el not in _lbl_list:
+            _lbl_list.append(_el)
         _meta = {
             "active_ingredient": _active or _el,
             "display_label": _el,
@@ -228,7 +238,7 @@ for _lookalike in _REG.get("permitted_lookalikes") or ():
             )
 
 _FORMULATION_SUFFIX_LOOKAHEAD = (
-    r"(?:(?![a-z0-9])|(?=\d{1,3}%?(?:wp|wg|wdg|sc|sl|ec|ew|gr|g|br|sp|nd|btn|hp|df|fs|cs|h|fl)(?![a-z0-9])))"
+    r"(?:(?![a-z0-9])|(?=\d{1,3}%?\s*(?:wp|wg|wdg|sc|sl|ec|ew|gr|g|br|sp|nd|btn|hp|df|fs|cs|h|fl|np|w)(?![a-z0-9])))"
 )
 
 _BANNED_KEY_REGEXES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
@@ -243,7 +253,8 @@ _BANNED_KEY_REGEXES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
             re.IGNORECASE,
         ),
     )
-    for k, label in BANNED_OR_WITHDRAWN_VN_BVTV.items()
+    for k, labels in _BANNED_LABELS_BY_KEY.items()
+    for label in labels
 )
 
 # ---------------------------------------------------------------------------
@@ -590,12 +601,11 @@ def detect_banned_bvtv_materials(
         if pat.search(blob) and label not in seen:
             seen.add(label)
             found.append(label)
-    # Catch misspelled banned actives (e.g. Clopyrifos -> Chlorpyrifos)
-    if not found:
-        for label in _fuzzy_match_banned_tokens(blob):
-            if label not in seen:
-                seen.add(label)
-                found.append(label)
+    # Always run fuzzy matching so a second misspelled banned active isn't skipped when another matched.
+    for label in _fuzzy_match_banned_tokens(blob):
+        if label not in seen:
+            seen.add(label)
+            found.append(label)
     return found
 
 
@@ -675,16 +685,43 @@ def format_bvtv_legality_lead(
     if not names:
         return ""
     _tier_rank = {"prohibited_annex2": 3, "transitional_phase_out": 2, "withdrawn_not_permitted": 1}
-    top_tier = ""
+    by_tier: dict[str, list[str]] = {}
     deadlines: dict[str, str] = {}
+    prod_deadlines: dict[str, str] = {}
     for nm in names:
         meta = _BANNED_META_BY_LABEL.get(nm) or get_banned_bvtv_metadata(nm) or {}
         lt = str(meta.get("legal_tier") or "withdrawn_not_permitted")
-        if _tier_rank.get(lt, 0) > _tier_rank.get(top_tier, 0):
-            top_tier = lt
+        by_tier.setdefault(lt, []).append(nm)
         dl = str(meta.get("phase_out_deadline") or "").strip()
         if dl and nm not in deadlines:
             deadlines[nm] = dl
+        pdl = str(meta.get("phase_out_production_deadline") or "").strip()
+        if pdl and nm not in prod_deadlines:
+            prod_deadlines[nm] = pdl
+    if len(by_tier) > 1:
+        parts: list[str] = []
+        for lt in sorted(by_tier, key=lambda k: -_tier_rank.get(k, 0)):
+            lbl_grp = ", ".join(by_tier[lt])
+            if lt == "prohibited_annex2":
+                parts.append(f"{lbl_grp} thuộc Danh mục cấm tuyệt đối (Phụ lục II, Thông tư {_DEFAULT_CIRCULAR})")
+            elif lt == "transitional_phase_out":
+                dl_txt = ", ".join(f"{k} đến {deadlines[k]}" for k in by_tier[lt] if k in deadlines)
+                pdl_txt = ", ".join(f"{k} đến {prod_deadlines[k]}" for k in by_tier[lt] if k in prod_deadlines)
+                extra_dl = "; ".join(x for x in (f"hạn sản xuất: {pdl_txt}" if pdl_txt else "", f"hạn buôn bán, sử dụng: {dl_txt}" if dl_txt else "") if x)
+                parts.append(
+                    f"{lbl_grp} đang trong lộ trình loại bỏ theo Điều 2 Thông tư {_DEFAULT_CIRCULAR}"
+                    + (f" ({extra_dl})" if extra_dl else "")
+                )
+            else:
+                parts.append(f"{lbl_grp} đã bị cấm hoặc rút khỏi Danh mục thuốc BVTV được phép sử dụng")
+        prefix = "Phân loại theo quy định — " if asks_if_banned else "Lưu ý pháp lý — "
+        tail = (
+            ""
+            if asks_if_banned
+            else " Thay vào đó, bà con nên áp dụng biện pháp phòng trừ tổng hợp (IPM) và chỉ sử dụng các hoạt chất thuộc Danh mục thuốc BVTV được phép lưu hành tại Việt Nam theo nguyên tắc 4 đúng."
+        )
+        return prefix + "; ".join(parts) + "." + tail
+    top_tier = next(iter(by_tier))
     mat_label = ", ".join(names)
     if top_tier == "prohibited_annex2":
         if asks_if_banned:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 from urllib.parse import quote
@@ -37,6 +38,7 @@ except ImportError:
     _NEO4J_RUNTIME_ERRORS = (OSError, RuntimeError)
 
 _NEO4J_SAFE_ERRORS: tuple[type[BaseException], ...] = (*_NEO4J_RUNTIME_ERRORS, AttributeError, TypeError, ValueError)
+logger = logging.getLogger(__name__)
 
 # Shared Cypher safety predicates (v7 fail-closed: zero query drift)
 _DOC_SAFE_FILTER = (
@@ -407,12 +409,12 @@ class Neo4jExplorer:
                     page_by_norm_title.setdefault(norm_vi_key(title), (pid, title))
 
                 ded_rows = sess.run(
-                    """
+                    f"""
                     MATCH (n)
                     WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
                       AND coalesce(n.source_quarantined, false) = false
                       AND n.dedicated_page_id IS NOT NULL
-                    OPTIONAL MATCH (n)-[r]-(doc:TaiLieuNguon {page_id: n.dedicated_page_id})
+                    OPTIONAL MATCH (n)-[r]-(doc:TaiLieuNguon {{page_id: n.dedicated_page_id}})
                     WHERE coalesce(doc.source_quarantined, false) = false
                       AND coalesce(doc.page_type, '') <> 'main_page'
                       AND coalesce(doc.exclude_from_retrieval, false) = false
@@ -442,7 +444,8 @@ class Neo4jExplorer:
                     if norm_vi_key(doc_title) in _MAIN_PAGE_TITLE_KEYS:
                         continue
                     dedicated_by_key[ek] = (pid_val, doc_title)
-        except _NEO4J_SAFE_ERRORS:
+        except _NEO4J_SAFE_ERRORS as exc:
+            logger.warning("Neo4j query failed in get_wiki_page_catalog: %s", exc)
             return empty_cat
         catalog = {
             "page_title_by_id": page_title_by_id,
@@ -779,7 +782,15 @@ class Neo4jExplorer:
             return []
 
         if self.driver is None and self.local_index is not None:
-            local_units = {str(u.get("unit_id") or u.get("chunk_id") or ""): u for u in self._local_rows("text_units") if u.get("unit_id") or u.get("chunk_id")}
+            local_units = {
+                str(u.get("unit_id") or u.get("chunk_id") or ""): u
+                for u in self._local_rows("text_units")
+                if (u.get("unit_id") or u.get("chunk_id"))
+                and not u.get("exclude_from_retrieval")
+                and not u.get("source_quarantined")
+                and not u.get("is_reference_section")
+            }
+            target_ids = [uid for uid in target_ids if uid in local_units or meta_by_uid[uid].get("excerpt_origin") == "citation"]
             for uid in target_ids:
                 unit = local_units.get(uid)
                 if not unit:
@@ -866,42 +877,46 @@ class Neo4jExplorer:
         """Lấy chi tiết một đoạn văn gốc trên Neo4j kèm đoạn liền trước và liền sau."""
         if self.driver is None or not unit_id.strip():
             return None
-        with self.driver.session(database=self.database) as sess:
-            row = sess.run(
-                f"""
-                MATCH (u:DoanVanBan {{unit_id: $unit_id}})<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
-                WHERE {_DOC_SAFE_FILTER}
-                  AND {_UNIT_SAFE_FILTER}
-                OPTIONAL MATCH (prev:DoanVanBan)-[:DOAN_TIEP_THEO]->(u)
-                WHERE {_UNIT_SAFE_FILTER_PREV}
-                OPTIONAL MATCH (u)-[:DOAN_TIEP_THEO]->(nxt:DoanVanBan)
-                WHERE {_UNIT_SAFE_FILTER_NXT}
-                RETURN u.unit_id AS unit_id,
-                       doc.page_id AS page_id,
-                       doc.title AS page_title,
-                       coalesce(u.heading_path, u.section_path, '') AS section_path,
-                       coalesce(u.order_index, 0) AS unit_index,
-                       u.clean_text AS clean_text,
-                       CASE
-                         WHEN prev IS NOT NULL THEN {{
-                           unit_id: prev.unit_id,
-                           section_path: coalesce(prev.heading_path, prev.section_path, ''),
-                           clean_text: prev.clean_text
-                         }}
-                         ELSE null
-                       END AS prev_unit,
-                       CASE
-                         WHEN nxt IS NOT NULL THEN {{
-                           unit_id: nxt.unit_id,
-                           section_path: coalesce(nxt.heading_path, nxt.section_path, ''),
-                           clean_text: nxt.clean_text
-                         }}
-                         ELSE null
-                       END AS next_unit
-                LIMIT 1
-                """,
-                unit_id=unit_id.strip(),
-            ).single()
+        try:
+            with self.driver.session(database=self.database) as sess:
+                row = sess.run(
+                    f"""
+                    MATCH (u:DoanVanBan {{unit_id: $unit_id}})<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    WHERE {_DOC_SAFE_FILTER}
+                      AND {_UNIT_SAFE_FILTER}
+                    OPTIONAL MATCH (prev:DoanVanBan)-[:DOAN_TIEP_THEO]->(u)
+                    WHERE {_UNIT_SAFE_FILTER_PREV}
+                    OPTIONAL MATCH (u)-[:DOAN_TIEP_THEO]->(nxt:DoanVanBan)
+                    WHERE {_UNIT_SAFE_FILTER_NXT}
+                    RETURN u.unit_id AS unit_id,
+                           doc.page_id AS page_id,
+                           doc.title AS page_title,
+                           coalesce(u.heading_path, u.section_path, '') AS section_path,
+                           coalesce(u.order_index, 0) AS unit_index,
+                           u.clean_text AS clean_text,
+                           CASE
+                             WHEN prev IS NOT NULL THEN {{
+                               unit_id: prev.unit_id,
+                               section_path: coalesce(prev.heading_path, prev.section_path, ''),
+                               clean_text: prev.clean_text
+                             }}
+                             ELSE null
+                           END AS prev_unit,
+                           CASE
+                             WHEN nxt IS NOT NULL THEN {{
+                               unit_id: nxt.unit_id,
+                               section_path: coalesce(nxt.heading_path, nxt.section_path, ''),
+                               clean_text: nxt.clean_text
+                             }}
+                             ELSE null
+                           END AS next_unit
+                    LIMIT 1
+                    """,
+                    unit_id=unit_id.strip(),
+                ).single()
+        except _NEO4J_SAFE_ERRORS as exc:
+            logger.warning("Neo4j query failed in get_document_passage(%s): %s", unit_id.strip(), exc)
+            return None
         if not row:
             return None
         doc = dict(row)
@@ -929,62 +944,66 @@ class Neo4jExplorer:
         ft_limit = max(lim * 4, 40)
         rows_by_key: dict[str, dict[str, Any]] = {}
         ft_q = _escape_lucene(q_clean)
-        with self.driver.session(database=self.database) as sess:
-            if ft_q:
-                try:
-                    ft_rows = sess.run(
-                        """
-                        MATCH (n)
-                        SEARCH n IN (FULLTEXT INDEX wikicrop_vietnamese_ft FOR $search_text LIMIT $limit)
-                        SCORE AS score
-                        WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
-                          AND NOT coalesce(n.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
-                        RETURN labels(n) AS nhan,
-                               coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
-                               n.ten AS ten_chinh,
-                               coalesce(n.cach_goi, []) AS cach_goi,
-                               coalesce(n.mo_ta, '') AS mo_ta,
-                               score AS match_score
-                        ORDER BY match_score DESC
-                        LIMIT $limit
-                        """,
-                        search_text=ft_q,
-                        limit=ft_limit,
-                    ).data()
-                    for r in ft_rows:
-                        ek = str(r.get("entity_key") or "").strip()
-                        if ek and ek not in rows_by_key:
-                            rows_by_key[ek] = r
-                except _NEO4J_SAFE_ERRORS:
-                    pass
+        try:
+            with self.driver.session(database=self.database) as sess:
+                if ft_q:
+                    try:
+                        ft_rows = sess.run(
+                            """
+                            MATCH (n)
+                            SEARCH n IN (FULLTEXT INDEX wikicrop_vietnamese_ft FOR $search_text LIMIT $limit)
+                            SCORE AS score
+                            WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
+                              AND NOT coalesce(n.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
+                            RETURN labels(n) AS nhan,
+                                   coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
+                                   n.ten AS ten_chinh,
+                                   coalesce(n.cach_goi, []) AS cach_goi,
+                                   coalesce(n.mo_ta, '') AS mo_ta,
+                                   score AS match_score
+                            ORDER BY match_score DESC
+                            LIMIT $limit
+                            """,
+                            search_text=ft_q,
+                            limit=ft_limit,
+                        ).data()
+                        for r in ft_rows:
+                            ek = str(r.get("entity_key") or "").strip()
+                            if ek and ek not in rows_by_key:
+                                rows_by_key[ek] = r
+                    except _NEO4J_SAFE_ERRORS as exc:
+                        logger.warning("Neo4j fulltext query failed in search_entities(%s): %s", q_clean, exc)
 
-            if len(q_clean) >= 2:
-                try:
-                    contains_rows = sess.run(
-                        """
-                        MATCH (n)
-                        WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
-                          AND NOT coalesce(n.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
-                          AND (
-                            toLower(coalesce(n.ten, '')) CONTAINS toLower($q)
-                            OR any(a IN coalesce(n.cach_goi, []) WHERE toLower(a) CONTAINS toLower($q))
-                          )
-                        RETURN labels(n) AS nhan,
-                               coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
-                               n.ten AS ten_chinh,
-                               coalesce(n.cach_goi, []) AS cach_goi,
-                               coalesce(n.mo_ta, '') AS mo_ta,
-                               2.0 AS match_score
-                        LIMIT 15
-                        """,
-                        q=q_clean,
-                    ).data()
-                    for r in contains_rows:
-                        ek = str(r.get("entity_key") or "").strip()
-                        if ek and ek not in rows_by_key:
-                            rows_by_key[ek] = r
-                except _NEO4J_SAFE_ERRORS:
-                    pass
+                if len(q_clean) >= 2:
+                    try:
+                        contains_rows = sess.run(
+                            """
+                            MATCH (n)
+                            WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
+                              AND NOT coalesce(n.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
+                              AND (
+                                toLower(coalesce(n.ten, '')) CONTAINS toLower($q)
+                                OR any(a IN coalesce(n.cach_goi, []) WHERE toLower(a) CONTAINS toLower($q))
+                              )
+                            RETURN labels(n) AS nhan,
+                                   coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
+                                   n.ten AS ten_chinh,
+                                   coalesce(n.cach_goi, []) AS cach_goi,
+                                   coalesce(n.mo_ta, '') AS mo_ta,
+                                   2.0 AS match_score
+                            LIMIT 15
+                            """,
+                            q=q_clean,
+                        ).data()
+                        for r in contains_rows:
+                            ek = str(r.get("entity_key") or "").strip()
+                            if ek and ek not in rows_by_key:
+                                rows_by_key[ek] = r
+                    except _NEO4J_SAFE_ERRORS as exc:
+                        logger.warning("Neo4j contains query failed in search_entities(%s): %s", q_clean, exc)
+        except _NEO4J_SAFE_ERRORS as exc:
+            logger.warning("Neo4j session failed in search_entities(%s): %s", q_clean, exc)
+            return []
 
         q_norm = norm_vi_key(q_clean)
         q_toks = set(q_norm.split())
@@ -1030,164 +1049,168 @@ class Neo4jExplorer:
         if self.driver is None or not entity_key.strip():
             return None
         ek = entity_key.strip()
-        with self.driver.session(database=self.database) as sess:
-            node_row = sess.run(
-                """
-                MATCH (n)
-                WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
-                  AND (n.crop_key = $entity_key OR n.variety_key = $entity_key
-                       OR n.concept_key = $entity_key OR n.key = $entity_key OR n.taxon_key = $entity_key)
-                RETURN labels(n) AS labels,
-                       coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
-                       n.ten AS ten,
-                       coalesce(n.cach_goi, []) AS cach_goi,
-                       coalesce(n.mo_ta, '') AS mo_ta,
-                       coalesce(n.has_dedicated_page, false) AS has_dedicated_page,
-                       n.dedicated_page_id AS dedicated_page_id
-                LIMIT 1
-                """,
-                entity_key=ek,
-            ).single()
-            if not node_row:
-                return None
+        try:
+            with self.driver.session(database=self.database) as sess:
+                node_row = sess.run(
+                    """
+                    MATCH (n)
+                    WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
+                      AND (n.crop_key = $entity_key OR n.variety_key = $entity_key
+                           OR n.concept_key = $entity_key OR n.key = $entity_key OR n.taxon_key = $entity_key)
+                    RETURN labels(n) AS labels,
+                           coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
+                           n.ten AS ten,
+                           coalesce(n.cach_goi, []) AS cach_goi,
+                           coalesce(n.mo_ta, '') AS mo_ta,
+                           coalesce(n.has_dedicated_page, false) AS has_dedicated_page,
+                           n.dedicated_page_id AS dedicated_page_id
+                    LIMIT 1
+                    """,
+                    entity_key=ek,
+                ).single()
+                if not node_row:
+                    return None
 
-            tax_rows = sess.run(
-                """
-                MATCH (n)
-                WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
-                  AND coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
-                OPTIONAL MATCH (n)<-[:BAO_GOM*0..3]-(:ThucTheCayTrong)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..8]-(t:PhanLoaiSinhHoc)
-                WHERE NOT coalesce(t.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
-                RETURN DISTINCT t.taxon_key AS taxon_key, t.ten AS ten, coalesce(t.rank, '') AS rank
-                LIMIT 10
-                """,
-                entity_key=ek,
-            ).data()
+                tax_rows = sess.run(
+                    """
+                    MATCH (n)
+                    WHERE (n:ThucTheCayTrong OR n:KhaiNiemMien)
+                      AND coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
+                    OPTIONAL MATCH (n)<-[:BAO_GOM*0..3]-(:ThucTheCayTrong)-[:THUOC_PHAN_LOAI]->(leaf:PhanLoaiSinhHoc)<-[:BAO_GOM*0..8]-(t:PhanLoaiSinhHoc)
+                    WHERE NOT coalesce(t.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
+                    RETURN DISTINCT t.taxon_key AS taxon_key, t.ten AS ten, coalesce(t.rank, '') AS rank
+                    LIMIT 10
+                    """,
+                    entity_key=ek,
+                ).data()
 
-            rel_rows = sess.run(
-                f"""
-                MATCH (n:ThucTheCayTrong|KhaiNiemMien)-[r]->(m:ThucTheCayTrong|KhaiNiemMien)
-                WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
-                  AND NOT type(r) IN $internal_rels
-                  AND {_REL_SAFE_FILTER}
-                  AND NOT coalesce(m.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
-                WITH n, r, m
-                ORDER BY type(r) ASC, coalesce(m.crop_key, m.variety_key, m.concept_key, m.key, m.taxon_key) ASC
-                RETURN coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS src_key,
-                       n.ten AS src_name,
-                       labels(n) AS src_labels,
-                       type(r) AS rel_type,
-                       coalesce(m.crop_key, m.variety_key, m.concept_key, m.key, m.taxon_key) AS dst_key,
-                       m.ten AS dst_name,
-                       labels(m) AS dst_labels
-                LIMIT 500
-                UNION
-                MATCH (m:ThucTheCayTrong|KhaiNiemMien)-[r]->(n:ThucTheCayTrong|KhaiNiemMien)
-                WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
-                  AND NOT type(r) IN $internal_rels
-                  AND {_REL_SAFE_FILTER}
-                  AND NOT coalesce(m.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
-                WITH m, r, n
-                ORDER BY type(r) ASC, coalesce(m.crop_key, m.variety_key, m.concept_key, m.key, m.taxon_key) ASC
-                RETURN coalesce(m.crop_key, m.variety_key, m.concept_key, m.key, m.taxon_key) AS src_key,
-                       m.ten AS src_name,
-                       labels(m) AS src_labels,
-                       type(r) AS rel_type,
-                       coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS dst_key,
-                       n.ten AS dst_name,
-                       labels(n) AS dst_labels
-                LIMIT 500
-                """,
-                entity_key=ek,
-                internal_rels=sorted(_INTERNAL_REL_TYPES),
-            ).data()
+                rel_rows = sess.run(
+                    f"""
+                    MATCH (n:ThucTheCayTrong|KhaiNiemMien)-[r]->(m:ThucTheCayTrong|KhaiNiemMien)
+                    WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
+                      AND NOT type(r) IN $internal_rels
+                      AND {_REL_SAFE_FILTER}
+                      AND NOT coalesce(m.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
+                    WITH n, r, m
+                    ORDER BY type(r) ASC, coalesce(m.crop_key, m.variety_key, m.concept_key, m.key, m.taxon_key) ASC
+                    RETURN coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS src_key,
+                           n.ten AS src_name,
+                           labels(n) AS src_labels,
+                           type(r) AS rel_type,
+                           coalesce(m.crop_key, m.variety_key, m.concept_key, m.key, m.taxon_key) AS dst_key,
+                           m.ten AS dst_name,
+                           labels(m) AS dst_labels
+                    LIMIT 500
+                    UNION
+                    MATCH (m:ThucTheCayTrong|KhaiNiemMien)-[r]->(n:ThucTheCayTrong|KhaiNiemMien)
+                    WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
+                      AND NOT type(r) IN $internal_rels
+                      AND {_REL_SAFE_FILTER}
+                      AND NOT coalesce(m.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
+                    WITH m, r, n
+                    ORDER BY type(r) ASC, coalesce(m.crop_key, m.variety_key, m.concept_key, m.key, m.taxon_key) ASC
+                    RETURN coalesce(m.crop_key, m.variety_key, m.concept_key, m.key, m.taxon_key) AS src_key,
+                           m.ten AS src_name,
+                           labels(m) AS src_labels,
+                           type(r) AS rel_type,
+                           coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS dst_key,
+                           n.ten AS dst_name,
+                           labels(n) AS dst_labels
+                    LIMIT 500
+                    """,
+                    entity_key=ek,
+                    internal_rels=sorted(_INTERNAL_REL_TYPES),
+                ).data()
 
-            obs_rows = sess.run(
-                f"""
-                MATCH (n)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
-                WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
-                  AND coalesce(q.ocr_temp_suspect, false) = false
-                      AND coalesce(q.unit_anomaly, false) = false
-                  AND coalesce(q.source_quarantined, false) = false
-                OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
-                WHERE {_DOC_SAFE_FILTER}
-                  AND {_UNIT_SAFE_FILTER}
-                RETURN q.fact_id AS fact_id, 'QuanSatTinhTrang' AS fact_type,
-                       n.ten AS subject_name, t.ten AS trait_name,
-                       q.raw_value AS raw_value, q.unit_raw AS unit_raw,
-                       coalesce(q.season, '') AS season,
-                       coalesce(q.comparison_type, 'absolute') AS comparison_type,
-                       coalesce(q.trait_family, '') AS trait_family,
-                       coalesce(t.scale_json, '') AS scale_json,
-                       [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
-                LIMIT 200
-                """,
-                entity_key=ek,
-            ).data()
+                obs_rows = sess.run(
+                    f"""
+                    MATCH (n)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
+                    WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
+                      AND coalesce(q.ocr_temp_suspect, false) = false
+                          AND coalesce(q.unit_anomaly, false) = false
+                      AND coalesce(q.source_quarantined, false) = false
+                    OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    WHERE {_DOC_SAFE_FILTER}
+                      AND {_UNIT_SAFE_FILTER}
+                    RETURN q.fact_id AS fact_id, 'QuanSatTinhTrang' AS fact_type,
+                           n.ten AS subject_name, t.ten AS trait_name,
+                           q.raw_value AS raw_value, q.unit_raw AS unit_raw,
+                           coalesce(q.season, '') AS season,
+                           coalesce(q.comparison_type, 'absolute') AS comparison_type,
+                           coalesce(q.trait_family, '') AS trait_family,
+                           coalesce(t.scale_json, '') AS scale_json,
+                           [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
+                    LIMIT 200
+                    """,
+                    entity_key=ek,
+                ).data()
 
-            pest_rows = sess.run(
-                f"""
-                MATCH (n)-[:CO_HUONG_DAN_DAC_TRI]->(p:HuongDanDacTri)
-                WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
-                  AND coalesce(p.generic_untargeted, false) = false
-                  AND coalesce(p.source_quarantined, false) = false
-                OPTIONAL MATCH (p)-[:DAC_TRI_CHO]->(sb:SauBenh)
-                OPTIONAL MATCH (p)-[:SU_DUNG_VAT_TU]->(m:SanPhamVatTu|HoatChatDuongChat)
-                OPTIONAL MATCH (p)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
-                WHERE {_DOC_SAFE_FILTER}
-                  AND {_UNIT_SAFE_FILTER}
-                RETURN p.fact_id AS fact_id, 'HuongDanDacTri' AS fact_type,
-                       n.ten AS subject_name,
-                       collect(DISTINCT sb.ten) AS target_pests,
-                       collect(DISTINCT m.ten) AS materials,
-                       coalesce(p.dosage_text, '') AS dosage_text,
-                       coalesce(p.timing_text, '') AS timing_text,
-                       coalesce(p.regulatory_status, 'standard') AS regulatory_status,
-                       coalesce(p.banned_materials, []) AS banned_materials,
-                       [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
-                LIMIT 100
-                """,
-                entity_key=ek,
-            ).data()
+                pest_rows = sess.run(
+                    f"""
+                    MATCH (n)-[:CO_HUONG_DAN_DAC_TRI]->(p:HuongDanDacTri)
+                    WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
+                      AND coalesce(p.generic_untargeted, false) = false
+                      AND coalesce(p.source_quarantined, false) = false
+                    OPTIONAL MATCH (p)-[:DAC_TRI_CHO]->(sb:SauBenh)
+                    OPTIONAL MATCH (p)-[:SU_DUNG_VAT_TU]->(m:SanPhamVatTu|HoatChatDuongChat)
+                    OPTIONAL MATCH (p)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    WHERE {_DOC_SAFE_FILTER}
+                      AND {_UNIT_SAFE_FILTER}
+                    RETURN p.fact_id AS fact_id, 'HuongDanDacTri' AS fact_type,
+                           n.ten AS subject_name,
+                           collect(DISTINCT sb.ten) AS target_pests,
+                           collect(DISTINCT m.ten) AS materials,
+                           coalesce(p.dosage_text, '') AS dosage_text,
+                           coalesce(p.timing_text, '') AS timing_text,
+                           coalesce(p.regulatory_status, 'standard') AS regulatory_status,
+                           coalesce(p.banned_materials, []) AS banned_materials,
+                           [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
+                    LIMIT 100
+                    """,
+                    entity_key=ek,
+                ).data()
 
-            step_rows = sess.run(
-                f"""
-                MATCH (n)-[:CO_BUOC_CANH_TAC]->(s:BuocCanhTac)
-                WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
-                  AND coalesce(s.ocr_temp_suspect, false) = false
-                  AND coalesce(s.source_quarantined, false) = false
-                OPTIONAL MATCH (s)-[:TRANH_VAT_TU]->(am:SanPhamVatTu|HoatChatDuongChat)
-                OPTIONAL MATCH (s)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
-                WHERE {_DOC_SAFE_FILTER}
-                  AND {_UNIT_SAFE_FILTER}
-                RETURN s.fact_id AS fact_id, 'BuocCanhTac' AS fact_type,
-                       n.ten AS subject_name,
-                       coalesce(s.summary, '') AS summary,
-                       collect(DISTINCT am.ten) AS avoid_materials,
-                       coalesce(s.regulatory_status, 'standard') AS regulatory_status,
-                       coalesce(s.banned_materials, []) AS banned_materials,
-                       [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
-                LIMIT 100
-                """,
-                entity_key=ek,
-            ).data()
+                step_rows = sess.run(
+                    f"""
+                    MATCH (n)-[:CO_BUOC_CANH_TAC]->(s:BuocCanhTac)
+                    WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
+                      AND coalesce(s.ocr_temp_suspect, false) = false
+                      AND coalesce(s.source_quarantined, false) = false
+                    OPTIONAL MATCH (s)-[:TRANH_VAT_TU]->(am:SanPhamVatTu|HoatChatDuongChat)
+                    OPTIONAL MATCH (s)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                    WHERE {_DOC_SAFE_FILTER}
+                      AND {_UNIT_SAFE_FILTER}
+                    RETURN s.fact_id AS fact_id, 'BuocCanhTac' AS fact_type,
+                           n.ten AS subject_name,
+                           coalesce(s.summary, '') AS summary,
+                           collect(DISTINCT am.ten) AS avoid_materials,
+                           coalesce(s.regulatory_status, 'standard') AS regulatory_status,
+                           coalesce(s.banned_materials, []) AS banned_materials,
+                           [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
+                    LIMIT 100
+                    """,
+                    entity_key=ek,
+                ).data()
 
-            doc_rows = sess.run(
-                f"""
-                MATCH (n)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
-                WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
-                  AND {_DOC_SAFE_FILTER}
-                  AND {_UNIT_SAFE_FILTER}
-                RETURN u.unit_id AS unit_id,
-                       doc.page_id AS page_id,
-                       doc.title AS page_title,
-                       coalesce(u.heading_path, u.section_path, '') AS section_path,
-                       u.clean_text AS clean_text
-                ORDER BY coalesce(u.order_index, 0) ASC
-                LIMIT 6
-                """,
-                entity_key=ek,
-            ).data()
+                doc_rows = sess.run(
+                    f"""
+                    MATCH (n)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
+                    WHERE coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) = $entity_key
+                      AND {_DOC_SAFE_FILTER}
+                      AND {_UNIT_SAFE_FILTER}
+                    RETURN u.unit_id AS unit_id,
+                           doc.page_id AS page_id,
+                           doc.title AS page_title,
+                           coalesce(u.heading_path, u.section_path, '') AS section_path,
+                           u.clean_text AS clean_text
+                    ORDER BY coalesce(u.order_index, 0) ASC
+                    LIMIT 6
+                    """,
+                    entity_key=ek,
+                ).data()
+        except _NEO4J_SAFE_ERRORS as exc:
+            logger.warning("Neo4j session failed in get_entity_detail(%s): %s", ek, exc)
+            return None
 
         facts_all = [*obs_rows, *pest_rows, *step_rows]
         facts_formatted: list[dict[str, Any]] = []
@@ -4083,7 +4106,7 @@ class Neo4jExplorer:
                     WHERE g.key IN $keys
                     OPTIONAL MATCH (c)-[:BAO_GOM*1..3]->(v:GiongCay)
                     WHERE NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }
-                    OPTIONAL MATCH (c)-[:THUOC_PHAN_LOAI]->(t_ho:PhanLoaiSinhHoc)
+                    OPTIONAL MATCH (c)-[:THUOC_PHAN_LOAI]->(:PhanLoaiSinhHoc)<-[:BAO_GOM*0..8]-(t_ho:PhanLoaiSinhHoc)
                     WHERE t_ho.rank = 'ho'
                     RETURN g.key AS group_key,
                            g.ten AS group_name,
@@ -4421,7 +4444,16 @@ class Neo4jExplorer:
             buckets = []
             by_subject = self._local_facts_by_subject()
             for key in keys[:8]:
-                eligible = [dict(f) for f in by_subject.get(key, []) if isinstance(f, dict) and not f.get("source_quarantined") and not f.get("ocr_temp_suspect") and not f.get("generic_untargeted")]
+                eligible = [
+                    dict(f)
+                    for f in by_subject.get(key, [])
+                    if isinstance(f, dict)
+                    and not f.get("source_quarantined")
+                    and not f.get("ocr_temp_suspect")
+                    and not f.get("unit_anomaly")
+                    and not f.get("exclude_from_retrieval")
+                    and not f.get("generic_untargeted")
+                ]
                 eligible.sort(key=lambda f: (0 if f.get("fact_type") == "QuanSatTinhTrang" else 1 if f.get("fact_type") == "BuocCanhTac" else 2 if f.get("fact_type") == "HuongDanDacTri" else 3, 0 if re.search(r"\d", str(f.get("raw_value") or "")) else 1, str(f.get("fact_id") or "")))
                 buckets.append(eligible)
             out = []
@@ -4445,6 +4477,8 @@ class Neo4jExplorer:
                       AND coalesce(f.generic_untargeted, false) = false
                       AND coalesce(f.source_quarantined, false) = false
                       AND coalesce(f.ocr_temp_suspect, false) = false
+                      AND coalesce(f.unit_anomaly, false) = false
+                      AND coalesce(f.exclude_from_retrieval, false) = false
                     OPTIONAL MATCH (f)-[:DO_TINH_TRANG]->(t:TinhTrang)
                     OPTIONAL MATCH (f)-[:DAC_TRI_CHO]->(p:SauBenh)
                     OPTIONAL MATCH (f)-[:SU_DUNG_VAT_TU]->(m)
@@ -4997,10 +5031,15 @@ class Neo4jExplorer:
 
                 sub_rows = sess.run(
                     """
-                    MATCH (c:CayTrong)-[:BAO_GOM]->(pg:PhanNhomGiong) OPTIONAL MATCH (pg)-[:BAO_GOM]->(v:GiongCay)
-                    WHERE coalesce(c.crop_key, c.key) = $ck AND (v IS NULL OR NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c })
+                    MATCH (c:CayTrong)-[:BAO_GOM]->(pg:PhanNhomGiong)
+                    WHERE coalesce(c.crop_key, c.key) = $ck
+                      AND coalesce(pg.source_quarantined, false) = false
+                    WITH c, pg
+                    OPTIONAL MATCH (pg)-[:BAO_GOM*1..2]->(v:GiongCay)
+                    WHERE coalesce(v.source_quarantined, false) = false
+                      AND NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }
                     RETURN pg.ten AS name, count(DISTINCT v) AS cnt,
-                           collect(DISTINCT coalesce(v.ten, ''))[0..50] AS varieties
+                           collect(DISTINCT coalesce(v.ten, '')) AS varieties
                     ORDER BY cnt DESC, pg.ten ASC
                     LIMIT 30
                     """,
@@ -5013,6 +5052,11 @@ class Neo4jExplorer:
                     for vn in (s.get("varieties") or [])
                     if str(vn or "").strip()
                 }
+                for _sr in sub_rows:
+                    if isinstance(_sr.get("varieties"), list):
+                        _sr["varieties"] = [
+                            v for v in _sr["varieties"] if str(v or "").strip()
+                        ][:50]
                 direct_unassigned_varieties = [
                     nm for nm in all_sample_names if norm_vi_key(nm) not in _sub_var_norms
                 ]
@@ -5570,8 +5614,8 @@ class Neo4jExplorer:
                       AND size($nnames) > 0
                       AND any(nn IN $nnames WHERE toLower(coalesce(t.ten, '')) CONTAINS nn)
                       AND (size($ckeys) = 0 OR coalesce(p.crop_key, p.key, '') IN $ckeys
-                           OR (p:GiongCay AND EXISTS {{ MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(p)
-                                                        WHERE coalesce(c.crop_key, c.key, '') IN $ckeys }}))
+                           OR (p:GiongCay AND EXISTS { MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(p)
+                                                        WHERE coalesce(c.crop_key, c.key, '') IN $ckeys }))
                     RETURN DISTINCT coalesce(p.variety_key, p.crop_key, p.key, '') AS plant_key,
                            coalesce(p.ten, '') AS plant_name,
                            CASE WHEN p:GiongCay THEN 'GiongCay' ELSE 'CayTrong' END AS plant_label,
@@ -5584,7 +5628,8 @@ class Neo4jExplorer:
                     ckeys=ckeys[:6],
                     cap=cap,
                 ).data()
-        except _NEO4J_SAFE_ERRORS:
+        except _NEO4J_SAFE_ERRORS as exc:
+            logger.warning("Neo4j query failed in get_nutrient_member_plants: %s", exc)
             return None
         plants: list[dict[str, Any]] = []
         seen_pk: set[str] = set()
@@ -5632,13 +5677,16 @@ class Neo4jExplorer:
                 rows = sess.run(
                     f"""
                     MATCH (p)-[:CO_QUAN_SAT|CO_BUOC_CANH_TAC]->(f:DuKienNongHoc)
-                    OPTIONAL MATCH (parent:CayTrong)-[:BAO_GOM*1..3]->(p)
                     WHERE (p:CayTrong OR p:GiongCay)
+                      AND coalesce(p.source_quarantined, false) = false
                       AND coalesce(f.source_quarantined, false) = false
                       AND coalesce(f.ocr_temp_suspect, false) = false
-                      AND (size($ckeys) = 0 OR coalesce(p.crop_key, p.key, '') IN $ckeys
-                           OR coalesce(parent.crop_key, parent.key, '') IN $ckeys)
                       AND any(t IN $terms WHERE toLower(coalesce(f.season, '') + ' ' + coalesce(f.summary, '')) CONTAINS t)
+                    WITH p, f
+                    OPTIONAL MATCH (parent:CayTrong)-[:BAO_GOM*1..3]->(p)
+                    WITH p, f, parent
+                    WHERE (size($ckeys) = 0 OR coalesce(p.crop_key, p.key, '') IN $ckeys
+                           OR coalesce(parent.crop_key, parent.key, '') IN $ckeys)
                     OPTIONAL MATCH (f)-[:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
                     WHERE {_DOC_SAFE_FILTER}
                       AND {_UNIT_SAFE_FILTER}
@@ -5653,7 +5701,8 @@ class Neo4jExplorer:
                     ckeys=ckeys[:6],
                     cap=cap,
                 ).data()
-        except _NEO4J_SAFE_ERRORS:
+        except _NEO4J_SAFE_ERRORS as exc:
+            logger.warning("Neo4j query failed in get_season_member_plants: %s", exc)
             return None
         plants: list[dict[str, Any]] = []
         seen_pk: set[str] = set()

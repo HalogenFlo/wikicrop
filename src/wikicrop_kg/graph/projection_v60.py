@@ -7,6 +7,7 @@ import re
 from typing import Any
 
 from wikicrop_kg.core.json_utils import norm_vi_key
+from wikicrop_kg.graph.soil_amendment import classify_material_role
 from wikicrop_kg.verify.pesticide_safety_gate import (
     assess_pesticide_regulatory_status,
     detect_banned_bvtv_materials,
@@ -17,15 +18,16 @@ from wikicrop_kg.verify.pesticide_safety_gate import (
     is_toxin_or_contaminant,
 )
 
-_NON_PESTICIDE_DAC_TRI_KEYS: frozenset[str] = frozenset({
-    "sanphamvattu:phan_huu_co",
-    "sanphamvattu:phan_chuong",
-    "sanphamvattu:phan_huu_co_vi_sinh",
-    "sanphamvattu:phan_lan",
-    "sanphamvattu:phan_kali",
-    "sanphamvattu:phan_dam",
-    "sanphamvattu:phan_npk",
-    "sanphamvattu:phan_bon_huu_co",
+_NON_PESTICIDE_ROLES: frozenset[str] = frozenset({
+    "phan_bon",
+    "cai_tao_dat",
+    "vat_tu_nong_nghiep",
+    "phụ phẩm",
+    "sản phẩm chính",
+})
+_NON_PEST_TARGET_KEYS: frozenset[str] = frozenset({
+    "saubenh:bi_trang_an",
+    "saubenh:dinh_la_chet",
 })
 
 
@@ -171,9 +173,10 @@ def materialize_binary_edges_v60(
     result: list[dict[str, Any]] = []
     seen: set[tuple[str, str, str]] = set()
 
-    # Build SauBenh surface lookup, canonical label map, and display name map
+    # Build SauBenh surface lookup, canonical label map, display name map, and entity map
     label_by_key: dict[str, str] = {}
     name_by_key: dict[str, str] = {}
+    ent_by_key: dict[str, dict[str, Any]] = {}
     pest_surfaces: list[tuple[str, str]] = []
     if entities:
         seen_ps: set[tuple[str, str]] = set()
@@ -181,6 +184,8 @@ def materialize_binary_edges_v60(
             ek = str(ent.get("entity_key") or "").strip()
             elbl = str(ent.get("sub_label") or ent.get("label") or "").strip()
             eten = str(ent.get("ten") or "").strip()
+            if ek:
+                ent_by_key[ek] = ent
             if ek and elbl:
                 label_by_key[ek] = elbl
             if ek and eten:
@@ -195,9 +200,22 @@ def materialize_binary_edges_v60(
         pest_surfaces.sort(key=lambda x: len(x[1]), reverse=True)
 
     def _edge_is_pesticide_compat(mat_key: str, pest_key: str) -> bool:
+        if pest_key in _NON_PEST_TARGET_KEYS:
+            return False
+        if label_by_key.get(pest_key) and label_by_key[pest_key] != "SauBenh":
+            return False
+        mat_ent = ent_by_key.get(mat_key) or {}
         mat_name = name_by_key.get(mat_key) or ""
         pest_name = name_by_key.get(pest_key) or ""
-        if mat_key in _NON_PESTICIDE_DAC_TRI_KEYS:
+        mat_role = classify_material_role(
+            mat_key,
+            mat_name or mat_key.split(":", 1)[-1].replace("_", " "),
+            aliases=list(mat_ent.get("aliases") or mat_ent.get("cach_goi") or ()),
+            regulatory_status=str(mat_ent.get("regulatory_status") or ""),
+            existing_vai_tro=str(mat_ent.get("vai_tro") or ""),
+            is_pesticide_linked=True,
+        )
+        if mat_role in _NON_PESTICIDE_ROLES:
             return False
         if has_household_non_ag_chemical(mat_name or mat_key.split(":", 1)[-1].replace("_", " ")):
             return False

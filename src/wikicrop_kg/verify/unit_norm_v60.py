@@ -108,7 +108,49 @@ def normalize_observation_unit_v60(obs: dict[str, Any]) -> dict[str, Any]:
     out["ocr_temp_suspect"] = False
     out["unit_anomaly"] = False
 
+    # Repair stale 10x OCR temperature numbers when cleaned raw_value already has valid °C numbers
+    _ocr_deg_unit = unit_low in {"0c", "0 c", "oc"}
+    if _ocr_deg_unit and (vmin is None or (-15.0 <= vmin <= 60.0)) and (vmax is None or (-15.0 <= vmax <= 60.0)):
+        unit_raw = "°C"
+        unit_clean = "°C"
+        unit_low = "°c"
+        out["unit_raw"] = "°C"
+    if "°C" in raw_value or ("ºC" in raw_value):
+        _parsed_c = [
+            float(x.replace(",", "."))
+            for x in re.findall(r"(?<![0-9])-\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?", raw_value)
+        ]
+        if _parsed_c and all(-15.0 <= v <= 60.0 for v in _parsed_c):
+            _needs_repair = False
+            if vmin is not None and (vmin >= 100.0 or vmin <= -20.0) and any(abs(vmin - p * 10.0) <= 0.5 for p in _parsed_c):
+                vmin = next(p for p in _parsed_c if abs(vmin - p * 10.0) <= 0.5)
+                _needs_repair = True
+            if vmax is not None and (vmax >= 100.0 or vmax <= -20.0) and any(abs(vmax - p * 10.0) <= 0.5 for p in _parsed_c):
+                vmax = next(p for p in _parsed_c if abs(vmax - p * 10.0) <= 0.5)
+                _needs_repair = True
+            if _needs_repair or _ocr_deg_unit or unit_low == "c":
+                unit_raw = "°C"
+                unit_clean = "°C"
+                unit_low = "°c"
+                out["unit_raw"] = "°C"
+                out["gia_tri_min"] = vmin
+                out["gia_tri_max"] = vmax
+
+    _CANONICAL_UNIT_CASE_MAP = {
+        "kcal": "kcal",
+        "loài": "loài",
+        "bông/m2": "bông/m²",
+        "m3/ha": "m³/ha",
+        "cây/m2": "cây/m²",
+        "hạt/m2": "hạt/m²",
+    }
+
     def _finish() -> dict[str, Any]:
+        cu = str(out.get("canonical_unit") or "").strip()
+        if cu:
+            cu_norm = _CANONICAL_UNIT_CASE_MAP.get(cu.lower())
+            if cu_norm:
+                out["canonical_unit"] = cu_norm
         if out.get("unit_anomaly") is True:
             out["canonical_value_min"] = None
             out["canonical_value_max"] = None

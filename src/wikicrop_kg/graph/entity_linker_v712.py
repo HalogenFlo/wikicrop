@@ -42,7 +42,16 @@ def allow_single_word_fuzzy(token: str) -> bool:
 
 def is_chemical_legality_query(query: str) -> bool:
     q = fold_text(query)
-    return bool(_LEGALITY_RE.search(q) and re.search(r"\b(?:thuoc|bvtv|hoa chat|hoat chat|endosulfan|chlorpyrifos)\b", q))
+    if not _LEGALITY_RE.search(q):
+        return False
+    if re.search(r"\b(?:thuoc|bvtv|hoa chat|hoat chat|endosulfan|chlorpyrifos)\b", q):
+        return True
+    try:
+        from wikicrop_kg.verify.pesticide_safety_gate import detect_banned_bvtv_materials
+
+        return bool(detect_banned_bvtv_materials(query))
+    except ImportError:
+        return False
 
 
 def is_chemical_cao_reference(query: str) -> bool:
@@ -50,12 +59,28 @@ def is_chemical_cao_reference(query: str) -> bool:
     return bool(_CHEMICAL_CONTEXT_RE.search(fold_text(raw)) or re.search(r"(?<![A-Za-z])CaO(?![A-Za-z])", raw))
 
 
+_SHORT_CHEM_ELEMENT_SYMS = frozenset({
+    "ca", "bo", "cu", "zn", "fe", "mn", "mg", "na", "cl", "s", "p", "k", "n", "b",
+})
+
+
 def should_block_ambiguous_short_entity(entity: dict[str, Any], query: str) -> bool:
     key = str(entity.get("key") or entity.get("entity_key") or "").casefold()
     label = str(entity.get("sub_label") or entity.get("label") or "")
-    name = fold_text(str(entity.get("ten") or entity.get("name") or ""))
+    raw_name = str(entity.get("ten") or entity.get("name") or "").strip()
+    name = fold_text(raw_name)
     if key in {"hoatchatduongchat:cao", "hoatchatduongchat:calcium_oxide"}:
         return not is_chemical_cao_reference(query)
+    if label == "HoatChatDuongChat" and name in _SHORT_CHEM_ELEMENT_SYMS:
+        q_raw = str(query or "")
+        q_fold = fold_text(q_raw)
+        has_chem_ctx = bool(_CHEMICAL_CONTEXT_RE.search(q_fold))
+        has_case_sym = bool(
+            re.search(rf"(?<![A-Za-zÀ-ỹĐđ]){re.escape(raw_name)}(?![A-Za-zÀ-ỹĐđ])", q_raw)
+            and any(ch.isupper() for ch in raw_name)
+        )
+        if not has_chem_ctx and not has_case_sym:
+            return True
     if label == "PhanNhomGiong" and name in {"lun", "cao"}:
         q = fold_text(query)
         if re.search(r"(?<!\w)(?:benh|sau)\s+(?:lun\s+xoan\s+la|lun\s+soc\s+den)(?!\w)", q):

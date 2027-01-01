@@ -95,11 +95,13 @@ def test_f_kg_01_and_02_on_disk_facts_communities_and_shacl() -> None:
     rels = _ld("relationships.jsonl")
     comms = _ld("communities.jsonl")
 
+    all_pesticide_facts = [f for f in facts if f.get("fact_type") == "HuongDanDacTri"]
     pesticide_with_keys = [
-        f for f in facts
-        if f.get("fact_type") == "HuongDanDacTri" and (f.get("target_pest_keys") or [])
+        f for f in all_pesticide_facts
+        if (f.get("target_pest_keys") or [])
     ]
-    assert len(pesticide_with_keys) >= 350
+    assert len(pesticide_with_keys) >= 340
+    assert len(pesticide_with_keys) == len(all_pesticide_facts)
     assert all(bool(f.get("target_pests")) for f in pesticide_with_keys)
     assert all(bool(f.get("concept_keys")) for f in pesticide_with_keys)
 

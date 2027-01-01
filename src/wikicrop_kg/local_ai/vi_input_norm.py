@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import os
 import re
+import tempfile
 import unicodedata
 from functools import lru_cache
 from pathlib import Path
@@ -225,6 +228,20 @@ def _load_known_accented_surface_tiers() -> tuple[frozenset[str], frozenset[str]
         None,
     )
     if tu_path is not None:
+        cache_file: Path | None = None
+        try:
+            st_tu = tu_path.stat()
+            cache_sig = hashlib.sha256(
+                f"{tu_path.resolve()}|{st_tu.st_size}|{st_tu.st_mtime_ns}".encode()
+            ).hexdigest()[:16]
+            cache_file = Path(tempfile.gettempdir()) / f"wikicrop_vi_surfaces_{cache_sig}.txt"
+            if cache_file.is_file():
+                cached_lines = cache_file.read_text(encoding="utf-8").splitlines()
+                all_phrases.update(ln for ln in cached_lines if ln)
+                return frozenset(kg_lex), frozenset(all_phrases)
+        except OSError:
+            cache_file = None
+        corpus_phrases: set[str] = set()
         try:
             for ln in tu_path.read_text(encoding="utf-8").splitlines():
                 if not ln.strip():
@@ -241,11 +258,22 @@ def _load_known_accented_surface_tiers() -> tuple[frozenset[str], frozenset[str]
                     for i in range(n - 1):
                         t0, t1 = toks[i], toks[i + 1]
                         if any(ord(c) > 127 for c in t0) or any(ord(c) > 127 for c in t1):
-                            all_phrases.add(f"{t0} {t1}")
+                            corpus_phrases.add(f"{t0} {t1}")
                         if i + 2 < n:
                             t2 = toks[i + 2]
                             if any(ord(c) > 127 for c in t0) or any(ord(c) > 127 for c in t1) or any(ord(c) > 127 for c in t2):
-                                all_phrases.add(f"{t0} {t1} {t2}")
+                                corpus_phrases.add(f"{t0} {t1} {t2}")
+            all_phrases.update(corpus_phrases)
+            if cache_file is not None and corpus_phrases:
+                tmp_cache = cache_file.with_suffix(f".{os.getpid()}.tmp")
+                try:
+                    tmp_cache.write_text("\n".join(sorted(corpus_phrases)), encoding="utf-8")
+                    os.replace(tmp_cache, cache_file)
+                except OSError:
+                    try:
+                        tmp_cache.unlink(missing_ok=True)
+                    except OSError:
+                        pass
         except (OSError, json.JSONDecodeError, ValueError) as exc:
             logging.getLogger(__name__).warning("Could not load corpus text surfaces: %s", exc)
 
@@ -657,6 +685,8 @@ def normalize_vietnamese_input(
                         d_i = diff_idxs[0]
                         d_tok = cand_toks[d_i]
                         k_tok = kg_toks[d_i]
+                        if not d_tok or not k_tok or d_tok[0] != k_tok[0]:
+                            continue
                         has_long_partner = any(
                             cand_toks[k] == kg_toks[k]
                             and cand_toks[k] not in _generic_classifier_toks

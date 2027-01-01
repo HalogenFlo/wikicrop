@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import inspect
 import json
 import re
@@ -42,6 +43,7 @@ _SECONDARY_SELF_ACCENT_LABELS = frozenset({
     "CongDungSanPham",
     "TaiNguyenGen",
 })
+_DEFAULT_CACHE_LOCK = threading.Lock()
 _DEFAULT_ENTITY_GUARD_CACHE: dict[str, str] | None = None
 _DEFAULT_SINGLE_CROP_CACHE: dict[str, str] | None = None
 
@@ -114,7 +116,7 @@ def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
         if len(toks) < 2 and not has_code:
             return
         key = re.sub(r"\s+", " ", _strip_vi_accents_plain(s).lower()).strip()
-        if len(key) < 4 or key in _GENERIC_BREEDING_GUARD_SKIP:
+        if len(key) < 4 or key in _GENERIC_BREEDING_GUARD_SKIP or key == "lua trong":
             return
         # Không ánh xạ tên họ/bộ/chi tiếng Việt ("ho cam") sang danh pháp Latin ("Rutaceae")
         # để tránh ghi đè cụm giải thích tiếng Việt như "họ Cam chanh" -> "(Rutaceae chanh)".
@@ -207,7 +209,9 @@ def build_single_word_crop_accent_map(index_dir: Path | None = None) -> dict[str
 def _get_default_single_crop_map() -> dict[str, str]:
     global _DEFAULT_SINGLE_CROP_CACHE
     if _DEFAULT_SINGLE_CROP_CACHE is None:
-        _DEFAULT_SINGLE_CROP_CACHE = build_single_word_crop_accent_map()
+        with _DEFAULT_CACHE_LOCK:
+            if _DEFAULT_SINGLE_CROP_CACHE is None:
+                _DEFAULT_SINGLE_CROP_CACHE = build_single_word_crop_accent_map()
     return _DEFAULT_SINGLE_CROP_CACHE
 
 
@@ -228,7 +232,7 @@ def build_entity_accent_map_from_neo4j(explorer: object) -> dict[str, str]:
         if len(toks) < 2 and not has_code:
             return
         key = re.sub(r"\s+", " ", _strip_vi_accents_plain(s).lower()).strip()
-        if len(key) < 4 or key in _GENERIC_BREEDING_GUARD_SKIP:
+        if len(key) < 4 or key in _GENERIC_BREEDING_GUARD_SKIP or key == "lua trong":
             return
         if re.match(r"^(?:ho|bo|chi|loai)\s+", key) and re.fullmatch(r"[A-Za-z\s×.-]+", canon):
             return
@@ -292,7 +296,9 @@ def build_entity_accent_map_from_neo4j(explorer: object) -> dict[str, str]:
 def _get_default_entity_guard() -> dict[str, str]:
     global _DEFAULT_ENTITY_GUARD_CACHE
     if _DEFAULT_ENTITY_GUARD_CACHE is None:
-        _DEFAULT_ENTITY_GUARD_CACHE = build_entity_accent_map()
+        with _DEFAULT_CACHE_LOCK:
+            if _DEFAULT_ENTITY_GUARD_CACHE is None:
+                _DEFAULT_ENTITY_GUARD_CACHE = build_entity_accent_map()
     return _DEFAULT_ENTITY_GUARD_CACHE
 
 
@@ -791,17 +797,15 @@ def _protect_accented_vi_words(orig: str, candidate: str) -> str:
         return candidate
     orig_toks = orig.split()
     cand_toks = candidate.split()
-    if len(orig_toks) != len(cand_toks):
+    if not orig_toks or not cand_toks:
         return candidate
     from wikicrop_kg.local_ai.vi_input_norm import parse_vi_syllable_5slot
 
-    out_toks: list[str] = []
-    for o_raw, c_raw in zip(orig_toks, cand_toks):
+    def _keep_or_take(o_raw: str, c_raw: str) -> str:
         m_o = re.match(r"^([^\wÀ-ỹĐđ]*)([\wÀ-ỹĐđ]+)([^\wÀ-ỹĐđ]*)$", o_raw)
         m_c = re.match(r"^([^\wÀ-ỹĐđ]*)([\wÀ-ỹĐđ]+)([^\wÀ-ỹĐđ]*)$", c_raw)
         if not m_o or not m_c:
-            out_toks.append(c_raw)
-            continue
+            return c_raw
         _o_lead, o_core, _o_trail = m_o.groups()
         c_lead, c_core, c_trail = m_c.groups()
         if (
@@ -826,9 +830,24 @@ def _protect_accented_vi_words(orig: str, candidate: str) -> str:
                     kept = o_core
                     if c_core[:1].isupper() and o_core[:1].islower():
                         kept = kept[0].upper() + kept[1:]
-                    out_toks.append(f"{c_lead}{kept}{c_trail}")
-                    continue
-        out_toks.append(c_raw)
+                    return f"{c_lead}{kept}{c_trail}"
+        return c_raw
+
+    if len(orig_toks) == len(cand_toks):
+        return " ".join(_keep_or_take(o_raw, c_raw) for o_raw, c_raw in zip(orig_toks, cand_toks))
+
+    o_keys = [_strip_vi_accents_plain(t).lower() for t in orig_toks]
+    c_keys = [_strip_vi_accents_plain(t).lower() for t in cand_toks]
+    out_toks: list[str] = []
+    matcher = difflib.SequenceMatcher(None, o_keys, c_keys, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            out_toks.extend(cand_toks[j1:j2])
+        elif tag == "replace" and (i2 - i1) == (j2 - j1):
+            for o_raw, c_raw in zip(orig_toks[i1:i2], cand_toks[j1:j2]):
+                out_toks.append(_keep_or_take(o_raw, c_raw))
+        else:
+            out_toks.extend(cand_toks[j1:j2])
     return " ".join(out_toks)
 
 
@@ -1121,8 +1140,6 @@ class LocalQueryPlanner:
             "temperature": 0.0,
             "json_mode": True,
         }
-        if cancel_event is not None:
-            gen_kwargs["cancel_event"] = cancel_event
         gen_fn = getattr(self.backend, "generate", None)
         if not callable(gen_fn):
             raw, status, latency_ms = None, "backend_missing_generate", 0.0
@@ -1131,6 +1148,8 @@ class LocalQueryPlanner:
                 sig_params = inspect.signature(gen_fn).parameters
             except (TypeError, ValueError):
                 sig_params = {}
+            if cancel_event is not None and "cancel_event" in sig_params:
+                gen_kwargs["cancel_event"] = cancel_event
             if "lock_wait_s" in sig_params:
                 gen_kwargs["lock_wait_s"] = max(2.0, float(getattr(self.backend, "lock_wait_s", 2.0)))
             if "priority" in sig_params:

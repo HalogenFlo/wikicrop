@@ -215,23 +215,23 @@ _UNIT_REGEX_PARTS: list[str] = sorted(
 _UNIT_PAT = "|".join(_UNIT_REGEX_PARTS) if _UNIT_REGEX_PARTS else r"%"
 _NUM_PAT = r"(-?\d+(?:[.,]\d+)?)"
 _RANGE_RE = re.compile(
-    rf"(?:từ|khoảng)\s+{_NUM_PAT}\s*({_UNIT_PAT})?\s*(?:đến|tới|-|–)\s*{_NUM_PAT}\s*({_UNIT_PAT})?(?=\s|$|[,.;:?!])",
+    rf"(?:(?:từ|tu|khoảng|khoang)\s+{_NUM_PAT}\s*({_UNIT_PAT})?\s*(?:đến|den|tới|toi|-|–)\s*{_NUM_PAT}\s*({_UNIT_PAT})?|{_NUM_PAT}\s*({_UNIT_PAT})?\s*[-–]\s*{_NUM_PAT}\s*({_UNIT_PAT}))(?=\s|$|[,.;:?!])",
     re.IGNORECASE | re.UNICODE,
 )
 _GE_RE = re.compile(
-    rf"(?:(?:>=|≥|tối\s+thiểu|ít\s+nhất)\s*{_NUM_PAT}\s*({_UNIT_PAT})?|từ\s+{_NUM_PAT}\s*({_UNIT_PAT})?\s*trở\s+lên)(?=\s|$|[,.;:?!])",
+    rf"(?:(?:>=|≥|tối\s+thiểu|toi\s+thieu|ít\s+nhất|it\s+nhat)\s*{_NUM_PAT}\s*({_UNIT_PAT})?|(?:từ|tu)\s+{_NUM_PAT}\s*({_UNIT_PAT})?\s*(?:trở\s+lên|tro\s+len))(?=\s|$|[,.;:?!])",
     re.IGNORECASE | re.UNICODE,
 )
 _GT_RE = re.compile(
-    rf"(?:>|trên|lớn\s+hơn|cao\s+hơn|nhiều\s+hơn|vượt)\s*{_NUM_PAT}\s*({_UNIT_PAT})?(?=\s|$|[,.;:?!])",
+    rf"(?:>|trên|tren|lớn\s+hơn|lon\s+hon|cao\s+hơn|cao\s+hon|nhiều\s+hơn|nhieu\s+hon|vượt|vuot)\s*{_NUM_PAT}\s*({_UNIT_PAT})?(?=\s|$|[,.;:?!])",
     re.IGNORECASE | re.UNICODE,
 )
 _LE_RE = re.compile(
-    rf"(?:(?:<=|≤|tối\s+đa|không\s+quá)\s*{_NUM_PAT}\s*({_UNIT_PAT})?|{_NUM_PAT}\s*({_UNIT_PAT})?\s*trở\s+xuống)(?=\s|$|[,.;:?!])",
+    rf"(?:(?:<=|≤|tối\s+đa|toi\s+da|không\s+quá|khong\s+qua)\s*{_NUM_PAT}\s*({_UNIT_PAT})?|{_NUM_PAT}\s*({_UNIT_PAT})?\s*(?:trở\s+xuống|tro\s+xuong))(?=\s|$|[,.;:?!])",
     re.IGNORECASE | re.UNICODE,
 )
 _LT_RE = re.compile(
-    rf"(?:<|dưới|nhỏ\s+hơn|thấp\s+hơn|ít\s+hơn)\s*{_NUM_PAT}\s*({_UNIT_PAT})?(?=\s|$|[,.;:?!])",
+    rf"(?:<|dưới|duoi|nhỏ\s+hơn|nho\s+hon|thấp\s+hơn|thap\s+hon|ít\s+hơn|it\s+hon)\s*{_NUM_PAT}\s*({_UNIT_PAT})?(?=\s|$|[,.;:?!])",
     re.IGNORECASE | re.UNICODE,
 )
 
@@ -342,10 +342,16 @@ def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
         if _overlaps(m.span()):
             continue
         used_spans.append(m.span())
-        lo_raw = float(m.group(1).replace(",", "."))
-        hi_raw = float(m.group(3).replace(",", "."))
-        u1 = _norm_unit_str(m.group(2) or "")
-        u2 = _norm_unit_str(m.group(4) or "")
+        lo_s = m.group(1) or m.group(5)
+        u1_s = m.group(2) or m.group(6) or ""
+        hi_s = m.group(3) or m.group(7)
+        u2_s = m.group(4) or m.group(8) or ""
+        if not lo_s or not hi_s:
+            continue
+        lo_raw = float(lo_s.replace(",", "."))
+        hi_raw = float(hi_s.replace(",", "."))
+        u1 = _norm_unit_str(u1_s)
+        u2 = _norm_unit_str(u2_s)
         if u1 and u2 and u1 != u2:
             c1 = _canonicalize_unit_value(lo_raw, u1)
             c2 = _canonicalize_unit_value(hi_raw, u2)
@@ -356,10 +362,10 @@ def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
                 unit = u2
             else:
                 lo, hi = lo_raw, hi_raw
-                unit = _infer_unit(m.group(4) or m.group(2), m.start())
+                unit = _infer_unit(u2_s or u1_s, m.start())
         else:
             lo, hi = lo_raw, hi_raw
-            unit = _infer_unit(m.group(4) or m.group(2), m.start())
+            unit = _infer_unit(u2_s or u1_s, m.start())
         if lo > hi:
             lo, hi = hi, lo
         hint = infer_metric_hint_semantic(raw, m.span(), unit)
@@ -388,7 +394,7 @@ def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
         constraints.append({"op": "<=", "min_val": val, "max_val": val, "unit": unit, "metric_hint": hint})
 
     # Negated inequality bounds: "không dưới X" -> >= X, "không vượt quá/không trên X" -> <= X
-    for m_neg_ge in re.finditer(r"không\s+dưới\s+(\d+(?:[.,]\d+)?)\s*([%‰a-zà-ỹđ°/]+)?", raw, flags=re.IGNORECASE):
+    for m_neg_ge in re.finditer(r"(?:không|khong)\s+(?:dưới|duoi)\s+(\d+(?:[.,]\d+)?)\s*([%‰a-zà-ỹđ°/]+)?", raw, flags=re.IGNORECASE):
         if _overlaps(m_neg_ge.span()):
             continue
         used_spans.append(m_neg_ge.span())
@@ -396,7 +402,7 @@ def parse_numeric_constraints(query: str) -> list[dict[str, Any]]:
         unit = _infer_unit(m_neg_ge.group(2), m_neg_ge.start())
         hint = infer_metric_hint_semantic(raw, m_neg_ge.span(), unit)
         constraints.append({"op": ">=", "min_val": val, "max_val": val, "unit": unit, "metric_hint": hint})
-    for m_neg_le in re.finditer(r"không\s+(?:vượt\s+quá|trên)\s+(\d+(?:[.,]\d+)?)\s*([%‰a-zà-ỹđ°/]+)?", raw, flags=re.IGNORECASE):
+    for m_neg_le in re.finditer(r"(?:không|khong)\s+(?:vượt\s+quá|vuot\s+qua|trên|tren)\s+(\d+(?:[.,]\d+)?)\s*([%‰a-zà-ỹđ°/]+)?", raw, flags=re.IGNORECASE):
         if _overlaps(m_neg_le.span()):
             continue
         used_spans.append(m_neg_le.span())
@@ -2308,8 +2314,11 @@ class LocalGraphRAGIndex:
                         c["tom_tat"] = f"{raw_tt} {suffix}".strip()
 
         # Tiền xử lý chỉ mục từ khóa cho thực thể và đoạn văn (tăng tốc search_local ở 15k+ thực thể)
+        from wikicrop_kg.graph.entity_linker_v712 import fold_text as _fold_ent_tok
+
         self._entity_names_info: list[list[tuple[str, set[str], str, str]]] = []
         self._token_to_entity_idxs: dict[str, set[int]] = {}
+        self._folded_token_to_entity_idxs: dict[str, set[int]] = {}
         for idx, ent in enumerate(self.entities):
             name_entries: list[tuple[str, set[str], str, str]] = []
             for nm in [ent.get("ten", ""), *ent.get("cach_goi", [])]:
@@ -2324,6 +2333,9 @@ class LocalGraphRAGIndex:
                 name_entries.append((nm_norm, nm_toks, nm_raw, nm_compact))
                 for t in nm_toks:
                     self._token_to_entity_idxs.setdefault(t, set()).add(idx)
+                    ft = _fold_ent_tok(t)
+                    if ft:
+                        self._folded_token_to_entity_idxs.setdefault(ft, set()).add(idx)
             self._entity_names_info.append(name_entries)
 
         self._unit_tokens: list[set[str]] = [set(_content_tokens(u.get("clean_text", ""))) for u in self.text_units]
@@ -2376,9 +2388,26 @@ class LocalGraphRAGIndex:
         is_transformers = backend_lower.startswith("transformers")
 
         # 1) Rank candidate entities via inverted token index (O(|matched|) instead of O(|entities|))
+        from wikicrop_kg.graph.entity_linker_v712 import fold_text as _fold_q_tok
+
+        q_fold = _fold_q_tok(q_norm)
+        q_alpha_toks = [t for t in re.findall(r"[^\W\d_]+", q_norm) if len(t) >= 2]
+        use_unaccented_fallback = (
+            len(q_alpha_toks) >= 2
+            and (
+                q_norm == q_fold
+                or sum(1 for t in q_alpha_toks if t.isascii()) / len(q_alpha_toks) >= 0.75
+            )
+        )
         candidate_idxs: set[int] = set()
         for tok in q_lookup_toks:
             candidate_idxs.update(self._token_to_entity_idxs.get(tok, ()))
+        if use_unaccented_fallback:
+            folded_map = getattr(self, "_folded_token_to_entity_idxs", {})
+            for tok in q_lookup_toks:
+                ft = _fold_q_tok(tok)
+                if ft:
+                    candidate_idxs.update(folded_map.get(ft, ()))
         mid_cap_words = {
             norm_vi_key(m.group(0))
             for m in re.finditer(r"(?<=\s)[A-ZĐÁÀẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬÉÈẺẼẸÊẾỀỂỄỆÍÌỈĨỊÓÒỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÚÙỦŨỤƯỨỪỬỮỰÝỲỶỸỴ][^\W\d_]+", query or "")
@@ -2445,6 +2474,10 @@ class LocalGraphRAGIndex:
                 else:
                     if re.search(rf"(?<!\w){re.escape(nm_norm)}(?!\w)", q_norm) or (
                         q_compact != q_norm and re.search(rf"(?<!\w){re.escape(nm_compact)}(?!\w)", q_compact)
+                    ) or (
+                        use_unaccented_fallback
+                        and len(_fold_q_tok(nm_norm)) >= 4
+                        and re.search(rf"(?<!\w){re.escape(_fold_q_tok(nm_norm))}(?!\w)", q_fold)
                     ):
                         bonus = 3.0 + min(1.5, 0.2 * len(nm_norm.split()))
                         if bonus > best:

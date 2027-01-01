@@ -85,7 +85,20 @@ fi
 cp "$SRC_DIR/deploy/start.sh" "$APP_ROOT/start.sh"
 cp "$SRC_DIR/deploy/stop.sh" "$APP_ROOT/stop.sh"
 cp "$SRC_DIR/deploy/uninstall.sh" "$APP_ROOT/uninstall.sh"
-chmod +x "$APP_ROOT/start.sh" "$APP_ROOT/stop.sh" "$APP_ROOT/uninstall.sh"
+cp "$SRC_DIR/deploy/sync_server.sh" "$APP_ROOT/sync_server.sh"
+chmod +x "$APP_ROOT/start.sh" "$APP_ROOT/stop.sh" "$APP_ROOT/uninstall.sh" "$APP_ROOT/sync_server.sh"
+
+SERVICE_NAME="${WIKICROP_SYSTEMD_SERVICE:-wikicrop-web.service}"
+if [ -f "$SRC_DIR/deploy/wikicrop-web.service" ]; then
+  cp "$SRC_DIR/deploy/wikicrop-web.service" "$APP_ROOT/$SERVICE_NAME"
+  if [ -d /etc/systemd/system ] && [ -w /etc/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    cp "$SRC_DIR/deploy/wikicrop-web.service" "/etc/systemd/system/$SERVICE_NAME"
+    systemctl daemon-reload
+    systemctl enable "$SERVICE_NAME" || true
+  else
+    echo "[GHI CHÚ] Đã sao chép unit vào $APP_ROOT/$SERVICE_NAME. Hãy cài vào /etc/systemd/system/$SERVICE_NAME rồi chạy: systemctl daemon-reload && systemctl enable --now $SERVICE_NAME"
+  fi
+fi
 
 if [ ! -f "$APP_ROOT/.env" ]; then
   cp "$SRC_DIR/.env.example" "$APP_ROOT/.env"

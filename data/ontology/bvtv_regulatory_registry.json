@@ -182,6 +182,10 @@
           "label": "Benomyl (Viben)"
         },
         {
+          "key": "vibenc",
+          "label": "Benomyl (Viben C)"
+        },
+        {
           "key": "benomyl",
           "label": "Benomyl"
         },
@@ -539,6 +543,18 @@
         {
           "key": "topxin m",
           "label": "Thiophanate-methyl (Topxin M)"
+        },
+        {
+          "key": "topan",
+          "label": "Thiophanate-methyl (Topan)"
+        },
+        {
+          "key": "topan 70 wp",
+          "label": "Thiophanate-methyl (Topan 70 WP)"
+        },
+        {
+          "key": "topan 70wp",
+          "label": "Thiophanate-methyl (Topan 70WP)"
         }
       ],
       "legal_tier": "withdrawn_not_permitted",
@@ -608,6 +624,14 @@
         {
           "key": "benfuracarb",
           "label": "Benfuracarb"
+        },
+        {
+          "key": "benfuracard",
+          "label": "Benfuracarb"
+        },
+        {
+          "key": "oncol",
+          "label": "Benfuracarb (Oncol)"
         }
       ]
     },

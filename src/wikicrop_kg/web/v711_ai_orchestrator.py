@@ -55,7 +55,9 @@ _COMPARATIVE_CUE_RE = re.compile(
     re.IGNORECASE,
 )
 _UNIT_ID_RE = re.compile(r"u:(-?\d+):(-?\d+)")
-_CODE_ENTITY_RE = re.compile(r"\b(?!K2O\b|P2O5\b|CO2\b|H2O\b|NPK\b|TT-?BNNMT\b|BNNMT\b)[A-ZĐ]{2,6}[-.]?\d+[A-Z0-9.-]*\b")
+_CODE_ENTITY_RE = re.compile(
+    r"\b(?!(?:K2O|P2O5|CO2|H2O|NPK|TT-?BNNMT|BNNMT|ND-?CP|TCVN|QCVN|ISO|BVTV|EC|WP|WG|WSG|WDG|SC|SL|SP|SG|EW|FS|GR|OD)(?=[-.\d]|\b))[A-ZĐ]{2,6}[-.]?\d+[A-Z0-9.-]*\b"
+)
 _NUMBER_RE = re.compile(
     r"(?<![A-Za-zÀ-ỹĐđ0-9])(?:\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)(?![A-Za-zÀ-ỹĐđ0-9])"
 )
@@ -453,7 +455,11 @@ def _match_entities_in_text(text: str, candidate_names: Sequence[str]) -> list[s
 
 
 _SUBJECT_ENTITY_TYPES_FOR_POLISH: frozenset[str] = frozenset({
-    "giongcay", "phannhomgiong", "caytrong", "variety", "crop",
+    "giongcay",
+    "phannhomgiong",
+    "caytrong",
+    "variety",
+    "crop",
 })
 
 
@@ -963,11 +969,15 @@ class V711AIOrchestrator:
             row_idx = sid_to_row_idx.get(sec.sid)
             if row_idx is None:
                 continue
+            cur_row_page = _first_str(copied_rows[row_idx], "page_id", "source_page_id")
             carry_name = sec.entity_name
             carry_key = sec.entity_key
             carry_type = sec.entity_type
             prior_sec = None
             if not carry_name and row_idx > 0:
+                prev_row_page = _first_str(copied_rows[row_idx - 1], "page_id", "source_page_id")
+                if cur_row_page and prev_row_page and cur_row_page != prev_row_page:
+                    continue
                 prior_sec = resolved_by_row.get(row_idx - 1)
                 if prior_sec is None and row_idx - 1 < len(sections):
                     prior_sec = sections[row_idx - 1]
@@ -984,6 +994,10 @@ class V711AIOrchestrator:
                     carry_name, carry_key, carry_type = prior_sec.entity_name, prior_sec.entity_key, prior_type
             if not carry_name:
                 continue
+            if sec.carried_over_entity and row_idx > 0:
+                prev_row_page = _first_str(copied_rows[row_idx - 1], "page_id", "source_page_id")
+                if cur_row_page and prev_row_page and cur_row_page != prev_row_page:
+                    continue
             raw_body = _row_body(copied_rows[row_idx])
             pronoun_match = _ANAPHORA_PRONOUN_RE.search(raw_body)
             if pronoun_match:
@@ -991,6 +1005,9 @@ class V711AIOrchestrator:
                 is_typed_plant_pronoun = pronoun.startswith(("giong nay", "cay nay", "cay trong nay"))
                 preceding_type = ""
                 for prior_row in reversed(copied_rows[:row_idx]):
+                    p_page = _first_str(prior_row, "page_id", "source_page_id")
+                    if cur_row_page and p_page and cur_row_page != p_page:
+                        break
                     preceding_type = _first_str(prior_row, "entity_type", "sub_label", "label")
                     if not preceding_type:
                         preceding_type = _entity_type_for_key(
@@ -1017,14 +1034,16 @@ class V711AIOrchestrator:
             out_row["entity_name"] = carry_name
             if carry_key:
                 out_row["entity_key"] = carry_key
-            if raw_body:
-                match = _ANAPHORA_PRONOUN_RE.search(raw_body)
-                if match and "resolved_clean_text" not in out_row:
-                    out_row["resolved_clean_text"] = (
-                        raw_body[:match.start()] + carry_name + raw_body[match.end():]
-                    )
+            if raw_body and _ANAPHORA_PRONOUN_RE.search(raw_body) and "resolved_clean_text" not in out_row:
+                out_row["resolved_clean_text"] = _ANAPHORA_PRONOUN_RE.sub(
+                    lambda _m, _cn=carry_name: _cn, raw_body, count=1
+                )
         for row_idx in range(1, len(copied_rows)):
             out_row = copied_rows[row_idx]
+            cur_row_page = _first_str(out_row, "page_id", "source_page_id")
+            prev_row_page = _first_str(copied_rows[row_idx - 1], "page_id", "source_page_id")
+            if cur_row_page and prev_row_page and cur_row_page != prev_row_page:
+                continue
             raw_body = _row_body(out_row)
             match = _ANAPHORA_PRONOUN_RE.search(raw_body)
             if not match or _first_str(out_row, "entity_key", "subject_key", "variety_key", "crop_key", "entity_name", "subject_name"):
@@ -1042,7 +1061,9 @@ class V711AIOrchestrator:
             out_row["entity_name"] = prior_sec.entity_name
             if prior_sec.entity_key:
                 out_row["entity_key"] = prior_sec.entity_key
-            out_row["resolved_clean_text"] = raw_body[:match.start()] + prior_sec.entity_name + raw_body[match.end():]
+            out_row["resolved_clean_text"] = _ANAPHORA_PRONOUN_RE.sub(
+                lambda _m, _cn=prior_sec.entity_name: _cn, raw_body, count=1
+            )
         return copied_rows
 
     def process_sections_sequentially(

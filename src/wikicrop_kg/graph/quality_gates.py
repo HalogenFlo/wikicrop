@@ -21,7 +21,7 @@ def _domain_lcc_metrics(driver: Driver, database: str) -> dict[str, Any]:
             """
             MATCH (n)
             WHERE any(l IN labels(n) WHERE l IN ['ThucTheCayTrong', 'KhaiNiemMien', 'DuKienNongHoc'])
-            RETURN elementId(n) AS id, coalesce(n.taxon_key, '') AS taxon_key
+            RETURN elementId(n) AS id, coalesce(n.entity_key, n.taxon_key, '') AS taxon_key
             """
         ).data()
         node_ids = [r["id"] for r in nodes]
@@ -34,7 +34,11 @@ def _domain_lcc_metrics(driver: Driver, database: str) -> dict[str, Any]:
                 "domain_lcc_ratio_excl_plantae": 1.0,
             }
 
-        plantae_ids = {r["id"] for r in nodes if r.get("taxon_key") == "taxon:plantae"}
+        plantae_ids = {
+            r["id"]
+            for r in nodes
+            if r.get("taxon_key") in {"taxon:plantae", "phanloaisinhhoc:plantae"}
+        }
         node_ids_excl = [nid for nid in node_ids if nid not in plantae_ids]
 
         adj: dict[str, set[str]] = {nid: set() for nid in node_ids}

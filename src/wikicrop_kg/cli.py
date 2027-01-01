@@ -6,6 +6,7 @@ import argparse
 import concurrent.futures
 import inspect
 import json
+import os
 import re
 import sys
 import threading
@@ -790,11 +791,18 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
     from wikicrop_kg.web.app import create_app
 
+    proxy_headers = bool(getattr(args, "proxy_headers", True))
+    forwarded_allow_ips = str(
+        getattr(args, "forwarded_allow_ips", None)
+        or os.getenv("WIKICROP_TRUSTED_PROXY_IPS", "127.0.0.1")
+    )
     uvicorn.run(
         create_app(),
         host=args.host,
         port=int(args.port),
         log_level=args.log_level,
+        proxy_headers=proxy_headers,
+        forwarded_allow_ips=forwarded_allow_ips,
     )
     return 0
 
@@ -963,6 +971,9 @@ def main(argv: list[str] | None = None) -> int:
     p_srv = sub.add_parser("serve", help="Khởi chạy Web App hỏi đáp & dẫn chứng tài liệu gốc nối Neo4j")
     p_srv.add_argument("--host", default="127.0.0.1")
     p_srv.add_argument("--port", type=int, default=8000)
+    p_srv.add_argument("--proxy-headers", dest="proxy_headers", action="store_true", default=True)
+    p_srv.add_argument("--no-proxy-headers", dest="proxy_headers", action="store_false")
+    p_srv.add_argument("--forwarded-allow-ips", default=None)
     p_srv.add_argument("--log-level", default="info")
 
     p_s1v6 = sub.add_parser("stage1-v60", help="Xuất Stage 1 sạch v6.0 giữ 100% unit_id parity")

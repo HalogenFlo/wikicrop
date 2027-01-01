@@ -296,7 +296,11 @@
         "bromeliaceae",
         "cucurbitaceae",
         "fabaceae",
-        "leguminosae"
+        "leguminosae",
+        "musaceae",
+        "cactaceae",
+        "convolvulaceae",
+        "vitaceae"
       ],
       "fallback_crop_terms": [
         "lúa",
@@ -325,7 +329,7 @@
         "táo",
         "lê",
         "đào",
-        "nhô",
+        "nho",
         "cà phê",
         "hồ tiêu",
         "điều",
@@ -337,8 +341,8 @@
         "cọ"
       ],
       "action_patterns": [
-        "c\\u1ea1o\\s+m\\u1ee7",
-        "r\\u1ea1ch\\s+v\\u1ecf.{0,20}l\\u1ea5y\\s+m\\u1ee7"
+        "cạo\\s+mủ",
+        "rạch\\s+vỏ.{0,20}lấy\\s+mủ"
       ],
       "exclude_crop_terms": [
         "cao su",
@@ -367,7 +371,10 @@
         "ericaceae",
         "annonaceae",
         "bromeliaceae",
-        "cucurbitaceae"
+        "cucurbitaceae",
+        "musaceae",
+        "cactaceae",
+        "vitaceae"
       ],
       "fallback_crop_terms": [
         "lúa",
@@ -396,7 +403,7 @@
         "táo",
         "lê",
         "đào",
-        "nhô",
+        "nho",
         "cà phê",
         "hồ tiêu",
         "điều",
@@ -408,9 +415,9 @@
         "cọ"
       ],
       "action_patterns": [
-        "(?:\\u0111\\u00e0o|thu\\s+ho\\u1ea1ch|l\\u1ea5y)\\s+(?:\\u0111\\u01b0\\u1ee3c\\s+)?c\\u1ee7\\s+(?:d\\u01b0\\u1edbi\\s+\\u0111\\u1ea5t|ng\\u1ea7m)",
-        "c\\u1ee7\\s+ng\\u1ea7m",
-        "thu\\s+ho\\u1ea1ch\\s+c\\u1ee7\\s+tr\\u00ean"
+        "(?:đào|thu\\s+hoạch|lấy)\\s+(?:được\\s+)?củ\\s+(?:dưới\\s+đất|ngầm)",
+        "củ\\s+ngầm",
+        "thu\\s+hoạch\\s+củ\\s+trên"
       ],
       "exclude_crop_terms": [
         "khoai lang",
@@ -453,6 +460,10 @@
     "Sapindaceae": ["nhãn", "vải", "chôm chôm"],
     "Poaceae": ["lúa", "ngô", "mía", "tre"],
     "Pinaceae": ["thông"],
-    "Arecaceae": ["dừa", "cau"]
+    "Arecaceae": ["dừa", "cau"],
+    "Vitaceae": ["nho"],
+    "Musaceae": ["chuối"],
+    "Cactaceae": ["thanh long"],
+    "Convolvulaceae": ["khoai lang", "rau muống"]
   }
 }

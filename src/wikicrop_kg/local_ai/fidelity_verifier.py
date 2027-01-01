@@ -14,12 +14,12 @@ from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
 # Nhận diện số định lượng: hàng nghìn `1.000`, thập phân `6,5` / `6.5`, số nguyên
 _NUMBER_TOKEN_RE = re.compile(
     r"(?<![A-Za-zÀ-ỹĐđ0-9])(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)"
-    r"(?=(?:m2|m²|cm2|cm²|mm2|cm|mm|km|m|ha|kg|gam|g|mg|ml|lít|lit|l|ppm|tấn|tạ|yến|ngày|tháng|năm|giờ|phút|cây|hạt|lá|nhánh|bông|trái|quả|củ|vụ|lần|độ)\b|(?![A-Za-zÀ-ỹĐđ0-9]))",
+    r"(?=(?:m2|m²|m3|m³|cm2|cm²|mm2|cm|mm|km|m|ha|kg|gam|gr|g|mg|ml|cc|lít|lit|l|ppm|brix|ds/m|sào|công|tấn|tạ|yến|ngày|tháng|năm|giờ|phút|cây|hạt|lá|nhánh|bông|trái|quả|củ|vụ|lần|độ)\b|(?![A-Za-zÀ-ỹĐđ0-9]))",
     re.IGNORECASE,
 )
 # Mã định danh có chữ + số (ST25, OM5451, 50EC, 75WP, ĐTDH.02, NPKS, K2O, P2O5...)
 _ALNUM_CODE_RE = re.compile(
-    r"\b(?:[A-Za-zĐđ]{1,8}[-.]?\d+[A-Za-z0-9.,-]*|\d+[.,]?\d*(?:EC|WP|WG|SC|SL|ND|BTN|SP|BHN|EW|ME|FS|GR|AS|kg|g|ha|cm|mm|m2|ml|l))\b",
+    r"\b(?:[A-Za-zĐđ]{1,8}[-.]?\d+[A-Za-z0-9.,-]*|\d+[.,]?\d*(?:EC|WP|WG|SC|SL|ND|BTN|SP|BHN|EW|ME|FS|GR|AS|kg|g|ha|cm|mm|m2|m3|ml|cc|l))\b",
     re.IGNORECASE,
 )
 # Đơn vị đo lường bắt buộc giữ nguyên (phân biệt rạch ròi ‰ vs %)
@@ -47,8 +47,10 @@ _TRACKED_UNITS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("gam_u", re.compile(r"(?<![a-zà-ỹđ])(?:gam|g)(?![a-zà-ỹđ/])", re.IGNORECASE)),
     ("lit_u", re.compile(r"(?<![a-zà-ỹđ])lít(?![a-zà-ỹđ/])", re.IGNORECASE)),
     ("ml_u", re.compile(r"(?<![a-zà-ỹđ])ml(?![a-zà-ỹđ/])", re.IGNORECASE)),
+    ("cc_u", re.compile(r"(?<![a-zà-ỹđ])cc(?![a-zà-ỹđ/])", re.IGNORECASE)),
     ("ppm", re.compile(r"\bppm\b", re.IGNORECASE)),
     ("ds_m", re.compile(r"\bdS\s*/\s*m\b", re.IGNORECASE)),
+    ("m3", re.compile(r"\bm\s*3\b|m³", re.IGNORECASE)),
 )
 _GENERIC_IGNORE_CODES = frozenset({
     "m2", "cm2", "p2o5", "k2o", "n", "p", "k",
@@ -112,13 +114,16 @@ _INTERROGATIVE_CUE_RE = re.compile(
 _NUM_UNIT_PAIR_RE = re.compile(
     r"(?<![A-Za-zÀ-ỹĐđ0-9])(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)"
     r"(?:\s*(?:[–—\-]|đến|tới)\s*(?:từ\s+)?(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?))?"
-    r"\s*(‰|phần\s+nghìn|%|phần\s+trăm|°\s*c\b|độ\s+c\b|°?\s*brix\b|tấn\s*/\s*(?:ha|sào)\b|tạ\s*/\s*ha|kg\s*/\s*(?:ha|sào)\b|g\s*/\s*(?:l|lít)\b|ml\s*/\s*(?:l|lít)\b|dS\s*/\s*m\b|cm\s*2\b|cm²|m\s*2\b|m²|ppm\b|ngày\b|tháng\b|năm\b|cm\b|mm\b|kg\b|gam\b|lít\b|ml\b|l\b|g\b)",
+    r"\s*(‰|phần\s+nghìn|%|phần\s+trăm|°\s*c\b|độ\s+c\b|°?\s*brix\b|tấn\s*/\s*(?:ha|sào)\b|tạ\s*/\s*ha|kg\s*/\s*(?:ha|sào)\b|g\s*/\s*(?:l|lít)\b|ml\s*/\s*(?:l|lít)\b|dS\s*/\s*m\b|cm\s*2\b|cm²|m\s*2\b|m²|m\s*3\b|m³|ppm\b|ngày\b|tháng\b|năm\b|cm\b|mm\b|kg\b|gam\b|gr\b|lít\b|ml\b|cc\b|l\b|g\b)",
     re.IGNORECASE,
 )
 _ATTACHED_UNIT_SPACE_RE = re.compile(
-    r"(?<=\d)(?=(?:m2|m²|cm2|cm²|mm2|ha|kg|g|ml|lít|tấn/sào|kg/sào|tấn/ha|kg/ha|tạ/ha)\b)",
+    r"(?<=\d)(?=(?:m2|m²|m3|m³|cm2|cm²|mm2|ha|kg|gr|g|ml|cc|lít|tấn/sào|kg/sào|tấn/ha|kg/ha|tạ/ha)\b)",
     re.IGNORECASE,
 )
+_DATE_TOKEN_RE = re.compile(r"\b(\d{1,2}/\d{1,2}/\d{2,4})\b")
+_CITATION_PAREN_RE = re.compile(r"\(\s*(?:theo|nguồn)\s+[^)]{2,120}\)", re.IGNORECASE)
+_BRACKET_CITE_RE = re.compile(r"\[\d+\]")
 _UNIT_ALIAS_MAP: dict[str, str] = {
     "‰": "permille", "phần nghìn": "permille",
     "%": "percent", "phần trăm": "percent",
@@ -242,8 +247,9 @@ def _fold_ascii(text: str) -> str:
 
 
 def _has_polarity(norm_text: str, phrases: tuple[str, ...]) -> bool:
-    padded = f" {norm_text} "
-    return any(ph in padded for ph in phrases)
+    surface = _norm_phrase_surface(norm_text)
+    cleaned = tuple(p.strip() for p in phrases if p and p.strip())
+    return _has_phrase_word_bound(surface, cleaned)
 
 
 def _norm_phrase_surface(norm_text: str) -> str:
@@ -424,6 +430,21 @@ def verify_rewrite_fidelity(
     # F-24: Cho phép đảo thứ tự mệnh đề trên câu đơn thực thể (required_entities có đúng 1 thực thể)
     # miễn là mọi cặp (số, đơn vị) giữ nguyên và không đảo ngược thứ tự bên trong từng khoảng số (a - b -> b - a).
     is_single_ent_rewrite = bool(required_entities) and len(required_entities) == 1
+    # Exact date preservation (blocks 10/02/2027 -> 02/10/2027 swaps).
+    src_dates = Counter(_DATE_TOKEN_RE.findall(src))
+    cand_dates = Counter(_DATE_TOKEN_RE.findall(cand))
+    if src_dates != cand_dates:
+        reasons.append("date_token_changed")
+
+    # Preserve inline attribution citations when present in source.
+    for _cit_m in _CITATION_PAREN_RE.findall(src):
+        _cit_toks = _query_content_tokens(_cit_m)
+        if _cit_toks and not (_cit_toks <= _query_content_tokens(cand)):
+            reasons.append("dropped_citation")
+            break
+    if _BRACKET_CITE_RE.findall(src) and not _BRACKET_CITE_RE.findall(cand):
+        reasons.append("dropped_citation")
+
     if src_order != cand_order:
         # Repeated equal values may be deduplicated during rewriting. Preserve
         # the relative order of remaining values, while still rejecting reorderings.
@@ -435,11 +456,11 @@ def verify_rewrite_fidelity(
             except ValueError:
                 is_order_preserving_dedup = False
                 break
-        if not is_order_preserving_dedup and not is_single_ent_rewrite:
-            reasons.append("number_order_changed")
-        elif not is_order_preserving_dedup:
+        if not is_order_preserving_dedup:
+            # Always block reversed ranges (including intervening units like "25 °C đến 30 °C")
+            # and block value swaps between distinct clauses even for single-entity rewrites.
             _rng_pat = re.compile(
-                r"(?<![A-Za-zÀ-ỹĐđ0-9])(\d+(?:[.,]\d+)?)\s*(?:[–—\-]|đến|tới)\s*(\d+(?:[.,]\d+)?)(?![A-Za-zÀ-ỹĐđ0-9])",
+                r"(?<![A-Za-zÀ-ỹĐđ0-9])(\d+(?:[.,]\d+)?)\s*(?:°\s*c|độ\s*c|%|‰|cm|mm|m3|m³|m|kg|gr|g|cc|brix|ds/m|sào|công|ngày|tháng|năm)?\s*(?:[–—\-]|đến|tới)\s*(\d+(?:[.,]\d+)?)(?![A-Za-zÀ-ỹĐđ0-9])",
                 re.IGNORECASE,
             )
             src_rngs = {
@@ -452,8 +473,62 @@ def verify_rewrite_fidelity(
                 for rm in _rng_pat.finditer(cand_masked)
                 if (p1 := _parse_vi_number_sig(rm.group(1))) and (p2 := _parse_vi_number_sig(rm.group(2)))
             }
-            if any((b, a) in src_rngs and (a, b) not in src_rngs for a, b in cand_rngs):
+            if any((b, a) in src_rngs and (a, b) not in src_rngs for a, b in cand_rngs) or not is_single_ent_rewrite:
                 reasons.append("number_order_changed")
+            elif len(set(src_order)) >= 2:
+                # Permit whole-clause reordering on a single-entity sentence only when each number
+                # stays bound to its source clause's anchor terms; reject cross-clause/season swaps.
+                _clause_split_re = re.compile(r"[;.]+|\b(?:nhưng|trong\s+khi|còn)\b", re.IGNORECASE)
+                _clause_stops = frozenset({
+                    "có", "và", "là", "của", "cho", "với", "từ", "đến", "tới", "trên", "dưới",
+                    "khoảng", "đạt", "mức", "ở", "tại", "khi", "được", "các", "những", "này",
+                    "đó", "bị", "theo", "hay", "hoặc", "trong", "ngoài", "về", "như", "rất",
+                })
+
+                def _clause_profiles(txt: str) -> list[tuple[set[float], set[str]]]:
+                    profs: list[tuple[set[float], set[str]]] = []
+                    for seg in _clause_split_re.split(txt):
+                        seg = seg.strip()
+                        if not seg:
+                            continue
+                        nums = {
+                            p[0]
+                            for nm in _NUMBER_TOKEN_RE.finditer(seg)
+                            if (p := _parse_vi_number_sig(nm.group(0))) is not None
+                        }
+                        if not nums:
+                            continue
+                        toks = {
+                            w
+                            for w in re.findall(r"[a-zà-ỹđ]+", seg.lower())
+                            if len(w) >= 2 and w not in _clause_stops
+                        }
+                        profs.append((nums, toks))
+                    return profs
+
+                src_clauses = _clause_profiles(src_masked)
+                cand_clauses = _clause_profiles(cand_masked)
+                swapped = False
+                if len(src_clauses) >= 2 and len(cand_clauses) >= 2:
+                    for c_nums, c_toks in cand_clauses:
+                        if not c_toks:
+                            continue
+                        for val in c_nums:
+                            same_src = [s_toks for s_nums, s_toks in src_clauses if val in s_nums]
+                            diff_src = [s_toks for s_nums, s_toks in src_clauses if val not in s_nums]
+                            if not same_src or not diff_src:
+                                continue
+                            best_same = max(len(c_toks & st) for st in same_src)
+                            best_diff = max(len(c_toks & dt) for dt in diff_src)
+                            if best_diff > best_same:
+                                swapped = True
+                                break
+                        if swapped:
+                            break
+                elif len(src_clauses) <= 1:
+                    swapped = True
+                if swapped:
+                    reasons.append("number_order_changed")
     if not extra_vals and not missing_vals:
         # Kiểm tra không làm mất số 0 thập phân có nghĩa (vd 7,0 -> 7) theo đúng số lượng
         for val, frac in src_num_sig:
@@ -577,17 +652,39 @@ def verify_rewrite_fidelity(
         if mn and mn in src_norm and mn not in cand_norm:
             reasons.append(f"missing_banned_material:{mat}")
 
-    # 5. Khóa cực tính phủ định / kháng-nhiễm / nhạy cảm-chịu được (F-57)
+    # 5. Khóa cực tính phủ định / kháng-nhiễm / nhạy cảm-chịu được / cấm pháp lý (F-57)
+    _extra_legal_ban_phrases = ("cấm sử dụng", "bị cấm", "lộ trình loại bỏ", "không được phép sử dụng", "rút đăng ký")
     for grp_name, phrases in _POLARITY_GROUPS.items():
-        s_has = _has_polarity(src_norm, phrases)
-        c_has = _has_polarity(cand_norm, phrases)
+        eff_phrases = tuple(dict.fromkeys([*phrases, *_extra_legal_ban_phrases])) if grp_name == "legal_ban" else phrases
+        s_has = _has_polarity(src_norm, eff_phrases)
+        c_has = _has_polarity(cand_norm, eff_phrases)
         if grp_name == "tolerant_env":
             s_has = s_has or bool(re.search(r"(?<!\w)chịu(?!\w)", src_norm))
             c_has = c_has or bool(re.search(r"(?<!\w)chịu(?!\w)", cand_norm))
         if s_has and not c_has:
             reasons.append(f"dropped_polarity:{grp_name}")
-        elif grp_name in {"resistant_pest", "susceptible_pest", "sensitive_env", "tolerant_env"} and c_has and not s_has:
+        elif c_has and not s_has:
             reasons.append(f"inverted_or_added_polarity:{grp_name}")
+
+    # Detect negation scope shift across multi-clause contrasts (e.g. "không thơm nhưng kháng rầy" -> "rất thơm nhưng không kháng rầy").
+    _src_cl = [c.strip() for c in re.split(r"\b(?:nhưng|còn|trong khi)\b|;", src_norm) if c.strip()]
+    _cand_cl = [c.strip() for c in re.split(r"\b(?:nhưng|còn|trong khi)\b|;", cand_norm) if c.strip()]
+    if len(_src_cl) >= 2 and len(_cand_cl) >= 2:
+        _neg_re_sc = re.compile(r"(?<!\w)(?:không\s+thể|không|chưa|tránh)(?!\w)")
+        _src_neg_toks = {
+            tok
+            for cl in _src_cl
+            if _neg_re_sc.search(cl)
+            for tok in _query_content_tokens(_neg_re_sc.sub(" ", cl))
+        }
+        _cand_neg_toks = {
+            tok
+            for cl in _cand_cl
+            if _neg_re_sc.search(cl)
+            for tok in _query_content_tokens(_neg_re_sc.sub(" ", cl))
+        }
+        if _src_neg_toks and _cand_neg_toks and not (_src_neg_toks & _cand_neg_toks):
+            reasons.append("negation_scope_shifted")
 
     # Catch polarity predicates that remain present but exchange their targets
     # across the two sides of a contrast within the same prose block.

@@ -176,6 +176,18 @@ def _final_post_build_hygiene_v712(
         "saubenh:virut_cuon_la": "saubenh:vi_rut_cuon_la",
         "giongcay:l18": "giongcay:bong_vai_l18",
         "hoatchatduongchat:canxi_oxit_cao": "hoatchatduongchat:cao",
+        "sanphamvattu:phan_super_lan": "sanphamvattu:super_lan",
+        "sanphamvattu:lan_super": "sanphamvattu:super_lan",
+        "sanphamvattu:phan_lan_super": "sanphamvattu:super_lan",
+        "sanphamvattu:kali_clorua": "sanphamvattu:kcl",
+        "sanphamvattu:clorua_kali": "sanphamvattu:kcl",
+        "sanphamvattu:kalicorua": "sanphamvattu:kcl",
+        "sanphamvattu:kali_clorua_60_k20": "sanphamvattu:kcl",
+        "sanphamvattu:kali_kcl": "sanphamvattu:kcl",
+        "sanphamvattu:phan_dam_ure_9fb1": "sanphamvattu:dam_ure",
+        "sanphamvattu:voi_xam_dolomite": "sanphamvattu:dolomite",
+        "hoatchatduongchat:ka_li": "hoatchatduongchat:kali",
+        "caytrong:lua_mi_thong_thuong": "caytrong:lua_mi_thuong",
     }
     by_key = {str(e.get("entity_key") or ""): e for e in entities if e.get("entity_key")}
     for old_key, new_key in key_map.items():
@@ -203,10 +215,17 @@ def _final_post_build_hygiene_v712(
     entities[:] = [e for e in entities if e.get("entity_key")]
     entities_by_key = {str(e["entity_key"]): e for e in entities}
 
-    symptom_key = "trieuchung:rung_trai_non"
-    legacy_symptom = entities_by_key.get("saubenh:rung_trai_non")
-    if legacy_symptom:
-        symptom_target = entities_by_key.get(symptom_key)
+    symptom_reclass_map = {
+        "saubenh:rung_trai_non": "trieuchung:rung_trai_non",
+        "saubenh:bi_trang_an": "trieuchung:bi_trang_an",
+        "saubenh:dinh_la_chet": "trieuchung:dinh_la_chet",
+    }
+    symptom_target_keys = set(symptom_reclass_map.values())
+    for old_sym_k, new_sym_k in symptom_reclass_map.items():
+        legacy_symptom = entities_by_key.get(old_sym_k)
+        if not legacy_symptom:
+            continue
+        symptom_target = entities_by_key.get(new_sym_k)
         if symptom_target is not None and symptom_target is not legacy_symptom:
             aliases = list(symptom_target.get("aliases") or symptom_target.get("cach_goi") or [])
             for alias in [legacy_symptom.get("ten"), *(legacy_symptom.get("aliases") or []), *(legacy_symptom.get("cach_goi") or [])]:
@@ -216,11 +235,11 @@ def _final_post_build_hygiene_v712(
             symptom_target["cach_goi"] = list(aliases)
             entities.remove(legacy_symptom)
         else:
-            legacy_symptom["entity_key"] = symptom_key
+            legacy_symptom["entity_key"] = new_sym_k
             legacy_symptom["label"] = "TrieuChung"
             legacy_symptom["sub_label"] = "TrieuChung"
-        entities_by_key.pop("saubenh:rung_trai_non", None)
-        entities_by_key[symptom_key] = symptom_target or legacy_symptom
+        entities_by_key.pop(old_sym_k, None)
+        entities_by_key[new_sym_k] = symptom_target or legacy_symptom
 
     # Consolidate any collisions created by canonical key remapping.
     unique_entities: dict[str, dict[str, Any]] = {}
@@ -244,20 +263,50 @@ def _final_post_build_hygiene_v712(
     def remap(k: Any) -> Any:
         if not isinstance(k, str):
             return k
-        if k == "saubenh:rung_trai_non":
-            return symptom_key
+        if k in symptom_reclass_map:
+            return symptom_reclass_map[k]
         return key_map.get(k, k)
 
     for rel in relationships:
         for field in ("src_key", "dst_key"):
             if rel.get(field):
                 rel[field] = remap(rel[field])
+        if (
+            rel.get("rel_type") == "CHUA_HOAT_CHAT"
+            and rel.get("src_key") == "hoatchatduongchat:borax"
+            and rel.get("dst_key") == "hoatchatduongchat:bo"
+        ):
+            rel["rel_type"] = "CUNG_CAP_DUONG_CHAT"
         if rel.get("src_key") in entities_by_key:
             rel["src_label"] = entities_by_key[rel["src_key"]].get("sub_label") or entities_by_key[rel["src_key"]].get("label", "")
             rel["src_name"] = entities_by_key[rel["src_key"]].get("ten", rel.get("src_name", ""))
         if rel.get("dst_key") in entities_by_key:
             rel["dst_label"] = entities_by_key[rel["dst_key"]].get("sub_label") or entities_by_key[rel["dst_key"]].get("label", "")
             rel["dst_name"] = entities_by_key[rel["dst_key"]].get("ten", rel.get("dst_name", ""))
+    # Drop invalid DAC_TRI_CHO targeting reclassified symptoms or non-pesticide materials
+    _non_pest_roles = {"phan_bon", "cai_tao_dat", "vat_tu_nong_nghiep", "phụ phẩm", "sản phẩm chính"}
+    filtered_rels = []
+    for rel in relationships:
+        if rel.get("rel_type") == "BI_HAI_BOI" and rel.get("dst_key") in symptom_target_keys:
+            rel["rel_type"] = "CO_TRIEU_CHUNG"
+        if rel.get("rel_type") == "DAC_TRI_CHO":
+            dst_ent = entities_by_key.get(str(rel.get("dst_key") or ""), {})
+            dst_lbl = str(dst_ent.get("sub_label") or dst_ent.get("label") or rel.get("dst_label") or "")
+            if rel.get("dst_key") in symptom_target_keys or (dst_lbl and dst_lbl != "SauBenh"):
+                continue
+            src_k = str(rel.get("src_key") or "")
+            src_ent = entities_by_key.get(src_k, {})
+            src_role = classify_material_role(
+                src_k,
+                str(src_ent.get("ten") or rel.get("src_name") or ""),
+                aliases=list(src_ent.get("aliases") or src_ent.get("cach_goi") or ()),
+                regulatory_status=str(src_ent.get("regulatory_status") or ""),
+                existing_vai_tro=str(src_ent.get("vai_tro") or ""),
+            )
+            if src_role in _non_pest_roles:
+                continue
+        filtered_rels.append(rel)
+    relationships[:] = filtered_rels
     dedup_rels = []
     seen_rels = set()
     for rel in relationships:
@@ -275,7 +324,7 @@ def _final_post_build_hygiene_v712(
             if isinstance(fact.get(field), list):
                 fact[field] = list(dict.fromkeys(remap(k) for k in fact[field]))
         if fact.get("fact_type") == "HuongDanDacTri" and isinstance(fact.get("target_pest_keys"), list):
-            fact["target_pest_keys"] = [k for k in fact["target_pest_keys"] if k != symptom_key]
+            fact["target_pest_keys"] = [k for k in fact["target_pest_keys"] if k not in symptom_target_keys]
             if not fact["target_pest_keys"]:
                 fact["fact_type"] = "BuocCanhTac"
                 fact["phase"] = (
@@ -374,6 +423,15 @@ def _final_post_build_hygiene_v712(
                 fact[field] = [key for key in fact[field] if key in valid_keys]
 
     unit_by_id = {str(u.get("unit_id") or ""): u for u in text_units if u.get("unit_id")}
+    # Drop any relationships whose provenance unit is source_quarantined (pages 245/331/382 copy-paste).
+    relationships[:] = [
+        r
+        for r in relationships
+        if not unit_by_id.get(
+            str(r.get("unit_id") or (r.get("props") or {}).get("unit_id") or "").strip(),
+            {},
+        ).get("source_quarantined")
+    ]
     for fact in facts:
         ev_uids = [str(fact.get("unit_id") or "").strip()]
         ev_uids.extend(
@@ -389,17 +447,24 @@ def _final_post_build_hygiene_v712(
             if any(unit_by_id[uid].get("source_quarantined") for uid in ev_uids):
                 fact["source_quarantined"] = True
 
-    # Populate structured vai_tro for SanPhamVatTu / HoatChatDuongChat nodes (preserving existing explicit roles).
+    # Populate structured vai_tro for SanPhamVatTu / HoatChatDuongChat nodes (preserving non-generic explicit roles).
+    dac_tri_src_keys = {
+        str(r.get("src_key") or "")
+        for r in relationships
+        if str(r.get("rel_type") or "") == "DAC_TRI_CHO" and r.get("src_key")
+    }
     for ent in entities:
         lbl = str(ent.get("sub_label") or ent.get("label") or "")
         if lbl not in {"SanPhamVatTu", "HoatChatDuongChat"}:
             continue
+        ek = str(ent.get("entity_key") or "")
         ent["vai_tro"] = classify_material_role(
-            str(ent.get("entity_key") or ""),
+            ek,
             str(ent.get("ten") or ""),
             aliases=list(ent.get("aliases") or ent.get("cach_goi") or ()),
             regulatory_status=str(ent.get("regulatory_status") or ""),
             existing_vai_tro=str(ent.get("vai_tro") or ""),
+            is_pesticide_linked=(ek in dac_tri_src_keys),
         )
 
 def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
@@ -1195,6 +1260,34 @@ def finalize_canonical_facts_v60(
                 if tp_names:
                     fact["target_pests"] = tp_names
                     hydrated_target_pests += 1
+            if not str(fact.get("summary") or "").strip():
+                subj_nm = str(fact.get("subject_name") or ent_name_by_key.get(str(fact.get("subject_key") or ""), "")).strip()
+                pests_nm = ", ".join(str(x) for x in (fact.get("target_pests") or []) if x)
+                mats_nm_list = list(
+                    dict.fromkeys(
+                        str(x).strip()
+                        for x in (
+                            *(fact.get("materials") or ()),
+                            *(ent_name_by_key.get(str(k), "") for k in (fact.get("product_keys") or ())),
+                            *(ent_name_by_key.get(str(k), "") for k in (fact.get("active_ingredient_keys") or ())),
+                        )
+                        if str(x or "").strip()
+                    )
+                )
+                mats_nm = ", ".join(mats_nm_list)
+                dosage_s = str(fact.get("dosage_text") or "").strip()
+                ev_quote = ""
+                for ev in fact.get("evidence") or []:
+                    if isinstance(ev, dict) and str(ev.get("quote") or "").strip():
+                        ev_quote = str(ev["quote"]).strip()
+                        break
+                if pests_nm or mats_nm:
+                    parts_hd = [p for p in (subj_nm, f"phòng trừ {pests_nm}" if pests_nm else "", f"bằng {mats_nm}" if mats_nm else "", dosage_s) if p]
+                    fact["summary"] = " ".join(parts_hd).strip()
+                elif ev_quote:
+                    fact["summary"] = ev_quote
+                elif subj_nm:
+                    fact["summary"] = f"Hướng dẫn đặc trị trên {subj_nm}"
 
         if not (fact.get("condition_names") or []) and (fact.get("condition_keys") or []):
             cn = list(
@@ -1247,10 +1340,55 @@ def finalize_canonical_facts_v60(
             fact["concept_keys"] = dedup_ck
             hydrated_concept_keys += 1
 
+    # Deduplicate exact duplicate QuanSatTinhTrang facts while preserving unique evidence citations.
+    deduped_facts: list[dict[str, Any]] = []
+    obs_seen_map: dict[tuple[Any, ...], dict[str, Any]] = {}
+    deduped_obs_count = 0
+    for fact in facts:
+        if not isinstance(fact, dict) or str(fact.get("fact_type") or "") != "QuanSatTinhTrang":
+            deduped_facts.append(fact)
+            continue
+        obs_sig = (
+            str(fact.get("subject_key") or ""),
+            str(fact.get("trait_key") or ""),
+            str(fact.get("raw_value") or "").strip(),
+            fact.get("canonical_value_min"),
+            fact.get("canonical_value_max"),
+            str(fact.get("canonical_unit") or ""),
+            str(fact.get("season") or ""),
+            str(fact.get("stage_key") or ""),
+            str(fact.get("part_key") or ""),
+            tuple(sorted(str(x) for x in (fact.get("condition_keys") or []))),
+            tuple(sorted(str(x) for x in (fact.get("location_keys") or []))),
+        )
+        kept = obs_seen_map.get(obs_sig)
+        if kept is None:
+            obs_seen_map[obs_sig] = fact
+            deduped_facts.append(fact)
+            continue
+        existing_ev = kept.setdefault("evidence", [])
+        seen_ev = {
+            (str(e.get("unit_id") or ""), str(e.get("quote") or ""))
+            for e in existing_ev
+            if isinstance(e, dict)
+        }
+        for ev in fact.get("evidence") or []:
+            if isinstance(ev, dict):
+                ev_sig = (str(ev.get("unit_id") or ""), str(ev.get("quote") or ""))
+                if ev_sig not in seen_ev:
+                    existing_ev.append(ev)
+                    seen_ev.add(ev_sig)
+        if kept.get("exclude_from_retrieval") and not fact.get("exclude_from_retrieval"):
+            kept["exclude_from_retrieval"] = False
+        deduped_obs_count += 1
+    if deduped_obs_count:
+        facts[:] = deduped_facts
+
     return {
         "hydrated_target_pests": hydrated_target_pests,
         "hydrated_concept_keys": hydrated_concept_keys,
         "hydrated_aux_names": hydrated_aux_names,
+        "deduped_obs_facts": deduped_obs_count,
     }
 
 
@@ -2134,11 +2272,17 @@ def _backfill_page_metadata_and_hierarchy(
         if str(r.get("rel_type") or "") == "CO_XUAT_XU_TU"
     }
     _BAD_LOAI_GIONG = {"", "-", "—", "chưa rõ", "chưa xác định", "chưa xác định, cần bổ sung nguồn"}
+    quarantined_pids_bf = {int(pid) for pid in load_curation_v56().get("quarantined_pages", [245, 331, 382, 863, 864])}
 
     for p in pages_meta:
         pid = int(p.get("page_id", -1))
         title = str(p.get("title") or "").strip()
         if not title or pid <= 1:
+            continue
+        is_fixed_bf = bool(p.get("source_fixed_flag"))
+        if (pid in quarantined_pids_bf and not is_fixed_bf) or bool(p.get("source_quarantined")):
+            continue
+        if str(p.get("page_type") or "") in _EXCLUDED_PAGE_TYPES_V7:
             continue
         p_scope = str(p.get("entity_scope") or "")
         ibox, _bo_fix = fix_broken_order_from_family(dict(p.get("infobox") or {}))
@@ -3793,6 +3937,16 @@ def build_v60_index(
     _write_jsonl(out / "communities.jsonl", communities)
     _write_jsonl(out / "text_units.jsonl", text_units)
 
+    # Recompute final manifest counts from post-remediation entities & facts (never stale pre-cleanup counters).
+    final_conflicts = sum(1 for f in facts if isinstance(f, dict) and f.get("conflict_flag"))
+    final_non_plant_taxa = sum(
+        1
+        for e in entities
+        if isinstance(e, dict)
+        and str(e.get("sub_label") or e.get("label") or "") == "PhanLoaiSinhHoc"
+        and (e.get("is_plant") is False or str(e.get("vai_tro") or "") == "phi_thuc_vat")
+    )
+
     manifest: dict[str, Any] = {
         "schema_version": "wikicrop-v6.0-graphrag",
         "run_id": run_id,
@@ -3808,8 +3962,8 @@ def build_v60_index(
             "facts": len(facts),
             "relationships": len(relationships),
             "communities": len(communities),
-            "conflicts": int(canon["conflict_count"]),
-            "non_plant_taxa": len(canon["non_plant_taxa"]),
+            "conflicts": final_conflicts,
+            "non_plant_taxa": final_non_plant_taxa,
         },
         "shacl": {
             "passed": bool(shacl["passed"]),

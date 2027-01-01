@@ -334,6 +334,40 @@ def validate_graph_shacl_v60(
                         })
 
     if ocr_pat is not None:
+        for idx, ent in enumerate(entities):
+            if not isinstance(ent, dict):
+                continue
+            ek = str(ent.get("entity_key") or f"ent[{idx}]")
+            ten = str(ent.get("ten") or "")
+            if ten and ocr_pat.search(ten):
+                violations.append({
+                    "code": "OCR_LEAK_IN_ENTITY",
+                    "target": ek,
+                    "message": f"Entity {ek} name {ten!r} contains OCR degree artifact",
+                })
+        for idx, fact in enumerate(facts):
+            if not isinstance(fact, dict):
+                continue
+            if fact.get("exclude_from_retrieval") or fact.get("source_quarantined"):
+                continue
+            fid = str(fact.get("fact_id") or f"fact[{idx}]")
+            f_text = f"{fact.get('raw_value') or ''} {fact.get('unit_raw') or ''}".strip()
+            is_safely_quarantined = (
+                fact.get("unit_anomaly") is True
+                and fact.get("canonical_value_min") is None
+                and fact.get("canonical_value_max") is None
+            )
+            if is_safely_quarantined:
+                continue
+            has_ocr_match = bool(f_text and ocr_pat.search(f_text)) and not (
+                fact.get("unit_raw") in {"°C", "ºC"} and re.search(r"[°º]\s*C", str(fact.get("raw_value") or ""))
+            )
+            if fact.get("ocr_temp_suspect") is True or has_ocr_match:
+                violations.append({
+                    "code": "OCR_LEAK_IN_FACT",
+                    "target": fid,
+                    "message": f"Active fact {fid} contains OCR degree artifact ({f_text!r})",
+                })
         for idx, comm in enumerate(communities):
             if not isinstance(comm, dict):
                 continue

@@ -131,6 +131,7 @@ def build_plant_profile_text(
     _rank_order = {"bo": 1, "ho": 2, "phan_ho": 3, "tong": 4, "chi": 5, "loai": 6, "duoi_loai": 7}
     nested_taxa: list[tuple[int, int, str]] = []
     extra_parent_notes: dict[str, str] = {}
+    extra_family_notes: dict[str, str] = {}
     for row in taxonomy_rows or ():
         if not isinstance(row, dict):
             continue
@@ -145,6 +146,7 @@ def build_plant_profile_text(
                 if gs:
                     groups.append(gs)
         row_taxa = row.get("taxa")
+        row_fam = ""
         if isinstance(row_taxa, (list, tuple)):
             for tk in row_taxa:
                 if not isinstance(tk, dict):
@@ -157,25 +159,37 @@ def build_plant_profile_text(
                     hop_val = int(tk.get("hop") if tk.get("hop") is not None else 1)
                 except (TypeError, ValueError, OverflowError):
                     hop_val = 1
-                rank_display = "h\u1ecd" if norm_vi_key(rank) == "ho" else rank
+                rank_display = "h\u1ecd" if norm_vi_key(rank) in {"ho", "h\u1ecd"} else rank
+                if norm_vi_key(rank) in {"ho", "h\u1ecd"} and not row_fam:
+                    row_fam = t_name
                 lbl_txt = f"{rank_display}: {t_name}" if rank_display else t_name
                 nested_taxa.append((0 if hop_val == 0 else 1, _rank_order.get(norm_vi_key(rank), 99), lbl_txt))
         else:
             t_name = str(row.get("ten") or row.get("taxon_name") or "").strip()
             if t_name and norm_vi_key(t_name) != "plantae":
                 rank = str(row.get("rank") or "").strip()
-                rank_display = "h\u1ecd" if norm_vi_key(rank) == "ho" else rank
+                rank_display = "h\u1ecd" if norm_vi_key(rank) in {"ho", "h\u1ecd"} else rank
+                if norm_vi_key(rank) in {"ho", "h\u1ecd"} and not row_fam:
+                    row_fam = t_name
                 taxa.append(f"{rank_display}: {t_name}" if rank_display else t_name)
+        if row_fam:
+            if subj_n:
+                extra_family_notes.setdefault(norm_vi_key(subj_n), row_fam)
+            if crop_n:
+                extra_family_notes.setdefault(norm_vi_key(crop_n), row_fam)
     if nested_taxa:
         nested_taxa.sort(key=lambda item: (item[0], item[1], item[2]))
         taxa.extend(item[2] for item in nested_taxa)
-    if extra_parent_notes:
+    if extra_parent_notes or extra_family_notes:
         enriched_lines: list[str] = []
         for ln in lines:
             head_k = norm_vi_key(ln.split(" (", 1)[0].split(";", 1)[0])
             p_crop = extra_parent_notes.get(head_k)
             if p_crop and "; cây:" not in ln:
                 ln = f"{ln}; cây: {p_crop}"
+            f_name = extra_family_notes.get(head_k) or (extra_family_notes.get(norm_vi_key(p_crop)) if p_crop else "")
+            if f_name and "; họ:" not in ln:
+                ln = f"{ln}; họ: {f_name}"
             enriched_lines.append(ln)
         lines = enriched_lines
     snips = [str(s).strip() for s in (trait_snippets or ()) if str(s).strip()]
@@ -192,13 +206,13 @@ def build_plant_profile_text(
     family_name = ""
     extra_taxa: list[str] = []
     for tx in dict.fromkeys(taxa[:6]):
-        if (norm_vi_key(tx).startswith("ho ") or tx.lower().startswith(("h\u1ecd:", "ho:"))) and not family_name:
+        if (norm_vi_key(tx).startswith(("ho ", "h\u1ecd ")) or tx.lower().startswith(("h\u1ecd:", "ho:"))) and not family_name:
             family_name = (tx.split(":", 1)[1] if ":" in tx else tx.split(None, 1)[1]).strip()
         else:
             extra_taxa.append(tx)
     if lines:
         head_parts = [lines[0]]
-        if family_name and "; họ:" not in head_parts[0]:
+        if family_name and not extra_family_notes and "; họ:" not in head_parts[0]:
             head_parts.append(f"họ: {family_name}")
         if groups and "; nhóm:" not in head_parts[0]:
             head_parts.append("nhóm: " + ", ".join(dict.fromkeys(groups[:3])))
@@ -327,10 +341,17 @@ def _biological_premise_rules() -> tuple[dict[str, Any], ...]:
     return tuple(rule for rule in rules if isinstance(rule, dict))
 
 
+def _fold_ascii_premise(text: str) -> str:
+    nfc = unicodedata.normalize("NFC", text or "").replace("đ", "d").replace("Đ", "D")
+    return "".join(ch for ch in unicodedata.normalize("NFD", nfc) if unicodedata.category(ch) != "Mn")
+
+
 def _has_biological_incompatibility(query: str, plant_profile: str) -> bool:
     """Match ontology rules against query actions and profile taxon families/crop names."""
     q = unicodedata.normalize("NFC", query or "").casefold()
     q_norm = norm_vi_key(q)
+    q_ascii = _fold_ascii_premise(q_norm)
+    q_is_unaccented = q_norm == q_ascii
     families = {
         norm_vi_key(value)
         for value in re.findall(r";\s*họ:\s*([^;\n]+)", unicodedata.normalize("NFC", plant_profile), re.IGNORECASE)
@@ -338,20 +359,38 @@ def _has_biological_incompatibility(query: str, plant_profile: str) -> bool:
     for rule in _biological_premise_rules():
         rule_families = {norm_vi_key(str(value)) for value in rule.get("taxon_families", ())}
         fallback_terms = [norm_vi_key(str(value)) for value in rule.get("fallback_crop_terms", ())]
-        if "*" not in rule_families and not (families & rule_families) and not any(
-            term and re.search(rf"(?<!\w){re.escape(term)}(?!\w)", q_norm) for term in fallback_terms
-        ):
+        fam_hit = "*" in rule_families or bool(families & rule_families)
+        if not fam_hit:
+            for term in fallback_terms:
+                if not term:
+                    continue
+                if re.search(rf"(?<!\w){re.escape(term)}(?!\w)", q_norm):
+                    fam_hit = True
+                    break
+                if q_is_unaccented or " " in term:
+                    term_ascii = _fold_ascii_premise(term)
+                    if term_ascii and re.search(rf"(?<!\w){re.escape(term_ascii)}(?!\w)", q_ascii):
+                        fam_hit = True
+                        break
+        if not fam_hit:
             continue
         excludes = [norm_vi_key(str(value)) for value in rule.get("exclude_crop_terms", ())]
-        if any(term and term in q_norm for term in excludes):
+        if any(
+            term and (
+                term in q_norm
+                or ((q_is_unaccented or " " in term) and _fold_ascii_premise(term) in q_ascii)
+            )
+            for term in excludes
+        ):
             continue
         for pattern in rule.get("action_patterns", ()):
-            if re.search(str(pattern), q, re.IGNORECASE):
+            pat_s = str(pattern)
+            if re.search(pat_s, q, re.IGNORECASE):
                 return True
-    q_ascii = "".join(
-        ch for ch in unicodedata.normalize("NFD", q_norm.replace("đ", "d").replace("Đ", "D"))
-        if unicodedata.category(ch) != "Mn"
-    )
+            if q_is_unaccented:
+                pat_ascii = _fold_ascii_premise(pat_s)
+                if pat_ascii and re.search(pat_ascii, q_ascii, re.IGNORECASE):
+                    return True
     rice_terms = ("lua", "lua nuoc")
     if any(re.search(rf"(?<!\w){term}(?!\w)", q_ascii) for term in rice_terms):
         impossible_actions = (
@@ -428,7 +467,12 @@ def _valid_context_query(query: str, plant_profile: str) -> bool:
     )
     same_family = "c\u00f9ng h\u1ecd" in q
     families = re.findall(r";\s*h\u1ecd:\s*([^;\n]+)", unicodedata.normalize("NFC", plant_profile).lower())
-    if graft and len(families) > 1 and len({norm_vi_key(family) for family in families}) == 1:
+    if (
+        graft
+        and len(families) > 1
+        and len({norm_vi_key(family) for family in families}) == 1
+        and crop_count <= len(families)
+    ):
         same_family = True
     if graft and not families:
         crop_families = _families_in_crop_text(query)

@@ -411,7 +411,11 @@ _REVERSED_SIGNATURES: dict[str, set[tuple[str, str]]] = {
         ("HoatChatDuongChat", "CayTrong"),
         ("HoatChatDuongChat", "GiongCay"),
     },
-    "CUNG_CAP_DUONG_CHAT": {("HoatChatDuongChat", "SanPhamVatTu")},
+    "CUNG_CAP_DUONG_CHAT": {
+        ("HoatChatDuongChat", "SanPhamVatTu"),
+        ("HoatChatDuongChat", "CayTrong"),
+        ("HoatChatDuongChat", "GiongCay"),
+    },
     "THICH_HOP_VOI": {("DieuKienMoiTruong", h) for h in _HOST_LABELS},
     "NHAY_CAM_VOI": {("DieuKienMoiTruong", h) for h in _HOST_LABELS},
     "CO_XUAT_XU_TU": {("DiaDanh", h) for h in _HOST_LABELS},
@@ -454,7 +458,24 @@ def validate_block_extraction_v60(
 ) -> list[ValidationIssueV60]:
     """Kiểm tra hướng cạnh, bậc phân loại, tự lặp, cực tính, vật tư tránh, BoPhanCay và dẫn chứng nguyên văn."""
     issues: list[ValidationIssueV60] = []
+    if extraction.block_id and block.get("block_id") is not None and extraction.block_id != str(block.get("block_id")):
+        issues.append(
+            ValidationIssueV60(
+                code="BLOCK_ID_MISMATCH",
+                message=f"Extraction block_id {extraction.block_id!r} != {block.get('block_id')!r}",
+                local_id=extraction.block_id,
+            )
+        )
+    if extraction.page_id and block.get("page_id") is not None and int(extraction.page_id) != int(block.get("page_id")):
+        issues.append(
+            ValidationIssueV60(
+                code="PAGE_ID_MISMATCH",
+                message=f"Extraction page_id {extraction.page_id!r} != {block.get('page_id')!r}",
+                local_id=str(extraction.page_id),
+            )
+        )
     entities_by_id: dict[str, ExtractedEntityV60] = {}
+    all_local_ids: set[str] = set()
     for e in extraction.entities:
         if e.local_id in entities_by_id:
             issues.append(
@@ -465,6 +486,29 @@ def validate_block_extraction_v60(
                 )
             )
         entities_by_id[e.local_id] = e
+        all_local_ids.add(e.local_id)
+    for item in (*extraction.trait_observations, *extraction.pesticide_guidances, *extraction.cultivation_steps):
+        lid = str(getattr(item, "local_id", "") or "")
+        if lid:
+            if lid in all_local_ids:
+                issues.append(
+                    ValidationIssueV60(
+                        code="DUPLICATE_LOCAL_ID",
+                        message=f"Duplicate item local_id {lid!r}",
+                        local_id=lid,
+                    )
+                )
+            all_local_ids.add(lid)
+        for ev in getattr(item, "evidence", ()) or ():
+            occ = getattr(ev, "occurrence_index", None)
+            if occ is not None and int(occ) < 0:
+                issues.append(
+                    ValidationIssueV60(
+                        code="INVALID_OCCURRENCE_INDEX",
+                        message=f"Negative occurrence_index {occ} on {lid}",
+                        local_id=lid,
+                    )
+                )
     chunks_by_id = {c["chunk_id"]: str(c.get("clean_text", "")) for c in block.get("chunks", [])}
 
     for obs in extraction.trait_observations:

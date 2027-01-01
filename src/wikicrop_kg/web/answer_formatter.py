@@ -165,7 +165,13 @@ _PURE_ABIOTIC_TERMS: tuple[str, ...] = tuple(
 
 def _is_negative_resistance_val(text: str) -> bool:
     vn = norm_vi_key(text or "")
-    return any(term in vn for term in _NEGATIVE_RESIST_TERMS)
+    for term in _NEGATIVE_RESIST_TERMS:
+        if term == "yếu":
+            if re.search(r"(?<!chủ\s)(?<!\w)yếu(?!\w)", vn):
+                return True
+        elif term in vn:
+            return True
+    return False
 
 
 def _is_pure_abiotic_val(text: str) -> bool:
@@ -786,7 +792,19 @@ def _is_subject_in_scope(
         and ":" in subj_key
         and _is_variety_key(subj_key)
         and any(
-            subj_key.split(":")[1] == slug or subj_key.split(":")[1].startswith(f"{slug}_")
+            subj_key.split(":")[1] == slug
+            or (
+                subj_key.split(":")[1].startswith(f"{slug}_")
+                and sn_bare not in _get_distinct_kg_crop_names()
+                and any(
+                    sn_bare == cs
+                    or (
+                        sn_bare.startswith(f"{cs} ")
+                        and slugify_vi(cs) == slug
+                    )
+                    for cs in c_surfs
+                )
+            )
             for slug in scope["allowed_crop_slugs"]
         )
     ):
@@ -872,7 +890,10 @@ def _collect_foreign_plant_surfaces(
             ptn,
         ).strip()
         if ptn_clean and not ptn_clean.startswith("kỹ thuật"):
-            if slugify_vi(ptn_clean) in scope["allowed_crop_slugs"]:
+            _ptn_slug = slugify_vi(ptn_clean)
+            if _ptn_slug in scope["allowed_crop_slugs"] and not any(
+                slugify_vi(cs) == _ptn_slug and cs != ptn_clean for cs in scope["crop_surfaces"]
+            ):
                 continue
             _maybe_add(ptn_clean)
         elif not ptn.startswith("kỹ thuật"):
@@ -1940,6 +1961,14 @@ def _clean_spec_value(value: str) -> str:
     txt = re.sub(r"([–—\-])\s+từ\s+(?=\d)", r"\1 ", txt, flags=re.IGNORECASE)
     txt = re.sub(r"(?i)(?<!\w)tấn\s+trên\s+(?:hecta|héc-?ta|ha)\s*,?\s*tấn/ha(?!\w)", "tấn/ha", txt)
     txt = re.sub(r"(?i)(?<!\w)(tấn/ha)(?:\s+\1)+(?!\w)", r"\1", txt)
+    txt = re.sub(r"(?i)(?<!\w)(tấn)\s+(tấn/ha)(?!\w)", r"\2", txt)
+    txt = re.sub(r"(?i)(?<!\w)(kg)\s+(kg/ha)(?!\w)", r"\2", txt)
+    txt = re.sub(r"(?i)(?<!\w)(tạ)\s+(tạ/ha)(?!\w)", r"\2", txt)
+    txt = re.sub(r"(?i)(?<!\w)(cm|mm|ngày|tháng)(?:\s+\1)+(?!\w)", r"\1", txt)
+    txt = re.sub(r"\[\[([^|\]]+)\|([^\]]+)\]\]", r"\2", txt)
+    txt = re.sub(r"\[\[([^\]]+)\]\]", r"\1", txt)
+    txt = re.sub(r"'{2,3}", "", txt)
+    txt = re.sub(r"={2,}\s*([^=]+?)\s*={2,}", r"\1", txt)
     txt = re.sub(r"\s+", " ", txt).strip(" .;")
     return txt
 
@@ -2699,7 +2728,11 @@ def _build_variety_recommendation_answer(
         asked_pests.append(p_base)
     asked_abiotic_kws = [
         kw for kw in ("phèn", "mặn", "hạn", "lạnh", "úng", "ngập", "chua", "đổ ngã", "rét", "nóng")
-        if kw in qn_rec
+        if (
+            bool(re.search(r"(?<!\w)hạn(?!\s+chế)(?!\w)", qn_rec))
+            if kw == "hạn"
+            else bool(re.search(rf"(?<!\w){re.escape(kw)}(?!\w)", qn_rec))
+        )
     ]
     wants_short_duration = "ngắn ngày" in qn_rec
     for f in variety_trait_facts:
@@ -3084,7 +3117,7 @@ def _build_direct_graph_answers(
         re.search(r"\bdùng\s+làm\b(?!\s+(?:gốc\s+ghép|cây\s+chắn\s+gió|cây\s+che\s+bóng|phân\s+xanh))", qn)
     )
     has_non_taxonomy_clause = any(
-        w in qn_no_crop_noun
+        (bool(re.search(r"(?<!\w)vị(?!\w)", qn_no_crop_noun)) if w == "vị " else (bool(re.search(rf"(?<!\w){re.escape(w.strip())}(?!\w)", qn_no_crop_noun)) if len(w.strip()) <= 4 else w in qn_no_crop_noun))
         for w in (
             "vì sao", "tại sao", "nguyên nhân", "cơ chế", "hợp chất", "thành phần", "vị ", "đặc điểm",
             "kỹ thuật", "trồng", "chăm sóc", "bón phân", "tưới", "thu hoạch", "canh tác", "phòng trừ",
@@ -3112,7 +3145,7 @@ def _build_direct_graph_answers(
         )
     )
     cross_rel_only = wants_cross_rel and not any(
-        h in qn
+        (bool(re.search(r"\bph\b", qn)) if h == "ph" else h in qn)
         for h in (
             "sâu", "bệnh", "năng suất", "bón phân", "đất", "ph", "thời vụ", "thuốc",
             "vì sao", "tại sao", "ưu điểm", "nhược điểm", "lợi ích", "mục đích", "kỹ thuật", "chăm sóc",
@@ -3681,7 +3714,10 @@ def _build_direct_graph_answers(
                     is_own_page = (
                         (bool(v_surfs) and any(re.search(rf"(?<!\w){re.escape(vs)}(?!\w)", u_title_n) for vs in v_surfs))
                         or pt_bare in scope["crop_surfaces"]
-                        or slugify_vi(pt_bare) in scope["allowed_crop_slugs"]
+                        or (
+                            slugify_vi(pt_bare) in scope["allowed_crop_slugs"]
+                            and not any(slugify_vi(cs) == slugify_vi(pt_bare) and cs != pt_bare for cs in scope["crop_surfaces"])
+                        )
                     )
                     if not is_own_page:
                         continue
@@ -5903,7 +5939,10 @@ def format_web_answer(
                 pt_bare = re.sub(r"^(?:cây|giống|kỹ thuật trồng và chăm sóc|danh sách giống|các giống)\s+", "", u_title_n).strip()
                 is_exact_crop_page = bool(pt_bare) and (
                     pt_bare in scope["crop_surfaces"]
-                    or slugify_vi(pt_bare) in scope["allowed_crop_slugs"]
+                    or (
+                        slugify_vi(pt_bare) in scope["allowed_crop_slugs"]
+                        and not any(slugify_vi(cs) == slugify_vi(pt_bare) and cs != pt_bare for cs in scope["crop_surfaces"])
+                    )
                 )
                 is_list_page = bool(re.match(r"^(?:danh sách|các giống)\b", u_title_n))
                 if variety_surfaces:
@@ -6609,6 +6648,22 @@ def format_web_answer(
         for p in summary_paragraphs
         if (cs := _clean_display_text(p)) and re.search(r"[A-Za-zÀ-ỹĐđ0-9]", cs)
     ]
+    # Epistemic contradiction guard: drop a "chưa ghi nhận..." paragraph when other paragraphs
+    # in the same single-subject response already present concrete verified data.
+    if not is_multi_subject and len(summary_paragraphs) >= 2:
+        _neg_ep_re = re.compile(r"\b(?:chưa\s+ghi\s+nhận|không\s+ghi\s+nhận|chưa\s+có\s+thông\s+tin)\b", re.IGNORECASE)
+        _has_pos_para = any(
+            not _neg_ep_re.search(p) and not p.lstrip().startswith(("Lưu ý", "[Cảnh báo"))
+            for p in summary_paragraphs
+        )
+        if _has_pos_para:
+            summary_paragraphs = [
+                p for p in summary_paragraphs
+                if not (
+                    _neg_ep_re.search(p)
+                    and not p.lstrip().startswith(("Lưu ý", "[Cảnh báo"))
+                )
+            ]
 
     return {
         "summary_paragraphs": summary_paragraphs,

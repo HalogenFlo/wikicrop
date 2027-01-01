@@ -129,6 +129,27 @@ def _resolve_model_target(rel_path: str, models_root: Path) -> Path:
     return target
 
 
+def _cached_file_sha256(path: Path) -> str:
+    """Compute and cache SHA-256 keyed by (resolved_path, size, mtime_ns)."""
+    resolved = path.resolve()
+    stat = resolved.stat()
+    key = (str(resolved), stat.st_size, stat.st_mtime_ns)
+    with _SHA256_CACHE_LOCK:
+        cached = _SHA256_CACHE.get(key)
+    if cached is not None:
+        return cached
+    digest = hashlib.sha256()
+    with resolved.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    actual = digest.hexdigest().lower()
+    with _SHA256_CACHE_LOCK:
+        _SHA256_CACHE[key] = actual
+        if len(_SHA256_CACHE) > 128:
+            _SHA256_CACHE.pop(next(iter(_SHA256_CACHE)))
+    return actual
+
+
 def resolve_active_slm_config(default_path: Path, default_sha256: str = "") -> tuple[Path, str, dict[str, Any]]:
     """Resolve the atomic active-model pointer, falling back to the configured GGUF."""
     fallback_path = Path(default_path)
@@ -148,11 +169,7 @@ def resolve_active_slm_config(default_path: Path, default_sha256: str = "") -> t
         sha = pointer.get("sha256", "")
         if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha.strip()):
             raise TypeError("pointer_sha_invalid")
-        digest = hashlib.sha256()
-        with target.open("rb") as fh:
-            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                digest.update(chunk)
-        if digest.hexdigest().lower() != sha.strip().lower():
+        if _cached_file_sha256(target) != sha.strip().lower():
             raise ValueError("pointer_sha_mismatch")
         schema_version = str(pointer.get("schema_version") or "")
         schema_hash = str(pointer.get("schema_hash") or "")
@@ -186,11 +203,7 @@ def resolve_premise_specialist_config() -> tuple[Path, str, dict[str, Any]] | No
         sha = spec.get("sha256", "")
         if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha.strip()):
             return None
-        digest = hashlib.sha256()
-        with target.open("rb") as fh:
-            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                digest.update(chunk)
-        if digest.hexdigest().lower() != sha.strip().lower():
+        if _cached_file_sha256(target) != sha.strip().lower():
             return None
         metadata = {
             "schema_version": str(spec.get("schema_version") or ""),
@@ -216,19 +229,7 @@ def verify_gguf_file(path: Path, expected_sha256: str = "", min_bytes: int = 102
                 return False, "invalid_gguf_magic"
         exp = (expected_sha256 or "").strip().lower()
         if exp:
-            key = (str(resolved), stat.st_size, stat.st_mtime_ns)
-            with _SHA256_CACHE_LOCK:
-                actual = _SHA256_CACHE.get(key)
-            if actual is None:
-                digest = hashlib.sha256()
-                with resolved.open("rb") as fh:
-                    for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                        digest.update(chunk)
-                actual = digest.hexdigest().lower()
-                with _SHA256_CACHE_LOCK:
-                    _SHA256_CACHE[key] = actual
-                    if len(_SHA256_CACHE) > 128:
-                        _SHA256_CACHE.pop(next(iter(_SHA256_CACHE)))
+            actual = _cached_file_sha256(resolved)
             if actual != exp:
                 return False, f"sha256_mismatch:{actual[:12]}"
     except OSError as exc:
@@ -366,6 +367,17 @@ class LocalGGUFRunner:
 
     def close(self) -> None:
         """Dừng sạch tiến trình con `llama-server` (nếu có) để không rò rỉ tiến trình nền / RAM."""
+        pending_jobs: list[dict[str, Any]] = []
+        with self._queue_condition:
+            while self._queue:
+                _, _, qjob = heapq.heappop(self._queue)
+                if not qjob["started"].is_set():
+                    qjob["abandoned"] = True
+                    qjob["result"] = (None, "unavailable", 0.0)
+                    pending_jobs.append(qjob)
+            self._queue_condition.notify_all()
+        for qjob in pending_jobs:
+            qjob["done"].set()
         with self._exec_lock, self._init_lock:
             proc = self._server_proc
             self._server_proc = None
@@ -671,13 +683,17 @@ class LocalGGUFRunner:
                 while not self._queue:
                     self._queue_condition.wait()
                 _, _, job = heapq.heappop(self._queue)
-            done = job["done"]
-            cancel_event = job["cancel_event"]
-            if job.get("abandoned") or (cancel_event is not None and cancel_event.is_set()):
-                job["result"] = (None, "cancelled" if (cancel_event is not None and cancel_event.is_set()) else "busy_queue", 0.0)
-                done.set()
-                continue
-            job["started"].set()
+                done = job["done"]
+                cancel_event = job["cancel_event"]
+                if job.get("abandoned") or (cancel_event is not None and cancel_event.is_set()):
+                    job["result"] = (
+                        None,
+                        "cancelled" if (cancel_event is not None and cancel_event.is_set()) else "busy_queue",
+                        0.0,
+                    )
+                    done.set()
+                    continue
+                job["started"].set()
             started = time.perf_counter()
             try:
                 if cancel_event is not None and cancel_event.is_set():
@@ -692,6 +708,8 @@ class LocalGGUFRunner:
                         if job["kind"] == "llama_server":
                             if not srv_url:
                                 result = (None, unavail or "unavailable", 0.0)
+                            elif cancel_event is not None and cancel_event.is_set():
+                                result = (None, "cancelled", (time.perf_counter() - started) * 1000.0)
                             else:
                                 raw = self._call_llama_server(
                                     job["prompt"], max_tokens=job["max_tokens"], temperature=job["temperature"],
@@ -699,7 +717,10 @@ class LocalGGUFRunner:
                                     timeout_s=job["timeout_s"], json_schema=job["json_schema"],
                                     server_url=srv_url, server_api_key=srv_key,
                                 )
-                                result = (strip_thinking_tags(raw), "ok", (time.perf_counter() - started) * 1000.0)
+                                if cancel_event is not None and cancel_event.is_set():
+                                    result = (None, "cancelled", (time.perf_counter() - started) * 1000.0)
+                                else:
+                                    result = (strip_thinking_tags(raw), "ok", (time.perf_counter() - started) * 1000.0)
                         elif llm_inst is None:
                             result = (None, unavail or "unavailable", 0.0)
                         else:
@@ -772,10 +793,11 @@ class LocalGGUFRunner:
         queue_deadline = time.monotonic() + wait_limit
         execution_deadline: float | None = None
         while not job["done"].is_set():
-            if cancel_event is not None and cancel_event.is_set() and not job["started"].is_set():
+            if cancel_event is not None and cancel_event.is_set():
                 with self._queue_condition:
-                    job["abandoned"] = True
-                return None, "cancelled", (time.perf_counter() - t0) * 1000.0
+                    if not job["started"].is_set():
+                        job["abandoned"] = True
+                        return None, "cancelled", (time.perf_counter() - t0) * 1000.0
             if job["started"].is_set() and execution_deadline is None:
                 execution_deadline = time.monotonic() + max(0.0, limit)
             deadline = execution_deadline if execution_deadline is not None else queue_deadline
@@ -784,19 +806,13 @@ class LocalGGUFRunner:
                 if job["done"].is_set():
                     break
                 status = "timeout_fallback" if execution_deadline is not None else "busy_queue"
-                if not job["started"].is_set():
-                    with self._queue_condition:
+                with self._queue_condition:
+                    if not job["started"].is_set():
                         job["abandoned"] = True
                 return None, status, (time.perf_counter() - t0) * 1000.0
             job["done"].wait(min(0.025, remaining))
         result = job.get("result", (None, "busy_queue", 0.0))
         if result[1] != "ok":
             return result[0], result[1], (time.perf_counter() - t0) * 1000.0
-        # Queue delay is independent from model execution budget. A caller waits for its execution budget
-        # after dequeue; the owner always remains sole caller even if this caller times out.
-        if (time.perf_counter() - t0) > wait_limit + limit:
-            if not job["started"].is_set():
-                with self._queue_condition:
-                    job["abandoned"] = True
-            return None, "timeout_fallback", (time.perf_counter() - t0) * 1000.0
+        # Caller waited for its execution budget and received a valid `"ok"` result; do not discard on timer jitter.
         return result

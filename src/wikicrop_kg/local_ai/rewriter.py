@@ -65,7 +65,7 @@ SYSTEM_SELECT_AND_REWRITE = (
 )
 
 _BANNED_WARN_RE = re.compile(
-    r"cấm hoặc rút khỏi danh mục|đã bị cấm sử dụng tại việt nam",
+    r"cấm hoặc rút khỏi danh mục|đã bị cấm sử dụng tại việt nam|bị cấm sử dụng|cấm lưu hành|loại bỏ khỏi danh mục|rút khỏi danh mục|chứa hoạt chất cấm|thu hồi đăng ký|đã rút đăng ký",
     re.IGNORECASE,
 )
 _QUERY_CODE_ANCHOR_RE = re.compile(r"\b(?:[A-Za-zĐđ]+\d+[A-Za-z0-9.-]*|\d+[A-Za-zĐđ]+)\b")
@@ -525,15 +525,24 @@ class LockedFactRewriter:
             # KHÔNG kèm `Câu hỏi:` để SLM tuyệt đối chỉ biên tập dữ kiện, không bẻ câu theo câu hỏi (fix WC300V21_020)
             user_prompt = f"Dữ kiện đã khóa:\n{chunk_raw}"
             est_tokens = max(140, min(320, int(len(chunk_raw) * 0.65) + 64))
+            try:
+                _gen_params = inspect.signature(self.backend.generate).parameters
+            except (TypeError, ValueError):
+                _gen_params = {}
+            _gen_extra: dict[str, Any] = {}
+            if "priority" in _gen_params:
+                _gen_extra["priority"] = 30
+            if "lock_wait_s" in _gen_params:
+                _gen_extra["lock_wait_s"] = max(2.0, float(getattr(self.backend, "lock_wait_s", 2.0)))
+            if cancel_event is not None and "cancel_event" in _gen_params:
+                _gen_extra["cancel_event"] = cancel_event
             rewritten, status, lat_ms = self.backend.generate(
                 SYSTEM_REWRITE_LOCKED_FACTS,
                 user_prompt,
                 max_tokens=est_tokens,
                 temperature=0.0,
                 json_mode=False,
-                **({"priority": 30} if "priority" in inspect.signature(self.backend.generate).parameters else {}),
-                **({"lock_wait_s": max(2.0, float(getattr(self.backend, "lock_wait_s", 2.0)))} if "lock_wait_s" in inspect.signature(self.backend.generate).parameters else {}),
-                **({"cancel_event": cancel_event} if cancel_event is not None else {}),
+                **_gen_extra,
             )
             total_latency_ms += lat_ms
             if not rewritten or status != "ok":
@@ -998,15 +1007,24 @@ class ShortSummaryPolisher:
         est_tokens = max(72, min(380, int(len(deterministic_body) * 0.72) + 48))
 
         try:
+            try:
+                _pol_params = inspect.signature(self.backend.generate).parameters
+            except (TypeError, ValueError):
+                _pol_params = {}
+            _pol_extra: dict[str, Any] = {}
+            if "priority" in _pol_params:
+                _pol_extra["priority"] = 30
+            if "lock_wait_s" in _pol_params:
+                _pol_extra["lock_wait_s"] = max(2.0, float(getattr(self.backend, "lock_wait_s", 2.0)))
+            if cancel_event is not None and "cancel_event" in _pol_params:
+                _pol_extra["cancel_event"] = cancel_event
             raw_ret = self.backend.generate(
                 SYSTEM_POLISH_SHORT_SUMMARY,
                 user_prompt,
                 max_tokens=est_tokens,
                 temperature=0.0,
                 json_mode=False,
-                **({"priority": 30} if "priority" in inspect.signature(self.backend.generate).parameters else {}),
-                **({"lock_wait_s": max(2.0, float(getattr(self.backend, "lock_wait_s", 2.0)))} if "lock_wait_s" in inspect.signature(self.backend.generate).parameters else {}),
-                **({"cancel_event": cancel_event} if cancel_event is not None else {}),
+                **_pol_extra,
             )
         except (OSError, RuntimeError, ValueError, TypeError, TimeoutError) as exc:  # pragma: no cover - defensive runtime fallback
             return RewriteResult(

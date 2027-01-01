@@ -48,7 +48,6 @@ _ANCHORED_PROFILE_LABELS = frozenset({
     "PhanLoaiSinhHoc",
     "SauBenh",
     "NhomCay",
-    "DiaDanh",
     "TacGiaDonVi",
 })
 _CONCEPT_KG_LABELS = frozenset({

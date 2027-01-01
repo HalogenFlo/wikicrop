@@ -144,7 +144,11 @@ class MultiHopPathEngine:
     def _degree_limit(self, anchors: set[str]) -> int:
         if self.hub_cap is not None:
             return max(1, int(self.hub_cap))
-        degrees = sorted(len(self.adj.get(n, ())) for n in self.nodes if n not in anchors)
+        degrees = sorted(
+            deg
+            for n in self.nodes
+            if n not in anchors and (deg := len(self.adj.get(n, ()))) > 0
+        )
         if not degrees:
             return max(1, int(self.semantics.get("default_hub_cap", 140)))
         at = min(len(degrees) - 1, math.ceil(float(self.semantics.get("hub_degree_percentile", .99)) * len(degrees)) - 1)
@@ -197,7 +201,8 @@ class MultiHopPathEngine:
 
     def _search(self, starts: Iterable[str], *, targets: set[str] | None, min_hops: int, max_hops: int,
                 beam: int, transit_only: bool, blocked_hubs: bool = False,
-                step_constraints: list[set[tuple[str, str]]] | None = None) -> tuple[list[dict[str, Any]], bool]:
+                step_constraints: list[set[tuple[str, str]]] | None = None,
+                coattr_penalty: float | None = None) -> tuple[list[dict[str, Any]], bool]:
         starts = [self._ident(s) for s in starts]
         anchor_set = set(starts) | (targets or set())
         cap = self._degree_limit(anchor_set)
@@ -236,12 +241,12 @@ class MultiHopPathEngine:
                         sig = (tuple(new["nodes"]), tuple((e["rel"], bool(e["reverse"])) for e in new["edges"]))
                         if sig not in seen_paths:
                             seen_paths.add(sig)
-                            new["cost"] = self._path_cost(new, degree_max)
+                            new["cost"] = self._path_cost(new, degree_max, coattr_penalty)
                             found.append(new)
                     if depth < max_hops:
                         candidates.append(new)
             candidates.sort(
-                key=lambda item: self._path_cost(item, degree_max)
+                key=lambda item: self._path_cost(item, degree_max, coattr_penalty)
                 + (4.0 * sum(1 for edge in item["edges"] if edge["rel"] in {"BAO_GOM", "THUOC_PHAN_LOAI"}) if transit_only else 0.0)
             )
             if len(candidates) > beam:
@@ -370,7 +375,7 @@ class MultiHopPathEngine:
         for left, right in itertools.combinations(anchor_list, 2):
             paths, was_truncated = self._search([left], targets={right}, min_hops=min_hops,
                                                 max_hops=max_hops, beam=max(1, beam), transit_only=True,
-                                                blocked_hubs=False)
+                                                blocked_hubs=False, coattr_penalty=coattr_penalty)
             truncated |= was_truncated
             all_paths.extend(paths)
         degree_max = max((len(v) for v in self.adj.values()), default=1)

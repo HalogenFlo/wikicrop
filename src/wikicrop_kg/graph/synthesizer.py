@@ -46,15 +46,16 @@ _BARE_COLOR_PEST_WORDS = frozenset({"nâu", "xanh", "đỏ", "vàng", "trắng",
 
 
 def _concrete_label(e: dict[str, Any]) -> str:
-    """Resolve concrete entity label even when Neo4j returns `nhan` as a list."""
+    """Resolve concrete entity label even when Neo4j returns `nhan` as a list or abstract super-label."""
+    _abstract = {"ThucTheCayTrong", "KhaiNiemMien"}
     raw = e.get("sub_label") or e.get("label")
-    if isinstance(raw, str) and raw.strip():
+    if isinstance(raw, str) and raw.strip() and raw.strip() not in _abstract:
         return raw.strip()
-    nhan = e.get("nhan")
+    nhan = e.get("nhan") if e.get("nhan") is not None else e.get("labels")
     if isinstance(nhan, list):
         for x in nhan:
             xs = str(x or "").strip()
-            if xs and xs not in {"ThucTheCayTrong", "KhaiNiemMien"}:
+            if xs and xs not in _abstract:
                 return xs
         return str(nhan[0]).strip() if nhan else ""
     return str(nhan or raw or "").strip()
@@ -767,6 +768,7 @@ class OfflineEvidenceSynthesizer(ExtractorPort):
             norm_vi_key(tok)
             for tok in re.findall(r"\b(?:[A-Za-zĐđ]{1,5}[-.]?\d{1,5}[A-Za-z0-9.-]*)\b", query_str)
             if tok.upper() not in {"KG", "V5", "V6", "V7", "F1", "F2", "NPK", "DAP", "KCL", "BVTV", "EC", "WP", "SC", "SL", "PH", "CM", "MM", "HA"}
+            and not re.match(r"^(?:ph\d|tcvn\d*|qcvn\d*|iso\d*|\d+(?:ec|wp|wg|sc|sl|sp|gr)\b)", tok, re.IGNORECASE)
             and not _is_iupac_chemical_formula(tok)
             and not _STAGE_OR_VIT_RE.fullmatch(tok.replace("-", ""))
         }

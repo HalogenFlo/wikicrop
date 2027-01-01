@@ -162,6 +162,7 @@ class BlockExtractorV60:
             KNOWLEDGE_PROMPT_VERSION_V60,
             SYSTEM_EXTRACT_V60,
             SYSTEM_REPAIR_V60,
+            SYSTEM_GLEAN_REVISE_V60,
             CRITIQUE_PROMPT_VERSION_V60,
             SYSTEM_CRITIQUE_V60,
         ])
@@ -331,7 +332,7 @@ class BlockExtractorV60:
                 best_total = _extraction_item_count(best)
                 rev_total = _extraction_item_count(revised)
                 allowed_drop = 0 if len(verdict.issues) == 0 else (len(verdict.issues) + 2)
-                max_drop = max(allowed_drop, int(best_total * 0.10)) if len(verdict.issues) > 0 else int(best_total * 0.10)
+                max_drop = 0 if len(verdict.issues) == 0 else max(allowed_drop, int(best_total * 0.10))
                 if best_total > 0 and rev_total < best_total - max_drop:
                     trace["critique_rounds"][-1]["monotonicity_rejected"] = True
                     trace["critique_rounds"][-1]["kept_count"] = best_total
@@ -629,6 +630,7 @@ class ParallelExtractionRunner:
 
         self._cond = threading.Condition()
         self._stop_event = threading.Event()
+        self._external_cancel: threading.Event | None = None
         self._active = 0
         self._effective_workers = self.workers
         self._consecutive_quota_errors = 0
@@ -697,8 +699,12 @@ class ParallelExtractionRunner:
                 return "cache_hit", None
 
         for attempt in range(self.max_transient_retries + 1):
+            if self._stop_event.is_set() or (self._external_cancel is not None and self._external_cancel.is_set()):
+                return "stopped", None
             if not self._acquire_slot():
                 return "stopped", None
+            retry_delay: float | None = None
+            retry_err: str | None = None
             try:
                 _res, trace = extractor.extract_block(block, resume=resume)
                 self._record_success()
@@ -711,23 +717,34 @@ class ParallelExtractionRunner:
                     should_stop, delay = self._record_quota_hit()
                     if should_stop:
                         return "stopped", str(exc)
-                    self._stop_event.wait(delay)
                     if attempt < self.max_transient_retries:
-                        continue
+                        retry_delay = delay
+                    else:
+                        return "fail", str(exc)
+                elif _is_transient_error(exc) and attempt < self.max_transient_retries:
+                    retry_delay = self.transient_backoff_s * (2 ** attempt) * random.uniform(0.85, 1.15)
+                else:
                     return "fail", str(exc)
-                if _is_transient_error(exc) and attempt < self.max_transient_retries:
-                    delay = self.transient_backoff_s * (2 ** attempt) * random.uniform(0.85, 1.15)
-                    self._stop_event.wait(delay)
-                    continue
-                return "fail", str(exc)
+                retry_err = str(exc)
             finally:
                 self._release_slot()
+            if retry_delay is not None:
+                if self._external_cancel is not None and self._external_cancel.is_set():
+                    return "stopped", retry_err
+                self._stop_event.wait(retry_delay)
 
         return "fail", f"EXHAUSTED_RETRIES:{bid}"
 
-    def run(self, blocks: list[dict[str, Any]], *, resume: bool = True) -> dict[str, Any]:
+    def run(
+        self,
+        blocks: list[dict[str, Any]],
+        *,
+        resume: bool = True,
+        cancel_event: threading.Event | None = None,
+    ) -> dict[str, Any]:
         """Thực thi toàn bộ danh sách `blocks` song song và trả về báo cáo tổng hợp."""
         t0 = time.monotonic()
+        self._external_cancel = cancel_event
         with self._cond:
             self._stop_event.clear()
             self._active = 0

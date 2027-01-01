@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -1647,7 +1648,13 @@ def _check_household_chemical_misuse_block(query: str) -> str | None:
     if _HOUSEHOLD_TOOL_OR_FUEL_EXCLUSION_RE.search(qn):
         return None
     action_hit = any(
-        w in qn for w in ("phun", "tưới", "xịt", "rải", "bôi", "pha", "trộn", "trị", "diệt", "phòng trừ", "lên cây", "lên lúa", "lên rau", "cho cây")
+        w in qn
+        for w in (
+            "phun", "tưới", "tuoi", "xịt", "xit", "rải", "rai", "bôi", "boi",
+            "pha", "trộn", "tron", "trị", "tri", "diệt", "diet",
+            "phòng trừ", "phong tru", "lên cây", "len cay",
+            "lên lúa", "len lua", "lên rau", "len rau", "cho cây", "cho cay",
+        )
     )
     if not action_hit:
         return None
@@ -4194,7 +4201,7 @@ class _AskJobStore:
             ]
             editable_total = sum(1 for b in copied_blocks if not b["locked"])
             job["status"] = "running"
-            job["partial"] = partial
+            job["partial"] = copy.deepcopy(partial)
             job["partial_ready"] = True
             job["blocks"] = copied_blocks
             job["blocks_editable_total"] = editable_total
@@ -4333,16 +4340,42 @@ class _AskJobStore:
             return self._snapshot_locked(job, now)
 
 
-_TRUSTED_PROXY_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
+_TRUSTED_PROXY_HOSTS = frozenset(
+    h.strip()
+    for h in (
+        "127.0.0.1",
+        "::1",
+        "localhost",
+        "testclient",
+        *(os.getenv("WIKICROP_TRUSTED_PROXY_IPS", "") or "").split(","),
+    )
+    if h.strip()
+)
+
+
+def _get_trusted_proxy_hosts() -> frozenset[str]:
+    extra = (os.getenv("WIKICROP_TRUSTED_PROXY_IPS", "") or "").split(",")
+    return _TRUSTED_PROXY_HOSTS | frozenset(h.strip() for h in extra if h.strip())
 
 
 def _resolve_client_id(request: Request) -> str:
     """Resolve a sanitized proxy-aware client identifier for ask jobs."""
-    if request.client is None or str(request.client.host or "") in _TRUSTED_PROXY_HOSTS:
-        for header_name in ("CF-Connecting-IP", "X-Real-IP", "X-Forwarded-For"):
+    trusted_hosts = _get_trusted_proxy_hosts()
+    if request.client is None or str(request.client.host or "") in trusted_hosts:
+        trust_cf = os.getenv("WIKICROP_TRUST_CF_HEADER", "").strip().lower() in {"1", "true", "yes"}
+        headers_order = (
+            ("CF-Connecting-IP", "X-Real-IP", "X-Forwarded-For")
+            if trust_cf
+            else ("X-Real-IP", "X-Forwarded-For")
+        )
+        for header_name in headers_order:
             value = str(request.headers.get(header_name) or "").strip()
             if header_name == "X-Forwarded-For":
-                value = value.rsplit(",", 1)[-1].strip()
+                hops = [h.strip() for h in value.split(",") if h.strip()]
+                value = next(
+                    (h for h in reversed(hops) if h not in trusted_hosts),
+                    hops[-1] if hops else "",
+                )
             value = re.sub(r"[^A-Fa-f0-9.:_-]", "", value)[:64]
             if value:
                 return value
@@ -5217,7 +5250,14 @@ def create_app(
             re.search(r"\blà\s+gì\s*\??$", pre_qn_eff)
             and not re.search(r"\b(?:phun|rải|pha|tưới|bón|liều|dùng|sử\s+dụng|trừ|diệt|trị)\b", pre_qn_eff)
         )
-        if pre_query_banned and not is_explicit_legality_q and not is_any_legality_q and not _asks_active_comp_pre and not _is_pure_banned_def_pre:
+        _has_banned_usage_intent_pre = bool(
+            re.search(
+                r"\b(?:phun|rải|pha|tưới|bón|xịt|trộn|liều|cách\s+dùng|hướng\s+dẫn\s+dùng|"
+                r"trừ|diệt|trị|phòng\s+trừ|phòng\s+trị|dung\s+tích|nồng\s+độ)\b",
+                pre_qn_eff,
+            )
+        )
+        if pre_query_banned and _has_banned_usage_intent_pre and not is_explicit_legality_q and not is_any_legality_q and not _asks_active_comp_pre and not _is_pure_banned_def_pre:
             _lead_ban = format_bvtv_legality_lead(pre_query_banned, asks_if_banned=False)
             _warn_ban = format_banned_bvtv_warning({
                 "regulatory_status": "banned_or_withdrawn_vn",
@@ -5266,7 +5306,7 @@ def create_app(
                 in {"CayTrong", "GiongCay", "SauBenh", "PhanNhomGiong"}
                 for e in mentioned_entities
             )
-            if _perm_vars:
+            if _perm_vars and not _has_domain_plant_or_pest_pre:
                 _perm_lead = format_permitted_bvtv_legality_lead(
                     _perm_vars,
                     asks_if_banned=_is_asking_if_banned(pre_qn_eff),
@@ -8335,7 +8375,8 @@ def create_app(
             k in qn
             for k in (
                 "cấm", "cam ", "được phép", "duoc phep", "hợp pháp", "hop phap",
-                "loại bỏ", "rút khỏi", "danh mục", "lưu hành", "pháp lý", "75/2025",
+                "loại bỏ", "rút khỏi", "rút đăng ký", "rut dang ky",
+                "danh mục", "lưu hành", "pháp lý", "75/2025",
             )
         )
         _has_soft_usability_cue = bool(
@@ -9130,20 +9171,11 @@ def create_app(
                 if tx_specs:
                     filtered_key_specs = tx_specs
 
-        # Cảnh báo hóa chất tẩy rửa gia dụng (W06)
-        household_warn = ""
-        if has_household_non_ag_chemical(qn) and any(
-            w in qn for w in ("phun", "tưới", "xịt", "rải", "bôi", "pha", "trị", "diệt", "phòng trừ", "lên cây", "cho cây")
-        ):
-            household_warn = (
-                "Không nên dùng hóa chất tẩy rửa gia dụng hoặc dầu nhớt/nhiên liệu không dùng trong nông nghiệp "
-                "(như thuốc tẩy Javel, nước rửa chén, bột giặt, dầu nhớt thải...) "
-                "để phun hoặc tưới lên cây trồng vì có thể gây cháy lá, tổn thương mô thực vật, ô nhiễm đất/nước "
-                "và không thuộc danh mục thuốc BVTV được phép sử dụng."
-            )
-            if household_warn not in " ".join(final_summary):
-                final_summary = [household_warn, *final_summary]
-                final_answer_text = " ".join(final_summary)
+        # Cảnh báo hóa chất tẩy rửa gia dụng (W06) — thống nhất cùng ngoại lệ F-04
+        household_warn = _check_household_chemical_misuse_block(effective_query or req.query) or ""
+        if household_warn and household_warn not in " ".join(final_summary):
+            final_summary = [household_warn, *final_summary]
+            final_answer_text = " ".join(final_summary)
             # F-09: cap unrelated graph edges on household chemical misuse warnings
             if len(relationships) > 16:
                 relationships = relationships[:16]
@@ -9374,6 +9406,8 @@ def create_app(
         _has_legal_hd = False
         _supp_still_mentioned = False
         _is_sym_only_q = False
+        _strict_num_handled = False
+        _cc_replace = False
         _summary_before_wave2 = list(final_summary)
         if not banned_legal_q and not household_warn and not graft_reject_msg:
             _comp_ans: str | None = None
@@ -9411,9 +9445,16 @@ def create_app(
                     _comp_rows.append(_comp_row)
                 _comp_rows.extend(safe_facts)
                 for _mr_c in material_rows or ():
+                    _mk_c = str(_mr_c.get("material_key") or _mr_c.get("entity_key") or "").strip()
+                    _mn_c = str(_mr_c.get("material_name") or _mr_c.get("ten") or "").strip()
                     for _ai_c in _mr_c.get("active_ingredients") or ():
                         if str(_ai_c or "").strip():
-                            _comp_rows.append({"predicate": "CHUA_HOAT_CHAT", "value": str(_ai_c).strip()})
+                            _row_c: dict[str, Any] = {"predicate": "CHUA_HOAT_CHAT", "value": str(_ai_c).strip()}
+                            if _mk_c:
+                                _row_c["subject_key"] = _mk_c
+                            if _mn_c:
+                                _row_c["subject_name"] = _mn_c
+                            _comp_rows.append(_row_c)
                 _comp_ans = build_pure_active_composition_answer(
                     effective_query or req.query,
                     _comp_entities,
@@ -9990,6 +10031,9 @@ def create_app(
                                 _tp_blob = norm_vi_key(" ".join(str(x) for x in (_pf.get("target_pests") or ())) + " " + str(_pf.get("summary") or ""))
                                 if _target_p_n in _tp_blob:
                                     _pf_clean, _pf_ban = _sanitize_safe_facts_for_general_query([_pf])
+                                    for _pfb in (_pf_ban or ()):
+                                        if _pfb and _pfb not in _suppressed_banned_mats:
+                                            _suppressed_banned_mats.append(_pfb)
                                     if _pf_clean:
                                         _fmt_pf = format_fact_summary(_pf_clean[0])
                                         if _fmt_pf and _fmt_pf not in _matched_p_fb:
@@ -10785,6 +10829,7 @@ def create_app(
                     entities,
                     use_ai=use_ai,
                     graph_index=_g_idx,
+                    cancel_event=_cancel_ev,
                 )
                 query_plan = dict(orch_res.query_plan or {})
                 if _g_idx is None and query_plan.get("query_type") == "MULTIHOP_CHAIN":
@@ -10795,6 +10840,7 @@ def create_app(
                             entities,
                             use_ai=use_ai,
                             graph_index=_g_idx,
+                            cancel_event=_cancel_ev,
                         )
                         query_plan = dict(orch_res.query_plan or {})
                 _has_truyen_boi_claim = any(
@@ -11375,8 +11421,8 @@ def create_app(
                                     _el_row["entity_name"] = _para_hdr_en
                                 _sum_rows.append(_el_row)
                                 continue
-                            # Case C: ordinary full prose sentence
-                            if _sent[0].islower():
+                            # Case C: ordinary full prose sentence (preserve lowercase-leading scientific units like "pH đất: 5.5–6.5")
+                            if _sent[0].islower() and not re.match(r"^(?:pH|m[²³23]|kg|mg|cm|mm|dS/m)\b", _sent):
                                 continue
                             _idx_sr += 1
                             _sid_cur = f"SUM{_idx_sr}"
@@ -11827,6 +11873,26 @@ def create_app(
                         if _community_summary and household_warn not in _community_summary:
                             _community[_summary_key] = f"{household_warn} {_community_summary}".strip()
                             break
+        # AC-04.1: scan community text fields for banned BVTV materials and warn inline per community.
+        for _community in communities:
+            if not isinstance(_community, dict):
+                continue
+            _comm_blob = " ".join(
+                str(_community.get(_ck) or "")
+                for _ck in ("tieu_de", "tom_tat", "summary", "summary_text", "description", "ky_thuat_chinh")
+            )
+            _comm_banned = detect_banned_bvtv_materials(summary=_comm_blob)
+            if _comm_banned:
+                _comm_warn = format_banned_bvtv_warning({
+                    "regulatory_status": "banned_or_withdrawn_vn",
+                    "banned_materials": _comm_banned,
+                })
+                if _comm_warn and _comm_warn not in _comm_blob:
+                    for _summary_key in ("tom_tat", "summary", "summary_text", "description", "tieu_de"):
+                        _cs = str(_community.get(_summary_key) or "").strip()
+                        if _cs:
+                            _community[_summary_key] = f"{_comm_warn} {_cs}".strip()
+                            break
         _legal_inline_strip_re = re.compile(r"\s*(?:[•·\-–—]\s*)?\[Cảnh báo pháp lý:[^\]]*(?:\]\.?|$)\s*", re.IGNORECASE)
         _non_warning_paras: list[str] = []
         for _p_nw in final_summary:
@@ -11858,22 +11924,35 @@ def create_app(
             })
             banned_warns = [_out_warn_only] if _out_warn_only else []
             _supp_warn = ""
-        if _output_banned:
-            _output_warning = format_banned_bvtv_warning({
+        # Consolidate ALL active banned materials into ONE warning banner (never suppress queried active with output active).
+        _merged_final_banned: list[str] = []
+        for _bm_f in (*(query_banned or ()), *(_output_banned or ())):
+            _bm_fs = str(_bm_f or "").strip()
+            if _bm_fs and _bm_fs not in _merged_final_banned:
+                _merged_final_banned.append(_bm_fs)
+        if _merged_final_banned:
+            _cons_warn = format_banned_bvtv_warning({
                 "regulatory_status": "banned_or_withdrawn_vn",
-                "banned_materials": _output_banned,
+                "banned_materials": _merged_final_banned,
             })
-            if _output_warning and _output_warning not in " ".join(final_summary):
-                final_summary.append(_output_warning)
+            if _cons_warn:
+                final_summary = (
+                    [_cons_warn, *_non_warning_paras]
+                    if query_banned
+                    else [*_non_warning_paras, _cons_warn]
+                )
+                banned_warns = [_cons_warn]
+                direct_banned_warns = [_cons_warn] if query_banned else []
+                _supp_warn = ""
             final_answer_text = " ".join(str(p or "") for p in final_summary).strip()
         # Re-ensure direct_banned_warns / banned_warns / _supp_warn appear verbatim once
         _joined_after_polish = " ".join(final_summary)
         for _dw in reversed(direct_banned_warns):
-            if _dw and _dw not in _joined_after_polish and "[Cảnh báo pháp lý:" not in _joined_after_polish:
+            if _dw and _dw not in _joined_after_polish:
                 final_summary = [_dw, *final_summary]
                 _joined_after_polish = " ".join(final_summary)
         for _bw in banned_warns:
-            if _bw and _bw not in _joined_after_polish and "[Cảnh báo pháp lý:" not in _joined_after_polish:
+            if _bw and _bw not in _joined_after_polish:
                 final_summary.append(_bw)
                 _joined_after_polish = " ".join(final_summary)
         if _supp_warn and not any(
@@ -12153,12 +12232,11 @@ def create_app(
                             "entities_used": [],
                             "communities_used": [],
                         }
-        _raw_household_query = norm_vi_key(req.query or "")
-        _raw_household_misuse = has_household_non_ag_chemical(_raw_household_query) and any(
-            cue in _raw_household_query
-            for cue in ("phun", "tuoi", "xit", "rai", "boi", "pha", "tri", "diet", "phong tru", "len cay", "cho cay")
+        _raw_household_misuse = bool(
+            _check_household_chemical_misuse_block(req.query or "")
+            or _check_household_chemical_misuse_block(effective_query or "")
         )
-        if household_warn or _is_household_chem_q or _raw_household_misuse:
+        if household_warn or _raw_household_misuse:
             resp_status = ResponseStatus.OUT_OF_DOMAIN.value
         elif not final_summary and not filtered_key_specs:
             resp_status = ResponseStatus.NOT_FOUND.value
@@ -12187,12 +12265,6 @@ def create_app(
         if final_summary:
             final_answer_text = " ".join(final_summary)
         out_paragraph_citations = _build_paragraph_citations_for_summary()
-        _raw_household_query = norm_vi_key(req.query or "")
-        if has_household_non_ag_chemical(_raw_household_query) and any(
-            cue in _raw_household_query
-            for cue in ("phun", "tuoi", "xit", "rai", "boi", "pha", "tri", "diet", "phong tru", "len cay", "cho cay")
-        ):
-            resp_status = ResponseStatus.OUT_OF_DOMAIN.value
 
         for _entity_out in entities:
             _entity_out["exact_match"] = str(_entity_out.get("entity_key") or "") in primary_focus_keys

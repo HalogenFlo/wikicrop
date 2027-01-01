@@ -82,7 +82,14 @@ def _is_safe_local_text_unit(unit: dict[str, Any]) -> bool:
     return "Truy cập ngày" not in str(unit.get("clean_text") or "")
 
 
-def _normalize_extrema_metric_value(num: float, unit_str: str, metric: str) -> tuple[float | None, str]:
+def _normalize_extrema_metric_value(
+    num: float,
+    unit_str: str,
+    metric: str,
+    *,
+    unit_conversion_status: str = "",
+    prefer_brix_only: bool = False,
+) -> tuple[float | None, str]:
     """Normalize quantitative metrics (yield, duration, height, brix, oil, protein, starch, mass) before ranking extrema."""
     cu = norm_vi_key(unit_str)
     if metric == "nang_suat":
@@ -103,7 +110,7 @@ def _normalize_extrema_metric_value(num: float, unit_str: str, metric: str) -> t
             val_pm = round(num * 0.64, 2)
             return (val_pm, "‰") if 0 < val_pm <= 40 else (None, "")
         if "%" in cu:
-            val_pm = num * 10.0 if num <= 1.2 else num
+            val_pm = num if unit_conversion_status == "ocr_permille_symbol" else (num * 10.0 if num <= 1.2 else num)
             return (val_pm, "‰") if 0 < val_pm <= 40 else (None, "")
         return None, ""
     if metric == "thoi_gian_sinh_truong":
@@ -129,8 +136,10 @@ def _normalize_extrema_metric_value(num: float, unit_str: str, metric: str) -> t
             return num * 100.0, "cm"
         return None, ""
     if metric == "do_ngot":
-        if any(tok in cu for tok in ("brix", "%")):
-            return (num, "°Brix" if "brix" in cu else "%") if 0 < num <= 40 else (None, "")
+        if "brix" in cu:
+            return (num, "°Brix") if 0 < num <= 40 else (None, "")
+        if "%" in cu and not prefer_brix_only:
+            return (num, "%") if 0 < num <= 40 else (None, "")
         return None, ""
     if metric in {"ham_luong_dau", "ham_luong_protein", "ham_luong_tinh_bot"}:
         if "%" in cu or "g/100" in cu:
@@ -373,13 +382,25 @@ def _detect_quant_extrema_query(qn: str) -> tuple[str, bool] | None:
     # Yield + pure sensory quality ("ngon nhất và năng suất cao nhất") stays in hybrid dual-superlative recommender
     if _DUAL_SENSORY_CUE_RE.search(qn) and re.search(r"\b(?:năng\s+suất|sản\s+lượng)\b", qn):
         return None
+    # Pick the metric closest to the superlative cue (e.g. "năng suất cao có TGST ngắn nhất" -> thoi_gian_sinh_truong).
+    sup_m = _SUPERLATIVE_CUE_RE.search(qn)
+    sup_pos = sup_m.start() if sup_m else len(qn)
     matched_metric = ""
+    best_dist = 10**9
     for metric_name, pat in _EXTREMA_METRIC_PATTERNS:
-        if pat.search(qn):
-            matched_metric = metric_name
-            break
+        for mm in pat.finditer(qn):
+            dist = abs(mm.end() - sup_pos) if mm.end() <= sup_pos else abs(mm.start() - sup_pos) + 50
+            if dist < best_dist:
+                best_dist = dist
+                matched_metric = metric_name
     if not matched_metric:
         return None
+    # Handle inverted-polarity modifiers directly preceding max-adjectives ("ít ngọt nhất", "ít dầu nhất", "kém ngọt nhất").
+    if re.search(
+        r"\b(?:ít|thấp|nhỏ|kém)\s+(?:ngọt|dầu|đường|đạm|protein|tinh\s+bột|cao|năng\s+suất)\s+nhất\b",
+        qn,
+    ):
+        return matched_metric, True
     # Check polarity token directly attached to the superlative first (e.g. "chiều cao thấp nhất" -> min)
     m_adj_min = re.search(
         r"\b(?:ngắn|nhanh|sớm|thấp|nhỏ|bé|ít|lùn|nhẹ|tối\s+thiểu)(?:\s+ngày)?\s+nhất\b",
@@ -2777,6 +2798,8 @@ def execute_global_analytics_neo4j(
                     WHERE coalesce(s.source_quarantined, false) = false
                       AND coalesce(q.source_quarantined, false) = false
                       AND coalesce(q.ocr_temp_suspect, false) = false
+                      AND coalesce(q.unit_anomaly, false) = false
+                      AND coalesce(q.exclude_from_retrieval, false) = false
                       AND coalesce(q.comparison_type, 'absolute') <> 'relative_delta'
                       AND q.trait_family IN $fam_list
                       AND (
@@ -2806,7 +2829,7 @@ def execute_global_analytics_neo4j(
                            coalesce(q.unit_raw, '') AS unit_raw,
                            coalesce(q.comparison_type, 'absolute') AS comparison_type,
                            evidence
-                    LIMIT 1500
+                    LIMIT 5000
                     """,
                     fam_list=fam_list,
                     scope_key=scope_key,
