@@ -9,9 +9,9 @@ SERVICE_NAME="${WIKICROP_SYSTEMD_SERVICE:-wikicrop-web.service}"
 REL_BASE="${WIKICROP_SLM_RELEASE_BASE:-https://github.com/HalogenFlo/wikicrop/releases/download/v7.11.0-slm}"
 
 GGUF_NAME="${WIKICROP_SLM_GGUF_NAME:-qwen3-1.7b-nothink-v711-wikicrop-q4_k_m.gguf}"
-GGUF_SHA="${WIKICROP_SLM_GGUF_SHA256:-5c9d704dbf51951b6ba60e5b5975f7d7b528c1e82c092f65cd75ed7f771dc3a3}"
+GGUF_SHA="${WIKICROP_SLM_GGUF_SHA256:-5c9d704dbf51951b6ba60e5b5975f1d7b528c1e82c092f65cd75ed7f771dc3a3}"
 PTR_NAME="${WIKICROP_SLM_PTR_NAME:-active_slm.json}"
-PTR_SHA="${WIKICROP_SLM_PTR_SHA256:-1bbcfbe3f2bb051a0d1072fc554303934b57def5c348479fb9a1d3f9097adb8}"
+PTR_SHA="${WIKICROP_SLM_PTR_SHA256:-1bbcfbe3f2bb051a0d1072fc554303934b757def5c348479fb9a1d3f9097adb8}"
 
 mkdir -p "$MODELS_DIR"
 
@@ -37,12 +37,15 @@ if [ -f "$SRC_DIR/deploy/wikicrop-web.service" ] && [ -d /etc/systemd/system ] &
 fi
 
 echo "[4/5] Restarting WikiCrop Web service..."
-if command -v systemctl >/dev/null 2>&1; then
+if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files "$SERVICE_NAME" 2>/dev/null | grep -Fq "$SERVICE_NAME"; then
   systemctl restart "$SERVICE_NAME"
-else
+elif [ -x "$APP_ROOT/stop.sh" ] && [ -x "$APP_ROOT/start.sh" ]; then
   "$APP_ROOT/stop.sh"
   sleep 1
   "$APP_ROOT/start.sh"
+else
+  echo "ERROR: Neither systemd unit $SERVICE_NAME nor $APP_ROOT/start.sh found." >&2
+  exit 1
 fi
 
 echo "[5/5] Verifying /api/health, static assets, and Q1/Q2/Q3..."

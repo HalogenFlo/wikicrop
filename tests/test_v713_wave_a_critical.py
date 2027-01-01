@@ -420,5 +420,20 @@ def test_a5_deploy_scripts_hardened() -> None:
     install_sh = (ROOT / "deploy" / "install_linux.sh").read_text(encoding="utf-8")
     assert "sync_server.sh" in install_sh and "wikicrop-web.service" in install_sh
 
-    assert (ROOT / "deploy" / "sync_server.sh").is_file()
+    sync_path = ROOT / "deploy" / "sync_server.sh"
+    assert sync_path.is_file()
     assert not (ROOT / "deploy" / "sync_v711_server.sh").exists()
+
+    import hashlib
+    import re
+
+    sync_sh = sync_path.read_text(encoding="utf-8")
+    gguf_m = re.search(r"WIKICROP_SLM_GGUF_SHA256:-([0-9a-f]+)", sync_sh)
+    ptr_m = re.search(r"WIKICROP_SLM_PTR_SHA256:-([0-9a-f]+)", sync_sh)
+    assert gguf_m is not None and re.fullmatch(r"[0-9a-f]{64}", gguf_m.group(1))
+    assert ptr_m is not None and re.fullmatch(r"[0-9a-f]{64}", ptr_m.group(1))
+    assert gguf_m.group(1) == "5c9d704dbf51951b6ba60e5b5975f1d7b528c1e82c092f65cd75ed7f771dc3a3"
+    active_ptr = ROOT / "models" / "active_slm.json"
+    if active_ptr.is_file():
+        assert hashlib.sha256(active_ptr.read_bytes()).hexdigest() == ptr_m.group(1)
+    assert "systemctl list-unit-files" in sync_sh
