@@ -10,7 +10,13 @@ from functools import lru_cache
 from typing import Any
 
 from wikicrop_kg.core.json_utils import norm_vi_key, slugify_vi
-from wikicrop_kg.graph.entity_linker_v712 import fold_text
+from wikicrop_kg.graph.entity_linker_v712 import (
+    _FUZZY_STOPWORDS,
+    damerau_levenshtein,
+    fold_text,
+    fuzzy_match_single_word_entity,
+    match_unaccented_window,
+)
 from wikicrop_kg.graph.graphrag_index import (
     _content_tokens,
     _detect_phase_intents,
@@ -280,17 +286,53 @@ def _extract_pest_focus(query: str, entities: list[dict[str, Any]]) -> set[str]:
         for term in _load_kg_pest_surfaces():
             if len(term.split()) >= 2 and re.search(rf"(?<!\w){re.escape(term)}(?!\w)", qn):
                 focus.add(term)
+    replaced_raw_typos: set[str] = set()
     for e in entities:
         lbl = str(e.get("label") or "")
         if lbl != "SauBenh" and not str(e.get("entity_key") or "").startswith("saubenh:"):
             continue
+        exact_hit = False
         for nm in [str(e.get("ten") or e.get("ten_chinh") or ""), *(e.get("cach_goi") or [])]:
             nmn = norm_vi_key(str(nm or ""))
             if len(nmn) >= 3 and nmn not in _GENERIC_PEST_FOCUS_TERMS and re.search(rf"(?<!\w){re.escape(nmn)}(?!\w)", qn):
                 focus.add(nmn)
+                exact_hit = True
                 stripped = re.sub(r"^(?:bệnh|nấm)\s+", "", nmn).strip()
                 if len(stripped) >= 3 and stripped not in _GENERIC_PEST_FOCUS_TERMS:
                     focus.add(stripped)
+        if not exact_hit:
+            matched_raw_win = ""
+            canon_hit = ""
+            for nm in [str(e.get("ten") or e.get("ten_chinh") or ""), *(e.get("cach_goi") or [])]:
+                nmn = norm_vi_key(str(nm or ""))
+                if len(nmn) < 3 or nmn in _GENERIC_PEST_FOCUS_TERMS:
+                    continue
+                mu = match_unaccented_window(nmn, qn)
+                if mu is not None:
+                    matched_raw_win = qn[mu[0]:mu[1]]
+                    canon_hit = nmn
+                    break
+            if not canon_hit:
+                fz = fuzzy_match_entity_in_query(query, e) or fuzzy_match_single_word_entity(query, e)
+                if fz is not None:
+                    matched_raw_win = norm_vi_key(fz[0])
+                    canon_hit = norm_vi_key(fz[2])
+            if canon_hit and canon_hit not in _GENERIC_PEST_FOCUS_TERMS:
+                focus.add(canon_hit)
+                stripped_c = re.sub(r"^(?:bệnh|nấm)\s+", "", canon_hit).strip()
+                if len(stripped_c) >= 3 and stripped_c not in _GENERIC_PEST_FOCUS_TERMS:
+                    focus.add(stripped_c)
+                if matched_raw_win and matched_raw_win != canon_hit:
+                    replaced_raw_typos.add(matched_raw_win)
+                    raw_stripped = re.sub(r"^(?:bệnh|nấm)\s+", "", matched_raw_win).strip()
+                    if len(raw_stripped) >= 2:
+                        replaced_raw_typos.add(raw_stripped)
+    if replaced_raw_typos:
+        focus = {
+            p for p in focus
+            if p not in replaced_raw_typos
+            and re.sub(r"^(?:bệnh|nấm)\s+", "", p).strip() not in replaced_raw_typos
+        }
     # Remove bare non-arthropod tail substrings subsumed by an arthropod pest phrase (e.g. "phấn trắng" under "bọ phấn trắng")
     _arthro_head_re = re.compile(r"^(?:bọ|rầy|rệp|sâu|nhện|ruồi|đuông|mọt|sùng|dế|bướm|ngài)\b")
     arthro_phrases = [p for p in focus if _arthro_head_re.match(p)]
@@ -545,22 +587,32 @@ def fuzzy_match_entity_in_query(
             if ratio_ascii < 0.80:
                 continue
             ratio_raw = SequenceMatcher(None, win_text, sf_norm).ratio()
-            if ratio_raw < 0.72:
-                continue
+            win_is_ascii = win_text == fold_text(win_text)
+            if win_is_ascii:
+                if ratio_ascii < 0.82:
+                    continue
+            else:
+                if ratio_raw < 0.74:
+                    continue
             exact_ascii_cnt = sum(1 for wt, st in zip(win_ascii_toks, sf_ascii_toks, strict=True) if wt == st)
             if n >= 3:
                 if exact_ascii_cnt < n - 1:
                     continue
-                # Every differing token must be genuinely typo-close (prevents "giống lúa do" -> "giống lúa rvt")
+                # Every differing token must be genuinely typo-close and never a Vietnamese stopword
                 diff_ok = True
-                for wt, st in zip(win_ascii_toks, sf_ascii_toks, strict=True):
-                    if wt != st and (
-                        len(wt) < 3
-                        or len(st) < 3
-                        or SequenceMatcher(None, wt, st).ratio() < 0.60
-                    ):
-                        diff_ok = False
-                        break
+                for wt, st, (wr, _ws, _we), sr in zip(win_ascii_toks, sf_ascii_toks, win, sf_toks, strict=True):
+                    if wt != st:
+                        if wt in _FUZZY_STOPWORDS or len(wt) < 2 or len(st) < 2:
+                            diff_ok = False
+                            break
+                        max_d = 2 if max(len(wt), len(st)) >= 7 else 1
+                        dl = damerau_levenshtein(wt, st, max_dist=max_d)
+                        if dl > max_d and SequenceMatcher(None, wt, st).ratio() < 0.60:
+                            diff_ok = False
+                            break
+                        if not win_is_ascii and SequenceMatcher(None, wr, sr).ratio() < 0.55 and dl > 1:
+                            diff_ok = False
+                            break
                 if not diff_ok:
                     continue
             else:
@@ -569,19 +621,30 @@ def fuzzy_match_entity_in_query(
                 if sf_toks[0] in _FUZZY_GENERIC_PREFIX_TOKS:
                     tok1_sim = SequenceMatcher(None, win_ascii_toks[1], sf_ascii_toks[1]).ratio()
                     tok1_raw_sim = SequenceMatcher(None, win[1][0], sf_toks[1]).ratio()
-                    if tok1_sim < 0.75 or tok1_raw_sim < 0.78:
+                    if win_ascii_toks[1] in _FUZZY_STOPWORDS:
+                        continue
+                    if win_is_ascii:
+                        if damerau_levenshtein(win_ascii_toks[1], sf_ascii_toks[1], max_dist=1) > 1 and tok1_sim < 0.75:
+                            continue
+                    elif tok1_sim < 0.75 or tok1_raw_sim < 0.78:
                         continue
                 else:
                     diff_ok_2 = True
                     for wt, st, (wr, _ws, _we), sr in zip(win_ascii_toks, sf_ascii_toks, win, sf_toks, strict=True):
-                        if wt != st and (
-                            len(wt) < 3
-                            or len(st) < 3
-                            or SequenceMatcher(None, wt, st).ratio() < 0.65
-                            or SequenceMatcher(None, wr, sr).ratio() < 0.76
-                        ):
-                            diff_ok_2 = False
-                            break
+                        if wt != st:
+                            if wt in _FUZZY_STOPWORDS or len(wt) < 3 or len(st) < 3:
+                                diff_ok_2 = False
+                                break
+                            dl2 = damerau_levenshtein(wt, st, max_dist=1)
+                            if win_is_ascii:
+                                if dl2 > 1 and SequenceMatcher(None, wt, st).ratio() < 0.65:
+                                    diff_ok_2 = False
+                                    break
+                            elif SequenceMatcher(None, wt, st).ratio() < 0.65 or (
+                                SequenceMatcher(None, wr, sr).ratio() < 0.76 and dl2 > 1
+                            ):
+                                diff_ok_2 = False
+                                break
                     if not diff_ok_2:
                         continue
             cand = (ratio_ascii, len(sf_norm), win_text, win[0][1], sf_norm)
@@ -1922,11 +1985,13 @@ _BARE_QUALITATIVE_SPEC_VALUES: frozenset[str] = frozenset({
 
 
 def _canonical_spec_value_sig(val: str) -> str:
-    """Chuẩn hóa chữ ký giá trị thông số để khử trùng lặp '6,5 – 7,0 tấn/ha' vs '6.5-7.0 tấn/ha'."""
+    """Chuẩn hóa chữ ký giá trị thông số để khử trùng lặp '6,5 đến 7,5 tấn/ha' vs '6.5-7.5 tấn/ha'."""
     s = norm_vi_key(val or "")
+    s = re.sub(r"(\d),(\d)", r"\1.\2", s)
+    s = re.sub(r"(\d)\s*(?:đến|tới|~|[–—−-])\s*(\d)", r"\1-\2", s)
     s = re.sub(r"[–—−]", "-", s)
     s = re.sub(r"\s*-\s*", "-", s)
-    s = re.sub(r"(\d),(\d)", r"\1.\2", s)
+    s = re.sub(r"^(?:khoảng\s+từ|từ|khoảng|đạt)\s+(?=\d+(?:\.\d+)?-\d)", "", s)
     s = re.sub(r"\s+", " ", s).strip(" .;")
     return s
 

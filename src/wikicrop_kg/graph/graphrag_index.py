@@ -2314,12 +2314,24 @@ class LocalGraphRAGIndex:
                         c["tom_tat"] = f"{raw_tt} {suffix}".strip()
 
         # Tiền xử lý chỉ mục từ khóa cho thực thể và đoạn văn (tăng tốc search_local ở 15k+ thực thể)
-        from wikicrop_kg.graph.entity_linker_v712 import fold_text as _fold_ent_tok
+        from wikicrop_kg.graph.entity_linker_v712 import (
+            extract_joined_code_tokens as _extract_joined_codes,
+        )
+        from wikicrop_kg.graph.entity_linker_v712 import (
+            fold_text as _fold_ent_tok,
+        )
 
+        _trigram_focus_labels = frozenset({
+            "CayTrong", "GiongCay", "PhanNhomGiong", "SauBenh",
+            "HoatChatDuongChat", "SanPhamVatTu", "NhomCay", "PhanLoaiSinhHoc",
+        })
         self._entity_names_info: list[list[tuple[str, set[str], str, str]]] = []
         self._token_to_entity_idxs: dict[str, set[int]] = {}
         self._folded_token_to_entity_idxs: dict[str, set[int]] = {}
+        self._trigram_to_entity_idxs: dict[str, set[int]] = {}
         for idx, ent in enumerate(self.entities):
+            elbl_idx = str(ent.get("sub_label") or ent.get("label") or "")
+            use_trigram = elbl_idx in _trigram_focus_labels
             name_entries: list[tuple[str, set[str], str, str]] = []
             for nm in [ent.get("ten", ""), *ent.get("cach_goi", [])]:
                 nm_raw = str(nm or "").strip()
@@ -2336,6 +2348,17 @@ class LocalGraphRAGIndex:
                     ft = _fold_ent_tok(t)
                     if ft:
                         self._folded_token_to_entity_idxs.setdefault(ft, set()).add(idx)
+                for jc in _extract_joined_codes(nm_norm):
+                    self._token_to_entity_idxs.setdefault(jc, set()).add(idx)
+                    ft_jc = _fold_ent_tok(jc)
+                    if ft_jc:
+                        self._folded_token_to_entity_idxs.setdefault(ft_jc, set()).add(idx)
+                if use_trigram:
+                    nm_fold = _fold_ent_tok(nm_norm)
+                    if len(nm_fold) >= 3:
+                        padded = f" {nm_fold} "
+                        for ti in range(len(padded) - 2):
+                            self._trigram_to_entity_idxs.setdefault(padded[ti : ti + 3], set()).add(idx)
             self._entity_names_info.append(name_entries)
 
         self._unit_tokens: list[set[str]] = [set(_content_tokens(u.get("clean_text", ""))) for u in self.text_units]
@@ -2358,6 +2381,172 @@ class LocalGraphRAGIndex:
         k = min(top_k, mat.shape[0])
         idxs = np.argsort(-scores)[:k]
         return [(int(i), round(float(scores[i]), 4)) for i in idxs]
+
+    def find_fuzzy_entity_candidates(
+        self,
+        query: str,
+        *,
+        covered_spans: list[tuple[int, int]] | None = None,
+        allowed_labels: set[str] | None = None,
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        """Recover unaccented multi-word/code and typo entities via trigram + folded inverted index."""
+        from wikicrop_kg.graph.entity_linker_v712 import (
+            _FUZZY_STOPWORDS,
+            extract_joined_code_tokens,
+            fold_text,
+            fuzzy_match_single_word_entity,
+            match_flexible_alnum_code,
+            match_unaccented_window,
+            post_filter_linked_entities,
+        )
+        from wikicrop_kg.web.answer_formatter import fuzzy_match_entity_in_query
+
+        qn = norm_vi_key(query or "")
+        if not qn:
+            return []
+        cov = list(covered_spans or ())
+        labels_ok = allowed_labels or {
+            "CayTrong", "GiongCay", "PhanNhomGiong", "SauBenh",
+            "HoatChatDuongChat", "SanPhamVatTu", "NhomCay", "PhanLoaiSinhHoc",
+        }
+        q_toks = [
+            (m.group(0), m.start(), m.end())
+            for m in re.finditer(r"[^\W_]+", qn, re.UNICODE)
+            if len(m.group(0)) >= 2
+        ]
+        # Include tokens that are uncovered OR covered only by a single-word span (e.g. "xoài" + "cát" in "xoài cát chuu")
+        single_word_cov = [(a_st, a_en) for a_st, a_en in cov if " " not in qn[a_st:a_en].strip()]
+        cand_q_toks = [
+            (t, st, en, any(a_st <= st and en <= a_en for a_st, a_en in single_word_cov))
+            for t, st, en in q_toks
+            if not any(a_st <= st and en <= a_en for a_st, a_en in cov)
+            or any(a_st <= st and en <= a_en for a_st, a_en in single_word_cov)
+        ]
+        if not cand_q_toks:
+            return []
+
+        cand_scores: dict[int, int] = {}
+        folded_map = getattr(self, "_folded_token_to_entity_idxs", {})
+        tri_map = getattr(self, "_trigram_to_entity_idxs", {})
+        for tok, _st, _en, is_1w_cov in cand_q_toks:
+            ft = fold_text(tok)
+            if len(ft) >= 2 and ft not in _VI_STOPWORDS:
+                exact_tok_hits = self._token_to_entity_idxs.get(tok, ())
+                tok_hits = exact_tok_hits if (tok != ft and exact_tok_hits) else folded_map.get(ft, ())
+                df = len(tok_hits)
+                if ft in _FUZZY_STOPWORDS and (tok == ft or df > 100):
+                    continue
+                if df:
+                    idf_w = 6 if df <= 30 else (4 if df <= 80 else 2)
+                    tok_w = max(1, idf_w - 1) if is_1w_cov else idf_w
+                    for ei in tok_hits:
+                        cand_scores[ei] = cand_scores.get(ei, 0) + tok_w
+            if not is_1w_cov and len(ft) >= 3 and ft not in _VI_STOPWORDS:
+                padded = f" {ft} "
+                for ti in range(len(padded) - 2):
+                    tri = padded[ti : ti + 3]
+                    hits = tri_map.get(tri)
+                    if hits and len(hits) <= 400:
+                        for ei in hits:
+                            cand_scores[ei] = cand_scores.get(ei, 0) + 1
+        for jc in extract_joined_code_tokens(qn):
+            for ei in folded_map.get(fold_text(jc), ()):
+                cand_scores[ei] = cand_scores.get(ei, 0) + 8
+        if not cand_scores:
+            return []
+
+        top_idxs = sorted(cand_scores, key=lambda ei: (-cand_scores[ei], ei))[:120]
+
+        def _is_blocked_by_cov(st_c: int, en_c: int) -> bool:
+            for a_st, a_en in cov:
+                if en_c <= a_st or st_c >= a_en:
+                    continue
+                # Allow a strictly longer containing multi-word candidate (e.g. "lúa đài thm 8" containing "lúa")
+                if st_c <= a_st and a_en <= en_c and (en_c - st_c) > (a_en - a_st):
+                    continue
+                return True
+            return False
+
+        # Track accepted non-overlapping spans (exact matches before fuzzy)
+        recovered: list[tuple[int, int, int, float, int, int, dict[str, Any]]] = []
+        for ei in top_idxs:
+            ent = self.entities[ei]
+            lbl = str(ent.get("sub_label") or ent.get("label") or "")
+            if lbl not in labels_ok:
+                continue
+            ek = str(ent.get("entity_key") or "").strip()
+            if not ek or ek in {"taxon:plantae", "phanloaisinhhoc:plantae"}:
+                continue
+            surfs = [str(ent.get("ten") or "").strip(), *(str(a or "").strip() for a in (ent.get("cach_goi") or []))]
+            best_match: tuple[int, int, int, float] | None = None
+            for sf in surfs:
+                sfn = norm_vi_key(sf)
+                if len(sfn) < 2:
+                    continue
+                if any(ch.isdigit() for ch in sfn):
+                    mf = match_flexible_alnum_code(sfn, qn)
+                    if mf is not None:
+                        st, en = mf
+                        if not _is_blocked_by_cov(st, en):
+                            cand_m = (0, -(en - st), st, 10.0)
+                            if best_match is None or cand_m[:2] < best_match[:2]:
+                                best_match = cand_m
+                                continue
+                mu = match_unaccented_window(sfn, qn)
+                if mu is not None:
+                    st, en = mu
+                    if not _is_blocked_by_cov(st, en):
+                        cand_m = (0, -(en - st), st, 9.5)
+                        if best_match is None or cand_m[:2] < best_match[:2]:
+                            best_match = cand_m
+            if best_match is None:
+                fz = fuzzy_match_entity_in_query(query, ent)
+                if fz is not None:
+                    matched_txt, st, _sf_canon = fz
+                    en = st + len(matched_txt)
+                    if not _is_blocked_by_cov(st, en):
+                        best_match = (1, -(en - st), st, 7.5)
+                elif lbl in {"HoatChatDuongChat", "SanPhamVatTu", "SauBenh", "CayTrong"}:
+                    fz1 = fuzzy_match_single_word_entity(query, ent)
+                    if fz1 is not None:
+                        matched_txt, st, _sf_canon = fz1
+                        en = st + len(matched_txt)
+                        if not _is_blocked_by_cov(st, en):
+                            best_match = (2, -(en - st), st, 7.0)
+            if best_match is None:
+                continue
+            tier_m, neg_len, st_m, base_sc = best_match
+            en_m = st_m - neg_len
+            lbl_prio = 2 if lbl in {"GiongCay", "PhanNhomGiong"} else (1 if lbl == "CayTrong" else 0)
+            recovered.append((tier_m, neg_len, -lbl_prio, -float(ent.get("fact_count") or 0), st_m, en_m, {
+                **ent,
+                "entity_key": ek,
+                "label": lbl,
+                "ten": str(ent.get("ten") or ek),
+                "cach_goi": list(ent.get("cach_goi") or [])[:12],
+                "score": base_sc,
+                "match_tier": "exact_folded" if tier_m == 0 else "fuzzy",
+                "_span": (st_m, en_m),
+            }))
+
+        recovered.sort(key=lambda t: (t[0], t[1], t[2], t[3], t[4], t[6]["entity_key"]))
+        accepted: list[tuple[int, int]] = []
+        out: list[dict[str, Any]] = []
+        seen_ek: set[str] = set()
+        for _tier, _nl, _lp, _fc, st_m, en_m, item in recovered:
+            if item["entity_key"] in seen_ek:
+                continue
+            if _is_blocked_by_cov(st_m, en_m) or any(
+                not (en_m <= a_st or st_m >= a_en) for a_st, a_en in accepted
+            ):
+                continue
+            seen_ek.add(item["entity_key"])
+            accepted.append((st_m, en_m))
+            out.append({k: v for k, v in item.items() if k != "_span"})
+            if len(out) >= limit:
+                break
+        return post_filter_linked_entities(out, query)[:limit]
 
     def search_local(
         self,
@@ -2388,8 +2577,20 @@ class LocalGraphRAGIndex:
         is_transformers = backend_lower.startswith("transformers")
 
         # 1) Rank candidate entities via inverted token index (O(|matched|) instead of O(|entities|))
-        from wikicrop_kg.graph.entity_linker_v712 import fold_text as _fold_q_tok
+        from wikicrop_kg.graph.entity_linker_v712 import (
+            extract_joined_code_tokens as _extract_joined_codes,
+        )
+        from wikicrop_kg.graph.entity_linker_v712 import (
+            fold_text as _fold_q_tok,
+        )
+        from wikicrop_kg.graph.entity_linker_v712 import (
+            match_flexible_alnum_code as _match_flex_code,
+        )
+        from wikicrop_kg.graph.entity_linker_v712 import (
+            match_unaccented_window as _match_unacc_win,
+        )
 
+        q_lookup_toks = q_lookup_toks | _extract_joined_codes(q_norm)
         q_fold = _fold_q_tok(q_norm)
         q_alpha_toks = [t for t in re.findall(r"[^\W\d_]+", q_norm) if len(t) >= 2]
         use_unaccented_fallback = (
@@ -2400,10 +2601,12 @@ class LocalGraphRAGIndex:
             )
         )
         candidate_idxs: set[int] = set()
+        folded_map = getattr(self, "_folded_token_to_entity_idxs", {})
         for tok in q_lookup_toks:
             candidate_idxs.update(self._token_to_entity_idxs.get(tok, ()))
+            if tok.isascii() and len(tok) >= 3 and tok not in _VI_STOPWORDS:
+                candidate_idxs.update(folded_map.get(tok, ()))
         if use_unaccented_fallback:
-            folded_map = getattr(self, "_folded_token_to_entity_idxs", {})
             for tok in q_lookup_toks:
                 ft = _fold_q_tok(tok)
                 if ft:
@@ -2474,6 +2677,10 @@ class LocalGraphRAGIndex:
                 else:
                     if re.search(rf"(?<!\w){re.escape(nm_norm)}(?!\w)", q_norm) or (
                         q_compact != q_norm and re.search(rf"(?<!\w){re.escape(nm_compact)}(?!\w)", q_compact)
+                    ) or (
+                        any(ch.isdigit() for ch in nm_norm) and _match_flex_code(nm_norm, q_norm) is not None
+                    ) or (
+                        _match_unacc_win(nm_norm, q_norm) is not None
                     ) or (
                         use_unaccented_fallback
                         and len(_fold_q_tok(nm_norm)) >= 4

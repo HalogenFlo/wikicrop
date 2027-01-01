@@ -122,7 +122,7 @@ def _has_unmatched_cultivar_code(query: str, entities: list[dict[str, Any]]) -> 
     _noun_space_prefixes = frozenset({
         "chat", "loai", "giong", "nhom", "muc", "buoc", "lan", "vu", "phan", "so", "cap", "do",
     })
-    cands: list[str] = []
+    cands: list[tuple[str, str]] = []
     seen_c: set[str] = set()
     for m in _CULTIVAR_CODE_CAND_RE.finditer(raw_q):
         raw_full = m.group(0)
@@ -163,7 +163,7 @@ def _has_unmatched_cultivar_code(query: str, entities: list[dict[str, Any]]) -> 
         code_norm = f"{p_fold}{t_low}"
         if code_norm not in seen_c:
             seen_c.add(code_norm)
-            cands.append(code_norm)
+            cands.append((code_norm, raw_full))
     if not cands:
         return False
 
@@ -177,7 +177,8 @@ def _has_unmatched_cultivar_code(query: str, entities: list[dict[str, Any]]) -> 
             matched_blobs.append(folded)
             matched_blobs.append(re.sub(r"[\s\-]+", "", folded))
 
-    for code_norm in cands:
+    fz_windows: list[str] | None = None
+    for code_norm, raw_full in cands:
         found = any(
             re.search(rf"(?<![a-z0-9]){re.escape(code_norm)}(?![a-z0-9])", blob)
             for blob in matched_blobs
@@ -188,6 +189,22 @@ def _has_unmatched_cultivar_code(query: str, entities: list[dict[str, Any]]) -> 
             if m_sp:
                 sp_pat = rf"(?<![a-z0-9]){re.escape(m_sp.group(1))}\s+{re.escape(m_sp.group(2))}(?![a-z0-9])"
                 found = any(re.search(sp_pat, blob) for blob in matched_blobs)
+        if not found:
+            # Allow a fuzzy-matched retrieved entity window with identical digits (e.g. "lúa đài thm 8" -> "Lúa Đài Thơm 8")
+            if fz_windows is None:
+                from wikicrop_kg.graph.entity_linker_v712 import digits_match
+                from wikicrop_kg.web.answer_formatter import fuzzy_match_entity_in_query
+
+                fz_windows = []
+                for e in entities or []:
+                    fz = fuzzy_match_entity_in_query(raw_q, e)
+                    if fz is not None:
+                        fz_windows.append(fz[0])
+            raw_fold = fold_text(raw_full)
+            found = any(
+                raw_fold in fold_text(fw) and digits_match(raw_full, fw)
+                for fw in fz_windows
+            )
         if not found:
             return True
     return False

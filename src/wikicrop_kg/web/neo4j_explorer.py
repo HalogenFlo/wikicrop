@@ -12,7 +12,11 @@ from wikicrop_kg.config import settings
 from wikicrop_kg.core.contracts_v7 import classify_coverage_status
 from wikicrop_kg.core.json_utils import norm_vi_key, slugify_vi
 from wikicrop_kg.graph.entity_linker_v712 import (
+    extract_joined_code_tokens,
     fold_text,
+    fuzzy_match_single_word_entity,
+    match_flexible_alnum_code,
+    match_unaccented_window,
     normalize_entity_surface,
     post_filter_linked_entities,
 )
@@ -1423,6 +1427,16 @@ class Neo4jExplorer:
                         if term_jn not in seen_cands:
                             seen_cands.add(term_jn)
                             cand_terms.append(term_jn)
+                    m_code_hyph = re.fullmatch(r"([a-z]+)-(\d+[a-z0-9]*)", term_fold)
+                    if m_code_hyph:
+                        term_hy = f"{m_code_hyph.group(1)}{m_code_hyph.group(2)}"
+                        if term_hy not in seen_cands:
+                            seen_cands.add(term_hy)
+                            cand_terms.append(term_hy)
+        for _jc in extract_joined_code_tokens(qn):
+            if _jc not in seen_cands:
+                seen_cands.add(_jc)
+                cand_terms.append(_jc)
         # F-05/F-06: Formulation-preserving product core candidates (e.g. "Prevathon 5SC" -> match "DuPontTM Prevathon® 5SC")
         _form_code_re = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:sc|wg|wp|wsg|sl|ec|ew|gr|sp|nd|df|cs|wdg|btn|br|fs)\b", re.IGNORECASE)
         prod_core_terms = [
@@ -1730,6 +1744,7 @@ class Neo4jExplorer:
                             break
                 else:
                     m_obj = re.search(rf"(?<!\w){re.escape(sn)}(?!\w)", hay)
+                m_span_override: tuple[int, int] | None = None
                 if not m_obj and (any(ch.isdigit() for ch in sn) or any(ch.isdigit() for ch in hay)):
                     sn_fold = fold_code_tokens_d_stroke(sn)
                     hay_fold = fold_code_tokens_d_stroke(hay)
@@ -1741,28 +1756,35 @@ class Neo4jExplorer:
                                     break
                         else:
                             m_obj = re.search(rf"(?<!\w){re.escape(sn_fold)}(?!\w)", hay_fold)
-                    if not m_obj and any(ch.isdigit() for ch in sn_fold):
-                        sn_flex = re.sub(
-                            r"(?<=[a-z])(?:\\\s+|\s*)(?=\d)|(?<=\d)(?:\\\s+|\s*)(?=[a-z])",
-                            r"\\s*",
-                            re.escape(sn_fold),
-                        )
-                        if lbl == "PhanNhomGiong":
-                            for cand_m in re.finditer(rf"(?<!\w){sn_flex}(?!\w)", hay_fold):
-                                if not is_span_inside_pest_phrase(qn, cand_m.start(), cand_m.end()):
-                                    m_obj = cand_m
-                                    break
+                    if not m_obj and any(ch.isdigit() for ch in sn):
+                        mf_span = match_flexible_alnum_code(sn, hay)
+                        if mf_span is not None:
+                            if lbl == "PhanNhomGiong" and is_span_inside_pest_phrase(qn, mf_span[0], mf_span[1]):
+                                mf_span = None
+                            else:
+                                m_obj = re.match(r".*", "")
+                                m_span_override = mf_span
                         else:
-                            m_obj = re.search(rf"(?<!\w){sn_flex}(?!\w)", hay_fold)
+                            m_span_override = None
+                if not m_obj and m_span_override is None and (len(sn.split()) >= 2 or any(ch.isdigit() for ch in sn)):
+                    mu_span = match_unaccented_window(sn, qn)
+                    if mu_span is not None:
+                        if lbl == "PhanNhomGiong" and is_span_inside_pest_phrase(qn, mu_span[0], mu_span[1]):
+                            mu_span = None
+                        else:
+                            m_span_override = mu_span
                 # Fuzzy/code-fold paths may never change numeric identity.
-                if m_obj and any(ch.isdigit() for ch in sn):
-                    q_digits = "".join(re.findall(r"\d", hay[m_obj.start():m_obj.end()]))
+                eff_span: tuple[int, int] | None = m_span_override if m_span_override is not None else (
+                    (m_obj.start(), m_obj.end()) if m_obj is not None else None
+                )
+                if eff_span is not None and any(ch.isdigit() for ch in sn):
+                    q_digits = "".join(re.findall(r"\d", hay[eff_span[0]:eff_span[1]]))
                     s_digits = "".join(re.findall(r"\d", sn))
                     if q_digits != s_digits:
-                        m_obj = None
-                if m_obj and len(sn) > best_len:
+                        eff_span = None
+                if eff_span is not None and len(sn) > best_len:
                     best_len = len(sn)
-                    best_span = (m_obj.start(), m_obj.end())
+                    best_span = eff_span
             if best_len > 0 and best_span is not None:
                 seen_keys.add(ek)
                 # Ưu tiên GiongCay/CayTrong trước DiaDanh/TacGiaDonVi/PhanLoaiSinhHoc/SauBenh/SanPham và cuối cùng NhomCay
@@ -1910,6 +1932,87 @@ class Neo4jExplorer:
                             seen_final.add(it_ek)
                             final_kept.append(it)
                     kept_items = final_kept
+        # Recover unaccented multi-word/code & typo entities strictly on uncovered spans
+        cov_spans = [(st_a, en_a) for st_a, en_a, _ in accepted_spans]
+        if self.local_index is not None and hasattr(self.local_index, "find_fuzzy_entity_candidates"):
+            fuzzy_hits = self.local_index.find_fuzzy_entity_candidates(
+                query,
+                covered_spans=cov_spans,
+                allowed_labels=allowed_labels,
+                limit=limit,
+            )
+            seen_kept = {str(x.get("entity_key") or "") for x in kept_items}
+            for fh in fuzzy_hits:
+                fek = str(fh.get("entity_key") or "")
+                if fek and fek not in seen_kept:
+                    seen_kept.add(fek)
+                    kept_items.append(fh)
+        elif self.driver is not None:
+            from wikicrop_kg.web.answer_formatter import fuzzy_match_entity_in_query
+
+            q_words_cov = [
+                (m.group(0), m.start(), m.end())
+                for m in re.finditer(r"[^\W_]+", qn, re.UNICODE)
+                if len(m.group(0)) >= 4 and m.group(0) not in uni_stops
+            ]
+            uncov_words = [
+                w for w, st_w, en_w in q_words_cov
+                if not any(a_st <= st_w and en_w <= a_en for a_st, a_en, _ in accepted_spans)
+            ]
+            if uncov_words:
+                fz_q = " ".join(f"{_escape_lucene(w)}~1" for w in uncov_words[:6] if _escape_lucene(w))
+                if fz_q:
+                    try:
+                        with self.driver.session(database=self.database) as sess:
+                            fz_rows = sess.run(
+                                """
+                                MATCH (n)
+                                SEARCH n IN (FULLTEXT INDEX wikicrop_vietnamese_ft FOR $search_text LIMIT 24)
+                                SCORE AS score
+                                WHERE (n:CayTrong OR n:GiongCay OR n:PhanNhomGiong OR n:SauBenh OR n:HoatChatDuongChat OR n:SanPhamVatTu OR n:NhomCay OR n:PhanLoaiSinhHoc)
+                                  AND NOT coalesce(n.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
+                                RETURN labels(n) AS nhan,
+                                       coalesce(n.crop_key, n.variety_key, n.concept_key, n.key, n.taxon_key) AS entity_key,
+                                       n.ten AS ten_chinh,
+                                       coalesce(n.cach_goi, []) + coalesce(n.aliases, []) AS cach_goi,
+                                       coalesce(n.mo_ta, '') AS mo_ta,
+                                       score AS match_score
+                                ORDER BY match_score DESC
+                                LIMIT 24
+                                """,
+                                search_text=fz_q,
+                            ).data()
+                    except _NEO4J_SAFE_ERRORS:
+                        fz_rows = []
+                    seen_kept = {str(x.get("entity_key") or "") for x in kept_items}
+                    for fr in fz_rows:
+                        fek = str(fr.get("entity_key") or "").strip()
+                        flbls = [lbl for lbl in (fr.get("nhan") or []) if lbl in allowed_labels]
+                        if not fek or fek in seen_kept or not flbls:
+                            continue
+                        fent = {
+                            "entity_key": fek,
+                            "label": flbls[0],
+                            "labels": fr.get("nhan") or flbls,
+                            "ten": str(fr.get("ten_chinh") or fek),
+                            "cach_goi": list(dict.fromkeys(str(a).strip() for a in (fr.get("cach_goi") or []) if str(a or "").strip()))[:12],
+                            "mo_ta": str(fr.get("mo_ta") or ""),
+                            "score": 7.5,
+                        }
+                        if (
+                            any(
+                                match_unaccented_window(norm_vi_key(sf), qn) is not None
+                                for sf in [fent["ten"], *fent["cach_goi"]]
+                                if sf
+                            )
+                            or fuzzy_match_entity_in_query(query, fent) is not None
+                            or (
+                                flbls[0] in {"HoatChatDuongChat", "SanPhamVatTu", "SauBenh", "CayTrong"}
+                                and fuzzy_match_single_word_entity(query, fent) is not None
+                            )
+                        ):
+                            seen_kept.add(fek)
+                            kept_items.append(fent)
         return post_filter_linked_entities(kept_items, query)[:max(1, int(limit))]
 
     def get_crop_varieties_by_traits(
@@ -3902,6 +4005,33 @@ class Neo4jExplorer:
             "plants": plants,
         }
 
+    @staticmethod
+    def _symptom_mentions_foreign_crop(
+        symptom_name: str,
+        target_crop_keys: list[str],
+        all_crops: list[tuple[str, str]],
+    ) -> bool:
+        """Return True if a symptom explicitly names a KG CayTrong outside target_crop_keys."""
+        if not symptom_name or not target_crop_keys:
+            return False
+        sn = norm_vi_key(symptom_name)
+        if not sn:
+            return False
+        tgt_set = set(target_crop_keys)
+        tgt_names = [norm_vi_key(cn) for ck, cn in all_crops if ck in tgt_set and cn]
+        for ck, cn in all_crops:
+            if ck in tgt_set:
+                continue
+            cnn = norm_vi_key(cn)
+            if len(cnn) < 2:
+                continue
+            # Never flag a generic prefix/substring of the target crop (e.g. "cam" when target is "cam sành")
+            if any(cnn == tn or cnn in tn for tn in tgt_names):
+                continue
+            if re.search(rf"(?<!\w){re.escape(cnn)}(?!\w)", sn):
+                return True
+        return False
+
     def get_symptom_linked_entities(
         self,
         symptom_keys: list[str],
@@ -3920,12 +4050,20 @@ class Neo4jExplorer:
             syms = [emap[k] for k in skeys if k in emap and emap[k].get("label") == "TrieuChung"]
             if not syms:
                 return None
+            all_crops = [
+                (str(x.get("crop_key") or x.get("entity_key") or ""), str(x.get("ten") or ""))
+                for x in emap.values()
+                if x.get("label") == "CayTrong" and str(x.get("ten") or "").strip()
+            ]
             linked_pests, linked_plants, seen = [], [], set()
             result_syms = [{"symptom_key": k, "symptom_name": str(emap[k].get("ten") or "")} for k in skeys if k in emap and emap[k].get("label") == "TrieuChung"]
             for r in rels:
                 if r.get("rel_type") != "CO_TRIEU_CHUNG" or str(r.get("dst_key") or "") not in skeys:
                     continue
                 ek, sk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
+                sym_name = str(emap.get(sk, {}).get("ten") or "")
+                if ckeys and self._symptom_mentions_foreign_crop(sym_name, ckeys, all_crops):
+                    continue
                 ent = emap.get(ek, {})
                 if not ent or ent.get("label") not in {"SauBenh", "CayTrong", "GiongCay"} or ek in seen:
                     continue
@@ -3933,8 +4071,11 @@ class Neo4jExplorer:
                 if ckeys and ek not in ckeys and not any(str(x.get("crop_key") or x.get("entity_key") or "") in ckeys for x in emap.values() if x.get("label") == "CayTrong" and str(x.get("ten") or "") in hosts):
                     continue
                 seen.add(ek)
-                item = {"entity_key": ek, "entity_name": str(ent.get("ten") or ""), "entity_label": ent.get("label"), "symptom_key": sk, "symptom_name": str(emap.get(sk, {}).get("ten") or ""), "host_crops": sorted(set(filter(None, hosts)), key=norm_vi_key)}
+                item = {"entity_key": ek, "entity_name": str(ent.get("ten") or ""), "entity_label": ent.get("label"), "symptom_key": sk, "symptom_name": sym_name, "host_crops": sorted(set(filter(None, hosts)), key=norm_vi_key)}
                 (linked_pests if ent.get("label") == "SauBenh" else linked_plants).append(item)
+            if ckeys:
+                matched_skeys = {str(it.get("symptom_key") or "") for it in [*linked_pests, *linked_plants] if it.get("symptom_key")}
+                result_syms = [rs for rs in result_syms if rs["symptom_key"] in matched_skeys]
             return {"symptoms": result_syms, "linked_pests": linked_pests, "linked_plants": linked_plants}
         if self.driver is None:
             return None
@@ -3952,6 +4093,19 @@ class Neo4jExplorer:
                 ).data()
                 if not sym_rows:
                     return None
+                all_crops_neo: list[tuple[str, str]] = []
+                if ckeys:
+                    try:
+                        c_rows = sess.run(
+                            "MATCH (c:CayTrong) RETURN coalesce(c.crop_key, c.key, '') AS crop_key, coalesce(c.ten, '') AS ten"
+                        ).data()
+                        all_crops_neo = [
+                            (str(cr.get("crop_key") or ""), str(cr.get("ten") or ""))
+                            for cr in c_rows
+                            if str(cr.get("ten") or "").strip()
+                        ]
+                    except _NEO4J_SAFE_ERRORS:
+                        all_crops_neo = []
                 rows = sess.run(
                     f"""
                     MATCH (e)-[r:CO_TRIEU_CHUNG]->(s:TrieuChung)
@@ -3983,7 +4137,10 @@ class Neo4jExplorer:
         for r in rows:
             ek = str(r.get("entity_key") or "").strip()
             en = str(r.get("entity_name") or "").strip()
+            sym_nm = str(r.get("symptom_name") or "")
             if not ek or not en or ek in seen_ek:
+                continue
+            if ckeys and all_crops_neo and self._symptom_mentions_foreign_crop(sym_nm, ckeys, all_crops_neo):
                 continue
             seen_ek.add(ek)
             item = {
@@ -3991,15 +4148,19 @@ class Neo4jExplorer:
                 "entity_name": en,
                 "entity_label": str(r.get("entity_label") or "SauBenh"),
                 "symptom_key": str(r.get("symptom_key") or ""),
-                "symptom_name": str(r.get("symptom_name") or ""),
+                "symptom_name": sym_nm,
                 "host_crops": sorted(dict.fromkeys(str(h).strip() for h in (r.get("host_crops") or []) if str(h or "").strip()), key=norm_vi_key),
             }
             if item["entity_label"] == "SauBenh":
                 linked_pests.append(item)
             else:
                 linked_plants.append(item)
+        out_syms = [{"symptom_key": str(r["symptom_key"]), "symptom_name": str(r["symptom_name"])} for r in sym_rows if r.get("symptom_key")]
+        if ckeys:
+            matched_skeys = {str(it.get("symptom_key") or "") for it in [*linked_pests, *linked_plants] if it.get("symptom_key")}
+            out_syms = [rs for rs in out_syms if rs["symptom_key"] in matched_skeys]
         return {
-            "symptoms": [{"symptom_key": str(r["symptom_key"]), "symptom_name": str(r["symptom_name"])} for r in sym_rows if r.get("symptom_key")],
+            "symptoms": out_syms,
             "linked_pests": linked_pests,
             "linked_plants": linked_plants,
         }

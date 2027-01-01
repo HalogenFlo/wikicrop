@@ -614,6 +614,16 @@ def normalize_vietnamese_input(
             span_all_accented = all(any(ord(c) > 127 for c in w) for w in span_words)
             cand_key = " ".join(folded[i : i + span])
             canon = None if span_all_accented else merged.get(cand_key)
+            # Never expand a short ASCII code prefix when immediately followed by a digit (e.g. "lúa st 9999").
+            if (
+                canon
+                and folded[i + span - 1].isascii()
+                and folded[i + span - 1].isalpha()
+                and len(folded[i + span - 1]) <= 5
+                and i + span < len(words)
+                and re.sub(r"^[^\w]+", "", words[i + span])[:1].isdigit()
+            ):
+                canon = None
             # Never let a 2-word classifier phrase "cay <word>" (e.g. "cay dua") break a longer
             # multi-word crop name starting immediately after "cay" (e.g. "dua hau", "dua nuoc").
             if canon and span == 2 and folded[i] == "cay":

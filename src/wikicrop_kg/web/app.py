@@ -30,7 +30,10 @@ from wikicrop_kg.core.contracts_v7 import ResponseStatus
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.graph.entity_linker_v712 import (
     fold_text,
+    fuzzy_match_single_word_entity,
     is_chemical_legality_query,
+    match_flexible_alnum_code,
+    match_unaccented_window,
     post_filter_linked_entities,
 )
 from wikicrop_kg.graph.global_analytics import (
@@ -2610,18 +2613,24 @@ def _find_query_entities_local(local_index: Any, query: str, limit: int = 10) ->
                 continue
             hay = q_masked if " " not in sf else qn
             m = re.search(rf"(?<!\w){re.escape(sf)}(?!\w)", hay)
-            if not m and lbl == "SanPhamVatTu":
+            m_span_loc: tuple[int, int] | None = (m.start(), m.end()) if m else None
+            if m_span_loc is None and lbl == "SanPhamVatTu":
                 core = _match_formulation_product_core(raw_q, raw_sf)
                 if core:
                     q_clean_sp = norm_vi_key(_strip_trademark_noise(raw_q))
                     m = re.search(rf"(?<!\w){re.escape(core)}(?!\w)", q_clean_sp)
                     if m:
                         sf = core
-            if not m:
+                        m_span_loc = (m.start(), m.end())
+            if m_span_loc is None and any(ch.isdigit() for ch in sf):
+                m_span_loc = match_flexible_alnum_code(sf, hay)
+            if m_span_loc is None and (len(sf.split()) >= 2 or any(ch.isdigit() for ch in sf)):
+                m_span_loc = match_unaccented_window(sf, qn)
+            if m_span_loc is None:
                 continue
             if len(sf) > best_len:
                 best_len = len(sf)
-                best_span = (m.start(), m.end())
+                best_span = m_span_loc
                 best_exact_canon = 1 if sf == norm_vi_key(ten) else 0
         if best_span is None:
             continue
@@ -2701,6 +2710,18 @@ def _find_query_entities_local(local_index: Any, query: str, limit: int = 10) ->
         if c_ek not in seen_prom_ek:
             seen_prom_ek.add(c_ek)
             promoted_chosen.append(ch)
+    if len(promoted_chosen) < limit and hasattr(local_index, "find_fuzzy_entity_candidates"):
+        fz_local = local_index.find_fuzzy_entity_candidates(
+            raw_q,
+            covered_spans=[(st_a, en_a) for st_a, en_a, _l, _s in accepted_spans],
+            allowed_labels=allowed_labels,
+            limit=limit - len(promoted_chosen),
+        )
+        for fh in fz_local:
+            fek = str(fh.get("entity_key") or "").strip()
+            if fek and fek not in seen_prom_ek:
+                seen_prom_ek.add(fek)
+                promoted_chosen.append(fh)
     return post_filter_linked_entities(promoted_chosen, query)
 
 
@@ -3300,17 +3321,18 @@ def _entity_candidate_surfaces(entity: dict[str, Any]) -> list[str]:
     return cands
 
 
-def _surface_match_in_query(
+def _surface_match_with_span(
     query: str,
     q_norm: str,
     q_masked: str,
     entity: dict[str, Any],
-) -> str:
-    """Trả về bề mặt khớp chính xác dài nhất của thực thể trong câu hỏi (che đồng âm & alias nhiễu)."""
+) -> tuple[str, tuple[int, int] | None, bool]:
+    """Return `(matched_surface, (start, end), is_fuzzy)` across exact, flexible-code, unaccented, and typo paths."""
     canon_raw = str(entity.get("ten") or entity.get("ten_chinh") or "").strip()
     canon_norm = norm_vi_key(canon_raw)
     lbl = str(entity.get("label") or "")
     best_surf = ""
+    best_span: tuple[int, int] | None = None
     for raw_sf in _entity_candidate_surfaces(entity):
         sf_n = norm_vi_key(raw_sf)
         if len(sf_n) < 2:
@@ -3341,25 +3363,58 @@ def _surface_match_in_query(
         ):
             continue
         hay = q_masked if is_single else q_norm
-        hit_sf = bool(re.search(rf"(?<!\w){re.escape(sf_n)}(?!\w)", hay))
-        if not hit_sf and lbl == "SanPhamVatTu":
+        cand_span: tuple[int, int] | None = None
+        cand_surf = sf_n
+        m_ex = re.search(rf"(?<!\w){re.escape(sf_n)}(?!\w)", hay)
+        if m_ex is not None:
+            cand_span = (m_ex.start(), m_ex.end())
+        if cand_span is None and lbl == "SanPhamVatTu":
             core = _match_formulation_product_core(query or "", raw_sf)
             if core:
-                hit_sf = True
-                if len(core) > len(best_surf):
-                    best_surf = core
-        if not hit_sf and (any(ch.isdigit() for ch in sf_n) or any(ch.isdigit() for ch in hay)):
-            sf_fold = fold_code_tokens_d_stroke(sf_n)
-            hay_fold = fold_code_tokens_d_stroke(hay)
-            if sf_fold != sf_n or hay_fold != hay:
-                hit_sf = bool(re.search(rf"(?<!\w){re.escape(sf_fold)}(?!\w)", hay_fold))
-        if hit_sf and len(sf_n) > len(best_surf):
-            best_surf = sf_n
-    if not best_surf and lbl in {"GiongCay", "PhanNhomGiong", "CayTrong"}:
+                q_clean_sp = norm_vi_key(_strip_trademark_noise(query or ""))
+                m_core = re.search(rf"(?<!\w){re.escape(core)}(?!\w)", q_clean_sp)
+                if m_core is not None:
+                    cand_span = (m_core.start(), m_core.end())
+                    cand_surf = core
+        if cand_span is None and (any(ch.isdigit() for ch in sf_n) or any(ch.isdigit() for ch in hay)):
+            cand_span = match_flexible_alnum_code(sf_n, hay)
+            if cand_span is None:
+                sf_fold = fold_code_tokens_d_stroke(sf_n)
+                hay_fold = fold_code_tokens_d_stroke(hay)
+                if sf_fold != sf_n or hay_fold != hay:
+                    m_fd = re.search(rf"(?<!\w){re.escape(sf_fold)}(?!\w)", hay_fold)
+                    if m_fd is not None:
+                        cand_span = (m_fd.start(), m_fd.end())
+        if cand_span is None and (len(sf_n.split()) >= 2 or any(ch.isdigit() for ch in sf_n)):
+            cand_span = match_unaccented_window(sf_n, q_norm)
+        if cand_span is not None and len(cand_surf) > len(best_surf):
+            best_surf = cand_surf
+            best_span = cand_span
+    if best_surf and best_span is not None:
+        return best_surf, best_span, False
+    if lbl in {
+        "GiongCay", "PhanNhomGiong", "CayTrong", "SauBenh",
+        "HoatChatDuongChat", "SanPhamVatTu", "NhomCay", "PhanLoaiSinhHoc",
+    }:
         fz = fuzzy_match_entity_in_query(query, entity)
         if fz is not None:
-            best_surf = fz[0]
-    return best_surf
+            return fz[0], (fz[1], fz[1] + len(fz[0])), True
+        if lbl in {"HoatChatDuongChat", "SanPhamVatTu", "SauBenh", "CayTrong"}:
+            fz1 = fuzzy_match_single_word_entity(query, entity)
+            if fz1 is not None:
+                return fz1[0], (fz1[1], fz1[1] + len(fz1[0])), True
+    return "", None, False
+
+
+def _surface_match_in_query(
+    query: str,
+    q_norm: str,
+    q_masked: str,
+    entity: dict[str, Any],
+) -> str:
+    """Trả về bề mặt khớp dài nhất của thực thể trong câu hỏi (chính xác, mã linh hoạt, không dấu, hoặc fuzzy)."""
+    surf, _span, _is_fz = _surface_match_with_span(query, q_norm, q_masked, entity)
+    return surf
 
 
 def _surface_match_exact_flag(
@@ -3369,24 +3424,8 @@ def _surface_match_exact_flag(
     entity: dict[str, Any],
 ) -> tuple[str, bool]:
     """Return `(matched_surface, is_fuzzy)` so focus decoding always prioritizes exact matches over fuzzy."""
-    surf = _surface_match_in_query(query, q_norm, q_masked, entity)
-    if not surf:
-        return "", False
-    lbl = str(entity.get("label") or "")
-    if lbl not in {"GiongCay", "PhanNhomGiong", "CayTrong"}:
-        return surf, False
-    for raw_sf in _entity_candidate_surfaces(entity):
-        sf_n = norm_vi_key(raw_sf)
-        if sf_n == surf:
-            hay = q_masked if len(sf_n.split()) == 1 else q_norm
-            if re.search(rf"(?<!\w){re.escape(sf_n)}(?!\w)", hay):
-                return surf, False
-            if any(ch.isdigit() for ch in sf_n) or any(ch.isdigit() for ch in hay):
-                sf_fold = fold_code_tokens_d_stroke(sf_n)
-                hay_fold = fold_code_tokens_d_stroke(hay)
-                if (sf_fold != sf_n or hay_fold != hay) and re.search(rf"(?<!\w){re.escape(sf_fold)}(?!\w)", hay_fold):
-                    return surf, False
-    return surf, True
+    surf, _span, is_fz = _surface_match_with_span(query, q_norm, q_masked, entity)
+    return surf, is_fz
 
 
 def _asks_specific_crop_attr(query: str, q_intents: set[str] | frozenset[str] = ()) -> bool:
@@ -3550,16 +3589,16 @@ def _resolve_query_focus_entities(
         lbl = str(e.get("label") or "")
         if not ek or lbl not in _FOCUS_ENTITY_LABELS:
             continue
-        surf, is_fz = _surface_match_exact_flag(query, qn, q_masked, e)
+        surf, span_opt, is_fz = _surface_match_with_span(query, qn, q_masked, e)
         if not surf:
             continue
-        hay = q_masked if len(surf.split()) == 1 else qn
-        m_sp = re.search(rf"(?<!\w){re.escape(surf)}(?!\w)", hay)
-        span = (m_sp.start(), m_sp.end()) if m_sp else (0, len(surf))
+        span = span_opt if span_opt is not None else (0, len(surf))
         hits_with_span.append((e, surf, span, is_fz))
 
     # Exact-First + Longest-Span Non-Overlapping Decoding:
-    # NEVER let a fuzzy match suppress an exact match overlapping it (e.g. fuzzy "xoài trong" -> xoai_tuong vs exact "xoài").
+    # NEVER let a fuzzy match suppress an overlapping exact match, EXCEPT when a strictly longer
+    # multi-word GiongCay/SauBenh fuzzy match completely encloses a shorter 1-word CayTrong prefix
+    # (e.g. "lúa đài thm 8" -> Lúa Đài Thơm 8 enclosing "lúa").
     def _focus_sort_key(item: tuple[dict[str, Any], str, tuple[int, int], bool]) -> tuple[int, int, int, int, str]:
         e_i, s_i, (st_i, en_i), is_fz_i = item
         lbl_i = str(e_i.get("label") or "")
@@ -3572,7 +3611,7 @@ def _resolve_query_focus_entities(
     hits: list[tuple[dict[str, Any], str]] = [(e, s) for e, s, _, _ in hits_with_span]
     filtered_hits: list[tuple[dict[str, Any], str]] = []
     accepted_spans: list[tuple[int, int, bool]] = []
-    for e, surf, (st, en), _is_fz in sorted(hits_with_span, key=_focus_sort_key):
+    for e, surf, (st, en), is_fz in sorted(hits_with_span, key=_focus_sort_key):
         e_lbl = str(e.get("label") or "")
         is_stub_pn = (
             e_lbl == "PhanNhomGiong"
@@ -3590,6 +3629,28 @@ def _resolve_query_focus_entities(
             for a_st, a_en, a_stub in accepted_spans
         )
         if overlaps:
+            # Allow a strictly containing multi-word fuzzy GiongCay/SauBenh hit to refine bare 1-word CayTrong/SanPhamVatTu
+            if is_fz and e_lbl in {"GiongCay", "SauBenh"} and len(surf.split()) >= 2:
+                strict_enclosed = [
+                    idx_prev
+                    for idx_prev, (prev_e, prev_surf) in enumerate(filtered_hits)
+                    if str(prev_e.get("label") or "") in {"CayTrong", "SanPhamVatTu"}
+                    and len(prev_surf.split()) == 1
+                    and st <= accepted_spans[idx_prev][0]
+                    and accepted_spans[idx_prev][1] <= en
+                    and (en - st) > (accepted_spans[idx_prev][1] - accepted_spans[idx_prev][0])
+                ]
+                if strict_enclosed and all(
+                    (idx_ov in strict_enclosed)
+                    or (en <= accepted_spans[idx_ov][0] or st >= accepted_spans[idx_ov][1])
+                    for idx_ov in range(len(accepted_spans))
+                ):
+                    for idx_rm in sorted(strict_enclosed, reverse=True):
+                        del filtered_hits[idx_rm]
+                        del accepted_spans[idx_rm]
+                    accepted_spans.append((st, en, is_stub_pn))
+                    filtered_hits.append((e, surf))
+                    continue
             # Check if canonical name matches cleanly outside already-accepted spans
             canon_raw_e = str(e.get("ten") or e.get("ten_chinh") or "").strip()
             canon_norm_e = norm_vi_key(canon_raw_e)
@@ -4892,13 +4953,10 @@ def create_app(
                     ][:12]
                 else:
                     _eff_qn_det = norm_vi_key(effective_query)
+                    _eff_qm_det = mask_vi_compound_homonyms(_eff_qn_det)
                     kept_raw_det = [
                         e for e in mentioned_raw
-                        if any(
-                            len(norm_vi_key(str(sf or ""))) >= 2
-                            and re.search(rf"(?<!\w){re.escape(norm_vi_key(str(sf or '')))}(?!\w)", _eff_qn_det)
-                            for sf in [e.get("ten"), *(e.get("cach_goi") or [])]
-                        )
+                        if bool(_surface_match_with_span(effective_query, _eff_qn_det, _eff_qm_det, e)[0])
                     ]
                     seen_m = {str(e.get("entity_key") or "") for e in mentioned_norm if e.get("entity_key")}
                     mentioned_entities = [
@@ -7404,7 +7462,7 @@ def create_app(
                             _p_host_edges = (
                                 _call_with_neo4j_retry(
                                     lambda _pk=_epk_d: exp.get_direct_typed_edges(
-                                        [_pk], ["BI_HAI_BOI", "KHANG", "CHONG_CHIU", "NHIEM", "GAY_HAI_TREN"], limit=40
+                                        [_pk], ["BI_HAI_BOI", "KHANG", "CHONG_CHIU", "NHIEM"], limit=40
                                     )
                                 )
                                 or []
@@ -7414,7 +7472,7 @@ def create_app(
                             _has_host_edge = any(
                                 (str(re_d.get("src_key") or "") in _host_all_set or str(re_d.get("dst_key") or "") in _host_all_set)
                                 for re_d in [*_p_host_edges, *relationships]
-                                if str(re_d.get("rel_type") or "") in {"BI_HAI_BOI", "KHANG", "CHONG_CHIU", "NHIEM", "GAY_HAI_TREN"}
+                                if str(re_d.get("rel_type") or "") in {"BI_HAI_BOI", "KHANG", "CHONG_CHIU", "NHIEM"}
                                 and (str(re_d.get("src_key") or "") == _epk_d or str(re_d.get("dst_key") or "") == _epk_d)
                             )
                             _has_host_fact = bool(_epn_d) and any(
@@ -7692,7 +7750,12 @@ def create_app(
         has_var_key = any(k.startswith(("variety:", "giongcay:")) for k in plant_keys)
         wanted_rec_traits = (
             detect_variety_recommendation_traits(effective_query, entities)
-            if (crop_only_keys and not has_var_key)
+            if (
+                crop_only_keys
+                and not has_var_key
+                and not _has_unmatched_cultivar_code(req.query, entities)
+                and not _has_unmatched_cultivar_code(effective_query or req.query, entities)
+            )
             else []
         )
         # v7.4: Luôn đưa trait_family có ràng buộc số học vào wanted_rec_traits (vd "năng suất trên 8 tấn/ha", "TGST dưới 95 ngày")
@@ -10232,11 +10295,19 @@ def create_app(
                 )
                 _sym_names_d = list(
                     dict.fromkeys(
-                        str(sx.get("symptom_name") or "").strip()
-                        for sx in (symptom_members.get("symptoms") or ())
-                        if sx.get("symptom_name")
+                        str(lp.get("symptom_name") or "").strip()
+                        for lp in _diag_pests
+                        if str(lp.get("symptom_name") or "").strip()
                     )
                 )
+                if not _sym_names_d:
+                    _sym_names_d = list(
+                        dict.fromkeys(
+                            str(sx.get("symptom_name") or "").strip()
+                            for sx in (symptom_members.get("symptoms") or ())
+                            if sx.get("symptom_name")
+                        )
+                    )
                 _sym_disp_d = ", ".join(_sym_names_d[:2]) if _sym_names_d else "Triệu chứng trên cây"
                 _host_disp_d = next(
                     (
@@ -11766,14 +11837,17 @@ def create_app(
                 _likely_early_exit = bool(
                     (not final_summary and not filtered_key_specs)
                     or (
-                        _has_unmatched_cultivar_code(effective_query or req.query, _code_match_ents_p)
+                        (
+                            _has_unmatched_cultivar_code(req.query, _code_match_ents_p)
+                            or _has_unmatched_cultivar_code(effective_query or req.query, _code_match_ents_p)
+                        )
                         and not is_comparison_q
                         and not banned_legal_q
                         and not non_banned_legality_lead
                         and not household_warn
                         and not graft_reject_msg
                         and not _suppressed_banned_mats
-                        and resolved_mode != "global"
+                        and (resolved_mode != "global" or ga_ctx is None)
                     )
                     or (
                         len(primary_focus_keys) == 1
@@ -12012,14 +12086,17 @@ def create_app(
             ),
         ]
         if (
-            _has_unmatched_cultivar_code(effective_query or req.query, _code_match_ents)
+            (
+                _has_unmatched_cultivar_code(req.query, _code_match_ents)
+                or _has_unmatched_cultivar_code(effective_query or req.query, _code_match_ents)
+            )
             and not is_comparison_q
             and not banned_legal_q
             and not non_banned_legality_lead
             and not household_warn
             and not graft_reject_msg
             and not _suppressed_banned_mats
-            and resolved_mode != "global"
+            and (resolved_mode != "global" or ga_ctx is None)
         ):
             missing_code_msg = (
                 "Trong WikiCrop hiện chưa tìm thấy hồ sơ giống cây khớp chính xác với mã giống bạn hỏi."
