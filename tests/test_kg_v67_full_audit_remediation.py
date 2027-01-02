@@ -481,26 +481,146 @@ def test_v67_structured_table_u425_0013_and_lists_backfill() -> None:
     assert any(r["rel_type"] == "BAO_GOM" and r["src_key"] == "caytrong:chuoi" and r["dst_key"] == "giongcay:chuoi_ngu" for r in rels)
 
 
-def test_v67_active_composition_query_not_hijacked_by_banned_legal_intro() -> None:
-    from wikicrop_kg.core.json_utils import norm_vi_key
-    from wikicrop_kg.web.app import _BVTV_LEGALITY_Q_RE
+class _V67FakeResult:
+    def data(self) -> list[dict]:
+        return []
 
-    q = "thuốc Viben C chứa hoạt chất gì"
-    qn = norm_vi_key(q)
-    asks_active = any(
-        kw in qn
-        for kw in (
-            "chứa hoạt chất",
-            "hoạt chất gì",
-            "hoạt chất nào",
-            "thành phần hoạt chất",
-            "gồm hoạt chất",
-            "thuộc nhóm hoạt chất",
+    def single(self) -> None:
+        return None
+
+
+class _V67FakeSession:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+    def run(self, _query: str, **_params: object) -> _V67FakeResult:
+        return _V67FakeResult()
+
+
+class _V67NoopDriver:
+    def session(self, database: str | None = None) -> _V67FakeSession:
+        del database
+        return _V67FakeSession()
+
+    def close(self) -> None:
+        return None
+
+
+class _V67MinimalEngine:
+    def __init__(self, entities: list[dict] | None = None) -> None:
+        self._entities = entities or []
+
+    def answer(self, _query: str, **_kwargs: object) -> dict:
+        return {
+            "mode_used": "hybrid",
+            "answer": "",
+            "citations": [],
+            "refused": False,
+            "context": {
+                "entities": list(self._entities),
+                "facts": [],
+                "relationships": [],
+                "text_units": [],
+                "communities": [],
+            },
+        }
+
+
+def test_v67_active_composition_query_not_hijacked_by_banned_legal_intro() -> None:
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.core.json_utils import norm_vi_key
+    from wikicrop_kg.web.app import _BVTV_LEGALITY_Q_RE, create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    q_active = "thuốc Viben C chứa hoạt chất gì"
+    assert _BVTV_LEGALITY_Q_RE.search(norm_vi_key(q_active)) is None
+
+    viben_entity = {"entity_key": "sanphamvattu:viben_c", "label": "SanPhamVatTu", "ten": "Viben C", "cach_goi": [], "exact_match": True}
+    viben_usage = [
+        {
+            "material_key": "sanphamvattu:viben_c",
+            "material_name": "Viben C",
+            "linked_products": [],
+            "active_ingredients": ["Benomyl", "Copper oxychloride"],
+            "fact_id": "guide:viben",
+            "subject_name": "Dưa hấu ruột vàng",
+            "subject_key": "giongcay:dua_hau_ruot_vang",
+            "target_pests": ["nấm"],
+            "dosage_text": "",
+            "timing_text": "",
+            "evidence": [],
+        }
+    ]
+
+    class _VibenExplorer(Neo4jExplorer):
+        def find_query_entities(self, _q: str, limit: int = 10) -> list[dict]:
+            del limit
+            return [dict(viben_entity)]
+
+        def get_material_usage(self, _keys: list[str]) -> list[dict]:
+            return list(viben_usage)
+
+        def get_crop_material_usage(self, _keys: list[str], **_kwargs: object) -> list[dict]:
+            return list(viben_usage)
+
+        def get_material_active_ingredients(self, _keys: list[str]) -> list[dict]:
+            return [
+                {
+                    "material_key": "sanphamvattu:viben_c",
+                    "material_name": "Viben C",
+                    "label": "SanPhamVatTu",
+                    "active_ingredients": ["Benomyl", "Copper oxychloride"],
+                }
+            ]
+
+        def get_banned_material_facts(self, _banned: list[str], limit: int = 8) -> list[dict]:
+            del limit
+            return [
+                {
+                    "fact_id": "pg:viben",
+                    "fact_type": "HuongDanDacTri",
+                    "subject_name": "Dưa hấu ruột vàng",
+                    "summary": "Phòng trừ nấm",
+                    "materials": ["Viben C"],
+                    "target_pests": ["nấm"],
+                    "regulatory_status": "banned_or_withdrawn_vn",
+                    "banned_materials": ["Benomyl (Viben)"],
+                    "evidence": [],
+                }
+            ]
+
+        def enrich_source_excerpts(self, **_kwargs: object) -> list[dict]:
+            return []
+
+    offline_ai = SimpleNamespace(available=False, loaded=False, model_name="")
+    client = TestClient(
+        create_app(
+            engine=_V67MinimalEngine(entities=[viben_entity]),
+            explorer=_VibenExplorer(_V67NoopDriver(), "test"),
+            local_ai_backend=offline_ai,
         )
     )
-    assert asks_active is True
-    assert _BVTV_LEGALITY_Q_RE.search(qn) is None
-    assert bool(True and (_BVTV_LEGALITY_Q_RE.search(qn) or (True and not asks_active))) is False
+
+    resp_active = client.post("/api/ask", json={"query": q_active, "use_local_ai": False})
+    assert resp_active.status_code == 200
+    body_active = resp_active.json()
+    summary_active = " ".join(body_active["summary_paragraphs"])
+    assert "chứa hoạt chất" in summary_active
+    assert "benomyl" in summary_active.lower() and "copper oxychloride" in summary_active.lower()
+    assert not body_active["summary_paragraphs"][0].startswith(("Có —", "Không —"))
+
+    resp_banned = client.post("/api/ask", json={"query": "thuốc Viben C có bị cấm không", "use_local_ai": False})
+    assert resp_banned.status_code == 200
+    summary_banned = " ".join(resp_banned.json()["summary_paragraphs"])
+    assert "Có —" in summary_banned
+    assert "[Cảnh báo pháp lý:" in summary_banned
+    assert "Benomyl" in summary_banned
 
 
 def test_v67_material_usage_renders_active_ingredients_without_double_period() -> None:
@@ -534,7 +654,8 @@ def test_v67_material_usage_renders_active_ingredients_without_double_period() -
     assert any(
         sp.get("subject") == "Viben C"
         and sp.get("label") == "Hoạt chất"
-        and sp.get("value") == "Benomyl, Copper oxychloride"
+        and "Benomyl, Copper oxychloride" in str(sp.get("value") or "")
+        and "[Cảnh báo pháp lý:" in str(sp.get("value") or "")
         for sp in res["key_specs"]
     )
 
@@ -781,23 +902,67 @@ def test_v67_global_analytics_composition_vs_author_ranking_intents() -> None:
 
 
 def test_v67_banned_intro_deduplicates_bare_and_brand_names() -> None:
-    from wikicrop_kg.verify.pesticide_safety_gate import detect_banned_bvtv_materials
+    from types import SimpleNamespace
 
-    query_banned = detect_banned_bvtv_materials(
-        summary="Theo Thông tư 10/2019, Marshal (carbosulfan) hay chlorothalonil/daconil có bị cấm không?"
+    from fastapi.testclient import TestClient
+
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    class _BannedExplorer(Neo4jExplorer):
+        def find_query_entities(self, _q: str, limit: int = 10) -> list[dict]:
+            del limit
+            return []
+
+        def get_banned_material_facts(self, _banned: list[str], limit: int = 8) -> list[dict]:
+            del limit
+            return [
+                {
+                    "fact_id": "pg:1",
+                    "fact_type": "HuongDanDacTri",
+                    "subject_name": "Lúa",
+                    "summary": "Phòng trừ bệnh đạo ôn",
+                    "materials": ["Marshal", "Daconil"],
+                    "target_pests": ["Bệnh đạo ôn"],
+                    "regulatory_status": "banned_or_withdrawn_vn",
+                    "banned_materials": ["Carbosulfan (Marshal)", "Chlorothalonil (Daconil)"],
+                    "evidence": [],
+                }
+            ]
+
+        def enrich_source_excerpts(self, **_kwargs: object) -> list[dict]:
+            return []
+
+    offline_ai = SimpleNamespace(available=False, loaded=False, model_name="")
+    client = TestClient(
+        create_app(
+            engine=_V67MinimalEngine(),
+            explorer=_BannedExplorer(_V67NoopDriver(), "test"),
+            local_ai_backend=offline_ai,
+        )
     )
-    richer_bases = {
-        m.split("(")[0].strip().lower()
-        for m in query_banned
-        if "(" in m
-    }
-    consolidated = [
-        m for m in query_banned
-        if "(" in m or m.strip().lower() not in richer_bases
-    ]
-    joined = ", ".join(consolidated)
-    assert joined.lower().count("chlorothalonil") == 1
-    assert joined.lower().count("carbosulfan") == 1
+    resp = client.post(
+        "/api/ask",
+        json={
+            "query": "Theo Thông tư 10/2019, Marshal (carbosulfan) hay chlorothalonil/daconil có bị cấm không?",
+            "use_local_ai": False,
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["refused"] is False
+    paras = body["summary_paragraphs"]
+    full_text = " ".join(paras).lower()
+    assert "[cảnh báo pháp lý:" in full_text
+    lead_part = next(
+        (p.lower() for p in paras if not p.strip().lower().startswith("[cảnh báo pháp lý:")),
+        full_text,
+    )
+    assert "phân loại theo quy định" in lead_part or "có —" in lead_part
+    assert lead_part.count("chlorothalonil") == 1
+    assert "carbosulfan" in lead_part
+    assert "marshal" in lead_part and "daconil" in lead_part
+    assert "lộ trình loại bỏ" in lead_part and "2028-02-10" in lead_part
 
 
 @pytest.mark.parametrize(

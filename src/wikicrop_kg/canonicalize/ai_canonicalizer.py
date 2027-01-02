@@ -40,6 +40,7 @@ QUY TẮC BẮT BUỘC — GỘP THEO NGHĨA, KHÔNG GỘP THEO CHỮ TRÙNG:
    - Lỗi chính tả/OCR: `Aliette` & `Alliette`, `Clothianidin` & `Clothianidine`, `Phytopthora` & `Phytophthora sp`, `P205` & `P2O5`.
    - Từ viết tắt chuẩn hoặc tên khoa học <-> tên Việt của CÙNG 1 khái niệm: `ĐBSCL` & `Đồng bằng sông Cửu Long`, `Bệnh vàng lá Greening` & `Huanglongbing`.
    - Đồng nghĩa 1-1 hiển nhiên: `quả` & `trái`, `Bệnh đốm nâu` & `Đốm nâu`, `Thành trùng` & `Trưởng thành`, `Hình dạng quả` & `Dạng quả`, `Hàm lượng chất khô` & `Độ Brix`, `Vị quả` & `Hương vị quả`, `Chất lượng gạo` & `Phẩm chất gạo`, `hạn` & `khô hạn`, `sau thu hoạch` & `sau khi thu hoạch`.
+   - Quy đổi ký hiệu dinh dưỡng chuẩn: `N` = `đạm` (`nitơ`), `P2O5` = `lân` = `phốt pho` (`phosphorus`), `K2O` = `kali` (`potassium`). Tuyệt đối KHÔNG hoán đổi hay gộp nhầm `P2O5`/`lân` với `K2O`/`kali` hoặc `N`/`đạm`.
 2. TUYỆT ĐỐI CẤM GỘP (dù có chung từ khóa):
    - CẤM gộp khái niệm chung với khái niệm gắn riêng 1 loài cây (`Hoa` != `Hoa bưởi`, `Lá` != `Lá bưởi`, `Quả` != `Quả bưởi`, `Vỏ quả` != `Vỏ quả bưởi`, `Rễ` != `Rễ bưởi`) và CẤM gộp danh từ chung bậc trên với đối tượng cụ thể (`Rầy` != `Rầy mềm` / `Rầy nâu`, `Sâu` != `Sâu đục thân`, `Bệnh` != `Bệnh đốm lá`, `Sùng`/`Mọt` != `Sùng đục củ`).
    - CẤM gộp địa danh khác cấp hành chính (`xã`/`thôn`/`huyện` != `tỉnh`/`vùng`, vd `xã Phước Mỹ Trung, huyện Mỏ Cày Bắc, tỉnh Bến Tre` != `Bến Tre`; chỉ gộp `Bến Tre` & `tỉnh Bến Tre` & `Bến Tre, Việt Nam`).
@@ -61,8 +62,9 @@ VẪN GIỮ TUYỆT ĐỐI 4 RÀO CHẮN CẤM GỘP NHẦM:
 1. CẤM gộp khái niệm chung với tên gắn riêng loài cây (`Hoa` != `Hoa bưởi`, `Lá` != `Lá bưởi`, `Quả` != `Quả bưởi`, `Rễ` != `Rễ bưởi`) và danh từ chung bậc trên với đối tượng cụ thể (`Rầy` != `Rầy mềm`, `Sâu` != `Sâu đục thân`, `Bệnh` != `Bệnh đốm lá`, `Sùng`/`Mọt` != `Sùng đục củ`).
 2. CẤM gộp địa danh khác cấp hành chính (`xã`/`thôn`/`huyện` != `tỉnh`/`vùng`).
 3. CẤM gộp nguyên liệu thô với chế phẩm/thông số (`ngô` != `bột ngô`, `Lưới nhựa 49 lỗ.cm-2` != `túi bao trái`).
-4. CẤM gộp hai tính trạng/sâu bệnh/hoạt chất/giai đoạn khác bản chất (`khi nhỏ` != `khi chín`, `Ca` != `CaO` trừ khi chắc chắn cùng khái niệm).
-Chỉ trả về JSON hợp lệ theo schema.""" + "\n" + "\u0110\u1ed3ng ngh\u0129a v\u00ed d\u1ee5: N = \u0111\u1ea1m; P2O5 = l\u00e2n = ph\u1ed1t pho; K2O = kali; th\u00e0nh tr\u00f9ng = tr\u01b0\u1edfng th\u00e0nh."
+4. CẤM gộp hai tính trạng/sâu bệnh/hoạt chất/giai đoạn khác bản chất (`khi nhỏ` != `khi chín`, `Ca` != `CaO`, và tuyệt đối không hoán đổi hay gộp chéo `P2O5`/`lân` với `K2O`/`kali` hay `N`/`đạm`).
+Chỉ trả về JSON hợp lệ theo schema.
+Đồng nghĩa ví dụ: N = đạm (nitơ); P2O5 = lân = phốt pho (phosphorus); K2O = kali (potassium); thành trùng = trưởng thành."""
 
 
 _SYSTEM_TAXONOMY_AUDIT = """Bạn là chuyên gia thẩm định phân loại học thực vật (Plant Taxonomy Auditor).
@@ -79,7 +81,7 @@ Nhiệm vụ: Phản biện danh sách cụm đồng nghĩa (`proposed_clusters`
    - Có gộp nguyên liệu thô với chế phẩm (`ngô` + `bột ngô`) hoặc thông số kỹ thuật với tên vật dụng (`Lưới nhựa 49 lỗ.cm-2` + `túi bao trái`) không? -> BẮT BUỘC báo `false_merges`!
 2. SÓT ĐỒNG NGHĨA (`missed_merges`): Có 2 tên gọi khác nhau của CÙNG 1 khái niệm 1-1 vẫn đang đứng tách rời không (`Bệnh đốm nâu`/`Đốm nâu`, `Thành trùng`/`Trưởng thành`, `Hàm lượng chất khô`/`Độ Brix`, `Hình dạng quả`/`Dạng quả`)?
 3. CHUẨN HÓA TÊN/ĐƠN VỊ (`fixes`): Có `canonical_ten`/`ten_chuan` tối nghĩa hoặc `canonical_unit` chưa chuẩn không?
-LƯU Ý ĐỒNG NGHĨA KÝ HIỆU HÓA HỌC & DINH DƯỠNG: các quy đổi chuẩn nông học (`N` = `đạm`, `P2O5` = `lân` = `phốt pho`, `K2O` = `kali`, `thành trùng` = `trưởng thành`) là ĐỒNG NGHĨA 1-1 HỢP LỆ — KHÔNG báo chúng vào `false_merges`!
+LƯU Ý ĐỒNG NGHĨA KÝ HIỆU HÓA HỌC & DINH DƯỠNG: các quy đổi chuẩn nông học (`N` = `đạm`, `P2O5` = `lân` = `phốt pho`, `K2O` = `kali`, `thành trùng` = `trưởng thành`) là ĐỒNG NGHĨA 1-1 HỢP LỆ — KHÔNG báo chúng vào `false_merges`! Ngược lại, mọi gộp chéo/hoán đổi giữa `P2O5`/`lân` với `K2O`/`kali` hoặc `N`/`đạm` BẮT BUỘC báo vào `false_merges`!
 Nếu mọi cụm đã hợp lý và đầy đủ, trả `verdict: "PASS"`. Nếu cần sửa, trả `verdict: "NEEDS_REVISION"`. Chỉ trả về JSON hợp lệ theo schema."""
 
 _SYSTEM_RESOLVER_REVISE = """Hãy hiệu chỉnh lại danh sách `proposed_clusters` theo đúng phản biện trong `audit_feedback`:
@@ -159,6 +161,21 @@ _ADMIN_LVL4_RE = re.compile(r"(?<!\w)(?:th\u00f4n|\u1ea5p|x\u00f3m|b\u1ea3n\s+\w
 _ADMIN_LVL3_RE = re.compile(r"(?<!\w)(?:x\u00e3|ph\u01b0\u1eddng|th\u1ecb tr\u1ea5n)(?!\w)", re.IGNORECASE)
 _ADMIN_LVL2_RE = re.compile(r"(?<!\w)(?:huy\u1ec7n|qu\u1eadn|th\u1ecb x\u00e3|th\u00e0nh ph\u1ed1|tp)(?!\w)", re.IGNORECASE)
 _BARRIER_STOP_TOKENS = frozenset({"bộ", "của", "và", "chuyên", "dùng", "loại", "các", "những", "trên", "tại"})
+_NUTRIENT_N_RE = re.compile(r"\b(?:n|đạm|nitơ|nito|nitrogen|urê|ure|urea)\b", re.IGNORECASE)
+_NUTRIENT_P_RE = re.compile(r"\b(?:p2o5|p205|p_2o_5|p|lân|phốt\s*pho|phot\s*pho|photpho|phospho(?:rus)?|phosphate|supe\s*lân|super\s*lân)\b", re.IGNORECASE)
+_NUTRIENT_K_RE = re.compile(r"\b(?:k2o|k20|k_2o|k|kali|potassium|potash)\b", re.IGNORECASE)
+
+
+def _detect_nutrient_family(name: str) -> str:
+    """Phân loại nhóm dưỡng chất đa lượng đơn (N / P2O5 / K2O); trả về '' nếu là hỗn hợp NPK hoặc chất khác."""
+    norm = norm_vi_key(name)
+    if not norm or "npk" in norm or _NPK_RATIO_RE.search(norm):
+        return ""
+    has_n = bool(_NUTRIENT_N_RE.search(norm))
+    has_p = bool(_NUTRIENT_P_RE.search(norm))
+    has_k = bool(_NUTRIENT_K_RE.search(norm))
+    hits = [tag for tag, flag in (("N", has_n), ("P2O5", has_p), ("K2O", has_k)) if flag]
+    return hits[0] if len(hits) == 1 else ""
 
 
 def _dia_danh_admin_level(name: str) -> int:
@@ -541,6 +558,29 @@ def _enforce_concept_merge_barriers(
                             continue
                 spec_split_groups.append((_tag, grp_members))
             groups = spec_split_groups
+
+        # 4) Nutrient Identity Barrier (HoatChatDuongChat / SanPhamVatTu): never swap/merge N vs P2O5/lân vs K2O/kali
+        if sub_label in {"HoatChatDuongChat", "SanPhamVatTu"}:
+            nutr_groups: list[tuple[str, list[str]]] = []
+            for _tag, grp_members in groups:
+                nutr_buckets: dict[str, list[str]] = {}
+                for m in grp_members:
+                    nutr_buckets.setdefault(_detect_nutrient_family(m), []).append(m)
+                distinct_nutr = {k for k in nutr_buckets if k}
+                if len(distinct_nutr) > 1:
+                    warnings.append({
+                        "tier": "tier2_clustered",
+                        "code": "AI_MERGE_BLOCKED_NUTRIENT_CONFLICT",
+                        "sub_label": sub_label,
+                        "ten_chuan": cl.ten_chuan,
+                        "members": grp_members,
+                        "message": f"Chặn AI gộp nhầm nhóm dinh dưỡng khác nhau ({sorted(distinct_nutr)}) trong '{cl.ten_chuan}': {grp_members}",
+                    })
+                    for nk, sub_m in nutr_buckets.items():
+                        nutr_groups.append((f"nutr:{nk or 'other'}", sub_m))
+                else:
+                    nutr_groups.append((_tag, grp_members))
+            groups = nutr_groups
 
         if len(groups) == 1:
             out.append(cl)

@@ -12,7 +12,11 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from scripts.eval_thesis_benchmark import OfflineEvidenceSynthesizer, _quote_matches_source, _run_vector_only
+from scripts.archive.eval_thesis_benchmark import (
+    OfflineEvidenceSynthesizer,
+    _quote_matches_source,
+    _run_vector_only,
+)
 
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.graph.embeddings import LocalTransformersEmbedder, build_query_embedder

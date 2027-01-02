@@ -67,7 +67,7 @@ def build_gold_triples_draft(
                 "annotator_1": None,
                 "annotator_2": None,
                 "candidate_result": cand,
-                "result": cand,
+                "result": None,
             })
 
     out_draft_path.parent.mkdir(parents=True, exist_ok=True)

@@ -54,7 +54,6 @@
   };
 
   const NODE_STYLES = {
-    center: { fill: "#0f6b58", stroke: "#0b5445", text: "#ffffff", dot: "#0f6b58", legend: "Đối tượng chính" },
     author: { fill: "#eff6ff", stroke: "#60a5fa", text: "#1e3a8a", dot: "#2563eb", legend: "Tác giả / Vùng" },
     place: { fill: "#fffbeb", stroke: "#d97706", text: "#78350f", dot: "#d97706", legend: "Địa danh" },
     pest: { fill: "#fef2f2", stroke: "#dc2626", text: "#7f1d1d", dot: "#dc2626", legend: "Bệnh hại" },
@@ -63,15 +62,63 @@
     plant: { fill: "#ffffff", stroke: "#0f6b58", text: "#134e4a", dot: "#14b8a6", legend: "Cây / Giống" },
   };
 
-  function nodeCategoryFor(labels, key, isCenter) {
-    if (isCenter) return "center";
-    const lblSet = new Set((labels || []).map((x) => String(x || "")));
-    const k = String(key || "");
-    if (lblSet.has("TacGiaDonVi") || k.startsWith("tacgia:") || k.startsWith("donvi:") || k.startsWith("author:") || k.startsWith("org:")) return "author";
-    if (lblSet.has("DiaDanh") || k.startsWith("diadanh:") || k.startsWith("xuatxu:") || k.startsWith("place:") || k.startsWith("location:")) return "place";
-    if (lblSet.has("SauBenh") || lblSet.has("TrieuChung") || k.startsWith("saubenh:") || k.startsWith("trieuchung:") || k.startsWith("pest:") || k.startsWith("disease:")) return "pest";
-    if (lblSet.has("PhanLoaiSinhHoc") || lblSet.has("NhomCay") || lblSet.has("PhanNhomGiong") || k.startsWith("phanloaisinhhoc:") || k.startsWith("nhomcay:") || k.startsWith("taxon:") || k.startsWith("group:")) return "taxon";
-    if (lblSet.has("HoatChatDuongChat") || lblSet.has("SanPhamVatTu") || k.startsWith("hoatchat:") || k.startsWith("vattu:") || k.startsWith("sanphamvattu:") || k.startsWith("active:") || k.startsWith("product:") || k.startsWith("material:")) return "material";
+  function nodeCategoryFor(labels, key) {
+    const lblSet = new Set((labels || []).map((x) => String(x || "").trim()));
+    const k = String(key || "").trim().toLowerCase();
+    if (
+      lblSet.has("TacGiaDonVi") ||
+      k.startsWith("tacgiadonvi:") ||
+      k.startsWith("tacgia:") ||
+      k.startsWith("donvi:") ||
+      k.startsWith("author:") ||
+      k.startsWith("org:")
+    ) {
+      return "author";
+    }
+    if (
+      lblSet.has("DiaDanh") ||
+      k.startsWith("diadanh:") ||
+      k.startsWith("xuatxu:") ||
+      k.startsWith("place:") ||
+      k.startsWith("location:")
+    ) {
+      return "place";
+    }
+    if (
+      lblSet.has("SauBenh") ||
+      lblSet.has("TrieuChung") ||
+      k.startsWith("saubenh:") ||
+      k.startsWith("trieuchung:") ||
+      k.startsWith("pest:") ||
+      k.startsWith("disease:")
+    ) {
+      return "pest";
+    }
+    if (
+      lblSet.has("PhanLoaiSinhHoc") ||
+      lblSet.has("NhomCay") ||
+      lblSet.has("PhanNhomGiong") ||
+      k.startsWith("phannhomgiong:") ||
+      k.startsWith("phanloaisinhhoc:") ||
+      k.startsWith("nhomcay:") ||
+      k.startsWith("taxon:") ||
+      k.startsWith("group:")
+    ) {
+      return "taxon";
+    }
+    if (
+      lblSet.has("HoatChatDuongChat") ||
+      lblSet.has("SanPhamVatTu") ||
+      k.startsWith("hoatchatduongchat:") ||
+      k.startsWith("hoatchat:") ||
+      k.startsWith("vattu:") ||
+      k.startsWith("sanphamvattu:") ||
+      k.startsWith("active:") ||
+      k.startsWith("product:") ||
+      k.startsWith("material:")
+    ) {
+      return "material";
+    }
     return "plant";
   }
 
@@ -1022,13 +1069,16 @@
     );
   }
 
-  function buildLegendHtml(usedCategories) {
-    const order = ["center", "author", "place", "pest", "taxon", "material", "plant"];
+  function buildLegendHtml(usedCategories, hasFocusNode = false) {
+    const order = ["author", "place", "pest", "taxon", "material", "plant"];
     const items = [];
     for (const cat of order) {
       if (!usedCategories.has(cat)) continue;
       const st = NODE_STYLES[cat];
       items.push(`<span class="legend-item"><span class="legend-dot" style="background:${st.dot}"></span>${escapeHtml(st.legend)}</span>`);
+    }
+    if (hasFocusNode) {
+      items.unshift('<span class="legend-item"><span class="legend-focus-ring" aria-hidden="true"></span>Đối tượng chính</span>');
     }
     return items.join("");
   }
@@ -1052,21 +1102,49 @@
 
     const allNodesMap = new Map();
     const degreeMap = new Map();
+    const mergeNodeLabels = (node, rawLabels) => {
+      if (!node) return;
+      const lblSet = new Set((node.labels || []).map((x) => String(x || "").trim()).filter(Boolean));
+      for (const lbl of rawLabels || []) {
+        const s = String(lbl || "").trim();
+        if (s) lblSet.add(s);
+      }
+      node.labels = Array.from(lblSet);
+    };
     for (const r of relationships) {
       if (!r.src_key || !r.dst_key) continue;
       if (!allNodesMap.has(r.src_key)) {
-        allNodesMap.set(r.src_key, { key: r.src_key, name: r.src_name || r.src_key, labels: r.src_labels || [] });
+        allNodesMap.set(r.src_key, { key: r.src_key, name: r.src_name || r.src_key, labels: [] });
       }
+      mergeNodeLabels(allNodesMap.get(r.src_key), r.src_labels);
       if (!allNodesMap.has(r.dst_key)) {
-        allNodesMap.set(r.dst_key, { key: r.dst_key, name: r.dst_name || r.dst_key, labels: r.dst_labels || [] });
+        allNodesMap.set(r.dst_key, { key: r.dst_key, name: r.dst_name || r.dst_key, labels: [] });
       }
+      mergeNodeLabels(allNodesMap.get(r.dst_key), r.dst_labels);
       degreeMap.set(r.src_key, (degreeMap.get(r.src_key) || 0) + 1);
       degreeMap.set(r.dst_key, (degreeMap.get(r.dst_key) || 0) + 1);
+    }
+    for (const ent of options.entities || []) {
+      if (!ent) continue;
+      const ek = String(ent.entity_key || ent.key || "").trim();
+      if (!ek || !allNodesMap.has(ek)) continue;
+      const node = allNodesMap.get(ek);
+      const entLabels = [];
+      if (ent.label) entLabels.push(ent.label);
+      if (ent.sub_label) entLabels.push(ent.sub_label);
+      if (Array.isArray(ent.labels)) entLabels.push(...ent.labels);
+      else if (ent.labels) entLabels.push(ent.labels);
+      mergeNodeLabels(node, entLabels);
+      const displayName = ent.ten || ent.ten_chinh || ent.name;
+      if ((!node.name || node.name === node.key) && displayName) {
+        node.name = displayName;
+      }
     }
 
     const boxWidthFor = boxWidthForNode;
 
     const usedCategories = new Set();
+    let hasFocusNode = false;
 
     const drawEdgeEl = (r, edgeIdx, nodesMapArg, layoutModeArg, widthArg, useCurveArg) => {
       const geom = computeEdgeGeometry(r, nodesMapArg, layoutModeArg, widthArg, useCurveArg);
@@ -1175,22 +1253,24 @@
           });
         }
       }
-      if (legendEl) legendEl.innerHTML = buildLegendHtml(usedCategories);
+      if (legendEl) legendEl.innerHTML = buildLegendHtml(usedCategories, hasFocusNode);
     };
 
     const drawNodeRect = (n, isCenter) => {
-      const cat = nodeCategoryFor(n.labels, n.key, isCenter);
+      const cat = nodeCategoryFor(n.labels, n.key);
       usedCategories.add(cat);
+      if (isCenter) hasFocusNode = true;
       const st = NODE_STYLES[cat];
       const label = n.name.length > 22 ? `${n.name.slice(0, 20)}…` : n.name;
       const w = boxWidthFor(n.name, isCenter);
       const h = isCenter ? 38 : 34;
       const rx = isCenter ? 19 : 9;
+      const nodeCls = isCenter ? "svg-node is-focus-node" : "svg-node";
       return `
-        <g class="svg-node" data-entity-key="${escapeHtml(n.key)}">
+        <g class="${nodeCls}" data-entity-key="${escapeHtml(n.key)}">
           <title>${escapeHtml(n.name)}</title>
           <rect x="${(n.x - w / 2).toFixed(1)}" y="${(n.y - h / 2).toFixed(1)}" width="${w.toFixed(1)}" height="${h}" rx="${rx}"
-                fill="${st.fill}" stroke="${st.stroke}" stroke-width="${isCenter ? 2 : 1.5}" />
+                fill="${st.fill}" stroke="${st.stroke}" stroke-width="${isCenter ? 2.6 : 1.5}" />
           <text x="${n.x.toFixed(1)}" y="${(n.y + 4.5).toFixed(1)}" font-size="${isCenter ? 13 : 12}" font-weight="${isCenter ? 700 : 600}"
                 fill="${st.text}" text-anchor="middle">${escapeHtml(label)}</text>
         </g>
@@ -1548,7 +1628,7 @@
   let activeJobStartMs = 0;
   let activeRunToken = 0;
   let lastProgressRenderKey = "";
-  let lastRenderedEntityCount = -1;
+  let lastRenderedPanelSig = "";
   let renderedBlockKeys = [];
   const origAskBtnText = askSubmit ? askSubmit.textContent : "Hỏi & Truy vết nguồn";
 
@@ -1703,6 +1783,19 @@
     `;
   }
 
+  function computePanelSignature(data) {
+    if (!data || typeof data !== "object") return "";
+    const entityKeys = (data.entities || [])
+      .map((e) => String((e && e.entity_key) || "").trim())
+      .filter(Boolean)
+      .join(",");
+    const relCount = Array.isArray(data.relationships) ? data.relationships.length : 0;
+    const factCount = Array.isArray(data.facts) ? data.facts.length : 0;
+    const excerptCount = Array.isArray(data.source_excerpts) ? data.source_excerpts.length : 0;
+    const primaryKey = String(data.primary_entity_key || "").trim();
+    return `${primaryKey}|${entityKeys}|r:${relCount}|f:${factCount}|e:${excerptCount}`;
+  }
+
   function renderSharedPanels(data) {
     const distinctPages = new Set(
       (data.source_excerpts || [])
@@ -1719,7 +1812,7 @@
     }
 
     const entList = data.entities || [];
-    lastRenderedEntityCount = entList.length;
+    lastRenderedPanelSig = computePanelSignature(data);
     const extLabel = entList.length <= 8 ? "Mở trang web" : "Trang web";
     answerEntities.innerHTML = entList
       .map((e) => {
@@ -1757,13 +1850,24 @@
     const graphStats = renderGraphSvg(qaGraphCanvas, rels, primaryKey, {
       graphMode: data.graph_mode || "entity_focus",
       focusKeys,
+      entities: entList,
       legendEl: qaGraphLegend,
       viewId: "qa",
     }) || { renderedNodes: 0, renderedEdges: 0 };
 
     const allFacts = data.facts || [];
+    const activeEntityKeys = new Set(
+      entList
+        .map((e) => String((e && e.entity_key) || "").trim())
+        .filter(Boolean)
+    );
+    if (primaryKey) activeEntityKeys.add(String(primaryKey).trim());
+    for (const r of rels) {
+      if (r && r.src_key) activeEntityKeys.add(String(r.src_key).trim());
+      if (r && r.dst_key) activeEntityKeys.add(String(r.dst_key).trim());
+    }
     const activeEntityNorms = new Set(
-      (data.entities || [])
+      entList
         .map((e) => String((e && (e.ten || e.ten_chinh)) || "").trim().toLowerCase())
         .filter(Boolean)
     );
@@ -1772,9 +1876,12 @@
       if (r && r.dst_name) activeEntityNorms.add(String(r.dst_name).trim().toLowerCase());
     }
     const facts =
-      data.graph_mode === "entity_focus" && activeEntityNorms.size && primaryKey
+      data.graph_mode === "entity_focus" && primaryKey && (activeEntityKeys.size || activeEntityNorms.size)
         ? allFacts.filter((f) => {
-            const sn = String((f && f.subject_name) || "").trim().toLowerCase();
+            if (!f) return false;
+            const sk = String(f.subject_key || "").trim();
+            if (sk) return activeEntityKeys.has(sk);
+            const sn = String(f.subject_name || "").trim().toLowerCase();
             return Boolean(sn) && activeEntityNorms.has(sn);
           })
         : allFacts;
@@ -1878,11 +1985,12 @@
   }
 
   function renderFinalAnswer(data, query, { alreadyRenderedPanels = false } = {}) {
+    const nextSig = computePanelSignature(data);
     const needShared =
       !alreadyRenderedPanels ||
       Boolean(data.refused) ||
       data.status === "mention_only" ||
-      (data.entities || []).length !== lastRenderedEntityCount;
+      nextSig !== lastRenderedPanelSig;
     if (needShared) {
       renderSharedPanels(data);
     }
@@ -2248,7 +2356,7 @@
     const useLocalAi = Boolean(useAiToggle && !useAiToggle.disabled && useAiToggle.checked);
     isAskingInFlight = true;
     lastProgressRenderKey = "";
-    lastRenderedEntityCount = -1;
+    lastRenderedPanelSig = "";
     renderedBlockKeys = [];
     activeJobStartMs = Date.now();
     if (useAiToggle) useAiToggle.disabled = true;
@@ -2458,29 +2566,17 @@
         <div class="excerpts-list">${renderExcerptsHtml(data.source_excerpts || [])}</div>
       `;
       const exploreCanvas = document.getElementById("explore-graph-canvas");
+      const entKey = ent.entity_key || entityKey;
       renderGraphSvg(
         exploreCanvas,
         data.relationships || [],
-        ent.entity_key || entityKey,
-        { legendEl: document.getElementById("explore-graph-legend"), viewId: "explore" }
+        entKey,
+        {
+          entities: entKey ? [{ ...ent, entity_key: entKey }] : [],
+          legendEl: document.getElementById("explore-graph-legend"),
+          viewId: "explore",
+        }
       );
-      exploreDetail.querySelectorAll(".explore-graph-ctrl").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const action = btn.dataset.zoom;
-          const st = getGraphView(exploreCanvas);
-          if (action === "in") {
-            st.scale = Math.min(8.0, st.scale * 1.25);
-            applyGraphTransform(exploreCanvas);
-          } else if (action === "out") {
-            st.scale = Math.max(0.35, st.scale / 1.25);
-            applyGraphTransform(exploreCanvas);
-          } else if (action === "labels") {
-            toggleGraphLabels(exploreCanvas, btn);
-          } else {
-            resetGraphPositionsAndView(exploreCanvas);
-          }
-        });
-      });
       exploreDetail.querySelectorAll(".explore-graph-ctrl").forEach((btn) => {
         btn.addEventListener("click", () => {
           const action = btn.dataset.zoom;

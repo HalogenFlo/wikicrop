@@ -4,8 +4,8 @@ Dùng tra cứu có chỉ mục O(1) qua 6 Unique Constraint Index (`NhomCay.key
 `PhanLoaiSinhHoc.taxon_key`, `CayTrong.crop_key`, `GiongCay.variety_key`, `KhaiNiemMien.concept_key`):
 1. Bổ sung các bí danh còn thiếu vào `n.cach_goi` (và `n.aliases` nếu có).
 2. Điền `target_pests` và `concept_keys` bị trống trên các nút `:HuongDanDacTri`.
-3. Xóa các cạnh `:TOM_TAT` cũ & nút `:CongDong` cũ ngoài danh sách hiện hành, MERGE đủ `265` nút `:CongDong`
-   (kèm vector E5-Small 384 chiều) và dựng lại toàn bộ cạnh `:TOM_TAT`.
+3. Upsert cạnh `:BAO_GOM`, MERGE đủ nút `:CongDong` (kèm vector E5-Small 384 chiều) và dựng toàn bộ
+   cạnh `:TOM_TAT` TRƯỚC khi dọn các cạnh `:TOM_TAT` cũ & nút `:CongDong` cũ ngoài danh sách hiện hành.
 """
 
 from __future__ import annotations
@@ -52,6 +52,10 @@ def _neo_spec_for_entity(ent: dict[str, Any]) -> tuple[str, str]:
     return _SPEC_BY_SUBLABEL.get(sub, ("KhaiNiemMien", "concept_key"))
 
 
+def _neo_spec_for_label(label: str) -> tuple[str, str]:
+    return _SPEC_BY_SUBLABEL.get(label.strip(), ("KhaiNiemMien", "concept_key"))
+
+
 def main() -> int:
     index_dir = _ROOT / "data" / "graphrag_index_v60"
     if not (index_dir / "manifest.json").is_file():
@@ -84,6 +88,32 @@ def main() -> int:
         c_keys = [str(x).strip() for x in (f.get("concept_keys") or []) if str(x).strip()]
         if t_pests or c_keys:
             hddt_rows.append({"fact_id": fid, "target_pests": t_pests, "concept_keys": c_keys})
+
+    bao_gom_by_specs: dict[tuple[tuple[str, str], tuple[str, str]], list[dict[str, Any]]] = defaultdict(list)
+    for rel in idx.relationships:
+        if str(rel.get("rel_type") or "").strip() != "BAO_GOM":
+            continue
+        sk = str(rel.get("src_key") or "").strip()
+        dk = str(rel.get("dst_key") or "").strip()
+        if not sk or not dk:
+            continue
+        src_spec = key_to_spec.get(sk) or _neo_spec_for_label(
+            str(rel.get("src_sub_label") or rel.get("src_label") or "")
+        )
+        dst_spec = key_to_spec.get(dk) or _neo_spec_for_label(
+            str(rel.get("dst_sub_label") or rel.get("dst_label") or "")
+        )
+        raw_props = rel.get("props") or {}
+        clean_props = {
+            k: v
+            for k, v in raw_props.items()
+            if v is not None
+            and (
+                isinstance(v, (str, int, float, bool))
+                or (isinstance(v, list) and all(isinstance(x, (str, int, float, bool)) for x in v))
+            )
+        }
+        bao_gom_by_specs[(src_spec, dst_spec)].append({"sk": sk, "dk": dk, "props": clean_props})
 
     comm_meta: list[dict[str, Any]] = []
     comm_texts: list[str] = []
@@ -172,38 +202,22 @@ def main() -> int:
                 hddt_updated += int(rec["updated"] if rec else 0)
             print(f"HuongDanDacTri updated: {hddt_updated}", flush=True)
 
-            # Xóa cạnh TOM_TAT cũ theo lô nhỏ tránh transaction lớn trên AuraDB
-            tom_tat_deleted = 0
-            while True:
-                rec_d = sess.run(
-                    """
-                    CALL () {
-                        MATCH (:CongDong)-[r:TOM_TAT]->()
-                        WITH r LIMIT 5000
-                        DELETE r
-                        RETURN count(r) AS c
-                    }
-                    RETURN c
-                    """
-                ).single()
-                cnt_d = int(rec_d["c"] if rec_d else 0)
-                tom_tat_deleted += cnt_d
-                if cnt_d == 0:
-                    break
-            print(f"Old TOM_TAT edges deleted: {tom_tat_deleted}", flush=True)
-
-            valid_comm_keys = [r["community_key"] for r in comm_rows]
-            del_rec = sess.run(
-                """
-                MATCH (c:CongDong)
-                WHERE NOT c.community_key IN $valid_keys
-                DETACH DELETE c
-                RETURN count(c) AS deleted
-                """,
-                valid_keys=valid_comm_keys,
-            ).single()
-            comm_deleted = int(del_rec["deleted"] if del_rec else 0)
-            print(f"Stale CongDong deleted: {comm_deleted}", flush=True)
+            bao_gom_merged = 0
+            for ((src_label, src_prop), (dst_label, dst_prop)), pairs in bao_gom_by_specs.items():
+                for chunk in _batched(pairs, 250):
+                    rec_bg = sess.run(
+                        f"""
+                        UNWIND $pairs AS p
+                        MATCH (s:{src_label} {{{src_prop}: p.sk}})
+                        MATCH (d:{dst_label} {{{dst_prop}: p.dk}})
+                        MERGE (s)-[r:BAO_GOM]->(d)
+                        SET r += p.props
+                        RETURN count(*) AS cnt
+                        """,
+                        pairs=chunk,
+                    ).single()
+                    bao_gom_merged += int(rec_bg["cnt"] if rec_bg else 0)
+            print(f"BAO_GOM edges merged: {bao_gom_merged}", flush=True)
 
             comm_updated = 0
             for chunk in _batched(comm_rows, 25):
@@ -242,6 +256,42 @@ def main() -> int:
                     ).single()
                     tom_tat_created += int(rec_e["cnt"] if rec_e else 0)
             print(f"TOM_TAT edges merged (O(1) indexed): {tom_tat_created}", flush=True)
+
+            # Dọn cạnh TOM_TAT và nút CongDong lỗi thời SAU KHI upsert xong để tránh khoảng trống trên đồ thị live
+            valid_comm_keys = [r["community_key"] for r in comm_rows]
+            tom_tat_deleted = 0
+            while True:
+                rec_d = sess.run(
+                    """
+                    CALL () {
+                        MATCH (c:CongDong)-[r:TOM_TAT]->(m)
+                        WHERE NOT c.community_key IN $valid_keys
+                           OR NOT coalesce(m.key, m.taxon_key, m.crop_key, m.variety_key, m.concept_key, m.entity_key, '') IN coalesce(c.member_keys, [])
+                        WITH r LIMIT 5000
+                        DELETE r
+                        RETURN count(r) AS c
+                    }
+                    RETURN c
+                    """,
+                    valid_keys=valid_comm_keys,
+                ).single()
+                cnt_d = int(rec_d["c"] if rec_d else 0)
+                tom_tat_deleted += cnt_d
+                if cnt_d == 0:
+                    break
+            print(f"Stale TOM_TAT edges deleted: {tom_tat_deleted}", flush=True)
+
+            del_rec = sess.run(
+                """
+                MATCH (c:CongDong)
+                WHERE NOT c.community_key IN $valid_keys
+                DETACH DELETE c
+                RETURN count(c) AS deleted
+                """,
+                valid_keys=valid_comm_keys,
+            ).single()
+            comm_deleted = int(del_rec["deleted"] if del_rec else 0)
+            print(f"Stale CongDong deleted: {comm_deleted}", flush=True)
 
             counts = sess.run(
                 "RETURN count { (n) } AS nodes, count { ()-[r]->() } AS edges, count { (n) WHERE NOT (n)--() } AS isolated_nodes"
@@ -284,6 +334,7 @@ def main() -> int:
                 "isolated_nodes": int(counts["isolated_nodes"] if counts else 0),
                 "entities_alias_updated": alias_matched,
                 "huong_dan_dac_tri_updated": hddt_updated,
+                "bao_gom_merged": bao_gom_merged,
                 "tom_tat_deleted": tom_tat_deleted,
                 "tom_tat_created": tom_tat_created,
                 "communities_deleted": comm_deleted,

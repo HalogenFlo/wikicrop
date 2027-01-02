@@ -29,14 +29,16 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
 from audit_slm_sft_v711 import _g3_errors
-from build_slm_sft_v60 import _apply_noise_variant, _strip_vi_accents
-from build_slm_sft_v66 import _load_all_forbidden_queries
+from eval_slm_sft_helper import _apply_noise_variant, _strip_vi_accents
+from scripts.archive.build_slm_sft_v66 import _load_all_forbidden_queries
 from v711_kg_grounding import (
     FOREIGN_CRAWL_BAN_RE,
     KGGroundingContext,
@@ -84,9 +86,7 @@ _EMBEDDED_FORBIDDEN_STRESS: tuple[str, ...] = (
     "Giống lúa đai thơm 8 có năng xuất bao nhiêu tấn/ha?",
 )
 
-_DEFAULT_QUERIES_72_PATH = Path(
-    r"C:\Users\Admin\.gemini\antigravity\brain\2b640c60-8940-4361-baf1-1d98bedc1fee\scratch\e2e_cdp_audit\queries_72.json"
-)
+_DEFAULT_QUERIES_72_PATH = ROOT / "data" / "benchmark" / "queries_72.json"
 
 _ACCENTED_TYPO_SWAPS: tuple[tuple[str, str], ...] = (
     ("năng suất", "năng xuất"),
@@ -281,6 +281,12 @@ class ResumableWriter:
         self._query_bucket: dict[str, str] = {}
         for r in existing_rows:
             if r.get("schema_hash") == schema_hash and r.get("dataset_version") == DATASET_VERSION:
+                pids = [int(p) for p in (r.get("source_page_ids") or []) if str(p).isdigit()]
+                if any(p in ctx.forbidden_pids for p in pids):
+                    continue
+                b = ctx.pids_bucket(pids)
+                if b is None:
+                    continue
                 self.rows.append(r)
                 sid = str(r.get("sample_id") or "")
                 if sid:
@@ -288,8 +294,6 @@ class ResumableWriter:
                 t = str(r.get("task") or "")
                 self.task_counts[t] += 1
                 self._seen_user_by_task[t].add(norm_vi_key(str(r.get("user") or "")))
-                pids = [int(p) for p in (r.get("source_page_ids") or []) if str(p).isdigit()]
-                b = ctx.pids_bucket(pids)
                 if b:
                     try:
                         q_s = str(json.loads(str(r.get("user") or "{}")).get("query") or "")
@@ -312,11 +316,10 @@ class ResumableWriter:
         source_page_ids: list[int] | None = None,
         compact_asst: bool = False,
     ) -> bool:
-        clean_pids = [
-            p for p in sorted({int(x) for x in (source_page_ids or []) if str(x).isdigit()})
-            if p not in self.ctx.forbidden_pids
-        ]
-        bucket = self.ctx.pids_bucket(clean_pids)
+        raw_pids = sorted({int(x) for x in (source_page_ids or []) if str(x).isdigit()})
+        if any(p in self.ctx.forbidden_pids for p in raw_pids):
+            return False
+        bucket = self.ctx.pids_bucket(raw_pids)
         if bucket is None:
             return False
         q_str = str(user_obj.get("query") or "") if isinstance(user_obj, dict) else ""
@@ -368,7 +371,7 @@ class ResumableWriter:
             "dataset_version": DATASET_VERSION,
             "task": task,
             "variant": variant,
-            "source_page_ids": clean_pids,
+            "source_page_ids": raw_pids,
             "system": SYSTEM_PROMPTS_V711[task],
             "user": user_str,
             "assistant": asst_str,

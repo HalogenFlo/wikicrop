@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from scripts.eval_benchmark_200 import _get_or_build_query_vectors
+from scripts.archive.eval_benchmark_200 import _get_or_build_query_vectors
 
 from wikicrop_kg.graph import semantic_router
 from wikicrop_kg.graph.embeddings import build_query_embedder

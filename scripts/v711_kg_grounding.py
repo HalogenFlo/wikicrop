@@ -102,10 +102,80 @@ _COHORT_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 _CITRUS_WORDS: frozenset[str] = frozenset({"bưởi", "cam", "quýt", "chanh", "tắc", "quất"})
-_WOODY_FRUIT_HEADS: tuple[str, ...] = (
-    "xoài", "mít", "sầu riêng", "nhãn", "vải", "bơ", "ổi",
-    "mận", "mãng cầu", "hồng", "táo", "lê", "đào",
+_NON_CITRUS_EXCLUSIONS: tuple[str, ...] = ("chanh dây", "chanh leo", "sả chanh", "cam thảo")
+_LEADING_PLANT_PREFIX_RE = re.compile(r"^(?:cây|giống|dòng)\s+")
+_UNAMBIGUOUS_WOODY_FRUIT_HEADS: tuple[str, ...] = (
+    "xoài", "mít", "sầu riêng", "nhãn", "vải", "bơ", "ổi", "lê",
 )
+_AMBIGUOUS_PREFIX_SPECIES: dict[str, tuple[tuple[str, str], ...]] = {
+    "mận": (
+        ("mận hậu", "prunus_salicina"),
+        ("mận tam hoa", "prunus_salicina"),
+        ("mận cơm", "prunus_salicina"),
+        ("mận tả van", "prunus_salicina"),
+        ("mận máu", "prunus_salicina"),
+        ("mận bắc", "prunus_salicina"),
+        ("mận sơn la", "prunus_salicina"),
+        ("mận hà nội", "prunus_salicina"),
+        ("mận an phước", "syzygium_samarangense"),
+        ("mận hồng đào", "syzygium_samarangense"),
+        ("mận xanh đường", "syzygium_samarangense"),
+        ("mận đường", "syzygium_samarangense"),
+        ("mận đá", "syzygium_samarangense"),
+        ("mận trắng", "syzygium_samarangense"),
+        ("mận đỏ", "syzygium_samarangense"),
+        ("mận sữa", "syzygium_samarangense"),
+        ("mận thái", "syzygium_samarangense"),
+        ("mận hoàng yến", "syzygium_samarangense"),
+        ("mận mst", "syzygium_samarangense"),
+    ),
+    "táo": (
+        ("táo ta", "ziziphus_mauritiana"),
+        ("táo xanh", "ziziphus_mauritiana"),
+        ("táo thái", "ziziphus_mauritiana"),
+        ("táo chua", "ziziphus_mauritiana"),
+        ("táo đại", "ziziphus_mauritiana"),
+        ("táo đào vàng", "ziziphus_mauritiana"),
+        ("táo gia lộc", "ziziphus_mauritiana"),
+        ("táo thiện phiến", "ziziphus_mauritiana"),
+        ("táo tây", "malus_domestica"),
+        ("táo mỹ", "malus_domestica"),
+        ("táo pháp", "malus_domestica"),
+        ("táo fuji", "malus_domestica"),
+        ("táo envy", "malus_domestica"),
+        ("táo gala", "malus_domestica"),
+        ("táo tàu", "ziziphus_jujuba"),
+        ("táo đỏ tân cương", "ziziphus_jujuba"),
+    ),
+    "hồng": (
+        ("hồng xiêm", "manilkara_zapota"),
+        ("hồng giòn", "diospyros_kaki"),
+        ("hồng ngâm", "diospyros_kaki"),
+        ("hồng vuông", "diospyros_kaki"),
+        ("hồng không hạt", "diospyros_kaki"),
+        ("hồng chát", "diospyros_kaki"),
+        ("hồng đà lạt", "diospyros_kaki"),
+        ("hồng lạng sơn", "diospyros_kaki"),
+        ("hồng nhân hậu", "diospyros_kaki"),
+        ("hồng quân", "flacourtia"),
+    ),
+    "đào": (
+        ("đào phai", "prunus_persica"),
+        ("đào bích", "prunus_persica"),
+        ("đào bắc", "prunus_persica"),
+        ("đào rừng", "prunus_persica"),
+        ("đào sapa", "prunus_persica"),
+        ("đào mẫu sơn", "prunus_persica"),
+        ("đào lộn hột", "anacardium_occidentale"),
+    ),
+    "mãng cầu": (
+        ("mãng cầu xiêm", "annona_muricata"),
+        ("mãng cầu gai", "annona_muricata"),
+        ("mãng cầu ta", "annona_squamosa"),
+        ("mãng cầu dai", "annona_squamosa"),
+        ("mãng cầu bở", "annona_squamosa"),
+    ),
+}
 
 VN_TAXA_NAMES: tuple[str, ...] = (
     "Họ Hòa thảo",
@@ -226,21 +296,67 @@ def _match_cohort_text(text: str, *, include_latin: bool) -> str:
     return "khac"
 
 
-def are_graft_compatible(name_a: str, name_b: str, real_graft_pairs: set[tuple[str, str]]) -> bool:
+def _strip_plant_prefix(name: str) -> str:
+    low = unicodedata.normalize("NFC", name or "").casefold().strip()
+    return _LEADING_PLANT_PREFIX_RE.sub("", low).strip()
+
+
+def _is_true_citrus(name_low: str) -> bool:
+    if any(ex in name_low for ex in _NON_CITRUS_EXCLUSIONS):
+        return False
+    toks = re.findall(r"[a-zà-ỹđ]+", name_low)
+    return bool(toks and toks[0] in _CITRUS_WORDS)
+
+
+def _extract_unambiguous_woody_head(name_low: str) -> str:
+    for head in _UNAMBIGUOUS_WOODY_FRUIT_HEADS:
+        if re.match(rf"^{re.escape(head)}(?:\s|$)", name_low):
+            return head
+    return ""
+
+
+def _resolve_ambiguous_species(name_low: str) -> tuple[str, str]:
+    """Return (ambiguous_prefix, resolved_species_tag) if name starts with an ambiguous prefix."""
+    folded = fold_vi(name_low)
+    for prefix, aliases in _AMBIGUOUS_PREFIX_SPECIES.items():
+        if re.match(rf"^{re.escape(prefix)}(?:\s|$)", name_low):
+            for cultivar, species_tag in sorted(aliases, key=lambda x: len(x[0]), reverse=True):
+                cf = fold_vi(cultivar)
+                if folded == cf or folded.startswith(f"{cf} "):
+                    return prefix, species_tag
+            return prefix, ""
+    return "", ""
+
+
+def are_graft_compatible(
+    name_a: str,
+    name_b: str,
+    real_graft_pairs: set[tuple[str, str]],
+    *,
+    species_by_name: dict[str, set[str]] | None = None,
+) -> bool:
     fa, fb = fold_vi(name_a), fold_vi(name_b)
     if not fa or not fb or fa == fb:
         return False
     if (fa, fb) in real_graft_pairs or (fb, fa) in real_graft_pairs:
         return True
-    la, lb = name_a.casefold(), name_b.casefold()
-    toks_a = set(re.findall(r"[a-zà-ỹđ]+", la))
-    toks_b = set(re.findall(r"[a-zà-ỹđ]+", lb))
-    if (toks_a & _CITRUS_WORDS) and (toks_b & _CITRUS_WORDS):
+    if species_by_name:
+        sa = species_by_name.get(fa)
+        sb = species_by_name.get(fb)
+        if sa and sb:
+            if sa & sb:
+                return True
+            return all(sp.startswith("citrus ") for sp in sa) and all(sp.startswith("citrus ") for sp in sb)
+    la, lb = _strip_plant_prefix(name_a), _strip_plant_prefix(name_b)
+    if _is_true_citrus(la) and _is_true_citrus(lb):
         return True
-    for head in _WOODY_FRUIT_HEADS:
-        if re.search(rf"\b{re.escape(head)}\b", la) and re.search(rf"\b{re.escape(head)}\b", lb):
-            return True
-    return False
+    pa, spa = _resolve_ambiguous_species(la)
+    pb, spb = _resolve_ambiguous_species(lb)
+    if pa or pb:
+        return bool(pa and pa == pb and spa and spa == spb)
+    ha = _extract_unambiguous_woody_head(la)
+    hb = _extract_unambiguous_woody_head(lb)
+    return bool(ha and ha == hb)
 
 
 @dataclass
@@ -542,14 +658,23 @@ def build_kg_grounding_context(
             seen_rot.add(pair_key)
             ctx.rotation_pairs_by_bucket[b].append((na, nb, rpids))
 
-    # Supplement graft pairs with within-bucket citrus / same woody fruit pairs
+    # Supplement graft pairs with within-bucket citrus / same-species woody fruit pairs
+    species_by_name: dict[str, set[str]] = defaultdict(set)
+    for e in entities.values():
+        nm = _nfc(str(e.get("ten") or ""))
+        tkh = _nfc(str(e.get("ten_khoa_hoc") or ""))
+        fnm = fold_vi(nm)
+        if fnm and tkh:
+            toks_sp = tkh.casefold().split()
+            if len(toks_sp) >= 2:
+                species_by_name[fnm].add(f"{toks_sp[0]} {toks_sp[1]}")
     for b in ("gold", "val", "train"):
         fruits = ctx.cohorts_by_bucket[b].get("cây ăn trái", [])
         for idx_a in range(len(fruits)):
             _, na, pa = fruits[idx_a]
             for idx_b in range(idx_a + 1, min(len(fruits), idx_a + 20)):
                 _, nb, pb = fruits[idx_b]
-                if are_graft_compatible(na, nb, real_graft_pairs):
+                if are_graft_compatible(na, nb, real_graft_pairs, species_by_name=species_by_name):
                     pk = (b, *sorted((fold_vi(na), fold_vi(nb))))
                     if pk not in seen_graft:
                         seen_graft.add(pk)

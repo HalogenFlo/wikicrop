@@ -1772,5 +1772,33 @@
       "moderate_res_pattern": "(?i)(?:chống\\s+chịu\\s+(?:trung\\s+bình|tương\\s+đối|khá)|kháng\\s+(?:vừa|trung\\s+bình)|hơi\\s+kháng|cấp\\s+[4567]\\b|điểm\\s+[2345]\\b)",
       "susceptible_pattern": "(?i)(?:nhiễm\\s+(?:nhẹ|trung\\s+bình|nặng|\\d)|hơi\\s+nhiễm|phản\\s+ứng\\s+với\\s+bệnh.*cấp\\s+[56789]|có\\s+độc\\s+lực\\s+trên)"
     }
+  },
+  "stage1_v60": {
+    "fixed_infobox_taxon_by_page_id": {
+      "863": {"TenLoai": "Camelina sativa"},
+      "864": {"TenLoai": "Sinapis alba"},
+      "323": {"TenLoai": "Mentha × piperita"},
+      "324": {"TenLoai": "Mentha spicata"},
+      "374": {"TenLoai": "Artocarpus integer"},
+      "391": {"TenLoai": "Vigna unguiculata"},
+      "351": {
+        "Bo": "Rosales",
+        "Ho": "Rosaceae",
+        "Chi": "Prunus",
+        "TenLoai": "Prunus salicina"
+      }
+    },
+    "copy_paste_page_reanchor": {
+      "245": {"canonical_page_id": 244, "canonical_title": "Mía ROC27"},
+      "331": {"canonical_page_id": 330, "canonical_title": "Chuối Cau"},
+      "382": {"canonical_page_id": 380, "canonical_title": "Ổi Đài Loan"}
+    },
+    "unit_text_replacements": {
+      "u:1:0004": {
+        "old": "Vigna mungo",
+        "new": "Vigna unguiculata",
+        "exclude_from_retrieval": true
+      }
+    }
   }
 }

@@ -53,19 +53,56 @@ def test_no_verbatim_user_test_questions_embedded_in_runtime() -> None:
     assert not violations, "Phát hiện câu hỏi test bị nhúng cứng vào runtime:\n" + "\n".join(violations)
 
 
+def _fail_open_return_kind(node: ast.Return) -> str | None:
+    """Return a label if ``node`` returns an empty dict, empty list, or None."""
+    val = node.value
+    if val is None:
+        return "None"
+    if isinstance(val, ast.Constant) and val.value is None:
+        return "None"
+    if isinstance(val, ast.Dict) and not val.keys:
+        return "{}"
+    if isinstance(val, ast.List) and not val.elts:
+        return "[]"
+    if (
+        isinstance(val, ast.Call)
+        and isinstance(val.func, ast.Name)
+        and val.func.id in {"dict", "list"}
+        and not val.args
+        and not val.keywords
+    ):
+        return f"{val.func.id}()"
+    return None
+
+
+def _iter_handler_returns(handler: ast.ExceptHandler) -> list[ast.Return]:
+    """Walk all Return nodes inside an ExceptHandler without crossing into nested defs."""
+    returns: list[ast.Return] = []
+    stack: list[ast.AST] = list(handler.body)
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(cur, ast.Return):
+            returns.append(cur)
+        stack.extend(ast.iter_child_nodes(cur))
+    returns.sort(key=lambda n: (n.lineno, n.col_offset))
+    return returns
+
+
 def test_ontology_loaders_log_instead_of_silently_returning_empty_dict() -> None:
     violations: list[str] = []
     for rel_str in _ONTOLOGY_LOADER_FILES:
         path = _SRC_ROOT / rel_str
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
-            if isinstance(node, ast.ExceptHandler):
-                body = node.body
-                if (
-                    len(body) == 1
-                    and isinstance(body[0], ast.Return)
-                    and isinstance(body[0].value, ast.Dict)
-                    and not body[0].value.keys
-                ):
-                    violations.append(f"{rel_str}:{node.lineno} silently swallows exception returning {{}}")
-    assert not violations, "Phát hiện hàm nạp JSON/ontology nuốt lỗi âm thầm:\n" + "\n".join(violations)
+            if not isinstance(node, ast.ExceptHandler):
+                continue
+            for ret in _iter_handler_returns(node):
+                kind = _fail_open_return_kind(ret)
+                if kind is not None:
+                    violations.append(
+                        f"{rel_str}:{ret.lineno} ExceptHandler (line {node.lineno}) "
+                        f"fails open by returning {kind}"
+                    )
+    assert not violations, "Phát hiện hàm nạp JSON/ontology fail-open trong ExceptHandler:\n" + "\n".join(violations)

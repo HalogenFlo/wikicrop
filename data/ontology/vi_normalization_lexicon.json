@@ -74,6 +74,8 @@
   ],
   "core_domain_phrases": {
     "ko": "không",
+    "ko can": "không cần",
+    "khong can": "không cần",
     "bi cam": "bị cấm",
     "co bi cam": "có bị cấm",
     "da bi cam": "đã bị cấm",
@@ -1937,6 +1939,7 @@
     "điều\\s+(?:kiện|trị|chỉnh|hòa|hoà|tiết|tra|khiển|chế|dưỡng|hành|lệ|khoản|phối|động|độ|này|đó)",
     "đào\\s+(?:hố|rãnh|mương|đất|tạo|bới|xới)",
     "(?:tiến|thực|lưu|ban|vận)\\s+hành",
+    "cải\\s+(?:tạo|thiện|tiến|cách|biên)",
     "tiêu\\s+(?:chuẩn|diệt|thụ|hóa|hoá|thoát|nước)|(?:mục|chỉ)\\s+tiêu|tưới\\s+tiêu",
     "(?:biện|phương|giải)\\s+pháp|pháp\\s+(?:lý|luật)",
     "(?:tại|làm|như|vì|ra|cớ|thì|có|đâu|ngôi|xử\\s+l[ýí]|xu\\s+l[iy])\\s+sao",
@@ -2408,5 +2411,160 @@
     "definitional_copula_patterns": [
       "\\b(?:là\\s+(?:một|loại|nhóm|hiện\\s+tượng|kỹ\\s+thuật|phương\\s+pháp|biện\\s+pháp|quá\\s+trình|chỉ\\s+tiêu|tình\\s+trạng|thuật\\s+ngữ|khái\\s+niệm|chế\\s+phẩm|vật\\s+liệu|hình\\s+thức|dạng|hệ\\s+thống)|được\\s+(?:định\\s+nghĩa|hiểu|gọi)\\s+là|chỉ\\s+(?:hiện\\s+tượng|tình\\s+trạng|quá\\s+trình))\\b"
     ]
-  }
+  },
+  "foreign_jurisdiction_cues": {
+    "jurisdiction_labels": {
+      "Mỹ / Hoa Kỳ": [
+        "mỹ",
+        "nước mỹ",
+        "nuoc my",
+        "ở mỹ",
+        "o my",
+        "tại mỹ",
+        "tai my",
+        "hoa kỳ",
+        "hoa ky",
+        "epa",
+        "u.s. epa",
+        "us epa",
+        "usa"
+      ],
+      "EU / Châu Âu": [
+        "eu",
+        "châu âu",
+        "chau au",
+        "liên minh châu âu",
+        "lien minh chau au"
+      ],
+      "Nhật Bản": [
+        "nhật bản",
+        "nhat ban",
+        "nước nhật",
+        "nuoc nhat"
+      ],
+      "Trung Quốc": [
+        "trung quốc",
+        "trung quoc"
+      ],
+      "Hàn Quốc": [
+        "hàn quốc",
+        "han quoc"
+      ],
+      "Úc / Australia": [
+        "úc",
+        "nước úc",
+        "nuoc uc",
+        "ở úc",
+        "o uc",
+        "tại úc",
+        "tai uc",
+        "australia"
+      ],
+      "Vương quốc Anh": [
+        "nước anh",
+        "nuoc anh",
+        "vương quốc anh",
+        "vuong quoc anh"
+      ],
+      "Canada": [
+        "canada"
+      ],
+      "quốc tế / trên thế giới": [
+        "quốc tế",
+        "quoc te",
+        "trên thế giới",
+        "tren the gioi",
+        "thế giới",
+        "the gioi"
+      ]
+    },
+    "accented_only_cues": [
+      "mỹ",
+      "úc"
+    ],
+    "vn_cues": [
+      "việt nam",
+      "viet nam",
+      "ở vn",
+      "o vn",
+      "tại vn",
+      "tai vn",
+      "của vn",
+      "cua vn",
+      "75/2025/tt-bnnmt",
+      "75/2025"
+    ],
+    "pesticide_cues": [
+      "thuốc bvtv",
+      "thuoc bvtv",
+      "thuốc bảo vệ thực vật",
+      "thuoc bao ve thuc vat",
+      "thuốc trừ sâu",
+      "thuoc tru sau",
+      "thuốc trừ bệnh",
+      "thuoc tru benh",
+      "thuốc trừ cỏ",
+      "thuoc tru co",
+      "thuốc diệt cỏ",
+      "thuoc diet co",
+      "thuốc diệt nấm",
+      "thuoc diet nam",
+      "hoạt chất",
+      "hoat chat",
+      "thuốc nông nghiệp",
+      "thuoc nong nghiep",
+      "pesticide",
+      "pesticides"
+    ],
+    "legality_cues": [
+      "bị cấm",
+      "bi cam",
+      "cấm",
+      "cam su dung",
+      "cấm sử dụng",
+      "hợp pháp",
+      "hop phap",
+      "được phép",
+      "duoc phep",
+      "cho phép",
+      "cho phep",
+      "lưu hành",
+      "luu hanh",
+      "rút khỏi",
+      "rut khoi",
+      "rút đăng ký",
+      "rut dang ky",
+      "loại bỏ",
+      "loai bo",
+      "danh mục",
+      "danh muc",
+      "quy định",
+      "quy dinh",
+      "từ năm nào",
+      "tu nam nao",
+      "năm nào",
+      "nam nao",
+      "khi nào",
+      "khi nao",
+      "còn dùng",
+      "con dung",
+      "còn sử dụng",
+      "con su dung",
+      "epa"
+    ]
+  },
+  "citrus_group_family": "Rutaceae",
+  "citrus_group_cues": [
+    "cây có múi",
+    "nhóm cây có múi",
+    "cây ăn quả có múi",
+    "cây ăn trái có múi",
+    "họ cam chanh",
+    "chi cam chanh",
+    "nhóm cam chanh",
+    "nhóm cam quýt",
+    "cây họ cam",
+    "citrus",
+    "rutaceae"
+  ]
 }

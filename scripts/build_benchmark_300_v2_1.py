@@ -597,8 +597,13 @@ def _extract_page_profile(page: dict[str, Any], units: list[dict[str, Any]]) -> 
     }
 
 
+def _strip_crop_prefix(title: str) -> str:
+    s = re.sub(r"^(?:kỹ thuật trồng và chăm sóc|danh sách giống|giống)\s+", "", title.strip(), flags=re.IGNORECASE)
+    return s.strip().lower()
+
+
 def _partition_pages(valid_pages: list[dict[str, Any]]) -> tuple[set[int], set[int], dict[str, dict[str, Any]]]:
-    """Tách 100% các trang hợp lệ thành pool `dev` và `held_out_test` nguyên hệ sinh thái cây."""
+    """Tách 100% các trang hợp lệ thành pool `dev` và `held_out_test` nguyên hệ sinh thái cây (không gộp trang cross-link)."""
     pages_by_id = {int(p["page_id"]): p for p in valid_pages}
     by_title = {p["title"].strip().lower(): p for p in valid_pages}
     guides = [p for p in valid_pages if p.get("page_type") == "cultivation_guide"]
@@ -620,36 +625,83 @@ def _partition_pages(valid_pages: list[dict[str, Any]]) -> tuple[set[int], set[i
             if info[k] is not None:
                 assigned.add(int(info[k]))
 
+    # Chỉ ghép giống con theo tiền tố tên trang taxon_or_crop; tuyệt đối không biến trang cross-link thành giống con.
     for p in valid_pages:
         pid = int(p["page_id"])
-        if pid in assigned:
+        if pid in assigned or p.get("page_type") != "taxon_or_crop":
             continue
         t_low = p["title"].strip().lower()
-        rls = {str(x).strip().lower() for x in (p.get("resolved_links") or [])}
         for m in sorted(ecos, key=len, reverse=True):
-            if t_low != m and (t_low.startswith((m + " ", "giống " + m + " ")) or m in rls):
+            if t_low != m and t_low.startswith((m + " ", "giống " + m + " ")):
                 ecos[m]["vars"].append(pid)
                 assigned.add(pid)
                 break
 
     dev_pids: set[int] = set()
     test_pids: set[int] = set()
+    crop_by_pid: dict[int, str] = {}
     for m, info in ecos.items():
         bucket = test_pids if m in _TEST_ECOSYSTEMS else dev_pids
         for k in ("guide", "crop", "list"):
             if info[k] is not None:
-                bucket.add(int(info[k]))
-        bucket.update(info["vars"])
+                pid_k = int(info[k])
+                bucket.add(pid_k)
+                crop_by_pid[pid_k] = m
+        for vpid in info["vars"]:
+            bucket.add(vpid)
+            crop_by_pid[vpid] = m
 
     standalone = [int(p["page_id"]) for p in valid_pages if int(p["page_id"]) not in assigned]
-    by_ho_st: dict[str, list[int]] = defaultdict(list)
+    base_titles = sorted(
+        {
+            _strip_crop_prefix(pages_by_id[pid]["title"])
+            for pid in standalone
+            if pages_by_id[pid].get("page_type") == "taxon_or_crop"
+        },
+        key=len,
+    )
+    standalone_crop_groups: dict[str, list[int]] = defaultdict(list)
     for pid in standalone:
-        ho = str((pages_by_id[pid].get("infobox") or {}).get("Ho") or "unknown").strip()
-        by_ho_st[ho].append(pid)
-    for idx_h, (_ho, pids_h) in enumerate(sorted(by_ho_st.items(), key=lambda kv: (-len(kv[1]), kv[0]))):
-        (test_pids if idx_h % 3 == 1 else dev_pids).update(pids_h)
+        s_low = _strip_crop_prefix(pages_by_id[pid]["title"])
+        matched_eco = next(
+            (m for m in sorted(ecos, key=len, reverse=True) if s_low == m or s_low.startswith(m + " ")),
+            None,
+        )
+        if matched_eco is not None:
+            bucket = test_pids if matched_eco in _TEST_ECOSYSTEMS else dev_pids
+            bucket.add(pid)
+            crop_by_pid[pid] = matched_eco
+            continue
+        crop_key = next(
+            (b for b in base_titles if len(b) >= 2 and (s_low == b or s_low.startswith(b + " "))),
+            s_low,
+        )
+        standalone_crop_groups[crop_key].append(pid)
+        crop_by_pid[pid] = crop_key
+
+    by_ho_st: dict[str, list[tuple[str, list[int]]]] = defaultdict(list)
+    for crop_key, pids_c in sorted(standalone_crop_groups.items()):
+        ho = next(
+            (
+                str((pages_by_id[p].get("infobox") or {}).get("Ho") or "").strip()
+                for p in pids_c
+                if str((pages_by_id[p].get("infobox") or {}).get("Ho") or "").strip()
+            ),
+            "unknown",
+        )
+        by_ho_st[ho].append((crop_key, pids_c))
+
+    for idx_h, (_ho, groups_h) in enumerate(
+        sorted(by_ho_st.items(), key=lambda kv: (-sum(len(g[1]) for g in kv[1]), kv[0]))
+    ):
+        bucket = test_pids if idx_h % 3 == 1 else dev_pids
+        for _ck, pids_c in groups_h:
+            bucket.update(pids_c)
 
     assert not (dev_pids & test_pids), "Dev and Held-out page pools must be strictly disjoint!"
+    dev_crops = {crop_by_pid[p] for p in dev_pids if p in crop_by_pid}
+    test_crops = {crop_by_pid[p] for p in test_pids if p in crop_by_pid}
+    assert dev_crops.isdisjoint(test_crops), f"Crops must stay disjoint across splits: {sorted(dev_crops & test_crops)}"
     return dev_pids, test_pids, ecos
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -33,6 +34,9 @@ def test_a1_neo4j_explorer_cypher_interpolation_and_where_scope() -> None:
         def data(self):
             return []
 
+        def single(self):
+            return None
+
     class _FakeSession:
         def __enter__(self):
             return self
@@ -53,6 +57,7 @@ def test_a1_neo4j_explorer_cypher_interpolation_and_where_scope() -> None:
     exp.database = "neo4j"
     exp.local_index = None
     exp._wiki_catalog_cache = None
+    exp._lock = threading.RLock()
 
     exp.get_wiki_page_catalog()
     assert captured and all("{_REL_SAFE_FILTER}" not in q and "{_DOC_SAFE_FILTER}" not in q for q in captured)
@@ -325,6 +330,7 @@ def test_a4_gguf_runner_close_wakes_waiters_and_keeps_ok_on_jitter() -> None:
     runner._queue = []
     runner._queue_sequence = 0
     runner._queue_thread = None
+    runner._closed = False
 
     done = threading.Event()
     started = threading.Event()
@@ -359,15 +365,17 @@ def test_a4_gguf_runner_keeps_ok_on_jitter_and_honors_llama_server_cancel(monkey
     runner._queue = []
     runner._queue_sequence = 0
     runner._queue_thread = None
+    runner._closed = False
 
     monkeypatch.setattr(runner, "_ensure_loaded", lambda: True)
 
     def _slow_ok(*args, **kwargs):
-        # Slightly slower than wait_limit + timeout_s, must still return "ok" if done before timeout check triggers
+        # Sleep past runner default timeouts (0.01s + 0.01s) to exercise real async worker overlap
+        time.sleep(0.05)
         return "valid answer"
 
     monkeypatch.setattr(runner, "_call_llama_server", _slow_ok)
-    txt, status, _ = runner.generate("sys", "usr", timeout_s=0.05, lock_wait_s=0.05)
+    txt, status, _ = runner.generate("sys", "usr", timeout_s=0.2, lock_wait_s=0.2)
     assert status == "ok" and txt == "valid answer"
 
     # When cancel_event is set during llama_server execution, worker returns "cancelled"

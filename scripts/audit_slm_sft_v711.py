@@ -14,13 +14,15 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
-from build_slm_sft_v60 import _strip_vi_accents
-from build_slm_sft_v66 import _load_all_forbidden_queries
+from eval_slm_sft_helper import _strip_vi_accents
+from scripts.archive.build_slm_sft_v66 import _load_all_forbidden_queries
 from v711_kg_grounding import (
     FOREIGN_CRAWL_BAN_RE,
     are_graft_compatible,
@@ -40,12 +42,8 @@ from wikicrop_kg.local_ai.fidelity_verifier import (
 )
 
 DEFAULT_SFT_DIR = ROOT / "data" / "runs" / "slm_sft_v711"
-DEFAULT_QUERIES_72_PATH = Path(
-    r"C:\Users\Admin\.gemini\antigravity\brain\2b640c60-8940-4361-baf1-1d98bedc1fee\scratch\e2e_cdp_audit\queries_72.json"
-)
-DEFAULT_SPOTCHECK_PATH = Path(
-    r"C:\Users\Admin\.gemini\antigravity\brain\2b640c60-8940-4361-baf1-1d98bedc1fee\scratch\v711_sft_v4_spotcheck_350.json"
-)
+DEFAULT_QUERIES_72_PATH = ROOT / "data" / "benchmark" / "queries_72.json"
+DEFAULT_SPOTCHECK_PATH = DEFAULT_SFT_DIR / "v711_sft_v4_spotcheck_350.json"
 
 _EMBEDDED_FORBIDDEN_STRESS: tuple[str, ...] = (
     "Bệnh chùn đọt trên chuối ngự do côn trùng nào truyền, dùng thuốc gì trị côn trùng đó và hoạt chất bên trong có bị cấm không?",
@@ -104,7 +102,6 @@ _CODE_RX = re.compile(r"\b[A-Za-zĐđ]{1,6}\d{2,}[A-Za-z0-9.-]*\b")
 _F09_MARKERS = ("chưa ghi nhận", "chưa có dữ liệu", "chưa xác nhận", "có thể", "hạn chế", "đối chiếu nhãn", "kiểm tra đối tượng")
 _F09_NONINVENTABLE = ("có thể", "chưa ghi nhận", "chưa có dữ liệu", "chưa xác nhận")
 _CONCEPT_SCALE = ("phi", "thời gian cách ly", "độ bền gel", "amylose", "4 đúng", "ipm", "brix", "ph", "độ mặn")
-_G3_DUP_WORD_RX = re.compile(r"\b([A-Za-zÀ-ỹĐđ]{2,})\s+\1\b", re.IGNORECASE)
 _G3_PLACE_RX = re.compile(r"[,\.]+\s+(?:đồng bằng sông|tây nguyên|đông nam bộ|việt nam)\b")
 
 
@@ -119,7 +116,9 @@ def _norm_phrase(text: str) -> str:
 def _contains_phrase(text: str, phrase: str) -> bool:
     t = re.sub(r"[^\w\s]", " ", _norm_phrase(text))
     p = re.sub(r"[^\w\s]", " ", _norm_phrase(phrase))
-    return f" {re.sub(r'\\s+', ' ', p).strip()} " in f" {re.sub(r'\\s+', ' ', t).strip()} "
+    p_clean = re.sub(r"\s+", " ", p).strip()
+    t_clean = re.sub(r"\s+", " ", t).strip()
+    return f" {p_clean} " in f" {t_clean} "
 
 
 def _query_entity_leaks(query: str, prose: str, allowed: list[str]) -> list[str]:
@@ -1033,10 +1032,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run 10-gate SFT v7.11.0-v3 quality audit.")
     parser.add_argument("--sft-dir", default=str(DEFAULT_SFT_DIR))
     parser.add_argument("--max-seq-len", type=int, default=2048)
-    parser.add_argument("--spotcheck-out", default=str(DEFAULT_SPOTCHECK_PATH))
+    parser.add_argument("--spotcheck-out", default=None)
     args = parser.parse_args()
 
-    rep = run_audit(Path(args.sft_dir), max_seq_len=args.max_seq_len, spotcheck_out=Path(args.spotcheck_out))
+    spot_out = (
+        Path(args.sft_dir) / "v711_sft_v4_spotcheck_350.json"
+        if args.spotcheck_out is None
+        else (Path(args.spotcheck_out) if args.spotcheck_out else None)
+    )
+    rep = run_audit(Path(args.sft_dir), max_seq_len=args.max_seq_len, spotcheck_out=spot_out)
     print(json.dumps(rep, ensure_ascii=False, indent=2))
     return 0 if rep["all_hard_gates_passed"] else 1
 

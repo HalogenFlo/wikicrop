@@ -19,15 +19,17 @@ def load_trait_family_ontology() -> dict[str, Any]:
     """Load versioned agronomic trait-family definitions & unit fallbacks from JSON."""
     if not _ONTOLOGY_PATH.is_file():
         logging.getLogger(__name__).warning("Trait-family ontology is missing: %s", _ONTOLOGY_PATH)
-        return {}
+        raise RuntimeError(f"Trait-family ontology is missing: {_ONTOLOGY_PATH}")
     try:
         payload = json.loads(_ONTOLOGY_PATH.read_text(encoding="utf-8"))
-        return payload if isinstance(payload, dict) else {}
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         logging.getLogger(__name__).warning(
             "Could not load trait-family ontology %s: %s", _ONTOLOGY_PATH, exc
         )
-        return {}
+        raise RuntimeError(f"Could not load trait-family ontology {_ONTOLOGY_PATH}: {exc}") from exc
+    if isinstance(payload, dict):
+        return payload
+    raise RuntimeError(f"Trait-family ontology {_ONTOLOGY_PATH} must contain a JSON object")
 
 
 _TF_DATA = load_trait_family_ontology()

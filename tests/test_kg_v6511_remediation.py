@@ -160,7 +160,11 @@ def test_bvtv_legality_regex_m18_and_taxonomy_premise_m19() -> None:
 
 def test_blocklist_raises_on_homonyms_and_concentration_traps() -> None:
     import sys
-    sys.path.insert(0, "scripts")
+    from pathlib import Path
+
+    archive_dir = str(Path(__file__).resolve().parents[1] / "scripts" / "archive")
+    if archive_dir not in sys.path:
+        sys.path.insert(0, archive_dir)
     from fix_kg_v6511_p0_safety_and_identity import assert_not_blocked
 
     for a, b in [

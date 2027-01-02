@@ -29,6 +29,11 @@ _NON_PEST_TARGET_KEYS: frozenset[str] = frozenset({
     "saubenh:bi_trang_an",
     "saubenh:dinh_la_chet",
 })
+_MEGA_HUB_KEYS: frozenset[str] = frozenset({
+    "taxon:plantae",
+    "phanloaisinhhoc:plantae",
+    "phanloaisinhhoc:animalia",
+})
 
 
 def _infer_label_from_key(key: str, default: str = "CayTrong") -> str:
@@ -418,6 +423,8 @@ def materialize_binary_edges_v60(
     ) -> None:
         if not src_key or not dst_key or src_key == dst_key:
             return
+        if src_key in _MEGA_HUB_KEYS or dst_key in _MEGA_HUB_KEYS:
+            return
         if rel_type == "CUNG_CAP_DUONG_CHAT" and _is_toxin_key_or_name(dst_key):
             return
         if rel_type == "CHUA_HOAT_CHAT" and src_label == "SanPhamVatTu" and _is_contaminant_key_or_name(dst_key):
@@ -445,6 +452,51 @@ def materialize_binary_edges_v60(
                 qualifier_text=qual_text,
             )
         )
+
+    _SU_DUNG_ALLOWED_SUBJECTS = frozenset({
+        "CayTrong",
+        "GiongCay",
+        "NhomCay",
+        "PhanNhomGiong",
+        "PhanLoaiSinhHoc",
+    })
+
+    def _emit_symptom_edges(
+        fact: dict[str, Any],
+        subject_key: str,
+        subject_label: str,
+        prov: dict[str, Any],
+        fact_id: str,
+        pests: list[str],
+    ) -> None:
+        symptom_keys: list[str] = []
+        for ck in fact.get("concept_keys") or []:
+            cks = str(ck or "").strip()
+            if not cks:
+                continue
+            c_lbl = label_by_key.get(cks) or _infer_label_from_key(cks, "")
+            if c_lbl == "TrieuChung" and cks not in symptom_keys:
+                symptom_keys.append(cks)
+        if not symptom_keys:
+            return
+        pest_anchor = ""
+        if len(pests) == 1 and (label_by_key.get(pests[0]) or _infer_label_from_key(pests[0], "SauBenh")) == "SauBenh":
+            pest_anchor = pests[0]
+        elif subject_key and subject_label == "SauBenh":
+            pest_anchor = subject_key
+        elif pest_surfaces and prov.get("quote"):
+            q_norm = norm_vi_key(prov["quote"])
+            matched_pests: list[str] = []
+            for p_key, p_nm in pest_surfaces:
+                if p_key in matched_pests:
+                    continue
+                if re.search(rf"(?<!\w){re.escape(p_nm)}(?!\w)", q_norm):
+                    matched_pests.append(p_key)
+            if len(matched_pests) == 1:
+                pest_anchor = matched_pests[0]
+        if pest_anchor:
+            for sym_k in symptom_keys:
+                _emit("CO_TRIEU_CHUNG", pest_anchor, sym_k, "SauBenh", "TrieuChung", prov, fact_id, "nary_projection_v60")
 
     # Pre-scan unambiguous HuongDanDacTri (1 product x 1 active, non-disjunctive) to enrich prod_to_actives
     disjunctive_re = re.compile(r"\b(?:hoặc|hay\s+là|hay|kết\s+hợp\s+với|luân\s+phiên)\b")
@@ -482,7 +534,7 @@ def materialize_binary_edges_v60(
             fact["active_ingredient_keys"] = acts
 
     for fact in facts:
-        if not isinstance(fact, dict):
+        if not isinstance(fact, dict) or fact.get("source_quarantined"):
             continue
         ftype = str(fact.get("fact_type") or "")
         fact_id = str(fact.get("fact_id") or "")
@@ -496,7 +548,9 @@ def materialize_binary_edges_v60(
             pests = [str(k) for k in (fact.get("target_pest_keys") or []) if k]
             prods = [str(k) for k in (fact.get("product_keys") or []) if k]
             acts = [str(k) for k in (fact.get("active_ingredient_keys") or []) if k]
-            if subject_key and subject_label in {"CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc", "NhomCay"}:
+            mats = [str(k) for k in (fact.get("material_keys") or []) if k]
+            can_use_mat = bool(subject_key and subject_label in _SU_DUNG_ALLOWED_SUBJECTS)
+            if can_use_mat:
                 for pest in pests:
                     p_lbl = label_by_key.get(pest, "SauBenh")
                     if p_lbl == "SauBenh":
@@ -507,7 +561,7 @@ def materialize_binary_edges_v60(
                     p_lbl = label_by_key.get(pest, "SauBenh")
                     if a_lbl in {"HoatChatDuongChat", "SanPhamVatTu"} and p_lbl == "SauBenh":
                         _emit("DAC_TRI_CHO", act, pest, a_lbl, p_lbl, prov, fact_id, "nary_projection_v60")
-                if subject_key and a_lbl in {"HoatChatDuongChat", "SanPhamVatTu"}:
+                if can_use_mat and a_lbl in {"HoatChatDuongChat", "SanPhamVatTu"}:
                     _emit("SU_DUNG_VAT_TU", subject_key, act, subject_label, a_lbl, prov, fact_id, "nary_projection_v60")
             # Only project CHUA_HOAT_CHAT when unambiguous (1 product x 1 active) AND NOT a disjunctive alternative ("hoặc", "hay", "luân phiên", "kết hợp với")
             q_low = (prov.get("quote") or "").lower()
@@ -524,14 +578,20 @@ def materialize_binary_edges_v60(
                     a_lbl = label_by_key.get(act, "HoatChatDuongChat")
                     if pr_lbl == "SanPhamVatTu" and a_lbl == "HoatChatDuongChat":
                         _emit("CHUA_HOAT_CHAT", prod, act, pr_lbl, a_lbl, prov, fact_id, "nary_projection_v60")
-                if subject_key and pr_lbl in {"HoatChatDuongChat", "SanPhamVatTu"}:
+                if can_use_mat and pr_lbl in {"HoatChatDuongChat", "SanPhamVatTu"}:
                     _emit("SU_DUNG_VAT_TU", subject_key, prod, subject_label, pr_lbl, prov, fact_id, "nary_projection_v60")
+            if can_use_mat:
+                for mat in mats:
+                    m_lbl = label_by_key.get(mat) or _infer_label_from_key(mat, "SanPhamVatTu")
+                    if m_lbl in {"HoatChatDuongChat", "SanPhamVatTu"}:
+                        _emit("SU_DUNG_VAT_TU", subject_key, mat, subject_label, m_lbl, prov, fact_id, "nary_projection_v60")
+            _emit_symptom_edges(fact, subject_key, subject_label, prov, fact_id, pests)
 
         elif ftype == "BuocCanhTac":
             prods = [str(k) for k in (fact.get("product_keys") or []) if k]
             acts = [str(k) for k in (fact.get("active_ingredient_keys") or []) if k]
             mats = [str(k) for k in (fact.get("material_keys") or []) if k]
-            if subject_key:
+            if subject_key and subject_label in _SU_DUNG_ALLOWED_SUBJECTS:
                 for act in acts:
                     a_lbl = label_by_key.get(act, "HoatChatDuongChat")
                     if a_lbl in {"HoatChatDuongChat", "SanPhamVatTu"}:
@@ -544,6 +604,7 @@ def materialize_binary_edges_v60(
                     m_lbl = label_by_key.get(mat) or _infer_label_from_key(mat, "SanPhamVatTu")
                     if m_lbl in {"HoatChatDuongChat", "SanPhamVatTu"}:
                         _emit("SU_DUNG_VAT_TU", subject_key, mat, subject_label, m_lbl, prov, fact_id, "nary_projection_v60")
+            _emit_symptom_edges(fact, subject_key, subject_label, prov, fact_id, [])
 
         elif ftype == "QuanSatTinhTrang":
             baseline_key = str(fact.get("baseline_subject_key") or "")
@@ -551,5 +612,6 @@ def materialize_binary_edges_v60(
                 dst_label = label_by_key.get(baseline_key) or str(fact.get("baseline_subject_label") or _infer_label_from_key(baseline_key, subject_label))
                 if subject_label in {"CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc"} and dst_label in {"CayTrong", "GiongCay", "PhanNhomGiong", "PhanLoaiSinhHoc"}:
                     _emit("DOI_CHUNG_VOI", subject_key, baseline_key, subject_label, dst_label, prov, fact_id, "nary_projection_v60")
+            _emit_symptom_edges(fact, subject_key, subject_label, prov, fact_id, [])
 
     return result

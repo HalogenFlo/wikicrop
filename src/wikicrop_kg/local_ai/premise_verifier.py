@@ -47,23 +47,36 @@ _VERDICT_JSON_RE = re.compile(r"\{[\s\S]*\}")
 _LOGGER = logging.getLogger(__name__)
 
 
+def _load_ontology_json_dict(path: Path, label: str) -> dict[str, Any]:
+    """Load and validate an ontology JSON object, failing closed on missing or invalid data."""
+    if not path.is_file():
+        raise RuntimeError(f"{label} file is missing: {path}")
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        _LOGGER.warning("Could not load %s %s: %s", label, path, exc)
+        raise RuntimeError(f"Could not load {label} {path}: {exc}") from exc
+    if isinstance(payload, dict):
+        return payload
+    _LOGGER.warning("%s %s must contain a JSON object", label, path)
+    raise RuntimeError(f"{label} {path} must contain a JSON object")
+
+
 @lru_cache(maxsize=1)
 def _common_crop_families() -> dict[str, tuple[str, ...]]:
     """Load the compact crop-to-family fallback from the botanical taxonomy ontology."""
     rules_path = Path(__file__).resolve().parents[3] / "data" / "ontology" / "botanical_taxonomy_rules.json"
-    try:
-        raw = json.loads(rules_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        logging.getLogger(__name__).warning("Failed to load common crop families: %s", exc)
-        return {}
-    mapping = raw.get("common_crop_families", {}) if isinstance(raw, dict) else {}
-    if not isinstance(mapping, dict):
-        return {}
-    return {
-        norm_vi_key(str(family)): tuple(norm_vi_key(str(crop)) for crop in crops if str(crop).strip())
-        for family, crops in mapping.items()
-        if isinstance(crops, list) and crops
-    }
+    raw = _load_ontology_json_dict(rules_path, "botanical taxonomy rules")
+    mapping = raw.get("common_crop_families", {})
+    if isinstance(mapping, dict):
+        return {
+            norm_vi_key(str(family)): tuple(norm_vi_key(str(crop)) for crop in crops if str(crop).strip())
+            for family, crops in mapping.items()
+            if isinstance(crops, list) and crops
+        }
+    raise RuntimeError(
+        f"Botanical taxonomy rules {rules_path} has invalid 'common_crop_families' mapping"
+    )
 
 
 def _families_in_crop_text(text: str) -> set[str]:
@@ -266,12 +279,7 @@ def format_premise_user_prompt(query: str, plant_profile: str = "không xác đ�
 @lru_cache(maxsize=1)
 def _regulatory_registry() -> dict[str, Any]:
     path = Path(__file__).resolve().parents[3] / "data" / "ontology" / "bvtv_regulatory_registry.json"
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        _LOGGER.warning("Could not load pesticide regulatory registry %s: %s", path, exc)
-        return {}
-    return payload if isinstance(payload, dict) else {}
+    return _load_ontology_json_dict(path, "pesticide regulatory registry")
 
 
 def _is_v711_backend(backend: Any) -> bool:
@@ -326,19 +334,12 @@ def _registry_has_regulatory_entity(query: str) -> bool:
 def _biological_premise_rules() -> tuple[dict[str, Any], ...]:
     """Load ontology-backed biological incompatibility rules."""
     path = Path(__file__).resolve().parents[3] / "data" / "ontology" / "botanical_taxonomy_rules.json"
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        _LOGGER.warning("Could not load botanical taxonomy rules %s: %s", path, exc)
-        return ()
-    if not isinstance(payload, dict):
-        _LOGGER.warning("Botanical taxonomy rules %s must contain a JSON object", path)
-        return ()
+    payload = _load_ontology_json_dict(path, "botanical taxonomy rules")
     rules = payload.get("biological_premise_incompatibilities")
-    if not isinstance(rules, list):
-        _LOGGER.warning("Botanical taxonomy rules %s has no incompatibility rule list", path)
-        return ()
-    return tuple(rule for rule in rules if isinstance(rule, dict))
+    if isinstance(rules, list):
+        return tuple(rule for rule in rules if isinstance(rule, dict))
+    _LOGGER.warning("Botanical taxonomy rules %s has no incompatibility rule list", path)
+    raise RuntimeError(f"Botanical taxonomy rules {path} has no incompatibility rule list")
 
 
 def _fold_ascii_premise(text: str) -> str:
@@ -346,12 +347,27 @@ def _fold_ascii_premise(text: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFD", nfc) if unicodedata.category(ch) != "Mn")
 
 
-def _has_biological_incompatibility(query: str, plant_profile: str) -> bool:
+def _has_biological_incompatibility(query: str, plant_profile: str = "không xác định") -> bool:
     """Match ontology rules against query actions and profile taxon families/crop names."""
     q = unicodedata.normalize("NFC", query or "").casefold()
     q_norm = norm_vi_key(q)
     q_ascii = _fold_ascii_premise(q_norm)
     q_is_unaccented = q_norm == q_ascii
+    vital_deprivation_clauses = (
+        ("không cần nước", "khong can nuoc"),
+        ("không cần đất", "khong can dat"),
+        ("không cần ánh sáng", "khong can anh sang"),
+        ("không cần dinh dưỡng", "khong can dinh duong"),
+        ("không cần giá thể", "khong can gia the"),
+    )
+    deprivation_hits = sum(
+        1
+        for acc, ascii_form in vital_deprivation_clauses
+        if re.search(rf"(?<!\w){re.escape(acc)}(?!\w)", q_norm)
+        or re.search(rf"(?<!\w){re.escape(ascii_form)}(?!\w)", q_ascii)
+    )
+    if deprivation_hits >= 2:
+        return True
     families = {
         norm_vi_key(value)
         for value in re.findall(r";\s*họ:\s*([^;\n]+)", unicodedata.normalize("NFC", plant_profile), re.IGNORECASE)
@@ -445,6 +461,23 @@ def _valid_context_query(query: str, plant_profile: str) -> bool:
     _has_pest_mat, _pest_mat_compat = check_query_pesticide_class_compatibility(query)
     if _has_pest_mat and not _pest_mat_compat:
         return False
+
+    prof_norm = norm_vi_key(plant_profile)
+    crop_count = len(re.findall(r"\((?:CayTrong|GiongCay|PhanNhomGiong)\)", plant_profile, flags=re.IGNORECASE))
+    graft = any(term in q for term in ("gh\u00e9p", "g\u1ed1c gh\u00e9p", "m\u1eaft gh\u00e9p"))
+    families = re.findall(r";\s*h\u1ecd:\s*([^;\n]+)", unicodedata.normalize("NFC", plant_profile).lower())
+    family_set = {norm_vi_key(family) for family in families if norm_vi_key(family)}
+    crop_families = _families_in_crop_text(query) if graft else set()
+    graft_incompatible = (
+        _INCOMPATIBLE_GRAFT_CROP_RE.search(q) is not None
+        or _INCOMPATIBLE_GRAFT_CROP_RE.search(prof_norm) is not None
+        or (_INCOMPATIBLE_GRAFT_CROP_RE.search(q) is not None and _GRAFTABLE_CROP_RE.search(q) is not None)
+        or len(family_set) > 1
+        or len(crop_families) > 1
+    )
+    if graft and graft_incompatible:
+        return False
+
     if _has_pest_mat and _pest_mat_compat:
         return True
 
@@ -452,9 +485,6 @@ def _valid_context_query(query: str, plant_profile: str) -> bool:
     if any(marker in q for marker in legal_markers) and _registry_has_regulatory_entity(q):
         return True
 
-
-    prof_norm = norm_vi_key(plant_profile)
-    crop_count = len(re.findall(r"\((?:CayTrong|GiongCay|PhanNhomGiong)\)", plant_profile, flags=re.IGNORECASE))
     multi_crop = any(term in q for term in ("so s\u00e1nh", " so v\u1edbi ", "lu\u00e2n canh", "xen canh", "tr\u1ed3ng xen"))
     q_for_pair = re.sub(
         r"\bv\u1edbi\s+(?:li\u1ec1u(?:\s+l\u01b0\u1ee3ng)?|n\u1ed3ng\s+\u0111\u1ed9|t\u1ea7n\s+su\u1ea5t|m\u1ee5c\s+\u0111\u00edch|c\u00e1ch|t\u1ef7\s+l\u1ec7|m\u1ee9c)\b",
@@ -467,29 +497,19 @@ def _valid_context_query(query: str, plant_profile: str) -> bool:
         multi_crop = multi_crop or len(distinct_named) >= 2
     multi_hop = any(term in q for term in ("li\u00ean quan \u0111\u1ebfn", "quan h\u1ec7 gi\u1eefa", "chu\u1ed7i", "t\u1eeb ... \u0111\u1ebfn", "c\u00f3 li\u00ean h\u1ec7"))
     multi_hop = multi_hop or bool(_MULTI_HOP_VECTOR_RE.search(q))
-    graft = any(term in q for term in ("gh\u00e9p", "g\u1ed1c gh\u00e9p", "m\u1eaft gh\u00e9p"))
-    graft_incompatible = (
-        _INCOMPATIBLE_GRAFT_CROP_RE.search(q) is not None
-        or _INCOMPATIBLE_GRAFT_CROP_RE.search(prof_norm) is not None
-    )
-    same_family = "c\u00f9ng h\u1ecd" in q
-    families = re.findall(r";\s*h\u1ecd:\s*([^;\n]+)", unicodedata.normalize("NFC", plant_profile).lower())
+    same_family = "c\u00f9ng h\u1ecd" in q and not graft_incompatible
     if (
         graft
         and len(families) > 1
-        and len({norm_vi_key(family) for family in families}) == 1
+        and len(family_set) == 1
         and crop_count <= len(families)
     ):
         same_family = True
-    if graft and not families:
-        crop_families = _families_in_crop_text(query)
-        if len(crop_families) == 1:
-            same_family = True
+    if graft and not families and len(crop_families) == 1:
+        same_family = True
     # When grafting is asked, block incompatible monocot/root crops and known cross-family pairs,
     # while allowing valid same-family or unknown-family cucurbit pairs (e.g. dưa hấu trên gốc bầu).
     if graft:
-        if graft_incompatible:
-            return False
         return bool(same_family)
     return multi_crop or multi_hop
 
@@ -515,6 +535,54 @@ def _parse_v711_verdict(raw: str | None) -> tuple[str, str, bool]:
     if verdict == "FALSE_PREMISE" and isinstance(reason, str) and reason.strip():
         return "FALSE_PREMISE", reason.strip(), True
     return "VALID", "", False
+
+
+def _check_hard_deterministic_premise_violation(
+    query: str,
+    plant_profile: str = "không xác định",
+) -> tuple[bool, str]:
+    """Check only hard deterministic premise violations (survival deprivation, pesticide class, graft)."""
+    q_norm = norm_vi_key(query or "")
+    q_ascii = _fold_ascii_premise(q_norm)
+    vital_deprivation_clauses = (
+        ("không cần nước", "khong can nuoc"),
+        ("không cần đất", "khong can dat"),
+        ("không cần ánh sáng", "khong can anh sang"),
+        ("không cần dinh dưỡng", "khong can dinh duong"),
+        ("không cần giá thể", "khong can gia the"),
+    )
+    deprivation_hits = sum(
+        1
+        for acc, ascii_form in vital_deprivation_clauses
+        if re.search(rf"(?<!\w){re.escape(acc)}(?!\w)", q_norm)
+        or re.search(rf"(?<!\w){re.escape(ascii_form)}(?!\w)", q_ascii)
+    )
+    if deprivation_hits >= 2:
+        return True, "Tiền đề sinh tồn không phù hợp: cây trồng không thể sống khi thiếu đồng thời các điều kiện cơ bản như nước, đất hoặc ánh sáng."
+
+    from wikicrop_kg.verify.pesticide_safety_gate import check_query_pesticide_class_compatibility
+
+    has_pest_mat, pest_mat_compat = check_query_pesticide_class_compatibility(query)
+    if has_pest_mat and not pest_mat_compat:
+        return True, "Tiền đề nhóm thuốc bảo vệ thực vật không tương thích với đối tượng dịch hại được hỏi."
+
+    graft = any(term in q_norm for term in ("gh\u00e9p", "g\u1ed1c gh\u00e9p", "m\u1eaft gh\u00e9p"))
+    if graft:
+        prof_norm = norm_vi_key(plant_profile or "")
+        families = re.findall(r";\s*h\u1ecd:\s*([^;\n]+)", unicodedata.normalize("NFC", plant_profile or "").lower())
+        family_set = {norm_vi_key(family) for family in families if norm_vi_key(family)}
+        crop_families = _families_in_crop_text(query)
+        graft_incompatible = (
+            _INCOMPATIBLE_GRAFT_CROP_RE.search(q_norm) is not None
+            or _INCOMPATIBLE_GRAFT_CROP_RE.search(prof_norm) is not None
+            or (_INCOMPATIBLE_GRAFT_CROP_RE.search(q_norm) is not None and _GRAFTABLE_CROP_RE.search(q_norm) is not None)
+            or len(family_set) > 1
+            or len(crop_families) > 1
+        )
+        if graft_incompatible:
+            return True, "Tiền đề kỹ thuật ghép cây không tương thích giữa các loài khác họ thực vật hoặc cây không phù hợp để ghép."
+
+    return False, ""
 
 
 class LocalPremiseVerifier:
@@ -556,11 +624,19 @@ class LocalPremiseVerifier:
         q = (query or "").strip()
         if not q:
             return PremiseCheckResult(False, "SKIPPED", fallback_reason="empty_query")
+        prof = (plant_profile or "không xác định").strip() or "không xác định"
+        hard_violated, hard_reason = _check_hard_deterministic_premise_violation(q, prof)
+        if hard_violated:
+            return PremiseCheckResult(
+                is_false_premise=True,
+                verdict="FALSE_PREMISE",
+                reason=hard_reason,
+                used_slm=False,
+                fallback_reason="deterministic_hard_incompatibility",
+            )
         available = self.is_available()
         if not available:
             return PremiseCheckResult(False, "SKIPPED", fallback_reason="backend_unavailable")
-
-        prof = (plant_profile or "không xác định").strip() or "không xác định"
         cache_key = (norm_vi_key(q), norm_vi_key(prof))
         if use_cache and self._cache_size > 0:
             with self._lock:
@@ -641,6 +717,10 @@ class LocalPremiseVerifier:
             )
 
         context_is_valid = verdict == "FALSE_PREMISE" and _valid_context_query(q, prof)
+        if verdict == "VALID" and _has_biological_incompatibility(q, prof):
+            verdict = "FALSE_PREMISE"
+            reason = reason or "Tiền đề sinh học hoặc điều kiện sinh tồn không phù hợp với cây trồng được hỏi."
+            context_is_valid = False
         res = PremiseCheckResult(
             is_false_premise=(verdict == "FALSE_PREMISE" and not context_is_valid),
             verdict=("VALID" if context_is_valid else verdict),

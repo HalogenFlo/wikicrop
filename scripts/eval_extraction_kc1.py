@@ -13,7 +13,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from scripts.eval_thesis_benchmark import _extract_item_signatures, evaluate_extraction_prf1
+from scripts.archive.eval_thesis_benchmark import _extract_item_signatures, evaluate_extraction_prf1
 
 from wikicrop_kg.core.json_utils import norm_vi_key
 

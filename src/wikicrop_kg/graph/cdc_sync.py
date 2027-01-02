@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -30,13 +32,13 @@ def _save_state_atomic(path: Path, state: dict[str, Any]) -> None:
     os.replace(tmp_path, path)
 
 
-def apply_cdc_sync_v60(
+def plan_cdc_sync_v60(
     pages: list[dict[str, Any]],
     state_path: Path | str,
-) -> dict[str, Any]:
-    """Incrementally sync pages by content_hash, superseding old facts on modified pages."""
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Compute incremental CDC diff & next state in memory without persisting to disk."""
     path = Path(state_path)
-    state = _load_state(path)
+    state = copy.deepcopy(_load_state(path))
     state_pages: dict[str, dict[str, Any]] = state["pages"]
 
     skipped_pages: list[Any] = []
@@ -76,11 +78,32 @@ def apply_cdc_sync_v60(
     for entry in state_pages.values():
         active_fact_ids.extend(str(fid) for fid in (entry.get("fact_ids") or []))
 
-    _save_state_atomic(path, state)
-    return {
+    summary = {
         "skipped_pages": skipped_pages,
         "updated_pages": updated_pages,
         "inserted_pages": inserted_pages,
         "superseded_fact_ids": superseded_fact_ids,
         "active_fact_ids": active_fact_ids,
     }
+    return summary, state
+
+
+def commit_cdc_state_v60(state_path: Path | str, state: dict[str, Any]) -> None:
+    """Persist computed CDC state atomically after DB mutations commit."""
+    _save_state_atomic(Path(state_path), state)
+
+
+def apply_cdc_sync_v60(
+    pages: list[dict[str, Any]],
+    state_path: Path | str,
+    *,
+    commit_fn: Callable[[dict[str, Any]], Any] | None = None,
+    persist: bool = True,
+) -> dict[str, Any]:
+    """Incrementally sync pages by content_hash, persisting state ONLY after commit_fn succeeds."""
+    summary, next_state = plan_cdc_sync_v60(pages, state_path)
+    if commit_fn is not None:
+        commit_fn(summary)
+    if persist:
+        commit_cdc_state_v60(state_path, next_state)
+    return summary

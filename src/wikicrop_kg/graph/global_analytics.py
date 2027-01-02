@@ -12,6 +12,16 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from wikicrop_kg.core.json_utils import norm_vi_key
+from wikicrop_kg.graph.safety_filters import (
+    doc_safe_cypher,
+    fact_safe_cypher,
+    is_safe_entity,
+    is_safe_fact,
+    is_safe_rel,
+    is_safe_text_unit,
+    rel_safe_cypher,
+    unit_safe_cypher,
+)
 from wikicrop_kg.graph.semantic_router import (
     _score_groups,
     classify_query_intents_semantic,
@@ -34,52 +44,10 @@ GlobalIntentKind = Literal[
 ]
 PestSubFilter = Literal["disease_only", "pest_only", "all"]
 
-_EXCLUDED_DOC_PAGE_TYPES = frozenset({"main_page", "list", "variety_list"})
-_DOC_SAFE_FILTER = (
-    "coalesce(doc.source_quarantined, false) = false "
-    "AND NOT coalesce(doc.page_type, '') IN ['main_page', 'list', 'variety_list'] "
-    "AND coalesce(doc.exclude_from_retrieval, false) = false"
-)
-
-
-def _unit_safe_filter(alias: str = "u") -> str:
-    """Return Cypher safety predicate for a DoanVanBan node alias."""
-    return (
-        f"coalesce({alias}.source_quarantined, false) = false "
-        f"AND coalesce({alias}.is_reference_section, false) = false "
-        f"AND coalesce({alias}.exclude_from_retrieval, false) = false "
-        f"AND coalesce({alias}.chunk_kind, '') <> 'reference_section' "
-        f"AND NOT toLower(coalesce({alias}.heading_path, {alias}.section_path, '')) CONTAINS 'tham khảo' "
-        f"AND NOT coalesce({alias}.clean_text, '') CONTAINS 'Truy cập ngày'"
-    )
-
-
-def _rel_safe_filter(alias: str = "r") -> str:
-    """Return Cypher safety predicate for a relationship alias."""
-    return (
-        f"coalesce({alias}.source_quarantined, false) = false "
-        f"AND coalesce({alias}.inferred_page_context, false) = false"
-    )
-
-
-def _is_safe_local_text_unit(unit: dict[str, Any]) -> bool:
-    """Return True if a local text_unit passes all v7 safety and retrieval exclusion checks."""
-    if not isinstance(unit, dict):
-        return False
-    if unit.get("source_quarantined") or unit.get("is_reference_section") or unit.get("exclude_from_retrieval"):
-        return False
-    if unit.get("doc_quarantined") or unit.get("doc_exclude_from_retrieval"):
-        return False
-    if str(unit.get("chunk_kind") or "").strip().lower() == "reference_section":
-        return False
-    if str(unit.get("page_type") or "").strip().lower() in _EXCLUDED_DOC_PAGE_TYPES:
-        return False
-    if norm_vi_key(str(unit.get("page_title") or "")) in {"main page", "trang chinh"}:
-        return False
-    heading = str(unit.get("heading_path") or unit.get("section_path") or "").lower()
-    if "tham khảo" in heading:
-        return False
-    return "Truy cập ngày" not in str(unit.get("clean_text") or "")
+_DOC_SAFE_FILTER = doc_safe_cypher("doc")
+_unit_safe_filter = unit_safe_cypher
+_rel_safe_filter = rel_safe_cypher
+_is_safe_local_text_unit = is_safe_text_unit
 
 
 def _normalize_extrema_metric_value(
@@ -1350,7 +1318,7 @@ def _collect_local_severity_pool(index: Any) -> list[dict[str, str]]:
         return cached
     pool: list[dict[str, str]] = []
     for u in getattr(index, "text_units", []) or []:
-        if not _is_safe_local_text_unit(u):
+        if not is_safe_text_unit(u):
             continue
         txt = str(u.get("clean_text") or "")
         if not txt or not _SEVERITY_KW_RE.search(txt):
@@ -1379,9 +1347,18 @@ def execute_global_analytics_local(
     if intent.kind == "thematic_community":
         return None
 
-    entities = getattr(index, "entities", []) or []
-    rels = getattr(index, "relationships", []) or []
-    facts = [f for f in (getattr(index, "facts", []) or []) if not f.get("source_quarantined")]
+    entities = [
+        e for e in (getattr(index, "entities", []) or [])
+        if isinstance(e, dict) and is_safe_entity(e)
+    ]
+    rels = [
+        r for r in (getattr(index, "relationships", []) or [])
+        if isinstance(r, dict) and is_safe_rel(r)
+    ]
+    facts = [
+        f for f in (getattr(index, "facts", []) or [])
+        if isinstance(f, dict) and is_safe_fact(f)
+    ]
     ent_by_key = {str(e.get("entity_key") or ""): e for e in entities if e.get("entity_key")}
 
     # Bản đồ giống -> cây cha (BAO_GOM)
@@ -1545,7 +1522,7 @@ def execute_global_analytics_local(
         page_ids_local = {
             str(u.get("page_id"))
             for u in (getattr(index, "text_units", []) or [])
-            if not u.get("source_quarantined") and u.get("page_id") is not None
+            if is_safe_text_unit(u) and u.get("page_id") is not None
         }
         meta_pages = getattr(index, "page_count", None)
         dyn_page_count = int(meta_pages) if isinstance(meta_pages, int) and meta_pages > 0 else (len(page_ids_local) or None)
@@ -1869,7 +1846,7 @@ def execute_global_analytics_local(
         rel_type = "DUOC_CHON_TAO_BOI" if is_author else "THICH_NGHI_TAI"
         safe_unit_by_id: dict[str, dict[str, Any]] = {}
         for u in getattr(index, "text_units", []) or []:
-            if not _is_safe_local_text_unit(u):
+            if not is_safe_text_unit(u):
                 continue
             u_id = str(u.get("unit_id") or "").strip()
             if u_id:
@@ -2106,7 +2083,12 @@ def execute_global_analytics_local(
         )
         cands_q: list[tuple[float, dict[str, Any]]] = []
         for f in facts:
-            if f.get("fact_type") != "QuanSatTinhTrang" or f.get("ocr_temp_suspect"):
+            if (
+                f.get("fact_type") != "QuanSatTinhTrang"
+                or not is_safe_fact(f)
+                or f.get("ocr_temp_suspect")
+                or f.get("unit_anomaly")
+            ):
                 continue
             if _is_relative_delta_obs(f):
                 continue
@@ -2128,7 +2110,12 @@ def execute_global_analytics_local(
                 continue
             if num <= 0:
                 continue
-            norm_num, norm_unit = _normalize_extrema_metric_value(num, unit_str, metric)
+            norm_num, norm_unit = _normalize_extrema_metric_value(
+                num,
+                unit_str,
+                metric,
+                unit_conversion_status=str(f.get("unit_conversion_status") or ""),
+            )
             if norm_num is None:
                 continue
             cands_q.append((norm_num, {**f, "_norm_unit": norm_unit}))
@@ -2194,28 +2181,30 @@ def execute_global_analytics_neo4j(
             if intent.kind == "pest_disease_ranking":
                 if intent.target_crop_key:
                     rows = sess.run(
-                        """
+                        f"""
                         MATCH (mc:CayTrong)
                         WHERE coalesce(mc.crop_key, mc.key) = $crop_key
+                          AND coalesce(mc.source_quarantined, false) = false
                         OPTIONAL MATCH (mc)-[:BAO_GOM*1..3]->(mv:GiongCay)
+                        WHERE coalesce(mv.source_quarantined, false) = false
                         WITH collect(DISTINCT mc) + collect(DISTINCT mv) AS host_pool
                         UNWIND host_pool AS h
                         WITH DISTINCT h, host_pool
                         WHERE h IS NOT NULL AND coalesce(h.source_quarantined, false) = false
                         MATCH (h)-[r:BI_HAI_BOI]->(sb:SauBenh)
-                        WHERE coalesce(r.source_quarantined, false) = false
-                          AND coalesce(r.inferred_page_context, false) = false
+                        WHERE {rel_safe_cypher("r")}
+                          AND coalesce(sb.source_quarantined, false) = false
                         OPTIONAL MATCH (p:CayTrong)-[:BAO_GOM]->(h)
-                        WHERE h:GiongCay
+                        WHERE h:GiongCay AND coalesce(p.source_quarantined, false) = false
                         WITH sb, host_pool,
                              collect(DISTINCT CASE WHEN h:CayTrong THEN h.crop_key WHEN p IS NOT NULL THEN p.crop_key ELSE null END) AS crops,
                              collect(DISTINCT CASE WHEN h:GiongCay THEN h.variety_key ELSE null END) AS vars,
                              collect(DISTINCT CASE WHEN h:CayTrong THEN h.ten WHEN p IS NOT NULL THEN p.ten ELSE null END)[..8] AS host_names,
-                             collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(h.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..6] AS evs,
-                             collect(DISTINCT {src_key: coalesce(h.crop_key, h.variety_key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}) AS srels
+                             collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {{unit_id: r.unit_id, page_title: coalesce(h.ten, ''), quote: coalesce(r.quote, '')}} ELSE null END)[..6] AS evs,
+                             collect(DISTINCT {{src_key: coalesce(h.crop_key, h.variety_key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}}) AS srels
                         OPTIONAL MATCH (h2)-[:CO_HUONG_DAN_DAC_TRI]->(gd:HuongDanDacTri)-[:DAC_TRI_CHO]->(sb)
                         WHERE h2 IN host_pool
-                          AND coalesce(gd.source_quarantined, false) = false
+                          AND {fact_safe_cypher("gd")}
                           AND coalesce(gd.generic_untargeted, false) = false
                         WITH sb, crops, vars, host_names, evs, srels, count(DISTINCT gd) AS guidance_cnt
                         RETURN sb.concept_key AS entity_key,
@@ -2233,32 +2222,35 @@ def execute_global_analytics_neo4j(
                     ).data()
                 elif intent.crop_group_hint:
                     rows = sess.run(
-                        """
-                        MATCH (g:NhomCay {key: $group_key})-[:BAO_GOM*1..3]->(mc:CayTrong)
+                        f"""
+                        MATCH (g:NhomCay {{key: $group_key}})-[:BAO_GOM*1..3]->(mc:CayTrong)
+                        WHERE coalesce(g.source_quarantined, false) = false
+                          AND coalesce(mc.source_quarantined, false) = false
                         OPTIONAL MATCH (mc)-[:BAO_GOM*1..3]->(mv:GiongCay)
-                        WHERE NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(mv) WHERE oc <> mc }
+                        WHERE coalesce(mv.source_quarantined, false) = false
+                          AND NOT EXISTS {{ MATCH (oc:CayTrong)-[:BAO_GOM]->(mv) WHERE oc <> mc }}
                         WITH collect(DISTINCT mc) + collect(DISTINCT mv) AS host_pool
                         UNWIND host_pool AS h
                         WITH DISTINCT h, host_pool
                         WHERE h IS NOT NULL AND coalesce(h.source_quarantined, false) = false
                         MATCH (h)-[r:BI_HAI_BOI]->(sb:SauBenh)
-                        WHERE coalesce(r.source_quarantined, false) = false
-                          AND coalesce(r.inferred_page_context, false) = false
+                        WHERE {rel_safe_cypher("r")}
+                          AND coalesce(sb.source_quarantined, false) = false
                         OPTIONAL MATCH (p:CayTrong)-[:BAO_GOM]->(h)
-                        WHERE h:GiongCay
+                        WHERE h:GiongCay AND coalesce(p.source_quarantined, false) = false
                         WITH sb, host_pool,
                              collect(DISTINCT CASE WHEN h:CayTrong THEN h.crop_key WHEN p IS NOT NULL THEN p.crop_key ELSE null END) AS crops,
                              collect(DISTINCT CASE WHEN h:GiongCay THEN h.variety_key ELSE null END) AS vars,
                              collect(DISTINCT CASE WHEN h:CayTrong THEN h.ten WHEN p IS NOT NULL THEN p.ten ELSE null END)[..8] AS host_names,
-                             collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(h.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..6] AS evs,
+                             collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {{unit_id: r.unit_id, page_title: coalesce(h.ten, ''), quote: coalesce(r.quote, '')}} ELSE null END)[..6] AS evs,
                              collect(DISTINCT CASE
-                                 WHEN h:CayTrong THEN {src_key: coalesce(h.crop_key, h.key, ''), src_name: coalesce(h.ten, ''), src_labels: ['CayTrong'], rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}
-                                 WHEN p IS NOT NULL THEN {src_key: coalesce(p.crop_key, p.key, ''), src_name: coalesce(p.ten, ''), src_labels: ['CayTrong'], rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}
-                                 ELSE {src_key: coalesce(h.variety_key, h.key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}
+                                 WHEN h:CayTrong THEN {{src_key: coalesce(h.crop_key, h.key, ''), src_name: coalesce(h.ten, ''), src_labels: ['CayTrong'], rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}}
+                                 WHEN p IS NOT NULL THEN {{src_key: coalesce(p.crop_key, p.key, ''), src_name: coalesce(p.ten, ''), src_labels: ['CayTrong'], rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}}
+                                 ELSE {{src_key: coalesce(h.variety_key, h.key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}}
                              END) AS srels
                         OPTIONAL MATCH (h2)-[:CO_HUONG_DAN_DAC_TRI]->(gd:HuongDanDacTri)-[:DAC_TRI_CHO]->(sb)
                         WHERE h2 IN host_pool
-                          AND coalesce(gd.source_quarantined, false) = false
+                          AND {fact_safe_cypher("gd")}
                           AND coalesce(gd.generic_untargeted, false) = false
                         WITH sb, crops, vars, host_names, evs, srels, count(DISTINCT gd) AS guidance_cnt
                         RETURN sb.concept_key AS entity_key,
@@ -2276,23 +2268,25 @@ def execute_global_analytics_neo4j(
                     ).data()
                 else:
                     rows = sess.run(
-                        """
+                        f"""
                         MATCH (h:ThucTheCayTrong)-[r:BI_HAI_BOI]->(sb:SauBenh)
-                        WHERE coalesce(r.source_quarantined, false) = false
+                        WHERE coalesce(h.source_quarantined, false) = false
+                          AND coalesce(sb.source_quarantined, false) = false
+                          AND {rel_safe_cypher("r")}
                         OPTIONAL MATCH (p:CayTrong)-[:BAO_GOM]->(h)
-                        WHERE h:GiongCay
+                        WHERE h:GiongCay AND coalesce(p.source_quarantined, false) = false
                         WITH sb,
                              collect(DISTINCT CASE WHEN h:CayTrong THEN h.crop_key WHEN p IS NOT NULL THEN p.crop_key ELSE null END) AS crops,
                              collect(DISTINCT CASE WHEN h:GiongCay THEN h.variety_key ELSE null END) AS vars,
                              collect(DISTINCT CASE WHEN h:CayTrong THEN h.ten WHEN p IS NOT NULL THEN p.ten ELSE null END)[..6] AS host_names,
-                             collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(h.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..6] AS evs,
+                             collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {{unit_id: r.unit_id, page_title: coalesce(h.ten, ''), quote: coalesce(r.quote, '')}} ELSE null END)[..6] AS evs,
                              collect(DISTINCT CASE
-                                 WHEN h:CayTrong THEN {src_key: coalesce(h.crop_key, h.key, ''), src_name: coalesce(h.ten, ''), src_labels: ['CayTrong'], rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}
-                                 WHEN p IS NOT NULL THEN {src_key: coalesce(p.crop_key, p.key, ''), src_name: coalesce(p.ten, ''), src_labels: ['CayTrong'], rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}
-                                 ELSE {src_key: coalesce(h.variety_key, h.key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}
+                                 WHEN h:CayTrong THEN {{src_key: coalesce(h.crop_key, h.key, ''), src_name: coalesce(h.ten, ''), src_labels: ['CayTrong'], rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}}
+                                 WHEN p IS NOT NULL THEN {{src_key: coalesce(p.crop_key, p.key, ''), src_name: coalesce(p.ten, ''), src_labels: ['CayTrong'], rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}}
+                                 ELSE {{src_key: coalesce(h.variety_key, h.key, ''), src_name: coalesce(h.ten, ''), src_labels: labels(h), rel_type: 'BI_HAI_BOI', dst_key: sb.concept_key, dst_name: sb.ten, dst_labels: ['SauBenh']}}
                              END) AS srels
                         OPTIONAL MATCH (gd:HuongDanDacTri)-[:DAC_TRI_CHO]->(sb)
-                        WHERE coalesce(gd.source_quarantined, false) = false
+                        WHERE {fact_safe_cypher("gd")}
                           AND coalesce(gd.generic_untargeted, false) = false
                         WITH sb, crops, vars, host_names, evs, srels, count(DISTINCT gd) AS guidance_cnt
                         RETURN sb.concept_key AS entity_key,
@@ -2310,8 +2304,8 @@ def execute_global_analytics_neo4j(
                 sev_rows = sess.run(
                     f"""
                     MATCH (doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
-                    WHERE {_DOC_SAFE_FILTER}
-                      AND {_unit_safe_filter("u")}
+                    WHERE {doc_safe_cypher("doc")}
+                      AND {unit_safe_cypher("u")}
                       AND (u.clean_text CONTAINS 'nguy hiểm' OR u.clean_text CONTAINS 'nghiêm trọng'
                            OR u.clean_text CONTAINS 'thiệt hại nặng' OR u.clean_text CONTAINS 'mất trắng'
                            OR u.clean_text CONTAINS 'chết rũ' OR u.clean_text CONTAINS 'giảm năng suất'
@@ -2362,7 +2356,7 @@ def execute_global_analytics_neo4j(
                 dyn_page_count_neo: int | None = None
                 try:
                     pc_rec = sess.run(
-                        "MATCH (doc:TaiLieuNguon) WHERE coalesce(doc.source_quarantined, false) = false RETURN count(doc) AS cnt"
+                        f"MATCH (doc:TaiLieuNguon) WHERE {doc_safe_cypher('doc')} RETURN count(doc) AS cnt"
                     ).single()
                     if pc_rec and pc_rec.get("cnt") is not None and int(pc_rec["cnt"]) > 0:
                         dyn_page_count_neo = int(pc_rec["cnt"])
@@ -2372,22 +2366,24 @@ def execute_global_analytics_neo4j(
 
             if intent.kind == "material_ranking":
                 group_match_m = (
-                    "MATCH (:NhomCay {key: $group_key})-[:BAO_GOM*1..3]->(subj:ThucTheCayTrong)"
+                    "MATCH (g_m:NhomCay {key: $group_key})-[:BAO_GOM*1..3]->(subj:ThucTheCayTrong)"
                     if intent.crop_group_hint
                     else "MATCH (subj:ThucTheCayTrong)"
                 )
+                group_filter_m = "coalesce(g_m.source_quarantined, false) = false AND " if intent.crop_group_hint else ""
                 rows = sess.run(
                     f"""
                     {group_match_m}-[:CO_HUONG_DAN_DAC_TRI]->(gd:HuongDanDacTri)-[:SU_DUNG_VAT_TU]->(m:HoatChatDuongChat|SanPhamVatTu)
-                    WHERE coalesce(gd.source_quarantined, false) = false
+                    WHERE {group_filter_m}{fact_safe_cypher("gd")}
                       AND coalesce(gd.generic_untargeted, false) = false
                       AND coalesce(subj.source_quarantined, false) = false
+                      AND coalesce(m.source_quarantined, false) = false
                     OPTIONAL MATCH (p_m:CayTrong)-[:BAO_GOM]->(subj)
-                    WHERE subj:GiongCay
+                    WHERE subj:GiongCay AND coalesce(p_m.source_quarantined, false) = false
                     OPTIONAL MATCH (gd)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
-                    WHERE {_DOC_SAFE_FILTER}
-                      AND {_unit_safe_filter("u")}
-                      AND {_rel_safe_filter("ev")}
+                    WHERE {doc_safe_cypher("doc")}
+                      AND {unit_safe_cypher("u")}
+                      AND {rel_safe_cypher("ev")}
                     WITH m,
                          collect(DISTINCT coalesce(subj.crop_key, subj.variety_key, subj.ten)) AS subjs,
                          collect(DISTINCT subj.ten)[..5] AS samples,
@@ -2451,19 +2447,21 @@ def execute_global_analytics_neo4j(
                 target_rank = intent.sub_filter or "ho"
                 prefix = f"taxon:{target_rank}:"
                 rows = sess.run(
-                    """
+                    f"""
                     MATCH (s:CayTrong|GiongCay)-[r:THUOC_PHAN_LOAI]->(:PhanLoaiSinhHoc)<-[:BAO_GOM*0..4]-(t:PhanLoaiSinhHoc)
                     WHERE (coalesce(t.rank, '') = $rank OR coalesce(t.taxon_key, '') STARTS WITH $prefix)
                       AND coalesce(t.is_plant, true) = true
+                      AND coalesce(t.source_quarantined, false) = false
                       AND coalesce(s.source_quarantined, false) = false
+                      AND {rel_safe_cypher("r")}
                     WITH t,
                          [x IN collect(DISTINCT CASE WHEN s:CayTrong THEN coalesce(s.crop_key, s.key, s.ten) ELSE null END) WHERE x IS NOT NULL] AS crops,
                          [x IN collect(DISTINCT CASE WHEN s:GiongCay THEN coalesce(s.variety_key, s.key, s.ten) ELSE null END) WHERE x IS NOT NULL] AS vars,
                          [x IN collect(DISTINCT CASE WHEN s:CayTrong THEN s.ten ELSE null END) WHERE x IS NOT NULL][..5] AS crop_samples,
                          collect(DISTINCT s.ten)[..5] AS any_samples,
-                         collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {unit_id: r.unit_id, page_title: coalesce(s.ten, ''), quote: coalesce(r.quote, '')} ELSE null END)[..2] AS evs,
-                         [x IN collect(DISTINCT CASE WHEN s:CayTrong THEN {src_key: coalesce(s.crop_key, s.key, ''), src_name: coalesce(s.ten, ''), src_labels: ['CayTrong'], rel_type: 'THUOC_PHAN_LOAI', dst_key: t.taxon_key, dst_name: t.ten, dst_labels: ['PhanLoaiSinhHoc']} ELSE null END) WHERE x IS NOT NULL] AS crop_rels,
-                         collect(DISTINCT {src_key: coalesce(s.crop_key, s.variety_key, s.key, ''), src_name: coalesce(s.ten, ''), src_labels: labels(s), rel_type: 'THUOC_PHAN_LOAI', dst_key: t.taxon_key, dst_name: t.ten, dst_labels: ['PhanLoaiSinhHoc']}) AS any_rels
+                         collect(DISTINCT CASE WHEN r.unit_id IS NOT NULL THEN {{unit_id: r.unit_id, page_title: coalesce(s.ten, ''), quote: coalesce(r.quote, '')}} ELSE null END)[..2] AS evs,
+                         [x IN collect(DISTINCT CASE WHEN s:CayTrong THEN {{src_key: coalesce(s.crop_key, s.key, ''), src_name: coalesce(s.ten, ''), src_labels: ['CayTrong'], rel_type: 'THUOC_PHAN_LOAI', dst_key: t.taxon_key, dst_name: t.ten, dst_labels: ['PhanLoaiSinhHoc']}} ELSE null END) WHERE x IS NOT NULL] AS crop_rels,
+                         collect(DISTINCT {{src_key: coalesce(s.crop_key, s.variety_key, s.key, ''), src_name: coalesce(s.ten, ''), src_labels: labels(s), rel_type: 'THUOC_PHAN_LOAI', dst_key: t.taxon_key, dst_name: t.ten, dst_labels: ['PhanLoaiSinhHoc']}}) AS any_rels
                     RETURN t.taxon_key AS entity_key, 'PhanLoaiSinhHoc' AS label, t.ten AS ten,
                            size(crops) AS crop_cnt,
                            size(vars) AS var_cnt,
@@ -2504,14 +2502,15 @@ def execute_global_analytics_neo4j(
 
             if intent.kind == "crop_variety_ranking":
                 group_match_cv = (
-                    "MATCH (:NhomCay {key: $group_key})-[:BAO_GOM*1..3]->(c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)"
+                    "MATCH (g_cv:NhomCay {key: $group_key})-[:BAO_GOM*1..3]->(c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)"
                     if intent.crop_group_hint
                     else "MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay)"
                 )
+                group_filter_cv = "coalesce(g_cv.source_quarantined, false) = false AND " if intent.crop_group_hint else ""
                 rows = sess.run(
                     f"""
                     {group_match_cv}
-                    WHERE coalesce(c.source_quarantined, false) = false
+                    WHERE {group_filter_cv}coalesce(c.source_quarantined, false) = false
                       AND coalesce(v.source_quarantined, false) = false
                       AND NOT EXISTS {{ MATCH (oc:CayTrong)-[:BAO_GOM]->(v) WHERE oc <> c }}
                     WITH c, collect(DISTINCT coalesce(v.variety_key, v.key, v.ten)) AS vars,
@@ -2555,10 +2554,11 @@ def execute_global_analytics_neo4j(
                     f"""
                     MATCH (s:ThucTheCayTrong)-[r:{rel_t}]->(d)
                     WHERE coalesce(s.source_quarantined, false) = false
-                      AND {_rel_safe_filter("r")}
+                      AND coalesce(d.source_quarantined, false) = false
+                      AND {rel_safe_cypher("r")}
                     OPTIONAL MATCH (unit:DoanVanBan {{unit_id: r.unit_id}})<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
-                    WHERE {_DOC_SAFE_FILTER}
-                      AND {_unit_safe_filter("unit")}
+                    WHERE {doc_safe_cypher("doc")}
+                      AND {unit_safe_cypher("unit")}
                     WITH d, collect(DISTINCT coalesce(s.variety_key, s.crop_key, s.ten)) AS items,
                          collect(DISTINCT s.ten)[..15] AS samples,
                          collect(DISTINCT {{src_key: coalesce(s.variety_key, s.crop_key, s.key, ''), src_name: coalesce(s.ten, ''), src_labels: labels(s), rel_type: '{rel_t}', dst_key: coalesce(d.concept_key, d.key, ''), dst_name: coalesce(d.ten, ''), dst_labels: labels(d)}}) AS srels,
@@ -2622,10 +2622,14 @@ def execute_global_analytics_neo4j(
                 g_rows_n = sess.run(
                     """
                     MATCH (g:NhomCay)
+                    WHERE coalesce(g.source_quarantined, false) = false
                     OPTIONAL MATCH (g)-[:BAO_GOM]->(c:CayTrong)
+                    WHERE coalesce(c.source_quarantined, false) = false
                     OPTIONAL MATCH (c)-[:BAO_GOM*1..3]->(v_sub:GiongCay)
-                    WHERE NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v_sub) WHERE oc <> c }
+                    WHERE coalesce(v_sub.source_quarantined, false) = false
+                      AND NOT EXISTS { MATCH (oc:CayTrong)-[:BAO_GOM]->(v_sub) WHERE oc <> c }
                     OPTIONAL MATCH (g)-[:BAO_GOM]->(v_dir:GiongCay)
+                    WHERE coalesce(v_dir.source_quarantined, false) = false
                     WITH g, collect(DISTINCT c) AS crops, collect(DISTINCT v_sub) + collect(DISTINCT v_dir) AS vars_all
                     UNWIND CASE WHEN size(vars_all) = 0 THEN [null] ELSE vars_all END AS v
                     WITH g, crops, collect(DISTINCT v) AS vars_uniq
@@ -2714,6 +2718,8 @@ def execute_global_analytics_neo4j(
                 g_rel_rows_n = sess.run(
                     """
                     MATCH (g:NhomCay)-[:BAO_GOM]->(c:CayTrong)
+                    WHERE coalesce(g.source_quarantined, false) = false
+                      AND coalesce(c.source_quarantined, false) = false
                     RETURN DISTINCT g.key AS src_key, g.ten AS src_name,
                            labels(g) AS src_labels,
                            coalesce(c.crop_key, c.key, '') AS dst_key, c.ten AS dst_name,
@@ -2767,24 +2773,26 @@ def execute_global_analytics_neo4j(
                     "khoi_luong": ["khoi_luong", "kich_thuoc_hinh_thai", "nang_suat"],
                 }
                 fam_list = _fam_map.get(metric, [metric])
-                order_expr = (
-                    "coalesce(q.canonical_value_min, q.gia_tri_min) ASC"
-                    if want_min
-                    else "coalesce(q.canonical_value_max, q.gia_tri_max) DESC"
-                )
                 if intent.target_crop_key:
                     match_clause = """
                         MATCH (root:CayTrong)
                         WHERE coalesce(root.crop_key, root.key) = $scope_key
-                        OPTIONAL MATCH (root)-[:BAO_GOM]->(ch:GiongCay)
+                          AND coalesce(root.source_quarantined, false) = false
+                        OPTIONAL MATCH (root)-[bg:BAO_GOM*1..3]->(ch:GiongCay)
+                        WHERE coalesce(ch.source_quarantined, false) = false
+                          AND ALL(n IN nodes(bg)[1..-1] WHERE NOT n:PhanNhomGiong AND coalesce(n.source_quarantined, false) = false)
                         WITH collect(DISTINCT root) + collect(DISTINCT ch) AS scope_nodes
                         UNWIND scope_nodes AS s
+                        WITH DISTINCT s
+                        WHERE s IS NOT NULL
                         MATCH (s)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
                     """
                     scope_key = intent.target_crop_key
                 elif intent.crop_group_hint:
                     match_clause = """
-                        MATCH (g:NhomCay {key: $scope_key})-[:BAO_GOM*1..3]->(s:ThucTheCayTrong)
+                        MATCH (g:NhomCay {key: $scope_key})-[bg:BAO_GOM*1..3]->(s:ThucTheCayTrong)
+                        WHERE coalesce(g.source_quarantined, false) = false
+                          AND ALL(n IN nodes(bg) WHERE coalesce(n.source_quarantined, false) = false)
                         MATCH (s)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
                     """
                     scope_key = intent.crop_group_hint
@@ -2793,29 +2801,32 @@ def execute_global_analytics_neo4j(
                         MATCH (s:ThucTheCayTrong)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
                     """
                     scope_key = ""
-                rows = sess.run(
-                    f"""
+                quant_cypher = f"""
                     {match_clause}
                     WHERE coalesce(s.source_quarantined, false) = false
-                      AND coalesce(q.source_quarantined, false) = false
+                      AND {fact_safe_cypher("q")}
                       AND coalesce(q.ocr_temp_suspect, false) = false
                       AND coalesce(q.unit_anomaly, false) = false
-                      AND coalesce(q.exclude_from_retrieval, false) = false
                       AND coalesce(q.comparison_type, 'absolute') <> 'relative_delta'
                       AND q.trait_family IN $fam_list
+                      AND (trim(coalesce(q.unit_raw, '')) <> '' OR trim(coalesce(q.canonical_unit, '')) <> '')
                       AND (
                         q.canonical_value_min IS NOT NULL
                         OR q.canonical_value_max IS NOT NULL
                         OR q.gia_tri_min IS NOT NULL
                         OR q.gia_tri_max IS NOT NULL
                       )
+                      AND (
+                        coalesce(q.canonical_value_min, q.gia_tri_min, 0) > 0
+                        OR coalesce(q.canonical_value_max, q.gia_tri_max, 0) > 0
+                      )
                     OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
-                    WHERE {_DOC_SAFE_FILTER}
-                      AND {_unit_safe_filter("u")}
-                      AND {_rel_safe_filter("ev")}
+                    WHERE {doc_safe_cypher("doc")}
+                      AND {unit_safe_cypher("u")}
+                      AND {rel_safe_cypher("ev")}
                     WITH s, q, t,
                          [x IN collect(DISTINCT CASE WHEN u IS NOT NULL AND doc IS NOT NULL AND trim(coalesce(u.unit_id, '')) <> '' THEN {{unit_id: u.unit_id, page_title: coalesce(doc.title, ''), quote: coalesce(ev.quote, '')}} ELSE null END) WHERE x IS NOT NULL][..1] AS evidence
-                    ORDER BY {order_expr}
+                    ORDER BY coalesce(q.fact_id, ''), coalesce(s.variety_key, s.crop_key, s.key, ''), coalesce(t.ten, '')
                     RETURN coalesce(s.variety_key, s.crop_key, '') AS entity_key,
                            coalesce([l IN labels(s) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(s)[0]) AS label,
                            s.ten AS ten,
@@ -2825,16 +2836,34 @@ def execute_global_analytics_neo4j(
                            q.gia_tri_max AS gia_tri_max,
                            q.canonical_value_min AS canonical_value_min,
                            q.canonical_value_max AS canonical_value_max,
-                           coalesce(q.canonical_unit, q.unit_raw, '') AS canonical_unit,
+                           coalesce(q.canonical_unit, '') AS canonical_unit,
                            coalesce(q.raw_value, '') AS raw_value,
                            coalesce(q.unit_raw, '') AS unit_raw,
+                           coalesce(q.unit_conversion_status, '') AS unit_conversion_status,
                            coalesce(q.comparison_type, 'absolute') AS comparison_type,
                            evidence
-                    LIMIT 5000
-                    """,
-                    fam_list=fam_list,
-                    scope_key=scope_key,
-                ).data()
+                    SKIP $skip
+                    LIMIT $batch_size
+                    """
+                rows: list[dict[str, Any]] = []
+                batch_size = 2000
+                skip = 0
+                prev_batch: list[dict[str, Any]] | None = None
+                for _page in range(50):
+                    batch = sess.run(
+                        quant_cypher,
+                        fam_list=fam_list,
+                        scope_key=scope_key,
+                        skip=skip,
+                        batch_size=batch_size,
+                    ).data()
+                    if not batch or batch == prev_batch:
+                        break
+                    rows.extend(batch)
+                    if len(batch) < batch_size:
+                        break
+                    prev_batch = batch
+                    skip += batch_size
                 cands_q: list[tuple[float, dict[str, Any]]] = []
                 for r in rows:
                     if _is_relative_delta_obs(r):
@@ -2852,7 +2881,12 @@ def execute_global_analytics_neo4j(
                         continue
                     if num <= 0:
                         continue
-                    norm_num, norm_unit = _normalize_extrema_metric_value(num, unit_str, metric)
+                    norm_num, norm_unit = _normalize_extrema_metric_value(
+                        num,
+                        unit_str,
+                        metric,
+                        unit_conversion_status=str(r.get("unit_conversion_status") or ""),
+                    )
                     if norm_num is None:
                         continue
                     cands_q.append((norm_num, {**r, "_norm_unit": norm_unit}))

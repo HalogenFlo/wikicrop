@@ -7,30 +7,148 @@ import re
 from pathlib import Path
 from typing import Any
 
-from wikicrop_kg.core.json_utils import content_hash
+from wikicrop_kg.core.json_utils import content_hash, norm_vi_key
 
-# 6 trang sạch có lỗi 1 dòng TenLoai sai trong infobox + trang 351 (Mận Tam Hoa).
-FIXED_INFOBOX_TAXON_BY_PAGE_ID: dict[int, dict[str, str]] = {
-    863: {"TenLoai": "Camelina sativa"},
-    864: {"TenLoai": "Sinapis alba"},
-    323: {"TenLoai": "Mentha × piperita"},
-    324: {"TenLoai": "Mentha spicata"},
-    374: {"TenLoai": "Artocarpus integer"},
-    391: {"TenLoai": "Vigna unguiculata"},
-    351: {
-        "Bo": "Rosales",
-        "Ho": "Rosaceae",
-        "Chi": "Prunus",
-        "TenLoai": "Prunus salicina",
-    },
+_INFOBOX_TAXON_KEY_MAP: dict[str, str] = {
+    "bo": "Bo",
+    "ho": "Ho",
+    "chi": "Chi",
+    "tenloai": "TenLoai",
+    "ten_loai": "TenLoai",
+    "loai": "TenLoai",
 }
+_VIGNA_MUNGO_DAU_DUA_RE = re.compile(r"(\bđậu\s+đũa\b[^.\n]{0,80}?)\bVigna\s+mungo\b", re.IGNORECASE)
+_EXCLUDED_PAGE_TYPES = frozenset({"main_page", "redirect", "junk"})
 
-# 3 trang bị copy-paste trùng bài gốc -> neo về trang chuẩn thay vì làm bẩn chủ thể sai.
-COPY_PASTE_PAGE_REANCHOR: dict[int, dict[str, Any]] = {
-    245: {"canonical_page_id": 244, "canonical_title": "Mía ROC27"},
-    331: {"canonical_page_id": 330, "canonical_title": "Chuối Cau"},
-    382: {"canonical_page_id": 380, "canonical_title": "Ổi Đài Loan"},
-}
+
+def _normalize_infobox_override_spec(raw_spec: Any) -> dict[str, str]:
+    if not isinstance(raw_spec, dict):
+        return {}
+    nested = raw_spec.get("overrides") or raw_spec.get("infobox") or raw_spec
+    if not isinstance(nested, dict):
+        return {}
+    out: dict[str, str] = {}
+    for k, v in nested.items():
+        canon_k = _INFOBOX_TAXON_KEY_MAP.get(str(k or "").strip().lower(), str(k or "").strip())
+        val = str(v or "").strip()
+        if canon_k in {"Bo", "Ho", "Chi", "TenLoai"} and val:
+            out[canon_k] = val
+    return out
+
+
+def _ingest_stage1_rule_payload(
+    payload: Any,
+    fixed_by_pid: dict[int, dict[str, str]],
+    fixed_by_title: dict[str, dict[str, str]],
+    reanchor_by_pid: dict[int, dict[str, Any]],
+    quarantined_pids: set[int],
+    unit_repl_by_uid: dict[str, dict[str, Any]] | None = None,
+) -> None:
+    if unit_repl_by_uid is None:
+        unit_repl_by_uid = {}
+    if not isinstance(payload, dict):
+        return
+    for raw_map_key in ("fixed_infobox_taxon_by_page_id", "infobox_taxon_sanitization"):
+        raw_map = payload.get(raw_map_key)
+        if isinstance(raw_map, dict):
+            for pid_k, spec in raw_map.items():
+                if str(pid_k).isdigit():
+                    norm_spec = _normalize_infobox_override_spec(spec)
+                    if norm_spec:
+                        fixed_by_pid.setdefault(int(pid_k), {}).update(norm_spec)
+    for raw_title_key in ("fixed_infobox_taxon_by_title", "crop_taxon_overrides"):
+        raw_tmap = payload.get(raw_title_key)
+        if isinstance(raw_tmap, dict):
+            for title_k, spec in raw_tmap.items():
+                norm_title = norm_vi_key(str(title_k or ""))
+                norm_spec = _normalize_infobox_override_spec(spec)
+                if norm_title and norm_spec:
+                    fixed_by_title.setdefault(norm_title, {}).update(norm_spec)
+    raw_reanchor = payload.get("copy_paste_page_reanchor") or payload.get("reanchor_pages")
+    if isinstance(raw_reanchor, dict):
+        for pid_k, spec in raw_reanchor.items():
+            if str(pid_k).isdigit() and isinstance(spec, dict) and spec.get("canonical_page_id") is not None:
+                reanchor_by_pid[int(pid_k)] = {
+                    "canonical_page_id": int(spec["canonical_page_id"]),
+                    "canonical_title": str(spec.get("canonical_title") or ""),
+                }
+    raw_unit_repl = payload.get("unit_text_replacements")
+    if isinstance(raw_unit_repl, dict):
+        for uid_k, spec in raw_unit_repl.items():
+            if isinstance(spec, dict) and spec.get("old") is not None and spec.get("new") is not None:
+                unit_repl_by_uid[str(uid_k)] = dict(spec)
+    for q_key in ("quarantined_page_ids", "quarantined_pages", "quarantined_infobox_pages"):
+        q_vals = payload.get(q_key)
+        if isinstance(q_vals, (list, set, tuple)):
+            for pid_v in q_vals:
+                if str(pid_v).isdigit():
+                    quarantined_pids.add(int(pid_v))
+
+
+def _load_stage1_curation_rules(manifest_dir: Path | None = None) -> dict[str, Any]:
+    """Nạp quy tắc làm sạch/cách ly dữ liệu từ ontology, curation JSON và manifest (không hardcode page_id)."""
+    fixed_by_pid: dict[int, dict[str, str]] = {}
+    fixed_by_title: dict[str, dict[str, str]] = {}
+    reanchor_by_pid: dict[int, dict[str, Any]] = {}
+    quarantined_pids: set[int] = set()
+    unit_repl_by_uid: dict[str, dict[str, Any]] = {}
+
+    try:
+        from wikicrop_kg.canonicalize.curation_ontology import get_curation_section
+
+        _ingest_stage1_rule_payload(
+            get_curation_section("stage1_v60"),
+            fixed_by_pid,
+            fixed_by_title,
+            reanchor_by_pid,
+            quarantined_pids,
+            unit_repl_by_uid,
+        )
+    except (ImportError, OSError, ValueError):
+        pass
+
+    try:
+        from wikicrop_kg.canonicalize.curation_rules import load_curation_v57
+
+        _ingest_stage1_rule_payload(
+            load_curation_v57(),
+            fixed_by_pid,
+            fixed_by_title,
+            reanchor_by_pid,
+            quarantined_pids,
+            unit_repl_by_uid,
+        )
+    except (ImportError, OSError, ValueError):
+        pass
+
+    if manifest_dir is not None:
+        for fname in ("stage1_manifest.json", "curation_manifest.json", "manifest.json"):
+            mpath = Path(manifest_dir) / fname
+            if mpath.is_file():
+                try:
+                    _ingest_stage1_rule_payload(
+                        json.loads(mpath.read_text(encoding="utf-8")),
+                        fixed_by_pid,
+                        fixed_by_title,
+                        reanchor_by_pid,
+                        quarantined_pids,
+                        unit_repl_by_uid,
+                    )
+                except (OSError, ValueError, TypeError):
+                    pass
+
+    return {
+        "fixed_infobox_taxon_by_page_id": fixed_by_pid,
+        "fixed_infobox_taxon_by_title": fixed_by_title,
+        "copy_paste_page_reanchor": reanchor_by_pid,
+        "quarantined_page_ids": quarantined_pids,
+        "unit_text_replacements": unit_repl_by_uid,
+    }
+
+
+_DEFAULT_STAGE1_RULES = _load_stage1_curation_rules()
+FIXED_INFOBOX_TAXON_BY_PAGE_ID: dict[int, dict[str, str]] = _DEFAULT_STAGE1_RULES["fixed_infobox_taxon_by_page_id"]
+COPY_PASTE_PAGE_REANCHOR: dict[int, dict[str, Any]] = _DEFAULT_STAGE1_RULES["copy_paste_page_reanchor"]
 
 _DROPPED_INFOBOX_KEYS = frozenset({
     "hinh",
@@ -204,16 +322,32 @@ def detect_extended_ocr_temp(text: str) -> bool:
 def fix_known_source_anomalies_v60(
     unit: dict[str, Any],
     infobox: dict[str, Any] | None = None,
+    page_meta: dict[str, Any] | None = None,
+    rules: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Sửa lỗi nguồn đã biết ngay tại Stage 1 (6+1 infobox sai loài, 3 trang copy-paste, u:1:0004)."""
+    """Sửa lỗi nguồn theo quy tắc từ ontology/curation/manifest và giữ nguyên ngữ nghĩa cách ly (quarantine)."""
     out = dict(unit)
+    p_meta = page_meta or {}
+    eff_rules = rules or _DEFAULT_STAGE1_RULES
+    fixed_by_pid = eff_rules.get("fixed_infobox_taxon_by_page_id", FIXED_INFOBOX_TAXON_BY_PAGE_ID)
+    fixed_by_title = eff_rules.get("fixed_infobox_taxon_by_title", {})
+    reanchor_by_pid = eff_rules.get("copy_paste_page_reanchor", COPY_PASTE_PAGE_REANCHOR)
+    quarantined_pids = eff_rules.get("quarantined_page_ids", set())
+
     page_id = int(out.get("page_id", -1))
-    unit_id = str(out.get("unit_id", ""))
     chunk_kind = str(out.get("chunk_kind", ""))
     text = str(out.get("clean_text", ""))
+    page_type = str(out.get("page_type") or p_meta.get("page_type") or "")
+    title_norm = norm_vi_key(str(out.get("title") or p_meta.get("title") or ""))
 
-    if page_id in FIXED_INFOBOX_TAXON_BY_PAGE_ID and chunk_kind == "infobox_summary":
-        overrides = dict(FIXED_INFOBOX_TAXON_BY_PAGE_ID[page_id])
+    overrides = dict(fixed_by_pid.get(page_id) or {})
+    if not overrides and title_norm and title_norm in fixed_by_title:
+        overrides = dict(fixed_by_title[title_norm])
+    meta_override = _normalize_infobox_override_spec(out.get("infobox_override") or p_meta.get("infobox_override"))
+    if meta_override:
+        overrides.update(meta_override)
+
+    if overrides and chunk_kind == "infobox_summary":
         lines = text.splitlines()
         replaced_keys: set[str] = set()
         new_lines: list[str] = []
@@ -235,16 +369,47 @@ def fix_known_source_anomalies_v60(
         merged_override.update(overrides)
         out["infobox_override"] = merged_override
 
-    if page_id in COPY_PASTE_PAGE_REANCHOR:
-        reanchor = COPY_PASTE_PAGE_REANCHOR[page_id]
+    reanchor = reanchor_by_pid.get(page_id)
+    if reanchor is None and p_meta.get("reanchor_to_page_id") is not None:
+        reanchor = {
+            "canonical_page_id": int(p_meta["reanchor_to_page_id"]),
+            "canonical_title": str(p_meta.get("reanchor_to_title") or ""),
+        }
+    if reanchor is not None:
         out["reanchor_to_page_id"] = reanchor["canonical_page_id"]
         out["reanchor_to_title"] = reanchor["canonical_title"]
 
-    if unit_id == "u:1:0004" and "Vigna mungo" in text:
-        out["clean_text"] = text.replace("Vigna mungo", "Vigna unguiculata")
+    if _VIGNA_MUNGO_DAU_DUA_RE.search(text):
+        out["clean_text"] = _VIGNA_MUNGO_DAU_DUA_RE.sub(r"\1Vigna unguiculata", text)
         out["source_fixed_flag"] = True
         out["source_quarantined"] = False
-    if unit_id == "u:1:0004":
+
+    unit_repl_by_uid = eff_rules.get("unit_text_replacements") or {}
+    unit_id_s = str(out.get("unit_id") or "")
+    u_rule = unit_repl_by_uid.get(unit_id_s)
+    if isinstance(u_rule, dict):
+        old_s = str(u_rule.get("old") or "")
+        new_s = str(u_rule.get("new") or "")
+        cur_txt = str(out.get("clean_text") or "")
+        if old_s and old_s in cur_txt:
+            out["clean_text"] = cur_txt.replace(old_s, new_s)
+            out["source_fixed_flag"] = True
+            out["source_quarantined"] = False
+        if u_rule.get("exclude_from_retrieval"):
+            out["exclude_from_retrieval"] = True
+
+    is_quarantined = bool(
+        out.get("source_quarantined")
+        or p_meta.get("source_quarantined")
+        or (page_id in quarantined_pids)
+    )
+    if is_quarantined and not bool(out.get("source_fixed_flag")):
+        out["source_quarantined"] = True
+        out["exclude_from_retrieval"] = True
+    elif bool(out.get("source_fixed_flag")):
+        out["source_quarantined"] = False
+
+    if page_type in _EXCLUDED_PAGE_TYPES:
         out["exclude_from_retrieval"] = True
 
     return out
@@ -254,9 +419,10 @@ def build_stage1_v60_unit_text(
     unit: dict[str, Any],
     infobox: dict[str, Any] | None = None,
     page_meta: dict[str, Any] | None = None,
+    rules: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Chuẩn hóa 1 text unit cho Stage 1 v6.0/v7: bảo toàn `unit_id`, tính `content_hash`, cờ OCR & exclusion."""
-    fixed = fix_known_source_anomalies_v60(unit, infobox=infobox)
+    fixed = fix_known_source_anomalies_v60(unit, infobox=infobox, page_meta=page_meta, rules=rules)
     clean_text = str(fixed.get("clean_text", ""))
 
     if fixed.get("chunk_kind") == "infobox_summary":
@@ -264,6 +430,7 @@ def build_stage1_v60_unit_text(
         eff_infobox_fixed, bo_fixed = fix_broken_order_from_family(eff_infobox)
         if bo_fixed:
             fixed["source_fixed_flag"] = True
+            fixed["source_quarantined"] = False
             clean_text = re.sub(
                 r"(?im)^(Bo\s*:\s*)([A-Za-z]+aceae)\s*$",
                 lambda m: f"{m.group(1)}{eff_infobox_fixed.get('Bo', m.group(2))}",
@@ -281,8 +448,8 @@ def build_stage1_v60_unit_text(
     excl_retrieval = bool(
         fixed.get("exclude_from_retrieval")
         or is_ref
-        or page_type in {"main_page", "redirect", "junk"}
-        or str(unit.get("unit_id", "")) == "u:1:0004"
+        or page_type in _EXCLUDED_PAGE_TYPES
+        or (bool(fixed.get("source_quarantined")) and not bool(fixed.get("source_fixed_flag")))
     )
 
     fixed["unit_id"] = unit["unit_id"]
@@ -328,34 +495,58 @@ def export_stage1_v60(src_dir: Path, dst_dir: Path) -> dict[str, Any]:
     src = Path(src_dir)
     dst = Path(dst_dir)
     dst.mkdir(parents=True, exist_ok=True)
+    rules = _load_stage1_curation_rules(src)
+    fixed_by_pid: dict[int, dict[str, str]] = rules["fixed_infobox_taxon_by_page_id"]
+    fixed_by_title: dict[str, dict[str, str]] = rules["fixed_infobox_taxon_by_title"]
+    reanchor_by_pid: dict[int, dict[str, Any]] = rules["copy_paste_page_reanchor"]
+    quarantined_pids: set[int] = rules["quarantined_page_ids"]
 
     raw_pages = _read_jsonl(src / "pages.jsonl")
     out_pages: list[dict[str, Any]] = []
     infobox_by_page: dict[int, dict[str, Any]] = {}
     page_meta_by_id: dict[int, dict[str, Any]] = {}
+    fixed_infobox_page_ids: set[int] = set()
+    reanchored_page_ids: set[int] = set()
     for page in raw_pages:
         p = dict(page)
         pid = int(p.get("page_id", -1))
         ibox = dict(p.get("infobox") or {})
-        if pid in FIXED_INFOBOX_TAXON_BY_PAGE_ID:
-            ibox.update(FIXED_INFOBOX_TAXON_BY_PAGE_ID[pid])
+        title_norm = norm_vi_key(str(p.get("title") or ""))
+        page_override = dict(fixed_by_pid.get(pid) or {})
+        if not page_override and title_norm and title_norm in fixed_by_title:
+            page_override = dict(fixed_by_title[title_norm])
+        if isinstance(p.get("infobox_override"), dict):
+            page_override.update(_normalize_infobox_override_spec(p["infobox_override"]))
+        if page_override:
+            ibox.update(page_override)
             p["infobox"] = ibox
             p["source_fixed_flag"] = True
             p["source_quarantined"] = False
+            fixed_infobox_page_ids.add(pid)
         ibox, bo_fixed = fix_broken_order_from_family(ibox)
         if bo_fixed:
             p["infobox"] = ibox
             p["source_fixed_flag"] = True
+            p["source_quarantined"] = False
+            fixed_infobox_page_ids.add(pid)
             if isinstance(p.get("flags"), list):
                 p["flags"] = [fl for fl in p["flags"] if not str(fl).endswith("_taxonomy_bug")]
-        if pid in COPY_PASTE_PAGE_REANCHOR:
-            reanchor = COPY_PASTE_PAGE_REANCHOR[pid]
+        reanchor = reanchor_by_pid.get(pid)
+        if reanchor is None and p.get("reanchor_to_page_id") is not None:
+            reanchor = {
+                "canonical_page_id": int(p["reanchor_to_page_id"]),
+                "canonical_title": str(p.get("reanchor_to_title") or ""),
+            }
+        if reanchor is not None:
             p["reanchor_to_page_id"] = reanchor["canonical_page_id"]
             p["reanchor_to_title"] = reanchor["canonical_title"]
+            reanchored_page_ids.add(pid)
             flags = list(p.get("flags") or [])
             if "source_copy_paste_mismatch" not in flags:
                 flags.append("source_copy_paste_mismatch")
             p["flags"] = flags
+        if (pid in quarantined_pids or bool(p.get("source_quarantined"))) and not bool(p.get("source_fixed_flag")):
+            p["source_quarantined"] = True
         infobox_by_page[pid] = ibox
         page_meta_by_id[pid] = p
         out_pages.append(p)
@@ -375,6 +566,7 @@ def export_stage1_v60(src_dir: Path, dst_dir: Path) -> dict[str, Any]:
             unit,
             infobox=infobox_by_page.get(pid),
             page_meta=page_meta_by_id.get(pid),
+            rules=rules,
         )
         out_units.append(out_u)
         uid = str(out_u["unit_id"])
@@ -393,6 +585,7 @@ def export_stage1_v60(src_dir: Path, dst_dir: Path) -> dict[str, Any]:
             "ocr_zero_c_flag": bool(out_u["ocr_zero_c_flag"]),
             "ocr_temp_suspect_flag": bool(out_u["ocr_temp_suspect_flag"]),
             "source_fixed_flag": bool(out_u.get("source_fixed_flag", False)),
+            "source_quarantined": bool(out_u.get("source_quarantined", False)),
             "reanchor_to_page_id": out_u.get("reanchor_to_page_id"),
             "reanchor_to_title": out_u.get("reanchor_to_title"),
             "page_type": out_u["page_type"],
@@ -436,13 +629,13 @@ def export_stage1_v60(src_dir: Path, dst_dir: Path) -> dict[str, Any]:
         if changed:
             b["rendered_prompt_text"] = _render_block_prompt(new_chunks)
         b["total_chars"] = sum(len(str(c.get("clean_text", ""))) for c in new_chunks)
-        if pid in COPY_PASTE_PAGE_REANCHOR:
-            reanchor = COPY_PASTE_PAGE_REANCHOR[pid]
-            b["reanchor_to_page_id"] = reanchor["canonical_page_id"]
-            b["reanchor_to_title"] = reanchor["canonical_title"]
+        p_meta = page_meta_by_id.get(pid, {})
+        if p_meta.get("reanchor_to_page_id") is not None:
+            b["reanchor_to_page_id"] = p_meta["reanchor_to_page_id"]
+            b["reanchor_to_title"] = p_meta.get("reanchor_to_title", "")
             ctx = dict(b.get("context_card") or {})
-            ctx["reanchor_to_page_id"] = reanchor["canonical_page_id"]
-            ctx["reanchor_to_title"] = reanchor["canonical_title"]
+            ctx["reanchor_to_page_id"] = p_meta["reanchor_to_page_id"]
+            ctx["reanchor_to_title"] = p_meta.get("reanchor_to_title", "")
             b["context_card"] = ctx
         out_blocks.append(b)
 
@@ -463,8 +656,8 @@ def export_stage1_v60(src_dir: Path, dst_dir: Path) -> dict[str, Any]:
         "ocr_temp_suspect_flagged": ocr_temp_suspect_flagged,
         "source_fixed_count": source_fixed_count,
         "reanchored_unit_count": reanchored_unit_count,
-        "fixed_infobox_page_ids": sorted(FIXED_INFOBOX_TAXON_BY_PAGE_ID),
-        "reanchored_page_ids": sorted(COPY_PASTE_PAGE_REANCHOR),
+        "fixed_infobox_page_ids": sorted(fixed_infobox_page_ids),
+        "reanchored_page_ids": sorted(reanchored_page_ids),
     }
     (dst / "stage1_v60_report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2),

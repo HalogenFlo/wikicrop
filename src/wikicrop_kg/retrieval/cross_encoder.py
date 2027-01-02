@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import threading
 from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import Any
 
@@ -116,9 +116,25 @@ class LocalCrossEncoderReranker:
         self._model: Any = None
         self._load_lock = threading.Lock()
         self._predict_lock = threading.RLock()
+        self._pool_lock = threading.Lock()
+        self._executor: ThreadPoolExecutor | None = None
+        self._inflight_future: Future[list[float]] | None = None
+        self._closed = False
         self._load_attempted = False
         self._load_error = ""
         self.backend_name = "deterministic_fallback"
+
+    def close(self) -> None:
+        """Shut down the reusable neural inference executor cleanly."""
+        with self._pool_lock:
+            self._closed = True
+            executor = self._executor
+            inflight = self._inflight_future
+            self._executor = None
+            self._inflight_future = None
+        if executor is not None:
+            should_wait = inflight is None or inflight.done()
+            executor.shutdown(wait=should_wait, cancel_futures=True)
 
     @property
     def is_neural_loaded(self) -> bool:
@@ -189,15 +205,32 @@ class LocalCrossEncoderReranker:
                 scores = logits.view(-1).tolist()
             return [float(s) for s in scores]
 
-        pool = ThreadPoolExecutor(max_workers=1)
-        fut = pool.submit(_infer)
+        with self._pool_lock:
+            if self._closed:
+                return None
+            if self._inflight_future is not None and not self._inflight_future.done():
+                return None
+            if self._executor is None:
+                self._executor = ThreadPoolExecutor(
+                    max_workers=1,
+                    thread_name_prefix="cross_encoder",
+                )
+            try:
+                fut = self._executor.submit(_infer)
+            except RuntimeError:
+                return None
+            self._inflight_future = fut
+
         try:
             return fut.result(timeout=self.timeout_s)
         except (FuturesTimeoutError, ImportError, OSError, RuntimeError, ValueError, TypeError):
             fut.cancel()
             return None
         finally:
-            pool.shutdown(wait=False, cancel_futures=True)
+            if fut.done():
+                with self._pool_lock:
+                    if self._inflight_future is fut:
+                        self._inflight_future = None
 
     def rerank(
         self,

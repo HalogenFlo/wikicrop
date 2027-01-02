@@ -403,6 +403,40 @@ class CritiqueVerdictV60(BaseModel):
 
 
 _HOST_LABELS = frozenset({"CayTrong", "GiongCay", "PhanNhomGiong"})
+_WINDBREAK_PLANT_NAMES: tuple[str, ...] = (
+    "bạch đàn",
+    "keo đậu",
+    "tre nứa",
+    "tre",
+    "nứa",
+    "bình linh",
+    "dừa nước",
+    "phi lao",
+    "tràm",
+    "keo lá tràm",
+    "keo tai tượng",
+    "keo lai",
+    "keo giậu",
+    "đước",
+    "bần",
+    "mắm",
+    "vẹt",
+    "xà cừ",
+    "muồng",
+    "cỏ vetiver",
+    "cây chắn gió",
+)
+_WINDBREAK_PLANT_RE = re.compile(
+    r"(?<!\w)(?:" + "|".join(re.escape(w) for w in _WINDBREAK_PLANT_NAMES) + r")(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def _is_windbreak_entity(ent: ExtractedEntityV60) -> bool:
+    for cand in (ent.ten, *ent.aliases):
+        if _WINDBREAK_PLANT_RE.search(_norm_ws(cand)):
+            return True
+    return False
 _REVERSED_SIGNATURES: dict[str, set[tuple[str, str]]] = {
     "BI_HAI_BOI": {("SauBenh", h) for h in _HOST_LABELS},
     "KHANG": {("SauBenh", h) for h in _HOST_LABELS},
@@ -487,6 +521,16 @@ def validate_block_extraction_v60(
             )
         entities_by_id[e.local_id] = e
         all_local_ids.add(e.local_id)
+        for ev in e.evidence:
+            occ = getattr(ev, "occurrence_index", None)
+            if occ is not None and int(occ) < 0:
+                issues.append(
+                    ValidationIssueV60(
+                        code="INVALID_OCCURRENCE_INDEX",
+                        message=f"Negative occurrence_index {occ} on {e.local_id}",
+                        local_id=e.local_id,
+                    )
+                )
     for item in (*extraction.trait_observations, *extraction.pesticide_guidances, *extraction.cultivation_steps):
         lid = str(getattr(item, "local_id", "") or "")
         if lid:
@@ -507,6 +551,17 @@ def validate_block_extraction_v60(
                         code="INVALID_OCCURRENCE_INDEX",
                         message=f"Negative occurrence_index {occ} on {lid}",
                         local_id=lid,
+                    )
+                )
+    for rel in extraction.direct_relations:
+        for ev in rel.evidence:
+            occ = getattr(ev, "occurrence_index", None)
+            if occ is not None and int(occ) < 0:
+                issues.append(
+                    ValidationIssueV60(
+                        code="INVALID_OCCURRENCE_INDEX",
+                        message=f"Negative occurrence_index {occ} on {rel.local_id}",
+                        local_id=rel.local_id,
                     )
                 )
     chunks_by_id = {c["chunk_id"]: str(c.get("clean_text", "")) for c in block.get("chunks", [])}
@@ -660,6 +715,32 @@ def validate_block_extraction_v60(
                     )
 
         rel_text = _norm_ws(" ".join([rel.qualifier_text or "", *(ev.quote for ev in rel.evidence)]))
+        if rel.rel_type == "HO_TRO_CHAN_GIO" and src is not None and dst is not None:
+            src_wb = _is_windbreak_entity(src)
+            dst_wb = _is_windbreak_entity(dst)
+            if not src_wb and dst_wb:
+                issues.append(
+                    ValidationIssueV60(
+                        code="REVERSED_EDGE_DIRECTION",
+                        message=f"{src.ten} -[{rel.rel_type}]-> {dst.ten} is reversed: windbreak plant must point TO protected crop",
+                        local_id=rel.local_id,
+                    )
+                )
+            elif not src_wb and not dst_wb:
+                low_rel = rel_text.lower()
+                src_low = src.ten.lower()
+                dst_low = dst.ten.lower()
+                if (
+                    re.search(rf"\bchắn\s+gió\s+(?:cho|bảo\s+vệ)\s+{re.escape(src_low)}\b", low_rel)
+                    and not re.search(rf"\bchắn\s+gió\s+(?:cho|bảo\s+vệ)\s+{re.escape(dst_low)}\b", low_rel)
+                ):
+                    issues.append(
+                        ValidationIssueV60(
+                            code="REVERSED_EDGE_DIRECTION",
+                            message=f"{src.ten} -[{rel.rel_type}]-> {dst.ten} is reversed per windbreak evidence",
+                            local_id=rel.local_id,
+                        )
+                    )
         if rel.rel_type == "THICH_HOP_VOI" and _NEG_SUITABILITY_RE.search(rel_text) and not _CONTRAST_CLAUSE_RE.search(rel_text):
             issues.append(
                 ValidationIssueV60(
@@ -734,7 +815,8 @@ def validate_block_extraction_v60(
             for item in coll:
                 for ev in item.evidence:
                     chunk_text = chunks_by_id.get(ev.chunk_id)
-                    if chunk_text is None or locate_quote_in_clean_text(chunk_text, ev.quote, 0) is None:
+                    occ = ev.occurrence_index if ev.occurrence_index is not None else 0
+                    if chunk_text is None or occ < 0 or locate_quote_in_clean_text(chunk_text, ev.quote, occ) is None:
                         issues.append(
                             ValidationIssueV60(
                                 code="MISSING_QUOTE_SPAN",

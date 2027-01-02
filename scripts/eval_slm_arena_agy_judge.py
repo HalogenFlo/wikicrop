@@ -17,7 +17,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from scripts.eval_benchmark_200 import _get_or_build_query_vectors
+from scripts.archive.eval_benchmark_200 import _get_or_build_query_vectors
 from scripts.eval_benchmark_300 import build_eval_alias_map, score_benchmark_300_item
 from scripts.eval_benchmark_300_live import _build_evidence_digest_300, _CooldownAwareAgyPort
 from scripts.eval_slm_sft_helper import degrade_eval_query
@@ -376,10 +376,13 @@ def main() -> int:
 
                 # Kiểm tra khớp chế độ định tuyến và ngân sách tài liệu với kỳ vọng hop
                 exp_mode = "global" if row.get("hop") == "global" else ("local" if row.get("hop") == "1-hop" else "hybrid")
-                is_mode_match = route.mode == exp_mode or (exp_mode == "hybrid" and route.mode in {"hybrid", "local"})
+                route_ok_for_slm = (runner is None) or bool(route.used_slm)
+                is_mode_match = route_ok_for_slm and (
+                    route.mode == exp_mode or (exp_mode == "hybrid" and route.mode in {"hybrid", "local"})
+                )
                 if is_mode_match:
                     mode_matches += 1
-                if _is_budget_calibrated(str(row.get("hop") or ""), int(route.top_k)):
+                if route_ok_for_slm and _is_budget_calibrated(str(row.get("hop") or ""), int(route.top_k)):
                     budget_matches += 1
 
                 # End-to-end degraded-query retrieval recovery (matching facade.py)
@@ -410,45 +413,62 @@ def main() -> int:
                 if deg_pass:
                     degraded_det_passes += 1
 
-                det_ans = b["deterministic_answer"]
-                refused = bool(b["raw_response"].get("refused"))
+                slm_route_failed = runner is not None and (not route.used_slm or not deg_pass)
+                cand_planned_mode = route.mode if route_ok_for_slm else ""
+                cand_planned_tier = route.scope_tier if route_ok_for_slm else ""
+                cand_planned_topk = int(route.top_k) if route_ok_for_slm else 0
+                cand_norm_query = route.normalized_query if route_ok_for_slm else ""
+
                 rw_attempted = False
                 rw_used_slm = False
                 rw_lat = 0.0
                 rw_selected_ids: list[str] = []
                 rw_dropped_count = 0
-                if not refused and runner is not None:
-                    rw_attempted = True
-                    rewrite_attempts += 1
-                    rw = rewriter.rewrite(
-                        det_ans,
-                        query=row["query"],
-                        separator=" | ",
-                        select_relevant=bool(
-                            model_info and (model_info.get("supports_filter_rewrite") or model_info.get("supports_select_rewrite"))
-                        ),
-                    )
-                    rw_used_slm = bool(rw.used_slm)
-                    rw_lat = float(rw.latency_ms)
-                    rw_selected_ids = list(getattr(rw, "selected_ids", []) or [])
-                    rw_dropped_count = int(getattr(rw, "dropped_count", 0) or 0)
-                    if rw.used_slm:
-                        rewrite_lats.append(rw.latency_ms)
-                    if rw.accepted:
-                        rewrite_accepted += 1
-                        final_ans = rw.text
+                if slm_route_failed:
+                    # Do not splice a failed SLM's route onto clean baseline answer text.
+                    base_raw = deg_res
+                    base_retrieved = deg_res.get("context") or {}
+                    final_ans = str(deg_res.get("answer") or "")
+                    refused = bool(deg_res.get("refused"))
+                    rw_reason = "slm_planner_failed" if not route.used_slm else "slm_route_failed"
+                    rw_acc = False
+                else:
+                    base_raw = b["raw_response"]
+                    base_retrieved = b["retrieved"]
+                    det_ans = b["deterministic_answer"]
+                    refused = bool(b["raw_response"].get("refused"))
+                    if not refused and runner is not None:
+                        rw_attempted = True
+                        rewrite_attempts += 1
+                        rw = rewriter.rewrite(
+                            det_ans,
+                            query=row["query"],
+                            separator=" | ",
+                            select_relevant=bool(
+                                model_info and (model_info.get("supports_filter_rewrite") or model_info.get("supports_select_rewrite"))
+                            ),
+                        )
+                        rw_used_slm = bool(rw.used_slm)
+                        rw_lat = float(rw.latency_ms)
+                        rw_selected_ids = list(getattr(rw, "selected_ids", []) or [])
+                        rw_dropped_count = int(getattr(rw, "dropped_count", 0) or 0)
+                        if rw.used_slm:
+                            rewrite_lats.append(rw.latency_ms)
+                        if rw.accepted:
+                            rewrite_accepted += 1
+                            final_ans = rw.text
+                        else:
+                            final_ans = det_ans
+                        rw_reason = rw.fallback_reason
+                        rw_acc = rw.accepted
                     else:
                         final_ans = det_ans
-                    rw_reason = rw.fallback_reason
-                    rw_acc = rw.accepted
-                else:
-                    final_ans = det_ans
-                    rw_reason = "refused" if refused else "baseline"
-                    rw_acc = False
+                        rw_reason = "refused" if refused else "baseline"
+                        rw_acc = False
 
-                cand_res = {**b["raw_response"], "answer": final_ans}
-                sc = score_benchmark_300_item(row, cand_res, b["retrieved"], alias_map=alias_map)
-                det_pass = bool(sc["pass_answer"])
+                cand_res = {**base_raw, "answer": final_ans}
+                sc = score_benchmark_300_item(row, cand_res, base_retrieved, alias_map=alias_map)
+                det_pass = bool(sc["pass_answer"]) and not slm_route_failed
                 if det_pass:
                     det_passes += 1
                 ungrounded_rates.append(float(sc["ungrounded_sentence_rate"]))
@@ -459,10 +479,10 @@ def main() -> int:
                     "degraded_det_pass": deg_pass,
                     "ungrounded_rate": float(sc["ungrounded_sentence_rate"]),
                     "degraded_query": degraded_q,
-                    "planned_mode": route.mode,
-                    "planned_scope_tier": route.scope_tier,
-                    "planned_top_k": int(route.top_k),
-                    "normalized_query": route.normalized_query,
+                    "planned_mode": cand_planned_mode,
+                    "planned_scope_tier": cand_planned_tier,
+                    "planned_top_k": cand_planned_topk,
+                    "normalized_query": cand_norm_query,
                     "rewrite_accepted": rw_acc,
                     "rewrite_reason": rw_reason,
                 }
@@ -476,11 +496,11 @@ def main() -> int:
                     "degraded_det_pass": deg_pass,
                     "ungrounded_rate": float(sc["ungrounded_sentence_rate"]),
                     "degraded_query": degraded_q,
-                    "planned_mode": route.mode,
-                    "planned_scope_tier": route.scope_tier,
-                    "planned_top_k": int(route.top_k),
+                    "planned_mode": cand_planned_mode,
+                    "planned_scope_tier": cand_planned_tier,
+                    "planned_top_k": cand_planned_topk,
                     "mode_match": is_mode_match,
-                    "normalized_query": route.normalized_query,
+                    "normalized_query": cand_norm_query,
                     "planner_used_slm": bool(route.used_slm),
                     "planner_latency_ms": float(route.latency_ms),
                     "rewrite_attempted": rw_attempted,

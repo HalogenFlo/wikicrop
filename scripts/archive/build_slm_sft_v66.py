@@ -25,12 +25,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from build_slm_sft_v60 import (
+from scripts.archive.build_slm_sft_v60 import (
     _apply_noise_variant,
     _strip_vi_accents,
     build_v60_dataset,
 )
-from build_slm_sft_v65 import (
+from scripts.archive.build_slm_sft_v65 import (
     _FP_AXES,
     _GUILDS,
     _HARD_VALID_ITEMS,

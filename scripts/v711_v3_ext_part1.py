@@ -362,11 +362,11 @@ def extend_normalize_and_route(
         if use_crop:
             pool_p = ctx.plants_by_bucket.get(bucket) or ctx.plants_by_bucket["train"]
             if "Brix" in term:
-                fruit_pool = [x[1] for x in ctx.cohorts_by_bucket.get(bucket, {}).get("cây ăn trái", [])]
+                fruit_pool = [(x[1], x[2]) for x in ctx.cohorts_by_bucket.get(bucket, {}).get("cây ăn trái", [])]
                 if not fruit_pool:
-                    fruit_pool = [x[1] for x in ctx.cohorts_by_bucket["train"].get("cây ăn trái", [])]
-                crop_nm = fruit_pool[i % len(fruit_pool)]
-                c_pids = ctx.name_pids(crop_nm)
+                    fruit_pool = [(x[1], x[2]) for x in ctx.cohorts_by_bucket["train"].get("cây ăn trái", [])]
+                crop_nm, c_pid = fruit_pool[i % len(fruit_pool)]
+                c_pids = [c_pid]
             else:
                 ce = pool_p[i % len(pool_p)]
                 crop_nm = _nfc(str(ce["ten"]))
@@ -493,16 +493,12 @@ def extend_verify_premise(
         elif "Brix" in tmpl or "nấu món ăn" in tmpl:
             f_pool = ctx.cohorts_by_bucket.get(bucket, {}).get("cây ăn trái", []) or ctx.cohorts_by_bucket["train"].get("cây ăn trái", [])
             _ek, c_nm, f_pid = f_pool[i % len(f_pool)]
-            row_pids = [] if "nấu món ăn" in tmpl else [f_pid]
-        elif "{c}" in tmpl and "Python" not in tmpl:
+            row_pids = [f_pid]
+        elif "{c}" in tmpl:
             p_pool = ctx.plants_by_bucket.get(bucket) or ctx.plants_by_bucket["train"]
             ce = p_pool[i % len(p_pool)]
             c_nm = _nfc(str(ce["ten"]))
             row_pids = ctx.entity_pids(str(ce["entity_key"]))
-        elif "{c}" in tmpl:
-            p_pool = ctx.plants_by_bucket["train"]
-            c_nm = _nfc(str(p_pool[i % len(p_pool)]["ten"]))
-            row_pids = []
         q = tmpl.format(c=c_nm, rice=r_nm, place=place, chem=chem)
         if not _safe(q, forbidden):
             continue
@@ -718,8 +714,6 @@ def extend_seq_id_filter(
         p = _nfc(str(ep["ten"]))
         p_other = _nfc(str(ep_other["ten"]))
         row_pids_hn = sorted({*ctx.entity_pids(str(ep["entity_key"])), *ctx.entity_pids(str(ep_other["entity_key"]))})
-        if kind == "hn_ood_empty_":
-            row_pids_hn = []
         is_all_noise = (kind == "hn_ood_empty_") or (round_idx % 3 == 0)
 
         if kind == "hn_region_":
@@ -758,8 +752,8 @@ def extend_seq_id_filter(
         elif kind == "hn_homonym_":
             ctx_tag = places[(round_idx * 2) % len(places)][0]
             sub_h = round_idx % 4
-            row_pids_hn = []
             if sub_h == 0:
+                row_pids_hn = ctx.entity_pids(str(ep["entity_key"]))
                 q = f"Khi phun phòng sâu bệnh cho {p} ở {ctx_tag}, thời gian cách ly (PHI) ghi trên nhãn thuốc BVTV có ý nghĩa gì?"
                 req = "ý nghĩa thời gian cách ly PHI trên nhãn thuốc BVTV"
                 good_sec = {"entity": "PHI", "aspect": "concept", "text": "PHI trên nhãn thuốc BVTV là số ngày tối thiểu từ lần phun cuối đến khi thu hoạch."}
@@ -768,6 +762,7 @@ def extend_seq_id_filter(
                     {"entity": "Nhãn lồng", "aspect": "yield", "text": "Nhãn lồng cho năng suất ổn định trên đất phù sa ven sông."},
                 ]
             elif sub_h == 1:
+                row_pids_hn = ctx.entity_pids(str(ep_other["entity_key"]))
                 q = f"So sánh với {p_other} tại {ctx_tag}, đặc điểm sinh trưởng và quả của cây Dứa khác gì cây họ Cau?"
                 req = "đặc điểm cây Dứa"
                 good_sec = {"entity": "Dứa", "aspect": "morphology", "text": "Dứa (Ananas comosus) thuộc họ Bromeliaceae, lá có gai và quả kép."}
@@ -776,6 +771,7 @@ def extend_seq_id_filter(
                     {"entity": "Dừa lùn", "aspect": "yield", "text": "Dừa lùn cho trái sớm sau 3–4 năm trồng."},
                 ]
             elif sub_h == 2:
+                row_pids_hn = ctx.entity_pids(str(ep["entity_key"]))
                 q = f"Trong danh mục cây ở {ctx_tag}, tên khoa học và họ thực vật của cây Tràm lấy tinh dầu là gì (khác {p})?"
                 req = "phân loại cây Tràm"
                 good_sec = {"entity": "Tràm", "aspect": "taxonomy", "text": "Cây Tràm thuộc chi Melaleuca, họ Myrtaceae, lá giàu tinh dầu."}
@@ -788,7 +784,22 @@ def extend_seq_id_filter(
                 if round_idx % 8 >= 4:
                     h_target, h_confuse = h_confuse, h_target
                 cand_ps = sorted({*ctx.name_pids(h_target), *ctx.name_pids(h_confuse)})
-                row_pids_hn = cand_ps if ctx.pids_bucket(cand_ps) in {"gold", "val", "train"} else []
+                if cand_ps and ctx.pids_bucket(cand_ps) in {"gold", "val", "train"}:
+                    cand_bucket = ctx.pids_bucket(cand_ps) or bucket
+                    cand_plants = ctx.plants_by_bucket.get(cand_bucket) or b_plants
+                    ep_other_cand = cand_plants[(i + 5) % len(cand_plants)]
+                    p_other = _nfc(str(ep_other_cand["ten"]))
+                    row_pids_hn = sorted({*cand_ps, *ctx.entity_pids(str(ep_other_cand["entity_key"]))})
+                else:
+                    target_ps = ctx.name_pids(h_target)
+                    if target_ps and ctx.pids_bucket(target_ps) in {"gold", "val", "train"}:
+                        cand_bucket = ctx.pids_bucket(target_ps) or bucket
+                        cand_plants = ctx.plants_by_bucket.get(cand_bucket) or b_plants
+                        ep_other_cand = cand_plants[(i + 5) % len(cand_plants)]
+                        p_other = _nfc(str(ep_other_cand["ten"]))
+                        row_pids_hn = sorted({*target_ps, *ctx.entity_pids(str(ep_other_cand["entity_key"]))})
+                    else:
+                        row_pids_hn = ctx.entity_pids(str(ep_other["entity_key"]))
                 q = f"Cho biết đặc điểm nông học và năng suất của giống {h_target} khi canh tác tại {ctx_tag}?"
                 req = f"đặc điểm nông học và năng suất của {h_target}"
                 good_sec = {"entity": h_target, "aspect": "spec", "text": f"{h_target} sinh trưởng ổn định và cho năng suất tốt khi canh tác tại {ctx_tag}."}

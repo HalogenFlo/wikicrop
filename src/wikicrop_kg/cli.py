@@ -351,12 +351,20 @@ def _build_indexed_bundle(
             prev_manifest = json.loads(cached_manifest_path.read_text(encoding="utf-8"))
             prev_backend, _, prev_dim = resolve_manifest_embedding_config(prev_manifest, default_dim=0)
             target_backend = f"transformers:{embed_model}" if embed_backend in {"auto", "transformers"} else str(embed_backend)
-            if prev_backend == target_backend and prev_dim == embed_dim:
+            if prev_backend == target_backend:
+                if int(prev_dim) != int(embed_dim):
+                    raise RuntimeError(
+                        f"Embedding dimension mismatch in {cand_dir}: manifest dim={prev_dim}, expected dim={embed_dim}."
+                    )
                 import numpy as np
 
                 npz = np.load(cached_emb_path, allow_pickle=False)
                 prev_u_ids = [str(x) for x in npz["unit_ids"].tolist()]
                 prev_u_vecs = npz["unit_embeddings"]
+                if prev_u_vecs.ndim != 2 or int(prev_u_vecs.shape[1]) != int(embed_dim):
+                    raise RuntimeError(
+                        f"Embedding matrix dimension mismatch in {cand_dir}: shape={prev_u_vecs.shape}, expected dim={embed_dim}."
+                    )
                 vec_by_uid = {
                     uid: prev_u_vecs[i].astype(float).tolist()
                     for i, uid in enumerate(prev_u_ids)
@@ -371,13 +379,15 @@ def _build_indexed_bundle(
                         cached_by_text_hash[content_hash(txt)] = vec_by_uid[uid]
                 if cached_by_text_hash:
                     break
+        except RuntimeError:
+            raise
         except Exception as exc:  # noqa: BLE001
             print(f"[INFO] Bỏ qua cache vector cũ tại {cand_dir} ({exc}); thử nguồn tiếp theo.", file=sys.stderr)
             cached_by_text_hash.clear()
 
     if cached_by_text_hash:
         embed_backend_used = f"transformers:{embed_model}" if embed_backend in {"auto", "transformers"} else str(embed_backend)
-        embed_dim_used = embed_dim
+        embed_dim_used = int(embed_dim)
         _real_embedder: dict[str, Any] = {"fn": None, "backend": embed_backend_used, "dim": embed_dim_used}
 
         def embed_batch_fn(texts: list[str]) -> list[list[float]]:
@@ -386,7 +396,11 @@ def _build_indexed_bundle(
             miss_texts: list[str] = []
             for idx_t, txt in enumerate(texts):
                 hit = cached_by_text_hash.get(content_hash(txt))
-                if hit is not None and len(hit) == embed_dim:
+                if hit is not None:
+                    if len(hit) != embed_dim_used:
+                        raise RuntimeError(
+                            f"Cached embedding dimension mismatch: expected {embed_dim_used}, got {len(hit)}."
+                        )
                     out[idx_t] = hit
                 else:
                     miss_idxs.append(idx_t)
@@ -394,19 +408,38 @@ def _build_indexed_bundle(
             if miss_texts:
                 if _real_embedder["fn"] is None:
                     fn, b_used, d_used = build_passage_embedder(embed_backend, embed_model, embed_dim)
+                    if b_used != embed_backend_used or int(d_used) != embed_dim_used:
+                        raise RuntimeError(
+                            f"Embedding backend/dimension mismatch: cached={embed_backend_used} (dim={embed_dim_used}), "
+                            f"computed={b_used} (dim={d_used}). Refusing to mix incompatible embeddings."
+                        )
                     _real_embedder["fn"] = fn
                     _real_embedder["backend"] = b_used
-                    _real_embedder["dim"] = d_used
+                    _real_embedder["dim"] = int(d_used)
                 computed = _real_embedder["fn"](miss_texts)
                 for idx_m, vec in zip(miss_idxs, computed, strict=True):
+                    if len(vec) != embed_dim_used:
+                        raise RuntimeError(
+                            f"Computed embedding dimension mismatch: expected {embed_dim_used}, got {len(vec)}."
+                        )
                     out[idx_m] = vec
-            return [v if v is not None else [0.0] * embed_dim for v in out]
+            if any(v is None for v in out):
+                raise RuntimeError("Missing embedding vector in batch output.")
+            return [v for v in out if v is not None]
     else:
         embed_batch_fn, embed_backend_used, embed_dim_used = build_passage_embedder(
             embed_backend,
             embed_model,
             embed_dim,
         )
+        if embed_backend == "transformers" and not str(embed_backend_used).startswith("transformers"):
+            raise RuntimeError(
+                f"Embedding backend mismatch: requested 'transformers', got '{embed_backend_used}'."
+            )
+        if int(embed_dim_used) != int(embed_dim):
+            raise RuntimeError(
+                f"Embedding dimension mismatch: expected {embed_dim}, got {embed_dim_used}."
+            )
     eff_embed_model = embed_model if embed_backend_used.startswith("transformers") else embed_backend_used
 
     bundle = assemble_graph_bundle(
@@ -670,7 +703,7 @@ def _cmd_load_neo4j(args: argparse.Namespace) -> int:
 
     loader = Neo4jV51Loader()
     try:
-        if args.reset:
+        if getattr(args, "reset", False):
             loader.clear_database()
         load_stats = loader.load_bundle(bundle)
 
@@ -908,7 +941,7 @@ def _cmd_load_neo4j_v60(args: argparse.Namespace) -> int:
     summary = load_v60_index_to_neo4j(
         index_dir=Path(args.index_dir),
         stage1_dir=Path(args.stage1_dir) if args.stage1_dir else None,
-        reset=bool(args.reset),
+        reset=bool(getattr(args, "reset", False)),
         batch_size=int(args.batch_size),
         cdc_state_path=Path(args.cdc_state) if args.cdc_state else None,
         run_id=args.run_id,
@@ -956,7 +989,7 @@ def main(argv: list[str] | None = None) -> int:
     _add_bundle_flags(p_idx)
 
     p_load = sub.add_parser("load-neo4j", help="Nạp đồ thị v5.1 vào wikicrop-neo4j và chạy 5 Cổng Cypher")
-    p_load.add_argument("--reset", action="store_true")
+    p_load.add_argument("--reset", action="store_true", default=False, help="Xóa dữ liệu cũ trước khi nạp (mặc định: tắt)")
     p_load.add_argument("--no-export-index", action="store_true", help="Không tự xuất GraphRAG Index cục bộ")
     _add_bundle_flags(p_load)
 
@@ -1003,7 +1036,7 @@ def main(argv: list[str] | None = None) -> int:
     p_nv6 = sub.add_parser("load-neo4j-v60", help="Nạp data/graphrag_index_v60 vào Neo4j 5 (chỉ chạy khi được duyệt)")
     p_nv6.add_argument("--index-dir", default="data/graphrag_index_v60")
     p_nv6.add_argument("--stage1-dir", default="data/stage1_v60")
-    p_nv6.add_argument("--reset", action="store_true", help="Xóa dữ liệu cũ trước khi nạp (mặc định: tắt)")
+    p_nv6.add_argument("--reset", action="store_true", default=False, help="Xóa dữ liệu cũ trước khi nạp (mặc định: tắt)")
     p_nv6.add_argument("--batch-size", type=int, default=200)
     p_nv6.add_argument("--cdc-state", default=None, help="Đường dẫn file trạng thái CDC content_hash")
     p_nv6.add_argument("--run-id", default=None)

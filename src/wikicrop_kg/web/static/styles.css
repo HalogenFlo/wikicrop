@@ -1055,6 +1055,11 @@ body.is-dragging-node {
   stroke-width: 2.4;
 }
 
+.svg-node.is-focus-node rect {
+  stroke-width: 2.8;
+  filter: drop-shadow(0 0 5px rgba(15, 107, 88, 0.35));
+}
+
 .svg-edge-label {
   pointer-events: none;
   transition: opacity 0.14s ease;
@@ -1167,6 +1172,16 @@ svg.labels-hidden .svg-edge:hover .svg-edge-label {
   width: 9px;
   height: 9px;
   border-radius: 50%;
+  display: inline-block;
+}
+
+.legend-focus-ring {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  border: 2.5px solid var(--primary);
+  background: #ffffff;
+  box-shadow: 0 0 0 2px rgba(15, 107, 88, 0.2);
   display: inline-block;
 }
 

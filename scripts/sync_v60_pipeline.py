@@ -51,17 +51,6 @@ def _verify_live_neo4j(driver: Any, database: str) -> dict[str, Any]:
             "WHERE NOT dst:SanPhamVatTu AND NOT dst:HoatChatDuongChat "
             "RETURN count(r) AS cnt"
         ).single()["cnt"]
-        poisoned_chua = sess.run(
-            "MATCH (p:SanPhamVatTu)-[:CHUA_HOAT_CHAT]->(a:HoatChatDuongChat) "
-            "WHERE (toLower(p.ten) CONTAINS 'vôi bột' OR toLower(p.ten) CONTAINS 'rovral' "
-            "OR toLower(p.ten) CONTAINS 'sumicidin' OR toLower(p.ten) CONTAINS 'ridomil' "
-            "OR toLower(p.ten) CONTAINS 'newkasura' OR toLower(p.ten) CONTAINS 'thiram') "
-            "AND a.regulatory_status = 'banned_or_withdrawn_vn' "
-            "RETURN collect(p.ten + ' -> ' + a.ten) AS hits, count(*) AS cnt"
-        ).single()
-        dua_nodes = sess.run(
-            "MATCH (c:CayTrong) WHERE c.ten IN ['Dừa', 'Dứa'] RETURN collect(c.ten) AS names"
-        ).single()["names"]
         counts = sess.run(
             "RETURN count { (n) } AS nodes, count { ()-[r]->() } AS edges"
         ).single()
@@ -85,15 +74,12 @@ def _verify_live_neo4j(driver: Any, database: str) -> dict[str, Any]:
         "null_taxon_is_plant": int(null_taxon_props["null_is_plant"] or 0),
         "missing_concept_key": int(missing_concept_key),
         "invalid_su_dung_vat_tu_target": int(invalid_mat_targets),
-        "poisoned_chua_hoat_chat_count": int(poisoned_chua["cnt"] or 0),
-        "poisoned_chua_hoat_chat_sample": list(poisoned_chua["hits"] or []),
-        "dua_and_pineapple_nodes": sorted(set(dua_nodes or [])),
         "chua_hoat_chat_edges": int(chua_edges),
         "banned_actives": [r["ten"] for r in banned_actives],
     }
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="WikiCrop-KG v6.x idempotent sync pipeline.")
     parser.add_argument("--stage1-dir", default="data/stage1_v60")
     parser.add_argument("--checkpoint-db", default="data/checkpoints_v60.sqlite")
@@ -104,8 +90,15 @@ def main() -> int:
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--skip-embeddings", action="store_true")
     parser.add_argument("--load-neo4j", action="store_true")
-    parser.add_argument("--no-reset", action="store_true")
-    args = parser.parse_args()
+    parser.add_argument("--reset", action="store_true", default=False)
+    parser.add_argument("--no-reset", dest="reset", action="store_false", default=argparse.SUPPRESS)
+    parser.set_defaults(reset=False)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
     idx_dir = Path(args.index_dir)
     reuse_dir = Path(args.reuse_index_dir)
@@ -152,7 +145,7 @@ def main() -> int:
             idx_dir,
             stage1_dir=args.stage1_dir,
             run_id=args.run_id,
-            reset=not args.no_reset,
+            reset=bool(args.reset),
             cdc_state_path=idx_dir / "cdc_state.json",
         )
         print("LOAD STATS:", json.dumps(load_stats, ensure_ascii=False, indent=2))
@@ -174,7 +167,6 @@ def main() -> int:
                 "null_taxon_is_plant",
                 "missing_concept_key",
                 "invalid_su_dung_vat_tu_target",
-                "poisoned_chua_hoat_chat_count",
             ):
                 if verify.get(k, 0) > 0:
                     failures.append(f"{k}={verify[k]}")

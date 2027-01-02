@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.build_and_verify_benchmark_300 import load_jsonl, verify_benchmark_300
+from scripts.archive.build_and_verify_benchmark_300 import load_jsonl, verify_benchmark_300
 from scripts.eval_benchmark_300 import _unit_matches_text, score_benchmark_300_item
 from scripts.eval_benchmark_300_live import (
     _build_evidence_digest_300,

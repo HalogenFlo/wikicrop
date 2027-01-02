@@ -204,6 +204,7 @@ def build_neo4j_load_plan_v60(
                 "infobox_type": str(prow.get("infobox_type") or ""),
                 "entity_scope": str(prow.get("entity_scope") or ""),
                 "categories": [str(c) for c in (prow.get("categories") or [])],
+                "source_quarantined": bool(prow.get("source_quarantined")) and not bool(prow.get("source_fixed_flag")),
                 "schema_version": schema_version,
             }
 
@@ -234,9 +235,28 @@ def build_neo4j_load_plan_v60(
             rel_degree_by_key[dk] += 1
     fact_count_by_key: dict[str, int] = defaultdict(int)
     for frow in raw_facts:
-        fsk = str(frow.get("subject_key") or "").strip()
-        if fsk:
-            fact_count_by_key[fsk] += 1
+        participating_keys: set[str] = set()
+        for sk_field in ("subject_key", "trait_key", "stage_key", "part_key"):
+            val = str(frow.get(sk_field) or "").strip()
+            if val:
+                participating_keys.add(val)
+        for lk_field in (
+            "target_pest_keys",
+            "active_ingredient_keys",
+            "product_keys",
+            "material_keys",
+            "avoid_material_keys",
+            "condition_keys",
+            "location_keys",
+            "stage_keys",
+            "concept_keys",
+        ):
+            for val in frow.get(lk_field) or []:
+                vs = str(val or "").strip()
+                if vs:
+                    participating_keys.add(vs)
+        for pk in participating_keys:
+            fact_count_by_key[pk] += 1
 
     key_to_spec: dict[str, tuple[str, str]] = {}
     entities_by_spec: dict[tuple[str, str], list[dict[str, Any]]] = {}
@@ -327,7 +347,7 @@ def build_neo4j_load_plan_v60(
         if u_entity_scope:
             clean_row["entity_scope"] = u_entity_scope
         clean_row["is_reference_section"] = u_is_ref
-        clean_row["source_quarantined"] = bool(clean_row.get("source_quarantined"))
+        clean_row["source_quarantined"] = bool(clean_row.get("source_quarantined")) or bool((pid_meta or {}).get("source_quarantined"))
         if clean_row["source_quarantined"]:
             u_excl = True
         clean_row["exclude_from_retrieval"] = u_excl
@@ -341,13 +361,28 @@ def build_neo4j_load_plan_v60(
         unit_rows.append(_sanitize_neo4j_props(clean_row))
         key_to_spec[uid] = ("DoanVanBan", "unit_id")
 
-    page_rows = [
-        _sanitize_neo4j_props(
-            pages_meta_by_id.get(pid) or {"page_id": pid, "title": "", "schema_version": schema_version}
-        )
-        for pid in sorted(page_ids_seen)
-        if units_by_page.get(pid) or fact_pages.get(pid)
-    ]
+    unit_q_flags_by_page: dict[int, list[bool]] = defaultdict(list)
+    for urow in unit_rows:
+        upid = urow.get("page_id")
+        if upid is not None:
+            unit_q_flags_by_page[int(upid)].append(bool(urow.get("source_quarantined")))
+    fact_q_flags_by_page: dict[int, list[bool]] = defaultdict(list)
+    for pid_i, flist in fact_pages.items():
+        for frow in flist:
+            fact_q_flags_by_page[pid_i].append(bool(frow.get("source_quarantined")))
+
+    page_rows: list[dict[str, Any]] = []
+    for pid in sorted(page_ids_seen):
+        if not (units_by_page.get(pid) or fact_pages.get(pid)):
+            continue
+        pmeta = dict(pages_meta_by_id.get(pid) or {"page_id": pid, "title": "", "schema_version": schema_version})
+        u_flags = unit_q_flags_by_page.get(pid)
+        f_flags = fact_q_flags_by_page.get(pid)
+        is_q = bool(pmeta.get("source_quarantined"))
+        if not is_q and ((u_flags and all(u_flags)) or (not u_flags and f_flags and all(f_flags))):
+            is_q = True
+        pmeta["source_quarantined"] = is_q
+        page_rows.append(_sanitize_neo4j_props(pmeta))
     active_page_ids = {int(p["page_id"]) for p in page_rows}
 
     comm_rows: list[dict[str, Any]] = []
@@ -714,13 +749,24 @@ def load_v60_index_to_neo4j(
                     # Unique constraints live on the concrete child labels (:CayTrong, :GiongCay, etc.).
                     merge_label = labels[1]
                     extra_labels = [labels[0], *labels[2:]]
+                    stale_labels = [
+                        lbl for lbl in sorted(_ENTITY_LABEL_MAP) if lbl != merge_label and _SAFE_LABEL_RE.match(lbl)
+                    ]
+                elif labels[0] == "KhaiNiemMien" and len(labels) >= 2:
+                    merge_label = labels[0]
+                    extra_labels = labels[1:]
+                    stale_labels = [
+                        lbl for lbl in sorted(_KHAI_NIEM_SUBLABELS) if lbl not in extra_labels and _SAFE_LABEL_RE.match(lbl)
+                    ]
                 else:
                     merge_label = labels[0]
                     extra_labels = labels[1:]
+                    stale_labels = []
+                remove_labels = f" REMOVE n:{':'.join(stale_labels)}" if (not reset and stale_labels) else ""
                 add_labels = "".join(f" SET n:{label}" for label in extra_labels)
                 _batched(
                     f"UNWIND $rows AS r MERGE (n:{merge_label} {{{key_field}: r.{key_field}}})"
-                    f"{add_labels} SET n += r",
+                    f"{remove_labels}{add_labels} SET n += r",
                     rows,
                 )
             for label_expr, rows in plan["facts_by_label"].items():
@@ -728,9 +774,14 @@ def load_v60_index_to_neo4j(
                     continue
                 labels = [part.strip() for part in label_expr.split(":") if part.strip()]
                 base_label = labels[0]
-                add_labels = "".join(f" SET n:{label}" for label in labels[1:])
+                target_subs = labels[1:]
+                stale_labels = [
+                    lbl for lbl in sorted(_DU_KIEN_SUBLABELS) if lbl not in target_subs and _SAFE_LABEL_RE.match(lbl)
+                ]
+                remove_labels = f" REMOVE n:{':'.join(stale_labels)}" if (not reset and stale_labels) else ""
+                add_labels = "".join(f" SET n:{label}" for label in target_subs)
                 _batched(
-                    f"UNWIND $rows AS r MERGE (n:{base_label} {{fact_id: r.fact_id}}){add_labels} SET n += r",
+                    f"UNWIND $rows AS r MERGE (n:{base_label} {{fact_id: r.fact_id}}){remove_labels}{add_labels} SET n += r",
                     rows,
                 )
             if plan["communities"]:
@@ -759,13 +810,22 @@ def load_v60_index_to_neo4j(
 
         cdc_summary: dict[str, Any] | None = None
         if cdc_state_path is not None:
-            cdc_summary = apply_cdc_sync_v60(plan["cdc_pages"], cdc_state_path)
-            if cdc_summary["superseded_fact_ids"]:
-                with eff_driver.session(database=eff_db) as sess:
-                    sess.run(
-                        "UNWIND $fids AS fid MATCH (f:DuKienNongHoc {fact_id: fid}) DETACH DELETE f",
-                        fids=cdc_summary["superseded_fact_ids"],
-                    )
+            def _delete_superseded_facts(summary: dict[str, Any]) -> None:
+                superseded = summary.get("superseded_fact_ids") or []
+                if superseded:
+                    with eff_driver.session(database=eff_db) as cdc_sess:
+                        res = cdc_sess.run(
+                            "UNWIND $fids AS fid MATCH (f:DuKienNongHoc {fact_id: fid}) DETACH DELETE f",
+                            fids=superseded,
+                        )
+                        if hasattr(res, "consume"):
+                            res.consume()
+
+            cdc_summary = apply_cdc_sync_v60(
+                plan["cdc_pages"],
+                cdc_state_path,
+                commit_fn=_delete_superseded_facts,
+            )
 
         return {
             "run_id": plan["run_id"],

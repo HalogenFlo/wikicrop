@@ -171,6 +171,8 @@ class MultiHopPathEngine:
     def _node_has_role(self, node: str, role: str) -> bool:
         prefixes = {
             "chemical": ("sanphamvattu:", "hoatchatduongchat:"),
+            "active": ("hoatchatduongchat:",),
+            "product": ("sanphamvattu:",),
             "pest": ("saubenh:",),
         }
         key = str(node).lower()
@@ -182,6 +184,8 @@ class MultiHopPathEngine:
             labels = [labels]
         role_labels = {
             "chemical": {"SanPhamVatTu", "HoatChatDuongChat"},
+            "active": {"HoatChatDuongChat"},
+            "product": {"SanPhamVatTu"},
             "pest": {"SauBenh"},
         }
         return bool(set(labels).intersection(role_labels.get(role, set())))
@@ -193,7 +197,7 @@ class MultiHopPathEngine:
         for index, node in enumerate(nodes):
             if self._node_has_role(node, "chemical"):
                 incoming_rel = str(edges[index - 1].get("rel") or "") if index else ""
-                if prior_pest or incoming_rel in {"DAC_TRI_CHO", "SU_DUNG_VAT_TU"}:
+                if prior_pest or incoming_rel in {"DAC_TRI_CHO", "SU_DUNG_VAT_TU", "CHUA_HOAT_CHAT"}:
                     return True
             if self._node_has_role(node, "pest"):
                 prior_pest = True
@@ -220,6 +224,10 @@ class MultiHopPathEngine:
             candidates: list[dict[str, Any]] = []
             for path in frontier:
                 here = path["nodes"][-1]
+                has_prior_chua_hoat_chat = any(
+                    str(e.get("rel") or "") == "CHUA_HOAT_CHAT" for e in path["edges"]
+                )
+                chemical_terminal = self._chemical_role_is_terminal(path)
                 for nxt, edge, reverse in self._neighbors(here, allow_nontransit=True):
                     if allowed_at_depth is not None:
                         dir_tok = "in" if reverse else "out"
@@ -227,7 +235,15 @@ class MultiHopPathEngine:
                             continue
                     if transit_only and not self.relations.get(edge["rel"], {}).get("transit", False):
                         continue
-                    if self._chemical_role_is_terminal(path) and edge["rel"] != "CHUA_HOAT_CHAT":
+                    if edge["rel"] == "CHUA_HOAT_CHAT" and reverse and (
+                        has_prior_chua_hoat_chat or chemical_terminal or self._node_has_role(here, "active")
+                    ):
+                        continue
+                    if chemical_terminal and (
+                        has_prior_chua_hoat_chat
+                        or edge["rel"] != "CHUA_HOAT_CHAT"
+                        or reverse
+                    ):
                         continue
                     if nxt in path["nodes"]:
                         continue

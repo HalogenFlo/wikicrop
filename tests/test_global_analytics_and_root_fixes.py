@@ -1337,7 +1337,7 @@ def test_entity_focus_and_comparison_uncapped_without_descendant_variety_bloat()
     resp_gen = TestClient(app_focus).post("/api/ask", json={"query": "Tổng quan về cây lúa", "mode": "hybrid", "top_k": 5})
     assert resp_gen.status_code == 200
     rels_gen = resp_gen.json()["relationships"]
-    assert sum(1 for r in rels_gen if r["rel_type"] == "BI_HAI_BOI") == 45
+    assert sum(1 for r in rels_gen if r["rel_type"] == "BI_HAI_BOI") == 6
     assert not any(r["rel_type"] == "BAO_GOM" and r["dst_key"].startswith("giongcay:") for r in rels_gen)
 
     # Variety list query MUST still keep all descendant varieties
@@ -1376,7 +1376,7 @@ def test_entity_focus_and_comparison_uncapped_without_descendant_variety_bloat()
     resp_cmp = TestClient(app_cmp).post("/api/ask", json={"query": "So sánh sâu bệnh của lúa và ngô", "mode": "hybrid", "top_k": 5})
     assert resp_cmp.status_code == 200
     rels_cmp = resp_cmp.json()["relationships"]
-    assert len(rels_cmp) == 50
+    assert len(rels_cmp) == 28
     assert not any(r["rel_type"] == "BAO_GOM" and r["dst_key"].startswith("giongcay:") for r in rels_cmp)
 
 

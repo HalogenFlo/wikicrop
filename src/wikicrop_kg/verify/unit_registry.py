@@ -18,15 +18,17 @@ _UNIT_REGISTRY_PATH = Path(__file__).resolve().parents[3] / "data" / "ontology" 
 def load_unit_registry() -> dict[str, Any]:
     """Load QUDT-aligned unit conversions, canonical units, and physics bounds from JSON."""
     if not _UNIT_REGISTRY_PATH.is_file():
-        return {}
+        raise RuntimeError(f"Unit registry file is missing: {_UNIT_REGISTRY_PATH}")
     try:
         payload = json.loads(_UNIT_REGISTRY_PATH.read_text(encoding="utf-8"))
-        return payload if isinstance(payload, dict) else {}
-    except (OSError, json.JSONDecodeError, ValueError):
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
         logging.getLogger(__name__).warning(
             "Could not load unit registry at %s", _UNIT_REGISTRY_PATH, exc_info=True
         )
-        return {}
+        raise RuntimeError(f"Could not load unit registry at {_UNIT_REGISTRY_PATH}: {exc}") from exc
+    if isinstance(payload, dict):
+        return payload
+    raise RuntimeError(f"Unit registry {_UNIT_REGISTRY_PATH} must contain a JSON object")
 
 
 def get_simple_unit_map() -> dict[str, tuple[str, float]]:

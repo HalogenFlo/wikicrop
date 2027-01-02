@@ -34,6 +34,7 @@ from wikicrop_kg.verify.pesticide_safety_gate import (
     detect_banned_bvtv_materials,
     format_banned_bvtv_warning,
 )
+from wikicrop_kg.web.bvtv_compliance import apply_bvtv_output_compliance
 from wikicrop_kg.web.scale_explainer import annotate_agronomic_scale
 
 logger = logging.getLogger(__name__)
@@ -1841,7 +1842,7 @@ def _build_multi_subject_summary_paragraphs(
                 val_core = val
             val = f"{val_core} {trailing_scale}".strip() if trailing_scale else val_core
             if inline_warns:
-                closed_w = [w if w.endswith("]") else f"{w}]" for w in inline_warns if "cấm" in w.lower() or "rút khỏi" in w.lower()]
+                closed_w = [w if w.endswith("]") else f"{w}]" for w in inline_warns if w and w.strip()]
                 if closed_w:
                     val = f"{val} {' '.join(closed_w)}".strip()
             if ("kháng" in lbl_low or "chống chịu" in lbl_low) and val_low.startswith(("kháng ", "chống chịu ")):
@@ -3328,6 +3329,17 @@ def _build_direct_graph_answers(
             if row.get("target_pests") or subj:
                 bucket["guides"].append(row)
 
+        seen_lead_spec_keys: set[tuple[str, str, str]] = {
+            (str(r.get("subject") or ""), str(r.get("label") or ""), str(r.get("value") or ""))
+            for r in lead_specs
+        }
+
+        def _push_lead_spec(subj_s: str, lbl_s: str, val_s: str) -> None:
+            sig_s = (subj_s, lbl_s, val_s)
+            if sig_s not in seen_lead_spec_keys:
+                seen_lead_spec_keys.add(sig_s)
+                lead_specs.append({"subject": subj_s, "label": lbl_s, "value": val_s})
+
         for mname, info in by_mat.items():
             mn_norm = norm_vi_key(mname)
             dedup_ais = [a for a in info["active_ingredients"] if norm_vi_key(a) != mn_norm]
@@ -3392,9 +3404,9 @@ def _build_direct_graph_answers(
                 parts_sent.append(f"được dùng để phòng trừ: {pests_txt}{crop_note}")
             lead_sentences.append(", ".join(parts_sent).rstrip(".") + ".")
             if ai_txt:
-                lead_specs.append({"subject": mname, "label": "Hoạt chất", "value": ai_txt})
+                _push_lead_spec(mname, "Hoạt chất", ai_txt)
             if prods_txt:
-                lead_specs.append({"subject": mname, "label": "Sản phẩm chứa hoạt chất", "value": prods_txt})
+                _push_lead_spec(mname, "Sản phẩm chứa hoạt chất", prods_txt)
             var_surfs_chk = scope.get("variety_surfaces") or set()
             scoped_guides = [
                 g for g in info["guides"]
@@ -3412,19 +3424,36 @@ def _build_direct_graph_answers(
                 subj_g = str(g.get("subject_name") or mname).strip()
                 pests_g = ", ".join(str(x) for x in (g.get("target_pests") or []) if x)
                 prods_g = ", ".join(str(x) for x in (g.get("linked_products") or []) if x)
+                g_warn_payload = {
+                    "fact_type": "HuongDanDacTri",
+                    "materials": [
+                        str(x).strip()
+                        for x in (
+                            g.get("material_name") or mname,
+                            *(g.get("active_ingredients") or ()),
+                            *(g.get("linked_products") or ()),
+                        )
+                        if str(x or "").strip()
+                    ],
+                    "target_pests": list(g.get("target_pests") or ()),
+                    "regulatory_status": g.get("regulatory_status") or "",
+                    "banned_materials": list(g.get("banned_materials") or ()),
+                }
+                warn_g = format_banned_bvtv_warning(g) or format_banned_bvtv_warning(g_warn_payload)
                 detail_g = " — ".join(
                     p for p in [
                         f"Thuốc/hoạt chất: {prods_g or mname}",
                         str(g.get("dosage_text") or "").strip(),
                         str(g.get("timing_text") or "").strip(),
+                        warn_g,
                     ]
                     if p
                 )
-                lead_specs.append({
-                    "subject": subj_g,
-                    "label": f"Phòng trừ {pests_g}" if pests_g else f"Sử dụng {mname}",
-                    "value": detail_g,
-                })
+                _push_lead_spec(
+                    subj_g,
+                    f"Phòng trừ {pests_g}" if pests_g else f"Sử dụng {mname}",
+                    detail_g,
+                )
 
     # 2) Phân loại sinh học (Họ / Chi / Loài / Bộ / Nhóm cây) — hỗ trợ cả 1 và nhiều đối tượng
     if wants_taxonomy and has_plant_focus:
@@ -6802,35 +6831,17 @@ def format_web_answer(
                         f"Về kỹ thuật canh tác và sâu bệnh, WikiCrop chưa ghi nhận quy trình riêng cho {var_lbl}; theo hướng dẫn chung trên loài gốc {base_crop_lbl}: {'; '.join(snippets_fb)}."
                     )
 
-    q_mentions_banned = bool(detect_banned_bvtv_materials(summary=query or ""))
-    rendered_check_low = (
-        " ".join(selected_prose)
-        + " "
-        + " ".join(f"{sp.get('label', '')} {sp.get('value', '')}" for sp in key_specs)
-    ).lower()
-    banned_warnings: list[str] = []
-    for f in f_list:
-        bw = format_banned_bvtv_warning(f)
-        if not bw or bw in banned_warnings:
-            continue
-        bms = [str(m or "").strip() for m in (f.get("banned_materials") or []) if str(m or "").strip()]
-        hit_rendered = False
-        for ms in bms:
-            base_m = re.sub(r"\s*\(.*?\)\s*", "", ms).strip().lower()
-            prods_m = [p.strip().lower() for p in re.findall(r"\(([^)]+)\)", ms) if p.strip()]
-            if (
-                (len(base_m) >= 3 and re.search(rf"(?<!\w){re.escape(base_m)}(?!\w)", rendered_check_low))
-                or any(len(pm) >= 3 and re.search(rf"(?<!\w){re.escape(pm)}(?!\w)", rendered_check_low) for pm in prods_m)
-            ):
-                hit_rendered = True
-                break
-        if q_mentions_banned or hit_rendered:
-            banned_warnings.append(bw)
-    for bw in banned_warnings:
-        if bw not in " ".join(selected_prose):
-            selected_prose.append(bw)
-        if not any(bw in pt for pt in points):
-            points.append(bw)
+    _fmt_compliance = apply_bvtv_output_compliance(
+        query or "",
+        selected_prose,
+        points,
+        key_specs,
+        facts=f_list,
+        query_banned=detect_banned_bvtv_materials(summary=query or ""),
+    )
+    selected_prose = _fmt_compliance["summary_paragraphs"]
+    points = _fmt_compliance["answer_points"]
+    key_specs = _fmt_compliance["key_specs"]
 
     # Giữ answer_points sạch sẽ cho client/test (fail-closed: tuyệt đối không hồi sinh raw_clean chưa lọc)
     filtered_points = [

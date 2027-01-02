@@ -72,15 +72,17 @@ _SENT_BOUNDARY_RE = re.compile(r"(?<!\d)(?<=[.!?])\s+|\n+")
 def load_agronomic_concepts() -> dict[str, Any]:
     """Load versioned v7.5 concept, polarity, and discourse prototypes from JSON."""
     if not _CONCEPTS_PATH.is_file():
-        return {}
+        raise RuntimeError(f"Agronomic concepts file is missing: {_CONCEPTS_PATH}")
     try:
         data = json.loads(_CONCEPTS_PATH.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError, ValueError):
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
         logging.getLogger(__name__).warning(
             "Could not load agronomic concepts at %s", _CONCEPTS_PATH, exc_info=True
         )
-        return {}
+        raise RuntimeError(f"Could not load agronomic concepts at {_CONCEPTS_PATH}: {exc}") from exc
+    if isinstance(data, dict):
+        return data
+    raise RuntimeError(f"Agronomic concepts {_CONCEPTS_PATH} must contain a JSON object")
 
 
 def _get_umbrella_profile_norms() -> frozenset[str]:

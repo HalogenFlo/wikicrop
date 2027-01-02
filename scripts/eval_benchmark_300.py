@@ -19,8 +19,12 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from scripts.eval_benchmark_200 import _build_full_context_text, _get_or_build_query_vectors
-from scripts.eval_thesis_benchmark import OfflineEvidenceSynthesizer, _quote_matches_source, bootstrap_ci
+from scripts.archive.eval_benchmark_200 import _build_full_context_text, _get_or_build_query_vectors
+from scripts.archive.eval_thesis_benchmark import (
+    OfflineEvidenceSynthesizer,
+    _quote_matches_source,
+    bootstrap_ci,
+)
 
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, _content_tokens
@@ -185,21 +189,19 @@ def score_benchmark_300_item(
     ans_norm = norm_vi_key(ans_raw)
     ans_comp = _compact_match_key(ans_norm)
     ctx_only_norm = _build_full_context_text({}, retrieved)
-    ctx_norm = _build_full_context_text(res, retrieved)
-    # Với câu global, gộp thêm tom_tat của các cộng đồng đã truy xuất vào ctx_norm và ctx_only_norm
+    # Với câu global, gộp thêm tom_tat của các cộng đồng đã truy xuất vào ctx_only_norm
     for c in retrieved.get("communities") or []:
         c_txt = norm_vi_key(f"{c.get('tieu_de', '')} {c.get('tom_tat', '')}")
         if c_txt:
             ctx_only_norm = f"{ctx_only_norm} {c_txt}".strip()
-            ctx_norm = f"{ctx_norm} {c_txt}".strip()
-    ctx_comp = _compact_match_key(ctx_norm)
+    ctx_only_comp = _compact_match_key(ctx_only_norm)
     ungrounded_rate = _compute_ungrounded_sentence_rate(ans_raw, ctx_only_norm)
 
     req_units = [str(u) for u in (item.get("required_answer_units") or []) if str(u).strip()]
     if not req_units:
         return {
             "pass_answer": bool(ans_norm),
-            "pass_ctx": bool(ctx_norm),
+            "pass_ctx": bool(ctx_only_norm),
             "unit_recall_ans": 1.0,
             "unit_recall_ctx": 1.0,
             "answer_chars": len(ans_raw),
@@ -208,7 +210,7 @@ def score_benchmark_300_item(
         }
 
     hits_ans = [u for u in req_units if _unit_matches_text(u, ans_norm, text_compact=ans_comp, alias_map=alias_map)]
-    hits_ctx = [u for u in req_units if _unit_matches_text(u, ctx_norm, text_compact=ctx_comp, alias_map=alias_map)]
+    hits_ctx = [u for u in req_units if _unit_matches_text(u, ctx_only_norm, text_compact=ctx_only_comp, alias_map=alias_map)]
     rec_ans = len(hits_ans) / len(req_units)
     rec_ctx = len(hits_ctx) / len(req_units)
 
@@ -517,7 +519,7 @@ def evaluate_benchmark_300(
             hits = index._cosine_top_k(index.unit_embeddings, q_vec, top_k)
             units = [{**index.text_units[i], "score": sc, "cos_score": sc} for i, sc in hits if sc > 0.05]
             ret = {"mode_used": "local", "entities": [], "facts": [], "relationships": [], "text_units": units, "communities": []}
-            from scripts.eval_thesis_benchmark import _run_vector_only
+            from scripts.archive.eval_thesis_benchmark import _run_vector_only
 
             res = _run_vector_only(index, q, lambda _q, _v=q_vec: _v, eff_transport, top_k)
         else:

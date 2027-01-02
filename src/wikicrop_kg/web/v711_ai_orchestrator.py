@@ -242,35 +242,122 @@ def _resolve_entity_meta(
     return entity_key, entity_name, entity_type
 
 
+def _format_fact_field(val: Any) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, str):
+        return val.strip()
+    if isinstance(val, Mapping):
+        return _first_str(val, "ten", "ten_chinh", "name_vi", "entity_name", "name", "label", "text", "value", "key")
+    if isinstance(val, Sequence) and not isinstance(val, (bytes, bytearray)):
+        parts: list[str] = []
+        seen: set[str] = set()
+        for item in val:
+            text = _format_fact_field(item)
+            if text and text not in seen:
+                seen.add(text)
+                parts.append(text)
+        return ", ".join(parts)
+    return str(val).strip()
+
+
+def _append_unit_if_missing(val_text: str, unit: str) -> str:
+    val_clean = val_text.strip()
+    unit_clean = unit.strip()
+    if not val_clean or not unit_clean:
+        return val_clean
+    val_fold = val_clean.casefold()
+    unit_fold = unit_clean.casefold()
+    if val_fold == unit_fold or val_fold.endswith(unit_fold):
+        return val_clean
+    if any(ch.isalnum() for ch in unit_fold):
+        if re.search(rf"(?:(?<!\w)|(?<=\d)){re.escape(unit_fold)}(?!\w)", val_fold):
+            return val_clean
+    elif unit_fold in val_fold:
+        return val_clean
+    sep = "" if unit_clean.startswith(("%", "°")) else " "
+    return f"{val_clean}{sep}{unit_clean}"
+
+
 def _compose_fact_text(
     row: Mapping[str, Any],
     entity_name: str,
     by_key: dict[str, Mapping[str, Any]],
 ) -> str:
-    explicit = _first_str(row, "text", "fact_text", "sentence", "statement")
-    if explicit:
+    entity_norm = norm_vi_key(entity_name) if entity_name else ""
+    explicit = _first_str(row, "summary", "formatted", "text", "fact_text", "sentence", "statement")
+    if explicit and (not entity_norm or norm_vi_key(explicit) != entity_norm):
         return explicit
 
-    predicate = _first_str(row, "predicate", "relation", "rel_type", "relation_type", "trait", "trait_key", "slot", "aspect")
-    raw_val = row.get("value", row.get("object", row.get("value_text", row.get("display_value", row.get("object_name", row.get("target_name"))))))
-    if isinstance(raw_val, Mapping):
-        val_text = _first_str(raw_val, "label", "name_vi", "name", "text", "value", "key")
-    elif raw_val is not None:
-        val_text = str(raw_val).strip()
-    else:
+    predicate = _first_str(
+        row,
+        "trait_name",
+        "attribute_canonical",
+        "attribute_name",
+        "trait_label",
+        "predicate",
+        "relation",
+        "rel_type",
+        "relation_type",
+        "trait",
+        "trait_key",
+        "slot",
+        "aspect",
+    )
+
+    val_text = ""
+    for val_key in (
+        "raw_value",
+        "value",
+        "object",
+        "value_text",
+        "display_value",
+        "object_name",
+        "target_name",
+    ):
+        cand = row.get(val_key)
+        if cand is None:
+            continue
+        cand_text = _format_fact_field(cand)
+        if cand_text:
+            val_text = cand_text
+            break
+
+    if not val_text:
         obj_key = _first_str(row, "object_key", "target_key")
         obj_ent = by_key.get(norm_vi_key(obj_key)) if obj_key else None
         val_text = _first_str(obj_ent, "name_vi", "label", "name", "ten") if obj_ent is not None else obj_key
 
-    if not val_text:
-        return ""
-    if entity_name and predicate:
-        return f"{entity_name} — {predicate}: {val_text}"
-    if entity_name:
-        return f"{entity_name}: {val_text}"
-    if predicate:
-        return f"{predicate}: {val_text}"
-    return val_text
+    if val_text:
+        unit_raw = _first_str(row, "unit_raw", "unit")
+        if unit_raw:
+            val_text = _append_unit_if_missing(val_text, unit_raw)
+        if entity_name and predicate:
+            return f"{entity_name} — {predicate}: {val_text}"
+        if entity_name:
+            return f"{entity_name}: {val_text}"
+        if predicate:
+            return f"{predicate}: {val_text}"
+        return val_text
+
+    materials_txt = _format_fact_field(row.get("materials"))
+    pests_txt = _format_fact_field(row.get("target_pests"))
+    dosage_txt = _format_fact_field(row.get("dosage_text"))
+    timing_txt = _format_fact_field(row.get("timing_text"))
+    guide_parts: list[str] = []
+    if pests_txt:
+        guide_parts.append(f"Đối tượng phòng trừ: {pests_txt}")
+    if materials_txt:
+        guide_parts.append(f"Vật tư/hoạt chất: {materials_txt}")
+    if dosage_txt:
+        guide_parts.append(f"Liều lượng: {dosage_txt}")
+    if timing_txt:
+        guide_parts.append(f"Thời điểm: {timing_txt}")
+    if guide_parts:
+        guide_text = "; ".join(guide_parts)
+        return f"{entity_name} — {guide_text}" if entity_name else guide_text
+
+    return ""
 
 
 def _unique_sid(preferred: str, prefix: str, counter: int, used: set[str]) -> str:

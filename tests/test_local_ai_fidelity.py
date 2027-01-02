@@ -574,7 +574,7 @@ def test_sft_comprehensive_vi_typo_injector_preserves_codes_and_numbers() -> Non
     import importlib.util
     import random
 
-    script_path = Path("scripts/build_slm_sft_dataset.py").resolve()
+    script_path = Path("scripts/archive/build_slm_sft_dataset.py").resolve()
     spec = importlib.util.spec_from_file_location("build_slm_sft_dataset", script_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)

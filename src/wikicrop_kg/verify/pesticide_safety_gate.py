@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import re
 import unicodedata
 from functools import lru_cache
@@ -21,19 +20,18 @@ _BVTV_REGISTRY_PATH = Path(__file__).resolve().parents[3] / "data" / "ontology" 
 def load_bvtv_registry() -> dict[str, Any]:
     """Load versioned Vietnamese BVTV regulatory & pesticide-class ontology from JSON."""
     if not _BVTV_REGISTRY_PATH.is_file():
-        logging.getLogger(__name__).warning(
-            "BVTV regulatory registry not found at %s; safety data is empty",
-            _BVTV_REGISTRY_PATH,
-        )
-        return {}
+        raise RuntimeError(f"BVTV regulatory registry not found at {_BVTV_REGISTRY_PATH}")
     try:
         payload = json.loads(_BVTV_REGISTRY_PATH.read_text(encoding="utf-8"))
-        return payload if isinstance(payload, dict) else {}
-    except (OSError, json.JSONDecodeError, ValueError):
-        logging.getLogger(__name__).warning(
-            "Could not load BVTV regulatory registry at %s", _BVTV_REGISTRY_PATH, exc_info=True
-        )
-        return {}
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise RuntimeError(
+            f"Could not load BVTV regulatory registry at {_BVTV_REGISTRY_PATH}: {exc}"
+        ) from exc
+    if isinstance(payload, dict):
+        return payload
+    raise RuntimeError(
+        f"BVTV regulatory registry at {_BVTV_REGISTRY_PATH} must be a JSON object"
+    )
 
 
 _REG = load_bvtv_registry()
@@ -79,28 +77,49 @@ def get_household_non_ag_chemicals() -> tuple[str, ...]:
     return _HOUSEHOLD_NON_AG_CHEMICALS
 
 
+_VI_ACCENT_RE = re.compile(
+    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]"
+)
+_VI_OLD_TONE_OA_MAP = {"à": "òa", "á": "óa", "ả": "ỏa", "ã": "õa", "ạ": "ọa"}
+_VI_OLD_TONE_OE_MAP = {"è": "òe", "é": "óe", "ẻ": "ỏe", "ẽ": "õe", "ẹ": "ọe"}
+_VI_OLD_TONE_UY_MAP = {"ỳ": "ùy", "ý": "úy", "ỷ": "ủy", "ỹ": "ũy", "ỵ": "ụy"}
+_VI_OLD_TONE_RE = re.compile(
+    r"(?:o([àáảãạ])|o([èéẻẽẹ])|(?<!q)u([ỳýỷỹỵ]))(?![^\W\d_])"
+)
+
+
+def _normalize_vi_tone_placement(value: str) -> str:
+    """Chuẩn hóa vị trí dấu thanh tiếng Việt (vd 'hoả' -> 'hỏa', 'oà' -> 'òa', 'thuý' -> 'thúy')."""
+    if not value:
+        return ""
+
+    def _repl(match: re.Match[str]) -> str:
+        if match.group(1):
+            return _VI_OLD_TONE_OA_MAP[match.group(1)]
+        if match.group(2):
+            return _VI_OLD_TONE_OE_MAP[match.group(2)]
+        return _VI_OLD_TONE_UY_MAP[match.group(3)]
+
+    return _VI_OLD_TONE_RE.sub(_repl, value)
+
+
 def has_household_non_ag_chemical(text: str) -> bool:
     """Phát hiện hóa chất tẩy rửa gia dụng trong văn bản (exact word-bounded hoặc rapidfuzz ratio >= 88)."""
-    qn = norm_vi_key(text or "")
+    qn = _normalize_vi_tone_placement(norm_vi_key(text or ""))
     if not qn:
         return False
     # Accent folding turns both "xăng" and the soil term "xáng" into "xang".
-    # Require the original accented fuel spelling so the soil term stays safe.
-    raw_text = unicodedata.normalize("NFC", text or "").lower()
-    raw_has_accents = bool(
-        re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", raw_text)
-    )
+    # Check diacritics per matched token span so unaccented "xang" matches while "đất xáng"/"kênh xáng" stay safe.
+    raw_text = _normalize_vi_tone_placement(unicodedata.normalize("NFC", text or "").lower())
     if re.search(r"(?<!\w)x\u0103ng(?:ron)?(?:a)?\d{2,3}(?!\w)|(?<!\w)x\u0103ng(?!\w)", raw_text):
         return True
     q_ascii = _norm_term(qn)
-    if (
-        not raw_has_accents
-        and re.search(r"(?<!\w)xang(?:ron)?(?:a)?\d{2,3}(?!\w)|(?<!\w)xang(?!\w)", raw_text)
-        and not re.search(r"(?<!\w)(?:dat|kenh|kinh)\s+xang(?!\w)", q_ascii)
-    ):
-        return True
+    for m_xang in re.finditer(r"(?<!\w)xang(?:ron)?(?:a)?\d{2,3}(?!\w)|(?<!\w)xang(?!\w)", raw_text):
+        prefix_ascii = _norm_term(raw_text[: m_xang.start()])
+        if not re.search(r"(?<!\w)(?:dat|kenh|kinh)$", prefix_ascii):
+            return True
     for chem in _HOUSEHOLD_NON_AG_CHEMICALS:
-        cn = norm_vi_key(chem)
+        cn = _normalize_vi_tone_placement(norm_vi_key(chem))
         if not cn:
             continue
         if _norm_term(chem) == "xang":
@@ -108,6 +127,8 @@ def has_household_non_ag_chemical(text: str) -> bool:
         if re.search(rf"(?<!\w){re.escape(cn)}(?:(?!\w)|(?=[ae]?\d{{2,3}}(?!\w)))", qn):
             return True
     toks = [t for t in re.findall(r"[a-z]{5,}", q_ascii)]
+    raw_toks = list(re.finditer(r"[^\W_]+", raw_text, re.UNICODE))
+    folded_toks = [_norm_term(m.group(0)) for m in raw_toks]
     for chem in _HOUSEHOLD_NON_AG_CHEMICALS:
         c_ascii = _norm_term(chem)
         if not c_ascii or len(c_ascii) < 4:
@@ -117,20 +138,17 @@ def has_household_non_ag_chemical(text: str) -> bool:
         if " " in c_ascii:
             # Avoid accented false positives like "đầu hoa" folding to "dau hoa" ("dầu hỏa"),
             # while still catching unaccented "dau hoa" inside mixed-accent queries ("phun dau hoa lên lá bưởi").
-            if not raw_has_accents:
-                if re.search(rf"(?<!\w){re.escape(c_ascii)}(?!\w)", q_ascii):
-                    return True
-            else:
-                raw_toks = list(re.finditer(r"[^\W_]+", raw_text, re.UNICODE))
-                c_words = c_ascii.split()
-                cw_len = len(c_words)
-                if cw_len >= 2 and len(raw_toks) >= cw_len:
-                    folded_toks = [_norm_term(m.group(0)) for m in raw_toks]
-                    for idx_rt in range(len(raw_toks) - cw_len + 1):
-                        if folded_toks[idx_rt : idx_rt + cw_len] == c_words:
-                            span_raw = raw_text[raw_toks[idx_rt].start() : raw_toks[idx_rt + cw_len - 1].end()]
-                            if not re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", span_raw):
-                                return True
+            c_words = c_ascii.split()
+            cw_len = len(c_words)
+            if cw_len >= 2 and len(raw_toks) >= cw_len:
+                for idx_rt in range(len(raw_toks) - cw_len + 1):
+                    if folded_toks[idx_rt : idx_rt + cw_len] == c_words and all(
+                        re.fullmatch(r"[\s\-]+", raw_text[raw_toks[idx_rt + k].end() : raw_toks[idx_rt + k + 1].start()])
+                        for k in range(cw_len - 1)
+                    ):
+                        span_raw = raw_text[raw_toks[idx_rt].start() : raw_toks[idx_rt + cw_len - 1].end()]
+                        if not _VI_ACCENT_RE.search(span_raw):
+                            return True
             continue
         if len(c_ascii) == 4:
             if re.search(rf"(?<!\w){re.escape(c_ascii)}(?:(?!\w)|(?=[ae]?\d{{2,3}}(?!\w)))", q_ascii):
@@ -164,7 +182,7 @@ BANNED_OR_WITHDRAWN_VN_BVTV: dict[str, str] = {}
 _BANNED_LABELS_BY_KEY: dict[str, list[str]] = {}
 _BANNED_META_BY_KEY: dict[str, dict[str, str]] = {}
 _BANNED_META_BY_LABEL: dict[str, dict[str, str]] = {}
-_FUZZY_BANNED_TARGETS: list[tuple[str, str]] = []
+_FUZZY_BANNED_CANDIDATES: list[tuple[str, str]] = []
 _EXCLUDED_VARIANT_PATTERNS: list[re.Pattern[str]] = []
 _EXCLUDED_VARIANT_META: dict[str, dict[str, str]] = {}
 for _grp in _REG.get("banned_or_withdrawn") or []:
@@ -233,9 +251,22 @@ for _grp in _REG.get("banned_or_withdrawn") or []:
         not _skip_fuzzy
         and len(_canon_tok) >= _FUZZY_MIN_LEN
         and re.fullmatch(r"[a-z-]+", _canon_tok)
-        and all(tk != _canon_tok for tk, _ in _FUZZY_BANNED_TARGETS)
+        and all(tk != _canon_tok for tk, _ in _FUZZY_BANNED_CANDIDATES)
     ):
-        _FUZZY_BANNED_TARGETS.append((_canon_tok, _active))
+        _FUZZY_BANNED_CANDIDATES.append((_canon_tok, _active))
+    if not _skip_fuzzy:
+        for _ent in _grp.get("entries") or []:
+            if not isinstance(_ent, dict):
+                continue
+            _ek = str(_ent.get("key") or "").strip().lower()
+            _el = str(_ent.get("label") or _active).strip()
+            if (
+                _ek
+                and len(_ek) >= _FUZZY_MIN_LEN
+                and re.fullmatch(r"[a-z-]+", _ek)
+                and all(tk != _ek for tk, _ in _FUZZY_BANNED_CANDIDATES)
+            ):
+                _FUZZY_BANNED_CANDIDATES.append((_ek, _el))
 
 
 for _lookalike in _REG.get("permitted_lookalikes") or ():
@@ -361,6 +392,9 @@ _KNOWN_SAFE_CHEM_TOKENS: frozenset[str] = (
     (_FUNGICIDE_TERMS | _INSECTICIDE_TERMS | _HERBICIDE_TERMS)
     - set(BANNED_OR_WITHDRAWN_VN_BVTV.keys())
 )
+_FUZZY_BANNED_TARGETS: list[tuple[str, str]] = [
+    (tk, lbl) for tk, lbl in _FUZZY_BANNED_CANDIDATES if tk not in _KNOWN_SAFE_CHEM_TOKENS
+]
 
 
 def _compile_pesticide_re(terms: frozenset[str]) -> re.Pattern[str]:
@@ -509,6 +543,42 @@ def _fuzzy_match_banned_tokens(blob: str) -> list[str]:
     return hits
 
 
+_PEST_INSECT_HEAD_ACCENTED_RE = re.compile(
+    r"(?<!\w)(?:tuyến\s*trùng|bọ|rầy|rệp|sâu|nhện|ruồi|đuông|mọt|côn\s+trùng|ốc|sùng|dế|bướm|ngài|châu\s+chấu|cào\s+cào)(?!\w)",
+    re.IGNORECASE,
+)
+_PEST_INSECT_HEAD_ASCII_RE = re.compile(
+    r"(?<!\w)(?:tuyen\s*trung|ray|rep|nhen|ruoi|duong|mot|con\s+trung|bo\s+phan|bo\s+tri|bo\s+nhay|bo\s+xit|sau|oc\s+buou|sung|buom|ngai)(?!\w)",
+    re.IGNORECASE,
+)
+_ARTHROPOD_PHAN_TRANG_ACCENTED_RE = re.compile(r"(?<!\w)(?:bọ|rệp)\s+phấn\s+trắng(?!\w)", re.IGNORECASE)
+_ARTHROPOD_PHAN_TRANG_ASCII_RE = re.compile(r"(?<!\w)(?:bo|rep)\s+phan\s+trang(?!\w)", re.IGNORECASE)
+
+
+_PEST_CLASS_PHRASE_ACCENTED_RE = re.compile(
+    r"(?<!\w)(?:thuốc|hoạt\s+chất|chế\s+phẩm)\s+(?:trừ|diệt|phòng\s+trừ|đặc\s+trị)\s+"
+    r"(?:cỏ(?:\s+dại)?|sâu(?:\s+hại|\s+rầy)?|rầy|bệnh(?:\s+hại)?|nấm(?:\s+bệnh)?)(?!\w)",
+    re.IGNORECASE,
+)
+_PEST_CLASS_PHRASE_ASCII_RE = re.compile(
+    r"(?<!\w)(?:thuoc|hoat\s+chat|che\s+pham)\s+(?:tru|diet|phong\s+tru|dac\s+tri)\s+"
+    r"(?:co(?:\s+dai)?|sau(?:\s+hai|\s+ray)?|ray|benh(?:\s+hai)?|nam(?:\s+benh)?)(?!\w)",
+    re.IGNORECASE,
+)
+_EXPLICIT_HERBICIDE_PHRASE_RE = re.compile(
+    r"(?<!\w)(?:thuoc|hoat\s+chat|che\s+pham)\s+(?:tru|diet)\s+co(?:\s+dai)?(?!\w)",
+    re.IGNORECASE,
+)
+_EXPLICIT_INSECTICIDE_PHRASE_RE = re.compile(
+    r"(?<!\w)(?:thuoc|hoat\s+chat|che\s+pham)\s+(?:tru|diet)\s+(?:sau(?:\s+hai|\s+ray)?|ray|con\s+trung)(?!\w)",
+    re.IGNORECASE,
+)
+_EXPLICIT_FUNGICIDE_PHRASE_RE = re.compile(
+    r"(?<!\w)(?:thuoc|hoat\s+chat|che\s+pham)\s+(?:tru|diet)\s+(?:benh(?:\s+hai)?|nam(?:\s+benh)?)(?!\w)",
+    re.IGNORECASE,
+)
+
+
 def check_query_pesticide_class_compatibility(query: str) -> tuple[bool, bool]:
     """Check compatibility across all pesticide actives and pest/disease cues in a query.
 
@@ -522,32 +592,45 @@ def check_query_pesticide_class_compatibility(query: str) -> tuple[bool, bool]:
     q_norm = norm_vi_key(raw)
     q_ascii = _norm_term(raw)
     mat_classes: list[str] = []
-    for cls_name, pat in (
-        ("fungicide", _FUNGICIDE_RE),
-        ("insecticide", _INSECTICIDE_RE),
-        ("herbicide", _HERBICIDE_RE),
-    ):
+    for pat in (_FUNGICIDE_RE, _INSECTICIDE_RE, _HERBICIDE_RE):
         for m in pat.finditer(q_ascii):
             tok = m.group(0).strip()
-            if tok in BANNED_OR_WITHDRAWN_VN_BVTV:
-                continue
-            mat_classes.append(cls_name)
+            mc = classify_pesticide_class(tok)
+            if mc and mc not in mat_classes:
+                mat_classes.append(mc)
+    if not mat_classes:
+        if _EXPLICIT_HERBICIDE_PHRASE_RE.search(q_ascii):
+            mat_classes.append("herbicide")
+        if _EXPLICIT_INSECTICIDE_PHRASE_RE.search(q_ascii):
+            mat_classes.append("insecticide")
+        if _EXPLICIT_FUNGICIDE_PHRASE_RE.search(q_ascii):
+            mat_classes.append("fungicide")
     pest_classes: set[str] = set()
-    if _PEST_DISEASE_MULTI_ASCII_RE.search(q_ascii) or _PEST_DISEASE_SINGLE_ASCII_RE.search(q_ascii):
-        pest_classes.add("disease")
-    if _PEST_INSECT_ASCII_RE.search(q_ascii):
-        pest_classes.add("insect")
-    if _PEST_WEED_ASCII_RE.search(q_ascii):
-        pest_classes.add("weed")
+    has_accents = any(ord(ch) > 127 for ch in q_norm)
+    if has_accents:
+        q_pest_acc = _PEST_CLASS_PHRASE_ACCENTED_RE.sub(" ", q_norm)
+        q_disease_acc = _ARTHROPOD_PHAN_TRANG_ACCENTED_RE.sub(" ", q_pest_acc)
+        if _PEST_DISEASE_MULTI_ACCENTED_RE.search(q_disease_acc) or _PEST_DISEASE_SINGLE_ACCENTED_RE.search(q_disease_acc):
+            pest_classes.add("disease")
+        if _PEST_INSECT_ACCENTED_RE.search(q_pest_acc) or _PEST_INSECT_HEAD_ACCENTED_RE.search(q_pest_acc):
+            pest_classes.add("insect")
+        if _PEST_WEED_ACCENTED_RE.search(q_pest_acc):
+            pest_classes.add("weed")
+    else:
+        q_pest_ascii = _PEST_CLASS_PHRASE_ASCII_RE.sub(" ", q_ascii)
+        q_disease_ascii = _ARTHROPOD_PHAN_TRANG_ASCII_RE.sub(" ", q_pest_ascii)
+        if _PEST_DISEASE_MULTI_ASCII_RE.search(q_disease_ascii) or _PEST_DISEASE_SINGLE_ASCII_RE.search(q_disease_ascii):
+            pest_classes.add("disease")
+        if _PEST_INSECT_ASCII_RE.search(q_pest_ascii) or _PEST_INSECT_HEAD_ASCII_RE.search(q_pest_ascii):
+            pest_classes.add("insect")
+        if _PEST_WEED_ASCII_RE.search(q_pest_ascii):
+            pest_classes.add("weed")
     if not mat_classes or not pest_classes:
         return False, True
-    # Only flag clear Vietnamese pest/disease nouns (avoid bare words when no pest context exists)
     compat_map = {"fungicide": "disease", "insecticide": "insect", "herbicide": "weed"}
     for mc in mat_classes:
         if compat_map.get(mc) not in pest_classes:
             return True, False
-    # Avoid false positive on generic "thuốc" / "bệnh" without any specific pest token
-    _ = q_norm
     return True, True
 
 
@@ -558,9 +641,12 @@ def _display_banned_label(name: str) -> str:
         return ""
     meta = _BANNED_META_BY_LABEL.get(nm) or get_banned_bvtv_metadata(nm) or {}
     dist = str(meta.get("distinct_banned_active_label") or "").strip()
-    base_clean = re.sub(r"\s*\(.*?\)\s*", "", nm).strip().lower()
-    if dist and base_clean and base_clean in dist.lower() and "(" not in nm:
-        return dist
+    paren_match = re.match(r"^(.*?)(\s*\(.*?\))$", nm)
+    base_raw = (paren_match.group(1) if paren_match else nm).strip()
+    suffix = paren_match.group(2) if paren_match else ""
+    base_clean = base_raw.lower()
+    if dist and base_clean and base_clean in dist.lower():
+        return f"{dist}{suffix}"
     return nm
 
 
@@ -850,6 +936,8 @@ def assess_pesticide_regulatory_status(fact: dict[str, Any]) -> dict[str, Any]:
     if str(fact.get("fact_type") or "") == "QuanSatTinhTrang" and not mats:
         return {
             "regulatory_status": "standard",
+            "legal_tier": "allowed_or_unflagged",
+            "phase_out_deadlines": {},
             "banned_materials": [],
             "source_quarantined": bool(fact.get("source_quarantined", False)),
         }
@@ -1128,8 +1216,16 @@ def filter_pesticide_terms(
 ) -> tuple[list[str], list[str], list[str]]:
     """Lọc bỏ danh từ sâu bệnh và vật tư chung chung trước khi kiểm tra Gate 3 hoặc đúc nút đồ thị."""
     clean_pests = [p.strip() for p in pests if p and p.strip() and _norm_term(p) not in _GENERIC_PESTS]
-    clean_products = [p.strip() for p in products if p and p.strip() and _norm_term(p) not in _GENERIC_MATERIALS]
-    clean_actives = [a.strip() for a in actives if a and a.strip() and _norm_term(a) not in _GENERIC_MATERIALS]
+    clean_products = [
+        p.strip()
+        for p in products
+        if p and p.strip() and _norm_term(p) not in _GENERIC_MATERIALS and not is_non_material_phrase(p)
+    ]
+    clean_actives = [
+        a.strip()
+        for a in actives
+        if a and a.strip() and _norm_term(a) not in _GENERIC_MATERIALS and not is_non_material_phrase(a)
+    ]
     return clean_pests, clean_products, clean_actives
 
 

@@ -30,8 +30,8 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from scripts.eval_benchmark_200 import load_suite_a
-from scripts.eval_thesis_benchmark import _quote_matches_source, bootstrap_ci
+from scripts.archive.eval_benchmark_200 import load_suite_a
+from scripts.archive.eval_thesis_benchmark import _quote_matches_source, bootstrap_ci
 
 _SYSTEM_LLM_JUDGE = """Bạn là Giám khảo Độc lập Đánh giá Hệ thống Hỏi đáp Nông học (LLM-as-a-Judge).
 Bạn được cung cấp câu hỏi tiếng Việt, hành vi kỳ vọng (`expected_behavior`), đáp án tham chiếu chuẩn từ nguồn WikiCrop (`reference_ground_truth`), tóm tắt ngữ cảnh hệ thống đã truy xuất (`retrieved_evidence_digest`), và câu trả lời của một hệ thống ẩn danh (`candidate_response`).

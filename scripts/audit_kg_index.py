@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 import unicodedata
 from collections import Counter, defaultdict, deque
 from pathlib import Path
@@ -209,12 +210,36 @@ _LIEN_QUAN_ALLOWED_DST: frozenset[str] = frozenset({
 })
 
 
+_REQUIRED_INDEX_FILES: tuple[str, ...] = (
+    "entities.jsonl",
+    "facts.jsonl",
+    "relationships.jsonl",
+    "text_units.jsonl",
+    "communities.jsonl",
+)
+
+
 def _norm(s: str | None) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFC", s or "")).strip().lower()
 
 
-def _load_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
+def _entity_label(ent: dict[str, Any]) -> str:
+    return str(ent.get("sub_label") or ent.get("label") or "").strip()
+
+
+def _rel_endpoint_label(rel: dict[str, Any], side: str, ent_by_key: dict[str, dict[str, Any]]) -> str:
+    key = str(rel.get(f"{side}_key") or "")
+    if key in ent_by_key:
+        lbl = _entity_label(ent_by_key[key])
+        if lbl:
+            return lbl
+    return str(rel.get(f"{side}_sub_label") or rel.get(f"{side}_label") or "").strip()
+
+
+def _load_jsonl(path: Path, *, required: bool = False) -> list[dict[str, Any]]:
+    if not path.is_file():
+        if required:
+            raise FileNotFoundError(f"Missing required index file: {path}")
         return []
     return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
 
@@ -304,11 +329,15 @@ def audit_index_dir(
     schema_version: str | None = None,
 ) -> dict[str, Any]:
     """Chạy đầy đủ bộ kiểm toán chất lượng lên thư mục GraphRAG index."""
-    entities = _load_jsonl(index_dir / "entities.jsonl")
-    facts = _load_jsonl(index_dir / "facts.jsonl")
-    rels = _load_jsonl(index_dir / "relationships.jsonl")
-    text_units = _load_jsonl(index_dir / "text_units.jsonl")
-    communities = _load_jsonl(index_dir / "communities.jsonl")
+    for fname in _REQUIRED_INDEX_FILES:
+        req_p = index_dir / fname
+        if not req_p.is_file():
+            raise FileNotFoundError(f"Missing required index file: {req_p}")
+    entities = _load_jsonl(index_dir / "entities.jsonl", required=True)
+    facts = _load_jsonl(index_dir / "facts.jsonl", required=True)
+    rels = _load_jsonl(index_dir / "relationships.jsonl", required=True)
+    text_units = _load_jsonl(index_dir / "text_units.jsonl", required=True)
+    communities = _load_jsonl(index_dir / "communities.jsonl", required=True)
 
     manifest_p = index_dir / "manifest.json"
     manifest = json.loads(manifest_p.read_text(encoding="utf-8")) if manifest_p.exists() else {}
@@ -407,7 +436,7 @@ def audit_index_dir(
     taxon_rank_violations = 0
     subtribe_samples: list[str] = []
     for e in entities:
-        if e.get("label") != "PhanLoaiSinhHoc":
+        if _entity_label(e) != "PhanLoaiSinhHoc":
             continue
         tkey = str(e.get("entity_key") or "")
         rk = _parse_taxon_rank_from_key(tkey)
@@ -433,10 +462,12 @@ def audit_index_dir(
     plantae_children_count = 0
     non_bo_plantae_children = 0
     for r in rels:
+        src_lbl = _rel_endpoint_label(r, "src", ek)
+        dst_lbl = _rel_endpoint_label(r, "dst", ek)
         if (
             r.get("rel_type") == "BAO_GOM"
-            and r.get("src_label") == "PhanLoaiSinhHoc"
-            and r.get("dst_label") == "PhanLoaiSinhHoc"
+            and src_lbl == "PhanLoaiSinhHoc"
+            and dst_lbl == "PhanLoaiSinhHoc"
         ):
             sk = str(r.get("src_key") or "")
             dk = str(r.get("dst_key") or "")
@@ -452,17 +483,17 @@ def audit_index_dir(
                 taxon_rank_violation_samples.append(f"edge_rank:{sk}->{dk}")
         elif (
             r.get("rel_type") == "THUOC_PHAN_LOAI"
-            and r.get("dst_label") == "PhanLoaiSinhHoc"
+            and dst_lbl == "PhanLoaiSinhHoc"
             and r.get("dst_key") != "taxon:plantae"
         ):
-            src_specific_taxa.add((str(r.get("src_label") or ""), str(r.get("src_key") or "")))
+            src_specific_taxa.add((src_lbl, str(r.get("src_key") or "")))
 
     redundant_plantae_links = sum(
         1
         for r in rels
         if r.get("rel_type") == "THUOC_PHAN_LOAI"
         and r.get("dst_key") == "taxon:plantae"
-        and (str(r.get("src_label") or ""), str(r.get("src_key") or "")) in src_specific_taxa
+        and (_rel_endpoint_label(r, "src", ek), str(r.get("src_key") or "")) in src_specific_taxa
     )
     taxa_with_multiple_parents = sum(1 for v in taxon_parents.values() if len(v) > 1)
 
@@ -471,7 +502,7 @@ def audit_index_dir(
     by_label_fuzzy: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
     by_name_cross: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for e in entities:
-        lbl = str(e.get("label") or "")
+        lbl = _entity_label(e)
         ten = str(e.get("ten") or "")
         key = str(e.get("entity_key") or "")
         by_label_name[(lbl, _norm(ten))].add(key)
@@ -496,7 +527,7 @@ def audit_index_dir(
         if len({x[0] for x in v}) > 1 and nm not in waived_cross_homonyms
     ]
 
-    crops = [e for e in entities if e.get("label") == "CayTrong"]
+    crops = [e for e in entities if _entity_label(e) == "CayTrong"]
     crop_name_set = {_norm(c.get("ten")) for c in crops}
     crops_non_crop_concepts = sorted(
         c["ten"] for c in crops if _norm(c.get("ten")) in _NON_CROP_CONCEPT_NAMES
@@ -508,10 +539,10 @@ def audit_index_dir(
     subgroups_matching_crop_names_list = sorted(
         e["entity_key"]
         for e in entities
-        if e.get("label") == "PhanNhomGiong" and _norm(e.get("ten")) in crop_name_set
+        if _entity_label(e) == "PhanNhomGiong" and _norm(e.get("ten")) in crop_name_set
     )
 
-    nhom_cay_nodes = [e for e in entities if e.get("label") == "NhomCay"]
+    nhom_cay_nodes = [e for e in entities if _entity_label(e) == "NhomCay"]
     nhom_cay_count = len(nhom_cay_nodes)
 
     quant_facts = [
@@ -536,7 +567,11 @@ def audit_index_dir(
     unverified_page_structure_edges = 0
 
     for r in rels:
-        sig = (str(r.get("rel_type") or ""), str(r.get("src_label") or ""), str(r.get("dst_label") or ""))
+        sig = (
+            str(r.get("rel_type") or ""),
+            _rel_endpoint_label(r, "src", ek),
+            _rel_endpoint_label(r, "dst", ek),
+        )
         if not _is_signature_allowed(*sig, allowed):
             schema_violation_counts[sig] += 1
         props = r.get("props") or {}
@@ -612,7 +647,7 @@ def audit_index_dir(
         forbid = default_forbidden_by_pid.get(pid, set())
         if forbid:
             for e in entities:
-                if e.get("label") in {"GiongCay", "CayTrong"}:
+                if _entity_label(e) in {"GiongCay", "CayTrong"}:
                     ek_low = str(e.get("entity_key") or "").lower()
                     pid_match = (
                         (pid == 245 and "mia_vn08_270" in ek_low)
@@ -660,19 +695,30 @@ def audit_index_dir(
     crops_with_nhom = {
         r["dst_key"]
         for r in rels
-        if r.get("rel_type") == "BAO_GOM" and r.get("src_label") == "NhomCay" and r.get("dst_label") == "CayTrong"
+        if r.get("rel_type") == "BAO_GOM"
+        and _rel_endpoint_label(r, "src", ek) == "NhomCay"
+        and _rel_endpoint_label(r, "dst", ek) == "CayTrong"
     }
     crops_missing_nhom = [
         str(e.get("ten") or e.get("entity_key"))
         for e in entities
-        if e.get("label") == "CayTrong" and e.get("entity_key") not in crops_with_nhom
+        if _entity_label(e) == "CayTrong" and e.get("entity_key") not in crops_with_nhom
     ]
     taxon_adj: dict[str, set[str]] = defaultdict(set)
     for r in rels:
-        if r.get("rel_type") == "BAO_GOM" and r.get("src_label") == "PhanLoaiSinhHoc" and r.get("dst_label") == "PhanLoaiSinhHoc":
+        if (
+            r.get("rel_type") == "BAO_GOM"
+            and _rel_endpoint_label(r, "src", ek) == "PhanLoaiSinhHoc"
+            and _rel_endpoint_label(r, "dst", ek) == "PhanLoaiSinhHoc"
+        ):
             taxon_adj[str(r.get("dst_key") or "")].add(str(r.get("src_key") or ""))
     taxon_roots: list[str] = []
-    for tkey in (str(e.get("entity_key") or "") for e in entities if e.get("label") == "PhanLoaiSinhHoc" and e.get("entity_key") not in {"taxon:plantae", "taxon:fungi", "taxon:animalia", "taxon:bacteria"}):
+    for tkey in (
+        str(e.get("entity_key") or "")
+        for e in entities
+        if _entity_label(e) == "PhanLoaiSinhHoc"
+        and e.get("entity_key") not in {"taxon:plantae", "taxon:fungi", "taxon:animalia", "taxon:bacteria"}
+    ):
         cur_t = tkey
         seen_tr: set[str] = set()
         found_top = False
@@ -690,7 +736,7 @@ def audit_index_dir(
     saubenh_cross_pathogen_aliases = []
     element_oxide_cross_aliases = []
     for e in entities:
-        lbl = e.get("label")
+        lbl = _entity_label(e)
         ten_n = _norm(e.get("ten"))
         aliases_n = [_norm(a) for a in (e.get("aliases") or [])]
         if lbl == "SauBenh":
@@ -907,18 +953,18 @@ def audit_index_dir(
             "unmerged_dau_do_center_dups": sum(
                 1
                 for e in entities
-                if e.get("label") == "TacGiaDonVi"
+                if _entity_label(e) == "TacGiaDonVi"
                 and "đậu đỗ" in str(e.get("ten") or "").lower()
                 and "bộ môn" not in str(e.get("ten") or "").lower()
                 and str(e.get("entity_key") or "") != "tacgiadonvi:trung_tam_nghien_cuu_va_phat_trien_dau_do"
             ),
             "ambiguous_robusta_subgroups": sum(
-                1 for e in entities if e.get("label") == "PhanNhomGiong" and str(e.get("ten") or "").strip() == "Robusta"
+                1 for e in entities if _entity_label(e) == "PhanNhomGiong" and str(e.get("ten") or "").strip() == "Robusta"
             ),
             "plant_age_in_dkmt": sum(
                 1
                 for e in entities
-                if e.get("label") == "DieuKienMoiTruong"
+                if _entity_label(e) == "DieuKienMoiTruong"
                 and re.search(r"\b(?:năm\s+tuổi|tháng\s+tuổi)\b", str(e.get("ten") or ""), re.IGNORECASE)
             ),
             "untyped_lien_quan_den": sum(
@@ -954,11 +1000,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     waivers_p = None if str(args.waivers).strip().lower() in {"", "none", "null"} else Path(args.waivers)
-    rep = audit_index_dir(
-        Path(args.index_dir),
-        triage_path=Path(args.triage) if args.triage else None,
-        waivers_path=waivers_p,
-    )
+    try:
+        rep = audit_index_dir(
+            Path(args.index_dir),
+            triage_path=Path(args.triage) if args.triage else None,
+            waivers_path=waivers_p,
+        )
+    except FileNotFoundError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     txt = json.dumps(rep, ensure_ascii=False, indent=2)
     if args.out:
         out_p = Path(args.out)

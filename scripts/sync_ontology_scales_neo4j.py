@@ -49,16 +49,42 @@ def main() -> int:
                 MATCH (t:TinhTrang)
                 RETURN elementId(t) AS eid,
                        coalesce(t.concept_key, t.key, '') AS key,
-                       coalesce(t.ten, '') AS ten
+                       coalesce(t.ten, '') AS ten,
+                       coalesce(t.aliases, []) AS aliases,
+                       coalesce(t.cach_goi, []) AS cach_goi,
+                       t.scale_id AS scale_id,
+                       (t.scale_id IS NOT NULL
+                        OR t.scale_standard IS NOT NULL
+                        OR t.scale_name_vi IS NOT NULL
+                        OR t.scale_range_label IS NOT NULL
+                        OR t.scale_direction IS NOT NULL
+                        OR t.scale_json IS NOT NULL) AS has_scale_flags
                 """
             ).data()
             updates: list[dict[str, Any]] = []
+            clear_eids: list[Any] = []
             for r in rows:
                 ten = str(r.get("ten") or "").strip()
-                if not ten:
-                    continue
-                sc = match_scale_for_trait(ten)
+                aliases = [str(x).strip() for x in (r.get("aliases") or []) if str(x).strip()]
+                cach_goi = [str(x).strip() for x in (r.get("cach_goi") or []) if str(x).strip()]
+                candidates = list(dict.fromkeys(c for c in [ten, *aliases, *cach_goi] if c))
+                sc = None
+                for cand in candidates:
+                    sc = match_scale_for_trait(cand)
+                    if sc:
+                        break
                 if not sc:
+                    has_stale = bool(
+                        r.get("has_scale_flags")
+                        or r.get("scale_id") is not None
+                        or r.get("scale_standard") is not None
+                        or r.get("scale_name_vi") is not None
+                        or r.get("scale_range_label") is not None
+                        or r.get("scale_direction") is not None
+                        or r.get("scale_json") is not None
+                    )
+                    if has_stale:
+                        clear_eids.append(r["eid"])
                     continue
                 updates.append({
                     "eid": r["eid"],
@@ -86,7 +112,26 @@ def main() -> int:
                     rows=updates,
                 ).consume()
 
-            print(f"Scanned {len(rows)} :TinhTrang nodes; synced ontology scale metadata to {len(updates)} nodes.")
+            if clear_eids:
+                sess.run(
+                    """
+                    UNWIND $eids AS eid
+                    MATCH (t:TinhTrang)
+                    WHERE elementId(t) = eid
+                    REMOVE t.scale_id,
+                           t.scale_standard,
+                           t.scale_name_vi,
+                           t.scale_range_label,
+                           t.scale_direction,
+                           t.scale_json
+                    """,
+                    eids=clear_eids,
+                ).consume()
+
+            print(
+                f"Scanned {len(rows)} :TinhTrang nodes; synced ontology scale metadata to {len(updates)} nodes, "
+                f"cleared stale metadata from {len(clear_eids)} nodes."
+            )
             by_id: dict[str, int] = {}
             for u in updates:
                 by_id[u["scale_id"]] = by_id.get(u["scale_id"], 0) + 1

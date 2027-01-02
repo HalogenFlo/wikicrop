@@ -28,6 +28,7 @@ from wikicrop_kg.graph.projection_v60 import (
 )
 from wikicrop_kg.graph.soil_amendment import classify_material_role
 from wikicrop_kg.ingest.stage1_v60 import fix_broken_order_from_family
+from wikicrop_kg.verify.pesticide_safety_gate import assess_pesticide_regulatory_status
 from wikicrop_kg.verify.shacl_gate import _HEAVY_METAL_RE, _TOXIN_RE, validate_graph_shacl_v60
 from wikicrop_kg.verify.unit_norm_v60 import normalize_observation_unit_v60
 
@@ -45,6 +46,45 @@ _FERTILIZER_CUE_RE = re.compile(
 _OCR_SCRUB_RE = re.compile(
     r"(?:(?<!\d)0\s*[°ºoO]?\s*C\b|\b(?:1[4-9]0|[2-4]\d0)\s*[°ºoO]?\s*C\b|\b\d+\s*[0oO]\s*C\b)"
 )
+_SALINITY_TRAIT_RE = re.compile(r"(?:\bmặn\b|salinity)", re.IGNORECASE)
+_SALINITY_CTX_RE = re.compile(
+    r"\b(?:độ\s*mặn|chịu\s*mặn|nhiễm\s*mặn|xâm\s*nhập\s*mặn|nước\s*mặn|đất\s*mặn|nồng\s*độ\s*muối|kháng\s*mặn|ngưỡng\s*mặn|salinity)\b",
+    re.IGNORECASE,
+)
+
+
+def _normalize_salinity_permille_v60(fact: dict[str, Any]) -> dict[str, Any]:
+    """Normalize salinity observations stored with '%' to '‰', preserving ocr_permille_symbol."""
+    if not isinstance(fact, dict) or str(fact.get("fact_type") or "") != "QuanSatTinhTrang":
+        return fact
+    trait_blob = " ".join(
+        str(fact.get(k) or "")
+        for k in ("trait_name", "attribute_canonical", "trait_family", "trait_category")
+    )
+    ctx_blob = " ".join([
+        trait_blob,
+        str(fact.get("qualifier_context") or ""),
+        str(fact.get("quote") or ""),
+    ])
+    if not (_SALINITY_TRAIT_RE.search(trait_blob) or _SALINITY_CTX_RE.search(ctx_blob)):
+        return fact
+
+    canon_u = str(fact.get("canonical_unit") or "").strip()
+    raw_u = str(fact.get("unit_raw") or "").strip()
+    raw_v = str(fact.get("raw_value") or "").strip()
+    if canon_u == "%" or raw_u == "%" or (canon_u in {"", "%"} and "%" in raw_v):
+        fact["canonical_unit"] = "‰"
+        if raw_u in {"", "%"}:
+            fact["unit_raw"] = "‰"
+        if "%" in raw_v:
+            fact["raw_value"] = raw_v.replace("%", "‰")
+        if not fact.get("ocr_permille_symbol"):
+            fact["ocr_permille_symbol"] = True
+        if fact.get("canonical_value_min") is None and fact.get("gia_tri_min") is not None:
+            fact["canonical_value_min"] = fact.get("gia_tri_min")
+        if fact.get("canonical_value_max") is None and fact.get("gia_tri_max") is not None:
+            fact["canonical_value_max"] = fact.get("gia_tri_max")
+    return fact
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -728,16 +768,11 @@ def annotate_entity_coverage_v7(
         if dk:
             deg_counts[dk] += 1
 
-    fact_counts: Counter[str] = Counter()
-    for fact in facts:
-        sk = str(fact.get("subject_key") or "")
-        if sk:
-            fact_counts[sk] += 1
-
     ent_by_key = {str(e.get("entity_key") or ""): e for e in entities if e.get("entity_key")}
     by_lbl_ortho: dict[tuple[str, str], str] = {}
     alias_cands_by_lbl_ortho: dict[tuple[str, str], set[str]] = {}
     code_cands_by_lbl: dict[tuple[str, str], set[str]] = {}
+    mat_cands_by_ortho: dict[str, set[str]] = {}
     _cultivar_code_re = re.compile(r"^[A-Za-z\u0110\u0111]+-?\d+[A-Za-z0-9]*$")
     for e in entities:
         ek = str(e.get("entity_key") or "")
@@ -746,7 +781,10 @@ def annotate_entity_coverage_v7(
         if not ek or not lbl:
             continue
         if ten:
-            by_lbl_ortho.setdefault((lbl, _norm_ortho(ten)), ek)
+            t_ortho = _norm_ortho(ten)
+            by_lbl_ortho.setdefault((lbl, t_ortho), ek)
+            if lbl in {"HoatChatDuongChat", "SanPhamVatTu"} and t_ortho:
+                mat_cands_by_ortho.setdefault(t_ortho, set()).add(ek)
             if lbl == "GiongCay":
                 toks = ten.strip().split()
                 if toks:
@@ -757,6 +795,41 @@ def annotate_entity_coverage_v7(
             al_norm = _norm_ortho(str(al or "").strip())
             if al_norm:
                 alias_cands_by_lbl_ortho.setdefault((lbl, al_norm), set()).add(ek)
+                if lbl in {"HoatChatDuongChat", "SanPhamVatTu"}:
+                    mat_cands_by_ortho.setdefault(al_norm, set()).add(ek)
+
+    fact_counts: Counter[str] = Counter()
+    for fact in facts:
+        if not isinstance(fact, dict):
+            continue
+        participating: set[str] = set()
+        for sk_field in ("subject_key", "trait_key", "stage_key", "part_key"):
+            val = str(fact.get(sk_field) or "").strip()
+            if val:
+                participating.add(val)
+        for lk_field in (
+            "target_pest_keys",
+            "active_ingredient_keys",
+            "product_keys",
+            "material_keys",
+            "avoid_material_keys",
+            "condition_keys",
+            "location_keys",
+            "stage_keys",
+            "concept_keys",
+        ):
+            for val in fact.get(lk_field) or []:
+                vs = str(val or "").strip()
+                if vs:
+                    participating.add(vs)
+        for raw_mat in fact.get("materials") or []:
+            mo = _norm_ortho(str(raw_mat or "").strip())
+            if mo:
+                cands = mat_cands_by_ortho.get(mo)
+                if cands and len(cands) == 1:
+                    participating.add(next(iter(cands)))
+        for pk in participating:
+            fact_counts[pk] += 1
 
     quarantined_pids = {245, 331, 382}
     eligible_pages: list[dict[str, Any]] = []
@@ -1175,7 +1248,7 @@ def _extract_bundle_from_blocks(
                 "evidence": _resolve_all_evidence(ev_list, quote),
                 "trait_category": str(obs.get("trait_category") or ""),
             }
-            norm_fact = normalize_observation_unit_v60(fact)
+            norm_fact = _normalize_salinity_permille_v60(normalize_observation_unit_v60(fact))
             norm_fact["trait_family"] = assign_trait_family(
                 str(norm_fact.get("trait_name") or norm_fact.get("attribute_canonical") or ""),
                 str(norm_fact.get("canonical_unit") or norm_fact.get("unit_raw") or ""),
@@ -1432,10 +1505,15 @@ def finalize_canonical_facts_v60(
             continue
         if str(fact.get("fact_type") or "") == "QuanSatTinhTrang":
             fact.update(normalize_observation_unit_v60(fact))
+            _normalize_salinity_permille_v60(fact)
             fact["trait_family"] = assign_trait_family(
                 str(fact.get("attribute_canonical") or fact.get("trait_name") or ""),
                 str(fact.get("canonical_unit") or fact.get("unit_raw") or ""),
             )
+        if not str(fact.get("regulatory_status") or "").strip():
+            fact["regulatory_status"] = "standard"
+        if not str(fact.get("legal_tier") or "").strip():
+            fact["legal_tier"] = "allowed_or_unflagged"
         if str(fact.get("fact_type") or "") == "HuongDanDacTri":
             tp_keys = [
                 str(k).strip()
@@ -1808,6 +1886,94 @@ _VIBEN_C_RE = re.compile(r"\bviben[\s\-–—]*c(?:50hp)?\b", re.IGNORECASE)
 _CARBENDAZIM_EXPLICIT_RE = re.compile(r"\bcarbendazim\b|\bcarbedazin\b", re.IGNORECASE)
 _EXTRA_BANNED_BRAND_RULES = get_banned_brand_mappings()
 _PARTIAL_RESIST_RE = compile_term_word_regex(_B60_CUES.get("partial_resistance_cues") or ())
+_ACTIVE_SALT_OR_ESTER_RE = re.compile(
+    r"(?:\s+|-)((?:ethyl|methyl|butyl|propyl|isopropyl|isooctyl|sodium|potassium|amine|dimethylamine|dichloride|hydrochloride|sulfate|sulphate|acetate|oxalate))$"
+)
+
+
+def _canonical_active_base(act_norm: str) -> str:
+    base = act_norm.strip()
+    while True:
+        nxt = _ACTIVE_SALT_OR_ESTER_RE.sub("", base).strip()
+        if nxt == base or len(nxt) < 5:
+            break
+        base = nxt
+    return base
+
+
+def _active_matches_text(act_norm: str, target_norm: str) -> bool:
+    if not act_norm or not target_norm:
+        return False
+    if act_norm == target_norm:
+        return True
+    if re.search(rf"(?<![\w-]){re.escape(act_norm)}(?![\w-])", target_norm):
+        return True
+    base_act = _canonical_active_base(act_norm)
+    if base_act != act_norm and len(base_act) >= 5:
+        return bool(re.search(rf"(?<![\w-]){re.escape(base_act)}(?![\w-])", target_norm))
+    return False
+
+
+def _augment_banned_brand_materials(text_blob: str, banned_list: list[str]) -> list[str]:
+    out = [str(b) for b in banned_list if str(b or "").strip()]
+    if _VIBEN_C_RE.search(text_blob) and not _CARBENDAZIM_EXPLICIT_RE.search(text_blob):
+        out = [b for b in out if "carbendazim (viben)" not in b.lower()]
+    existing_b_low = {b.lower() for b in out}
+    for pat, actives, trade in _EXTRA_BANNED_BRAND_RULES:
+        if pat.search(text_blob):
+            for a_name in actives:
+                if a_name == "Copper oxychloride":
+                    continue
+                label_str = f"{a_name} ({trade})" if trade.lower() != a_name.lower() else a_name
+                if label_str.lower() not in existing_b_low:
+                    out.append(label_str)
+                    existing_b_low.add(label_str.lower())
+    return out
+
+
+def _reapply_bvtv_regulatory_tags_v60(facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Tag/refresh BVTV regulatory status on all facts and guarantee non-empty regulatory_status."""
+    annotate_banned_bvtv_v60(facts)
+    for fact in facts:
+        if not isinstance(fact, dict):
+            continue
+        if fact.get("fact_type") in {"HuongDanDacTri", "BuocCanhTac"}:
+            quote = str(fact.get("quote") or "").strip()
+            if not quote and isinstance(fact.get("evidence"), list) and fact["evidence"]:
+                quote = str(fact["evidence"][0].get("quote") or "").strip()
+            mats_blob = " ".join([quote, str(fact.get("summary") or ""), *map(str, fact.get("materials") or [])])
+            banned_list = _augment_banned_brand_materials(mats_blob, list(fact.get("banned_materials") or []))
+            fact["banned_materials"] = banned_list
+            if banned_list:
+                fact["regulatory_status"] = "banned_or_withdrawn_vn"
+        if not str(fact.get("regulatory_status") or "").strip():
+            fact["regulatory_status"] = "standard"
+        if not str(fact.get("legal_tier") or "").strip():
+            fact["legal_tier"] = "allowed_or_unflagged"
+    return facts
+
+
+def _annotate_text_units_bvtv_v60(text_units: list[dict[str, Any]]) -> None:
+    """Tag text_units mentioning banned BVTV materials with regulatory metadata without altering raw provenance."""
+    for u in text_units:
+        if not isinstance(u, dict):
+            continue
+        raw_txt = str(u.get("clean_text") or "")
+        status = assess_pesticide_regulatory_status({
+            "fact_type": "HuongDanDacTri",
+            "quote": raw_txt,
+            "materials": [],
+        })
+        banned_list = _augment_banned_brand_materials(raw_txt, list(status.get("banned_materials") or []))
+        u["banned_materials"] = banned_list
+        if banned_list:
+            u["regulatory_status"] = "banned_or_withdrawn_vn"
+            u["legal_tier"] = str(status.get("legal_tier") or "banned_vn")
+        else:
+            u["regulatory_status"] = str(status.get("regulatory_status") or "standard")
+            u["legal_tier"] = str(status.get("legal_tier") or "allowed_or_unflagged")
+        if status.get("phase_out_deadlines"):
+            u["phase_out_deadlines"] = dict(status["phase_out_deadlines"])
 
 
 def _materialize_banned_actives_v60(
@@ -1840,17 +2006,30 @@ def _materialize_banned_actives_v60(
     def _ensure_act(active_name: str, is_banned: bool = True) -> str:
         nonlocal added_entities
         act_norm = norm_vi_key(active_name)
+        base_act = _canonical_active_base(act_norm)
         act_key = act_key_by_norm.get(act_norm)
+        if not act_key and base_act != act_norm:
+            act_key = act_key_by_norm.get(base_act)
         if not act_key:
             act_key = f"hoatchatduongchat:{slugify_vi(active_name)}"
             if act_key not in ent_by_key:
+                aliases_init: list[str] = []
+                if base_act != act_norm:
+                    base_display = re.sub(
+                        _ACTIVE_SALT_OR_ESTER_RE.pattern,
+                        "",
+                        active_name.strip(),
+                        flags=re.IGNORECASE,
+                    ).strip(" -")
+                    if base_display and norm_vi_key(base_display) != act_norm:
+                        aliases_init.append(base_display)
                 new_ent = {
                     "entity_key": act_key,
                     "sub_label": "HoatChatDuongChat",
                     "label": "HoatChatDuongChat",
                     "ten": active_name,
-                    "aliases": [],
-                    "cach_goi": [],
+                    "aliases": aliases_init,
+                    "cach_goi": list(aliases_init),
                     "vai_tro": "hoat_chat_cam_vn" if is_banned else "hoat_chat",
                     "kingdom": "",
                     "regulatory_status": "banned_or_withdrawn_vn" if is_banned else "standard",
@@ -1859,8 +2038,20 @@ def _materialize_banned_actives_v60(
                 ent_by_key[act_key] = new_ent
                 added_entities += 1
             act_key_by_norm[act_norm] = act_key
-        elif is_banned:
-            ent_by_key[act_key]["regulatory_status"] = "banned_or_withdrawn_vn"
+            if base_act != act_norm:
+                act_key_by_norm.setdefault(base_act, act_key)
+        else:
+            ent = ent_by_key[act_key]
+            if is_banned:
+                ent["regulatory_status"] = "banned_or_withdrawn_vn"
+            existing_al = list(ent.get("aliases") or [])
+            if norm_vi_key(str(ent.get("ten") or "")) != act_norm and all(
+                norm_vi_key(str(a or "")) != act_norm for a in existing_al
+            ):
+                existing_al.append(active_name)
+                ent["aliases"] = existing_al
+                ent["cach_goi"] = list(existing_al)
+            act_key_by_norm.setdefault(act_norm, act_key)
         return act_key
 
     for fact in facts:
@@ -1877,21 +2068,7 @@ def _materialize_banned_actives_v60(
         fact_id = str(fact.get("fact_id") or "")
 
         mats_blob = " ".join([quote, str(fact.get("summary") or ""), *map(str, fact.get("materials") or [])])
-        banned_list = list(fact.get("banned_materials") or [])
-        # Fix misattributed Viben C -> Carbendazim (Viben C is Benomyl + Copper oxychloride)
-        if _VIBEN_C_RE.search(mats_blob) and not _CARBENDAZIM_EXPLICIT_RE.search(mats_blob):
-            banned_list = [b for b in banned_list if "carbendazim (viben)" not in str(b).lower()]
-        # Augment with self-contained extra banned brand rules
-        existing_b_low = {str(b).lower() for b in banned_list}
-        for pat, actives, trade in _EXTRA_BANNED_BRAND_RULES:
-            if pat.search(mats_blob):
-                for a_name in actives:
-                    if a_name == "Copper oxychloride":
-                        continue
-                    label_str = f"{a_name} ({trade})" if trade.lower() != a_name.lower() else a_name
-                    if label_str.lower() not in existing_b_low:
-                        banned_list.append(label_str)
-                        existing_b_low.add(label_str.lower())
+        banned_list = _augment_banned_brand_materials(mats_blob, list(fact.get("banned_materials") or []))
         if banned_list:
             fact["banned_materials"] = banned_list
             fact["regulatory_status"] = "banned_or_withdrawn_vn"
@@ -1957,17 +2134,20 @@ def _materialize_banned_actives_v60(
                 continue
             act_norm = norm_vi_key(active_name)
             matched_prod_keys: list[str] = []
-            if trade_name and quote:
-                tn_norm = norm_vi_key(trade_name)
-                for pk in prod_keys:
-                    p_ent = ent_by_key.get(str(pk))
-                    if not p_ent or str(p_ent.get("sub_label") or p_ent.get("label") or "") != "SanPhamVatTu":
-                        continue
-                    p_norm = norm_vi_key(str(p_ent.get("ten") or ""))
-                    p_aliases_n = [norm_vi_key(str(a or "")) for a in (p_ent.get("aliases") or [])]
-                    if tn_norm in p_norm or any(tn_norm in an for an in p_aliases_n):
-                        matched_prod_keys.append(str(pk))
-            active_explicit_in_mats = act_norm in explicit_mats_n or any(act_norm in mn for mn in explicit_mats_n)
+            tn_norm = norm_vi_key(trade_name) if trade_name else ""
+            for pk in prod_keys:
+                p_ent = ent_by_key.get(str(pk))
+                if not p_ent or str(p_ent.get("sub_label") or p_ent.get("label") or "") != "SanPhamVatTu":
+                    continue
+                p_norm = norm_vi_key(str(p_ent.get("ten") or ""))
+                p_aliases_n = [norm_vi_key(str(a or "")) for a in (p_ent.get("aliases") or [])]
+                if (
+                    (tn_norm and quote and (tn_norm in p_norm or any(tn_norm in an for an in p_aliases_n)))
+                    or _active_matches_text(act_norm, p_norm)
+                    or any(_active_matches_text(act_norm, an) for an in p_aliases_n)
+                ):
+                    matched_prod_keys.append(str(pk))
+            active_explicit_in_mats = any(_active_matches_text(act_norm, mn) for mn in explicit_mats_n)
             if not matched_prod_keys and not active_explicit_in_mats:
                 continue
             act_key = _ensure_act(active_name, is_banned=True)
@@ -2958,6 +3138,19 @@ def _backfill_page_metadata_and_hierarchy(
         and ent_by_key.get(str(r.get("src_key") or ""), {}).get("sub_label") in {"CayTrong", "PhanNhomGiong"}
         and ent_by_key.get(str(r.get("dst_key") or ""), {}).get("sub_label") == "PhanNhomGiong"
     }
+    _taxon_crops: dict[str, set[str]] = {}
+    for _r in relationships:
+        if str(_r.get("rel_type") or "") != "THUOC_PHAN_LOAI":
+            continue
+        _sk, _dk = str(_r.get("src_key") or ""), str(_r.get("dst_key") or "")
+        if (
+            ent_by_key.get(_sk, {}).get("sub_label") == "CayTrong"
+            and ent_by_key.get(_dk, {}).get("sub_label") == "PhanLoaiSinhHoc"
+        ):
+            _taxon_crops.setdefault(_dk, set()).add(_sk)
+    taxon_to_unique_crop: dict[str, str] = {
+        _tk: next(iter(_cs)) for _tk, _cs in _taxon_crops.items() if len(_cs) == 1
+    }
     for _sg_round in range(2):
         sg_added_this = 0
         for e in entities:
@@ -3010,6 +3203,8 @@ def _backfill_page_metadata_and_hierarchy(
                         adj_crops.add(var_to_crop[other])
                     elif other in subgroup_to_crop:
                         adj_crops.add(subgroup_to_crop[other])
+                    elif other in taxon_to_unique_crop:
+                        adj_crops.add(taxon_to_unique_crop[other])
                 if len(adj_crops) == 1:
                     cand_ck = next(iter(adj_crops))
 
@@ -3802,7 +3997,7 @@ def _backfill_structured_tables_and_lists_v67(
                     "trait_family": fam,
                     "comparison_type": "absolute",
                 }
-                norm_f = normalize_observation_unit_v60(raw_fact)
+                norm_f = _normalize_salinity_permille_v60(normalize_observation_unit_v60(raw_fact))
                 facts.append(norm_f)
                 added_facts += 1
             resist_val = fields.get("Kháng sâu bệnh", "")
@@ -3861,6 +4056,17 @@ def build_v60_index(
     pages_meta = _read_jsonl(s1 / "pages.jsonl")
     pages_by_pid = {int(p["page_id"]): p for p in pages_meta if p.get("page_id") is not None}
     quarantined_pids = {int(pid) for pid in load_curation_v56().get("quarantined_pages", [245, 331, 382, 863, 864])}
+    active_quarantined_pids: set[int] = {
+        int(pid)
+        for pid in quarantined_pids
+        if not bool(pages_by_pid.get(int(pid), {}).get("source_fixed_flag"))
+    } | {
+        int(p["page_id"])
+        for p in pages_meta
+        if p.get("page_id") is not None
+        and bool(p.get("source_quarantined"))
+        and not bool(p.get("source_fixed_flag"))
+    }
     for u in text_units:
         pid = u.get("page_id")
         pmeta = pages_by_pid.get(int(pid), {}) if pid is not None else {}
@@ -3914,13 +4120,22 @@ def build_v60_index(
     hygiene_stats = _apply_hygiene_v67(entities, facts, relationships)
     table_stats = _backfill_structured_tables_and_lists_v67(entities, facts, relationships, text_units)
     hygiene_stats.update(table_stats)
+    facts = _reapply_bvtv_regulatory_tags_v60(facts)
     dual_resistance_annotated = _annotate_dual_resistance_v60(relationships)
+
+    def _uid_pid(uid_str: str) -> int | None:
+        if uid_str.startswith("u:"):
+            parts = uid_str.split(":")
+            if len(parts) >= 2 and parts[1].isdigit():
+                return int(parts[1])
+        return None
 
     unit_by_id = {str(u.get("unit_id") or ""): u for u in text_units}
     for fact in facts:
         if str(fact.get("fact_type") or "") == "QuanSatTinhTrang":
             normalized = normalize_observation_unit_v60(fact)
             fact.update(normalized)
+            _normalize_salinity_permille_v60(fact)
             fact["trait_family"] = assign_trait_family(
                 str(fact.get("attribute_canonical") or fact.get("trait_name") or ""),
                 str(fact.get("canonical_unit") or fact.get("unit_raw") or ""),
@@ -3931,13 +4146,23 @@ def build_v60_index(
             for ev in (fact.get("evidence") or []) if isinstance(ev, dict)
         )
         ev_uids = [uid for uid in ev_uids if uid]
-        if ev_uids and all(
+        fact_pid = fact.get("page_id")
+        all_ev_excl = bool(ev_uids) and all(
             uid in unit_by_id and (unit_by_id[uid].get("exclude_from_retrieval") or unit_by_id[uid].get("source_quarantined"))
             for uid in ev_uids
-        ):
+        )
+        all_ev_q = (
+            all(
+                bool(unit_by_id.get(uid, {}).get("source_quarantined")) or (_uid_pid(uid) in active_quarantined_pids)
+                for uid in ev_uids
+            )
+            if ev_uids
+            else (fact_pid is not None and int(fact_pid) in active_quarantined_pids)
+        )
+        is_q_fact = bool(fact.get("source_quarantined")) or all_ev_q
+        fact["source_quarantined"] = is_q_fact
+        if is_q_fact or all_ev_excl:
             fact["exclude_from_retrieval"] = True
-            if any(unit_by_id[uid].get("source_quarantined") for uid in ev_uids):
-                fact["source_quarantined"] = True
 
     # Prune only truly unreferenced degree-0 entities (never fabricate edges for standalone mentions)
     referenced_keys: set[str] = set()
@@ -4094,6 +4319,55 @@ def build_v60_index(
 
     fact_hydration_stats = finalize_canonical_facts_v60(entities, facts)
     hygiene_stats.update(fact_hydration_stats)
+    # Propagate source_quarantined onto entities whose entire supporting provenance is quarantined
+    _non_q_rel_keys: set[str] = set()
+    for _r in relationships:
+        _r_props = _r.get("props") if isinstance(_r.get("props"), dict) else {}
+        _r_uid = str(_r.get("unit_id") or _r_props.get("unit_id") or "").strip()
+        _r_q = bool(unit_by_id.get(_r_uid, {}).get("source_quarantined")) or (_uid_pid(_r_uid) in active_quarantined_pids)
+        if not _r_q:
+            if _r.get("src_key"):
+                _non_q_rel_keys.add(str(_r["src_key"]))
+            if _r.get("dst_key"):
+                _non_q_rel_keys.add(str(_r["dst_key"]))
+    _non_q_fact_keys: set[str] = set()
+    _q_fact_keys: set[str] = set()
+    for _f in facts:
+        _f_q = bool(_f.get("source_quarantined"))
+        _f_keys: set[str] = set()
+        for _sk_f in ("subject_key", "baseline_subject_key", "trait_key", "stage_key", "part_key"):
+            if _f.get(_sk_f):
+                _f_keys.add(str(_f[_sk_f]))
+        for _lk_f in (
+            "target_pest_keys",
+            "product_keys",
+            "active_ingredient_keys",
+            "avoid_material_keys",
+            "condition_keys",
+            "location_keys",
+            "stage_keys",
+            "concept_keys",
+        ):
+            for _k in _f.get(_lk_f) or []:
+                if _k:
+                    _f_keys.add(str(_k))
+        if _f_q:
+            _q_fact_keys.update(_f_keys)
+        else:
+            _non_q_fact_keys.update(_f_keys)
+    for _ent in entities:
+        _ek = str(_ent.get("entity_key") or "")
+        _ded_pid = _ent.get("dedicated_page_id")
+        _ded_q = _ded_pid is not None and int(_ded_pid) in active_quarantined_pids
+        _ent_q = bool(_ent.get("source_quarantined")) or (
+            _ek not in _non_q_rel_keys
+            and _ek not in _non_q_fact_keys
+            and (_ek in _q_fact_keys or _ded_q)
+        )
+        _ent["source_quarantined"] = _ent_q
+        if _ent_q:
+            _ent["exclude_from_retrieval"] = True
+    _annotate_text_units_bvtv_v60(text_units)
     # Sweep relationships to guarantee 100% non-empty unit_id and quote before communities & SHACL
     for _sweep_round in range(2):
         _ev_sweep = _collect_evidence_by_entity(relationships, facts)
@@ -4206,18 +4480,33 @@ def export_embeddings_v60(
     units = _read_jsonl(idx_path / "text_units.jsonl")
     comms = _read_jsonl(idx_path / "communities.jsonl")
 
-    # Cache vector E5 cũ nếu clean_text không thay đổi
+    # Cache vector E5 cũ nếu clean_text không thay đổi và backend/dim khớp tuyệt đối
     cached_unit_vecs: dict[str, np.ndarray] = {}
+    expected_backend = f"transformers:{model_name}"
     if (reuse_path / "embeddings.npz").is_file() and (reuse_path / "text_units.jsonl").is_file():
-        old_npz = np.load(reuse_path / "embeddings.npz", allow_pickle=False)
-        old_ids = [str(x) for x in old_npz["unit_ids"].tolist()]
-        old_vecs = np.asarray(old_npz["unit_embeddings"], dtype=np.float32)
-        old_id_to_vec = dict(zip(old_ids, old_vecs, strict=False))
-        for row in _read_jsonl(reuse_path / "text_units.jsonl"):
-            uid = str(row.get("unit_id") or "")
-            txt = str(row.get("clean_text") or "")
-            if uid in old_id_to_vec and txt:
-                cached_unit_vecs[f"{uid}::{txt}"] = old_id_to_vec[uid]
+        reuse_manifest_path = reuse_path / "manifest.json"
+        reuse_ok = True
+        reuse_dim = 0
+        if reuse_manifest_path.is_file():
+            reuse_manifest = json.loads(reuse_manifest_path.read_text(encoding="utf-8"))
+            reuse_emb = reuse_manifest.get("embeddings") or {}
+            reuse_backend = str(reuse_emb.get("backend") or "").strip()
+            reuse_dim = int(reuse_emb.get("dim") or 0)
+            if reuse_backend == "hash" or (
+                reuse_backend and reuse_backend != expected_backend and not reuse_backend.startswith("cached:")
+            ):
+                reuse_ok = False
+        if reuse_ok:
+            old_npz = np.load(reuse_path / "embeddings.npz", allow_pickle=False)
+            old_ids = [str(x) for x in old_npz["unit_ids"].tolist()]
+            old_vecs = np.asarray(old_npz["unit_embeddings"], dtype=np.float32)
+            if old_vecs.ndim == 2 and old_vecs.shape[0] > 0 and (not reuse_dim or int(old_vecs.shape[1]) == reuse_dim):
+                old_id_to_vec = dict(zip(old_ids, old_vecs, strict=False))
+                for row in _read_jsonl(reuse_path / "text_units.jsonl"):
+                    uid = str(row.get("unit_id") or "")
+                    txt = str(row.get("clean_text") or "")
+                    if uid in old_id_to_vec and txt:
+                        cached_unit_vecs[f"{uid}::{txt}"] = old_id_to_vec[uid]
 
     unit_ids = [str(u.get("unit_id") or "") for u in units]
     unit_vecs: list[np.ndarray | None] = [None] * len(units)
@@ -4236,10 +4525,20 @@ def export_embeddings_v60(
             miss_texts.append(txt or " ")
 
     embedder: LocalTransformersEmbedder | None = None
-    backend_used = "cached:v57"
+    backend_used = expected_backend if cached_unit_vecs else "cached:v57"
     if miss_texts or comms:
         embedder = LocalTransformersEmbedder(model_name, local_files_only=True, device=device)
         backend_used = f"transformers:{model_name}"
+
+    dim = int(embedder.dim) if embedder is not None else (
+        int(next(iter(cached_unit_vecs.values())).shape[0]) if cached_unit_vecs else 384
+    )
+    if cached_unit_vecs:
+        sample_dim = int(next(iter(cached_unit_vecs.values())).shape[0])
+        if sample_dim != dim:
+            raise RuntimeError(
+                f"Embedding dimension mismatch: reused cache dim={sample_dim}, active embedder dim={dim}."
+            )
 
     if miss_texts:
         assert embedder is not None
@@ -4247,7 +4546,6 @@ def export_embeddings_v60(
         for pos, vec in zip(miss_indices, computed, strict=True):
             unit_vecs[pos] = np.asarray(vec, dtype=np.float32)
 
-    dim = int(embedder.dim) if embedder is not None else 384
     unit_mat = np.vstack([v if v is not None else np.zeros(dim, dtype=np.float32) for v in unit_vecs]).astype(np.float32)
 
     comm_keys = [str(c.get("community_key") or "") for c in comms]

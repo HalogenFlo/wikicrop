@@ -286,7 +286,7 @@ def test_synthesizer_reexports_and_include_context_compat() -> None:
 
     from wikicrop_kg.graph.synthesizer import OfflineEvidenceSynthesizer as SrcSynth
 
-    eval_path = Path(__file__).resolve().parents[1] / "scripts" / "eval_thesis_benchmark.py"
+    eval_path = Path(__file__).resolve().parents[1] / "scripts" / "archive" / "eval_thesis_benchmark.py"
     spec = importlib.util.spec_from_file_location("eval_thesis_benchmark", eval_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
@@ -3937,3 +3937,79 @@ def test_deterministic_typo_fix_not_reverted_by_slm_entity_guard() -> None:
     assert "Khoai lang" in data["normalized_query"]
     assert data["primary_entity_key"] == "caytrong:khoai_lang"
     assert all(e["entity_key"] != "caytrong:lan" for e in data["entities"])
+
+
+def test_document_passage_rejects_path_traversal() -> None:
+    """Path traversal attempts on /api/document/passage/ must be rejected without leaking files or passages."""
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    app = create_app(
+        engine=_FakeEngine(),
+        explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"),
+        local_ai_backend=_OfflineSLMBackend(),
+    )
+    client = TestClient(app)
+
+    assert client.get("/api/document/passage/page:10:0001").status_code == 200
+
+    for payload in (
+        "../../.env",
+        "%2e%2e%2f%2e%2e%2f.env",
+        "..%2F..%2F.env",
+        "..%5C..%5C.env",
+        "page:10:..%2F.env",
+    ):
+        resp = client.get(f"/api/document/passage/{payload}")
+        assert resp.status_code in {400, 404, 422}, f"Unexpected status {resp.status_code} for {payload!r}"
+        assert "application/json" in resp.headers.get("content-type", "").lower()
+        assert "clean_text" not in resp.text
+        assert "NEO4J" not in resp.text
+
+
+def test_web_xss_payload_escaping_and_safe_url_contract() -> None:
+    """Web UI static JS and API responses must avoid HTML reflection and enforce escaping / safe URL checks."""
+    from wikicrop_kg.web.app import create_app
+    from wikicrop_kg.web.neo4j_explorer import Neo4jExplorer
+
+    app = create_app(
+        engine=_FakeEngine(
+            {
+                "mode_used": "local",
+                "answer": "Lúa ST25 <img src=x onerror=alert(1)> javascript:alert(1)",
+                "citations": [],
+                "refused": False,
+                "context": {
+                    "entities": [{"entity_key": "variety:lua:st25", "label": "GiongCay", "ten": "Lúa ST25", "cach_goi": []}],
+                    "facts": [],
+                    "relationships": [],
+                    "text_units": [],
+                    "communities": [],
+                },
+            }
+        ),
+        explorer=Neo4jExplorer(_FakeDriver(_sample_driver_runner), "99ccf254"),
+        local_ai_backend=_OfflineSLMBackend(),
+    )
+    client = TestClient(app)
+
+    r_idx = client.get("/?q=<script>alert(1)</script>")
+    assert r_idx.status_code == 200
+    assert "<script>alert(1)</script>" not in r_idx.text
+
+    r_bad_passage = client.get("/api/document/passage/<script>alert(1)</script>")
+    assert r_bad_passage.status_code in {400, 404, 422}
+    assert "text/html" not in r_bad_passage.headers.get("content-type", "").lower()
+
+    r_ask = client.post(
+        "/api/ask",
+        json={"query": "Lúa ST25 <script>alert(1)</script> javascript:alert(1)", "use_local_ai": False},
+    )
+    assert r_ask.status_code == 200
+    assert "application/json" in r_ask.headers.get("content-type", "").lower()
+
+    r_js = client.get("/static/app.js")
+    assert r_js.status_code == 200
+    js_src = r_js.text
+    assert any(tok in js_src for tok in ("&amp;", "&lt;", "textContent", "createTextNode"))
+    assert any(tok in js_src for tok in ("javascript:", "http:", "https:", "https?:", "safeUrl", "sanitizeUrl"))

@@ -782,7 +782,9 @@ def build_pick_connectors_v3(
                         break
         if bad:
             continue
-        clean_pids = sorted({p for p in pids if p not in forbidden_pids})
+        if any(p in forbidden_pids for p in pids):
+            continue
+        clean_pids = sorted(set(pids))
         if ctx.pids_bucket(clean_pids) != bucket:
             continue
         var = f"v3_len{len(pat)}_{'chain' if n_tiep else 'flat'}_{'luuy' if 'luuy' in pat else 'clean'}"
@@ -826,7 +828,9 @@ def extend_polish_block(
         if not is_materially_changed(src, prose):
             unch_skip += 1
             return False
-        clean_ps = [p for p in pids if p not in forbidden_pids]
+        if any(p in forbidden_pids for p in pids):
+            return False
+        clean_ps = sorted(set(pids))
         if ctx.pids_bucket(clean_ps) is None:
             return False
         return writer.add(

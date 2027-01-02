@@ -332,6 +332,195 @@ def _strip_accents_plain(text: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFD", s) if unicodedata.category(ch) != "Mn")
 
 
+def _damerau_lev_le_1(a: str, b: str) -> bool:
+    """Return True iff optimal string alignment (Damerau-Levenshtein) distance <= 1."""
+    if a == b:
+        return True
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    if la == lb:
+        diffs = [idx for idx, (x, y) in enumerate(zip(a, b)) if x != y]
+        if len(diffs) == 1:
+            return True
+        if len(diffs) == 2:
+            i0, i1 = diffs
+            return i1 == i0 + 1 and a[i0] == b[i1] and a[i1] == b[i0]
+        return False
+    short, long_ = (a, b) if la < lb else (b, a)
+    si = li = diffs = 0
+    while si < len(short) and li < len(long_):
+        if short[si] == long_[li]:
+            si += 1
+            li += 1
+        else:
+            diffs += 1
+            li += 1
+            if diffs > 1:
+                return False
+    return True
+
+
+def _build_crop_2word_stopwords() -> frozenset[str]:
+    ret_stops = _LEXICON.get("retrieval_stopwords") or {}
+    raw_items: list[Any] = [
+        *(_LEXICON.get("vi_stopwords") or ()),
+        *(_NORM_GUARDS.get("generic_classifier_toks") or ()),
+        *(_NORM_GUARDS.get("accented_typo_stops") or ()),
+        *(_NORM_GUARDS.get("ascii_prep_guard") or ()),
+        *(ret_stops.get("generic_single_word_noise") or ()),
+        *(ret_stops.get("unaccented_trong_grammar_stops") or ()),
+        *(ret_stops.get("accented_ood_stops") or ()),
+    ]
+    stops = {_strip_accents_plain(str(x)).lower().strip() for x in raw_items if str(x).strip()}
+    stops.update({
+        "an", "ban", "bat", "bay", "ben", "biet", "binh", "bon", "bot", "buoc",
+        "can", "cat", "cham", "chay", "che", "chet", "chia", "chieu", "chin",
+        "chinh", "chong", "chua", "chung", "chuyen", "con", "cong", "cu", "cung",
+        "cuoi", "dao", "dat", "de", "dem", "di", "dien", "diet", "dinh", "do",
+        "don", "dong", "du", "duc", "dung", "duoi", "gan", "gat", "gay", "ghep",
+        "gia", "giam", "giao", "gieo", "giet", "giu", "goi", "gom", "hai", "han",
+        "heo", "het", "hien", "hieu", "hinh", "hoac", "hoi", "hon", "hong", "hu",
+        "huong", "it", "ke", "kem", "ket", "kha", "kham", "khang", "khac", "khi",
+        "kho", "khong", "khu", "kia", "kiem", "kien", "lai", "lam", "lanh", "lay",
+        "le", "len", "lien", "lon", "lot", "luc", "lui", "lun", "luon", "man",
+        "mang", "mat", "mau", "may", "men", "mien", "moc", "moi", "mon", "mot",
+        "mua", "muc", "muoi", "muon", "nang", "nao", "nay", "ne", "nen", "ngan",
+        "ngay", "nghe", "nghi", "ngoai", "ngon", "nguoi", "nham", "nhan", "nhanh",
+        "nhat", "nhay", "nhe", "nhiem", "nhieu", "nho", "nhu", "nhung", "no",
+        "noi", "non", "nong", "nuoi", "nuoc", "oi", "on", "phat", "phen", "phi",
+        "phoi", "phong", "phu", "phun", "qua", "quan", "quay", "quen", "rang",
+        "rat", "ray", "rieng", "ro", "roi", "rong", "ru", "rung", "ruong", "sach",
+        "sai", "san", "sang", "sao", "sat", "sau", "se", "sinh", "so", "song",
+        "sot", "su", "sua", "suc", "sung", "suong", "suy", "ta", "tai", "tam",
+        "tan", "tang", "tao", "tat", "tay", "te", "ten", "tha", "tham", "than",
+        "thang", "thanh", "thao", "thap", "that", "thay", "the", "them", "thi",
+        "thich", "thieu", "tho", "thoi", "thong", "thu", "thua", "thuan", "thuc",
+        "thuong", "ti", "tia", "tich", "tien", "tieu", "tim", "tin", "tinh", "to",
+        "toa", "toan", "toi", "ton", "tong", "tot", "tra", "trai", "tram", "trang",
+        "tranh", "trao", "tren", "tri", "trien", "trieu", "tro", "troi", "trong",
+        "tru", "truc", "trung", "truoc", "truong", "truyen", "tu", "tuan", "tuc",
+        "tui", "tung", "tuoi", "tuong", "tuyen", "ua", "ung", "uom", "uon", "uot",
+        "vai", "vang", "vao", "vat", "ve", "vi", "viec", "vien", "vo", "voi",
+        "von", "vong", "vu", "vua", "vui", "vung", "vuon", "vuot", "xa", "xam",
+        "xanh", "xao", "xau", "xay", "xe", "xem", "xen", "xi", "xich", "xin",
+        "xit", "xoa", "xoan", "xoc", "xong", "xot", "xu", "xua", "xuan", "xuat",
+        "xuc", "xung", "xuong", "yeu",
+    })
+    return frozenset(stops)
+
+
+_CROP_2WORD_STOPWORDS: frozenset[str] = _build_crop_2word_stopwords()
+_CROP_2WORD_FIRST_STOPS: frozenset[str] = frozenset({
+    "la", "va", "cua", "cho", "co", "o", "tai", "tren", "duoi", "voi", "nhu",
+    "the", "nao", "gi", "cac", "nhung", "mot", "duoc", "bi", "trong", "den",
+    "tu", "hay", "hoac", "thi", "ma", "do", "nay", "kia", "bao", "nhieu",
+    "khong", "chua", "nen", "can", "phai", "se", "da", "dang", "rat", "kha",
+    "hon", "nhat", "de", "lam", "khi", "neu", "vi",
+})
+
+
+@lru_cache(maxsize=1)
+def _load_crop_2word_filter_sets() -> tuple[frozenset[str], frozenset[str]]:
+    """Return `(crop_2word_folded, non_crop_2word_folded)` from KG entities.jsonl when present."""
+    idx_root = Path(__file__).resolve().parents[3] / "data"
+    ent_path = next(
+        (
+            idx_root / name / "entities.jsonl"
+            for name in ("graphrag_index_v60", "graphrag_index_v57", "graphrag_index_v56")
+            if (idx_root / name / "entities.jsonl").is_file()
+        ),
+        None,
+    )
+    if ent_path is None:
+        return frozenset(), frozenset()
+    crop_2w: set[str] = set()
+    non_crop_2w: set[str] = set()
+    try:
+        for ln in ent_path.read_text(encoding="utf-8").splitlines():
+            if not ln.strip():
+                continue
+            obj = json.loads(ln)
+            lbl = str(obj.get("sub_label") or obj.get("label") or "")
+            if lbl not in {"CayTrong", "GiongCay", "DiaDanh", "TacGiaDonVi"}:
+                continue
+            target = crop_2w if lbl in {"CayTrong", "GiongCay"} else non_crop_2w
+            for raw_s in [obj.get("ten") or obj.get("name") or "", *(obj.get("aliases") or obj.get("cach_goi") or [])]:
+                s_fold = re.sub(r"\s+", " ", _strip_accents_plain(str(raw_s or "")).lower()).strip()
+                if s_fold and len(s_fold.split()) == 2 and not any(ch.isdigit() for ch in s_fold):
+                    target.add(s_fold)
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        logging.getLogger(__name__).warning("Could not load 2-word crop filter sets: %s", exc)
+        return frozenset(), frozenset()
+    return frozenset(crop_2w), frozenset(non_crop_2w - crop_2w)
+
+
+def _match_2word_crop_typo(
+    span_words: list[str],
+    w0_fold: str,
+    w1_fold: str,
+    kg_multi_keys: list[tuple[str, str]],
+    merged: dict[str, str],
+    known_accented_phrases: Any,
+    generic_classifier_toks: frozenset[str],
+    use_strict_crop_set: bool,
+) -> str | None:
+    """Safely recover a 2-word crop typo when word 1 matches exactly and word 2 is DL <= 1."""
+    w0_raw = re.sub(r"^[^\wÀ-ỹĐđ]+|[^\wÀ-ỹĐđ]+$", "", span_words[0])
+    w1_raw = re.sub(r"^[^\wÀ-ỹĐđ]+|[^\wÀ-ỹĐđ]+$", "", span_words[1])
+    if not w0_raw or not w1_raw or len(w0_fold) < 2 or len(w1_fold) < 3:
+        return None
+    if any(ch.isdigit() for ch in w0_raw) or any(ch.isdigit() for ch in w1_raw):
+        return None
+    if "-" in span_words[0] or "-" in span_words[1] or "/" in span_words[0] or "/" in span_words[1]:
+        return None
+    if w0_raw.isupper() or w1_raw.isupper():
+        return None
+    if w0_fold in generic_classifier_toks or w0_fold in _CROP_2WORD_FIRST_STOPS:
+        return None
+    if w1_fold in _CROP_2WORD_STOPWORDS:
+        return None
+    if any(ord(c) > 127 for c in w1_raw) and parse_vi_syllable_5slot(w1_raw) is not None:
+        return None
+    raw_span_low = f"{w0_raw.lower()} {w1_raw.lower()}"
+    if raw_span_low in known_accented_phrases:
+        return None
+
+    crop_2word, non_crop_2word = _load_crop_2word_filter_sets()
+    w0_has_accent = any(ord(c) > 127 for c in w0_raw)
+    w0_raw_low = unicodedata.normalize("NFC", w0_raw).lower()
+    seen_keys: dict[str, tuple[tuple[int, int, int], str]] = {}
+    for kg_k, kg_v in kg_multi_keys:
+        kg_toks = kg_k.split()
+        if len(kg_toks) != 2 or kg_toks[0] != w0_fold or kg_toks[1] == w1_fold:
+            continue
+        if len(kg_toks[1]) < 3:
+            continue
+        if use_strict_crop_set and crop_2word:
+            if kg_k not in crop_2word:
+                continue
+        elif kg_k in non_crop_2word:
+            continue
+        kg_v_toks = unicodedata.normalize("NFC", kg_v).lower().split()
+        if w0_has_accent and len(kg_v_toks) == 2 and w0_raw_low != kg_v_toks[0]:
+            continue
+        if not _damerau_lev_le_1(w1_fold, kg_toks[1]):
+            continue
+        rank = (
+            1 if w1_fold[0] == kg_toks[1][0] else 0,
+            1 if kg_toks[1].startswith(w1_fold) else 0,
+            1 if len(w1_fold) == len(kg_toks[1]) else 0,
+        )
+        if kg_k not in seen_keys:
+            seen_keys[kg_k] = (rank, merged.get(kg_k, kg_v))
+    if not seen_keys:
+        return None
+    ranked = sorted(seen_keys.values(), key=lambda item: item[0], reverse=True)
+    if len(ranked) > 1 and ranked[0][0] == ranked[1][0]:
+        return None
+    return ranked[0][1]
+
+
 def _apply_tone(syllable: str, tone: str) -> str:
     """Place Vietnamese tone mark onto the canonical vowel in `syllable`."""
     vowels = [(i, ch) for i, ch in enumerate(syllable) if ch in _TONE_TABLE]
@@ -632,6 +821,7 @@ def normalize_vietnamese_input(
             # Never expand a short ASCII code prefix when immediately followed by a digit (e.g. "lúa st 9999").
             if (
                 canon
+                and cand_key not in _CORE_DOMAIN_PHRASES
                 and folded[i + span - 1].isascii()
                 and folded[i + span - 1].isalpha()
                 and len(folded[i + span - 1]) <= 5
@@ -809,6 +999,22 @@ def normalize_vietnamese_input(
                                 if is_coda_edit or is_missing_offglide:
                                     canon = kg_v
                                     break
+            if not canon and span == 2:
+                has_inner_exact_2w = any(
+                    " ".join(folded[i + 1 : i + 1 + inner_l]) in merged
+                    for inner_l in range(2, min(max_span, len(words) - i - 1) + 1)
+                )
+                if not has_inner_exact_2w:
+                    canon = _match_2word_crop_typo(
+                        span_words=span_words,
+                        w0_fold=folded[i],
+                        w1_fold=folded[i + 1],
+                        kg_multi_keys=kg_multi_keys,
+                        merged=merged,
+                        known_accented_phrases=known_accented_phrases,
+                        generic_classifier_toks=_generic_classifier_toks,
+                        use_strict_crop_set=entity_accent_map is None,
+                    )
             if not canon:
                 continue
             m_lead = re.match(r"^([^\wÀ-ỹĐđ]*)", span_words[0])

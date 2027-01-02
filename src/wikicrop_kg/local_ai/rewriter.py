@@ -745,7 +745,7 @@ _REWRITE_SENT_SPLIT_RE = re.compile(
     re.UNICODE,
 )
 _REWRITE_LEAD_PRONOUN_RE = re.compile(
-    r"^\s*(?:giống\s+này|cây\s+này|cái\s+này|loại\s+này|loài\s+này|bệnh\s+này|sâu\s+này|thuốc\s+này|hoạt\s+chất\s+này|sản\s+phẩm\s+này|nó)\b",
+    r"^\s*(?:giống\s+này|cây\s+này|loài\s+này)\b",
     re.IGNORECASE,
 )
 

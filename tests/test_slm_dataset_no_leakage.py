@@ -15,7 +15,7 @@ def test_sft_dataset_zero_leakage_and_fidelity_pass() -> None:
         import sys
 
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-        from scripts.build_slm_sft_dataset import build_sft_dataset
+        from scripts.archive.build_slm_sft_dataset import build_sft_dataset
 
         idx_dir = (
             Path("data/graphrag_index_v57")

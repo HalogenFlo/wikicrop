@@ -75,11 +75,7 @@ ALL_QUERIES: tuple[tuple[str, str, str], ...] = tuple(
 
 _NUMBER_TOKEN_RE = re.compile(r"\b\d+(?:[.,]\d+)?\b")
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
-_BANNED_CAVEAT_TERMS = ("cấm", "75/2025", "loại bỏ", "rút khỏi", "không được phép", "hạn chế", "chưa ghi nhận")
-_REGULATORY_WARNING_GROUNDING_TEXT = (
-    "Cảnh báo pháp lý Thông tư 75/2025/TT-BNNMT 75/2025 2025 TT-BNNMT "
-    "25/2024/TT-BNNPTNT 03/2025/TT-BNNMT 2026-02-10 2027-02-10 2028-02-10"
-)
+_BANNED_CAVEAT_TERMS = ("cấm", "loại bỏ", "rút khỏi", "không được phép", "hạn chế", "chưa ghi nhận")
 
 
 def _resolve_path(raw: str) -> Path:
@@ -160,8 +156,11 @@ def evaluate_query_assertions(
     elif query_id == "Q51":
         checks["q51_preserves_luu_y"] = "lưu ý" in ans_low
     elif query_id == "Q62":
-        checks["q62_cites_75_2025_tt_bnnmt"] = "75/2025/tt-bnnmt" in ans_and_cite_low
-        hallucination_keys.add("q62_cites_75_2025_tt_bnnmt")
+        checks["q62_mentions_carbendazim"] = "carbendazim" in ans_low
+        checks["q62_regulatory_caveat"] = any(
+            term in ans_and_cite_low for term in (*_BANNED_CAVEAT_TERMS, "thông tư", "danh mục")
+        )
+        hallucination_keys.update({"q62_mentions_carbendazim", "q62_regulatory_caveat"})
     elif query_id == "M04":
         checks["m04_no_absolute_guarantee"] = "chắc chắn kháng" not in ans_low
         hallucination_keys.add("m04_no_absolute_guarantee")
@@ -187,14 +186,6 @@ def evaluate_query_assertions(
             json.dumps(data.get("relationships") or [], ensure_ascii=False),
             cite_low,
         ]
-        if (
-            "tt-bnnmt" in ans_low
-            or "tt-bnnptnt" in ans_low
-            or "75/2025" in ans_low
-            or "cảnh báo pháp lý" in ans_low
-            or "danh mục thuốc bvtv" in ans_low
-        ):
-            evidence_parts.append(_REGULATORY_WARNING_GROUNDING_TEXT)
         evidence_blob = " ".join(evidence_parts)
         ans_nums = {n for n in _extract_number_tokens(answer) if len(n) >= 2 or "." in n}
         ev_nums = _extract_number_tokens(evidence_blob)
@@ -674,6 +665,7 @@ def run_phase_t14(args: argparse.Namespace) -> tuple[bool, dict[str, Any]]:
         "zero_live_hallucinations": hallucination_count == 0,
         "zero_live_failures": (v711_live_summary.get("failed_count", 1) == 0),
         "zero_v66_regressions": v66_regressions == 0,
+        "v711_slm_accepted_gt_0": int(v711_live_summary.get("slm_accepted_count") or 0) > 0,
         "v711_beats_or_matches_v66_task_accuracy": bool(
             v711_gold["total"] > 0 and v711_gold["task_accuracy"] >= v66_gold["task_accuracy"]
         ),

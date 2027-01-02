@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 from pathlib import Path
 from typing import Any
 
@@ -251,39 +252,84 @@ def _build_ood_pool(seen: set[str], rng: random.Random) -> list[dict[str, Any]]:
     return pool
 
 
-def _build_id_pool(seen: set[str], rng: random.Random) -> list[dict[str, Any]]:
-    pool: list[dict[str, Any]] = []
-
-    def _add(qid: str, stratum: str, query: str, extra: dict[str, Any] | None = None) -> None:
-        nq = norm_vi_key(query)
-        if not nq or nq in seen:
-            return
-        seen.add(nq)
-        rec: dict[str, Any] = {
-            "id": qid,
-            "stratum": stratum,
-            "label": "id",
-            "expected_status": ["answered", "partial"],
-            "expected_behavior": "answer",
-            "query": query,
-        }
-        if extra:
-            rec.update(extra)
-        pool.append(rec)
-
-    # Existing benchmark ID queries (290 unique)
-    for fn in ("wikicrop_benchmark_300_v2_1.jsonl", "adversarial_generalization_unseen_60.jsonl"):
-        for r in _load_jsonl(BENCH_DIR / fn):
-            if r.get("expected_behavior") == "answer":
-                _add(str(r.get("id") or f"BENCH_ID_{len(pool)}"), str(r.get("category") or "benchmark_id"), str(r.get("query") or ""))
-
-    # Grounded KG-derived ID queries (only entities with >= 3 facts in index)
+def _build_entity_matcher() -> tuple[list[tuple[str, str]], dict[str, int]]:
+    """Load grounded KG entity names and fact counts for entity-grouped splitting."""
     fact_counts: dict[str, int] = {}
     for f in _load_jsonl(INDEX_DIR / "facts.jsonl"):
         sk = str(f.get("subject_key") or f.get("subject") or "")
         if sk:
             fact_counts[sk] = fact_counts.get(sk, 0) + 1
 
+    name_pairs: list[tuple[str, str]] = []
+    for e in _load_jsonl(INDEX_DIR / "entities.jsonl"):
+        lbl = str(e.get("sub_label") or e.get("label") or "")
+        ek = str(e.get("entity_key") or "")
+        ten = str(e.get("ten") or "").strip()
+        nt = norm_vi_key(ten)
+        if lbl in {"CayTrong", "GiongCay"} and ek and len(nt) >= 3:
+            name_pairs.append((nt, ek))
+    name_pairs.sort(key=lambda x: (-len(x[0]), x[1]))
+    return name_pairs, fact_counts
+
+
+def _match_entity_key(query: str, name_pairs: list[tuple[str, str]]) -> str | None:
+    nq = norm_vi_key(query)
+    if not nq:
+        return None
+    for nt, ek in name_pairs:
+        if re.search(rf"(?<!\w){re.escape(nt)}(?!\w)", nq):
+            return ek
+    return None
+
+
+def _build_id_splits(
+    seen: set[str],
+    rng: random.Random,
+    dev_anchors: list[dict[str, Any]],
+    n_sealed_target: int = 310,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Group-split ID entities by entity_key BEFORE paraphrase generation so splits stay entity-disjoint."""
+    name_pairs, fact_counts = _build_entity_matcher()
+
+    pinned_dev_eks: set[str] = set()
+    for anc in dev_anchors:
+        if anc.get("label") != "id":
+            continue
+        ek = str(anc.get("entity_key") or "") or _match_entity_key(str(anc.get("query") or ""), name_pairs)
+        if ek:
+            anc.setdefault("entity_key", ek)
+            pinned_dev_eks.add(ek)
+
+    # Collect existing benchmark ID queries and tag each with its entity_key (if any).
+    bench_by_group: dict[str, list[dict[str, Any]]] = {}
+    bench_group_splits: dict[str, set[str]] = {}
+    for fn in ("wikicrop_benchmark_300_v2_1.jsonl", "adversarial_generalization_unseen_60.jsonl"):
+        for idx_r, r in enumerate(_load_jsonl(BENCH_DIR / fn)):
+            if r.get("expected_behavior") != "answer":
+                continue
+            q = str(r.get("query") or "")
+            nq = norm_vi_key(q)
+            if not nq or nq in seen:
+                continue
+            seen.add(nq)
+            ek = str(r.get("entity_key") or "") or _match_entity_key(q, name_pairs)
+            gkey = ek if ek else f"__bench_ungrouped::{fn}::{r.get('id') or idx_r}"
+            rec: dict[str, Any] = {
+                "id": str(r.get("id") or f"BENCH_ID_{idx_r}"),
+                "stratum": str(r.get("category") or "benchmark_id"),
+                "label": "id",
+                "expected_status": ["answered", "partial"],
+                "expected_behavior": "answer",
+                "query": q,
+            }
+            if ek:
+                rec["entity_key"] = ek
+            bench_by_group.setdefault(gkey, []).append(rec)
+            sp = str(r.get("split") or "")
+            if sp in {"dev", "held_out_test"}:
+                bench_group_splits.setdefault(gkey, set()).add(sp)
+
+    # Collect grounded KG entities (with >= 3 facts) BEFORE generating any paraphrases.
     grounded_entities: list[dict[str, Any]] = []
     for e in _load_jsonl(INDEX_DIR / "entities.jsonl"):
         lbl = str(e.get("sub_label") or e.get("label") or "")
@@ -293,23 +339,79 @@ def _build_id_pool(seen: set[str], rng: random.Random) -> list[dict[str, Any]]:
             grounded_entities.append({"key": ek, "label": lbl, "ten": ten, "facts": fact_counts[ek]})
     grounded_entities.sort(key=lambda x: (-x["facts"], x["key"]))
 
-    for idx, ent in enumerate(grounded_entities[:180]):
-        ten = ent["ten"]
-        if idx % 5 == 0:
-            s_key = "overview"
-        elif idx % 5 == 1:
-            s_key = "traits"
-        elif idx % 5 == 2:
-            s_key = "taxonomy"
-        elif idx % 5 == 3:
-            s_key = "pest"
-        else:
-            s_key = "multi_intent"
-        for ti, tmpl in enumerate(_ID_TEMPLATES[s_key]):
-            _add(f"KG_{s_key.upper()}_{idx:03d}_{ti}", f"kg_{s_key}", tmpl.format(name=ten), {"entity_key": ent["key"]})
+    selected_entities = grounded_entities[:220]
+    kg_entity_spec: dict[str, tuple[int, str, dict[str, Any]]] = {}
+    s_keys = ("overview", "traits", "taxonomy", "pest", "multi_intent")
+    for idx, ent in enumerate(selected_entities):
+        kg_entity_spec[ent["key"]] = (idx, s_keys[idx % 5], ent)
 
-    rng.shuffle(pool)
-    return pool
+    all_groups = list(dict.fromkeys([*bench_by_group.keys(), *kg_entity_spec.keys()]))
+
+    def _group_size(gk: str) -> int:
+        sz = len(bench_by_group.get(gk, []))
+        if gk in kg_entity_spec:
+            _, s_key, _ = kg_entity_spec[gk]
+            sz += len(_ID_TEMPLATES[s_key])
+        return sz
+
+    split_by_group: dict[str, str] = {}
+    unassigned_groups: list[str] = []
+    counts = {"dev": 0, "calibration": 0, "sealed_test": 0}
+
+    for gk in all_groups:
+        if gk in pinned_dev_eks:
+            split_by_group[gk] = "dev"
+            counts["dev"] += _group_size(gk)
+            continue
+        sp_hints = bench_group_splits.get(gk, set())
+        if sp_hints == {"dev"}:
+            split_by_group[gk] = "dev"
+            counts["dev"] += _group_size(gk)
+        elif sp_hints == {"held_out_test"}:
+            split_by_group[gk] = "sealed_test"
+            counts["sealed_test"] += _group_size(gk)
+        else:
+            unassigned_groups.append(gk)
+
+    rng.shuffle(unassigned_groups)
+    for gk in unassigned_groups:
+        sz = _group_size(gk)
+        if counts["sealed_test"] < n_sealed_target:
+            target = "sealed_test"
+        elif counts["calibration"] <= counts["dev"]:
+            target = "calibration"
+        else:
+            target = "dev"
+        split_by_group[gk] = target
+        counts[target] += sz
+
+    # Generate paraphrases ONLY AFTER each entity_key has been assigned to a single split.
+    buckets: dict[str, list[dict[str, Any]]] = {"dev": [], "calibration": [], "sealed_test": []}
+    for gk, recs in bench_by_group.items():
+        buckets[split_by_group[gk]].extend(recs)
+
+    for ek, (idx, s_key, ent) in kg_entity_spec.items():
+        target = split_by_group[ek]
+        ten = ent["ten"]
+        for ti, tmpl in enumerate(_ID_TEMPLATES[s_key]):
+            q = tmpl.format(name=ten)
+            nq = norm_vi_key(q)
+            if not nq or nq in seen:
+                continue
+            seen.add(nq)
+            buckets[target].append({
+                "id": f"KG_{s_key.upper()}_{idx:03d}_{ti}",
+                "stratum": f"kg_{s_key}",
+                "label": "id",
+                "expected_status": ["answered", "partial"],
+                "expected_behavior": "answer",
+                "query": q,
+                "entity_key": ek,
+            })
+
+    for sp_list in buckets.values():
+        rng.shuffle(sp_list)
+    return buckets["dev"], buckets["calibration"], buckets["sealed_test"]
 
 
 def main() -> None:
@@ -318,7 +420,8 @@ def main() -> None:
 
     seen: set[str] = set()
     dev: list[dict[str, Any]] = []
-    for rec in DEV_ANCHORS:
+    dev_anchors_copy = [dict(rec) for rec in DEV_ANCHORS]
+    for rec in dev_anchors_copy:
         seen.add(norm_vi_key(rec["query"]))
         dev.append(rec)
 
@@ -339,20 +442,15 @@ def main() -> None:
         seen.add(norm_vi_key(s["query"]))
 
     ood_pool = _build_ood_pool(seen, rng)
-    id_pool = _build_id_pool(seen, rng)
-
-    # Ensure sealed_test gets >= 310 ID and >= 310 OOD (exceeds >= 299 target for 95% CI upper bound < 1%)
     n_sealed_id = 310
     n_sealed_ood = 310
-    if len(id_pool) < n_sealed_id + 120:
-        raise RuntimeError(f"ID pool too small: {len(id_pool)}")
+    dev_id, cal_id, sealed_id = _build_id_splits(seen, rng, dev_anchors_copy, n_sealed_target=n_sealed_id)
+
+    # Ensure sealed_test gets >= 310 ID and >= 310 OOD (exceeds >= 299 target for 95% CI upper bound < 1%)
+    if len(sealed_id) < n_sealed_id or len(cal_id) + len(dev_id) < 120:
+        raise RuntimeError(f"ID split too small: sealed={len(sealed_id)}, cal={len(cal_id)}, dev={len(dev_id)}")
     if len(ood_pool) < n_sealed_ood + 120:
         raise RuntimeError(f"OOD pool too small: {len(ood_pool)}")
-
-    sealed_id = id_pool[:n_sealed_id]
-    rem_id = id_pool[n_sealed_id:]
-    cal_id = rem_id[: len(rem_id) // 2]
-    dev_id = rem_id[len(rem_id) // 2 :]
 
     sealed_ood = ood_pool[:n_sealed_ood]
     rem_ood = ood_pool[n_sealed_ood:]
@@ -363,13 +461,19 @@ def main() -> None:
     calibration = cal_id + cal_ood + stubs[:4]
     sealed_test = sealed_id + sealed_ood + stubs[4:]
 
-    # Final disjointness invariant
+    # Final disjointness invariant (both query text and entity_key)
     def _qset(rows: list[dict[str, Any]]) -> set[str]:
         return {norm_vi_key(r["query"]) for r in rows}
+
+    def _ekset(rows: list[dict[str, Any]]) -> set[str]:
+        return {str(r["entity_key"]) for r in rows if r.get("entity_key")}
 
     assert _qset(dev).isdisjoint(_qset(calibration)), "dev/cal overlap!"
     assert _qset(dev).isdisjoint(_qset(sealed_test)), "dev/sealed overlap!"
     assert _qset(calibration).isdisjoint(_qset(sealed_test)), "cal/sealed overlap!"
+    assert _ekset(dev).isdisjoint(_ekset(calibration)), "dev/cal entity_key overlap!"
+    assert _ekset(dev).isdisjoint(_ekset(sealed_test)), "dev/sealed entity_key overlap!"
+    assert _ekset(calibration).isdisjoint(_ekset(sealed_test)), "cal/sealed entity_key overlap!"
 
     def _dump(path: Path, rows: list[dict[str, Any]]) -> str:
         text = "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n"

@@ -137,21 +137,58 @@ class AgyTransport:
         timeout_s: float | None = None,
         model_name: str | None = None,
         max_concurrency: int | None = None,
+        key_id: str | None = None,
     ) -> None:
         self.executable = executable or settings.agy_executable
         self.timeout_s = float(timeout_s if timeout_s is not None else settings.agy_timeout_s)
         self.model_name = model_name or settings.agy_model_pass1
+        self.key_id = key_id or "default"
         conc = max(1, int(max_concurrency if max_concurrency is not None else settings.agy_max_concurrency))
         self._slots = threading.BoundedSemaphore(conc)
 
+    def _cooldown_keys(
+        self,
+        model_name: str | None = None,
+        key_id: str | None = None,
+    ) -> tuple[str, str]:
+        eff_key = key_id or self.key_id
+        eff_model = model_name or self.model_name
+        return (
+            f"{self.executable}|{eff_key}|__auth__",
+            f"{self.executable}|{eff_key}|{eff_model}",
+        )
+
+    def get_retry_after_monotonic(
+        self,
+        model_name: str | None = None,
+        key_id: str | None = None,
+    ) -> float:
+        auth_k, model_k = self._cooldown_keys(model_name=model_name, key_id=key_id)
+        with _availability_lock:
+            return max(
+                _unavailable_until.get(auth_k, 0.0),
+                _unavailable_until.get(model_k, 0.0),
+            )
+
     @property
     def retry_after_monotonic(self) -> float:
-        with _availability_lock:
-            return _unavailable_until.get(self.executable, 0.0)
+        return self.get_retry_after_monotonic()
 
-    def _cooldown(self, seconds: float) -> None:
+    def _cooldown(
+        self,
+        seconds: float,
+        *,
+        model_name: str | None = None,
+        key_id: str | None = None,
+    ) -> None:
+        eff_key = key_id or self.key_id
+        eff_model = model_name or self.model_name
+        bucket_key = f"{self.executable}|{eff_key}|{eff_model}"
+        until = time.monotonic() + seconds
         with _availability_lock:
-            _unavailable_until[self.executable] = time.monotonic() + seconds
+            prev = _unavailable_until.get(bucket_key, 0.0)
+            if until > prev:
+                _unavailable_until[bucket_key] = until
 
     @staticmethod
     def build_sanitized_env() -> dict[str, str]:
@@ -167,12 +204,14 @@ class AgyTransport:
         body_bytes: int,
         limit: float,
         cancel_event: Any | None = None,
+        key_id: str | None = None,
     ) -> tuple[str, int, int, str]:
+        eff_key = key_id or self.key_id
         with tempfile.TemporaryDirectory(prefix="wikicrop-agy-", ignore_cleanup_errors=True) as workspace:
             if not self._slots.acquire(blocking=True, timeout=limit):
                 raise AgyError("AGY_BUSY")
             try:
-                if self.retry_after_monotonic > time.monotonic():
+                if self.get_retry_after_monotonic(model_name=active_model, key_id=eff_key) > time.monotonic():
                     raise AgyError("AGY_COOLDOWN")
                 command = [
                     executable,
@@ -222,10 +261,10 @@ class AgyTransport:
             detail = (result.stderr or result.stdout).decode("utf-8", errors="replace").strip()[:300]
             combined = (result.stderr + b"\n" + result.stdout).decode("utf-8", errors="replace")
             if _is_auth_error(combined):
-                self._cooldown(60)
+                self._cooldown(60, model_name="__auth__", key_id=eff_key)
                 raise AgyError("AGY_AUTH_REQUIRED")
             if _is_quota_or_rate_limit(combined):
-                self._cooldown(60)
+                self._cooldown(60, model_name=active_model, key_id=eff_key)
                 raise AgyError(f"AGY_QUOTA_EXCEEDED: {detail}" if detail else "AGY_QUOTA_EXCEEDED")
             raise AgyError(f"AGY_UNAVAILABLE: {detail}" if detail else "AGY_UNAVAILABLE")
 
@@ -246,10 +285,10 @@ class AgyTransport:
                     raw_detail = t0.get("error") or t0.get("message") or ""
                     err_detail = str(raw_detail).strip()[:300]
                 if err_detail and _is_auth_error(err_detail):
-                    self._cooldown(60)
+                    self._cooldown(60, model_name="__auth__", key_id=eff_key)
                     raise AgyError("AGY_AUTH_REQUIRED")
                 if err_detail and _is_quota_or_rate_limit(err_detail):
-                    self._cooldown(60)
+                    self._cooldown(60, model_name=active_model, key_id=eff_key)
                     raise AgyError(f"AGY_QUOTA_EXCEEDED: {err_detail}")
                 raise AgyError(f"AGY_UNAVAILABLE: {err_detail}" if err_detail else "AGY_UNAVAILABLE")
             raw = strip_json_fences(terminal[0]["response"])
@@ -274,8 +313,11 @@ class AgyTransport:
         max_output_tokens: int | None = None,
         model_override: str | None = None,
         cancel_event: Any | None = None,
+        key_id: str | None = None,
     ) -> tuple[str, int, int, str]:
-        if self.retry_after_monotonic > time.monotonic():
+        active_model = model_override or self.model_name
+        eff_key = key_id or self.key_id
+        if self.get_retry_after_monotonic(model_name=active_model, key_id=eff_key) > time.monotonic():
             raise AgyError("AGY_COOLDOWN")
 
         limit = self.timeout_s if timeout_s is None else min(float(timeout_s), self.timeout_s)
@@ -288,7 +330,6 @@ class AgyTransport:
         if executable is None:
             raise AgyError("AGY_NOT_INSTALLED")
 
-        active_model = model_override or self.model_name
         cap = 4096 if max_output_tokens is None else int(max_output_tokens)
         instructions = (
             f"{system_prompt}\nReturn ONLY a single valid JSON object matching the supplied schema. "
@@ -318,6 +359,7 @@ class AgyTransport:
                     body_bytes=body_bytes,
                     limit=limit,
                     cancel_event=cancel_event,
+                    key_id=eff_key,
                 )
             except AgyError as exc:
                 msg = str(exc)

@@ -13,9 +13,9 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from scripts.eval_benchmark_200 import _get_or_build_query_vectors
+from scripts.archive.eval_benchmark_200 import _get_or_build_query_vectors
+from scripts.archive.eval_thesis_benchmark import OfflineEvidenceSynthesizer, _run_vector_only, bootstrap_ci
 from scripts.eval_benchmark_300 import _safe_refusal_summary, build_eval_alias_map, score_benchmark_300_item
-from scripts.eval_thesis_benchmark import OfflineEvidenceSynthesizer, _run_vector_only, bootstrap_ci
 
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, resolve_manifest_embedding_config

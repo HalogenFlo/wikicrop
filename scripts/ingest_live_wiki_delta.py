@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
 import urllib.parse
 import urllib.request
 from dataclasses import asdict
@@ -40,34 +42,102 @@ NEW_TITLES = [
 ]
 
 
+def _atomic_write_text(target: Path, content: str) -> None:
+    """Write text atomically via a same-directory temp file and os.replace."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=str(target.parent),
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, target)
+    except BaseException:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _atomic_append_jsonl(target: Path, new_rows: list[dict[str, Any]]) -> None:
+    existing = target.read_text(encoding="utf-8") if target.is_file() else ""
+    if existing and not existing.endswith("\n"):
+        existing += "\n"
+    addition = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in new_rows)
+    _atomic_write_text(target, existing + addition)
+
+
 def fetch_delta(out_path: Path) -> int:
     """Tải đúng 13 bài viết mới qua HTTPS api.php chính thức của WikiCrop."""
     records: list[dict[str, Any]] = []
     # Chia batch 5 tiêu đề để response gọn và ổn định
     for start in range(0, len(NEW_TITLES), 5):
         batch = NEW_TITLES[start : start + 5]
-        params = urllib.parse.urlencode(
-            {
-                "action": "query",
-                "titles": "|".join(batch),
-                "prop": "revisions|categories|links",
-                "rvprop": "ids|timestamp|content",
-                "rvslots": "main",
-                "plnamespace": "0",
-                "pllimit": "max",
-                "cllimit": "max",
-                "format": "json",
-                "formatversion": "2",
-            }
-        )
-        url = f"{LIVE_API_BASE}?{params}"
-        req = urllib.request.Request(url, headers={"User-Agent": "WikiCrop-DeltaSync/1.0"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-        for page in payload.get("query", {}).get("pages", []):
-            if page.get("missing"):
-                print(f"[WARN] Missing on live wiki: {page.get('title')}", file=sys.stderr)
-                continue
+        cont_params: dict[str, str] = {}
+        seen_cont: set[tuple[tuple[str, str], ...]] = set()
+        merged_pages: dict[int, dict[str, Any]] = {}
+        missing_warned: set[str] = set()
+        while True:
+            params = urllib.parse.urlencode(
+                {
+                    "action": "query",
+                    "titles": "|".join(batch),
+                    "prop": "revisions|categories|links",
+                    "rvprop": "ids|timestamp|content",
+                    "rvslots": "main",
+                    "plnamespace": "0",
+                    "pllimit": "max",
+                    "cllimit": "max",
+                    "format": "json",
+                    "formatversion": "2",
+                    **cont_params,
+                }
+            )
+            url = f"{LIVE_API_BASE}?{params}"
+            req = urllib.request.Request(url, headers={"User-Agent": "WikiCrop-DeltaSync/1.0"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            for page in payload.get("query", {}).get("pages", []):
+                if page.get("missing"):
+                    mtitle = str(page.get("title") or "")
+                    if mtitle not in missing_warned:
+                        missing_warned.add(mtitle)
+                        print(f"[WARN] Missing on live wiki: {page.get('title')}", file=sys.stderr)
+                    continue
+                pid = int(page["pageid"])
+                entry = merged_pages.setdefault(
+                    pid,
+                    {
+                        "pageid": pid,
+                        "title": str(page.get("title") or ""),
+                        "revisions": [],
+                        "categories": [],
+                        "links": [],
+                    },
+                )
+                if page.get("revisions") and not entry["revisions"]:
+                    entry["revisions"] = list(page["revisions"])
+                entry["categories"].extend(page.get("categories") or [])
+                entry["links"].extend(page.get("links") or [])
+
+            cont = payload.get("continue")
+            if not isinstance(cont, dict) or not cont:
+                break
+            cont_items = tuple(sorted((str(k), str(v)) for k, v in cont.items()))
+            if cont_items in seen_cont:
+                break
+            seen_cont.add(cont_items)
+            cont_params = dict(cont_items)
+
+        for page in merged_pages.values():
             revs = page.get("revisions") or []
             if not revs:
                 print(f"[WARN] No revisions: {page.get('title')}", file=sys.stderr)
@@ -75,12 +145,20 @@ def fetch_delta(out_path: Path) -> int:
             rev = revs[0]
             slot_main = (rev.get("slots") or {}).get("main") or {}
             wikitext = str(slot_main.get("content") or "")
-            cats = [
-                str(c.get("title") or "").replace("Thể loại:", "").replace("Category:", "").strip()
-                for c in (page.get("categories") or [])
-                if c.get("title")
-            ]
-            links = [str(lk.get("title") or "").strip() for lk in (page.get("links") or []) if lk.get("title")]
+            cats = list(
+                dict.fromkeys(
+                    str(c.get("title") or "").replace("Thể loại:", "").replace("Category:", "").strip()
+                    for c in (page.get("categories") or [])
+                    if c.get("title")
+                )
+            )
+            links = list(
+                dict.fromkeys(
+                    str(lk.get("title") or "").strip()
+                    for lk in (page.get("links") or [])
+                    if lk.get("title")
+                )
+            )
             records.append(
                 {
                     "page_id": int(page["pageid"]),
@@ -94,8 +172,7 @@ def fetch_delta(out_path: Path) -> int:
                 }
             )
     records.sort(key=lambda r: r["page_id"])
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_text(out_path, json.dumps(records, ensure_ascii=False, indent=2))
     print(f"FETCHED {len(records)}/{len(NEW_TITLES)} pages -> {out_path}")
     for r in records:
         print(f"  + pid={r['page_id']} title={r['title']!r} rev={r['page_latest']} chars={len(r['wikitext'])}")
@@ -215,15 +292,9 @@ def apply_stage1(delta_path: Path, stage1_dir: Path) -> int:
         bd["ocr_temp_suspect_flag"] = has_temp
         new_blocks_v60.append(bd)
 
-    with pages_p.open("a", encoding="utf-8") as fh:
-        for p in out.pages_meta:
-            fh.write(json.dumps(p, ensure_ascii=False) + "\n")
-    with units_p.open("a", encoding="utf-8") as fh:
-        for u in new_units_v60:
-            fh.write(json.dumps(u, ensure_ascii=False) + "\n")
-    with blocks_p.open("a", encoding="utf-8") as fh:
-        for b in new_blocks_v60:
-            fh.write(json.dumps(b, ensure_ascii=False) + "\n")
+    _atomic_append_jsonl(pages_p, out.pages_meta)
+    _atomic_append_jsonl(units_p, new_units_v60)
+    _atomic_append_jsonl(blocks_p, new_blocks_v60)
 
     if uid_map_p.is_file():
         uid_map = json.loads(uid_map_p.read_text(encoding="utf-8"))
@@ -237,7 +308,7 @@ def apply_stage1(delta_path: Path, stage1_dir: Path) -> int:
                 "reanchor_to_page_id": u.get("reanchor_to_page_id"),
                 "reanchor_to_title": u.get("reanchor_to_title"),
             }
-        uid_map_p.write_text(json.dumps(uid_map, ensure_ascii=False, indent=2), encoding="utf-8")
+        _atomic_write_text(uid_map_p, json.dumps(uid_map, ensure_ascii=False, indent=2))
 
     # Sync stage1_v60_report.json with accurate post-delta totals
     report_p = stage1_dir / "stage1_v60_report.json"
@@ -257,7 +328,7 @@ def apply_stage1(delta_path: Path, stage1_dir: Path) -> int:
             "reanchored_unit_count": sum(1 for u in all_units_now if u.get("reanchor_to_page_id") is not None),
         }
     )
-    report_p.write_text(json.dumps(report_data, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_text(report_p, json.dumps(report_data, ensure_ascii=False, indent=2))
 
     print(
         f"APPENDED_STAGE1_V60: new_pages={len(out.pages_meta)} "

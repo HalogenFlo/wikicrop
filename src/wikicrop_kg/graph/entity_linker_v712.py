@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import re
 import unicodedata
 from collections.abc import Iterable
 from difflib import SequenceMatcher
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
+
+_VI_LEXICON_PATH = Path(__file__).resolve().parents[3] / "data" / "ontology" / "vi_normalization_lexicon.json"
 
 _TRADEMARK_RE = re.compile(r"(?:\u00ae|\u2122|TM)", re.IGNORECASE)
 _GENERIC_PEST = frozenset({"ray", "rep", "bo", "sau", "nam", "co", "con trung"})
@@ -298,6 +304,82 @@ def is_chemical_cao_reference(query: str) -> bool:
 _SHORT_CHEM_ELEMENT_SYMS = frozenset({
     "ca", "bo", "cu", "zn", "fe", "mn", "mg", "na", "cl", "s", "p", "k", "n", "b",
 })
+_CAM_CITRUS_LEFT_RE = re.compile(r"(?:^|\b)(?:cay|tren|cho|vuon|bon\s+goc\s+cho\s+cay)\s*$")
+_CAM_CITRUS_RIGHT_RE = re.compile(
+    r"^(?:sanh|mat|xoan|canh|vinh|cao\s+phong|bu|duong|quyt|chanh|buoi)\b"
+)
+_CAM_LEGALITY_LEFT_RE = re.compile(r"(?:^|\b)(?:bi|co\s+bi|da\s+bi|thuoc|co|danh\s+muc)\s*$")
+_CAM_LEGALITY_RIGHT_RE = re.compile(r"^(?:su\s+dung|phun|luu\s+hanh)\b")
+_TROPICAL_FRUIT_EXPLICIT_RE = re.compile(r"(?<!\w)cay\s+an\s+qua\s+nhiet\s+doi(?!\w)")
+
+
+@lru_cache(maxsize=1)
+def _load_citrus_group_cues() -> tuple[str, ...]:
+    """Load folded citrus group cue phrases from vi_normalization_lexicon.json."""
+    if not _VI_LEXICON_PATH.is_file():
+        return ()
+    try:
+        payload = json.loads(_VI_LEXICON_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        logging.getLogger(__name__).warning("Could not load citrus_group_cues: %s", exc)
+        return ()
+    if not isinstance(payload, dict):
+        return ()
+    raw_cues = payload.get("citrus_group_cues")
+    items: list[Any] = []
+    if isinstance(raw_cues, list):
+        items = raw_cues
+    elif isinstance(raw_cues, dict):
+        for val in raw_cues.values():
+            if isinstance(val, list):
+                items.extend(val)
+            elif isinstance(val, str):
+                items.append(val)
+    seen: list[str] = []
+    for raw in items:
+        cue = fold_text(str(raw or ""))
+        if cue and cue not in seen:
+            seen.append(cue)
+    return tuple(seen)
+
+
+def is_citrus_group_query(query: str) -> bool:
+    """Return True when the query references citrus/Rutaceae groups via lexicon cues."""
+    q_fold = fold_text(query)
+    if not q_fold:
+        return False
+    return any(re.search(rf"(?<!\w){re.escape(cue)}(?!\w)", q_fold) for cue in _load_citrus_group_cues())
+
+
+def _is_legality_cam_only_query(query: str) -> bool:
+    """Return True iff folded 'cam' appears in query and every occurrence is a legality verb/phrase."""
+    q_nfc = unicodedata.normalize("NFC", str(query or "")).lower()
+    cam_hits: list[tuple[str, str, str]] = []
+    for m in re.finditer(r"(?<![^\W_])([^\W_]+)(?![^\W_])", q_nfc, flags=re.UNICODE):
+        raw_tok = m.group(1)
+        if fold_text(raw_tok) == "cam":
+            left_ctx = fold_text(q_nfc[: m.start()])
+            right_ctx = fold_text(q_nfc[m.end() :])
+            cam_hits.append((raw_tok, left_ctx, right_ctx))
+    if not cam_hits:
+        return False
+    for raw_tok, left_ctx, right_ctx in cam_hits:
+        is_citrus = raw_tok == "cam" and (
+            bool(_CAM_CITRUS_LEFT_RE.search(left_ctx))
+            or bool(_CAM_CITRUS_RIGHT_RE.match(right_ctx))
+        )
+        if is_citrus:
+            return False
+        is_legality = raw_tok == "cấm" or (
+            raw_tok == "cam"
+            and (
+                bool(_CAM_LEGALITY_LEFT_RE.search(left_ctx))
+                or bool(_CAM_LEGALITY_RIGHT_RE.match(right_ctx))
+            )
+        )
+        if not is_legality:
+            return False
+    return True
 
 
 def should_block_ambiguous_short_entity(entity: dict[str, Any], query: str) -> bool:
@@ -305,6 +387,14 @@ def should_block_ambiguous_short_entity(entity: dict[str, Any], query: str) -> b
     label = str(entity.get("sub_label") or entity.get("label") or "")
     raw_name = str(entity.get("ten") or entity.get("name") or "").strip()
     name = fold_text(raw_name)
+    if (key == "caytrong:cam" or (label == "CayTrong" and name == "cam")) and _is_legality_cam_only_query(query):
+        return True
+    if (
+        (key == "nhomcay:cay_an_qua_nhiet_doi" or (label == "NhomCay" and name == "cay an qua nhiet doi"))
+        and is_citrus_group_query(query)
+        and not _TROPICAL_FRUIT_EXPLICIT_RE.search(fold_text(query))
+    ):
+        return True
     if key in {"hoatchatduongchat:cao", "hoatchatduongchat:calcium_oxide"}:
         return not is_chemical_cao_reference(query)
     if label == "HoatChatDuongChat" and name in _SHORT_CHEM_ELEMENT_SYMS:
@@ -326,8 +416,6 @@ def should_block_ambiguous_short_entity(entity: dict[str, Any], query: str) -> b
 
 def post_filter_linked_entities(entities: Iterable[dict[str, Any]], query: str) -> list[dict[str, Any]]:
     items = [e for e in entities if isinstance(e, dict) and not should_block_ambiguous_short_entity(e, query)]
-    if is_chemical_legality_query(query):
-        items = [e for e in items if str(e.get("sub_label") or e.get("label") or "") not in {"CayTrong", "GiongCay"}]
     return prune_generic_pest_entities(items, query)
 
 

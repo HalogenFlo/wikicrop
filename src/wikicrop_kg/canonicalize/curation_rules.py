@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from functools import lru_cache
 from pathlib import Path
@@ -116,7 +117,7 @@ def _load_curation_from_path(path_str: str) -> dict[str, Any]:
 def load_curation_v53(path_str: str | None = None) -> dict[str, Any]:
     """Đọc và chuẩn bị bảng tra cứu curation v5.3 từ JSON (giữ tương thích ngược)."""
     path = Path(path_str) if path_str else _DEFAULT_CURATION_V53_PATH
-    return _load_curation_from_path(str(path))
+    return copy.deepcopy(_load_curation_from_path(str(path)))
 
 
 def load_curation_v54(path_str: str | None = None) -> dict[str, Any]:
@@ -124,7 +125,7 @@ def load_curation_v54(path_str: str | None = None) -> dict[str, Any]:
     path = Path(path_str) if path_str else (
         _DEFAULT_CURATION_V54_PATH if _DEFAULT_CURATION_V54_PATH.exists() else _DEFAULT_CURATION_V53_PATH
     )
-    return _load_curation_from_path(str(path))
+    return copy.deepcopy(_load_curation_from_path(str(path)))
 
 
 def load_curation_v55(path_str: str | None = None) -> dict[str, Any]:
@@ -132,18 +133,16 @@ def load_curation_v55(path_str: str | None = None) -> dict[str, Any]:
     path = Path(path_str) if path_str else (
         _DEFAULT_CURATION_V55_PATH if _DEFAULT_CURATION_V55_PATH.exists() else _DEFAULT_CURATION_V54_PATH
     )
-    return _load_curation_from_path(str(path))
+    return copy.deepcopy(_load_curation_from_path(str(path)))
 
 
 def load_curation_v56(path_str: str | None = None) -> dict[str, Any]:
     """Đọc và chuẩn bị bảng tra cứu curation v5.6 từ JSON (kế thừa đầy đủ v5.5 + quy tắc mở rộng)."""
-    import json
-
     path = Path(path_str) if path_str else (
         _DEFAULT_CURATION_V56_PATH if _DEFAULT_CURATION_V56_PATH.exists() else _DEFAULT_CURATION_V55_PATH
     )
-    res = _load_curation_from_path(str(path))
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    res = copy.deepcopy(_load_curation_from_path(str(path)))
+    raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     ver_raw = str(raw.get("version") or "5.6")
     res["version"] = "5.6" if "5.6" in ver_raw or path == _DEFAULT_CURATION_V56_PATH else ver_raw
     res["version_tag"] = ver_raw
@@ -161,13 +160,11 @@ def load_curation_v56(path_str: str | None = None) -> dict[str, Any]:
 
 def load_curation_v57(path_str: str | None = None) -> dict[str, Any]:
     """Đọc và chuẩn bị bảng tra cứu curation v5.7 từ JSON (kế thừa đầy đủ v5.6 + bản vá kiểm toán)."""
-    import json
-
     path = Path(path_str) if path_str else (
         _DEFAULT_CURATION_V57_PATH if _DEFAULT_CURATION_V57_PATH.exists() else _DEFAULT_CURATION_V56_PATH
     )
     res = load_curation_v56(str(path))
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     ver_raw = str(raw.get("version") or "5.7")
     res["version"] = "5.7" if "5.7" in ver_raw or path == _DEFAULT_CURATION_V57_PATH else ver_raw
     res["version_tag"] = ver_raw

@@ -899,7 +899,7 @@ def test_w4_eval_thesis_benchmark_smoke(tmp_path: Path):
     from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, export_graphrag_index
     from wikicrop_kg.graph.neo4j_loader import assemble_graph_bundle
 
-    script_path = Path(__file__).resolve().parents[1] / "scripts" / "eval_thesis_benchmark.py"
+    script_path = Path(__file__).resolve().parents[1] / "scripts" / "archive" / "eval_thesis_benchmark.py"
     spec = importlib.util.spec_from_file_location("eval_thesis_benchmark", script_path)
     assert spec is not None and spec.loader is not None
     bench = importlib.util.module_from_spec(spec)
@@ -995,7 +995,7 @@ def test_graphrag_precision_filters_acronyms_compounds_subspans_avoid_and_global
     from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
     from wikicrop_kg.graph.neo4j_loader import GraphBundle
 
-    script_path = Path(__file__).resolve().parents[1] / "scripts" / "eval_thesis_benchmark.py"
+    script_path = Path(__file__).resolve().parents[1] / "scripts" / "archive" / "eval_thesis_benchmark.py"
     spec = importlib.util.spec_from_file_location("eval_thesis_benchmark", script_path)
     assert spec is not None and spec.loader is not None
     bench = importlib.util.module_from_spec(spec)
@@ -1109,7 +1109,7 @@ def test_graphrag_multihop_phases_compact_alias_and_strict_ood_refusal(tmp_path:
     from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
     from wikicrop_kg.graph.neo4j_loader import GraphBundle
 
-    script_path = Path(__file__).resolve().parents[1] / "scripts" / "eval_thesis_benchmark.py"
+    script_path = Path(__file__).resolve().parents[1] / "scripts" / "archive" / "eval_thesis_benchmark.py"
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("eval_thesis_benchmark", script_path)
@@ -1753,7 +1753,7 @@ def test_v54_multi_entity_slot_balance_and_single_query_embedding_call(tmp_path:
 
 
 def test_v54_controlled_bridge_expansion_and_quarantine_filter(tmp_path: Path):
-    from scripts.eval_thesis_benchmark import OfflineEvidenceSynthesizer
+    from scripts.archive.eval_thesis_benchmark import OfflineEvidenceSynthesizer
 
     from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, export_graphrag_index
     from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
@@ -1842,7 +1842,7 @@ def test_v54_controlled_bridge_expansion_and_quarantine_filter(tmp_path: Path):
 
 
 def test_v54_offline_synthesizer_fair_slots_complete_sentences_and_caps():
-    from scripts.eval_thesis_benchmark import MAX_OFFLINE_ANSWER_CHARS, OfflineEvidenceSynthesizer
+    from scripts.archive.eval_thesis_benchmark import MAX_OFFLINE_ANSWER_CHARS, OfflineEvidenceSynthesizer
 
     synth = OfflineEvidenceSynthesizer(max_answer_chars=MAX_OFFLINE_ANSWER_CHARS)
     long_intro = "Đây là phần mở đầu rất dài mô tả lịch sử canh tác và bối cảnh sinh thái của vùng đồng bằng sông Cửu Long với nhiều thông tin nền tảng. " * 3
@@ -1949,11 +1949,11 @@ def test_v54_offline_synthesizer_fair_slots_complete_sentences_and_caps():
 
 def test_v54_codex_judge_flags_balanced_blind_audit_and_eval_matrix(tmp_path: Path):
     import openpyxl
+    from scripts.archive.run_v54_eval_matrix import mcnemar_exact_pvalue, paired_comparison
     from scripts.eval_independent_judge_codex import (
         build_balanced_blind_human_audit,
         export_blind_human_audit_sheet,
     )
-    from scripts.run_v54_eval_matrix import mcnemar_exact_pvalue, paired_comparison
 
     # 1) Kiểm tra cặp thống kê McNemar + Paired Bootstrap CI
     a_map = {f"Q{i}": (i < 9) for i in range(10)}
@@ -2162,7 +2162,7 @@ def test_v54_bug_a_anchor_noise_filter_and_no_alpha_slice_bridge_pollution(tmp_p
 
 
 def test_v54_bug_b_taxonomy_4hop_fallback_and_synthesizer_priority(tmp_path: Path):
-    from scripts.eval_thesis_benchmark import OfflineEvidenceSynthesizer
+    from scripts.archive.eval_thesis_benchmark import OfflineEvidenceSynthesizer
 
     from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, export_graphrag_index
     from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
@@ -2243,7 +2243,7 @@ def test_v54_bug_b_taxonomy_4hop_fallback_and_synthesizer_priority(tmp_path: Pat
 
 
 def test_v54_bug_c_guide_pages_cache_and_global_kg_traversal(tmp_path: Path):
-    from scripts.eval_thesis_benchmark import OfflineEvidenceSynthesizer
+    from scripts.archive.eval_thesis_benchmark import OfflineEvidenceSynthesizer
 
     from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex, export_graphrag_index
     from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
@@ -2437,7 +2437,7 @@ def test_v54_bug_d_grounding_and_botanical_false_premise_rules(tmp_path: Path):
 
 
 def test_v54_regression_quoted_cultivar_1b_guard_and_synthesizer_intents():
-    from scripts.eval_thesis_benchmark import MAX_OFFLINE_ANSWER_CHARS, OfflineEvidenceSynthesizer
+    from scripts.archive.eval_thesis_benchmark import MAX_OFFLINE_ANSWER_CHARS, OfflineEvidenceSynthesizer
 
     from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
 
@@ -2577,8 +2577,10 @@ def test_v7_static_guard_all_neo4j_explorer_cypher_exclude_main_page_quarantine_
     src = explorer_path.read_text(encoding="utf-8")
     tree = ast.parse(src, filename=str(explorer_path))
 
-    # Collect module-level string constants so f-strings referencing _DOC_SAFE_FILTER / _UNIT_SAFE_FILTER resolve cleanly.
-    mod_consts: dict[str, str] = {}
+    # Seed module-level string constants (including those derived from safety_filters.py)
+    import wikicrop_kg.web.neo4j_explorer as _exp_mod
+
+    mod_consts: dict[str, str] = {k: v for k, v in vars(_exp_mod).items() if isinstance(v, str)}
     for node in tree.body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             val = node.value

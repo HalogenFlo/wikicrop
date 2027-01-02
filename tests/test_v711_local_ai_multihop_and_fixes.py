@@ -2505,7 +2505,7 @@ def test_soft_trade_name_usability_escalates_banned_but_keeps_legal_product_norm
 def test_multi_variety_compare_scoping_fairness_and_backfill_regression() -> None:
     """Case A/B/C/D: Prevent sibling crowding on explicit comparison, backfill QuanSatTinhTrang, focus aspects, normalize typos."""
     from fastapi.testclient import TestClient
-    from scripts.eval_thesis_benchmark import OfflineEvidenceSynthesizer
+    from scripts.archive.eval_thesis_benchmark import OfflineEvidenceSynthesizer
 
     from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
     from wikicrop_kg.local_ai.vi_input_norm import (
@@ -3869,7 +3869,7 @@ def test_attach_wiki_links_uses_neo4j_catalog_and_fallbacks() -> None:
     assert by_key["phannhomgiong:nhom_indica"]["wiki_url"] == "https://wikicrop.lab.io.vn/wikicrop/index.php/L%C3%BAa"
     assert by_key["phannhomgiong:nhom_indica"]["wiki_page_title"] == "Lúa"
     assert by_key["phannhomgiong:nhom_indica"]["wiki_is_parent_page"] is True
-    assert exp.mota_calls == [["dieukienmoitruong:nhiet_doi", "phannhomgiong:nhom_indica"]]
+    assert exp.mota_calls == [["phannhomgiong:nhom_indica"]]
 
     assert by_key["giongcay:sau_rieng_chuong_bo"]["wiki_url"] == "https://wikicrop.lab.io.vn/wikicrop/index.php/L%C3%BAa"
     assert by_key["giongcay:sau_rieng_chuong_bo"]["wiki_is_parent_page"] is True

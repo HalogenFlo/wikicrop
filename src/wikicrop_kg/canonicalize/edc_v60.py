@@ -118,9 +118,12 @@ def _is_blocked_pair(a: dict[str, Any], b: dict[str, Any]) -> bool:
     kb = _strip_key_prefix(str(b.get("entity_key") or ""))
     ta = str(a.get("ten") or "").strip().lower()
     tb = str(b.get("ten") or "").strip().lower()
-    for pa, pb in ((ka, kb), (ta, tb)):
-        if pa and pb and frozenset((pa, pb)) in DO_NOT_MERGE_BLOCKLIST:
-            return True
+    cands_a = {x for x in (ka, ta, slugify_vi(ta) if ta else "") if x}
+    cands_b = {x for x in (kb, tb, slugify_vi(tb) if tb else "") if x}
+    for pa in cands_a:
+        for pb in cands_b:
+            if frozenset((pa, pb)) in DO_NOT_MERGE_BLOCKLIST:
+                return True
     return False
 
 
@@ -764,16 +767,21 @@ def _canonical_entity_name(label: str, members: list[dict[str, Any]]) -> str:
             syn = _GIONG_CAY_SYNONYM_MAP_ORTHO.get(_norm_ortho(clean))
             if syn:
                 return syn
-        # Prefer form without leading "Giống ", with diacritics, capitalized, then shortest
-        names.sort(
-            key=lambda s: (
+        # Prefer form without leading "Giống ", preserving crop prefix over bare code, with diacritics, capitalized
+        def _giong_rank(s: str) -> tuple[bool, bool, bool, bool, int, str]:
+            stripped_p = prefix_re.sub("", s).strip()
+            code_only = _extract_single_variety_code(stripped_p)
+            is_bare_code = bool(code_only) and re.sub(r"[-_.\s]+", "", _strip_accents(stripped_p).lower()) == code_only
+            return (
                 bool(prefix_re.match(s)),
+                is_bare_code,
                 not any(ord(c) > 127 for c in s),
                 not s[0].isupper(),
                 len(s),
                 s,
             )
-        )
+
+        names.sort(key=_giong_rank)
         return names[0]
     if label == "TacGiaDonVi":
         for n in names:
@@ -1183,7 +1191,7 @@ def _resolve_cross_label_collisions(
         def _merge_into(winner: dict[str, Any], loser: dict[str, Any]) -> None:
             wk = str(winner.get("entity_key") or "")
             lk = str(loser.get("entity_key") or "")
-            if not wk or not lk or wk == lk or lk in drop_keys:
+            if not wk or not lk or wk == lk or lk in drop_keys or _is_blocked_pair(winner, loser):
                 return
             w_aliases = list(winner.get("aliases") or [])
             seen_a = {norm_vi_key(str(winner.get("ten") or ""))} | {norm_vi_key(a) for a in w_aliases}
@@ -1489,7 +1497,11 @@ def _resolve_bare_code_cross_species_refs(
                 elif re.search(r"\bbông\b", quote_l):
                     inferred_crop = "bong_vai"
             scoped_key = by_crop.get(inferred_crop)
-            if scoped_key and scoped_key != target:
+            if (
+                scoped_key
+                and scoped_key != target
+                and not _is_blocked_pair(ent_by_key[target], ent_by_key[scoped_key])
+            ):
                 rel[side] = scoped_key
                 rewrites += 1
 
@@ -2057,7 +2069,7 @@ def canonicalize_bundle_v60(
         target_sg = sg_by_stem.get((elbl, *stem_key))
         if target_sg is not None:
             tk = str(target_sg.get("entity_key") or "")
-            if tk and ek and tk != ek:
+            if tk and ek and tk != ek and not _is_blocked_pair(e, target_sg):
                 t_aliases = list(target_sg.get("aliases") or [])
                 seen_sg = {norm_vi_key(str(target_sg.get("ten") or ""))} | {norm_vi_key(a) for a in t_aliases}
                 for cand in [raw_ten, *list(e.get("aliases") or []), *list(e.get("cach_goi") or [])]:
@@ -2094,27 +2106,55 @@ def canonicalize_bundle_v60(
             r["src_key"] = key_remap[r["src_key"]]
         if r.get("dst_key") in key_remap:
             r["dst_key"] = key_remap[r["dst_key"]]
-    # Phase 3b: Final alias hygiene pass + strip hijacked aliases matching another entity's canonical ten
-    canon_tens_by_lbl: dict[str, set[str]] = {}
+    # Phase 3b: Final alias hygiene pass + strip hijacked/colliding aliases across same & distinct labels
+    _plant_hierarchy_labels = frozenset({"CayTrong", "GiongCay", "NhomCay", "PhanNhomGiong"})
+    _non_plant_concept_labels = frozenset({
+        "BoPhanCay",
+        "TinhTrang",
+        "GiaiDoanSinhTruong",
+        "CongDungSanPham",
+        "DieuKienMoiTruong",
+    })
+    all_canon_tens: set[str] = set()
+    plant_canon_tens: set[str] = set()
+    alias_labels_by_norm: dict[str, set[str]] = {}
     for e in merged_entities:
         elbl = str(e.get("sub_label") or e.get("label") or "")
         tn = norm_vi_key(str(e.get("ten") or ""))
         if tn:
-            canon_tens_by_lbl.setdefault(elbl, set()).add(tn)
+            all_canon_tens.add(tn)
+            if elbl not in _non_plant_concept_labels:
+                plant_canon_tens.add(tn)
+            alias_labels_by_norm.setdefault(tn, set()).add(elbl)
     for e in merged_entities:
         elbl = str(e.get("sub_label") or e.get("label") or "")
         eten = str(e.get("ten") or "")
         ek_e = str(e.get("entity_key") or "")
+        eten_norm = norm_vi_key(eten)
         cleaned_a = _clean_entity_aliases(
             elbl,
             eten,
             list(e.get("aliases") or []) + list(e.get("cach_goi") or []),
             entity_key=ek_e,
         )
-        other_tens = canon_tens_by_lbl.get(elbl, set())
-        cleaned_a = [a for a in cleaned_a if norm_vi_key(a) not in other_tens or norm_vi_key(a) == norm_vi_key(eten)]
+        blocked_tens = plant_canon_tens if elbl in _plant_hierarchy_labels else all_canon_tens
+        cleaned_a = [a for a in cleaned_a if norm_vi_key(a) not in blocked_tens or norm_vi_key(a) == eten_norm]
         e["aliases"] = cleaned_a
         e["cach_goi"] = list(cleaned_a)
+        for a in cleaned_a:
+            nk = norm_vi_key(a)
+            if nk:
+                alias_labels_by_norm.setdefault(nk, set()).add(elbl)
+    colliding_cross_label_norms = {
+        nk
+        for nk, lbls in alias_labels_by_norm.items()
+        if len(lbls - _non_plant_concept_labels) > 1 or (lbls <= _non_plant_concept_labels and len(lbls) > 1)
+    }
+    if colliding_cross_label_norms:
+        for e in merged_entities:
+            filtered_a = [a for a in (e.get("aliases") or []) if norm_vi_key(a) not in colliding_cross_label_norms]
+            e["aliases"] = filtered_a
+            e["cach_goi"] = list(filtered_a)
 
     # Phase 4: Reclassify pure physiological symptoms mistakenly tagged as SauBenh -> TrieuChung
     for e in merged_entities:
@@ -2227,7 +2267,10 @@ def canonicalize_bundle_v60(
             continue
         _brand, _whole, _fraction, _form = _match.groups()
         _target = product_by_decimal_name.get(f"{_brand_key(_brand)}:{_whole}{_fraction}{_form.casefold()}")
-        if _target and str(_target.get("entity_key") or "") != str(_product.get("entity_key") or ""):
+        if (
+            _target
+            and str(_target.get("entity_key") or "") != str(_product.get("entity_key") or "")
+        ):
             decimal_remap[str(_product.get("entity_key") or "")] = str(_target.get("entity_key") or "")
             _bad_name = str(_product.get("ten") or "")
             # Keep only aliases that do not repeat the OCR concentration error.

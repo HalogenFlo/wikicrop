@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from build_slm_sft_v60 import _strip_vi_accents
+from scripts.archive.build_slm_sft_v60 import _strip_vi_accents
 from train_slm_lora import _format_prompt_completion
 
 from wikicrop_kg.core.json_utils import norm_vi_key

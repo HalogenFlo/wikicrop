@@ -456,6 +456,12 @@ def _run_orphan_waterfall(sess, *, dry_run: bool, stats: dict[str, int]) -> None
 
 
 def main() -> None:
+    import os as _archive_os
+
+    if _archive_os.environ.get("WIKICROP_ALLOW_ARCHIVED_SCRIPT") != "1":
+        raise RuntimeError(
+            "Archived dangerous Neo4j mutator; set WIKICROP_ALLOW_ARCHIVED_SCRIPT=1 to override."
+        )
     parser = argparse.ArgumentParser()
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--dry-run", action="store_true")

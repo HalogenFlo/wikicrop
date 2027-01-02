@@ -209,6 +209,12 @@ def _transfer_duplicate_node_edges(sess: Any, dup_key: str, target_key: str) -> 
 
 
 def main() -> None:
+    import os as _archive_os
+
+    if _archive_os.environ.get("WIKICROP_ALLOW_ARCHIVED_SCRIPT") != "1":
+        raise RuntimeError(
+            "Archived dangerous Neo4j mutator; set WIKICROP_ALLOW_ARCHIVED_SCRIPT=1 to override."
+        )
     pages_path = Path("data/stage1_v60/pages.jsonl")
     cats_by_norm, loai_by_norm = _load_stage1_metadata(pages_path)
 

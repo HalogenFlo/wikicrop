@@ -14,6 +14,10 @@ import numpy as np
 
 from wikicrop_kg.core.contracts_v7 import ResponseStatus
 from wikicrop_kg.core.json_utils import norm_vi_key
+from wikicrop_kg.graph.entity_linker_v712 import (
+    is_chemical_legality_query,
+    post_filter_linked_entities,
+)
 from wikicrop_kg.graph.semantic_router import classify_query_intents_semantic
 from wikicrop_kg.local_ai.vi_input_norm import load_vi_normalization_lexicon
 from wikicrop_kg.retrieval.bm25 import VietnameseBM25Plus, fold_vi_ascii
@@ -23,6 +27,50 @@ from wikicrop_kg.verify.pesticide_safety_gate import (
     detect_banned_bvtv_materials,
     format_banned_bvtv_warning,
 )
+from wikicrop_kg.web.bvtv_compliance import (
+    apply_bvtv_output_compliance,
+    detect_foreign_jurisdiction_legality,
+    sanitize_facts_for_query,
+)
+
+try:
+    from wikicrop_kg.graph.safety_filters import (
+        is_safe_entity,
+        is_safe_fact,
+        is_safe_rel,
+        is_safe_text_unit,
+    )
+except ImportError:  # pragma: no cover - fallback when safety_filters module is absent in isolated checks
+    _FALLBACK_REF_HEADING_RE = re.compile(r"(?:tham\s+khảo|truy\s+cập\s+ngày)", re.IGNORECASE)
+
+    def is_safe_entity(entity: dict[str, Any]) -> bool:
+        return not bool(entity.get("source_quarantined"))
+
+    def is_safe_fact(fact: dict[str, Any]) -> bool:
+        return not bool(fact.get("source_quarantined"))
+
+    def is_safe_rel(rel: dict[str, Any]) -> bool:
+        props = rel.get("props") if isinstance(rel.get("props"), dict) else {}
+        return not (
+            bool(rel.get("source_quarantined"))
+            or bool(rel.get("inferred_page_context"))
+            or bool(props.get("source_quarantined"))
+            or bool(props.get("inferred_page_context"))
+        )
+
+    def is_safe_text_unit(unit: dict[str, Any]) -> bool:
+        if (
+            bool(unit.get("source_quarantined"))
+            or bool(unit.get("is_reference_section"))
+            or bool(unit.get("exclude_from_retrieval"))
+            or str(unit.get("chunk_kind") or "").strip().lower() == "reference_section"
+        ):
+            return False
+        heading = str(unit.get("heading_path") or unit.get("section_path") or "")
+        if _FALLBACK_REF_HEADING_RE.search(heading):
+            return False
+        txt = str(unit.get("clean_text") or unit.get("text") or "")
+        return not bool(txt and "truy cập ngày" in norm_vi_key(txt) and len(txt) < 280 and "http" in txt.lower())
 
 _MEGA_HUB_KEYS = frozenset({"taxon:plantae", "phanloaisinhhoc:plantae"})
 _EXCLUDED_PAGE_TYPES = frozenset({"main_page", "list", "variety_list"})
@@ -47,12 +95,7 @@ def _extract_unit_pid(unit: dict[str, Any]) -> int | None:
 
 def _is_excluded_unit(unit: dict[str, Any]) -> bool:
     """Return True if a text unit must be excluded from retrieval & corpus OOD checks."""
-    if (
-        bool(unit.get("source_quarantined"))
-        or bool(unit.get("is_reference_section"))
-        or bool(unit.get("exclude_from_retrieval"))
-        or str(unit.get("chunk_kind") or "").strip().lower() == "reference_section"
-    ):
+    if not is_safe_text_unit(unit):
         return True
     ptype = str(unit.get("page_type") or "").strip().lower()
     if ptype in _EXCLUDED_PAGE_TYPES:
@@ -118,7 +161,44 @@ _QUOTED_ENTITY_RE = re.compile(r'"([^"]{2,60})"|“([^”]{2,60})”')
 _STRICT_CODE_RE = re.compile(
     r"\b([A-Z]{2,6}\s\d{1,5}[A-Za-z0-9-]*|[A-Za-z]{2,6}[-]?\d{1,5}[A-Za-z0-9-]*|[A-Za-z]\d{2,5}[A-Za-z0-9-]*)\b"
 )
-_IGNORE_CODE_UNITS = frozenset(str(x) for x in (_RET_SW.get("ignore_code_units") or ()))
+_CHEMICAL_FORMULA_EXCLUSIONS = frozenset({
+    "npk",
+    "k2o",
+    "p2o5",
+    "co2",
+    "cao",
+    "mgo",
+    "nacl",
+    "nh4",
+    "no3",
+    "so4",
+    "feo",
+})
+_IGNORE_CODE_UNITS = (
+    frozenset(str(x).lower() for x in (_RET_SW.get("ignore_code_units") or ()))
+    | _CHEMICAL_FORMULA_EXCLUSIONS
+)
+
+
+def _is_ignored_code_token(code_raw: str) -> bool:
+    """Return True if a matched alphanumeric code is a unit or common fertilizer/chemical formula."""
+    folded = fold_vi_ascii(code_raw)
+    compact = re.sub(r"[-_.\s]+", "", folded)
+    if len(compact) < 3 or compact in _IGNORE_CODE_UNITS:
+        return True
+    if re.fullmatch(r"\d+(?:g|kg|cm|mm|m|ha|l|ml)", compact):
+        return True
+    prefix = re.sub(r"[^a-z]", "", compact)
+    if prefix in _IGNORE_CODE_UNITS:
+        return True
+    lead_m = re.match(r"^[a-z]+", folded)
+    lead_alpha = lead_m.group(0) if lead_m else ""
+    if lead_alpha in _CHEMICAL_FORMULA_EXCLUSIONS:
+        return True
+    return any(
+        compact.startswith(f) and any(ch.isdigit() for ch in f)
+        for f in _CHEMICAL_FORMULA_EXCLUSIONS
+    )
 _GUIDE_TITLE_PREFIX_RE = re.compile(
     r"^(?:quy trình trồng và chăm sóc(?: cây)?|hướng dẫn kỹ thuật(?: trồng)?(?: cây)?|tài liệu hướng dẫn canh tác(?: cây)?|kỹ thuật trồng(?: và chăm sóc)?(?: cây)?)\s+",
     re.IGNORECASE,
@@ -192,6 +272,24 @@ def _norm_rel(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _raw_val_contains_unit(raw_val: str, unit: str) -> bool:
+    """Return True when raw_val already includes/ends with unit (case/diacritic-normalized)."""
+    if not raw_val or not unit:
+        return False
+    for fn in (norm_vi_key, fold_vi_ascii):
+        rv = re.sub(r"\s+", " ", fn(raw_val)).strip()
+        un = re.sub(r"\s+", " ", fn(unit)).strip()
+        if not un:
+            continue
+        if rv == un or rv.endswith(f" {un}"):
+            return True
+        if rv.endswith(un) and (len(rv) == len(un) or not rv[-len(un) - 1].isalpha()):
+            return True
+        if re.search(rf"(?:^|[\d\s\-–,/()]){re.escape(un)}(?:$|[\s,;.)/])", rv):
+            return True
+    return False
+
+
 def _render_fact_summary(fact: dict[str, Any], entity_by_key: dict[str, dict[str, Any]]) -> str:
     """Tổng hợp chuỗi mô tả chuẩn cho cả QuanSatTinhTrang, HuongDanDacTri và BuocCanhTac (schema v6.0)."""
     ftype = str(fact.get("fact_type") or "").strip()
@@ -212,7 +310,14 @@ def _render_fact_summary(fact: dict[str, Any], entity_by_key: dict[str, dict[str
             vmin = fact.get("gia_tri_min")
             vmax = fact.get("gia_tri_max")
             raw_val = f"{vmin}-{vmax}" if vmax is not None and vmax != vmin else str(vmin)
-        val_txt = f"{raw_val} {unit}".strip() if raw_val else ""
+        if raw_val:
+            val_txt = (
+                raw_val
+                if (not unit or _raw_val_contains_unit(raw_val, unit))
+                else f"{raw_val} {unit}".strip()
+            )
+        else:
+            val_txt = ""
         if trait and val_txt:
             body = f"{trait}: {val_txt}"
         elif trait:
@@ -325,7 +430,192 @@ def _fact_text(fact: dict[str, Any], entity_by_key: dict[str, dict[str, Any]]) -
 
 
 def _unit_text(unit: dict[str, Any]) -> str:
-    return str(unit.get("clean_text") or unit.get("text") or "").strip()
+    return str(unit.get("clean_text") or unit.get("text") or unit.get("noi_dung") or "").strip()
+
+
+def score_and_rerank_candidates(
+    query: str,
+    units: Sequence[dict[str, Any]] | None = None,
+    facts: Sequence[dict[str, Any]] | None = None,
+    *,
+    reranker: LocalCrossEncoderReranker | None = None,
+    entity_by_key: dict[str, dict[str, Any]] | None = None,
+    ppr_scores: dict[str, float] | None = None,
+    query_vec: np.ndarray | Sequence[float] | None = None,
+    unit_embeddings: np.ndarray | None = None,
+    unit_emb_row_by_id: dict[str, int] | None = None,
+    dense_tau_lo: float = 0.80,
+    top_k: int | None = None,
+    top_k_units: int | None = None,
+    top_k_facts: int | None = None,
+    rrf_k: float = 60.0,
+) -> dict[str, list[dict[str, Any]]]:
+    """Score and rerank candidate text units and facts using BM25+, optional dense/PPR RRF, and cross-encoder."""
+    norm_q = (query or "").strip()
+    eff_reranker = reranker if reranker is not None else LocalCrossEncoderReranker()
+    ent_map = entity_by_key or {}
+    ppr_map = ppr_scores or {}
+
+    safe_units = [
+        dict(u)
+        for u in (units or ())
+        if isinstance(u, dict) and _unit_text(u) and not _is_excluded_unit(u)
+    ]
+    safe_facts = [
+        dict(f)
+        for f in (facts or ())
+        if isinstance(f, dict) and is_safe_fact(f)
+    ]
+
+    out_facts: list[dict[str, Any]] = []
+    if safe_facts:
+        fact_docs = [
+            {
+                "id": str(f.get("fact_id") or f"fact_{i}"),
+                "idx": i,
+                "text": _fact_text(f, ent_map),
+            }
+            for i, f in enumerate(safe_facts)
+        ]
+        fact_bm25_scores = VietnameseBM25Plus(fact_docs).score(norm_q)
+        fact_ppr_list: list[float] = []
+        for f in safe_facts:
+            rel_keys = [str(f.get("subject_key") or "")]
+            rel_keys.extend(str(x) for x in (f.get("target_pest_keys") or []))
+            rel_keys.extend(str(x) for x in (f.get("active_ingredient_keys") or []))
+            rel_keys.extend(str(x) for x in (f.get("product_keys") or []))
+            p_val = max((float(ppr_map.get(rk, 0.0)) for rk in rel_keys if rk), default=0.0)
+            if p_val <= 0.0:
+                try:
+                    p_val = float(f.get("ppr_score") or f.get("score") or 0.0)
+                except (TypeError, ValueError):
+                    p_val = 0.0
+            fact_ppr_list.append(p_val)
+        n_f = len(safe_facts)
+        f_bm25_rank = {
+            idx: r + 1
+            for r, idx in enumerate(sorted(range(n_f), key=lambda i: fact_bm25_scores[i], reverse=True))
+        }
+        f_ppr_rank = {
+            idx: r + 1
+            for r, idx in enumerate(sorted(range(n_f), key=lambda i: fact_ppr_list[i], reverse=True))
+        }
+        f_pool: list[dict[str, Any]] = []
+        for i, f in enumerate(safe_facts):
+            rrf = 0.0
+            if fact_bm25_scores[i] > 0.0:
+                rrf += 1.0 / (rrf_k + f_bm25_rank[i])
+            if fact_ppr_list[i] > 0.0:
+                rrf += 1.0 / (rrf_k + f_ppr_rank[i])
+            item = dict(f)
+            item["_rerank_text"] = fact_docs[i]["text"]
+            item["rrf_score"] = round(rrf, 6)
+            item["bm25_score"] = round(float(fact_bm25_scores[i]), 6)
+            item["ppr_score"] = round(float(fact_ppr_list[i]), 6)
+            f_pool.append(item)
+        f_pool.sort(key=lambda d: d["rrf_score"], reverse=True)
+        k_f = top_k_facts if top_k_facts is not None else (top_k if top_k is not None else len(f_pool))
+        k_f = max(0, int(k_f))
+        if k_f > 0:
+            reranked_f = eff_reranker.rerank(
+                norm_q,
+                f_pool[: max(k_f * 2, 20)],
+                top_k=k_f,
+                text_key="_rerank_text",
+            )
+            for fc in reranked_f:
+                out_f = {k: v for k, v in fc.items() if k != "_rerank_text"}
+                rendered_s = _render_fact_summary(out_f, ent_map)
+                if rendered_s:
+                    out_f["summary"] = rendered_s
+                out_facts.append(out_f)
+
+    out_units: list[dict[str, Any]] = []
+    if safe_units:
+        unit_docs = []
+        for i, u in enumerate(safe_units):
+            hp = str(u.get("heading_path") or "").strip()
+            pt = str(u.get("page_title") or u.get("trang_nguon") or "").strip()
+            head_prefix = f"{pt} > {hp}".strip(" >") if (pt and pt.lower() not in hp.lower()) else (hp or pt)
+            unit_docs.append({
+                "id": str(u.get("unit_id") or u.get("chunk_id") or f"unit_{i}"),
+                "idx": i,
+                "text": f"{head_prefix}\n{_unit_text(u)}".strip(),
+            })
+        unit_bm25_scores = VietnameseBM25Plus(unit_docs).score(norm_q)
+        n_u = len(safe_units)
+        u_bm25_rank = {
+            idx: r + 1
+            for r, idx in enumerate(sorted(range(n_u), key=lambda i: unit_bm25_scores[i], reverse=True))
+        }
+        unit_fused = [
+            (1.0 / (rrf_k + u_bm25_rank[i]) if unit_bm25_scores[i] > 0.0 else 0.0)
+            for i in range(n_u)
+        ]
+
+        q_vec_norm: np.ndarray | None = None
+        if query_vec is not None:
+            raw_v = np.asarray(query_vec, dtype=np.float32)
+            vn = float(np.linalg.norm(raw_v))
+            if vn > 1e-8:
+                q_vec_norm = raw_v / vn
+
+        unit_dense_scores: list[float] = [-1.0] * n_u
+        has_dense_signal = False
+        if (
+            q_vec_norm is not None
+            and unit_embeddings is not None
+            and unit_emb_row_by_id
+            and unit_embeddings.shape[1] == len(q_vec_norm)
+        ):
+            dense_sims = unit_embeddings @ q_vec_norm
+            for i, u in enumerate(safe_units):
+                uid = str(u.get("unit_id") or "")
+                row_i = unit_emb_row_by_id.get(uid)
+                if row_i is not None:
+                    unit_dense_scores[i] = float(dense_sims[row_i])
+                    has_dense_signal = True
+        else:
+            for i, u in enumerate(safe_units):
+                if u.get("dense_score") is not None or u.get("score") is not None:
+                    try:
+                        d_val = float(
+                            u.get("dense_score") if u.get("dense_score") is not None else u.get("score")
+                        )
+                        unit_dense_scores[i] = d_val
+                        has_dense_signal = True
+                    except (TypeError, ValueError):
+                        pass
+
+        if has_dense_signal:
+            dense_order = sorted(range(n_u), key=lambda i: unit_dense_scores[i], reverse=True)
+            dense_rank = {idx: r + 1 for r, idx in enumerate(dense_order)}
+            for i in range(n_u):
+                if unit_dense_scores[i] >= dense_tau_lo or (unit_embeddings is None and unit_dense_scores[i] > 0.0):
+                    unit_fused[i] += 1.0 / (rrf_k + dense_rank[i])
+
+        u_pool: list[dict[str, Any]] = []
+        for i, u in enumerate(safe_units):
+            item = dict(u)
+            item["_rerank_text"] = _unit_text(u)
+            item["rrf_score"] = round(float(unit_fused[i]), 6)
+            item["bm25_score"] = round(float(unit_bm25_scores[i]), 6)
+            if unit_dense_scores[i] >= 0.0:
+                item["dense_score"] = round(float(unit_dense_scores[i]), 6)
+            u_pool.append(item)
+        u_pool.sort(key=lambda d: d["rrf_score"], reverse=True)
+        k_u = top_k_units if top_k_units is not None else (top_k if top_k is not None else len(u_pool))
+        k_u = max(0, int(k_u))
+        if k_u > 0:
+            reranked_u = eff_reranker.rerank(
+                norm_q,
+                u_pool[: max(k_u * 2, 24)],
+                top_k=k_u,
+                text_key="_rerank_text",
+            )
+            out_units = [{k: v for k, v in ex.items() if k != "_rerank_text"} for ex in reranked_u]
+
+    return {"units": out_units, "facts": out_facts}
 
 
 class UnifiedRetrievalEngine:
@@ -350,14 +640,22 @@ class UnifiedRetrievalEngine:
         premise_verifier: Any = None,
         ppr_degree_beta: float = 0.25,
         ppr_hub_cap_percentile: float | None = 99.0,
+        local_index: Any = None,
+        embed_query_fn: Any = None,
+        backend_name: str = "local",
     ) -> None:
+        self.local_index = local_index
+        self.embed_query_fn = embed_query_fn
+        self._backend_name = str(backend_name or "local")
         self.premise_verifier = premise_verifier
         self._ppr_degree_beta = max(0.0, float(ppr_degree_beta))
         self._ppr_hub_cap_percentile = ppr_hub_cap_percentile
         self.entities: list[dict[str, Any]] = [
             _norm_entity(e) for e in (entities or []) if isinstance(e, dict)
         ]
-        self.entities = [e for e in self.entities if e["entity_key"] and e["ten"]]
+        self.entities = [
+            e for e in self.entities if e["entity_key"] and e["ten"] and is_safe_entity(e)
+        ]
         self.entity_by_key: dict[str, dict[str, Any]] = {e["entity_key"]: e for e in self.entities}
 
         self.relationships: list[dict[str, Any]] = [
@@ -367,15 +665,12 @@ class UnifiedRetrievalEngine:
         self.relationships = [
             r
             for r in self.relationships
-            if r["src_key"]
-            and r["dst_key"]
-            and not r.get("inferred_page_context")
-            and not r.get("source_quarantined")
+            if r["src_key"] and r["dst_key"] and is_safe_rel(r)
         ]
 
         # Loại bỏ tuyệt đối các fact bị cách ly nguồn (source_quarantined == True)
         self.facts: list[dict[str, Any]] = [
-            dict(f) for f in (facts or []) if isinstance(f, dict) and not f.get("source_quarantined")
+            dict(f) for f in (facts or []) if isinstance(f, dict) and is_safe_fact(f)
         ]
         # V7 fail-closed: loại main_page / list / variety_list / quarantined / reference / excluded units
         self.text_units: list[dict[str, Any]] = [
@@ -468,7 +763,8 @@ class UnifiedRetrievalEngine:
                     self._corpus_norm_tokens.update(toks_n)
                     norm_chunks.append(" ".join(toks_n))
                 for cm in _STRICT_CODE_RE.findall(nm):
-                    self._corpus_codes.add(re.sub(r"[-_.\s]+", "", fold_vi_ascii(cm)))
+                    if not _is_ignored_code_token(cm):
+                        self._corpus_codes.add(re.sub(r"[-_.\s]+", "", fold_vi_ascii(cm)))
         for u in self.text_units:
             txt = f"{str(u.get('heading_path') or '').strip()} {_unit_text(u)}".strip()
             fa = fold_vi_ascii(txt)
@@ -482,7 +778,8 @@ class UnifiedRetrievalEngine:
                 self._corpus_norm_tokens.update(toks_n)
                 norm_chunks.append(" ".join(toks_n))
             for cm in _STRICT_CODE_RE.findall(txt):
-                self._corpus_codes.add(re.sub(r"[-_.\s]+", "", fold_vi_ascii(cm)))
+                if not _is_ignored_code_token(cm):
+                    self._corpus_codes.add(re.sub(r"[-_.\s]+", "", fold_vi_ascii(cm)))
         self._corpus_folded_text: str = " | ".join(folded_chunks)
         self._corpus_norm_text: str = " | ".join(norm_chunks)
 
@@ -506,6 +803,135 @@ class UnifiedRetrievalEngine:
             cnorms = np.linalg.norm(cmat, axis=1, keepdims=True)
             self._comm_emb_mat = cmat / np.maximum(cnorms, 1e-8)
             self._comm_emb_row_by_key = {str(ck): i for i, ck in enumerate(community_keys)}
+
+    @classmethod
+    def from_local_index(
+        cls,
+        local_index: Any,
+        **kwargs: Any,
+    ) -> UnifiedRetrievalEngine:
+        """Khởi tạo từ đối tượng LocalGraphRAGIndex (hoặc dict tương thích) và gắn tham chiếu local_index."""
+        def _get_field(obj: Any, name: str, default: Any = None) -> Any:
+            if isinstance(obj, dict):
+                return obj.get(name, default)
+            return getattr(obj, name, default)
+
+        entities = kwargs.pop("entities", None)
+        if entities is None:
+            entities = _get_field(local_index, "entities", ())
+        relationships = kwargs.pop("relationships", None)
+        if relationships is None:
+            relationships = _get_field(local_index, "relationships", ())
+        facts = kwargs.pop("facts", None)
+        if facts is None:
+            facts = _get_field(local_index, "facts", ())
+        text_units = kwargs.pop("text_units", None)
+        if text_units is None:
+            text_units = _get_field(local_index, "text_units", ())
+        communities = kwargs.pop("communities", None)
+        if communities is None:
+            communities = _get_field(local_index, "communities", ())
+
+        unit_embeddings = kwargs.pop("unit_embeddings", None)
+        if unit_embeddings is None:
+            unit_embeddings = _get_field(local_index, "unit_embeddings", None)
+        unit_ids = kwargs.pop("unit_ids", None)
+        if unit_ids is None:
+            unit_ids = _get_field(local_index, "unit_ids", None)
+        community_embeddings = kwargs.pop("community_embeddings", None)
+        if community_embeddings is None:
+            community_embeddings = _get_field(local_index, "community_embeddings", None)
+        community_keys = kwargs.pop("community_keys", None)
+        if community_keys is None:
+            community_keys = _get_field(local_index, "community_keys", None)
+
+        embed_query_fn = kwargs.pop("embed_query_fn", None)
+        if embed_query_fn is None:
+            embed_query_fn = _get_field(local_index, "embed_query_fn", None)
+        if embed_query_fn is None:
+            emb_obj = _get_field(local_index, "embedder", None)
+            if emb_obj is not None and callable(getattr(emb_obj, "embed_query", None)):
+                embed_query_fn = emb_obj.embed_query
+        if embed_query_fn is None:
+            def _fallback_embed_query(text: str) -> list[float]:
+                vec = self_ref_dim
+                toks = fold_vi_ascii(text or "").split()
+                if not toks or vec <= 0:
+                    return []
+                out = np.zeros((vec,), dtype=np.float32)
+                for tok in toks:
+                    out[hash(tok) % vec] += 1.0
+                norm = float(np.linalg.norm(out))
+                return (out / norm).tolist() if norm > 0 else out.tolist()
+
+            self_ref_dim = 0
+            u_emb_arr = unit_embeddings if isinstance(unit_embeddings, np.ndarray) else None
+            if u_emb_arr is not None and u_emb_arr.ndim == 2:
+                self_ref_dim = int(u_emb_arr.shape[1])
+            elif isinstance(manifest_dim := (_get_field(local_index, "manifest", None) or {}).get("embedding_dim"), int):
+                self_ref_dim = manifest_dim
+            else:
+                self_ref_dim = 8
+            embed_query_fn = _fallback_embed_query
+
+        dense_model_name = kwargs.pop(
+            "dense_model_name",
+            _get_field(local_index, "dense_model_name", None)
+            or _get_field(local_index, "embedding_model", None)
+            or "intfloat/multilingual-e5-small",
+        )
+        backend_name = kwargs.pop(
+            "backend_name",
+            _get_field(local_index, "_backend_name", None)
+            or _get_field(local_index, "backend_name", None)
+            or "local",
+        )
+        supported_keys = {
+            "cross_encoder_model",
+            "cross_encoder_timeout_s",
+            "use_dense",
+            "premise_verifier",
+            "ppr_degree_beta",
+            "ppr_hub_cap_percentile",
+        }
+        init_kwargs = {k: v for k, v in kwargs.items() if k in supported_keys}
+        return cls(
+            entities=entities,
+            relationships=relationships,
+            facts=facts,
+            text_units=text_units,
+            communities=communities,
+            unit_embeddings=unit_embeddings,
+            unit_ids=unit_ids,
+            community_embeddings=community_embeddings,
+            community_keys=community_keys,
+            dense_model_name=str(dense_model_name),
+            local_index=local_index,
+            embed_query_fn=embed_query_fn,
+            backend_name=str(backend_name),
+            **init_kwargs,
+        )
+
+    def score_and_rerank_candidates(
+        self,
+        query: str,
+        units: Sequence[dict[str, Any]] | None = None,
+        facts: Sequence[dict[str, Any]] | None = None,
+        **kwargs: Any,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Delegate to module-level score_and_rerank_candidates with engine defaults."""
+        kwargs.setdefault("reranker", self.reranker)
+        kwargs.setdefault("entity_by_key", self.entity_by_key)
+        kwargs.setdefault("unit_embeddings", self._unit_emb_mat)
+        kwargs.setdefault("unit_emb_row_by_id", self._unit_emb_row_by_id)
+        if "query_vec" not in kwargs:
+            emb_fn = self.embed_query_fn
+            if emb_fn is None:
+                emb_model = self._get_query_embedder()
+                emb_fn = emb_model.embed_query if emb_model is not None else None
+            if emb_fn is not None and self._unit_emb_mat is not None:
+                kwargs["query_vec"] = emb_fn(query)
+        return score_and_rerank_candidates(query, units, facts, **kwargs)
 
     def _get_query_embedder(self) -> Any:
         if not self._use_dense or self._unit_emb_mat is None:
@@ -924,7 +1350,6 @@ class UnifiedRetrievalEngine:
         from wikicrop_kg.graph.entity_linker_v712 import (
             is_chemical_cao_reference,
             normalize_entity_surface,
-            prune_generic_pest_entities,
         )
         from wikicrop_kg.graph.graphrag_index import mask_vi_compound_homonyms
         from wikicrop_kg.local_ai.vi_input_norm import normalize_vi_tone_placement
@@ -1041,7 +1466,7 @@ class UnifiedRetrievalEngine:
             item["link_score"] = round(score, 4)
             item["match_type"] = match_type
             out.append(item)
-        return prune_generic_pest_entities(out, query)
+        return post_filter_linked_entities(out, query)
 
     def _check_unaccented_cultivation_ood(self, query_text: str, linked: list[dict[str, Any]]) -> bool:
         """Kiểm tra cụm đối tượng cây trồng ngoài kho sau động từ canh tác (chỉ áp dụng `trong` trần khi câu KHÔNG dấu)."""
@@ -1123,11 +1548,8 @@ class UnifiedRetrievalEngine:
         }
         for m in _STRICT_CODE_RE.finditer(raw):
             code_raw = m.group(1)
-            prefix = re.sub(r"[^A-Za-z]", "", code_raw).lower()
             compact = re.sub(r"[-_.\s]+", "", fold_vi_ascii(code_raw))
-            if compact in _IGNORE_CODE_UNITS or prefix in _IGNORE_CODE_UNITS or len(compact) < 3:
-                continue
-            if re.fullmatch(r"\d+(?:g|kg|cm|mm|m|ha|l|ml)", compact):
+            if _is_ignored_code_token(code_raw):
                 continue
             if compact in linked_code_set or any(compact in lc for lc in linked_code_set if len(lc) >= len(compact)):
                 continue
@@ -1174,9 +1596,9 @@ class UnifiedRetrievalEngine:
                 continue
             # Zero-FRR guard: if the phrase carries a strict alphanumeric code confirmed in the corpus (e.g. HQ2000), skip contiguous check
             phrase_codes = [
-                re.sub(r"[-_.\s]+", "", cm.lower())
+                re.sub(r"[-_.\s]+", "", fold_vi_ascii(cm))
                 for cm in _STRICT_CODE_RE.findall(phrase)
-                if re.sub(r"[^A-Za-z]", "", cm).lower() not in _IGNORE_CODE_UNITS
+                if not _is_ignored_code_token(cm)
             ]
             if any(pc in self._corpus_codes for pc in phrase_codes):
                 continue
@@ -1347,15 +1769,21 @@ class UnifiedRetrievalEngine:
         max_bm25: float,
         *,
         embed_fn: Any = None,
+        use_premise_verifier: bool = True,
     ) -> tuple[bool, str]:
-        """Dual OOD / semantic false-premise check (OOD bằng KG + tiền đề sai bằng LocalPremiseVerifier)."""
+        """Dual OOD / semantic false-premise check (OOD bằng KG + semantic_router + LocalPremiseVerifier)."""
         candidates = [raw_query]
         if normalized_query and normalized_query.strip() != raw_query.strip():
             candidates.append(normalized_query)
 
+        target_q = normalized_query or raw_query
+        sem_intents = set(classify_query_intents_semantic(target_q, embed_fn=embed_fn))
+        if sem_intents & {"out_of_domain", "non_agricultural", "off_topic", "ood"}:
+            return True, "out_of_domain_semantic"
+
         # Kiểm tra câu hỏi tổng quát (global) — tránh từ chối oan các câu hỏi toàn kho,
         # nhưng vẫn chặn các câu hỏi nêu đích danh loài/giống ngoài kho (vd "Cây Bạch đậu khấu thuộc họ thực vật nào?")
-        is_global_q = _is_global_multi_page_query(normalized_query or raw_query, embed_fn=embed_fn)
+        is_global_q = _is_global_multi_page_query(target_q, embed_fn=embed_fn)
 
         for cand in candidates:
             if self._has_zero_hit_named_target(cand, linked):
@@ -1370,12 +1798,12 @@ class UnifiedRetrievalEngine:
         # Kiểm định tiền đề sai sinh học/nông học bằng AI cục bộ (không dùng bảng regex cứng)
         verifier = self.premise_verifier
         if (
-            verifier is not None
+            use_premise_verifier
+            and verifier is not None
             and callable(getattr(verifier, "verify", None))
             and (not hasattr(verifier, "is_available") or verifier.is_available())
         ):
             plant_profile = self._build_plant_profile_for_verifier(linked)
-            target_q = normalized_query or raw_query
             res_v = verifier.verify(target_q, plant_profile=plant_profile)
             if res_v.is_false_premise:
                 return True, "agronomic_false_premise"
@@ -1540,7 +1968,37 @@ class UnifiedRetrievalEngine:
                 })
         return {"nodes": nodes, "edges": edges}
 
-    def ask(
+    def _resolve_linked_entities(
+        self,
+        norm_q: str,
+        orig_q: str = "",
+        *,
+        prelinked_entities: Sequence[dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
+        if prelinked_entities is not None:
+            resolved: list[dict[str, Any]] = []
+            for raw_ent in prelinked_entities:
+                if not isinstance(raw_ent, dict):
+                    continue
+                ne = _norm_entity(raw_ent)
+                ek = ne["entity_key"]
+                if ek and ek in self.entity_by_key:
+                    base = dict(self.entity_by_key[ek])
+                    for keep_k in ("link_score", "match_score", "match_type"):
+                        if keep_k in ne:
+                            base[keep_k] = ne[keep_k]
+                    ne = base
+                if ne["entity_key"] and ne["ten"] and is_safe_entity(ne):
+                    ne.setdefault("link_score", float(ne.get("match_score") or 3.0))
+                    ne.setdefault("match_type", "prelinked")
+                    resolved.append(ne)
+            return post_filter_linked_entities(resolved, norm_q or orig_q)
+        linked = self.link_entities(norm_q)
+        if not linked and orig_q and orig_q != norm_q:
+            linked = self.link_entities(orig_q)
+        return linked
+
+    def _run_local_retrieval(
         self,
         query: str,
         *,
@@ -1549,15 +2007,35 @@ class UnifiedRetrievalEngine:
         max_context_chars: int | None = None,
         dense_tau_lo: float = 0.80,
         ppr_normalize_mode: str = "raw",
+        force_global: bool | None = None,
+        use_premise_verifier: bool = True,
+        prelinked_entities: Sequence[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Thực thi truy xuất thống nhất: Dual OOD -> Entity Linker -> RRF(BM25+ + PPR) -> Cross-Encoder -> Full Composer."""
         norm_q = (query or "").strip()
         orig_q = (raw_query if raw_query is not None else norm_q).strip()
         k_limit = max(1, int(top_k))
 
-        linked = self.link_entities(norm_q)
-        if not linked and orig_q != norm_q:
-            linked = self.link_entities(orig_q)
+        foreign_refusal = detect_foreign_jurisdiction_legality(orig_q) or detect_foreign_jurisdiction_legality(norm_q)
+        if foreign_refusal:
+            return {
+                "refused": True,
+                "refusal_reason": "foreign_jurisdiction_pesticide_law",
+                "response_status": ResponseStatus.OUT_OF_DOMAIN.value,
+                "query": norm_q,
+                "primary_entity_key": None,
+                "linked_entities": [],
+                "query_ir": {},
+                "answer": foreign_refusal,
+                "composed_context": "",
+                "facts": [],
+                "relationships": [],
+                "source_excerpts": [],
+                "graph": {"nodes": [], "edges": []},
+                "banned_warnings": [],
+            }
+
+        linked = self._resolve_linked_entities(norm_q, orig_q, prelinked_entities=prelinked_entities)
 
         fact_bm25_scores = self._fact_bm25.score(norm_q)
         unit_bm25_scores = self._unit_bm25.score(norm_q)
@@ -1567,14 +2045,21 @@ class UnifiedRetrievalEngine:
         )
 
         emb_model = self._get_query_embedder()
-        emb_fn = emb_model.embed_query if emb_model is not None else None
+        emb_fn = self.embed_query_fn or (emb_model.embed_query if emb_model is not None else None)
 
         # 0. Detect banned BVTV materials BEFORE OOD gate (F-13: 0-hit banned queries must warn, not refuse)
         query_banned = detect_banned_bvtv_materials(summary=norm_q) or detect_banned_bvtv_materials(summary=orig_q)
 
         # 1. Dual OOD / false-premise check (chạy trên cả raw unaccented query và normalized query)
         if not query_banned:
-            refused, refusal_reason = self._is_ood_or_false_premise(orig_q, norm_q, linked, max_bm25, embed_fn=emb_fn)
+            refused, refusal_reason = self._is_ood_or_false_premise(
+                orig_q,
+                norm_q,
+                linked,
+                max_bm25,
+                embed_fn=emb_fn,
+                use_premise_verifier=use_premise_verifier,
+            )
         else:
             refused, refusal_reason = False, ""
         if refused:
@@ -1772,6 +2257,27 @@ class UnifiedRetrievalEngine:
                 out_f["summary"] = rendered_s
             clean_facts.append(out_f)
 
+        is_legality_q = is_chemical_legality_query(norm_q) or is_chemical_legality_query(orig_q)
+        raw_clean_facts = list(clean_facts)
+        clean_facts, suppressed_banned = sanitize_facts_for_query(
+            clean_facts,
+            pre_query_banned=query_banned,
+            is_legality_query=is_legality_q,
+        )
+        # Ruling 4: When query explicitly asks for pest treatment/remedy and 100% of retrieved HuongDanDacTri
+        # facts in the KG are banned/withdrawn (zero permitted remedies exist), retain those banned historical
+        # records so mandatory [Cảnh báo pháp lý: ...] warnings are surfaced instead of silent omission.
+        if (
+            reserved_remedy_ids
+            and any(f.get("fact_type") == "HuongDanDacTri" for f in raw_clean_facts)
+            and not any(f.get("fact_type") == "HuongDanDacTri" for f in clean_facts)
+        ):
+            banned_remedies = [
+                f for f in raw_clean_facts
+                if f.get("fact_type") == "HuongDanDacTri"
+            ]
+            clean_facts = [*banned_remedies, *clean_facts]
+
         # 5. Select relevant relationships (preserving 3-hop species->variety->pest<-active_ingredient chain)
         scope_nodes = (
             set(ir["direct_entity_keys"])
@@ -1792,9 +2298,9 @@ class UnifiedRetrievalEngine:
 
         # 6. Select & rerank source excerpts with BM25+ + Dense E5 RRF + Community retrieval (NO character truncation!)
         q_vec: np.ndarray | None = None
-        is_global_q = _is_global_multi_page_query(norm_q, embed_fn=emb_fn)
-        if emb_model is not None:
-            raw_v = np.asarray(emb_model.embed_query(norm_q), dtype=np.float32)
+        is_global_q = bool(force_global) if force_global is not None else _is_global_multi_page_query(norm_q, embed_fn=emb_fn)
+        if emb_fn is not None:
+            raw_v = np.asarray(emb_fn(norm_q), dtype=np.float32)
             vn = float(np.linalg.norm(raw_v))
             if vn > 1e-8:
                 q_vec = raw_v / vn
@@ -2317,18 +2823,6 @@ class UnifiedRetrievalEngine:
             composed_context = composed_context[:max_context_chars].rsplit("\n", 1)[0].strip()
 
         # 8. Banned warnings & deterministic answer (always include direct query banned-BVTV warning!)
-        banned_warnings = self._collect_banned_warnings(clean_facts)
-        if query_banned:
-            direct_warn = format_banned_bvtv_warning({
-                "regulatory_status": "banned_or_withdrawn_vn",
-                "banned_materials": query_banned,
-            })
-            if (
-                direct_warn
-                and direct_warn not in banned_warnings
-                and not any(base in w.lower() for w in banned_warnings for base in query_banned_bases)
-            ):
-                banned_warnings = [direct_warn, *banned_warnings]
         answer_parts: list[str] = []
         for f in clean_facts:
             s = str(f.get("summary") or "").strip()
@@ -2340,7 +2834,34 @@ class UnifiedRetrievalEngine:
                 d_name = self.entity_by_key.get(r["dst_key"], {}).get("ten", r["dst_key"])
                 answer_parts.append(f"{s_name} {r['rel_type']} {d_name}.")
         answer_body = " ".join(answer_parts).strip()
-        if query_banned:
+
+        compliance = apply_bvtv_output_compliance(
+            norm_q,
+            [answer_body] if answer_body else [],
+            [],
+            [],
+            facts=clean_facts,
+            query_banned=query_banned,
+            suppressed_banned=suppressed_banned,
+        )
+        banned_warnings = list(compliance.get("banned_warnings") or ())
+        if not banned_warnings:
+            banned_warnings = self._collect_banned_warnings(clean_facts)
+            if query_banned:
+                direct_warn = format_banned_bvtv_warning({
+                    "regulatory_status": "banned_or_withdrawn_vn",
+                    "banned_materials": query_banned,
+                })
+                if (
+                    direct_warn
+                    and direct_warn not in banned_warnings
+                    and not any(base in w.lower() for w in banned_warnings for base in query_banned_bases)
+                ):
+                    banned_warnings = [direct_warn, *banned_warnings]
+        comp_paras = [p for p in (compliance.get("summary_paragraphs") or ()) if p]
+        if comp_paras:
+            answer = " ".join(comp_paras).strip()
+        elif query_banned:
             answer = " ".join([p for p in [*banned_warnings, answer_body] if p]).strip()
         else:
             answer = " ".join([p for p in [answer_body, *banned_warnings] if p]).strip()
@@ -2375,4 +2896,287 @@ class UnifiedRetrievalEngine:
             "source_excerpts": clean_excerpts,
             "graph": graph,
             "banned_warnings": banned_warnings,
+        }
+
+    def ask(
+        self,
+        query: str,
+        *,
+        raw_query: str | None = None,
+        top_k: int = 10,
+        max_context_chars: int | None = None,
+        dense_tau_lo: float = 0.80,
+        ppr_normalize_mode: str = "raw",
+    ) -> dict[str, Any]:
+        """Thực thi truy xuất thống nhất: Dual OOD -> Entity Linker -> RRF(BM25+ + PPR) -> Cross-Encoder -> Full Composer."""
+        return self._run_local_retrieval(
+            query,
+            raw_query=raw_query,
+            top_k=top_k,
+            max_context_chars=max_context_chars,
+            dense_tau_lo=dense_tau_lo,
+            ppr_normalize_mode=ppr_normalize_mode,
+        )
+
+    def _build_key_specs_from_facts(self, facts: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+        specs: list[dict[str, Any]] = []
+        for f in facts:
+            if not isinstance(f, dict):
+                continue
+            subj = str(
+                f.get("subject_name")
+                or self.entity_by_key.get(str(f.get("subject_key") or ""), {}).get("ten")
+                or ""
+            ).strip()
+            ftype = str(f.get("fact_type") or "").strip()
+            if ftype == "QuanSatTinhTrang":
+                lbl = str(f.get("trait_name") or f.get("attribute_canonical") or "Đặc điểm").strip()
+                raw_v = str(f.get("raw_value") or "").strip()
+                unit = str(f.get("unit_raw") or "").strip()
+                if raw_v:
+                    val = raw_v if (not unit or _raw_val_contains_unit(raw_v, unit)) else f"{raw_v} {unit}".strip()
+                else:
+                    val = str(f.get("summary") or "").strip()
+            else:
+                lbl = "Hướng dẫn đặc trị" if ftype == "HuongDanDacTri" else (ftype or "Thông tin")
+                val = str(f.get("summary") or _render_fact_summary(f, self.entity_by_key) or "").strip()
+            if val:
+                specs.append({"subject": subj, "label": lbl, "value": val})
+        return specs
+
+    def _retrieve_impl(
+        self,
+        query: str,
+        *,
+        mode: str = "auto",
+        top_k: int = 6,
+        prelinked_entities: Sequence[dict[str, Any]] | None = None,
+        use_premise_verifier: bool = True,
+    ) -> dict[str, Any]:
+        norm_q = (query or "").strip()
+        k_limit = max(1, int(top_k))
+        eff_mode = (mode or "auto").strip().lower()
+
+        foreign_refusal = detect_foreign_jurisdiction_legality(norm_q)
+        if foreign_refusal:
+            return {
+                "refused": True,
+                "refusal_reason": "foreign_jurisdiction_pesticide_law",
+                "response_status": ResponseStatus.OUT_OF_DOMAIN.value,
+                "query": norm_q,
+                "mode": eff_mode,
+                "backend": self._backend_name,
+                "primary_entity_key": None,
+                "entities": [],
+                "linked_entities": [],
+                "query_ir": {},
+                "answer": foreign_refusal,
+                "composed_context": "",
+                "facts": [],
+                "relationships": [],
+                "source_excerpts": [],
+                "text_units": [],
+                "source_unit_ids": [],
+                "citations": [],
+                "graph": {"nodes": [], "edges": []},
+                "banned_warnings": [],
+            }
+
+        linked = self._resolve_linked_entities(norm_q, norm_q, prelinked_entities=prelinked_entities)
+        query_banned = detect_banned_bvtv_materials(summary=norm_q)
+
+        if eff_mode in {"auto", "global"} and not query_banned and not self._has_zero_hit_named_target(norm_q, linked):
+            from wikicrop_kg.graph.global_analytics import (
+                classify_global_analytical_intent,
+                execute_global_analytics_local,
+            )
+
+            intent = classify_global_analytical_intent(norm_q, entities=linked)
+            if intent.kind != "thematic_community":
+                ga_res = execute_global_analytics_local(
+                    self.local_index if self.local_index is not None else self,
+                    intent,
+                    norm_q,
+                    limit=k_limit,
+                )
+                if ga_res is not None:
+                    ga_facts = list(ga_res.get("facts") or ())
+                    ga_rels = list(ga_res.get("relationships") or ())
+                    ga_uids = [str(u) for u in (ga_res.get("source_unit_ids") or ()) if str(u)]
+                    ga_excerpts = [dict(self.unit_by_id[u]) for u in ga_uids if u in self.unit_by_id][:k_limit]
+                    ga_paras = [str(p) for p in (ga_res.get("summary_paragraphs") or ()) if str(p).strip()]
+                    return {
+                        "refused": False,
+                        "refusal_reason": "",
+                        "response_status": ResponseStatus.ANSWERED.value,
+                        "query": norm_q,
+                        "mode": "global",
+                        "backend": self._backend_name,
+                        "primary_entity_key": linked[0]["entity_key"] if linked else None,
+                        "entities": list(ga_res.get("entities") or linked),
+                        "linked_entities": linked,
+                        "query_ir": {},
+                        "answer": "\n\n".join(ga_paras),
+                        "summary_paragraphs": ga_paras,
+                        "key_specs": list(ga_res.get("key_specs") or ()),
+                        "intent_kind": ga_res.get("intent_kind", intent.kind),
+                        "rank_certificate": ga_res.get("rank_certificate", {}),
+                        "composed_context": "\n\n".join(ga_paras),
+                        "facts": ga_facts,
+                        "relationships": ga_rels,
+                        "source_excerpts": ga_excerpts,
+                        "text_units": ga_excerpts,
+                        "source_unit_ids": ga_uids,
+                        "citations": list(ga_res.get("citations") or ()),
+                        "graph": {"nodes": list(ga_res.get("entities") or ()), "edges": ga_rels},
+                        "banned_warnings": [],
+                        "global_analytics": ga_res,
+                    }
+
+        if eff_mode == "global":
+            force_global: bool | None = True
+        elif eff_mode in {"local", "multihop"}:
+            force_global = False
+        else:
+            force_global = None
+
+        res = self._run_local_retrieval(
+            norm_q,
+            top_k=k_limit,
+            force_global=force_global,
+            use_premise_verifier=use_premise_verifier,
+            prelinked_entities=prelinked_entities,
+        )
+        excerpts = list(res.get("source_excerpts") or ())
+        src_uids = [str(ex.get("unit_id") or "") for ex in excerpts if ex.get("unit_id")]
+        cits = [
+            {
+                "source_id": str(ex.get("unit_id") or ""),
+                "page_title": str(ex.get("page_title") or ""),
+                "quote": _unit_text(ex)[:220],
+            }
+            for ex in excerpts
+            if ex.get("unit_id")
+        ]
+        resolved_mode = eff_mode if eff_mode in {"local", "global", "multihop"} else (
+            "global" if _is_global_multi_page_query(norm_q, embed_fn=self.embed_query_fn) else "local"
+        )
+        out = {
+            **res,
+            "mode": resolved_mode,
+            "backend": self._backend_name,
+            "entities": list(res.get("linked_entities") or ()),
+            "text_units": excerpts,
+            "source_unit_ids": src_uids,
+            "citations": cits,
+        }
+        if eff_mode == "multihop" and not res.get("refused") and linked:
+            try:
+                from wikicrop_kg.graph.multihop_engine import MultiHopPathEngine
+
+                mh_engine = MultiHopPathEngine(self.local_index if self.local_index is not None else self)
+                if len(linked) >= 2:
+                    mh_res = mh_engine.find_bridge_paths(
+                        [e["entity_key"] for e in linked[:4]],
+                        min_hops=2,
+                        max_hops=4,
+                    )
+                else:
+                    mh_res = mh_engine.find_chain_paths(
+                        linked[0]["entity_key"],
+                        query=norm_q,
+                        min_hops=1,
+                        max_hops=3,
+                    )
+                out["multihop_paths"] = list(mh_res.get("paths") or ())[:k_limit]
+            except (ImportError, OSError, ValueError, TypeError, RuntimeError):
+                out["multihop_paths"] = []
+        return out
+
+    def retrieve(
+        self,
+        query: str,
+        *,
+        mode: str = "auto",
+        top_k: int = 6,
+        prelinked_entities: Sequence[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """WikiCropGraphRAG-compatible retrieval entrypoint (local, global, multihop, or auto)."""
+        res = self._retrieve_impl(
+            query,
+            mode=mode,
+            top_k=top_k,
+            prelinked_entities=prelinked_entities,
+        )
+        if "mode_used" not in res or not res.get("mode_used"):
+            res = {**res, "mode_used": str(res.get("mode") or (mode if mode != "auto" else "local"))}
+        return res
+
+    def answer(
+        self,
+        query: str,
+        *,
+        mode: str = "auto",
+        top_k: int = 6,
+        retrieval_only: bool = False,
+        include_context: bool = False,
+        use_premise_verifier: bool = True,
+        prelinked_entities: Sequence[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """WikiCropGraphRAG-compatible end-to-end answer entrypoint with BVTV compliance."""
+        ret = self._retrieve_impl(
+            query,
+            mode=mode,
+            top_k=top_k,
+            prelinked_entities=prelinked_entities,
+            use_premise_verifier=use_premise_verifier,
+        )
+        context_str = str(ret.get("composed_context") or "") if include_context else ""
+        if ret.get("refused"):
+            return {
+                **ret,
+                "composed_context": context_str,
+                "context": context_str if include_context else None,
+                "summary_paragraphs": [str(ret.get("answer") or "")] if ret.get("answer") else [],
+                "answer_points": [],
+                "key_specs": [],
+            }
+
+        facts = list(ret.get("facts") or ())
+        if "global_analytics" in ret:
+            raw_paras = list(ret.get("summary_paragraphs") or ())
+            raw_specs = list(ret.get("key_specs") or ())
+        else:
+            raw_paras = [str(ret.get("answer") or "").strip()] if str(ret.get("answer") or "").strip() else []
+            raw_specs = self._build_key_specs_from_facts(facts)
+
+        query_banned = detect_banned_bvtv_materials(summary=(query or "").strip())
+        comp = apply_bvtv_output_compliance(
+            (query or "").strip(),
+            raw_paras,
+            [],
+            raw_specs,
+            facts=facts,
+            query_banned=query_banned,
+        )
+        comp_paras = list(comp.get("summary_paragraphs") or ())
+        comp_specs = list(comp.get("key_specs") or ())
+        banned_warnings = list(comp.get("banned_warnings") or ret.get("banned_warnings") or ())
+
+        if retrieval_only:
+            out_answer = ""
+            out_paras: list[str] = []
+        else:
+            out_paras = comp_paras
+            out_answer = "\n\n".join(p for p in out_paras if p).strip()
+
+        return {
+            **ret,
+            "answer": out_answer,
+            "summary_paragraphs": out_paras,
+            "answer_points": list(comp.get("answer_points") or ()) if not retrieval_only else [],
+            "key_specs": comp_specs,
+            "banned_warnings": banned_warnings,
+            "composed_context": context_str,
+            "context": context_str if include_context else None,
         }

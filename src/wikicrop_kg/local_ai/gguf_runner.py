@@ -351,6 +351,7 @@ class LocalGGUFRunner:
         self._restart_count = 0
         self._max_restarts = 2
         self._unavailable_reason: str = ""
+        self._closed = False
 
         if not self.enabled:
             self._unavailable_reason = "disabled_by_config"
@@ -369,15 +370,18 @@ class LocalGGUFRunner:
         """Dừng sạch tiến trình con `llama-server` (nếu có) để không rò rỉ tiến trình nền / RAM."""
         pending_jobs: list[dict[str, Any]] = []
         with self._queue_condition:
+            self._closed = True
+            if self.enabled and not self._unavailable_reason:
+                self._unavailable_reason = "unavailable"
             while self._queue:
                 _, _, qjob = heapq.heappop(self._queue)
                 if not qjob["started"].is_set():
                     qjob["abandoned"] = True
                     qjob["result"] = (None, "unavailable", 0.0)
                     pending_jobs.append(qjob)
+            for qjob in pending_jobs:
+                qjob["done"].set()
             self._queue_condition.notify_all()
-        for qjob in pending_jobs:
-            qjob["done"].set()
         with self._exec_lock, self._init_lock:
             proc = self._server_proc
             self._server_proc = None
@@ -481,9 +485,15 @@ class LocalGGUFRunner:
         if not self.enabled:
             self._unavailable_reason = "disabled_by_config"
             return False
+        if self._closed:
+            self._unavailable_reason = self._unavailable_reason or "unavailable"
+            return False
         if self._is_loaded():
             return True
         with self._init_lock:
+            if self._closed:
+                self._unavailable_reason = self._unavailable_reason or "unavailable"
+                return False
             if self._is_loaded():
                 return True
             if self._server_proc is not None and self._server_proc.poll() is not None:
@@ -545,7 +555,7 @@ class LocalGGUFRunner:
                 return False
 
     def is_available(self) -> bool:
-        if not self.enabled:
+        if not self.enabled or self._closed:
             return False
         if self._is_loaded():
             return True
@@ -670,6 +680,8 @@ class LocalGGUFRunner:
 
     def _ensure_queue_worker(self) -> None:
         with self._queue_condition:
+            if self._closed:
+                return
             if self._queue_thread is not None and self._queue_thread.is_alive():
                 return
             self._queue_thread = threading.Thread(
@@ -680,11 +692,20 @@ class LocalGGUFRunner:
     def _queue_worker(self) -> None:
         while True:
             with self._queue_condition:
-                while not self._queue:
+                while not self._queue and not self._closed:
                     self._queue_condition.wait()
+                if self._closed and not self._queue:
+                    return
                 _, _, job = heapq.heappop(self._queue)
                 done = job["done"]
                 cancel_event = job["cancel_event"]
+                if self._closed:
+                    if not job["started"].is_set():
+                        job["abandoned"] = True
+                    job["result"] = (None, "unavailable", 0.0)
+                    done.set()
+                    self._queue_condition.notify_all()
+                    continue
                 if job.get("abandoned") or (cancel_event is not None and cancel_event.is_set()):
                     job["result"] = (
                         None,
@@ -692,55 +713,73 @@ class LocalGGUFRunner:
                         0.0,
                     )
                     done.set()
+                    self._queue_condition.notify_all()
                     continue
                 job["started"].set()
+                job["deadline_mono"] = min(
+                    float(job.get("overall_cap_mono", job["deadline_mono"])),
+                    time.monotonic() + float(job.get("exec_budget", 0.0)),
+                )
+                self._queue_condition.notify_all()
             started = time.perf_counter()
             try:
-                if cancel_event is not None and cancel_event.is_set():
+                if self._closed:
+                    result = (None, "unavailable", 0.0)
+                elif cancel_event is not None and cancel_event.is_set():
                     result = (None, "cancelled", 0.0)
+                elif job["deadline_mono"] - time.monotonic() <= 0:
+                    result = (None, "timeout_fallback", 0.0)
                 else:
                     with self._exec_lock:
-                        with self._init_lock:
-                            srv_url = self._server_url
-                            srv_key = self._server_api_key
-                            llm_inst = self._llm
-                            unavail = self._unavailable_reason
-                        if job["kind"] == "llama_server":
-                            if not srv_url:
+                        remaining_budget = job["deadline_mono"] - time.monotonic()
+                        if self._closed:
+                            result = (None, "unavailable", 0.0)
+                        elif cancel_event is not None and cancel_event.is_set():
+                            result = (None, "cancelled", (time.perf_counter() - started) * 1000.0)
+                        elif remaining_budget <= 0:
+                            result = (None, "timeout_fallback", (time.perf_counter() - started) * 1000.0)
+                        else:
+                            with self._init_lock:
+                                srv_url = self._server_url
+                                srv_key = self._server_api_key
+                                llm_inst = self._llm
+                                unavail = self._unavailable_reason
+                            if job["kind"] == "llama_server":
+                                if not srv_url:
+                                    result = (None, unavail or "unavailable", 0.0)
+                                else:
+                                    raw = self._call_llama_server(
+                                        job["prompt"], max_tokens=job["max_tokens"], temperature=job["temperature"],
+                                        stop_tokens=job["stop_tokens"], json_mode=job["json_mode"],
+                                        timeout_s=remaining_budget, json_schema=job["json_schema"],
+                                        server_url=srv_url, server_api_key=srv_key,
+                                    )
+                                    if cancel_event is not None and cancel_event.is_set():
+                                        result = (None, "cancelled", (time.perf_counter() - started) * 1000.0)
+                                    else:
+                                        result = (strip_thinking_tags(raw), "ok", (time.perf_counter() - started) * 1000.0)
+                            elif llm_inst is None:
                                 result = (None, unavail or "unavailable", 0.0)
-                            elif cancel_event is not None and cancel_event.is_set():
-                                result = (None, "cancelled", (time.perf_counter() - started) * 1000.0)
                             else:
-                                raw = self._call_llama_server(
-                                    job["prompt"], max_tokens=job["max_tokens"], temperature=job["temperature"],
-                                    stop_tokens=job["stop_tokens"], json_mode=job["json_mode"],
-                                    timeout_s=job["timeout_s"], json_schema=job["json_schema"],
-                                    server_url=srv_url, server_api_key=srv_key,
+                                eff_temp = 0.0 if job["json_mode"] else min(0.35, max(0.0, float(job["temperature"])))
+                                response = llm_inst(
+                                    job["prompt"], max_tokens=int(job["max_tokens"]), temperature=eff_temp,
+                                    top_p=0.85, repeat_penalty=1.05, stop=job["stop_tokens"],
                                 )
                                 if cancel_event is not None and cancel_event.is_set():
                                     result = (None, "cancelled", (time.perf_counter() - started) * 1000.0)
                                 else:
+                                    raw = str((response.get("choices") or [{}])[0].get("text") or "")
                                     result = (strip_thinking_tags(raw), "ok", (time.perf_counter() - started) * 1000.0)
-                        elif llm_inst is None:
-                            result = (None, unavail or "unavailable", 0.0)
-                        else:
-                            eff_temp = 0.0 if job["json_mode"] else min(0.35, max(0.0, float(job["temperature"])))
-                            response = llm_inst(
-                                job["prompt"], max_tokens=int(job["max_tokens"]), temperature=eff_temp,
-                                top_p=0.85, repeat_penalty=1.05, stop=job["stop_tokens"],
-                            )
-                            if cancel_event is not None and cancel_event.is_set():
-                                result = (None, "cancelled", (time.perf_counter() - started) * 1000.0)
-                            else:
-                                raw = str((response.get("choices") or [{}])[0].get("text") or "")
-                                result = (strip_thinking_tags(raw), "ok", (time.perf_counter() - started) * 1000.0)
             except (RuntimeError, ValueError, OSError, KeyError, IndexError, MemoryError, TypeError, TimeoutError) as exc:
                 result = (None, f"inference_error:{type(exc).__name__}", (time.perf_counter() - started) * 1000.0)
             except Exception as exc:  # noqa: BLE001 - keep the sole owner alive on backend failures
                 logging.getLogger(__name__).warning("Unexpected local AI backend error: %s", type(exc).__name__)
                 result = (None, f"inference_error:{type(exc).__name__}", (time.perf_counter() - started) * 1000.0)
-            job["result"] = result
-            done.set()
+            with self._queue_condition:
+                job["result"] = result
+                done.set()
+                self._queue_condition.notify_all()
 
     def generate(
         self,
@@ -759,25 +798,40 @@ class LocalGGUFRunner:
         t0 = time.perf_counter()
         if cancel_event is not None and cancel_event.is_set():
             return None, "cancelled", 0.0
-        limit = float(timeout_s if timeout_s is not None else self.timeout_s)
+        if self._closed:
+            return None, "unavailable", 0.0
+        exec_budget = max(0.0, float(timeout_s if timeout_s is not None else self.timeout_s))
+        start_mono = time.monotonic()
         wait_limit = self.lock_wait_s if lock_wait_s is None else max(0.0, float(lock_wait_s))
         # Verifier calls have highest priority and must survive short caller-side queue caps.
         if int(priority) <= 0:
             wait_limit = max(wait_limit, 2.0)
+        queue_deadline = start_mono + wait_limit
+        overall_cap = start_mono + (
+            exec_budget + wait_limit if wait_limit > exec_budget else max(exec_budget, wait_limit)
+        )
+        end_deadline = overall_cap
         # Keep `self._lock` strictly as the legacy external busy-gate while `self._exec_lock` +
         # the sole owner queue serialize backend execution and shutdown.
-        if not self._lock.acquire(timeout=wait_limit):
+        lock_timeout = max(0.0, queue_deadline - time.monotonic())
+        if not self._lock.acquire(timeout=lock_timeout):
             return None, "busy_lock_fallback", (time.perf_counter() - t0) * 1000.0
         self._lock.release()
+        if self._closed:
+            return None, "unavailable", (time.perf_counter() - t0) * 1000.0
         if not self._ensure_loaded():
             return None, self._unavailable_reason or "unavailable", (time.perf_counter() - t0) * 1000.0
+        if time.monotonic() >= end_deadline:
+            return None, "timeout_fallback", (time.perf_counter() - t0) * 1000.0
         prompt_str = self._format_chatml_prompt(system_prompt, user_prompt)
         stop_tokens = ["<|eot_id|>"] if self.family == "llama" else ["<|im_end|>", "<|endoftext|>"]
         job: dict[str, Any] = {
             "done": threading.Event(), "started": threading.Event(), "cancel_event": cancel_event,
             "kind": "llama_server" if self._backend_kind == "llama_server" and self._server_proc is not None else "llama_cpp",
             "prompt": prompt_str, "max_tokens": max_tokens, "temperature": temperature,
-            "stop_tokens": stop_tokens, "json_mode": json_mode, "timeout_s": limit, "json_schema": json_schema,
+            "stop_tokens": stop_tokens, "json_mode": json_mode, "deadline_mono": end_deadline,
+            "exec_budget": exec_budget, "overall_cap_mono": overall_cap,
+            "json_schema": json_schema,
         }
         hook = getattr(_QUEUE_WAIT_HOOK, "callback", None)
         if hook is not None:
@@ -785,32 +839,34 @@ class LocalGGUFRunner:
                 hook()
             except Exception as exc:  # noqa: BLE001 - progress hooks must not block inference
                 logging.getLogger(__name__).warning("Local AI queue-wait hook failed: %s", type(exc).__name__)
-        self._ensure_queue_worker()
         with self._queue_condition:
+            if self._closed:
+                return None, "unavailable", (time.perf_counter() - t0) * 1000.0
+            self._ensure_queue_worker()
             self._queue_sequence += 1
             heapq.heappush(self._queue, (int(priority), self._queue_sequence, job))
-            self._queue_condition.notify()
-        queue_deadline = time.monotonic() + wait_limit
-        execution_deadline: float | None = None
-        while not job["done"].is_set():
-            if cancel_event is not None and cancel_event.is_set():
-                with self._queue_condition:
+            self._queue_condition.notify_all()
+            while not job["done"].is_set():
+                if self._closed:
                     if not job["started"].is_set():
                         job["abandoned"] = True
-                        return None, "cancelled", (time.perf_counter() - t0) * 1000.0
-            if job["started"].is_set() and execution_deadline is None:
-                execution_deadline = time.monotonic() + max(0.0, limit)
-            deadline = execution_deadline if execution_deadline is not None else queue_deadline
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                if job["done"].is_set():
-                    break
-                status = "timeout_fallback" if execution_deadline is not None else "busy_queue"
-                with self._queue_condition:
+                    return None, "unavailable", (time.perf_counter() - t0) * 1000.0
+                if cancel_event is not None and cancel_event.is_set():
                     if not job["started"].is_set():
                         job["abandoned"] = True
-                return None, status, (time.perf_counter() - t0) * 1000.0
-            job["done"].wait(min(0.025, remaining))
+                    return None, "cancelled", (time.perf_counter() - t0) * 1000.0
+                started = job["started"].is_set()
+                active_deadline = float(job.get("deadline_mono", end_deadline)) if started else queue_deadline
+                remaining = active_deadline - time.monotonic()
+                if remaining <= 0:
+                    if job["done"].is_set():
+                        break
+                    status = "timeout_fallback" if started or end_deadline <= queue_deadline else "busy_queue"
+                    if not started:
+                        job["abandoned"] = True
+                    return None, status, (time.perf_counter() - t0) * 1000.0
+                wait_slice = min(0.025, remaining) if cancel_event is not None else remaining
+                self._queue_condition.wait(timeout=wait_slice)
         result = job.get("result", (None, "busy_queue", 0.0))
         if result[1] != "ok":
             return result[0], result[1], (time.perf_counter() - t0) * 1000.0

@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from wikicrop_kg.core.contracts_v711 import atomic_write_json, schema_hash_v711
+from wikicrop_kg.core.contracts_v711 import atomic_write_json, file_sha256, schema_hash_v711
 
 
 class TrainerCallback:  # lightweight base avoids slow transformers import during status/checkpoint checks
@@ -67,14 +67,21 @@ def _format_prompt_completion(row: dict[str, Any], family: str) -> dict[str, str
     }
 
 
-def training_cfg_hash(args: argparse.Namespace) -> str:
+def training_cfg_hash(args: argparse.Namespace, *, train_sha256: str | None = None) -> str:
+    train_path = Path(args.sft_dir) / "train.jsonl"
+    if train_sha256 is None:
+        train_sha256 = file_sha256(train_path) if train_path.is_file() else ""
     cfg = {
         "base_model": args.base_model,
         "family": args.family,
         "max_seq_len": args.max_seq_len,
         "lora_r": args.lora_r,
         "lora_alpha": args.lora_alpha or args.lora_r * 2,
+        "lr": getattr(args, "lr", None),
+        "epochs": getattr(args, "epochs", None),
+        "init_adapter": str(getattr(args, "init_adapter", "") or ""),
         "sft_dir": str(args.sft_dir),
+        "train_sha256": train_sha256,
         "schema_hash": schema_hash_v711(),
     }
     return hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -523,7 +530,7 @@ def main() -> int:
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--grad-accum", type=int, default=8)
     parser.add_argument("--lr", type=float, default=8e-5)
-    parser.add_argument("--max-seq-len", type=int, default=640)
+    parser.add_argument("--max-seq-len", type=int, default=2048)
     parser.add_argument("--lora-r", type=int, default=16)
     parser.add_argument("--lora-alpha", type=int, default=0)
     parser.add_argument("--lora-dropout", type=float, default=0.05)
@@ -696,6 +703,8 @@ def main() -> int:
         metrics = {
             "base_model": args.base_model,
             "family": args.family,
+            "schema_hash": schema_hash_v711(),
+            "cfg_hash": cfg_hash,
             "use_4bit": args.use_4bit,
             "bf16": bool(dtype == torch.bfloat16),
             "dtype": str(dtype).replace("torch.", ""),

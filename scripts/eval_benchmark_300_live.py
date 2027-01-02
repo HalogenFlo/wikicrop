@@ -19,15 +19,15 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from scripts.eval_benchmark_200 import _get_or_build_query_vectors
-from scripts.eval_benchmark_300 import score_benchmark_300_item
-from scripts.eval_llm_judge_thesis import (
+from scripts.archive.eval_benchmark_200 import _get_or_build_query_vectors
+from scripts.archive.eval_llm_judge_thesis import (
     LLMJudgeVerdict,
     _answer_vector_only_live,
     _build_source_text_lookup,
     _check_citations,
 )
-from scripts.eval_thesis_benchmark import bootstrap_ci
+from scripts.archive.eval_thesis_benchmark import bootstrap_ci
+from scripts.eval_benchmark_300 import score_benchmark_300_item
 
 from wikicrop_kg.config import settings
 from wikicrop_kg.extract.agy_transport import AgyTransport, ExtractorPort

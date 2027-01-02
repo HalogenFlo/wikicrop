@@ -516,6 +516,148 @@ def test_ask_job_reports_queued_status_while_waiting_for_slm_worker(tmp_path: Pa
         job1_release.set()
 
 
+def test_ask_job_status_stage_is_monotonic_across_polls(tmp_path: Path) -> None:
+    """Across repeated /api/ask/status polls, stage must progress monotonically and never regress to queued."""
+    job1_entered = threading.Event()
+    job1_release = threading.Event()
+    first_b1_blocked = False
+    flag_lock = threading.Lock()
+
+    def _handler(prompt: str, kwargs: dict[str, Any]) -> dict[str, Any]:
+        nonlocal first_b1_blocked
+        del kwargs
+        should_block = False
+        if "B1" in prompt:
+            with flag_lock:
+                if not first_b1_blocked:
+                    first_b1_blocked = True
+                    should_block = True
+        if should_block:
+            job1_entered.set()
+            job1_release.wait(timeout=5.0)
+        else:
+            time.sleep(0.03)
+        if "B1" in prompt:
+            return {
+                "choices": [
+                    {
+                        "text": json.dumps(
+                            {
+                                "block_id": "B1",
+                                "prose": "Giống lúa ST25 đạt mức năng suất 6,5 tấn/ha ổn định.",
+                            },
+                            ensure_ascii=False,
+                        )
+                    }
+                ]
+            }
+        return {"choices": [{"text": json.dumps({"verdict": "VALID"}, ensure_ascii=False)}]}
+
+    runner = _make_mock_runner(tmp_path, _handler, timeout_s=2.0, lock_wait_s=5.0)
+    runner.is_v711_model = True
+    orig_generate = runner.generate
+    gen_entries = 0
+    gen_lock = threading.Lock()
+    job2_in_queue = threading.Event()
+
+    def _tracked_generate(*args: Any, **kwargs: Any) -> tuple[str | None, str, float]:
+        nonlocal gen_entries
+        with gen_lock:
+            gen_entries += 1
+            if gen_entries >= 3:
+                job2_in_queue.set()
+        return orig_generate(*args, **kwargs)
+
+    runner.generate = _tracked_generate  # type: ignore[method-assign]
+
+    def _on_query(query: str) -> None:
+        if "bao nhiêu" in query:
+            time.sleep(0.04)
+
+    app = create_app(
+        engine=_make_fake_engine(on_query=_on_query),
+        explorer=_make_fake_explorer(),
+        local_ai_backend=runner,
+    )
+
+    def _stage_rank(snap: dict[str, Any]) -> int | None:
+        st = str(snap.get("status") or "").lower()
+        stage = str(snap.get("stage") or "").lower()
+        if st != "running" or any(tok in stage for tok in ("done", "complete", "finish", "answer")):
+            return 5
+        if "queue" in stage or "wait" in stage:
+            return 0
+        if any(tok in stage for tok in ("norm", "plan", "verif", "premise")):
+            return 1
+        if any(tok in stage for tok in ("retriev", "search", "graph")):
+            return 2
+        if any(tok in stage for tok in ("synth", "format")):
+            return 3
+        if any(tok in stage for tok in ("polish", "rewrite")):
+            return 4
+        return None
+
+    snapshots: list[dict[str, Any]] = []
+    try:
+        with TestClient(app) as client:
+            r1 = client.post(
+                "/api/ask/start",
+                json={"query": "Năng suất lúa ST25?", "mode": "local", "top_k": 8, "use_local_ai": True},
+            )
+            assert r1.status_code == 200
+            assert job1_entered.wait(timeout=3.0)
+
+            r2 = client.post(
+                "/api/ask/start",
+                json={"query": "Năng suất lúa ST25 bao nhiêu?", "mode": "local", "top_k": 8, "use_local_ai": True},
+            )
+            assert r2.status_code == 200
+            job2_id = r2.json()["job_id"]
+
+            assert job2_in_queue.wait(timeout=2.0)
+            for _ in range(2):
+                time.sleep(0.01)
+                snapshots.append(client.get(f"/api/ask/status/{job2_id}").json())
+
+            job1_release.set()
+
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                snap = client.get(f"/api/ask/status/{job2_id}").json()
+                snapshots.append(snap)
+                if snap.get("status") != "running":
+                    break
+                time.sleep(0.005)
+
+            assert snapshots[-1].get("status") not in {"running", "error"}, f"Job 2 did not finish cleanly: {snapshots[-1]}"
+            assert any(
+                "queue" in str(s.get("stage") or "").lower() or int(s.get("queue_position") or 0) >= 1
+                for s in snapshots
+            ), f"Expected at least one queued poll snapshot, got {[s.get('stage') for s in snapshots]}"
+
+            max_rank = -1
+            seen_late_stage = False
+            observed_stages: list[str] = []
+            for snap in snapshots:
+                stage_str = str(snap.get("stage") or "").lower()
+                observed_stages.append(stage_str)
+                rank = _stage_rank(snap)
+                if rank is not None:
+                    assert rank >= max_rank, (
+                        f"Stage regressed backward from rank {max_rank} to {rank} "
+                        f"({stage_str!r}) across polls: {observed_stages}"
+                    )
+                    max_rank = rank
+                    if rank >= 3:
+                        seen_late_stage = True
+                if seen_late_stage:
+                    assert "queue" not in stage_str and "wait" not in stage_str, (
+                        f"Stage regressed to queued after synthesize/polish: {observed_stages}"
+                    )
+    finally:
+        job1_release.set()
+
+
 # ---------------------------------------------------------------------------
 # (3) High-priority slot / fair lock for LocalPremiseVerifier.verify
 # ---------------------------------------------------------------------------

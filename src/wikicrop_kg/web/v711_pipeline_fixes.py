@@ -256,7 +256,9 @@ def build_pure_active_composition_answer(query: str, entities: Any, rels_or_fact
         return None
     if re.search(r"(?<!\w)(?:liều|sâu|trị|cấm|chữa)(?!\w)", q_nfc):
         return None
-    if not has_accents and _has_term_wb(q, "chua") and "chua hoat chat" not in q:
+    if not has_accents and _has_term_wb(q, "chua") and not re.search(
+        r"\bchua\s+(?:cac\s+|nhung\s+)?(?:hoat\s+chat|thanh\s+phan)\b", q
+    ):
         return None
     if _has_term_wb(q, "tri") and not re.search(r"\b(?:tri|tich)\s+gia\b", q):
         return None
@@ -290,7 +292,7 @@ def build_pure_active_composition_answer(query: str, entities: Any, rels_or_fact
             bucket.append(name.strip())
     if not ordered_prods:
         return None
-    _prod_types = ("thuoc bvtv", "san pham", "product", "sanphamvattu")
+    _prod_types = ("thuoc bvtv", "thuoc", "san pham", "product", "sanphamvattu")
     if len(ordered_prods) == 1 and ordered_prods[0] == "__default__":
         ingredients = by_product["__default__"]
         product = next(
@@ -575,8 +577,8 @@ def normalize_salinity_and_numeric_bound(
     if convert_ocr_pct and "%" in cleaned:
         cleaned = cleaned.replace("%", "‰")
         unit = "‰"
-        if unit and unit.casefold() not in raw.casefold():
-            cleaned = f"{raw} {unit}".strip()
+        if unit and unit.casefold() not in cleaned.casefold():
+            cleaned = f"{cleaned} {unit}".strip()
     return cleaned, number
 
 

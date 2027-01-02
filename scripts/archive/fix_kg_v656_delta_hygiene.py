@@ -226,6 +226,12 @@ def _resolve_l18_homonym(sess) -> dict[str, int]:
 
 
 def main() -> None:
+    import os as _archive_os
+
+    if _archive_os.environ.get("WIKICROP_ALLOW_ARCHIVED_SCRIPT") != "1":
+        raise RuntimeError(
+            "Archived dangerous Neo4j mutator; set WIKICROP_ALLOW_ARCHIVED_SCRIPT=1 to override."
+        )
     drv = GraphDatabase.driver(settings.neo4j_uri, auth=(settings.neo4j_user, settings.neo4j_password))
     try:
         with drv.session(database=settings.neo4j_database) as sess:

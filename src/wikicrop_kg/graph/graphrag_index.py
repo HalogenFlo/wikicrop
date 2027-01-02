@@ -14,6 +14,12 @@ import numpy as np
 
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.graph.entity_linker_v712 import post_filter_linked_entities
+from wikicrop_kg.graph.safety_filters import (
+    is_safe_entity,
+    is_safe_fact,
+    is_safe_rel,
+    is_safe_text_unit,
+)
 from wikicrop_kg.graph.semantic_router import score_named_prototype_groups
 from wikicrop_kg.graph.soil_amendment import (
     SOIL_CONDITION_CUES,
@@ -172,13 +178,17 @@ _ONTOLOGY_DIR = Path(__file__).resolve().parents[3] / "data" / "ontology"
 def _load_ontology_json(name: str) -> dict[str, Any]:
     p = _ONTOLOGY_DIR / name
     if not p.is_file():
-        return {}
+        logger.warning("Missing ontology JSON %s", p)
+        raise RuntimeError(f"Missing ontology JSON: {p}")
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         logger.warning("Could not load ontology JSON %s: %s", p, exc)
-        return {}
+        raise RuntimeError(f"Could not load ontology JSON {p}: {exc}") from exc
+    if not isinstance(data, dict):
+        logger.warning("Invalid ontology JSON %s: expected dict, got %s", p, type(data).__name__)
+        raise TypeError(f"Invalid ontology JSON {p}: expected dict, got {type(data).__name__}")
+    return data
 
 
 _VI_LEX_IDX = _load_ontology_json("vi_normalization_lexicon.json")
@@ -734,7 +744,6 @@ def export_graphrag_index(
         enrich_communities_v54(bundle, embedding_dim=embedding_dim)
     page_titles = {int(p["page_id"]): p["title"] for p in bundle.pages}
     page_types = {int(p["page_id"]): str(p.get("page_type") or "") for p in bundle.pages}
-    _excluded_page_types = {"main_page", "list", "variety_list"}
 
     # 1) TextUnits (loại bỏ vector nặng khỏi JSONL vì đã nén trong embeddings.npz)
     # V7 fail-closed: loại main_page / list / variety_list / quarantined / reference / excluded units
@@ -746,11 +755,19 @@ def export_graphrag_index(
         pid = int(u["page_id"])
         ptype = str(u.get("page_type") or page_types.get(pid, "")).strip().lower()
         ptitle = page_titles.get(pid, "")
-        ptitle_norm = norm_vi_key(ptitle)
         is_ref = bool(u.get("is_reference_section", False) or u.get("chunk_kind") == "reference_section")
         is_q = bool(u.get("source_quarantined", False))
         is_excl = bool(u.get("exclude_from_retrieval", False))
-        if ptype in _excluded_page_types or ptitle_norm in {"main page", "trang chinh"} or is_ref or is_q or is_excl:
+        unit_payload = {
+            **u,
+            "page_id": pid,
+            "page_title": ptitle,
+            "page_type": ptype,
+            "is_reference_section": is_ref,
+            "source_quarantined": is_q,
+            "exclude_from_retrieval": is_excl,
+        }
+        if not is_safe_text_unit(unit_payload):
             continue
         vec = u.get("embedding") or []
         if vec:
@@ -1028,7 +1045,7 @@ def export_graphrag_index(
 
 
 def _normalize_matrix(mat: np.ndarray) -> np.ndarray:
-    if mat.size == 0:
+    if mat.ndim != 2 or mat.size == 0 or mat.shape[0] == 0 or mat.shape[1] == 0:
         return mat
     norms = np.linalg.norm(mat, axis=1, keepdims=True)
     norms[norms == 0.0] = 1.0
@@ -1104,6 +1121,7 @@ def is_span_inside_pest_phrase(text_norm: str, start: int, end: int) -> bool:
         return False
     return not bool(_PEST_PHRASE_BOUNDARY_RE.search(gap))
 _CASE_SENSITIVE_ABBREV_RE = re.compile(r"^(?:[A-Z]{1,4}|[A-Z][a-z]|[A-Z][a-z]?[A-Z][a-z]?)$")
+_CASE_SENSITIVE_ABBREV_FIND_RE = re.compile(r"\b(?:[A-Z]{1,4}|[A-Z][a-z]|[A-Z][a-z]?[A-Z][a-z]?)\b")
 _GENERIC_1WORD_LABELS = frozenset({"DieuKienMoiTruong", "BoPhanCay", "GiaiDoanSinhTruong", "CongDungSanPham"})
 _PHASE_KEYWORDS: dict[str, set[str]] = {
     str(k): {str(w) for w in (v or [])}
@@ -1313,9 +1331,8 @@ def score_and_filter_facts(
     """Lọc ocr_temp_suspect/generic_untargeted, áp điều kiện số học, chấm điểm & cân bằng slot so sánh."""
     safe_facts = [
         f for f in facts
-        if not f.get("ocr_temp_suspect")
-        and not f.get("unit_anomaly")
-        and not f.get("source_quarantined")
+        if is_safe_fact(f)
+        and not f.get("ocr_temp_suspect")
         and not (f.get("fact_type") == "HuongDanDacTri" and f.get("generic_untargeted"))
     ]
     if not safe_facts:
@@ -1750,7 +1767,10 @@ def score_and_sort_relationships(
         if e.get("ten") or e.get("ten_chinh")
     }
 
-    non_self_rels = [r for r in rels if str(r.get("src_key") or "") != str(r.get("dst_key") or "")]
+    non_self_rels = [
+        r for r in rels
+        if is_safe_rel(r) and str(r.get("src_key") or "") != str(r.get("dst_key") or "")
+    ]
 
     def _score_rel(rel: dict[str, Any]) -> tuple[float, int, str, str]:
         r_toks = set(_content_tokens(f"{rel.get('src_name', '')} {rel.get('dst_name', '')} {rel.get('rel_type', '').replace('_', ' ')}"))
@@ -1854,33 +1874,39 @@ class LocalGraphRAGIndex:
 
         npz = np.load(index_dir / "embeddings.npz", allow_pickle=False)
         raw_unit_embs = _normalize_matrix(npz["unit_embeddings"].astype(np.float32))
-        self.community_embeddings = _normalize_matrix(npz["community_embeddings"].astype(np.float32))
+        raw_comm_embs = _normalize_matrix(npz["community_embeddings"].astype(np.float32))
+        comm_dim = raw_comm_embs.shape[1] if raw_comm_embs.ndim == 2 else 0
+        self.community_embeddings = (
+            raw_comm_embs
+            if (raw_comm_embs.ndim == 2 and raw_comm_embs.size > 0 and raw_comm_embs.shape[0] > 0)
+            else np.zeros((0, comm_dim), dtype=np.float32)
+        )
 
-        _excluded_ptypes = {"main_page", "list", "variety_list"}
         keep_unit_idxs: list[int] = []
         filtered_units: list[dict[str, Any]] = []
         for idx_u, u in enumerate(raw_text_units):
-            u_pt = str(u.get("page_type") or "").strip().lower()
-            u_tn = norm_vi_key(str(u.get("page_title") or ""))
-            is_bad = (
-                u_pt in _excluded_ptypes
-                or u_tn in {"main page", "trang chinh"}
-                or bool(u.get("source_quarantined"))
-                or bool(u.get("is_reference_section"))
-                or str(u.get("chunk_kind") or "") == "reference_section"
-                or bool(u.get("exclude_from_retrieval"))
-            )
-            if is_bad:
+            if not is_safe_text_unit(u):
                 continue
             keep_unit_idxs.append(idx_u)
             filtered_units.append(u)
         self.text_units = filtered_units
-        if len(keep_unit_idxs) == len(raw_text_units) and raw_unit_embs.shape[0] == len(raw_text_units):
+        unit_emb_dim = raw_unit_embs.shape[1] if raw_unit_embs.ndim == 2 else 0
+        if (
+            raw_unit_embs.ndim == 2
+            and raw_unit_embs.size > 0
+            and len(keep_unit_idxs) == len(raw_text_units)
+            and raw_unit_embs.shape[0] == len(raw_text_units)
+        ):
             self.unit_embeddings = raw_unit_embs
-        elif raw_unit_embs.shape[0] == len(raw_text_units) and keep_unit_idxs:
+        elif (
+            raw_unit_embs.ndim == 2
+            and raw_unit_embs.size > 0
+            and raw_unit_embs.shape[0] == len(raw_text_units)
+            and keep_unit_idxs
+        ):
             self.unit_embeddings = raw_unit_embs[keep_unit_idxs]
         else:
-            self.unit_embeddings = np.zeros((0, raw_unit_embs.shape[1] if raw_unit_embs.ndim == 2 else 0), dtype=np.float32)
+            self.unit_embeddings = np.zeros((0, unit_emb_dim), dtype=np.float32)
 
         self._entity_by_key: dict[str, dict[str, Any]] = {
             str(e.get("entity_key") or ""): e for e in self.entities if e.get("entity_key")
@@ -2255,7 +2281,7 @@ class LocalGraphRAGIndex:
                     seen_dnorm: set[str] = set()
                     for mk in plant_mkeys:
                         for f_m in self.facts_by_subject.get(mk, []):
-                            if f_m.get("ocr_temp_suspect") or f_m.get("unit_anomaly") or f_m.get("source_quarantined"):
+                            if f_m.get("ocr_temp_suspect") or not is_safe_fact(f_m):
                                 continue
                             if f_m.get("fact_type") == "HuongDanDacTri" and not f_m.get("generic_untargeted"):
                                 tp_s = ", ".join((f_m.get("target_pests") or [])[:3])
@@ -2275,7 +2301,7 @@ class LocalGraphRAGIndex:
                         for f_m in self.facts_by_subject.get(mk, []):
                             if f_m.get("fact_type") != "QuanSatTinhTrang" or not f_m.get("raw_value"):
                                 continue
-                            if f_m.get("ocr_temp_suspect") or f_m.get("unit_anomaly") or f_m.get("source_quarantined"):
+                            if f_m.get("ocr_temp_suspect") or not is_safe_fact(f_m):
                                 continue
                             rv = str(f_m.get("raw_value") or "").strip()
                             if not any(ch.isdigit() for ch in rv):
@@ -2370,11 +2396,11 @@ class LocalGraphRAGIndex:
                 self._unit_idxs_by_title_norm.setdefault(tnorm, []).append(idx_u)
 
     def _cosine_top_k(self, mat: np.ndarray, query_vec: list[float], top_k: int) -> list[tuple[int, float]]:
-        if mat.shape[0] == 0:
+        if mat.ndim != 2 or mat.size == 0 or mat.shape[0] == 0 or mat.shape[1] == 0 or top_k <= 0:
             return []
         q = np.asarray(query_vec, dtype=np.float32)
-        if q.shape[0] != mat.shape[1]:
-            raise ValueError(f"Query vector dim {q.shape[0]} != index dim {mat.shape[1]}")
+        if q.ndim != 1 or q.shape[0] != mat.shape[1]:
+            raise ValueError(f"Query vector dim {q.shape[0] if q.ndim >= 1 else 0} != index dim {mat.shape[1]}")
         qnorm = float(np.linalg.norm(q))
         if qnorm > 0:
             q = q / qnorm
@@ -2583,7 +2609,7 @@ class LocalGraphRAGIndex:
         q_single_tok_set = set(_content_tokens(q_norm_single))
         # Pure-alphabetic short chemical symbols appearing ONLY in chemical-case (e.g. "CaO") must not pull lowercase Vietnamese tokens ("cao" -> "Vùng đất cao").
         _chem_only_lows: set[str] = set()
-        for _cm in _CASE_SENSITIVE_ABBREV_RE.finditer(query or ""):
+        for _cm in _CASE_SENSITIVE_ABBREV_FIND_RE.finditer(query or ""):
             _c_raw = _cm.group(0)
             _c_low = _c_raw.lower()
             if not re.search(rf"(?<![A-Za-zÀ-ỹĐđ]){re.escape(_c_low)}(?![A-Za-zÀ-ỹĐđ])", query or ""):
@@ -2636,6 +2662,8 @@ class LocalGraphRAGIndex:
         scored_entities: list[tuple[float, bool, int, dict[str, Any], str]] = []
         for ent_idx in candidate_idxs:
             ent = self.entities[ent_idx]
+            if not is_safe_entity(ent):
+                continue
             elabel = str(ent.get("label") or "")
             canon_norm = norm_vi_key(str(ent.get("ten") or ""))
             best = 0.0
@@ -3324,12 +3352,18 @@ class LocalGraphRAGIndex:
         } | matched_titles_norm
 
         q_vec_arr = np.asarray(query_vec, dtype=np.float32)
-        q_norm_val = float(np.linalg.norm(q_vec_arr))
+        q_norm_val = float(np.linalg.norm(q_vec_arr)) if q_vec_arr.size else 0.0
         if q_norm_val > 0:
             q_vec_arr = q_vec_arr / q_norm_val
-        all_cos = (self.unit_embeddings @ q_vec_arr) if self.unit_embeddings.shape[0] else np.zeros((0,), dtype=np.float32)
+        has_unit_embs = (
+            self.unit_embeddings.ndim == 2
+            and self.unit_embeddings.size > 0
+            and self.unit_embeddings.shape[0] > 0
+            and self.unit_embeddings.shape[1] > 0
+        )
+        all_cos = (self.unit_embeddings @ q_vec_arr) if has_unit_embs else np.zeros((0,), dtype=np.float32)
         top_vec_k = min(max(top_k_units * 10, 60), len(all_cos))
-        candidate_unit_idxs: set[int] = {int(i) for i in np.argsort(-all_cos)[:top_vec_k]}
+        candidate_unit_idxs: set[int] = {int(i) for i in np.argsort(-all_cos)[:top_vec_k]} if top_vec_k > 0 else set()
         for ftn in focus_titles_norm:
             for ui in self._unit_idxs_by_title_norm.get(ftn, []):
                 candidate_unit_idxs.add(ui)
@@ -3362,13 +3396,7 @@ class LocalGraphRAGIndex:
                 _both_hits: list[int] = []
                 _mat_only_hits: list[int] = []
                 for ui, u_row in enumerate(self.text_units):
-                    if (
-                        str(u_row.get("page_type") or "").strip().lower() in {"main_page", "list", "variety_list"}
-                        or self._unit_title_norms[ui] in {"main page", "trang chinh"}
-                        or bool(u_row.get("source_quarantined"))
-                        or bool(u_row.get("is_reference_section"))
-                        or bool(u_row.get("exclude_from_retrieval"))
-                    ):
+                    if not is_safe_text_unit(u_row):
                         continue
                     u_txt_raw = str(u_row.get("clean_text") or "")
                     if not any(mp.search(u_txt_raw) for mp in mat_pats):
@@ -3402,16 +3430,9 @@ class LocalGraphRAGIndex:
         reranked_units: list[tuple[float, float, float, dict[str, Any]]] = []
         for idx in candidate_unit_idxs:
             u = self.text_units[idx]
-            u_pt = str(u.get("page_type") or "").strip().lower()
-            if (
-                u_pt in {"main_page", "list", "variety_list"}
-                or self._unit_title_norms[idx] in {"main page", "trang chinh"}
-                or bool(u.get("source_quarantined"))
-                or bool(u.get("is_reference_section"))
-                or bool(u.get("exclude_from_retrieval"))
-            ):
+            if not is_safe_text_unit(u):
                 continue
-            cos_sc = float(all_cos[idx])
+            cos_sc = float(all_cos[idx]) if idx < len(all_cos) else 0.0
             u_toks = self._unit_tokens[idx]
             lex = len(q_tok_set & u_toks) / max(1, len(q_tok_set)) if q_tok_set else 0.0
             is_title_match = self._unit_title_norms[idx] in matched_titles_norm

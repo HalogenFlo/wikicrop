@@ -10,12 +10,15 @@ Group=sv
 WorkingDirectory=/home/sv/wikicrop/src
 Environment=WIKICROP_WEB_HOST=0.0.0.0
 Environment=WIKICROP_WEB_PORT=8000
-EnvironmentFile=/home/sv/wikicrop/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/home/sv/wikicrop/py312-env/bin:/home/sv/wikicrop/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+EnvironmentFile=-/home/sv/wikicrop/.env
 ExecStart=/home/sv/wikicrop/py312-env/bin/wikicrop-kg serve --host ${WIKICROP_WEB_HOST} --port ${WIKICROP_WEB_PORT} --proxy-headers
 TimeoutStopSec=30
 KillMode=mixed
 Restart=always
 RestartSec=3
+SyslogIdentifier=wikicrop-web
 
 [Install]
 WantedBy=multi-user.target

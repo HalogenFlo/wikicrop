@@ -23,13 +23,19 @@ _LOGGER = logging.getLogger(__name__)
 def load_botanical_taxonomy_rules() -> dict[str, Any]:
     """Load ICN botanical nomenclature & conserved family rules from ontology JSON."""
     if not _TAXONOMY_RULES_PATH.is_file():
-        return {}
+        raise RuntimeError(f"Botanical taxonomy rules file is missing: {_TAXONOMY_RULES_PATH}")
     try:
         payload = json.loads(_TAXONOMY_RULES_PATH.read_text(encoding="utf-8"))
-        return payload if isinstance(payload, dict) else {}
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         _LOGGER.warning("Could not load botanical taxonomy rules %s: %s", _TAXONOMY_RULES_PATH, exc)
-        return {}
+        raise RuntimeError(
+            f"Could not load botanical taxonomy rules {_TAXONOMY_RULES_PATH}: {exc}"
+        ) from exc
+    if isinstance(payload, dict):
+        return payload
+    raise RuntimeError(
+        f"Botanical taxonomy rules {_TAXONOMY_RULES_PATH} must contain a JSON object"
+    )
 
 
 _TAX_RULES = load_botanical_taxonomy_rules()

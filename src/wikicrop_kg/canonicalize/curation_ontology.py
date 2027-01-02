@@ -17,13 +17,19 @@ _LOGGER = logging.getLogger(__name__)
 def load_curation_ontology() -> dict[str, Any]:
     """Load the full KG curation ontology JSON once per process."""
     if not _CURATION_ONTOLOGY_PATH.is_file():
-        return {}
+        raise RuntimeError(f"Curation ontology file is missing: {_CURATION_ONTOLOGY_PATH}")
     try:
         data = json.loads(_CURATION_ONTOLOGY_PATH.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         _LOGGER.warning("Could not load curation ontology %s: %s", _CURATION_ONTOLOGY_PATH, exc)
-        return {}
+        raise RuntimeError(
+            f"Could not load curation ontology {_CURATION_ONTOLOGY_PATH}: {exc}"
+        ) from exc
+    if isinstance(data, dict):
+        return data
+    raise RuntimeError(
+        f"Curation ontology {_CURATION_ONTOLOGY_PATH} must contain a JSON object"
+    )
 
 
 def get_curation_section(section: str) -> dict[str, Any]:

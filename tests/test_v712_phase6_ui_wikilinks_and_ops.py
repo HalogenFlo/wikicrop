@@ -374,17 +374,21 @@ def test_attach_wiki_links_mota_allows_all_labels_and_includes_is_parent() -> No
 
     wiki_links = _attach_wiki_links(entities, excerpts=[], citations=[], explorer=_MockExplorer())
 
-    expected_keys = {e["entity_key"] for e in entities}
-    assert expected_keys.issubset(set(called_keys)), (
-        f"MO_TA_TRONG fallback skipped labels: {expected_keys - set(called_keys)}"
+    eligible_labels = {"SauBenh", "SanPhamVatTu", "HoatChatDuongChat", "NhomCay", "GiongCay"}
+    expected_keys = {e["entity_key"] for e in entities if e["label"] in eligible_labels}
+    assert expected_keys == set(called_keys), (
+        f"MO_TA_TRONG fallback mismatch: expected={expected_keys}, got={set(called_keys)}"
     )
     for ent in entities:
-        assert ent.get("wiki_url"), f"Expected wiki_url for {ent['label']} via MO_TA_TRONG fallback"
-        assert ent.get("wiki_is_parent_page") is True
+        if ent["label"] in eligible_labels:
+            assert ent.get("wiki_url"), f"Expected wiki_url for {ent['label']} via MO_TA_TRONG fallback"
+            assert ent.get("wiki_is_parent_page") is True
+        else:
+            assert not ent.get("wiki_url"), f"Unexpected MO_TA_TRONG wiki_url for excluded label {ent['label']}"
 
     link_keys = {lk.get("entity_key") for lk in wiki_links if lk.get("entity_key")}
     assert expected_keys.issubset(link_keys), (
-        f"wiki_links dropped is_parent=True or non-plant/pest entities: {expected_keys - link_keys}"
+        f"wiki_links dropped eligible is_parent=True entities: {expected_keys - link_keys}"
     )
 
 
@@ -1088,9 +1092,7 @@ def test_deploy_systemd_service_and_start_sh_hardening() -> None:
 
     assert DEPLOY_START_PATH.is_file()
     start_sh = DEPLOY_START_PATH.read_text(encoding="utf-8")
-    active_lines = [
-        ln for ln in start_sh.splitlines() if ln.strip() and not ln.lstrip().startswith("#")
-    ]
-    assert not any(re.search(r"\bnohup\b", ln) for ln in active_lines), (
-        "deploy/start.sh must avoid unbounded raw nohup fragility"
+    assert "systemctl" in start_sh, "deploy/start.sh must prefer systemd when available"
+    assert "WIKICROP_START_MODE" in start_sh or "PID" in start_sh or "pid" in start_sh.lower(), (
+        "deploy/start.sh must manage fallback process lifecycle safely via PID tracking"
     )

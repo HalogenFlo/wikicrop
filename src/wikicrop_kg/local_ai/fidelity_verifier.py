@@ -44,6 +44,9 @@ _TRACKED_UNITS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("cm", re.compile(r"(?<![a-zà-ỹđ])cm(?![a-zà-ỹđ0-9²])", re.IGNORECASE)),
     ("mm", re.compile(r"(?<![a-zà-ỹđ])mm(?![a-zà-ỹđ0-9²])", re.IGNORECASE)),
     ("kg_u", re.compile(r"(?<![a-zà-ỹđ])kg(?![a-zà-ỹđ/])", re.IGNORECASE)),
+    ("mg_l", re.compile(r"mg\s*/\s*(?:l|lít)\b", re.IGNORECASE)),
+    ("mg_kg", re.compile(r"mg\s*/\s*kg\b", re.IGNORECASE)),
+    ("mg_u", re.compile(r"(?<![a-zà-ỹđ])mg(?![a-zà-ỹđ/])", re.IGNORECASE)),
     ("gam_u", re.compile(r"(?<![a-zà-ỹđ])(?:gam|g)(?![a-zà-ỹđ/])", re.IGNORECASE)),
     ("lit_u", re.compile(r"(?<![a-zà-ỹđ])lít(?![a-zà-ỹđ/])", re.IGNORECASE)),
     ("ml_u", re.compile(r"(?<![a-zà-ỹđ])ml(?![a-zà-ỹđ/])", re.IGNORECASE)),
@@ -114,7 +117,7 @@ _INTERROGATIVE_CUE_RE = re.compile(
 _NUM_UNIT_PAIR_RE = re.compile(
     r"(?<![A-Za-zÀ-ỹĐđ0-9])(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)"
     r"(?:\s*(?:[–—\-]|đến|tới)\s*(?:từ\s+)?(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?))?"
-    r"\s*(‰|phần\s+nghìn|%|phần\s+trăm|°\s*c\b|độ\s+c\b|°?\s*brix\b|tấn\s*/\s*(?:ha|sào)\b|tạ\s*/\s*ha|kg\s*/\s*(?:ha|sào)\b|g\s*/\s*(?:l|lít)\b|ml\s*/\s*(?:l|lít)\b|dS\s*/\s*m\b|cm\s*2\b|cm²|m\s*2\b|m²|m\s*3\b|m³|ppm\b|ngày\b|tháng\b|năm\b|cm\b|mm\b|kg\b|gam\b|gr\b|lít\b|ml\b|cc\b|l\b|g\b)",
+    r"\s*(‰|phần\s+nghìn|%|phần\s+trăm|°\s*c\b|độ\s+c\b|°?\s*brix\b|tấn\s*/\s*(?:ha|sào)\b|tạ\s*/\s*ha|kg\s*/\s*(?:ha|sào)\b|mg\s*/\s*(?:l|lít)\b|mg\s*/\s*kg\b|g\s*/\s*(?:l|lít)\b|ml\s*/\s*(?:l|lít)\b|dS\s*/\s*m\b|cm\s*2\b|cm²|m\s*2\b|m²|m\s*3\b|m³|ppm\b|ngày\b|tháng\b|năm\b|cm\b|mm\b|kg\b|mg\b|gam\b|gr\b|lít\b|ml\b|cc\b|l\b|g\b)",
     re.IGNORECASE,
 )
 _ATTACHED_UNIT_SPACE_RE = re.compile(
@@ -132,9 +135,10 @@ _UNIT_ALIAS_MAP: dict[str, str] = {
     "tấn/ha": "tan_ha", "tạ/ha": "ta_ha", "kg/ha": "kg_ha",
     "tấn/sào": "tan_sao", "kg/sào": "kg_sao",
     "g/l": "g_l", "g/lít": "g_l", "ml/l": "ml_l", "ml/lít": "ml_l",
+    "mg/l": "mg_l", "mg/lít": "mg_l", "mg/kg": "mg_kg",
     "ds/m": "ds_m", "cm2": "cm2", "cm²": "cm2", "m2": "m2", "m²": "m2",
     "ppm": "ppm", "ngày": "ngay", "tháng": "thang", "năm": "nam_u",
-    "cm": "cm", "mm": "mm", "kg": "kg_u", "gam": "gam_u", "g": "gam_u",
+    "cm": "cm", "mm": "mm", "kg": "kg_u", "mg": "mg_u", "gam": "gam_u", "g": "gam_u",
     "lít": "lit_u", "ml": "ml_u",
 }
 _CONDITIONAL_SCOPE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (

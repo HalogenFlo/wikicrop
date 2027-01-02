@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import re
@@ -21,7 +22,7 @@ from wikicrop_kg.core.contracts_v7 import (
 from wikicrop_kg.core.json_utils import norm_vi_key
 from wikicrop_kg.extract.agy_transport import AgyTransport, ExtractorPort
 from wikicrop_kg.graph.embeddings import build_query_embedder
-from wikicrop_kg.graph.entity_linker_v712 import post_filter_linked_entities
+from wikicrop_kg.graph.entity_linker_v712 import fold_text, post_filter_linked_entities
 from wikicrop_kg.graph.global_analytics import (
     classify_global_analytical_intent,
     execute_global_analytics_local,
@@ -52,6 +53,15 @@ from wikicrop_kg.graph.graphrag_index import (
     score_and_sort_relationships,
 )
 from wikicrop_kg.graph.neo4j_loader_v60 import infer_taxon_rank
+from wikicrop_kg.graph.safety_filters import (
+    doc_safe_cypher,
+    fact_safe_cypher,
+    is_safe_fact,
+    is_safe_rel,
+    is_safe_text_unit,
+    rel_safe_cypher,
+    unit_safe_cypher,
+)
 from wikicrop_kg.graph.soil_amendment import (
     SOIL_CONDITION_CUES,
     is_soil_amendment_query,
@@ -462,8 +472,8 @@ def classify_query_mode(
 
 
 def _filter_quarantined_facts(facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Loại bỏ tuyệt đối mọi fact bị đánh dấu source_quarantined == True."""
-    return [f for f in facts if not f.get("source_quarantined")]
+    """Loại bỏ tuyệt đối mọi fact bị cách ly hoặc không đạt chuẩn an toàn."""
+    return [f for f in facts if not f.get("source_quarantined") and is_safe_fact(f)]
 
 
 def _get_quarantined_unit_ids(index: Any) -> set[str]:
@@ -881,6 +891,8 @@ def _expand_local_bridge_context(
                             hop1_nodes.append(pck)
 
         for r in index.rels_by_key.get(ak, []):
+            if not is_safe_rel(r):
+                continue
             rt = str(r.get("rel_type") or "")
             if rt not in _BRIDGE_EXPANDED_REL_TYPES:
                 continue
@@ -945,6 +957,8 @@ def _expand_local_bridge_context(
             if is_high_degree_generic_hub:
                 continue
             for r2 in mid_rels:
+                if not is_safe_rel(r2):
+                    continue
                 rt2 = str(r2.get("rel_type") or "")
                 if rt2 not in _BRIDGE_EXPANDED_REL_TYPES:
                     continue
@@ -1063,12 +1077,16 @@ def _expand_local_bridge_context(
                 continue
             if crop_root.startswith(("variety:", "giongcay:")):
                 for r_par in index.rels_by_key.get(crop_root, []):
+                    if not is_safe_rel(r_par):
+                        continue
                     if r_par.get("rel_type") == "BAO_GOM" and str(r_par.get("dst_key") or "") == crop_root:
                         pk_c = str(r_par.get("src_key") or "")
                         if pk_c.startswith(("crop:", "caytrong:")):
                             merged_rels_by_sig[(pk_c, "BAO_GOM", crop_root)] = {**r_par, "_hop_boost": 4.9}
             taxa_queue: list[str] = []
             for r in index.rels_by_key.get(crop_root, []):
+                if not is_safe_rel(r):
+                    continue
                 if r.get("rel_type") == "THUOC_PHAN_LOAI" and r.get("src_key") == crop_root:
                     dk = str(r.get("dst_key") or "")
                     if dk.startswith(_TAXON_KEY_PREFIXES) and dk not in _MEGA_PLANTAE_KEYS:
@@ -1082,6 +1100,8 @@ def _expand_local_bridge_context(
                 next_q: list[str] = []
                 for tx in taxa_queue:
                     for r2 in index.rels_by_key.get(tx, []):
+                        if not is_safe_rel(r2):
+                            continue
                         if r2.get("rel_type") == "BAO_GOM" and r2.get("dst_key") == tx:
                             pk = str(r2.get("src_key") or "")
                             if pk.startswith(_TAXON_KEY_PREFIXES) and pk not in _MEGA_PLANTAE_KEYS:
@@ -1225,7 +1245,7 @@ def _expand_local_bridge_context(
 
     for ui in candidate_uidxs:
         u = index.text_units[ui]
-        if u.get("source_quarantined"):
+        if u.get("source_quarantined") or not is_safe_text_unit(u):
             continue
         uid = str(u.get("unit_id") or "")
         if not uid or uid in units_by_id or uid in q_unit_ids:
@@ -2041,6 +2061,7 @@ class WikiCropGraphRAG:
         self.min_cosine = min_cosine
         self._neo4j_kg_catalog: dict[str, Any] | None = None
         self._neo4j_crop_group_cache: list[dict[str, Any]] | None = None
+        self.unified_engine: Any = None
 
         if embed_query_fn is not None:
             self.embed_query_fn = embed_query_fn
@@ -2079,6 +2100,23 @@ class WikiCropGraphRAG:
             fn, used = build_query_embedder(eb, em, ed)
             self.embed_query_fn = fn
             self._backend_name = used
+
+        if local_index is not None and (
+            getattr(local_index, "text_units", None)
+            or getattr(local_index, "facts", None)
+            or getattr(local_index, "entities", None)
+        ):
+            try:
+                from wikicrop_kg.retrieval.engine import UnifiedRetrievalEngine
+
+                if hasattr(UnifiedRetrievalEngine, "from_local_index"):
+                    self.unified_engine = UnifiedRetrievalEngine.from_local_index(
+                        local_index,
+                        embed_query_fn=self.embed_query_fn,
+                    )
+            except (ImportError, AttributeError, TypeError, ValueError, RuntimeError) as exc:
+                _LOGGER.debug("UnifiedRetrievalEngine.from_local_index skipped: %s", exc)
+                self.unified_engine = None
 
     def _get_neo4j_crop_group_anchors(self, sess: Any) -> list[dict[str, Any]]:
         """Nạp & cache toàn bộ nút :CayTrong và :NhomCay để không bao giờ bị Lucene limit đẩy rớt khi phân loại global intent."""
@@ -2159,6 +2197,89 @@ class WikiCropGraphRAG:
             return active
         return raw_intents
 
+    def _get_unified_engine(self) -> Any:
+        """Lazily build UnifiedRetrievalEngine from local_index when available and non-empty."""
+        if self.unified_engine is not None:
+            if getattr(self.unified_engine, "embed_query_fn", None) is None and self.embed_query_fn is not None:
+                self.unified_engine.embed_query_fn = self.embed_query_fn
+            return self.unified_engine
+        if self.local_index is not None and (
+            getattr(self.local_index, "text_units", None)
+            or getattr(self.local_index, "facts", None)
+            or getattr(self.local_index, "entities", None)
+        ):
+            try:
+                from wikicrop_kg.retrieval.engine import UnifiedRetrievalEngine
+
+                if hasattr(UnifiedRetrievalEngine, "from_local_index"):
+                    self.unified_engine = UnifiedRetrievalEngine.from_local_index(
+                        self.local_index,
+                        embed_query_fn=self.embed_query_fn,
+                    )
+            except (ImportError, AttributeError, TypeError, ValueError, RuntimeError) as exc:
+                _LOGGER.debug("Lazy UnifiedRetrievalEngine init skipped: %s", exc)
+                self.unified_engine = None
+        return self.unified_engine
+
+    def _apply_unified_rerank(
+        self,
+        query: str,
+        units: list[dict[str, Any]],
+        facts: list[dict[str, Any]],
+        *,
+        entities: list[dict[str, Any]] | None = None,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Rerank retrieved text units and facts via UnifiedRetrievalEngine safely."""
+        if not units and not facts:
+            return units, facts
+        engine = self._get_unified_engine()
+        res: Any = None
+        if engine is not None and hasattr(engine, "score_and_rerank_candidates"):
+            try:
+                res = engine.score_and_rerank_candidates(
+                    query,
+                    list(units),
+                    list(facts),
+                    top_k_units=len(units),
+                    top_k_facts=len(facts),
+                )
+            except (ImportError, TypeError, ValueError, AttributeError, KeyError, RuntimeError) as exc:
+                _LOGGER.debug("engine.score_and_rerank_candidates skipped: %s", exc)
+                return units, facts
+        else:
+            try:
+                from wikicrop_kg.retrieval.engine import score_and_rerank_candidates
+            except ImportError:
+                return units, facts
+            try:
+                sig = inspect.signature(score_and_rerank_candidates)
+                kwargs: dict[str, Any] = {}
+                if "entities" in sig.parameters and entities is not None:
+                    kwargs["entities"] = entities
+                if "top_k_units" in sig.parameters:
+                    kwargs["top_k_units"] = len(units)
+                if "top_k_facts" in sig.parameters:
+                    kwargs["top_k_facts"] = len(facts)
+                res = score_and_rerank_candidates(query, list(units), list(facts), **kwargs)
+            except (ImportError, TypeError, ValueError, AttributeError, KeyError, RuntimeError) as exc:
+                _LOGGER.debug("score_and_rerank_candidates skipped: %s", exc)
+                return units, facts
+
+        if isinstance(res, tuple) and len(res) >= 2:
+            r_units, r_facts = res[0], res[1]
+            return (
+                list(r_units) if isinstance(r_units, list) else units,
+                list(r_facts) if isinstance(r_facts, list) else facts,
+            )
+        if isinstance(res, dict):
+            r_units = res.get("text_units") if "text_units" in res else res.get("units", units)
+            r_facts = res.get("facts", facts)
+            return (
+                list(r_units) if isinstance(r_units, list) else units,
+                list(r_facts) if isinstance(r_facts, list) else facts,
+            )
+        return units, facts
+
     def _semantic_embed_fn(self) -> Callable[[str], list[float]] | None:
         """Return live dense E5 embedder for semantic_router; return None for hash/mock backends."""
         if str(getattr(self, "_backend_name", "") or "").lower().startswith("transformers"):
@@ -2198,12 +2319,13 @@ class WikiCropGraphRAG:
                 raw_rels_pool: dict[tuple[str, str, str], dict[str, Any]] = {
                     (str(r.get("src_key") or ""), str(r.get("rel_type") or ""), str(r.get("dst_key") or "")): r
                     for r in (local_res.get("relationships") or [])
+                    if is_safe_rel(r)
                 }
                 q_unit_ids = _get_quarantined_unit_ids(self.local_index)
                 raw_units_pool: dict[str, dict[str, Any]] = {
                     str(u.get("unit_id") or ""): u
                     for u in (local_res.get("text_units") or [])
-                    if u.get("unit_id") and not u.get("source_quarantined") and str(u.get("unit_id")) not in q_unit_ids
+                    if u.get("unit_id") and not u.get("source_quarantined") and is_safe_text_unit(u) and str(u.get("unit_id")) not in q_unit_ids
                 }
 
                 # Phân rã truy vấn đa thực thể: chỉ chạy thêm search_local cho vế có thực thể chưa khớp ở lượt đầu
@@ -2239,12 +2361,14 @@ class WikiCropGraphRAG:
                             if fid and fid not in raw_facts_pool:
                                 raw_facts_pool[fid] = f
                         for r in (sub_res.get("relationships") or []):
+                            if not is_safe_rel(r):
+                                continue
                             sig = (str(r.get("src_key") or ""), str(r.get("rel_type") or ""), str(r.get("dst_key") or ""))
                             if sig not in raw_rels_pool:
                                 raw_rels_pool[sig] = r
                         for u in (sub_res.get("text_units") or []):
                             uid = str(u.get("unit_id") or "")
-                            if uid and not u.get("source_quarantined") and uid not in q_unit_ids:
+                            if uid and not u.get("source_quarantined") and is_safe_text_unit(u) and uid not in q_unit_ids:
                                 prev_u = raw_units_pool.get(uid)
                                 if prev_u is None or float(u.get("score", 0.0) or 0.0) > float(prev_u.get("score", 0.0) or 0.0):
                                     raw_units_pool[uid] = u
@@ -2560,6 +2684,14 @@ class WikiCropGraphRAG:
                     ]
                     # Do NOT fall through to global community search when the query matched an exact mention_only/stub_empty entity
                     resolved_mode = "local"
+
+                final_units, final_facts = self._apply_unified_rerank(
+                    query,
+                    final_units,
+                    final_facts,
+                    entities=merged_entities,
+                )
+                final_facts = _filter_quarantined_facts(final_facts)
 
                 local_res = {
                     "entities": merged_entities,
@@ -3361,6 +3493,7 @@ class WikiCropGraphRAG:
                     tu
                     for tu in raw_text_units
                     if not tu.get("source_quarantined")
+                    and is_safe_text_unit(tu)
                     and norm_vi_key(str(tu.get("trang_nguon") or tu.get("page_title") or "")) not in {"main page", "trang chinh"}
                     and (
                         tu.get("score") is None
@@ -3400,28 +3533,22 @@ class WikiCropGraphRAG:
                     if uncovered_ekeys:
                         _kw_terms_u = [t.lower() for t in ft_terms[:10] if t]
                         _backfill_u_rows = sess.run(
-                            """
+                            f"""
                             MATCH (e:ThucTheCayTrong|KhaiNiemMien)-[:MO_TA_TRONG]->(doc:TaiLieuNguon)-[:CO_DOAN_VAN]->(u:DoanVanBan)
                             WHERE coalesce(e.crop_key, e.variety_key, e.concept_key, e.key, e.taxon_key) IN $ekeys
-                              AND coalesce(doc.source_quarantined, false) = false
-                              AND coalesce(doc.page_type, '') <> 'main_page'
-                              AND coalesce(doc.exclude_from_retrieval, false) = false
-                              AND coalesce(u.source_quarantined, false) = false
-                              AND coalesce(u.is_reference_section, false) = false
-                              AND coalesce(u.exclude_from_retrieval, false) = false
-                              AND NOT toLower(coalesce(u.heading_path, u.section_path, '')) CONTAINS 'tham khảo'
-                              AND NOT coalesce(u.clean_text, '') CONTAINS 'Truy cập ngày'
+                              AND {doc_safe_cypher("doc")}
+                              AND {unit_safe_cypher("u")}
                               AND size(coalesce(u.clean_text, '')) >= 20
                             WITH coalesce(e.crop_key, e.variety_key, e.concept_key, e.key, e.taxon_key) AS ekey,
                                  doc, u,
                                  size([kt IN $kw_terms WHERE toLower(coalesce(u.clean_text, '')) CONTAINS kt]) AS kw_score
                             ORDER BY ekey ASC, kw_score DESC, coalesce(u.order_index, 0) ASC
-                            WITH ekey, collect({
+                            WITH ekey, collect({{
                                 chunk_id: u.unit_id,
                                 trang_nguon: doc.title,
                                 noi_dung: u.clean_text,
                                 source_quarantined: false
-                            })[0..2] AS units
+                            }})[0..2] AS units
                             UNWIND units AS item
                             RETURN item.chunk_id AS chunk_id,
                                    item.trang_nguon AS trang_nguon,
@@ -3497,10 +3624,14 @@ class WikiCropGraphRAG:
                             MATCH (subj:ThucTheCayTrong|KhaiNiemMien)-[:CO_QUAN_SAT]->(q:QuanSatTinhTrang)-[:DO_TINH_TRANG]->(t:TinhTrang)
                             WHERE (($use_keys AND coalesce(subj.crop_key, subj.variety_key, subj.concept_key, subj.key, subj.taxon_key) IN $entity_keys)
                                    OR (NOT $use_keys AND subj.ten IN $names))
+                              AND coalesce(subj.source_quarantined, false) = false
                               AND coalesce(q.ocr_temp_suspect, false) = false
-                              AND coalesce(q.source_quarantined, false) = false
+                              AND __FACT_SAFE_Q__
                               AND __UNIT_SAFE_FILTER__
                             OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                            WHERE __DOC_SAFE__
+                              AND __UNIT_SAFE__
+                              AND __REL_SAFE_EV__
                             RETURN q.fact_id AS fact_id, 'QuanSatTinhTrang' AS fact_type,
                                    coalesce(subj.crop_key, subj.variety_key, subj.concept_key, subj.key, subj.taxon_key, '') AS subject_key,
                                    subj.ten AS subject_name,
@@ -3524,12 +3655,16 @@ class WikiCropGraphRAG:
                             WHERE (($use_keys AND c.concept_key IN $entity_keys)
                                    OR (NOT $use_keys AND c.ten IN $names))
                               AND (NOT $has_plant_keys OR NOT c:TinhTrang)
+                              AND coalesce(c.source_quarantined, false) = false
                               AND coalesce(q.ocr_temp_suspect, false) = false
-                              AND coalesce(q.source_quarantined, false) = false
+                              AND __FACT_SAFE_Q__
                               AND __UNIT_SAFE_FILTER__
                             OPTIONAL MATCH (subj:ThucTheCayTrong|KhaiNiemMien)-[:CO_QUAN_SAT]->(q)
                             OPTIONAL MATCH (q)-[:DO_TINH_TRANG]->(t:TinhTrang)
                             OPTIONAL MATCH (q)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                            WHERE __DOC_SAFE__
+                              AND __UNIT_SAFE__
+                              AND __REL_SAFE_EV__
                             RETURN q.fact_id AS fact_id, 'QuanSatTinhTrang' AS fact_type,
                                    coalesce(subj.crop_key, subj.variety_key, subj.concept_key, subj.key, subj.taxon_key, '') AS subject_key,
                                    coalesce(subj.ten, '') AS subject_name,
@@ -3580,7 +3715,12 @@ class WikiCropGraphRAG:
                                _r.trait_family AS trait_family, _r.ocr_temp_suspect AS ocr_temp_suspect, _r.evidence AS evidence,
                                _r.evidence_quotes AS evidence_quotes
                         LIMIT $total_limit
-                        """.replace("__UNIT_SAFE_FILTER__", _UNIT_SAFE_FILTER),
+                        """
+                        .replace("__UNIT_SAFE_FILTER__", _UNIT_SAFE_FILTER)
+                        .replace("__FACT_SAFE_Q__", fact_safe_cypher("q"))
+                        .replace("__DOC_SAFE__", doc_safe_cypher("doc"))
+                        .replace("__UNIT_SAFE__", unit_safe_cypher("u"))
+                        .replace("__REL_SAFE_EV__", rel_safe_cypher("ev")),
                         entity_keys=entity_keys,
                         exact_entity_keys=exact_entity_keys,
                         names=entity_names,
@@ -3600,11 +3740,15 @@ class WikiCropGraphRAG:
                             MATCH (subj:ThucTheCayTrong|KhaiNiemMien)-[:CO_HUONG_DAN_DAC_TRI]->(p:HuongDanDacTri)
                             WHERE (($use_keys AND coalesce(subj.crop_key, subj.variety_key, subj.concept_key, subj.key, subj.taxon_key) IN $entity_keys)
                                    OR (NOT $use_keys AND subj.ten IN $names))
+                              AND coalesce(subj.source_quarantined, false) = false
                               AND coalesce(p.generic_untargeted, false) = false
-                              AND coalesce(p.source_quarantined, false) = false
+                              AND __FACT_SAFE_P__
                             OPTIONAL MATCH (p)-[:DAC_TRI_CHO]->(sb:SauBenh)
                             OPTIONAL MATCH (p)-[:SU_DUNG_VAT_TU]->(m:SanPhamVatTu|HoatChatDuongChat)
                             OPTIONAL MATCH (p)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                            WHERE __DOC_SAFE__
+                              AND __UNIT_SAFE__
+                              AND __REL_SAFE_EV__
                             RETURN p.fact_id AS fact_id, 'HuongDanDacTri' AS fact_type,
                                    coalesce(subj.crop_key, subj.variety_key, subj.concept_key, subj.key, subj.taxon_key, '') AS subject_key,
                                    subj.ten AS subject_name,
@@ -3626,12 +3770,16 @@ class WikiCropGraphRAG:
                             MATCH (p:HuongDanDacTri)-[:DAC_TRI_CHO|SU_DUNG_VAT_TU|TRONG_DIEU_KIEN|AP_DUNG_TAI]->(c:KhaiNiemMien)
                             WHERE (($use_keys AND c.concept_key IN $entity_keys)
                                    OR (NOT $use_keys AND c.ten IN $names))
+                              AND coalesce(c.source_quarantined, false) = false
                               AND coalesce(p.generic_untargeted, false) = false
-                              AND coalesce(p.source_quarantined, false) = false
+                              AND __FACT_SAFE_P__
                             OPTIONAL MATCH (subj:ThucTheCayTrong|KhaiNiemMien)-[:CO_HUONG_DAN_DAC_TRI]->(p)
                             OPTIONAL MATCH (p)-[:DAC_TRI_CHO]->(sb:SauBenh)
                             OPTIONAL MATCH (p)-[:SU_DUNG_VAT_TU]->(m:SanPhamVatTu|HoatChatDuongChat)
                             OPTIONAL MATCH (p)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                            WHERE __DOC_SAFE__
+                              AND __UNIT_SAFE__
+                              AND __REL_SAFE_EV__
                             RETURN p.fact_id AS fact_id, 'HuongDanDacTri' AS fact_type,
                                    coalesce(subj.crop_key, subj.variety_key, subj.concept_key, subj.key, subj.taxon_key, '') AS subject_key,
                                    coalesce(subj.ten, '') AS subject_name,
@@ -3682,7 +3830,11 @@ class WikiCropGraphRAG:
                                _r.comparison_type AS comparison_type, _r.trait_family AS trait_family, _r.ocr_temp_suspect AS ocr_temp_suspect,
                                _r.evidence AS evidence, _r.evidence_quotes AS evidence_quotes
                         LIMIT $total_limit
-                        """,
+                        """
+                        .replace("__FACT_SAFE_P__", fact_safe_cypher("p"))
+                        .replace("__DOC_SAFE__", doc_safe_cypher("doc"))
+                        .replace("__UNIT_SAFE__", unit_safe_cypher("u"))
+                        .replace("__REL_SAFE_EV__", rel_safe_cypher("ev")),
                         entity_keys=step_pest_entity_keys,
                         exact_entity_keys=exact_entity_keys,
                         names=entity_names,
@@ -3697,11 +3849,15 @@ class WikiCropGraphRAG:
                             MATCH (subj:ThucTheCayTrong|KhaiNiemMien)-[:CO_BUOC_CANH_TAC]->(s:BuocCanhTac)
                             WHERE (($use_keys AND coalesce(subj.crop_key, subj.variety_key, subj.concept_key, subj.key, subj.taxon_key) IN $entity_keys)
                                    OR (NOT $use_keys AND subj.ten IN $names))
+                              AND coalesce(subj.source_quarantined, false) = false
                               AND coalesce(s.ocr_temp_suspect, false) = false
-                              AND coalesce(s.source_quarantined, false) = false
+                              AND __FACT_SAFE_S__
                             OPTIONAL MATCH (s)-[:SU_DUNG_VAT_TU]->(m:SanPhamVatTu|HoatChatDuongChat)
                             OPTIONAL MATCH (s)-[:TRANH_VAT_TU]->(am:SanPhamVatTu|HoatChatDuongChat)
                             OPTIONAL MATCH (s)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                            WHERE __DOC_SAFE__
+                              AND __UNIT_SAFE__
+                              AND __REL_SAFE_EV__
                             RETURN s.fact_id AS fact_id, 'BuocCanhTac' AS fact_type,
                                    coalesce(subj.crop_key, subj.variety_key, subj.concept_key, subj.key, subj.taxon_key, '') AS subject_key,
                                    subj.ten AS subject_name,
@@ -3724,12 +3880,16 @@ class WikiCropGraphRAG:
                             MATCH (s:BuocCanhTac)-[:SU_DUNG_VAT_TU|TRANH_VAT_TU|AP_DUNG_TAI|TRONG_DIEU_KIEN|O_GIAI_DOAN]->(c:KhaiNiemMien)
                             WHERE (($use_keys AND c.concept_key IN $entity_keys)
                                    OR (NOT $use_keys AND c.ten IN $names))
+                              AND coalesce(c.source_quarantined, false) = false
                               AND coalesce(s.ocr_temp_suspect, false) = false
-                              AND coalesce(s.source_quarantined, false) = false
+                              AND __FACT_SAFE_S__
                             OPTIONAL MATCH (subj:ThucTheCayTrong|KhaiNiemMien)-[:CO_BUOC_CANH_TAC]->(s)
                             OPTIONAL MATCH (s)-[:SU_DUNG_VAT_TU]->(m:SanPhamVatTu|HoatChatDuongChat)
                             OPTIONAL MATCH (s)-[:TRANH_VAT_TU]->(am:SanPhamVatTu|HoatChatDuongChat)
                             OPTIONAL MATCH (s)-[ev:CHUNG_MINH_BOI]->(u:DoanVanBan)<-[:CO_DOAN_VAN]-(doc:TaiLieuNguon)
+                            WHERE __DOC_SAFE__
+                              AND __UNIT_SAFE__
+                              AND __REL_SAFE_EV__
                             RETURN s.fact_id AS fact_id, 'BuocCanhTac' AS fact_type,
                                    coalesce(subj.crop_key, subj.variety_key, subj.concept_key, subj.key, subj.taxon_key, '') AS subject_key,
                                    coalesce(subj.ten, '') AS subject_name,
@@ -3781,7 +3941,11 @@ class WikiCropGraphRAG:
                                _r.comparison_type AS comparison_type, _r.trait_family AS trait_family, _r.ocr_temp_suspect AS ocr_temp_suspect,
                                _r.evidence AS evidence, _r.evidence_quotes AS evidence_quotes
                         LIMIT $total_limit
-                        """,
+                        """
+                        .replace("__FACT_SAFE_S__", fact_safe_cypher("s"))
+                        .replace("__DOC_SAFE__", doc_safe_cypher("doc"))
+                        .replace("__UNIT_SAFE__", unit_safe_cypher("u"))
+                        .replace("__REL_SAFE_EV__", rel_safe_cypher("ev")),
                         entity_keys=step_pest_entity_keys,
                         exact_entity_keys=exact_entity_keys,
                         names=entity_names,
@@ -3835,14 +3999,16 @@ class WikiCropGraphRAG:
                         else entity_keys
                     ) or entity_keys
                     relationships = sess.run(
-                        """
+                        f"""
                         MATCH (a:ThucTheCayTrong|KhaiNiemMien)-[r]->(b:ThucTheCayTrong|KhaiNiemMien)
                         WHERE (($use_keys AND coalesce(a.crop_key, a.variety_key, a.concept_key, a.key, a.taxon_key) IN $entity_keys)
                                OR (NOT $use_keys AND a.ten IN $names))
                           AND b.ten IS NOT NULL
+                          AND coalesce(a.source_quarantined, false) = false
+                          AND coalesce(b.source_quarantined, false) = false
                           AND NOT coalesce(a.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                           AND NOT coalesce(b.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
-                          AND coalesce(r.source_quarantined, false) = false
+                          AND {rel_safe_cypher("r")}
                           AND NOT type(r) IN ['MO_TA_TRONG', 'TOM_TAT', 'CO_QUAN_SAT', 'CO_HUONG_DAN_DAC_TRI', 'CO_BUOC_CANH_TAC', 'CHUNG_MINH_BOI', 'CO_DOAN_VAN', 'TAO_BOI']
                         RETURN labels(a) AS src_labels,
                                coalesce(a.crop_key, a.variety_key, a.concept_key, a.key, a.taxon_key) AS src_key,
@@ -3854,9 +4020,11 @@ class WikiCropGraphRAG:
                         WHERE (($use_keys AND coalesce(a.crop_key, a.variety_key, a.concept_key, a.key, a.taxon_key) IN $entity_keys)
                                OR (NOT $use_keys AND a.ten IN $names))
                           AND b.ten IS NOT NULL
+                          AND coalesce(a.source_quarantined, false) = false
+                          AND coalesce(b.source_quarantined, false) = false
                           AND NOT coalesce(a.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
                           AND NOT coalesce(b.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
-                          AND coalesce(r.source_quarantined, false) = false
+                          AND {rel_safe_cypher("r")}
                           AND NOT type(r) IN ['MO_TA_TRONG', 'TOM_TAT', 'CO_QUAN_SAT', 'CO_HUONG_DAN_DAC_TRI', 'CO_BUOC_CANH_TAC', 'CHUNG_MINH_BOI', 'CO_DOAN_VAN', 'TAO_BOI']
                         RETURN labels(b) AS src_labels,
                                coalesce(b.crop_key, b.variety_key, b.concept_key, b.key, b.taxon_key) AS src_key,
@@ -3879,13 +4047,13 @@ class WikiCropGraphRAG:
                     has_mat = any("SanPhamVatTu" in (e.get("nhan") or []) or "HoatChatDuongChat" in (e.get("nhan") or []) for e in entities)
                     if has_mat or (q_toks_neo & {"thay", "thế", "tương", "đương", "hoạt", "chất", "dưỡng"}):
                         sub_rels = sess.run(
-                            """
+                            f"""
                             MATCH (p1:SanPhamVatTu)-[r1:CHUA_HOAT_CHAT|CUNG_CAP_DUONG_CHAT]->(hc:HoatChatDuongChat)<-[r2:CHUA_HOAT_CHAT|CUNG_CAP_DUONG_CHAT]-(p2:SanPhamVatTu)
                             WHERE (($use_keys AND (p1.concept_key IN $entity_keys OR hc.concept_key IN $entity_keys))
                                    OR (NOT $use_keys AND (p1.ten IN $names OR hc.ten IN $names)))
                               AND p1 <> p2
-                              AND coalesce(r1.source_quarantined, false) = false
-                              AND coalesce(r2.source_quarantined, false) = false
+                              AND {rel_safe_cypher("r1")}
+                              AND {rel_safe_cypher("r2")}
                             RETURN labels(p2) AS src_labels, p2.concept_key AS src_key, p2.ten AS src_name,
                                    type(r2) AS rel_type, labels(hc) AS dst_labels, hc.concept_key AS dst_key,
                                    hc.ten AS dst_name, properties(r2) AS props
@@ -3973,22 +4141,24 @@ class WikiCropGraphRAG:
                     )
                     if not _single_variety_focus_neo:
                         _bridge_cues_neo = (*_bridge_cues_neo, "trieu chung")
+                    q_fold_br_neo = fold_text(q_norm_br_neo)
                     explicit_bridge_intent_neo = bool(
                         sem_aspects_neo & {"taxonomy", "origin_author"}
                     ) or any(
-                        cue in q_norm_br_neo
+                        cue in q_fold_br_neo
                         for cue in _bridge_cues_neo
                     )
                     allow_2hop_neo = bool(len(non_parent_focus_neo) >= 2 or explicit_bridge_intent_neo)
                     if parent_crop_keys_neo:
                         # Chỉ kéo bệnh hại / hướng dẫn / phân loại từ cây cha (không bung giống anh em)
                         p_rel_rows = sess.run(
-                            """
+                            f"""
                             MATCH (c:CayTrong)-[r:BI_HAI_BOI|THUOC_PHAN_LOAI|KHANG|CHONG_CHIU|NHIEM|LUAN_CANH_VOI|XEN_CANH_VOI|THICH_HOP_VOI|NHAY_CAM_VOI|LAM_GOC_GHEP_CHO|HO_TRO_CHAN_GIO]-(b)
                             WHERE c.crop_key IN $pkeys
                               AND b.ten IS NOT NULL
+                              AND coalesce(b.source_quarantined, false) = false
                               AND NOT coalesce(b.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
-                              AND coalesce(r.source_quarantined, false) = false
+                              AND {rel_safe_cypher("r")}
                             RETURN labels(startNode(r)) AS src_labels,
                                    coalesce(startNode(r).crop_key, startNode(r).variety_key, startNode(r).concept_key, startNode(r).key, startNode(r).taxon_key) AS src_key,
                                    startNode(r).ten AS src_name, type(r) AS rel_type,
@@ -4010,21 +4180,31 @@ class WikiCropGraphRAG:
                               AND b.ten IS NOT NULL
                               AND coalesce(b.source_quarantined, false) = false
                               AND NOT coalesce(b.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
-                              AND coalesce(r.source_quarantined, false) = false
-                              AND coalesce(r.inferred_page_context, false) = false
-                              AND COUNT { (b)-[]-() } <= 120
+                              AND __REL_SAFE_R__
+                              AND COUNT { (b)-[]-() } <= 50
                             WITH b, r, a
                             MATCH (b)-[r2:DAC_TRI_CHO|SU_DUNG_VAT_TU|CO_KY_CHU_PHU|BAO_GOM|THUOC_PHAN_LOAI|BI_HAI_BOI|KHANG|CHUA_HOAT_CHAT|LUAN_CANH_VOI|CO_XUAT_XU_TU|DUOC_CHON_TAO_BOI|THICH_NGHI_TAI|PHAT_SINH_TAI|NHAY_CAM_VOI|CO_NGUON_GOC_TU|CUNG_CAP_DUONG_CHAT|CO_GIAI_DOAN|CO_BO_PHAN|O_GIAI_DOAN|CO_TRIEU_CHUNG|DOI_CHUNG_VOI|XEN_CANH_VOI|LAM_GOC_GHEP_CHO|HO_TRO_CHAN_GIO|KE_NHIEM|TRUYEN_BOI]-(c:ThucTheCayTrong|KhaiNiemMien)
                             WHERE c <> a AND c.ten IS NOT NULL
                               AND coalesce(c.source_quarantined, false) = false
                               AND NOT coalesce(c.taxon_key, '') IN ['taxon:plantae', 'phanloaisinhhoc:plantae']
-                              AND coalesce(r2.source_quarantined, false) = false
-                              AND coalesce(r2.inferred_page_context, false) = false
+                              AND __REL_SAFE_R2__
                               AND ($wants_pedigree OR NOT (type(r) = 'BAO_GOM' AND 'GiongCay' IN labels(b) AND type(r2) = 'CO_NGUON_GOC_TU'))
                               AND (
-                                $multi_focus
-                                OR NOT (type(r) = 'BAO_GOM' AND 'CayTrong' IN labels(b) AND 'GiongCay' IN labels(c))
+                                NOT (type(r) = 'BAO_GOM' AND 'CayTrong' IN labels(b) AND 'GiongCay' IN labels(c))
+                                OR ($use_keys AND coalesce(c.crop_key, c.variety_key, c.concept_key, c.key, c.taxon_key) IN $entity_keys)
+                                OR (NOT $use_keys AND c.ten IN $names)
                               )
+                            WITH a, b, c, r, r2,
+                                 CASE
+                                   WHEN $multi_focus AND (
+                                     ($use_keys AND coalesce(c.crop_key, c.variety_key, c.concept_key, c.key, c.taxon_key) IN $entity_keys)
+                                     OR (NOT $use_keys AND c.ten IN $names)
+                                   ) THEN 0
+                                   WHEN type(r) IN ['THUOC_PHAN_LOAI', 'LUAN_CANH_VOI', 'XEN_CANH_VOI', 'CHUA_HOAT_CHAT', 'CUNG_CAP_DUONG_CHAT', 'DUOC_CHON_TAO_BOI', 'CO_XUAT_XU_TU', 'LAM_GOC_GHEP_CHO', 'TRUYEN_BOI', 'DAC_TRI_CHO', 'DOI_CHUNG_VOI', 'KE_NHIEM', 'HO_TRO_CHAN_GIO']
+                                        AND type(r2) IN ['THUOC_PHAN_LOAI', 'LUAN_CANH_VOI', 'XEN_CANH_VOI', 'CHUA_HOAT_CHAT', 'CUNG_CAP_DUONG_CHAT', 'DUOC_CHON_TAO_BOI', 'CO_XUAT_XU_TU', 'LAM_GOC_GHEP_CHO', 'TRUYEN_BOI', 'DAC_TRI_CHO', 'DOI_CHUNG_VOI', 'KE_NHIEM', 'HO_TRO_CHAN_GIO'] THEN 1
+                                   ELSE 2
+                                 END AS _bridge_prio
+                            ORDER BY _bridge_prio ASC
                             RETURN labels(startNode(r)) AS hop1_src_labels,
                                    coalesce(startNode(r).crop_key, startNode(r).variety_key, startNode(r).concept_key, startNode(r).key, startNode(r).taxon_key) AS hop1_src_key,
                                    startNode(r).ten AS hop1_src_name,
@@ -4041,8 +4221,10 @@ class WikiCropGraphRAG:
                                    coalesce(endNode(r2).crop_key, endNode(r2).variety_key, endNode(r2).concept_key, endNode(r2).key, endNode(r2).taxon_key) AS dst_key,
                                    endNode(r2).ten AS dst_name,
                                    properties(r2) AS props
-                            LIMIT 300
-                            """,
+                            LIMIT 100
+                            """
+                            .replace("__REL_SAFE_R__", rel_safe_cypher("r"))
+                            .replace("__REL_SAFE_R2__", rel_safe_cypher("r2")),
                             entity_keys=non_parent_focus_neo or entity_keys,
                             names=entity_names,
                             use_keys=use_keys,
@@ -4249,6 +4431,15 @@ class WikiCropGraphRAG:
                     )
                 ]
                 resolved_mode = "local"
+
+            if text_units or facts:
+                text_units, facts = self._apply_unified_rerank(
+                    query,
+                    text_units,
+                    facts,
+                    entities=entities,
+                )
+                facts = _filter_quarantined_facts(facts)
 
             global_analytics_neo: dict[str, Any] | None = None
             _ga_ents_neo = list(entities)

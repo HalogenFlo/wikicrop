@@ -173,10 +173,23 @@ _FACT_LIST_KEY_FIELDS: tuple[str, ...] = (
     "location_keys",
     "concept_keys",
 )
+_REQUIRED_INDEX_FILES: tuple[str, ...] = (
+    "entities.jsonl",
+    "facts.jsonl",
+    "relationships.jsonl",
+    "communities.jsonl",
+    "text_units.jsonl",
+)
 
 
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
+def _entity_label(ent: dict[str, Any]) -> str:
+    return str(ent.get("sub_label") or ent.get("label") or "").strip()
+
+
+def _read_jsonl(path: Path, *, required: bool = False) -> list[dict[str, Any]]:
+    if not path.is_file():
+        if required:
+            raise FileNotFoundError(f"Missing required index file: {path}")
         return []
     rows: list[dict[str, Any]] = []
     with path.open("r", encoding="utf-8") as fh:
@@ -274,9 +287,9 @@ def _audit_slice_1(
     canonical_groups = _extract_canonical_groups(text_units)
     canonical_group_norms = {norm_vi_key(g) for g in (canonical_groups | _EXTRA_ACCEPTED_GROUPS)}
 
-    nhom_ents = [e for e in entities if e.get("sub_label") == "NhomCay"]
-    crop_ents = [e for e in entities if e.get("sub_label") == "CayTrong"]
-    var_ents = [e for e in entities if e.get("sub_label") == "GiongCay"]
+    nhom_ents = [e for e in entities if _entity_label(e) == "NhomCay"]
+    crop_ents = [e for e in entities if _entity_label(e) == "CayTrong"]
+    var_ents = [e for e in entities if _entity_label(e) == "GiongCay"]
 
     extra_groups = sorted(
         str(e.get("ten") or e.get("entity_key") or "")
@@ -294,8 +307,8 @@ def _audit_slice_1(
         rt = str(r.get("rel_type") or "")
         sk = str(r.get("src_key") or "")
         dk = str(r.get("dst_key") or "")
-        s_lbl = str(ent_by_key.get(sk, {}).get("sub_label") or r.get("src_label") or "")
-        d_lbl = str(ent_by_key.get(dk, {}).get("sub_label") or r.get("dst_label") or "")
+        s_lbl = _entity_label(ent_by_key.get(sk, {})) or str(r.get("src_sub_label") or r.get("src_label") or "")
+        d_lbl = _entity_label(ent_by_key.get(dk, {})) or str(r.get("dst_sub_label") or r.get("dst_label") or "")
         if sk == "caytrong:day" and dk == "giongcay:chuoi_su":
             bogus_day_chuoi.append({"rel_type": rt, "src_key": sk, "dst_key": dk, "quote": str(r.get("quote") or "")[:120]})
         if rt != "BAO_GOM":
@@ -329,7 +342,7 @@ def _audit_slice_1(
             if cur in seen:
                 continue
             seen.add(cur)
-            if ent_by_key.get(cur, {}).get("sub_label") == "CayTrong":
+            if _entity_label(ent_by_key.get(cur, {})) == "CayTrong":
                 return True
             stack.extend(subgroup_parents.get(cur, set()))
         return False
@@ -354,7 +367,7 @@ def _audit_slice_1(
             sk, dk = str(r.get("src_key") or ""), str(r.get("dst_key") or "")
             if sk == "giongcay:l18" or dk == "giongcay:l18":
                 other = dk if sk == "giongcay:l18" else sk
-                o_lbl = ent_by_key.get(other, {}).get("sub_label")
+                o_lbl = _entity_label(ent_by_key.get(other, {}))
                 if o_lbl == "CayTrong":
                     l18_crops.add(other)
                 elif o_lbl == "PhanLoaiSinhHoc":
@@ -448,8 +461,8 @@ def _audit_slice_2(
     relationships: list[dict[str, Any]],
     ent_by_key: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    taxa = [e for e in entities if e.get("sub_label") == "PhanLoaiSinhHoc"]
-    crops = [e for e in entities if e.get("sub_label") == "CayTrong"]
+    taxa = [e for e in entities if _entity_label(e) == "PhanLoaiSinhHoc"]
+    crops = [e for e in entities if _entity_label(e) == "CayTrong"]
 
     wrong_rank_infrasp: list[dict[str, str]] = []
     non_plant_kingdom: list[str] = []
@@ -489,8 +502,8 @@ def _audit_slice_2(
         dk = str(r.get("dst_key") or "")
         s_ent = ent_by_key.get(sk, {})
         d_ent = ent_by_key.get(dk, {})
-        s_lbl = str(s_ent.get("sub_label") or r.get("src_label") or "")
-        d_lbl = str(d_ent.get("sub_label") or r.get("dst_label") or "")
+        s_lbl = _entity_label(s_ent) or str(r.get("src_sub_label") or r.get("src_label") or "")
+        d_lbl = _entity_label(d_ent) or str(r.get("dst_sub_label") or r.get("dst_label") or "")
         if s_lbl == "PhanLoaiSinhHoc":
             taxa_degree[sk] += 1
         if d_lbl == "PhanLoaiSinhHoc":
@@ -784,12 +797,12 @@ def _audit_slice_4(
             })
         for k in f.get("active_ingredient_keys") or []:
             ks = str(k or "")
-            if ks and ks in ent_by_key and ent_by_key[ks].get("sub_label") != "HoatChatDuongChat":
-                target_label_mismatch.append({"fact_id": fid, "field": "active_ingredient_keys", "key": ks, "actual_label": ent_by_key[ks].get("sub_label")})
+            if ks and ks in ent_by_key and _entity_label(ent_by_key[ks]) != "HoatChatDuongChat":
+                target_label_mismatch.append({"fact_id": fid, "field": "active_ingredient_keys", "key": ks, "actual_label": _entity_label(ent_by_key[ks])})
         for k in f.get("location_keys") or []:
             ks = str(k or "")
-            if ks and ks in ent_by_key and ent_by_key[ks].get("sub_label") != "DiaDanh":
-                target_label_mismatch.append({"fact_id": fid, "field": "location_keys", "key": ks, "actual_label": ent_by_key[ks].get("sub_label")})
+            if ks and ks in ent_by_key and _entity_label(ent_by_key[ks]) != "DiaDanh":
+                target_label_mismatch.append({"fact_id": fid, "field": "location_keys", "key": ks, "actual_label": _entity_label(ent_by_key[ks])})
         for sf in _FACT_SINGLE_KEY_FIELDS:
             ks = str(f.get(sf) or "")
             if ks and ks not in ent_by_key:
@@ -834,7 +847,7 @@ def _audit_slice_4(
     long_stages = [
         {"entity_key": e.get("entity_key"), "length": len(str(e.get("ten") or "")), "ten": str(e.get("ten") or "")[:90]}
         for e in entities
-        if e.get("sub_label") == "GiaiDoanSinhTruong" and len(str(e.get("ten") or "")) > 60
+        if _entity_label(e) == "GiaiDoanSinhTruong" and len(str(e.get("ten") or "")) > 60
     ]
 
     false_conflict_clusters = 0
@@ -922,8 +935,8 @@ def _audit_slice_5(
     relationships: list[dict[str, Any]],
     ent_by_key: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    auth_ents = [e for e in entities if e.get("sub_label") == "TacGiaDonVi"]
-    env_ents = [e for e in entities if e.get("sub_label") == "DieuKienMoiTruong"]
+    auth_ents = [e for e in entities if _entity_label(e) == "TacGiaDonVi"]
+    env_ents = [e for e in entities if _entity_label(e) == "DieuKienMoiTruong"]
 
     title_clusters: dict[str, list[str]] = defaultdict(list)
     vien_lua_keys: list[str] = []
@@ -1179,11 +1192,16 @@ def run_audit(
     idx_path = Path(index_dir)
     s1_path = Path(stage1_dir)
 
-    entities = _read_jsonl(idx_path / "entities.jsonl")
-    facts = _read_jsonl(idx_path / "facts.jsonl")
-    relationships = _read_jsonl(idx_path / "relationships.jsonl")
-    communities = _read_jsonl(idx_path / "communities.jsonl")
-    text_units = _read_jsonl(idx_path / "text_units.jsonl")
+    for fname in _REQUIRED_INDEX_FILES:
+        req_p = idx_path / fname
+        if not req_p.is_file():
+            raise FileNotFoundError(f"Missing required index file: {req_p}")
+
+    entities = _read_jsonl(idx_path / "entities.jsonl", required=True)
+    facts = _read_jsonl(idx_path / "facts.jsonl", required=True)
+    relationships = _read_jsonl(idx_path / "relationships.jsonl", required=True)
+    communities = _read_jsonl(idx_path / "communities.jsonl", required=True)
+    text_units = _read_jsonl(idx_path / "text_units.jsonl", required=True)
     pages = _read_jsonl(s1_path / "pages.jsonl")
     manifest_path = idx_path / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
@@ -1275,7 +1293,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default="", help="Optional path to write structured JSON report.")
     args = parser.parse_args(argv)
 
-    report = run_audit(index_dir=args.index_dir, stage1_dir=args.stage1_dir)
+    try:
+        report = run_audit(index_dir=args.index_dir, stage1_dir=args.stage1_dir)
+    except FileNotFoundError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     if args.out:
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)

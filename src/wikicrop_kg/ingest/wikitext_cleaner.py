@@ -57,6 +57,27 @@ _PROMPT_LEAK_RE = re.compile(
     re.IGNORECASE,
 )
 _PLACEHOLDER_RE = re.compile(r"(?:^|\s)(?:Chưa rõ|N/A|TBA|TODO|Đang cập nhật)(?:\s|$)", re.IGNORECASE)
+_LEAF_ANGLE_CTX_RE = re.compile(
+    r"(?:\b(?:góc\s+(?:của\s+)?(?:lá|nghiêng|mở|hợp|tạo|giữa|đòng|cành|nhánh)|"
+    r"lệch\s+góc|tạo\s+góc|hợp\s+góc|nghiêng\s+góc|độ\s+nghiêng\s+lá|leaf\s+angle)\b|"
+    r"\b(?:lá|thân)[^.!?\n]{0,30}\bgóc\b)",
+    re.IGNORECASE,
+)
+_OCR_LEAF_ANGLE_UNIT_LOOKAHEAD = (
+    r"(?!\s*(?:°|º|%|/|"
+    r"(?:kg|mg|µg|mcg|g|tấn|tạ|yến|mm|cm|dm|km|µm|nm|m2|m3|m²|m³|cm2|cm²|m|"
+    r"ha|sào|công|ml|lít|l|ppm|ppb|ngày|giờ|phút|giây|tuần|tháng|năm|vụ|lần|"
+    r"cây|hạt|quả|trái|lá|bông|hoa|cành|nhánh|chồi|rễ|củ|tép|dảnh|hố|khóm|bụi|"
+    r"vòng|độ|brix|ph|lux|kcal|cal|kwh|kw|w|mv|v|a|hz|bar|atm|mpa|kpa|pa|cfu|iu|[o0]?c)\b))"
+)
+_OCR_LEAF_ANGLE_RANGE_LEAD_RE = re.compile(
+    r"(?<![\d.,/])(1\d)0(?=\s*[–—-]\s*[2-9]\d0\b)" + _OCR_LEAF_ANGLE_UNIT_LOOKAHEAD,
+    re.IGNORECASE,
+)
+_OCR_LEAF_ANGLE_NUM_RE = re.compile(
+    r"(?<![\d.,/])([2-9]\d)0(?![\d.,])" + _OCR_LEAF_ANGLE_UNIT_LOOKAHEAD,
+    re.IGNORECASE,
+)
 
 _EMPTY_VALUES = {"", "-", "—", "chưa rõ", "không rõ", "n/a", "null", "none"}
 
@@ -142,8 +163,29 @@ def _is_infocrop_species_taxon(
     return title_or_tg_binom or lead_binom_subject or lead_species or lead_family
 
 
+def _scrub_ocr_leaf_angle_degrees(text: str) -> str:
+    """Chuẩn hóa lỗi OCR ký hiệu độ thành số 0 trong ngữ cảnh góc lá (không đụng số đo có đơn vị)."""
+    if not text or not _LEAF_ANGLE_CTX_RE.search(text):
+        return text
+    out_lines: list[str] = []
+    for line in text.split("\n"):
+        if not _LEAF_ANGLE_CTX_RE.search(line):
+            out_lines.append(line)
+            continue
+        sentences = re.split(r"((?<=[.!?])\s+)", line)
+        rebuilt: list[str] = []
+        for seg in sentences:
+            if _LEAF_ANGLE_CTX_RE.search(seg):
+                seg = _OCR_LEAF_ANGLE_RANGE_LEAD_RE.sub(r"\1°", seg)
+                seg = _OCR_LEAF_ANGLE_NUM_RE.sub(r"\1°", seg)
+            rebuilt.append(seg)
+        out_lines.append("".join(rebuilt))
+    return "\n".join(out_lines)
+
+
 def _expand_known_templates(text: str) -> str:
     """Khai triển các template chứa dữ liệu nông học/trích dẫn trước khi xóa template trình bày."""
+    text = unicodedata.normalize("NFC", text or "")
     if "{{" not in text:
         return text
     parsed = wtp.parse(text)
@@ -227,12 +269,14 @@ def clean_wikitext_fragment(raw: str) -> str:
             blank_run = 0
             out_lines.append(ln)
     joined = "\n".join(out_lines).strip()
-    return scrub_ocr_angle_and_punct(scrub_ocr_temp_label(joined))
+    cleaned = scrub_ocr_angle_and_punct(scrub_ocr_temp_label(joined))
+    return _scrub_ocr_leaf_angle_degrees(cleaned)
 
 
 def strip_non_body_templates_and_tables(wikitext: str, *, table_placeholders: bool = False) -> str:
     """Loại bỏ infobox top-level và wikitable đã trích riêng (hoặc đặt placeholder đúng vị trí cho từng bảng)."""
-    parsed = wtp.parse(unicodedata.normalize("NFC", wikitext or ""))
+    nfc = unicodedata.normalize("NFC", wikitext or "")
+    parsed = wtp.parse(nfc)
     # Build spans to remove/replace: Infobox templates + all top-level tables
     spans: list[tuple[int, int, str]] = []
     for tbl_idx, tbl in enumerate(parsed.tables):
@@ -243,7 +287,7 @@ def strip_non_body_templates_and_tables(wikitext: str, *, table_placeholders: bo
         if tname in {"infocropplant", "infoplant1"}:
             spans.append((tmpl.span[0], tmpl.span[1], ""))
     if not spans:
-        return wikitext
+        return nfc
     # Merge overlapping spans (keep non-empty placeholder when spans don't overlap)
     spans.sort(key=lambda item: (item[0], -item[1]))
     merged: list[tuple[int, int, str]] = []
@@ -256,10 +300,10 @@ def strip_non_body_templates_and_tables(wikitext: str, *, table_placeholders: bo
     parts: list[str] = []
     cursor = 0
     for s, e, rep in merged:
-        parts.append(wikitext[cursor:s])
+        parts.append(nfc[cursor:s])
         parts.append(rep)
         cursor = e
-    parts.append(wikitext[cursor:])
+    parts.append(nfc[cursor:])
     return "".join(parts)
 
 

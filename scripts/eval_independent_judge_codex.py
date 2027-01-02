@@ -14,14 +14,14 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from scripts.eval_benchmark_200 import _get_or_build_query_vectors
+from scripts.archive.eval_benchmark_200 import _get_or_build_query_vectors
+from scripts.archive.eval_thesis_benchmark import OfflineEvidenceSynthesizer, _run_vector_only, bootstrap_ci
+from scripts.archive.run_v54_eval_matrix import paired_comparison
 from scripts.eval_benchmark_300 import (
     _PooledGGUFBackend,
     _safe_refusal_summary,
     build_fast_threadsafe_embed_fn,
 )
-from scripts.eval_thesis_benchmark import OfflineEvidenceSynthesizer, _run_vector_only, bootstrap_ci
-from scripts.run_v54_eval_matrix import paired_comparison
 
 from wikicrop_kg.graph.graphrag_index import LocalGraphRAGIndex
 from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
@@ -280,10 +280,13 @@ def prepare_codex_judge_batches(
             q_vec = q_vecs[q]
             res = _run_vector_only(idx, q, lambda _q, _v=q_vec: _v, eff_transport, 8)
         else:
-            res = rag.answer(q, mode="hybrid", top_k=8)
+            res = rag.answer(q, mode="hybrid", top_k=8, include_context=True)
         uid_key = f"{sys_name}::{it['id']}"
         raw_ans = str(res.get("answer") or "")
         ans_for_judge = raw_ans
+        digest = res.get("retrieved_evidence_digest")
+        if digest is None and isinstance(res.get("context"), dict):
+            digest = _compact_digest(res["context"])
         meta_row = {
             "system": sys_name,
             "item_id": it["id"],
@@ -297,7 +300,7 @@ def prepare_codex_judge_batches(
             "judge_prompt_truncated": len(ans_for_judge) < len(raw_ans),
             "at_offline_char_cap": len(raw_ans) >= 1795,
         }
-        rec_row = {
+        rec_row: dict[str, Any] = {
             "uid_key": uid_key,
             "system": sys_name,
             "item_id": it["id"],
@@ -312,6 +315,8 @@ def prepare_codex_judge_batches(
             "candidate_refused": bool(res.get("refused")),
             "candidate_answer": ans_for_judge,
         }
+        if digest:
+            rec_row["retrieved_evidence_digest"] = digest
         return uid_key, meta_row, rec_row
 
     eval_records: list[dict[str, Any]] = []
@@ -331,7 +336,7 @@ def prepare_codex_judge_batches(
         if slm_backend is not None:
             slm_backend.close()
 
-    # Xáo trộn ngẫu nhiên cố định seed và gắn blind_id ẩn danh hoàn toàn hệ thống/uid_key/digest
+    # Xáo trộn ngẫu nhiên cố định seed và gắn blind_id ẩn danh hoàn toàn hệ thống/uid_key
     rng_blind = random.Random(42)
     shuffled_indices = list(range(len(eval_records)))
     rng_blind.shuffle(shuffled_indices)
@@ -341,7 +346,7 @@ def prepare_codex_judge_batches(
         rec = eval_records[rec_pos]
         bid = f"CAND_{b_idx:04d}"
         blind_id_to_uid_key[bid] = rec["uid_key"]
-        blind_records.append({
+        blind_item: dict[str, Any] = {
             "blind_id": bid,
             "category": rec["category"],
             "hop": rec["hop"],
@@ -353,7 +358,10 @@ def prepare_codex_judge_batches(
             "reference_evidence_quotes": rec["reference_evidence_quotes"],
             "candidate_refused": rec["candidate_refused"],
             "candidate_answer": rec["candidate_answer"],
-        })
+        }
+        if rec.get("retrieved_evidence_digest"):
+            blind_item["retrieved_evidence_digest"] = rec["retrieved_evidence_digest"]
+        blind_records.append(blind_item)
 
     eval_batches: list[str] = []
     for i in range(0, len(blind_records), 30):

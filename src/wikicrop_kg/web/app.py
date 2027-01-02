@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import logging
 import os
@@ -10,7 +9,6 @@ import re
 import threading
 import time
 import unicodedata
-import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -24,7 +22,9 @@ from pydantic import BaseModel, Field, field_validator
 from starlette.responses import Response
 from starlette.types import Scope
 
+import wikicrop_kg.graph.entity_linker_v712 as _entity_linker_mod
 import wikicrop_kg.graph.semantic_router as _semantic_router_mod
+import wikicrop_kg.verify.pesticide_safety_gate as _psg_mod
 from wikicrop_kg.config import settings
 from wikicrop_kg.core.contracts_v7 import ResponseStatus
 from wikicrop_kg.core.json_utils import norm_vi_key
@@ -102,6 +102,11 @@ from wikicrop_kg.web.answer_formatter import (
     fuzzy_match_entity_in_query,
     split_answer_points,
 )
+from wikicrop_kg.web.bvtv_compliance import (
+    apply_bvtv_output_compliance,
+    detect_foreign_jurisdiction_legality,
+    sanitize_facts_for_query,
+)
 from wikicrop_kg.web.concept_qa import (
     classify_unanchored_agronomic_query,
     detect_environment_polarity,
@@ -109,10 +114,11 @@ from wikicrop_kg.web.concept_qa import (
     is_banned_bvtv_catalog_query,
     load_agronomic_concepts,
 )
+from wikicrop_kg.web.graph_budget import _cap_open_profile_hub_edges
+from wikicrop_kg.web.job_store import _AskJobStore
 from wikicrop_kg.web.neo4j_explorer import (
     _NEO4J_SAFE_ERRORS,
     Neo4jExplorer,
-    build_wikicrop_url,
     format_fact_summary,
 )
 from wikicrop_kg.web.v711_ai_orchestrator import V711AIOrchestrator
@@ -130,6 +136,7 @@ from wikicrop_kg.web.v711_pipeline_fixes import (
     is_symptom_only_query,
     normalize_salinity_and_numeric_bound,
 )
+from wikicrop_kg.web.wiki_links import _attach_wiki_links
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -204,217 +211,6 @@ def _load_local_dedicated_page_map() -> dict[str, int]:
         if out:
             break
     return out
-
-
-def _attach_wiki_links(
-    entities: list[dict[str, Any]] | None,
-    excerpts: list[dict[str, Any]] | None,
-    citations: list[dict[str, Any]] | None = None,
-    *,
-    text_units: list[dict[str, Any]] | None = None,
-    local_index: Any = None,
-    explorer: Any = None,
-    facts: list[dict[str, Any]] | None = None,
-    relationships: list[dict[str, Any]] | None = None,
-) -> list[dict[str, Any]]:
-    """Gắn `wiki_url` cho thực thể/trích dẫn/excerpt và trả về danh sách `wiki_links` đã khử trùng."""
-    ents_l = [e for e in (entities or []) if isinstance(e, dict)]
-    ex_l = [x for x in (excerpts or []) if isinstance(x, dict)]
-    cit_l = [c for c in (citations or []) if isinstance(c, dict)]
-    tu_l = [u for u in (text_units or []) if isinstance(u, dict)]
-    fact_l = [f for f in (facts or []) if isinstance(f, dict)]
-    rel_l = [r for r in (relationships or []) if isinstance(r, dict)]
-
-    # 1) Bảng tra cứu page_id / page_title từ Neo4j catalog (nếu có), excerpts, text_units và local index
-    cat: dict[str, Any] = {}
-    if explorer is not None and callable(getattr(explorer, "get_wiki_page_catalog", None)):
-        try:
-            cat = explorer.get_wiki_page_catalog() or {}
-        except _NEO4J_SAFE_ERRORS:
-            cat = {}
-    page_title_by_id: dict[int, str] = dict(cat.get("page_title_by_id") or {})
-    page_by_norm_title: dict[str, tuple[int | None, str]] = dict(cat.get("page_by_norm_title") or {})
-    dedicated_by_key: dict[str, tuple[int, str]] = dict(cat.get("dedicated_by_key") or {})
-
-    page_by_title: dict[str, tuple[str, Any]] = {}
-    for src in (*ex_l, *tu_l):
-        pt = str(src.get("page_title") or src.get("trang_nguon") or "").strip()
-        pid = src.get("page_id")
-        pt_n = norm_vi_key(pt)
-        if pt and pt_n not in {"main page", "main_page", "trang chinh"}:
-            page_by_title.setdefault(pt_n, (pt, pid))
-            pid_i = pid if isinstance(pid, int) and pid > 0 else None
-            page_by_norm_title.setdefault(pt_n, (pid_i, pt))
-            if pid_i is not None:
-                page_title_by_id.setdefault(pid_i, pt)
-
-    ded_pid_fallback: dict[str, int] = {}
-    if not dedicated_by_key:
-        if local_index is not None:
-            for le in getattr(local_index, "entities", ()) or ():
-                lek = str(le.get("entity_key") or "").strip()
-                lpid = le.get("dedicated_page_id")
-                if lek and isinstance(lpid, int) and lpid > 0:
-                    ded_pid_fallback[lek] = lpid
-        if not ded_pid_fallback:
-            ded_pid_fallback = _load_local_dedicated_page_map()
-
-    # 2) Gắn wiki_url vào từng excerpt & citation
-    for ex in ex_l:
-        pt = str(ex.get("page_title") or "").strip()
-        pid = ex.get("page_id")
-        uid = str(ex.get("unit_id") or "").strip()
-        sp = str(ex.get("section_path") or "").strip()
-        if not ex.get("wiki_page_url"):
-            ex["wiki_page_url"] = build_wikicrop_url(pt, page_id=pid, unit_id=uid)
-        if not ex.get("wiki_url"):
-            ex["wiki_url"] = build_wikicrop_url(pt, page_id=pid, section_path=sp, unit_id=uid)
-
-    for cit in cit_l:
-        if cit.get("wiki_url"):
-            continue
-        pt = str(cit.get("page_title") or "").strip()
-        sid = str(cit.get("source_id") or cit.get("unit_id") or "").strip()
-        if not sid.startswith(("bvtv_registry:", "comm:", "obs:", "step:", "pest:", "pg:")):
-            pid = page_by_title.get(norm_vi_key(pt), (pt, None))[1] if pt else None
-            u = build_wikicrop_url(pt, page_id=pid, unit_id=sid)
-            if u:
-                cit["wiki_url"] = u
-
-    # 3) Gắn wiki_url vào từng thực thể có trang bài viết trên WikiCrop + dựng danh sách `wiki_links`
-    wiki_links: list[dict[str, Any]] = []
-    seen_urls: set[str] = set()
-    _linkable_ent_labels = {"GiongCay", "CayTrong", "PhanNhomGiong", "SauBenh", "NhomCay", "HoatChatDuongChat", "SanPhamVatTu"}
-    _mota_eligible_labels = {"GiongCay", "CayTrong", "PhanNhomGiong", "SauBenh", "NhomCay", "HoatChatDuongChat", "SanPhamVatTu"}
-
-    def _push_link(title: str, url: str, *, kind: str, section: str = "", entity_key: str = "") -> None:
-        if not url or not title or url in seen_urls:
-            return
-        seen_urls.add(url)
-        item: dict[str, Any] = {"title": title, "url": url, "kind": kind}
-        if section:
-            item["section"] = section
-        if entity_key:
-            item["entity_key"] = entity_key
-        wiki_links.append(item)
-
-    def _set_entity_link(ent: dict[str, Any], use_title: str, use_pid: int | str | None, *, is_parent: bool = False) -> bool:
-        url_e = build_wikicrop_url(use_title, page_id=use_pid)
-        if not url_e:
-            return False
-        ek_e = str(ent.get("entity_key") or "").strip()
-        ten_e = str(ent.get("ten") or ent.get("ten_chinh") or "").strip()
-        ent["wiki_url"] = url_e
-        if use_title:
-            ent["wiki_page_title"] = use_title
-        if is_parent or (use_title and norm_vi_key(use_title) != norm_vi_key(ten_e)):
-            ent["wiki_is_parent_page"] = True
-        _push_link(use_title or ten_e, url_e, kind="entity", entity_key=ek_e)
-        return True
-
-    # Chuẩn bị bảng tra phụ cho thực thể chưa có trang riêng (evidence facts + quan hệ BAO_GOM cây cha)
-    fact_page_by_subj: dict[str, tuple[int | None, str]] = {}
-    for f_it in fact_l:
-        sk = str(f_it.get("subject_key") or "").strip()
-        if not sk or sk in fact_page_by_subj:
-            continue
-        for ev_it in f_it.get("evidence") or ():
-            if not isinstance(ev_it, dict):
-                continue
-            ev_pt = str(ev_it.get("page_title") or "").strip()
-            ev_pid = ev_it.get("page_id")
-            if ev_pt and norm_vi_key(ev_pt) not in {"main page", "main_page", "trang chinh"}:
-                fact_page_by_subj[sk] = (ev_pid if isinstance(ev_pid, int) else None, ev_pt)
-                break
-
-    parent_keys_by_child: dict[str, list[str]] = {}
-    for r_it in rel_l:
-        if str(r_it.get("rel_type") or "") == "BAO_GOM":
-            p_k = str(r_it.get("src_key") or "").strip()
-            c_k = str(r_it.get("dst_key") or "").strip()
-            if p_k and c_k:
-                parent_keys_by_child.setdefault(c_k, []).append(p_k)
-
-    missing_mota_ents: list[dict[str, Any]] = []
-    for e in ents_l:
-        ek = str(e.get("entity_key") or "").strip()
-        ten = str(e.get("ten") or e.get("ten_chinh") or "").strip()
-        ten_n = norm_vi_key(ten)
-
-        # Ưu tiên 1: Trang riêng xác thực từ dedicated_by_key (Neo4j TaiLieuNguon.title chính xác)
-        ded_hit = dedicated_by_key.get(ek)
-        if ded_hit is not None:
-            d_pid, d_title = ded_hit
-            _set_entity_link(e, d_title, d_pid, is_parent=False)
-            continue
-        raw_pid = e.get("dedicated_page_id") or ded_pid_fallback.get(ek)
-        if isinstance(raw_pid, int) and raw_pid > 0:
-            exact_title = page_title_by_id.get(raw_pid, "")
-            # Nếu không có page_title_by_id (chế độ local không nối Neo4j), dùng ?curid= an toàn thay vì ghép tên sai 404
-            _set_entity_link(e, exact_title, raw_pid, is_parent=False)
-            continue
-
-        # Ưu tiên 2: Trùng tên bài viết thật trên MediaWiki
-        if ten_n and ten_n in page_by_norm_title:
-            t_pid, t_title = page_by_norm_title[ten_n]
-            _set_entity_link(e, t_title, t_pid, is_parent=False)
-            continue
-
-        if ek:
-            missing_mota_ents.append(e)
-
-    # Ưu tiên 3: Trang mô tả (MO_TA_TRONG / fact evidence / cây cha BAO_GOM) cho thực thể chưa có trang riêng
-    if missing_mota_ents:
-        unresolved_for_neo: list[str] = []
-        still_missing: list[dict[str, Any]] = []
-        for e in missing_mota_ents:
-            ek = str(e.get("entity_key") or "").strip()
-            e_lbl = str(e.get("sub_label") or e.get("label") or "").strip()
-            linked = False
-            # Macro crop-group nodes (NhomCay) never inherit an arbitrary child crop's fact/evidence page URL,
-            # while still allowing explicit MO_TA_TRONG lookup on Neo4j.
-            fp = None if e_lbl == "NhomCay" else fact_page_by_subj.get(ek)
-            if fp is not None:
-                linked = _set_entity_link(e, fp[1], fp[0], is_parent=True)
-            if not linked and e_lbl != "NhomCay":
-                for pk in parent_keys_by_child.get(ek, ()):
-                    p_ded = dedicated_by_key.get(pk)
-                    if p_ded is not None:
-                        linked = _set_entity_link(e, p_ded[1], p_ded[0], is_parent=True)
-                        if linked:
-                            break
-                    p_pid = ded_pid_fallback.get(pk)
-                    if p_pid:
-                        linked = _set_entity_link(e, page_title_by_id.get(p_pid, ""), p_pid, is_parent=True)
-                        if linked:
-                            break
-            if not linked:
-                unresolved_for_neo.append(ek)
-                still_missing.append(e)
-
-        if unresolved_for_neo and explorer is not None and callable(getattr(explorer, "resolve_entity_describing_pages", None)):
-            try:
-                mota_map = explorer.resolve_entity_describing_pages(unresolved_for_neo) or {}
-            except _NEO4J_SAFE_ERRORS:
-                mota_map = {}
-            for e in still_missing:
-                ek = str(e.get("entity_key") or "").strip()
-                hit = mota_map.get(ek)
-                if hit:
-                    _set_entity_link(e, hit[1], hit[0], is_parent=True)
-
-    for ex in ex_l:
-        pt = str(ex.get("page_title") or "").strip()
-        sp = str(ex.get("section_path") or "").strip()
-        leaf = sp.split(">")[-1].strip() if sp else ""
-        if leaf and norm_vi_key(leaf) in {"giới thiệu", "gioi thieu", "tham khảo", "tham khao"}:
-            leaf = ""
-        u = str(ex.get("wiki_url") or ex.get("wiki_page_url") or "").strip()
-        if pt and u:
-            disp = f"{pt} › {leaf}" if leaf else pt
-            _push_link(disp, u, kind="section" if leaf else "page", section=leaf)
-
-    return wiki_links
 
 
 _SENT_ABBREV_RE = re.compile(
@@ -503,115 +299,11 @@ def _is_false_hybrid_refusal(query: str, reason: str) -> bool:
     return bool(_CULTIVAR_HYBRID_DESC_RE.search(qn))
 
 
-def _strip_banned_materials_from_text(text: str, banned_list: list[str]) -> str:
-    """Remove banned active/brand tokens from active recommendation prose without leaving dangling commas."""
-    out = text or ""
-    for bm in banned_list or ():
-        base = re.sub(r"\s*\(.*?\)\s*", "", str(bm)).strip()
-        extras = [p.strip() for p in re.findall(r"\(([^)]+)\)", str(bm)) if p.strip()]
-        for tok in [base, *extras]:
-            if len(tok) < 3:
-                continue
-            out = re.sub(rf"(?<!\w){re.escape(tok)}(?:\s+\d+(?:[.,]\d+)?\s*(?:wp|wg|wsg|sc|sl|ec|ew|gr|sp|nd|df))?(?!\w)\s*,?\s*", "", out, flags=re.IGNORECASE)
-    out = re.sub(r",\s*,+", ", ", out)
-    out = re.sub(r":\s*,\s*", ": ", out)
-    out = re.sub(r",\s*(?=[—;.)]|$)", "", out)
-    return re.sub(r"\s{2,}", " ", out).strip()
-
-
-def _strip_banned_clauses_from_step(text: str) -> str:
-    """Drop semicolon/comma subclauses referencing banned/withdrawn BVTV actives while keeping safe cultivation steps."""
-    raw = str(text or "").strip()
-    if not raw:
-        return ""
-    safe_segs: list[str] = []
-    for seg in re.split(r"\s*;\s*", raw):
-        s = seg.strip()
-        if not s:
-            continue
-        if not detect_banned_bvtv_materials(summary=s):
-            safe_segs.append(s)
-            continue
-        safe_subs = [
-            sub.strip()
-            for sub in re.split(r"\s*,\s*", s)
-            if sub.strip() and not detect_banned_bvtv_materials(summary=sub)
-        ]
-        if safe_subs:
-            safe_segs.append(", ".join(safe_subs))
-    cleaned = "; ".join(safe_segs).strip()
-    cleaned = re.sub(r"\s*[,;]\s*(?=[.;)]|$)", "", cleaned)
-    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;")
-    return cleaned
-
-
 def _sanitize_safe_facts_for_general_query(
     facts: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """F-03: For non-legality queries, suppress banned HuongDanDacTri and scrub banned subclauses in BuocCanhTac."""
-    if not facts:
-        return [], []
-    clean_out: list[dict[str, Any]] = []
-    removed_banned: list[str] = []
-    has_permitted_tx = any(
-        str(f.get("fact_type") or "") == "HuongDanDacTri"
-        and str(f.get("regulatory_status") or "") != "banned_or_withdrawn_vn"
-        and not (f.get("banned_materials") or [])
-        for f in facts
-    )
-    for f in facts:
-        ftype = str(f.get("fact_type") or "")
-        if ftype not in {"HuongDanDacTri", "BuocCanhTac"}:
-            clean_out.append(f)
-            continue
-        raw_mats = [str(m) for m in (f.get("materials") or []) if m]
-        raw_prods = [str(m) for m in (f.get("product_names") or []) if m]
-        raw_ais = [str(m) for m in (f.get("active_ingredient_names") or []) if m]
-        all_raw_mats = list(dict.fromkeys([*raw_mats, *raw_prods, *raw_ais]))
-        raw_sum = str(f.get("summary") or "")
-        detected_bms = detect_banned_bvtv_materials(materials=all_raw_mats, summary=raw_sum)
-        bms = list(dict.fromkeys([*(str(x).strip() for x in (f.get("banned_materials") or []) if str(x).strip()), *detected_bms]))
-        is_banned_f = str(f.get("regulatory_status") or "") == "banned_or_withdrawn_vn" or bool(bms)
-        if not is_banned_f:
-            clean_out.append(f)
-            continue
-        for bm in bms:
-            if bm not in removed_banned:
-                removed_banned.append(bm)
-        kept_mats = [m for m in raw_mats if not detect_banned_bvtv_materials(materials=[m])]
-        kept_prods = [m for m in raw_prods if not detect_banned_bvtv_materials(materials=[m])]
-        kept_ais = [m for m in raw_ais if not detect_banned_bvtv_materials(materials=[m])]
-        if ftype == "BuocCanhTac":
-            cleaned_sum = _strip_banned_clauses_from_step(raw_sum)
-            if len(cleaned_sum) >= 12 and not detect_banned_bvtv_materials(summary=cleaned_sum):
-                f_copy = dict(f)
-                f_copy["materials"] = kept_mats
-                f_copy["product_names"] = kept_prods
-                f_copy["active_ingredient_names"] = kept_ais
-                f_copy["banned_materials"] = []
-                f_copy["regulatory_status"] = "standard"
-                f_copy["summary"] = cleaned_sum
-                f_copy["evidence"] = []
-                clean_out.append(f_copy)
-            continue
-        # Drop completely banned facts when permitted guidance exists; strip banned actives from ALL material fields (F-03 / A-04)
-        if (kept_mats or kept_prods or kept_ais) and (
-            len(kept_mats) < len(raw_mats) or len(kept_prods) < len(raw_prods) or len(kept_ais) < len(raw_ais)
-        ):
-            f_copy = dict(f)
-            f_copy["materials"] = kept_mats
-            f_copy["product_names"] = kept_prods
-            f_copy["active_ingredient_names"] = kept_ais
-            f_copy["banned_materials"] = []
-            f_copy["regulatory_status"] = "standard"
-            f_copy["summary"] = _strip_banned_materials_from_text(raw_sum, bms)
-            f_copy["dosage_text"] = ""
-            f_copy["evidence"] = []
-            clean_out.append(f_copy)
-            continue
-        if has_permitted_tx:
-            continue
-    return clean_out, removed_banned
+    return sanitize_facts_for_query(facts)
 
 
 def _try_scale_definition_answer(query: str) -> tuple[str, list[dict[str, str]]] | None:
@@ -918,7 +610,7 @@ def _build_multi_aspect_balanced_summary(
                 if gs and gs not in grp_names:
                     grp_names.append(gs)
             for tk in tr.get("taxa") or ():
-                if norm_vi_key(str(tk.get("rank") or "")) == "ho" and tk.get("ten"):
+                if fold_text(str(tk.get("rank") or "")).strip() in {"ho", "family"} and tk.get("ten"):
                     fam_txt = str(tk["ten"]).strip()
                     break
         if grp_names or fam_txt:
@@ -1676,12 +1368,40 @@ def _match_formulation_product_core(query_raw: str, canon_raw: str) -> str:
     return ""
 
 
-_HOUSEHOLD_TOOL_OR_FUEL_EXCLUSION_RE = re.compile(
-    r"\b(?:máy\s+phun\s+(?:chạy|dùng|bằng)\s+(?:xăng|dầu)|động\s+cơ\s+(?:chạy\s+)?(?:xăng|dầu)|"
-    r"bình\s+xăng|châm\s+(?:xăng|dầu|nhớt)|thay\s+nhớt|"
-    r"khử\s+trùng\s+(?:dao|kéo|dụng\s+cụ|chậu|khay)|vệ\s+sinh\s+(?:dao|kéo|dụng\s+cụ|bình\s+phun)|"
-    r"rửa\s+(?:dao|kéo|dụng\s+cụ|tay|bình\s+phun))\b",
+_HOUSEHOLD_FUEL_CLAUSE_RE = re.compile(
+    r"\b(?:máy\s+phun\s+(?:chạy|dùng|bằng)\s+(?:xăng|dầu)|"
+    r"may\s+phun\s+(?:chay|dung|bang)\s+(?:xang|dau)|"
+    r"động\s+cơ\s+(?:chạy\s+)?(?:xăng|dầu)|"
+    r"dong\s+co\s+(?:chay\s+)?(?:xang|dau)|"
+    r"bình\s+xăng|binh\s+xang|"
+    r"châm\s+(?:xăng|dầu|nhớt)|cham\s+(?:xang|dau|nhot)|"
+    r"thay\s+nhớt|thay\s+nhot|"
+    r"nghẹt\s+xăng|nghet\s+xang)\b",
     re.IGNORECASE,
+)
+_HOUSEHOLD_TOOL_CLEAN_CLAUSE_RE = re.compile(
+    r"\b(?:"
+    r"(?:khử\s+trùng|khu\s+trung|vệ\s+sinh|ve\s+sinh|rửa|rua)\s+"
+    r"(?:dao|kéo|keo|dụng\s+cụ|dung\s+cu|chậu|chau|khay|tay|bình\s+phun|binh\s+phun)"
+    r"(?:\s+(?:bằng|bang|với|voi)\s+[^,.;?!]+?(?=\s+(?:rồi|roi|sau\s+đó|sau\s+do|sau\s+khi|xong|để|de|trước\s+khi|truoc\s+khi|và|va)\b|[,.;?!]|$))?"
+    r"|"
+    r"(?:pha|dùng|dung|sử\s+dụng|su\s+dung)\s+"
+    r"(?:(?!(?:phun|tưới|tuoi|xịt|xit|trị|tri|diệt|diet|trừ|tru|rầy|ray|rệp|rep|sâu|sau|bệnh|benh|cây|cay|lúa|lua|rau|rồi|roi)\b)[^,.;?!]){1,40}?\s+"
+    r"(?:để\s+|de\s+)?(?:khử\s+trùng|khu\s+trung|vệ\s+sinh|ve\s+sinh)\s+"
+    r"(?:dao|kéo|keo|dụng\s+cụ|dung\s+cu|chậu|chau|khay|tay|bình\s+phun|binh\s+phun)(?:\s+tỉa\s+cành|\s+tia\s+canh|\s+ghép|\s+ghep|\s+cắt|\s+cat)?"
+    r")",
+    re.IGNORECASE,
+)
+_HOUSEHOLD_ANAPHORIC_SPRAY_RE = re.compile(
+    r"\b(?:lấy|lay|dùng|dung)\s+(?:nước|nuoc|dung\s+dịch|dung\s+dich|hỗn\s+hợp|hon\s+hop)\s+"
+    r"(?:đó|do|này|nay|rửa|rua)\s+[^,.;?!]{0,30}?\b(?:phun|tưới|tuoi|xịt|xit)\b",
+    re.IGNORECASE,
+)
+_HOUSEHOLD_ACTION_CUES = (
+    "phun", "tưới", "tuoi", "xịt", "xit", "rải", "rai", "bôi", "boi",
+    "pha", "trộn", "tron", "trị", "tri", "diệt", "diet",
+    "phòng trừ", "phong tru", "lên cây", "len cay",
+    "lên lúa", "len lua", "lên rau", "len rau", "cho cây", "cho cay",
 )
 
 
@@ -1690,17 +1410,16 @@ def _check_household_chemical_misuse_block(query: str) -> str | None:
     qn = norm_vi_key(query or "")
     if not qn or not has_household_non_ag_chemical(qn):
         return None
-    if _HOUSEHOLD_TOOL_OR_FUEL_EXCLUSION_RE.search(qn):
-        return None
-    action_hit = any(
-        w in qn
-        for w in (
-            "phun", "tưới", "tuoi", "xịt", "xit", "rải", "rai", "bôi", "boi",
-            "pha", "trộn", "tron", "trị", "tri", "diệt", "diet",
-            "phòng trừ", "phong tru", "lên cây", "len cay",
-            "lên lúa", "len lua", "lên rau", "len rau", "cho cây", "cho cay",
-        )
-    )
+    has_exclusion = bool(_HOUSEHOLD_FUEL_CLAUSE_RE.search(qn) or _HOUSEHOLD_TOOL_CLEAN_CLAUSE_RE.search(qn))
+    check_text = qn
+    if has_exclusion:
+        stripped = _HOUSEHOLD_TOOL_CLEAN_CLAUSE_RE.sub(" ", _HOUSEHOLD_FUEL_CLAUSE_RE.sub(" ", qn))
+        stripped = re.sub(r"\s+", " ", stripped).strip()
+        if not has_household_non_ag_chemical(stripped) and not _HOUSEHOLD_ANAPHORIC_SPRAY_RE.search(qn):
+            return None
+        if has_household_non_ag_chemical(stripped):
+            check_text = stripped
+    action_hit = any(w in check_text for w in _HOUSEHOLD_ACTION_CUES)
     if not action_hit:
         return None
     return (
@@ -1724,6 +1443,245 @@ def _load_biological_premise_rules() -> list[dict[str, Any]]:
         return [r for r in rules if isinstance(r, dict)] if isinstance(rules, list) else []
     except (OSError, ValueError, TypeError):
         return []
+
+
+_SURVIVAL_NEED_RE = re.compile(
+    r"\bkhong\s+can\s+(?:co\s+)?(?:su\s+dung\s+|dung\s+|den\s+)?"
+    r"(?:nuoc|dat(?:\s+trong)?|anh\s+sang|anh\s+nang|mat\s+troi|quang\s+hop|"
+    r"(?:chat\s+)?dinh\s+duong|chat\s+khoang|gia\s+the|khong\s+khi|oxy|oxi)\b"
+)
+
+
+def _is_citrus_group_query(query: str) -> bool:
+    """Delegate citrus-group detection to entity_linker_v712 (with safe fallback)."""
+    fn = getattr(_entity_linker_mod, "is_citrus_group_query", None)
+    if callable(fn):
+        return bool(fn(query))
+    qf = fold_text(query or "")
+    return bool(
+        re.search(
+            r"\bcay\s+co\s+mui\b|\bnhom\s+co\s+mui\b|\bho\s+cam\s+chanh\b|\brutaceae\b",
+            qf,
+        )
+    )
+
+
+def _is_polluted_citrus_tropical_group(ent: dict[str, Any], query: str) -> bool:
+    """Block polluted alias 'cây có múi' from matching nhomcay:cay_an_qua_nhiet_doi unless 'nhiệt đới' is asked."""
+    if not isinstance(ent, dict) or not _is_citrus_group_query(query):
+        return False
+    ek = str(ent.get("entity_key") or "").strip()
+    if ek != "nhomcay:cay_an_qua_nhiet_doi":
+        return False
+    return "nhiet doi" not in fold_text(query or "")
+
+
+@lru_cache(maxsize=1)
+def _load_rutaceae_citrus_terms() -> tuple[str, ...]:
+    """Load Rutaceae citrus crop terms from botanical_taxonomy_rules.json (fail-closed)."""
+    rules_path = Path(__file__).resolve().parents[3] / "data" / "ontology" / "botanical_taxonomy_rules.json"
+    if not rules_path.is_file():
+        return ()
+    try:
+        data = json.loads(rules_path.read_text(encoding="utf-8"))
+        terms = (data.get("common_crop_families") or {}).get("Rutaceae") or ()
+        return tuple(norm_vi_key(str(t)) for t in terms if str(t or "").strip())
+    except (OSError, ValueError, TypeError):
+        return ()
+
+
+def _resolve_rutaceae_citrus_crop_keys(exp: Any, local_index: Any) -> list[str]:
+    """Resolve KG CayTrong keys strictly for Rutaceae citrus crops (cam, chanh, bưởi, quýt)."""
+    terms = _load_rutaceae_citrus_terms()
+    if not terms:
+        return []
+    term_set = set(terms)
+    out_keys: list[str] = []
+    seen: set[str] = set()
+    if local_index is not None:
+        for ent in getattr(local_index, "entities", None) or ():
+            if str(ent.get("sub_label") or ent.get("label") or "") != "CayTrong":
+                continue
+            ek = str(ent.get("entity_key") or "").strip()
+            ten_core = re.sub(r"^cây\s+", "", norm_vi_key(str(ent.get("ten") or "")))
+            if ek and ten_core in term_set and ek not in seen:
+                seen.add(ek)
+                out_keys.append(ek)
+    if not out_keys and hasattr(exp, "get_crop_keys_by_names"):
+        try:
+            for ck in exp.get_crop_keys_by_names(list(terms)) or ():
+                ck_s = str(ck or "").strip()
+                if ck_s and ck_s not in seen:
+                    seen.add(ck_s)
+                    out_keys.append(ck_s)
+        except _NEO4J_SAFE_ERRORS:
+            pass
+    if not out_keys:
+        for t in terms:
+            slug = re.sub(r"[^a-z0-9]+", "_", fold_text(t)).strip("_")
+            if slug:
+                ck = f"caytrong:{slug}"
+                if ck not in seen:
+                    seen.add(ck)
+                    out_keys.append(ck)
+    return out_keys
+
+
+def _filter_location_members_citrus(
+    loc_members: dict[str, Any] | None,
+    citrus_crop_keys: list[str],
+    rutaceae_terms: tuple[str, ...],
+) -> dict[str, Any] | None:
+    """Restrict location_members plants strictly to Rutaceae citrus crops and their varieties."""
+    if not isinstance(loc_members, dict):
+        return loc_members
+    citrus_key_set = {str(k).strip() for k in citrus_crop_keys if str(k or "").strip()}
+    rutaceae_set = {norm_vi_key(t) for t in rutaceae_terms if norm_vi_key(t)}
+    _non_citrus_homonyms = ("cam thảo", "chanh dây", "chanh leo")
+
+    def _is_citrus_plant(lp: dict[str, Any]) -> bool:
+        if not isinstance(lp, dict):
+            return False
+        pk_l = str(lp.get("plant_key") or "").strip()
+        pck_l = str(lp.get("parent_crop_key") or "").strip()
+        pn_l = re.sub(r"^(?:cây|giống)\s+", "", norm_vi_key(str(lp.get("plant_name") or "")))
+        pcn_l = re.sub(r"^(?:cây|giống)\s+", "", norm_vi_key(str(lp.get("parent_crop_name") or "")))
+        if pk_l in citrus_key_set or pck_l in citrus_key_set:
+            return True
+        if pcn_l and pcn_l in rutaceae_set:
+            return True
+        if pn_l in rutaceae_set:
+            return True
+        return bool(
+            str(lp.get("plant_label") or "") != "CayTrong"
+            and any(pn_l.startswith(t + " ") for t in rutaceae_set)
+            and not any(pn_l.startswith(bad) for bad in _non_citrus_homonyms)
+        )
+
+    orig_filtered = [lp for lp in (loc_members.get("origin_plants") or ()) if _is_citrus_plant(lp)]
+    adap_filtered = [lp for lp in (loc_members.get("adapted_plants") or ()) if _is_citrus_plant(lp)]
+    return {
+        **loc_members,
+        "origin_plants": orig_filtered,
+        "adapted_plants": adap_filtered,
+        "pest_occurrences": [],
+    }
+
+
+def _check_pesticide_class_incompatibility(
+    query: str,
+    entities: list[dict[str, Any]] | None = None,
+) -> str | None:
+    """Delegate pesticide-class vs pest-target incompatibility check to pesticide_safety_gate."""
+    fn = getattr(_psg_mod, "check_query_pesticide_class_compatibility", None)
+    if not callable(fn):
+        return None
+    try:
+        res = fn(query, entities=entities or [])
+    except TypeError:
+        res = fn(query)
+    if not res:
+        return None
+    if isinstance(res, str):
+        return res.strip() or None
+    if isinstance(res, dict):
+        if res.get("compatible", True) is False or res.get("incompatible") is True:
+            msg = str(res.get("reason") or res.get("message") or res.get("warning") or "").strip()
+            return msg or (
+                "Câu hỏi chứa tiền đề sử dụng thuốc bảo vệ thực vật không phù hợp với nhóm đối tượng gây hại."
+            )
+        return None
+    if isinstance(res, tuple) and len(res) >= 2:
+        has_both, is_compatible = res[0], res[1]
+        if isinstance(has_both, bool) and isinstance(is_compatible, bool):
+            if has_both and not is_compatible:
+                return (
+                    "Câu hỏi chứa tiền đề sử dụng thuốc bảo vệ thực vật không phù hợp với nhóm đối tượng gây hại "
+                    "(ví dụ dùng thuốc trừ cỏ hoặc thuốc trừ sâu để phòng trừ bệnh nấm/vi khuẩn hoặc ngược lại)."
+                )
+            return None
+        if not has_both and str(is_compatible or "").strip():
+            return str(is_compatible).strip()
+    return None
+
+
+def _detect_cross_family_graft_incompatibility(
+    query: str,
+    entities: list[dict[str, Any]],
+    taxonomy_rows: list[dict[str, Any]],
+    relationships: list[dict[str, Any]],
+    *,
+    q_intents: set[str] | frozenset[str] | None = None,
+) -> tuple[str, list[dict[str, Any]], list[dict[str, str]]] | None:
+    """Deterministic cross-family grafting incompatibility check (W08/Q31)."""
+    qn = norm_vi_key(query or "")
+    has_graft_cue = bool(
+        (q_intents and "graft_action" in q_intents)
+        or re.search(r"\b(?:ghép|gốc\s+ghép)\b", qn)
+    )
+    if not has_graft_cue or len(taxonomy_rows or ()) < 2:
+        return None
+    fam_entries: list[tuple[str, str]] = []
+    seen_fam_subj: set[str] = set()
+    for tr in taxonomy_rows:
+        sn_tr = str(tr.get("subject_name") or tr.get("crop_name") or "").strip()
+        sn_k = norm_vi_key(sn_tr)
+        if not sn_tr or sn_k in seen_fam_subj:
+            continue
+        ho_taxa = [
+            str(tk.get("ten") or "").strip()
+            for tk in (tr.get("taxa") or [])
+            if fold_text(str(tk.get("rank") or "")).strip() in {"ho", "family"} and str(tk.get("ten") or "").strip()
+        ]
+        if ho_taxa:
+            seen_fam_subj.add(sn_k)
+            fam_entries.append((sn_tr, ho_taxa[0]))
+    if len(fam_entries) < 2:
+        return None
+
+    def _q_pos(item: tuple[str, str]) -> int:
+        m_p = re.search(rf"(?<!\w){re.escape(norm_vi_key(item[0]))}(?!\w)", qn)
+        return m_p.start() if m_p else 9999
+
+    fam_entries.sort(key=_q_pos)
+    (na, fa), (nb, fb) = fam_entries[0], fam_entries[1]
+    pair_names = {norm_vi_key(na), norm_vi_key(nb)}
+    has_pair_graft_edge = any(
+        str(r.get("rel_type") or "") == "LAM_GOC_GHEP_CHO"
+        and {norm_vi_key(str(r.get("src_name") or "")), norm_vi_key(str(r.get("dst_name") or ""))} == pair_names
+        for r in (relationships or ())
+    )
+    if has_pair_graft_edge or norm_vi_key(fa) == norm_vi_key(fb):
+        return None
+    graft_msg = (
+        f"Không thể ghép {na} (họ {fa}) lên gốc {nb} (họ {fb}) vì hai loài khác họ thực vật, "
+        "không tương thích về cấu trúc mô dẫn và sinh lý ghép cây "
+        "(trong WikiCrop cũng không ghi nhận quan hệ gốc ghép giữa hai loài này)."
+    )
+    pair_ents: list[dict[str, Any]] = []
+    seen_pek: set[str] = set()
+    for target_n in (norm_vi_key(na), norm_vi_key(nb)):
+        for e in entities or ():
+            ek_e = str(e.get("entity_key") or "").strip()
+            if (
+                ek_e
+                and ek_e not in seen_pek
+                and str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"}
+                and norm_vi_key(str(e.get("ten") or "")) == target_n
+            ):
+                seen_pek.add(ek_e)
+                pair_ents.append(e)
+                break
+    if not pair_ents:
+        pair_ents = [
+            e for e in (entities or ())
+            if str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"}
+        ][:2]
+    pair_specs = [
+        {"subject": na, "label": "Họ thực vật", "value": fa},
+        {"subject": nb, "label": "Họ thực vật", "value": fb},
+    ]
+    return graft_msg, pair_ents[:2], pair_specs
 
 
 _BIO_PREMISE_RULES = _load_biological_premise_rules()
@@ -2809,30 +2767,40 @@ def _find_query_entities_local(local_index: Any, query: str, limit: int = 10) ->
     accepted_spans: list[tuple[int, int, str, bool]] = []
     for _sk, (st, en), ent_obj in cands:
         e_lbl = str(ent_obj["label"])
+        _cov_loc = str(ent_obj.get("coverage_status") or "").strip()
+        _is_zero_fact_loc = (
+            _cov_loc in {"mention_only", "stub_empty"}
+            or (
+                ent_obj.get("fact_count") is not None
+                and int(ent_obj.get("fact_count") or 0) == 0
+                and not bool(ent_obj.get("has_dedicated_page"))
+            )
+        )
+        _is_1w_loc = len(qn[st:en].split()) == 1
         is_stub_non_block = (
             (
                 e_lbl == "PhanNhomGiong"
                 and (
-                    str(ent_obj.get("coverage_status") or "").strip() in {"mention_only", "stub_empty"}
+                    _cov_loc in {"mention_only", "stub_empty"}
                     or int(ent_obj.get("fact_count") or 0) == 0
                 )
             )
             or (
                 e_lbl == "SanPhamVatTu"
-                and ent_obj.get("fact_count") is not None
-                and int(ent_obj.get("fact_count") or 0) == 0
                 and not bool(ent_obj.get("has_dedicated_page"))
             )
+            or (e_lbl == "CayTrong" and _is_1w_loc and _is_zero_fact_loc)
         )
+        _is_1w_stub_loc = is_stub_non_block and _is_1w_loc
         overlaps = any(
             (not (en <= a_st or st >= a_en))
             and not (a_lbl == "NhomCay" and e_lbl != "NhomCay")
             and not (a_stub_pn and e_lbl in {"CayTrong", "GiongCay"})
-            for a_st, a_en, a_lbl, a_stub_pn in accepted_spans
+            for a_st, a_en, a_lbl, a_stub_pn, _a_1w in accepted_spans
         )
         if overlaps:
             continue
-        accepted_spans.append((st, en, e_lbl, is_stub_non_block))
+        accepted_spans.append((st, en, e_lbl, is_stub_non_block, _is_1w_stub_loc))
         chosen.append(ent_obj)
         if len(chosen) >= limit:
             break
@@ -2875,7 +2843,7 @@ def _find_query_entities_local(local_index: Any, query: str, limit: int = 10) ->
     if len(promoted_chosen) < limit and hasattr(local_index, "find_fuzzy_entity_candidates"):
         fz_local = local_index.find_fuzzy_entity_candidates(
             raw_q,
-            covered_spans=[(st_a, en_a) for st_a, en_a, _l, _s in accepted_spans],
+            covered_spans=[(st_a, en_a) for st_a, en_a, _l, _s, a_1w in accepted_spans if not a_1w],
             allowed_labels=allowed_labels,
             limit=limit - len(promoted_chosen),
         )
@@ -3137,49 +3105,33 @@ def _get_pest_host_plants(
                         "unit_id": str(r.get("unit_id") or ""),
                         "quote": str(r.get("quote") or ""),
                     })
-    if not edges_out and getattr(explorer, "driver", None) is not None:
+    if not edges_out and hasattr(explorer, "get_pest_host_edges"):
         try:
-            with explorer.driver.session(database=explorer.database) as sess:
-                rows = sess.run(
-                    """
-                    MATCH (p:ThucTheCayTrong)-[r:BI_HAI_BOI|NHIEM|KHANG|CHONG_CHIU]->(sb:SauBenh)
-                    WHERE sb.concept_key IN $keys
-                    RETURN coalesce(p.crop_key, p.variety_key, p.key) AS plant_key,
-                           coalesce([l IN labels(p) WHERE NOT l IN ['ThucTheCayTrong', 'KhaiNiemMien']][0], labels(p)[0]) AS plant_label,
-                           p.ten AS plant_name,
-                           type(r) AS rel_type,
-                           sb.concept_key AS pest_key,
-                           sb.ten AS pest_name,
-                           coalesce(r.unit_id, '') AS unit_id,
-                           coalesce(r.quote, '') AS quote
-                    LIMIT $lim
-                    """,
-                    keys=keys[:5],
-                    lim=limit,
-                ).data()
-                for row in rows:
-                    pk_r = str(row.get("pest_key") or "")
-                    pn_r = str(row.get("pest_name") or pk_r)
-                    ck_r = str(row.get("plant_key") or "")
-                    cn_r = str(row.get("plant_name") or ck_r)
-                    cl_r = str(row.get("plant_label") or "CayTrong")
-                    rt_r = str(row.get("rel_type") or "BI_HAI_BOI")
-                    if pk_r and pk_r not in seen_e:
-                        seen_e.add(pk_r)
-                        ents_out.append({"entity_key": pk_r, "label": "SauBenh", "ten": pn_r, "cach_goi": []})
-                    if ck_r and ck_r not in seen_e:
-                        seen_e.add(ck_r)
-                        ents_out.append({"entity_key": ck_r, "label": cl_r, "ten": cn_r, "cach_goi": []})
-                    if ck_r and pk_r and (ck_r, rt_r, pk_r) not in seen_r:
-                        seen_r.add((ck_r, rt_r, pk_r))
-                        edges_out.append({
-                            "src_key": ck_r, "src_name": cn_r, "src_labels": [cl_r],
-                            "rel_type": rt_r,
-                            "dst_key": pk_r, "dst_name": pn_r, "dst_labels": ["SauBenh"],
-                            "unit_id": str(row.get("unit_id") or ""),
-                            "quote": str(row.get("quote") or ""),
-                        })
-        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+            rows = explorer.get_pest_host_edges(keys[:5], limit=limit) or ()
+            for row in rows:
+                pk_r = str(row.get("dst_key") or row.get("pest_key") or "")
+                pn_r = str(row.get("dst_name") or row.get("pest_name") or pk_r)
+                ck_r = str(row.get("src_key") or row.get("plant_key") or "")
+                cn_r = str(row.get("src_name") or row.get("plant_name") or ck_r)
+                src_lbls = row.get("src_labels") or []
+                cl_r = str(src_lbls[0] if src_lbls else (row.get("plant_label") or "CayTrong"))
+                rt_r = str(row.get("rel_type") or "BI_HAI_BOI")
+                if pk_r and pk_r not in seen_e:
+                    seen_e.add(pk_r)
+                    ents_out.append({"entity_key": pk_r, "label": "SauBenh", "ten": pn_r, "cach_goi": []})
+                if ck_r and ck_r not in seen_e:
+                    seen_e.add(ck_r)
+                    ents_out.append({"entity_key": ck_r, "label": cl_r, "ten": cn_r, "cach_goi": []})
+                if ck_r and pk_r and (ck_r, rt_r, pk_r) not in seen_r:
+                    seen_r.add((ck_r, rt_r, pk_r))
+                    edges_out.append({
+                        "src_key": ck_r, "src_name": cn_r, "src_labels": [cl_r],
+                        "rel_type": rt_r,
+                        "dst_key": pk_r, "dst_name": pn_r, "dst_labels": ["SauBenh"],
+                        "unit_id": str(row.get("unit_id") or ""),
+                        "quote": str(row.get("quote") or ""),
+                    })
+        except _NEO4J_SAFE_ERRORS + (AttributeError, TypeError, ValueError):
             pass
     return ents_out, edges_out
 
@@ -3635,13 +3587,14 @@ def _should_run_location_inverse(
     # while still allowing open category queries ("Cây ăn quả nào nổi tiếng ở Bến Tre?", "Cây công nghiệp ở Tây Nguyên").
     _concrete_plant_noun_guard = (
         r"(?:cây|giống)\s+"
-        r"(?!nào\b|gì\b|trồng\b|đặc\s+sản\b|ăn\s+quả\b|ăn\s+trái\b|công\s+nghiệp\b|lương\s+thực\b|"
+        r"(?!nào\b|gì\b|trồng\b|đặc\s+sản\b|ăn\s+quả\b|ăn\s+trái\b|có\s+múi\b|công\s+nghiệp\b|lương\s+thực\b|"
         r"ngắn\s+ngày\b|lâu\s+năm\b|chủ\s+lực\b|họ\s+|lấy\s+|dược\b|cảnh\b|rừng\b|hoa\b|cỏ\b|"
         r"gì\b|như\b|với\b|ở\b|tại\b|này\b|đó\b|kia\b|mới\b|tốt\b|quý\b|bản\s+địa\b|địa\s+phương\b|"
         r"chống\s+|chịu\s+|năng\s+suất\b|thơm\b|dẻo\b|kháng\b|phù\s+hợp\b|thích\s+hợp\b|rau\b|đậu\b|củ\b|thức\s+ăn\b)"
     )
     if (
         not crop_only_keys
+        and not _is_citrus_group_query(query)
         and not any(k in qn for k in _strict_loc_var_phrases)
         and re.search(rf"(?<!\w){_concrete_plant_noun_guard}[a-zà-ỹđ]{{2,}}", qn)
         and not re.search(r"\b(?:nên\s+trồng|trồng\s+cây\s+gì|trồng\s+gì)\b", qn)
@@ -3751,6 +3704,8 @@ def _resolve_query_focus_entities(
         lbl = str(e.get("label") or "")
         if not ek or lbl not in _FOCUS_ENTITY_LABELS:
             continue
+        if _is_polluted_citrus_tropical_group(e, query):
+            continue
         surf, span_opt, is_fz = _surface_match_with_span(query, qn, q_masked, e)
         if not surf:
             continue
@@ -3775,52 +3730,61 @@ def _resolve_query_focus_entities(
     accepted_spans: list[tuple[int, int, bool]] = []
     for e, surf, (st, en), is_fz in sorted(hits_with_span, key=_focus_sort_key):
         e_lbl = str(e.get("label") or "")
-        is_stub_non_block = (
-            (
-                e_lbl == "PhanNhomGiong"
-                and (
-                    str(e.get("coverage_status") or "").strip() in {"mention_only", "stub_empty"}
-                    or (
-                        e.get("fact_count") is not None
-                        and int(e.get("fact_count") or 0) == 0
-                        and not bool(e.get("has_dedicated_page"))
-                    )
-                )
-            )
+        _cov_st_e = str(e.get("coverage_status") or "").strip()
+        _is_zero_fact_e = (
+            _cov_st_e in {"mention_only", "stub_empty"}
             or (
-                e_lbl == "SanPhamVatTu"
-                and e.get("fact_count") is not None
+                e.get("fact_count") is not None
                 and int(e.get("fact_count") or 0) == 0
                 and not bool(e.get("has_dedicated_page"))
             )
         )
+        is_stub_non_block = (
+            (e_lbl == "PhanNhomGiong" and _is_zero_fact_e)
+            or (
+                e_lbl == "SanPhamVatTu"
+                and not bool(e.get("has_dedicated_page"))
+            )
+            or (
+                e_lbl == "CayTrong"
+                and len(surf.split()) == 1
+                and _is_zero_fact_e
+            )
+        )
+        # Allow a strictly containing multi-word fuzzy hit in {'CayTrong', 'GiongCay', 'PhanNhomGiong', 'SauBenh'}
+        # to refine and replace an enclosed 1-word stub CayTrong/SanPhamVatTu.
+        if is_fz and e_lbl in {"CayTrong", "GiongCay", "PhanNhomGiong", "SauBenh"} and len(surf.split()) >= 2:
+            strict_enclosed = [
+                idx_prev
+                for idx_prev, (prev_e, prev_surf) in enumerate(filtered_hits)
+                if str(prev_e.get("label") or "") in {"CayTrong", "SanPhamVatTu"}
+                and len(prev_surf.split()) == 1
+                and (
+                    e_lbl in {"GiongCay", "SauBenh"}
+                    or accepted_spans[idx_prev][2]
+                    or str(prev_e.get("label") or "") == "SanPhamVatTu"
+                )
+                and st <= accepted_spans[idx_prev][0]
+                and accepted_spans[idx_prev][1] <= en
+                and (en - st) > (accepted_spans[idx_prev][1] - accepted_spans[idx_prev][0])
+            ]
+            if strict_enclosed and all(
+                (idx_ov in strict_enclosed)
+                or (accepted_spans[idx_ov][2] and e_lbl in {"CayTrong", "GiongCay"})
+                or (en <= accepted_spans[idx_ov][0] or st >= accepted_spans[idx_ov][1])
+                for idx_ov in range(len(accepted_spans))
+            ):
+                for idx_rm in sorted(strict_enclosed, reverse=True):
+                    del filtered_hits[idx_rm]
+                    del accepted_spans[idx_rm]
+                accepted_spans.append((st, en, is_stub_non_block))
+                filtered_hits.append((e, surf))
+                continue
         overlaps = any(
             (not (a_stub and e_lbl in {"CayTrong", "GiongCay"})) and (not (en <= a_st or st >= a_en))
             for a_st, a_en, a_stub in accepted_spans
         )
         if overlaps:
-            # Allow a strictly containing multi-word fuzzy GiongCay/SauBenh hit to refine bare 1-word CayTrong/SanPhamVatTu
-            if is_fz and e_lbl in {"GiongCay", "SauBenh"} and len(surf.split()) >= 2:
-                strict_enclosed = [
-                    idx_prev
-                    for idx_prev, (prev_e, prev_surf) in enumerate(filtered_hits)
-                    if str(prev_e.get("label") or "") in {"CayTrong", "SanPhamVatTu"}
-                    and len(prev_surf.split()) == 1
-                    and st <= accepted_spans[idx_prev][0]
-                    and accepted_spans[idx_prev][1] <= en
-                    and (en - st) > (accepted_spans[idx_prev][1] - accepted_spans[idx_prev][0])
-                ]
-                if strict_enclosed and all(
-                    (idx_ov in strict_enclosed)
-                    or (en <= accepted_spans[idx_ov][0] or st >= accepted_spans[idx_ov][1])
-                    for idx_ov in range(len(accepted_spans))
-                ):
-                    for idx_rm in sorted(strict_enclosed, reverse=True):
-                        del filtered_hits[idx_rm]
-                        del accepted_spans[idx_rm]
-                    accepted_spans.append((st, en, is_stub_non_block))
-                    filtered_hits.append((e, surf))
-                    continue
             # Check if canonical name matches cleanly outside already-accepted spans
             canon_raw_e = str(e.get("ten") or e.get("ten_chinh") or "").strip()
             canon_norm_e = norm_vi_key(canon_raw_e)
@@ -4157,111 +4121,6 @@ def _synthesize_material_edges(
     return out[:max_edges] if max_edges else out
 
 
-def _cap_open_profile_hub_edges(
-    edge_list: list[dict[str, Any]],
-    primary_entity_key: str,
-    *,
-    max_per_facet: int = 5,
-    max_total: int = 32,
-) -> list[dict[str, Any]]:
-    """Apply balanced per-facet degree capping for genuinely open-ended super-hub profiles."""
-    if len(edge_list) <= max_total:
-        return edge_list
-
-    _facet_map = {
-        "THUOC_PHAN_LOAI": "taxonomy",
-        "CO_XUAT_XU_TU": "origin",
-        "DUOC_CHON_TAO_BOI": "origin",
-        "CO_NGUON_GOC_TU": "origin",
-        "LUAN_CANH_VOI": "cropping_system",
-        "XEN_CANH_VOI": "cropping_system",
-        "LAM_GOC_GHEP_CHO": "cropping_system",
-        "HO_TRO_CHAN_GIO": "cropping_system",
-        "KE_NHIEM": "cropping_system",
-        "THAY_THE_CHO": "cropping_system",
-        "BAO_GOM": "varieties",
-        "KHANG": "pests",
-        "CHONG_CHIU": "pests",
-        "BI_HAI_BOI": "pests",
-        "NHIEM": "pests",
-        "CO_TRIEU_CHUNG": "pests",
-        "TRUYEN_BOI": "pests",
-        "GAY_HAI_TREN": "pests",
-        "THICH_HOP_VOI": "ecology",
-        "CHIU_DUOC": "ecology",
-        "NHAY_CAM_VOI": "ecology",
-        "THICH_NGHI_TAI": "region",
-        "CO_GIAI_DOAN": "cultivation",
-        "CO_BO_PHAN": "anatomy",
-        "DUNG_DE": "uses",
-        "CUNG_CAP_DUONG_CHAT": "nutrition",
-        "SU_DUNG_VAT_TU": "materials",
-        "DAC_TRI_CHO": "materials",
-        "CHUA_HOAT_CHAT": "materials",
-        "TRANH_VAT_TU": "materials",
-    }
-    _facet_caps = {
-        "taxonomy": 6,
-        "origin": 5,
-        "cropping_system": 5,
-        "varieties": 6,
-        "pests": 6,
-        "ecology": 5,
-        "region": 4,
-        "cultivation": 4,
-        "anatomy": 3,
-        "uses": 3,
-        "nutrition": 3,
-        "materials": 3,
-        "other": 3,
-    }
-    _facet_order = (
-        "taxonomy",
-        "origin",
-        "cropping_system",
-        "varieties",
-        "pests",
-        "ecology",
-        "region",
-        "cultivation",
-        "anatomy",
-        "uses",
-        "nutrition",
-        "materials",
-        "other",
-    )
-
-    def _edge_prio(r: dict[str, Any]) -> tuple[int, int, str]:
-        touches_p = 0 if (
-            primary_entity_key
-            and (str(r.get("src_key") or "") == primary_entity_key or str(r.get("dst_key") or "") == primary_entity_key)
-        ) else 1
-        dl = set(r.get("dst_labels") or [])
-        lbl_p = (
-            0 if (dl & {"PhanLoaiSinhHoc", "GiongCay", "PhanNhomGiong"})
-            else (1 if (dl & {"SauBenh", "DieuKienMoiTruong", "TacGiaDonVi"}) else 2)
-        )
-        return (touches_p, lbl_p, str(r.get("dst_name") or r.get("dst_key") or ""))
-
-    buckets: dict[str, list[dict[str, Any]]] = {}
-    for r in edge_list:
-        f_name = _facet_map.get(str(r.get("rel_type") or ""), "other")
-        buckets.setdefault(f_name, []).append(r)
-
-    capped: list[dict[str, Any]] = []
-    for f_name in _facet_order:
-        items = buckets.get(f_name)
-        if not items:
-            continue
-        items.sort(key=_edge_prio)
-        f_cap = min(_facet_caps.get(f_name, max_per_facet), max_per_facet if f_name not in {"taxonomy", "varieties", "pests"} else _facet_caps.get(f_name, 6))
-        for r in items[:f_cap]:
-            capped.append(r)
-            if len(capped) >= max_total:
-                return capped
-    return capped
-
-
 def _resolve_retrieval_budget(query: str, mode: str, requested_top_k: int) -> tuple[int, int]:
     """Tính ngân sách truy xuất vector và số đoạn dẫn chứng (requested_top_k=0 -> tự động co giãn)."""
     if requested_top_k > 0:
@@ -4294,288 +4153,6 @@ class AskRequest(BaseModel):
 
 class _AskJobCancelled(Exception):
     """Internal signal raised when an async /api/ask/start job is cancelled by the user."""
-
-
-class _AskJobStore:
-    """In-memory thread-safe store for async /api/ask/start polling jobs."""
-
-    def __init__(self, *, ttl_s: float = 600.0, max_jobs: int = 64) -> None:
-        self.ttl_s = float(ttl_s)
-        self.max_jobs = int(max_jobs)
-        self._lock = threading.Lock()
-        self._jobs: dict[str, dict[str, Any]] = {}
-
-    def _prune_locked(self, now: float) -> None:
-        expired = [
-            jid
-            for jid, job in self._jobs.items()
-            if (now - job["updated_at"]) > self.ttl_s
-        ]
-        for jid in expired:
-            self._jobs.pop(jid, None)
-        if len(self._jobs) > self.max_jobs:
-            finished = sorted(
-                (
-                    (jid, job["updated_at"])
-                    for jid, job in self._jobs.items()
-                    if job["status"] not in {"queued", "running"}
-                ),
-                key=lambda x: x[1],
-            )
-            excess = len(self._jobs) - self.max_jobs
-            for jid, _ in finished[: max(0, excess)]:
-                self._jobs.pop(jid, None)
-
-    @staticmethod
-    def _set_step_states(steps: list[dict[str, str]], active_step: str | None) -> None:
-        if not active_step:
-            return
-        ids = [s["id"] for s in steps]
-        if active_step not in ids:
-            return
-        active_i = ids.index(active_step)
-        for i, step in enumerate(steps):
-            if i < active_i:
-                step["status"] = "done"
-            elif i == active_i:
-                step["status"] = "active"
-            else:
-                step["status"] = "pending"
-
-    def create(self, query: str, use_local_ai: bool, client_id: str = "default") -> dict[str, Any]:
-        now = time.monotonic()
-        job_id = uuid.uuid4().hex[:16]
-        steps: list[dict[str, str]] = [
-            {"id": "analyze", "label": "Phân tích & chuẩn hóa câu hỏi", "status": "active"},
-            {"id": "retrieve", "label": "Truy vấn đồ thị Neo4j & dẫn chứng", "status": "pending"},
-            {"id": "synthesize", "label": "Tổng hợp dữ kiện & bảng thông số", "status": "pending"},
-        ]
-        if use_local_ai:
-            steps.append({"id": "polish", "label": "AI biên tập câu trả lời", "status": "pending"})
-        job: dict[str, Any] = {
-            "job_id": job_id,
-            "client_id": client_id,
-            "query": query,
-            "use_local_ai": bool(use_local_ai),
-            "status": "running",
-            "stage": "queued",
-            "stage_label": "Đang khởi tạo truy vấn...",
-            "steps": steps,
-            "partial_ready": False,
-            "partial": None,
-            "blocks": [],
-            "blocks_done": 0,
-            "blocks_editable_total": 0,
-            "result": None,
-            "error": None,
-            "started_at": now,
-            "updated_at": now,
-            "cancel_event": threading.Event(),
-        }
-        with self._lock:
-            self._prune_locked(now)
-            active_jobs = [
-                existing for existing in self._jobs.values()
-                if existing["status"] in {"queued", "running"}
-            ]
-            active_for_client = sum(
-                1 for existing in active_jobs
-                if existing.get("client_id") == client_id
-            )
-            if active_for_client >= 8:
-                raise HTTPException(status_code=429, detail="Too many active ask jobs for this client.")
-            if len(active_jobs) >= self.max_jobs:
-                raise HTTPException(
-                    status_code=503,
-                    detail="Too many active ask jobs across all clients; please retry later.",
-                )
-            self._jobs[job_id] = job
-            return self._snapshot_locked(job, now)
-
-    def get_cancel_event(self, job_id: str) -> threading.Event | None:
-        with self._lock:
-            job = self._jobs.get(job_id)
-            return job["cancel_event"] if job is not None else None
-
-    def set_stage(self, job_id: str, stage: str, stage_label: str, active_step: str | None = None) -> None:
-        now = time.monotonic()
-        with self._lock:
-            job = self._jobs.get(job_id)
-            if job is None or job["status"] not in {"queued", "running"}:
-                return
-            if not job.get("use_local_ai"):
-                job["status"] = "running"
-            if job.get("use_local_ai") and stage == "polish":
-                job["stage"] = "queued"
-                job["stage_label"] = "Đang chờ hàng đợi AI..."
-            else:
-                job["stage"] = stage
-                job["stage_label"] = stage_label
-            job["updated_at"] = now
-            self._set_step_states(job["steps"], active_step)
-
-    def set_partial_and_blocks(
-        self,
-        job_id: str,
-        partial: dict[str, Any],
-        init_blocks: list[dict[str, Any]],
-    ) -> None:
-        now = time.monotonic()
-        with self._lock:
-            job = self._jobs.get(job_id)
-            if job is None or job["status"] not in {"queued", "running"}:
-                return
-            copied_blocks = [
-                {
-                    "index": int(b.get("index", i)),
-                    "block_id": str(b.get("block_id") or f"B{i + 1}"),
-                    "status": str(b.get("status") or ("locked" if b.get("locked") else "pending")),
-                    "text": str(b.get("text") or ""),
-                    "locked": bool(b.get("locked")),
-                    "polished": bool(b.get("polished")),
-                    "_counted": False,
-                }
-                for i, b in enumerate(init_blocks)
-            ]
-            editable_total = sum(1 for b in copied_blocks if not b["locked"])
-            job["status"] = "running"
-            job["partial"] = copy.deepcopy(partial)
-            job["partial_ready"] = True
-            job["blocks"] = copied_blocks
-            job["blocks_editable_total"] = editable_total
-            job["blocks_done"] = 0
-            job["stage"] = "polish"
-            job["stage_label"] = (
-                f"Đã tải xong đồ thị & dẫn chứng — AI đang biên tập khối 1/{editable_total}..."
-                if editable_total > 0
-                else "Đang hoàn tất câu trả lời..."
-            )
-            job["updated_at"] = now
-            self._set_step_states(job["steps"], "polish")
-
-    def mark_block_start(self, job_id: str, idx: int, block_id: str) -> None:
-        del block_id
-        now = time.monotonic()
-        with self._lock:
-            job = self._jobs.get(job_id)
-            if job is None or job["status"] != "running":
-                return
-            blocks = job["blocks"]
-            if 0 <= idx < len(blocks) and not blocks[idx]["locked"]:
-                blocks[idx]["status"] = "polishing"
-                ordinal = sum(1 for b in blocks[: idx + 1] if not b["locked"])
-                total = int(job["blocks_editable_total"] or ordinal)
-                job["stage"] = "polish"
-                job["stage_label"] = f"AI đang biên tập khối {ordinal}/{total}..."
-                job["updated_at"] = now
-
-    def mark_block_done(self, job_id: str, idx: int, block_id: str, text: str, polished: bool) -> None:
-        del block_id
-        now = time.monotonic()
-        with self._lock:
-            job = self._jobs.get(job_id)
-            if job is None or job["status"] != "running":
-                return
-            blocks = job["blocks"]
-            if 0 <= idx < len(blocks):
-                blk = blocks[idx]
-                blk["status"] = "locked" if blk["locked"] else "done"
-                blk["text"] = str(text or "")
-                blk["polished"] = bool(polished)
-                if not blk["locked"] and not blk["_counted"]:
-                    blk["_counted"] = True
-                    job["blocks_done"] = int(job["blocks_done"]) + 1
-                done_n = int(job["blocks_done"])
-                total_n = int(job["blocks_editable_total"])
-                if total_n > 0:
-                    job["stage_label"] = (
-                        f"AI đã biên tập xong {done_n}/{total_n} khối..."
-                        if done_n < total_n
-                        else "Đang hoàn tất câu trả lời..."
-                    )
-                job["updated_at"] = now
-
-    def complete(self, job_id: str, result: dict[str, Any]) -> None:
-        now = time.monotonic()
-        with self._lock:
-            job = self._jobs.get(job_id)
-            if job is None or job["status"] not in {"queued", "running"}:
-                return
-            job["status"] = "done"
-            job["stage"] = "done"
-            job["stage_label"] = "Hoàn tất"
-            for step in job["steps"]:
-                step["status"] = "done"
-            job["result"] = result
-            job["updated_at"] = now
-            self._prune_locked(now)
-
-    def fail(self, job_id: str, error_msg: str) -> None:
-        now = time.monotonic()
-        with self._lock:
-            job = self._jobs.get(job_id)
-            if job is None or job["status"] not in {"queued", "running"}:
-                return
-            job["status"] = "error"
-            job["stage"] = "error"
-            job["stage_label"] = "Có lỗi xảy ra"
-            job["error"] = str(error_msg or "Lỗi không xác định.")
-            job["updated_at"] = now
-            self._prune_locked(now)
-
-    def cancel(self, job_id: str) -> bool:
-        now = time.monotonic()
-        with self._lock:
-            job = self._jobs.get(job_id)
-            if job is None:
-                return False
-            job["cancel_event"].set()
-            if job["status"] in {"queued", "running"}:
-                job["status"] = "cancelled"
-                job["stage"] = "cancelled"
-                job["stage_label"] = "Đã hủy yêu cầu"
-                job["updated_at"] = now
-            return True
-
-    @staticmethod
-    def _snapshot_locked(job: dict[str, Any], now: float) -> dict[str, Any]:
-        end_ts = now if job["status"] in {"queued", "running"} else job["updated_at"]
-        return copy.deepcopy({
-            "job_id": job["job_id"],
-            "query": job["query"],
-            "use_local_ai": job["use_local_ai"],
-            "status": job["status"],
-            "stage": job["stage"],
-            "stage_label": job["stage_label"],
-            "steps": [dict(s) for s in job["steps"]],
-            "partial_ready": bool(job["partial_ready"]),
-            "partial": job["partial"],
-            "blocks": [
-                {
-                    "index": b["index"],
-                    "block_id": b["block_id"],
-                    "status": b["status"],
-                    "text": b["text"],
-                    "locked": b["locked"],
-                    "polished": b["polished"],
-                }
-                for b in job["blocks"]
-            ],
-            "blocks_done": int(job["blocks_done"]),
-            "blocks_editable_total": int(job["blocks_editable_total"]),
-            "result": job["result"],
-            "error": job["error"],
-            "elapsed_ms": max(0, int((end_ts - job["started_at"]) * 1000)),
-        })
-
-    def get_snapshot(self, job_id: str) -> dict[str, Any] | None:
-        now = time.monotonic()
-        with self._lock:
-            self._prune_locked(now)
-            job = self._jobs.get(job_id)
-            if job is None:
-                return None
-            return self._snapshot_locked(job, now)
 
 
 _TRUSTED_PROXY_HOSTS = frozenset(
@@ -4656,6 +4233,31 @@ def create_app(
             LocalPremiseVerifier(premise_backend),
         )
 
+    def _resolve_unified_retrieval(eng_obj: Any) -> Any:
+        if eng_obj is None:
+            return None
+        existing = getattr(eng_obj, "unified_engine", None)
+        if existing is not None:
+            return existing
+        local_idx = getattr(eng_obj, "local_index", None)
+        if local_idx is None:
+            return None
+        if isinstance(local_idx, dict):
+            has_content = any(bool(v) for v in local_idx.values())
+        else:
+            has_content = any(
+                bool(getattr(local_idx, attr, None))
+                for attr in ("entities", "facts", "text_units", "relationships", "communities", "documents", "pages", "chunks", "units")
+            )
+        if not has_content:
+            return None
+        try:
+            from wikicrop_kg.retrieval.engine import UnifiedRetrievalEngine
+
+            return UnifiedRetrievalEngine.from_local_index(local_idx)
+        except (ImportError, OSError, RuntimeError, ValueError, TypeError, AttributeError):
+            return None
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         owned_loader: Neo4jV51Loader | None = None
@@ -4688,6 +4290,8 @@ def create_app(
             app.state.engine = engine
             app.state.explorer = explorer
             app.state.init_error = None
+            if getattr(app.state, "unified_retrieval", None) is None:
+                app.state.unified_retrieval = _resolve_unified_retrieval(engine)
             try:
                 yield
             finally:
@@ -4724,6 +4328,8 @@ def create_app(
                 pass
         if engine is not None:
             app.state.engine = engine
+            if getattr(app.state, "unified_retrieval", None) is None:
+                app.state.unified_retrieval = _resolve_unified_retrieval(engine)
         elif active_driver is not None:
             try:
                 app.state.engine = WikiCropGraphRAG(
@@ -4745,11 +4351,14 @@ def create_app(
                     _reg_e_life = getattr(_semantic_router_mod, "register_default_embed_fn", None)
                     if callable(_reg_e_life):
                         _reg_e_life(_raw_e_life)
+                app.state.unified_retrieval = _resolve_unified_retrieval(app.state.engine)
             except _NEO4J_SAFE_ERRORS as exc:
                 init_error = str(exc)
                 app.state.engine = None
+                app.state.unified_retrieval = None
         else:
             app.state.engine = None
+            app.state.unified_retrieval = None
         app.state.init_error = init_error
         try:
             yield
@@ -4783,6 +4392,7 @@ def create_app(
             _reg_e0 = getattr(_semantic_router_mod, "register_default_embed_fn", None)
             if callable(_reg_e0):
                 _reg_e0(_raw_e0)
+    app.state.unified_retrieval = _resolve_unified_retrieval(engine)
     if explorer is not None:
         app.state.explorer = explorer
     app.state.init_error = None
@@ -4810,23 +4420,38 @@ def create_app(
 
     @app.get("/api/health")
     def api_health(response: Response) -> dict[str, Any]:
-        exp: Neo4jExplorer = app.state.explorer
-        try:
-            info = _call_with_neo4j_retry(exp.health_and_stats)
-            if not info.get("neo4j_connected", False):
-                response.status_code = 503
-                info["status"] = "degraded"
-                info["neo4j_connected"] = False
-        except Exception as exc:  # noqa: BLE001 - health must report driver failures as degraded
-            response.status_code = 503
-            info = {"status": "degraded", "neo4j_connected": False, "error": str(exc)}
         eng = getattr(app.state, "engine", None)
+        init_error = getattr(app.state, "init_error", None)
+        exp: Neo4jExplorer | None = getattr(app.state, "explorer", None)
+        if exp is None:
+            response.status_code = 503
+            info: dict[str, Any] = {
+                "status": "error",
+                "neo4j_connected": False,
+                "detail": str(init_error or "Chưa khởi tạo kết nối Neo4jExplorer."),
+                "error": str(init_error or "Chưa khởi tạo kết nối Neo4jExplorer."),
+            }
+        else:
+            try:
+                info = dict(_call_with_neo4j_retry(exp.health_and_stats) or {})
+                if not info.get("neo4j_connected", False):
+                    response.status_code = 503
+                    info["status"] = "degraded"
+                    info["neo4j_connected"] = False
+            except Exception as exc:  # noqa: BLE001 - health must report driver failures as degraded
+                response.status_code = 503
+                info = {"status": "degraded", "neo4j_connected": False, "error": str(exc)}
+        if eng is None or init_error:
+            response.status_code = 503
+            detail_msg = str(init_error or info.get("error") or "Hệ thống hỏi đáp chưa sẵn sàng.")
+            info["status"] = "error"
+            info["detail"] = detail_msg
+            if not info.get("error"):
+                info["error"] = detail_msg
         info["synthesizer"] = getattr(getattr(eng, "transport", None), "model_name", None)
         info["embedding_backend"] = getattr(eng, "_backend_name", None) or (info.get("run_info") or {}).get("embedding_backend")
         slm_backend = getattr(app.state, "local_ai_backend", None)
         info["local_ai"] = slm_backend.status() if slm_backend is not None else {"enabled": False, "available": False, "fallback_reason": "not_configured"}
-        if getattr(app.state, "init_error", None) and not info.get("error"):
-            info["error"] = app.state.init_error
         return info
 
     @app.get("/api/suggestions")
@@ -4845,7 +4470,7 @@ def create_app(
         def _report_queue_wait() -> None:
             on_stage = job_hooks.get("on_stage")
             if callable(on_stage):
-                on_stage("queued", "\u0110ang ch\u1edd l\u01b0\u1ee3t x\u1eed l\u00fd AI c\u1ee5c b\u1ed9...", None)
+                on_stage("queued_slm", "\u0110ang ch\u1edd l\u01b0\u1ee3t x\u1eed l\u00fd AI c\u1ee5c b\u1ed9...", None)
 
         set_thread_queue_wait_hook(_report_queue_wait)
         try:
@@ -5011,14 +4636,45 @@ def create_app(
                 "communities_used": [],
             }
 
-        # F-07: Hoist impossible biological riddle guard ABOVE unanchored concept/environment handlers
-        # (so "không cần ánh sáng, không cần nước và không cần đất" never routes to environment enumeration).
-        _qn_riddle_pre = norm_vi_key(req.query or "")
-        _has_concrete_plant_riddle = any(
-            str(e.get("label") or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"}
-            for e in mentioned_raw
-        )
-        if len(re.findall(r"\bkhông\s+cần\b", _qn_riddle_pre)) >= 2 and not _has_concrete_plant_riddle:
+        _foreign_legality_msg = detect_foreign_jurisdiction_legality(req.query)
+        if _foreign_legality_msg:
+            fallback_k, _ = _resolve_retrieval_budget(req.query, req.mode, req.top_k)
+            resolved_oos_mode = "local" if req.mode == "auto" else req.mode
+            return {
+                "query": req.query,
+                "normalized_query": req.query,
+                "mode_used": resolved_oos_mode,
+                "planned_mode": resolved_oos_mode,
+                "scope_tier": "narrow",
+                "status": ResponseStatus.OUT_OF_DOMAIN.value,
+                "use_local_ai": use_ai,
+                "slm_used": False,
+                "slm_accepted": False,
+                "slm_fallback_reason": "foreign_jurisdiction_bvtv",
+                "answer": _foreign_legality_msg,
+                "summary_paragraphs": [_foreign_legality_msg],
+                "key_specs": [],
+                "answer_points": [_foreign_legality_msg],
+                "refused": True,
+                "citations": [],
+                "paragraph_citations": _early_para_citations([_foreign_legality_msg], is_safety=True),
+                "source_excerpts": [],
+                "total_excerpts": 0,
+                "effective_top_k": fallback_k,
+                "entities": [],
+                "primary_entity_key": "",
+                "graph_mode": "empty",
+                "facts": [],
+                "relationships": [],
+                "communities": [],
+                "entities_used": [],
+                "communities_used": [],
+            }
+
+        # F-07 / A09B-02: Hoist impossible biological riddle guard ABOVE unanchored concept/environment handlers
+        # Evaluate survival-need clauses on ASCII-folded query (catches both accented & unaccented queries, even when a concrete plant is named).
+        _q_riddle_fold = fold_text(req.query or "")
+        if len(_SURVIVAL_NEED_RE.findall(_q_riddle_fold)) >= 2:
             _riddle_msg = (
                 "Kho tri thức nông học WikiCrop không ghi nhận loài cây trồng nào có thể sinh trưởng "
                 "khi thiếu đồng thời các điều kiện sinh tồn cơ bản (như ánh sáng, nước hoặc đất/giá thể)."
@@ -5056,15 +4712,8 @@ def create_app(
             }
 
         _hh_block_msg = _check_household_chemical_misuse_block(req.query)
-        _household_misuse_query = bool(_hh_block_msg) and any(
-            w in _qn_riddle_pre
-            for w in (
-                "phun", "tưới", "xịt", "rải", "bôi", "pha", "trị", "diệt",
-                "phòng trừ", "lên cây", "cho cây",
-            )
-        )
-        if _household_misuse_query:
-            _household_pre_warn = _hh_block_msg or "Không thể hướng dẫn sử dụng hóa chất gia dụng trên cây trồng."
+        if _hh_block_msg:
+            _household_pre_warn = _hh_block_msg
             _hk, _ = _resolve_retrieval_budget(req.query, req.mode, req.top_k)
             return {
                 "query": req.query, "normalized_query": req.query, "mode_used": "local",
@@ -5090,13 +4739,15 @@ def create_app(
         else:
             pre_route = None
         if pre_route is not None:
-            effective_query = pre_route.normalized_query or req.query
+            cand_query = pre_route.normalized_query or req.query
+            effective_query = cand_query
             _slm_altered_entity = False
+            _altered_raw_ents: list[dict[str, Any]] = []
             # Protect every already-resolved KG proper noun from SLM diacritic/spelling distortion
             # (e.g. Qwen3-1.7B turning "Hồ Quang Cua" into "Hồ Quang Cửa"). Zero whitelists.
-            if pre_route.used_slm and effective_query != req.query and mentioned_raw:
+            if pre_route.used_slm and cand_query != req.query and mentioned_raw:
                 _raw_qn = norm_vi_key(req.query)
-                _eff_qn = norm_vi_key(effective_query)
+                _eff_qn = norm_vi_key(cand_query)
                 for _e_raw in mentioned_raw:
                     if str(_e_raw.get("label") or "") not in {
                         "TacGiaDonVi", "DiaDanh", "PhanLoaiSinhHoc", "GiongCay",
@@ -5113,26 +4764,66 @@ def create_app(
                     _in_raw = any(re.search(rf"(?<!\w){re.escape(_sf)}(?!\w)", _raw_qn) for _sf in _surfs_r)
                     _in_eff = any(re.search(rf"(?<!\w){re.escape(_sf)}(?!\w)", _eff_qn) for _sf in _surfs_r)
                     if _in_raw and not _in_eff:
-                        effective_query = req.query
+                        _altered_raw_ents.append(_e_raw)
                         _slm_altered_entity = True
-                        break
             # Union thực thể giữa câu gốc & câu chuẩn hóa (F-53) trước Cổng 2;
             # khi sửa chính tả (kể cả SLM) làm thay đổi thực thể sang một thực thể KG hợp lệ khác
             # (vd "khoai lan" -> "Khoai lang"), bỏ thực thể cũ không còn khớp thay vì rollback ngược;
             # chỉ rollback khi SLM làm biến dạng tên riêng thành chuỗi KHÔNG tồn tại trong KG (vd "Hồ Quang Cua" -> "Hồ Quang Cửa").
-            if effective_query != req.query:
-                mentioned_norm = _call_with_neo4j_retry(lambda: exp.find_query_entities(effective_query, limit=10))
+            if cand_query != req.query:
+                mentioned_norm = _call_with_neo4j_retry(lambda: exp.find_query_entities(cand_query, limit=10))
                 if not mentioned_norm and _local_idx_pre0 is not None:
-                    mentioned_norm = _find_query_entities_local(_local_idx_pre0, effective_query, limit=10)
+                    mentioned_norm = _find_query_entities_local(_local_idx_pre0, cand_query, limit=10)
                 if pre_route.used_slm and _slm_altered_entity:
-                    _norm_has_replacement = any(
-                        str(en.get("entity_key") or "") not in {str(er.get("entity_key") or "") for er in mentioned_raw}
-                        and str(en.get("label") or "") in {"CayTrong", "GiongCay", "SauBenh", "HoatChatDuongChat", "SanPhamVatTu", "DiaDanh", "TacGiaDonVi"}
-                        for en in mentioned_norm
+                    _raw_ek_set = {str(er.get("entity_key") or "") for er in mentioned_raw if er.get("entity_key")}
+                    _altered_is_stub = any(
+                        str(ar.get("coverage_status") or "").strip() in {"mention_only", "stub_empty"}
+                        or (
+                            ar.get("fact_count") is not None
+                            and int(ar.get("fact_count") or 0) == 0
+                            and not bool(ar.get("has_dedicated_page"))
+                        )
+                        for ar in _altered_raw_ents
                     )
+                    _max_altered_len = max(
+                        (len(norm_vi_key(str(ar.get("ten") or ""))) for ar in _altered_raw_ents),
+                        default=0,
+                    )
+                    _max_altered_fc = max(
+                        (int(ar.get("fact_count") or 0) for ar in _altered_raw_ents),
+                        default=0,
+                    )
+                    _norm_has_replacement = False
+                    for en in mentioned_norm:
+                        en_ek = str(en.get("entity_key") or "")
+                        en_lbl = str(en.get("label") or "")
+                        if not en_ek or en_ek in _raw_ek_set:
+                            continue
+                        if en_lbl not in {
+                            "CayTrong", "GiongCay", "PhanNhomGiong", "SauBenh",
+                            "HoatChatDuongChat", "SanPhamVatTu", "DiaDanh", "TacGiaDonVi",
+                        }:
+                            continue
+                        en_is_stub = (
+                            str(en.get("coverage_status") or "").strip() in {"mention_only", "stub_empty"}
+                            or (
+                                en.get("fact_count") is not None
+                                and int(en.get("fact_count") or 0) == 0
+                                and not bool(en.get("has_dedicated_page"))
+                            )
+                        )
+                        if en_is_stub:
+                            continue
+                        en_len = len(norm_vi_key(str(en.get("ten") or "")))
+                        en_fc = int(en.get("fact_count") or 0)
+                        if _altered_is_stub or en_fc > _max_altered_fc or en_len >= _max_altered_len:
+                            _norm_has_replacement = True
+                            break
                     if _norm_has_replacement:
-                        effective_query = pre_route.normalized_query or req.query
+                        effective_query = cand_query
                         _slm_altered_entity = False
+                    else:
+                        effective_query = req.query
                 if effective_query != req.query:
                     _eff_qn_det = norm_vi_key(effective_query)
                     _eff_qm_det = mask_vi_compound_homonyms(_eff_qn_det)
@@ -5149,6 +4840,44 @@ def create_app(
                     mentioned_entities = mentioned_raw
             else:
                 mentioned_entities = mentioned_raw
+            if (
+                effective_query != req.query
+                and len(_SURVIVAL_NEED_RE.findall(fold_text(effective_query or ""))) >= 2
+            ):
+                _riddle_msg_n = (
+                    "Kho tri thức nông học WikiCrop không ghi nhận loài cây trồng nào có thể sinh trưởng "
+                    "khi thiếu đồng thời các điều kiện sinh tồn cơ bản (như ánh sáng, nước hoặc đất/giá thể)."
+                )
+                return {
+                    "query": req.query,
+                    "normalized_query": effective_query,
+                    "mode_used": pre_route.mode,
+                    "planned_mode": pre_route.mode,
+                    "scope_tier": "narrow",
+                    "status": ResponseStatus.NOT_FOUND.value,
+                    "use_local_ai": use_ai,
+                    "slm_used": pre_route.used_slm if use_ai else False,
+                    "slm_accepted": False,
+                    "slm_fallback_reason": "impossible_riddle",
+                    "answer": _riddle_msg_n,
+                    "summary_paragraphs": [_riddle_msg_n],
+                    "key_specs": [],
+                    "answer_points": [_riddle_msg_n],
+                    "refused": True,
+                    "citations": [],
+                    "paragraph_citations": _early_para_citations([_riddle_msg_n], is_safety=False),
+                    "source_excerpts": [],
+                    "total_excerpts": 0,
+                    "effective_top_k": pre_route.top_k,
+                    "entities": [],
+                    "primary_entity_key": "",
+                    "graph_mode": "empty",
+                    "facts": [],
+                    "relationships": [],
+                    "communities": [],
+                    "entities_used": [],
+                    "communities_used": [],
+                }
             # Cổng 2: kiểm tra ngoài phạm vi trên câu đã chuẩn hóa (F-49) — luôn chạy cho câu không dấu
             oos_norm = (
                 _check_out_of_scope_query(
@@ -5201,6 +4930,42 @@ def create_app(
                     "entities_used": [],
                     "communities_used": [],
                 }
+            _foreign_legality_norm = (
+                detect_foreign_jurisdiction_legality(effective_query)
+                if effective_query != req.query
+                else None
+            )
+            if _foreign_legality_norm:
+                return {
+                    "query": req.query,
+                    "normalized_query": effective_query,
+                    "mode_used": pre_route.mode,
+                    "planned_mode": pre_route.mode,
+                    "scope_tier": pre_route.scope_tier,
+                    "status": ResponseStatus.OUT_OF_DOMAIN.value,
+                    "use_local_ai": use_ai,
+                    "slm_used": pre_route.used_slm if use_ai else False,
+                    "slm_accepted": False,
+                    "slm_fallback_reason": "foreign_jurisdiction_bvtv",
+                    "answer": _foreign_legality_norm,
+                    "summary_paragraphs": [_foreign_legality_norm],
+                    "key_specs": [],
+                    "answer_points": [_foreign_legality_norm],
+                    "refused": True,
+                    "citations": [],
+                    "paragraph_citations": _early_para_citations([_foreign_legality_norm], is_safety=True),
+                    "source_excerpts": [],
+                    "total_excerpts": 0,
+                    "effective_top_k": pre_route.top_k,
+                    "entities": [],
+                    "primary_entity_key": "",
+                    "graph_mode": "empty",
+                    "facts": [],
+                    "relationships": [],
+                    "communities": [],
+                    "entities_used": [],
+                    "communities_used": [],
+                }
             retrieval_top_k = pre_route.top_k
             max_excerpts = pre_route.max_excerpts
             planned_mode = pre_route.mode
@@ -5219,6 +4984,12 @@ def create_app(
             scope_tier = "broad" if retrieval_top_k >= 16 else "balanced"
             planner_used_slm = False
             planner_fallback_reason = "explicit_override"
+
+        if _is_citrus_group_query(effective_query or req.query):
+            mentioned_entities = [
+                e for e in mentioned_entities
+                if not _is_polluted_citrus_tropical_group(e, effective_query or req.query)
+            ]
 
         # Promote whole-corpus analytical queries (including group-scoped pest ranking like "sâu bệnh trên cây ăn quả")
         _generic_noise_ek = {"sanphamvattu:giong", "sanphamvattu:dat"}
@@ -5510,6 +5281,74 @@ def create_app(
                 pre_qn_eff,
             )
         )
+        _pcc_warn = (
+            _check_pesticide_class_incompatibility(effective_query or req.query, mentioned_entities)
+            or (
+                _check_pesticide_class_incompatibility(req.query, mentioned_entities)
+                if effective_query != req.query
+                else None
+            )
+        )
+        if _pcc_warn:
+            _pcc_focus_res = _resolve_query_focus_entities(effective_query or req.query, mentioned_entities)
+            _pcc_pf_keys = _pcc_focus_res.get("primary_focus_keys") or set()
+            _pcc_ents = [
+                e for e in mentioned_entities
+                if str(e.get("entity_key") or "") in _pcc_pf_keys
+            ]
+            if not _pcc_ents:
+                _pcc_ents = [
+                    e for e in mentioned_entities
+                    if str(e.get("label") or "") in {"CayTrong", "GiongCay", "SauBenh", "HoatChatDuongChat", "SanPhamVatTu"}
+                ]
+            _pcc_ents = (_pcc_ents or mentioned_entities)[:4]
+            _pcc_paras = [_pcc_warn]
+            if pre_query_banned and "cấm" not in _pcc_warn.lower():
+                _pcc_ban_w = format_banned_bvtv_warning({
+                    "regulatory_status": "banned_or_withdrawn_vn",
+                    "banned_materials": pre_query_banned,
+                })
+                if _pcc_ban_w:
+                    _pcc_paras.append(_pcc_ban_w)
+            _pcc_wlinks = _attach_wiki_links(
+                _pcc_ents,
+                [],
+                [],
+                local_index=getattr(eng, "local_index", None),
+                explorer=exp,
+            )
+            return {
+                "query": req.query,
+                "normalized_query": effective_query,
+                "mode_used": "local" if planned_mode == "auto" else planned_mode,
+                "planned_mode": "local" if planned_mode == "auto" else planned_mode,
+                "scope_tier": "narrow",
+                "status": ResponseStatus.OUT_OF_DOMAIN.value,
+                "use_local_ai": use_ai,
+                "slm_used": planner_used_slm,
+                "slm_accepted": False,
+                "slm_fallback_reason": "pesticide_class_target_incompatibility",
+                "answer": " ".join(_pcc_paras),
+                "summary_paragraphs": _pcc_paras,
+                "key_specs": [],
+                "answer_points": list(_pcc_paras),
+                "refused": True,
+                "citations": [],
+                "paragraph_citations": _early_para_citations(_pcc_paras, is_safety=True),
+                "source_excerpts": [],
+                "total_excerpts": 0,
+                "effective_top_k": retrieval_top_k,
+                "entities": _pcc_ents,
+                "wiki_links": _pcc_wlinks,
+                "primary_entity_key": str(_pcc_ents[0].get("entity_key") or "") if _pcc_ents else "",
+                "graph_mode": "empty",
+                "facts": [],
+                "relationships": [],
+                "communities": [],
+                "entities_used": [str(e.get("ten") or "") for e in _pcc_ents if e.get("ten")],
+                "communities_used": [],
+            }
+
         if pre_query_banned and _has_banned_usage_intent_pre and not is_explicit_legality_q and not is_any_legality_q and not _asks_active_comp_pre and not _is_pure_banned_def_pre:
             _lead_ban = format_bvtv_legality_lead(pre_query_banned, asks_if_banned=False, asks_if_safe=_asks_if_safe_pre)
             _warn_ban = format_banned_bvtv_warning({
@@ -5685,6 +5524,73 @@ def create_app(
                 "entities_used": [],
                 "communities_used": [],
             }
+
+        # Kiểm tra tiền đề ghép hai loài khác họ thực vật TẤT ĐỊNH (chạy cho cả AI ON & AI OFF — Q31)
+        if len(_bio_pkeys) >= 2 and (
+            "graft_action" in pre_q_intents
+            or re.search(r"\b(?:ghép|gốc\s+ghép)\b", pre_qn_eff)
+        ):
+            _graft_rels_pre: list[dict[str, Any]] = []
+            if hasattr(exp, "get_direct_typed_edges"):
+                try:
+                    _graft_rels_pre = _call_with_neo4j_retry(
+                        lambda: exp.get_direct_typed_edges(_bio_pkeys[:4], ["LAM_GOC_GHEP_CHO"], limit=24)
+                    ) or []
+                except (OSError, RuntimeError, ValueError):
+                    _graft_rels_pre = []
+            if not _graft_rels_pre and _local_idx_live is not None:
+                _rbk_g = getattr(_local_idx_live, "rels_by_key", None) or {}
+                for _gpk in _bio_pkeys[:4]:
+                    for _gr_i in _rbk_g.get(_gpk) or ():
+                        if str(_gr_i.get("rel_type") or "") == "LAM_GOC_GHEP_CHO":
+                            _graft_rels_pre.append(_gr_i)
+            _graft_hit_pre = _detect_cross_family_graft_incompatibility(
+                effective_query or req.query,
+                mentioned_entities,
+                _bio_tax_pre,
+                _graft_rels_pre,
+                q_intents=pre_q_intents,
+            )
+            if _graft_hit_pre is not None:
+                _g_msg_pre, _g_ents_pre, _ = _graft_hit_pre
+                _g_wlinks_pre = _attach_wiki_links(
+                    _g_ents_pre,
+                    [],
+                    [],
+                    local_index=_local_idx_live,
+                    explorer=exp,
+                )
+                return {
+                    "query": req.query,
+                    "normalized_query": effective_query,
+                    "mode_used": "local" if planned_mode == "auto" else planned_mode,
+                    "planned_mode": "local" if planned_mode == "auto" else planned_mode,
+                    "scope_tier": "narrow",
+                    "status": ResponseStatus.OUT_OF_DOMAIN.value,
+                    "use_local_ai": use_ai,
+                    "slm_used": planner_used_slm,
+                    "slm_accepted": False,
+                    "slm_fallback_reason": "false_premise_graft",
+                    "answer": _g_msg_pre,
+                    "summary_paragraphs": [_g_msg_pre],
+                    "key_specs": [],
+                    "answer_points": [_g_msg_pre],
+                    "refused": True,
+                    "citations": [],
+                    "paragraph_citations": _early_para_citations([_g_msg_pre], is_safety=True),
+                    "source_excerpts": [],
+                    "total_excerpts": 0,
+                    "effective_top_k": retrieval_top_k,
+                    "entities": _g_ents_pre,
+                    "wiki_links": _g_wlinks_pre,
+                    "primary_entity_key": str(_g_ents_pre[0].get("entity_key") or "") if _g_ents_pre else "",
+                    "graph_mode": "comparison" if len(_g_ents_pre) >= 2 else ("entity_focus" if _g_ents_pre else "empty"),
+                    "facts": [],
+                    "relationships": [],
+                    "communities": [],
+                    "entities_used": [str(e.get("ten") or "") for e in _g_ents_pre if e.get("ten")],
+                    "communities_used": [],
+                }
 
         # Cổng thẩm định tiền đề sinh học/nông học bằng AI cục bộ
         # (KHÔNG chạy khi có hoạt chất BVTV cấm Q53, hoặc khi câu hỏi liên kết thuốc/hoạt chất có thật Q21!)
@@ -6085,6 +5991,22 @@ def create_app(
                     "banned_materials": pre_query_banned,
                 })
                 sum_legal = [legal_msg] + ([warn_txt] if warn_txt else [])
+                _legal_crop_ents_early = [
+                    e for e in (mentioned_entities or ())
+                    if str(e.get("label") or _concrete_entity_label(e) or "") in {"CayTrong", "GiongCay", "PhanNhomGiong"}
+                    and e.get("entity_key")
+                ]
+                _legal_wlinks_early = (
+                    _attach_wiki_links(
+                        _legal_crop_ents_early,
+                        [],
+                        [],
+                        local_index=_local_idx_pre0,
+                        explorer=exp,
+                    )
+                    if _legal_crop_ents_early
+                    else []
+                )
                 return {
                     "query": req.query,
                     "normalized_query": effective_query,
@@ -6106,13 +6028,20 @@ def create_app(
                     "source_excerpts": [],
                     "total_excerpts": 0,
                     "effective_top_k": retrieval_top_k,
-                    "entities": [],
-                    "primary_entity_key": "",
+                    "entities": _legal_crop_ents_early,
+                    "wiki_links": _legal_wlinks_early,
+                    "primary_entity_key": (
+                        str(_legal_crop_ents_early[0].get("entity_key") or "")
+                        if _legal_crop_ents_early
+                        else ""
+                    ),
                     "graph_mode": "empty",
                     "facts": [],
                     "relationships": [],
                     "communities": [],
-                    "entities_used": [],
+                    "entities_used": [
+                        str(e.get("ten") or "") for e in _legal_crop_ents_early if e.get("ten")
+                    ],
                     "communities_used": [],
                 }
             _nf_paras = [answer_text] if answer_text else []
@@ -6262,18 +6191,13 @@ def create_app(
                             pk_cand = str(r_p.get("src_key") or "").strip()
                             if pk_cand.startswith(("crop:", "caytrong:")) and pk_cand not in parent_cks:
                                 parent_cks.append(pk_cand)
-                    if not parent_cks and getattr(exp, "driver", None) is not None:
+                    if not parent_cks and hasattr(exp, "get_parent_crop_keys_for_varieties"):
                         try:
-                            with exp.driver.session(database=exp.database) as sess_p:
-                                p_rows = sess_p.run(
-                                    "MATCH (c:CayTrong)-[:BAO_GOM*1..3]->(v:GiongCay) WHERE coalesce(v.variety_key, v.key) IN $vks RETURN DISTINCT coalesce(c.crop_key, c.key) AS ck",
-                                    vks=missing_vks,
-                                ).data()
-                                for pr in p_rows:
-                                    pk_cand = str(pr.get("ck") or "").strip()
-                                    if pk_cand and pk_cand not in parent_cks:
-                                        parent_cks.append(pk_cand)
-                        except (OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                            for pk_cand in _call_with_neo4j_retry(lambda: exp.get_parent_crop_keys_for_varieties(missing_vks)) or ():
+                                pk_s = str(pk_cand or "").strip()
+                                if pk_s and pk_s not in parent_cks:
+                                    parent_cks.append(pk_s)
+                        except _NEO4J_SAFE_ERRORS + (AttributeError, TypeError, ValueError):
                             pass
                     if parent_cks:
                         p_facts = _call_with_neo4j_retry(lambda: exp.get_facts_for_entities(parent_cks[:2], limit=40))
@@ -6398,6 +6322,8 @@ def create_app(
         seen_name_idx: dict[str, int] = {}
         entities: list[dict[str, Any]] = []
         for e in [*mentioned_entities, *entities_raw]:
+            if _is_polluted_citrus_tropical_group(e, effective_query or req.query):
+                continue
             ek = str(e.get("entity_key") or "").strip()
             if ek and ek in seen_ekeys:
                 continue
@@ -6592,15 +6518,6 @@ def create_app(
                 rt_e = str(r.get("rel_type") or "")
                 sl_e = set(r.get("src_labels") or [])
                 dl_e = set(r.get("dst_labels") or [])
-                # Keep direct edges touching explicit non-crop focus anchors (pest/material)
-                touches_specific_focus = (
-                    (not _is_pure_density_q and focus_var_keys and (sk_e in focus_var_keys or dk_e in focus_var_keys))
-                    or (focus_pest_keys and (sk_e in focus_pest_keys or dk_e in focus_pest_keys))
-                    or (not _is_pure_density_q and focus_mat_keys and (sk_e in focus_mat_keys or dk_e in focus_mat_keys))
-                )
-                if touches_specific_focus:
-                    pruned.append(r)
-                    continue
                 if rt_e not in semantic_rel_allow:
                     continue
                 # Target-label constraint for BAO_GOM on variety catalogs: never include stages/organs
@@ -6721,17 +6638,28 @@ def create_app(
                         break
             interleaved_cmp: list[dict[str, Any]] = []
             seen_cmp_sig: set[tuple[str, str, str]] = set()
-            max_bucket_len = max((len(b) for b in buckets.values()), default=0)
+            cmp_nodes: set[str] = set(ordered_focus_keys)
+            per_anchor_cnt: dict[str, int] = {fk: 0 for fk in ordered_focus_keys}
+            max_bucket_len = min(14, max((len(b) for b in buckets.values()), default=0))
             for idx_b in range(max_bucket_len):
                 for fk in ordered_focus_keys:
+                    if per_anchor_cnt[fk] >= 14:
+                        continue
                     b = buckets[fk]
                     if idx_b >= len(b):
                         continue
                     rel_item = b[idx_b]
-                    sig = (str(rel_item.get("src_key") or ""), str(rel_item.get("rel_type") or ""), str(rel_item.get("dst_key") or ""))
+                    sk_i = str(rel_item.get("src_key") or "")
+                    dk_i = str(rel_item.get("dst_key") or "")
+                    sig = (sk_i, str(rel_item.get("rel_type") or ""), dk_i)
                     if sig in seen_cmp_sig:
                         continue
+                    next_nodes = cmp_nodes | ({sk_i} if sk_i else set()) | ({dk_i} if dk_i else set())
+                    if len(next_nodes) > 36:
+                        continue
                     seen_cmp_sig.add(sig)
+                    cmp_nodes = next_nodes
+                    per_anchor_cnt[fk] += 1
                     interleaved_cmp.append(rel_item)
             relationships = interleaved_cmp
             connected_cmp: set[str] = set(primary_focus_keys)
@@ -6845,6 +6773,13 @@ def create_app(
                 )
             )
             filtered_rels = _prune_hub_noise_edges(filtered_rels)
+            if not is_variety_list_q:
+                filtered_rels = _cap_open_profile_hub_edges(
+                    filtered_rels,
+                    primary_entity_key,
+                    max_per_facet=5,
+                    max_total=32,
+                )
             if not is_variety_list_q and not focus_var_keys and primary_entity_key.startswith(("caytrong:", "crop:")):
                 filtered_rels = [
                     r for r in filtered_rels
@@ -6966,7 +6901,7 @@ def create_app(
         _wants_tax_or_group_q = any(
             k in qn
             for k in ("nhóm cây", "thuộc nhóm", "xếp vào nhóm", "họ thực vật", "thuộc họ")
-        )
+        ) or bool(re.search(r"\b(?:ghép|gốc\s+ghép)\b", qn))
         if plant_keys and (
             ({"taxonomy_query", "pedigree_origin", "graft_action"} & q_intents_live)
             or "taxonomy" in q_aspects_live
@@ -7286,13 +7221,26 @@ def create_app(
                         graph_mode = "entity_focus"
                         primary_entity_key = distinct_taxon_keys[0]
 
+        _is_citrus_q = _is_citrus_group_query(effective_query or req.query)
+        _has_location_focus = any(
+            str(e.get("label") or "") == "DiaDanh" and e.get("entity_key")
+            for e in focus_info["exact_others"]
+        )
         group_focus_keys = (
             [
                 str(e.get("entity_key") or "")
                 for e in focus_info["exact_groups"]
                 if e.get("entity_key")
+                and not _is_polluted_citrus_tropical_group(e, effective_query or req.query)
             ]
-            if (ga_ctx is None and not plant_keys and not focus_pest_keys and not focus_mat_keys and not taxon_members)
+            if (
+                ga_ctx is None
+                and not plant_keys
+                and not focus_pest_keys
+                and not focus_mat_keys
+                and not taxon_members
+                and not (_is_citrus_q and _has_location_focus)
+            )
             else []
         )
         group_members: list[dict[str, Any]] = []
@@ -7342,6 +7290,51 @@ def create_app(
 
         # Inverse-Entity Handlers: TacGiaDonVi (with optional Crop x Author x Pest) & DiaDanh (with optional Crop x Location)
         inv_crop_filter_keys = [k for k in plant_keys if k.startswith(("crop:", "caytrong:"))]
+        _citrus_crop_keys: list[str] = []
+        if _is_citrus_q:
+            _citrus_crop_keys = _resolve_rutaceae_citrus_crop_keys(exp, _local_idx_live)
+            if _citrus_crop_keys:
+                _citrus_inter = [k for k in inv_crop_filter_keys if k in set(_citrus_crop_keys)]
+                if (
+                    not group_focus_keys
+                    and not group_members
+                    and not _has_location_focus
+                    and not plant_keys
+                    and not focus_pest_keys
+                    and not focus_mat_keys
+                    and not taxon_members
+                    and ga_ctx is None
+                ):
+                    g_key = "nhomcay:cay_co_mui"
+                    g_name = "Nhóm cây có múi"
+                    citrus_name_map: dict[str, str] = {}
+                    if _local_idx_live is not None:
+                        _ent_map_c = getattr(_local_idx_live, "_entity_by_key", None) or getattr(_local_idx_live, "entity_by_key", None) or {}
+                        for ck in _citrus_crop_keys:
+                            ce = _ent_map_c.get(ck) or {}
+                            if ce.get("ten"):
+                                citrus_name_map[ck] = str(ce["ten"])
+                    grp_entities = [{"entity_key": g_key, "label": "NhomCay", "ten": g_name, "cach_goi": []}]
+                    grp_edges = []
+                    for ck in _citrus_crop_keys:
+                        cn = citrus_name_map.get(ck) or ck.split(":", 1)[-1].replace("_", " ").title()
+                        group_members.append({"group_key": g_key, "group_name": g_name, "crop_key": ck, "crop_name": cn, "variety_count": 0})
+                        grp_entities.append({"entity_key": ck, "label": "CayTrong", "ten": cn, "cach_goi": []})
+                        grp_edges.append({
+                            "src_key": g_key,
+                            "src_name": g_name,
+                            "src_labels": ["NhomCay"],
+                            "rel_type": "BAO_GOM",
+                            "dst_key": ck,
+                            "dst_name": cn,
+                            "dst_labels": ["CayTrong"],
+                        })
+                    if grp_edges:
+                        entities = grp_entities
+                        relationships = grp_edges
+                        primary_entity_key = g_key
+                        graph_mode = "entity_focus"
+                inv_crop_filter_keys = _citrus_inter or _citrus_crop_keys
         _pest_host_inv_summary = ""
         _ph_edges: list[dict[str, Any]] = []
         _asks_pest_hosts_inv = bool(
@@ -7479,6 +7472,12 @@ def create_app(
                     location_focus_keys,
                     crop_keys=inv_crop_filter_keys or None,
                     limit=200,
+                )
+            if _is_citrus_q and location_members is not None:
+                location_members = _filter_location_members_citrus(
+                    location_members,
+                    _citrus_crop_keys,
+                    _load_rutaceae_citrus_terms(),
                 )
             has_loc_data = bool(
                 location_members
@@ -8291,6 +8290,7 @@ def create_app(
             and ga_ctx is None
             and global_intent_ui is not None
             and global_intent_ui.kind == "crop_groups_overview"
+            and not _is_citrus_q
         ):
             crop_groups = _call_with_neo4j_retry(lambda: exp.get_crop_groups_overview())
         # Semantic safety net: if the query asks for system crop catalog with no specific plant/pest/mat/taxon,
@@ -8299,6 +8299,7 @@ def create_app(
             not crop_groups
             and req.top_k == 0
             and ga_ctx is None
+            and not _is_citrus_q
             and not plant_keys
             and not focus_pest_keys
             and not focus_mat_keys
@@ -8868,6 +8869,25 @@ def create_app(
                 or (not plant_keys and not focus_pest_keys and not _asks_active_composition)
             )
         )
+        if banned_legal_q:
+            _seen_legal_ek = {str(e.get("entity_key") or "") for e in entities if e.get("entity_key")}
+            for _me_leg in mentioned_entities or ():
+                _ek_leg = str(_me_leg.get("entity_key") or "").strip()
+                _lbl_leg = str(_me_leg.get("label") or _concrete_entity_label(_me_leg) or "")
+                if (
+                    _ek_leg
+                    and _lbl_leg in {"CayTrong", "GiongCay", "PhanNhomGiong"}
+                ):
+                    if _ek_leg not in _seen_legal_ek:
+                        _seen_legal_ek.add(_ek_leg)
+                        entities.append({
+                            **_me_leg,
+                            "entity_key": _ek_leg,
+                            "label": _lbl_leg,
+                        })
+                    primary_focus_keys.add(_ek_leg)
+                    if not primary_entity_key:
+                        primary_entity_key = _ek_leg
         direct_banned_facts: list[dict[str, Any]] = []
         if query_banned and hasattr(exp, "get_banned_material_facts"):
             direct_banned_facts = _call_with_neo4j_retry(lambda: exp.get_banned_material_facts(query_banned, limit=8))
@@ -9589,58 +9609,55 @@ def create_app(
             if len(relationships) > 16:
                 relationships = relationships[:16]
 
-        # Kiểm tra tiền đề ghép hai loài khác họ thực vật không tương thích (W08)
+        # Kiểm tra tiền đề ghép hai loài khác họ thực vật không tương thích (W08/Q31)
         graft_reject_msg = ""
-        if "graft_action" in q_intents_live and len(taxonomy_rows) >= 2:
-            fam_entries: list[tuple[str, str]] = []
-            seen_fam_subj: set[str] = set()
-            for tr in taxonomy_rows:
-                sn_tr = str(tr.get("subject_name") or tr.get("crop_name") or "").strip()
-                sn_k = norm_vi_key(sn_tr)
-                if not sn_tr or sn_k in seen_fam_subj:
-                    continue
-                ho_taxa = [
-                    str(tk.get("ten") or "").strip()
-                    for tk in (tr.get("taxa") or [])
-                    if norm_vi_key(str(tk.get("rank") or "")) == "ho" and str(tk.get("ten") or "").strip()
-                ]
-                if ho_taxa:
-                    seen_fam_subj.add(sn_k)
-                    fam_entries.append((sn_tr, ho_taxa[0]))
-            if len(fam_entries) >= 2:
-                def _q_pos(item: tuple[str, str]) -> int:
-                    m_p = re.search(rf"(?<!\w){re.escape(norm_vi_key(item[0]))}(?!\w)", qn)
-                    return m_p.start() if m_p else 9999
-                fam_entries.sort(key=_q_pos)
-                (na, fa), (nb, fb) = fam_entries[0], fam_entries[1]
-                pair_names = {norm_vi_key(na), norm_vi_key(nb)}
-                has_pair_graft_edge = any(
-                    str(r.get("rel_type") or "") == "LAM_GOC_GHEP_CHO"
-                    and {norm_vi_key(str(r.get("src_name") or "")), norm_vi_key(str(r.get("dst_name") or ""))} == pair_names
-                    for r in relationships
-                )
-                if not has_pair_graft_edge and norm_vi_key(fa) != norm_vi_key(fb):
-                    graft_reject_msg = (
-                        f"Không thể ghép {na} (họ {fa}) lên gốc {nb} (họ {fb}) vì hai loài khác họ thực vật, "
-                        "không tương thích về cấu trúc mô dẫn và sinh lý ghép cây "
-                        "(trong WikiCrop cũng không ghi nhận quan hệ gốc ghép giữa hai loài này)."
-                    )
-                    final_summary = [graft_reject_msg]
-                    final_answer_text = graft_reject_msg
-                    filtered_key_specs = [
-                        {"subject": na, "label": "Họ thực vật", "value": fa},
-                        {"subject": nb, "label": "Họ thực vật", "value": fb},
-                    ]
-                    formatted_web["answer_points"] = [graft_reject_msg]
-                    # F-09: keep only taxonomy/graft edges touching the compared pair (<= 12)
-                    relationships = [
-                        r for r in relationships
-                        if str(r.get("rel_type") or "") in {"THUOC_PHAN_LOAI", "LAM_GOC_GHEP_CHO"}
-                        and (
-                            norm_vi_key(str(r.get("src_name") or "")) in pair_names
-                            or norm_vi_key(str(r.get("dst_name") or "")) in pair_names
-                        )
-                    ][:12]
+        _graft_hit_late = _detect_cross_family_graft_incompatibility(
+            effective_query or req.query,
+            entities,
+            taxonomy_rows,
+            relationships,
+            q_intents=q_intents_live,
+        )
+        if _graft_hit_late is not None:
+            graft_reject_msg, _graft_pair_ents, _ = _graft_hit_late
+            _graft_wlinks_late = _attach_wiki_links(
+                _graft_pair_ents,
+                [],
+                [],
+                local_index=_local_idx_live,
+                explorer=exp,
+            )
+            return {
+                "query": req.query,
+                "normalized_query": effective_query,
+                "mode_used": "local" if planned_mode == "auto" else planned_mode,
+                "planned_mode": "local" if planned_mode == "auto" else planned_mode,
+                "scope_tier": "narrow",
+                "status": ResponseStatus.OUT_OF_DOMAIN.value,
+                "use_local_ai": use_ai,
+                "slm_used": planner_used_slm,
+                "slm_accepted": False,
+                "slm_fallback_reason": "false_premise_graft",
+                "answer": graft_reject_msg,
+                "summary_paragraphs": [graft_reject_msg],
+                "key_specs": [],
+                "answer_points": [graft_reject_msg],
+                "refused": True,
+                "citations": [],
+                "paragraph_citations": _early_para_citations([graft_reject_msg], is_safety=True),
+                "source_excerpts": [],
+                "total_excerpts": 0,
+                "effective_top_k": retrieval_top_k,
+                "entities": _graft_pair_ents,
+                "wiki_links": _graft_wlinks_late,
+                "primary_entity_key": str(_graft_pair_ents[0].get("entity_key") or "") if _graft_pair_ents else "",
+                "graph_mode": "comparison" if len(_graft_pair_ents) >= 2 else ("entity_focus" if _graft_pair_ents else "empty"),
+                "facts": [],
+                "relationships": [],
+                "communities": [],
+                "entities_used": [str(e.get("ten") or "") for e in _graft_pair_ents if e.get("ten")],
+                "communities_used": [],
+            }
 
         # Từ chối trung thực câu đố/câu không có bất kỳ thực thể miền nông học nào (W13)
         def _is_non_placeholder_domain_ent(e: dict[str, Any]) -> bool:
@@ -11439,8 +11456,12 @@ def create_app(
                             if "HoatChatDuongChat" in _lbls_v or _nid_v.startswith("hoatchatduongchat:"):
                                 _has_active_node = True
                             if _lbls_v & {"SanPhamVatTu", "HoatChatDuongChat"} or _nid_v.startswith(("sanphamvattu:", "hoatchatduongchat:")):
-                                if detect_banned_bvtv_materials(materials=[_disp_v]):
+                                _bms_c = detect_banned_bvtv_materials(materials=[_disp_v], summary=str(_c.get("text_vi") or ""))
+                                if _bms_c:
                                     _has_banned_c = True
+                                    for _bm_c in _bms_c:
+                                        if _bm_c not in _mh_banned_mats:
+                                            _mh_banned_mats.append(_bm_c)
                                 elif re.search(r"\b\d{2,}\b", _disp_v) and norm_vi_key(_disp_v) not in _grounded_blob_n:
                                     _has_numeric_ungrounded = True
                     if _has_banned_c or _has_numeric_ungrounded:
@@ -12071,9 +12092,10 @@ def create_app(
                     ordered_uids.append(_uid_p)
                 _q_cit = str(_cit_p.get("quote") or "").strip()
                 _pt_cit = str(_cit_p.get("page_title") or "").strip()
+                _res_cit = str(_cit_p.get("resolved_clean_text") or "").strip()
                 if _pt_cit and _uid_p not in uid_title_map:
                     uid_title_map[_uid_p] = _pt_cit
-                uid_text_map[_uid_p] = f"{uid_text_map.get(_uid_p, '')} {_pt_cit} {_q_cit}".strip()
+                uid_text_map[_uid_p] = f"{uid_text_map.get(_uid_p, '')} {_pt_cit} {_res_cit} {_q_cit}".strip()
             valid_uid_set = set(ordered_uids)
             for _ex_p in excerpts:
                 _uid_e = str(_ex_p.get("unit_id") or "").strip()
@@ -12084,11 +12106,19 @@ def create_app(
                     uid_title_map[_uid_e] = _pt_e
                 _ex_blob = " ".join([
                     _pt_e,
+                    str(_ex_p.get("resolved_clean_text") or ""),
                     str(_ex_p.get("full_text") or ""),
                     str(_ex_p.get("clean_text") or ""),
                     *(str(q or "") for q in (_ex_p.get("quotes") or ())),
                 ]).strip()
                 uid_text_map[_uid_e] = f"{uid_text_map.get(_uid_e, '')} {_ex_blob}".strip()
+            for _su_p in scoped_units:
+                if not isinstance(_su_p, dict):
+                    continue
+                _uid_su = str(_su_p.get("unit_id") or "").strip()
+                _res_su = str(_su_p.get("resolved_clean_text") or "").strip()
+                if _uid_su and _uid_su in valid_uid_set and _res_su:
+                    uid_text_map[_uid_su] = f"{uid_text_map.get(_uid_su, '')} {_res_su}".strip()
 
             uid_norm_map: dict[str, str] = {u: norm_vi_key(txt) for u, txt in uid_text_map.items()}
             uid_tok_map: dict[str, set[str]] = {
@@ -12335,94 +12365,29 @@ def create_app(
                         if _cs:
                             _community[_summary_key] = f"{_comm_warn} {_cs}".strip()
                             break
-        _legal_inline_strip_re = re.compile(r"\s*(?:[•·\-–—]\s*)?\[Cảnh báo pháp lý:[^\]]*(?:\]\.?|$)\s*", re.IGNORECASE)
-        _non_warning_paras: list[str] = []
-        for _p_nw in final_summary:
-            _p_nw_s = str(_p_nw or "").strip()
-            if not _p_nw_s or re.match(r"^\s*\[?cảnh\s+báo\s+pháp\s+lý", _p_nw_s, re.IGNORECASE):
-                continue
-            if any(bw and bw == _p_nw_s for bw in banned_warns) or (_supp_warn and _p_nw_s == _supp_warn):
-                continue
-            _p_nw_clean = _legal_inline_strip_re.sub(" ", _p_nw_s).strip()
-            if _p_nw_clean:
-                _non_warning_paras.append(_p_nw_clean)
-        # F-13 invariant: scope summary-level BVTV warnings strictly to query + rendered summary_paragraphs
-        # (key_specs rows already carry inline warnings in answer_formatter.py when applicable).
-        _output_banned = detect_banned_bvtv_materials(summary=" ".join(_non_warning_paras))
-        if not query_banned and not _output_banned and _non_warning_paras:
-            banned_warns = []
+        _compliance_res = apply_bvtv_output_compliance(
+            effective_query or req.query,
+            final_summary,
+            final_answer_points,
+            filtered_key_specs,
+            facts=safe_facts,
+            query_banned=query_banned,
+            multihop_banned=_mh_banned_mats or None,
+        )
+        final_summary = _compliance_res["summary_paragraphs"]
+        final_answer_points = _compliance_res["answer_points"]
+        filtered_key_specs = _compliance_res["key_specs"]
+        banned_warns = _compliance_res["banned_warnings"]
+        direct_banned_warns = list(banned_warns) if query_banned else []
+        if banned_warns:
+            _supp_warn = ""
+        else:
             if _has_synthesized_graph_answer or _is_sym_only_q or (_has_legal_hd and not _supp_still_mentioned):
                 _supp_warn = ""
-            final_summary = _non_warning_paras
-        elif (_has_synthesized_graph_answer or _is_sym_only_q) and not query_banned and not _output_banned:
-            # Eliminate phantom banned BVTV warnings when a dedicated synthesized graph answer replaced prose/facts
-            banned_warns = []
-            _supp_warn = ""
-            final_summary = _non_warning_paras
-        elif not query_banned and _output_banned:
-            _out_warn_only = format_banned_bvtv_warning({
-                "regulatory_status": "banned_or_withdrawn_vn",
-                "banned_materials": _output_banned,
-            })
-            banned_warns = [_out_warn_only] if _out_warn_only else []
-            _supp_warn = ""
-        # Consolidate ALL active banned materials into ONE warning banner (never suppress queried active with output active).
-        _merged_final_banned: list[str] = []
-        for _bm_f in (*(query_banned or ()), *(_output_banned or ())):
-            _bm_fs = str(_bm_f or "").strip()
-            if _bm_fs and _bm_fs not in _merged_final_banned:
-                _merged_final_banned.append(_bm_fs)
-        if _merged_final_banned:
-            _cons_warn = format_banned_bvtv_warning({
-                "regulatory_status": "banned_or_withdrawn_vn",
-                "banned_materials": _merged_final_banned,
-            })
-            if _cons_warn:
-                final_summary = (
-                    [_cons_warn, *_non_warning_paras]
-                    if query_banned
-                    else [*_non_warning_paras, _cons_warn]
-                )
-                banned_warns = [_cons_warn]
-                direct_banned_warns = [_cons_warn] if query_banned else []
-                _supp_warn = ""
-            final_answer_text = " ".join(str(p or "") for p in final_summary).strip()
-        # Re-ensure direct_banned_warns / banned_warns / _supp_warn appear verbatim once
-        _joined_after_polish = " ".join(final_summary)
-        for _dw in reversed(direct_banned_warns):
-            if _dw and _dw not in _joined_after_polish:
-                final_summary = [_dw, *final_summary]
-                _joined_after_polish = " ".join(final_summary)
-        for _bw in banned_warns:
-            if _bw and _bw not in _joined_after_polish:
-                final_summary.append(_bw)
-                _joined_after_polish = " ".join(final_summary)
-        if _supp_warn and not any(
-            "[Cảnh báo pháp lý:" in str(p or "") for p in final_summary
-        ):
-            final_summary = [*final_summary, _supp_warn] if final_summary else [_supp_warn]
-        _legal_marker = "[C\u1ea3nh b\u00e1o ph\u00e1p l\u00fd:"
-        _legal_seen = False
-        _deduped_summary: list[str] = []
-        _legal_pattern = r"\s*(?:[•·\-–—]\s*)?\[Cảnh báo pháp lý:[^\]]*(?:\]\.?|$)\s*"
-        for _p_legal in final_summary:
-            _p_legal = str(_p_legal or "").strip()
-            if _legal_marker not in _p_legal or not _legal_seen:
-                _deduped_summary.append(_p_legal)
-                _legal_seen = _legal_seen or _legal_marker in _p_legal
-                continue
-            _p_without_legal = re.sub(_legal_pattern, " ", _p_legal).strip()
-            _p_without_legal = re.sub(r"\s{2,}", " ", _p_without_legal).strip()
-            if _p_without_legal:
-                _deduped_summary.append(_p_without_legal)
-        final_summary = _deduped_summary
-        if query_banned and final_summary:
-            _lead_legal = [p for p in final_summary if "[Cảnh báo pháp lý:" in str(p or "")]
-            _non_legal = [p for p in final_summary if "[Cảnh báo pháp lý:" not in str(p or "")]
-            if _lead_legal and _non_legal:
-                final_summary = [*_lead_legal, *_non_legal]
-        if final_summary:
-            final_answer_text = " ".join(final_summary)
+            if _supp_warn and not any("[Cảnh báo pháp lý:" in str(p or "") for p in final_summary):
+                final_summary = [*final_summary, _supp_warn] if final_summary else [_supp_warn]
+                if not any("[Cảnh báo pháp lý:" in str(pt or "") for pt in final_answer_points):
+                    final_answer_points = [*final_answer_points, _supp_warn] if final_answer_points else [_supp_warn]
         if final_summary != _summary_before_wave2:
             if final_summary:
                 final_answer_points = list(final_summary)
@@ -12431,11 +12396,15 @@ def create_app(
                     pt for pt in final_answer_points
                     if not re.search(r"cảnh\s+báo\s+pháp\s+lý", str(pt or ""), re.IGNORECASE)
                 ]
+        elif final_summary and not final_answer_points:
+            final_answer_points = list(final_summary)
         if not banned_warns and not _supp_warn:
             final_answer_points = [
                 pt for pt in final_answer_points
                 if not re.search(r"cảnh\s+báo\s+pháp\s+lý", str(pt or ""), re.IGNORECASE)
             ]
+        if final_summary:
+            final_answer_text = " ".join(str(p or "") for p in final_summary).strip()
 
         # v7 fail-closed coverage classification for single-target plant queries (mention_only / stub_empty)
         resp_status = ResponseStatus.ANSWERED.value
@@ -12712,6 +12681,17 @@ def create_app(
         final_summary = _final_summary_once
         if final_summary:
             final_answer_text = " ".join(final_summary)
+            if final_summary != _summary_before_wave2 or not final_answer_points:
+                final_answer_points = [
+                    pt
+                    for p in final_summary
+                    for pt in (split_answer_points(p) or [p])
+                ]
+        elif final_answer_points and not banned_warns and not _supp_warn:
+            final_answer_points = [
+                pt for pt in final_answer_points
+                if not re.search(r"cảnh\s+báo\s+pháp\s+lý", str(pt or ""), re.IGNORECASE)
+            ]
         out_paragraph_citations = _build_paragraph_citations_for_summary()
 
         for _entity_out in entities:
@@ -12802,9 +12782,19 @@ def create_app(
         return snap
 
     @app.post("/api/ask/cancel/{job_id}")
-    def api_ask_cancel(job_id: str) -> dict[str, Any]:
+    def api_ask_cancel(job_id: str, request: Request) -> dict[str, Any]:
         store: _AskJobStore = app.state.ask_jobs
-        if not store.cancel(job_id):
+        snap = store.get_snapshot(job_id)
+        if snap is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên truy vấn hoặc phiên đã hết hạn.")
+        caller_cid = _resolve_client_id(request)
+        if not store.cancel(job_id, client_id=caller_cid):
+            cur = store.get_snapshot(job_id)
+            if cur is not None and cur.get("status") in {"queued", "running"}:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Không có quyền hủy phiên truy vấn của người dùng khác.",
+                )
             raise HTTPException(status_code=404, detail="Không tìm thấy phiên truy vấn hoặc phiên đã hết hạn.")
         return {"job_id": job_id, "cancelled": True}
 

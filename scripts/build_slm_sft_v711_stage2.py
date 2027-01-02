@@ -414,8 +414,10 @@ def _make_vp_row(q: str, prof: str, verdict: str, reason: str, variant: str) -> 
     ok, err = validate_task_payload("verify_premise", user_str, asst_str)
     if not ok:
         raise ValueError(f"Invalid generated verify_premise payload ({err}): {user_str} -> {asst_str}")
+    sh = schema_hash_v711()
     return {
-        "sample_id": make_sample_id(schema_hash_v711(), "verify_premise", variant, user_str),
+        "sample_id": make_sample_id(sh, "verify_premise", variant, user_str),
+        "schema_hash": sh,
         "task": "verify_premise",
         "variant": variant,
         "source_page_ids": [],
@@ -433,17 +435,64 @@ def _light_query_variant(q: str, variant_idx: int) -> str:
     return _strip_accents(q)
 
 
+def _extract_query_keys(row: dict[str, Any]) -> tuple[str, str]:
+    try:
+        uq = str(json.loads(str(row.get("user") or "")).get("query") or "")
+    except json.JSONDecodeError:
+        uq = ""
+    return (_norm_exact(uq), _norm_ascii(uq)) if uq else ("", "")
+
+
+def _split_stage2_groups(
+    grouped_rows: list[tuple[str, dict[str, Any]]],
+    *,
+    val_ratio: float = 0.10,
+    rng: random.Random,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Partition Stage-2 rows by base-query group so no variant leaks across train and val."""
+    by_verdict_groups: dict[str, dict[str, list[dict[str, Any]]]] = {"FALSE_PREMISE": defaultdict(list), "VALID": defaultdict(list)}
+    for gkey, row in grouped_rows:
+        verdict = str(json.loads(str(row["assistant"]))["verdict"])
+        by_verdict_groups[verdict][gkey].append(row)
+
+    s2_train: list[dict[str, Any]] = []
+    s2_val: list[dict[str, Any]] = []
+    for verdict in ("FALSE_PREMISE", "VALID"):
+        groups = list(by_verdict_groups[verdict].values())
+        rng.shuffle(groups)
+        target_val = max(1, round(sum(len(g) for g in groups) * val_ratio)) if len(groups) > 1 else 0
+        val_count = 0
+        for grp in groups:
+            if val_count < target_val:
+                s2_val.extend(grp)
+                val_count += len(grp)
+            else:
+                s2_train.extend(grp)
+    return s2_train, s2_val
+
+
 def main() -> int:
     rng = random.Random(7112)
+    sh = schema_hash_v711()
     forbidden_q, blocked_crop_axes = _load_forbidden_sets()
     print(f"Loaded forbidden_q={len(forbidden_q)}, blocked_crop_axes={len(blocked_crop_axes)}")
 
-    new_rows: list[dict[str, Any]] = []
+    grouped_new_rows: list[tuple[str, dict[str, Any]]] = []
     seen_pairs: set[str] = set()
     skipped_leak = 0
     skipped_collision = 0
 
-    def _try_add(q: str, prof: str, verdict: str, reason: str, variant: str, *, crop_norm: str = "", axis_tag: str = "") -> bool:
+    def _try_add(
+        q: str,
+        prof: str,
+        verdict: str,
+        reason: str,
+        variant: str,
+        *,
+        crop_norm: str = "",
+        axis_tag: str = "",
+        group_key: str = "",
+    ) -> bool:
         nonlocal skipped_leak, skipped_collision
         qn, qa = _norm_exact(q), _norm_ascii(q)
         if qn in forbidden_q or qa in forbidden_q:
@@ -452,12 +501,12 @@ def main() -> int:
         if crop_norm and axis_tag and (crop_norm, axis_tag) in blocked_crop_axes:
             skipped_collision += 1
             return False
-        # Dedup on (query_norm, profile_norm)
         pk = f"{qn}||{_norm_exact(prof)}"
         if pk in seen_pairs:
             return False
         seen_pairs.add(pk)
-        new_rows.append(_make_vp_row(q, prof, verdict, reason, variant))
+        gkey = group_key or (f"{axis_tag}:{crop_norm}" if (axis_tag and crop_norm) else qa)
+        grouped_new_rows.append((gkey, _make_vp_row(q, prof, verdict, reason, variant)))
         return True
 
     # 1. Generate ~650 FALSE_PREMISE rows (50/50 real plant_profile vs "không xác định")
@@ -479,37 +528,50 @@ def main() -> int:
     for idx, (axis_tag, q_text, plant_prof, r_text, crop_norm) in enumerate(fp_candidates):
         if fp_added >= target_fp:
             break
-        # 50/50 real profile vs "không xác định"
         prof = plant_prof if (idx % 2 == 0) else "không xác định"
         q_var = _light_query_variant(q_text, 0 if (idx % 5 != 4) else 2)
-        if _try_add(q_var, prof, "FALSE_PREMISE", r_text, f"s2_fp_{axis_tag}", crop_norm=crop_norm, axis_tag=axis_tag):
+        if _try_add(
+            q_var,
+            prof,
+            "FALSE_PREMISE",
+            r_text,
+            f"s2_fp_{axis_tag}",
+            crop_norm=crop_norm,
+            axis_tag=axis_tag,
+            group_key=f"fp:{_norm_ascii(q_text)}",
+        ):
             fp_added += 1
 
-    # Add complementary missing-profile version for a subset so model truly learns both profile regimes
     if fp_added < target_fp:
         for idx, (axis_tag, q_text, plant_prof, r_text, crop_norm) in enumerate(fp_candidates):
             if fp_added >= target_fp:
                 break
             prof = "không xác định" if (idx % 2 == 0) else plant_prof
-            if _try_add(q_text, prof, "FALSE_PREMISE", r_text, f"s2_fp_flip_{axis_tag}", crop_norm=crop_norm, axis_tag=axis_tag):
+            if _try_add(
+                q_text,
+                prof,
+                "FALSE_PREMISE",
+                r_text,
+                f"s2_fp_flip_{axis_tag}",
+                crop_norm=crop_norm,
+                axis_tag=axis_tag,
+                group_key=f"fp:{_norm_ascii(q_text)}",
+            ):
                 fp_added += 1
 
     # 2. Generate ~350 hard contrastive VALID rows (50/50 real profile vs "không xác định", plus paraphrase variants)
     target_valid = 350
     valid_added = 0
-    # Pass 1: every control with real profile
     for q_text, plant_prof in _VALID_CONTRASTIVE:
         if valid_added >= target_valid:
             break
-        if _try_add(q_text, plant_prof, "VALID", "", "s2_valid_prof"):
+        if _try_add(q_text, plant_prof, "VALID", "", "s2_valid_prof", group_key=f"val:{_norm_ascii(q_text)}"):
             valid_added += 1
-    # Pass 2: every control with "không xác định"
     for q_text, _plant_prof in _VALID_CONTRASTIVE:
         if valid_added >= target_valid:
             break
-        if _try_add(q_text, "không xác định", "VALID", "", "s2_valid_unk"):
+        if _try_add(q_text, "không xác định", "VALID", "", "s2_valid_unk", group_key=f"val:{_norm_ascii(q_text)}"):
             valid_added += 1
-    # Pass 3: accent-stripped / punctuation variants balanced 50/50 profile
     prefixes = ("Cho hỏi: ", "Bà con cho biết ", "Xin hỏi về ", "Trong thực tế, ")
     for pass_i in range(4):
         if valid_added >= target_valid:
@@ -525,10 +587,45 @@ def main() -> int:
                 q_low = q_text[0].lower() + q_text[1:] if len(q_text) > 1 else q_text
                 qv = pref + q_low
                 prof = "không xác định" if (idx % 2 == 0) else plant_prof
-            if _try_add(qv, prof, "VALID", "", f"s2_valid_var_{pass_i}"):
+            if _try_add(qv, prof, "VALID", "", f"s2_valid_var_{pass_i}", group_key=f"val:{_norm_ascii(q_text)}"):
                 valid_added += 1
 
-    # 3. Stratified anti-forgetting replay: 500 rows/task from Stage-1 train.jsonl
+    s2_train_rows, s2_val_rows = _split_stage2_groups(grouped_new_rows, val_ratio=0.10, rng=rng)
+    new_rows = [*s2_train_rows, *s2_val_rows]
+
+    # Load Stage-1 val & gold_eval to enforce strict train/val/gold separation
+    base_val_rows = [
+        json.loads(ln)
+        for ln in (BASE_SFT_DIR / "val.jsonl").read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+    base_gold_rows = [
+        json.loads(ln)
+        for ln in (BASE_SFT_DIR / "gold_eval.jsonl").read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+    combined_val = [*base_val_rows, *s2_val_rows]
+    rng.shuffle(combined_val)
+
+    val_gold_queries: set[str] = set()
+    val_gold_pids: set[int] = set()
+    val_gold_ids: set[str] = set()
+    for r in [*combined_val, *base_gold_rows]:
+        if r.get("schema_hash") and r.get("schema_hash") != sh:
+            raise RuntimeError(f"Base val/gold schema_hash mismatch: {r.get('schema_hash')} != {sh}")
+        r.setdefault("schema_hash", sh)
+        sid = str(r.get("sample_id") or "")
+        if sid:
+            val_gold_ids.add(sid)
+        qe, qa = _extract_query_keys(r)
+        if qe:
+            val_gold_queries.add(qe)
+            val_gold_queries.add(qa)
+        for p in r.get("source_page_ids") or []:
+            if str(p).isdigit():
+                val_gold_pids.add(int(p))
+
+    # 3. Stratified anti-forgetting replay: 500 rows/task from Stage-1 train.jsonl, excluding any val/gold overlap
     base_train_rows = [
         json.loads(ln)
         for ln in (BASE_SFT_DIR / "train.jsonl").read_text(encoding="utf-8").splitlines()
@@ -537,8 +634,21 @@ def main() -> int:
     by_task: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in base_train_rows:
         t = str(r.get("task") or "")
-        if t in VALID_TASK_NAMES:
-            by_task[t].append(r)
+        if t not in VALID_TASK_NAMES:
+            continue
+        if r.get("schema_hash") and r.get("schema_hash") != sh:
+            continue
+        r.setdefault("schema_hash", sh)
+        sid = str(r.get("sample_id") or "")
+        if sid and sid in val_gold_ids:
+            continue
+        qe, qa = _extract_query_keys(r)
+        if qe and (qe in val_gold_queries or qa in val_gold_queries):
+            continue
+        rpids = {int(p) for p in (r.get("source_page_ids") or []) if str(p).isdigit()}
+        if rpids & val_gold_pids:
+            continue
+        by_task[t].append(r)
 
     replay_rows: list[dict[str, Any]] = []
     replay_per_task = 500
@@ -547,38 +657,53 @@ def main() -> int:
         rng.shuffle(pool)
         replay_rows.extend(pool[:replay_per_task])
 
-    combined = list(new_rows) + list(replay_rows)
+    combined = [*s2_train_rows, *replay_rows]
     rng.shuffle(combined)
 
-    # Final schema + zero-leak check across ALL rows
+    # Final schema, zero-leak, and train/val/gold disjointness verification
     leak_hits = 0
-    for r in combined:
+    for r in [*combined, *combined_val]:
         t = str(r["task"])
+        if r.get("schema_hash") != sh:
+            raise RuntimeError(f"Missing or mismatched schema_hash on task={t}")
         ok, err = validate_task_payload(t, str(r["user"]), str(r["assistant"]))
         if not ok:
             raise RuntimeError(f"Schema validation failed on task={t}: {err}")
-        try:
-            uq = str(json.loads(str(r["user"])).get("query") or "")
-            if (
-                uq
-                and t == "verify_premise"
-                and r.get("variant", "").startswith("s2_")
-                and (_norm_exact(uq) in forbidden_q or _norm_ascii(uq) in forbidden_q)
-            ):
-                leak_hits += 1
-        except json.JSONDecodeError:
-            pass
+        qe, qa = _extract_query_keys(r)
+        if qe and t == "verify_premise" and str(r.get("variant") or "").startswith("s2_") and (qe in forbidden_q or qa in forbidden_q):
+            leak_hits += 1
     if leak_hits != 0:
         raise RuntimeError(f"Detected {leak_hits} leaks in Stage-2 generated rows!")
 
-    # Write outputs cleanly
+    def _split_sets(rows: list[dict[str, Any]]) -> tuple[set[str], set[int], set[str]]:
+        qs: set[str] = set()
+        ps: set[int] = set()
+        ids: set[str] = set()
+        for row in rows:
+            sid = str(row.get("sample_id") or "")
+            if sid:
+                ids.add(sid)
+            qe, qa = _extract_query_keys(row)
+            if qe:
+                qs.add(qe)
+                qs.add(qa)
+            for p in row.get("source_page_ids") or []:
+                if str(p).isdigit():
+                    ps.add(int(p))
+        return qs, ps, ids
+
+    tr_q, tr_p, tr_id = _split_sets(combined)
+    va_q, va_p, va_id = _split_sets(combined_val)
+    go_q, go_p, go_id = _split_sets(base_gold_rows)
+    if (tr_q & va_q) or (tr_q & go_q) or (tr_p & va_p) or (tr_p & go_p) or (tr_id & va_id) or (tr_id & go_id):
+        raise RuntimeError("Stage-2 train/val/gold overlap detected!")
+
+    # Write outputs cleanly (UTF-8 without BOM, LF line endings)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    train_path = OUT_DIR / "train.jsonl"
-    train_path.write_text(
-        "\n".join(json.dumps(r, ensure_ascii=False) for r in combined) + "\n",
-        encoding="utf-8",
-    )
-    shutil.copy2(BASE_SFT_DIR / "val.jsonl", OUT_DIR / "val.jsonl")
+    with (OUT_DIR / "train.jsonl").open("w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(json.dumps(r, ensure_ascii=False) for r in combined) + "\n")
+    with (OUT_DIR / "val.jsonl").open("w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(json.dumps(r, ensure_ascii=False) for r in combined_val) + "\n")
     shutil.copy2(BASE_SFT_DIR / "gold_eval.jsonl", OUT_DIR / "gold_eval.jsonl")
 
     task_counts = Counter(r["task"] for r in combined)
@@ -590,9 +715,12 @@ def main() -> int:
     meta = {
         "dataset_version": f"{SCHEMA_VERSION}-stage2",
         "schema_version": SCHEMA_VERSION,
-        "schema_hash": schema_hash_v711(),
+        "schema_hash": sh,
         "train_total": len(combined),
+        "val_total": len(combined_val),
         "new_verify_premise": len(new_rows),
+        "new_verify_premise_train": len(s2_train_rows),
+        "new_verify_premise_val": len(s2_val_rows),
         "new_vp_verdicts": dict(vp_verdicts),
         "new_vp_profile_mix": dict(vp_prof),
         "replay_total": len(replay_rows),
@@ -600,6 +728,8 @@ def main() -> int:
         "task_counts": dict(sorted(task_counts.items())),
         "skipped_leak": skipped_leak,
         "skipped_crop_axis_collision": skipped_collision,
+        "overlap_train_val_queries": len(tr_q & va_q),
+        "overlap_train_val_pages": len(tr_p & va_p),
         "final_leak_hits": leak_hits,
         "schema_errors": 0,
     }
