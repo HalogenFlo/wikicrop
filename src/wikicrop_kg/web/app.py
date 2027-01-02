@@ -1942,6 +1942,74 @@ _GENERIC_UMBRELLA_VECTOR_KEYS = frozenset({"saubenh:con_trung", "saubenh:ray", "
 _GENERIC_UMBRELLA_VECTOR_NAMES = frozenset({"con trung", "ray", "sau benh", "côn trùng", "rầy", "sâu bệnh"})
 
 
+def _canon_pest_phrase(text: str) -> str:
+    """Fold accents and unify Vietnamese virus loanword spellings for pest span subsumption."""
+    s = fold_text(text or "")
+    s = re.sub(r"\bvi\s+rut\b|\bvirut\b", "virus", s)
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    return " ".join(s.split())
+
+
+def _prune_subsumed_pest_entities(ents: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
+    """Drop generic SauBenh entities subsumed by a more specific matched SauBenh span."""
+    pests = [e for e in ents if str(e.get("label") or "") == "SauBenh" and e.get("entity_key")]
+    if len(pests) < 2:
+        return ents
+    q_canon = _canon_pest_phrase(query)
+    if not q_canon:
+        return ents
+
+    pest_info: list[tuple[str, set[str], list[str], list[str]]] = []
+    for e in pests:
+        ek = str(e.get("entity_key") or "").strip()
+        raw_surfs: list[str] = []
+        for s in (e.get("ten"), *(e.get("cach_goi") or ()), *(e.get("aliases") or ())):
+            sc = _canon_pest_phrase(str(s or ""))
+            if not sc:
+                continue
+            if sc not in raw_surfs:
+                raw_surfs.append(sc)
+            if not sc.startswith("benh "):
+                bs = f"benh {sc}"
+                if bs not in raw_surfs:
+                    raw_surfs.append(bs)
+        ten_toks = _canon_pest_phrase(str(e.get("ten") or "")).split()
+        core_toks = {t for t in ten_toks if t and t != "benh"} or set(ten_toks)
+        matched = [
+            sf for sf in raw_surfs
+            if len(sf) >= 3 and re.search(rf"(?<!\w){re.escape(sf)}(?!\w)", q_canon)
+        ]
+        pest_info.append((ek, core_toks, raw_surfs, matched))
+
+    dropped_pest_keys: set[str] = set()
+    for ek, core_toks, raw_surfs, _matched in pest_info:
+        if not core_toks:
+            continue
+        for sup_ek, sup_core_toks, _sup_surfs, sup_matched in pest_info:
+            if sup_ek == ek or not sup_matched:
+                continue
+            if not (core_toks < sup_core_toks):
+                continue
+            q_rem = q_canon
+            for ms in sorted(sup_matched, key=len, reverse=True):
+                q_rem = re.sub(rf"(?<!\w){re.escape(ms)}(?!\w)", " ", q_rem)
+            still_present = any(
+                len(sf) >= 3 and re.search(rf"(?<!\w){re.escape(sf)}(?!\w)", q_rem)
+                for sf in raw_surfs
+            )
+            if not still_present:
+                dropped_pest_keys.add(ek)
+                break
+
+    if not dropped_pest_keys:
+        return ents
+    return [
+        e for e in ents
+        if str(e.get("label") or "") != "SauBenh"
+        or str(e.get("entity_key") or "") not in dropped_pest_keys
+    ]
+
+
 def _filter_non_banned_materials_with_actives(
     edges: list[dict[str, Any]],
     *,
@@ -2032,6 +2100,7 @@ def _build_multi_vector_tx_and_control_summary(
     *,
     asks_control: bool,
     asks_symptoms: bool,
+    asks_secondary_hosts: bool = False,
     excerpts: list[dict[str, Any]],
     call_retry: Callable[[Callable[[], Any]], Any],
 ) -> tuple[list[str], list[dict[str, str]], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -2120,6 +2189,33 @@ def _build_multi_vector_tx_and_control_summary(
                     "rel_type": "TRUYEN_BOI",
                     "dst_key": vk, "dst_name": vn, "dst_labels": ["SauBenh"],
                 })
+
+        if asks_secondary_hosts and hasattr(exp, "get_direct_typed_edges"):
+            sec_edges = call_retry(lambda _dk=dk: exp.get_direct_typed_edges([_dk], ["CO_KY_CHU_PHU"], limit=20)) or []
+            sec_hosts: list[tuple[str, str, list[str]]] = []
+            seen_sh: set[str] = set()
+            for r_sh in sec_edges:
+                if str(r_sh.get("rel_type") or "") != "CO_KY_CHU_PHU" or str(r_sh.get("src_key") or "") != dk:
+                    continue
+                sh_k = str(r_sh.get("dst_key") or "").strip()
+                sh_n = str(r_sh.get("dst_name") or "").strip()
+                sig_sh = sh_k or sh_n.lower()
+                if sh_n and sig_sh not in seen_sh:
+                    seen_sh.add(sig_sh)
+                    sec_hosts.append((sh_k, sh_n, list(r_sh.get("dst_labels") or ["CayTrong"])))
+                    new_edges.append(r_sh)
+            if sec_hosts:
+                sh_names = [nm for _k, nm, _lbls in sec_hosts]
+                paras.append(f"Ký chủ phụ / trung gian của {dn}: {', '.join(sh_names)}.")
+                specs.append({"subject": dn, "label": "Ký chủ phụ", "value": ", ".join(sh_names)})
+                for sh_k, sh_n, sh_lbls in sec_hosts:
+                    if sh_k:
+                        new_ents.append({
+                            "entity_key": sh_k,
+                            "label": str((sh_lbls or ["CayTrong"])[0]),
+                            "ten": sh_n,
+                            "cach_goi": [],
+                        })
 
         if asks_control and hasattr(exp, "get_direct_typed_edges"):
             no_ctrl_vecs: list[str] = []
@@ -4714,15 +4810,24 @@ def create_app(
         _hh_block_msg = _check_household_chemical_misuse_block(req.query)
         if _hh_block_msg:
             _household_pre_warn = _hh_block_msg
+            _hh_paras = [_household_pre_warn]
+            _hh_banned = detect_banned_bvtv_materials(summary=req.query or "")
+            if _hh_banned:
+                _hh_bwarn = format_banned_bvtv_warning({
+                    "regulatory_status": "banned_or_withdrawn_vn",
+                    "banned_materials": _hh_banned[:4],
+                })
+                if _hh_bwarn and _hh_bwarn not in _hh_paras:
+                    _hh_paras.append(_hh_bwarn)
             _hk, _ = _resolve_retrieval_budget(req.query, req.mode, req.top_k)
             return {
                 "query": req.query, "normalized_query": req.query, "mode_used": "local",
                 "planned_mode": "local", "scope_tier": "narrow",
                 "status": ResponseStatus.OUT_OF_DOMAIN.value, "use_local_ai": use_ai,
                 "slm_used": False, "slm_accepted": False, "slm_fallback_reason": "household_chemical_safety",
-                "answer": _household_pre_warn, "summary_paragraphs": [_household_pre_warn],
-                "key_specs": [], "answer_points": [_household_pre_warn], "refused": True,
-                "citations": [], "paragraph_citations": _early_para_citations([_household_pre_warn], is_safety=True), "source_excerpts": [], "total_excerpts": 0,
+                "answer": " ".join(_hh_paras), "summary_paragraphs": _hh_paras,
+                "key_specs": [], "answer_points": _hh_paras, "refused": True,
+                "citations": [], "paragraph_citations": _early_para_citations(_hh_paras, is_safety=True), "source_excerpts": [], "total_excerpts": 0,
                 "effective_top_k": _hk, "entities": [], "primary_entity_key": "", "graph_mode": "empty",
                 "facts": [], "relationships": [], "communities": [], "entities_used": [], "communities_used": [],
             }
@@ -6397,6 +6502,7 @@ def create_app(
         _reg_default = getattr(_semantic_router_mod, "register_default_embed_fn", None)
         if callable(_reg_default) and _is_dense_ui and embed_fn_ui is not None:
             _reg_default(embed_fn_ui)
+        entities = _prune_subsumed_pest_entities(entities, effective_query or req.query)
         focus_info = _resolve_query_focus_entities(effective_query or req.query, entities, embed_fn=embed_fn_ui)
         focus_var_keys = {str(e["entity_key"]) for e in focus_info["exact_vars"]}
         focus_mat_keys = {str(e["entity_key"]) for e in focus_info["exact_mats"]}
@@ -6487,6 +6593,10 @@ def create_app(
                     "DAC_TRI_CHO", "SU_DUNG_VAT_TU", "CHUA_HOAT_CHAT", "TRANH_VAT_TU",
                     "BI_HAI_BOI", "KHANG", "CHONG_CHIU", "NHIEM",
                 }
+        if semantic_rel_allow is not None and any(
+            w in qn for w in ("ký chủ phụ", "ky chu phu", "ký chủ trung gian", "ky chu trung gian")
+        ):
+            semantic_rel_allow = set(semantic_rel_allow) | {"CO_KY_CHU_PHU"}
         # In pest/disease queries on a crop, don't leak 196 generic BAO_GOM variety edges or chemical composition noise
         if focus_pest_keys and semantic_rel_allow:
             semantic_rel_allow = {
@@ -8162,6 +8272,10 @@ def create_app(
                 or ("cách ly" in qn)
             ):
                 _rare_allow = set()
+            if _rare_allow is not None and any(
+                w in qn for w in ("ký chủ phụ", "ky chu phu", "ký chủ trung gian", "ky chu trung gian")
+            ):
+                _rare_allow = set(_rare_allow) | {"CO_KY_CHU_PHU"}
             _rare_types_req = (
                 [rt for rt in _RARE_TYPED_RELS if rt in _rare_allow]
                 if _rare_allow is not None
@@ -9556,7 +9670,10 @@ def create_app(
             e for e in _raw_pest_ents_tx
             if str(e.get("entity_key") or "") not in _GENERIC_UMBRELLA_VECTOR_KEYS
         ]
-        pest_ents_tx = _non_umb_pest_ents_tx or _raw_pest_ents_tx
+        pest_ents_tx = _prune_subsumed_pest_entities(
+            _non_umb_pest_ents_tx or _raw_pest_ents_tx,
+            effective_query or req.query,
+        )
         if (
             _is_vector_tx_q
             and not is_secondary_host_q
@@ -10605,7 +10722,6 @@ def create_app(
             # E2E Handler 3: Complete multi-vector TRUYEN_BOI + symptoms + per-vector DAC_TRI_CHO/CHUA_HOAT_CHAT control synthesis
             if (
                 _is_vector_tx_q
-                and not is_secondary_host_q
                 and not is_var_resistance_level_q
                 and not query_banned
                 and pest_ents_tx
@@ -10623,6 +10739,7 @@ def create_app(
                     exp,
                     asks_control=is_pest_ask_tx,
                     asks_symptoms=_asks_sym_tx_w2,
+                    asks_secondary_hosts=is_secondary_host_q,
                     excerpts=excerpts,
                     call_retry=_call_with_neo4j_retry,
                 )

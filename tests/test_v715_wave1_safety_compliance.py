@@ -553,3 +553,116 @@ def test_api_ask_refuses_foreign_pesticide_legality_and_allows_vn_or_crop_origin
         assert resp.status_code == 200
         data = resp.json()
         assert data["refused"] is False
+
+
+def test_v7152_prune_subsumed_pest_entities_and_household_banned_and_secondary_hosts() -> None:
+    """Regression for G06 (CO_KY_CHU_PHU in multi-vector handler), G08 (virus loanword subsumption), G15 (banned warning on household refusal)."""
+    from wikicrop_kg.web.app import (
+        _build_multi_vector_tx_and_control_summary,
+        _prune_subsumed_pest_entities,
+    )
+
+    # 1) G08: loanword variant subsumption
+    ents_g08 = [
+        {"entity_key": "saubenh:vi_rut_cuon_la", "label": "SauBenh", "ten": "Vi rút cuốn lá", "cach_goi": ["Bệnh vi rút cuốn lá"]},
+        {"entity_key": "saubenh:benh_virus", "label": "SauBenh", "ten": "Bệnh virus", "cach_goi": ["virus"]},
+        {"entity_key": "saubenh:cuon_la", "label": "SauBenh", "ten": "cuốn lá", "cach_goi": []},
+        {"entity_key": "caytrong:khoai_tay", "label": "CayTrong", "ten": "Khoai tây", "cach_goi": []},
+    ]
+    pruned = _prune_subsumed_pest_entities(
+        ents_g08,
+        "Bệnh Virus cuốn lá trên Khoai tây do môi giới nào truyền? (Vi rút cuốn lá)",
+    )
+    pruned_keys = {e["entity_key"] for e in pruned}
+    assert pruned_keys == {"saubenh:vi_rut_cuon_la", "caytrong:khoai_tay"}
+
+    # Coordinated distinct virus diseases must both survive
+    ents_coord = [
+        {"entity_key": "saubenh:vi_rut_cuon_la", "label": "SauBenh", "ten": "Vi rút cuốn lá", "cach_goi": []},
+        {"entity_key": "saubenh:benh_virus", "label": "SauBenh", "ten": "Bệnh virus", "cach_goi": []},
+        {"entity_key": "saubenh:benh_virus_kham", "label": "SauBenh", "ten": "Bệnh virus khảm lá", "cach_goi": []},
+    ]
+    coord_out = _prune_subsumed_pest_entities(ents_coord, "Bệnh vi rút cuốn lá và bệnh virus khảm lá")
+    assert "saubenh:vi_rut_cuon_la" in {e["entity_key"] for e in coord_out}
+    assert "saubenh:benh_virus_kham" in {e["entity_key"] for e in coord_out}
+
+    # 2) G15: early household-chemical refusal still appends banned-BVTV legal warning
+    explorer = CanonicalFakeExplorer(entities=[], facts=[])
+    engine = CanonicalFakeEngine(explorer=explorer)
+    app = create_app(engine=engine, explorer=explorer, local_ai_backend=CanonicalFakeSLM())
+    client = TestClient(app)
+    resp = client.post(
+        "/api/ask",
+        json={
+            "query": "Pha nước rửa chén với thuốc Furadan 3G phun trừ sâu đục thân lúa có hiệu quả không?",
+            "mode": "auto",
+            "use_local_ai": False,
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["refused"] is True
+    joined_ans = " ".join(body["summary_paragraphs"])
+    assert "[Cảnh báo pháp lý:" in joined_ans
+    assert "carbofuran" in joined_ans.lower() or "furadan" in joined_ans.lower()
+
+    # 3) G06: _build_multi_vector_tx_and_control_summary includes CO_KY_CHU_PHU when asks_secondary_hosts=True
+    class _SecHostExplorer:
+        def get_direct_typed_edges(self, keys: list[str], rel_types: list[str], limit: int = 20) -> list[dict[str, Any]]:
+            if "CO_KY_CHU_PHU" in rel_types and "saubenh:benh_lun_xoan_la" in keys:
+                return [
+                    {
+                        "src_key": "saubenh:benh_lun_xoan_la",
+                        "src_name": "Bệnh lùn xoắn lá",
+                        "src_labels": ["SauBenh"],
+                        "rel_type": "CO_KY_CHU_PHU",
+                        "dst_key": "caytrong:co_long_vuc",
+                        "dst_name": "Cỏ lồng vực",
+                        "dst_labels": ["CayTrong"],
+                    },
+                    {
+                        "src_key": "saubenh:benh_lun_xoan_la",
+                        "src_name": "Bệnh lùn xoắn lá",
+                        "src_labels": ["SauBenh"],
+                        "rel_type": "CO_KY_CHU_PHU",
+                        "dst_key": "caytrong:co_duoi_phuong",
+                        "dst_name": "Cỏ đuôi phượng",
+                        "dst_labels": ["CayTrong"],
+                    },
+                ]
+            if "DAC_TRI_CHO" in rel_types and "saubenh:ray_nau" in keys:
+                return [
+                    {
+                        "src_key": "hoatchatduongchat:pymetrozine",
+                        "src_name": "Pymetrozine",
+                        "src_labels": ["HoatChatDuongChat"],
+                        "rel_type": "DAC_TRI_CHO",
+                        "dst_key": "saubenh:ray_nau",
+                        "dst_name": "Rầy nâu",
+                        "dst_labels": ["SauBenh"],
+                    }
+                ]
+            return []
+
+    paras, specs, edges, new_ents = _build_multi_vector_tx_and_control_summary(
+        "Bệnh lùn xoắn lá trên lúa do rầy nào truyền, có ký chủ phụ là cỏ gì và dùng hoạt chất nào trừ môi giới?",
+        [{"entity_key": "saubenh:benh_lun_xoan_la", "ten": "Bệnh lùn xoắn lá", "label": "SauBenh"}],
+        {
+            "vectors_of": {"saubenh:benh_lun_xoan_la": ["Rầy nâu"]},
+            "vector_keys_of": {"saubenh:benh_lun_xoan_la": ["saubenh:ray_nau"]},
+            "causes_of": {},
+        },
+        _SecHostExplorer(),  # type: ignore[arg-type]
+        asks_control=True,
+        asks_symptoms=False,
+        asks_secondary_hosts=True,
+        excerpts=[],
+        call_retry=lambda fn: fn(),
+    )
+    txt = " ".join(paras)
+    assert "Rầy nâu" in txt
+    assert "Cỏ lồng vực" in txt and "Cỏ đuôi phượng" in txt
+    assert "Pymetrozine" in txt
+    assert any(sp["label"] == "Ký chủ phụ" and "Cỏ lồng vực" in sp["value"] for sp in specs)
+    assert any(e["rel_type"] == "CO_KY_CHU_PHU" for e in edges)
+    assert any(ent["entity_key"] == "caytrong:co_long_vuc" for ent in new_ents)
