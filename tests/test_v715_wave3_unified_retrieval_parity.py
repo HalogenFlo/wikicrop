@@ -1168,3 +1168,78 @@ def test_cross_encoder_property_and_graphrag_unified_rerank_wiring() -> None:
     neo_res = score_and_rerank_candidates("năng suất ST25", [neo_chunk], [], top_k_units=1)
     assert len(neo_res["units"]) == 1
     assert neo_res["units"][0]["chunk_id"] == "page:10:0001"
+
+
+def test_null_evidence_quotes_and_multi_variety_specs_and_spaced_code_map(tmp_path: Path) -> None:
+    """Regression: null ev.quote never crashes .join(), spaced codes normalize, and both comparison specs populate."""
+    from wikicrop_kg.graph.graphrag_query import WikiCropGraphRAG
+    from wikicrop_kg.local_ai.planner import build_entity_accent_map
+    from wikicrop_kg.web.answer_formatter import (
+        _build_multi_subject_summary_paragraphs,
+        _build_plant_scope,
+    )
+
+    # 1) Null quote inside fact evidence must not raise TypeError in WikiCropGraphRAG._has_grounding_evidence
+    fake_ctx = {
+        "source": "neo4j",
+        "mode": "local",
+        "entities": [make_canonical_entity(entity_key="giongcay:cam_sanh", ten="Cam Sành", label="GiongCay")],
+        "facts": [
+            {
+                "fact_id": "obs:null_q",
+                "fact_type": "QuanSatTinhTrang",
+                "subject_key": "giongcay:cam_sanh",
+                "subject_name": "Cam Sành",
+                "trait_name": "Gốc ghép",
+                "raw_value": "Volkameriana",
+                "target_pests": [None, "Bệnh greening"],
+                "materials": [None],
+                "avoid_materials": [None],
+                "evidence": [{"unit_id": "u:1:1", "quote": None, "quotes": [None]}],
+            }
+        ],
+        "relationships": [],
+        "text_units": [{"unit_id": "u:1:1", "page_title": "Cam Sành", "clean_text": "Volkameriana làm gốc ghép."}],
+        "communities": [],
+    }
+    res_check = WikiCropGraphRAG._has_grounding_evidence(fake_ctx, "Gốc ghép Cam Sành", "hash")
+    assert res_check is True
+
+    # 2) Spaced cultivar code registered in build_entity_accent_map
+    ent_file = tmp_path / "entities.jsonl"
+    ent_file.write_text(
+        json.dumps(
+            {
+                "entity_key": "giongcay:lua_st24",
+                "label": "GiongCay",
+                "ten": "Lúa ST24",
+                "aliases": ["ST24"],
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    emap = build_entity_accent_map(tmp_path)
+    assert emap.get("st24") == "Lúa ST24"
+    assert emap.get("st 24") == "Lúa ST24"
+
+    # 3) _build_multi_subject_summary_paragraphs backfills key_specs for second variety recovered from text_units
+    target_subs = [
+        {"entity_key": "giongcay:lua_st25", "ten": "Lúa ST25", "label": "GiongCay", "aliases": ["ST25"]},
+        {"entity_key": "giongcay:lua_st24", "ten": "Lúa ST24", "label": "GiongCay", "aliases": ["ST24"]},
+    ]
+    key_specs = [{"subject": "Lúa ST25", "label": "Năng suất", "value": "6,5 – 7,0 tấn/ha"}]
+    paras = _build_multi_subject_summary_paragraphs(
+        "so sánh năng suất của Lúa ST25 và Lúa ST24",
+        target_subs,
+        key_specs=key_specs,
+        facts=[],
+        relationships=[],
+        text_units=[{"unit_id": "u:2:1", "clean_text": "Lúa ST24 năng suất 6,5 đến 7,5 tấn/ha."}],
+        prose_candidates=[],
+        scope=_build_plant_scope("so sánh năng suất của Lúa ST25 và Lúa ST24", target_subs, []),
+        foreign_surfaces=set(),
+    )
+    assert len(paras) == 2
+    assert any(sp["subject"] == "Lúa ST24" and "6,5" in sp["value"] for sp in key_specs)

@@ -1561,7 +1561,7 @@ class Neo4jExplorer:
                                coalesce(q.comparison_type, 'absolute') AS comparison_type,
                                coalesce(q.trait_family, '') AS trait_family,
                                coalesce(t.scale_json, '') AS scale_json,
-                               [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
+                               [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: coalesce(ev.quote, '')}} END) WHERE ev_i IS NOT NULL] AS evidence
                         LIMIT 200
                         """,
                         entity_key=ek,
@@ -1586,7 +1586,7 @@ class Neo4jExplorer:
                                coalesce(p.timing_text, '') AS timing_text,
                                coalesce(p.regulatory_status, 'standard') AS regulatory_status,
                                coalesce(p.banned_materials, []) AS banned_materials,
-                               [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
+                               [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: coalesce(ev.quote, '')}} END) WHERE ev_i IS NOT NULL] AS evidence
                         LIMIT 100
                         """,
                         entity_key=ek,
@@ -1608,7 +1608,7 @@ class Neo4jExplorer:
                                collect(DISTINCT am.ten) AS avoid_materials,
                                coalesce(s.regulatory_status, 'standard') AS regulatory_status,
                                coalesce(s.banned_materials, []) AS banned_materials,
-                               [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
+                               [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: coalesce(ev.quote, '')}} END) WHERE ev_i IS NOT NULL] AS evidence
                         LIMIT 100
                         """,
                         entity_key=ek,
@@ -2714,7 +2714,7 @@ class Neo4jExplorer:
                            q.canonical_value_max AS canonical_value_max,
                            coalesce(q.canonical_unit, '') AS canonical_unit,
                            coalesce(q.season, '') AS season,
-                           [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
+                           [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: coalesce(ev.quote, '')}} END) WHERE ev_i IS NOT NULL] AS evidence
                     LIMIT $limit
                     """,
                     crop_keys=keys[:6],
@@ -3007,7 +3007,7 @@ class Neo4jExplorer:
                            coalesce(gd.timing_text, '') AS timing_text,
                            coalesce(gd.regulatory_status, 'standard') AS regulatory_status,
                            coalesce(gd.banned_materials, []) AS banned_materials,
-                           [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
+                           [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: coalesce(ev.quote, '')}} END) WHERE ev_i IS NOT NULL] AS evidence
                     LIMIT 25
                     """,
                     keys=keys[:8],
@@ -3399,7 +3399,7 @@ class Neo4jExplorer:
                          [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{
                            unit_id: u.unit_id,
                            page_title: doc.title,
-                           quote: ev.quote
+                           quote: coalesce(ev.quote, '')
                          }} END) WHERE ev_i IS NOT NULL] AS evidence
                     RETURN f.fact_id AS fact_id,
                            coalesce(f.fact_type, [lbl IN labels(f) WHERE lbl <> 'DuKienNongHoc'][0], 'HuongDanDacTri') AS fact_type,
@@ -5778,7 +5778,7 @@ class Neo4jExplorer:
                              collect(DISTINCT p.ten) AS target_pests,
                              collect(DISTINCT m.ten) AS materials,
                              collect(DISTINCT am.ten) AS avoid_materials,
-                             [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
+                             [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: coalesce(ev.quote, '')}} END) WHERE ev_i IS NOT NULL] AS evidence
                         WITH coalesce(s.variety_key, s.crop_key, s.concept_key, s.key, s.entity_key, '') AS subject_key,
                              CASE
                                WHEN f:QuanSatTinhTrang THEN 0
@@ -6459,7 +6459,7 @@ class Neo4jExplorer:
                                coalesce(t.scale_json, '') AS scale_json,
                                u.unit_id AS unit_id,
                                doc.title AS page_title,
-                               ev.quote AS quote
+                               coalesce(ev.quote, '') AS quote
                         """,
                         vkeys=vkeys,
                     ).data()
@@ -6786,7 +6786,7 @@ class Neo4jExplorer:
                            q.canonical_value_min AS canonical_value_min,
                            q.canonical_value_max AS canonical_value_max,
                            coalesce(q.canonical_unit, '') AS canonical_unit,
-                           [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
+                           [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: coalesce(ev.quote, '')}} END) WHERE ev_i IS NOT NULL] AS evidence
                     LIMIT $cap
                     """,
                     kws=kws[:8],
@@ -6839,7 +6839,7 @@ class Neo4jExplorer:
                            coalesce(s.ten, '') AS subject_name,
                            coalesce(f.summary, '') AS summary,
                            coalesce(f.timing_text, '') AS timing_text,
-                           [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
+                           [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: coalesce(ev.quote, '')}} END) WHERE ev_i IS NOT NULL] AS evidence
                     LIMIT $cap
                     """,
                     kws=kws[:6],
@@ -6887,7 +6887,7 @@ class Neo4jExplorer:
                            coalesce(f.summary, '') AS summary,
                            coalesce(f.regulatory_status, 'banned_or_withdrawn_vn') AS regulatory_status,
                            coalesce(f.banned_materials, []) AS banned_materials,
-                           [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: ev.quote}} END) WHERE ev_i IS NOT NULL] AS evidence
+                           [ev_i IN collect(DISTINCT CASE WHEN u IS NULL THEN null ELSE {{unit_id: u.unit_id, page_title: doc.title, quote: coalesce(ev.quote, '')}} END) WHERE ev_i IS NOT NULL] AS evidence
                     LIMIT $cap
                     """,
                     cap=cap,

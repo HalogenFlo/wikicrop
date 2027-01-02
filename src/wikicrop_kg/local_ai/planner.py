@@ -123,11 +123,22 @@ def build_entity_accent_map(index_dir: Path | None = None) -> dict[str, str]:
         if re.match(r"^(?:ho|bo|chi|loai)\s+", key) and re.fullmatch(r"[A-Za-z\s×.-]+", canon):
             return
         c_key = norm_vi_key(canon)
-        sub_b = buckets.setdefault(key, {})
-        prev = sub_b.get(c_key)
-        # Prefer capitalized canonical form when collapsing case-only duplicates
-        if prev is None or (prev[:1].islower() and canon[:1].isupper()):
-            sub_b[c_key] = canon
+
+        def _put_key(k: str) -> None:
+            if len(k) < 4 or k in _GENERIC_BREEDING_GUARD_SKIP or k == "lua trong":
+                return
+            sub_b = buckets.setdefault(k, {})
+            prev = sub_b.get(c_key)
+            # Prefer capitalized canonical form when collapsing case-only duplicates
+            if prev is None or (prev[:1].islower() and canon[:1].isupper()):
+                sub_b[c_key] = canon
+
+        _put_key(key)
+        if re.fullmatch(r"[a-z]{2,6}[- ]?\d{1,5}[a-z0-9]*", key):
+            compact_k = re.sub(r"[- ]+", "", key)
+            spaced_k = re.sub(r"^([a-z]{2,6})[- ]?(\d.*)$", r"\1 \2", key)
+            _put_key(compact_k)
+            _put_key(spaced_k)
 
     tier2_buckets: dict[str, set[str]] = {}
 
@@ -237,10 +248,21 @@ def build_entity_accent_map_from_neo4j(explorer: object) -> dict[str, str]:
         if re.match(r"^(?:ho|bo|chi|loai)\s+", key) and re.fullmatch(r"[A-Za-z\s×.-]+", canon):
             return
         c_key = norm_vi_key(canon)
-        sub_b = buckets.setdefault(key, {})
-        prev = sub_b.get(c_key)
-        if prev is None or (prev[:1].islower() and canon[:1].isupper()):
-            sub_b[c_key] = canon
+
+        def _put_key(k: str) -> None:
+            if len(k) < 4 or k in _GENERIC_BREEDING_GUARD_SKIP or k == "lua trong":
+                return
+            sub_b = buckets.setdefault(k, {})
+            prev = sub_b.get(c_key)
+            if prev is None or (prev[:1].islower() and canon[:1].isupper()):
+                sub_b[c_key] = canon
+
+        _put_key(key)
+        if re.fullmatch(r"[a-z]{2,6}[- ]?\d{1,5}[a-z0-9]*", key):
+            compact_k = re.sub(r"[- ]+", "", key)
+            spaced_k = re.sub(r"^([a-z]{2,6})[- ]?(\d.*)$", r"\1 \2", key)
+            _put_key(compact_k)
+            _put_key(spaced_k)
 
     tier2_buckets: dict[str, set[str]] = {}
 

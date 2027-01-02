@@ -3646,8 +3646,8 @@ class WikiCropGraphRAG:
                                    coalesce(q.comparison_type, 'absolute') AS comparison_type,
                                    coalesce(q.trait_family, '') AS trait_family,
                                    coalesce(q.ocr_temp_suspect, false) AS ocr_temp_suspect,
-                                   collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
-                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: coalesce(ev.quote, ''), quotes: coalesce(ev.evidence_quotes, CASE WHEN ev.quote IS NULL THEN [] ELSE [ev.quote] END)}) AS evidence,
+                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, CASE WHEN ev.quote IS NULL THEN [] ELSE [ev.quote] END)) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
                                    0 AS _branch_prio,
                                    CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                             UNION ALL
@@ -3679,8 +3679,8 @@ class WikiCropGraphRAG:
                                    coalesce(q.comparison_type, 'absolute') AS comparison_type,
                                    coalesce(q.trait_family, '') AS trait_family,
                                    coalesce(q.ocr_temp_suspect, false) AS ocr_temp_suspect,
-                                   collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
-                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: coalesce(ev.quote, ''), quotes: coalesce(ev.evidence_quotes, CASE WHEN ev.quote IS NULL THEN [] ELSE [ev.quote] END)}) AS evidence,
+                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, CASE WHEN ev.quote IS NULL THEN [] ELSE [ev.quote] END)) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
                                    1 AS _branch_prio,
                                    CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                         }
@@ -3762,8 +3762,8 @@ class WikiCropGraphRAG:
                                    coalesce(p.banned_materials, []) AS banned_materials,
                                    'absolute' AS comparison_type, '' AS trait_family,
                                    false AS ocr_temp_suspect,
-                                   collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
-                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: coalesce(ev.quote, ''), quotes: coalesce(ev.evidence_quotes, CASE WHEN ev.quote IS NULL THEN [] ELSE [ev.quote] END)}) AS evidence,
+                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, CASE WHEN ev.quote IS NULL THEN [] ELSE [ev.quote] END)) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
                                    0 AS _branch_prio,
                                    CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                             UNION ALL
@@ -3793,8 +3793,8 @@ class WikiCropGraphRAG:
                                    coalesce(p.banned_materials, []) AS banned_materials,
                                    'absolute' AS comparison_type, '' AS trait_family,
                                    false AS ocr_temp_suspect,
-                                   collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
-                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: coalesce(ev.quote, ''), quotes: coalesce(ev.evidence_quotes, CASE WHEN ev.quote IS NULL THEN [] ELSE [ev.quote] END)}) AS evidence,
+                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, CASE WHEN ev.quote IS NULL THEN [] ELSE [ev.quote] END)) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
                                    1 AS _branch_prio,
                                    CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                         }
@@ -3872,8 +3872,8 @@ class WikiCropGraphRAG:
                                    coalesce(s.banned_materials, []) AS banned_materials,
                                    'absolute' AS comparison_type, '' AS trait_family,
                                    coalesce(s.ocr_temp_suspect, false) AS ocr_temp_suspect,
-                                   collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
-                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: coalesce(ev.quote, ''), quotes: coalesce(ev.evidence_quotes, CASE WHEN ev.quote IS NULL THEN [] ELSE [ev.quote] END)}) AS evidence,
+                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, CASE WHEN ev.quote IS NULL THEN [] ELSE [ev.quote] END)) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
                                    0 AS _branch_prio,
                                    CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                             UNION ALL
@@ -3904,8 +3904,8 @@ class WikiCropGraphRAG:
                                    coalesce(s.banned_materials, []) AS banned_materials,
                                    'absolute' AS comparison_type, '' AS trait_family,
                                    coalesce(s.ocr_temp_suspect, false) AS ocr_temp_suspect,
-                                   collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: ev.quote, quotes: coalesce(ev.evidence_quotes, [ev.quote])}) AS evidence,
-                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, [ev.quote])) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
+                                   collect(DISTINCT {unit_id: u.unit_id, page_title: doc.title, quote: coalesce(ev.quote, ''), quotes: coalesce(ev.evidence_quotes, CASE WHEN ev.quote IS NULL THEN [] ELSE [ev.quote] END)}) AS evidence,
+                                   reduce(acc = [], qs IN collect(DISTINCT coalesce(ev.evidence_quotes, CASE WHEN ev.quote IS NULL THEN [] ELSE [ev.quote] END)) | acc + [q_item IN qs WHERE q_item IS NOT NULL AND NOT q_item IN acc]) AS evidence_quotes,
                                    1 AS _branch_prio,
                                    CASE WHEN subj:GiongCay THEN 0 WHEN subj:PhanNhomGiong THEN 1 ELSE 2 END AS _subj_prio
                         }
@@ -5029,9 +5029,9 @@ class WikiCropGraphRAG:
                     str(f.get("dosage_text") or ""),
                     str(f.get("timing_text") or ""),
                     str(f.get("raw_value") or ""),
-                    " ".join(f.get("target_pests") or []),
-                    " ".join(f.get("materials") or []),
-                    " ".join(f.get("avoid_materials") or []),
+                    " ".join(str(x) for x in (f.get("target_pests") or []) if x),
+                    " ".join(str(x) for x in (f.get("materials") or []) if x),
+                    " ".join(str(x) for x in (f.get("avoid_materials") or []) if x),
                     ev_quotes,
                 ])
                 if _doc_grounds(fact_text):
@@ -5076,19 +5076,19 @@ class WikiCropGraphRAG:
         # Bảo vệ chống bịa đặt khi người dùng nêu đích danh "Giống <Tên đầy đủ / mã giống>" không tồn tại trong ngữ cảnh truy xuất
         ent_blob = norm_vi_key(
             " ".join(
-                f"{e.get('ten', '')} {' '.join(e.get('cach_goi') or [])}"
+                f"{e.get('ten') or ''} {' '.join(str(x) for x in (e.get('cach_goi') or []) if x)}"
                 for e in entities
             )
         )
         unit_blob = norm_vi_key(
             " ".join(
-                f"{u.get('page_title', u.get('trang_nguon', ''))} {u.get('clean_text', u.get('noi_dung', ''))}"
+                f"{u.get('page_title') or u.get('trang_nguon') or ''} {u.get('clean_text') or u.get('noi_dung') or ''}"
                 for u in retrieved.get("text_units", [])
             )
         )
         fact_blob_ood = norm_vi_key(
             " ".join(
-                f"{f.get('subject_name', '')} {' '.join(ev.get('quote', '') for ev in (f.get('evidence') or []) if isinstance(ev, dict))}"
+                f"{f.get('subject_name') or ''} {' '.join(str(ev.get('quote') or '') for ev in (f.get('evidence') or []) if isinstance(ev, dict))}"
                 for f in retrieved.get("facts", [])
             )
         )
@@ -5103,7 +5103,7 @@ class WikiCropGraphRAG:
 
         crop_var_blob = norm_vi_key(
             " ".join(
-                f"{e.get('ten', '')} {' '.join(e.get('cach_goi') or [])}"
+                f"{e.get('ten') or ''} {' '.join(str(x) for x in (e.get('cach_goi') or []) if x)}"
                 for e in entities
                 if bool(set(_entity_labels(e)) & {"CayTrong", "GiongCay", "PhanNhomGiong"})
             )
@@ -5401,7 +5401,7 @@ class WikiCropGraphRAG:
             fact_blob = fact_blob_ood + " " + norm_vi_key(
                 " ".join(
                     f"{f.get('trait_name', '')} {f.get('summary', '')} "
-                    f"{' '.join(f.get('materials') or [])} {' '.join(f.get('target_pests') or [])}"
+                    f"{' '.join(str(x) for x in (f.get('materials') or []) if x)} {' '.join(str(x) for x in (f.get('target_pests') or []) if x)}"
                     for f in retrieved.get("facts", [])
                 )
             )

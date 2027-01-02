@@ -100,7 +100,6 @@ def _common_cypher_clauses(alias: str) -> list[str]:
         f"coalesce({a}.exclude_from_retrieval, false) = false",
         f"NOT (toLower(coalesce({a}.page_type, '')) IN {_EXCLUDED_PAGE_TYPES_CYPHER})",
         f"NOT (toLower(coalesce({a}.title, '')) IN {_EXCLUDED_PAGE_TITLES_CYPHER})",
-        f"NOT (toLower(coalesce({a}.page_title, '')) IN {_EXCLUDED_PAGE_TITLES_CYPHER})",
         f"coalesce({a}.is_reference_section, false) = false",
         f"NOT (toLower(coalesce({a}.chunk_kind, '')) = 'reference_section')",
         (

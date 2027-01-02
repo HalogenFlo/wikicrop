@@ -1975,7 +1975,27 @@ def _build_multi_subject_summary_paragraphs(
                     if not matched_grps:
                         continue
                     remaining_groups = [g for g in remaining_groups if g not in matched_grps]
-                _push_clause(re.sub(rf"^{re.escape(ent_name)}\s*(?::|có|là)\s*", "", cand, flags=re.IGNORECASE))
+                cleaned_cand = re.sub(rf"^{re.escape(ent_name)}\s*(?::|có|là)\s*", "", cand, flags=re.IGNORECASE)
+                _push_clause(cleaned_cand)
+                if focused_aspect and len(target_subjects) >= 2:
+                    for g_name, _qh, _lh in matched_grps:
+                        if not any(
+                            _subject_matches_target(sp.get("subject", ""), "", ts)
+                            and norm_vi_key(sp.get("label", "")) == norm_vi_key(g_name)
+                            for sp in key_specs
+                        ):
+                            spec_val = re.sub(
+                                rf"^{re.escape(g_name)}\s*(?::|đạt|khoảng|là)?\s*",
+                                "",
+                                cleaned_cand.strip(" .;"),
+                                flags=re.IGNORECASE,
+                            ).strip(" .;") or cleaned_cand.strip(" .;")
+                            if spec_val:
+                                key_specs.append({
+                                    "subject": ent_name,
+                                    "label": g_name[:1].upper() + g_name[1:],
+                                    "value": spec_val,
+                                })
                 if focused_aspect:
                     if not remaining_groups:
                         break

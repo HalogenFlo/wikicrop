@@ -644,7 +644,7 @@ def _build_multi_aspect_balanced_summary(
                     origin_bits.append(bit_o)
         if not origin_bits:
             for ex in excerpts or ():
-                tx_o = str(ex.get("clean_text") or ex.get("text") or " ".join(ex.get("quotes") or []) or "").strip()
+                tx_o = str(ex.get("clean_text") or ex.get("text") or " ".join(str(q) for q in (ex.get("quotes") or []) if q) or "").strip()
                 if not tx_o:
                     continue
                 for sent_o in re.split(r"(?<=[.!?])\s+", tx_o):
@@ -743,7 +743,7 @@ def _build_multi_aspect_balanced_summary(
                 out_paras.append(f"Đất & khí hậu ({plant_name}): thích hợp/chịu được " + ", ".join(list(dict.fromkeys(env_rels))[:4]) + ".")
             else:
                 for ex in excerpts or ():
-                    txt = str(ex.get("clean_text") or ex.get("text") or " ".join(ex.get("quotes") or []) or "").strip()
+                    txt = str(ex.get("clean_text") or ex.get("text") or " ".join(str(q) for q in (ex.get("quotes") or []) if q) or "").strip()
                     tn = norm_vi_key(txt)
                     if txt and (bool(re.search(r"\bph\b", tn)) or any(k in tn for k in ("đất", "khí hậu", "thoát nước", "nhiệt độ"))):
                         out_paras.append(f"Đất & khí hậu ({plant_name}): {_trim_clean_clause(txt)}")
@@ -809,7 +809,7 @@ def _build_multi_aspect_balanced_summary(
                     # Try excerpt fallback
                     ex_hit = ""
                     for ex in excerpts or ():
-                        tx = str(ex.get("clean_text") or ex.get("text") or " ".join(ex.get("quotes") or []) or "").strip()
+                        tx = str(ex.get("clean_text") or ex.get("text") or " ".join(str(q) for q in (ex.get("quotes") or []) if q) or "").strip()
                         if p_norm and p_norm in norm_vi_key(tx):
                             ex_hit = tx.rstrip()
                             break
@@ -12540,7 +12540,7 @@ def create_app(
                         and target_norm_mo
                         and re.search(
                             rf"(?<!\w){re.escape(target_norm_mo)}(?!\w)",
-                            norm_vi_key(f"{ex.get('page_title') or ''} {ex.get('full_text') or ''} {ex.get('clean_text') or ''} {' '.join(ex.get('quotes') or [])}"),
+                            norm_vi_key(f"{ex.get('page_title') or ''} {ex.get('full_text') or ''} {ex.get('clean_text') or ''} {' '.join(str(q) for q in (ex.get('quotes') or []) if q)}"),
                         )
                     ]
                     if cov_status_mo in {"mention_only", "stub_empty"} or not non_mainpage_excerpts:
